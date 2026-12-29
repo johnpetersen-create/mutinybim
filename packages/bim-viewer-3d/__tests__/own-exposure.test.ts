@@ -8,6 +8,7 @@ import * as THREE from "three";
 import { DEFAULT_ATMOSPHERE_STATE } from "../src/atmosphere-controller";
 import { SCENE_LIGHTING_PRESETS, SceneLightingController, type ScenePresetConfig } from "../src/scene-lighting";
 import { ModelViewer3D } from "../src/viewer";
+import { WalkMotion } from "../src/walk";
 import { exposedBy } from "../src/walk-light";
 
 interface Lit {
@@ -25,7 +26,7 @@ it("counts in a realistic view and in a walk, and goes again after", () => {
     gameWalkOn: false,
     walkOn: false,
     projection: "perspective",
-    walk: { releaseAll: () => undefined },
+    walk: new WalkMotion(),
     controls: { walking: false },
     walkListeners: new Set(),
     exposed: 0,

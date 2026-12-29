@@ -4,12 +4,12 @@ import { addMoney, convert, money, multiplyMoney, unitCandidates, zeroMoney, typ
 import { resolveClassification } from "../classification/resolve";
 import { activePackSet, modelPackSet, withPackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
-import { constructionStageIdOf, qtoGroupOf } from "../qto/group";
+import { constructionStageIdOf, priceScopeOf, qtoGroupOf } from "../qto/group";
 import { measureClassOf, measureElement } from "../qto/measure";
 import { takeoffElementLines, takeoffTotals, type TakeoffTotal } from "../qto/takeoff";
 import type { CostBasis, CostBasisLevel, CostParty, CostProvenance, CostRate, CostRateBreakdown, CostSourceDef, Money } from "../qto/types";
 import { activeClassRegistry } from "../registry";
-import { elementValues } from "../store";
+import { elementValues, isLiveElement } from "../store";
 import type { BimElement, ModelState } from "../types";
 import { phaseWorkScope, type CostWork, type PhaseWorkScope } from "./phase-work";
 import { costSourceFor, type ReaderCostSources, type ReaderParty } from "./sources";
@@ -87,8 +87,14 @@ export interface UnpricedLine {
   readonly elementCount?: number;
   /** Set when the elements were left out because the source rates them in more than one code system: their codes in the other systems. */
   readonly alsoCoded?: readonly { readonly system: string; readonly code: string }[];
-  /** The elements themselves, when `alsoCoded` is set. */
+  /** The elements themselves, when `alsoCoded` or `unmeasured` is set. */
   readonly elementIds?: readonly string[];
+  /**
+   * Set when the takeoff has no quantity for the elements, so no rate can
+   * price them: "failed" when measuring them threw an error, "no_quantity"
+   * when nothing measures them.
+   */
+  readonly unmeasured?: "failed" | "no_quantity";
 }
 
 /**
@@ -189,7 +195,14 @@ export function nativeLineIdentity(line: TakeoffTotal): { readonly system: strin
   return { system: line.group.classification?.system ?? "native", code: line.group.classification?.code ?? line.group.key };
 }
 
-function specificity(rate: CostRate): number {
+/** What a rate is matched against: a takeoff line, or one part of a change. */
+export type RateTarget = Pick<TakeoffTotal, "classId" | "sizeGroup" | "stageId" | "typeId" | "systemId" | "systemKind"> & {
+  readonly group: { readonly key: string; readonly classification?: { readonly system: string; readonly code: string } };
+  readonly measure: { readonly key: string };
+};
+
+/** The more a rate is limited, the higher: the most limited rate that matches wins. */
+export function specificity(rate: CostRate): number {
   return (
     (rate.groupKey !== undefined ? 64 : 0) +
     (rate.systemId !== undefined ? 32 : 0) +
@@ -201,11 +214,11 @@ function specificity(rate: CostRate): number {
   );
 }
 
-function matchesClass(rateClassId: string, line: TakeoffTotal): boolean {
+function matchesClass(rateClassId: string, line: RateTarget): boolean {
   return line.classId === rateClassId || line.group.key === `class:${rateClassId}`;
 }
 
-function filtersMatch(rate: CostRate, line: TakeoffTotal): boolean {
+function filtersMatch(rate: CostRate, line: RateTarget): boolean {
   if (rate.measure !== line.measure.key) return false;
   if (rate.stageId !== undefined && rate.stageId !== line.stageId) return false;
   if (rate.typeId !== undefined && rate.typeId !== line.typeId) return false;
@@ -215,7 +228,8 @@ function filtersMatch(rate: CostRate, line: TakeoffTotal): boolean {
   return true;
 }
 
-function classificationRateMatches(rate: CostRate, line: TakeoffTotal): boolean {
+/** Whether a rate for a code covers this quantity, with every limit the rate states. */
+export function classificationRateMatches(rate: CostRate, line: RateTarget): boolean {
   const rc = rate.classification;
   const lc = line.group.classification;
   if (!rc || !lc || lc.system !== rc.system || lc.code !== rc.code) return false;
@@ -235,7 +249,8 @@ function hasNativeSelector(rate: CostRate): boolean {
   );
 }
 
-function selectorRateMatches(rate: CostRate, line: TakeoffTotal): boolean {
+/** Whether a rate with no code (for a class, group, type, size or system) covers this quantity. */
+export function selectorRateMatches(rate: CostRate, line: RateTarget): boolean {
   if (rate.classification !== undefined || !hasNativeSelector(rate)) return false;
   if (rate.groupKey !== undefined && rate.groupKey !== line.group.key) return false;
   if (rate.classId !== undefined && !matchesClass(rate.classId, line)) return false;
@@ -418,26 +433,6 @@ function optionalLineMeta(line: TakeoffTotal): {
   };
 }
 
-function typeIdOf(el: BimElement): string | null {
-  if (!("typeId" in el)) return null;
-  const t: unknown = el.typeId;
-  return typeof t === "string" && t !== "" ? t : null;
-}
-
-function systemIdOf(el: BimElement): string | null {
-  if (!("systemId" in el)) return null;
-  const s: unknown = el.systemId;
-  return typeof s === "string" && s !== "" ? s : null;
-}
-
-function systemKindOf(elements: Readonly<Record<string, BimElement>>, systemId: string | null): string | null {
-  if (systemId === null) return null;
-  const sys = elements[systemId];
-  if (!sys || !("systemKind" in sys)) return null;
-  const k: unknown = sys.systemKind;
-  return typeof k === "string" && k !== "" ? k : null;
-}
-
 /** Takeoff totals for elements that carry no classification in `excludedSystems`, reading the full model for hosted/type/system context. */
 function unclassifiedTotalsExcluding(
   elements: Readonly<Record<string, BimElement>>,
@@ -453,10 +448,7 @@ function unclassifiedTotalsExcluding(
     if (!m) continue;
     const group = qtoGroupOf(elements, el);
     const classId = measureClassOf(elements, el);
-    const stageId = constructionStageIdOf(el);
-    const typeId = typeIdOf(el);
-    const systemId = systemIdOf(el);
-    const systemKind = systemKindOf(elements, systemId);
+    const { stageId, typeId, systemId, systemKind } = priceScopeOf(elements, el);
     for (const measure of m.rule.measures) {
       const value = m.values[measure.key];
       if (value === undefined) continue;
@@ -473,6 +465,97 @@ function unclassifiedTotalsExcluding(
     }
   }
   return [...totals.values()];
+}
+
+interface UnmeasuredElement {
+  readonly el: BimElement;
+  readonly classId: string | null;
+  readonly why: "failed" | "no_quantity";
+}
+
+/** Elements the takeoff has no line for: their rule threw, or nothing measures them. Types are definitions, and rooms and spaces are not built. */
+function findUnmeasured(elements: Readonly<Record<string, BimElement>>): readonly UnmeasuredElement[] {
+  const set = activePackSet();
+  const out: UnmeasuredElement[] = [];
+  for (const el of elementValues(elements)) {
+    if (!isLiveElement(el) || el.kind === "element_type" || el.kind === "part_type" || el.kind === "room" || el.kind === "space") continue;
+    const m = measureElement(elements, el, set);
+    if (m && m.rule.measures.some((d) => m.values[d.key] !== undefined)) continue;
+    out.push({ el, classId: measureClassOf(elements, el), why: m?.failed ? "failed" : "no_quantity" });
+  }
+  return out;
+}
+
+/**
+ * The unmeasured elements a price must name. Most records are never measured
+ * (levels, systems, notes), so one counts when it has a cost code, when the
+ * list targets its class, type or group, or when a rule meant to measure it failed.
+ */
+function unmeasuredLines(
+  elements: Readonly<Record<string, BimElement>>,
+  unmeasured: readonly UnmeasuredElement[],
+  systems: ReadonlySet<string>,
+  selectors: readonly CostRate[],
+  only: ReadonlySet<string> | undefined,
+): readonly UnpricedLine[] {
+  // A system or stage alone doesn't identify a billable item. Index explicit
+  // targets so a long list is not scanned for every unmeasured record.
+  const targets = new Map<string, CostRate[]>();
+  for (const r of selectors) {
+    const key = r.groupKey ?? (r.typeId ? `type:${r.typeId}` : r.classId ? `class:${r.classId}` : undefined);
+    if (key === undefined) continue;
+    const list = targets.get(key);
+    if (list) list.push(r);
+    else targets.set(key, [r]);
+  }
+  const found = new Map<string, { readonly line: Omit<UnpricedLine, "reason">; readonly why: UnmeasuredElement["why"]; readonly ids: string[] }>();
+  for (const { el, classId, why } of unmeasured) {
+    if (only && !only.has(el.id)) continue;
+    const codes = resolveClassification(elements, el);
+    const needsRate = codes.length === 0 && why !== "failed";
+    if (needsRate && targets.size === 0) continue;
+    const code = codes.find((c) => systems.has(c.system)) ?? codes[0];
+    const group = qtoGroupOf(elements, el, code?.system);
+    const scope = priceScopeOf(elements, el);
+    const { stageId, typeId, systemId, systemKind } = scope;
+    if (needsRate) {
+      const keys = [group.key, ...(classId ? [`class:${classId}`] : []), ...(typeId ? [`type:${typeId}`] : [])];
+      const matches = (r: CostRate) => selectorRateMatches(r, { ...scope, classId, group, sizeGroup: null, measure: { key: r.measure } });
+      if (!keys.some((k) => targets.get(k)?.some(matches))) continue;
+    }
+    const key = ["unmeasured", why, group.key, classId ?? "", stageId ?? "", typeId ?? "", systemId ?? ""].join("\u0000");
+    const seen = found.get(key);
+    if (seen) {
+      seen.ids.push(el.id);
+      continue;
+    }
+    const identity = code ? { system: code.system, code: code.code } : classId !== null ? { system: "class", code: classId } : { system: "kind", code: el.kind };
+    found.set(key, {
+      why,
+      ids: [el.id],
+      line: {
+        takeoffKey: key,
+        groupLabel: group.label,
+        measure: "qto.count",
+        ...identity,
+        ...(classId !== null ? { classId } : {}),
+        ...(systemId !== null ? { systemId } : {}),
+        ...(systemKind !== null ? { systemKind } : {}),
+        stageId,
+        typeId,
+      },
+    });
+  }
+  return [...found.values()].map(({ line, why, ids }) => {
+    const what = ids.length === 1 ? "this element" : `these ${ids.length} elements`;
+    return {
+      ...line,
+      reason: why === "failed" ? `Measuring ${what} failed, so there is no quantity to price` : `The takeoff has no quantity for ${what}, so no rate can price ${ids.length === 1 ? "it" : "them"}`,
+      elementCount: ids.length,
+      elementIds: ids.sort(),
+      unmeasured: why,
+    };
+  });
 }
 
 interface AcrossSystems {
@@ -639,6 +722,8 @@ export interface PricingTakeoff {
   readonly bySystem: Readonly<Record<CostWork, Map<string, readonly TakeoffTotal[]>>>;
   /** Existing work that stays, listed the first time a price asks. */
   existing?: readonly ExistingLine[];
+  /** Elements with no takeoff line, found the first time a price asks. */
+  unmeasured?: readonly UnmeasuredElement[];
 }
 
 /** Per model record and pack set, by the phase priced (undefined for all of them): sorting a large renovation by phase reads every element. */
@@ -704,8 +789,9 @@ export function evaluatePriceTakeoff(
     // Both kinds of work are looked for in every code system the list uses, so a list with no demolition rates still names what has none.
     const systems = new Set(rates.flatMap((r) => (r.classification ? [r.classification.system] : [])));
     const usesNativeScope = rates.some((r) => !r.classification && hasNativeSelector(r));
+    const unmeasured = (takeoff.unmeasured ??= findUnmeasured(model.elements));
     const price = (work: CostWork) =>
-      priceWork(model, source, rates.filter((r) => (r.work ?? "new") === work), { work, trace, systems, usesNativeScope, only: elementsOfWork(scope, work), takeoffBySystem: takeoff.bySystem[work] });
+      priceWork(model, source, rates.filter((r) => (r.work ?? "new") === work), { work, trace, systems, usesNativeScope, only: elementsOfWork(scope, work), takeoffBySystem: takeoff.bySystem[work], unmeasured });
     const passes = [price("new"), ...(scope && scope.demolished.size > 0 ? [price("demolition")] : [])];
     const lines = passes.flatMap((p) => p.lines);
     const unpriced = passes.flatMap((p) => p.unpriced);
@@ -761,6 +847,7 @@ interface WorkToPrice {
   /** The elements this work covers. Absent: the whole model. */
   readonly only: ReadonlySet<string> | undefined;
   readonly takeoffBySystem: Map<string, readonly TakeoffTotal[]>;
+  readonly unmeasured: readonly UnmeasuredElement[];
 }
 
 interface PricedWork {
@@ -774,7 +861,7 @@ interface PricedWork {
 }
 
 /** Price one kind of work with the list's rates for it. */
-function priceWork(model: ModelState, source: CostSourceDef, rates: readonly CostRate[], { work, trace, systems, usesNativeScope, only, takeoffBySystem }: WorkToPrice): PricedWork {
+function priceWork(model: ModelState, source: CostSourceDef, rates: readonly CostRate[], { work, trace, systems, usesNativeScope, only, takeoffBySystem, unmeasured }: WorkToPrice): PricedWork {
   const demolition = work === "demolition" ? ({ work: "demolition" } as const) : {};
   const within = only ? { only } : {};
   const keyOf = (key: string): string => (work === "demolition" ? `demolition\u0000${key}` : key);
@@ -925,6 +1012,7 @@ function priceWork(model: ModelState, source: CostSourceDef, rates: readonly Cos
   };
   const across = resolveAcrossSystems(model.elements, systemTotalsCache, (line) => classifiedRatesFor(line).length > 0, linesFor, only, demolition.work);
   unpriced.push(...across.conflicts.map((c) => ({ ...demolition, ...c, takeoffKey: keyOf(c.takeoffKey) })));
+  unpriced.push(...unmeasuredLines(model.elements, unmeasured, systems, selectorRates, only).map((l) => ({ ...demolition, ...l, takeoffKey: keyOf(l.takeoffKey) })));
 
   for (const [system, all] of systemTotalsCache) {
     const ratedGroups = new Map<string, { readonly system: string; readonly code: string; readonly group: LineGroup }>();

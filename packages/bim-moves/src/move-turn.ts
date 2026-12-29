@@ -1,7 +1,7 @@
 import { canonicalJson, mountPoint, partBaseMm, partToWorld, sha256HexOf, type ModelState, type Vec3 } from "@permitzip/bim-kernel";
 import { aabbOfPoints, p3, type Convex, type P3 } from "@permitzip/bim-lint";
 import type { MoveLink } from "./linked-bounds";
-import { axisOf, byCodePoint, finite, motionSnapshot, moveScene, startsAway, underfoot, UNRESOLVED_SUPPORT, WAY_NOT_CLEAR, type MoveAnswer, type MovePrefix } from "./moves";
+import { axisOf, byCodePoint, finite, motionSnapshot, moveScene, startsAway, underfoot, UNRESOLVED_SUPPORT, WAY_NOT_CLEAR, type Body, type MoveAnswer, type MovePrefix } from "./moves";
 import { slideRoundoff } from "./slide-contact";
 import { sweepTurn, turnsAway } from "./turn-contact";
 
@@ -12,7 +12,7 @@ export interface TurnMove {
   partId: string; kind: "turn"; localAxis: Vec3;
   /** Left out, the part turns about its insertion point. One that is given but unreadable, even undefined, leaves the turn not proven. */
   localPivotMm?: Vec3; fromDeg: number; toDeg: number;
-  /** A vertical turn may touch named supports wholly at or below the base. */
+  /** A vertical turn may touch a named support that lies wholly at or below everything that passes over it, such as rails at two heights. */
   restsOn?: readonly string[];
 }
 /** The angle the part is proven free up to on one side, and a pose where it touches on the other. */
@@ -37,6 +37,20 @@ const pointOf = (point: unknown): Vec3 | null => {
   const [x, y, z, ...more] = Array.isArray(point) ? point as unknown[] : [];
   return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) && !more.length ? [x, y, z] as Vec3 : null;
 };
+
+interface Ring { inner: number; outer: number; low: number; high: number }
+/** The ring a solid draws about an upright axis, and its heights, which a turn about that axis never changes. The solid lies past
+ * every plane tried, so `inner` is never too far out: its nearest point is a corner or the foot of a face, and both are tried. */
+function ringOf(c: Convex, about: P3): Ring {
+  const at = c.points.map(p => [p.x - about.x, p.y - about.y] as const);
+  let inner = 0;
+  for (const [x, y] of [...at, ...c.normals.map(n => [n.x, n.y] as const), ...c.normals.map(n => [-n.x, -n.y] as const)]) {
+    const size = Math.hypot(x, y);
+    if (size > 0) inner = Math.max(inner, Math.min(...at.map(([px, py]) => (px * x + py * y) / size)));
+  }
+  const { min, max } = aabbOfPoints(c.points);
+  return { inner, outer: Math.max(...at.map(([x, y]) => Math.hypot(x, y))), low: min.z, high: max.z };
+}
 
 /** An enclosing shape can shorten the proven turn. It never proves a hit or a measured gap. */
 export function checkTurnMove(model: ModelState, request: TurnMove, links: readonly MoveLink[]): TurnMoveAnswer {
@@ -80,9 +94,23 @@ export function checkTurnMove(model: ModelState, request: TurnMove, links: reado
   const nearby: { id: string; exact: boolean; reason: string; piece: Convex; awayMm: number }[] = [];
   // Use the mounted world axis. Even a slight tilt can lower a corner.
   const upright = path && path.axis.x === 0 && path.axis.y === 0;
-  const isUnderfoot = underfoot(moving, 0, slideRoundoff(moving.pieces, 0), 0);
+  const slack = slideRoundoff(moving.pieces, 0);
+  const isUnderfoot = underfoot(moving, 0, slack, 0);
+  let rings: Ring[] | undefined;
+  const isPassedOver = (obstacle: Body) => {
+    if (!path || moving.grade === "unknown" || obstacle.grade !== "exact" && obstacle.grade !== "outer" || !obstacle.pieces.length) return false;
+    const over = rings ??= moving.pieces.map(a => ringOf(a, path.pivot));
+    return obstacle.pieces.every(b => {
+      const under = ringOf(b, path.pivot);
+      // Only the radial separation proof needs extra allowance for the pivot and projections.
+      // Heights are unchanged by the turn, so use the same contact tolerance as underfoot.
+      const heightSlack = Math.max(slack, slideRoundoff([b], 0));
+      const radialSlack = 1024 * Number.EPSILON * Math.max(1, radius, Math.abs(path.pivot.x), Math.abs(path.pivot.y), ...b.points.map(reach));
+      return over.every(a => under.high <= a.low + heightSlack || a.outer + radialSlack < under.inner || under.outer + radialSlack < a.inner);
+    });
+  };
   for (const [id, obstacle] of obstacleBodies) {
-    const named = standsOn?.has(id), excused = named && upright && isUnderfoot(obstacle);
+    const named = standsOn?.has(id), excused = named && upright && (isUnderfoot(obstacle) || isPassedOver(obstacle));
     coverage.push({ id, grade: obstacle.grade, reason: note(id, obstacle.reason) +
       (excused ? "; stood-on-and-excused" : named ? "; named-as-stood-on-but-not-excused" : "") });
     if (excused) continue;

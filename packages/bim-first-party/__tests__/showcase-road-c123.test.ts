@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
-import { asElementId, buildSheetSceneFor, sceneToSvg, sheetDependsOn, sheetProof, type BimElement } from "@permitzip/bim-kernel";
+import { drawingCaps, asElementId, buildSheetSceneFor, sceneToSvg, sheetDependsOn, sheetProof, type BimElement } from "@permitzip/bim-kernel";
 import { roadReport } from "@permitzip/bim-pack-civil";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 import { ROAD_SHOWCASE } from "../src/seed/showcase-road";
@@ -20,7 +20,7 @@ describe("Showcase C-123 road", () => {
   it.each(["imperial", "metric"] as const)("prints in %s with nothing overlapping", (units) => {
     const switched = showcaseInUnits(model, units);
     const svg = sceneToSvg(buildSheetSceneFor(switched, ROAD_SHOWCASE.sheet, { projectName: "Showcase" }));
-    expect(svg).toContain("Sidewalk, left");
+    expect(svg).toContain(drawingCaps("Sidewalk, left"));
     expect(svg.toUpperCase()).toContain(units === "imperial" ? "SECTION AT STA 1+50" : "SECTION AT STA 0+045.720");
     expect(sheetProof(switched, ROAD_SHOWCASE.sheet).findings).toEqual([]);
   });

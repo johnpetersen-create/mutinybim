@@ -1,3 +1,4 @@
+import { drawingCaps } from "./drawing-caps";
 import { elementsOfKind } from "../store";
 import { categoryOverridesWritable } from "../categories/feature";
 import { BUILDING_VIEW_DISCIPLINE } from "../categories/registry";
@@ -43,7 +44,7 @@ export function calloutHead(model: Pick<ModelState, "elements" | "connections">,
   const index = documentIndex(model);
   const vp = viewPlacement(index, view.id);
   const sheet = vp ? model.elements[vp.sheetId] : undefined;
-  if (!vp || sheet?.kind !== "sheet" || sheet.deleted) return { top: spec.label ?? "?", bottom: "—", viewName: view.name.toUpperCase(), sheetId: null, resolved: false };
+  if (!vp || sheet?.kind !== "sheet" || sheet.deleted) return { top: spec.label ?? "?", bottom: "—", viewName: drawingCaps(view.name), sheetId: null, resolved: false };
   // Numbered as the sheet numbers its views (`sheetViewports`): live views, in the sheet's order.
   const placed = (index.viewportsBySheet.get(sheet.id) ?? []).flatMap((v) => {
     const pv = model.elements[v.viewId];
@@ -51,7 +52,7 @@ export function calloutHead(model: Pick<ModelState, "elements" | "connections">,
   });
   placed.sort((a, b) => sheet.viewIds.indexOf(a) - sheet.viewIds.indexOf(b));
   const number = placed.indexOf(view.id) + 1;
-  return { top: spec.label ?? String(number), bottom: sheet.number, viewName: view.name.toUpperCase(), sheetId: sheet.id, resolved: true };
+  return { top: spec.label ?? String(number), bottom: sheet.number, viewName: drawingCaps(view.name), sheetId: sheet.id, resolved: true };
 }
 
 /** Paper mm — NCS / Revit 1/2" Ø callout & section bubble (12.7 mm), 7/16" Ø elevation bubble (11 mm). */
@@ -819,7 +820,7 @@ function viewTitleWidthMm(look: ViewTitleLook, title: ViewportTitle | undefined,
     const box = printedTextBox({ kind: "text", at: { x: 0, y: 0 }, anchor: "start", text, size, bold, mask: true, ...(look.fontFamily ? { fontFamily: look.fontFamily } : {}) });
     return Math.max(width, ...box.map((p) => p.x));
   };
-  const name = shown.name ? (look.uppercase ? viewName.toUpperCase() : viewName) : "";
+  const name = shown.name ? (look.uppercase ? drawingCaps(viewName) : viewName) : "";
   const heading = `${shown.number && !bubble ? "00  " : ""}${name}`;
   return (bubble ? bubbleTextOffsetMm(look) : 0) + Math.max(measured(heading, look.nameSizeMm, look.bold), shown.scale ? measured(scaleText, look.scaleSizeMm, false) : 0);
 }
@@ -927,7 +928,7 @@ export function drawViewTitle(prims: Primitive[], title: {
   const rule: Primitive | null = shown.rule ? { kind: "line", a: { x: layout.ruleStartX, y: layout.ruleY }, b: { x: layout.ruleEndX, y: layout.ruleY }, pen: "wide" } : null;
   // An opaque background must not paint over the rule, so then the rule goes over it.
   if (rule && !look.mask) prims.push(rule);
-  const name = shown.name ? (look.uppercase ? title.name.toUpperCase() : title.name) : "";
+  const name = shown.name ? (look.uppercase ? drawingCaps(title.name) : title.name) : "";
   // The bubble carries the number when there is one.
   const heading = [shown.number && !bubble ? String(title.number) : "", name].filter((part) => part.length > 0).join("  ");
   if (heading) prims.push({ kind: "text", at: { x: layout.textX, y: layout.titleY }, text: heading, size: look.nameSizeMm, ...(look.bold ? { bold: true } : {}), ...type });

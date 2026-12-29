@@ -1,6 +1,7 @@
 import { geometryAt } from "@permitzip/bim-kernel";
 import {
   BUILDING_FALLBACK_CLASS_ID,
+  assignedMaterialId,
   MATERIAL_ID_KEY,
   DERIVED_ZONE_RULE_POINT,
   ZONE_PURPOSE_POINT,
@@ -126,6 +127,7 @@ import {
   type ServiceRow,
   type Space,
   type Zone,
+  keptFlowWarning,
   keptQuantitiesHold,
   keptSetsOf,
   roomBody,
@@ -1431,6 +1433,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     if (element && entity && schema !== IFC4_ARCHITECTURE_SCHEMA) baseQuantities(bag, els, element, entity, current ? kept : [], warn);
     if (element && kept.length > 0 && schema === IFC4_ARCHITECTURE_SCHEMA) keptSetsOutOfProfile += kept.length;
     else if (element && kept.length > 0) {
+      const warning = keptFlowWarning(element);
+      if (warning) warn(`${element.id}: ${warning}`);
       const sizes: string[] = [];
       for (const set of kept) {
         if (current) bag.keep(set);
@@ -1485,14 +1489,16 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
    * assumed height is never read as a modelled one.
    */
   // Only building storeys bound a room: a ceiling or other datum level (buildingStory: false) isn't the floor above.
-  const storyIds = new Set(levels.filter((lv) => lv.buildingStory !== false).map((lv) => lv.id));
-  const levelsUp = [...levelElevations.entries()].filter(([id]) => storyIds.has(id as Level["id"])).sort((a, b) => a[1] - b[1]);
+  // A selected room still measures to the next storey, even if that storey contributes no products to this file.
+  const heightLevels = records?.some((el) => el.kind === "room") ? elementsOfKind(els, "level") : levels;
+  const levelsUp = heightLevels.filter((lv) => isLiveElement(lv) && lv.buildingStory !== false && Number.isFinite(lv.elevationMm))
+    .map((lv) => lv.elevationMm).sort((a, b) => a - b);
   const assumedHeight: string[] = [];
   const bodyHeight = (stated: unknown, levelId: string | null, id: string): { readonly mm: number; readonly source: string } => {
     if (typeof stated === "number" && Number.isFinite(stated) && stated > 0) return { mm: stated, source: "Stated ceiling height" };
     const floor = levelId !== null ? levelElevations.get(levelId) : undefined;
-    const above = floor === undefined ? undefined : levelsUp.find(([, z]) => z > floor + 1);
-    if (floor !== undefined && above) return { mm: above[1] - floor, source: "Level to level" };
+    const above = floor === undefined ? undefined : levelsUp.find((z) => z > floor + 1);
+    if (floor !== undefined && above !== undefined) return { mm: above - floor, source: "Level to level" };
     assumedHeight.push(id);
     return { mm: SPACE_DISPLAY_HEIGHT_MM, source: "Assumed 9 ft, display only" };
   };
@@ -1528,6 +1534,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     // Shafts and other holes in an area-placed room stay open, so the body matches its net area.
     const holes = roomFloorPlacement(room)?.holes;
     const body = Array.isArray(room.outline) && room.outline.length >= 3 ? geo.prism(room.outline, own.floorOffsetMm, height.mm, Array.isArray(holes) ? holes : []) : null;
+    if (records && !body) throw new IfcSelectionShapeError(room.id);
     const ref = g.add("IFCSPACE", [str(guid), $, str255(room.number), $, $, placement, body ?? $, str255(room.name), en("ELEMENT"), en(pt), $]);
     spaceRefs.set(room.id, { ref, guid, levelId });
     counts.spaces++;
@@ -2628,10 +2635,10 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     }
     // An element all of one of the model's own materials names it, with its colour.
     // A part (a generic model, such as a slab no slab record holds) is one solid too: its material goes out the same way.
-    const solid = el.kind === "wall" || el.kind === "slab" || el.kind === "part" || layerThickness !== null || el.kind === "beam" || el.kind === "column" || (el.kind === "component" && SOLID_COMPONENTS.has(el.category));
+    const solid = el.kind === "wall" || el.kind === "slab" || el.kind === "ceiling" || el.kind === "part" || layerThickness !== null || el.kind === "beam" || el.kind === "column" || (el.kind === "component" && SOLID_COMPONENTS.has(el.category));
     // A column's stated structural material (steel, concrete) is what other programs and the checks read: it stays.
     const stated = el.kind === "column" && el.material !== "unspecified";
-    const plain = !layers && solid && !stated && schema !== IFC4_ARCHITECTURE_SCHEMA ? elementTypeValue(els, el, MATERIAL_ID_KEY) : undefined;
+    const plain = !layers && solid && !stated && schema !== IFC4_ARCHITECTURE_SCHEMA ? assignedMaterialId(els, el) : undefined;
     const whole = ownMaterial(plain);
     if (whole) materialName = undefined;
     // An add-on's material goes out by name, as a model with that add-on finds it again.

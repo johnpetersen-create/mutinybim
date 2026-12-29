@@ -1,4 +1,4 @@
-import { commandSchema, executeCommand, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, commandSchema, executeCommand, sheetBaseSceneStats, type ModelState } from "@permitzip/bim-kernel";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { compareWithPrint, describePrintComparison, sheetDigests, type SetPrintRecord } from "../src/print-record";
 
@@ -20,6 +20,24 @@ function base(): ModelState {
 const record = (m: ModelState): SetPrintRecord => ({ kind: "set_print", modelId: m.modelId, modelRevision: m.revision, pdfFile: "p.pdf", pdfSha256: "x", sheets: sheetDigests(m, ["s-g"], opts), printedBy: "u", printedAt: "2026-10-23T18:00:00.000Z" });
 
 describe("set print records", () => {
+  it("uses the printed scenes for unchanged sheets and gives the same digests as a fresh draw", () => {
+    const m = run(base(), { type: "create_sheet", sheetId: "s-601", number: "M-601", name: "Schedules" });
+    const ids = ["s-601", "s-g"];
+    const fresh = sheetDigests({ ...m, elements: { ...m.elements } }, ids, opts);
+    for (const id of ids) buildSheetSceneFor(m, id, opts);
+    const before = sheetBaseSceneStats();
+    expect(sheetDigests(m, ids, opts)).toEqual(fresh);
+    expect(sheetBaseSceneStats()).toEqual({ builds: before.builds, hits: before.hits + ids.length });
+
+    const row = { number: "1", date: "2026-10-23", description: "ISSUED FOR PERMIT" };
+    const issued = run(m, { type: "set_sheet_properties", sheetId: "s-g", revisions: [row] });
+    for (const id of ids) buildSheetSceneFor(issued, id, opts);
+    const warm = sheetBaseSceneStats();
+    expect(sheetDigests(issued, ids, opts)).toEqual(fresh);
+    expect(sheetBaseSceneStats().builds).toBe(warm.builds + ids.length);
+    expect(issued.elements["s-g"]).toMatchObject({ props: { revisions: [row] } });
+  });
+
   it("a save elsewhere and the issue's own revision row are not changes to the sheet", () => {
     const m = base();
     const print = record(m);

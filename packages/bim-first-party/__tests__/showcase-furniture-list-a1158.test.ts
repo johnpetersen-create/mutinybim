@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
-import { buildSheetSceneFor, executeCommand, sceneToSvg, sheetProof, withUpgradePolicy, type Command } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, executeCommand, sceneToSvg, sheetProof, withUpgradePolicy, type Command } from "@permitzip/bim-kernel";
 import { FURNITURE_LIST_SHEET_ID, furnitureList, parseFurnitureLines } from "@permitzip/bim-pack-architecture";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 import { FURNITURE_LIST_OPTIONS, FURNITURE_LIST_SHOWCASE_SHEET as SHEET } from "../src/seed/showcase-furniture-list";
@@ -29,19 +29,19 @@ describe("Showcase A-1158 furniture list", () => {
       } as Command);
     }
     const sheet = () => sceneToSvg(buildSheetSceneFor(current, SHEET, { projectName: "Showcase" }));
-    expect(sheet()).toContain("The list has 4 of C-1");
+    expect(sheet()).toContain(drawingCaps("The list has 4 of C-1"));
     edit({ type: "edit_field_block", itemId: "calc-a1158", calc: { template: FURNITURE_LIST_SHEET_ID,
       options: { ...FURNITURE_LIST_OPTIONS, ids: FURNITURE_LIST_OPTIONS.ids + ", sample-fourth" } } });
     const changed = sheet();
     expect(changed).not.toContain("The list has 4 of C-1");
-    expect(changed).toContain("The list has 2 of S-1");
+    expect(changed).toContain(drawingCaps("The list has 2 of S-1"));
   });
 
   it.each(["imperial", "metric"] as const)("prints in %s with nothing overlapping", (units) => {
     const switched = showcaseInUnits(model, units);
     const scene = buildSheetSceneFor(switched, SHEET, { projectName: "MutinyBIM Showcase" });
     expect(scene.titleBlockFits?.some(fit => fit.field === "sheet_title")).not.toBe(true);
-    expect(sceneToSvg(scene)).toContain("The list has 4 of C-1");
+    expect(sceneToSvg(scene)).toContain(drawingCaps("The list has 4 of C-1"));
     expect(sheetProof(switched, SHEET).findings).toEqual([]);
   });
 });

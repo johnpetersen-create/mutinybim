@@ -58,7 +58,7 @@ export function showcaseIfcWorkScheduleSheet(): Command[] {
           columns: columns.map((c) => ({ id: c.key, kind: "field" as const, path: c.key, heading: c.label })),
           filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
           presentation: { kind: "list" },
-          display: { textSizeMm: 1.8, emptyText: "—" },
+          display: { textSizeMm: 1.6, emptyText: "—" },
           footerNotes: [`${from} Dates are calendar days; a lag is in calendar days, negative for a lead.`],
         },
       },
@@ -76,6 +76,6 @@ export function showcaseIfcWorkScheduleSheet(): Command[] {
         { runs: [{ text: "Baseline dates, percent complete and split segments are not written yet." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-c116-ifc-work-schedule", sheetId: SHEET, viewId: TABLE, center: { x: 180, y: 150 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-c116-ifc-work-schedule", sheetId: SHEET, viewId: TABLE, center: { x: 181, y: 150 }, title: "none" },
   ];
 }

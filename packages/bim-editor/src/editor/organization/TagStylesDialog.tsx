@@ -114,14 +114,16 @@ interface Props {
 export function TagStylesDialog({ model, canEdit, blockedReason, submit, onClose, initialStyleId = null, sampleElementId = null }: Props) {
   const org = organizationOf(model)
   const [selectedId, setSelectedId] = useState<string | null>(initialStyleId ?? org.tagStyles[0]?.id ?? null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ text: string; styleId?: string; lines?: readonly string[] } | null>(null)
   const [draftName, setDraftName] = useState('')
   const [startFrom, setStartFrom] = useState<string>(BLANK)
   const presets = tagStylePresets()
   const [confirmDelete, setConfirmDelete] = useState<{ id: string; name: string } | null>(null)
   const selected = org.tagStyles.find((s) => s.id === selectedId) ?? null
+  // A message about refused lines goes once other lines are saved for that style.
+  if (error?.styleId && JSON.stringify(org.tagStyles.find((s) => s.id === error.styleId)?.entry.lines) !== JSON.stringify(error.lines)) setError(null)
   const run = (refusal: string | null) => {
-    setError(refusal)
+    setError(refusal ? { text: refusal } : null)
     return refusal
   }
   const usage = useMemo(() => {
@@ -217,6 +219,7 @@ export function TagStylesDialog({ model, canEdit, blockedReason, submit, onClose
               entry={selected.entry}
               canEdit={canEdit}
               run={run}
+              onLinesRefused={(refusal) => setError((shown) => (refusal ? { text: refusal, styleId: selected.id, lines: selected.entry.lines } : shown?.styleId === selected.id ? null : shown))}
               submit={submit}
               sampleElementId={sampleElementId}
               onDelete={() => setConfirmDelete({ id: selected.id, name: selected.entry.name })}
@@ -228,7 +231,7 @@ export function TagStylesDialog({ model, canEdit, blockedReason, submit, onClose
         </div>
         {error && (
           <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
+            <AlertDescription>{error.text}</AlertDescription>
           </Alert>
         )}
         <DialogFooter>
@@ -280,6 +283,7 @@ function StyleEditor({
   entry,
   canEdit,
   run,
+  onLinesRefused,
   submit,
   sampleElementId,
   onDelete,
@@ -290,17 +294,26 @@ function StyleEditor({
   entry: TagStyleEntry
   canEdit: boolean
   run: (refusal: string | null) => string | null
+  onLinesRefused: (refusal: string | null) => void
   submit: SubmitCommand
   sampleElementId: string | null
   onDelete: () => void
   usedBy: number
 }) {
-  const [linesText, setLinesText] = useState(entry.lines.join('\n'))
+  const savedLines = entry.lines.join('\n')
+  const [linesText, setLinesText] = useState(savedLines)
+  // Saved lines that change underneath (undo, another person) replace what was being typed over them.
+  const savedKey = JSON.stringify(entry.lines)
+  const [over, setOver] = useState(savedKey)
+  if (over !== savedKey) {
+    setOver(savedKey)
+    setLinesText(savedLines)
+  }
   const textRef = useRef<HTMLTextAreaElement | null>(null)
   const fields = useMemo(() => tagFieldNames(model), [model])
   const labelOf = (name: string) => TAG_FIELDS.find((f) => f.name === name)?.label ?? fieldPaths().find((f) => f.path === name)?.label ?? name
   const sample = sampleFor(model, entry, sampleElementId)
-  const draftLines = linesText.split('\n').map((l) => l.trim()).filter(Boolean)
+  const draftLines = linesText === savedLines ? entry.lines : linesText.split('\n').map((l) => l.trim()).filter(Boolean)
   // A style that names no units prints in the model's: the picker shows those until a person chooses.
   const system = unitSystemOf(model)
   const defaultUnits = system === 'metric' ? 'mm' : 'ft_in'
@@ -308,10 +321,15 @@ function StyleEditor({
   const update = (patch: Partial<Omit<TagStyleEntry, 'type' | 'order' | 'arrow'>> & { readonly arrow?: TagStyleEntry['arrow'] | 'none' }, label: string) => run(submit({ type: 'update_tag_style', styleId, ...patch }, label))
   const saveLines = () => {
     if (draftLines.length === 0) {
-      run('A tag style needs at least one line. Type what it should say, like {size}.')
+      onLinesRefused('A tag style needs at least one line. Type what it should say, like {size}.')
       return
     }
-    if (draftLines.join('\n') !== entry.lines.join('\n')) update({ lines: draftLines }, `change what "${entry.name}" says`)
+    if (linesText === savedLines || draftLines.join('\n') === savedLines) {
+      onLinesRefused(null)
+      return
+    }
+    const refusal = update({ lines: draftLines }, `change what "${entry.name}" says`)
+    if (refusal) onLinesRefused(refusal)
   }
   const insert = (name: string) => {
     const el = textRef.current

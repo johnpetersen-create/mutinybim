@@ -142,7 +142,7 @@ function once<T>(ask: (share: number) => T): (share: number) => T {
 }
 
 /** How far along a move the first of `moving` goes into something near, and what. `carries` takes them from where they are now. */
-function firstInto(moving: readonly Solid[], near: Iterable<readonly [string, readonly Solid[]]>, carries: (share: number) => Mat4Tuple | null): { readonly share: number; readonly id: string } | null {
+export function firstInto(moving: readonly Solid[], near: Iterable<readonly [string, readonly Solid[]]> | ((swept: Aabb) => Iterable<readonly [string, readonly Solid[]]>), carries: (share: number) => Mat4Tuple | null): { readonly share: number; readonly id: string } | null {
   const at = once(carries), end = at(1);
   if (!end) return { share: 0, id: "" };
   const all = moving.map(({ solid, box }) => {
@@ -218,7 +218,11 @@ function firstInto(moving: readonly Solid[], near: Iterable<readonly [string, re
   // 1/6 of a closed stroke need not coincide with a dyadic midpoint.
   if (swings) looks = samples;
   let first: { share: number; id: string } | null = null;
-  for (const [id, solids] of near) for (const other of solids) for (const { solid, goes, swept, poseAt, bowMm } of all) {
+  // The caller can use the very same search envelope as the narrow phase,
+  // including detour probes. An endpoint-only spatial query can omit a hit.
+  const targets = typeof near === "function"
+    ? near(aabbOfPoints(all.flatMap(({ swept }) => [swept.min, swept.max]))) : near;
+  for (const [id, solids] of targets) for (const other of solids) for (const { solid, goes, swept, poseAt, bowMm } of all) {
     if (goes === 0 || !aabbOverlap(other.box, swept)) continue;
     const depth = (share: number) => { const by = poseAt(share); return by ? poseContact(by, other.solid).overlapMm : Infinity; };
     const { mm, out, overlapMm: parked } = depthOf(solid, other.solid);

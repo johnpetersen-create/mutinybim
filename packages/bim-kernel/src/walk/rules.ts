@@ -44,6 +44,11 @@ export function walkHappened(when: WalkWhen, event: WalkHappening, now: WalkNow)
       return when.seconds === event.seconds && Boolean(when.every) === Boolean(event.every);
     case "counter":
       return when.counter === event.counter && inRange(when, event.value ?? NaN) && !inRange(when, event.before ?? NaN);
+    case "dribble":
+    case "catch":
+    case "turnover":
+    case "through":
+    case "miss":
     case "pick":
       return when.part === event.part && by(when.role, event.role);
     case "drop":

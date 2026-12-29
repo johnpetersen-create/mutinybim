@@ -86,7 +86,7 @@ export const LATERAL_SYSTEM_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
       const [cx, cy] = [(seg.a.x + seg.b.x) / 2 - h.at.x, (seg.a.y + seg.b.y) / 2 - h.at.y];
       const shared = downs.some((o) => o !== h && Math.hypot(o.at.x - h.at.x, o.at.y - h.at.y) < 200);
       const step = shared ? LABEL_STEP_MM / (Math.hypot(cx, cy) || 1) : 0;
-      label({ x: h.at.x + cx * step, y: h.at.y + cy * step }, `HD ${quantityText(units, "force", h.tension)}`, false, 7, upright(seg.a, seg.b));
+      label({ x: h.at.x + cx * step, y: h.at.y + cy * step }, `HD ${quantityText(units, "force", h.tension)}`, false, 10.5, upright(seg.a, seg.b));
     }
     const seen = new Set<string>();
     for (const c of read.chords) {

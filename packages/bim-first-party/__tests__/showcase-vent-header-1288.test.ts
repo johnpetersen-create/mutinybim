@@ -6,10 +6,10 @@
  * DFU at its stack's base (VPC 2021 906.1) and the header on the sum of the
  * stacks and the length from the base of the most distant stack (904.5).
  */
-import { asElementId, validateModel, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, evaluateDiagram, sheetProof, unitSystemOf, validateModel, type ModelState } from "@permitzip/bim-kernel";
 import { analyzeVentLayout, stacksOf } from "@permitzip/bim-pack-plumbing";
 import { createShowcaseDemoModel } from "../src/seed";
-import { VENT_HEADER_DRAIN_SYSTEM, VENT_HEADER_ELEVATION, VENT_HEADER_SYSTEM, VENT_HEADER_PLAN, VENT_HEADER_SHEET, showcaseVentHeaderSheet, showcaseVentHeaderSizing } from "../src/seed/showcase-vent-header";
+import { VENT_HEADER_DRAIN_SYSTEM, VENT_HEADER_ELEVATION, VENT_HEADER_SYSTEM, VENT_HEADER_PLAN, VENT_HEADER_RISER, VENT_HEADER_SHEET, showcaseVentHeaderSheet, showcaseVentHeaderSizing } from "../src/seed/showcase-vent-header";
 
 describe("Showcase P-111: a vent header joining three stacks", () => {
   let m: ModelState;
@@ -55,6 +55,22 @@ describe("Showcase P-111: a vent header joining three stacks", () => {
     if (group?.type !== "assign_elements_to_group") throw new Error("missing group assignment");
     expect(group.ids).toContain(run.id);
     expect(group.ids).not.toContain(other.id);
+  });
+
+  it("prints each stack's number on the P-111 riser, as the schedule lists it, and draws no other system there (#1120)", () => {
+    const view = m.elements[VENT_HEADER_RISER];
+    if (view?.kind !== "view") throw new Error("no riser view");
+    const ev = evaluateDiagram(m.elements, view, unitSystemOf(m));
+    if (!ev) throw new Error("no riser");
+    expect(ev.texts.map((t) => t.text).filter((t) => t.startsWith("STACK")).sort()).toEqual(["STACK 1", "STACK 2", "STACK 3"]);
+    const systems = ev.boxes.flatMap((b) => (b.pipe?.elementIds ?? []).flatMap((id) => {
+      const el = m.elements[id];
+      return el?.kind === "run_segment" ? [String(el.systemId)] : [];
+    }));
+    expect([...new Set(systems)]).toEqual([VENT_HEADER_DRAIN_SYSTEM]);
+    const proof = sheetProof(m, VENT_HEADER_SHEET, { projectName: "MutinyBIM Showcase" });
+    expect(proof.findings.filter((f) => f.kind === "collision" && f.viewId === VENT_HEADER_RISER)).toEqual([]);
+    expect(proof.findings.filter((f) => f.kind === "viewport_overlap" || f.kind === "viewport_overhang")).toEqual([]);
   });
 
   it("raises no issue on the demo's runs, and is drawn only on its own sheet with a note from the sizing", () => {

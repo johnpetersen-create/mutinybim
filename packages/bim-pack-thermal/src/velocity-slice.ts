@@ -177,7 +177,11 @@ function legend(ctx: ViewGraphicsContext, raw: unknown) {
     text(left, bottom - 19, "Darker = more tracer here. These values do not establish safe exposure.");
     text(left, bottom - 15, `Local concentration as a percentage of the reference   /   ${s.reference}`, true);
   } else {
-    text(left, bottom - 15, `EXTERNAL CFD   /   ${s.scale === "room" ? "Room air speed" : "Speed"} (m/s)   /   Z = ${elevation} absolute   /   Blank = masked`, true);
+    const speed = s.scale === "room" ? "Room air speed" : "Speed";
+    const fields = ["EXTERNAL CFD", `${speed} (m/s)`, `Z = ${elevation} absolute`, "Blank = masked"];
+    const title = fields.join("   /   ");
+    // At the minimum plan width, capital lettering can consume the separator padding.
+    text(left, bottom - 15, paperTextWidth(title, 2.4, true) <= max.x - left ? title : fields.join(" / "), true);
   }
   bandsFor(s).forEach((band, i) => {
     const x = left + i * 23;

@@ -1,3 +1,4 @@
+import { drawingCaps } from "./drawing-caps";
 import { hiddenById } from "../categories/element";
 import { categoryLook } from "../categories/resolve";
 import { activeCategoryRegistry, draftingCategoryId, type CategoryRegistry } from "../categories/registry";
@@ -239,7 +240,7 @@ export function renderKeynotesTable(model: Pick<ModelState, "elements">, spec: K
     const row = byKey.get(key);
     if (row?.group && row.group !== group) {
       group = row.group;
-      lines.push(row.group.toUpperCase());
+      lines.push(drawingCaps(row.group));
     }
     lines.push(`${key}  ${row ? row.text : `(not in ${spec.table.name})`}`);
   }

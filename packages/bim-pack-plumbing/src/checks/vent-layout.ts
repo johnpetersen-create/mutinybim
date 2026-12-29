@@ -170,6 +170,10 @@ export interface FixtureVenting {
   readonly trapArmMm: number;
   readonly fallMm: number;
   readonly verticalDropMm: number;
+  /** A water closet, or a fixture marked self-siphoning: Table 909.1 does not limit it. */
+  readonly selfSiphoning: boolean;
+  /** The pipes the length was measured along. */
+  readonly armIds: readonly string[];
   /** The project limit for this trap size, mm. Null for self-siphoning fixtures or missing rows (reported for vented traps). */
   readonly limitMm: number | null;
   /**
@@ -2048,6 +2052,8 @@ export function analyzeVentLayout(model: Pick<ModelState, "elements"> & { readon
       trapArmMm: Math.round(f.armMm),
       fallMm: Math.round(f.fallMm),
       verticalDropMm: Math.round(f.verticalDropMm),
+      selfSiphoning: f.selfSiphoning,
+      armIds: [...new Set(f.armIds)],
       limitMm: f.selfSiphoning || maxFt === undefined ? null : Math.round(maxFt * MM_PER_FT),
       commonVent: f.doubleEntry && f.commonWith.length > 0 ? { fittingId: f.doubleEntry.fittingId, withFixtureIds: f.commonWith.map((o) => o.part.id) } : null,
     };

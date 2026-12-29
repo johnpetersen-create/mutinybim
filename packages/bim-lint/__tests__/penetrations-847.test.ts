@@ -55,7 +55,7 @@ function findings(model: ModelState, prefix: string) {
   return engineFor(model)
     .check({ config: config({ ruleset: "issue" }) })
     .filter((f) => f.elementIds.some((id) => id.startsWith(prefix)))
-    .map((f) => ({ rule: f.rule, severity: f.severity, message: f.message, hint: f.fix?.hint ?? "" }));
+    .map((f) => ({ rule: f.rule, severity: f.severity, message: f.message, tool: f.fix?.tool, hint: f.fix?.hint ?? "" }));
 }
 
 describe("#847 penetrations", () => {
@@ -64,7 +64,7 @@ describe("#847 penetrations", () => {
     expect(got.filter((f) => f.rule === "clash-hard")).toEqual([]);
     const pen = got.filter((f) => f.rule === "penetration");
     expect(pen).toHaveLength(1);
-    expect(pen[0]).toMatchObject({ severity: "info" });
+    expect(pen[0]).toMatchObject({ severity: "info", tool: "bim_run_script" });
     expect(pen[0]!.message).toMatch(/passes through wall .* at opening SL-1/);
   });
 
@@ -122,6 +122,7 @@ describe("#847 penetrations", () => {
     const pen = got.filter((f) => f.rule === "penetration");
     expect(pen).toHaveLength(1);
     expect(pen[0]!.message).toMatch(/passes through floor/);
+    expect(pen[0]!.tool).toBe("bim_run_script");
   });
 });
 

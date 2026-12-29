@@ -79,6 +79,7 @@ test('Shift on the tag head removes the elbow and the last 0.12 paper mm of slop
 
 test('Shift leaves a normal drag when uppercase text crowds out the printed leader', () => {
   const { read, commit, drag, lines } = fixture(0, undefined, type, 'aaaaaa')
+  commit({ type: 'set_print_capitals', capitals: false })
   const to = { x: 775, y: 206 }
   drag(to, true)
   expect(read().item.points).toEqual([{ x: 775, y: 200 }])

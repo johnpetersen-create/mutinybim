@@ -23,6 +23,7 @@ export function walkKeyAction(key: { readonly code: string; readonly key: string
  *
  * - Walking, an arrow looks and nothing moves the model, whatever is selected.
  * - Otherwise a selection takes the keys, but only from a fresh press: one still down when a walk ends never starts to move it.
+ * - With nothing selected the arrows look, walk or not.
  */
 export function nudgeKeyAction(
   key: { readonly code: string; readonly repeat: boolean },
@@ -30,7 +31,7 @@ export function nudgeKeyAction(
 ): 'look' | 'nudge' | 'hold' | null {
   const looks = lookKeyOf(key.code) !== null
   if (now.walking) return looks ? 'look' : 'hold'
-  if (!now.selected) return null
+  if (!now.selected) return looks ? 'look' : null
   return !key.repeat || now.nudging ? 'nudge' : 'hold'
 }
 

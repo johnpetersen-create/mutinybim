@@ -79,6 +79,40 @@ describe("a sloped ceiling in 3D", () => {
     expect(heightsAt(m, OUTLINE[1]!)).toEqual([LEVEL + HEIGHT + 800, LEVEL + HEIGHT + 800 + THICK]);
   });
 
+  function beneathRoof(form: "shed" | "gable", offset = 2625, rise = 0.25): ModelState {
+    const m = model({ form: "soffit" });
+    const roof = {
+      type: "create_element", elementId: "roof", kind: "architecture.roof", levelId: "L2",
+      placement: { kind: "area", outline: [{ x: -500, y: -500 }, { x: 8500, y: -500 }, { x: 8500, y: 4500 }, { x: -500, y: 4500 }] },
+      values: { "architecture.roof_form": form, "architecture.base_offset_mm": offset, "architecture.slope_rise": rise, "architecture.slope_direction_deg": 0 },
+    } as const;
+    const result = withUpgradePolicy(() => true, () => executeCommand(m, roof as unknown as Command));
+    if (!result.ok) throw new Error(result.error.message);
+    return result.model;
+  }
+
+  it("ends the vertical skirt at the roof underside across its full thickness", () => {
+    const shed = beneathRoof("shed");
+    for (const [x, y] of [[-37.5, -37.5], [37.5, 37.5], [7962.5, 37.5], [8037.5, -37.5]] as const) {
+      expect(heightsAt(shed, { x, y })).toEqual([LEVEL + HEIGHT, Math.round(5750 + x / 4)]);
+    }
+  });
+
+  it("fits a close pitched roof with less than 50 mm at the middle", () => {
+    // 5425 + 0.004 * (x + 500) is 5443 at the middle. The board top is 5420.
+    const shed = beneathRoof("shed", 2425, 0.004);
+    expect(heightsAt(shed, { x: -37.5, y: -37.5 })).toEqual([5400, 5427]);
+    expect(heightsAt(shed, { x: 8037.5, y: -37.5 })).toEqual([5400, 5459]);
+  });
+
+  it("splits the long edge at the ridge of a gable", () => {
+    const gable = beneathRoof("gable");
+    expect(heightsAt(gable, { x: 4000, y: -37.5 })).toEqual([LEVEL + HEIGHT, 6750]);
+    for (const x of [-37.5, 8037.5]) {
+      expect(heightsAt(gable, { x, y: -37.5 })).toEqual([LEVEL + HEIGHT, 5741]);
+    }
+  });
+
   it("starts a soffit's skirt at its board when a newer file slopes the soffit", () => {
     // Commands refuse a sloped soffit; readers slope any stored slope, so the skirt must follow the board.
     const flat = model({ form: "soffit" });

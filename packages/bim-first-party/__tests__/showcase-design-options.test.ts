@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { applyChangeset, buildSheetSceneFor, canonicalJson, commandSchema, planCommit, renderFieldBlock, withUpgradePolicy, sceneToSvg, sheetDependsOn, type Changeset, type ModelState } from "@permitzip/bim-kernel";
+import { drawingCaps, applyChangeset, buildSheetSceneFor, canonicalJson, commandSchema, planCommit, renderFieldBlock, withUpgradePolicy, sceneToSvg, sheetDependsOn, type Changeset, type ModelState } from "@permitzip/bim-kernel";
 import { compareScenarios } from "@permitzip/bim-pack-thermal";
 import { createShowcaseDemoModel } from "../src/seed";
 import { DESIGN_OPTIONS, DESIGN_OPTIONS_BLOCK, DESIGN_OPTIONS_SHEET } from "../src/seed/showcase-design-options";
@@ -41,7 +41,7 @@ describe("G-975 design options side by side", () => {
     expect(model.elements[DESIGN_OPTIONS_SHEET]).toMatchObject({ kind: "sheet", number: "G-975", title: "DESIGN OPTIONS SIDE BY SIDE" });
     expect(Object.values(model.elements).filter((e) => e.kind === "sheet" && Reflect.get(e, "number") === "G-975")).toHaveLength(1);
     const svg = print(model);
-    for (const words of ["Triple glazing", "Heat pump B (RTU-1)", "not compared", "Embodied carbon", "no blended score"]) expect(svg).toContain(words);
+    for (const words of ["Triple glazing", "Heat pump B (RTU-1)", "not compared", "Embodied carbon", "no blended score"]) expect(svg).toContain(drawingCaps(words));
   });
 
   it("prints the energy figures compareScenarios gives for the same options, and says why the rest isn't compared", () => {

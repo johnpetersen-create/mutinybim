@@ -34,7 +34,7 @@ describe("Showcase A-1159 FF&E schedule", () => {
     const scene = buildSheetSceneFor(switched, SHEET, { projectName: "MutinyBIM Showcase" });
     expect(scene.titleBlockFits?.some((fit) => fit.field === "sheet_title")).not.toBe(true);
     const svg = sceneToSvg(scene).replace(/\u00a0/g, " ");
-    expect(svg).toContain("Items with a blank: item code 1, fabric 2.");
+    expect(svg).toContain("ITEMS WITH A BLANK: ITEM CODE 1, FABRIC 2.");
     expect(svg).toContain("TC-200");
     expect(svg.match(/\(VENDOR\)/g)).toHaveLength(3);
     expect(sheetProof(switched, SHEET).findings).toEqual([]);

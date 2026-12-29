@@ -102,6 +102,7 @@ export interface RouteSpec {
   readonly points: readonly RoutePoint[];
   readonly from?: Endpoint;
   readonly to?: Endpoint;
+  /** With "vertices", give every point its exact height and match height to the first point. Use open ends and an any-angle family. */
   readonly riseStyle?: RouteRun["riseStyle"];
   /**
    * At a vertical pipe or round duct end, omit height or match its height for a turn right on the end.
@@ -423,6 +424,8 @@ export interface TrimExtendRunsOptions {
   readonly by?: Measure;
   /** `axis`: trim back to this takeoff (tee, wye, tap) hosted on the run. */
   readonly toFitting?: string;
+  /** Named terminal cap beyond an inline part. Requires axis mode, an explicit end and by. */
+  readonly carryToCap?: string;
   /** `axis` with `toFitting`: `elbow` (the takeoff becomes an elbow, with a reducer on a smaller branch), `cap` (keep it, plug the run just past it), or `auto` (default: an elbow where one fits; for a smaller branch only on drainage and vent systems; else the cap). */
   readonly closeWith?: "auto" | "elbow" | "cap";
   /** `axis` with `toHeight` or `by`: cap the moved end when it is open (a cap already there moves with it). `by: 0` caps it where it is. */
@@ -473,7 +476,7 @@ export interface PlaceAnchorPointsSpec extends Pick<AnchorPointsOptions, "edgeZo
 const PLACE_ANCHOR_OPTIONS = knownOptionKeys<PlaceAnchorPointsSpec>({ edgeZone: true, beamZone: true, support: true, sheet: true, at: true, view: true, title: true, textSize: true, id: true });
 
 const TRIM_EXTEND_OPTIONS = knownOptionKeys<TrimExtendRunsOptions>({
-  mode: true, primaryId: true, targetIds: true, keepSide: true, end: true, toHeight: true, by: true, toFitting: true, closeWith: true, cap: true, id: true,
+  mode: true, primaryId: true, targetIds: true, keepSide: true, end: true, toHeight: true, by: true, toFitting: true, carryToCap: true, closeWith: true, cap: true, id: true,
 });
 
 export interface CapEndOptions {
@@ -1008,7 +1011,7 @@ export const routes = {
    * - `mode: "corner"` joins two segments at their exact 2D centerline intersection with a single elbow (or tee if one hits the interior of the other).
    * - `mode: "single" | "multiple"` trims/extends target segment open ends to meet `primaryId` (a run segment, wall, or grid line).
    * - `mode: "axis"` trims or extends `primaryId` along its own axis: the only trim a vertical run (riser, stack) takes.
-   *   Give one of `toHeight`, `by` or `toFitting`. The moved end is open or capped (a cap moves with it).
+   *   Give one of `toHeight`, `by` or `toFitting`. A direct cap moves with the end. Pass carryToCap to carry an inline part and its capped pieces with it.
    *   `toFitting` trims back to a takeoff hosted on the run, e.g. a capped dead leg below a vent's header tee:
    *   the leg and its cap go and the tee becomes an elbow. A smaller branch gets an elbow at the run's size
    *   and a reducer on the branch just past it (or one reducing elbow from the library), in the same undo step:
@@ -1029,6 +1032,7 @@ export const routes = {
         ...(opts.end !== undefined ? { end: opts.end } : {}),
         ...(opts.toHeight !== undefined ? { toHeightMm: mm(opts.toHeight, "toHeight") } : {}),
         ...(opts.by !== undefined ? { byMm: mm(opts.by, "by") } : {}),
+        ...(opts.carryToCap !== undefined ? { carryToCapId: opts.carryToCap } : {}),
         ...(opts.toFitting !== undefined ? { toFittingId: opts.toFitting } : {}),
         ...(opts.closeWith !== undefined ? { closeWith: opts.closeWith } : {}),
         ...(opts.cap !== undefined ? { cap: opts.cap } : {}),
@@ -1036,7 +1040,7 @@ export const routes = {
       });
       return;
     }
-    for (const key of ["end", "toHeight", "by", "toFitting", "closeWith", "cap"] as const) {
+    for (const key of ["end", "toHeight", "by", "toFitting", "carryToCap", "closeWith", "cap"] as const) {
       if (opts[key] !== undefined) throw new ScriptRunError(`routes.trimExtend: \`${key}\` applies only to mode "axis".`);
     }
     if (!opts.targetIds || opts.targetIds.length === 0) throw new ScriptRunError(`routes.trimExtend mode "${opts.mode}" needs targetIds.`);

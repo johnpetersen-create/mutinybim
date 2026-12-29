@@ -29,7 +29,7 @@ export function showcaseBcfTopicsSheet(): Command[] {
     { type: "set_record_notes", recordId: BCF_TOPICS_SHOWCASE_QUESTION, privateNote: { partyId: "showcase-architect", text: "Internal: the 42 in. width came from the client walk-through." } },
     {
       type: "create_view", viewId: BCF_TOPICS_SHOWCASE_VIEW, name: "Questions as BCF 3.0 topics", viewType: "schedule",
-      props: { discipline: "architecture", formSchedule: { kind, template: builtinFormTemplate(kind), textSizeMm: 1.8 } },
+      props: { discipline: "architecture", formSchedule: { kind, template: builtinFormTemplate(kind), textSizeMm: 1.5 } },
     },
     { type: "create_sheet", sheetId: SHEET, number: "G-980", name: "BCF 3.0 TOPICS", discipline: "general", group: "General", sortOrder: 980, titleBlock: "ansi_b_mutinybim" },
     {

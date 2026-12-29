@@ -127,3 +127,10 @@ describe("a roof above a plan's cut plane", () => {
     expect(inPack(() => pickAt(buildViewPickIndex(added, viewOf(added), index), { x: 6000, y: 4000 }, 50))).toEqual([]);
   });
 });
+
+it.each(["shed", "gable", "hip"])("preserves a 3/8 in 12 pitch on a %s roof", (form) => {
+  const spec = roof(2, form);
+  const low = { ...spec, values: { ...spec.values, "architecture.slope_rise": 0.375 / 12 } };
+  expect(texts(run([...LEVELS, low, plan()]))).toContain("0.375 in 12");
+  expect(texts(run([...LEVELS, spec, plan()]))).toContain("4 in 12");
+});

@@ -25,7 +25,7 @@ describe("Showcase C-135 road junction", () => {
   it.each(["imperial", "metric"] as const)("prints in %s with nothing overlapping", (units) => {
     const switched = showcaseInUnits(model, units);
     const svg = sceneToSvg(buildSheetSceneFor(switched, ROAD_JUNCTION_SHOWCASE.sheet, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
-    expect(svg).toContain("Mouth paving");
+    expect(svg).toContain("MOUTH PAVING");
     expect(svg).toContain(units === "imperial" ? "STA 1+20" : "STA 0+036.576");
     expect(sheetProof(switched, ROAD_JUNCTION_SHOWCASE.sheet).findings).toEqual([]);
   });

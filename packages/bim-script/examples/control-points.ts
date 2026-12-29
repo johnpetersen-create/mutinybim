@@ -135,9 +135,13 @@ export default defineScript({
     const list = controls.pointsList(ctx, { group, name: "Rooftop unit control points", omit: ["WIRING", "GRAPHIC", "NOTES"] }); // so both fit one sheet
     const drawing = documents.printedSize(ctx, schematic.viewId);
     const table = documents.printedSize(ctx, list.viewIds[0]!);
-    const sheet = documents.sheet(ctx, { number: "M-702", name: "ROOFTOP UNIT CONTROLS AND POINTS LIST", discipline: "mechanical" });
+    const sheet = documents.sheet(ctx, { number: "M-702", name: "ROOFTOP UNIT CONTROLS AND POINTS LIST", discipline: "mechanical",
+      ...(drawing.widthMm + table.widthMm + 10 > 760 ? { titleBlock: "iso_a0_mutinybim" as const } : {}) });
     documents.place(ctx, sheet, schematic.viewId, { x: units.mm(25 + drawing.widthMm / 2), y: units.mm(25 + drawing.heightMm / 2) });
     documents.place(ctx, sheet, list.viewIds[0]!, { x: units.mm(35 + drawing.widthMm + table.widthMm / 2), y: units.mm(25 + table.heightMm / 2) });
+
+    // Use the same measured viewport bounds as Arrange, including the project's lettering.
+    documents.packSheet(ctx, sheet, { gap: units.mm(10) });
 
     const report = controls.points(ctx);
     const points = report.points.filter((p) => p.group === group);

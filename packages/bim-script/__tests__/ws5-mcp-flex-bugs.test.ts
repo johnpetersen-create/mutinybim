@@ -369,7 +369,9 @@ describe("WS-5 (#209): 7 live MCP flex bugs + configurable code rules", () => {
       parameters: {},
       reads: { kinds: ["level", "room", "mep_system", "run_segment", "run_fitting", "part", "part_type", "service_catalog"] },
       run(ctx) {
-        ctx.report("dcw", plumbing.waterReport(ctx, "sys-dcw"));
+        // The raw calc runs repeat every basis line per value, which passes the 16 KB a script may report.
+        const { sizingRaw: _sizing, hydraulicsRaw: _hydraulics, ...summary } = plumbing.waterReport(ctx, "sys-dcw");
+        ctx.report("dcw", summary);
       },
     });
     const { output } = await execScript(model, script);

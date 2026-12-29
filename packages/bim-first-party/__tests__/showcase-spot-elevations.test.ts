@@ -40,8 +40,8 @@ describe("Showcase spot-elevation tie-in surface", () => {
 
   it("prints the spots and lists the spot-built surface on C-101", () => {
     const svg = sceneToSvg(buildSheetSceneFor(model, "sheet-c101", { projectName: "Showcase" })).replace(/\u00a0/g, " ");
-    expect(svg).toContain("West Lawn Tie-In (Spots)");
-    expect(svg).toContain("The west lawn tie-in TIN is built from");
+    expect(svg).toContain("WEST LAWN TIE-IN (SPOTS)");
+    expect(svg).toContain("THE WEST LAWN TIE-IN TIN IS BUILT FROM");
     for (const code of ["ME ", "FG ", "TC "]) expect(svg).toMatch(new RegExp(`>${code}-?\\d+\\.\\d\\d'<`));
   });
 

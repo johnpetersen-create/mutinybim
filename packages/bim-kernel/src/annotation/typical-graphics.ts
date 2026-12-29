@@ -1,3 +1,4 @@
+import { drawingCaps } from "./drawing-caps";
 import type { ViewGraphicsContext, ViewGraphicsRow } from "../layout/view-graphics-point";
 import { organizationOf } from "../organization/model";
 import { copyPoint } from "../organization/typicals";
@@ -71,7 +72,7 @@ export function typicalCopyOutlines(model: Pick<ModelState, "elements" | "connec
       { x: e.max.x + m, y: e.max.y + m },
       { x: e.min.x - m, y: e.max.y + m },
     ];
-    const label = `TYPICAL TO ${spec.label.toUpperCase()} ${spec.mark}`;
+    const label = `TYPICAL TO ${drawingCaps(spec.label)} ${spec.mark}`;
     for (const copy of spec.copies) {
       const outline = corners.map((c) => copyPoint(spec, copy, c));
       const at = { x: outline.reduce((s, p) => s + p.x, 0) / 4, y: outline.reduce((s, p) => s + p.y, 0) / 4 };
@@ -182,7 +183,7 @@ export function assemblyStubPrimitives(mark: AssemblyStubMark, toPaper: (p: Vec2
   const tip = toPaper(mark.tip);
   return [
     { kind: "line", a: toPaper(mark.at), b: tip, pen: "medium" },
-    { kind: "text", at: tip, text: mark.copy ? `${mark.label.toUpperCase()} TYP.` : mark.label.toUpperCase(), size: ASSEMBLY_STUB_TEXT_MM, anchor: "middle" },
+    { kind: "text", at: tip, text: mark.copy ? `${drawingCaps(mark.label)} TYP.` : drawingCaps(mark.label), size: ASSEMBLY_STUB_TEXT_MM, anchor: "middle" },
   ];
 }
 

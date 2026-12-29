@@ -1,3 +1,4 @@
+import { drawingCaps } from "../annotation/drawing-caps";
 import { withModelPacks, withModelStatePacks } from "../packs/scope";
 import { pushTo } from "../collections";
 import { displayUnit, fromSI, type DisplayProfile, type Measure, type UnitCode } from "@permitzip/bim-units";
@@ -205,7 +206,7 @@ export function evaluateScheduleV2(rows: RowSet, def: ScheduleDefinitionV2, unit
 
   for (let i = 0; i < rows.rowCount; i++) {
     for (const g of [...(starts.get(i) ?? [])].sort((a, b) => a.depth - b.depth)) {
-      if (def.groups[g.depth]?.header) push([g.label.toUpperCase()], "group", []);
+      if (def.groups[g.depth]?.header) push([drawingCaps(g.label)], "group", []);
     }
     const key = rows.rowKeys[i] ?? "";
     push(
@@ -237,7 +238,7 @@ export function evaluateScheduleV2(rows: RowSet, def: ScheduleDefinitionV2, unit
   if (rows.totals && rows.rowCount > 0) totalRow("GRAND TOTAL", rows.totals, "total");
 
   return {
-    title: def.name.toUpperCase(),
+    title: drawingCaps(def.name),
     headings: columns.map((c) => c.heading.trim()),
     rows: printed,
     elementIds: ids,
@@ -257,7 +258,7 @@ function rowsHaveChildren(rows: RowSet, expandId: string): boolean {
 /** A definition that can't build prints its problems instead of rows, so a broken schedule is never a blank box. */
 function problemTable(def: ScheduleDefinitionV2, messages: readonly string[]): ScheduleTable {
   return layoutScheduleTable(
-    { title: def.name.toUpperCase(), headings: ["THIS SCHEDULE CAN'T PRINT"], rows: messages.map((m) => [m]), elementIds: messages.map(() => []) },
+    { title: drawingCaps(def.name), headings: ["THIS SCHEDULE CAN'T PRINT"], rows: messages.map((m) => [m]), elementIds: messages.map(() => []) },
     { textSizeMm: def.display.textSizeMm },
   );
 }

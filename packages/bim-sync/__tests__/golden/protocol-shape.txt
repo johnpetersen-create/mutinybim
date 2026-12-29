@@ -31,6 +31,7 @@ disciplinesRegistry = disciplines:registry
 documentsAlignmentGuides = documents:alignment_guides
 documentsPrintBlackOnly = documents:print_black_only
 documentsPrintCapitals = documents:print_capitals
+documentsPrintCapitalsOptOut = documents:print_capitals_opt_out
 documentsSheetInlineImages = documents:sheet_inline_images
 documentsSheetMarkups = documents:sheet_markups
 documentsSheetPdf = documents:sheet_pdf
@@ -134,6 +135,7 @@ questionsThreads = questions:threads
 recordSchemaVersion = schema:record_version
 routingConnectInto = routing:connect_into
 routingConnectIntoPoints = routing:connect_into_points
+routingDragGrade = routing:drag_grade
 routingFittingFinish = routing:fitting_finish
 routingInsertPart = routing:insert_part
 routingPipePlanHeadings = routing:pipe_plan_headings
@@ -252,6 +254,7 @@ disciplines:registry
 documents:alignment_guides
 documents:print_black_only
 documents:print_capitals
+documents:print_capitals_opt_out
 documents:sheet_inline_images
 documents:sheet_markups
 documents:sheet_pdf
@@ -350,6 +353,7 @@ questions:forward_person
 questions:threads
 routing:connect_into
 routing:connect_into_points
+routing:drag_grade
 routing:fitting_finish
 routing:insert_part
 routing:pipe_plan_headings
@@ -451,6 +455,7 @@ disciplines:registry
 documents:alignment_guides
 documents:print_black_only
 documents:print_capitals
+documents:print_capitals_opt_out
 documents:sheet_inline_images
 documents:sheet_markups
 documents:sheet_pdf
@@ -553,6 +558,7 @@ questions:forward_person
 questions:threads
 routing:connect_into
 routing:connect_into_points
+routing:drag_grade
 routing:fitting_finish
 routing:insert_part
 routing:pipe_plan_headings

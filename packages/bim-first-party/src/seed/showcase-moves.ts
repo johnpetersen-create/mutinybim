@@ -138,6 +138,19 @@ export function showcaseMovesSheet(): readonly Command[] {
         place("showcase-moves-arm", "showcase-moves-arm-type", 13_050, 875, "ARM-A", 0, jointedArm),
         place("showcase-moves-peg", "showcase-moves-peg-type", 13_619, 1214, "PEG-A", 0,
           () => part("Arm stop", [{ plan: [-20, -20, 20, 20], z: [0, 960] }])),
+        // Two shoes turn at radii of 200 and 500 mm. The outer shoe sits 35 mm higher.
+        place("showcase-moves-stand", "showcase-moves-stand-type", 15_100, 250, "STAND-A", 0,
+          () => part("Turning stand", [
+            { plan: [190, -10, 210, 10], z: [100, 200], material: STEEL },
+            { plan: [490, -10, 510, 10], z: [135, 200], material: STEEL },
+            { plan: [180, -20, 520, 20], z: [200, 210], material: TIMBER },
+          ])),
+        place("showcase-moves-low", "showcase-moves-low-type", 15_100, 250, "LOW-A", 0,
+          () => part("Low support", [{ plan: [70, -20, 220, 210], z: [0, 100] }])),
+        place("showcase-moves-high", "showcase-moves-high-type", 15_100, 250, "HIGH-A", 0,
+          () => part("High support", [{ plan: [230, -20, 520, 460], z: [0, 135] }])),
+        place("showcase-moves-post", "showcase-moves-post-type", 15_350, 683, "POST-A", 0,
+          () => part("Stand stop", [{ plan: [-10, -10, 10, 10], z: [135, 240], material: STEEL }])),
       ] : []),
       place(`${door.meets}${tag}`, "showcase-moves-column-type", 14_350, y + 750, `COLUMN-${n}`, 0, column),
       place(`${lorry.partId}${tag}`, "showcase-moves-truck-type", 22_000 + end.x, y + end.y, `TRUCK-${n}`, -90 + end.deg, truck),
@@ -187,7 +200,7 @@ export function showcaseMovesSheet(): readonly Command[] {
       type: "create_text_note", itemId: "note-g451-moves", ownerId: sheetId, at: { x: 22, y: 230 }, width: 318, textSize: 2.8,
       paragraphs: [
         { runs: [{ text: "TRY IT", bold: true }] },
-        { runs: [{ text: "Run check-showcase-moves, move RAIL-A, COLUMN-A or PALLET-A1, then run it again. The upper row shows copies at the original contacts. Run check-joint-path for ARM-A, then check-driven-arm to replay its declared stick hitting PEG-A at 45 degrees." }] },
+        { runs: [{ text: "Run check-showcase-moves, then check-turn-supports. Beside DOOR-A, STAND-A turns on 100 and 135 mm supports and meets POST-A by 60 degrees. Run check-joint-path and check-driven-arm for ARM-A and PEG-A." }] },
         { runs: [{ text: "Or hop in: open the 3D view Hop in the forklift, start a walk, face FORKLIFT-A, press E and hold W. Moves stops it at the rail and the screen says what met what." }] },
         { runs: [{ text: "Moves reports the proven prefix, not a clearance guarantee. The script also reads parked PLAY-1 on G-441: its outer bound may exclude contact, never witness it." }] },
       ],

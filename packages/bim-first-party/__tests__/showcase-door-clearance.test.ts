@@ -78,6 +78,15 @@ describe("Showcase P-109: pipes and fixtures in front of doors", () => {
     expect(sink[0]!.message).toMatch(/Door P109-2: ".*P109-C2" is in its leaf swing and landing below the head/);
   });
 
+  it("warns on the rolling door's obstructed approach without implicating any game stands", () => {
+    const { shutter, cabinetInApproach } = DOOR_CLEARANCE_IDS;
+    expect(on(shutter)).toEqual([expect.objectContaining({
+      rule: DOOR_CLEARANCE_RULE, severity: "warning",
+      elementIds: expect.arrayContaining([shutter, cabinetInApproach]),
+      message: expect.stringContaining("rolling door approach"),
+    })]);
+  });
+
   // What the check finds in the rest of the Showcase on its first run: real items in door landings (two
   // disconnects hung in a doorway, a server rack, a table, vanity corners, a bollard). A ratchet: this list may only shrink
   // as the Showcase is fixed. A new entry is a new obstruction (or a regression in the rule).
@@ -136,10 +145,10 @@ describe("Showcase P-109: pipes and fixtures in front of doors", () => {
     expect(hits).toEqual([expect.objectContaining({ rule: EXTERIOR_DOOR_LANDING_RULE, message: expect.stringContaining('"Rebar P109-F1-X1" is in its') })]);
   });
 
-  it("draws both checked cabinets on the plan and tags them by mark", () => {
+  it("draws all three cabinets on the plan and tags them by mark", () => {
     const { scene } = buildViewScene(m, DOOR_CLEARANCE_VIEW);
     const texts = scene.primitives.flatMap((p) => (p.kind === "text" ? [p.text] : []));
-    for (const [id, mark] of [[DOOR_CLEARANCE_IDS.sinkBeside, "P109-C1"], [DOOR_CLEARANCE_IDS.sinkInSwing, "P109-C2"]] as const) {
+    for (const [id, mark] of [[DOOR_CLEARANCE_IDS.sinkBeside, "P109-C1"], [DOOR_CLEARANCE_IDS.sinkInSwing, "P109-C2"], [DOOR_CLEARANCE_IDS.cabinetInApproach, "P109-C3"]] as const) {
       // A part with a body, so the IFC export writes one and the check reads its height; no fixture schedule lists it.
       expect(m.elements[id]).toMatchObject({ kind: "part", mark, typeId: DOOR_CLEARANCE_CABINET_TYPE });
       expect(texts.some((t) => t.includes(mark))).toBe(true);

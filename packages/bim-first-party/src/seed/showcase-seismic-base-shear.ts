@@ -17,7 +17,7 @@ export const SEISMIC_NOTE = "note-s701-seismic-base-shear";
 const SITE = "Synthetic site value for the Showcase (use the project's hazard report)";
 const TABLE = (where: string) => `${where} (example value)`;
 
-/** The block's options: a 100 ft steel moment frame on a synthetic site, where the period limit (Eq. 12.8-3) sets Cs. */
+/** The block's options: a 100 ft steel moment frame on a synthetic site, where the period limit (Eq. 12.8-4) sets Cs. */
 export const SEISMIC_OPTIONS = {
   mark: "Synthetic 100 ft frame",
   sds_g: 1.0, sds_g_source: SITE,

@@ -43,7 +43,7 @@ export function showcaseSimilarSpacesSheet(): Command[] {
     ...sets.map((k): Command => ({ type: "set_element_values", elementIds: [...SIMILAR_SPACES_ASSEMBLY_ELEMENTS[k]], values: { "material.layer_set": SIMILAR_SPACES_LAYER_SETS[k].id } })),
     {
       type: "create_view", viewId: SIMILAR_SPACES_SHOWCASE_VIEW, name: "Rooms like 219A", viewType: "schedule",
-      props: { discipline: "architecture", formSchedule: { kind, elementId: SIMILAR_SPACES_SHOWCASE_QUERY, template: builtinFormTemplate(kind), textSizeMm: 1.8 } },
+      props: { discipline: "architecture", formSchedule: { kind, elementId: SIMILAR_SPACES_SHOWCASE_QUERY, template: builtinFormTemplate(kind), graphics: { textSizeMm: 1.45 } } },
     },
     { type: "create_sheet", sheetId: SHEET, number: "G-965", name: "ROOMS LIKE THIS ONE", discipline: "general", group: "General", sortOrder: 965, titleBlock: "ansi_b_mutinybim" },
     {
@@ -55,6 +55,6 @@ export function showcaseSimilarSpacesSheet(): Command[] {
         { runs: [{ text: "Only rooms made from their walls give exterior wall length, doors and wall assemblies. The last column lists the wall types, part types and open questions a room has that 219A hasn't. Room 219, which 219A sits inside, is left out. Run it with your own weights: building.similarSpaces (example similar-spaces)." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g965-similar-spaces", sheetId: SHEET, viewId: SIMILAR_SPACES_SHOWCASE_VIEW, center: { x: 176, y: 120 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g965-similar-spaces", sheetId: SHEET, viewId: SIMILAR_SPACES_SHOWCASE_VIEW, center: { x: 180, y: 120 }, title: "none" },
   ];
 }

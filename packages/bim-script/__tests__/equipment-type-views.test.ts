@@ -44,7 +44,7 @@ it("prints a saved part type on a live sheet without a level, equipment instance
   const picture = () => evaluateDiagram(model.elements, view, "imperial");
   expect(picture()?.items.some((i) => i.shape === "line")).toBe(false);
   const waiting = draw(model);
-  expect(waiting).toContain("Waiting");
+  expect(waiting).toContain("WAITING");
   setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
   // The authority can save the viewport before a client has loaded its mesh provider.
   const warm = output.batches.reduce(apply, saved);
@@ -56,7 +56,7 @@ it("prints a saved part type on a live sheet without a level, equipment instance
   expect(rendered?.items.filter((i) => i.shape === "line").length).toBeGreaterThanOrEqual(21);
   const svg = draw(model);
   expect(svg).not.toEqual(waiting);
-  for (const label of ["PLAN", "FRONT", "SIDE", "ISOMETRIC", "Cabinet"]) expect(svg).toContain(label);
+  for (const label of ["PLAN", "FRONT", "SIDE", "ISOMETRIC", "CABINET"]) expect(svg).toContain(label);
   const larger = apply(model, save(1600));
   expect(draw(larger)).not.toEqual(svg);
   expect(draw(model)).toEqual(svg);

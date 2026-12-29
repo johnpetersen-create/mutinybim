@@ -355,6 +355,32 @@ describe("power and switched lighting on the same plan", () => {
     expect(deriveCircuitGraphics(m, view(m), shownParts(m), SCALE)[0]?.joins).toEqual([["sw", "sw2"]]);
   });
 
+  it("uses the load protocol ahead of a controller description in the schedule and diagram", () => {
+    const m = keypadPlan("Programmable station", "lighting_control", "Scene selector");
+    for (const [id, protocol] of [["f1", "0-10v"], ["f3", "dali"]] as const) {
+      const part = m.elements[id];
+      if (part?.kind !== "part") throw new Error(id);
+      m.elements[id] = { ...part, values: { ...part.values, "electrical.control_type": protocol } };
+    }
+    const form = evaluateFormSchedule(m, { kind: "lighting_controls", template: builtinFormTemplate("lighting_controls") });
+    const diagram = lightingControlsDiagramGraph(m.elements, diagramHintsSchema.parse({}));
+    expect({
+      schedule: form.grid.rows.map(row => [row[4], row.at(-1)]),
+      diagram: diagram.roots.flatMap(r => r.children.map(z => z.lines[1]?.text)),
+    }).toEqual({
+      schedule: [["0-10V Dimming", "Continuous dimming"], ["DALI", "Continuous dimming"]],
+      diagram: ["0-10V DIM", "DALI"],
+    });
+  });
+
+  it("keeps a custom protocol when it is the only value on the leg", () => {
+    const m = keypadPlan("Programmable station", "lighting_control", "custom bus");
+    const form = evaluateFormSchedule(m, { kind: "lighting_controls", template: builtinFormTemplate("lighting_controls") });
+    expect(form.grid.rows[0]?.[4]).toBe("custom bus");
+    const diagram = lightingControlsDiagramGraph(m.elements, diagramHintsSchema.parse({}));
+    expect(diagram.roots[0]?.children[0]?.lines[1]?.text).toBe("CUSTOM BUS");
+  });
+
   it("does not promote a controlled receptacle, keypad without a protocol or access device", () => {
     for (const m of [keypadPlan("Controlled receptacle"), keypadPlan("Keypad", "", ""), keypadPlan("Keypad", "access_control")]) {
       const feed = deriveCircuitGraphics(m, view(m), shownParts(m), SCALE);
@@ -559,6 +585,55 @@ describe("lighting controls on a shared leg", () => {
         expect(label.atPaper.x).toBeGreaterThanOrEqual(words.max.x / scale);
         expect(prims).toContainEqual(expect.objectContaining({ kind: "text", text: "g2", at: label.atPaper }));
       }
+    }
+  });
+});
+
+describe("explicit feeder paths", () => {
+  function distribution() {
+    const b = new Building();
+    b.place("mdp", "switchboard", { panel_name: "MDP" }, "MDP", { x: 0, y: 0 });
+    b.place("h1", "panel480", { panel_name: "H1" }, "H1", { x: 4000, y: 3000 });
+    b.ok({ type: "create_service_link", linkId: "f", sourceId: "mdp", positions: [1, 3, 5], members: [{ elementId: "h1" }], electrical: { ratingA: 225 } });
+    plan(b, { style: "orthogonal", homeRuns: true });
+    return b.head;
+  }
+
+  const pins = [{ x: 4000, y: 1500 }, { x: 0, y: 1500 }];
+  const hints = { f: { waypoints: { "h1|mdp": pins } } };
+  const paper = ({ x, y }: Vec2) => ({ x: x / SCALE, y: y / SCALE });
+
+  it("prints and picks the same pinned source-to-load path without a home run", () => {
+    const m = distribution();
+    const shown = shownParts(m);
+    const v = { ...view(m), props: { ...view(m).props, circuitGraphics: { style: "orthogonal" as const, hints } } };
+    const gs = deriveCircuitGraphics(m, v, shown, SCALE);
+    expect(gs).toHaveLength(1);
+    expect(gs[0]).toMatchObject({ key: "f", joins: [["mdp", "h1"]], homeRun: null, numbers: [] });
+    const [join] = circuitJoinsOnPaper(m, v, shown, SCALE, paper);
+    expect(join?.waypointsModel).toEqual([...pins].reverse());
+    expect(join?.points).toEqual(layoutCircuitGraphics(gs, paper)[0]!.lines[0]);
+    expect(join?.points).toEqual(expect.arrayContaining(pins.map(paper)));
+    for (const id of ["mdp", "h1"]) {
+      const visible = new Map(shown);
+      visible.delete(id);
+      expect(deriveCircuitGraphics(m, v, visible, SCALE)).toEqual([]);
+    }
+  });
+
+  it("leaves unrequested, reset, unrelated and disabled feeders off the plan", () => {
+    const m = distribution();
+    const settings: CircuitGraphicsProps[] = [
+      { style: "arcs" },
+      { style: "orthogonal", hints: { f: { waypoints: { "h1|mdp": [] } } } },
+      { style: "chamfered", hints: { f: { waypoints: { "h1|other": pins } } } },
+      { style: "orthogonal", showCircuits: false, homeRuns: true, hints },
+      { style: "numbers", hints },
+      { style: "off", hints },
+    ];
+    for (const circuitGraphics of settings) {
+      const v = { ...view(m), props: { ...view(m).props, circuitGraphics } };
+      expect(deriveCircuitGraphics(m, v, shownParts(m), SCALE)).toEqual([]);
     }
   });
 });

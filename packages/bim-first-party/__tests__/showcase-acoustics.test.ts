@@ -51,7 +51,7 @@ it("prints the treatment marks on A-107 without crowding other plans", () => {
 it("changes one mounted face and the printed schedule, preserving the shell, stock, neighbour and prior packet", () => {
   const before = stock(model);
   const page = sheet(model);
-  expect(page.match(/Assumed/g)).toHaveLength(4);
+  expect(page.match(/Assumed/gi)).toHaveLength(4);
   expect(before.faceArea).toEqual(measure("area", 5.04, "m2"));
   expect(body(model, first)).toMatchObject({ center: [0, 50, 600], size: [600, 50, 1200] });
   const moved = edit({ type: "set_parameters", id: first, scope: "instance", values: { ac_gap: 75 } });
@@ -60,7 +60,7 @@ it("changes one mounted face and the printed schedule, preserving the shell, sto
   expect(stock(moved).cuts).toEqual(before.cuts);
   expect(stock(moved).rows[0]).toMatchObject({ basis: "Not proven / no match", bands: null, mountId: "w-l2-wet" });
   expect(stock(moved).rows.slice(1)).toEqual(before.rows.slice(1));
-  expect(sheet(moved).match(/Assumed/g)).toHaveLength(3);
+  expect(sheet(moved).match(/Assumed/gi)).toHaveLength(3);
   expect(sheet(model)).toBe(page);
   expect(stock(JSON.parse(JSON.stringify(moved)))).toEqual(stock(moved));
   expect(stock(edit({ type: "set_parameters", id: first, scope: "instance", values: { ac_gap: 25 } }, moved))).toEqual(before);

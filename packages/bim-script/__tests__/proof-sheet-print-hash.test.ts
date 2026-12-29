@@ -68,9 +68,9 @@ describe("documents.proofSheet gives each sheet a print hash", () => {
       drafting.note(ctx, { view: "sheet-g", at: { x: units.mm(50), y: units.mm(200) }, width: units.mm(90), text: "Trip 30 mA" });
     });
     const before = await hashes(mixed.model);
-    const caps = await run(mixed.model, (ctx) => documents.setPrintCapitals(ctx, true));
-    expect((await hashes(caps.model))["G-001"]).not.toBe(before["G-001"]);
-    const reset = await run(caps.model, (ctx) => documents.setPrintCapitals(ctx, false));
+    const typed = await run(mixed.model, (ctx) => documents.setPrintCapitals(ctx, false));
+    expect((await hashes(typed.model))["G-001"]).not.toBe(before["G-001"]);
+    const reset = await run(typed.model, (ctx) => documents.setPrintCapitals(ctx, true));
     expect(await hashes(reset.model)).toEqual(before);
   });
 

@@ -28,7 +28,7 @@ function capacityCells(c: UnitModeCapacity | null): [string, string] {
   return [c.atRating ? mbh(c.atRating) : "", c.outside ? `${c.source}. ${c.outside.charAt(0).toUpperCase()}${c.outside.slice(1)}` : c.source];
 }
 
-const MODE_COLUMNS = [150, 58, 100, 62, 62, 338];
+const MODE_COLUMNS = [142, 58, 90, 62, 62, 356];
 const SETTING_COLUMNS = [178, 78, 62, 160];
 const LEFT = SETTING_COLUMNS.reduce((a, b) => a + b, 0);
 const RIGHT_X = LEFT + 20;

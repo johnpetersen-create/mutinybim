@@ -1,4 +1,4 @@
-import { connectorFit, levelElevationOf, partConnector, partHosting, planHeadingDeg, worldConnector, type ConnectorFacing, type ModelState, type PartHosting, type PartHostingMode, type PartInstance, type PartTypeElement, type RouteEndpoint } from "@permitzip/bim-kernel";
+import { connectorFit, levelElevationOf, partConnector, partHosting, planHeadingDeg, resolvedPartSolids, worldConnector, type ConnectorFacing, type ModelState, type PartHosting, type PartHostingMode, type PartInstance, type PartTypeElement, type RouteEndpoint } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -106,6 +106,86 @@ function placementRead(model: ModelState, part: PartInstance): PartPlacementRead
 /** `parts.placement`: where a placed part stands, its base height above its level included. */
 export function partPlacement(ctx: ScriptContext, partId: string): PartPlacementRead {
   return onWorking(ctx, "parts.placement", (model) => placementRead(model, placedPart(model, partId, "parts.placement").part));
+}
+
+/** One resolved solid feature of a placed part in its local frame (`parts.solids`). */
+export interface PartSolidRead {
+  readonly id: string;
+  readonly name: string;
+  readonly material?: string;
+  readonly assessed: boolean;
+  readonly reason?: string;
+  readonly length?: Measure;
+  readonly width?: Measure;
+  readonly thickness?: Measure;
+  readonly size?: { readonly x: Measure; readonly y: Measure; readonly z: Measure };
+  readonly center?: { readonly x: Measure; readonly y: Measure; readonly z: Measure };
+  readonly faceAreaM2?: number;
+  readonly volumeM3?: number;
+}
+
+/** Pairwise interior overlap between two assessed axis-aligned solids in the same part's local frame. */
+export interface PartSolidOverlapRead {
+  readonly a: string;
+  readonly b: string;
+  readonly overlap: { readonly x: Measure; readonly y: Measure; readonly z: Measure };
+}
+
+/** Grouped area and volume totals across assessed rectangular solids sharing one thickness. */
+export interface PartSolidThicknessTotalRead {
+  readonly thickness: Measure;
+  readonly count: number;
+  readonly areaM2: number;
+  readonly volumeM3: number;
+}
+
+/** Geometry-backed solid breakdown of a placed part in its local frame (`parts.solids`). */
+export interface PartSolidsRead {
+  readonly partId: string;
+  readonly typeId: string;
+  readonly mark: string;
+  readonly rotationDeg: number;
+  readonly solids: readonly PartSolidRead[];
+  readonly unassessed: readonly PartSolidRead[];
+  readonly overlaps: readonly PartSolidOverlapRead[];
+  readonly byThickness: readonly PartSolidThicknessTotalRead[];
+  readonly envelope: { readonly x: Measure; readonly y: Measure; readonly z: Measure } | null;
+}
+
+/**
+ * `parts.solids`: exact local-frame dimensions of a placed part's resolved
+ * rectangular join solids (never copied from stored parameters or conservative
+ * bounds), pairwise interior overlaps, and grouped stock-area totals by
+ * thickness. Invariant under world rotation.
+ */
+export function partSolids(ctx: ScriptContext, partId: string): PartSolidsRead {
+  return onWorking(ctx, "parts.solids", (model) => {
+    const { part, type } = placedPart(model, partId, "parts.solids");
+    const r = resolvedPartSolids(type.definition, part.values);
+    const mapSolid = (s: (typeof r.solids)[number]): PartSolidRead => ({
+      id: s.id,
+      name: s.name,
+      ...(s.material ? { material: s.material } : {}),
+      assessed: s.assessed,
+      ...(s.reason ? { reason: s.reason } : {}),
+      ...(s.dimensionsMm ? { length: mmOf(s.dimensionsMm[0]), width: mmOf(s.dimensionsMm[1]), thickness: mmOf(s.dimensionsMm[2]) } : {}),
+      ...(s.sizeMm ? { size: { x: mmOf(s.sizeMm[0]), y: mmOf(s.sizeMm[1]), z: mmOf(s.sizeMm[2]) } } : {}),
+      ...(s.centerMm ? { center: { x: mmOf(s.centerMm[0]), y: mmOf(s.centerMm[1]), z: mmOf(s.centerMm[2]) } } : {}),
+      ...(s.faceAreaM2 !== undefined ? { faceAreaM2: s.faceAreaM2 } : {}),
+      ...(s.volumeM3 !== undefined ? { volumeM3: s.volumeM3 } : {}),
+    });
+    return {
+      partId: part.id,
+      typeId: part.typeId,
+      mark: part.mark,
+      rotationDeg: part.rotationDeg,
+      solids: r.solids.map(mapSolid),
+      unassessed: r.unassessed.map(mapSolid),
+      overlaps: r.overlaps.map((o) => ({ a: o.a, b: o.b, overlap: { x: mmOf(o.overlapMm[0]), y: mmOf(o.overlapMm[1]), z: mmOf(o.overlapMm[2]) } })),
+      byThickness: r.byThickness.map((g) => ({ thickness: mmOf(g.thicknessMm), count: g.count, areaM2: g.areaM2, volumeM3: g.volumeM3 })),
+      envelope: r.envelopeMm ? { x: mmOf(r.envelopeMm.size[0]), y: mmOf(r.envelopeMm.size[1]), z: mmOf(r.envelopeMm.size[2]) } : null,
+    };
+  });
 }
 
 /** What a part type mounts on, as `parts.hosting` reads it. */

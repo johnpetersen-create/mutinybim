@@ -1,5 +1,6 @@
 /** @jest-environment node */
 import { mkdtemp, rm } from "node:fs/promises";
+import { crc32 } from "node:zlib";
 import os from "node:os";
 import path from "node:path";
 import { decideMergePartFrom, fetchMergesFrom, proposeMergeFrom, recordLandedFrom } from "@permitzip/bim-editor/contracts/bim/responsibilities/client";
@@ -261,4 +262,40 @@ test("a delegated landing keeps the legacy proposal author and records the actua
   const merged = await get();
   expect(merged).toMatchObject({ id, author: { id: author.id }, status: "merged" });
   expect(merged.events.at(-1)).toMatchObject({ kind: "merged", author: { id: owner.id } });
+});
+
+test("a picture larger than the form budget survives the hosted review route and reload", async () => {
+  // No engineering checks are needed to discuss an empty draft.
+  const owner = await signUp("Robin");
+  const made = await post("/models", { name: "Sample Hall", start: "blank" }, owner.cookie);
+  const projectId = made.headers.get("location")?.match(/\/m\/([a-z0-9-]+)/)?.[1];
+  if (!projectId) throw new Error("Missing model redirect");
+  const main = await owner.connect(projectId);
+  const created = await main.request({ type: "branch_create", name: "Upper floor" });
+  if (created.type !== "branch_saved") throw new Error("Missing branch");
+  const pulls = hostedPullRequests(projectId, owner.id, (url, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set("origin", origin);
+    headers.set("cookie", owner.cookie);
+    return fetch(new URL(String(url), origin), { ...init, headers });
+  });
+  const { id, version } = (await pulls.request({
+    action: "pullCreate", branchId: created.branch.branchId, title: "Review elevation", body: "",
+    draft: true, branchHead: 0, mainHead: 0, reviewerIds: [],
+  })).pull!;
+  // A real PNG with a large ancillary text chunk before IEND.
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=", "base64");
+  const chunk = Buffer.from("tEXtDescription\0" + "x".repeat(118_000));
+  const length = Buffer.alloc(4), check = Buffer.alloc(4);
+  length.writeUInt32BE(chunk.length - 4);
+  check.writeUInt32BE(crc32(chunk));
+  const dataUrl = "data:image/png;base64," + Buffer.concat([png.subarray(0, -12), length, chunk, check, png.subarray(-12)]).toString("base64");
+  const image = { alt: "Elevation", dataUrl };
+  const comment = { action: "pullComment" as const, id, version, body: "Check the elevation" };
+  await expect(pulls.request({ ...comment, body: " ".repeat(70_000) + comment.body })).rejects.toMatchObject({ status: 413 });
+  await pulls.request({ ...comment, image });
+  await stop();
+  await start();
+  const reloaded = (await pulls.request({ action: "pullGet", id })).pull!;
+  expect(reloaded.threads[0]?.comments[0]?.image).toEqual(image);
 });

@@ -19,7 +19,27 @@ function numericParam(params: Readonly<Record<string, number | string>> | undefi
   return null;
 }
 
-const fillReaders = new WeakMap<RuleContext, ReturnType<typeof conduitFillReader>>();
+type FillReader = ReturnType<typeof conduitFillReader>;
+const fillReaders = new WeakMap<RuleContext, FillReader>();
+
+// One assignment index and one result per visited span, shared by both rules
+// for this lint pass only. A reassignment creates a fresh context.
+function assignedConduit(ctx: RuleContext, segmentId: string) {
+  let read = fillReaders.get(ctx);
+  if (!read) {
+    const reader = conduitFillReader(ctx.model);
+    const results = new Map<string, ReturnType<FillReader>>();
+    read = (id) => {
+      const cached = results.get(id);
+      if (cached) return cached;
+      const result = reader(id);
+      results.set(id, result);
+      return result;
+    };
+    fillReaders.set(ctx, read);
+  }
+  return read(segmentId);
+}
 
 /**
  * Conduit and Type SER/SEU service-entrance cable lint rules:
@@ -29,6 +49,7 @@ const fillReaders = new WeakMap<RuleContext, ReturnType<typeof conduitFillReader
  * - `conduit-size-unlisted` (warning): flags conduit/SE cable segments using an
  *   unlisted trade size for their product type.
  * - `conduit-fill` (warning): overfilled or unverifiable assigned segments.
+ * - `conduit-ampacity-adjustment` (warning): review grouped conductors and neutral duty.
  */
 export const conduitRules: readonly RuleDef[] = [
   {
@@ -122,12 +143,7 @@ export const conduitRules: readonly RuleDef[] = [
     partialModelReadIssue: (_model, scope) => conduitFillReadIssue(scope),
     run(ctx, el) {
       if (el.kind !== "run_segment" || el.domain !== "conduit") return;
-      let read = fillReaders.get(ctx);
-      if (!read) {
-        read = conduitFillReader(ctx.model);
-        fillReaders.set(ctx, read);
-      }
-      const result = read(el.id);
+      const result = assignedConduit(ctx, el.id);
       // A spare, unassigned raceway has no claimed inventory. Its explicit
       // read still reports unverified rather than zero occupancy.
       if (!result.linkIds.length || result.status === "within_limit") return;
@@ -137,6 +153,31 @@ export const conduitRules: readonly RuleDef[] = [
       ctx.emit({
         rule: "conduit-fill", severity: "warning", elementIds: [el.id], dependencyIds: result.linkIds,
         at: runPointAt(ctx, el), message: clip(message),
+      });
+    },
+  },
+  {
+    id: "conduit-ampacity-adjustment",
+    version: 1,
+    pack: "electrical",
+    severity: "warning",
+    title: "Assigned conduit needs conductor adjustment or neutral review",
+    scope: "element",
+    kinds: ["run_segment"],
+    reads: ["service_link", "service_catalog", "determination"],
+    partialModelReadIssue: (_model, scope) => conduitFillReadIssue(scope),
+    run(ctx, el) {
+      if (el.kind !== "run_segment" || el.domain !== "conduit") return;
+      const result = assignedConduit(ctx, el.id);
+      const screen = result.adjustment;
+      // conduit-fill already flags incomplete assigned inventories.
+      if (screen.status === "unverified" || screen.factor === 1) return;
+      const summary = screen.status === "neutral_review"
+        ? `Review neutral duty (310.15(E)). Possible counts ${screen.minimumCount.currentCarrying} to ${screen.maximumCount.currentCarrying}.`
+        : `${screen.currentCarrying} current-carrying conductors at simultaneous use. Review ${Math.round(screen.factor * 100)}% adjustment.`;
+      ctx.emit({
+        rule: "conduit-ampacity-adjustment", severity: "warning", elementIds: [el.id], dependencyIds: result.linkIds,
+        at: runPointAt(ctx, el), message: clip(`${summary} ${screen.cite.text}. Check exceptions, ambient and terminals.`),
       });
     },
   },

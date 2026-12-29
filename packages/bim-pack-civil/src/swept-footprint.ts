@@ -16,13 +16,23 @@ function area(poly: ValuedPt[]): number {
   return Math.abs(twiceArea) / 2;
 }
 
-/** Require coverage to both bumpers. Only the span between axles contributes
- * to breakover. The separate approach and departure tests remain sampled. */
-export function footprintRise(
+export interface OverhangProbe {
+  /** Actual angle envelope and a conservative affine lower envelope in body coordinates. */
+  readonly actual: (x: number, y: number) => number;
+  readonly lower: (x: number, y: number) => number;
+}
+interface EndMargin { readonly lower: number; readonly actual: number; readonly at: Vec2 | null }
+interface FootprintReport { readonly rise: number; readonly front: EndMargin; readonly rear: EndMargin }
+
+/** Require coverage to both bumpers. Breakover between axles uses the bilinear
+ * support plane. For enabled ends, check clipped faces against each angle
+ * envelope and retain a real strike witness (never turn a bound into a strike). */
+export function footprintCoverage(
   terrain: NonNullable<ReturnType<typeof gradingSurfaceQuery>>,
   rear: Vec2, heading: number, length: number, edge: number, rearEnd: number, frontEnd: number,
   support: (p: Vec2) => number,
-): number | null | "ambiguous_surface" {
+  ends: { readonly front?: OverhangProbe; readonly rear?: OverhangProbe } = {},
+): FootprintReport | null | "ambiguous_surface" {
   const c = Math.cos(heading), s = Math.sin(heading);
   const local = (x: number, y: number) => ({
     x: (x - rear.x) * c + (y - rear.y) * s, y: (y - rear.y) * c - (x - rear.x) * s,
@@ -35,6 +45,8 @@ export function footprintRise(
   const triangle = (t: Face) => makePlanTri(local(t.ax, t.ay), local(t.bx, t.by), local(t.cx, t.cy));
   const height = (t: Face, p: Vec2) => t.az + (p.x - t.ax) * t.riseX + (p.y - t.ay) * t.riseY;
   let peak = 0;
+  let front: EndMargin = { lower: Infinity, actual: Infinity, at: null };
+  let rearMargin: EndMargin = { lower: Infinity, actual: Infinity, at: null };
   let incomplete = false;
   for (const [lo, hi] of [[0, length], [-rearEnd, 0], [length, length + frontEnd]] as const) {
     if (hi <= lo) continue;
@@ -73,7 +85,26 @@ export function footprintRise(
         correction = (total - covered) - add;
         covered = total;
       }
-      if (lo !== 0) continue;
+      if (lo !== 0) {
+        const nose = lo === length;
+        const probe = nose ? ends.front : ends.rear;
+        if (probe) {
+          let margin = nose ? front : rearMargin;
+          // A linear lower envelope minus a TIN face is affine, so vertices
+          // of the clipped face bound the whole positive-area polygon.
+          for (const v of clipped) {
+            const at = world(v.x, v.y), z = height(t, at);
+            const lower = probe.lower(v.x, v.y) - z;
+            const actual = probe.actual(v.x, v.y) - z;
+            if (Number.isNaN(lower) || Number.isNaN(actual)) return null;
+            margin = { lower: Math.min(margin.lower, lower),
+              actual: Math.min(margin.actual, actual),
+              at: actual < margin.actual ? at : margin.at };
+          }
+          if (nose) front = margin; else rearMargin = margin;
+        }
+        continue;
+      }
       const rise = (x: number, y: number) => {
         const p = world(x, y);
         return height(t, p) - support(p);
@@ -98,5 +129,15 @@ export function footprintRise(
     const perimeter = 2 * (hi - lo + 2 * edge);
     if (!Number.isFinite(covered) || Math.abs((hi - lo) * 2 * edge - covered) > perimeter * LENGTH_EPS_MM) incomplete = true;
   }
-  return !incomplete && Number.isFinite(peak) ? peak : null;
+  return !incomplete && Number.isFinite(peak) ? { rise: peak, front, rear: rearMargin } : null;
+}
+
+/** Existing breakover-only proof surface. Coverage extends through both bumpers. */
+export function footprintRise(
+  terrain: NonNullable<ReturnType<typeof gradingSurfaceQuery>>,
+  rear: Vec2, heading: number, length: number, edge: number, rearEnd: number, frontEnd: number,
+  support: (p: Vec2) => number,
+): number | null | "ambiguous_surface" {
+  const result = footprintCoverage(terrain, rear, heading, length, edge, rearEnd, frontEnd, support);
+  return result === null || result === "ambiguous_surface" ? result : result.rise;
 }

@@ -5,7 +5,10 @@ import { DEFAULT_SETTINGS, asElementId, asRevision, type BranchRef } from '@perm
 import type { PullRequestAction, PullRequestResult, PullRequestView } from '@permitzip/bim-sync'
 import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost } from '../src/host/local'
+import { readReviewFile } from '../src/editor/pull-requests/read-review-file'
 import { PullRequestDesk, type DeskProps } from '../src/editor/pull-requests/PullRequestDesk'
+
+jest.mock('../src/editor/pull-requests/read-review-file', () => ({ readReviewFile: jest.fn() }))
 
 // Radix measures its form checkboxes. jsdom has no layout observer.
 beforeAll(() => {
@@ -320,4 +323,28 @@ it('says nothing about left records when there are none', async () => {
   fireEvent.click(await screen.findByTestId('pr-row-4'))
   expect(await screen.findByTestId('pr-merge-status')).toBeVisible()
   expect(screen.queryByTestId('pr-not-deleted')).toBeNull()
+})
+
+it('pastes, captions, removes and sends picture evidence on a threaded reply', async () => {
+  const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII='
+  const read = jest.mocked(readReviewFile).mockResolvedValue(dataUrl)
+  try {
+    const request = mount(() => ({ ...result, pull }), { focusRecordId: pull.id })
+    fireEvent.click(await screen.findByTestId('pr-reply'))
+    fill('reply-body', '**Check** lintel')
+    const file = new File(['picture'], 'detail.png', { type: 'image/png' })
+    fireEvent.paste(screen.getByTestId('pr-reply-body'), { clipboardData: { files: [file] } })
+    expect(await screen.findByLabelText('Describe the picture')).toBeVisible()
+    expect(screen.getByTestId('pr-reply-submit')).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove picture' }))
+    expect(screen.queryByLabelText('Describe the picture')).toBeNull()
+    const form = screen.getByTestId('pr-reply-body').closest('form')!
+    fireEvent.change(form.querySelector('input[type=file]')!, { target: { files: [file] } })
+    fireEvent.change(await screen.findByLabelText('Describe the picture'), { target: { value: ' Door detail ' } })
+    click('reply-submit')
+    await waitFor(() => expect(request).toHaveBeenCalledWith({
+      action: 'pullComment', id: pull.id, version: pull.version, threadId: 'thread-secret',
+      body: '**Check** lintel', image: { dataUrl, alt: 'Door detail' },
+    }))
+  } finally { read.mockReset() }
 })

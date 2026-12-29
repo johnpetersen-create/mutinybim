@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
-import { buildSheetSceneFor, sceneToSvg, sheetProof, type ModelState } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, sceneToSvg, sheetProof, type ModelState } from "@permitzip/bim-kernel";
 import { evaluateStreetReferences } from "@permitzip/bim-pack-civil";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import { STREET_REFERENCE } from "../src/seed/showcase-street-reference";
@@ -17,7 +17,7 @@ describe("Showcase C-114 streets around the site", () => {
 
   it("prints the street names, the credit and the table with nothing overlapping", () => {
     const svg = sceneToSvg(buildSheetSceneFor(model, "sheet-c114", { projectName: "Showcase" }));
-    for (const text of ["SHOWCASE AVENUE", "way/9003", "Sample streets, made up for the Showcase, Apache-2.0, 2026-12-01. Reference only, not surveyed."]) expect(svg).toContain(`>${text}<`);
+    for (const text of ["SHOWCASE AVENUE", "way/9003", "Sample streets, made up for the Showcase, Apache-2.0, 2026-12-01. Reference only, not surveyed."]) expect(svg).toContain(drawingCaps(`>${text}<`));
     expect(sheetProof(model, "sheet-c114").findings).toEqual([]);
   });
 });

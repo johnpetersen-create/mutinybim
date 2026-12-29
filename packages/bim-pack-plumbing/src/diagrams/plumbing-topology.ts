@@ -1,4 +1,4 @@
-import { loadPointLoad, runEndOf, heightText, resolveConnectors, runHeightMm, slopeText, loadOf, runNeighbours, linksOf, partNode, type RunGraphNode, segmentLength3, elementsOfKind, slopeInPerFt, pipeDims, nominalSizeText, systemRules, partLabelOf, drainSystemKinds, paramValue, resolveFitting } from "@permitzip/bim-kernel";
+import { drawingCaps, loadPointLoad, runEndOf, heightText, resolveConnectors, runHeightMm, slopeText, loadOf, runNeighbours, linksOf, partNode, type RunGraphNode, segmentLength3, elementsOfKind, slopeInPerFt, pipeDims, nominalSizeText, systemRules, partLabelOf, drainSystemKinds, paramValue, resolveFitting } from "@permitzip/bim-kernel";
 import { isDeclaredVentThroughRoof } from "../checks/venting";
 import { gasNetwork, pressureLabel, type GasRegulator, type RegulatorRole } from "../routing/pipe/gas-zones";
 import { GAS_FUEL_LABEL, type GasFuel } from "../routing/pipe/gas-fuel";
@@ -76,6 +76,8 @@ export interface PlumbingNodeMeta {
   readonly connectorServices?: readonly string[];
   readonly gasRegulator?: GasRegulatorMeta;
   readonly gasSource?: GasSourceMeta;
+  /** Numbers of the named stacks this fixture's pipe runs through (riser-stacks.ts). */
+  readonly stackNumbers?: readonly string[];
 }
 
 const NODE_META = new WeakMap<DiagramNode, PlumbingNodeMeta>();
@@ -623,8 +625,8 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
   /** A device's name and lines; a gas regulator is named by its role and mark, with its outlet pressure and the input it serves. */
   const deviceLabel = (id: string, name: string, bold: boolean): { name: string; lines: DiagramNode["lines"] } => {
     const g = gas?.regulators.find((r) => r.elementId === id);
-    if (!g) return { name, lines: [{ text: name.toUpperCase(), ...(bold ? { bold } : {}) }] };
-    return { name: g.label, lines: [{ text: g.label.toUpperCase(), bold: true }, { text: `${pressureLabel(g.outletInWc).toUpperCase()}, ${mbhText(g.loadMbh)}` }] };
+    if (!g) return { name, lines: [{ text: drawingCaps(name), ...(bold ? { bold } : {}) }] };
+    return { name: g.label, lines: [{ text: drawingCaps(g.label), bold: true }, { text: `${drawingCaps(pressureLabel(g.outletInWc))}, ${mbhText(g.loadMbh)}` }] };
   };
 
   const edgeOf = (piece: Piece): DiagramEdge => {
@@ -705,7 +707,7 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
     if ((run?.kind !== "run_segment" && run?.kind !== "run_fitting") || run.systemId === system.id) return null;
     const other = elements[run.systemId];
     if (other?.kind !== "mep_system") return null;
-    return drainSystemKinds().has(other.systemKind) ? "TO DRAIN" : `TO ${other.name.toUpperCase()}`;
+    return drainSystemKinds().has(other.systemKind) ? "TO DRAIN" : `TO ${drawingCaps(other.name)}`;
   };
 
   const terminalOfPart = (n: Node, piece: Piece): DiagramNode => {
@@ -724,7 +726,7 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
       own = Math.round(load * 100) / 100;
     }
     const appliance = gas?.appliances.find((a) => a.elementId === partId);
-    const lines = [{ text: name.toUpperCase(), bold: true }, ...(appliance ? [{ text: mbhText(appliance.mbh) }] : own > 0 && unit ? [{ text: `${own.toLocaleString("en-US")} ${unit}` }] : [])];
+    const lines = [{ text: drawingCaps(name), bold: true }, ...(appliance ? [{ text: mbhText(appliance.mbh) }] : own > 0 && unit ? [{ text: `${own.toLocaleString("en-US")} ${unit}` }] : [])];
     const at = part?.kind === "part" ? { x: part.position.x, y: part.position.y, z: runHeightMm(elements, part.levelId, part.offsetMm ?? 0) } : undefined;
     const meta = part?.kind === "part" ? metaFromPart(elements, part, kind) : undefined;
     return node(uniqueId(partId), partId, "terminal", name, lines, part?.kind === "part" ? part.levelId : null, at, feed, [], meta);
@@ -898,7 +900,7 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
       ...metaFromPart(elements, rootEl, kind),
       ...(gasSourceMeta ? { gasSource: gasSourceMeta } : {}),
     };
-    head = node(uniqueId(rootEl.id), rootEl.id, "source", name, [{ text: name.toUpperCase(), bold: true }, { text: system.name.toUpperCase() }, ...gasTotalLine], rootEl.levelId, { x: rootEl.position.x, y: rootEl.position.y, z: runHeightMm(elements, rootEl.levelId, rootEl.offsetMm ?? 0) }, undefined, main, rootMeta);
+    head = node(uniqueId(rootEl.id), rootEl.id, "source", name, [{ text: drawingCaps(name), bold: true }, { text: drawingCaps(system.name) }, ...gasTotalLine], rootEl.levelId, { x: rootEl.position.x, y: rootEl.position.y, z: runHeightMm(elements, rootEl.levelId, rootEl.offsetMm ?? 0) }, undefined, main, rootMeta);
   } else {
     const entryEnd = rootEl.kind === "run_segment" ? rootEntry(elements, rootEl, kind === "vent") : null;
     const main = line(root, null, entryEnd);
@@ -907,7 +909,7 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
     const word = !open ? (drain ? "NO OUTFALL CONNECTED" : "NO SOURCE CONNECTED") : drain ? (kind === "storm" ? "TO STORM" : "TO SEWER") : kind === "vent" ? "THRU ROOF" : "SERVICE";
     const at = rootEl.kind === "run_segment" && entryEnd ? abs3(elements, rootEl.levelId, rootEl[entryEnd]) : rootEl.kind === "run_fitting" ? abs3(elements, rootEl.levelId, rootEl.position) : undefined;
     const levelId = rootEl.kind === "run_segment" || rootEl.kind === "run_fitting" ? rootEl.levelId : null;
-    head = node(uniqueId(`root:${system.id}`), rootEl.id, "source", word, [{ text: system.name.toUpperCase(), bold: true }, { text: word }, ...gasTotalLine], levelId, at, undefined, main, gasSourceMeta ? { gasSource: gasSourceMeta } : undefined);
+    head = node(uniqueId(`root:${system.id}`), rootEl.id, "source", word, [{ text: drawingCaps(system.name), bold: true }, { text: word }, ...gasTotalLine], levelId, at, undefined, main, gasSourceMeta ? { gasSource: gasSourceMeta } : undefined);
   }
 
   const pipes: DiagramPipe[] = [];

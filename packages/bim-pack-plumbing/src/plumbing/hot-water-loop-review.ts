@@ -68,7 +68,7 @@ export interface HotWaterLoopReview {
 
 const NOT_CHECKED = [
   "Loop flow, pipe size, heat loss and pump head. plumbing.sizeSystem works those out for the return.",
-  "Balance between return branches. A balancing valve is stored as a ball valve, so it can't be told apart.",
+  "Balance between return branches and balancing valve settings.",
   "Pump controls, timers and heat tape.",
   "Water inside fixtures, hoses and valves.",
   "Water temperature at the outlets, and scald protection.",
@@ -95,8 +95,18 @@ function onward(elements: Elements, node: string): string[] {
   const part = elements[partId];
   const type = part?.kind === "part" ? elements[part.typeId] : undefined;
   if (part?.kind !== "part" || type?.kind !== "part_type" || isWaterHeaterPart(elements, part, type.definition)) return [];
-  return resolveConnectors(type.definition, part.values)
-    .filter((c) => c.id !== connector && c.domain === "pipe" && (c.systemKind === HOT || c.systemKind === RETURN) && part.links?.[c.id] !== undefined)
+  const ports = resolveConnectors(type.definition, part.values).filter((c) => c.domain === "pipe");
+  const here = ports.find((c) => c.id === connector);
+  // A two-port check can discharge into the heater's cold feed. Do not cross
+  // between services through a mixing valve, or follow a check backwards.
+  if (here?.systemKind === COLD) return [];
+  if (ports.length === 2 && here?.systemKind === RETURN && here.flowDirection === "in" &&
+      type.definition.category === "pipe_accessory" && hasCheckValve(elements, part)) {
+    const out = ports.find((c) => c.systemKind === COLD && c.flowDirection === "out");
+    if (out && part.links?.[out.id]) return [`${part.id}#${out.id}`];
+  }
+  return ports
+    .filter((c) => c.id !== connector && (c.systemKind === HOT || c.systemKind === RETURN) && part.links?.[c.id] !== undefined)
     .map((c) => `${part.id}#${c.id}`);
 }
 
@@ -175,10 +185,8 @@ function review(model: ModelState, input: unknown, scope?: PackReadScope): { rea
       const service = serviceOf(elements, el);
       return service === null || service === RETURN || service === COLD;
     }),
-    (node) => {
-      const el = elements[runNodeElementId(node)];
-      return !!el && (el.id === heater.id || serviceOf(elements, el) === COLD);
-    },
+    // A cold pipe is only a way back if it feeds this heater.
+    (node) => runNodeElementId(node) === heater.id,
   );
   const live = taps.filter((t) => toward.has(t.into));
   const dead = taps.filter((t) => !toward.has(t.into));

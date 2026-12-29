@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useReducer, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import type { SectionCut, ViewElement } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
@@ -49,9 +49,19 @@ export function SectionCutOverlay({ viewer, elevationMm, drawing, kind = 'sectio
 
   useEffect(() => viewer.onCameraChange(redraw), [viewer])
 
+  // The camera holds still while a line or grip is dragged, and moves again however the drag ends, even when this unmounts.
+  const dragging = handle !== null || farDrag !== null
+  useLayoutEffect(() => {
+    if (!dragging) return
+    viewer.setNavigationEnabled(false)
+    return () => viewer.setNavigationEnabled(true)
+  }, [dragging, viewer])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && drawing) {
+      if (e.key !== 'Escape') return
+      setFarDrag(null)
+      if (drawing) {
         setCut(null)
         setHandle(null)
         onCancel()
@@ -78,7 +88,6 @@ export function SectionCutOverlay({ viewer, elevationMm, drawing, kind = 'sectio
     const p = planAt(e)
     if (!p) return
     e.currentTarget.setPointerCapture(e.pointerId)
-    viewer.setNavigationEnabled(false)
     setError(null)
     setCut({ start: p, end: p, direction: 1, depthMm: 15 * FT })
     setHandle('new')
@@ -108,14 +117,12 @@ export function SectionCutOverlay({ viewer, elevationMm, drawing, kind = 'sectio
     if (farDrag) {
       const d = farDrag
       setFarDrag(null)
-      viewer.setNavigationEnabled(true)
       const before = sections.find((v) => v.id === d.viewId)?.props?.section?.depthMm
       if (onFarClip && before !== undefined && Math.abs(before - d.depthMm) > 1) setError(onFarClip(d.viewId, Math.round(d.depthMm)))
       return
     }
     if (!handle) return
     setHandle(null)
-    viewer.setNavigationEnabled(true)
     if (cut && Math.hypot(cut.end.x - cut.start.x, cut.end.y - cut.start.y) < MIN_CUT_MM) {
       setCut(null)
       setError('Drag a longer line, at least 1 ft.')
@@ -125,7 +132,6 @@ export function SectionCutOverlay({ viewer, elevationMm, drawing, kind = 'sectio
   const grab = (h: Handle) => (e: React.PointerEvent) => {
     e.stopPropagation()
     ref.current?.setPointerCapture(e.pointerId)
-    viewer.setNavigationEnabled(false)
     setHandle(h)
   }
 
@@ -186,7 +192,6 @@ export function SectionCutOverlay({ viewer, elevationMm, drawing, kind = 'sectio
                     if (e.button !== 0) return
                     e.stopPropagation()
                     ref.current?.setPointerCapture(e.pointerId)
-                    viewer.setNavigationEnabled(false)
                     setFarDrag({ viewId: view.id, depthMm })
                   }}
                 >

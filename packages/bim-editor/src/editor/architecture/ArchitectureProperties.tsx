@@ -17,6 +17,7 @@ import { MaterialFinishPanel } from './MaterialFinishPanel'
 import { instanceRatingField } from './type-fields'
 import { doorFlipCommand } from './tools/door-flips'
 import { typeDescription } from './tools/tool-types'
+import { WallRecessField } from './WallRecessField'
 import { WallBaseField, WallTopField } from './WallTopField'
 import { LeafSizeField } from './LeafSizeField'
 import { OpeningSillField } from './OpeningSillField'
@@ -142,6 +143,7 @@ export function ArchitectureProperties({ model, selectedIds, submit, editBlocked
       </Field>
       {el.kind === 'wall' ? <WallTopField key={`top-${el.id}`} model={model} el={el} submit={submit} editBlocked={editBlocked} notify={notify} tiesStored={tiesStored} surfacesStored={surfacesStored} /> : null}
       {el.kind === 'wall' ? <WallBaseField key={`base-${el.id}`} model={model} el={el} submit={submit} editBlocked={editBlocked} notify={notify} surfacesStored={surfacesStored} /> : null}
+      {el.kind === 'wall' ? <WallRecessField key={`recesses-${model.modelId}-${el.id}`} model={model} wall={el} submit={submit} editBlocked={editBlocked} notify={notify} /> : null}
       {el.kind === 'ceiling' ? <CeilingThicknessField key={`thick-${el.id}`} model={model} el={el} submit={submit} editBlocked={editBlocked} notify={notify} /> : null}
       <MaterialField key={`mat-${el.id}`} model={model} el={el} what={what} submit={submit} editBlocked={editBlocked} notify={notify} />
       <FireRatingField key={el.id} model={model} el={el} type={ownType} what={what} submit={submit} editBlocked={editBlocked} notify={notify} />

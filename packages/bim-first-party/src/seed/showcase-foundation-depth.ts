@@ -120,7 +120,7 @@ export function showcaseFoundationDepthSheet(): readonly Command[] {
       ["calc-s618-depth", ids.review, "FOUNDATION DEPTH (SYNTHETIC)", "depths", 440, 24], ["calc-s618-insulated", ids.insulated, "IF THE FROST DEPTH WERE 3 FT: S629-F3 WITH INSULATION (SYNTHETIC)", "depths", 440, 358],
       ["calc-s618-anchorage", ids.review, "SILL BOLTS AND HOLD-DOWNS (SYNTHETIC)", "anchorage", 620, 116],
     ] as const).map(([itemId, subjectId, title, show, x, y]) => ({
-      type: "add_field_block", itemId, sheetId, at: { x, y }, textSize: 2,
+      type: "add_field_block", itemId, sheetId, at: { x, y }, textSize: 1.85,
       block: { template: "Foundation depth and sill bolts", subjectId, title, calc: { template: FOUNDATION_DEPTH_SHEET_ID, options: { show } } },
     } as Command)),
     {

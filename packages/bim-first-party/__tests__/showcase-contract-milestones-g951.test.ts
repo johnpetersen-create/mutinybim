@@ -34,7 +34,7 @@ describe("Showcase G-951: contract milestone evidence", () => {
     const printed = sceneToSvg(buildSheetSceneFor(m, CONTRACT_MILESTONES_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
     const lines = contractMilestoneLines(r);
     expect(lines.totals).toBe("3 milestones · 1 accepted evidence recorded · 1 documents missing · 1 rejected · 0 awaiting decision · 0 evidence changed");
-    for (const text of ["3 milestones", "ACCEPTED EVIDENCE RECORDED", "DOCUMENTS MISSING", "factory test report: missing", "REJECTED", "no invoice is created", "contract-milestones"]) expect(printed).toContain(text);
+    for (const text of ["3 milestones", "ACCEPTED EVIDENCE RECORDED", "DOCUMENTS MISSING", "factory test report: missing", "REJECTED", "no invoice is created", "contract-milestones"]) expect(printed).toContain(text.toUpperCase());
     expect(sheetProof(m, CONTRACT_MILESTONES_SHEET, { projectName: "Showcase" }).findings).toEqual([]);
   });
 });

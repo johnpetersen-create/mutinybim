@@ -162,7 +162,7 @@ export function showcaseWoodEngineeringSheets(model: ModelState): readonly Comma
   const show = { discipline: "structure", groupDisplay: { [WOOD_ENGINEERING_GROUP]: "show" as const, [SERVICE_COORDINATION_GROUP]: "show" as const }, detailLevel: "medium" as const };
   const sheet = (sheetId: string, number: string, name: string, sortOrder: number): Command => ({ type: "create_sheet", sheetId, number, name, discipline: "structure", group: "Structural", sortOrder } as Command);
   const block = (itemId: string, sheetId: string, x: number, y: number, subjectId: string, title: string, template: string = WOOD_ENGINEERING_SHEET_ID, options?: object): Command =>
-    ({ type: "add_field_block", itemId, sheetId, at: { x, y }, textSize: 1.8, block: { template: title, subjectId, title, calc: { template, ...(options ? { options } : {}) } } } as Command);
+    ({ type: "add_field_block", itemId, sheetId, at: { x, y }, textSize: 1.55, block: { template: title, subjectId, title, calc: { template, ...(options ? { options } : {}) } } } as Command);
   const note = (itemId: string, ownerId: string, y: number, lines: readonly string[]): Command =>
     ({ type: "create_text_note", itemId, ownerId, at: { x: 24, y }, width: 330, textSize: 2.1, paragraphs: [{ runs: [{ text: "HOW TO READ THIS SHEET", bold: true }] }, ...lines.map((text) => ({ runs: [{ text }] }))] } as Command);
   const s = WOOD_ENGINEERING_SHEETS;

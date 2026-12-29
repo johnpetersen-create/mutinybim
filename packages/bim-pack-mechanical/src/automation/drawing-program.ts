@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { drawingCaps } from "@permitzip/bim-kernel";
 import { Drawing } from "./drawing-paper";
 import { simulateRtu } from "./sequence";
 import { refsOf } from "../sequence/checks";
@@ -80,7 +81,7 @@ export function drawModes(p: Drawing, { program, pages }: SequenceSheet) {
         p.text(x, y, `STEPS ${left.join(", ")} DO NOT FIT. SEE THE SEQUENCE SCHEDULE.`, 3.6, "left", COLUMN, true);
         break;
       }
-      p.text(x, y, `${n}   ${s.step.title.toUpperCase()}`, size * 1.1, "left", COLUMN, true);
+      p.text(x, y, `${n}   ${drawingCaps(s.step.title)}`, size * 1.1, "left", COLUMN, true);
       p.paragraph(x, y + size * 2.5, COLUMN, s.text, size, size * 1.8);
       y += next + Math.max(0, spare);
     }

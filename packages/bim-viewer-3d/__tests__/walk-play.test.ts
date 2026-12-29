@@ -8,6 +8,7 @@ import * as THREE from "three";
 import { asElementId, DEFAULT_SETTINGS, EffectGraph, EffectRun, elementsOfKind, exampleFoldingLeaves, executeCommand, partBodyPoses, setPartMeshProvider, withUpgradePolicy, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { MeshCache } from "@permitzip/bim-geometry";
 import { parts, units } from "@permitzip/bim-script";
+import walkWater from "../../bim-script/examples/walk-water";
 import playableParts from "../../bim-script/examples/playable-parts";
 import { madeBy } from "../../bim-script/__tests__/support/record-part";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
@@ -146,6 +147,40 @@ function linkOf(id: string) {
 }
 
 describe("a part used while walking", () => {
+  it("runs the example's tap for 20 seconds, survives a redraw and releases the stream on exit", async () => {
+    const [tap] = await madeBy(walkWater, ["example.timed-tap"]);
+    if (!tap) throw new Error("The example makes a tap");
+    const model = modelWith({ tap: { partType: tap, position: { x: 1000, y: -500 }, rotationDeg: 90 } });
+    const { play, walk, camera, tick, redrawWith } = walkIn(model, [1, 1.65, 1.8], [1, 1.01, 0.5]);
+    const stream = () => play.root.getObjectByName("walk-running-water");
+    tick(0.02);
+    expect(stream()).toBeUndefined();
+    expect(play.use(walk, camera)).toMatchObject({ state: 1 });
+    tick(0.6);
+    const water = stream();
+    if (!(water instanceof THREE.InstancedMesh)) throw new Error("The open valve should start running water");
+    expect(water.count).toBeLessThanOrEqual(192);
+    const at = new THREE.Vector3(0, 0, 996).applyMatrix4(water.matrix);
+    expect(at.x).toBeCloseTo(1);
+    expect(at.y).toBeCloseTo(0.996);
+    expect(at.z).toBeCloseTo(0.5);
+    const dispose = jest.spyOn(water, "dispose");
+    redrawWith({ ...model });
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(stream()).toBeDefined();
+    expect(stream()).not.toBe(water);
+    tick(19);
+    expect(stream()).toBeDefined();
+    tick(1.5);
+    expect(stream()).toBeUndefined();
+    expect(play.use(walk, camera)).toMatchObject({ state: 1 });
+    tick(0.6);
+    expect(stream()).toBeDefined();
+    play.stop();
+    expect(play.root.children).toHaveLength(0);
+    walk.stop();
+  });
+
   it.each([
     ["as drawn", {}],
     ["turned", { rotationDeg: 37 }],

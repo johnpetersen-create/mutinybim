@@ -734,6 +734,8 @@ export class ModelSession {
     readonly facing: RunPoint | null
     delta: { x: number; y: number; z: number } | null
     reroute: boolean
+    /** Whether the last preview used a server that keeps the pipe's grade on a level pull. */
+    gradeSupport?: boolean
     /** An open end dragged onto another run's side: that run (release taps into it). */
     connectTo: string | null
     readonly label: string
@@ -2853,27 +2855,39 @@ export class ModelSession {
       this.clearRoutePreview()
       return `Dragging the ${d.label} (${snapDragHint(stepMm, strict)}). Release to save, Esc to cancel.`
     }
-    const cmd = { type: 'drag_run' as const, elementId: d.id, delta: snapped.delta, ...(effectiveGrip ? { grip: effectiveGrip } : {}) }
+    // Projecting a plan pull onto a pitched axis gives it an incidental Z.
+    // Leave the fall to the same command used by scripts and the drag limit.
+    const features = this.serverFeatures()
+    let gradeSupport: boolean | undefined
+    const previewDrag = <T>(run: () => T): T => features ? kernel.withUpgradePolicy((key) => {
+      const supported = features.includes(key)
+      if (key === kernel.ROUTING_DRAG_GRADE_FEATURE) gradeSupport = supported
+      return supported
+    }, run) : run()
+    let delta = snapped.delta
+    if ((!features || features.includes(kernel.ROUTING_DRAG_GRADE_FEATURE)) && !exact && raw.z === 0 && d.kind === 'end' && effectiveGrip && draggedEl?.kind === 'run_segment' &&
+        draggedEl.domain === 'pipe' && !draggedEl.flex && kernel.isPitchedOrLevel(draggedEl)) delta = { ...delta, z: 0 }
+    const cmd = { type: 'drag_run' as const, elementId: d.id, delta, ...(effectiveGrip ? { grip: effectiveGrip } : {}) }
     // Evaluate live geometric drag preview with strictProvenance relaxed so the user sees the preview
     // and gets the EOR Provenance Override Dialog on release instead of silent drag cancellation.
     const pv = this.previewViewOf(view)
     const preservesVertical = (result: ReturnType<typeof kernel.executeCommand>) =>
       result.ok && (draggedEl?.kind !== 'run_segment' || isSegmentStillVertical(draggedEl, result.model.elements[d.id]))
-    let res = kernel.executeCommand(pv, cmd)
-    let delta = snapped.delta
+    let res = previewDrag(() => kernel.executeCommand(pv, cmd))
     let rerouted = false
     let rerouteRefusal: string | null = null
     let stopped: { message: string; canFlip: boolean } | null = null
     if ((!res.ok || !preservesVertical(res)) && !strict) {
-      const flipped = kernel.executeCommand(pv, { ...cmd, reroute: true })
+      const flipped = previewDrag(() => kernel.executeCommand(pv, { ...cmd, reroute: true }))
       if (flipped.ok && preservesVertical(flipped)) {
         res = flipped
         rerouted = true
       } else if (!flipped.ok) rerouteRefusal = flipped.error.message
     }
     if (!res.ok || !preservesVertical(res)) {
-      const limit = kernel.dragLimit(pv, cmd)
-      const at = limit.accepted && limit.binding ? kernel.executeCommand(pv, { ...cmd, delta: limit.accepted }) : null
+      const limit = previewDrag(() => kernel.dragLimit(pv, cmd))
+      const accepted = limit.accepted
+      const at = accepted && limit.binding ? previewDrag(() => kernel.executeCommand(pv, { ...cmd, delta: accepted })) : null
       if (at?.ok && preservesVertical(at) && limit.accepted && limit.binding) {
         res = at
         delta = limit.accepted
@@ -2889,6 +2903,7 @@ export class ModelSession {
     d.delta = delta
     d.effectiveGrip = effectiveGrip
     d.reroute = rerouted
+    d.gradeSupport = delta.z === 0 ? gradeSupport : undefined
     d.connectTo = null
     // An open end pulled onto another run's side (including a vertical riser): release taps a tee into it.
     const onto = d.kind === 'end' && effectiveGrip ? sideUnderEnd(res.model, d.id, effectiveGrip) : null
@@ -2992,7 +3007,12 @@ export class ModelSession {
     if (!(lengthMm > 0)) return 'Type a length longer than zero, like 12\'6" or 12.5.'
     const len = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z)
     const k = (lengthMm - len) * (d.grip === 'end' ? 1 : -1)
-    return this.previewRunDragBy({ x: d.axis.x * k, y: d.axis.y * k, z: d.axis.z * k }, true, false, true)
+    // A typed length supplies no independent elevation. The axis gives
+    // the plan shift, but rounding its fall to tenths can flatten a drain.
+    const features = this.serverFeatures()
+    const atGrade = el.domain === 'pipe' && !el.flex && el.start.z !== el.end.z && this.kernel?.isPitchedOrLevel(el) &&
+      (!features || features.includes(this.kernel.ROUTING_DRAG_GRADE_FEATURE))
+    return this.previewRunDragBy({ x: d.axis.x * k, y: d.axis.y * k, z: atGrade ? 0 : d.axis.z * k }, true, false, true)
   }
 
   endRunDrag(commit: boolean): string | null {
@@ -3010,6 +3030,9 @@ export class ModelSession {
       const onto = this.view?.elements[d.connectTo]
       const cmd = this.view && onto?.kind === 'run_segment' ? connectEndToSideCommand(this.view, d.id, commitGrip, onto, newElementId('run')) : null
       return this.submit(cmd ?? { type: 'stretch_to_side', from: { elementId: d.id, port: commitGrip }, onto: d.connectTo, idPrefix: newElementId('run') })
+    }
+    if (d.gradeSupport !== undefined && this.kernel && d.gradeSupport !== this.serverFeatures()?.includes(this.kernel.ROUTING_DRAG_GRADE_FEATURE)) {
+      return 'The model server changed how it handles pipe slopes. Drag the end again to check the new height before saving.'
     }
     return this.submit({ type: 'drag_run', elementId: d.id, delta: d.delta, ...(commitGrip ? { grip: commitGrip } : {}), ...(d.reroute ? { reroute: true } : {}) })
   }
@@ -5827,7 +5850,13 @@ export class ModelSession {
         return { ok: false, message: `Someone changed this since your edit, so undo would overwrite their work. Nothing was undone.` }
       }
       const prior = entry.before[id] ?? null
-      items.push({ elementId: id, before: prior ? kernel.toDocumentRecord(prior) : null, expectedVersion: current.version })
+      const record = prior ? kernel.toDocumentRecord(prior) : null
+      // Restoring null deletes, so stop when there was an element but no record of it can be made.
+      if (prior && !record) {
+        this.documentUndoStack.pop()
+        return { ok: false, message: "This can't be put back exactly as it was, so nothing was undone. Change it back by hand." }
+      }
+      items.push({ elementId: id, before: record, expectedVersion: current.version })
     }
     const refusal = this.submitCommand({ type: 'restore_document_elements', items })
     if (refusal) return { ok: false, message: refusal }
@@ -5865,6 +5894,10 @@ export class ModelSession {
         return { ok: false, message: `Someone changed this since your undo, so redo would overwrite their work. Nothing was redone.` }
       }
       const record = kernel.toDocumentRecord(after)
+      if (!record) {
+        this.documentRedoStack.pop()
+        return { ok: false, message: "This can't be put back exactly as it was, so nothing was redone. Make the change again by hand." }
+      }
       items.push({ elementId: id, before: record, expectedVersion: current.version })
     }
     const refusal = this.submitCommand({ type: 'restore_document_elements', items })

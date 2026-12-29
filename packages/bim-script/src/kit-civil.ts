@@ -1,5 +1,5 @@
 import { isReadonlyArray, optionPieces, type Command, type PackCommand, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
-import { massingFitReadInput, readMassingFit, type MassingFit, type MassingFitSpec } from "./kit-massing";
+import { compareMassing, massingCompareReadInput, massingFitReadInput, readMassingFit, type CompareMassingSpec, type MassingComparison, type MassingFit, type MassingFitSpec } from "./kit-massing";
 import { type RunResult } from "@permitzip/bim-calc";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -1940,6 +1940,50 @@ export const civil = {
       title: options.title ?? "MASSING FIT",
       caption: `Massing fit, ${input.groupId} on ${parcelId}`,
       options: { ...flat, parcelId, ...(input.targetGrossMm2 !== undefined ? { targetGrossMm2: input.targetGrossMm2 } : {}) },
+      ...(options.id !== undefined ? { id: options.id } : {}),
+      ...(options.textSize !== undefined ? { textSize: options.textSize } : {}),
+    });
+  },
+
+  /**
+   * Massing options side by side: one to six options on one parcel, each the slabs in a group of its own (what
+   * `building.stackFloors` writes), in one read and one table. Each row is the option's own `civil.massingFit` against
+   * the same parcel, setback zone and controls, on the same model revision: gross floor area, storeys, height, lot
+   * coverage (footprint over the parcel's area), pass or fail in the envelope and the worst breach (the one furthest
+   * over its own limit). Units and cost come from `cost.proForma` on each option's group when you pass `proForma` with
+   * your own assumptions; otherwise, or when the option has no modelled units or priced floor area, they read "not
+   * available" with the reason, never zero. There is no ranking and no score. Writes nothing.
+   */
+  compareMassing(ctx: ScriptContext, parcelId: string, spec: CompareMassingSpec): MassingComparison {
+    return compareMassing(ctx, parcelId, spec, "civil.compareMassing");
+  },
+
+  /**
+   * Places the massing comparison on a sheet as one live table (`civil.massing_compare` calculation block): a row per
+   * option with gross area, storeys, height, lot coverage, pass or fail and the worst breach, then every breach and
+   * every open check. The block stores the parcel, the groups and the stated controls, never the figures, so an edit to
+   * any option's slabs, the parcel or its setback zone, or an undo, shows the next time the sheet draws or prints.
+   * Units and cost read "not available" on a sheet: pro forma assumptions are a script's own and are not stored there.
+   * Returns the block's id.
+   */
+  placeMassingComparison(
+    ctx: ScriptContext,
+    sheet: string,
+    at: { readonly x: Measure; readonly y: Measure },
+    parcelId: string,
+    spec: Omit<CompareMassingSpec, "proForma">,
+    options: { readonly id?: string; readonly title?: string; readonly textSize?: Measure } = {},
+  ): string {
+    assertKnownOptions(options, YIELD_BLOCK_OPTIONS, "civil.placeMassingComparison");
+    if (spec && typeof spec === "object" && "proForma" in spec) throw new ScriptRunError("civil.placeMassingComparison: a sheet doesn't store pro forma assumptions. Leave proForma out; read units and cost with civil.compareMassing.");
+    const input = massingCompareReadInput(ctx, parcelId, spec, "civil.placeMassingComparison");
+    const flat = yieldSheetOptions({ parcelId, display: input.display, controls: input.controls ?? {}, floorToFloor: {}, ...(input.buildableZoneId !== undefined ? { buildableZoneId: input.buildableZoneId } : {}) });
+    const groups = Object.fromEntries(input.groupIds.map((g, i) => [`group${i + 1}`, g]));
+    return documents.placeCalcBlock(ctx, sheet, "civil.massing_compare", at, {
+      subjectId: parcelId,
+      title: options.title ?? "MASSING OPTIONS COMPARED",
+      caption: `Massing options compared on ${parcelId}`,
+      options: { ...flat, ...groups, ...(input.targetGrossMm2 !== undefined ? { targetGrossMm2: input.targetGrossMm2 } : {}) },
       ...(options.id !== undefined ? { id: options.id } : {}),
       ...(options.textSize !== undefined ? { textSize: options.textSize } : {}),
     });

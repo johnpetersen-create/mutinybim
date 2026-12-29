@@ -1,3 +1,4 @@
+import { drawingCaps } from "../annotation/drawing-caps";
 import { emForCapHeight, textWidth } from "../annotation/text-layout";
 import type { SpecSheetTableSpec } from "../blocks/table-spec";
 import type { RenderedBlock } from "../blocks/types";
@@ -122,7 +123,8 @@ function wrapLines(text: string, maxWidthMm: number, capHeightMm: number, bold: 
   const clean = text.trim();
   if (!clean) return [""];
   const limit = Math.max(MIN_COLUMN_WIDTH_MM, maxWidthMm);
-  if (measureMm(clean, capHeightMm, bold) <= limit) return [clean];
+  // A paragraph keeps the line breaks its author typed. A heading (the bold text) stays on one row when it fits.
+  if (measureMm(clean, capHeightMm, bold) <= limit) return bold ? [clean] : clean.split(/\r?\n/).map((line) => line.trim());
 
   const out: string[] = [];
   for (const rawLine of clean.split(/\r?\n/)) {
@@ -214,7 +216,7 @@ export function layoutSpecSheet(spec: SpecSheetTableSpec, opts: SpecSheetLayoutO
   // Step 1: wrap every section heading and paragraph into deterministic vertical flow atoms.
   const atoms: FlowAtom[] = [];
   for (const [sIdx, section] of spec.sections.entries()) {
-    const headerLabel = section.code ? `${section.code.trim()} — ${section.heading.trim().toUpperCase()}` : section.heading.trim().toUpperCase();
+    const headerLabel = section.code ? `${section.code.trim()} — ${drawingCaps(section.heading.trim())}` : drawingCaps(section.heading.trim());
     const headerLines = wrapLines(headerLabel, columnWidthMm, headingSizeMm, true);
     const wrappedParagraphs = section.paragraphs.map((p) => wrapLines(p, columnWidthMm, textSizeMm, false));
     const firstParaLineH = wrappedParagraphs[0]?.length ? lineLeadMm : 0;
@@ -357,7 +359,7 @@ export function layoutSpecSheet(spec: SpecSheetTableSpec, opts: SpecSheetLayoutO
   }));
 
   return {
-    title: spec.title.trim().toUpperCase(),
+    title: drawingCaps(spec.title.trim()),
     columns,
     widthMm: Math.round(widthMm * 100) / 100,
     heightMm: Math.round(heightMm * 100) / 100,
@@ -501,7 +503,7 @@ export function renderSpecSheetItems(
 
 /** Deterministic text snapshot for `RenderedBlock` hashing and freeze-at-issue snapshots. */
 export function renderSpecSheetBlock(spec: SpecSheetTableSpec): RenderedBlock {
-  const out: string[] = [spec.title.trim().toUpperCase()];
+  const out: string[] = [drawingCaps(spec.title.trim())];
   for (const section of spec.sections) {
     const heading = section.code ? `${section.code.trim()} — ${section.heading.trim()}` : section.heading.trim();
     out.push("", heading);

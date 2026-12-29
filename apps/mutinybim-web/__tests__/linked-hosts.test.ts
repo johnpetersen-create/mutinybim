@@ -25,6 +25,7 @@ import { createApp, type App } from "../src/app";
 import { HOSTED_PROJECT_ID } from "../src/assistant-tools";
 import type { WebConfig } from "../src/config";
 import { readLinkKeys, type LinkKeys } from "../src/linked-hosts";
+import { linkedScriptCheck } from "../src/linked-script-check";
 
 const PROJECT = "11111111-2222-4333-8444-555555555555";
 const VIEW_PROJECT = "66666666-7777-4888-8999-000000000000";
@@ -46,6 +47,7 @@ interface FakeHost {
   readonly revoked: string[];
   listStatus: number;
   refreshStatus: number;
+  toolFailure?: { status: number; message: string; once?: boolean };
   tokenExchanges: number;
   subject: string | null;
   accessToken: string;
@@ -78,6 +80,7 @@ async function startHost(): Promise<FakeHost> {
     for (const tool of ["bim_model_summary", "bim_run_script", "bim_apply_output"]) {
       server.registerTool(tool, { inputSchema: { project_id: z.string(), model_id: z.string(), label: z.string().optional() }, annotations: {} }, record(tool) as never);
     }
+    server.registerTool("bim_check_output", { inputSchema: { project_id: z.string(), model_id: z.string(), script: z.looseObject({}) } }, record("bim_check_output"));
     return server;
   };
   const server: Server = createServer((req, res) => {
@@ -116,6 +119,11 @@ async function startHost(): Promise<FakeHost> {
       }
       if (url.pathname === "/linked/mcp") {
         if (req.headers.authorization !== `Bearer ${host.accessToken}`) return json(res, 401, { error: "invalid_token" });
+        if (host.toolFailure && raw.includes('"tools/call"')) {
+          const failure = host.toolFailure;
+          if (failure.once) delete host.toolFailure;
+          return json(res, failure.status, { error: failure.message });
+        }
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
         const mcp = toolServer(req.headers);
         res.on("close", () => {
@@ -231,7 +239,7 @@ function pkce(): { verifier: string; challenge: string } {
   return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
 }
 
-async function assistant(cookie: string, elicit: (() => "accept" | "decline") | null): Promise<Client> {
+async function assistant(cookie: string, elicit: ((message: string) => "accept" | "decline") | null): Promise<Client> {
   const registered = (await (await fetch(`${base}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: "Test Assistant", redirect_uris: [ASSISTANT_REDIRECT], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"] }) })).json()) as { client_id: string };
   const { verifier, challenge } = pkce();
   const resource = `${base}/mcp`;
@@ -241,8 +249,8 @@ async function assistant(cookie: string, elicit: (() => "accept" | "decline") | 
   const tokens = (await (await fetch(`${base}/oauth/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: ASSISTANT_REDIRECT, client_id: registered.client_id, code_verifier: verifier, resource }).toString() })).json()) as { access_token: string };
   const client = new Client({ name: "test-assistant", version: "1.0.0" }, elicit ? { capabilities: { elicitation: {} } } : {});
   if (elicit) {
-    client.setRequestHandler(ElicitRequestSchema, async () => {
-      if (elicit() === "accept") return { action: "accept", content: { approve: true } };
+    client.setRequestHandler(ElicitRequestSchema, async (request) => {
+      if (elicit(request.params.message) === "accept") return { action: "accept", content: { approve: true } };
       // A person reading the box: a no at once would count as the box never being shown, and go to the approvals page.
       await new Promise((r) => setTimeout(r, 1_700));
       return { action: "decline" };
@@ -372,6 +380,41 @@ test("a connection returned for another source account does not replace a proven
   expect(await app!.db.linkedModelsOf(user!.id, "example")).toEqual(aliases);
 });
 
+test("a tool outage mentioning 401 keeps the connection and the same linked model id", async () => {
+  await start();
+  const cookie = await signInWithHost();
+  const user = await app!.db.userByEmail("pat@example.com");
+  const [linked] = await app!.db.linkedModelsOf(user!.id, "example");
+  const client = await assistant(cookie, null);
+  const call = () => client.callTool({ name: "bim_model_summary", arguments: { model_id: linked!.alias_id } });
+  const before = host.accessToken;
+  try {
+    host.toolFailure = { status: 502, message: "Report 2401 could not be rendered" };
+    expect(textOf(await call())).toContain("host_unavailable");
+    expect(host.accessToken).toBe(before);
+    expect(await app!.db.linkedGrant(user!.id, "example")).toMatchObject({ state: "ok" });
+    delete host.toolFailure;
+    expect(textOf(await call())).toContain(linked!.alias_id);
+  } finally { await client.close(); }
+});
+
+test("a tool HTTP 401 refreshes once even when the response just says expired", async () => {
+  await start();
+  const cookie = await signInWithHost();
+  const user = await app!.db.userByEmail("pat@example.com");
+  const [linked] = await app!.db.linkedModelsOf(user!.id, "example");
+  const client = await assistant(cookie, null);
+  const before = host.accessToken;
+  try {
+    host.toolFailure = { status: 401, message: "expired", once: true };
+    const result = await client.callTool({ name: "bim_model_summary", arguments: { model_id: linked!.alias_id } });
+    expect(result.isError).not.toBe(true);
+    expect(textOf(result)).toContain(linked!.alias_id);
+    expect(host.accessToken).not.toBe(before);
+    expect(host.calls).toHaveLength(1);
+  } finally { await client.close(); }
+});
+
 test("a refreshed pass for another source account does not reach a linked model", async () => {
   await start();
   const cookie = await signInWithHost();
@@ -396,6 +439,77 @@ test("a source that omits its optional subject still works from the same signed-
   expect(await page("/models", cookie)).toContain("9901 Sample Warehouse");
 });
 
+test("a linked check stops when the host lacks a function from this reference, without hiding ordinary warnings", async () => {
+  await start();
+  const cookie = await signInWithHost();
+  await page("/models", cookie);
+  const user = await app!.db.userByEmail("pat@example.com");
+  const row = (await app!.db.linkedModelsOf(user!.id, "example"))[0]!;
+  const model_id = `${row.alias_id}~sample`;
+  const client = await assistant(cookie, null);
+  const call = async (name: string, args: Record<string, unknown>) => z.looseObject({}).parse(JSON.parse(textOf(await client.callTool({ name, arguments: args }))));
+  try {
+    const topic = "routes.reviewPipeBody";
+    const { example } = z.looseObject({ example: z.string() }).parse(await call("bim_script_reference", { topic }));
+    const script = { source: example };
+    expect(example.split("\n")[6]).toContain(topic);
+    const local = await call("bim_check_output", { script });
+    expect(local).toMatchObject({ status: "ok", findings: [] });
+    expect(local.warnings).toBeUndefined();
+    expect(host.calls).toHaveLength(0);
+
+    const check = () => call("bim_check_output", { model_id, script });
+    const missing = (member: string) => ({
+      line: 7, rule: "kit", message: `Line 7 calls routes.${member}, but the kit's routes has no ${member}. Near: routes.pipe, routes.reviewSelection. bim_script_reference({ search: "routes" }) lists what it has.`,
+    });
+    const advice = { line: 2, rule: "reads", message: "Read fewer elements.", next: "Check the reads." };
+    const ok = { status: "ok", findings: [], script_id: "host-script", next: "Run it with bim_run_script." };
+    host.answer = { ...ok, warnings: [advice, missing("reviewPipeBody")] };
+    const blocked = await check();
+    expect(host.calls).toMatchObject([{ tool: "bim_check_output", args: { script, model_id: `${row.remote_model_id}~sample` } }]);
+    expect(blocked).toMatchObject({
+      status: "has_issues", model_id, script_id: "host-script", warnings: [advice],
+      findings: [{ line: 7, rule: "kit", code: "linked_kit_mismatch", name: topic, message: expect.stringContaining(topic) }],
+      next: expect.stringContaining("bim_check_output"),
+    });
+    expect(JSON.stringify(blocked)).not.toMatch(/bim_run_script|bim_script_reference/);
+
+    const second = { line: 7, rule: "kit", message: "Line 7 calls units.mm, but the kit's units has no mm.", next: 'bim_script_reference({ search: "units" })' };
+    host.answer = { ...ok, warnings: [missing("reviewPipeBody"), second] };
+    const both = await check();
+    expect(both.findings).toMatchObject([{ name: topic }, { name: "units.mm" }]);
+    expect(both.warnings).toBeUndefined();
+    expect(JSON.stringify(both)).not.toMatch(/bim_run_script|bim_script_reference/);
+
+    const typo = { ...missing("reviewPipeBodY"), next: 'bim_script_reference({ search: "routes" })' };
+    const context = { line: 7, rule: "kit", message: "Line 7 calls routes.reviewSelection with no arguments where the script context belongs." };
+    for (const answer of [ok, { ...ok, warnings: [typo, missing("unknown"), context] }, { status: "refused", code: "forbidden", warnings: [missing("reviewPipeBody")] }]) {
+      host.answer = answer;
+      expect(await check()).toMatchObject(answer);
+    }
+  } finally {
+    await client.close();
+  }
+});
+
+test("a linked mismatch reaches text and structured clients without changing the host payload or a refusal", () => {
+  const warning = { line: 3, rule: "kit", message: "Line 3 calls building.wall, but the kit's building has no wall." };
+  const check = { status: "ok", findings: [], warnings: [warning], next: "Run it with bim_run_script." };
+  const structuredContent = { ...check, metadata: { source: "sample" } };
+  const content = [{ type: "text" as const, text: JSON.stringify(check) }];
+  const result = linkedScriptCheck({ content, structuredContent });
+  const finding = { code: "linked_kit_mismatch", line: 3, name: "building.wall" };
+  expect(result.structuredContent).toMatchObject({ status: "has_issues", findings: [finding], metadata: structuredContent.metadata });
+  expect(JSON.parse(textOf(result))).toMatchObject({ status: "has_issues", findings: [finding] });
+  expect(JSON.stringify(result)).not.toContain("bim_run_script");
+  expect(structuredContent).toMatchObject(check);
+  expect(linkedScriptCheck({ content: [], structuredContent }).structuredContent).toEqual(result.structuredContent);
+  const refused = { content, structuredContent: { status: "refused", code: "forbidden" } };
+  expect(linkedScriptCheck(refused)).toBe(refused);
+  const error = { isError: true, content, structuredContent };
+  expect(linkedScriptCheck(error)).toBe(error);
+});
+
 test("an assistant works on linked models through the host, in this app's ids; view-only and other families stay out", async () => {
   await start();
   const cookie = await signInWithHost();
@@ -408,7 +522,9 @@ test("an assistant works on linked models through the host, in this app's ids; v
 
   let answer: "accept" | "decline" = "accept";
   let asked = 0;
-  const client = await assistant(cookie, () => {
+  let prompt = "";
+  const client = await assistant(cookie, (message) => {
+    prompt = message;
     asked += 1;
     return answer;
   });
@@ -435,6 +551,8 @@ test("an assistant works on linked models through the host, in this app's ids; v
   answer = "accept";
   await client.callTool({ name: "bim_apply_output", arguments: { model_id: editable, ...APPLY } });
   expect(asked).toBe(2);
+  expect(prompt).toContain("9901 Sample Warehouse · Example · Main · preview revision 0");
+  expect(prompt).toContain("Assistant proposal · 1 addition");
   expect(host.calls.at(-1)).toMatchObject({ tool: "bim_apply_output", args: { model_id: "site-9901", project_id: PROJECT, label: "Add Level 2" } });
 
   await client.callTool({ name: "bim_enable_pack", arguments: { family: EDIT_FAMILY } });
@@ -442,6 +560,40 @@ test("an assistant works on linked models through the host, in this app's ids; v
   expect(textOf(family)).toContain("doesn't reach Example models from here");
   await client.close();
 }, 30_000);
+
+test("a linked edit names its host, working copy and preview revision before either approval action", async () => {
+  await start();
+  const cookie = await signInWithHost();
+  await page("/models", cookie);
+  const user = await app!.db.userByEmail("pat@example.com");
+  const editable = (await app!.db.linkedModelsOf(user!.id, "example")).find((r) => r.can_edit)!;
+  const client = await assistant(cookie, null);
+  try {
+    const modelId = `${editable.alias_id}~mep-review`;
+    const waiting = await client.callTool({ name: "bim_apply_output", arguments: { model_id: modelId, ...APPLY, base_revision: 7 } });
+    const id = textOf(waiting).match(/approvals\/([0-9a-f-]{36})/)?.[1];
+    expect(id).toBeDefined();
+    const detail = await page(`/approvals/${id}`, cookie);
+    for (const view of [await page("/approvals", cookie), detail]) {
+      expect(view).toContain("9901 Sample Warehouse · Example · working copy mep-review · preview revision 7");
+      expect(view).toContain("Add Level 2");
+      expect(view).toContain("Assistant proposal · 1 addition");
+      expect(view).toContain("Approve to apply this change to working copy mep-review.");
+      expect(view).not.toContain("edit 0");
+    }
+    expect(detail).not.toContain(`href="/m/${editable.alias_id}`);
+    expect(detail).toContain('href="/models">Find the linked project in My models</a>');
+    expect(detail).toMatch(/<details[^>]*><summary[^>]*>Technical request<\/summary>[\s\S]*output_hash[\s\S]*<\/details>/);
+    expect(detail).toContain("Decline to leave it unchanged.");
+    await post(`/approvals/${id}`, { decision: "decline" }, cookie);
+    const outcome = await page(`/approvals/${id}`, cookie);
+    expect(outcome).toContain("Declined");
+    expect(outcome).not.toContain("Approve to apply");
+    expect(host.calls.filter((c) => c.tool === "bim_apply_output")).toHaveLength(0);
+  } finally {
+    await client.close();
+  }
+});
 
 test.each(["current", "revoked", "legacy"])("after a linked call returns, approval checks the original grant and lands at most once (%s)", async mode => {
   await start();

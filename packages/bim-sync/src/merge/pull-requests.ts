@@ -1,6 +1,6 @@
 /** Wire contract for the model's own merge records. The host supplies identity,
  * effective permissions, checks and the exact reviewed revisions. */
-import type { ModelChange, ModelState, HistoryCommitSummary, MergeConflictSummary, PullRules, RecordNotDeleted } from "@permitzip/bim-kernel";
+import type { ReviewPicture, ModelChange, ModelState, HistoryCommitSummary, MergeConflictSummary, PullRules, RecordNotDeleted } from "@permitzip/bim-kernel";
 export type { PullRule, PullRules } from "@permitzip/bim-kernel";
 
 export interface PullPerson { id: string; name: string }
@@ -12,6 +12,7 @@ export interface PullAnchor {
 }
 export type PullReaction = "thumbs_up" | "heart" | "celebrate" | "eyes";
 export interface PullComment {
+  image?: ReviewPicture;
   reactions?: { kind: PullReaction; person: PullPerson }[];
   recipients?: PullPerson[];
   purpose?: "request_review" | "finding";
@@ -139,7 +140,7 @@ export type PullRequestAction =
   | { action: "pullCreate"; branchId: string; title: string; body: string; draft: boolean; reviewerIds: string[]; branchHead: number; mainHead: number }
   | (Versioned & { action: "pullEdit"; title?: string; body?: string; reviewerIds?: string[] })
   | (Versioned & { action: "pullTransition"; expected?: PullHeads; event: "ready" | "draft" | "close" | "reopen" | "refresh" })
-  | (Versioned & { action: "pullComment"; purpose?: "request_review" | "finding"; body: string; threadId?: string; anchor?: PullAnchor })
+  | (Versioned & { action: "pullComment"; image?: ReviewPicture; purpose?: "request_review" | "finding"; body: string; threadId?: string; anchor?: PullAnchor })
   | (Versioned & { action: "pullResolve"; threadId: string; resolved: boolean })
   | (Versioned & { action: "pullReview"; decision: "approved" | "changes_requested"; note?: string });
 export interface PullRequestPort {

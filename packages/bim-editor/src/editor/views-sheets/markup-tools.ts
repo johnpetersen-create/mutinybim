@@ -273,9 +273,6 @@ export const LIVE_STROKE_CHUNK_SIZE = 32
 
 const r2 = (v: number): number => Math.round(v * 100) / 100
 
-/** Minimum paper-mm distance squared between consecutive freehand stroke samples. */
-export const MIN_MARKUP_SAMPLE_MM_SQ = 0.45 * 0.45
-
 export interface LiveStrokeChunkUpdate {
   /** Zero-based index of the chunk `<path>` to update (if >= existing DOM paths, create a new `<path>`). */
   readonly chunkIndex: number

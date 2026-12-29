@@ -20,6 +20,7 @@ export interface ReferenceSource<Schema = z.ZodType, Command = PackCommandDef> {
   readonly partGeometry: { readonly standard: number; readonly extended: number; readonly feature: string };
   /** The code editions calculations have tables for, in words. */
   readonly calcCodeEditions: string;
+  readonly maxScriptSourceChars: number;
   /** The library's stored parameter shape, as JSON Schema. */
   readonly scriptParameterSchema: Json;
   readonly commandPoint: ExtensionPoint<Command>;
@@ -108,6 +109,7 @@ export async function buildLookupCatalog(source: ReferenceSource, firstParty: re
     maxMergeIntoChoices: source.maxMergeIntoChoices,
     partGeometry: source.partGeometry,
     calcCodeEditions: source.calcCodeEditions,
+    maxScriptSourceChars: source.maxScriptSourceChars,
     scriptParameterSchema: source.scriptParameterSchema,
     commandPoint: { id: source.commandPoint.id, version: source.commandPoint.version, label: source.commandPoint.label },
     kernelCommands: source.kernelCommands().map(({ type, schema }) => ({ type, schema: schemaOf(schema) })),

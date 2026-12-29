@@ -7,7 +7,7 @@
  * item's load change changes it and an unrelated edit or a no-op edit does not.
  */
 import { canonicalJson, fieldProviderRegistryBuilder, toDocumentRecord, type ModelState } from "../src";
-import { blockAffectedBy, blockFreshness, blockHashInput, fieldBlockTemplateProblem, LOAD_SUMMARY_TEMPLATE, LOAD_SUMMARY_TITLE, serviceOf, UNRESOLVED_TOKEN_TEXT } from "../src/blocks/render";
+import { renderLiveText, blockAffectedBy, blockFreshness, blockHashInput, fieldBlockTemplateProblem, LOAD_SUMMARY_TEMPLATE, LOAD_SUMMARY_TITLE, serviceOf, UNRESOLVED_TOKEN_TEXT } from "../src/blocks/render";
 import { fieldBlockTextBlock, renderFieldBlock } from "../src/blocks";
 import { blockFieldChoices } from "../src/blocks/fields";
 import type { DrawingItem } from "../src/documents";
@@ -113,10 +113,18 @@ describe("field blocks: fields registered later appear without a change here", (
     .addProvider({
       id: "test.service-totals",
       fields: [
+        { path: "reported_units", label: "Display units", classes: ["mep.electrical_equipment"], valueType: "text", writer: { kind: "none", reason: "Read from the model." }, group: "Loads", read: (_element, context) => context.unitSystem ?? "missing" },
         { path: "allocated_kva", label: "Allocated load", classes: ["mep.electrical_equipment"], valueType: "quantity", kind: "power_apparent", unit: "kVA", writer: { kind: "none", reason: "Added up from the estimates." }, group: "Loads", read: () => 1234.5 },
       ],
     })
     .build();
+
+  it.each(["imperial", "metric"] as const)("passes %s units to registered readers in field blocks and live text", (unitSystem) => {
+    const { head } = referenceBuilding();
+    const model = { ...head, settings: { ...head.settings, unitSystem } };
+    expect(renderFieldBlock(model, { template: "{service.reported_units}" }, { registry }).text).toBe(unitSystem);
+    expect(renderLiveText(model, { template: "{panel.reported_units}", refs: { panel: "mdp" as ElementId } }, { registry }).text).toBe(unitSystem);
+  });
 
   it("resolves a registry field on the service and offers it in the picker", () => {
     const b = referenceBuilding();

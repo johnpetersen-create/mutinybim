@@ -165,7 +165,7 @@ export function showcaseLateralSheet(): readonly Command[] {
     },
     {
       type: "add_field_block", itemId: "calc-s612-reactions", sheetId: LATERAL_SHOWCASE_SHEET, at: { x: 426, y: 24 }, textSize: 1.4,
-      block: { template: "Lateral system schedule", subjectId: ids.system, title: "LATERAL LOAD PATH: FOOTING REACTIONS, EQUILIBRIUM AND CAPACITY (NOT A DESIGN)", calc: { template: LATERAL_SHEET_ID, options: { show: "reactions" } } },
+      block: { graphics: { cellPaddingMm: 0.8 }, template: "Lateral system schedule", subjectId: ids.system, title: "LATERAL LOAD PATH: FOOTING REACTIONS, EQUILIBRIUM AND CAPACITY (NOT A DESIGN)", calc: { template: LATERAL_SHEET_ID, options: { show: "reactions" } } },
     },
     {
       type: "create_text_note", itemId: "note-s612-basis", ownerId: LATERAL_SHOWCASE_SHEET, at: { x: 585, y: 30 }, width: 190, textSize: 2.1,

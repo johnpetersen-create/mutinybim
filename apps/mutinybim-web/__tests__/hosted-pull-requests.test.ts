@@ -7,6 +7,7 @@ import { applyModelChange } from "@permitzip/bim-kernel";
 import { SyncClient, type PullRequestAction, type PullRequestResult } from "@permitzip/bim-sync";
 import { openDb } from "../src/db";
 import { mergeLogin, mergeRequest, type AgentMergeLogin } from "../src/hosted-merges";
+import { discussion, type PullData } from "../src/hosted-pull-requests";
 import { ModelStore } from "../src/models";
 
 test.each(["socket","review"])("the proposal, discussion, required reviewers and receipt share a single durable, authorized record via %s", async (surface) => {
@@ -93,17 +94,23 @@ test.each(["socket","review"])("the proposal, discussion, required reviewers and
     const anchor = { kind: "element" as const, id: "mezzanine", revision: 1, label: "Untrusted title" };
     await expect(send({ action: "pullComment", ...ref(), body: "Issue", anchor: { ...anchor, kind: "sheet" } }))
       .rejects.toMatchObject({ status: 400 });
-    pull = await mutate({ action: "pullComment", ...ref(), body: "Verify height", anchor }, reviewer);
+    const image = { alt: "Height above level", dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=" };
+    await expect(send({ action: "pullComment", ...ref(), body: "Remote", image: { ...image, dataUrl: "https://example.org/track" } })).rejects.toThrow();
+    pull = await mutate({ action: "pullComment", ...ref(), body: "Verify height", anchor, image }, reviewer);
+    expect(pull.threads[0]?.comments[0]?.image).toEqual(image);
+    expect(JSON.stringify(pull.events)).not.toContain(image.dataUrl);
+    expect(JSON.stringify(await send({ action: "pullList" }))).not.toContain(image.dataUrl);
+    await expect(send({ action: "pullComment", ...ref(), body: "Unknown reviewer", image }, stranger)).rejects.toMatchObject({ status: 404 });
     const threadId = pull.threads[0]!.id;
     expect(pull.threads[0]!.anchor?.label).toBe("mezzanine");
     const agent: AgentMergeLogin = { userId: reviewer.userId, actorId: "agent:" + reviewer.userId + ":run", actorName: "Reviewer",
       mayComment: true, current: async () => true };
-    const reply = { action: "pullComment", ...ref(), body: "Checked the datum", threadId };
+    const reply = { action: "pullComment", ...ref(), body: "Checked the datum", threadId, image };
     await expect(book.forAgent({ ...agent, current: async () => false }, reply)).rejects.toMatchObject({ status: 404 });
     await expect(book.forAgent({ ...agent, mayComment: false }, reply)).rejects.toMatchObject({ status: 403 });
     await expect(book.forAgent(agent, { action: "pullReview", ...ref(), decision: "approved" })).rejects.toMatchObject({ status: 403 });
     pull = (await book.forAgent(agent, reply)).pull!;
-    expect(pull.threads[0]!.comments[1]).toMatchObject({ author: { id: reviewer.userId }, agent: { id: agent.actorId } });
+    expect(pull.threads[0]!.comments[1]).toMatchObject({ author: { id: reviewer.userId }, agent: { id: agent.actorId }, image });
     pull = await mutate({ action: "pullReview", ...ref(), decision: "approved" });
     expect(await apply()).toMatchObject({ type: "merge_refused" });
     pull = await mutate({ action: "pullReview", ...ref(), decision: "changes_requested", note: "Add roof datum" }, reviewer);
@@ -163,6 +170,7 @@ test.each(["socket","review"])("the proposal, discussion, required reviewers and
     pull = await mutate({ action: "pullTransition", ...ref(), event: "refresh" });
     expect(pull.reviewers.every(r => r.state === "pending")).toBe(true);
     expect(pull.threads[0]?.anchor?.revision).toBe(1);
+    expect(pull.threads[0]?.comments[0]?.image).toEqual(image);
     pull = await mutate({ action: "pullReview", ...ref(), decision: "approved" }, reviewer);
     pull = await mutate({ action: "pullReview", ...ref(), decision: "approved" });
     expect(await apply()).toMatchObject({ type: "merge_refused" });
@@ -306,3 +314,19 @@ test.each(["main", "defaults"])("a revoked reviewer can be replaced on %s first,
     await rm(dir, { recursive: true, force: true });
   }
 }, 60_000);
+
+test("resolved threads and replies count toward the review picture budget, leaving text available", () => {
+  const author = { id: "author", name: "Robin" };
+  const picture = { id: "old", body: "Check elevation", author, createdAt: "", image: { alt: "Detail", dataUrl: "a".repeat(160_000) } };
+  const pull: PullData = {
+    id: "pull", number: 1, version: 1, title: "Review", body: "", author, state: "open", checks: null,
+    reviewerIds: [], events: [], threads: [
+      { id: "old", resolved: true, comments: Array.from({ length: 9 }, () => picture) },
+      { id: "open", resolved: false, comments: [picture] },
+    ],
+  };
+  const reply = { action: "pullComment" as const, id: pull.id, version: pull.version, threadId: "open", body: "Checked" };
+  const heads = { branchHead: 1, mainHead: 0 };
+  expect(() => discussion(pull, { author }, heads, { ...reply, image: picture.image })).toThrow("This review is full");
+  expect(discussion(pull, { author }, heads, reply).threads[1]?.comments).toHaveLength(2);
+});

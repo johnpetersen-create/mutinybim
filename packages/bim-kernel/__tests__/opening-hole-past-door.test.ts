@@ -279,3 +279,45 @@ describe("the hole a door or window cuts can reach past it", () => {
     expect(OPENING_VOID_ROW.voidOf(d, host, m.head.elements)?.profile[0]).toEqual({ x: 1535, y: 0 });
   });
 });
+
+describe("touching openings keep their exact dimensions", () => {
+  it("shares a jamb after converting inches independently, in either creation order", () => {
+    // Both jambs are 36 inches along the wall. Subtraction lands a fraction of a nanometre short.
+    const a = door("a", 21 * 25.4, undefined, 30 * 25.4);
+    const b = door("b", 46 * 25.4, undefined, 20 * 25.4);
+    for (const [first, next] of [[a, b], [b, a]] as const) {
+      const m = wall();
+      m.ok(first);
+      m.ok(next);
+      expect(element(m.head, "b")).toMatchObject({ offset: b.s, width: 508 });
+      expect(m.refused({ type: "set_opening_size", elementIds: ["b"], widthMm: 508.001 })).toMatch(/overlap/);
+    }
+  });
+
+  it("accepts a resize to a shared jamb but refuses a real overlap on creation", () => {
+    const m = wall();
+    m.ok(door("a", 21 * 25.4, undefined, 762));
+    expect(m.refused(door("b", 46 * 25.4, undefined, 508.001))).toMatch(/overlap/);
+    m.ok(door("b", 46 * 25.4, undefined, 450));
+    m.ok({ type: "set_opening_size", elementIds: ["b"], widthMm: 508 });
+    expect(element(m.head, "b")).toMatchObject({ width: 508 });
+  });
+
+  it("accepts the same head and sill computed two ways", () => {
+    const m = wall();
+    const lower = door("a", 1000, { "opening.sill_mm": 3 * 25.4 });
+    m.ok({ ...lower, size: { widthMm: 900, heightMm: 55 * 25.4 } });
+    const upper = door("b", 1000);
+    const above = (sill: number) => ({ ...upper, openingType: "window", values: { "opening.sill_mm": sill }, size: { widthMm: 900, heightMm: 400 } });
+    expect(m.refused(above(58 * 25.4 - 0.001))).toMatch(/overlap/);
+    m.ok(above(58 * 25.4));
+  });
+
+  it("moves up to an extended hole but no farther", () => {
+    const m = wall();
+    m.ok(door("a", 600, undefined, 599.2));
+    m.ok(door("b", 1199.6, { [CUT.start]: 100 }, 200));
+    m.ok({ type: "move_elements", ids: ["a"], delta: { x: 100, y: 0 } });
+    expect(m.refused({ type: "move_elements", ids: ["a"], delta: { x: 1, y: 0 } })).toMatch(/overlap/);
+  });
+});

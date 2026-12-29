@@ -6,7 +6,7 @@
  * the reviewer asked for. Each note sits on an open stroke, on a sheet that exists,
  * over the thing it names, and prints once beside its mark.
  */
-import { buildSheetSceneFor, documentIndex, markupBounds, markupViewportContext, sceneToSvg, type DrawingItem, type MarkupLabel, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, documentIndex, drawingCaps, markupBounds, markupViewportContext, sceneToSvg, type DrawingItem, type MarkupLabel, type ModelState } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 
 const FT = 304.8;
@@ -162,7 +162,7 @@ describe("showcase review markup notes", () => {
       expect([...spokenFor].sort()).toEqual(items.map((i) => i.id as string).sort());
       const svg = sceneToSvg(scene);
       // Compared as a list of missing lines so a failure names the line, not the whole sheet.
-      const missing = labels.flatMap((l) => l.lines).filter((line) => !svg.includes(`>${xml(line)}</text>`));
+      const missing = labels.flatMap((l) => l.lines).filter((line) => !svg.includes(`>${xml(drawingCaps(line))}</text>`));
       expect(missing).toEqual([]);
     });
 

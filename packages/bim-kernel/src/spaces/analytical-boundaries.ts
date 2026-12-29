@@ -28,6 +28,7 @@ import { roofedPointIn, surfacesAt, type LinkedSurfaceSource, type SurfaceOrigin
 import type { BimElement, ElementId, Level, MaterialLayerSet, ModelState, Opening, Vec2, Wall, WallBodyPoint } from "../types";
 import { boundaryFactsIn, sideBeyondEdge, type BoundaryFact } from "./boundary-facts";
 import {
+  ELEMENT_BOUNDARY_CONDITION_KEY,
   isAirVoidSpace,
   pairVerticalVoidBoundary,
   parseEdgeBoundaryOverrides,
@@ -187,6 +188,11 @@ export type AnalyticalSurfaceCategory =
   | "roof"
   | "ceiling"
   | "shading";
+
+/** Without a space below, an explicitly exposed deck can be above outdoor air even on the lowest story. */
+export function unpairedFloorCategory(lowestStory: boolean, condition: unknown): "floor_exterior" | "floor_ground" {
+  return lowestStory && condition !== "exterior" ? "floor_ground" : "floor_exterior";
+}
 
 export type SurfaceAdjacency =
   | { readonly kind: "outside" }
@@ -2232,6 +2238,18 @@ function extractOutlineSurfaces(
   const belowSpace = findAdjacentSpaceOnLevel(elements, lowerLevels, probe, space.id);
   const spaceIsVoid = isAirVoidSpace(space);
 
+  const readAt = (point: Vec2) => surfacesAt(
+    model,
+    { point, ...(spaceLevelIdOf(space) ? { levelId: spaceLevelIdOf(space) } : {}), elevationMm: baseZ },
+    opts?.linked ?? [],
+  );
+  const atProbe = readAt(probe);
+  // The roof is read off its openings, as the room's height is, so both come from one roof.
+  const roofProbe = roofedPointIn(model, outline2, probe);
+  const atRoof = roofProbe === probe ? atProbe : readAt(roofProbe);
+  const floorSourceId = !spaceIsVoid && atProbe.ok && atProbe.floor ? originElementId(atProbe.floor.source) : undefined;
+  const floorSourceEl = floorSourceId ? elements[floorSourceId] : undefined;
+
   let floorCategory: AnalyticalSurfaceCategory;
   let floorAdjacency: SurfaceAdjacency;
   let floorBoundaryOverride: BoundaryConditionOverride | undefined;
@@ -2245,30 +2263,16 @@ function extractOutlineSurfaces(
     floorCategory = "floor_interior";
     floorAdjacency = voidLink ? voidLink.upperSurfaceAdjacency : { kind: "air_boundary" };
     floorBoundaryOverride = "air_boundary";
+  } else if (belowSpace) {
+    floorCategory = "floor_interior";
+    floorAdjacency = { kind: "surface", adjacentSpaceId: belowSpace.id };
   } else {
-    floorCategory = belowSpace
-      ? "floor_interior"
-      : baseZ <= lowestStoryElevationMm + LEN_EPS_MM
-        ? "floor_ground"
-        : "floor_exterior";
-    floorAdjacency = belowSpace
-      ? { kind: "surface", adjacentSpaceId: belowSpace.id }
-      : baseZ <= lowestStoryElevationMm + LEN_EPS_MM
-        ? { kind: "ground" }
-        : { kind: "outside" };
+    const condition = floorSourceEl?.kind === "slab" ? elementTypeValue(elements, floorSourceEl, ELEMENT_BOUNDARY_CONDITION_KEY) : undefined;
+    floorCategory = unpairedFloorCategory(baseZ <= lowestStoryElevationMm + LEN_EPS_MM, condition);
+    floorAdjacency = floorCategory === "floor_ground" ? { kind: "ground" } : { kind: "outside" };
+    if (condition === "exterior") floorBoundaryOverride = condition;
   }
 
-  const readAt = (point: Vec2) => surfacesAt(
-    model,
-    { point, ...(spaceLevelIdOf(space) ? { levelId: spaceLevelIdOf(space) } : {}), elevationMm: baseZ },
-    opts?.linked ?? [],
-  );
-  const atProbe = readAt(probe);
-  // The roof is read off its openings, as the room's height is, so both come from one roof.
-  const roofProbe = roofedPointIn(model, outline2, probe);
-  const atRoof = roofProbe === probe ? atProbe : readAt(roofProbe);
-  const floorSourceId = !spaceIsVoid && atProbe.ok && atProbe.floor ? originElementId(atProbe.floor.source) : undefined;
-  const floorSourceEl = floorSourceId ? elements[floorSourceId] : undefined;
   const floorLayerSetId = materialLayerSetIdOf(elements, floorSourceEl);
   const floorLayerSet = layerSetFor(elements, floorLayerSetId, opts);
   const floorThermal = floorLayerSet ? assemblyThermalSummary(floorLayerSet, { elements }) : undefined;

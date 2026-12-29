@@ -14,7 +14,7 @@
  * column clashes with both tees.
  */
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import { buildSheetSceneFor, executeCommand, sceneToSvg, sheetProof, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, executeCommand, sceneToSvg, sheetProof, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { BLOCKOUTS_KEY } from "@permitzip/bim-pack-structural";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
@@ -82,7 +82,7 @@ describe("Showcase S-603: jet fans in double tee troughs", () => {
     expect(proof.counts).toMatchObject({ unit_leak: 0 });
     const metric = showcaseInUnits(model, "metric");
     const page = sceneToSvg(buildSheetSceneFor(metric, DOUBLE_TEE_TROUGH_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
-    expect(page).toContain("508 mm x 254 mm");
+    expect(page).toContain(drawingCaps("508 mm X 254 mm"));
     expect(page).toContain("12DT34");
     expect(sheetProof(metric, DOUBLE_TEE_TROUGH_SHEET, { projectName: "Showcase" }).counts).toMatchObject({ unit_leak: 0, collision: 0, note_overhang: 0 });
   });

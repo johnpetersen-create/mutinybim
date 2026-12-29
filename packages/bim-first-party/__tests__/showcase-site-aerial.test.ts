@@ -41,7 +41,7 @@ describe("Showcase C-001 site aerial", () => {
     expect(scene.primitives.some((p) => p.kind === "text" && /^Imagery: USDA NAIP/.test(p.text))).toBe(true);
     const svg = sceneToSvg(scene);
     expect(svg).toContain(`href="${SHOWCASE_SITE_AERIAL_URI}"`);
-    expect(svg).toMatch(/clip-path="url\(#pic-clip-\d+\)"/);
+    expect(svg).toMatch(/clip-path="url\(#pic-clip-\d+\)"/i);
   });
 
   it("leaves the other site plans alone", () => {

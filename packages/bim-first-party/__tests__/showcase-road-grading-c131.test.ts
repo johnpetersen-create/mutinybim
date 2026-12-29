@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
-import { asElementId, buildSheetSceneFor, sceneToSvg, sheetDependsOn, sheetProof, type BimElement } from "@permitzip/bim-kernel";
+import { drawingCaps, asElementId, buildSheetSceneFor, sceneToSvg, sheetDependsOn, sheetProof, type BimElement } from "@permitzip/bim-kernel";
 import { cutFillBetween, decodeGradingRecord, roadGroundReport } from "@permitzip/bim-pack-civil";
 import { to } from "@permitzip/bim-units";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
@@ -24,7 +24,7 @@ describe("Showcase C-131 road cut and fill", () => {
   it.each(["imperial", "metric"] as const)("prints in %s with nothing overlapping", (units) => {
     const switched = showcaseInUnits(model, units);
     const svg = sceneToSvg(buildSheetSceneFor(switched, IDS.sheet, { projectName: "Showcase" }));
-    expect(svg).toContain("Hill Street subgrade");
+    expect(svg).toContain(drawingCaps("Hill Street subgrade"));
     expect(sheetProof(switched, IDS.sheet).findings).toEqual([]);
   });
 

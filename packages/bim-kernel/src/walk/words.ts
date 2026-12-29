@@ -85,6 +85,11 @@ export type WalkWhen =
   /** A counter came into the range. */
   | ({ readonly kind: "counter" } & CounterRange)
   | { readonly kind: "pick"; readonly part: string; readonly role?: string }
+  | { readonly kind: "dribble"; readonly part: string; readonly role?: string }
+  | { readonly kind: "catch"; readonly part: string; readonly role?: string }
+  | { readonly kind: "turnover"; readonly part: string; readonly role?: string }
+  | { readonly kind: "through"; readonly part: string; readonly role?: string }
+  | { readonly kind: "miss"; readonly part: string; readonly role?: string }
   /** `place`: only when it was set down there. */
   | { readonly kind: "drop"; readonly part: string; readonly role?: string; readonly place?: string }
   | { readonly kind: "done"; readonly objective: string }
@@ -190,6 +195,11 @@ const WHEN: Fields = {
   timer: z.looseObject({ seconds: z.number().finite().positive().max(WALK_GAME_MAX_SECONDS), every: z.boolean().optional() }),
   counter: z.looseObject({ counter: name, ...range }),
   pick: z.looseObject({ part: name, role: name.optional() }),
+  dribble: z.looseObject({ part: name, role: name.optional() }),
+  catch: z.looseObject({ part: name, role: name.optional() }),
+  turnover: z.looseObject({ part: name, role: name.optional() }),
+  through: z.looseObject({ part: name, role: name.optional() }),
+  miss: z.looseObject({ part: name, role: name.optional() }),
   drop: z.looseObject({ part: name, role: name.optional(), place: name.optional() }),
   done: z.looseObject({ objective: name }),
   near: z.looseObject(near),

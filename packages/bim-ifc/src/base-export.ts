@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, hostedCuts, importedAssetRefs, keptSetsCurrent, keptSetsFingerprint, keptSetsOf, landImport, meshFileBodies, meshFileDigestsOf, planIfcImport, withUpgradePolicy, withoutGroupPhasesAndStage, withoutIfcImports, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, hostedCuts, importedAssetRefs, keptFlowWarning, keptSetsCurrent, keptSetsFingerprint, keptSetsOf, landImport, meshFileBodies, meshFileDigestsOf, planIfcImport, withUpgradePolicy, withoutGroupPhasesAndStage, withoutIfcImports, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { IfcBaseRefusal, moveInFile, objectWords, type BaseMove, type BaseObject, type BasePlacement } from "./base-moves";
 import { RecordContradicted, chosenPlace, placeText, rememberedImport, samePlace, type ImportThen, type Remembered } from "./base-record";
 import { exportIfc } from "./export";
@@ -99,12 +99,12 @@ const keysOf = (a: Fields, b: Fields): string[] => [...new Set([...Object.keys(a
 const SKIPPED: ReadonlySet<string> = new Set(["version", "authoredRev", "schemaVersion", "classSource", ...NOTES]);
 
 /**
- * The fields that differ. Four are left out, because an edit always shows in another field that is compared:
+ * The fields that differ. Five are left out, because an edit always shows in another field or object that is compared:
  * `version` and `authoredRev` (when it was edited), `schemaVersion` (the record's layout, which MutinyBIM raises
- * by itself) and an opening's `position` (worked out from its host and its offset). A class MutinyBIM recognised
- * by itself (`classSource`) follows the other fields, and no class means it is recognised when it is asked for; one a
- * person or the file set is compared. A level or a part
- * type without a partition is the same as one with the global partition: importers differ in which they write.
+ * by itself), an opening's `position` (worked out from its host and its offset) and a run's `flow` (the sum of the
+ * loads beyond it). A class MutinyBIM recognised by itself (`classSource`) follows the other fields, and no class
+ * means it is recognised when it is asked for; one a person or the file set is compared. A level or a part type
+ * without a partition is the same as one with the global partition: importers differ in which they write.
  */
 function changedFields(now: Fields, was: Fields): string[] {
   const out: string[] = [];
@@ -112,7 +112,7 @@ function changedFields(now: Fields, was: Fields): string[] {
   const recognised = !own(now) && !own(was);
   for (const key of keysOf(now, was)) {
     if (SKIPPED.has(key)) continue;
-    if ((key === "position" && now.kind === "opening") || (key === "classId" && recognised)) continue;
+    if ((key === "position" && now.kind === "opening") || (key === "flow" && now.kind === "run_segment") || (key === "classId" && recognised)) continue;
     if (key === "partition" && now.kind === was.kind && (was.kind === "level" || was.kind === "part_type") && equal(now[key] ?? GLOBAL_PARTITION, was[key] ?? GLOBAL_PARTITION)) continue;
     if (key === "provenance" ? !sameOrigin(now[key], was[key]) : !equal(now[key], was[key])) out.push(key);
   }
@@ -125,7 +125,7 @@ function changedFields(now: Fields, was: Fields): string[] {
  */
 function sameOrigin(now: unknown, was: unknown, apart: Fields = {}): boolean {
   const older = isRecord(now) && now.ifcSubtype === undefined ? { ifcSubtype: undefined } : {};
-  const [a, b] = [now, was].map((v) => (isRecord(v) ? { ...v, basis: undefined, ...older, ...apart } : v));
+  const [a, b] = [now, was].map((v) => (isRecord(v) ? { ...v, basis: undefined, ifcFlowAtImport: undefined, ...older, ...apart } : v));
   return equal(a, b);
 }
 const notesDiffer = (now: Fields, was: Fields): boolean =>
@@ -584,6 +584,7 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
   /** Untouched objects the file puts elsewhere than when it was imported. */
   const placedOff: Array<{ object: string; why: string }> = [];
   const readsMore: string[] = [];
+  const flowWarnings: string[] = [];
   /** Objects like the file's by all their own fields, whose mark, property sets or source aren't. */
   const onlyMark: Array<{ object: string; why: string }> = [];
   const pairs: Array<readonly [Vec2, Vec2]> = [];
@@ -667,6 +668,8 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
       missing.push(was);
       continue;
     }
+    const warning = keptFlowWarning(held);
+    if (warning) flowWarnings.push(`${words(was)}: ${warning}`);
     const now = withMarkOf(fieldsOf(held), made, again);
     const changed = changedFields(now, was);
     if (notesDiffer(now, was)) noted += 1;
@@ -973,6 +976,7 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
       addedRecords: done?.addedRecords ?? 0,
       notIncluded,
       warnings: [
+        ...flowWarnings,
         ...(edits.length + levelEdits.length > 0 ? [`Edited in the model, and not in the new file: ${[...edits.map((o) => `${o.object}: ${o.why}`), ...levelEdits].join("; ")}.`] : []),
         ...(placement && sameFile ? [`The link sat at ${placeText(placement)} (x, y, z in metres, then degrees) when the file was imported, as the import kept it.`] : placement ? [`Compared with the link placed at ${[placement.dx, placement.dy, placement.dz].map((v) => tidy(v / 1000)).join(",")},${placement.rotationDeg} (--base-placement: x, y, z in metres, then degrees). If the link wasn't there in the app when the file was imported, this isn't the file that was imported, or it was edited since.`] : []),
         ...(unsure.length > 0 ? [`Kept as the original file has ${unsure.length === 1 ? "it" : "them"}, so any edit to ${unsure.length === 1 ? "it" : "them"} isn't in the file: ${unsure.map((o) => o.object).join(", ")}.`] : []),

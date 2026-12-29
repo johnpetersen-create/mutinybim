@@ -618,6 +618,40 @@ export class PartPlay {
     return played !== undefined && (played.tweens.has(name) || Object.hasOwn(played.changed, name));
   }
 
+  inMotion(): boolean { return this.moving.size > 0; }
+
+  /** Snapshot before the first tween advances so another part can see this
+   * one at the same instant, independent of which button was pressed first. */
+  preview(seconds: number, near: (id: string, mm: number) => boolean) {
+    const paths = new Map<string, (share: number) => Readonly<Record<string, ParamValue>>>();
+    const immediate = new Map<string, Usable>();
+    const stationary = new Set<string>();
+    for (const [id, played] of this.played) {
+      if (this.atHome(id) || usesOf(played.part).some(use => use.mover !== undefined)) continue;
+      const start = this.valuesOf(id);
+      const steps = [...played.tweens].flatMap(([name, tween]) => {
+        if (tween.atOnce || (tween.clearMm !== undefined && near(id, tween.clearMm))) return [];
+        return [{ name, tween: { ...tween }, by: seconds - Math.max(0, tween.wait) }];
+      });
+      // Only a single immediate use has the same frame fraction as step's
+      // callback. Delayed, instantaneous and independently timed uses retain
+      // the existing local behavior; they are not a coordinated advance.
+      const first = steps[0]?.tween.use;
+      if (first && steps.length === played.tweens.size && played.running.size === 0 &&
+          steps.every(({ tween }) => tween.use === first && tween.wait <= 0)) immediate.set(id, first);
+      if (played.tweens.size === 0 && played.running.size === 0 && played.returning.size === 0) stationary.add(id);
+      paths.set(id, share => {
+        const values = { ...start };
+        for (const move of steps) {
+          const elapsed = seconds * share - Math.max(0, move.tween.wait);
+          if (elapsed > 0) values[move.name] = valueAt(move, elapsed / move.by) ?? move.tween.to;
+        }
+        return values;
+      });
+    }
+    return { paths, immediate, stationary };
+  }
+
   /** Parts that no longer stand as the model has them. */
   usedIds(): string[] {
     return [...this.played.keys()];
@@ -872,10 +906,11 @@ export class PartPlay {
    *
    * `clear` says how much of this step, 0 to 1, a part's own bodies can make
    * before one meets a person: `at` gives the part's values that far along it.
-   * What is held up goes on once they step away. A thing with a mover of its
+   * A number pauses for a person, while { stop } ends travel at a solid.
+   * A thing with a mover of its
    * own is drawn by that mover, so it isn't asked about.
    */
-  step(seconds: number, near?: (id: string, mm: number) => boolean, clear?: (id: string, use: Usable, at: (share: number) => Readonly<Record<string, ParamValue>>) => number): { readonly moved: readonly string[]; readonly settled: boolean } {
+  step(seconds: number, near?: (id: string, mm: number) => boolean, clear?: (id: string, use: Usable, at: (share: number) => Readonly<Record<string, ParamValue>>) => number | { stop: number }): { readonly moved: readonly string[]; readonly settled: boolean } {
     const moved: string[] = [];
     let settled = false;
     if (!(seconds > 0)) return { moved, settled };
@@ -909,12 +944,18 @@ export class PartPlay {
       }
       for (const [use, moves] of going) {
         const { changed, part } = played;
-        const share = !clear || use.mover !== undefined || moves.some(({ tween }) => tween.atOnce) ? 1
+        const allowed = !clear || use.mover !== undefined || moves.some(({ tween }) => tween.atOnce) ? 1
           : clear(id, use, (of) => {
             const values: Record<string, ParamValue> = { ...part.values, ...changed };
             for (const move of moves) values[move.name] = valueAt(move, of) ?? move.tween.to;
             return values;
           });
+        // People may step away. A solid ends the stroke, even at its start.
+        const share = typeof allowed === "number" ? allowed : allowed.stop;
+        if (typeof allowed !== "number") {
+          for (const { name } of moves) played.tweens.delete(name);
+          played.returning.delete(use.id);
+        }
         if (!(share > 0)) continue;
         went = true;
         for (const move of moves) {

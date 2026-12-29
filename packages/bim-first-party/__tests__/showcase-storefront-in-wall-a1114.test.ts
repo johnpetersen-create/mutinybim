@@ -4,7 +4,7 @@
  *
  * Sheet A-1114: a storefront in an opening of a brick wall is that wall's glass, and an empty opening is not.
  */
-import { buildSheetSceneFor, commandSchema, executeCommand, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, commandSchema, executeCommand, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import { STOREFRONT_IN_WALL } from "../src/seed/showcase-storefront-in-wall";
 
@@ -35,7 +35,7 @@ it("retains the measured areas without imperial length or area labels after a me
   const switched = executeCommand(model, commandSchema.parse({ type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" }));
   if (!switched.ok) throw new Error(switched.error.message);
   const metric = print(switched.model);
-  expect(metric).toContain("8.70 m²");
-  expect(metric).not.toContain("ft²");
+  expect(metric).toContain(drawingCaps("8.70 m²"));
+  expect(metric).not.toContain("FT²");
   expect(sheetProof(switched.model, STOREFRONT_IN_WALL.sheetId, { projectName: "MutinyBIM Showcase" }).findings).toEqual([]);
 });

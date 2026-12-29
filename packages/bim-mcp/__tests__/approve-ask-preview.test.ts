@@ -95,8 +95,12 @@ describe("approve-ask-preview: the preview says what this server asks, and --app
       expect(preview).toMatchObject({ status: "previewed", approval: "session_allowed", approval_asks: "every_time" });
       const args = (preview.apply_with as { args: Body }).args;
       expect(args.approval).toBe("session_allowed");
+      expect(asked).toHaveLength(0);
+      expect(preview.next).toContain("This preview did not request approval");
+      expect(preview.next).toContain("bim_apply_output");
+      expect(preview.next).toContain("ask_first: true");
       const before = await models.head(modelId);
-      expect(await call("bim_apply_output", args)).toMatchObject({ status: "not_approved", nothing_changed: true });
+      expect(await call("bim_apply_output", { ...args, ask_first: true })).toMatchObject({ status: "not_approved", nothing_changed: true });
       expect(asked).toEqual([expect.stringContaining('land "')]);
       expect(await models.head(modelId)).toEqual(before);
     } finally {
@@ -207,8 +211,8 @@ describe("approve-ask-preview: the preview says what this server asks, and --app
     const hosted = await connect({ approvals: hostDecidedApproval, elicitation: false });
     try {
       const script = { source: levelScript(2), reads: { levels: true } };
-      expect(await auto.call("bim_run_script", { model_id: modelId, script })).toMatchObject({ status: "previewed", approval: "session_allowed", approval_asks: "not_asked" });
-      expect(await hosted.call("bim_run_script", { model_id: modelId, script })).toMatchObject({ status: "previewed", approval: "session_allowed", approval_asks: "host_decides" });
+      expect(await auto.call("bim_run_script", { model_id: modelId, script })).toMatchObject({ status: "previewed", next: expect.not.stringContaining("ask_first"), approval: "session_allowed", approval_asks: "not_asked" });
+      expect(await hosted.call("bim_run_script", { model_id: modelId, script })).toMatchObject({ status: "previewed", next: expect.not.stringContaining("ask_first"), approval: "session_allowed", approval_asks: "host_decides" });
     } finally {
       await auto.client.close();
       await hosted.client.close();

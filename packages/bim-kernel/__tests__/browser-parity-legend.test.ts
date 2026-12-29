@@ -146,7 +146,7 @@ describe("Batch 1: Browser+PDF parity for calc tables, plan crossing breaks, and
     // Browser SVG output matches — zero raw "Line | Value" text!
     const svg = sceneToSvg(scene);
     expect(svg).toContain("WATER PRESSURE LOSS CALCULATION");
-    expect(svg).not.toContain("Line | Value");
+    expect(svg).not.toContain("LINE | VALUE");
     expect(svg).not.toContain("| |");
   });
 

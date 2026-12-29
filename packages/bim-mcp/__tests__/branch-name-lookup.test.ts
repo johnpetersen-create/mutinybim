@@ -13,6 +13,7 @@ import { createBimToolServer, LOCAL_SCHEMAS } from "@permitzip/bim-mcp";
 import { createLocalHost, LOCAL_RUNS_WHERE, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
 import { GLOBAL_LEVEL, partitionOf, type BranchRef, type ModelState } from "@permitzip/bim-kernel";
 import { AgentSession, type AgentSocketFactory } from "@permitzip/bim-sync";
+import { summaryBranches } from "../src/reads/tools";
 
 const MODEL_ID = "branch-name-lookup";
 const PROJECT_ID = "local";
@@ -131,9 +132,26 @@ it("finds a branch by id, by name in any case, and one started on another branch
   const child = await create("Upper floor", parent.modelId);
   expect(child.parentBranchId).toBe(parent.branchId);
   for (const [branch, id] of [[parent.branchId, parent.branchId], ["terraces", parent.branchId], ["Upper floor", child.branchId], [child.branchId, child.branchId]] as const) {
-    expect(await call("bim_model_summary", { branch })).toMatchObject({ current_branch: { id } });
+    const summary = await call("bim_model_summary", { branch });
+    expect(summary.current_branch).toMatchObject({ id, parent_id: id === child.branchId ? parent.branchId : null });
+    expect(summary.branches).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: parent.branchId, parent_id: null }),
+      expect.objectContaining({ id: child.branchId, parent_id: parent.branchId, base_revision: child.baseRevision }),
+    ]));
   }
   expect(await call("bim_model_summary", { branch: "Main" })).toMatchObject({ current_branch: null });
+});
+
+it("does not identify a hidden parent or treat an unavailable list as proof of Main", async () => {
+  const parent = await create("Private option");
+  const child = await create("Shared rooms", parent.modelId);
+  const limited = summaryBranches(child, [child]);
+  expect(limited.current_branch).not.toHaveProperty("parent_id");
+  expect(limited.branches?.[0]).not.toHaveProperty("parent_id");
+  expect(summaryBranches(child).current_branch).not.toHaveProperty("parent_id");
+  const changed = { ...child, baseRevision: child.baseRevision + 1 };
+  expect(summaryBranches(child, [parent, changed]).current_branch).not.toHaveProperty("parent_id");
+  expect(summaryBranches(child, [parent, child]).current_branch).toHaveProperty("parent_id", parent.branchId);
 });
 
 it("says the same about a name no branch has, a closed branch and two branches with one name", async () => {

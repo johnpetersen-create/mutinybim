@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   ANALYTICAL_STAND_IN_KEY,
+  ELEMENT_BOUNDARY_CONDITION_KEY,
   OPENING_SILL_KEY,
   SHELL_DROP_WORDS,
   analyticalSourceValues,
@@ -143,7 +144,7 @@ export function showcaseThermalShell(): readonly Command[] {
       size: { widthMm: o.widthMm, heightMm: o.heightMm },
       values: { ...standIn([o.source]), "architecture.is_external": o.exterior, ...(o.sillMm > 0 ? { [OPENING_SILL_KEY]: o.sillMm } : {}), ...(o.openingKind === "window" ? GLAZING : {}) },
     })),
-    { type: "create_element", elementId: `${PREFIX}-floor-1`, levelId: "L1", kind: "slab", typeId: "type-slab-terrazzo", placement: { kind: "area", outline: footprint }, size: { thicknessMm: 150 }, values: standIn([]) },
+    { type: "create_element", elementId: `${PREFIX}-floor-1`, levelId: "L1", kind: "slab", typeId: "type-slab-terrazzo", placement: { kind: "area", outline: footprint }, size: { thicknessMm: 150 }, values: { ...standIn([]), [ELEMENT_BOUNDARY_CONDITION_KEY]: "exterior" } },
     { type: "create_element", elementId: `${PREFIX}-roof-1`, levelId: "L1", kind: "architecture.roof", typeId: "type-roof-standing-seam", placement: { kind: "area", outline: footprint }, size: { thicknessMm: 200 }, values: { ...standIn([]), "architecture.base_offset_mm": HEIGHT_MM } },
     // In the body of the commons stand-in wall, 9 m along it.
     { type: "place_part", partId: THERMAL_SHELL_POST, typeId: "m307-post-type", partType: POST_TYPE, levelId: "L1", position: at(9000, 5000), mark: "SP-1" },
@@ -253,7 +254,7 @@ export function showcaseThermalShellSheet(model: ModelState): readonly Command[]
         { runs: [{ text: `3. LEFT OUT: ${leftOut.join("; ")}. MERGED: ${merged.join("; ")}. ${plan.snapped.length} WALL ENDS MOVED UP TO ${Math.round(longest)} MM TO MEET THE WALL THEY STOP AT. ${plan.openEnds.length} ENDS LEFT OPEN.` }] },
         { runs: [{ text: `4. THE STAND-IN WALLS CLOSE ${rooms.length} ROOMS, ONE FOR EACH LINKED ROOM: ${rooms.map((r) => `${r.number} ${r.name.toUpperCase()} (${r.areaM2} M2)`).join(", ")}. THE SCRIPT PLACES A SPACE IN EACH WITH THE LINKED ROOM'S NAME, NUMBER AND GLOBALID. THEY ARE LEFT UNPLACED HERE, SO THE SHOWCASE BUILDING'S OWN LOADS, ENERGY MODEL AND LIGHTING CHECKS ARE NOT CHANGED BY A DEMONSTRATION.` }] },
         { runs: [{ text: `5. ${standIns.length} STAND-INS CARRY analytical.stand_in AND THE LINKED GLOBALIDS THEY CAME FROM. CLASH CHECKS LEAVE A STAND-IN OUT: POST SP-1 STANDS IN THE COMMONS STAND-IN WALL WITH NO HARD CLASH, BECAUSE THE LINKED WALL IS THE ONE THAT IS BUILT. A REAL WALL THERE WOULD CLASH.` }] },
-        { runs: [{ text: "6. ON THE PLAN, DASHED OUTLINES ARE THE LINKED WALLS, DOORS AND WINDOWS AS THE LINK DRAWS THEM; THE WALLS DRAWN SOLID ARE THE STAND-INS. THE SECTION CUTS THE STAND-IN FLOOR AND ROOF." }] },
+        { runs: [{ text: "6. ON THE PLAN, DASHED OUTLINES ARE THE LINKED WALLS, DOORS AND WINDOWS AS THE LINK DRAWS THEM; THE WALLS DRAWN SOLID ARE THE STAND-INS. THE SECTION CUTS THE STAND-IN FLOOR AND ROOF. THIS EXAMPLE ASSUMES OUTDOOR AIR BELOW THE RAISED FLOOR. VERIFY THE EXPOSURE BEFORE USING IT FOR LOADS." }] },
         { runs: [{ text: "7. SYNTHETIC DEMONSTRATION. STAND-IN GEOMETRY FOR LOADS: CHECK BUILD-UPS, GLAZING AND ROOM USES BEFORE RELYING ON RESULTS." }] },
       ],
     },

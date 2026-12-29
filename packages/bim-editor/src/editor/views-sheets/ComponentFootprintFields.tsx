@@ -1,7 +1,7 @@
 'use client'
 
 import { type ViewElement, type ViewPropsPatch } from '@permitzip/bim-kernel'
-import { componentFootprintsOf, type ComponentFootprints } from '@permitzip/bim-pack-architecture'
+import { changedComponentFootprints, componentFootprintsOf, type ComponentFootprints } from '@permitzip/bim-pack-architecture'
 import { Checkbox } from '../../ui/checkbox'
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '../../ui/field'
 
@@ -30,7 +30,7 @@ export function ComponentFootprintFields({ view, canEdit, disabledHint, set }: {
               data-testid={`vp-footprints-${key}`}
               checked={shown[key]}
               disabled={!canEdit}
-              onCheckedChange={(v) => set({ componentFootprints: { ...shown, [key]: v === true } }, `${v === true ? 'show' : 'hide'} ${key} on this plan`)}
+              onCheckedChange={(v) => set({ componentFootprints: changedComponentFootprints(view.props, { [key]: v === true }) }, `${v === true ? 'show' : 'hide'} ${key} on this plan`)}
             />
             <FieldLabel htmlFor={`vp-footprints-${key}`}>{label}</FieldLabel>
           </Field>

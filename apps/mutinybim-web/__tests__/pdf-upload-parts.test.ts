@@ -1,5 +1,6 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
+import { pdfUploads } from "../src/pdf-upload-script";
 import { pdfLimit, pdfParts } from "../src/pdf-upload-parts";
 
 const session = { user: "person", grantId: "grant", runId: "run" };
@@ -46,4 +47,49 @@ test("checks bounds, structure, file names, base64 encoding and incomplete trans
   const now = jest.spyOn(Date, "now").mockReturnValue(Date.now() + 11 * 60_000);
   try { expect(read(session, "main", { ...encode(file.subarray(8), file.length), ...token })).toBeUndefined(); }
   finally { now.mockRestore(); }
+});
+
+test("a completed PDF can retry after an interrupted approval but still needs a current decision", async () => {
+  const pdf = Buffer.from("%PDF-1.4\n%%EOF");
+  const saves: string[] = [];
+  const uploads = pdfUploads({
+    allow: () => true,
+    async save(_user, _model, filename, bytes, authorized) {
+      expect(await authorized()).toBe(true);
+      expect(Buffer.from(bytes)).toEqual(pdf);
+      saves.push(filename);
+      return { id: "00000000-0000-4000-8000-000000000052" };
+    },
+  });
+  let revision = 2;
+  let calls = 0;
+  const open = (runId: string) => uploads({
+    ...session, runId, projectId: "local", access: async () => "owner" as const, revision: async () => revision,
+    approvals: {
+      mode: "elicitation",
+      async decide() {
+        calls++;
+        if (calls === 1) throw new Error("interrupted");
+        if (calls === 2) return { approved: false, message: "waiting" };
+        return { approved: true, by: "person" };
+      },
+    },
+  });
+  const target = { model_id: "local-model", branch: "main", script: { key: "host.pdf-upload", version: "1" } };
+  const preview = await open("original")("bim_run_script", { ...target, values: encode(pdf, pdf.length) }, {});
+  const body = JSON.parse(preview?.content[0]?.text ?? "{}") as { apply_with: { args: object } };
+  const apply = (runId: string) => open(runId)("bim_apply_output", body.apply_with.args, {});
+  await expect(apply("interrupted")).rejects.toThrow("interrupted");
+  expect((await apply("retry"))?.content[0]?.text).toContain("waiting");
+  revision++;
+  expect((await apply("new-revision"))?.isError).toBe(true);
+  expect(calls).toBe(2);
+  expect(saves).toEqual([]);
+  const fresh = await open("fresh")("bim_run_script", { ...target, values: encode(pdf, pdf.length) }, {});
+  const next = JSON.parse(fresh?.content[0]?.text ?? "{}") as { apply_with: { args: object } };
+  const retry = () => open("resumed")("bim_apply_output", next.apply_with.args, {});
+  expect((await retry())?.isError).toBe(false);
+  expect((await retry())?.isError).toBe(true);
+  expect(calls).toBe(3);
+  expect(saves).toEqual([name]);
 });

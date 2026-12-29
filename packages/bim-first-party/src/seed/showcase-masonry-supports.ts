@@ -116,7 +116,7 @@ export function showcaseMasonrySupportsSheet(): readonly Command[] {
     props: { ...show, discipline: "structure", scale, hiddenElementIds: [...hidden, ...hide], section: { start: at(...from), end: at(...to), depthMm, direction: 1, referencingViewId: ids.plan } },
   } as Command);
   const vp = (name: string, viewId: string, x: number, y: number): Command => ({ type: "place_viewport", viewportId: `vp-s633-${name}`, sheetId: MASONRY_SUPPORTS_SHEET, viewId, center: { x, y } });
-  const calc = (name: string, subjectId: string, title: string, x: number, y: number): Command => ({ type: "add_field_block", itemId: `calc-s633-${name}`, sheetId: MASONRY_SUPPORTS_SHEET, at: { x, y }, textSize: 1.4, block: { template: "Masonry wall schedule and checks", subjectId, title, calc: { template: MASONRY_SHEET_ID } } } as Command);
+  const calc = (name: string, subjectId: string, title: string, x: number, y: number): Command => ({ type: "add_field_block", itemId: `calc-s633-${name}`, sheetId: MASONRY_SUPPORTS_SHEET, at: { x, y }, textSize: 1.4, block: { graphics: { cellPaddingMm: 0.8 }, template: "Masonry wall schedule and checks", subjectId, title, calc: { template: MASONRY_SHEET_ID } } } as Command);
   const lintelTag = (view: string, opening: string, x: number, up: number, scale: number): Command => ({
     type: "add_drawing_item", itemId: `${view}-tag-${opening}`, ownerId: view, shape: "tag", points: [{ x: x * IN, y: up * IN - 14 * scale }],
     tag: { elementId: opening, template: "auto", leader: true, styleId: MASONRY_IDS.lintelTag, anchorPoint: { x: x * IN, y: up * IN } },
@@ -133,7 +133,7 @@ export function showcaseMasonrySupportsSheet(): readonly Command[] {
     vp("plan", ids.plan, 122, 95), vp("stepped", ids.stepped, 150, 240), vp("stacked", ids.stacked, 109, 400), vp("lintel", ids.lintel, 257, 95), vp("stack", ids.stack, 248, 400),
     calc("stepped", ids.masonry[0], "STEPPED WALL (SYNTHETIC)", 300, 16), calc("lower", ids.masonry[1], "LOWER WALL (SYNTHETIC)", 460, 16), calc("upper", ids.masonry[2], "UPPER WALL (SYNTHETIC)", 620, 16),
     {
-      type: "create_text_note", itemId: "note-s633-basis", ownerId: MASONRY_SUPPORTS_SHEET, at: { x: 620, y: 500 }, width: 160, textSize: 2.1,
+      type: "create_text_note", itemId: "note-s633-basis", ownerId: MASONRY_SUPPORTS_SHEET, at: { x: 620, y: 540 }, width: 160, textSize: 2.1,
       paragraphs: [{ runs: [{ text: "WHAT THE WALLS STAND ON", bold: true }] }, ...[
         "1. EACH LENGTH OF THE STEPPED WALL IS CHECKED AT ITS OWN HEIGHT, AND ITS DOWELS IN ITS OWN FOOTING, CLEAR OF THE BARS THERE.",
         "2. THE STRIPS' BENDING, SHEAR AND SOIL BEARING ARE WORKED OUT FOR AN EVEN LOAD ONLY.",

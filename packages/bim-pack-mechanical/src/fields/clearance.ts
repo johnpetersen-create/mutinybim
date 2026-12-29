@@ -36,7 +36,7 @@ export const CLEARANCE_FIELD_PROVIDER: FieldProvider = {
     read: (el, { elements, unitSystem }) => {
       if (el.kind !== "run_segment") return null;
       const units = unitSystem ?? "imperial";
-      const { readings, unread } = clearanceReadings(elements, el.id);
+      const { readings, unread } = clearanceReadings(elements, el.id, { unitSystem: units });
       const near = readings[0];
       if (!near) return unread.length ? `Not known: ${unread.length} element${unread.length === 1 ? "" : "s"} couldn't be measured` : "Nothing within the clearance";
       const clearance = lengthText(near.clearanceMm, units);
@@ -58,9 +58,9 @@ export const CLEARANCE_FIELD_PROVIDER: FieldProvider = {
     read: (el, { elements, unitSystem }) => {
       if (el.kind !== "run_segment") return null;
       const units = unitSystem ?? "imperial";
-      const near = clearanceReadings(elements, el.id).readings[0];
+      const near = clearanceReadings(elements, el.id, { unitSystem: units }).readings[0];
       if (!near) return null;
-      const e = clearanceEvidence(elements, el.id, near.id);
+      const e = clearanceEvidence(elements, el.id, near.id, { unitSystem: units });
       const how = `${bodyWords(e.first, units)}; ${bodyWords(e.second, units)}`;
       if (e.status !== "measured" || e.clearanceMm === null || e.leastMm === undefined || e.gapMm === undefined) return `${e.note} ${how}.`;
       const clearance = lengthText(e.clearanceMm, units);

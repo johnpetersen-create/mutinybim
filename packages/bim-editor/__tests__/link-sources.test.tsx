@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { EditorHost, EditorLinkedModelsPort } from '@permitzip/bim-editor-host'
 import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost } from '../src/host/local'
@@ -108,6 +108,119 @@ describe('the Linked models section', () => {
     expect(screen.queryByTestId('docs-picker-open')).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.queryByText('Try again')).toBeNull()
+  })
+})
+
+describe('while a linked model converts', () => {
+  const listed = (status: 'converting' | 'ready') => jsonAnswer({
+    ...NOTHING_LINKED,
+    references: [{
+      id: 'ref', label: 'Studio', discipline: 'architecture', source: 'ifc_upload', isProjectModel: false,
+      currentVersionId: status === 'ready' ? 'v1' : null, docsItem: null, adjustedAt: null,
+      adjustment: { x: 0, y: 0, z: 0, rotationDeg: 0 },
+      versions: [{
+        id: 'v1', number: 1, status, error: null, source: 'ifc_upload', originalFileName: 'studio.ifc',
+        suppliedBy: { name: 'Test', organization: null }, bytes: 1000, createdAt: '2026-10-01T00:00:00Z',
+        placementBasis: 'file_origin', reviewState: 'accepted', alignment: 'automatic', alignmentNote: null,
+        alignmentRemedy: null, readyAt: status === 'ready' ? '2026-10-01T00:00:10Z' : null,
+      }],
+    }],
+  })
+  /** A server that takes `ms` for every answer after the first, and says the conversion is done from check `readyAt` on. */
+  function slowPort(ms: number, readyAt: number) {
+    const checks: ('waiting' | 'answered' | 'cancelled')[] = []
+    const list = jest.fn((_: { projectId: string }, { signal }: { signal?: AbortSignal }) => {
+      const check = checks.push('waiting') - 1
+      signal?.addEventListener('abort', () => { if (checks[check] === 'waiting') checks[check] = 'cancelled' })
+      return new Promise<ReturnType<typeof jsonAnswer>>((resolve) => setTimeout(() => {
+        if (checks[check] === 'waiting') checks[check] = 'answered'
+        resolve(listed(check >= readyAt ? 'ready' : 'converting'))
+      }, check === 0 ? 0 : ms))
+    })
+    return { port: { ...listOnly(), list }, checks }
+  }
+  /** In short steps, so the panel draws between them as it does on a page. */
+  const wait = async (ms: number) => {
+    for (let at = 0; at < ms; at += 100) await act(async () => { await jest.advanceTimersByTimeAsync(100) })
+  }
+
+  const nothing = () => undefined
+  const show = (port: EditorLinkedModelsPort, projectId: string) => (
+    <EditorHostProvider host={hostWith(port)}>
+      <TooltipProvider>
+        <LinkedModelsPanel projectId={projectId} linkOpen={false} onLinkOpenChange={nothing} onViewChange={nothing} onCanEditChange={nothing} fixtureReferences={[]} />
+      </TooltipProvider>
+    </EditorHostProvider>
+  )
+
+  beforeEach(() => { jest.useFakeTimers() })
+  afterEach(() => { jest.useRealTimers() })
+
+  it('uses an answer that takes longer than the time between checks, and keeps checking until it is ready', async () => {
+    const { port, checks } = slowPort(5000, 2)
+    panel(port)
+    await wait(100)
+    expect(screen.getByTestId('linked-models-panel')).toHaveAttribute('data-busy', 'true')
+    await wait(30_000)
+    expect(checks).toEqual(['answered', 'answered', 'answered'])
+    expect(screen.getByTestId('linked-models-panel')).toHaveAttribute('data-busy', 'false')
+    expect(screen.getByTestId('linked-model')).toHaveAttribute('data-status', 'ready')
+  })
+
+  it('leaves the check alone after going to another project and back', async () => {
+    const { port, checks } = slowPort(5000, 1)
+    const { rerender } = render(show(port, 'one'))
+    await wait(100)
+    rerender(show(port, 'two'))
+    await wait(1000)
+    rerender(show(port, 'one'))
+    await wait(6000)
+    expect(checks).toEqual(['answered', 'cancelled', 'answered'])
+    expect(screen.getByTestId('linked-models-panel')).toHaveAttribute('data-busy', 'false')
+  })
+
+  it('replaces a check that goes unanswered for a minute, but not the first one for another project', async () => {
+    const { port, checks } = slowPort(10 * 60_000, 9)
+    const { rerender } = render(show(port, 'one'))
+    // The second check starts at 4 s.
+    await wait(63_500)
+    expect(checks).toEqual(['answered', 'waiting'])
+    await wait(1000)
+    expect(checks).toEqual(['answered', 'cancelled', 'waiting'])
+    rerender(show(port, 'two'))
+    await wait(65_000)
+    expect(checks).toEqual(['answered', 'cancelled', 'cancelled', 'waiting'])
+  })
+
+  it('offers Try again when a slow check fails, even with no reason given, and checks on after it', async () => {
+    const { port, checks } = slowPort(5000, 9)
+    const answer = port.list.getMockImplementation()!
+    port.list.mockImplementation((...args) => checks.length === 1 ? answer(...args).then(() => jsonAnswer({ error: '' }, 500)) : answer(...args))
+    panel(port)
+    await wait(10_000)
+    expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load the linked models.")
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await wait(10_000)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(checks).toEqual(['answered', 'answered', 'answered', 'waiting'])
+  })
+
+  it('leaves a refresh a person started alone until it answers, and stops when the panel closes', async () => {
+    const { port, checks } = slowPort(5000, 9)
+    const { unmount } = panel(port)
+    await wait(3000)
+    // Unlinking refreshes the list.
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Options for Studio' }), { key: 'Enter' })
+    fireEvent.click(screen.getByRole('menuitem', { name: /Unlink/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Unlink/ }))
+    await wait(5100)
+    expect(port.unlink).toHaveBeenCalledTimes(1)
+    expect(checks).toEqual(['answered', 'answered'])
+    await wait(4000)
+    expect(checks).toEqual(['answered', 'answered', 'waiting'])
+    unmount()
+    await wait(20_000)
+    expect(checks).toEqual(['answered', 'answered', 'cancelled'])
   })
 })
 

@@ -17,7 +17,7 @@
  *
  * The landing screen stops at the lower of the door head or 80 in. The leaf sweep extends to the head.
  * The shallow-projection heuristic cannot establish wall attachment or code compliance. An overhead rolling door
- * (ROLLINGUP) has no landing to check.
+ * (ROLLINGUP) has no pedestrian landing. Screen both approaches for obstructions as a coordination warning.
  *
  * A component counts where it stands. One whose class draws a body (a footing, pedestal, pile or reinforcing bar) is
  * tested at that body's heights, so a bar under the floor is clear and one that sticks up through it isn't. Of the rest,
@@ -110,6 +110,7 @@ interface Doorway {
 
 /** One door's zones, native or linked, in model millimetres. */
 interface DoorZones {
+  readonly rolling?: boolean;
   readonly doorId: string | null;
   /** The doorway its own hardware is held to; null for a linked door, which no part can be mounted at. */
   readonly doorway: Doorway | null;
@@ -247,7 +248,9 @@ function nativeDoor(ctx: RuleContext, door: Opening, depthMm: number, allowanceM
   const faceMm = Math.abs(line.widthMm) / 2;
   const across = openingFillOffsetMm(door) ?? 0;
   const centre = add(door.position, { x: u.y * across, y: -u.x * across });
-  const zones: Zone[] = rolling ? [] : landings(centre, u, faceMm, door.width, depthMm, allowanceMm);
+  // A rolling opening has no leaf swing. Reuse the selected depth for coordination
+  // on both faces, without widening the opening or asserting an egress requirement.
+  const zones: Zone[] = landings(centre, u, faceMm, door.width, depthMm, rolling ? 0 : allowanceMm);
   // Inside the wall the frame takes the outer edge of the door's width at each jamb.
   const clearHalf = door.width / 2 - FRAME_FACE_MM;
   if (!rolling && clearHalf > 0) zones.push({ kind: "doorway", poly: rect(centre, u, { x: -u.y, y: u.x }, -clearHalf, clearHalf, -faceMm, faceMm) });
@@ -256,7 +259,7 @@ function nativeDoor(ctx: RuleContext, door: Opening, depthMm: number, allowanceM
   const { min, max } = boundsOf(zones.flatMap(zonePoints));
   const exterior = isExternal(valueOf(door, elements, "architecture.is_external")) || (host !== undefined && isExternal(valueOf(host, elements, "architecture.is_external")));
   const mark = door.mark.trim();
-  return { doorId: door.id, doorway: { door, centre, u, faceMm }, linked: null, label: mark ? `Door ${mark}` : ctx.name(door.id), level, centre: door.position, halfWidthMm: door.width / 2, baseMm, topMm: baseMm + door.height, exterior, zones, min, max };
+  return { rolling, doorId: door.id, doorway: { door, centre, u, faceMm }, linked: null, label: mark ? `Door ${mark}` : ctx.name(door.id), level, centre: door.position, halfWidthMm: door.width / 2, baseMm, topMm: baseMm + door.height, exterior, zones, min, max };
 }
 
 /** Exterior by name, or a doorway with a room or space on one side and none on the other at the door's floor. */
@@ -527,7 +530,7 @@ function doorRule(id: keyof typeof SEVERITY, title: string, version: number): Ru
     scope: "element",
     kinds: ["beam", "part", "run_segment", "run_fitting", "component"],
     params: PARAMS,
-    limits: `Coordination only. Check adopted code, occupancy and exceptions separately. The 2021 VCC permits 36 in. in Groups R-3 and U and within individual Group R-2 units. These rectangles do not check ADA maneuvering clearances. A landing is as wide as the door and starts at the wall's face; what stands only within width_allowance_in beside it is a note (${DOOR_LANDING_SIDE_RULE}). A solid in a native door's doorway, inside the wall's thickness, counts too, except frame solids at the jambs and head and a part mounted on the wall at the door. The landing screen starts 25 mm above the floor and stops at the lower of the head and 80 in. Native swings extend to the head. A part declared opening_accessory and mounted at a native door is its hardware: solids over 4 in. proud of the wall, or in the clear width below 34 in., still count, but not a leaf's sweep or kick plate up to 1/2 in. thick. Linked doors use approximate footprint frames and inferred exterior status, without a swing. Parameters code_basis, landing_depth_in and width_allowance_in are the same on every rule here (checks.doorClearance sets them all; checks.clashes takes ruleParams by rule id).`,
+    limits: `Coordination only. Check adopted code, occupancy and exceptions separately. The 2021 VCC permits 36 in. in Groups R-3 and U and within individual Group R-2 units. These rectangles do not check ADA maneuvering clearances. A landing is as wide as the door and starts at the wall's face; what stands only within width_allowance_in beside it is a note (${DOOR_LANDING_SIDE_RULE}). A solid in a native door's doorway, inside the wall's thickness, counts too, except frame solids at the jambs and head and a part mounted on the wall at the door. At a native rolling door, a warning checks both approaches at the selected depth, within the opening width only. This is a coordination screen, independent of pedestrian landing requirements. The landing screen starts 25 mm above the floor and stops at the lower of the head and 80 in. Native swings extend to the head. A part declared opening_accessory and mounted at a native door is its hardware: solids over 4 in. proud of the wall, or in the clear width below 34 in., still count, but not a leaf's sweep or kick plate up to 1/2 in. thick. Linked doors use approximate footprint frames and inferred exterior status, without a swing. Parameters code_basis, landing_depth_in and width_allowance_in are the same on every rule here (checks.doorClearance sets them all; checks.clashes takes ruleParams by rule id).`,
     run(ctx, el) {
       // The three rules read the same hits: work them out once.
       const known = ctx.once(`${doorIndexKey(ctx)}:hits`, () => new Map<string, readonly DoorHit[]>());
@@ -538,7 +541,7 @@ function doorRule(id: keyof typeof SEVERITY, title: string, version: number): Ru
   };
 }
 
-export const doorClearanceRule = doorRule(DOOR_CLEARANCE_RULE, "Beam, pipe, duct, part or floor-standing component in a door's leaf swing or landing (IRC R311.3 / IBC 1010.1.5)", 7);
+export const doorClearanceRule = doorRule(DOOR_CLEARANCE_RULE, "Beam, pipe, duct, part or floor-standing component in a door's leaf swing or landing (IRC R311.3 / IBC 1010.1.5), or rolling door approach", 8);
 export const exteriorDoorLandingRule = doorRule(EXTERIOR_DOOR_LANDING_RULE, "Beam, pipe, duct, part or floor-standing component in an exterior door's landing (IRC R311.3 / IBC 1010.1.5)", 7);
 export const doorLandingSideRule = doorRule(DOOR_LANDING_SIDE_RULE, "Beam, pipe, duct, part or floor-standing component close beside a door's landing, clear of the door's width", 2);
 
@@ -601,6 +604,12 @@ function doorHits(ctx: RuleContext, el: BimElement): DoorHit[] {
         pieces = beyond;
         inLandings = beyond.filter((piece) => !isLeafTrim(piece, doorway));
       } else maybeHardware = beyond.length === 0;
+      if (d.rolling) {
+        // Test projections per solid. A pull bar can share a part with jambs
+        // that reach the floor. A sectional door's own shallow struts move with it.
+        inLandings = inLandings.filter((piece) => acrossWall(piece, doorway).proudMm > PROTRUSION_MM ||
+          (!accessory && piece.points.some((p) => p.z < d.baseMm + PROTRUSION_BOTTOM_MM)));
+      }
       // A frame at the jambs and head is no obstruction, nor is a leaf or sill placed at this door.
       inDoorway = mountedAtDoor(el, doorway.door) ? [] : pieces;
     }
@@ -638,6 +647,10 @@ function hitsOf(index: DoorIndex, doors: readonly DoorZones[], bottomMm: number 
     };
     const hit = (z: Zone, outlines = z.kind === "swing" ? swing : landing): boolean => outlines.some((o) => inZone(o, z));
     const sides = d.zones.filter((z): z is LandingZone => z.kind === "landing" && hit(z));
+    if (d.rolling) {
+      if (sides.length) out.push({ d, cite: "", assumed: false, where: "rolling door approach", exteriorLanding: false });
+      continue;
+    }
     const landingsHit = sides.length;
     const swingHit = d.zones.some((z) => z.kind === "swing" && hit(z));
     const doorway = landingsHit === 0 && d.zones.find((z) => z.kind === "doorway");
@@ -706,14 +719,14 @@ function emitHit(ctx: RuleContext, el: BimElement, rule: keyof typeof SEVERITY, 
   const beside = hit.besideMm;
   const basis = assumed ? `assumed ${cite}; set code_basis` : `clear floor: ${cite}`;
   const suffix = d.exterior ? " (exterior): " : ": ";
-  const tail = beside !== undefined ? ` stands ${beside < FIT_MM ? "at the edge of" : `${lengthText(beside, unitSystemOf(ctx.model))} outside`} the door's width, beside its landing` : divided ? ` is beyond a wall across the landing (${basis})` : ` is in its ${where} below the head (${basis})`;
+  const tail = d.rolling ? " obstructs the rolling door approach below the head (coordination check)" : beside !== undefined ? ` stands ${beside < FIT_MM ? "at the edge of" : `${lengthText(beside, unitSystemOf(ctx.model))} outside`} the door's width, beside its landing` : divided ? ` is beyond a wall across the landing (${basis})` : ` is in its ${where} below the head (${basis})`;
   // Shorten the names, not the citation, so the code basis survives the message limit.
   let room = 36;
   let name = describe(ctx, el, room);
   while (room > 12 && d.label.length + suffix.length + name.length + tail.length > MESSAGE_MAX) name = describe(ctx, el, --room);
   const label = clip(d.label, Math.max(16, MESSAGE_MAX - suffix.length - name.length - tail.length));
   const message = `${label}${suffix}${name}${tail}`;
-  const hint = beside !== undefined ? BESIDE_HINT : hit.maybeHardware ? HARDWARE_HINT : divided ? "Check the clear depth to the wall with the designer before moving anything. Do not cut framing." : el.kind === "beam" ? "Coordinate framing and supports with the structural designer to clear the doorway. Do not field-cut the beam." : "Move it out of the door's swing and landing, or above the door head.";
+  const hint = d.rolling ? "Keep the opening clear on both sides. Verify the vehicle path, guides and overhead travel separately." : beside !== undefined ? BESIDE_HINT : hit.maybeHardware ? HARDWARE_HINT : divided ? "Check the clear depth to the wall with the designer before moving anything. Do not cut framing." : el.kind === "beam" ? "Coordinate framing and supports with the structural designer to clear the doorway. Do not field-cut the beam." : "Move it out of the door's swing and landing, or above the door head.";
   ctx.emit({
     rule,
     severity: SEVERITY[rule],
@@ -721,6 +734,6 @@ function emitHit(ctx: RuleContext, el: BimElement, rule: keyof typeof SEVERITY, 
     ...(d.linked ? { linked: [d.linked] } : {}),
     at: { level: d.level ?? ctx.levelNameOf(el), x_ft: feet(d.centre.x, 5), y_ft: feet(d.centre.y, 5), z_ft: feet(d.baseMm, 5) },
     message: clip(message, MESSAGE_MAX),
-    fix: { tool: "ctx.edit", hint: assumed && beside === undefined ? `${hint} ${ASSUMED_HINT}` : hint },
+    fix: { tool: "bim_run_script", hint: assumed && beside === undefined ? `${hint} ${ASSUMED_HINT}` : hint },
   });
 }

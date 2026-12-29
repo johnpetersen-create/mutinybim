@@ -1,3 +1,4 @@
+import { drawingCaps } from "../annotation/drawing-caps";
 import type { LegendGroupBy, LegendRiseDropKind, LegendSortBy, LegendTableSpec } from "../blocks/table-spec";
 import type { RenderedBlock } from "../blocks/types";
 import { activeCategoryRegistry, viewCategoryOfPartCategory } from "../categories/registry";
@@ -899,7 +900,7 @@ export function renderLegendBlockPrimitives(
   const widthMm = Math.round(Math.min(requestedWidth, maxAllowed) * 100) / 100;
 
   const baseSize = Math.max(1.2, Math.min(6, opts.textSizeMm ?? graphics.textSizeMm ?? item.textSize ?? 1.9));
-  const titleText = (item.block?.title?.trim() || "LEGEND").toUpperCase();
+  const titleText = drawingCaps(item.block?.title?.trim() || "LEGEND");
   const fullModel: ModelState = {
     modelId: model.modelId ?? "",
     revision: model.revision ?? asRevision(0),
@@ -938,7 +939,7 @@ export function renderLegendBlockPrimitives(
     prims.push({
       kind: "text",
       at: { x: x0 + padX, y: y + h / 2 },
-      text: label.toUpperCase(),
+      text: drawingCaps(label),
       size: baseSize * 0.9,
       anchor: "start",
       vAlign: "middle",

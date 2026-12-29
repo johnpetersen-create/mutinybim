@@ -132,7 +132,12 @@ const LOW_SLOPE = 2 / 12;
  * percent (`2%`) as floors, drains and roofs that fall to drains print theirs.
  */
 export function pitchText(rise: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
-  if (units !== "metric") return `${Math.round(rise * 12 * 10) / 10} in 12`;
+  if (units !== "metric") {
+    // Preserve exact sixteenths of an inch without adding digits to arbitrary angles.
+    const inches = rise * 12;
+    const fraction = Math.round(inches * 16) / 16;
+    return `${Math.abs(inches - fraction) < 1e-9 ? fraction : Math.round(inches * 10) / 10} in 12`;
+  }
   if (Math.abs(rise) < LOW_SLOPE - 1e-9) return METRIC_SLOPE(rise);
   return `${Math.round((Math.atan(rise) * 180 * 10) / Math.PI) / 10}°`;
 }

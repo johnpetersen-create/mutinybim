@@ -139,7 +139,7 @@ describe("equipment.controlZone pack-parameter fallback and downstream electrica
 
     // Plan view circuit graphics reads switch_leg "a" from pack values and renders switch-leg graphics + label.
     const planSvg = sceneToSvg(buildViewScene(m, "v-e").scene);
-    expect(planSvg).toContain(">a<");
+    expect(planSvg).toContain(">A<");
 
     // Live Lighting Controls Schedule includes leg "a" with CL-1, 0-10V Dimming, and Switched EM (UL 924).
     const sched = evaluateFormSchedule(m, { kind: "lighting_controls", template: builtinFormTemplate("lighting_controls") });

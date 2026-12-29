@@ -1,4 +1,4 @@
-import { elementsOfKind, pushTo, linksFedFrom, organizationOf, phaseCreatedOf, type ServiceLink, type UnitSystem, formatFieldTemplate, resolveField, type OneLineTextLine, type BimElement, type ElementId, type PartInstance, type PartTypeElement, DEFAULT_DIAGRAM_LABELS, type DiagramHints, type DiagramLabelKind, type DiagramEdge, type DiagramGraph, type DiagramNode, type DiagramWarning } from "@permitzip/bim-kernel";
+import { drawingCaps, elementsOfKind, pushTo, linksFedFrom, organizationOf, phaseCreatedOf, type ServiceLink, type UnitSystem, formatFieldTemplate, resolveField, type OneLineTextLine, type BimElement, type ElementId, type PartInstance, type PartTypeElement, DEFAULT_DIAGRAM_LABELS, type DiagramHints, type DiagramLabelKind, type DiagramEdge, type DiagramGraph, type DiagramNode, type DiagramWarning } from "@permitzip/bim-kernel";
 import { electricalLinkDesign } from "../catalog/feeder-types";
 import { fedFromTextMismatch } from "../connections/fed-from";
 import { estimatedFeederLengthFt, faultCurrentAt, faultCurrentKA, type FeederLengthMode } from "../calc/fault-current";
@@ -239,7 +239,7 @@ export function electricalDiagramGraph(elements: Elements, hints: ElectricalDiag
   function textLines(elements: Elements, elementId: string, templates: readonly string[]): OneLineTextLine[] {
     const out: OneLineTextLine[] = [];
     templates.forEach((t, i) => {
-      const line = formatFieldTemplate(elements, elementId, t, { unitSystem: units }).text.toUpperCase();
+      const line = drawingCaps(formatFieldTemplate(elements, elementId, t, { unitSystem: units }).text);
       if (line) out.push({ text: line, ...(i === 0 ? { bold: true } : {}) });
     });
     return out;
@@ -283,7 +283,7 @@ export function electricalDiagramGraph(elements: Elements, hints: ElectricalDiag
           name: memberName,
           lines: [
             { text: (member.mark || memberName).toUpperCase(), bold: true },
-            ...(circuit ? [{ text: circuit.toUpperCase() }] : []),
+            ...(circuit ? [{ text: drawingCaps(circuit) }] : []),
             ...phaseNote(phaseCheck),
             ...where.extra,
           ],
