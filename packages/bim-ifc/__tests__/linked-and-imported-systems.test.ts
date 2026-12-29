@@ -22,7 +22,10 @@ const NAMES = [
   "Domestic Cold Water 1", "Domestic Hot Water Recirculation", "Fire Protection Wet", "Fire Protection Pre-Action", "Supply Air - AHU 2", "Return air plenum", "Event hall", "Other 3", "S-1",
 ];
 
-/** Names the importer misreads: it looks for a service's label anywhere in the words, and these hold "vent" inside a longer one. */
+/**
+ * Names the importer misreads: it looks for a service's label anywhere in the words, and these hold "vent" inside a longer one.
+ * Once the importer reads whole words, the cases for these fail on purpose: take them out then. The linked answer is right either way.
+ */
 const PART_OF_A_WORD = ["Ventilation", "Ventilation 1", "Event hall"];
 /** A system of the author's own naming. The importer takes it for the first service whose IFC type is also USERDEFINED. */
 const NO_SERVICE: LinkedSystem = { name: "X-7", objectType: "Special gases" };
