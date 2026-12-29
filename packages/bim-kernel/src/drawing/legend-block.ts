@@ -134,11 +134,11 @@ function systemDiscipline(sys: MepSystem, segmentDisciplines: ReadonlyMap<string
 /**
  * Whether a legend of one discipline lists a part: when the part's class or category belongs there, and for one stored
  * under none also when its IFC class does, whose views draw it in ink whatever class it is given here. Not one the file
- * never identified: every plan draws it, and it would fill every discipline's legend with objects that aren't its own.
+ * never identified (`"all"`, which is no one discipline): every plan draws it, and it would fill every discipline's legend with objects that aren't its own.
  */
 function partMatchesDiscipline(filter: string | undefined, elements: ModelState["elements"], part: PartInstance, partType: PartTypeElement): boolean {
   if (matchesDiscipline(filter, partDiscipline(part, partType))) return true;
-  return importedDisciplinesOf(elements, part)?.some((d) => d !== "all" && matchesDiscipline(filter, d)) ?? false;
+  return importedDisciplinesOf(elements, part)?.some((d) => matchesDiscipline(filter, d)) ?? false;
 }
 
 function partDiscipline(part: PartInstance, partType: PartTypeElement): string | undefined {
