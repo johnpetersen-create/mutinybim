@@ -430,6 +430,7 @@ describe("a flat cut in the foot of the wall's own shape, at one face", () => {
     ["two back to back with 4 mm between", [{ ...LEFT, y0: 2 }, { ...RIGHT, y1: -2 }], [], {}, "it leaves almost no wall between it and a recess in the other face"],
     ["one over a door", [LEFT], [], { door: { at: 4300, width: 900 } }, "it overlaps a door, a window or another opening, and a wall here keeps them apart"],
     ["one over a niche, though the niche is small", [LEFT], [{ from: 1600, to: 1660, bottom: 1000, top: 1060, y0: 30, y1: 150 }], {}, "it overlaps another recess on the same face, and a wall here keeps them apart"],
+    ["one in a curtain wall", [LEFT], [], { more: (f, wall) => f.pset("MutinyBIM_Architecture", [wall], { WallFunction: "CURTAIN" }) }, "a glazed or curtain wall has no recesses here"],
     ["one in a wall with a sloped top", [LEFT], [], { body: clipped([LEFT], PLAIN, 0.05) }, "its wall's top or foot isn't level"],
   ])("keeps the wall linked: %s", (_what, strips, cuts, extra, why) => {
     const reason = why === NOT_SAME ? why : `its foot is cut under part of its thickness, and that isn't a recess a wall here can hold: ${why}`;
