@@ -548,13 +548,15 @@ Uses: `documents.exportModel`, `ctx.export`
 
 Task: ifc import
 
-Bringing an IFC model in is a step the person takes in the app, not a script call: a script can't read a file.
+Upload an IFC file from Linked models in the app. A script can't read a chat attachment or a file on your computer.
 
-1. Ask the person to use Link a model in the app. An app that doesn't keep linked model files shows Link a model switched off and says why.
-2. Before a linked model is opened as a branch, the person can press Preview what converts in Propose changes, where the app offers it: how many of each kind of item would become editable, how many would stay linked, and why. It makes no branch.
-3. Once the model is linked, a script reads and edits around the linked reference.
-4. Imported levels come in at the heights the file places them, which can differ from the heights it states for them (Elevation). When they all differ by one distance, the import report says how far and which way to move the linked model to read the stated heights.
-5. To send the model out as IFC, a script can make the file: search: "ifc export".
+1. Open Linked models and choose Link. In Link a model, select Upload an IFC file if there is a choice of sources. Choose the .ifc file, then Upload and link.
+2. If the file is in a ZIP or RAR archive, extract it first. A chat attachment limit is separate from the file limit shown by the app.
+3. If this app does not offer IFC uploads, check the available sources in Linked models. Use Add from Autodesk Docs if offered and the file is already there.
+4. Before a linked model is opened as a branch, the person can press Preview what converts in Propose changes, where the app offers it: how many of each kind of item would become editable, how many would stay linked, and why. It makes no branch.
+5. Once the model is linked, a script reads and edits around the linked reference.
+6. Imported levels come in at the heights the file places them, which can differ from the heights it states for them (Elevation). When they all differ by one distance, the import report says how far and which way to move the linked model to read the stated heights.
+7. To send the model out as IFC, a script can make the file: search: "ifc export".
 
 Uses: `ctx.model`, `ctx.report`
 

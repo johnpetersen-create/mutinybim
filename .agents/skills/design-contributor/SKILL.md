@@ -24,6 +24,25 @@ its host and the plan cut plane before reporting a missing door. If a supported
 workflow works, use it. Otherwise flag the affected design step and continue
 independent work.
 
+**Check the requested level of development before saving.** When the user
+requires LOD 400, identify what the project requires for fabrication, assembly
+and installation of each affected item. Approval of a location alone leaves
+that requirement in force. Record the exact product, configuration, source
+revision and drawing detail. Compare the proposed model and rendered views
+with the dimensioned source. For equipment, check the installed orientation,
+elevation, mounting, service access and each connection's size, direction and
+offsets from a named datum. Verify required cabinet and interface details too.
+
+If a required detail is missing, simplified, scaled from an undimensioned
+view or contradicted by another dimension, **hold the affected item out of
+the save**. Show the discrepancy and what would resolve it. Continue
+independent work. A hold note, clear clash report or passing sheet check
+cannot establish fabrication detail. Save a lower-detail coordination study
+only if the user explicitly authorizes that exception. Identify its limits
+in the model and handoff. Once verified, follow the usual approval process
+and read back the saved geometry and connections against the same source.
+See the [placement checks](references/placement-checks.md).
+
 **Hand off a reproducible problem.** Check for existing issues and PRs.
 Reuse matching work.
 Only when the user authorizes both delegation and PRs, give a contributor

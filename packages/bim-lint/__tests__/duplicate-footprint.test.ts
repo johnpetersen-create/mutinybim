@@ -239,6 +239,26 @@ describe("duplicate-footprint", () => {
     expect(hits(m).map(f => f.elementIds)).toEqual([["a", "b"]]);
   });
 
+  it("leaves the inside corner of a rotated extrusion open when checking duplicates", () => {
+    const m = new Model();
+    const profile: [number, number][] = [[0, 0], [1000, 0], [1000, 20], [20, 20], [20, 1000], [0, 1000]];
+    const part = { type: "place_part", typeId: "bracket", levelId: "lvl-1" } as const;
+    withUpgradePolicy(() => true, () => m.ok({
+      ...part, partId: "a", position: { x: 0, y: 0 },
+      partType: {
+        category: "generic", familyName: "Bracket", typeName: "Angle", typeParams: [], typeValues: {}, instanceParams: [], connectors: [],
+        geometry: [{ kind: "extrusion", profile, z: 0, height: 100 }],
+        symbol: [{ kind: "polyline", points: profile, closed: true }], tagFields: ["mark"], source: { kind: "script" },
+      },
+    }));
+    // The two boxes overlap by 94%, but the nearest material is 10 mm away.
+    const opposite = { ...part, position: { x: 1030, y: 1030 }, rotationDeg: 180 };
+    m.ok({ ...opposite, partId: "b" });
+    expect(hits(m)).toHaveLength(0);
+    m.ok({ ...opposite, partId: "c" });
+    expect(hits(m).map(f => f.elementIds)).toEqual([["b", "c"]]);
+  });
+
   it("reports two diffusers built on one spot once, naming both", () => {
     const m = new Model();
     m.placeDiffuser("d1", { x: 10 * FT, y: 10 * FT });

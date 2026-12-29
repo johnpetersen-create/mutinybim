@@ -420,11 +420,13 @@ export function resolveCloseTarget(
   return { ok: true, branch };
 }
 
-/** Lists hosted branches from a connected session, or returns `[]` when branches are unavailable. */
+/** An unsupported host has no branches. A failed list on a capable host tells us nothing about which branches exist. */
 export async function listSessionBranches(session: Pick<AgentSession, "branchesAvailable" | "request">): Promise<readonly BranchRef[]> {
   if (!session.branchesAvailable()) return [];
   const reply = await session.request({ type: "branch_list" });
-  return reply.type === "branches" ? reply.branches : [];
+  if (reply.type === "branches") return reply.branches;
+  const reason = reply.type === "request_refused" ? reply.reason : "The model server sent an unexpected reply. Try again.";
+  throw new Error(`Could not list branches. ${reason}`);
 }
 
 /**

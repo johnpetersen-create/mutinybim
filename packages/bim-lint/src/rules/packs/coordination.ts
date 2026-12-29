@@ -1,7 +1,7 @@
 import { faceHoldsUp, forEachRingEdge, inspectPlanRings, planHostHoles, pointInOutline, portInfo, surfaceFaceRow, type PortRef, lineLikeOf, linkedCopyLine, wallRecessOf, pipeRow, tradeSizeEnvelope, wallBodyProfile, wallSpan, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, openingWrapOf, partFootprint, partIsSlab, partToWorld, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, SEATED_TOLERANCE_MM, type BimElement, type ModelState, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
 import { facetDepthMm, growAabb, pointsInBand, sharedCentre, type Aabb, type Convex, type ConvexCorners, type P3, type PairMeasure } from "../../geometry/convex";
 import { linkedFaceCrossing } from "../../geometry/linked-faces";
-import { footprintArea, sharedFootprintArea, type Footprint } from "../../geometry/footprint-overlap";
+import { extrusionFootprint, footprintArea, sharedFootprintArea, type Footprint } from "../../geometry/footprint-overlap";
 import { slabOpeningPieces, standsInOpening } from "../../geometry/slab-overlap";
 import { middleBase, voidBase, voidBox } from "../../geometry/wall-cuts";
 import { boxGap, depthText, enoughDepthMm, leastNeighborGapMm, measureNeighborPair, moveOutText } from "../../measure-bodies";
@@ -1008,7 +1008,7 @@ function duplicateGroup(ctx: RuleContext, el: BimElement | undefined): string | 
 function footprintOf(ctx: RuleContext, el: BimElement, box: BodyRecord["box"]): Footprint {
   if (el.kind === "slab") return inspectPlanRings(el) ?? { outline: [] };
   const type = el.kind === "part" ? ctx.model.elements[el.typeId] : undefined;
-  if (el.kind === "part" && type?.kind === "part_type") return { outline: partFootprint(type, el) };
+  if (el.kind === "part" && type?.kind === "part_type") return extrusionFootprint(type, el) ?? { outline: partFootprint(type, el) };
   return { outline: [{ x: box.min.x, y: box.min.y }, { x: box.max.x, y: box.min.y }, { x: box.max.x, y: box.max.y }, { x: box.min.x, y: box.max.y }] };
 }
 

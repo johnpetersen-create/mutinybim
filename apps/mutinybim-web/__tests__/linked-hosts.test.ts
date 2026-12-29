@@ -46,6 +46,7 @@ interface FakeHost {
   readonly revoked: string[];
   listStatus: number;
   refreshStatus: number;
+  toolFailure?: { status: number; message: string; once?: boolean };
   tokenExchanges: number;
   subject: string | null;
   accessToken: string;
@@ -116,6 +117,11 @@ async function startHost(): Promise<FakeHost> {
       }
       if (url.pathname === "/linked/mcp") {
         if (req.headers.authorization !== `Bearer ${host.accessToken}`) return json(res, 401, { error: "invalid_token" });
+        if (host.toolFailure && raw.includes('"tools/call"')) {
+          const failure = host.toolFailure;
+          if (failure.once) delete host.toolFailure;
+          return json(res, failure.status, { error: failure.message });
+        }
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
         const mcp = toolServer(req.headers);
         res.on("close", () => {
@@ -370,6 +376,41 @@ test("a connection returned for another source account does not replace a proven
   expect(await refused.text()).toContain("Connect again with the same Example account.");
   expect(await app!.db.linkedGrant(user!.id, "example")).toEqual(saved);
   expect(await app!.db.linkedModelsOf(user!.id, "example")).toEqual(aliases);
+});
+
+test("a tool outage mentioning 401 keeps the connection and the same linked model id", async () => {
+  await start();
+  const cookie = await signInWithHost();
+  const user = await app!.db.userByEmail("pat@example.com");
+  const [linked] = await app!.db.linkedModelsOf(user!.id, "example");
+  const client = await assistant(cookie, null);
+  const call = () => client.callTool({ name: "bim_model_summary", arguments: { model_id: linked!.alias_id } });
+  const before = host.accessToken;
+  try {
+    host.toolFailure = { status: 502, message: "Report 2401 could not be rendered" };
+    expect(textOf(await call())).toContain("host_unavailable");
+    expect(host.accessToken).toBe(before);
+    expect(await app!.db.linkedGrant(user!.id, "example")).toMatchObject({ state: "ok" });
+    delete host.toolFailure;
+    expect(textOf(await call())).toContain(linked!.alias_id);
+  } finally { await client.close(); }
+});
+
+test("a tool HTTP 401 refreshes once even when the response just says expired", async () => {
+  await start();
+  const cookie = await signInWithHost();
+  const user = await app!.db.userByEmail("pat@example.com");
+  const [linked] = await app!.db.linkedModelsOf(user!.id, "example");
+  const client = await assistant(cookie, null);
+  const before = host.accessToken;
+  try {
+    host.toolFailure = { status: 401, message: "expired", once: true };
+    const result = await client.callTool({ name: "bim_model_summary", arguments: { model_id: linked!.alias_id } });
+    expect(result.isError).not.toBe(true);
+    expect(textOf(result)).toContain(linked!.alias_id);
+    expect(host.accessToken).not.toBe(before);
+    expect(host.calls).toHaveLength(1);
+  } finally { await client.close(); }
 });
 
 test("a refreshed pass for another source account does not reach a linked model", async () => {

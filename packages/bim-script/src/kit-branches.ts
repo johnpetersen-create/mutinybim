@@ -72,6 +72,8 @@ export interface BranchCreateSpec {
   readonly fromRevision?: number;
 }
 
+const CREATE_OPTIONS = knownOptionKeys<BranchCreateSpec>({ name: true, from: true, fromRevision: true });
+
 export interface BranchRebaseSpec {
   /**
    * `"parent"` (default): the branch it was started from. `"main"`: for a branch started from Main, or one whose
@@ -406,6 +408,7 @@ export const branches = {
    */
   create(ctx: ScriptContext, spec: BranchCreateSpec): void {
     const name = validateBranchText(spec?.name, "Branch name", 80);
+    assertKnownOptions(spec, CREATE_OPTIONS, "branches.create");
     const from = spec.from !== undefined ? validateBranchText(spec.from, "from", 80) : undefined;
     if (spec.fromRevision !== undefined) {
       if (typeof spec.fromRevision !== "number" || !Number.isInteger(spec.fromRevision) || spec.fromRevision < 0) {

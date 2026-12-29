@@ -21,7 +21,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { parseBranchModelId } from "@permitzip/bim-kernel";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { LinkedModelsConfig, OAuthProviderConfig, WebConfig } from "./config";
 import type { Db, LinkedModelRow, UserRow } from "./db";
@@ -493,7 +493,9 @@ export function createLinkedHosts(options: { readonly config: WebConfig; readonl
           await client.close().catch(() => console.error("[mutinybim-web linked] closing a host connection failed"));
         }
       };
-      const unauthorized = (err: unknown) => err instanceof Error && /401|unauthori[sz]ed|invalid_token/i.test(err.message);
+      // The SDK puts the response body in the message. Only the HTTP status can
+      // justify refreshing the pass and replaying a tool that might write.
+      const unauthorized = (err: unknown) => err instanceof StreamableHTTPError && err.code === 401;
       try {
         return await once(await accessFor(user, provider));
       } catch (err) {

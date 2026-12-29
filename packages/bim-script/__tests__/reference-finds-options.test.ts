@@ -3,8 +3,8 @@
  * traces (#256, failure mode F5): an option by its name ("cap" → capEnd on
  * routes.along and route_run), a command by a guessed name (`rotate_part`,
  * `update_part`, `set_part_mark`, `cap_run_end`), the model's element reads
- * (ofKind, not ctx.model.elements), and that IFC export is an app step that
- * writes IFC 4.3 only. Each case fails on the reference before this change.
+ * (ofKind, not ctx.model.elements), and that IFC import is an app step
+ * while a script can export IFC. Each case fails on the reference before this change.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { KIT_ENTRIES, KIT_RECIPES, nearCommandNames, nearTopicNames, searchReference, type ReferenceHit } from "../src/reference";
@@ -181,10 +181,14 @@ describe("reference-finds-options", () => {
     expect(recipe?.steps.join(" ")).toContain("Export IFC");
   });
 
-  it.each(["import ifc", "ifc import", "link a model"])('"%s" finds the IFC import entry: an app step, no file read by a script', (query) => {
+  it.each(["import ifc", "ifc import", "link a model", "upload IFC", "IFC upload", "attach IFC", "upload IFC in chat"])('"%s" finds the IFC import entry: an app step, no file read by a script', (query) => {
     const hit = searchReference(query)[0];
     expect(hit?.name).toBe("IFC import (app step)");
     expect(summaryOf(hit)).toContain("can't read");
+    const steps = KIT_RECIPES.find((r) => r.name === hit?.name)?.steps.join(" ");
+    expect(steps).toContain("Linked models");
+    expect(steps).toContain("Upload and link");
+    expect(steps).toContain("extract it first");
   });
 
   // #802: the runner refuses `reads: { kinds: "all" }` (kinds is a list); the whole model is `reads: { all: true }`.

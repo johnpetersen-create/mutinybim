@@ -3079,8 +3079,13 @@ export const building = {
     const treadMm = spec.tread !== undefined ? mm(spec.tread, "Stair tread") : undefined;
     let totalRisers = spec.risers;
     let flight1Risers = spec.flight1Risers;
-    if (spec.flightRisers !== undefined) {
-      const [r1, r2] = spec.flightRisers;
+    const pair = spec.flightRisers;
+    if (pair !== undefined) {
+      if (!Array.isArray(pair) || pair.length !== 2) {
+        throw new Error("Stair flightRisers needs exactly two counts, one for each flight (e.g. [14, 9])");
+      }
+      const r1 = pair[0];
+      const r2 = pair[1];
       if (!Number.isInteger(r1) || !Number.isInteger(r2) || r1 < 2 || r2 < 2) {
         throw new Error("Stair flightRisers must be two whole numbers of at least 2 (e.g. [14, 9])");
       }

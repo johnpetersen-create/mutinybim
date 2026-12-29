@@ -363,10 +363,13 @@ async function rasterizeScene(
   const hMm = Math.max(1, region.max.y - region.min.y);
   const { dpi, sizedBy } = renderDpi(Math.max(wMm, hMm) / MM_PER_IN, req);
   const widthPx = Math.max(1, Math.round((wMm / MM_PER_IN) * dpi));
+  // An integer short side can overshoot the longest-side ceiling by many
+  // pixels. Fit portrait targets and capped pictures by their long axis.
+  const cap = req.maxPx ?? DEFAULT_MAX_PX;
+  const byHeight = hMm > wMm && (req.longEdgePx !== undefined || sizedBy === "max_px" || Math.round(widthPx * hMm / wMm) > cap);
   const svg = cropSvg(sceneToSvg(scene, { monochrome: req.monochromeSheet ?? false }), region, highlights);
   const resvg = new resvgMod.Resvg(svg, {
-    // A tall picture asked for by its long edge is fitted by height, or rounding a few pixels of width moves the height by many.
-    fitTo: req.longEdgePx !== undefined && hMm > wMm ? { mode: "height", value: Math.max(1, Math.round((hMm / MM_PER_IN) * dpi)) } : { mode: "width", value: widthPx },
+    fitTo: byHeight ? { mode: "height", value: Math.max(1, Math.round((hMm / MM_PER_IN) * dpi)) } : { mode: "width", value: widthPx },
     background: "#ffffff",
     font: {
       ...(fontFiles.length > 0 ? { fontFiles: [...fontFiles] } : {}),
