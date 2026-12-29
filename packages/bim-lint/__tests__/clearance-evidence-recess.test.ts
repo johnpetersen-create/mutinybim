@@ -60,13 +60,22 @@ describe("the gap to a recessed wall", () => {
   });
 
   it("says that a duct touches thin wall that it touches, and how deep one in it goes", () => {
-    const touching = evidence(model([recess({ depthMm: 190 })], -65));
-    expect(touching).toMatchObject({ status: "measured", leastMm: 0 });
-    expect(touching.gapMm).toBeCloseTo(0, 6);
-    expect(touching.overlapMm).toBeUndefined();
+    // Points are kept to 0.001 mm: these meet exactly, just not, and just past.
+    for (const depthMm of [190, 190 + 1 / 7, 190.4 + 3 / 70]) {
+      const touching = evidence(model([recess({ depthMm })], 125 - depthMm));
+      expect(touching).toMatchObject({ status: "measured", leastMm: 0 });
+      expect(touching.gapMm).toBeCloseTo(0, 2);
+      expect(touching.overlapMm).toBeUndefined();
+    }
+    // 1 mm into the 10 mm left: the check goes by 3.8 mm, and the words don't call that the depth.
+    const shallow = evidence(model([recess({ depthMm: 190 })], -66));
+    expect(shallow).toMatchObject({ gapMm: 0, leastMm: 0, thinWall: true });
+    expect(shallow.overlapMm).toBeCloseTo(3.8, 6);
+    expect(shallow.note).toContain("more than the real depth");
     const inside = evidence(model([recess()], -20));
     expect(inside).toMatchObject({ gapMm: 0, leastMm: 0 });
     expect(inside.overlapMm).toBeCloseTo(45, 6);
+    expect(inside.note).toBe("The solids overlap by 45 mm.");
   });
 
   it("keeps the round section's own range beside it", () => {

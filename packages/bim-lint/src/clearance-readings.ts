@@ -130,6 +130,9 @@ function nameOf(elements: Elements, el: BimElement): string {
 /** A body to measure; `asItIs` for a wall with recesses (`ElementShape.asItIs`). */
 type ReadBody = MeasuredBody & Pick<ElementShape, "asItIs">;
 
+/** Points are kept to 0.001 mm, so two bodies that meet can read this far apart or into each other. */
+const TOUCH_MM = 1e-3;
+
 /** `atLeast`: the gap is only the least it can be, as some recesses counted as wall. */
 interface PairReading extends Pick<ClearanceReading, "gapMm" | "leastMm" | "thinWall"> {
   readonly overlapMm?: number;
@@ -151,8 +154,9 @@ function pairReading(elements: Elements, first: ReadBody, second: ReadBody, clea
     if (!one || !two) return { gapMm: leastMm, leastMm, atLeast: true };
     const real = measureNeighborPair({ elements }, { ...a, pieces: () => one }, { ...b, pieces: () => two }, Infinity, Infinity);
     const gapMm = real.kind === "gap" ? real.gapMm : 0;
-    const same = m.kind === "gap" && gapMm - m.gapMm <= 1e-3;
-    if (!same && (real.kind === "gap" || real.depthMm < 1e-6)) return { gapMm, leastMm, ...(gapMm > 1e-3 ? { thinWall: true } : {}) };
+    const same = m.kind === "gap" && gapMm - m.gapMm <= TOUCH_MM;
+    if (!same && (real.kind === "gap" || real.depthMm <= TOUCH_MM)) return { gapMm, leastMm, ...(gapMm > TOUCH_MM ? { thinWall: true } : {}) };
+    if (m.kind === "overlap" && real.kind === "overlap" && m.depthMm - real.depthMm > TOUCH_MM) return { gapMm: 0, leastMm: 0, overlapMm: m.depthMm, thinWall: true };
   }
   return m.kind === "overlap" ? { gapMm: 0, leastMm: 0, overlapMm: m.depthMm } : { gapMm: m.gapMm, leastMm };
 }
@@ -345,6 +349,9 @@ export function clearanceEvidence(elements: Elements, firstId: string, secondId:
     // An envelope encloses the part: a gap to it is the least the real gap can be, and an overlap with it proves none.
     // The opposite body can itself be sampled inside its true surface.
     return out("broad_phase_only", `${envelope} is measured on an envelope round its lofts, which the real part stands inside, so the real gap is at least ${r(leastMm)} mm.`, { clearanceMm, gapMm: leastMm });
+  }
+  if (overlapMm !== undefined && thinWall) {
+    return out("measured", `The solids overlap. The clash check goes by ${r(overlapMm)} mm, more than the real depth, as it takes the wall beside a recess as a little thicker than it is.`, { clearanceMm, gapMm: 0, leastMm: 0, overlapMm, thinWall });
   }
   if (overlapMm !== undefined) {
     return out("measured", overlapMm > 0 ? `The solids overlap by ${r(overlapMm)} mm.` : "The solids touch.", { clearanceMm, gapMm: 0, leastMm: 0, ...(overlapMm > 0 ? { overlapMm } : {}) });
