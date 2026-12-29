@@ -11,7 +11,7 @@ import { LintEngine, DEFAULT_LINT_CONFIG } from "@permitzip/bim-lint";
 import { parts, units } from "@permitzip/bim-script";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { createShowcaseDemoModel } from "../src/seed";
-import { PARTS_ON_SIDE_3D_VIEW, PARTS_ON_SIDE_HOLLOW, PARTS_ON_SIDE_PANELS, PARTS_ON_SIDE_PANEL_PIPE, PARTS_ON_SIDE_SECTION_VIEW, PARTS_ON_SIDE_SHEET, PARTS_ON_SIDE_TRANSITION, PARTS_ON_SIDE_TRANSITION_TYPE, PARTS_ON_SIDE_X0, PARTS_ON_SIDE_Y0 } from "../src/seed/showcase-parts-on-side";
+import { PARTS_ON_SIDE_3D_VIEW, PARTS_ON_SIDE_HOLLOW, PARTS_ON_SIDE_PANELS, PARTS_ON_SIDE_PANEL_PIPE, PARTS_ON_SIDE_RAFTER, PARTS_ON_SIDE_SECTION_VIEW, PARTS_ON_SIDE_SHEET, PARTS_ON_SIDE_TRANSITION, PARTS_ON_SIDE_TRANSITION_TYPE, PARTS_ON_SIDE_X0, PARTS_ON_SIDE_Y0 } from "../src/seed/showcase-parts-on-side";
 
 const model: ModelState = createShowcaseDemoModel("showcase-g909");
 
@@ -41,6 +41,17 @@ it("draws the L unit on its side as its L: its solid holds the L's area along it
   expect(volume).toBeCloseTo((600 * 150 + 450 * 150) * 2000, -3);
   const box = elementsAabb(model, ["g909-l-unit"])!;
   expect([box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z].map(Math.round)).toEqual([2000, 600, 600]);
+});
+
+it("brings RF-1, a notched level rafter, in from IFC on its side with its class, its unnamed type told apart by the rafter's name", () => {
+  const rafter = model.elements[PARTS_ON_SIDE_RAFTER] as PartInstance;
+  expect(rafter).toMatchObject({ kind: "part", mark: "RF-1", mount: "on_side" });
+  const type = model.elements[rafter.typeId] as PartTypeElement;
+  expect(type.definition).toMatchObject({ familyName: "Rafter 1", typeName: "Unnamed type", category: "generic", source: { kind: "ifc", entity: "IfcMember", exportClass: { occurrence: "RAFTER" } } });
+  const box = elementsAabb(model, [rafter.id])!;
+  expect([box.min.x - PARTS_ON_SIDE_X0, box.min.y - PARTS_ON_SIDE_Y0, box.max.x - PARTS_ON_SIDE_X0, box.max.y - PARTS_ON_SIDE_Y0, box.max.z - box.min.z].map(Math.round)).toEqual([0, 3800, 2200, 3860, 200]);
+  // Its two seats stay cut: twelve corners, not its box's four.
+  expect(type.definition.geometry).toEqual([expect.objectContaining({ kind: "extrusion", height: 60, profile: expect.objectContaining({ length: 12 }) as unknown })]);
 });
 
 it("turns the pipe out of the corner with a continuous PEX field bend", () => {

@@ -423,7 +423,7 @@ function partClassOf(e: ReadEntity, entity: string, type: ReadEntity | undefined
   // A stair flight's riser and tread data cannot be carried by a generic part.
   if (e.args.slice(8, index).some((v) => v.kind !== "null")) return;
   const legacy = schema.startsWith("IFC2X3");
-  if (type && (!isIfcGuid(globalIdOf(type)) || !str(type.args[2])?.trim() || (legacy && entity === "IfcBuildingElementPart"))) return;
+  if (type && (!isIfcGuid(globalIdOf(type)) || (legacy && entity === "IfcBuildingElementPart"))) return;
   // In IFC2X3 most of these classes had no PredefinedType of their own; a covering, a railing and a slab did.
   const omitted = legacy && entity !== "IfcCovering" && entity !== "IfcRailing" && entity !== "IfcSlab";
   if (e.args.length !== index + (omitted ? 0 : 1)) return;
