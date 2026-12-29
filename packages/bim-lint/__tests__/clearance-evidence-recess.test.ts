@@ -33,7 +33,9 @@ describe("the gap to a recessed wall", () => {
     expect(e.gapMm).toBeCloseTo(gap, 6);
     // What the check goes by: the wall left is taken as 12.8 mm thick.
     expect(e.leastMm).toBeCloseTo(gap - (12.8 - (200 - depthMm)), 6);
+    expect(e.thinWall).toBe(true);
     expect(e.note).toContain("The gap is to the wall as it is.");
+    expect(e.note).not.toContain("round");
   });
 
   it("is exact, and also the least, where enough wall is left or no recess is near", () => {
@@ -41,6 +43,7 @@ describe("the gap to a recessed wall", () => {
       const e = evidence(m);
       expect(e.gapMm).toBeCloseTo(gap, 6);
       expect(e.leastMm).toBe(e.gapMm);
+      expect(e.thinWall).toBeUndefined();
       expect(e.note).toBe("Measured on both solids: the gap is exact.");
     }
   });
@@ -49,7 +52,7 @@ describe("the gap to a recessed wall", () => {
     // 50 mm off, just inside the 50.8 mm to structure; and 53 mm off, which only the thicker wall brings inside it.
     for (const [y, gap] of [[-20, 50], [-17, 53]] as const) {
       const [near] = clearanceReadings(model([recess({ depthMm: 195 })], y).head.elements, "d-s1").readings;
-      expect(near).toMatchObject({ id: "w" });
+      expect(near).toMatchObject({ id: "w", thinWall: true });
       expect(near?.gapMm).toBeCloseTo(gap, 6);
       expect(near?.leastMm).toBeCloseTo(gap - 7.8, 6);
     }
@@ -69,6 +72,7 @@ describe("the gap to a recessed wall", () => {
   it("keeps the round section's own range beside it", () => {
     const round = evidence(model([recess({ depthMm: 195 })], 30, 1250, { shape: "round", diameter: 50 }));
     expect(round.first.read).toBe("sampled");
+    expect(round.note).toContain("the real gap can be a little less");
     // The real gap is 100 mm; the corners stand up to 0.9 mm inside the curve.
     expect(round.gapMm!).toBeGreaterThanOrEqual(100 - 1e-6);
     expect(round.gapMm!).toBeLessThan(101);
