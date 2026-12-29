@@ -96,14 +96,18 @@ function hash64(text: string): string {
   return `${(a >>> 0).toString(36)}.${(b >>> 0).toString(36)}`;
 }
 
-/** The element's own fields, without provenance, edit bookkeeping and what the model works out from the rest. */
-function ownFields(el: BimElement): Record<string, unknown> {
+/**
+ * The element's own fields, without provenance, edit bookkeeping and what the model works out from the rest. A run's
+ * `flow` is the sum of the loads beyond it, so it changes when something else is edited. It counts as `runFlow`: 0, which
+ * is what an import gives every run, so a stamp is the same text as before flows were left out, for older versions too.
+ */
+function ownFields(el: BimElement, runFlow = 0): Record<string, unknown> {
   const rest: Record<string, unknown> = {};
   const recognised = Reflect.get(el, "classSource") === "recognised";
   const derived = DERIVED[el.kind];
   for (const [key, v] of Object.entries(el)) {
     if (NOT_FINGERPRINTED.has(key) || (recognised && key === "classId") || derived?.includes(key)) continue;
-    rest[key] = v;
+    rest[key] = key === "flow" && el.kind === "run_segment" ? runFlow : v;
   }
   return rest;
 }
@@ -167,10 +171,10 @@ export function hostedCuts(elements: Readonly<Record<string, BimElement>> | read
 /**
  * A fingerprint of the element without its provenance, edit bookkeeping and derived fields, with what shapes the
  * holes it hosts (a door cut into a wall changes the wall's net area and volume; its fire rating does not): the
- * same element gives the same text.
+ * same element gives the same text. A run's flow counts only when it is given (`runFlow`).
  */
-export function keptSetsFingerprint(el: BimElement, cuts: readonly unknown[] = []): string {
-  const fields = ownFields(el);
+export function keptSetsFingerprint(el: BimElement, cuts: readonly unknown[] = [], runFlow?: number): string {
+  const fields = ownFields(el, runFlow);
   if (cuts.length > 0) fields["(hosts)"] = cuts;
   return hash64(canonicalJson(fields));
 }
@@ -238,8 +242,9 @@ export function keptSetsOf(el: BimElement | undefined, elements?: Readonly<Recor
  * Whether the element's own fields, and the openings cut in it, are what its stamp says. `elements` is the model the
  * element is in. The strict check, for telling an element nobody changed: its group, phases and construction stage
  * count, also ones it was given on landing or by its import rule. It doesn't see its lock, how settled its values are
- * (`valueBasis`), its provenance, a rename of its level, what in an opening doesn't shape the hole (its phase, its mark),
- * or a change that was put back. To know whether its kept quantities still describe it, ask `keptQuantitiesHold`.
+ * (`valueBasis`), what a run carries (`flow`), its provenance, a rename of its level, what in an opening
+ * doesn't shape the hole (its phase, its mark), or a change that was put back. To know whether its kept quantities
+ * still describe it, ask `keptQuantitiesHold`.
  */
 export function keptSetsCurrent(el: BimElement, elements: Readonly<Record<string, BimElement>>): boolean {
   if (!("provenance" in el)) return false;

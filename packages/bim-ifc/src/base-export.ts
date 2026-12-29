@@ -99,12 +99,12 @@ const keysOf = (a: Fields, b: Fields): string[] => [...new Set([...Object.keys(a
 const SKIPPED: ReadonlySet<string> = new Set(["version", "authoredRev", "schemaVersion", "classSource", ...NOTES]);
 
 /**
- * The fields that differ. Four are left out, because an edit always shows in another field that is compared:
+ * The fields that differ. Five are left out, because an edit always shows in another field or object that is compared:
  * `version` and `authoredRev` (when it was edited), `schemaVersion` (the record's layout, which MutinyBIM raises
- * by itself) and an opening's `position` (worked out from its host and its offset). A class MutinyBIM recognised
- * by itself (`classSource`) follows the other fields, and no class means it is recognised when it is asked for; one a
- * person or the file set is compared. A level or a part
- * type without a partition is the same as one with the global partition: importers differ in which they write.
+ * by itself), an opening's `position` (worked out from its host and its offset) and a run's `flow` (the sum of the
+ * loads beyond it). A class MutinyBIM recognised by itself (`classSource`) follows the other fields, and no class
+ * means it is recognised when it is asked for; one a person or the file set is compared. A level or a part type
+ * without a partition is the same as one with the global partition: importers differ in which they write.
  */
 function changedFields(now: Fields, was: Fields): string[] {
   const out: string[] = [];
@@ -112,7 +112,7 @@ function changedFields(now: Fields, was: Fields): string[] {
   const recognised = !own(now) && !own(was);
   for (const key of keysOf(now, was)) {
     if (SKIPPED.has(key)) continue;
-    if ((key === "position" && now.kind === "opening") || (key === "classId" && recognised)) continue;
+    if ((key === "position" && now.kind === "opening") || (key === "flow" && now.kind === "run_segment") || (key === "classId" && recognised)) continue;
     if (key === "partition" && now.kind === was.kind && (was.kind === "level" || was.kind === "part_type") && equal(now[key] ?? GLOBAL_PARTITION, was[key] ?? GLOBAL_PARTITION)) continue;
     if (key === "provenance" ? !sameOrigin(now[key], was[key]) : !equal(now[key], was[key])) out.push(key);
   }
