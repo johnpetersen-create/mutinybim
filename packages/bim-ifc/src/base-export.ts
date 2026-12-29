@@ -444,6 +444,8 @@ function byRecord(input: IfcBaseExportInput, drawnAs: string): IfcBaseExportResu
   }
   // A record the model contradicts may be wrong about the link too. Otherwise its place is tried, and checked as one that is given.
   const placement = typeof then === "string" && agreed ? at : asked;
+  // One object that happens to lie right for the file's own place would be enough to take that, and move all others.
+  if (!placement && !places.every((p) => samePlace(p))) throw new IfcBaseRefusal(`This is the file that was imported, but the import's record can't be gone by for where the link sat: ${why}. It has the link at ${kept} (x, y, z in metres, then degrees). Give the place it sat at with --base-placement${places.length > 1 ? "; no other than these is taken" : ""}. No file was written.`);
   return noting(`This is the file that was imported, but the rest of the import's record can't be gone by, so the export went on without it: ${why}. It has the link at ${kept}, and no other --base-placement is taken.`, () => ontoBase({ ...rest, ...(placement ? { placement } : {}) }, drawnAs, undefined, places));
 }
 
@@ -928,8 +930,8 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
   }
   const unusedMaterials = (unwritten.get("service_catalog") ?? []).map((el) => words(fieldsOf(el)));
   const { off: materialsOff, compared } = reusedOff(wasMade, alone, again);
-  // The file has at most a name for these, such as the text of a column's material.
-  const onlyNamed = [...reused].filter((id) => !notLedTo.has(id)).flatMap((id) => model.elements[id] ?? []).map(fieldsOf).filter((el) => !compared.has(fields(again.elements[String(el.id)]).entry)).map(words);
+  // Such as one that only a column's material text names.
+  const notCompared = [...reused].filter((id) => !notLedTo.has(id)).flatMap((id) => model.elements[id] ?? []).map(fieldsOf).filter((el) => !compared.has(fields(again.elements[String(el.id)]).entry)).map(words);
   if (refused.length > 0) {
     const joined = stretched > 0 ? " Moving a wall also stretches the walls, slabs and ceilings joined to it, and those count as changed too." : "";
     const active = !then && refused.some((o) => /\b(phaseCreated|groupId)\b/.test(o.why)) ? " If you didn't put them in that phase or group, another phase or group was the active one when the file was imported, which can't be told from an edit." : "";
@@ -985,7 +987,7 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
         ...(done && done.stayed.length > 0 ? [`${count(done.stayed.length, "object")} placed relative to a moved one stayed where ${done.stayed.length === 1 ? "it was" : "they were"}: ${listed(done.stayed.map(objectWords))}.`] : []),
         ...(done && done.staleRelations > 0 ? [`${count(done.staleRelations, "room boundary or wall connection record")} of a moved object ${done.staleRelations === 1 ? "is" : "are"} as before the move.`] : []),
         ...(materialsOff.length > 0 ? [`The import used ${count(materialsOff.length, "material or layer set", "materials or layer sets")} the model already had, and ${materialsOff.length === 1 ? "it isn't" : "they aren't"} as the file has ${materialsOff.length === 1 ? "it" : "them"}${then ? "" : ", before or since"}: ${listed(materialsOff)}. The file keeps its own.`] : []),
-        ...(onlyNamed.length > 0 ? [`Imported objects use ${count(onlyNamed.length, "material or layer set", "materials or layer sets")} of the model's own that the file has at most a name for: ${listed(onlyNamed)}. What the model says of ${onlyNamed.length === 1 ? "it" : "them"} isn't in the file.`] : []),
+        ...(notCompared.length > 0 ? [`Imported objects use ${count(notCompared.length, "material or layer set", "materials or layer sets")} of the model's own that ${notCompared.length === 1 ? "wasn't" : "weren't"} compared with the file: ${listed(notCompared)}. An edit to ${notCompared.length === 1 ? "it" : "them"} isn't in the file.`] : []),
         ...(otherLevels.length > 0 ? [`No object of the import stands on ${count(otherLevels.length, "level")} of the model, so ${otherLevels.length === 1 ? "it wasn't" : "they weren't"} compared with the file: ${listed(otherLevels)}.`] : []),
         ...(noted > 0 || locksSet(mine) ? ["Locks and notes on how settled the values are aren't in the file; IFC files don't carry them."] : []),
         ...(model.settings.packs?.length && !then?.samePacks(model) ? [`The file was read again with the model's add-ons as they are now (${listed(model.settings.packs.map((p) => p.id))}), so a change to those since the import can't be seen.`] : []),

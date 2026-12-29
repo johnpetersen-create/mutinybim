@@ -60,10 +60,10 @@ const recoloured = (m: ModelState, name: string, color = "#010203"): ModelState 
   const el = entryNamed(m, name);
   return patched(m, el.id, { entry: { ...el.entry, color } });
 };
-const twoTables = (): string => {
+const tables = (...list: readonly string[]): string => {
   const t = IfcText.start();
   t.storey("Level 1", 0);
-  for (const [name, x] of [["One", 0], ["Two", 4000]] as const) t.product("Level 1", "IFCFURNISHINGELEMENT", name, [x, 0, 0], t.body([t.extrude(t.rect(900, 600), 750)]));
+  for (const [name, x] of list.map((n, i) => [n, i * 4000] as const)) t.product("Level 1", "IFCFURNISHINGELEMENT", name, [x, 0, 0], t.body([t.extrude(t.rect(900, 600), 750)]));
   return t.text();
 };
 const madeLevel = (m: ModelState): string => Object.values(m.elements).find((e) => e.kind === "level" && e.id.startsWith("imp."))?.id ?? "";
@@ -151,7 +151,7 @@ describe("the link's place", () => {
   });
 
   it("every object moved by one shift isn't taken for a moved link", () => {
-    const plain = twoTables();
+    const plain = tables("One", "Two");
     const m = importInto(hostModel(), plain).model;
     const moved = move(move(m, byName(m, plain, "One"), 300, 0), byName(m, plain, "Two"), 300, 0);
     expect(refusal(bare(moved), plain)).toContain("--base-placement");
@@ -303,7 +303,7 @@ describe("materials, layer sets and types", () => {
     for (const m of [model, bare(model), bare(edited)]) {
       const r = back(m, posts);
       expect(textFrom(r)).toBe(posts);
-      expect(said(r)).toContain(`of the model's own that the file has at most a name for: material "Mine". What the model says of it isn't in the file.`);
+      expect(said(r)).toContain(`Imported objects use 1 material or layer set of the model's own that wasn't compared with the file: material "Mine". An edit to it isn't in the file.`);
     }
     expect(refusal(edited, posts)).toContain('material "Mine": edited since the import: differs in color');
     expect(textFrom(back(edited, posts, { keep: true }))).toBe(posts);
@@ -311,7 +311,7 @@ describe("materials, layer sets and types", () => {
     const plain = posts.replace("'project.mine'", "'Mine'");
     const unnamed = back(recoloured(importInto(host, plain).model, "Mine"), plain);
     expect(textFrom(unnamed)).toBe(plain);
-    expect(said(unnamed)).not.toContain("at most a name");
+    expect(said(unnamed)).not.toContain("compared with the file");
     // One made after the import, which the column shows from then on.
     const later = run(importInto(hostModel(), posts).model, cmd({ type: "save_catalog_entry", entry: { type: "material", id: "project.mine", name: "Mine", color: "#222222" } }));
     expect(refusal(later, posts)).toMatch(/1 either edited or read differently[^]*material "Mine": imported objects use it, and reading this file again doesn't lead to it/);
@@ -565,7 +565,6 @@ describe("a record that can't be relied on", () => {
     ["puts a storey on another level", { storeys: { ...storeys, [first]: "elsewhere" } }, "the file's storeys don't go on the levels it says."],
     ["the levels had names nobody can tell apart", { met: met.map((el) => ({ ...el, name: "Level 1" })) }, "two levels of the model had one name when"],
     ["another link", { provenance: { ifcReferenceId: "other", source: "ver-v1" } }, ""],
-    ["the link sat elsewhere", { file: { ...(rec(stored).file as object), placement: LINK } }, ""],
   ])("%s: works as without one, and says why", (_what, fields, why) => {
     asWithout(withRecord(fields), why);
     // And where the model alone is enough, it still is.
@@ -575,14 +574,23 @@ describe("a record that can't be relied on", () => {
     expect({ ...r.report, warnings: r.report.warnings.slice(1) }).toEqual({ ...back(bare(model), text).report, sameFile: true });
   });
 
+  const ZERO: BasePlacement = { dx: 0, dy: 0, dz: 0, rotationDeg: 0 };
+  it("the link sat elsewhere than it says: stops and names that place, even where the model alone is enough", () => {
+    const wrong = { file: { ...(rec(stored).file as object), placement: LINK } };
+    for (const m of [withRecord(wrong), patched(model, stored.id, wrong)]) for (const keep of [false, true]) {
+      expect(refusal(m, text, { keep })).toMatch(/can't be gone by for where the link sat: .*It has the link at 12\.3456,-7\.0123,0,30 .*--base-placement\. No file was written\.$/);
+    }
+  });
+
   it("two records of one import: as without one, but for the digest", () => {
     const twin = (file: object = {}) => as({ ...rec(stored), id: "imp.v1.import.0000000000000000", file: { ...(rec(stored).file as object), ...file } });
     const both = (m: ModelState, el: BimElement) => ({ ...m, elements: { ...m.elements, [el.id]: el } });
-    for (const el of [twin(), twin({ placement: LINK }), twin({ digest: sha384("another file") })]) asWithout(both(swapped(model), el), "the model has 2 records of this import.");
+    for (const el of [twin(), twin({ digest: sha384("another file") })]) asWithout(both(swapped(model), el), "the model has 2 records of this import.");
+    asWithout(both(swapped(model), twin({ placement: LINK })), "the model has 2 records of this import.", { placement: ZERO });
     expect(refusal(both(model, twin()), `${text} `)).toContain(sha384(text));
     // A place that neither has is refused; one that either has is tried.
     expect(refusal(both(model, twin({ placement: LINK })), text, { placement: { ...LINK, dx: 1 } })).toContain("where the link sat: 0,0,0,0 or 12.3456,-7.0123,0,30");
-    expect(textFrom(back(both(model, twin({ placement: LINK })), text, { placement: { dx: 0, dy: 0, dz: 0, rotationDeg: 0 } }))).toBe(text);
+    expect(textFrom(back(both(model, twin({ placement: LINK })), text, { placement: ZERO }))).toBe(text);
   });
 
   it("two levels of one name in the model now", () => {
@@ -605,10 +613,10 @@ describe("a record that can't be relied on", () => {
       expect(textFrom(moved)).toBe(textFrom(back(move(linked, table, 500, 0), text)));
     }
     // Every object moved by one shift can't be told from another place without the rest of the record.
-    const tables = twoTables();
-    const { model: pair, stored: kept } = importInto(hostModel(), tables, "v1", LINK);
-    const shifted = move(move(pair, byName(pair, tables, "One"), 300, 0), byName(pair, tables, "Two"), 300, 0);
-    const both = refusal(patched(shifted, kept.id, { storeysUnknown: [first] }), tables);
+    const two_ = tables("One", "Two");
+    const { model: pair, stored: kept } = importInto(hostModel(), two_, "v1", LINK);
+    const shifted = move(move(pair, byName(pair, two_, "One"), 300, 0), byName(pair, two_, "Two"), 300, 0);
+    const both = refusal(patched(shifted, kept.id, { storeysUnknown: [first] }), two_);
     expect(both).toContain("off by the same shift from where the file has it with the link where the import kept it");
     expect(both).not.toMatch(/Try --base-placement|[Gg]ive the file/);
     // A place that is wrong is caught, by its shift, its turn and its height.
@@ -624,8 +632,41 @@ describe("a record that can't be relied on", () => {
     const twin = as({ ...rec(its), id: "imp.v1.import.0000000000000000", file: { ...(rec(its).file as object), placement: { ...LINK, dx: LINK.dx + 700 } } });
     const m = { ...linked, elements: { ...linked.elements, [twin.id]: twin } };
     const words = refusal(m, text);
-    expect(words).toMatch(/If the link sat at 12\.3456,.* or 13\.0456,.*, give that with --base-placement/);
+    expect(words).toMatch(/It has the link at 12\.3456,.* or 13\.0456,.*Give the place it sat at with --base-placement; no other than these is taken/);
     expect(textFrom(back(m, text, { placement: LINK }))).toBe(text);
+  });
+
+  describe("one object that happens to lie right for the link at 0, without a place given", () => {
+    const names_ = ["One", "Two", "Three", "Four", "Five"];
+    const ten = tables(...names_);
+    const at = { ...ZERO, dx: 500 };
+    const alone = (m: ModelState) => expect(went(ten, textFrom(back(m, ten, { placement: at })))).toEqual({ One: [-500, 0, 0, 0, 0] });
+    const stops = (m: ModelState, places: string) => {
+      for (const keep of [false, true]) expect(refusal(m, ten, { keep })).toContain(`It has the link at ${places} (x, y, z in metres, then degrees). Give the place it sat at with --base-placement`);
+    };
+
+    it("the file imported twice, at two places: stops, so that the others aren't written as moved", () => {
+      const once = importInto(hostModel(), ten).model;
+      const cleared = run(once, { type: "delete_elements", ids: names_.map((n) => byName(once, ten, n).id) });
+      const { model: again } = importInto(cleared, ten, "v1", at);
+      const m = move(again, byName(again, ten, "One"), -500, 0);
+      stops(m, "0,0,0,0 or 0.5,0,0,0");
+      alone(m);
+      // The place that isn't right, given: written as said, for the person named it.
+      expect(back(m, ten, { placement: ZERO }).report.moved).toHaveLength(4);
+    });
+
+    it.each<[string, (id: string) => object]>([
+      ["the storeys go on other levels", () => ({ storeys: { other: "L1" } })],
+      ["not one object is where the file has it", () => ({ made: undefined, leftOut: ["made"] })],
+    ])("a record the model contradicts (%s): stops too", (what, fields) => {
+      const { model: linked, stored: its } = importInto(hostModel(), ten, "v1", at);
+      const back_ = (list: readonly string[]) => list.reduce((x, n) => move(x, byName(x, ten, n), -500, 0), patched(linked, its.id, fields(its.id)));
+      const m = back_(what.startsWith("not one") ? names_ : ["One"]);
+      stops(m, "0.5,0,0,0");
+      if (what.startsWith("not one")) expect(refusal(m, ten, { placement: at })).toContain("off by the same shift from where the file has it");
+      else alone(m);
+    });
   });
 
   it("the fingerprints left out, as on a large file: the rest of the record still counts, and what they would show needs the option", () => {

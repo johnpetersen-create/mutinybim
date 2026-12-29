@@ -166,7 +166,7 @@ const SEED = Number(process.env.BASE_RECORD_SEED ?? 1);
 
 it(`every edit is refused, written or named, and a record lets through only what it shows to be untouched (${MODELS} models)`, () => {
   const wrong: string[] = [];
-  const seen = { written: 0, refused: 0, onlyWithRecord: 0, onlyWithout: 0, moved: 0, asWithout: 0 };
+  const seen = { written: 0, refused: 0, onlyWithRecord: 0, onlyWithout: 0, moved: 0, asWithout: 0, asks: 0 };
   const texts = [scene(), coloured(), coloured(), scene("mm", (t, _k, ids) => t.type("IFCAIRTERMINALTYPE", "Diffuser type", [ids.diffuser ?? 0]))];
   for (let n = 0; n < MODELS; n++) {
     const d = dice(SEED * 100_000 + n);
@@ -220,15 +220,24 @@ it(`every edit is refused, written or named, and a record lets through only what
       }
     }
     // With a record that can't be gone by: the same as without one.
-    const spoiled = d.pick([{ storeysUnknown: ["x"] }, { phase: 3 }, { leftOut: ["storeys"], storeys: undefined }, { storeys: { other: "L1" } }, "two"] as const);
-    const bad = spoiled === "two" ? adding(m, { ...rec(stored), id: "imp.v1.import.0000000000000000" }) : patched(m, stored.id, spoiled);
+    const spoiled = d.pick([{ storeysUnknown: ["x"] }, { phase: 3 }, { leftOut: ["storeys"], storeys: undefined }, { storeys: { other: "L1" } }, "two", "two places"] as const);
+    const elsewhere = { ...rec(stored).file as object, placement: { ...LINK, dx: LINK.dx + d.whole(1, 9) * 100 } };
+    const bad = typeof spoiled === "string" ? adding(m, { ...rec(stored), id: "imp.v1.import.0000000000000000", ...(spoiled === "two" ? {} : { file: elsewhere }) }) : patched(m, stored.id, spoiled);
     for (const [keep, plain] of alone) {
-      const r = back(bad, text, keep, link);
+      const r = back(bad, text, keep, link ?? (spoiled === "two places" ? { dx: 0, dy: 0, dz: 0, rotationDeg: 0 } : undefined));
       if ("refused" in r !== "refused" in plain || ("text" in r && "text" in plain && r.text !== plain.text)) wrong.push(`${where}: a record that can't be gone by (${JSON.stringify(spoiled)}) changes the outcome: ${JSON.stringify([plain, r]).slice(0, 2000)}`);
       seen.asWithout += 1;
-      // Nothing speaks against the link's place in these, so it needn't be given.
-      if (spoiled !== "two" && !("storeysUnknown" in spoiled) && !("leftOut" in spoiled)) continue;
+      // A damaged record has no place to go by.
+      if (typeof spoiled !== "string" && "phase" in spoiled) continue;
       const taken = back(bad, text, keep);
+      // Where the records disagree on the link's place, or are contradicted, it isn't taken unasked. Nor is the file's own.
+      const asks = "refused" in taken && taken.refused.includes("Give the place it sat at with --base-placement");
+      if (spoiled === "two places" || (link && asks && typeof spoiled !== "string" && "storeys" in spoiled && !("leftOut" in spoiled))) {
+        if (!asks) wrong.push(`${where}: two places, and one is taken unasked: ${JSON.stringify(taken).slice(0, 2000)}`);
+        seen.asks += 1;
+        continue;
+      }
+      // Nothing speaks against it in the others, so it needn't be given.
       if (JSON.stringify(taken) !== JSON.stringify(r)) wrong.push(`${where}: the kept place isn't taken when nobody gives it: ${JSON.stringify([r, taken]).slice(0, 2000)}`);
     }
     // Leaving the option out never writes more.
