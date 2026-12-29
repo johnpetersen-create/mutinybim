@@ -110,7 +110,7 @@ export function showcaseWallRecesses(): readonly Command[] {
         line("WR-2   MADE THE SAME, THEN ITS WEST END WAS MOVED 4 FT OUT. THE DOOR AND THE RECESS BESIDE IT STAYED IN PLACE. THE OTHER RECESS RUNS TO THE END, SO IT FOLLOWED: 8 FT LONG NOW."),
         line("The volume leaves the recesses out: 112.4 and 134.4 cu ft. The face area doesn't."),
         line("A recess over a door, a window or another recess on the same face is refused, with the reason. The BIMScript example wall-cuts shows that."),
-        line("Clash checks still read the wall as whole. The IFC export writes it whole and warns that its recesses are not in the file."),
+        line("Clash checks read the wall with its recesses cut, so what stands in one is clear of it. The IFC export writes it whole and warns that its recesses are not in the file."),
       ],
     },
   ];
