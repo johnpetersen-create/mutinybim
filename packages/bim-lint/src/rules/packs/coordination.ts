@@ -821,7 +821,7 @@ function realToRecessed(ctx: RuleContext, el: BimElement, p: PairResult): PairMe
   if (wall?.kind !== "wall" || !wall.cuts) return undefined;
   const asItIs = elementShape(ctx.model.elements, wall, (name) => ctx.elevationOfLevel(name))?.asItIs;
   const body = ctx.body(el.id);
-  return asItIs && body ? pairAsItIs(ctx.model.elements, body, { ...p.other, asItIs }, p.measure) : undefined;
+  return asItIs && body ? pairAsItIs(ctx.model.elements, body, { elementId: wall.id, box: p.other.box, pieces: () => p.other.pieces(), asItIs }, p.measure) : undefined;
 }
 
 function otherName(ctx: RuleContext, b: BodyRecord): string {

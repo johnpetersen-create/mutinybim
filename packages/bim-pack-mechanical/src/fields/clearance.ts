@@ -42,7 +42,7 @@ export const CLEARANCE_FIELD_PROVIDER: FieldProvider = {
       const clearance = lengthText(near.clearanceMm, units);
       if (near.gapMm <= 0) return `Meets ${near.name} (clearance ${clearance})`;
       if (near.gapMm >= near.clearanceMm) {
-        return `May be too close to ${near.name}: ${fineLengthText(near.leastMm, units)} to ${fineLengthText(near.gapMm, units)} (clearance ${clearance}; ${near.thinWall ? "the check takes the wall at a recess as a little thicker than it is" : "round sections measured as 12-sided"})`;
+        return `May be too close to ${near.name}: ${fineLengthText(near.leastMm, units)} to ${fineLengthText(near.gapMm, units)} (clearance ${clearance}; ${near.thinWall ? "wall at a recess counts as thicker" : "round sections measured as 12-sided"})`;
       }
       return `${fineLengthText(near.gapMm, units)} from ${near.name} (clearance ${clearance})`;
     },

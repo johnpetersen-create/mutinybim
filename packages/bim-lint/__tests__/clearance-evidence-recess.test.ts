@@ -116,7 +116,7 @@ describe("a soft clash beside thin wall at a recess", () => {
     engine.build(model([recess({ depthMm: 195 })], y, 1250, size).head);
     return engine.check({ config: DEFAULT_LINT_CONFIG, ids: ["d-s1"] }).filter((f) => f.rule.startsWith("clash")).map((f) => [f.rule, f.message, f.fix?.hint]);
   };
-  const why = "; the check takes the wall at a recess as a little thicker than it is)";
+  const why = "; wall at a recess counts as thicker)";
 
   it.each([
     // The check itself reads an overlap of 4.8 mm here, so it asks for 55.6 mm more room.

@@ -69,7 +69,7 @@ it("gives thin wall at a recess, not a round section, as the reason a square duc
   };
   // 53 mm off, outside the 50.8 mm the check asks for; the check reads 45.2 mm.
   const [nearest, why] = read(-17);
-  expect(nearest).toMatch(/^May be too close to wall.*; the check takes the wall at a recess as a little thicker than it is\)$/i);
+  expect(nearest).toMatch(/^May be too close to wall.*; wall at a recess counts as thicker\)$/i);
   expect(why).toMatch(/^Reported: the least gap, .* is inside the clearance, .* The gap to the wall as it is measures /);
   expect(`${nearest}${why}`).not.toMatch(/round|corners/);
   // 40 mm off: inside it either way, and the gap shown is the real one.
