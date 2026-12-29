@@ -38,6 +38,7 @@ describe.each([3, 20_000])("a file of %i objects", (n) => {
     ["has an apostrophe that is part of a letter code", `#90001=IFCLABEL('abc\\S\\'def');\n${END}`],
     ["has quoted text that ends in a path", `#90001=IFCLABEL('D:\\S\\');\n${END}`],
     ["has quoted text that looks like an object on its own line", `#90001=IFCLABEL('a\n#5=IFCB(''x'');');\n${END}`],
+    ["has very long quoted text with something like an object in it", `#90001=IFCLABEL('${"a".repeat(70_000)}\n#5=IFCB(');\n#90002=IFCWALL();\n${END}`],
     ["ends with one very long object", `#90001=IFCPOLYLOOP((${"#1,".repeat(50_000)}#1));\n${END}`],
     ["has a second data section", `ENDSEC;\nDATA('B',('IFC4'));\n#90001=IFCWALL();\n${END}`],
   ])("is whole when it %s", async (_name, end) => {
