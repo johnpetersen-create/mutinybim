@@ -2,13 +2,14 @@
  * @jest-environment node
  *
  * Showcase S-604: a building frame drawn as parts, classed as structure.
- * Four frame columns in two walls, a base plate under each and two crossing
- * brace rods are generic part types classed `struct.framing_part`. They draw
+ * Four frame columns in two walls, a base plate under each, two crossing
+ * brace rods and two beams are generic part types classed `struct.framing_part`. They draw
  * under Structure and the coordination check reads them as an obstacle, so
  * the frame is clear in its walls and against itself. A duct through a brace
  * rod is still a hard clash, and so is a fifth column of the same type left
- * unclassed in its wall. A rafter that keeps its IFC class is clear in the
- * walls without being classed, and the duct through it is a hard clash. Unclassed, the same bay reports every frame piece.
+ * unclassed in its wall. Rafters that keep their IFC class are clear in the
+ * walls and on the beams without being classed, and the duct through one is a
+ * hard clash. Unclassed, the same bay reports every frame piece.
  */
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { asRevision, buildSheetSceneFor, elementClass, elementViewCategory, sceneToSvg, sheetProof, type ModelState } from "@permitzip/bim-kernel";
@@ -43,7 +44,7 @@ describe("Showcase S-604: a frame drawn as parts, classed as structure", () => {
     expect(duct?.fix?.hint).toMatch(/^move or reroute SA-HIGH/);
   });
 
-  it("classes the ten frame pieces with one class that the view category and the class list read", () => {
+  it("classes the twelve frame pieces with one class that the view category and the class list read", () => {
     withModelStatePacks(model, () => {
       for (const id of Object.values(ids.frame)) {
         const el = model.elements[id];
@@ -58,12 +59,12 @@ describe("Showcase S-604: a frame drawn as parts, classed as structure", () => {
     });
   });
 
-  it("reads the rafter's role from the IFC class on its type, with no class of its own", () => {
-    const rafter = model.elements[ids.imported["RA-1"]];
+  it.each(Object.entries(ids.imported))("reads %s's role from the IFC class on its type, with no class of its own", (_mark, id) => {
+    const rafter = model.elements[id];
     expect(rafter).toMatchObject({ kind: "part" });
     expect(rafter && "classId" in rafter ? rafter.classId : undefined).toBeUndefined();
     expect(rafter?.kind === "part" && model.elements[rafter.typeId]).toMatchObject({ definition: { category: "generic", source: { kind: "ifc", entity: "IfcMember", exportClass: { type: "RAFTER" } } } });
-    expect(svg).toContain("RA-1, A 2X8 RAFTER FROM AN IFC FILE");
+    expect(svg).toContain("RA-1 AND RA-2, 2X8 RAFTERS FROM AN IFC FILE");
   });
 
   it("reports every frame piece again once the class is cleared", () => {
@@ -74,15 +75,19 @@ describe("Showcase S-604: a frame drawn as parts, classed as structure", () => {
     }
     const found = pairs(bayFindings({ ...model, revision: asRevision(model.revision + 1), elements }));
     expect(found.every((f) => f[0] === "clash-hard")).toBe(true);
-    // The example's 22 (12 against the walls), FC-5 in its wall and the duct through the imported rafter.
-    expect(found).toHaveLength(24);
+    // The example's 22 (12 against the walls), FC-5 in its wall, the duct through the imported rafter RA-1, and each beam
+    // in its two walls and under the imported rafter RA-2.
+    expect(found).toHaveLength(30);
     const againstWalls = found.filter((f) => f.includes("W-1") || f.includes("W-2"));
-    expect(againstWalls).toHaveLength(13);
+    expect(againstWalls).toHaveLength(17);
     expect(svg).toContain(`UNCLASSED, THIS BAY REPORTS ${found.length} HARD CLASHES, ${againstWalls.length} OF THEM AGAINST ITS OWN WALLS.`);
     expect(found).toContainEqual(["clash-hard", "FC-1", "W-1"]);
     expect(found).toContainEqual(["clash-hard", "BP-1", "FC-1"]);
     expect(found).toContainEqual(["clash-hard", "BR-1", "BR-2"]);
     expect(found).toContainEqual(["clash-hard", "BR-1", "SA-HIGH"]);
+    // RA-2 rests an inch into both beams, so on the sheet it is clear because of its role, not because it misses them.
+    expect(found).toContainEqual(["clash-hard", "BM-1", "RA-2"]);
+    expect(found).toContainEqual(["clash-hard", "BM-2", "RA-2"]);
   });
 
   it("lists only this bay's clashes by id prefix, as S-604 says", () => {
