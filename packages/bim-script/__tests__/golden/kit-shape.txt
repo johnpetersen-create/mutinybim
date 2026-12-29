@@ -365,6 +365,7 @@ civil.amenity :: amenity(ctx: ScriptContext, spec: CivilAmenitySpec): PlacedPart
 civil.bucketCut :: bucketCut(ctx: ScriptContext, spec: CivilBucketCutSpec): void
 civil.buildGradingSurface :: buildGradingSurface(ctx: ScriptContext, spec: CivilBuildGradingSurfaceSpec): string
 civil.clearVision :: clearVision(ctx: ScriptContext, spec: CivilClearVisionSpec): CivilClearVisionReview
+civil.compareMassing :: compareMassing(ctx: ScriptContext, parcelId: string, spec: CompareMassingSpec): MassingComparison
 civil.designStorm :: designStorm(ctx: ScriptContext, spec: CivilDesignStormSpec): RunResult
 civil.detentionRouting :: detentionRouting(ctx: ScriptContext, spec: CivilDetentionRoutingSpec): RunResult
 civil.earthwork :: earthwork(ctx: ScriptContext, spec: CivilEarthworkSpec): RunResult
@@ -389,6 +390,7 @@ civil.markSafetyZone :: markSafetyZone(ctx: ScriptContext, spec: { ids: readonly
 civil.massingFit :: massingFit(ctx: ScriptContext, parcelId: string, spec: MassingFitSpec): MassingFit
 civil.placeFeatureLineExchange :: placeFeatureLineExchange(ctx: ScriptContext, sheet: string, at: { x: Measure; y: Measure }, options?: { featureLineIds?: readonly string[]; id?: string; title?: string; textSize?: Measure }): string
 civil.placeInletChart :: placeInletChart(ctx: ScriptContext, sheet: string, box: CivilInletChartBoxSpec, options?: CivilInletChartOptions): string
+civil.placeMassingComparison :: placeMassingComparison(ctx: ScriptContext, sheet: string, at: { x: Measure; y: Measure }, parcelId: string, spec: Omit<CompareMassingSpec, "proForma">, options?: { id?: string; title?: string; textSize?: Measure }): string
 civil.placeMassingFit :: placeMassingFit(ctx: ScriptContext, sheet: string, at: { x: Measure; y: Measure }, parcelId: string, spec: MassingFitSpec, options?: { id?: string; title?: string; textSize?: Measure }): string
 civil.placeStreetReference :: placeStreetReference(ctx: ScriptContext, sheet: string, at: { x: Measure; y: Measure }, referenceId: string, options?: { id?: string; title?: string; textSize?: Measure }): string
 civil.placeYieldStudy :: placeYieldStudy(ctx: ScriptContext, sheet: string, at: { x: Measure; y: Measure }, parcelId: string, spec: CivilYieldStudySpec, options?: { id?: string; title?: string; textSize?: Measure }): string
@@ -992,6 +994,7 @@ plumbing.reviewExpansionTank :: reviewExpansionTank(ctx: ScriptContext, spec: Ex
 plumbing.reviewHotWaterLoop :: reviewHotWaterLoop(ctx: ScriptContext, spec: HotWaterLoopSpec): HotWaterLoopReview
 plumbing.reviewIndirectWaste :: reviewIndirectWaste(ctx: ScriptContext, spec: IndirectWasteReviewSpec): IndirectWasteReview
 plumbing.reviewRoofDrainage :: reviewRoofDrainage(ctx: ScriptContext, spec: RoofDrainageSpec): RoofDrainageReview
+plumbing.reviewTrapArms :: reviewTrapArms(ctx: ScriptContext, spec?: TrapArmSpec): TrapArmReview
 plumbing.serviceDemand :: serviceDemand(ctx: ScriptContext, spec: ServiceDemandSpec): ServiceDemandReport
 plumbing.setInsulationSchedule :: setInsulationSchedule(ctx: ScriptContext, spec: SetInsulationScheduleSpec): SetInsulationScheduleResult
 plumbing.setSystemDesign :: setSystemDesign(ctx: ScriptContext, systemRef: string, spec: PlumbingSystemDesignSpec): { readonly systemId: string }
@@ -1462,7 +1465,6 @@ elbow_to_tee (kernel)
 ensure_starter_level (kernel)
 forward_question (kernel)
 freeze_stage (kernel)
-insert_library_view (kernel)
 join_parts (kernel)
 link_records (kernel)
 lock_category (kernel)

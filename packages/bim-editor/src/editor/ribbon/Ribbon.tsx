@@ -23,7 +23,7 @@ import { cn } from '../../ui/cn'
 import { LoadingLine } from '../LoadingLine'
 import { CLOSES_AT_ONCE } from '../menu-close'
 import { useFocusedRibbon, type RibbonFocus } from '../layout/use-focused-ribbon'
-import { MoreTabs } from './MoreTabs'
+import { MoreTabs, MoreTabsHint } from './MoreTabs'
 import { Appearance } from './Appearance'
 import { isTradeTab } from './trade-tab'
 import { moreToolsLabel, splitGroup, tooltipFor, type RibbonCommand, type RibbonGroup, type RibbonTab } from './types'
@@ -207,7 +207,7 @@ export function Ribbon({
               ))}
             </div>
           )}
-          <CommandSearch compact={collapsed} tabs={tabs} quick={quick} open={searchOpen} onOpenChange={setSearchOpen} onTab={focused.open} />
+          <CommandSearch compact={collapsed} tabs={tabs} quick={quick} open={searchOpen} onOpenChange={setSearchOpen} onTab={focused.openFromSearch} />
           {/* The Layout choice (Full or Focused) where the ribbon can follow it; Studio windows have it in their own dock. */}
           {focus && <Appearance />}
           <TooltipHint text={collapsed ? 'Show tool names and groups' : 'Fold the tools into one row'}>
@@ -217,6 +217,7 @@ export function Ribbon({
           </TooltipHint>
         </div>
       </div>
+      {focused.hint && <MoreTabsHint hint={focused.hint} menu="Disciplines" placement="strip" onDismiss={focused.dismissHint} onShowEveryTab={focused.showEveryTab} />}
       {!collapsed && active && <div className="flex min-w-0 border-t px-2">{commands}</div>}
     </div>
   )

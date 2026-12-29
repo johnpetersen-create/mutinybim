@@ -126,7 +126,7 @@ export interface DimSpec {
   readonly chain?: "continuous" | "baseline";
   /** Per stored point, the reference it follows (null: a free point). */
   readonly refs?: readonly (AnchorRef | null)[];
-  /** Paper mm from the first point to the dimension line (sign picks the side); arc radius for angular. */
+  /** Paper mm from the first point. Linear: positive goes down for horizontal, left for vertical. Angular: arc radius. */
   readonly offsetMm: number;
   readonly textOverride?: string;
   readonly prefix?: string;

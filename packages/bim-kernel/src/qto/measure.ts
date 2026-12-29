@@ -427,6 +427,8 @@ export interface ElementMeasure {
   readonly sizeGroup: string | null;
   /** Records the measure read beyond the element (its type, hosted openings). */
   readonly reads: readonly string[];
+  /** The rule threw, so `values` is empty because nobody knows them, not because there is nothing to measure. */
+  readonly failed?: true;
 }
 
 interface Cached {
@@ -495,13 +497,15 @@ export function measureElement(elements: Elements, el: BimElement, set: PackSet 
   if (rule) {
     let values: Record<string, number> = {};
     let sizeGroup: string | null = null;
+    let failed = true;
     try {
       values = finiteValues(rule.measure(el, elements), rule, el);
+      failed = false;
       sizeGroup = rule.sizeGroup?.(el, elements) ?? null;
     } catch (err) {
       console.error("[qto] a measure rule threw; the element reads as unmeasured", { ruleId: rule.id, elementId: el.id, err });
     }
-    measure = { elementId: el.id, rule, values: Object.freeze(values), sizeGroup, reads: Object.freeze(reads) };
+    measure = { elementId: el.id, rule, values: Object.freeze(values), sizeGroup, reads: Object.freeze(reads), ...(failed ? { failed } : {}) };
   }
   cache.set(el, { set, measure, readRecords: reads.map((id) => [id, elements[id]] as const) });
   return measure;

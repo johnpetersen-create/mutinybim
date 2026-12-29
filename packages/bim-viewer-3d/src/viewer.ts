@@ -4667,6 +4667,11 @@ export class ModelViewer3D {
    * idempotent release function.
    */
   claimCameraMode(id: string, onStop: () => void): () => void {
+    if (this.walk.look.size) {
+      this.releaseLook();
+      // End the held turn at the current aim, including any rotation still easing toward its target.
+      void this.controls.rotateTo(this.controls.azimuthAngle, this.controls.polarAngle, false);
+    }
     this.releaseCameraMode();
     const release = () => {
       if (this.activeCameraMode !== claim) return;
@@ -4763,15 +4768,18 @@ export class ModelViewer3D {
   }
 
   /**
-   * An arrow key went down or came up. Held during a walk, it turns and tilts
-   * the view where the eye stands, as a drag does. False without a walk, so
-   * the host may use the key.
+   * An arrow key went down or came up. Held, it turns and tilts the 3D view
+   * as a drag does: about the orbit point or, walking, where the eye stands.
+   * False when there is nothing to turn (plan) or something else has the
+   * camera, so the host may use the key. Pass KeyboardEvent.repeat so a
+   * released key stays released across a camera handoff until a fresh press.
    */
-  lookKey(code: string, down: boolean): boolean {
+  lookKey(code: string, down: boolean, repeat = false): boolean {
     const key = lookKeyOf(code);
     if (!key) return false;
     if (!down) return this.walk.look.delete(key);
-    if (!this.walkOn || this.paused || !this.controls.enabled) return false;
+    if (this.mode === "plan" || this.paused || !this.controls.enabled || (this.activeCameraMode && !this.walkOn)) return false;
+    if (repeat) return this.walk.look.has(key);
     this.walk.look.add(key);
     return true;
   }

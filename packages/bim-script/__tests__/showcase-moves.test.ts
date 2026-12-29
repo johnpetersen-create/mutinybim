@@ -1,11 +1,12 @@
 /** @jest-environment node */
-// Showcase sheet G-451 shows three confirmed contacts. Here its own script asks for real, and each distance is worked by hand.
+// Showcase sheet G-451 shows four confirmed contacts. Here its own script asks for real, and each distance is worked by hand.
 import { SHOWCASE_MOVES } from "@permitzip/bim-first-party/seed";
 import { asElementId, elementsOfKind, type ModelState, type PartInstance } from "@permitzip/bim-kernel";
 import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { checkTurnMove } from "@permitzip/bim-moves";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import example from "../examples/check-showcase-moves";
+import stand from "../examples/check-turn-supports";
 import { runScript, searchReference, sliceModel } from "../src";
 
 it.each(["slide a part", "does a part collide", "swing a door", "check paths", "will it fit", "move a part up a slope", "will a carrier clear the crossbar"])(
@@ -18,9 +19,9 @@ it.each(["slide a part", "does a part collide", "swing a door", "check paths", "
 const freshShowcase = withShowcaseFixture();
 const { forklift, door, truck } = SHOWCASE_MOVES;
 
-async function answers(model: ModelState) {
+async function answers(model: ModelState, script = example) {
   const slice = sliceModel(model, { all: true }, [], Object.values(PROTOCOL_FEATURES), {}, {});
-  const out = await runScript(example, { slice, scriptHash: "sha256:g451", values: {} });
+  const out = await runScript(script, { slice, scriptHash: "sha256:g451", values: {} });
   expect(out).toMatchObject({ kind: "edits", steps: 0 });
   return (out.report ?? []).map((r) => r.value) as unknown as Record<string, unknown>[];
 }
@@ -35,6 +36,16 @@ it("counts the pivot shoe on the floor until the slab is named as a support", ()
   const move = { kind: "turn", partId: door.partId, localAxis: [0, 0, 1], fromDeg: 0, toDeg: door.travelDeg } as const;
   expect(checkTurnMove(model, move, []).contacts[0]).toMatchObject({ obstacleId: SHOWCASE_MOVES.floor, hiDeg: 0 });
   expect(checkTurnMove(model, { ...move, restsOn: [SHOWCASE_MOVES.floor] }, []).contacts[0]).toMatchObject({ obstacleId: door.meets });
+}, 120_000);
+
+it("turns on both supports until the upper shoe reaches the post", async () => {
+  const [shortTurn, longTurn] = await answers(freshShowcase(), stand);
+  // The upper shoe at 500 mm radius reaches (250, 433) at 60 degrees.
+  for (const answer of [shortTurn, longTurn]) expect(answer?.supportsExcused).toEqual(["LOW-A", "HIGH-A"]);
+  expect(shortTurn).toMatchObject({ state: "not-proven", meets: "Nothing found in the way." });
+  expect(longTurn).toMatchObject({ state: "blocked", meets: "POST-A" });
+  expect(longTurn?.touchingByDeg).toBeGreaterThan(40);
+  expect(longTurn?.touchingByDeg).toBeLessThanOrEqual(60);
 }, 120_000);
 
 it("finds what each one meets, where the sheet and the arithmetic say", async () => {

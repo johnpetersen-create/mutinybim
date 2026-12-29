@@ -1,8 +1,8 @@
 /** @jest-environment node */
 // Batch 22 (S1, proposed): a tier and a citation slot for every rule (src/tiers.ts), a "not checked" rule that carries
 // the worst tier of the checks it can't decide, and a comparator that puts an undecided life-safety finding above
-// every decided warning. Tiers add no rule and change no severity, finding id, rule version, pass or fail: the last
-// block pins the gate fixture's findings as they were at cb9d7e5d, before tiers existed. All values are made up.
+// every decided warning. The last block keeps the pre-tier gate findings and verdict from cb9d7e5d, with the
+// registered rule versions now disclosed by the lint engine. All values are made up.
 import { runPackLint, withPackSet } from "@permitzip/bim-pack";
 import { LINT_RULE_POINT, type Finding, type RuleDef } from "@permitzip/bim-pack/runtime";
 import { ALL_LAYOUT_RULE_IDS, ALL_LIBRARY_RULE_IDS, ALL_RULE_IDS, PACK_ID, RETIRED_RULE_IDS, RULE_BASIS, TIERS, compareFindings, isNotChecked, sortFindings, tierOf, type AnyOpeningsRuleId, type Tier } from "../src";
@@ -241,39 +241,42 @@ describe("an undecided life-safety rule sorts above every warning", () => {
 });
 
 describe("tiers change no finding, severity or verdict on the gate fixture", () => {
-  // Captured at cb9d7e5d, before src/tiers.ts existed: element, rule, severity, rule version and finding id.
-  const BEFORE: readonly string[] = [
-    "D-F1+W-F1+etype:openings_rt:TEST-ONLY-RATING-TABLE openings.door_rating_mismatch error v1 openings.door_rating_mismatch:D-F1|W-F1|etype:openings_rt:TEST-ONLY-RATING-TABLE",
-    "D-F10+etype:openings_et:TEST-ONLY-EXIT-TABLE openings.exit_clear_width error v1 openings.exit_clear_width:D-F10|etype:openings_et:TEST-ONLY-EXIT-TABLE",
-    "D-F11 openings.exit_not_checked info v1 openings.exit_not_checked:D-F11",
-    "D-F12+etype:openings_hw:HW-F12 openings.egress_blocked error v1 openings.egress_blocked:D-F12|etype:openings_hw:HW-F12",
+  // Elements, rules, severities and finding ids were captured before tiers at cb9d7e5d.
+  // Pin versions independently too. The engine used to omit them, so every line once read v1.
+  const EXPECTED_FINDINGS: readonly string[] = [
+    "D-F1+W-F1+etype:openings_rt:TEST-ONLY-RATING-TABLE openings.door_rating_mismatch error v3 openings.door_rating_mismatch:D-F1|W-F1|etype:openings_rt:TEST-ONLY-RATING-TABLE",
+    "D-F10+etype:openings_et:TEST-ONLY-EXIT-TABLE openings.exit_clear_width error v3 openings.exit_clear_width:D-F10|etype:openings_et:TEST-ONLY-EXIT-TABLE",
+    "D-F11 openings.exit_not_checked info v3 openings.exit_not_checked:D-F11",
+    "D-F12+etype:openings_hw:HW-F12 openings.egress_blocked error v3 openings.egress_blocked:D-F12|etype:openings_hw:HW-F12",
     "D-F13+etype:openings_hw:HW-F13 openings.egress_lock_key error v1 openings.egress_lock_key:D-F13|etype:openings_hw:HW-F13",
-    "D-F14+etype:openings_hw:HW-F14 openings.egress_held_fail_safe warning v1 openings.egress_held_fail_safe:D-F14|etype:openings_hw:HW-F14",
+    "D-F14+etype:openings_hw:HW-F14 openings.egress_held_fail_safe warning v2 openings.egress_held_fail_safe:D-F14|etype:openings_hw:HW-F14",
     "D-F15+etype:openings_hw:HW-F15 openings.egress_single_motion error v1 openings.egress_single_motion:D-F15|etype:openings_hw:HW-F15",
     "D-F16+etype:openings_hw:HW-F16 openings.rated_door_latching error v1 openings.rated_door_latching:D-F16|etype:openings_hw:HW-F16",
-    "D-F17+etype:openings_hw:HW-F17 openings.rated_door_leaf_closing error v1 openings.rated_door_leaf_closing:D-F17|etype:openings_hw:HW-F17",
-    "D-F18+etype:openings_hw:HW-F18 openings.egress_lock_operation error v1 openings.egress_lock_operation:D-F18|etype:openings_hw:HW-F18",
-    "D-F19 openings.door_operation_not_checked info v1 openings.door_operation_not_checked:D-F19",
+    "D-F17+etype:openings_hw:HW-F17 openings.rated_door_leaf_closing error v2 openings.rated_door_leaf_closing:D-F17|etype:openings_hw:HW-F17",
+    "D-F18+etype:openings_hw:HW-F18 openings.egress_lock_operation error v2 openings.egress_lock_operation:D-F18|etype:openings_hw:HW-F18",
+    "D-F19 openings.door_operation_not_checked info v2 openings.door_operation_not_checked:D-F19",
     "D-F2+etype:openings_hw:HW-F2 openings.rated_door_closer error v1 openings.rated_door_closer:D-F2|etype:openings_hw:HW-F2",
     "D-F20+etype:openings_hw:HW-F20 openings.pair_hardware_on_single_leaf warning v1 openings.pair_hardware_on_single_leaf:D-F20|etype:openings_hw:HW-F20",
-    "D-F3+etype:openings_hw:HW-F3 openings.rated_door_hold_open error v1 openings.rated_door_hold_open:D-F3|etype:openings_hw:HW-F3",
+    "D-F3+etype:openings_hw:HW-F3 openings.rated_door_hold_open error v2 openings.rated_door_hold_open:D-F3|etype:openings_hw:HW-F3",
     "D-F4 openings.hardware_set_missing warning v1 openings.hardware_set_missing:D-F4",
-    "D-F5+etype:openings_hw:HW-F5 openings.hardware_handing_mismatch warning v1 openings.hardware_handing_mismatch:D-F5|etype:openings_hw:HW-F5",
+    "D-F5+etype:openings_hw:HW-F5 openings.hardware_handing_mismatch warning v3 openings.hardware_handing_mismatch:D-F5|etype:openings_hw:HW-F5",
     "D-F6+etype:openings_hw:HW-F6 openings.pair_hardware_missing warning v1 openings.pair_hardware_missing:D-F6|etype:openings_hw:HW-F6",
     "D-F7 openings.door_rating_unreadable warning v1 openings.door_rating_unreadable:D-F7",
-    "D-F8+W-F8 openings.rating_not_checked info v1 openings.rating_not_checked:D-F8|W-F8",
-    "D-F9+etype:openings_et:TEST-ONLY-EXIT-TABLE openings.exit_swing_direction error v1 openings.exit_swing_direction:D-F9|etype:openings_et:TEST-ONLY-EXIT-TABLE",
+    "D-F8+W-F8 openings.rating_not_checked info v3 openings.rating_not_checked:D-F8|W-F8",
+    "D-F9+etype:openings_et:TEST-ONLY-EXIT-TABLE openings.exit_swing_direction error v3 openings.exit_swing_direction:D-F9|etype:openings_et:TEST-ONLY-EXIT-TABLE",
   ];
   const BEFORE_VERDICT = { error: 11, warning: 6, info: 3, passes: false };
 
-  it("the openings findings and the verdict are as they were before tiers", () => {
+  it("preserves pre-tier finding ids, severities and verdict while disclosing registered rule versions", () => {
     const found = runPackLint(base, set).filter((f) => f.rule.startsWith("openings."));
+    const versions = new Map(packRules().map((rule) => [rule.id, String(rule.version)]));
+    for (const f of found) expect([f.rule, f.ruleVersion ?? "1"]).toStrictEqual([f.rule, versions.get(f.rule)]);
     const lines = found.map((f) => `${f.elementIds.join("+")} ${f.rule} ${f.severity} v${f.ruleVersion ?? "1"} ${f.id}`).sort();
     const count = (s: Finding["severity"]) => found.filter((f) => f.severity === s).length;
     // Counted from the findings, not the engine: its only verdict, open_errors (bim-lint block.ts), is scoped to one
     // edit and counts every add-on's errors. It counts errors only, so here too an error fails.
     const verdict = { error: count("error"), warning: count("warning"), info: count("info"), passes: count("error") === 0 };
-    expect(lines).toStrictEqual(BEFORE);
+    expect(lines).toStrictEqual(EXPECTED_FINDINGS);
     expect(verdict).toStrictEqual(BEFORE_VERDICT);
   });
 });

@@ -8,7 +8,7 @@
  * one. These values are synthetic: put in the project's own, and compare the
  * result with a hand calculation from the same inputs. The calc carries three
  * hand-worked reference cases (`ctx.calcs()` counts them). Without S1 the S1
- * floor (Eq. 12.8-6) reads "not checked", never zero.
+ * floor (Eq. 12.8-7) reads "not checked", never zero.
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- seismic-base-shear`.
@@ -45,11 +45,13 @@ export default defineScript({
     };
     const checked = ctx.calcs().find((c) => c.id === "struct.asce7_seismic_base_shear")?.references.count ?? 0;
     ctx.report("Seismic base shear (ASCE 7-22 §12.8)", {
+      ta: shown("ta"),
       t: shown("t"),
       cs: shown("cs"),
       cs_governs: shown("cs_governs"),
       base_shear: shown("base_shear"),
       s1_floor: shown("cs_min_s1"),
+      method: res.run.issues.find((i) => i.message.startsWith("Method 2"))?.message ?? "missing",
       reference_cases: checked,
       warnings: res.run.issues.filter((i) => i.severity === "warning").map((i) => i.message),
     });

@@ -1263,7 +1263,7 @@ export const coordinationRules: readonly RuleDef[] = [
         elementIds: [el.id],
         at: { level: hint?.kind === "level" ? hint.name : (el.partition?.level ?? ""), x_ft: 0, y_ft: 0, z_ft: 0 },
         message: clip(`${ctx.name(el.id)} isn't placed yet: ${n} planned element${n === 1 ? "" : "s"} not checked for clashes`),
-        fix: { tool: "bim_place_part", hint: clip(`place ${ctx.name(el.id)} (Not placed yet › Place, or bim_place_part with part_id) to check it`, 120) },
+        fix: { tool: "bim_place_part", hint: "place it: Not placed yet › Place, a place_planned_part edit, or bim_place_part with part_id" },
       });
     },
   },

@@ -2996,7 +2996,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           setToolHint(session.nudgeSelection(ids, e.key, e.shiftKey))
           return
         }
-        if (act && (act === 'hold' || walker?.lookKey?.(e.code, true))) {
+        if (act && (act === 'hold' || walker?.lookKey?.(e.code, true, e.repeat))) {
           e.preventDefault()
           return
         }
@@ -4619,7 +4619,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       )}
       <Workspace className="relative flex min-h-0 flex-1" data-guide-return="">
         <NewVersionNotice port={host.data.pageBuild} connected={socketLive || status === 'read_only'} sendPaused={() => sessionRef.current?.flushNudge()} waitReason={reloadWait} />
-        {studio && <ModelToolDock store={modelStore} libraryOpen={libraryOpen} openLibrary={() => libraryOpen ? setLibraryOpen(false) : browseLibrary('parts')} tabs={ribbonTabs} value={ribbonTab} onValueChange={id => { setLibraryOpen(false); onRibbonTab(id) }} quick={ribbonQuick} />}
+        {studio && <ModelToolDock store={modelStore} chromeHidden={!!partEditor || !!shapeEditor} libraryOpen={libraryOpen} openLibrary={() => libraryOpen ? setLibraryOpen(false) : browseLibrary('parts')} tabs={ribbonTabs} value={ribbonTab} onValueChange={id => { setLibraryOpen(false); onRibbonTab(id) }} quick={ribbonQuick} />}
         {libraryOpen && (
           <PartLibrary
             section={librarySection}

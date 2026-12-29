@@ -68,8 +68,23 @@ describe("a part that stands clear of the building", () => {
     expect(place(roofed(), boxes([[0, 0, 50], [600, 600, 100]]), [10, -6, -200], { category: "air_terminal" })).toEqual([expect.stringMatching(OUTSIDE)]);
   });
 
+  it("reads a site location from the type for a free-standing part", () => {
+    const standing = { mounting: "grade" };
+    const outside = (location: string) => place(roofed(), LIGHT, [70, -30, -200], { typeValues: { ...standing, location } });
+    expect(outside("inside")).toEqual(expect.arrayContaining([expect.stringMatching(OUTSIDE), expect.stringMatching(/^floating-equipment:/)]));
+    expect(outside("site")).toEqual([]);
+    expect(outside("SiTe")).toEqual([]);
+  });
+
+  it("keeps checking locations that do not name the site", () => {
+    for (const location of ["inside", "yes", true, "offsite"]) {
+      expect(place(roofed(), LIGHT, [70, -30, -200], { values: { location } })).toEqual([expect.stringMatching(OUTSIDE)]);
+      expect(place(roofed(), LIGHT, [70, -30, -200], { typeValues: { location } })).toEqual([expect.stringMatching(OUTSIDE)]);
+    }
+  });
+
   it("is no finding once the part or its type says it belongs on the site", () => {
-    const outdoors: readonly { values?: Values; typeValues?: Values }[] = [{ values: { site: true } }, { typeValues: { site: true } }, { values: { location: "site" } }];
+    const outdoors: readonly { values?: Values; typeValues?: Values }[] = [{ values: { site: true } }, { typeValues: { site: true } }, { values: { location: "site" } }, { typeValues: { location: "site" } }];
     for (const says of outdoors) {
       expect(place(roofed(), LIGHT, [70, -30, -200], { category: "lighting_fixture", ...says })).toEqual([]);
       // A downspout 2 1/2 in. past the eave.

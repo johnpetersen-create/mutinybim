@@ -80,7 +80,13 @@ export function calcSheetSpecProblems(spec: CalcSheetSpec): string[] {
     if (known.has(key)) out.push(`${spec.title}: ${what} ${key} is defined twice`);
     known.add(key);
   };
-  for (const i of spec.inputs) define(i.key, "input");
+  for (const i of spec.inputs) {
+    define(i.key, "input");
+    const digits = i.maximumFractionDigits;
+    if (digits !== undefined && (!Number.isInteger(digits) || digits < 0 || digits > 20)) {
+      out.push(`${spec.title}: input ${i.key} needs an integer from 0 to 20 for maximumFractionDigits`);
+    }
+  }
   for (const l of spec.lookups) {
     for (const ref of [l.row.input, l.column.input]) if (!known.has(ref)) out.push(`${spec.title}: lookup ${l.key} reads ${ref}, which isn't an input`);
     define(l.key, "lookup");

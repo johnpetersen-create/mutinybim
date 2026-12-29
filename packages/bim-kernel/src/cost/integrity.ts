@@ -194,6 +194,17 @@ export function compareCostSources(
     if (usesNativeScope || (systems.size === 0 && scopeBySystem.size === 0 && anyNativeScope)) {
       for (const [key, line] of nativeScope) recordGap(key, line);
     }
+    // An element with no quantity adds no scope line of its own, so a code that has only such elements would go unmentioned.
+    const inScope = new Set([...scopeSystems].flatMap((system) => [...(scopeBySystem.get(system)?.keys() ?? [])]));
+    const added = new Set<string>();
+    for (const u of p.unpriced) {
+      if (!u.unmeasured || u.system === undefined || u.code === undefined) continue;
+      const line: ScopeLine = { ...(u.work ? { work: u.work } : {}), system: u.system, code: u.code, stageId: u.stageId ?? null };
+      const key = scopeKey(line);
+      if (inScope.has(key) || (usesNativeScope && nativeScope.has(key)) || added.has(key)) continue;
+      added.add(key);
+      recordGap(key, line);
+    }
     const sameCurrency = p.total.currency === refPriced.total.currency;
     const variance = sameCurrency ? { minor: p.total.minor - refPriced.total.minor, currency: p.total.currency } : null;
     return {

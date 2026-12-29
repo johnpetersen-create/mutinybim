@@ -60,7 +60,7 @@ The `core` family is the catalogue's core pack less the four reads already in th
 | `bim_print_view_pdf` | none | host step | printing writes files through the host |
 | `bim_print_set_pdf` | none | host step | printing writes files through the host |
 | `bim_issue_set` | none | host step | issuing records a set and its files in the host |
-| `bim_place_part` | `equipment.place`; ctx.edit: `place_part` | covered | script covers it → retirement candidate (maintainer's call) |
+| `bim_place_part` | `equipment.place`; ctx.edit: `place_part`, or `place_planned_part` for a part not placed yet | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_move_elements` | ctx.edit: `move_elements` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_rotate_elements` | ctx.edit: `rotate_elements` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_copy_elements` | ctx.edit: `copy_elements` | covered | script covers it → retirement candidate (maintainer's call) |

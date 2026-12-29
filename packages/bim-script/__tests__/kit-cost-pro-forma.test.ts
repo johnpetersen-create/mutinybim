@@ -7,7 +7,16 @@
  */
 import { DEFAULT_SETTINGS, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { PROTOCOL_FEATURES, serverProtocol } from "@permitzip/bim-sync";
-import { building, cost, defineScript, runScript, sliceModel, units, type ProFormaInput, type ProFormaReport, type ScriptContext } from "../src";
+import { building, cost, defineScript, kitDeclarations, runScript, sliceModel, units, type ProFormaInput, type ProFormaReport, type ScriptContext } from "../src";
+import { typeCheck } from "./support/type-check";
+
+it("declares the optional count on pro forma warnings in the script editor", () => {
+  expect(typeCheck(new Map([["/kit/bim-script.d.ts", kitDeclarations()], ["/script.ts", `
+    import type { ProFormaReport } from "@permitzip/bim-script";
+    declare const report: ProFormaReport;
+    const count: "units" | "stalls" | undefined = report.warnings[0]?.quantity;
+  `]]))).toEqual([]);
+});
 
 const FEATURES = [...new Set([...Object.values(PROTOCOL_FEATURES), ...serverProtocol().features])];
 

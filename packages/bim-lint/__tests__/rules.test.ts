@@ -227,6 +227,20 @@ describe("placement (bug log #27)", () => {
     expect(fired(m.head, "buried-equipment")[0]).toMatch(/sunk 0'-6" into ROOF \(linked\)/);
   });
 
+  it("buried-equipment skips a standing unit whose type locates it on site", () => {
+    if (!RTU) throw new Error("starter library is missing the RTU");
+    const m = new Model();
+    const partType = {
+      ...RTU.definition,
+      typeParams: [...RTU.definition.typeParams, { name: "location", label: "Location", kind: "text" as const }],
+      typeValues: { ...RTU.definition.typeValues, location: "site" },
+    };
+    withUpgradePolicy(() => true, () => m.ok({
+      type: "place_part", partId: "site-unit", typeId: "unit", partType, levelId: "lvl-roof", position: { x: 40 * FT, y: 20 * FT }, offsetMm: -6 * IN,
+    }));
+    expect(fired(m.head, "buried-equipment")).toEqual([]);
+  });
+
   // Site 7352 after bim_trace_rooms (Rev 149): three rough Level 1 rooms, no roof in our model,
   // RTUs on the Roof level. The lint said "RTU-1 floats 13'-7" above room 101 Dining / Bar".
   const room = (roomId: string, number: string, name: string, x0: number, y0: number, x1: number, y1: number) =>

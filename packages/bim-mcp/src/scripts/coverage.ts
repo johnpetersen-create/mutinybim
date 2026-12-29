@@ -24,7 +24,7 @@ export const LEGACY_TOOL_SCRIPT_EQUIVALENTS: Readonly<Record<string, string>> = 
   bim_preview_route_edit: "bim_run_script (every script run is a preview)",
   bim_preview_views_sheets_edit: "bim_run_script (every script run is a preview)",
   bim_apply_views_sheets_edit: "bim_apply_output",
-  bim_place_part: "equipment.place (or ctx.edit: place_part)",
+  bim_place_part: "equipment.place (or ctx.edit: place_part, or place_planned_part for a part not placed yet)",
   bim_move_elements: "ctx.edit: move_elements",
   bim_rotate_elements: "ctx.edit: rotate_elements",
   bim_copy_elements: "ctx.edit: copy_elements",
