@@ -2,16 +2,18 @@
  * @jest-environment node
  *
  * Showcase A-208: two walls made alike with a door and two recesses, one after its end was moved. The recess beside the
- * door stays there, the one that runs to the end follows it, and the sheet prints clean.
+ * door stays there, the one that runs to the end follows it, a cabinet in
+ * one is clear of the wall, and the sheet prints clean.
  */
 import { buildSheetSceneFor, measureElement, recessProblems, sceneToSvg, sheetProof, wallCutsOf } from "@permitzip/bim-kernel";
+import { clearanceEvidence, LintEngine, DEFAULT_LINT_CONFIG } from "@permitzip/bim-lint";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import { isShowcaseStudyGroup } from "../src/seed/showcase-takeoff";
 import { WALL_RECESS_GROUP, WALL_RECESS_IDS, WALL_RECESS_SHEET, WALL_RECESS_VOLUMES_CF } from "../src/seed/showcase-wall-recesses";
 
 const FT = 304.8;
 const model = createShowcaseDemoModel("showcase-a208");
-const { made, dragged, doors } = WALL_RECESS_IDS;
+const { made, dragged, doors, cabinet } = WALL_RECESS_IDS;
 const wallOf = (id: string) => {
   const el = model.elements[id];
   if (el?.kind !== "wall") throw new Error(`${id} is not a wall`);
@@ -39,10 +41,25 @@ describe("Showcase A-208: recesses in a wall", () => {
     expect(volume(dragged)).toBeCloseTo(WALL_RECESS_VOLUMES_CF.dragged, 1);
   });
 
+  it("has a cabinet that is clear of the wall it stands in, half an inch off its back", () => {
+    const wall = wallOf(dragged);
+    const clashes = (elements: typeof model.elements) => {
+      const engine = new LintEngine();
+      engine.build({ ...model, elements });
+      return engine.check({ config: DEFAULT_LINT_CONFIG, ids: [cabinet] }).filter((f) => f.elementIds.includes(cabinet)).map((f) => f.rule);
+    };
+    expect(clashes(model.elements)).toEqual([]);
+    const { cuts: _cuts, ...whole } = wall;
+    expect(clashes({ ...model.elements, [dragged]: whole })).toEqual(["clash-hard"]);
+    const evidence = clearanceEvidence(model.elements, cabinet, dragged);
+    expect(evidence.status).toBe("measured");
+    expect(evidence.gapMm).toBeCloseTo(12.7, 1);
+  });
+
   it("stays out of the building's door and quantity schedules and prints with no overlaps", () => {
     expect(isShowcaseStudyGroup(WALL_RECESS_GROUP)).toBe(true);
     const svg = sceneToSvg(buildSheetSceneFor(model, WALL_RECESS_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
-    for (const text of ["RECESSES IN A WALL", "WR-1", "WR-2"]) expect(svg).toContain(text);
+    for (const text of ["RECESSES IN A WALL", "WR-1", "WR-2", "FEC-1"]) expect(svg).toContain(text);
     expect(sheetProof(model, WALL_RECESS_SHEET, { projectName: "Showcase" }).counts).toMatchObject({ unit_leak: 0, collision: 0, viewport_overlap: 0, viewport_overhang: 0 });
   });
 });
