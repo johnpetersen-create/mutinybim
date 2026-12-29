@@ -57,8 +57,20 @@ export function importedDisciplinesOf(elements: ModelState["elements"], el: BimE
   if (el.kind !== "part" || partitionOf(el).discipline !== UNPLACED) return null;
   const type = elements[el.typeId];
   if (type?.kind !== "part_type") return null;
-  const named = ifcClassOf(type);
-  const found = named ? importedClassDisciplines(named.entity, named.subtype) : isGuestType(type) ? el.drawnFor ?? [] : [];
+  return isGuestType(type) ? broughtDisciplines(el.drawnFor) : classDisciplinesOf(elements, el);
+}
+
+/** The answer a guest's part brought, or null when it is none. A record can be damaged, and one bad part must not stop a view. */
+function broughtDisciplines(stored: unknown): readonly string[] | null {
+  return Array.isArray(stored) && stored.length > 0 && stored.every((id) => typeof id === "string") ? stored : null;
+}
+
+/** The same from the IFC class alone, never from an answer the record holds: what a guest's copy is made from. */
+export function classDisciplinesOf(elements: ModelState["elements"], el: BimElement): readonly string[] | null {
+  if (el.kind !== "part" || partitionOf(el).discipline !== UNPLACED) return null;
+  const type = elements[el.typeId];
+  const named = type?.kind === "part_type" ? ifcClassOf(type) : null;
+  const found = named ? importedClassDisciplines(named.entity, named.subtype) : [];
   return found.length > 0 ? found : null;
 }
 
