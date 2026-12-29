@@ -50,6 +50,19 @@ const field = <T>(e: BimElement | undefined, key: string): T | undefined => (e &
 const run = (name: string): Promise<ExampleRun> => runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, modelId: name });
 
 describe("examples: every showcase script runs through the core tools", () => {
+  it("sloped-duct: rises 1/4 in. per foot along both legs of a square turn", async () => {
+    const { model, report } = await run("sloped-duct");
+    const legs = ["s1", "s2"].flatMap((s) => {
+      const el = model.elements[`example-sloped-duct-${s}`];
+      return el?.kind === "run_segment" ? [el] : [];
+    });
+    expect(legs).toHaveLength(2);
+    // 16 ft at 1/4 in. per foot is 4 in., 101.6 mm, and every foot of each leg rises the same 1/4 in.
+    expect((legs[1]?.end.z ?? 0) - (legs[0]?.start.z ?? 0)).toBeCloseTo(101.6, 1);
+    for (const { start, end } of legs) expect((end.z - start.z) / Math.hypot(end.x - start.x, end.y - start.y)).toBeCloseTo(0.25 / 12, 4);
+    expect(report?.find((r) => r.label === "Rise from end to end (in.)")?.value).toBe(4);
+  }, 120_000);
+
   it("balances the two simultaneous compressed air loads around the routed ring", async () => {
     const { model, report } = await run("compressed-air-loop");
     expect(ofKind(model, "run_segment")).toHaveLength(7);
