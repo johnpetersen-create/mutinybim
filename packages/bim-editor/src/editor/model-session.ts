@@ -631,6 +631,9 @@ function touchedIds(written: readonly ElementId[], change: TouchedRecord): Eleme
   return out
 }
 
+/** How many recesses a notice names. */
+const RECESSES_NAMED = 2
+
 /** A room whose walls an edit left open. */
 function isOpenRoom(model: ModelState, id: ElementId): boolean {
   const el = model.elements[id]
@@ -2151,7 +2154,9 @@ export class ModelSession {
     }
     const recesses = kernel.recessNotes(before, after, ids)
     if (recesses.length === 0) return
-    const note = `${recesses.join('. ')}.`
+    // More than two sentences would fill the screen when names are long.
+    const named = recesses.length > RECESSES_NAMED ? [...recesses.slice(0, RECESSES_NAMED), "More recesses changed; run the model checks to see which don't fit"] : recesses
+    const note = `${named.join('. ')}.`
     if (!('key' in by) || command.type === 'restore_document_elements' || !this.events.onEditNote) {
       this.events.onActivity(note)
       return

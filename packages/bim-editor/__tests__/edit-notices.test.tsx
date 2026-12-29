@@ -600,6 +600,15 @@ describe('an edit that leaves a recess uncut', () => {
     expect(said()).toEqual([expect.stringMatching(/^Recess r in Wall w is cut again/)])
   }, 120_000)
 
+  it('names two when it leaves more uncut', async () => {
+    const also = [1000, 2000, 3000, 4000].map((fromMm, i): kernel.Command => ({ type: 'set_wall_cut', wallId: 'w', cutId: `r${i + 1}`, cut: { kind: 'recess', face: 'left', fromMm, toMm: fromMm + 800, bottomMm: 500, topMm: 1500, depthMm: 100 } }))
+    const p = await open({ also })
+    act(() => { expect(submit(thin(90), 'set the wall thickness')).toBeNull() })
+    await p.saved()
+    expect(said()).toEqual([expect.stringMatching(/^Set the wall thicknessRecess r1 .*Recess r2 .*fits again\. More recesses changed; run the model checks to see which don't fit\.Undo$/)])
+    expect(said().join()).not.toContain('Recess r3')
+  }, 120_000)
+
   it('does too for an edit without a notice of its own, such as a drag', async () => {
     const p = await open({ also: [RECESS] })
     act(() => { expect(p.session.submitCommand(thin(90))).toBeNull() })
