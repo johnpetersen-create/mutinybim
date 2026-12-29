@@ -579,7 +579,7 @@ export default defineScript({
   },
   {
     name: "cost.price",
-    summary: "Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns). Rates can target either `classification` codes OR native model selectors (`classId`, `groupKey`, `typeId`) with optional specificity filters (`sizeGroup`, `systemId`, `systemKind`, `stageId`, `typeId`). Reports `breakdownGaps` whenever a priced rate's breakdown does not sum to its `unitRate` within one minor unit (pricing still uses `unitRate`), and reports `coverage.status: \"unpriced\"` when measured takeoff groups exist but none match the book. Measured objects with no code in a system the book rates are named in `unpriced` (rooms and spaces are left out when the book has only code rates). Prices work, not what is already there: every phase after Existing at normal rates, and demolished elements at rates marked `work: \"demolition\"` (named in `noRate` when the book has none, never $0). Existing elements that stay are listed in `existing`, and `phaseId` prices one phase alone. Nothing is ever written to the model.",
+    summary: "Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns). Rates can target either `classification` codes OR native model selectors (`classId`, `groupKey`, `typeId`) with optional specificity filters (`sizeGroup`, `systemId`, `systemKind`, `stageId`, `typeId`). Reports `breakdownGaps` whenever a priced rate's breakdown does not sum to its `unitRate` within one minor unit (pricing still uses `unitRate`), and reports `coverage.status: \"unpriced\"` when measured takeoff groups exist but none match the book. Measured objects with no code in a system the book rates are named in `unpriced` (rooms and spaces are left out when the book has only code rates). An object with a cost code, or with a class the book rates, that the takeoff has no quantity for (a pipe fitting, or one whose measuring failed) is named in `unpriced` with `unmeasured` and its `elementIds`, so coverage is never complete without it. Prices work, not what is already there: every phase after Existing at normal rates, and demolished elements at rates marked `work: \"demolition\"` (named in `noRate` when the book has none, never $0). Existing elements that stay are listed in `existing`, and `phaseId` prices one phase alone. Nothing is ever written to the model.",
     signature: "price(ctx: ScriptContext, sourceId: string, reader: ReaderParty, options?: PriceTakeoffOptions): PricedTakeoff",
     topics: ["cost", "price", "labor", "material", "breakdown", "breakdownGaps", "rate breakdown", "takeoff", "5d", "classId", "systemKind", "sizeGroup", "coverage", "phase", "demolition", "existing", "renovation"],
     example: `import { cost, defineScript } from "@permitzip/bim-script";
@@ -597,9 +597,9 @@ export default defineScript({
   },
   {
     name: "cost.priceDelta",
-    summary: "Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory. A line the book has no general rate for is listed in noRate, never priced at $0; coverage.status says complete, partial or unpriced. Lines that carry alsoMeasured (every measure, with explain) and are rated only by a measure that didn't change are listed in unchanged. Mark a line work: \"demolition\" for something to take out: it takes the book's rates marked work: \"demolition\", or is named in noRate, and never the new-work rate. A line marked work: \"existing\" (there before the job, and stays) is listed in existing with no price. The change order itself carries quantities only. Supply classification separately from size; without it, only the full group and measure can match.",
+    summary: "Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory. A line the book has no general rate for is listed in noRate, never priced at $0; coverage.status says complete, partial or unpriced. Lines that carry alsoMeasured (every measure, with explain) and are rated only by a measure that didn't change are listed in unchanged. A rate limited to a type, stage, system or size prices a line that carries `parts` (the lines of cost.quantityChange and cost.versionDelta do): the share of its change in each, matched as cost.price matches it. A line without parts can't say, so it stays in noRate. Mark a line work: \"demolition\" for something to take out: it takes the book's rates marked work: \"demolition\", or is named in noRate, and never the new-work rate. A line marked work: \"existing\" (there before the job, and stays) is listed in existing with no price. The change order itself carries quantities only. Supply classification separately from size; without it, only the full group and measure can match.",
     signature: "priceDelta(ctx: ScriptContext, deltas: readonly QuantityDelta[], sourceId: string, reader: ReaderParty, options?: PriceTakeoffOptions): PricedDelta",
-    topics: ["cost", "change order", "delta", "quantity delta", "price book", "no price", "5d", "classification", "size", "demolition", "demolition rate", "renovation"],
+    topics: ["cost", "change order", "delta", "quantity delta", "price book", "no price", "5d", "classification", "size", "typeId", "systemKind", "stageId", "demolition", "demolition rate", "renovation"],
     example: `import { cost, defineScript } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
@@ -3992,7 +3992,7 @@ export default defineScript({
   },
   {
     name: "documents.reviewAssignments",
-    summary: "Show who reviews each declared deliverable, when each revision of the file reached them and what they answered (accepted, changes-requested, declined). A new revision keeps the reviewer and moves the old answer to history. Two different answers on the same day stay unresolved. Answers from anyone but the named person, including a named delegate, are listed but not counted. Read only: sends nothing, grants nothing.",
+    summary: "Show who reviews each declared deliverable, when each revision of the file reached them and what they answered (accepted, changes-requested, declined). A new revision keeps the reviewer and moves the old answer to history. Two different answers on the same day stay unresolved. Answers from anyone but the named person are listed but not counted. A named delegate's answer (`delegationRef`) counts only when the host confirms it from its own approval records; a script cannot, so here it reads `delegate-not-checked` and `delegationsChecked` is false. A host's confirmed delegates are listed in `row.delegated`. Read only: sends nothing, grants nothing.",
     signature: "reviewAssignments(ctx: ScriptContext, args: { readonly template: DeliverableTemplate; readonly assignments: readonly ReviewAssignment[]; readonly deliveries?: DeliverableEvidence; readonly evidence?: ReviewAssignmentEvidence }): ReviewAssignmentsReport",
     example: kitExampleSource("review-assignments"),
     topics: ["review assignment", "reviewer", "deliverable", "revision", "stale review", "response", "transmittal", "who is reviewing"],
@@ -7343,9 +7343,9 @@ export default defineScript({
   {
     name: "plumbing.compressedAirLoop",
     signature: "compressedAirLoop(ctx: ScriptContext, spec: CompressedAirLoopSpec): CompressedAirLoopReport",
-    summary: "Estimate simultaneous outlet pressures and signed standard flows in one compressed_air ring with laterals. Give every pipe's actual bore, absolute roughness and summed K per span in start-to-end order, splitting at hosted branch fittings. Use the end of a segment for the source and each load. Supply atmospheric and standard absolute pressures and both gas and standard temperatures. Standard CFM is dry flow_air at the named conditions. Low-speed isothermal screening only, limited to Mach 0.1, 20% absolute drop, 2 MPa absolute and 240–360 K. No elevation head, regulator, moisture, leak or transient model. Read mep_system, run_segment, run_fitting, part and load_point.",
+    summary: "Estimate simultaneous outlet pressures and signed standard flows in one compressed_air ring with laterals. Give every pipe's actual bore, absolute roughness and summed K per span in start-to-end order, splitting at hosted branch fittings. Use the end of a segment for the source and each load. Declare idle outlets with zero SCFM to report their static pressure. Supply atmospheric and standard absolute pressures and both gas and standard temperatures. Standard CFM is dry flow_air at the named conditions. Low-speed isothermal screening only, limited to Mach 0.1, 20% absolute drop, 2 MPa absolute and 240–360 K. No elevation head, regulator, moisture, leak or transient model. Read mep_system, run_segment, run_fitting, part and load_point.",
     topics: ["compressed air", "shop air", "SCFM", "compressed_air", "pipe sizing", "ring main", "pressure drop", "Darcy-Weisbach", "P-146"],
-    searchPhrases: ["compressed air loop pressure loss", "shop air SCFM", "compressed air pipe sizing"],
+    searchPhrases: ["compressed air loop pressure loss", "shop air SCFM", "compressed air pipe sizing", "idle air outlet", "zero SCFM", "closed air reel", "idle compressed air drop"],
     example: kitExampleSource("compressed-air-loop"),
   },
   {
@@ -7354,6 +7354,13 @@ export default defineScript({
     signature: "reviewHotWaterLoop(ctx: ScriptContext, spec: HotWaterLoopSpec): HotWaterLoopReview",
     topics: ["recirculation", "hot water return", "hot water wait", "dead leg", "ipc 607.2", "circulator", "uncirculated branch", "pipe volume", "P-134"],
     example: kitExampleSource("hot-water-loop-review"),
+  },
+  {
+    name: "plumbing.reviewTrapArms",
+    summary: "Read each plumbing fixture's trap arm length and fall along the drawn drain, from trap to vent. The project sets the length limit by trap size and the fall limit in trap diameters (IPC Table 909.1 and IPC 909.2 by default). Status is within when both checks pass, too_long for excess length, excessive_fall for excess fall alone, or drops_before_vent for a vertical drop before venting. If both limits fail, too_long takes priority and problems lists both findings. pipeIds names the measured pipes. Without a drain, vent or table row, or with only a vent connector on the fixture, expect not_known unless a check finds a problem. A self-siphoning trap has no_limit. Name fixtures, or leave it out for all of them. Read level, part, part_type, run_segment, run_fitting, mep_system, load_point and service_catalog.",
+    signature: "reviewTrapArms(ctx: ScriptContext, spec?: TrapArmSpec): TrapArmReview",
+    topics: ["trap arm", "trap arm length", "trap to vent", "trap to vent distance", "fixture drain length", "developed length", "ipc 909.1", "table 909.1", "ipc 909.2", "trap siphon", "vent distance"],
+    example: kitExampleSource("trap-arm-review"),
   },
   {
     name: "plumbing.reviewRoofDrainage",

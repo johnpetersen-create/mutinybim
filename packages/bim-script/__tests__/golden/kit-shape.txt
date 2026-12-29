@@ -994,6 +994,7 @@ plumbing.reviewExpansionTank :: reviewExpansionTank(ctx: ScriptContext, spec: Ex
 plumbing.reviewHotWaterLoop :: reviewHotWaterLoop(ctx: ScriptContext, spec: HotWaterLoopSpec): HotWaterLoopReview
 plumbing.reviewIndirectWaste :: reviewIndirectWaste(ctx: ScriptContext, spec: IndirectWasteReviewSpec): IndirectWasteReview
 plumbing.reviewRoofDrainage :: reviewRoofDrainage(ctx: ScriptContext, spec: RoofDrainageSpec): RoofDrainageReview
+plumbing.reviewTrapArms :: reviewTrapArms(ctx: ScriptContext, spec?: TrapArmSpec): TrapArmReview
 plumbing.serviceDemand :: serviceDemand(ctx: ScriptContext, spec: ServiceDemandSpec): ServiceDemandReport
 plumbing.setInsulationSchedule :: setInsulationSchedule(ctx: ScriptContext, spec: SetInsulationScheduleSpec): SetInsulationScheduleResult
 plumbing.setSystemDesign :: setSystemDesign(ctx: ScriptContext, systemRef: string, spec: PlumbingSystemDesignSpec): { readonly systemId: string }

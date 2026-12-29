@@ -5897,7 +5897,9 @@ export interface ReviewResponse {
   readonly decidedOn: string; readonly choice: ReviewChoice; readonly delegationRef?: string;
 }
 export interface ReviewAssignmentEvidence { readonly arrivals?: readonly ReviewArrival[]; readonly responses?: readonly ReviewResponse[] }
-export type ReviewHistoryReason = "earlier-revision" | "before-assignment" | "before-arrival" | "later-answer" | "same-day-answer" | "repeat-delivery" | "not-the-reviewer" | "delegate-not-checked";
+export type ReviewHistoryReason = "earlier-revision" | "before-assignment" | "before-arrival" | "later-answer" | "same-day-answer" | "repeat-delivery" | "not-the-reviewer" | "delegate-not-checked" | "delegate-not-confirmed";
+/** A delegate's answer the host confirmed with its own approval record. A script cannot supply one. */
+export interface ConfirmedReviewDelegation { readonly responseId: string; readonly delegationRef: string; readonly approvalRef: string }
 export type ReviewHistoryEntry =
   | { readonly kind: "arrival"; readonly arrival: ReviewArrival; readonly reason: ReviewHistoryReason }
   | { readonly kind: "response"; readonly response: ReviewResponse; readonly artifact: DeliverableArtifact; readonly reason: ReviewHistoryReason };
@@ -5905,11 +5907,14 @@ export type ReviewAssignmentState = "not-required" | "awaiting-file" | "awaiting
 export interface ReviewAssignmentRow {
   readonly assignment: ReviewAssignment; readonly artifact: DeliverableArtifact | null; readonly state: ReviewAssignmentState;
   readonly arrival: ReviewArrival | null; readonly response: ReviewResponse | null;
-  readonly conflicting: readonly ReviewResponse[]; readonly history: readonly ReviewHistoryEntry[];
+  readonly conflicting: readonly ReviewResponse[]; readonly delegated: readonly ConfirmedReviewDelegation[];
+  readonly history: readonly ReviewHistoryEntry[];
 }
 export interface ReviewAssignmentsReport {
   readonly modelId: string; readonly modelRevision: number; readonly rows: readonly ReviewAssignmentRow[];
   readonly counts: Readonly<Record<ReviewAssignmentState, number>>;
+  /** False in a script: only a host can look up its own approval records, so a delegate reads "delegate-not-checked". */
+  readonly delegationsChecked: boolean;
 }
 export interface DesignFactKey { readonly subjectKind: string; readonly subjectId: string | null; readonly key: string; }
 export interface DesignFactPin {
@@ -12859,6 +12864,30 @@ export interface HotWaterLoopReview {
   readonly problems: readonly {
     readonly problem: "not_connected" | "no_return" | "return_open" | "no_pump" | "no_check_valve" | "too_far";
     readonly elementIds: readonly string[]; readonly message: string;
+  }[];
+  readonly notChecked: readonly string[];
+}
+
+export interface TrapArmSpec {
+  /** Placed fixtures' ids. Leave out to read every plumbing fixture. */
+  readonly fixtures?: readonly string[];
+}
+export interface TrapArmReview {
+  /** The code basis and table the limits come from. */
+  readonly limitSource: string;
+  /** Length, fall and vertical drop problems come first, followed by unknown results. */
+  readonly fixtures: readonly {
+    readonly id: string; readonly mark: string; readonly trapSize: Measure | null;
+    readonly ventedBy: "own" | "dry" | "wet" | "stack" | null;
+    /** Trap to vent, along the pipe drawn. Null when it can't be measured, and why says so. */
+    readonly length: Measure | null;
+    /** vent_pipe: only the level vent pipe after the fixture's own vent connector, so the status is never within. */
+    readonly measuredFrom: "drain_pipe" | "vent_pipe" | null;
+    readonly fall: Measure | null; readonly limit: Measure | null;
+    readonly status: "within" | "too_long" | "excessive_fall" | "drops_before_vent" | "no_limit" | "not_known";
+    readonly why: string | null;
+    readonly pipeIds: readonly string[];
+    readonly problems: readonly { readonly rule: string; readonly severity: "error" | "warning"; readonly message: string; readonly fix: string }[];
   }[];
   readonly notChecked: readonly string[];
 }

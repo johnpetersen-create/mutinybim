@@ -2996,7 +2996,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           setToolHint(session.nudgeSelection(ids, e.key, e.shiftKey))
           return
         }
-        if (act && (act === 'hold' || walker?.lookKey?.(e.code, true))) {
+        if (act && (act === 'hold' || walker?.lookKey?.(e.code, true, e.repeat))) {
           e.preventDefault()
           return
         }

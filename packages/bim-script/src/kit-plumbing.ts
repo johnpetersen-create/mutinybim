@@ -750,7 +750,7 @@ export interface CompressedAirLoopSpec {
   /** Define standard flow explicitly. Pressure here is absolute. */
   readonly standardTemperature: Measure;
   readonly standardPressure: Measure;
-  /** Simultaneous dry standard flows (units.of("flow_air", scfm, "cfm")). */
+  /** Simultaneous dry standard flows (units.of("flow_air", scfm, "cfm")). Declare idle outlets with zero flow. */
   readonly loads: readonly {
     readonly segment: string; readonly end: "start" | "end"; readonly standardFlow: Measure; readonly minimumGauge?: Measure;
   }[];
@@ -807,6 +807,30 @@ export interface HotWaterLoopReview {
   readonly problems: readonly {
     readonly problem: "not_connected" | "no_return" | "return_open" | "no_pump" | "no_check_valve" | "too_far";
     readonly elementIds: readonly string[]; readonly message: string;
+  }[];
+  readonly notChecked: readonly string[];
+}
+
+export interface TrapArmSpec {
+  /** Placed fixtures' ids. Leave out to read every plumbing fixture. */
+  readonly fixtures?: readonly string[];
+}
+export interface TrapArmReview {
+  /** The code basis and table the limits come from. */
+  readonly limitSource: string;
+  /** Length, fall and vertical drop problems come first, followed by unknown results. */
+  readonly fixtures: readonly {
+    readonly id: string; readonly mark: string; readonly trapSize: Measure | null;
+    readonly ventedBy: "own" | "dry" | "wet" | "stack" | null;
+    /** Trap to vent, along the pipe drawn. Null when it can't be measured, and why says so. */
+    readonly length: Measure | null;
+    /** vent_pipe: only the level vent pipe after the fixture's own vent connector, so the status is never within. */
+    readonly measuredFrom: "drain_pipe" | "vent_pipe" | null;
+    readonly fall: Measure | null; readonly limit: Measure | null;
+    readonly status: "within" | "too_long" | "excessive_fall" | "drops_before_vent" | "no_limit" | "not_known";
+    readonly why: string | null;
+    readonly pipeIds: readonly string[];
+    readonly problems: readonly { readonly rule: string; readonly severity: "error" | "warning"; readonly message: string; readonly fix: string }[];
   }[];
   readonly notChecked: readonly string[];
 }
@@ -909,6 +933,7 @@ const AIR_LOOP_OPTIONS = knownOptionKeys<CompressedAirLoopSpec>({
   standardPressure: true, loads: true, pipes: true,
 });
 const HOT_WATER_LOOP_OPTIONS = knownOptionKeys<HotWaterLoopSpec>({ heater: true, maxLength: true, maxVolume: true, source: true });
+const TRAP_ARM_OPTIONS = knownOptionKeys<TrapArmSpec>({ fixtures: true });
 const ROOF_DRAINAGE_OPTIONS = knownOptionKeys<RoofDrainageSpec>({ roof: true, drains: true, scuppers: true, excludeOpenings: true, addedArea: true, rainfallInPerHr: true });
 
 export type ManageStackSpec =
@@ -1836,6 +1861,15 @@ export const plumbing = {
   reviewHotWaterLoop(ctx: ScriptContext, spec: HotWaterLoopSpec): HotWaterLoopReview {
     assertKnownOptions(spec, HOT_WATER_LOOP_OPTIONS, "plumbing.reviewHotWaterLoop");
     return ctx.read<HotWaterLoopReview>("plumbing.review_hot_water_loop", spec);
+  },
+
+  /**
+   * Compare each fixture's trap arm length and fall with the project's limits for its trap size.
+   * What can't be measured says why and is never within. It changes and approves nothing.
+   */
+  reviewTrapArms(ctx: ScriptContext, spec: TrapArmSpec = {}): TrapArmReview {
+    assertKnownOptions(spec, TRAP_ARM_OPTIONS, "plumbing.reviewTrapArms");
+    return ctx.read<TrapArmReview>("plumbing.review_trap_arms", spec);
   },
 
   /**

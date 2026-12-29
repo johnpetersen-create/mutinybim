@@ -62,6 +62,32 @@ export function constructionStageIdOf(el: BimElement): string | null {
   return typeof v === "string" && v !== "" ? v : null;
 }
 
+/** What a rate can be limited to besides a code, a class and a size: read the same way for the model's takeoff and for a change. */
+export interface PriceScope {
+  readonly stageId: string | null;
+  readonly typeId: string | null;
+  /** System record id when the element belongs to a system, else null. */
+  readonly systemId: string | null;
+  /** System kind read from the referenced system record, else null. */
+  readonly systemKind: string | null;
+}
+
+function textOf(v: unknown): string | null {
+  return typeof v === "string" && v !== "" ? v : null;
+}
+
+/** The stage, type and system an element is priced under. */
+export function priceScopeOf(elements: Elements, el: BimElement): PriceScope {
+  const systemId = "systemId" in el ? textOf(el.systemId) : null;
+  const system = systemId === null ? undefined : elements[systemId];
+  return {
+    stageId: constructionStageIdOf(el),
+    typeId: "typeId" in el ? textOf(el.typeId) : null,
+    systemId,
+    systemKind: system && "systemKind" in system ? textOf(system.systemKind) : null,
+  };
+}
+
 /** For a measured element: its group, size group and stage at once. */
 export function qtoKeysOf(elements: Elements, el: BimElement, measure: ElementMeasure, system?: string): { readonly group: QtoGroup; readonly sizeGroup: string | null; readonly stageId: string | null } {
   return { group: qtoGroupOf(elements, el, system), sizeGroup: measure.sizeGroup, stageId: constructionStageIdOf(el) };

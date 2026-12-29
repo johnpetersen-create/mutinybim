@@ -236,7 +236,7 @@ describe("c6x-lint-order", () => {
       if (row[0] === "clash-self") return [row[0], row[1], row[2], 3, row[4], row[5]];
       if (row[0] === "clash-soft") return [row[0], row[1], row[2], 14, row[4], row[5]];
       if (row[0] === "clearance-intrusion") return [row[0], row[1], row[2], 4, row[4], "Something inside a part's clearance or an opening's fixed keep-out zone"];
-      if (row[0] === "outside-building") return [row[0], row[1], row[2], 11, ["wall", "room", "space"], row[5]];
+      if (row[0] === "outside-building") return [row[0], row[1], row[2], 12, ["wall", "room", "space"], row[5]];
       if (row[0] === "no-host") return [row[0], row[1], row[2], 4, ["ceiling", "organization"], "A device made for a ceiling, or an air terminal, that is above the ceiling or has no ceiling, slab or roof at its height"];
       if (row[0] === "floating-equipment") return [row[0], row[1], row[2], 9, ["space"], row[5]];
       if (row[0] === "buried-equipment") return [row[0], row[1], row[2], 4, row[4], row[5]];
