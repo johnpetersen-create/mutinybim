@@ -170,13 +170,15 @@ const boxOf = (points: readonly Vec2[], z: readonly [number, number]): readonly 
   const [xs, ys] = [points.map((p) => p.x), points.map((p) => p.y)];
   return [[Math.min(...xs), Math.min(...ys), z[0]], [Math.max(...xs), Math.max(...ys), z[1]]];
 };
+/** How far the sides of a slab that was squared off could reach past the flat face its outline was taken from. */
+const SIDES_PAST_MM = 10;
 type Vec3 = readonly [number, number, number];
 
 /**
- * How far a slab's box is from that of the part the file gives for it now, mm: both in the part's own plan frame, where
- * a turned link changes nothing, with their middles in plan. Null when nothing says how big the part is.
+ * How far a slab's box is from that of the part the file gives for it now, mm, in plan and in height: both in the part's own plan
+ * frame, where a turned link changes nothing, with their middles in plan. Null when nothing says how big the part is.
  */
-function boxesApart(slab: Slab, part: PartInstance, model: ModelState, again: ModelState): { readonly mm: number; readonly was: Vec2; readonly now: Vec2 } | null {
+function boxesApart(slab: Slab, part: PartInstance, model: ModelState, again: ModelState): { readonly planMm: number; readonly upMm: number; readonly was: Vec2; readonly now: Vec2 } | null {
   const [type, level] = [again.elements[part.typeId], model.elements[levelIdOf(fieldsOf(slab), Object.values(model.elements)) ?? ""]];
   if (type?.kind !== "part_type" || level?.kind !== "level") return null;
   // A mesh has no solids of its own. Its file's record says how big it is.
@@ -189,7 +191,8 @@ function boxesApart(slab: Slab, part: PartInstance, model: ModelState, again: Mo
   const top = level.elevationMm + flatSlabTopOffsetMm(slab);
   const now = boxOf(slab.outline.map((p) => rotatePlanVector({ x: p.x - part.position.x, y: p.y - part.position.y }, -part.rotationDeg)), [top - slab.thickness, top]);
   const middle = ([a, b]: readonly [Vec3, Vec3]): Vec2 => partToWorld(part, { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 });
-  return { mm: Math.max(...now.flatMap((corner, i) => corner.map((v, axis) => Math.abs(v - (was[i]?.[axis] ?? NaN))))), was: middle(was), now: middle(now) };
+  const [x, y, upMm] = ([0, 1, 2] as const).map((axis) => Math.max(Math.abs(now[0][axis] - was[0][axis]), Math.abs(now[1][axis] - was[1][axis]))) as [number, number, number];
+  return { planMm: Math.max(x, y), upMm, was: middle(was), now: middle(now) };
 }
 
 /** The plain move that turns `was` into `now`, `null` when nothing moved, or "changed" when it isn't a plain move. */
@@ -620,6 +623,9 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
   const offLevel: Fields[] = [];
   const editedHere: Fields[] = [];
   let placeProved = false;
+  /** The middles of squared-off slabs whose box is where the file has it, and whether another is but for its sides. */
+  const boxesFit: Vec2[] = [];
+  let nearlyFits = false;
   let noted = 0;
   let stretched = 0;
   const wasMade = Object.values(again.elements).filter((el) => el.id.startsWith(imported));
@@ -739,19 +745,28 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
     if (slab !== undefined) {
       const now = fieldsOf(held);
       if (NOTES.some((key) => now[key] !== undefined)) noted += 1;
-      if (apart) pairs.push([apart.was, apart.now]);
-      const matches = apart !== null && apart.mm <= IMPORT_ROUNDING_MM;
-      if (matches && slab !== "edited") placeProved = true;
+      const sameHeight = apart !== null && apart.upMm <= IMPORT_ROUNDING_MM;
+      const matches = sameHeight && apart.planMm <= IMPORT_ROUNDING_MM;
+      const near = sameHeight && apart.planMm <= SIDES_PAST_MM + IMPORT_ROUNDING_MM;
+      // Sides that reach past the flat face shift the middle, which says nothing about the link.
+      if (apart && (matches || !near || then)) pairs.push([apart.was, apart.now]);
+      if (matches && slab !== "edited") boxesFit.push(apart.was);
+      else if (then && near && slab !== "edited") nearlyFits = true;
       if (slab !== "untouched") {
         refused.push({ object: words(was), why: slab === "edited" ? "no longer as it was imported: it was edited here" : `apart from ${assigned(now, ASSIGNED.filter((key) => !equal(now[key], was[key])))} it is as it was imported` });
         continue;
       }
       // The record shows that this is the very file, so the slab is in it as it was.
+      // Another height can be a level that was raised since, which is told below.
+      if (then && apart && apart.planMm > SIDES_PAST_MM + IMPORT_ROUNDING_MM) {
+        marksOff.push({ by: "placement", sameData: true });
+        continue;
+      }
       if (then) rereads.push(words(was));
       else if (!matches) {
         marksOff.push({ by: "placement", sameData: true });
         offLevel.push(now);
-        refused.push({ object: words(was), why: apart ? `its box in the file is up to ${tidy(Math.ceil(apart.mm * 10) / 10)} mm from the slab's` : "nothing says how big it is in the file" });
+        refused.push({ object: words(was), why: apart ? `its box in the file is up to ${tidy(Math.ceil(Math.max(apart.planMm, apart.upMm) * 10) / 10)} mm from the slab's${near ? `, which may be its sides: they could reach up to ${SIDES_PAST_MM} mm past its flat face` : ""}` : "nothing says how big it is in the file" });
         continue;
       } else {
         unsure.push({ object: words(was), why: "untouched here, but this version of MutinyBIM reads its exact shape, and the model has it squared off: only the box round it was compared with the file" });
@@ -874,11 +889,18 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
     if (el && !then?.met.has(id) && !toldByRecord(el, [], "and reading this file again doesn't lead to it")) unsure.push({ object: words(fieldsOf(el)), why: "imported objects use it, and reading this file again doesn't lead to it" });
   }
 
+  // Turned round its middle, by a half or for a square a quarter, a box is the same box. So one of them, or several round
+  // one middle, shows where the link sat only when nothing would be written as moved.
+  const [middle] = boxesFit;
+  const apartEnough = middle !== undefined && boxesFit.some((p) => Math.hypot(p.x - middle.x, p.y - middle.y) >= 100);
+  if (apartEnough || ((middle !== undefined || nearlyFits) && ![...moves.values()].some((m) => m.move))) placeProved = true;
+  const noneInPlace = middle !== undefined || nearlyFits ? "only the box of a slab is where the file has it, which a turned link can leave as it is" : "not one object is where the file has it";
+
   if (then && marksOff.length + placedOff.length > 0) {
     const off = [...onlyMark, ...placedOff].map((o) => o.object);
     throw new RecordContradicted(`${count(marksOff.length + placedOff.length, "imported object")} ${marksOff.length + placedOff.length === 1 ? "doesn't" : "don't"} read back beside the levels and materials it kept${off.length > 0 ? `, such as ${listed(off)}` : ""}`);
   }
-  if (then && !placeProved && pairs.length > 0) throw new RecordContradicted("not one object is where the file has it with the link there");
+  if (then && !placeProved && pairs.length > 0) throw new RecordContradicted(`${noneInPlace}, with the link there`);
   const better = placeProved ? null : betterPlacement(pairs, placement);
   if (better !== null && places) throw new IfcBaseRefusal(`Every object is off by the same shift${asKept ? " from where the file has it with the link where the import kept it" : `. If the link sat at ${keptPlaces(places)}, give that with --base-placement`}. If you moved every object yourself, it can't be exported this way yet. No file was written.`);
   if (better !== null) throw new IfcBaseRefusal(`Every object is off by the same shift, so the link seems to have been placed elsewhere when it was imported. Try --base-placement ${better} (x, y, z in metres, then degrees), or read the link's exact place in the app. That is right only if the link was moved or turned in the app: if it wasn't, the file was edited since the import, so give the file that was imported. If you moved every object yourself, this can't be told from a link that was moved, and it can't be exported this way yet.`);
@@ -935,7 +957,8 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
     }
     throw new IfcBaseRefusal(`${start} Either ${sameFile ? "" : "this isn't the file that was imported, or it was edited since, or "}${asKept ? "" : "the link was placed elsewhere (--base-placement), or "}another version of MutinyBIM imported it, or a level or material the model had before the import was changed or deleted. No file was written. ${sameFile ? "Import it" : "If the file is the right one, import it"} again into a new model and make your changes there, or export without --base, which writes a new file.`, differ);
   }
-  if (!placeProved && pairs.length > 0) throw new IfcBaseRefusal(sameFile ? "Not one object is where the file has it, so nothing shows that the link sat there." : "Not one object is where the file has it, so nothing shows that this is the file, and the place, it was imported from. Check the file and --base-placement.", refused.slice(0, 5));
+  const sentence = noneInPlace.replace(/^./, (c) => c.toUpperCase());
+  if (!placeProved && pairs.length > 0) throw new IfcBaseRefusal(sameFile ? `${sentence}, so nothing shows that the link sat there.` : `${sentence}, so nothing shows that this is the file, and the place, it was imported from. Check the file and --base-placement.`, refused.slice(0, 5));
 
   // ------------------------------------------------------------ what the file doesn't have
   const notAgain = own.filter((el) => !again.elements[el.id] && !gone(el));

@@ -11,13 +11,16 @@ import { withoutGroupPhasesAndStage } from "../../bim-kernel/src/import/kept-set
 import { IfcBaseRefusal, exportIfcOntoBase, type BasePlacement, type IfcBaseExportResult } from "../src";
 import { bytesOfText, textOfBytes } from "../src/step-patch";
 import { LINK, names, scene, type Unit } from "./base-fixtures";
-import { hostModel, type IfcText } from "./i9-fixtures";
+import { IfcText, hostModel } from "./i9-fixtures";
 import { importInto, run } from "./record-fixtures";
 
 beforeAll(() => installFirstPartyAddOns());
 
 type P3 = readonly [number, number, number];
-type Shape = "one edge" | "all edges" | "none";
+type Shape = "one edge" | "all edges" | "none" | "past its flat face";
+/** A floor as an earlier version drew it: its name, least x and y, and its sides, mm. */
+type Flat = readonly [name: string, x: number, y: number, w: number, d: number];
+const FLOORS: readonly Flat[] = [["Floor", 0, 20_000, 6000, 4000], ["Floor 2", 0, 30_000, 6000, 4000]];
 /** What another version of the file has otherwise for the first floor, mm. */
 interface Other { readonly y?: number; readonly z?: number; readonly wide?: number; readonly thick?: number }
 
@@ -30,12 +33,16 @@ function solid(t: IfcText, k: number, low: readonly P3[], high: readonly P3[]): 
   const faces = [[...low].reverse(), high, ...sides].map((loop) => `#${t.add("IFCFACE", `(#${t.add("IFCFACEOUTERBOUND", `#${t.add("IFCPOLYLOOP", `(${loop.map(([x, y, z]) => `#${t.pt(x * k, y * k, z * k)}`).join(",")})`)},.T.`)})`)}`);
   return t.body([t.add("IFCFACETEDBREP", `#${t.add("IFCCLOSEDSHELL", `(${faces.join(",")})`)}`)], "Body", "Brep");
 }
-/** A 6 x 4 m floor 200 thick whose far edge (or every edge, which no prism has) leans in by 16 at the top. */
-function floor(t: IfcText, k: number, shape: Shape, { wide = 0, thick = 0 }: Other): number {
+/**
+ * A 6 x 4 m floor 200 thick whose far edge (or every edge, which no prism has) leans in by 16 at the top. One "past its
+ * flat face" leans out by 8 at another edge besides, and its lower face is still the larger one.
+ */
+function floor(t: IfcText, k: number, shape: Shape, { wide = 0, thick = 0 }: Other, d = 4000): number {
   const [w, h] = [6000 + wide, 200 + thick];
-  const low: P3[] = [[0, 0, 0], [w, 0, 0], [w, 4000, 0], [0, 4000, 0]];
+  const low: P3[] = [[0, 0, 0], [w, 0, 0], [w, d, 0], [0, d, 0]];
+  const out = shape === "past its flat face" ? 8 : 0;
   const lean = shape === "none" ? 0 : 16;
-  return solid(t, k, low, low.map(([x, y]): P3 => (shape === "all edges" ? [x === 0 ? lean : w - lean, y === 0 ? lean : 4000 - lean, h] : [x, y === 4000 ? 4000 - lean : y, h])));
+  return solid(t, k, low, low.map(([x, y]): P3 => (shape === "all edges" ? [x === 0 ? lean : w - lean, y === 0 ? lean : d - lean, h] : [x === w ? w + out : x, y === d ? d - lean : y, h])));
 }
 /** Walls, doors and a table, with two such floors beside them, and a lump that comes in as a mesh file. */
 const file = (sets: boolean, unit: Unit = "mm", shape: Shape = "one edge", other: Other = {}): string => scene(unit, (t, k) => {
@@ -54,16 +61,15 @@ const placed = (p: { readonly x: number; readonly y: number }, link: BasePlaceme
   return { x: Math.round((link.dx + p.x * Math.cos(a) - p.y * Math.sin(a)) * 10) / 10, y: Math.round((link.dy + p.x * Math.sin(a) + p.y * Math.cos(a)) * 10) / 10 };
 };
 /** What an earlier version made of the floors: flat slabs, with no type and no mesh file. */
-const squaredOff = (text: string, link?: BasePlacement) => (m: ModelState): ModelState => {
+const squaredOff = (text: string, link?: BasePlacement, floors: readonly Flat[] = FLOORS) => (m: ModelState): ModelState => {
   const ids = names(text);
   const drop = new Set<string>();
-  const slabs = (["Floor", "Floor 2"] as const).map((name): BimElement => {
+  const slabs = floors.map(([name, x, y, w, d]): BimElement => {
     const part = Object.values(m.elements).find((el) => el.kind === "part" && el.provenance?.ifcGlobalId === ids.get(name));
     if (part?.kind !== "part" || !part.provenance) throw new Error(`${name} didn't come in as a part`);
     const type = m.elements[part.typeId];
     for (const id of [part.typeId, ...(type?.kind === "part_type" ? meshFileIdsOf(type.definition) : [])]) drop.add(id);
-    const y = name === "Floor" ? 20_000 : 30_000;
-    const outline = [{ x: 0, y: y + 4000 }, { x: 6000, y: y + 4000 }, { x: 6000, y }, { x: 0, y }].map((p) => placed(p, link));
+    const outline = [{ x, y: y + d }, { x: x + w, y: y + d }, { x: x + w, y }, { x, y }].map((p) => placed(p, link));
     const { ifcSetsOf: mark, ...from } = part.provenance;
     const { id, version, authoredRev, groupId, phaseCreated, partition, levelId } = part;
     const slab = as({
@@ -250,6 +256,84 @@ describe.each<Shape>(["one edge", "all edges"])("when only squared-off slabs are
     const { text, model, stored } = left();
     expect(textOfBytes(back(model, text).bytes)).toBe(text);
     const record = Reflect.get(stored, "file") as object;
-    expect(refusal(patched(model, stored.id, { file: { ...record, placement: { ...LINK, dx: LINK.dx + 700 } } }), text, true)).toContain("not one object is where the file has it with the link there");
+    expect(refusal(patched(model, stored.id, { file: { ...record, placement: { ...LINK, dx: LINK.dx + 700 } } }), text, true)).toMatch(/2 imported objects don't read back beside the levels/);
+  });
+});
+
+describe.each<[string, number, number]>([["half round", 180, 4000], ["a quarter round, of a square one", 90, 6000]])("a link that was turned round the middle of a squared-off slab (%s)", (_turn, rotationDeg, d) => {
+  const LEFT: Flat = ["Floor", 2000, 1000, 6000, d];
+  const [x, y] = [5000, 1000 + d / 2];
+  // The place that keeps (x, y) where it is.
+  const a = (rotationDeg * Math.PI) / 180;
+  const turned: BasePlacement = { dx: Math.round(x - x * Math.cos(a) + y * Math.sin(a)), dy: Math.round(y - x * Math.sin(a) - y * Math.cos(a)), dz: 0, rotationDeg };
+  const none: BasePlacement = { dx: 0, dy: 0, dz: 0, rotationDeg: 0 };
+  /** The slab, two diffusers beside it (or none) and maybe another slab. */
+  const beside = (link: BasePlacement, floors: readonly Flat[] = [LEFT], diffusers = true) => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    t.storey("Level 2", 3500);
+    for (const [name, fx, fy, , fd] of floors) t.pset("Pset_SlabCommon", [t.product("Level 1", "IFCSLAB", name, [fx, fy, 0], floor(t, 1, "one edge", {}, fd), ".FLOOR.", { tag: name })], { Reference: name });
+    for (const [name, at] of diffusers ? [["SD-1", [6000, 3500, 2700]], ["SD-2", [3000, 2500, 2700]]] as const : []) t.product("Level 1", "IFCAIRTERMINAL", name, [...at], t.body([t.extrude(t.rect(600, 600), 300)]), ".DIFFUSER.", { tag: name });
+    const text = t.text();
+    const { model, stored } = importInto(hostModel(), text, "v1", link, { meshFiles: true }, squaredOff(text, link, floors));
+    return { text, model, stored };
+  };
+  const move = (m: ModelState, text: string, name: string): ModelState => {
+    const id = Object.values(m.elements).find((el) => "provenance" in el && el.provenance?.ifcGlobalId === names(text).get(name))?.id;
+    return run(m, cmd({ type: "move_elements", ids: [id], delta: { x: 500, y: 0 } }));
+  };
+
+  it("isn't taken for diffusers someone moved: a wrong place stops, and the error gives the right one", () => {
+    const { text, model } = beside(turned);
+    for (const wrong of [undefined, none]) expect(refusal(bare(model), text, true, wrong)).toMatch(new RegExp(`--base-placement ${turned.dx / 1000},${turned.dy / 1000},0,-?${rotationDeg} `));
+    expect(textOfBytes(back(bare(model), text, true, turned).bytes)).toBe(text);
+    const straight = beside(none);
+    expect(refusal(bare(straight.model), straight.text, true, turned)).toContain("--base-placement 0,0,0,0");
+    expect(textOfBytes(back(bare(straight.model), straight.text, true).bytes)).toBe(straight.text);
+  });
+
+  it("isn't taken for it by a record with the wrong place either", () => {
+    const { text, model, stored } = beside(turned);
+    expect(textOfBytes(back(model, text).bytes)).toBe(text);
+    const wrong = patched(model, stored.id, { file: { ...(Reflect.get(stored, "file") as object), placement: none } });
+    expect(refusal(wrong, text, true)).toContain("only the box of a slab is where the file has it");
+  });
+
+  it("one such slab doesn't show the place when everything else was moved, and two apart from each other do", () => {
+    const one = beside(turned);
+    const moved = (m: ModelState, text: string) => move(move(m, text, "SD-1"), text, "SD-2");
+    expect(back(move(bare(one.model), one.text, "SD-1"), one.text, true, turned).report.moved.map((o) => o.name)).toEqual(["SD-1"]);
+    expect(refusal(moved(bare(one.model), one.text), one.text, true, turned)).toContain("Only the box of a slab is where the file has it");
+    const two = beside(turned, [LEFT, ["Floor 2", 12_000, 1000, 6000, d]]);
+    expect(back(moved(bare(two.model), two.text), two.text, true, turned).report.moved.map((o) => o.name)).toEqual(["SD-1", "SD-2"]);
+    expect(refusal(moved(bare(two.model), two.text), two.text, true)).not.toBe("it went through");
+    // Two round one middle say no more than one.
+    const stacked = beside(turned, [LEFT, ["Floor 2", ...LEFT.slice(1) as [number, number, number, number]]]);
+    expect(refusal(bare(stacked.model), stacked.text, true)).toContain("--base-placement");
+  });
+
+  it("goes through alone at the right place", () => {
+    const { text, model } = beside(turned, [LEFT], false);
+    expect(textOfBytes(back(bare(model), text, true, turned).bytes)).toBe(text);
+    expect(textOfBytes(back(model, text).bytes)).toBe(text);
+  });
+});
+
+describe("a squared-off slab whose sides reach past its flat face", () => {
+  const only = (m: ModelState): ModelState => ({ ...without(m, (el) => el.id.startsWith("imp.") && !["slab", "ifc_import"].includes(String(el.kind))), connections: [] });
+  it("goes through by the record, also when only such slabs are left", () => {
+    const { text, model, stored, table } = old(true, hostModel(), "mm", "past its flat face");
+    for (const m of [model, only(model)]) expect(textOfBytes(back(m, text).bytes)).toBe(text);
+    expect(back(run(model, cmd({ type: "move_elements", ids: [table], delta: { x: 500, y: 0 } })), text).report.moved.map((o) => o.name)).toEqual(["Table"]);
+    // Farther off than the sides can reach, or higher, the place is wrong.
+    for (const off of [{ dx: 700 }, { dx: 25 }, { dz: 150 }]) expect(refusal(patched(only(model), stored.id, { file: { ...(Reflect.get(stored, "file") as object), placement: { dx: 0, dy: 0, dz: 0, rotationDeg: 0, ...off } } }), text, true)).not.toBe("it went through");
+  });
+  it("stops without it, and the error says why and gives no place to try", () => {
+    const { text, model } = old(true, hostModel(), "mm", "past its flat face");
+    for (const m of [model, only(model)]) {
+      const said = refusal(bare(m), text, true);
+      expect(said).toMatch(/IfcSlab "Floor" \(\w+\): its box in the file is up to 8 mm from the slab's, which may be its sides: they could reach up to 10 mm past its flat face/);
+      expect(said).not.toContain("Try --base-placement");
+    }
   });
 });
