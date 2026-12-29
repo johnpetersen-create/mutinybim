@@ -10119,7 +10119,7 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseVentHeaderHeader(m));
   const ventHeaderAsDrawn = showcaseVentHeaderSizing(m);
   m = runCmds(m, showcaseVentHeaderSize(m));
-  m = runCmds(m, showcaseVentHeaderSheet(m, ventHeaderAsDrawn));
+  m = runCmds(m, showcaseVentHeaderSheet(m, ventHeaderAsDrawn, ["sys-san", ...dwvExampleSystems.filter((id) => id !== VENT_HEADER_DRAIN_SYSTEM)]));
   m = runCmds(m, showcaseAcoustics());
   m = runCmds(m, showcaseReceivingHall(m));
   // M-306: a classroom (ages 5 to 8), an art room that must be exhausted and a gym, each on its IMC Table 403.3.1.1 space use.

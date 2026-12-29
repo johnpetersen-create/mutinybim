@@ -1,4 +1,4 @@
-import { formatter, parseToSI, PROFILE_METRIC_MM, PROFILE_US_FEET_INCHES, qty, UnitError, type DisplayProfile, type Formatter, type Kind, type UnitCode } from "@permitzip/bim-units";
+import { convert, formatter, parseToSI, PROFILE_METRIC_MM, PROFILE_US_FEET_INCHES, qty, UnitError, type DisplayProfile, type Formatter, type Kind, type UnitCode } from "@permitzip/bim-units";
 import type { ModelSettings } from "./types";
 
 /**
@@ -184,6 +184,22 @@ const METRIC_AREA = formatter("area", PROFILE_METRIC_MM, { precision: { kind: "d
 export function areaText(mm2: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
   if (units === "metric") return METRIC_AREA(mm2 * SI_PER_MM * SI_PER_MM);
   return `${Math.round(mm2 / MM2_PER_FT2).toLocaleString("en-US")} sq ft`;
+}
+
+const fineAreaNumber = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const decimalAreaNumber = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
+
+/** An area in mm² for findings where a small positive patch must stay visible.
+ * Switch to square inches or square millimetres before ordinary display rounding loses detail. */
+export function fineAreaText(mm2: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
+  const metric = units === "metric";
+  if (metric && (mm2 === 0 || Math.abs(mm2) >= 100_000)) return areaText(mm2, units);
+  if (!metric && (mm2 === 0 || Math.abs(mm2) >= MM2_PER_FT2)) {
+    return `${decimalAreaNumber.format(convert(mm2, "mm2", "ft2"))} ft²`;
+  }
+  const small = metric ? mm2 : convert(mm2, "mm2", "in2");
+  const text = Math.abs(small) < 0.01 ? (mm2 < 0 ? ">-0.01" : "<0.01") : fineAreaNumber.format(small);
+  return `${text} ${metric ? "mm²" : "in²"}`;
 }
 
 /**

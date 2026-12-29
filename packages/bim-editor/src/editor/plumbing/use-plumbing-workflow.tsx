@@ -146,6 +146,7 @@ export function usePlumbingWorkflow({ model, editBlocked, modelToolsBlocked, sub
         <ProposeCleanoutsPanel
           model={model}
           drainIds={dialog.drainIds}
+          serverFeatures={serverFeatures}
           editBlocked={editBlocked}
           insertBlocked={serverFeatures && !serverFeatures.includes(ROUTING_INSERT_PART_FEATURE) ? CLEANOUT_PROPOSAL_WORDS.peerMissing : null}
           submit={submit}

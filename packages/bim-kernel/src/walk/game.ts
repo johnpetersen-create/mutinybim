@@ -2,6 +2,7 @@ import { WALK_STATE_MAX_BYTES, WALK_STATE_MAX_ENTRIES, walkStateSize } from "./r
 import { z } from "zod";
 import { isRegistryIdShape } from "../ids";
 import { walkCarriesSchema, walkCarryLoadShape, type WalkCarries, type WalkCarryLoad } from "./carry";
+import { walkThrowSchema, type WalkThrow } from "./flight";
 import { walkHearingSchema, type WalkHearing } from "./hearing";
 import { walkLabelSchema, walkPointSchema, walkRadiusSchema } from "./place";
 import {
@@ -176,6 +177,7 @@ export interface WalkRole {
 
 /** Something people pick up and carry. What it weighs and how many hands it takes count only in a game that says how much people carry. */
 export interface WalkItem extends WalkCarryLoad {
+  readonly toss?: WalkThrow;
   readonly part: string;
   readonly name: string;
   /** Where it is reached from. Default: where it stands. */
@@ -414,7 +416,7 @@ const walkGameShape: z.ZodType<WalkGame> = z.looseObject({
     }).optional(),
     away: z.boolean().optional(),
   })).min(1).max(WALK_GAME_MAX_ROLES).readonly(),
-  items: z.array(z.looseObject({ part: name, name: walkLabelSchema, at: name.optional(), team: z.boolean().optional(), ...walkCarryLoadShape })).max(32).readonly().optional(),
+  items: z.array(z.looseObject({ part: name, name: walkLabelSchema, at: name.optional(), team: z.boolean().optional(), toss: walkThrowSchema.optional(), ...walkCarryLoadShape })).max(32).readonly().optional(),
   carries: walkCarriesSchema.optional(),
   objectives: z.array(walkGameObjectiveSchema).max(WALK_GAME_MAX_OBJECTIVES).readonly().optional(),
   penalties: z.array(z.looseObject({ id: name, label: walkLabelSchema, points, role: name.optional(), when: whens, if: conditions.optional() })).max(32).readonly().optional(),
@@ -557,6 +559,7 @@ export function walkGameProblems(game: WalkGame): readonly WalkGameProblem[] {
   (game.items ?? []).forEach((item, i) => {
     uses("part", item.part, ["items", i, "part"]);
     uses("place", item.at, ["items", i, "at"]);
+    if (item.toss) uses("place", item.toss.target, ["items", i, "toss", "target"]);
   });
   const earlier = new Set<string>();
   objectives.forEach((o, i) => {
@@ -589,7 +592,7 @@ export function walkGameProblems(game: WalkGame): readonly WalkGameProblem[] {
     for (const what of ["part", "place", "role", "counter", "objective"] as const) {
       if (walkWordFields(use, word.kind)?.includes(what)) uses(what, (word as Readonly<Record<string, unknown>>)[what], [...path, what]);
     }
-    if ((word.kind === "pick" || word.kind === "drop" || word.kind === "holds") && known.part.has(word.part) && !items.has(word.part)) out.push({ path: [...path, "part"], message: `"${word.part}" isn't one of the game's items` });
+    if ((word.kind === "pick" || word.kind === "drop" || word.kind === "dribble" || word.kind === "catch" || word.kind === "turnover" || word.kind === "through" || word.kind === "miss" || word.kind === "holds") && known.part.has(word.part) && !items.has(word.part)) out.push({ path: [...path, "part"], message: `"${word.part}" isn't one of the game's items` });
     if (word.kind === "counter") {
       if (word.atLeast === undefined && word.atMost === undefined) out.push({ path, message: "say atLeast, atMost or both" });
       else if ((word.atLeast ?? -Infinity) > (word.atMost ?? Infinity)) out.push({ path, message: "atLeast is above atMost" });

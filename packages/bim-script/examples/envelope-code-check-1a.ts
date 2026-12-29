@@ -43,9 +43,8 @@ export default defineScript({
     building.roof(ctx, { level, form: "flat", baseOffset: mm(3000), points: outline, values: { "material.layer_set": "architecture.roof_standing_seam_r30" } });
     // Two windows on the south wall: U 2.0 W/(m²·K) (0.35 Btu/(h·ft²·°F)) and SHGC 0.22.
     const glazing = { "architecture.thermal_transmittance": 2.0, "architecture.shgc": 0.22 };
-    for (const along of [2000, 6000]) {
-      building.window(ctx, { wall: walls.element(1), along: mm(along), width: mm(1800), height: mm(1500), sill: mm(900), values: glazing });
-    }
+    const windows = [2000, 6000].map((along) =>
+      building.window(ctx, { wall: walls.element(1), along: mm(along), width: mm(1800), height: mm(1500), sill: mm(900), values: glazing }));
     // The unit's thermal space, traced from the walls around it.
     const unit = building.spaceInWalls(ctx, { level, inside: at(4500, 3500), number: "1A-101", name: "Unit 101" });
 
@@ -68,6 +67,8 @@ export default defineScript({
     const basis = schedule.simulationBasis as { readonly climateZone: string; readonly climateZoneSource: string };
     ctx.report("IECC 2021 CZ 1A Group R envelope check", {
       basis: limits.label,
+      // A tall wall can continue above the room. Check the face elevations separately.
+      openingFits: building.envelopeAudit(ctx).openingGeometryIssues.filter((issue) => windows.includes(issue.elementId)),
       climate: `${basis.climateZone} (${basis.climateZoneSource})`,
       limits: { massWall: limits.wallMaxUIp.mass, woodFramedWall: limits.wallMaxUIp.wood_framed_and_other, roofAboveDeck: limits.roofMaxUIp.insulation_above_deck, windowU: limits.windowMaxUIp, windowShgc: limits.windowMaxShgc, maxWwrPct: limits.maxWwrPct },
       wallLayers: { layerSet: wall.materialLayerSetId ?? null, complete: wall.layerSetThermal?.complete ?? false, rSi: wall.layerSetThermal?.rSiM2KPerW ?? null, effective: wall.effective?.source ?? null, incomplete: wall.incompleteFields },

@@ -382,6 +382,83 @@ describe('computeThermalPanelSnapshot', () => {
 })
 
 describe('ThermalLoadsPanel UI', () => {
+  it('explains review notices independently of watertight spaces and selects the actual opening', () => {
+    const opening: Opening = {
+      ...rec('opaque-internal-key'), kind: 'opening', openingType: 'opening', mark: 'LV-2',
+      hostId: asElementId('walls-s'), offset: 3048, width: 60, height: 60, position: { x: 3048, y: 0 },
+      values: { 'opening.sill_mm': 900 },
+    }
+    const level2: Level = { ...LEVEL_1, ...rec('lvl-2'), name: 'Upper floor', elevationMm: 3500 }
+    const upstairs = { ...makeLShapedSpace('upstairs', '204', 'STUDIO'), levelId: level2.id }
+    const model = modelWith(LEVEL_1, level2, RICHMOND_SITE, makeRectangularSpace('room', '101', 'SERVICE', 0, 0, 6096, 6096),
+      ...makePerimeterWalls('walls', 0, 0, 6096, 6096), opening, upstairs)
+    const select = jest.fn()
+    const panel = (levelId?: Level['id']) => (
+      <ThermalLoadsPanel model={model} canEdit={false} levelId={levelId} onSelectSpace={select} onClose={jest.fn()} />
+    )
+    const view = render(panel(LEVEL_1.id))
+    const section = screen.getByTestId('thermal-envelope-section')
+    expect(section).toHaveTextContent('Level 1')
+    expect(section).toHaveTextContent('1/1')
+    expect(section).toHaveTextContent('Geometry findings · 0')
+    expect(section).toHaveTextContent('Review notices · 1')
+    expect(section).not.toHaveTextContent('STUDIO')
+    const row = within(section).getByTestId('thermal-finding-unfilled-opaque-internal-key')
+    expect(row).toHaveTextContent('101 SERVICE')
+    expect(row).toHaveTextContent('LV-2')
+    expect(row).toHaveTextContent('5.58 in²')
+    expect(row).not.toHaveTextContent('opaque-internal-key')
+    fireEvent.click(row)
+    expect(select).toHaveBeenCalledWith(opening.id)
+    const toggle = within(section).getByRole('button', { name: /Unfilled openings/ })
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(row).not.toBeVisible()
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    view.rerender(panel())
+    expect(section).toHaveTextContent('All levels')
+    expect(section).toHaveTextContent('204 STUDIO')
+  })
+
+  it('opens large groups on demand, keeps every finding and locates unmarked openings', () => {
+    const room = makeRectangularSpace('room', '101', 'SERVICE', 0, 0, 6096, 6096)
+    const holes = [1, 2, 3, 4].map((n): Opening => ({
+      ...rec('slot-' + n), kind: 'opening', openingType: 'opening', mark: '', hostId: asElementId('walls-s'),
+      offset: 1000 * n, width: 60, height: 60, position: { x: 1000 * n, y: 0 }, values: { 'opening.sill_mm': 900 },
+    }))
+    const model = modelWith(LEVEL_1, room, ...makePerimeterWalls('walls', 0, 0, 6096, 6096), ...holes)
+    const select = jest.fn()
+    const view = render(<ThermalLoadsPanel model={model} canEdit={false} onSelectElement={select} onClose={jest.fn()} />)
+    const panel = within(screen.getByTestId('thermal-envelope-section'))
+    const toggle = panel.getByRole('button', { name: /Unfilled openings/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveTextContent('4')
+    fireEvent.click(toggle)
+    expect(panel.getAllByRole('button', { name: /Select in model/ })).toHaveLength(4)
+    const last = panel.getByTestId('thermal-finding-unfilled-slot-4')
+    expect(last).toHaveTextContent('13.1 ft from wall start')
+    fireEvent.click(last)
+    expect(select).toHaveBeenCalledWith('slot-4')
+    const metric = { ...model, settings: { ...model.settings, unitSystem: 'metric' as const } }
+    view.rerender(<ThermalLoadsPanel model={metric} canEdit={false} onSelectElement={select} onClose={jest.fn()} />)
+    const changed = panel.getByTestId('thermal-finding-unfilled-slot-4')
+    expect(changed).toHaveTextContent('3,600 mm²')
+    expect(changed).toHaveTextContent(/4[ ,]?000 mm from wall start/)
+    expect(screen.getByTestId('thermal-envelope-section')).not.toHaveTextContent(/ft²|in²| ft /)
+  })
+
+  it('keeps missing outlines distinct from checks on extracted spaces', () => {
+    const room: Space = { ...makeRectangularSpace('room', '102', 'UTILITY', 0, 0, 6096, 6096), bounds: { kind: 'none' } }
+    render(<ThermalLoadsPanel model={modelWith(LEVEL_1, room)} canEdit={false} onClose={jest.fn()} />)
+    const section = screen.getByTestId('thermal-envelope-section')
+    expect(section).toHaveTextContent('Geometry findings · 1')
+    expect(section).toHaveTextContent('102 UTILITY')
+    expect(section).toHaveTextContent('Draw a space outline')
+    expect(section).not.toHaveTextContent('0/0')
+    expect(within(section).queryByRole('button', { name: /Select 102/ })).toBeNull()
+  })
+
   it('renders site location and live-updates psychrometric enthalpy and WB when switching RTU DB to DOAS Peak Enthalpy', async () => {
     const space = makeRectangularSpace('sp-101', '101', 'OFFICE', 0, 0, 6096, 6096)
     const model = modelWith(LEVEL_1, RICHMOND_SITE, space, ...makePerimeterWalls('w1', 0, 0, 6096, 6096))

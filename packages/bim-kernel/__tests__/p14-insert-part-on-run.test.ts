@@ -119,6 +119,29 @@ function straight(angled = false): { m: Model; segId: string } {
 }
 
 describe("p14 insert part on run", () => {
+  test("a level inline part meets both cuts of a pitched pipe in one replayable edit", () => {
+    const { m, segId } = straight();
+    m.ok({ type: "set_slope", segmentId: segId, inPerFt: 0.125, flow: "toward_end", keep: "upstream" });
+    const before = m.seg(segId);
+    const edits = plan(m, { runId: before.id, atMm: 10 * FT, partDefinitionId: "type-inline", partType: INLINE, idPrefix: "ins" });
+    expect(edits).toHaveLength(1);
+    const cs = m.ok(edits[0] as Command);
+    const head = m.seg(segId);
+    const tail = m.seg("ins-cut-s1");
+    expect(head.links.end).toEqual({ elementId: "ins-part", port: "a" });
+    expect(tail.links.start).toEqual({ elementId: "ins-part", port: "b" });
+    expect(tail.end).toEqual(before.end);
+    expect(tail.start.z).toBeCloseTo(head.end.z, 2);
+    expect(tail.start.x - head.end.x).toBeCloseTo(12 * IN, 2);
+    for (const piece of [head, tail]) {
+      expect(piece.start.z - piece.end.z).toBeCloseTo((piece.end.x - piece.start.x) / 96, 2);
+    }
+    m.ok({ type: "undo", revision: cs.revision });
+    expect(m.seg(segId).start).toEqual(before.start);
+    expect(m.seg(segId).end).toEqual(before.end);
+    expect(m.head.elements["ins-part"]).toBeUndefined();
+  });
+
   test("splits the run at the point and joins the part's two connectors, as one undo step", () => {
     const { m, segId } = straight();
     const before = m.head;

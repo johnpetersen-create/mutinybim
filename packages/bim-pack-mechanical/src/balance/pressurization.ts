@@ -7,6 +7,7 @@ import {
   OUTDOOR_AIR_CFM_PARAMS,
   balanceOf,
   elementsOfKind,
+  isLiveElement,
   paramValue,
   registeredPressureTargets,
   registeredVentilationReader,
@@ -277,7 +278,7 @@ export function partAirOf(elements: Elements, part: PartInstance): PartAir | nul
   const hit = classified.get(part);
   if (hit && hit.type === type) return hit.air;
   let air: PartAir | null = null;
-  if (type?.kind === "part_type" && (canMoveAir(type) || ALL_AIR_PARAMS.some((n) => part.values[n] !== undefined))) {
+  if (type?.kind === "part_type" && isLiveElement(type) && (canMoveAir(type) || ALL_AIR_PARAMS.some((n) => part.values[n] !== undefined))) {
     classifyCount += 1;
     air = classify(part, type.definition);
   }

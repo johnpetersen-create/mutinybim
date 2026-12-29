@@ -120,3 +120,44 @@ it('carries elapsed simulation time across pauses and rate changes, and resets o
     expect(slider.value).toBe('2')
   } finally { jest.useRealTimers() }
 })
+
+it('shows actual XYZ samples in the live viewer, follows time and clears them on stale data', () => {
+  const setVectorField = jest.fn()
+  const viewer = { setVectorField, frameVectorField: jest.fn() }
+  const { rerender } = render(<VelocityPlaybackPanel model={saved} vectorViewer={viewer} />)
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  click('Airflow playback')
+  expect(setVectorField).not.toHaveBeenCalled()
+  click('Show in 3D')
+  const vectors = () => setVectorField.mock.lastCall?.[0]
+  expect(vectors()).toMatchObject([
+    { centerMm: [500, 500, 3900], direction: [1, 0, 0] },
+    { centerMm: [500, 500, 4900], direction: [0, 0, 1] },
+    { centerMm: [1500, 500, 4900], direction: [0, 0, 0] },
+  ])
+  click('Frame arrows')
+  expect(viewer.frameVectorField).toHaveBeenCalledTimes(1)
+  fireEvent.change(screen.getByLabelText('Velocity frame'), { target: { value: '2' } })
+  expect(vectors()[1].direction).toEqual([0, 0, -1])
+  click('Selected height only')
+  expect(vectors()).toHaveLength(1)
+  expect(vectors()[0].direction).toEqual([-1, 0, 0])
+  click('Hide in 3D')
+  expect(vectors()).toBeNull()
+  click('Show in 3D')
+  rerender(<VelocityPlaybackPanel model={changed} vectorViewer={viewer} />)
+  expect(vectors()).toBeNull()
+})
+
+it('can open the model from plan and clears the old viewer on exit', () => {
+  const onOpenModel3d = jest.fn()
+  const viewer = { setVectorField: jest.fn(), frameVectorField: jest.fn() }
+  const { rerender, unmount } = render(<VelocityPlaybackPanel model={saved} onOpenModel3d={onOpenModel3d} />)
+  fireEvent.click(screen.getByText('Airflow playback'))
+  fireEvent.click(screen.getByText('Show in 3D'))
+  expect(onOpenModel3d).toHaveBeenCalled()
+  rerender(<VelocityPlaybackPanel model={saved} vectorViewer={viewer} />)
+  expect(viewer.setVectorField.mock.lastCall?.[0]).toHaveLength(3)
+  unmount()
+  expect(viewer.setVectorField).toHaveBeenLastCalledWith(null)
+})

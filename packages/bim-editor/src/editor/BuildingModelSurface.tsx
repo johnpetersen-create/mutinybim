@@ -4339,6 +4339,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             onOpenSpaces: () => setSpacesOpen(true),
             onOpenView: (id: string) => openItem({ kind: 'view', id }, 'model'),
             onClose: () => setOpenRail(null),
+            ...(live3dOpen && viewer && !scheduleGridOpen ? { vectorViewer: viewer } : {}),
+            onOpenModel3d: () => openItem({ kind: 'model', mode: '3d' }),
             projectId,
             canEdit,
             blockedReason: editBlocked,

@@ -124,6 +124,7 @@ export * from "./walk/word-point";
 export * from "./walk/areas";
 export * from "./walk/carry";
 export * from "./walk/game";
+export * from "./walk/flight";
 export * from "./walk/bind";
 export * from "./walk/sight";
 export * from "./walk/chase";

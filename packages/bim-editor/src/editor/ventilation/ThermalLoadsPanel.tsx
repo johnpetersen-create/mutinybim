@@ -4,7 +4,6 @@
 import { lazy, Suspense, useCallback, useMemo, useState, type KeyboardEvent } from 'react'
 import {
   AlertTriangle,
-  CheckCircle2,
   CircleAlert,
   Download,
   Play,
@@ -72,6 +71,7 @@ import {
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
+import { EnvelopeReadiness } from './EnvelopeReadiness'
 import { ConfirmAction } from '../../ui/confirm-action'
 import { Card, CardContent, CardHeader, CardTitle } from '../../ui/card'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '../../ui/empty'
@@ -83,6 +83,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/tabs'
 import { SiteOrientationControl } from '../site/SiteOrientationControl'
 import { loadRunSchema, solved } from './load-run-answer'
 import { ventilationEngine } from './pack'
+import type { RailSectionProps } from '../contributions/types'
 import { VelocityPlaybackPanel } from './VelocityPlaybackPanel'
 
 const LazyScenarioComparePanel = lazy(() =>
@@ -92,7 +93,7 @@ const LazyPerformanceLibraryPanel = lazy(() =>
   import('./PerformanceLibraryPanel').then((m) => ({ default: m.PerformanceLibraryPanel })),
 )
 
-export interface ThermalLoadsPanelProps {
+export interface ThermalLoadsPanelProps extends Pick<RailSectionProps, 'vectorViewer' | 'onOpenModel3d'> {
   /** Null while the model is loading. */
   readonly model: ModelState | null
   readonly error?: string | null
@@ -204,6 +205,7 @@ export interface AmbiguousHeightFinding {
 }
 
 export interface LegacyThermalFinding {
+  readonly spaceId: ElementId
   readonly elementId: ElementId
   readonly surfaceCategory: string
   readonly field: 'uValue' | 'rValue' | 'shgc'
@@ -211,6 +213,7 @@ export interface LegacyThermalFinding {
 }
 
 export interface OpeningGeometryFinding {
+  readonly spaceId: ElementId
   readonly elementId: ElementId
   readonly hostSurfaceId: string
   readonly withinHostBounds: boolean
@@ -840,6 +843,7 @@ export function computeThermalPanelSnapshot(
             if (!seenLegacy.has(key)) {
               seenLegacy.add(key)
               legacyThermalValues.push({
+                spaceId: sp.spaceId,
                 elementId: surf.sourceElementId,
                 surfaceCategory: surf.category,
                 field,
@@ -859,6 +863,7 @@ export function computeThermalPanelSnapshot(
             if (!seenLegacy.has(key)) {
               seenLegacy.add(key)
               legacyThermalValues.push({
+                spaceId: sp.spaceId,
                 elementId: sub.elementId,
                 surfaceCategory: sub.openingType,
                 field,
@@ -870,6 +875,7 @@ export function computeThermalPanelSnapshot(
         if ((!sub.withinHostBounds || sub.overlapsSiblingIds.length > 0) && !seenOpening.has(sub.elementId)) {
           seenOpening.add(sub.elementId)
           openingGeometryIssues.push({
+            spaceId: sp.spaceId,
             elementId: sub.elementId,
             hostSurfaceId: sub.hostSurfaceId,
             withinHostBounds: sub.withinHostBounds,
@@ -1196,6 +1202,8 @@ export function buildThermalLoadCommands(model: ModelState, snapshot: ThermalPan
  * preview + external solver hook), coil check, and ASHRAE 62.1 multi-zone Ev.
  */
 export function ThermalLoadsPanel({
+  vectorViewer,
+  onOpenModel3d,
   model,
   error,
   canEdit,
@@ -1567,7 +1575,7 @@ export function ThermalLoadsPanel({
         </p>
       ) : null}
 
-      <VelocityPlaybackPanel model={model} />
+      <VelocityPlaybackPanel model={model} vectorViewer={vectorViewer} onOpenModel3d={onOpenModel3d} />
       <Tabs defaultValue="loads" className="flex flex-col gap-3">
         <TabsList className="w-full" aria-label="Thermal analysis views">
           <TabsTrigger value="loads" className="text-xs" data-testid="thermal-tab-loads">
@@ -1706,197 +1714,13 @@ export function ThermalLoadsPanel({
       </Card>
 
       {/* Section 2: Live Envelope & Convexity Readiness Audit (#304) */}
-      <Card size="sm" data-testid="thermal-envelope-section">
-        <CardHeader className="pb-1">
-          <div className="flex items-center justify-between gap-2">
-            <CardTitle className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Envelope Readiness
-            </CardTitle>
-            {snapshot.envelope.ready ? (
-              <Badge
-                variant="outline"
-                className="gap-1 border-border text-success-700"
-                data-testid="thermal-envelope-ready-badge"
-              >
-                <CheckCircle2 className="size-3" aria-hidden="true" />
-                Envelope ready
-              </Badge>
-            ) : snapshot.envelope.totalIssueCount > 0 ? (
-              <Badge variant="outline" className="gap-1 border-border text-warning-700" data-testid="thermal-envelope-issues-badge">
-                <AlertTriangle className="size-3" aria-hidden="true" />
-                {snapshot.envelope.totalIssueCount} issue{snapshot.envelope.totalIssueCount === 1 ? '' : 's'}
-              </Badge>
-            ) : null}
-          </div>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-2">
-          <div
-            className="grid grid-cols-4 gap-1.5 rounded-md border border-border bg-muted/40 p-2 text-xs tabular-nums"
-            data-testid="thermal-envelope-metrics"
-          >
-            <div>
-              <span className="block text-[10px] text-muted-foreground">Spaces</span>
-              <span className="font-medium">{snapshot.envelope.spaceCount}</span>
-            </div>
-            <div>
-              <span className="block text-[10px] text-muted-foreground">Watertight</span>
-              <span className="font-medium">
-                {snapshot.envelope.watertightCount}/{snapshot.envelope.spaceCount}
-              </span>
-            </div>
-            <div>
-              <span className="block text-[10px] text-muted-foreground">Ext. Wall</span>
-              <span className="font-medium">{FMT_INT.format(snapshot.envelope.exteriorWallGrossAreaFt2)} ft²</span>
-            </div>
-            <div>
-              <span className="block text-[10px] text-muted-foreground">WWR</span>
-              <span className="font-medium">{FMT_DEC1.format(snapshot.envelope.wwrPct)}%</span>
-            </div>
-          </div>
-
-          {snapshot.envelope.totalIssueCount > 0 ? (
-            <div className="flex flex-col gap-1" data-testid="thermal-envelope-findings">
-              {snapshot.envelope.nonConvexSpaces.map((item) => (
-                <Button
-                  key={`nonconvex:${item.spaceId}`}
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => selectElement(item.spaceId)}
-                  className="h-auto w-full justify-between gap-2 rounded-md border border-border bg-card px-2 py-1.5 text-left text-xs font-normal hover:bg-muted/60"
-                  data-testid={`thermal-finding-nonconvex-${item.spaceId}`}
-                >
-                  <span className="min-w-0 truncate">
-                    <span className="font-medium">{item.label}</span>
-                    <span className="text-muted-foreground">
-                      {' '}
-                      — {item.reflexCount} reflex corner{item.reflexCount === 1 ? '' : 's'} ({FMT_INT.format(item.maxReflexAngleDeg)}°)
-                    </span>
-                  </span>
-                  <Badge variant="outline" className="shrink-0 text-[10px] text-warning-700">
-                    Non-convex
-                  </Badge>
-                </Button>
-              ))}
-
-              {snapshot.envelope.unclosedSpaces.map((item) => (
-                <Button
-                  key={`unclosed:${item.spaceId}`}
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => selectElement(item.spaceId)}
-                  className="h-auto w-full justify-between gap-2 rounded-md border border-border bg-card px-2 py-1.5 text-left text-xs font-normal hover:bg-muted/60"
-                  data-testid={`thermal-finding-unclosed-${item.spaceId}`}
-                >
-                  <span className="min-w-0 truncate">
-                    <span className="font-medium">{item.label}</span>
-                    <span className="text-muted-foreground">
-                      {' '}
-                      — {item.reason === 'no_outline' ? 'no outline drawn' : item.reason === 'open_boundary' ? 'open boundary' : 'not watertight'}
-                    </span>
-                  </span>
-                  <Badge variant="destructive" className="shrink-0 text-[10px]">
-                    Unclosed
-                  </Badge>
-                </Button>
-              ))}
-
-              {snapshot.envelope.ambiguousHeightSpaces.map((item) => (
-                <Button
-                  key={`height:${item.spaceId}`}
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => selectElement(item.spaceId)}
-                  className="h-auto w-full justify-between gap-2 rounded-md border border-border bg-card px-2 py-1.5 text-left text-xs font-normal hover:bg-muted/60"
-                  data-testid={`thermal-finding-height-${item.spaceId}`}
-                >
-                  <span className="min-w-0 truncate">
-                    <span className="font-medium">{item.label}</span>
-                    <span className="text-muted-foreground">
-                      {' '}
-                      — default height ({FMT_DEC1.format(item.fallbackHeightFt)} ft)
-                    </span>
-                  </span>
-                  <Badge variant="outline" className="shrink-0 text-[10px] text-warning-700">
-                    Ambiguous height
-                  </Badge>
-                </Button>
-              ))}
-
-              {snapshot.envelope.legacyThermalValues.map((item) => (
-                <Button
-                  key={`legacy:${item.elementId}:${item.field}`}
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => selectElement(item.elementId)}
-                  className="h-auto w-full justify-between gap-2 rounded-md border border-border bg-card px-2 py-1.5 text-left text-xs font-normal hover:bg-muted/60"
-                  data-testid={`thermal-finding-legacy-${item.elementId}-${item.field}`}
-                >
-                  <span className="min-w-0 truncate">
-                    <span className="font-medium">{item.elementId}</span>
-                    <span className="text-muted-foreground">
-                      {' '}
-                      — legacy {item.field} ({item.originalText || 'text'})
-                    </span>
-                  </span>
-                  <Badge variant="outline" className="shrink-0 text-[10px] text-warning-700">
-                    Legacy U-value
-                  </Badge>
-                </Button>
-              ))}
-
-              {snapshot.envelope.openingGeometryIssues.map((item) => (
-                <Button
-                  key={`opening:${item.elementId}`}
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => selectElement(item.elementId)}
-                  className="h-auto w-full justify-between gap-2 rounded-md border border-border bg-card px-2 py-1.5 text-left text-xs font-normal hover:bg-muted/60"
-                  data-testid={`thermal-finding-opening-${item.elementId}`}
-                >
-                  <span className="min-w-0 truncate">
-                    <span className="font-medium">{item.elementId}</span>
-                    <span className="text-muted-foreground">
-                      {' '}
-                      — {!item.withinHostBounds ? 'outside host wall bounds' : `overlaps ${item.overlapsSiblingIds.join(', ')}`}
-                    </span>
-                  </span>
-                  <Badge variant="destructive" className="shrink-0 text-[10px]">
-                    Opening
-                  </Badge>
-                </Button>
-              ))}
-
-              {snapshot.envelope.unfilledOpenings.map((item) => (
-                <Button
-                  key={`unfilled:${item.hostSurfaceId}:${item.elementId}`}
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => selectElement(item.elementId)}
-                  className="h-auto w-full justify-between gap-2 rounded-md border border-border bg-card px-2 py-1.5 text-left text-xs font-normal hover:bg-muted/60"
-                  data-testid={`thermal-finding-unfilled-${item.elementId}`}
-                >
-                  <span className="min-w-0 truncate">
-                    <span className="font-medium">{item.elementId}</span>
-                    <span className="text-muted-foreground">
-                      {' '}
-                      — {FMT_DEC1.format(convert(item.areaM2, 'm2', 'ft2'))} ft² open to outdoors, counted as {item.in}
-                    </span>
-                  </span>
-                  <Badge variant="outline" className="shrink-0 text-[10px] text-warning-700">
-                    Empty opening
-                  </Badge>
-                </Button>
-              ))}
-            </div>
-          ) : null}
-        </CardContent>
-      </Card>
+      <EnvelopeReadiness
+        model={model}
+        audit={snapshot.envelope}
+        levelId={levelId}
+        levelName={levelName}
+        onSelect={onSelectElement ?? onSelectSpace}
+      />
 
       {/* Section 3: Space & Zone HVAC Loads + Multi-Zone 62.1 Ev */}
       <Card size="sm" data-testid="thermal-loads-section">
