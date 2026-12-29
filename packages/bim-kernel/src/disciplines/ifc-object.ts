@@ -39,11 +39,11 @@ const classTyped = (typeEntity: string): string => typeEntity.replace(/(?:type|s
  *
  * 1. Its class, or its type's where that says more (a light on a plain terminal).
  * 2. Its subtype, where it adds a discipline or leaves one.
- * 3. Its systems, where the class is several disciplines': those of them the
- *    systems name. A list of systems keeps every discipline it names. When
- *    they name none of them, a piece of the run itself is the system's (a valve
- *    in a fire main), and equipment is the system's too: being wired says that
- *    a boiler has power, not that it is nobody else's.
+ * 3. Its systems, where the class is several disciplines'. A piece of the run
+ *    itself is every one of its systems' (a valve in a fire main), whether or
+ *    not its class lists them. Equipment is those of its own disciplines that
+ *    the systems name. When they name none, it is its own and theirs: being
+ *    wired says that a boiler has power, not that it is nobody else's.
  * 4. Else every discipline its class is listed under.
  */
 export function ifcObjectDisciplines({ entity, subtype = null, typeEntity, systems = [] }: IfcObjectFacts, set?: PackSet): readonly string[] {
@@ -55,6 +55,8 @@ export function ifcObjectDisciplines({ entity, subtype = null, typeEntity, syste
   const listed = read(name, null), own = read(name, subtype);
   if (isEvery(own)) return EVERY;
   if (own.length === 1 || own.some((id) => !listed.includes(id)) || systems.length === 0) return own;
-  const named = own.filter((id) => systems.some((system) => disciplineCovers(id, system, set) || disciplineCovers(system, id, set)));
-  return named.length > 0 ? named : [...new Set(IN_LINE.test(name) ? systems : [...own, ...systems])];
+  const same = (one: string, other: string) => disciplineCovers(one, other, set) || disciplineCovers(other, one, set);
+  const named = own.filter((id) => systems.some((system) => same(id, system)));
+  if (IN_LINE.test(name)) return [...new Set([...named, ...systems.filter((system) => !named.some((id) => same(id, system)))])];
+  return named.length > 0 ? named : [...new Set([...own, ...systems])];
 }

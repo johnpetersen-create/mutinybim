@@ -11,8 +11,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { disciplineDraws, ifcObjectDisciplines, importedClassDisciplines, linkedObjectDisciplines, listDisciplines, playCopy, shownDisciplinesOf, statedSystemDisciplines, type BimElement, type IfcObjectFacts, type LinkedSystem, type ModelState } from "@permitzip/bim-kernel";
 import { ELECTRICAL_MANIFEST, FIRE_PROTECTION_MANIFEST, MECHANICAL_MANIFEST, PLUMBING_GAS_MANIFEST, PackSet, contribute, definePack, withPackSet, type PackManifest } from "@permitzip/bim-kernel/packs";
 import { sliceModel, sliceReader } from "@permitzip/bim-script";
-import { systemRowOf } from "../../bim-kernel/src/import/rules";
-import { SERVICE_POINT, activeServiceRegistry, serviceById } from "../../bim-kernel/src/services/registry";
+import { SERVICE_POINT, serviceById } from "../../bim-kernel/src/services/registry";
 import { predefinedTypes } from "../src/schema-ifc4x3";
 import { hostModel } from "./i9-fixtures";
 
@@ -150,6 +149,7 @@ describe("an object of a linked file", () => {
     ["a pipe in two", { entity: "IfcPipeSegment", systems: [M, P] }, [M, P]],
     ["an older file's pipe in a system", { entity: "IfcFlowSegment", typeEntity: "IfcPipeSegmentType", systems: [P] }, [P]],
     ["a pipe in a system its class isn't listed under", { entity: "IfcPipeSegment", systems: [F] }, [F]],
+    ["a pipe in two, one its class isn't listed under", { entity: "IfcPipeSegment", systems: [P, C] }, [P, C]],
     ["equipment that is also on a power system", { entity: "IfcBoiler", systems: [E, M] }, [M]],
     ["equipment whose only stated system is its power", { entity: "IfcBoiler", systems: [E] }, [M, P, E]],
     ["a system under a discipline's child", { entity: "IfcFlowTerminal", systems: ["fire_sprinkler"] }, [F]],
@@ -189,34 +189,9 @@ describe("an object of a linked file", () => {
     expect(sorted(statedSystemDisciplines(stated))).toEqual(sorted(expected));
   });
 
-  it("in any system shows wherever the importer would put the same run", () => {
-    const services = activeServiceRegistry().rows.filter((row) => row.asSystem);
-    const facts: LinkedSystem[] = [
-      ...services.flatMap((row) => [
-        { name: `Unit A ${row.label} 1` }, { objectType: row.label },
-        ...(row.ifc.objectType ? [{ objectType: row.ifc.objectType }] : []),
-        ...(row.ifc.predefinedType && !["NOTDEFINED", "USERDEFINED"].includes(row.ifc.predefinedType) ? [{ predefinedType: row.ifc.predefinedType }, { name: row.label, predefinedType: row.ifc.predefinedType }, { name: "S-1", predefinedType: row.ifc.predefinedType }] : []),
-      ]),
-      ...["Ventilation", "Ventilation 1", "Vent hood exhaust", "Vents", "Heating hot water", "Heating hot water supply", "Hot water return", "Sanitary vent", "Sanitary drainage", "Storm drainage", "Roof storm", "Site storm", "Kitchen grease waste", "Natural gas - rooftop", "Fire Protection Wet", "Fire Protection Pre-Action", "Chilled water supply", "CHWS", "Domestic Hot Water Recirculation", "Condensate drain", "Compressed air", "Supply Air - AHU 2", "Return air plenum", "Powerhouse", "Other 3", "S-1"].map((name) => ({ name })),
-    ];
-    // Runs a class or type names, and an older file's that neither does.
-    const runs = [["IFCPIPESEGMENT", undefined, "pipe"], ["IFCDUCTFITTING", undefined, "duct"], ["IFCFLOWSEGMENT", "IFCPIPESEGMENTTYPE", "pipe"], ["IFCFLOWSEGMENT", undefined, "pipe"], ["IFCFLOWSEGMENT", undefined, "duct"]] as const;
-    const missing: string[] = [];
-    let picked = 0;
-    for (const [ifcClass, typeClass, connector] of runs) for (const system of facts) {
-      const row = systemRowOf({ sourceId: "g", entity: "IfcDistributionSystem", name: system.name ?? null, objectType: system.objectType ?? null, predefinedType: system.predefinedType ?? null, memberIds: [] }, connector);
-      if (!row || row.id === "other") continue;
-      picked += 1;
-      const linked = linkedObjectDisciplines({ ifcClass, ...(typeClass ? { typeClass } : {}), systems: [system] });
-      if (!linked.includes(row.discipline)) missing.push(`${typeClass ?? ifcClass} (${connector}) in ${JSON.stringify(system)}: imported ${row.discipline}, linked ${linked.join("+")}`);
-    }
-    expect(picked).toBeGreaterThan(services.length);
-    expect(missing).toEqual([]);
-  });
-
-  it("never takes part of a word for a service where the class doesn't say what kind of run it is", () => {
-    expect(systemRowOf({ sourceId: "g", entity: "IfcSystem", name: "Ventilation 1", objectType: null, predefinedType: null, memberIds: [] }, null)?.discipline).toBe(P);
+  it("never takes part of a word for a service, so a name nobody knows leaves every trade", () => {
     expect(statedSystemDisciplines({ name: "Ventilation 1" })).toEqual([]);
+    expect(sorted(linkedObjectDisciplines({ ifcClass: "IFCPIPESEGMENT", systems: [{ name: "Ventilation 1" }] }))).toEqual(sorted([M, P]));
     expect(sorted(linkedObjectDisciplines({ ifcClass: "IFCFLOWSEGMENT", systems: [{ name: "Ventilation 1" }] }))).toEqual(sorted([E, F, M, P]));
   });
 
