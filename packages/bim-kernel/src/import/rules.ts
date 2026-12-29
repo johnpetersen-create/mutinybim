@@ -578,7 +578,9 @@ function recessesThatFit(all: readonly FileRecess[], wall: Wall, cutThrough: Rea
     const pairs = tooMany ? [] : alone.flatMap((a, i) => alone.slice(i + 1).map((b) => [a, b] as const));
     for (const pair of pairs) {
       const { problem } = check(pair);
-      if (problem) for (const r of pair) unfit.set(r.from, problem === "recess" ? RECESSES_OVERLAP : RECESSES_BACK_TO_BACK);
+      // One in two others' way says it overlaps, whichever pair comes last.
+      if (problem === "recess") for (const r of pair) unfit.set(r.from, RECESSES_OVERLAP);
+      else if (problem) for (const r of pair) if (!unfit.has(r.from)) unfit.set(r.from, RECESSES_BACK_TO_BACK);
     }
   }
   return { fit: all.filter((r) => !unfit.has(r.from)).map((r) => r.cut).sort((a, b) => (a.id < b.id ? -1 : 1)), unfit };

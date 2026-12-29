@@ -186,6 +186,13 @@ describe("the whole wall stays linked, with the reason, when a cut can't be held
     expect(turned).toEqual(first);
   });
 
+  it("the same for two that overlap, both back to back with a third", () => {
+    const [a, b, back] = [{ ...big, y0: 2, y1: 100 }, { ...big, from: 2000, to: 3500, y0: 2, y1: 100 }, { ...big, to: 3500, y0: -100, y1: -1 }];
+    for (const cuts of [[a, b, back], [back, b, a], [a, back, b]]) {
+      expect(imported(wallFile(cuts)).linked).toEqual([expect.stringContaining("3 openings with nothing in them (it leaves almost no wall between it and a recess in the other face; it overlaps another recess on the same face")]);
+    }
+  });
+
   it("names a limit in the model's own units", () => {
     const host = hostModel();
     const metric: ModelState = { ...host, settings: { ...host.settings, unitSystem: "metric" } };
