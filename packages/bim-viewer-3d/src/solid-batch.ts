@@ -157,6 +157,8 @@ class PieceBatch extends THREE.BatchedMesh {
   override setMatrixAt(piece: number, placement: THREE.Matrix4): this {
     // Three marks the matrix texture, but not the visibility list, on a move.
     this.partial = 0;
+    // A new placement may be outside the bounds used to defer distant collision checks.
+    this.boundingBox = null;
     return super.setMatrixAt(piece, placement);
   }
 

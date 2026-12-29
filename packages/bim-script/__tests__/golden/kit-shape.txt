@@ -404,6 +404,7 @@ civil.pressureHydraulics :: pressureHydraulics(ctx: ScriptContext, spec: CivilPr
 civil.replayBucketCuts :: replayBucketCuts(ctx: ScriptContext, original: object): CivilBucketReplay
 civil.reviewCadUtilityRevision :: reviewCadUtilityRevision(ctx: ScriptContext, spec: CivilCadUtilityRevisionSpec): CivilCadUtilityRevision
 civil.reviewCadastralParcel :: reviewCadastralParcel(ctx: ScriptContext, spec: CivilCadastralParcelSpec): Promise<CivilCadastralParcel>
+civil.reviewCadastralParcels :: reviewCadastralParcels(ctx: ScriptContext, spec: CivilCadastralParcelsSpec): Promise<CivilCadastralParcels>
 civil.road :: road(ctx: ScriptContext, spec: RoadSpec): string
 civil.roadGround :: roadGround(ctx: ScriptContext, spec: RoadGroundSpec): RoadGroundReport
 civil.roadNetwork :: roadNetwork(ctx: ScriptContext): RoadNetwork

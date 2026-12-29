@@ -39,6 +39,7 @@ describe("Showcase M-304: IECC 2021 envelope code check", () => {
 
     expect(note).toContain("IECC 2021 C402.1.4 / C402.4 (GROUP R), CLIMATE ZONE 1A");
     expect(note).toContain("the site's own zone is 4A (authored)");
+    expect(note).toMatch(/Windows wholly above or below their room face: \d+/);
     expect(note).toMatch(/Window-to-wall ratio \d+\.\d% vs 30%/);
     expect(note).toMatch(/R-2\d\.\d \(U-0\.0\d\d\) from its 4 layers/);
     expect(note).toContain("Florida Building Code, Energy Conservation is not encoded");

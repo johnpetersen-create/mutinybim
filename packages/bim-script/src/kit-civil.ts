@@ -12,7 +12,10 @@ import { documents } from "./kit-documents";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { lengthOptionIn, refuseExtraUnit } from "./length-option";
 import { levelOf } from "./levels";
-import { CADASTRAL_PARCEL_OPTIONS, CadastralParcelRefusal, reviewParcelFile, type CivilCadastralParcel, type CivilCadastralParcelSpec } from "./civil-parcel-file";
+import {
+  CADASTRAL_PARCEL_OPTIONS, CADASTRAL_PARCELS_OPTIONS, CadastralParcelRefusal, reviewParcelFile, reviewParcelsFile,
+  type CivilCadastralParcel, type CivilCadastralParcels, type CivilCadastralParcelSpec, type CivilCadastralParcelsSpec,
+} from "./civil-parcel-file";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onCompleteWorking, onWorking, sliceOf } from "./working";
 import { layPool, reportPool, type PoolReport, type PoolReportSpec, type PoolSpec } from "./kit-pools";
@@ -2460,6 +2463,34 @@ export const civil = {
       throw error;
     }
     if (review.proposedZone) ctx.edit(review.proposedZone);
+    return review;
+  },
+
+  /**
+   * Read every parcel in one GeoJSON FeatureCollection, WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the
+   * saved site's projected CRS, for lot consolidation. Each parcel is placed through the site frame and reported on its
+   * own: read, with corners, area and perimeter, or turned away with the reason (holes, a self-crossing ring, not a
+   * polygon). A problem with the whole file (size, format, CRS) refuses the run. At most 1 MiB, 200 parcels and 10,000
+   * corners. With `keepOnLevel` it proposes one `civil.parcel` zone per parcel, only when every parcel was read, saved
+   * only when the person applies the run. A reference, not a survey. Async: await it.
+   */
+  async reviewCadastralParcels(ctx: ScriptContext, spec: CivilCadastralParcelsSpec): Promise<CivilCadastralParcels> {
+    const fn = "civil.reviewCadastralParcels";
+    if (!spec || typeof spec !== "object" || Array.isArray(spec)) throw new ScriptRunError(`${fn} needs a parcels options object.`);
+    assertKnownOptions(spec, CADASTRAL_PARCELS_OPTIONS, fn);
+    if (typeof spec.text !== "string" || typeof spec.fileName !== "string" || typeof spec.crsCode !== "string") {
+      throw new ScriptRunError(`${fn} needs { text, fileName, crsCode }: the file's text, its name and its EPSG code.`);
+    }
+    const levelId = spec.keepOnLevel !== undefined ? levelOf(ctx, spec.keepOnLevel) : undefined;
+    const model = onCompleteWorking(ctx, fn, (m) => m);
+    let review: CivilCadastralParcels;
+    try {
+      review = await reviewParcelsFile(model, spec, { ...(levelId !== undefined ? { levelId } : {}), newZoneId: () => ctx.id("parcel") });
+    } catch (error) {
+      if (error instanceof CadastralParcelRefusal) throw new ScriptRunError(`${fn}: ${error.message}`);
+      throw error;
+    }
+    for (const parcel of review.parcels) if (parcel.proposedZone) ctx.edit(parcel.proposedZone);
     return review;
   },
 

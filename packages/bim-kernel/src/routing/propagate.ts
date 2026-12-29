@@ -253,11 +253,18 @@ export class RunPropagator {
   }
 
   /** Where the far end of `seg` goes when its `end` moves by `d`: the next leg stretches if it can, else the piece moves square to itself. */
-  private farShift(seg: RunSegment, end: string, d: RunPoint): RunPoint {
+  private farShift(seg: RunSegment, end: string, d: RunPoint, atGrade: boolean): RunPoint {
     const u = segmentAxis(seg);
     // Pure axial stretch/shrink: the far end stays put (avoids sub-micron round3 dust pushing into anchored parts on sloped or diagonal runs).
-    if (parallel(d, u)) return { x: 0, y: 0, z: 0 };
-    const square = sub3(d, scale3(u, dot3(d, u)));
+    // The angular tolerance alone can swallow millimetres of sideways
+    // travel on a long extension. Test a pitched grip against the plan grid.
+    if (atGrade ? alongPitchedTrunk(seg, { ...d, z: 0 }, u) !== null : parallel(d, u)) return { x: 0, y: 0, z: 0 };
+    // A grade-preserving grip already accounts for the rounded elevations.
+    // Carry only its sideways travel. Projecting in 3D here would move the
+    // far elevation by the accumulated rounding error on a short drain.
+    const axis = atGrade ? unit3({ x: u.x, y: u.y, z: 0 }) : u;
+    const shift = atGrade ? { x: d.x, y: d.y, z: 0 } : d;
+    const square = sub3(shift, scale3(axis, dot3(shift, axis)));
     const a = this.legAxisBeyond(end === "start" ? seg.links.end : seg.links.start);
     if (!a || len3(square) < EPS) return square;
     return absorbInto(d, u, a) ?? square;
@@ -268,16 +275,25 @@ export class RunPropagator {
    * so it keeps its direction). Branches keep their place along the length
    * and move with it square to it.
    */
-  private shiftSegment(seg: RunSegment, ds: RunPoint, de: RunPoint): RunPoint {
+  private shiftSegment(seg: RunSegment, ds: RunPoint, de: RunPoint, holdBranches = false): RunPoint {
     const u = segmentAxis(seg);
     const shift = dot3(ds, u);
-    const square = sub3(ds, scale3(u, shift));
+    // Extending the start may correct a rounded fall. Rebase the hosted
+    // stations but do not send that rounding correction into a fixed branch.
+    const square = holdBranches ? { x: 0, y: 0, z: 0 } : sub3(ds, scale3(u, shift));
     this.moved.set(seg.id, square);
-    this.set({ ...seg, start: round3(add3(seg.start, ds)), end: round3(add3(seg.end, de)) });
+    const next = { ...seg, start: round3(add3(seg.start, ds)), end: round3(add3(seg.end, de)) };
+    this.set(next);
+    const rebase = holdBranches && Math.abs(shift) > EPS && seg.branches.length ? segmentAxis(next) : null;
     for (const bid of seg.branches) {
       const b = this.current(bid);
       if (b.kind !== "run_fitting") continue;
-      if (b.host && Math.abs(shift) > EPS) this.set({ ...b, host: { ...b.host, s: Math.round((b.host.s - shift) * 1000) / 1000 } });
+      if (b.host && Math.abs(shift) > EPS) {
+        // A rounded change in fall also changes the axis. Project the stored
+        // fitting centre onto that new axis before rounding its station once.
+        const station = rebase ? dot3(sub3(b.position, next.start), rebase) : b.host.s - shift;
+        this.set({ ...b, host: { ...b.host, s: Math.round(station * 1000) / 1000 } });
+      }
       const fresh = this.current(bid);
       if (len3(square) < EPS || fresh.kind !== "run_fitting") continue;
       this.moveFittingBody(fresh, square);
@@ -772,7 +788,7 @@ export class RunPropagator {
    * that end of a straight piece moves: the elbow there is dragged, or an open
    * end stretches.
    */
-  drag(id: ElementId, d: RunPoint, grip?: "start" | "end"): void {
+  drag(id: ElementId, d: RunPoint, grip?: "start" | "end", atGrade = false): void {
     const el = this.current(id);
     if (el.kind === "run_segment" && grip) {
       const link = el.links[grip];
@@ -781,7 +797,7 @@ export class RunPropagator {
         this.drag(other.id, d);
         return;
       }
-      this.bendLeg(el, grip, d);
+      this.bendLeg(el, grip, d, atGrade);
       if (link) this.translateInto(link, d);
       return;
     }
@@ -851,7 +867,7 @@ export class RunPropagator {
    * it moves by what lets the next leg only stretch (`absorbInto`), or else by
    * the part of `d` square to it, and that is pushed on through its far end.
    */
-  private bendLeg(seg: RunSegment, end: string, d: RunPoint): void {
+  private bendLeg(seg: RunSegment, end: string, d: RunPoint, atGrade = false): void {
     const axis = segmentAxis(seg);
     if (len3(sub3(d, scale3(axis, dot3(d, axis)))) < EPS) {
       this.translateInto({ elementId: seg.id, port: end }, d);
@@ -859,8 +875,8 @@ export class RunPropagator {
     }
     const moved = this.moved.get(seg.id);
     if (moved) throw new KernelError("unsupported_geometry", `${this.label(seg)} would have to move two different ways; the runs form a loop`, [seg.id]);
-    const f = this.farShift(seg, end, d);
-    this.shiftSegment(seg, end === "start" ? d : f, end === "start" ? f : d);
+    const f = this.farShift(seg, end, d, atGrade);
+    this.shiftSegment(seg, end === "start" ? d : f, end === "start" ? f : d, atGrade && len3(f) < EPS);
     const far = end === "start" ? seg.links.end : seg.links.start;
     if (far && len3(f) > EPS) this.translateInto(far, f);
   }

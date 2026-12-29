@@ -8,7 +8,9 @@ import type { CostBasisLevel, Money } from "../qto/types";
 import { elementValues } from "../store";
 import type { ModelState } from "../types";
 import { phaseWorkReader } from "./phase-work";
-import { codeAndStage, elementsOfWork, evaluatePriceTakeoff, nativeLineIdentity, priceTakeoff, pricingTakeoff, type PricedBreakdownTotals, type PricedTakeoff, type PriceTakeoffOptions } from "./price";
+import { modelPackSet, withPackSet } from "../packs/scope";
+import { bidPackageSplit, type BidPackageDef, type BidPackageResult } from "./bid-packages";
+import { codeAndStage, elementsOfWork, evaluatePriceTakeoff, nativeLineIdentity, priceTakeoff, pricingTakeoff, scopedPricingTakeoff, type PricedBreakdownTotals, type PricedTakeoff, type PriceTakeoffOptions } from "./price";
 import type { ReaderParty } from "./sources";
 import { convertPinnedMajorQuote } from "./currency-evidence";
 
@@ -82,11 +84,53 @@ export interface BidLevelingComparison {
   readonly lines: readonly BidLevelingLine[];
   /** Union of scope codes present in the model that at least one source failed to price, in whole (`missingInSources`) or in part (`partialInSources`). */
   readonly scopeGaps: readonly BidScopeGap[];
+  /** The bid package the bids were leveled within (`options.scope`). Absent: the whole job, or the phase. */
+  readonly scope?: BidLevelingScope;
+}
+
+/** The bid package a comparison was leveled within, as the split found it on this revision. */
+export interface BidLevelingScope {
+  readonly packageId: string;
+  readonly label: string;
+  /** The package's elements with work in the split, sorted: the only ones the bids are priced and checked on. */
+  readonly elementIds: readonly string[];
+  /** The package's code prefixes no measured element's code starts with (a typo shows up here). */
+  readonly unmatchedCodes: readonly string[];
 }
 
 export interface CompareCostSourcesOptions extends PriceTakeoffOptions {
   /** Which source acts as the baseline for variance calculations (defaults to `sourceIds[0]`). */
   readonly referenceSourceId?: string;
+  /**
+   * Level the bids within one bid package (#2284): a package as `cost.bidPackages` takes it, or one of the packages
+   * it returned. The package is split again on this revision (same phase), and only its elements are priced and
+   * checked for gaps, so a bid that leaves out another trade's work shows no gap for it. Needs the whole model.
+   */
+  readonly scope?: BidPackageDef | BidPackageResult;
+}
+
+/** The package's own definition, from a definition or from a split's result. */
+function packageDef(p: BidPackageDef | BidPackageResult): BidPackageDef {
+  const { id, label, system, codes, exclude, include } = p;
+  return {
+    id,
+    ...(label !== undefined ? { label } : {}),
+    ...(system !== undefined && system !== null ? { system } : {}),
+    ...(codes !== undefined ? { codes } : {}),
+    ...(exclude !== undefined ? { exclude } : {}),
+    ...(include !== undefined ? { include } : {}),
+  };
+}
+
+/** The package's elements on this revision, with what the comparison reports about it. */
+function packageScope(model: ModelState, p: BidPackageDef | BidPackageResult, phaseId: string | undefined): BidLevelingScope {
+  if (p === null || typeof p !== "object" || Array.isArray(p)) throw new Error("Bid leveling: scope must be one bid package, { id, label?, system?, codes?, exclude?, include? }.");
+  // A split's result carries its lines too: keep its definition. A definition is checked as written, unknown keys included.
+  const def = "lines" in p && "elementIds" in p ? packageDef(p) : p;
+  const split = withPackSet(modelPackSet(model.modelId), () => bidPackageSplit(model, [def as BidPackageDef], phaseId !== undefined ? { phaseId } : {}));
+  const [only] = split.packages;
+  if (!only) throw new Error("Bid leveling: the scope's package was not split.");
+  return { packageId: only.id, label: only.label, elementIds: only.elementIds, unmatchedCodes: only.unmatchedCodes };
 }
 
 type ScopeLine = Pick<BidLevelingLine, "system" | "code" | "stageId" | "work">;
@@ -120,8 +164,9 @@ export function compareCostSources(
   const uniqueIds = [...new Set(sourceIds)];
   const [firstId] = uniqueIds;
   if (firstId === undefined) throw new Error("Name at least one price book to compare.");
-  const takeoff = pricingTakeoff(model, options);
-  const books = uniqueIds.map((id) => ({ id, ...evaluatePriceTakeoff(model, id, reader, options) }));
+  const scope = options.scope === undefined ? undefined : packageScope(model, options.scope, options.phaseId);
+  const takeoff = scope ? scopedPricingTakeoff(model, options, new Set(scope.elementIds)) : pricingTakeoff(model, options);
+  const books = uniqueIds.map((id) => ({ id, ...evaluatePriceTakeoff(model, id, reader, options, undefined, scope ? takeoff : undefined) }));
 
   const referenceSourceId = options.referenceSourceId ?? firstId;
   const refPriced = books.find((book) => book.id === referenceSourceId)?.priced;
@@ -376,6 +421,7 @@ export function compareCostSources(
     sources,
     lines,
     scopeGaps,
+    ...(scope ? { scope } : {}),
   };
 }
 

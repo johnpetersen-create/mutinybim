@@ -1091,6 +1091,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - elementId: string
 - delta: { x: number; y: number; z: number }
 - grip?: "start"|"end"
+- exactDelta?: boolean
 - reroute?: boolean
 
 ## duplicate_view

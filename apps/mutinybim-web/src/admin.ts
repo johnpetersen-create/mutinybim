@@ -18,7 +18,6 @@
 import path from "node:path";
 import { readConfig } from "./config";
 import { openDb } from "./db";
-import { openSupabaseStore } from "./db-supabase";
 import { issuePasswordReset, RESET_LINK_HOURS } from "./secrets";
 
 const USAGE = "Usage: npm run web:reset-password -- person@example.com\n       npm run web:confirm-email -- person@example.com";
@@ -30,7 +29,11 @@ async function main(argv: readonly string[]): Promise<number> {
     return 2;
   }
   const config = readConfig();
-  const db = config.supabase?.secretKey ? openSupabaseStore({ url: config.supabase.url, secretKey: config.supabase.secretKey }) : openDb(path.join(config.dataDir, "accounts.sqlite"));
+  // Local invitation confirmation only needs SQLite. Avoid loading the hosted
+  // adapter and its model dependencies on every operator command.
+  const db = config.supabase?.secretKey
+    ? (await import("./db-supabase")).openSupabaseStore({ url: config.supabase.url, secretKey: config.supabase.secretKey })
+    : openDb(path.join(config.dataDir, "accounts.sqlite"));
   try {
     const user = await db.userByEmail(email.trim().toLowerCase());
     if (!user) {

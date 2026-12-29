@@ -236,7 +236,7 @@ class Bundle extends Bounds {
     return this.inside === null;
   }
 
-  /** What is in it, the first time. It then lets go of the coordinates it was read from. */
+  /** What is in it, the first time. It then lets go of the work to open it. */
   open(): Inside | null {
     const { inside } = this;
     this.inside = null;
@@ -347,43 +347,132 @@ class NearestFirst {
   }
 }
 
+interface RunBounds {
+  readonly from: number;
+  readonly to: number;
+  readonly minX: number;
+  readonly minZ: number;
+  readonly maxX: number;
+  readonly maxZ: number;
+}
+
+// Three keeps a geometry's box and sphere across position edits. Refresh them
+// before the outer query can reject a moved floor, even when switching between
+// the camera's floor probe and Walk's own index. Index-only edits keep both.
+const boundedAt = new WeakMap<THREE.BufferGeometry, GeometryRevision>();
+
+function collisionBounds(geometry: THREE.BufferGeometry): THREE.Box3 | null {
+  if (!geometry.hasAttribute("position")) return null;
+  const revision = geometryRevision(geometry);
+  const previous = boundedAt.get(geometry);
+  if (previous !== revision) {
+    // Three doesn't tag precomputed bounds with the position version. Even
+    // before the first Walk, a buffer marked for upload may have moved.
+    const { position, positionVersion } = revision;
+    const moved = previous
+      ? previous.position !== position || previous.positionVersion !== positionVersion
+      : positionVersion > 0;
+    if (moved) {
+      geometry.boundingSphere = null;
+      // Scan packed xyz once without opening any triangle runs. Delegate
+      // transformed attribute formats and morph targets to Three.
+      if (geometry.boundingBox && position instanceof THREE.BufferAttribute &&
+          position.itemSize === 3 && !position.normalized && position.array instanceof Float32Array &&
+          !geometry.morphAttributes.position?.length) {
+        geometry.boundingBox.setFromArray(position.array);
+      } else {
+        geometry.computeBoundingBox();
+      }
+    }
+    boundedAt.set(geometry, revision);
+  }
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  return geometry.boundingBox;
+}
+
+/** Only the last placement and one plan rectangle per run. No vertices, materials or targets. */
+type RunCache = WeakMap<GeometryRevision, { world: THREE.Matrix4; bounds: RunBounds[] }>;
+
 /** A mesh of many triangles in runs of `BUNDLE_TRIANGLES`. */
-function runsOf(mesh: THREE.Mesh, drawn: Entry): Bundle[] {
+function runsOf(mesh: THREE.Mesh, drawn: Entry, cache: RunCache): Bundle[] {
   const { geometry, matrixWorld } = mesh;
   const position = geometry.getAttribute("position");
   const index = geometry.getIndex();
-  const x = new Float64Array(position.count);
-  const z = new Float64Array(position.count);
-  // Plan coordinates only: a storey can hold a million vertices.
+  const revision = geometryRevision(geometry);
+  const previous = cache.get(revision);
+  const reuse = previous?.world.equals(matrixWorld);
+  const held = reuse ? previous : revision.count > 3 * BUNDLE_TRIANGLES ? { world: matrixWorld.clone(), bounds: new Array<RunBounds>() } : null;
+  if (held && !reuse) cache.set(revision, held);
+  // Project just the corners needed now. A first read of an indexed storey
+  // can see the same vertex many times. Transform it once on that pass.
+  // The index releases these arrays after opening the runs or on stop.
+  const all = !reuse && index && position.count < revision.count
+    ? { x: new Float64Array(position.count), z: new Float64Array(position.count) }
+    : null;
+  const point = { x: 0, z: 0 };
   const [m0 = 1, , m2 = 0, , m4 = 0, , m6 = 0, , m8 = 0, , m10 = 1, , m12 = 0, , m14 = 0] = matrixWorld.elements;
-  for (let i = 0; i < position.count; i++) {
+  const project = (i: number) => {
     const px = position.getX(i);
     const py = position.getY(i);
     const pz = position.getZ(i);
-    x[i] = m0 * px + m4 * py + m8 * pz + m12;
-    z[i] = m2 * px + m6 * py + m10 * pz + m14;
+    point.x = m0 * px + m4 * py + m8 * pz + m12;
+    point.z = m2 * px + m6 * py + m10 * pz + m14;
+    return point;
+  };
+  if (all) {
+    for (let i = 0; i < position.count; i++) {
+      const { x, z } = project(i);
+      all.x[i] = x;
+      all.z[i] = z;
+    }
   }
+  const at = all ? (i: number) => {
+    point.x = all.x[i] ?? NaN;
+    point.z = all.z[i] ?? NaN;
+    return point;
+  } : project;
   const corner = (i: number) => (index ? index.getX(i) : i);
   const out: Bundle[] = [];
+  let slot = 0;
   forEachColliderRange(mesh, index?.count ?? position.count, (first, last, material) => {
     for (let from = first; from + 2 < last; from += 3 * BUNDLE_TRIANGLES) {
       const to = Math.min(last, from + 3 * BUNDLE_TRIANGLES);
-      const run = new Bundle(drawn, () => ({ chunks: chunksOf(mesh, material, x, z, corner, from, to) }));
-      for (let i = from; i < to; i++) run.include(x[corner(i)] ?? NaN, z[corner(i)] ?? NaN);
+      const run = new Bundle(drawn, () => ({ chunks: chunksOf(mesh, material, at, corner, from, to) }));
+      // Groups can change without a vertex or index edit. Use the actual drawn range and current material.
+      const saved = held?.bounds[slot];
+      if (saved && saved.from === from && saved.to === to) {
+        run.minX = saved.minX;
+        run.minZ = saved.minZ;
+        run.maxX = saved.maxX;
+        run.maxZ = saved.maxZ;
+      } else {
+        for (let i = from; i < to; i++) {
+          const j = corner(i);
+          if (all) run.include(all.x[j] ?? NaN, all.z[j] ?? NaN);
+          else {
+            const { x, z } = project(j);
+            run.include(x, z);
+          }
+        }
+        if (held) held.bounds[slot] = { from, to, minX: run.minX, minZ: run.minZ, maxX: run.maxX, maxZ: run.maxZ };
+      }
+      slot++;
       // Without one place that is a number, nothing in it can be touched.
       if (run.minX <= run.maxX && run.minZ <= run.maxZ) out.push(run);
     }
   });
+  if (held) held.bounds.length = slot;
   return out;
 }
 
 /** Some triangles of one mesh grouped by plan cell. A bigger triangle goes in a bigger cell, so every chunk stays near its triangles. */
-function chunksOf(mesh: THREE.Mesh, material: THREE.Material, x: Float64Array, z: Float64Array, corner: (i: number) => number, from: number, to: number): Entry[] {
+function chunksOf(mesh: THREE.Mesh, material: THREE.Material, project: (i: number) => { x: number; z: number }, corner: (i: number) => number, from: number, to: number): Entry[] {
   const chunks = new Map<number, Entry>();
   for (let i = from; i + 2 < to; i += 3) {
     const a = corner(i), b = corner(i + 1), c = corner(i + 2);
-    const ax = x[a] ?? NaN, bx = x[b] ?? NaN, cx = x[c] ?? NaN;
-    const az = z[a] ?? NaN, bz = z[b] ?? NaN, cz = z[c] ?? NaN;
+    const { x: ax, z: az } = project(a);
+    const { x: bx, z: bz } = project(b);
+    const { x: cx, z: cz } = project(c);
     const minX = Math.min(ax, bx, cx), maxX = Math.max(ax, bx, cx);
     const minZ = Math.min(az, bz, cz), maxZ = Math.max(az, bz, cz);
     const extent = Math.max(maxX - minX, maxZ - minZ);
@@ -438,6 +527,7 @@ export class ColliderSpatialIndex {
   private movers: readonly THREE.Mesh[] = [];
   /** What stands in for a mover of many triangles. It goes wherever the mover goes. */
   private readonly moverPieces = new WeakMap<THREE.Mesh, MoverPieces>();
+  private readonly runCache: RunCache = new WeakMap();
   private readonly sphere = new THREE.Sphere();
 
   /** Test these where they are now, on every query. Keep their `matrixWorld` current. They outlive `rebuild`. */
@@ -508,7 +598,7 @@ export class ColliderSpatialIndex {
   }
 
   /** List all of a drawing. Its `matrixWorld` is current. `take` gets what has too many triangles to list one by one. */
-  private list(root: THREE.Object3D, take: (bundle: Bundle) => void): void {
+  private list(root: THREE.Object3D, take: (bundle: Bundle) => void, opening = false): void {
     const box = new THREE.Box3();
     const pieceBox = new THREE.Box3();
     const instance = new THREE.Matrix4();
@@ -529,13 +619,24 @@ export class ColliderSpatialIndex {
     };
     const close = (source: THREE.Mesh, at: number, bounds: THREE.Box3, world: THREE.Matrix4, mesh: () => THREE.Mesh) => {
       const drawn = new Entry(source, at);
-      lookInside(new Bundle(drawn, () => ({ bundles: runsOf(mesh(), drawn) })), box.copy(bounds).applyMatrix4(world));
+      lookInside(new Bundle(drawn, () => ({ bundles: runsOf(mesh(), drawn, this.runCache) })), box.copy(bounds).applyMatrix4(world));
     };
     const visit = (obj: THREE.Object3D) => {
       if (!obj.visible || obj.userData?.nonPickable === true) return;
       if (obj instanceof StandIn) return lookInside(new Bundle(null, () => ({ drawn: obj.arrive() })), obj.boundingBox);
       if (isMesh(obj) && obj.geometry) {
         if (obj instanceof SolidBatch) {
+          // Batches already have bounds for the square of the plan they occupy. Leave a distant
+          // square closed until spare time or the first query that reaches it, just like a storey.
+          if (!opening && obj.boundingBox && obj.solids.length) {
+            const count = obj.solids.length;
+            this.meshCount += count - 1;
+            lookInside(new Bundle(null, () => {
+              this.meshCount -= count; // list will count the individual pieces
+              return { drawn: obj };
+            }), box.copy(obj.boundingBox).applyMatrix4(obj.matrixWorld));
+            return;
+          }
           obj.solids.forEach((_, piece) => {
             const id = obj.getGeometryIdAt(piece);
             const bounds = obj.getBoundingBoxAt(id, pieceBox);
@@ -546,8 +647,7 @@ export class ColliderSpatialIndex {
           });
           return;
         }
-        if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
-        const bounds = obj.geometry.boundingBox;
+        const bounds = collisionBounds(obj.geometry);
         if (!bounds) return;
         if (isInstancedMesh(obj)) {
           for (let i = 0; i < obj.count; i++) {
@@ -578,7 +678,7 @@ export class ColliderSpatialIndex {
       else this.close(inner);
     };
     if ("bundles" in inside) inside.bundles.forEach(take);
-    else this.list(inside.drawn, take);
+    else this.list(inside.drawn, take, true);
   }
 
   /** Open what is still closed, nearest to a point first, while there is time. True once nothing is left. */

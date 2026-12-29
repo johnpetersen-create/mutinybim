@@ -98,6 +98,7 @@ function AccountMenu({ user, current, quote }: { user: FrameUser; current: boole
           <span className="block">{user.displayName}</span>
           <span className="block text-(--mutiny-muted)">{user.email}</span>
         </p>
+        <MenuItem asChild><a href="/organizations">Organizations</a></MenuItem>
         <MenuItem asChild><a href="/settings" aria-current={current ? "page" : undefined}>Settings</a></MenuItem>
         {quote ? <MenuItem asChild className="xl:hidden"><a href="/quote">{quote.label}</a></MenuItem> : null}
         <div className="px-1.5 py-1"><SchemeToggle scheme={user.scheme} /></div>

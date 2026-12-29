@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 import {
-  bindWalkGame, DEFAULT_SETTINGS, stopShort, VIEW_WALK_GAME_FEATURE, WalkAisles, WalkGamePlay, walkGameSchema,
+  bindWalkGame, DEFAULT_SETTINGS, readWalkState, stopShort, walkStateSize, VIEW_WALK_GAME_FEATURE, WalkAisles, WalkGamePlay, walkGameSchema,
   applyChangeset, asRevision, canonicalJson, commandSchema, planCommit, toDocumentRecord, withUpgradePolicy,
   type BimElement, type ModelState, type WalkGame, type WalkGameEffect, type WalkGameObjective, type WalkGamePlayOptions, type WalkPlace,
 } from "../src";
@@ -328,5 +328,149 @@ describe("on a view", () => {
     const plan = save(initial, { type: "create_view", viewId: "v", name: "Plan", viewType: "detail" });
     expect(() => save(plan, set(dinner))).toThrow(/3D view/);
     expect(commandSchema.safeParse(set({ ...dinner, items: [] })).success).toBe(false);
+  });
+});
+
+describe("aimed throws", () => {
+  const toss = { target: "x4000", radiusMm: 115, openingMm: 229, heightMm: 2440,
+    speedMmPerSec: 7100, releaseMm: 1700, bounce: 0.7, edgeMm: 10, returnSeconds: 3 };
+  const game: WalkGame = {
+    version: 1, title: "Practice",
+    bindings: { parts: { ball: "ball" }, places: places(0, 4000, 9000) },
+    roles: [{ id: "me", name: "Player", start: "x0" }],
+    items: [{ part: "ball", name: "Ball", at: "x0", toss }],
+    objectives: [{ kind: "reach", role: "me", id: "exit", at: "x9000", label: "Exit" }],
+    rules: [
+      { id: "hit", when: [{ kind: "through", part: "ball" }], do: [{ kind: "count", counter: "score", by: 2 }] },
+      { id: "miss", when: [{ kind: "miss", part: "ball" }], do: [{ kind: "count", counter: "score", by: -1 }] },
+    ],
+  };
+  it.each([1, 10, 180])("counts only a descent through the opening, at %i steps", (n) => {
+    const play = playOf(game, { people: ["me"] });
+    play.step(0, feet("me", 0));
+    expect(play.toss("me", "ball", 0, 59)).toBe(false);
+    expect(play.pickUp("me", "ball")).toBe(true);
+    expect(play.toss("me", "ball", NaN, 59)).toBe(false);
+    expect(play.toss("me", "ball", 0, 59)).toBe(true);
+    expect(play.pickUp("me", "ball")).toBe(false);
+    expect(play.status().score).toBe(0);
+    for (let i = 0; i < n; i++) play.step(3.01 / n, feet("me", 0));
+    expect(play.status().score).toBe(2);
+    expect(play.pickUp("me", "ball")).toBe(true);
+    expect(play.toss("me", "ball", 30, 59)).toBe(true);
+    play.step(3.1, feet("me", 0));
+    expect(play.status().score).toBe(1);
+    expect(play.itemAt("ball")).toEqual(at(0));
+  });
+  it("discards an old shot when another runner takes over", () => {
+    const play = playOf(game, { people: ["me"] });
+    play.step(0, feet("me", 0));
+    const before = play.save();
+    expect(play.pickUp("me", "ball")).toBe(true);
+    expect(play.toss("me", "ball", 0, 59)).toBe(true);
+    play.step(0.2, feet("me", 0));
+    // The other runner still has the ball on the floor. Take over again after the old shot would have landed.
+    play.restore(before, 0.2);
+    play.follow(3, feet("me", 0));
+    play.step(0, feet("me", 0));
+    expect(play.status().score).toBe(0);
+    expect(play.pickUp("me", "ball")).toBe(true);
+  });
+  const drill: WalkGame = {
+    ...game, roles: [...game.roles, { id: "partner", name: "Partner", start: "x4000" }],
+    items: [{ part: "ball", name: "Ball", at: "x0", toss: { ...toss, handling: {
+      passSpeedMmPerSec: 8500, pushMmPerSec: 5000, reachMm: 680, replySeconds: 0.4,
+    } } }],
+    rules: [
+      { id: "loss", when: [{ kind: "turnover", part: "ball" }], do: [{ kind: "count", counter: "score", by: -1 }] },
+      { id: "handle", when: [{ kind: "dribble", part: "ball" }], do: [{ kind: "count", counter: "score", by: 1 }] },
+    ],
+  };
+  function begin(pitch: number, heading = 0, people = ["me"]) {
+    const play = playOf(drill, { people });
+    play.step(0, feet("me", 0));
+    expect(play.pickUp("me", "ball")).toBe(true);
+    expect(play.toss("me", "ball", heading, pitch)).toBe(true);
+    return play;
+  }
+  it("requires staying with the bounce to regain control", () => {
+    const play = begin(-35);
+    play.step(0.2, feet("me", 0));
+    expect(play.carriedBy("me")).toBeNull();
+    play.step(0.4, feet("me", 600));
+    expect(play.carriedBy("me")?.partId).toBe("ball");
+    expect(play.status().score).toBe(1);
+    const lost = begin(-35);
+    lost.step(3.1, feet("me", 2400));
+    expect(lost.status().score).toBe(-1);
+    expect(lost.carriedBy("me")).toBeNull();
+  });
+  it("lets a partner catch and return, and a wide pass turn over", () => {
+    const play = begin(0);
+    play.step(0.55, feet("me", 0));
+    expect(play.carriedBy("partner")?.partId).toBe("ball");
+    play.step(0.5, feet("me", 0));
+    expect(play.carriedBy("partner")).toBeNull();
+    play.step(0.55, feet("me", 0));
+    expect(play.carriedBy("me")?.partId).toBe("ball");
+    const lost = begin(0, 20);
+    lost.step(3.2, feet("me", 0));
+    expect(lost.status().score).toBe(-1);
+  });
+  it.each([1, 8, 96])("returns the partner's pass within the same elapsed time in %i frames", (frames) => {
+    const play = begin(0);
+    for (let i = 0; i < frames; i++) play.step(1.6 / frames, feet("me", 0));
+    expect(play.carriedBy("me")?.partId).toBe("ball");
+    expect(play.carriedBy("partner")).toBeNull();
+    expect(play.status().score).toBe(0);
+  });
+  it("keeps the runner's promised return through a handoff and a heartbeat", () => {
+    const old = begin(0);
+    old.step(0.55, feet("me", 0));
+    const state = old.save();
+    expect(state["reply:ball"]).toEqual(["partner", "me", expect.any(Number)]);
+    const encoded = JSON.stringify(state);
+    expect(encoded.length).toBeLessThan(walkStateSize(drill).bytes);
+    const read = readWalkState(JSON.parse(encoded));
+    if (!read) throw new Error("Could not read the return pass");
+    const next = playOf(drill, { people: ["me"] });
+    next.restore(read, 0.55);
+    next.apply({ set: {}, gone: [] }, 0.55);
+    next.step(1.05, feet("me", 0));
+    expect(next.carriedBy("me")?.partId).toBe("ball");
+    expect(next.save()["reply:ball"]).toBeUndefined();
+  });
+  it("does not invent a return for a legacy state or replay a superseded pass", () => {
+    const play = begin(0);
+    play.step(0.55, feet("me", 0));
+    const legacy = { ...play.save() };
+    delete legacy["reply:ball"];
+    expect(readWalkState(legacy)).toEqual(legacy);
+    play.restore(legacy, 0.55);
+    play.step(1.05, feet("me", 0));
+    expect(play.carriedBy("partner")?.partId).toBe("ball");
+    expect(play.status().score).toBe(0);
+  });
+  it("rejects out-of-range handling and malformed return instructions", () => {
+    const item = drill.items?.[0];
+    const handling = item?.toss?.handling;
+    if (!item || !handling) throw new Error("Expected the drill to have handling");
+    const point = { seconds: 0, aheadMm: 220, belowMm: 110, sideMm: 90 };
+    for (const bad of [{ replySeconds: 4.1 }, { reachMm: 1101 }, { follow: [point, point] }]) {
+      const invalid = { ...item, toss: { ...item.toss, handling: { ...handling, ...bad } } };
+      expect(walkGameSchema.safeParse({ ...drill, items: [invalid] }).success).toBe(false);
+    }
+    expect(readWalkState({ "reply:ball": ["partner", "me", -1] })).toBeNull();
+    expect(readWalkState({ "reply:ball": ["partner", "me", Infinity] })).toBeNull();
+  });
+  it("leaves possession with a human receiver", () => {
+    const play = begin(0, 0, ["me", "partner"]);
+    play.step(2, feet("partner", 4000));
+    expect(play.carriedBy("partner")?.partId).toBe("ball");
+  });
+  it("rejects unknown targets, impossible openings and unbounded speeds", () => {
+    for (const bad of [{ target: "missing" }, { radiusMm: 230 }, { speedMmPerSec: Infinity }]) {
+      expect(walkGameSchema.safeParse({ ...game, items: [{ part: "ball", name: "Ball", toss: { ...toss, ...bad } }] }).success).toBe(false);
+    }
   });
 });

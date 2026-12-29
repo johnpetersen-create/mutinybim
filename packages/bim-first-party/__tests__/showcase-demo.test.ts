@@ -1756,6 +1756,7 @@ describe("createShowcaseDemoModel", () => {
       "C-135",
       "C-136",
       "C-138",
+      "C-140",
       "C-301",
       "C-302",
       "C-303",
@@ -1911,6 +1912,7 @@ describe("createShowcaseDemoModel", () => {
       "G-963",
       "G-965",
       "G-970",
+      "G-971",
       "G-975",
       "G-977",
       "G-978",
@@ -3114,6 +3116,11 @@ describe("createShowcaseDemoModel", () => {
         // One live block: Building B split into bid packages, with the coverage check (showcase-bid-packages.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(60);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("LINES IN NO PACKAGE");
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "G-971") {
+        // Two HVAC bids leveled within BP-23, the G-990 package (showcase-bids-per-package.test.ts).
+        expect(scene.primitives.length).toBeGreaterThan(20);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("HVAC BIDS WITHIN BP-23");
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-977") {
         // One live block: the design value report, with what it can't compare or won't show named (showcase-design-value.test.ts).

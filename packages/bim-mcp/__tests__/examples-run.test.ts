@@ -903,6 +903,28 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(result.report?.[0]).toMatchObject({ label: "Cadastral parcel", value: { vertices: 4, perimeterM: 97.536, proposedZone: "parcel-syn-0001" } });
   }, 120_000);
 
+  // #2330: several parcels in one file, each read or turned away on its own.
+  it("showcase-cadastral-parcels reads lots B-1a and B-1b, turns the easement with a hole away, and writes nothing", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["showcase-cadastral-parcels"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(result.steps).toBe(0);
+    expect(result.report).toMatchObject([{ label: "C-140 lots review", value: {
+      features: 3, read: 2, refused: 1,
+      lots: [
+        { label: "Lot B-1a", status: "read" },
+        { label: "Lot B-1b", status: "read" },
+        { label: "Drainage easement", status: "refused", reason: expect.stringContaining("holes") },
+      ],
+    } }]);
+    expect(result.model.elements["sheet-c140"]).toMatchObject({ kind: "sheet", number: "C-140" });
+  }, 120_000);
+
+  it("cadastral-parcels lands three lots as civil.parcel zones only through the applied run", async () => {
+    const result = await run("cadastral-parcels");
+    const zones = ofKind(result.model, "zone");
+    expect(zones.map((z) => field<string>(z, "purpose"))).toEqual(["civil.parcel", "civil.parcel", "civil.parcel"]);
+    expect(result.report?.[0]).toMatchObject({ label: "Cadastral lots", value: { features: 3, read: 3, refused: 0 } });
+  }, 120_000);
+
   // #2342: a received control list checked against the saved benchmarks; the new point is staged as a benchmark.
   it("survey-control finds one match, one 30 mm off, one new point and one in the wrong unit, and adds only the new point", async () => {
     const result = await run("survey-control");
@@ -2950,6 +2972,22 @@ export default defineScript({
     const placed = Object.values(result.model.elements).find((e) => e.kind === "drawing_item" && (e as { block?: { calc?: { template?: string } } }).block?.calc?.template === "kernel.bid_packages" && e.id !== "block-g990-bid-packages");
     expect((placed as { block: { calc: { options: Record<string, string> } } }).block.calc.options).toMatchObject({ "package.3.id": "BP-23", "package.3.codes": "23", "package.3.exclude": "dc-crah-1", phaseId: "phase-2-data-center" });
     expect(JSON.stringify(result.report)).not.toMatch(/USD|\$/);
+  }, 120_000);
+
+  it("bids-per-package with showcase levels two HVAC bids within BP-23: other trades are no gap there, bid B's part line is (#2284)", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["bids-per-package"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(result.steps).toBe(0);
+    const [whole, within] = result.report as unknown as [
+      { label: string; value: { gaps: number; codes: string[] } },
+      { label: string; value: { package: { id: string; elements: number; unmatchedCodes: string[] }; lines: { code: string }[]; gaps: { code: string; missingIn: string[]; partialIn: string[] }[] } },
+    ];
+    expect(whole.label).toBe("Against the whole phase");
+    expect(whole.value.codes.some((c) => !c.startsWith("23"))).toBe(true);
+    expect(within.label).toBe("Within the HVAC package");
+    expect(within.value.package).toEqual({ id: "BP-23", label: "HVAC", elements: 28, unmatchedCodes: [] });
+    expect(within.value.lines.every((l) => l.code.startsWith("23"))).toBe(true);
+    expect(within.value.gaps).toEqual([{ code: "firm:csi_2018:23 64 26", missingIn: [], partialIn: ["hvac-b"] }]);
+    expect(whole.value.gaps).toBeGreaterThan(within.value.gaps.length);
   }, 120_000);
 
   it("blocking-input asks for the pad height every option waits on and ranks none, without applying anything", async () => {

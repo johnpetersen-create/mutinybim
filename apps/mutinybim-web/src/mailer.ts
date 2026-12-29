@@ -132,3 +132,17 @@ export function smtpMailer(config: MailConfig, timeouts: SmtpTimeouts = SMTP_TIM
     },
   };
 }
+
+/** Membership is accepted in the confirmed account's inbox. No bearer link. */
+export function organizationMail(origin: string, to: string, inviter: string): Mail {
+  if (!EMAIL_SHAPE.test(to)) throw new Error("An organization invitation needs one recipient.");
+  return {
+    to, purpose: "invite", subject: "Join an organization on MutinyBIM",
+    text: [
+      `${oneLine(inviter, 80)} invited you to join an organization on MutinyBIM.`,
+      `Sign in with ${to} and confirm your email. Review the invitation in My models within 7 days.`,
+      `${origin}/models`,
+      "If you did not expect this invitation, you can ignore it.",
+    ].join("\n\n"),
+  };
+}

@@ -123,6 +123,17 @@ describe("PartPlay", () => {
     expect(play.valuesOf("d").fold_q).toBe(1);
   });
 
+  it("runs a timed return on the visible clock even when the motion step is limited", () => {
+    const def = door([{ id: "press", name: "Button", trigger: "use", states, seconds: 0.1, returnAfterSeconds: 1 }]);
+    const { play } = playing({ b: { definition: def, values: {} } });
+    play.use("b", "press");
+    play.step(0.25, undefined, undefined, 0.9);
+    expect(play.valuesOf("b").fold_q).toBe(1);
+    play.step(0.25, undefined, undefined, 0.31);
+    play.step(0.11);
+    expect(play.valuesOf("b").fold_q).toBe(0);
+  });
+
   it("goes back by itself after a press", () => {
     const def = door([{ id: "press", name: "Button", trigger: "use", states, seconds: 0.1, returnAfterSeconds: 1 }]);
     const { play } = playing({ b: { definition: def, values: {} } });
