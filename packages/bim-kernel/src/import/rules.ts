@@ -4,7 +4,7 @@ import { activeClassRegistry } from "../registry";
 import { withPackParameters } from "../fields/pack-parameters";
 import { MATERIAL_ID_KEY } from "../materials/contract";
 import { materialOf } from "../materials/registry";
-import { lengthText } from "../display-units";
+import { fineLengthText, lengthText, type UnitSystem } from "../display-units";
 import { MIN_WALL_MM } from "../validate";
 import { GLOBAL_PARTITION } from "../partition";
 import type { Beam, BimElement, Column, Component, ElementId, Level, MepSystem, Opening, ParamValue, PartInstance, PartTypeElement, Room, RunDomain, RunFitting, RunSegment, RunSize, Slab, Vec2, Wall, WallRecess } from "../types";
@@ -396,8 +396,8 @@ const EMPTY_NO_BODY = "its body couldn't be read as straight solids";
 const EMPTY_NO_ID = "it has no GlobalId of its own";
 const EMPTY_NOT_BOX = "it isn't a box square to the wall";
 const EMPTY_INSIDE = "it is inside the wall and reaches neither face";
-const EMPTY_SHALLOW = `it goes under ${RECESS_MIN_DEPTH_MM} mm into the wall`;
-const EMPTY_NO_BACK = `it leaves under ${RECESS_MIN_WALL_MM} mm of wall behind it`;
+const emptyShallow = (units?: UnitSystem) => `it goes under ${fineLengthText(RECESS_MIN_DEPTH_MM, units)} into the wall`;
+const emptyNoBack = (units?: UnitSystem) => `it leaves under ${fineLengthText(RECESS_MIN_WALL_MM, units)} of wall behind it`;
 const RECESS_THROUGH = "the file calls it a recess, but it goes right through the wall";
 const EMPTY_AT_END = "it only cuts the wall's angled or stepped end";
 
@@ -476,7 +476,7 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
     const right = box.min[1] <= reach.min[1] + CUT_MATCH_MM, left = box.max[1] >= reach.max[1] - CUT_MATCH_MM;
     if (!right && !left) { leave(f, EMPTY_INSIDE); continue; }
     if (!right || !left) {
-      const cut = recessCut(f.sourceId, box, left ? "left" : "right", wall, reach, ends);
+      const cut = recessCut(f.sourceId, box, left ? "left" : "right", wall, reach, ends, ctx.units);
       if (typeof cut === "string" || cuts.some((c) => c.id === cut.id)) leave(f, typeof cut === "string" ? cut : EMPTY_NO_ID);
       else if (ctx.wallCutsBlocked) leave(f, ctx.wallCutsBlocked);
       else cuts.push(cut);
@@ -553,13 +553,13 @@ type WallReach = Readonly<Record<"min" | "max", readonly [number, number, number
  * corners along the wall: at an angled or stepped end a recess has to run past the whole end or stop clear of it, since
  * the model draws that end again.
  */
-function recessCut(sourceId: string, box: { readonly min: readonly [number, number, number]; readonly max: readonly [number, number, number] }, face: WallRecess["face"], wall: Wall, reach: WallReach, ends: readonly number[]): WallRecess | string {
+function recessCut(sourceId: string, box: { readonly min: readonly [number, number, number]; readonly max: readonly [number, number, number] }, face: WallRecess["face"], wall: Wall, reach: WallReach, ends: readonly number[], units?: UnitSystem): WallRecess | string {
   // As the element ids of an import: a GlobalId's `$` has no place in an id here.
   const id = sourceId.replace(/\$/g, "-");
   if (!CUT_ID.test(id)) return EMPTY_NO_ID;
   const depthMm = steady(face === "left" ? reach.max[1] - box.min[1] : box.max[1] - reach.min[1]);
-  if (depthMm < RECESS_MIN_DEPTH_MM) return EMPTY_SHALLOW;
-  if (steady(wall.thickness - depthMm) < RECESS_MIN_WALL_MM) return EMPTY_NO_BACK;
+  if (depthMm < RECESS_MIN_DEPTH_MM) return emptyShallow(units);
+  if (steady(wall.thickness - depthMm) < RECESS_MIN_WALL_MM) return emptyNoBack(units);
   const length = Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y);
   const toStart = box.min[0] <= reach.min[0] + CUT_MATCH_MM, toEnd = box.max[0] >= reach.max[0] - CUT_MATCH_MM;
   const squareFrom = Math.max(...ends.filter((e) => e < length / 2)), squareTo = Math.min(...ends.filter((e) => e >= length / 2));

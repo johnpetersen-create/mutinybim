@@ -19,12 +19,13 @@ beforeAll(() => installFirstPartyAddOns());
 
 /** Wall A of the scene with a niche 80 deep in its left face, between its two doors, and a wall that starts at its end. */
 const withSets = scene("mm", (t, _k, ids) => {
+  const wall = ids.a!;
   const rel = t.storeyPlacements.get("Level 1") ?? null;
   const niche = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Niche',$,$,#${t.place(rel, t.axis3([2750, 100, 400]))},#${t.body([t.extrude(t.rect(800, 160), 1200)])},$,.OPENING.`);
-  t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${ids.a},#${niche}`);
+  t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${wall},#${niche}`);
   const neighbour = t.wall("Level 1", "Neighbour", [6000, -100], 3000, 200, 3000, 90);
   // One set on both, so it is kept once for the two when both come in.
-  t.pset("Pset_Finish", [ids.a, neighbour], { Finish: "Paint" });
+  t.pset("Pset_Finish", [wall, neighbour], { Finish: "Paint" });
 });
 /** The same file with no property set on anything, so no wall carries an import's mark. */
 const bare = withSets.split("\n").filter((l) => !/=IFCRELDEFINESBYPROPERTIES\(/.test(l)).join("\n");

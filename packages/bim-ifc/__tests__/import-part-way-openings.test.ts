@@ -158,7 +158,7 @@ describe("its id", () => {
 describe("the whole wall stays linked, with the reason, when a cut can't be held", () => {
   const big = { from: 1000, to: 3000, bottom: 200, top: 2500 };
   it.each<[string, readonly Cut[], RegExp]>([
-    ["under 5 mm of wall behind it", [{ ...big, y0: -95.2, y1: 100 }], /leaves under 5 mm of wall behind it/],
+    ["under 5 mm of wall behind it", [{ ...big, y0: -95.2, y1: 100 }], /leaves under 0\.197" of wall behind it/],
     ["under 5 mm deep", [{ ...big, from: 0, to: 6000, bottom: 0, top: 2800, y0: 95.2, y1: 100 }], /./],
     ["inside the wall, reaching neither face", [{ ...big, y0: -50, y1: 50 }], /reaches neither face/],
     ["right through, though the file calls it a recess", [{ ...big, y0: -200, y1: 200, recess: true }], /1 recess \(the file calls it a recess, but it goes right through the wall\)/],
@@ -172,6 +172,13 @@ describe("the whole wall stays linked, with the reason, when a cut can't be held
     expect(walls).toEqual([]);
     expect(linked).toEqual([expect.stringMatching(why)]);
     expect(notes.filter((n) => n.includes("recess"))).toEqual([]);
+  });
+
+  it("names a limit in the model's own units", () => {
+    const host = hostModel();
+    const metric: ModelState = { ...host, settings: { ...host.settings, unitSystem: "metric" } };
+    expect(imported(wallFile([{ ...big, y0: -95.2, y1: 100 }]), { model: metric }).linked).toEqual([expect.stringContaining("leaves under 5 mm of wall behind it")]);
+    expect(imported(wallFile([{ ...big, y0: 95.2, y1: 100 }]), { model: metric }).linked).toEqual([expect.stringContaining("goes under 5 mm into the wall")]);
   });
 
   it("just inside each limit it comes in", () => {
