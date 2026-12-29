@@ -3304,9 +3304,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "ifc-holes",
     title: "List the holes an imported wall and slab came in with",
-    builds: "Reads the imported wall and floor slab on Showcase G-914, whose IFC openings nothing fills: the wall's own openings (each with the file's GlobalId) along it and above its base, and the slab's holes as corners and area. Makes no edits.",
+    builds: "Reads the imported wall and floor slab on Showcase G-914, whose IFC openings nothing fills: the wall's own openings (each with the file's GlobalId) along it and above its base, its niche as a recess, and the slab's holes as corners and area. Makes no edits.",
     fixture: "showcase",
-    topics: ["ifc", "import", "imported", "opening", "empty opening", "IfcOpeningElement", "hole", "slab hole", "shaft", "pass-through"],
+    topics: ["ifc", "import", "imported", "opening", "empty opening", "IfcOpeningElement", "hole", "slab hole", "shaft", "pass-through", "niche", "recess"],
   },
   {
     name: "ifc-profiles",
