@@ -316,6 +316,17 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(String(report.Note)).toMatch(/Confirm on site/);
   }, 120_000);
 
+  it("services-in-floor lists the duct a planned core would reach, the riser in its opening, and what is over the ceiling", async () => {
+    const result = await run("services-in-floor");
+    const report = Object.fromEntries((result.report ?? []).map((r) => [r.label, r.value]));
+    expect(report["This core would cut"]).toEqual([expect.objectContaining({ kind: "duct", carries: "Supply air", depthFromFaceIn: 11 })]);
+    expect((report["In the riser's opening"] as { carries: string }[]).every((i) => i.carries === "Domestic cold water")).toBe(true);
+    const over = report["Over the ceiling under the core, from its underside"] as { kind: string; circuits: string[] }[];
+    expect(over.map((i) => i.kind).sort()).toEqual(["duct", "lighting_fixture"]);
+    expect(over.find((i) => i.kind === "lighting_fixture")?.circuits).toEqual(["LP-1-5"]);
+    expect(String(report.Note)).toMatch(/Confirm on site/);
+  }, 120_000);
+
   // #2303: the coverage read finds the type with no submittal, the resent item pending again and the dropped one.
   it("submittal-coverage reads what has a submittal, what doesn't and what a resubmittal dropped", async () => {
     const result = await run("submittal-coverage");
@@ -5477,5 +5488,18 @@ export default defineScript({ kind: "layout", reads: { all: true }, parameters: 
     expect(footerNotes).toEqual(expected);
     expect(report?.find((r) => r.label === "Footer notes")?.value).toEqual(expected);
     expect(label).toBe("Condensate Stack Schedule footer notes updated (2 notes)");
+  }, 120_000);
+
+  it("cast-in-cage: a cage that names its pier stops clashing with it, and nothing else does (#274)", async () => {
+    const { model: m, report } = await run("cast-in-cage");
+    const before = report?.find((r) => r.label === "Before")?.value as string[];
+    const after = report?.find((r) => r.label === "After the cages name their piers")?.value as string[];
+    expect(before).toHaveLength(4);
+    expect(before.filter((t) => /CAGE-1/.test(t) && /P-1/.test(t))).toHaveLength(1);
+    // The long cage is now told it sticks out of its pier, and the pipe still hits the first cage and its pier.
+    expect(after).toHaveLength(3);
+    expect(after.filter((t) => /CAGE-2 stands .* out of P-2, the element it is cast into/.test(t))).toHaveLength(1);
+    expect(after.some((t) => /CAGE-1/.test(t) && /P-1\b/.test(t) && !/pipe/i.test(t))).toBe(false);
+    expect(Object.values(m.elements).filter((p) => p.kind === "part" && p.castInId !== undefined)).toHaveLength(2);
   }, 120_000);
 });

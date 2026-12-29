@@ -60,7 +60,7 @@ const MEMBER_EXAMPLE: CfsMemberInput = {
 };
 
 export const CFS_MEMBER_CALC = defineCalc({
-  id: "struct.cfs_member", version: "1.3.0", domain: "struct", title: "Cold-formed steel member (AISI S100-16)",
+  id: "struct.cfs_member", version: "1.5.0", domain: "struct", title: "Cold-formed steel member (AISI S100-16)",
   summary: "One lipped C-section stud, joist, rafter or header as a simply supported member: compression or tension, strong-axis bending, shear, their combinations, the web and the axial load at each end, a load at one place, and deflection. Local, distortional and global buckling are each worked out, with or without web punchouts. On request: weak-axis bending and both ways at once, twist from load off the shear center, sheathing that braces the stud, and strength from cold work. ASD or LRFD. The engineer states the loads, material and bracing with their sources.",
   codeFamily: null, needsModel: false, input: cfsMemberSchema, example: MEMBER_EXAMPLE, run: (input) => runCfsMember(input),
 });
@@ -72,7 +72,7 @@ const SELECT_EXAMPLE: CfsSelectInput = {
 };
 
 export const CFS_SELECT_CALC = defineCalc({
-  id: "struct.cfs_select", version: "1.3.0", domain: "struct", title: "Choose a cold-formed steel section (AISI S100-16)",
+  id: "struct.cfs_select", version: "1.5.0", domain: "struct", title: "Choose a cold-formed steel section (AISI S100-16)",
   summary: "Checks a stated list of lipped C-sections with struct.cfs_member and lists them lightest first, each with its governing check or the reason it was rejected. It proposes. It never changes the model or treats an unverified product as available.",
   codeFamily: null, needsModel: false, input: cfsSelectSchema, example: SELECT_EXAMPLE,
   run: (input): CalcOutput<readonly CfsCandidate[]> => {
@@ -97,13 +97,14 @@ const STRAP_EXAMPLE: CfsStrapWallInput = {
   chord: { designation: "600S162-68", count: 2, fyKsi: 50, fuKsi: 65, materialSource: "SAMPLE: ASTM A1003 Grade 50", gravityLb: 1500, leastGravityLb: 800, lyIn: 54, ltIn: 54, bracingSource: "SAMPLE: bridging at mid-height", end: { kind: "connector", source: "SAMPLE: hold-down each chord" } },
   holdDown: { availableLb: 9000, stretchIn: 0.1, source: "SAMPLE, from no maker" }, shearAnchorage: { availableLb: 8000, source: "SAMPLE: detail 5/S-900" },
   drift: { amplify: 3.5, limitIn: 2.7, source: "SAMPLE: 2.5% of story height" },
+  sway: { kind: "included", source: "SAMPLE: second-order lateral analysis" },
 };
 
 const NOT_THERE = (needs: readonly string[]): CalcIssue[] => needs.map((message) => ({ severity: "info", message: `Not worked out here: ${message}`, cite: [] }));
 
 export const CFS_STRAP_WALL_CALC = defineCalc({
-  id: "struct.cfs_strap_wall", version: "1.2.0", domain: "struct", title: "Strap-braced cold-formed steel wall (AISI S400-15 E3, S240-15 B5.3)",
-  summary: "One story of a wall braced by flat tension straps: strap yielding, the strap's ends, the chord studs, hold-down, track anchorage and drift. For seismic systems detailed to S400-15 everything but the strap holds the strap's expected strength, or the load with overstrength where that is less. For wind and other systems it holds the stated load. Past 1.9 times as tall as long (2 outside S400) it needs the top member and hold-down height, and works out the chords bending as a rigid frame.",
+  id: "struct.cfs_strap_wall", version: "1.6.0", domain: "struct", title: "Strap-braced cold-formed steel wall (AISI S400-15 or S400-20 E3, S240-15 or S240-20 B5.3)",
+  summary: "One story of a wall braced by flat tension straps: strap yielding, the strap's ends, the chord studs, hold-down, track anchorage and drift. For seismic systems detailed to S400-15 everything but the strap holds the strap's expected strength, or the load with overstrength where that is less. Under S400-20 (edition 2020) the chords, hold-downs and track also hold the stated finish, and the strap's ends the strap alone. For wind and other systems it holds the stated load. Past 1.9 times as tall as long (past 2 outside S400, and at 2 under S240-20) it needs the top member and hold-down height, and works out the chords bending as a rigid frame. A seismic wall, and any wall under 2020, has to say whether its shear has the building's lean (P-Delta) in it, or give the B2 that multiplies it.",
   codeFamily: null, needsModel: false, input: cfsStrapWallSchema, example: STRAP_EXAMPLE,
   run: (input): CalcOutput<CfsStrapWallResult | null> => {
     const r = checkCfsStrapWall(input);
@@ -115,8 +116,12 @@ export const CFS_STRAP_WALL_CALC = defineCalc({
       values: [
         { key: "status", label: "Status", value: r.passes ? "passes" : r.checks.some((c) => c.status === "over") ? "fails" : "incomplete", unit: null, cite: all },
         editionValue(input.basis === "seismic" ? "S400" : "S240", r),
-        lb("strap_tension", "Strap tension the rest is designed for", r.designTensionLb), lb("chord_compression", "Chord compression", r.chordCompressionLb), lb("uplift", "Uplift at the hold-down", r.upliftLb),
-        { key: "deflection", label: "Deflection at the stated shear", value: Math.round(r.deflectionIn * 1000) / 1000, unit: "in", cite: all },
+        lb("strap_tension", r.expected ? "Strap tension its ends are designed for" : "Strap tension the rest is designed for", r.designTensionLb),
+        ...(r.expected ? [
+          <CalcValue>{ key: "expected_factor", label: "Expected strength over nominal", value: Math.round(r.expected.factor * 1000) / 1000, unit: "1", cite: cite("S400-20 E3.3.3") },
+          { ...lb("wall_shear", "Shear the chords, hold-downs, track and collector are designed for", r.expected.wallShearLb), cite: cite("S400-20 B3") },
+        ] : []), ...(r.sway?.kind === "factor" ? [{ ...lb("shear_with_lean", "Stated shear times B2", r.sway.shearLb), cite: cite("C1.2.1.1") }] : []), lb("chord_compression", "Chord compression", r.chordCompressionLb), lb("uplift", "Uplift at the hold-down", r.upliftLb),
+        { key: "deflection", label: input.sway?.kind === "factor" ? "Deflection at the stated shear times B2" : "Deflection at the stated shear", value: Math.round(r.deflectionIn * 1000) / 1000, unit: "in", cite: all },
       ],
       steps: r.checks.map((c) => ({ label: c.label, detail: `${c.ratio === null ? c.status.replace("_", " ") : c.ratio.toFixed(3)}. ${c.how}`, cite: cite(c.clause) })),
       issues: [

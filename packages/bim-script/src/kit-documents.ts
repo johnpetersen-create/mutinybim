@@ -73,6 +73,7 @@ import {
   checkUnderlayAlignment,
   compareUnderlayLinework,
   reviewUnderlayVectorMarks, type VectorMarkReview, type VectorMarkReviewSpec, type VectorMarkTransform,
+  findUnderlayVectorMarks, type VectorMarkSearch, type VectorMarkSearchSpec,
   readRegisteredPlan, type PlanFrame, type RegisteredPlan,
   reviewUnderlayOpeningImpacts,
   createTagStyleFromPreset,
@@ -300,6 +301,7 @@ import {
 } from "@permitzip/bim-kernel";
 export type { IssueVariantPlan, IssueVariantSelection, IssueVariantSheetSelection, IssueVariantViewSelection } from "@permitzip/bim-kernel";
 export type { VectorMarkFit, VectorMarkReview, VectorMarkReviewSpec, VectorMarkTransform } from "@permitzip/bim-kernel";
+export type { VectorMarkCopy, VectorMarkRegion, VectorMarkSearch, VectorMarkSearchSpec } from "@permitzip/bim-kernel";
 import {
   builtinLibraryBundle,
   decisionTemplateFromDetermination,
@@ -2878,6 +2880,16 @@ function applyScheduleCells(ctx: ScriptContext, commands: readonly Command[]): v
 const CSV_FILL_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec>({ csv: true, match: true, columns: true, apply: true });
 const VECTOR_MARK_OPTIONS = knownOptionKeys<VectorMarkReviewSpec>({ underlayId: true, exemplar: true, candidate: true, allow: true });
 const VECTOR_MARK_TRANSFORMS: readonly VectorMarkTransform[] = ["quarter_turn", "uniform_scale", "mirror"];
+const VECTOR_MARK_SEARCH_OPTIONS = knownOptionKeys<VectorMarkSearchSpec>({ underlayId: true, exemplar: true, allow: true, region: true });
+
+function assertVectorMarkAllow(allow: readonly VectorMarkTransform[] | undefined, fn: string): void {
+  for (const t of allow ?? []) {
+    if (!VECTOR_MARK_TRANSFORMS.includes(t)) {
+      const near = nearestOf(String(t), VECTOR_MARK_TRANSFORMS);
+      throw new ScriptRunError(`${fn}: allow holds "${String(t)}"${near ? ` (did you mean "${near}"?)` : ""}. Use ${VECTOR_MARK_TRANSFORMS.join(", ")}.`);
+    }
+  }
+}
 const CSV_MATCH_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec["match"]>({ csv: true, column: true });
 const CSV_COLUMN_OPTIONS = knownOptionKeys<ScheduleCsvFillSpec["columns"][number]>({ csv: true, column: true, unit: true, unitFrom: true });
 
@@ -8321,17 +8333,28 @@ export const documents = {
    */
   reviewUnderlayVectorMarks(ctx: ScriptContext, spec: VectorMarkReviewSpec): VectorMarkReview {
     assertKnownOptions(spec, VECTOR_MARK_OPTIONS, "documents.reviewUnderlayVectorMarks");
-    for (const t of spec.allow ?? []) {
-      if (!VECTOR_MARK_TRANSFORMS.includes(t)) {
-        const near = nearestOf(String(t), VECTOR_MARK_TRANSFORMS);
-        throw new ScriptRunError(`documents.reviewUnderlayVectorMarks: allow holds "${String(t)}"${near ? ` (did you mean "${near}"?)` : ""}. Use ${VECTOR_MARK_TRANSFORMS.join(", ")}.`);
-      }
-    }
+    assertVectorMarkAllow(spec.allow, "documents.reviewUnderlayVectorMarks");
     return onWorking(ctx, "documents.reviewUnderlayVectorMarks", (model) => {
       if (!model.elements[spec.underlayId]) {
         throw new ScriptRunError(`documents.reviewUnderlayVectorMarks: "${spec.underlayId}" is no linked drawing this script read. Add "drawing_underlay" to reads.kinds and pass an id from documents.underlays.`);
       }
       return reviewUnderlayVectorMarks(model, spec);
+    });
+  },
+  /**
+   * Finds every copy of a chosen exemplar on a linked vector PDF page, or in a region of it, with each copy's
+   * segments, transform and position (page points, and model millimetres when the drawing is calibrated and its
+   * level was read). Each candidate goes through the same exact review as reviewUnderlayVectorMarks, so a turned,
+   * scaled or mirrored copy is listed under needsOptIn until `allow` names that transform. Read only (#2356).
+   */
+  findUnderlayVectorMarks(ctx: ScriptContext, spec: VectorMarkSearchSpec): VectorMarkSearch {
+    assertKnownOptions(spec, VECTOR_MARK_SEARCH_OPTIONS, "documents.findUnderlayVectorMarks");
+    assertVectorMarkAllow(spec.allow, "documents.findUnderlayVectorMarks");
+    return onWorking(ctx, "documents.findUnderlayVectorMarks", (model) => {
+      if (!model.elements[spec.underlayId]) {
+        throw new ScriptRunError(`documents.findUnderlayVectorMarks: "${spec.underlayId}" is no linked drawing this script read. Add "drawing_underlay" to reads.kinds and pass an id from documents.underlays.`);
+      }
+      return findUnderlayVectorMarks(model, spec);
     });
   },
   /** Checks only the persisted input snapshot, never an unapplied opening or drawing. */

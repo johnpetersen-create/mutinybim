@@ -1,6 +1,6 @@
 /** @jest-environment node */
 // Taking a convex cut out of a convex piece: exact where one piece is left, and never less than what is there.
-import { aabbOfPoints, boxConvex, lessCut, loftConvex, p3, type P3 } from "../src/geometry/convex";
+import { aabbOfPoints, boxConvex, lessCut, loftConvex, p3, visitClippedEdges, type P3 } from "../src/geometry/convex";
 import { convexHull2 } from "../src/shapes";
 
 const box = (min: readonly [number, number, number], max: readonly [number, number, number]) => boxConvex({ min: p3(...min), max: p3(...max) });
@@ -83,4 +83,14 @@ it("never loses a point of what is really there", () => {
   }
   // It does cut: this isn't passing by leaving everything whole.
   expect(trimmed).toBeGreaterThan(200);
+});
+
+it("clips to the inclined face of a wedge and moves the face by the margin along its normal", () => {
+  const cut = wedge([[-20, 60], [30, 110], [-20, 110]]);
+  for (const margin of [0, 1]) {
+    const points: P3[] = [];
+    expect(visitClippedEdges(bar, cut, margin, (p) => points.push(p))).toBe(true);
+    expect(aabbOfPoints(points).min.z).toBeCloseTo(80 - margin * Math.SQRT2, 8);
+    expect(aabbOfPoints(points).max.z).toBe(100);
+  }
 });

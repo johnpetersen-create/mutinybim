@@ -1908,9 +1908,11 @@ describe("createShowcaseDemoModel", () => {
       "G-950",
       "G-951",
       "G-952",
+      "G-954",
       "G-955",
       "G-957",
       "G-958",
+      "G-959",
       "G-962",
       "G-963",
       "G-965",
@@ -2833,6 +2835,15 @@ describe("createShowcaseDemoModel", () => {
         const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
         expect(text).toContain("IS EACH MARK A COPY OF MARK A?");
         expect(text).toContain("NEEDS OPT IN");
+      } else if (sh.number === "G-959") {
+        expect(sh.title).toBe("PDF SYMBOL COUNT");
+        expect(scene.titleBlockFits?.some((fit) => fit.field === "sheet_title")).toBeFalsy();
+        // One small plan of the linked layout page, the search summary, the list of copies, and the note.
+        expect(scene.primitives.length).toBeGreaterThan(60);
+        const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        expect(text).toContain("COPIES OF MARK A FOUND");
+        expect(text).toContain("EACH COPY ON THE PAGE");
+        expect(text).toContain("ROOM 102 ONLY");
       } else if (sh.number === "P-115") {
         // One small plan of the linked staff-room sheet beside the table of what the read returns, and the note.
         expect(scene.primitives.length).toBeGreaterThan(100);
