@@ -106,6 +106,18 @@ describe("what stands in a recess", () => {
     expect(hard(pipe(wallWith([recess({ fromMm: 0, toMm: 8000 })]), [{ x: 500, y: 60 }, { x: 7500, y: 60 }], 1000))).toEqual([]);
   });
 
+  it("isn't cast into the wall: a plate cast in has to stand in what is left of it", () => {
+    const plate = (thick: number, y: number) => {
+      const m = part(wallWith([recess()]), [300, thick, 300], 2500, y, 700);
+      m.ok({ type: "set_cast_in", partIds: ["p"], hostId: "w" });
+      return [...hard(m), ...findings(m, "cast-in-host").map((f) => f.message)];
+    };
+    expect(plate(40, -50)).toEqual([]);
+    expect(plate(40, 50)).toEqual([expect.stringContaining("none of it stands in it")]);
+    // Half in the wall behind the recess, 30 mm out into it.
+    expect(plate(60, 0)).toEqual([expect.stringMatching(/stands .+ out of/)]);
+  });
+
   it("is clear on another level too, at that level's height", () => {
     const m = wallWith([recess()], {}, undefined, "lvl-roof");
     expect(hard(part(m, [900, 90, 1400], 2500, 55, ROOF_ELEVATION + 550))).toEqual([]);
