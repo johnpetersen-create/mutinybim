@@ -27,6 +27,8 @@ export interface CalcSheetInput {
   /** A `bim-units` unit code ("ft", "psi"). */
   readonly unit: string;
   readonly bind: CalcInputBinding;
+  /** Decimal places in the printed Value column (0–20, default 3). Evaluation uses the full value. */
+  readonly maximumFractionDigits?: number;
   /** Optional explicit engineering basis/evidence shown in the "How" column instead of generic source text. */
   readonly basis?: string;
 }

@@ -375,6 +375,14 @@ describe("reference-did-you-mean", () => {
     expect(answer.message).toEqual(expect.stringContaining(`Did you mean ${meant}`));
   });
 
+  it("a command that exists but a script can't send gets the reason, not near names", async () => {
+    for (const asked of [{ command: "insert_library_view" }, { command: "Insert library view" }, { topic: "insert_library_view" }]) {
+      const answer = await reference(asked);
+      expect(answer).toMatchObject({ found: false, message: expect.stringContaining("draw the detail on it with documents.placeDetailAssembly") });
+      expect(answer).not.toHaveProperty("did_you_mean");
+    }
+  });
+
   it("command update_part suggests set_parameters and set_element_values", async () => {
     const answer = await reference({ command: "update_part" });
     expect((answer.did_you_mean as string[]).slice(0, 3)).toEqual(expect.arrayContaining(["set_parameters", "set_element_values"]));

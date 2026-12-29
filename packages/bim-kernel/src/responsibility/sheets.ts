@@ -12,7 +12,7 @@
  */
 import { cropIsOn, viewCrop } from "../crop";
 import { levelOf } from "../fields/providers/spatial";
-import { viewLevelNamesIn } from "../levels";
+import { viewLevelNamesIn, withoutOldCopies } from "../levels";
 import { anchorOf } from "../model";
 import { elementsOfKind } from "../store";
 import { DEFAULT_PARTITION, type BimElement, type ModelState, type Vec2, type ViewElement } from "../types";
@@ -30,7 +30,7 @@ function isPlan(view: ViewElement): boolean {
 
 function drawnView(model: Pick<ModelState, "elements">, view: ViewElement): DrawnView {
   const level = view.props?.level;
-  const levels = level ? viewLevelNamesIn(elementsOfKind(model.elements, "level"), level, view.props?.levelElevationMm) : null;
+  const levels = level ? viewLevelNamesIn(withoutOldCopies([...elementsOfKind(model.elements, "level")]), level, view.props?.levelElevationMm) : null;
   if (!isPlan(view) || !cropIsOn(view)) return { levels, crop: null };
   const r = viewCrop(view);
   return { levels, crop: { minX: Math.min(r.min.x, r.max.x), maxX: Math.max(r.min.x, r.max.x), minY: Math.min(r.min.y, r.max.y), maxY: Math.max(r.min.y, r.max.y) } };

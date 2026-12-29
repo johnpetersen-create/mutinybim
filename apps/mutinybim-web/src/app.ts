@@ -303,8 +303,9 @@ function send(res: ServerResponse, status: number, type: string, body: string | 
 function html(res: ServerResponse, status: number, body: string, headers: Record<string, string> = {}, uploadOrigin?: string): void {
   // Allow an explicitly configured local development bucket on upload pages only.
   const local = uploadOrigin && /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?$/.test(uploadOrigin) ? " " + uploadOrigin : "";
+  // connect-src has blob: because the 3D view fetches the pictures inside a GLB from blob addresses. Without it they turn plain white.
   send(res, status, "text/html; charset=utf-8", body, {
-    "content-security-policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss: https:" + local + "; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https:",
+    "content-security-policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob: ws: wss: https:" + local + "; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https:",
     "x-content-type-options": "nosniff",
     "referrer-policy": "same-origin",
     ...headers,

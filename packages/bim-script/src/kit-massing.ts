@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { CREATE_MAX_BASE_OFFSET_MM, ELEMENT_LABEL_MAX_LENGTH, PLACEMENT_MAX_OFFSET_MM, lengthText, explicitGroupMemberIds, isReadonlyArray, insetPlanOutline, planOutlineProblem, polygonAreaAndCentroid, unitSystemOf, type Command, type Vec2 } from "@permitzip/bim-kernel";
-import { measure, measureIn, type Measure } from "@permitzip/bim-units";
+import { schematicProForma, type ProFormaInput, type ProFormaSource } from "@permitzip/bim-pack-development";
+import { measure, measureIn, type Measure, type MoneyAmount } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 
 type CreateElement = Extract<Command, { type: "create_element" }>;
@@ -211,6 +212,166 @@ export function massingFitReadInput(ctx: ScriptContext, parcelId: string, spec: 
 /** Reads one option's fit (`civil.massing_fit`). */
 export function readMassingFit(ctx: ScriptContext, parcelId: string, spec: MassingFitSpec, fn = "civil.massingFit"): MassingFit {
   return fitOut(ctx.read<MassingFitRaw>("civil.massing_fit", massingFitReadInput(ctx, parcelId, spec, fn)));
+}
+
+/** What `civil.compareMassing` compares: one to six options on one parcel, each the slabs in a group of its own. */
+export interface CompareMassingSpec {
+  /** The options' group ids, in table order (what `building.stackFloors` wrote). */
+  readonly options: readonly string[];
+  readonly controls?: CivilYieldStudySpec["controls"];
+  readonly buildableZone?: string;
+  /** Default: the model's unit system. */
+  readonly display?: "imperial" | "metric";
+  readonly target?: Measure;
+  /**
+   * Your own `cost.proForma` assumptions, without `groups`: run once per option on that option's group only, for its
+   * units and cost. Read in memory, never stored. The roof use (`struct.roof_ordinary`) is ignored for you. Without it,
+   * units and cost read "not available".
+   */
+  readonly proForma?: Omit<ProFormaInput, "groups">;
+}
+
+export interface MassingComparisonRow {
+  /** The option's group id. */
+  readonly option: string;
+  readonly label: string;
+  /** inside is a pass, outside a fail, unknown a check left open (see `reasons`). */
+  readonly envelope: MassingFit["envelope"];
+  readonly state: MassingFit["state"];
+  readonly storeys: number | null;
+  readonly height: Measure | null;
+  readonly grossArea: Measure | null;
+  readonly footprint: Measure | null;
+  /** The footprint over the parcel's area, in percent. */
+  readonly coveragePct: number | null;
+  readonly target: MassingFit["target"];
+  readonly breachCount: number;
+  /** The breach furthest over its own limit (`overShare` 0.25 is 25% over; for setbacks, the share of the floor area outside). */
+  readonly worstBreach: { readonly control: MassingFitBreachRead["control"]; readonly message: string; readonly over: Measure | null; readonly overShare: number | null } | null;
+  /** Dwelling units the model holds in the option, from `cost.proForma`. Null when not available (see `notAvailable`). */
+  readonly units: number | null;
+  /** From `cost.proForma` on the option's group. Null when not available. */
+  readonly cost: { readonly currency: string; readonly hardCost: MoneyAmount; readonly totalDevelopmentCost: MoneyAmount } | null;
+  /** Columns with no figure, each with the reason. Never a silent zero. */
+  readonly notAvailable: readonly { readonly column: "units" | "cost"; readonly reason: string }[];
+  readonly reasons: readonly string[];
+  readonly fit: MassingFit;
+}
+
+/** Massing options side by side: one row per option, every row read from the same model revision. No ranking. */
+export interface MassingComparison {
+  readonly schema: "civil-massing-compare/1";
+  readonly basis: { readonly modelId: string; readonly revision: number };
+  readonly parcelId: string; readonly parcelName: string | null; readonly parcelArea: Measure | null;
+  readonly display: "imperial" | "metric";
+  readonly rows: readonly MassingComparisonRow[];
+}
+
+const COMPARISON_INPUT = { options: true, controls: true, buildableZone: true, display: true, target: true } as const;
+const COMPARISON_INPUT_KEYS = knownOptionKeys<Omit<CompareMassingSpec, "proForma">>(COMPARISON_INPUT);
+const COMPARE_OPTIONS = knownOptionKeys<CompareMassingSpec>({ ...COMPARISON_INPUT, proForma: true });
+const MAX_MASSING_OPTIONS = 6;
+const UNITS_NOT_GIVEN = "No units are read: a massing option is floor slabs, not dwellings. Pass proForma, and model units (development.unit_type) in the option, to count them.";
+const UNITS_NOT_MODELLED = "The option holds no modelled dwelling units (development.unit_type), so the model gives no unit count.";
+const COST_NOT_GIVEN = "No cost is read: pass proForma with your own assumptions to price each option with cost.proForma.";
+const COST_NO_AREA = "The pro forma found no floor area with a use it prices (proForma.uses) in this option.";
+const UNITS_PARTIAL = "Not every modelled dwelling unit in the option is counted, so the count would be short:";
+const costUnpriced = (uses: readonly string[]) =>
+  `The option has floor area with ${uses.length === 1 ? "a use" : "uses"} the pro forma gives no hardCost (${uses.join(", ")}), so its cost would leave that area out. Give ${uses.length === 1 ? "it" : "each"} a hardCost in proForma.uses (a zero rate is taken as given).`;
+
+interface MassingCompareRaw {
+  readonly basis: MassingComparison["basis"];
+  readonly parcelId: string; readonly parcelName: string | null; readonly parcelAreaMm2: number | null; readonly display: "imperial" | "metric";
+  readonly rows: readonly { readonly groupId: string; readonly coveragePct: number | null; readonly breachCount: number; readonly worstBreach: { readonly control: MassingFitBreachRead["control"]; readonly message: string; readonly overMm: number | null; readonly overMm2: number | null; readonly overShare: number | null } | null; readonly fit: MassingFitRaw }[];
+}
+
+/** The `civil.massing_compare` read's input, as `civil.compareMassing` sends it and a comparison block stores it. */
+export function massingCompareReadInput(ctx: ScriptContext, parcelId: string, spec: Omit<CompareMassingSpec, "proForma">, fn: string) {
+  if (!spec || typeof spec !== "object") throw new ScriptRunError(`${fn} takes the parcel id, then { options: [group ids], controls, … }.`);
+  assertKnownOptions(spec, COMPARISON_INPUT_KEYS, fn);
+  if (!isReadonlyArray(spec.options) || spec.options.length === 0 || spec.options.length > MAX_MASSING_OPTIONS) {
+    throw new ScriptRunError(`${fn}: options is a list of one to ${MAX_MASSING_OPTIONS} group ids, one per massing option.`);
+  }
+  const groups = spec.options.map((g, i) => {
+    if (typeof g !== "string" || g.trim() === "") throw new ScriptRunError(`${fn}: options[${i}] must be a group id.`);
+    return g;
+  });
+  if (new Set(groups).size !== groups.length) throw new ScriptRunError(`${fn}: options names the same group twice.`);
+  // The first option's fit input checks the parcel, controls, display and target once for every row.
+  const { groupId: _first, ...rest } = massingFitReadInput(ctx, parcelId, {
+    group: groups[0] ?? "",
+    ...(spec.controls !== undefined ? { controls: spec.controls } : {}),
+    ...(spec.buildableZone !== undefined ? { buildableZone: spec.buildableZone } : {}),
+    ...(spec.display !== undefined ? { display: spec.display } : {}),
+    ...(spec.target !== undefined ? { target: spec.target } : {}),
+  }, fn);
+  return { ...rest, groupIds: groups };
+}
+
+/** Massing options side by side (`civil.massing_compare`), with units and cost from `cost.proForma` when assumptions are given. */
+export function compareMassing(ctx: ScriptContext, parcelId: string, spec: CompareMassingSpec, fn = "civil.compareMassing"): MassingComparison {
+  if (!spec || typeof spec !== "object") throw new ScriptRunError(`${fn} takes the parcel id, then { options: [group ids], controls, … }.`);
+  assertKnownOptions(spec, COMPARE_OPTIONS, fn);
+  const { proForma, ...fitSpec } = spec;
+  if (proForma !== undefined) {
+    if (!proForma || typeof proForma !== "object" || Array.isArray(proForma)) throw new ScriptRunError(`${fn}: proForma is your cost.proForma assumptions, { currency, uses, capRate, … }.`);
+    if ("groups" in proForma) throw new ScriptRunError(`${fn}: leave groups out of proForma; each option's pro forma reads that option's group only.`);
+  }
+  const raw = ctx.read<MassingCompareRaw>("civil.massing_compare", massingCompareReadInput(ctx, parcelId, fitSpec, fn));
+  const priced = proForma === undefined ? null : onCompleteWorking(ctx, fn, (model) => raw.rows.map((r) => {
+    try {
+      return schematicProForma(model, { ...proForma, groups: [r.groupId], ignore: [...new Set([...(proForma.ignore ?? []), ROOF_USE])] });
+    } catch (err) {
+      throw new ScriptRunError(`${fn}: proForma: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }), `${fn} with proForma counts every floor and unit in each option: set reads: { all: true } and run the script again.`);
+  return {
+    schema: "civil-massing-compare/1",
+    basis: raw.basis, parcelId: raw.parcelId, parcelName: raw.parcelName, parcelArea: areaOrNull(raw.parcelAreaMm2), display: raw.display,
+    rows: raw.rows.map((r, i) => {
+      const fit = fitOut(r.fit);
+      const report = priced?.[i];
+      const notAvailable: { column: "units" | "cost"; reason: string }[] = [];
+      let units: number | null = null;
+      let cost: MassingComparisonRow["cost"] = null;
+      if (!report) {
+        notAvailable.push({ column: "units", reason: UNITS_NOT_GIVEN }, { column: "cost", reason: COST_NOT_GIVEN });
+      } else {
+        const modelled = report.sources.filter((s) => s.quantity === "units" && s.source === "model");
+        // The pro forma leaves out a dwelling it can't give a use, with a warning: a partial count is no count.
+        const unassigned = report.warnings.find((w) => w.code === "unassigned_count" && w.quantity === "units");
+        if (unassigned) notAvailable.push({ column: "units", reason: `${UNITS_PARTIAL} ${unassigned.message}` });
+        else if (modelled.length === 0) notAvailable.push({ column: "units", reason: UNITS_NOT_MODELLED });
+        else units = modelled.reduce((sum, s) => sum + (s.count ?? 0), 0);
+        // Area measured is not area priced: a use with floor area here and no hardCost would cost nothing.
+        const unpriced = report.total.byUse.filter((l) => measureIn(l.gsf, "mm2") > 0 && proForma?.uses[l.use]?.hardCost === undefined).map((l) => l.use);
+        // Floors without a matching use never reach byUse. A missing unit or stall count only
+        // affects this cost column if the hard cost itself is priced by that count.
+        const needsCount = (use: string, quantity: ProFormaSource["quantity"] | undefined) => {
+          const rate = proForma?.uses[use]?.hardCost;
+          return rate !== undefined && rate.amount.minor !== 0 && ((quantity === "units" && rate.per === "unit") || (quantity === "stalls" && rate.per === "stall"));
+        };
+        const omitted = report.warnings.find((w) => {
+          if (w.code === "unassigned_count" || w.code === "negative_count") return report.total.byUse.some(({ use }) => needsCount(use, w.quantity));
+          return w.code === "unmapped_occupancy" || w.code === "missing_occupancy" || w.code === "zero_area";
+        });
+        const missing = report.sources.find((s) => s.source === "none" && s.use && needsCount(s.use, s.quantity));
+        if (omitted) notAvailable.push({ column: "cost", reason: omitted.message });
+        else if (missing) notAvailable.push({ column: "cost", reason: `The hard cost for ${missing.use} needs a count of ${missing.quantity}.` });
+        else if (measureIn(report.total.gsf, "mm2") <= 0) notAvailable.push({ column: "cost", reason: COST_NO_AREA });
+        else if (unpriced.length > 0) notAvailable.push({ column: "cost", reason: costUnpriced(unpriced) });
+        else cost = { currency: report.currency, hardCost: report.total.hardCost, totalDevelopmentCost: report.total.totalDevelopmentCost };
+      }
+      const w = r.worstBreach;
+      return {
+        option: r.groupId, label: fit.groupName ?? r.groupId, envelope: fit.envelope, state: fit.state,
+        storeys: fit.storeys, height: fit.height, grossArea: fit.grossArea, footprint: fit.footprint, coveragePct: r.coveragePct,
+        target: fit.target, breachCount: r.breachCount,
+        worstBreach: w === null ? null : { control: w.control, message: w.message, over: w.overMm !== null ? len(w.overMm) : w.overMm2 !== null ? area(w.overMm2) : null, overShare: w.overShare },
+        units, cost, notAvailable, reasons: fit.reasons, fit,
+      };
+    }),
+  };
 }
 
 function planPoints(points: readonly PlanPoint[] | undefined): Vec2[] {

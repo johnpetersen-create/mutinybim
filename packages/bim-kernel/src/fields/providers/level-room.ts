@@ -34,9 +34,11 @@ function levelIndex(model: Elements): ReadonlyMap<string, readonly Level[]> {
 }
 
 function levelNamed(elements: Elements, name: string): Level | null {
-  // Display keeps the historical last match. Measurements need to detect ambiguity.
+  // The exact name first: simplified, "Level -1" reads as "Level 1", and every name without Latin letters or digits as "".
+  // Otherwise display keeps the historical last match. Measurements need to detect ambiguity.
   const index = levelIndex(elements);
-  return index.get(normalizeLevelName(name))?.at(-1) ?? index.get(name)?.at(-1) ?? null;
+  const alike = index.get(normalizeLevelName(name));
+  return alike?.findLast((l) => l.name === name) ?? alike?.at(-1) ?? index.get(name)?.at(-1) ?? null;
 }
 
 /** All candidates for a legacy name or ID, without rescanning the levels for each member. */

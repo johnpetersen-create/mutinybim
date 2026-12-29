@@ -311,7 +311,7 @@ import {
 } from "@permitzip/bim-library";
 export type { DeliverableArtifact, DeliverableEvidence, DeliverableKind, DeliverableMatrix, DeliverableReceipt, DeliverableRequirement,
   DeliverableReview, DeliverableRow, DeliverableScope, DeliverableStatus, DeliverableTarget, DeliverableTemplate, IssuedDeliverableSheetManifest } from "@permitzip/bim-kernel";
-export type { ReviewArrival, ReviewAssignment, ReviewAssignmentEvidence, ReviewAssignmentRow, ReviewAssignmentsReport, ReviewAssignmentState,
+export type { ConfirmedReviewDelegation, ReviewArrival, ReviewAssignment, ReviewAssignmentEvidence, ReviewAssignmentRow, ReviewAssignmentsReport, ReviewAssignmentState,
   ReviewChoice, ReviewHistoryEntry, ReviewHistoryReason, ReviewResponse } from "@permitzip/bim-kernel";
 import {
   mapConstructionActivities as reviewStageLinks,
@@ -946,7 +946,10 @@ export interface DimensionInViewSpec extends DimensionTextSpec {
   readonly to: { readonly x: Measure; readonly y: Measure };
   /** Elements the ends follow when they move (each end: an element and where on it), or null for a free end. */
   readonly refs?: DimOf["refs"];
-  /** How far the dimension line sits from the measured points (on paper). */
+  /**
+   * Paper distance. Positive linear offsets go down for horizontal dimensions and left for vertical ones.
+   * Aligned dimensions (the default) follow the order of the two ends. Negative offsets reverse the side.
+   */
   readonly offset?: Measure;
   readonly kind?: "linear" | "aligned";
   /** Linear only: measure along the page's horizontal or vertical, whichever the line runs (a grid line to a footing's centre or edge, across the grid). Default: horizontal. */
@@ -4011,7 +4014,7 @@ export const documents = {
     ));
   },
 
-  /** Who reviews each deliverable, when each revision reached them and what they answered. Sends nothing and checks no delegate. */
+  /** Who reviews each deliverable, when each revision reached them and what they answered. Sends nothing. Only a host can confirm a delegate. */
   reviewAssignments(ctx: ScriptContext, args: { readonly template: DeliverableTemplate; readonly assignments: readonly ReviewAssignment[];
     readonly deliveries?: DeliverableEvidence; readonly evidence?: ReviewAssignmentEvidence }): ReviewAssignmentsReport {
     return onWorking(ctx, "documents.reviewAssignments", (model) => buildReviewAssignments(

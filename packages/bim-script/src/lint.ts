@@ -4,6 +4,7 @@ import { scriptCodeAtSourceOffsets, scriptDefaultExport, scriptSourceFindings, t
 import { KIT_NAMESPACES, ctxFirstCallWords, ctxFirstKitCalls } from "./kit-ctx";
 import { scriptCommands, searchCommands } from "./reference";
 import { sheetNameWarnings, sheetReadsWarnings } from "./sheet-check";
+import { notOffered } from "./output";
 import { NEXT_STEP, ctxFirstNext, readKindNext, referenceSearch } from "./next-step";
 export { nativeFirstOutputWarnings, nativeFirstSourceWarnings, type NativeFirstWarning, type NativeFirstWarningCode } from "./native-first-check";
 
@@ -173,6 +174,11 @@ export function kitUseWarnings(source: string): ScriptKitWarning[] {
     commands ??= scriptCommands().map((c) => c.type);
     if (commands.includes(type) || seen.has(`edit.${type}`) || commented(line)) continue;
     seen.add(`edit.${type}`);
+    const why = notOffered({ type });
+    if (why) {
+      out.push({ line, rule: "kit", message: `Line ${line}: ${why}` });
+      continue;
+    }
     const near = [...new Set([...searchCommands(type, 4).map((c) => c.type), ...nearNames(type, commands)])].slice(0, 4);
     out.push({ line, rule: "kit", message: `Line ${line} sends ctx.edit a "${type}" command, and there is no such command.${near.length > 0 ? ` Near: ${near.join(", ")}.` : ""} bim_script_reference({ command: "<name>" }) gives one command's fields; ({ search }) finds one.`, next: referenceSearch(type) });
   }

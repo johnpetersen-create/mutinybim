@@ -435,7 +435,7 @@ interface Walker {
   setPaused(paused: boolean): void;
   releaseWalkKeys(): void;
   stepWalk(delta: number): void;
-  lookKey(code: string, down: boolean): boolean;
+  lookKey(code: string, down: boolean, repeat?: boolean): boolean;
 }
 
 function viewer(opts: { mode?: "3d" | "plan"; projection?: "perspective" | "orthographic" } = {}): { viewer: Walker; camera: THREE.PerspectiveCamera; controls: PointZoomControls } {
@@ -498,9 +498,8 @@ describe("ModelViewer3D walking", () => {
     expect(went.length()).toBeLessThan(5.4);
   });
 
-  it.each([["ArrowLeft", 1, 0], ["ArrowRight", -1, 0], ["ArrowUp", 0, 1], ["ArrowDown", 0, -1]])("%s turns the view where the eye stands, and only in a walk", (code, left, up) => {
+  it.each([["ArrowLeft", 1, 0], ["ArrowRight", -1, 0], ["ArrowUp", 0, 1], ["ArrowDown", 0, -1]])("%s turns the view where the eye stands in a walk", (code, left, up) => {
     const { viewer: w, camera, controls } = viewer();
-    expect(w.lookKey(code, true)).toBe(false);
     w.setWalk(true);
     frames(w, controls, 1 / 60);
     const before = aim(camera);
@@ -516,6 +515,37 @@ describe("ModelViewer3D walking", () => {
     const rest = aim(camera);
     frames(w, controls, 0.5);
     expect(aim(camera).angleTo(rest)).toBeLessThan(1e-6);
+  });
+
+  it.each([0, 0.2])("a held orbit arrow stops when another mode takes the camera after %s s", (elapsed) => {
+    const { viewer: w, camera, controls } = viewer();
+    expect(w.lookKey("ArrowLeft", true)).toBe(true);
+    expect(w.lookKey("ArrowLeft", true, true)).toBe(true);
+    frames(w, controls, elapsed);
+    const release = w.claimCameraMode("floor-walk", () => {});
+    const before = aim(camera);
+    expect(w.lookKey("ArrowRight", true)).toBe(false);
+    frames(w, controls, 0.4);
+    expect(aim(camera).angleTo(before)).toBeLessThan(1e-6);
+    release();
+    expect(w.lookKey("ArrowLeft", true, true)).toBe(false);
+    frames(w, controls, 0.4);
+    expect(aim(camera).angleTo(before)).toBeLessThan(1e-6);
+    expect(w.lookKey("ArrowLeft", false)).toBe(false);
+    expect(w.lookKey("ArrowLeft", true)).toBe(true);
+    frames(w, controls, 0.4);
+    expect(aim(camera).angleTo(before)).toBeGreaterThan(0.1);
+  });
+
+  it("without a walk an arrow turns the view about the orbit point, and never a plan", () => {
+    const { viewer: w, camera, controls } = viewer();
+    const [before, orbit, reach] = [aim(camera), target(controls), camera.position.distanceTo(target(controls))];
+    expect(w.lookKey("ArrowLeft", true)).toBe(true);
+    frames(w, controls, 0.4);
+    expect(before.clone().cross(aim(camera)).y).toBeGreaterThan(0.1);
+    expect(target(controls).distanceTo(orbit)).toBeLessThan(1e-9);
+    expect(camera.position.distanceTo(orbit)).toBeCloseTo(reach);
+    expect(viewer({ mode: "plan" }).viewer.lookKey("ArrowLeft", true)).toBe(false);
   });
 
   it("an arrow still held when the walk ends stops turning, and W with an arrow walks a curve", () => {
