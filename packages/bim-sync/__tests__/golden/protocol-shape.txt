@@ -133,6 +133,7 @@ questionsDocumentRefs = questions:document_refs
 questionsForwardPerson = questions:forward_person
 questionsThreads = questions:threads
 recordSchemaVersion = schema:record_version
+routingAnySlope = routing:any_slope
 routingConnectInto = routing:connect_into
 routingConnectIntoPoints = routing:connect_into_points
 routingDragGrade = routing:drag_grade
@@ -352,6 +353,7 @@ questions:custody
 questions:document_refs
 questions:forward_person
 questions:threads
+routing:any_slope
 routing:connect_into
 routing:connect_into_points
 routing:drag_grade
@@ -558,6 +560,7 @@ questions:custody
 questions:document_refs
 questions:forward_person
 questions:threads
+routing:any_slope
 routing:connect_into
 routing:connect_into_points
 routing:drag_grade

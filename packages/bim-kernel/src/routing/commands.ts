@@ -49,7 +49,7 @@ import { pipeBranchForAngle } from "./pipe/families";
 import { branchOrientation, isPitchedOrLevel, isPumpedEndpoint, isPumpedSegment, slopeMeets, turnOrientation } from "./pipe/gravity";
 import { resolveSegmentFlowSign } from "./flow-direction";
 import { shortestStraightMm } from "./pipe/geometry";
-import { FITTING_SLOTS, ROUTING_PIPE_HEADINGS_FEATURE, ROUTING_PROFILE_FEATURE, RUN_DOMAINS, runSizeSchema, type FittingSlot, type MepSystem, type PortRef, type RunDomain, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize } from "./types";
+import { AIR_RUN_DOMAIN, FITTING_SLOTS, ROUTING_ANY_SLOPE_FEATURE, ROUTING_PIPE_HEADINGS_FEATURE, ROUTING_PROFILE_FEATURE, RUN_DOMAINS, runSizeSchema, type FittingSlot, type MepSystem, type PortRef, type RunDomain, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize } from "./types";
 import { runInsulationSchema, insulationIssue, type RunInsulation } from "./run-insulation";
 import { branchStation, straightVerticalJoin } from "./route-alignment";
 import { allowsTurnAtStart, heightIfLeftOut, withRouteHeight } from "./route-height";
@@ -121,7 +121,7 @@ export const routingCommandSchemas = [
       /** The elbow at this point's turn (or the two at a rise or drop here), over `fittings` and the system's choice: a short elbow into a drop, the drawn ones elsewhere. */
       fitting: fittingChoiceSchema.optional(),
     })).max(200),
-    /** How a height change along the run is made: straight up or down (two 90° elbows) or a slope at 45°, 60° or 22½° (two elbows of that angle; pipe only at angles its elbows are made for). */
+    /** How a height change along the run is made: straight up or down (two 90° elbows) or a slope at 45°, 60° or 22½° (two elbows of that angle; pipe only at angles its elbows are made for). "vertices": every point gives its height, and an air run takes any slope at least half a degree off level or upright (others: `OFFSET_SLOPES`). */
     riseStyle: z.enum(["vertical", "45", "60", "22.5", "vertices"]).optional(),
     from: routeEndpointSchema.optional(),
     to: routeEndpointSchema.optional(),
@@ -343,7 +343,7 @@ class RouteBuilder {
           return { kind: "run_branch", ref: null, position: at.branch, outward: at.outward, size: null, label: name, branch: { host, s, side: 1, dir }, ...(host.partition ? { zone: host.partition.zone } : {}) };
         }
         const pitched = host.domain === "pipe" && isPitchedOrLevel(host);
-        if (Math.abs(host.start.z - host.end.z) > this.tol && !pitched) refuse("unsupported_geometry", `Branches leave level runs only; ${name} is vertical`, [host.id]);
+        if (Math.abs(host.start.z - host.end.z) > this.tol && !pitched) refuse("unsupported_geometry", `Branches leave level or upright runs only; ${name} slopes`, [host.id]);
         const s = branchStation(host.start, axis, onTrunk);
         if (ep.face) {
           const word = ep.face === "top" ? "top" : "bottom";
@@ -662,13 +662,34 @@ function shortLegLengths(actualMm: number, minimumMm: number, units: UnitSystem)
   return { actual: fine === fineLengthText(minimumMm, units) ? `just under ${minimum}` : fine, minimum };
 }
 
-function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pipeAngles?: readonly number[], riseSlopes?: readonly number[], units: UnitSystem = DEFAULT_UNIT_SYSTEM, workFrameDeg = 0, joinedDeg: readonly number[] = [], arbitraryHeading = false): LegIssue | null {
+/** The least an air run drawn through explicit vertices leans off level or upright. Under it a height or a point is off by mistake. 1/8 in. per foot is 0.6°. */
+const MIN_LEAN_DEG = 0.5;
+
+/** Why an air run's leg between explicit vertices can't take the slope they give it: nearly level or upright, or a connected app that doesn't take any slope yet. */
+function leanIssue(i: number, v: RunPoint): string | null {
+  const slope = (Math.atan2(Math.abs(v.z), Math.hypot(v.x, v.y)) * 180) / Math.PI;
+  const lean = Math.min(slope, 90 - slope);
+  // The vertices are kept to 0.001 mm, so a leg drawn at the limit can read a hair under it.
+  if (lean < MIN_LEAN_DEG - 1e-3) {
+    const off = lean < 0.01 ? "under 0.01°" : `${Math.floor(lean * 100 + 0.02) / 100}°`;
+    return slope < 45
+      ? `Leg ${i + 1} is ${off} off level; draw it level or at least half a degree off. Check the heights of its points`
+      : `Leg ${i + 1} is ${off} off upright; draw it straight up and down or at least half a degree off. Check where its points are in plan`;
+  }
+  if (isSlope45(v) || isSlopeAt(v, OFFSET_SLOPES) || peerReads(ROUTING_ANY_SLOPE_FEATURE)) return null;
+  return `Leg ${i + 1} slopes at ${Math.round(slope * 10) / 10}°, and the model server or a connected app can't take a run at that slope yet. Update it, or draw the leg level, upright or at ${turnAnglesWords(OFFSET_SLOPES)}`;
+}
+
+/** `riseSlopes: "any"`: an air run through explicit vertices, whose elbows are made to any angle. */
+function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pipeAngles?: readonly number[], riseSlopes?: readonly number[] | "any", units: UnitSystem = DEFAULT_UNIT_SYSTEM, workFrameDeg = 0, joinedDeg: readonly number[] = [], arbitraryHeading = false): LegIssue | null {
   const geometry = (message: string): LegIssue => ({ code: "unsupported_geometry", message });
   // Pipe may be pitched off level up to MAX_PITCH_IN_PER_FT (a sloped drain).
   const flat = Math.abs(v.z) < 0.01 || (pipe && Math.abs(v.z) <= (Math.hypot(v.x, v.y) * MAX_PITCH_IN_PER_FT) / 12 + 0.01);
   const plumb = isPlumbLeg(v);
-  const slopes = riseSlopes ?? (pipe && pipeAngles ? pipeAngles.filter((a) => a < 90) : [45]);
-  if (!flat && !plumb && !isSlope45(v) && !isSlopeAt(v, slopes)) {
+  const leanWhy = riseSlopes === "any" && !flat && !plumb ? leanIssue(i, v) : null;
+  if (leanWhy) return geometry(leanWhy);
+  const slopes = riseSlopes === "any" ? OFFSET_SLOPES : riseSlopes ?? (pipe && pipeAngles ? pipeAngles.filter((a) => a < 90) : [45]);
+  if (riseSlopes !== "any" && !flat && !plumb && !isSlope45(v) && !isSlopeAt(v, slopes)) {
     const at = `at a ${turnAnglesWords(slopes.length > 0 ? slopes : [45])} slope`;
     if (Math.abs(v.z) < 25.4) return geometry(`Leg ${i + 1} is ${fineLengthText(Math.abs(v.z), units)} off level, so it reads as a slope; legs run level, straight up and down, or ${at}. Check the heights of the endpoints and any intermediate points`);
     return geometry(`Leg ${i + 1} climbs at an angle; legs run level, straight up and down, or ${at}`);
@@ -867,7 +888,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     if (!from || !to) continue;
     const v = sub3(to, from);
     // Small pipe may be shorter than the model's setting (`shortestStraightMm`); its fittings' take-outs are checked once they are chosen.
-    const issue = legIssue(i, v, shortestStraightMm(model.settings, cmd.size), pipe, pipeAngles, riseSlopes, unitSystemOf(model), workDeg, joinedDeg, freeHeading);
+    const issue = legIssue(i, v, shortestStraightMm(model.settings, cmd.size), pipe, pipeAngles, cmd.riseStyle === "vertices" && cmd.domain === AIR_RUN_DOMAIN ? "any" : riseSlopes, unitSystemOf(model), workDeg, joinedDeg, freeHeading);
     if (issue) {
       // A leg turning out of an up- or down-facing connector: say how deep the turn needs, not just this leg.
       const at = i === 0 ? start : i + 2 === pts.length ? end : null;
