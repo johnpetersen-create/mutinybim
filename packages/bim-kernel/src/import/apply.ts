@@ -4,6 +4,8 @@ import { KernelError, TrackedReader } from "../model";
 import { stampNewElements } from "../organization/rules";
 import { MESH_FILE_KIND } from "../part-model/mesh-file";
 import { draftElements } from "../store";
+import { carryRevision } from "../revision-carry";
+import { hasKeptSets } from "./kept-sets";
 import type { BimElement, ElementId, ModelState } from "../types";
 import { landingRecord, restoreRunEnds } from "./extension-origins";
 import { provenanceOf } from "./source-of";
@@ -68,7 +70,23 @@ export function landImportChunk(model: ModelState, records: readonly BimElement[
     touched.push(r.id);
   }
   if (touched.length === 0) return { ok: false, error: { code: "invalid_value", message: "Nothing to import in this part of the model. Nothing changed.", elementIds: [] } };
-  return finish(reader, working, touched, [], () => []);
+  const result = finish(reader, working, touched, [], () => []);
+  if (!result.ok) return result;
+  // The plan starts runs at zero. Only after the whole joined group lands do we know
+  // what each run carries. Keep that baseline apart from its shape and source values.
+  const landed = result.model.elements;
+  let stamped: Record<string, BimElement> | undefined;
+  const runs: ElementId[] = [];
+  for (const id of touched) {
+    const el = landed[id];
+    if (el?.kind !== "run_segment" || !el.provenance || !hasKeptSets(el)) continue;
+    stamped ??= draftElements(landed);
+    stamped[id] = { ...el, provenance: { ...el.provenance, ifcFlowAtImport: el.flow } };
+    runs.push(id);
+  }
+  if (!stamped) return result;
+  carryRevision(landed, stamped, runs);
+  return { ...result, model: { ...result.model, elements: stamped } };
 }
 
 /** Whether a record is joined to anything: the common case is that it isn't, and this allocates nothing to say so. */

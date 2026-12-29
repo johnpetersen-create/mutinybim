@@ -18899,6 +18899,8 @@ export interface IfcKeptSetsRead {
   readonly elementId: string; readonly ifcGlobalId: string | null;
   /** False once the element was edited after import or had a door or window added or taken out: an IFC export then leaves out its kept quantity sets and the sizes in its property sets. */
   readonly quantitiesCurrent: boolean; readonly sets: readonly IfcKeptSet[];
+  /** Source-only warning if a run's flow changed or its flow at import is unknown. Otherwise null. */
+  readonly flowWarning: string | null;
 }
 /** A part whose shape is a mesh kept from its IFC file, as ifc.mesh reads it. Box, volume (mm³) and surface (mm²) in the part's own frame, millimetres. */
 export interface IfcMeshRead {

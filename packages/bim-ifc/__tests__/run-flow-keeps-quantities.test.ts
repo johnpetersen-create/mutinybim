@@ -27,7 +27,8 @@ const file = ({ served = false, plain = false } = {}): string => {
   else t.pset("Mechanical", ducts.map((d) => d.id), { "System Classification": "Supply Air", "System Name": "Supply 1" });
   if (!plain) ducts.forEach((d, i) => {
     const reach = t.add("IFCQUANTITYLENGTH", "'Reach',$,$,3000.,$");
-    t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${d.id}),#${t.add("IFCELEMENTQUANTITY", `${t.guid()},$,'Survey_${i + 1}',$,$,(#${reach})`)}`);
+    const speed = t.add("IFCQUANTITYNUMBER", "'VelocityMetresPerSecond',$,$,4.5,$");
+    t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${d.id}),#${t.add("IFCELEMENTQUANTITY", `${t.guid()},$,'Survey_${i + 1}',$,$,(#${reach},#${speed})`)}`);
   });
   const end = ducts[0]?.ports[1];
   if (served && end !== undefined) {
@@ -47,8 +48,9 @@ const duct = (m: ModelState): RunSegment => {
   if (!first) throw new Error("no duct");
   return first;
 };
+const exported = (m: ModelState) => exportIfc({ model: m, project: { id: "p", name: "p" }, timeStamp: "2026-12-28T00:00:00Z" });
 const written = (m: ModelState): readonly string[] => {
-  const { text } = exportIfc({ model: m, project: { id: "p", name: "p" }, timeStamp: "2026-12-28T00:00:00Z" });
+  const { text } = exported(m);
   return ["Survey_1", "Survey_2"].filter((set) => text.includes(`'${set}'`));
 };
 const BOTH = ["Survey_1", "Survey_2"];
@@ -65,13 +67,29 @@ describe("a load put on an imported duct", () => {
     const loaded = run(model, load(model));
     expect(duct(loaded)).toEqual({ ...duct(model), flow: 150, version: expect.anything(), authoredRev: expect.anything() });
     expect(written(loaded)).toEqual(BOTH);
+    const { text, report } = exported(loaded);
+    expect(text.match(/IFCQUANTITYNUMBER\('VelocityMetresPerSecond',\$,\$,4\.5,/g)).toHaveLength(2);
+    expect(report.warnings.filter((w) => w.includes("source only"))).toEqual([expect.stringContaining(duct(loaded).id)]);
     expect(keptSetsCurrent(duct(loaded), loaded.elements)).toBe(true);
 
     const id = duct(loaded).id;
-    const script = defineScript({ kind: "layout", reads: { ids: [id] }, parameters: {}, run: (ctx) => ctx.report("current", ifc.keptSets(ctx, id).quantitiesCurrent) });
+    const script = defineScript({ kind: "layout", reads: { ids: [id] }, parameters: {}, run: (ctx) => {
+      const { quantitiesCurrent, flowWarning } = ifc.keptSets(ctx, id);
+      ctx.report("current", { quantitiesCurrent, flowWarning });
+    } });
     const out = await runScript(script, { slice: sliceModel(loaded, script.manifest.reads, [], []), values: {}, scriptHash: "sha256:flow" });
     if (out.kind !== "edits") throw new Error(JSON.stringify(out));
-    expect(out.report?.map((r) => r.value)).toEqual([true]);
+    expect(out.report?.map((r) => r.value)).toEqual([{ quantitiesCurrent: true, flowWarning: expect.stringContaining("source only") }]);
+  });
+
+  it("does not guess a zero baseline for an older import and still recognises its original file", () => {
+    const text = file();
+    const { model } = importInto(hostModel(), text);
+    const d = duct(model);
+    const { ifcFlowAtImport: _old, ...provenance } = d.provenance ?? {};
+    const legacy = { ...model, elements: { ...model.elements, [d.id]: { ...d, provenance } } };
+    expect(exported(legacy).report.warnings).toContainEqual(expect.stringContaining("flow at import is unknown"));
+    expect(exportIfcOntoBase({ model: legacy, base: bytesOfText(text) }).report.warnings).toContainEqual(expect.stringContaining("source only"));
   });
 
   it.each(Object.entries(EDITS))("hides no real edit: %s before or after", (_name, edit) => {
@@ -139,6 +157,8 @@ describe("marks and records made before flows were left out", () => {
 it("ducts that land with a load beyond them fit their marks at once", () => {
   const { model } = importInto(hostModel(), file({ served: true }));
   expect(duct(model).flow).toBeGreaterThan(200);
+  expect(duct(model).provenance?.ifcFlowAtImport).toBe(duct(model).flow);
+  expect(exported(model).report.warnings).not.toContainEqual(expect.stringContaining("source only"));
   expect(keptSetsCurrent(duct(model), model.elements)).toBe(true);
   expect(written(model)).toEqual(BOTH);
 });

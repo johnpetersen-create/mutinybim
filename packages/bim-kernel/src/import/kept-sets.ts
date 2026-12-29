@@ -215,6 +215,15 @@ export function hasKeptSets(el: BimElement | undefined): boolean {
   return !!el && String(el.kind) !== IFC_SET_KIND && storedEntries(el).length > 0;
 }
 
+/** A geometry stamp cannot certify a vendor's flow-dependent measurements. Keep their names and values intact. */
+export function keptFlowWarning(el: BimElement): string | null {
+  if (el.kind !== "run_segment" || !hasKeptSets(el)) return null;
+  const original = el.provenance?.ifcFlowAtImport;
+  if (original === el.flow) return null;
+  const why = original === undefined ? "The flow at import is unknown" : "The flow has changed since import";
+  return `${why}. Treat any flow, velocity or pressure drop in the kept IFC sets as source only. Recalculate these values for the current loads.`;
+}
+
 /** The `ifc_set` records an element names. */
 export function sharedKeptSetIds(el: BimElement | undefined): readonly ElementId[] {
   return storedEntries(el).flatMap((e) => (isRef(e) ? [e.shared as ElementId] : []));
