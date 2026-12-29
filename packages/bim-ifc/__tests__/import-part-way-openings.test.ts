@@ -2,8 +2,9 @@
  * @jest-environment node
  *
  * An opening that stops part way through its wall (a niche, a recessed cabinet, a pocket), or one the file calls a
- * recess, comes in as a recess in that face of the wall when it is a box square to it. When any of a wall's cuts can't
- * be held as the file has it, the whole wall stays linked and says why, never drawn without it. Made-up files only.
+ * recess, comes in as a recess in that face of the wall when it is a box square to it. When a cut can't be held as the
+ * file has it, a small one is left out with a note, as before, and a larger one keeps the whole wall linked with the
+ * reason, never drawn without it. Made-up files only.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { executeCommand, landImport, landImportChunk, importRefusals, measureElement, planIfcImport, validateModel, wallCutsOf, withUpgradePolicy, WALLS_CUTS_FEATURE, type ModelState, type Wall } from "@permitzip/bim-kernel";
@@ -134,7 +135,8 @@ describe("its id", () => {
   it("is the opening's GlobalId, the same on every import and in any order", () => {
     const first = imported(wallFile(two)).wall, turned = imported(wallFile([...two].reverse())).wall;
     expect(Object.keys(byId(first)).sort()).toEqual(guids.map((g) => g.replace("$", "-")));
-    expect(byId(turned)).toEqual(byId(first));
+    expect(Object.keys(byId(first))).toHaveLength(2);
+    expect(turned).toEqual(first);
     expect(imported(wallFile(two)).wall?.cuts).toEqual(first?.cuts);
   });
 
@@ -150,8 +152,11 @@ describe("its id", () => {
     expect((gone.model.elements[wall!.id] as Wall).cuts).toHaveLength(1);
   });
 
-  it("two with one GlobalId can't be told apart: linked", () => {
-    expect(imported(wallFile(two.map((c) => ({ ...c, guid: guids[0] })))).linked).toEqual([expect.stringContaining("no GlobalId of its own")]);
+  it("two with one GlobalId can't be told apart: neither is a recess, whichever comes first", () => {
+    const same = (cuts: readonly Cut[]) => [cuts, [...cuts].reverse()].map((list) => imported(wallFile(list.map((c) => ({ ...c, guid: guids[0] })))));
+    for (const { linked } of same(two)) expect(linked).toEqual([expect.stringContaining("2 openings with nothing in them (it has no GlobalId of its own)")]);
+    const little = { bottom: 1000, top: 1060, y0: 60, y1: 100 };
+    for (const { linked, wall } of same([{ ...little, from: 1000, to: 1060 }, { ...little, from: 2000, to: 2070 }])) expect([linked, wall?.cuts]).toEqual([[], undefined]);
   });
 });
 
@@ -162,9 +167,9 @@ describe("the whole wall stays linked, with the reason, when a cut can't be held
     ["under 5 mm deep", [{ ...big, from: 0, to: 6000, bottom: 0, top: 2800, y0: 95.2, y1: 100 }], /./],
     ["inside the wall, reaching neither face", [{ ...big, y0: -50, y1: 50 }], /reaches neither face/],
     ["right through, though the file calls it a recess", [{ ...big, y0: -200, y1: 200, recess: true }], /1 recess \(the file calls it a recess, but it goes right through the wall\)/],
-    ["over another on the same face", [{ ...big, y0: 40, y1: 100 }, { ...big, from: 2900, to: 3500, y0: 60, y1: 100 }], /two recesses in it overlap/],
+    ["over another on the same face", [{ ...big, y0: 40, y1: 100 }, { ...big, from: 2900, to: 3500, y0: 60, y1: 100 }], /2 openings with nothing in them \(it overlaps another recess on the same face/],
     ["over an opening right through", [{ ...big, y0: 40, y1: 100 }, { ...big, from: 2900, to: 3500, y0: -200, y1: 200 }], /overlaps a door, a window or another opening/],
-    ["back to back with almost nothing between", [{ ...big, y0: 2, y1: 100 }, { ...big, y0: -100, y1: -1 }], /almost no wall between them/],
+    ["back to back with almost nothing between", [{ ...big, y0: 2, y1: 100 }, { ...big, y0: -100, y1: -1 }], /almost no wall between it and a recess in the other face/],
     ["one good and one bad", [NICHE, { ...big, from: 3500, to: 5000, y0: -50, y1: 50 }], /reaches neither face/],
   ])("%s", (_what, cuts, why) => {
     const { linked, walls, notes } = imported(wallFile(cuts));
@@ -172,6 +177,13 @@ describe("the whole wall stays linked, with the reason, when a cut can't be held
     expect(walls).toEqual([]);
     expect(linked).toEqual([expect.stringMatching(why)]);
     expect(notes.filter((n) => n.includes("recess"))).toEqual([]);
+  });
+
+  it("gives two reasons in the same words, whichever the file lists first", () => {
+    const pair = [{ ...big, y0: -50, y1: 50 }, { ...big, from: 4000, to: 5000, y0: -95.2, y1: 100 }];
+    const [first, turned] = [pair, [...pair].reverse()].map((cuts) => imported(wallFile(cuts)).linked);
+    expect(first).toEqual([expect.stringMatching(/neither face; it leaves under/)]);
+    expect(turned).toEqual(first);
   });
 
   it("names a limit in the model's own units", () => {
@@ -196,7 +208,7 @@ describe("the whole wall stays linked, with the reason, when a cut can't be held
   it("over a door", () => {
     const { linked, walls } = imported(wallFile([{ ...NICHE, from: 1200, to: 1700 }], { door: { at: 2000, width: 900 } }));
     expect(walls).toEqual([]);
-    expect(linked.sort()).toEqual(["a recess in it overlaps a door, a window or another opening in it, and a wall here keeps them apart", "the wall it is in stays on the linked model"]);
+    expect(linked.sort()).toEqual([expect.stringContaining("(it overlaps a door, a window or another opening, and a wall here keeps them apart)"), "the wall it is in stays on the linked model"]);
     // Beside it, touching, is fine.
     expect(imported(wallFile([{ ...NICHE, from: 1200, to: 1550 }], { door: { at: 2000, width: 900 } })).linked).toEqual([]);
   });
@@ -221,10 +233,54 @@ describe("the whole wall stays linked, with the reason, when a cut can't be held
     expect(shapes(at(4000, 5900).wall)).toEqual([{ face: "left", fromMm: 4000, toMm: 5900, bottomMm: 0, topMm: 2500, depthMm: 60 }]);
   });
 
+  it.each([
+    ["mitred at its end", [[0, -100], [6000, -100], [6200, 100], [0, 100]], [6080, 6400], [6080, 6190]],
+    ["mitred at its start", [[0, -100], [6200, -100], [6200, 100], [-200, 100]], [-400, -80], [-190, -80]],
+    ["stepped at its end", [[0, -100], [6000, -100], [6000, 0], [6200, 0], [6200, 100], [0, 100]], [6080, 6400], [6080, 6190]],
+  ] as const)("one that starts inside the angled part of a wall %s, whether it runs out past the end or not", (_what, outline, out, within) => {
+    const body = (t: IfcText) => t.body([t.extrude(t.polygon(outline.map(([x, y]) => [x, y])), H)]);
+    for (const [from, to] of [out, within]) {
+      const big = imported(wallFile([{ from, to, bottom: 0, top: 2500, y0: 40, y1: 100 }], { body }));
+      expect(big.linked).toEqual([expect.stringContaining("(it only cuts the wall's angled or stepped end)")]);
+      const small = imported(wallFile([{ from, to, bottom: 1000, top: 1200, y0: 40, y1: 100 }], { body }));
+      expect([small.linked, small.wall?.cuts]).toEqual([[], undefined]);
+      expect(small.notes.filter((n) => n.includes("came in without the file's 1 opening"))).toHaveLength(1);
+    }
+  });
+
   it("more than a wall takes", () => {
-    const many = (n: number) => wallFile(Array.from({ length: n }, (_, i) => ({ from: 50 + i * 80, to: 100 + i * 80, bottom: 1000, top: 1100, y0: 50, y1: 100 })));
+    const many = (n: number) => wallFile(Array.from({ length: n }, (_, i) => ({ from: 50 + i * 80, to: 100 + i * 80, bottom: 1000, top: 1500, y0: 50, y1: 100 })));
     expect(imported(many(64)).wall?.cuts).toHaveLength(64);
-    expect(imported(many(65)).linked).toEqual([expect.stringContaining("too many")]);
+    expect(imported(many(65)).linked).toEqual([expect.stringContaining("more than 64 recesses")]);
+  });
+});
+
+describe("a small cut that can't be held is left out with a note, and the wall comes in", () => {
+  const small = { bottom: 1000, top: 1060 };
+  const curtain = (t: IfcText, wall: number) => t.pset("MutinyBIM_Architecture", [wall], { WallFunction: "CURTAIN" });
+  it.each<[string, readonly Cut[], Extra, number, number]>([
+    ["running 25 into a door's hole", [{ ...small, from: 1515, to: 1575, y0: 60, y1: 100 }], { door: { at: 2000, width: 900 } }, 1, 0],
+    ["two back to back with 4 between them", [{ from: 1000, to: 1080, bottom: 1000, top: 1100, y0: 2, y1: 100 }, { from: 1000, to: 1080, bottom: 1000, top: 1100, y0: -100, y1: -2 }], {}, 2, 0],
+    ["two that overlap on one face", [{ ...small, from: 1000, to: 1060, y0: 60, y1: 100 }, { ...small, from: 1030, to: 1090, y0: 50, y1: 100 }], {}, 2, 0],
+    ["in a curtain wall", [{ ...small, from: 1000, to: 1060, y0: 60, y1: 100 }], { more: curtain }, 1, 0],
+    ["with a pipe hole through its back", [{ ...small, from: 1000, to: 1060, y0: 60, y1: 100 }, { from: 1015, to: 1045, bottom: 1015, top: 1045, y0: -150, y1: 150 }], {}, 1, 0],
+    ["65 of them", Array.from({ length: 65 }, (_, i) => ({ ...small, from: 50 + i * 80, to: 100 + i * 80, y0: 60, y1: 100 })), {}, 65, 0],
+    ["beside a large niche that is held", [NICHE, { ...small, from: 3515, to: 3575, y0: 60, y1: 100 }], { door: { at: 4000, width: 900 } }, 1, 1],
+  ])("%s", (_what, cuts, extra, left, held) => {
+    const named = cuts.map((c, i) => ({ ...c, guid: `${i}ZZ`.padStart(22, "0") }));
+    const { linked, wall, notes, model } = imported(wallFile(named, extra));
+    expect(linked).toEqual([]);
+    expect(wall?.cuts ?? []).toHaveLength(held);
+    expect(notes).toContainEqual(expect.stringContaining(`came in without the file's ${left} opening${left === 1 ? "" : "s"} with nothing in`));
+    expect(Object.values(model.elements).filter((e) => e.kind === "opening" && e.openingType === "door")).toHaveLength(extra.door ? 1 : 0);
+    // The file's order makes no difference.
+    const turned = imported(wallFile([...named].reverse(), extra));
+    expect([turned.linked, turned.wall?.cuts]).toEqual([linked, wall?.cuts]);
+  });
+
+  it("a large one in the same place still keeps the wall linked, whichever comes first", () => {
+    const pair = [NICHE, { ...small, from: 1650, to: 1750, y0: 60, y1: 100 }];
+    for (const cuts of [pair, [...pair].reverse()]) expect(imported(wallFile(cuts)).linked).toEqual([expect.stringContaining("overlaps another recess on the same face")]);
   });
 });
 
@@ -233,7 +289,7 @@ describe("a curtain wall is drawn whole, whatever recess it has", () => {
   it("so it stays linked; an exterior wall comes in with its recess", () => {
     const curtain = imported(function_("CURTAIN"));
     expect(curtain.walls).toEqual([]);
-    expect(curtain.linked).toEqual(["it is a glazed or curtain wall with a recess in it, and a wall here has recesses only when it is solid"]);
+    expect(curtain.linked).toEqual([expect.stringContaining("(a glazed or curtain wall has no recesses here)")]);
     expect(curtain.notes.filter((n) => n.includes("came in as"))).toEqual([]);
     expect(shapes(imported(function_("EXTERIOR")).wall)).toHaveLength(1);
   });

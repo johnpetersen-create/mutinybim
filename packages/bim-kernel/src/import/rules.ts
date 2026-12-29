@@ -42,7 +42,7 @@ import { PLACEMENT_MAX_OFFSET_MM } from "../placement/geometric";
 import { profileAreaMm2 } from "../placement/geometric-math";
 import { wallBaseAtMm } from "../placement/surface-bind";
 import { recessProblems } from "../hosting/recess-problems";
-import { RECESS_MIN_DEPTH_MM, RECESS_MIN_WALL_MM, wallCutsOf } from "../hosting/wall-cuts";
+import { RECESS_MIN_DEPTH_MM, RECESS_MIN_WALL_MM, WALL_CUTS_MAX, wallCutsOf } from "../hosting/wall-cuts";
 import { areaHolesProblem, areaRingsProblem } from "../placement/area-holes";
 import { elementClass } from "../categories/element";
 import { KERNEL_LINK_IMPORT_RULES } from "./links";
@@ -205,7 +205,7 @@ function featuresNotHeld(p: ImportProduct, axis: PlanAxis, trimmedVolume?: numbe
   // `because`: with why each opening or recess isn't one the wall can hold, when that is known.
   const listOf = (because: boolean) => {
     const said = (kind: keyof WhyNotHeld, text: string | null) => {
-      const why = [...new Set(whyNot[kind])];
+      const why = [...new Set(whyNot[kind])].sort();
       return text && because && why.length > 0 ? `${text} (${why.join("; ")})` : text;
     };
     const parts = [
@@ -383,7 +383,7 @@ function straightWallFrom(p: ImportProduct, ctx: ImportRuleContext, level: Level
     const unheld = featuresNotHeld(p, axis, (face ?? 0) * axis.thickness, held.rest, held.why);
     if (unheld && "reason" in unheld) return fail(unheld.reason);
     if (unheld) ctx.note(unheld.note);
-    if (missed > 0) ctx.note(`${nameOf(p)}: ${missed === 1 ? "1 opening the file gives it doesn't touch it and was" : `${missed} openings the file gives it don't touch it and were`} left out`);
+    if (missed > 0) ctx.note(`${nameOf(p)}: ${missed === 1 ? "1 opening the file gives it is outside the wall as it comes in, and was" : `${missed} openings the file gives it are outside the wall as it comes in, and were`} left out`);
   }
   rememberWall(ctx.joinedTo, p.sourceId, { level, ...(piece.angled ? { angled: { label: nameOf(p), footprint: piece.outline, ...(piece.stepped ? { stepped: true } : {}) } } : {}) });
   return { ok: true, records: [record], ...(hosted.length > 0 ? { hosted } : {}) };
@@ -407,12 +407,14 @@ export const EMPTY_OPENING_WHOLE_LENGTH = "an opening with nothing in it runs th
 
 export const EMPTY_OPENINGS_OVERLAP = "an opening with nothing in it overlaps another opening in it, and a wall here keeps its openings apart";
 
-/** Why a wall stays linked when its recesses can't all be cut as the file has them. */
-export const RECESS_OVER_OPENING = "a recess in it overlaps a door, a window or another opening in it, and a wall here keeps them apart";
-export const RECESSES_OVERLAP = "two recesses in it overlap on the same face, and a wall here keeps them apart";
+/** Why a recess that fits the wall by itself can't be cut into it: what is in its way, or what the wall is. */
+const RECESS_OVER_OPENING = "it overlaps a door, a window or another opening, and a wall here keeps them apart";
+const RECESSES_OVERLAP = "it overlaps another recess on the same face, and a wall here keeps them apart";
+const RECESSES_BACK_TO_BACK = "it leaves almost no wall between it and a recess in the other face";
+const RECESSES_TOO_MANY = `the wall has more than ${WALL_CUTS_MAX} recesses, the most a wall here takes`;
 /** A framed wall (glazed, or a curtain wall) has no solid to cut: the model draws it whole. */
-export const RECESS_IN_GLASS = "it is a glazed or curtain wall with a recess in it, and a wall here has recesses only when it is solid";
-export const RECESSES_NOT_CUT = "its recesses can't all be cut into it: they leave almost no wall between them, or there are too many";
+const RECESS_IN_GLASS = "a glazed or curtain wall has no recesses here";
+const RECESS_NOT_CUT = "it can't be cut into the wall as the file has it";
 /** What a cut's id may be (`set_wall_cut`), so a person can change or remove the recess afterwards. */
 const CUT_ID = /^[A-Za-z0-9_.-]{1,40}$/;
 
@@ -427,18 +429,22 @@ const PLAIN_OPENING_SILL_MM = 900;
  * on its bounding box in the wall's frame within 1 mm, all eight there, as a door's hole is read), across the whole
  * thickness. What it cuts past the wall's ends, top or foot takes nothing from the wall, so the opening is that box
  * clipped to the wall: exact. A box that doesn't touch the wall (some files give a wall the holes of the walls beside
- * it) takes nothing from it and is only counted (`missed`). The rest (`rest`, each with `why` it isn't one) are left to
+ * it, or it cuts only a board that runs past the rest) takes nothing from it and is only counted (`missed`). The rest (`rest`, each with `why` it isn't one) are left to
  * `featuresNotHeld`. A wall
  * whose top or foot isn't level brings none in. Two holes that would overlap, these or a door's or a window's, keep
  * the wall linked (`reason`), as `create_hosted` refuses them.
  *
  * A recess is the same box, reaching one face and stopping short of the other, clipped the same way. It keeps its
- * GlobalId as its id, so every import of the file gives the same one. What it may not overlap is `recessProblems`' to say.
+ * GlobalId as its id, so every import of the file gives the same one. One the wall can't hold (`recessesThatFit`) is in
+ * `rest` too: a small one is left out with a note, a larger one keeps the wall linked.
  */
 function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Level, wall: Wall, body: CutBody, outline: readonly Vec2[]): { openings: Opening[]; cuts: WallRecess[]; rest: ImportFeature[]; why: WhyNotHeld; missed: number } | { reason: string } {
   const openings: Opening[] = [];
   const rest: ImportFeature[] = [];
-  const cuts: WallRecess[] = [];
+  const recesses: FileRecess[] = [];
+  // Two openings with one GlobalId can't be told apart, whichever the file lists first.
+  const seen = new Set<string>(), shared = new Set<string>();
+  for (const { sourceId } of p.features ?? []) if (sourceId) (seen.has(sourceId) ? shared : seen).add(sourceId);
   const why: { empty: string[]; recess: string[] } = { empty: [], recess: [] };
   const leave = (f: ImportFeature, because: string) => {
     rest.push(f);
@@ -477,9 +483,9 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
     if (!right && !left) { leave(f, EMPTY_INSIDE); continue; }
     if (!right || !left) {
       const cut = recessCut(f.sourceId, box, left ? "left" : "right", wall, reach, ends, ctx.units);
-      if (typeof cut === "string" || cuts.some((c) => c.id === cut.id)) leave(f, typeof cut === "string" ? cut : EMPTY_NO_ID);
+      if (typeof cut === "string" || shared.has(f.sourceId)) leave(f, typeof cut === "string" ? cut : EMPTY_NO_ID);
       else if (ctx.wallCutsBlocked) leave(f, ctx.wallCutsBlocked);
-      else cuts.push(cut);
+      else recesses.push({ cut, from: f });
       continue;
     }
     if (f.kind === "recess") { leave(f, RECESS_THROUGH); continue; }
@@ -515,7 +521,7 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
       ...(sill !== PLAIN_OPENING_SILL_MM ? { values: { [OPENING_SILL_KEY]: sill } } : {}),
     });
   }
-  if (openings.length === 0 && cuts.length === 0) return { openings, cuts, rest, why, missed };
+  if (openings.length === 0 && recesses.length === 0) return { openings, cuts: [], rest, why, missed };
   // The holes the file cuts for its doors and windows, and their bodies, above the wall's base.
   const others: { a: number; b: number; lo: number; hi: number }[] = [];
   for (const o of ctx.openingsIn?.(p) ?? []) {
@@ -530,20 +536,53 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
   for (const [i, h] of holes.entries()) {
     if (holes.some((o, j) => j > i && meet(h, o)) || others.some((o) => meet(h, o))) return { reason: EMPTY_OPENINGS_OVERLAP };
   }
-  if (cuts.length === 0) return { openings, cuts, rest, why, missed };
-  // The wall as it would stand, with every hole the file cuts in it, checked as the model checks a recess it already has.
-  const standing: Record<string, BimElement> = { [wall.id]: { ...wall, cuts } };
+  // Every hole the file cuts in the wall, as the model holds one.
+  const cutThrough: Record<string, BimElement> = {};
   for (const [i, h] of [...holes, ...others].entries()) {
     const id = asElementId(`${wall.id}.hole-${i}`);
-    standing[id] = {
+    cutThrough[id] = {
       id, version: 0, authoredRev: {}, partition: wall.partition, kind: "opening", openingType: "opening", mark: "", hostId: wall.id,
       offset: (h.a + h.b) / 2, width: h.b - h.a, height: h.hi - h.lo, position: wall.start, values: { [OPENING_SILL_KEY]: h.lo },
     };
   }
-  if (wallCutsOf(standing, { ...wall, cuts }).unfit.some((u) => u.reason === "framed")) return { reason: RECESS_IN_GLASS };
-  const [problem] = recessProblems(standing, { ...wall, cuts });
-  if (problem) return { reason: problem.problem === "opening" ? RECESS_OVER_OPENING : problem.problem === "recess" ? RECESSES_OVERLAP : RECESSES_NOT_CUT };
-  return { openings, cuts, rest, why, missed };
+  const { fit, unfit } = recessesThatFit(recesses, wall, cutThrough);
+  for (const [f, because] of unfit) leave(f, because);
+  return { openings, cuts: fit, rest, why, missed };
+}
+
+/** A recess read from the file, and the opening it was read from. */
+interface FileRecess {
+  readonly cut: WallRecess;
+  readonly from: ImportFeature;
+}
+
+/**
+ * The recesses the wall can hold beside its openings (`cutThrough`) and each other, sorted by id, and the rest with
+ * why not. The model's own checks decide, as for a recess drawn by hand. Both of two that are in each other's way are
+ * out, so the file's order makes no difference.
+ */
+function recessesThatFit(all: readonly FileRecess[], wall: Wall, cutThrough: Readonly<Record<string, BimElement>>): { readonly fit: WallRecess[]; readonly unfit: ReadonlyMap<ImportFeature, string> } {
+  const unfit = new Map<ImportFeature, string>();
+  const check = (some: readonly FileRecess[]) => {
+    const cut: Wall = { ...wall, cuts: some.map((r) => r.cut) };
+    const standing = { ...cutThrough, [wall.id]: cut };
+    return { problem: recessProblems(standing, cut)[0]?.problem, framed: wallCutsOf(standing, cut).unfit[0]?.reason === "framed" };
+  };
+  if (check(all).problem) {
+    for (const r of all) {
+      const { problem, framed } = check([r]);
+      if (problem) unfit.set(r.from, framed ? RECESS_IN_GLASS : problem === "opening" ? RECESS_OVER_OPENING : RECESS_NOT_CUT);
+    }
+    const alone = all.filter((r) => !unfit.has(r.from));
+    const tooMany = alone.length > WALL_CUTS_MAX;
+    if (tooMany) for (const r of alone) unfit.set(r.from, RECESSES_TOO_MANY);
+    const pairs = tooMany ? [] : alone.flatMap((a, i) => alone.slice(i + 1).map((b) => [a, b] as const));
+    for (const pair of pairs) {
+      const { problem } = check(pair);
+      if (problem) for (const r of pair) unfit.set(r.from, problem === "recess" ? RECESSES_OVERLAP : RECESSES_BACK_TO_BACK);
+    }
+  }
+  return { fit: all.filter((r) => !unfit.has(r.from)).map((r) => r.cut).sort((a, b) => (a.id < b.id ? -1 : 1)), unfit };
 }
 
 /** Where a wall starts and stops, in its own frame: along it, across it, and up (world mm). */
@@ -565,6 +604,8 @@ function recessCut(sourceId: string, box: { readonly min: readonly [number, numb
   const toStart = box.min[0] <= reach.min[0] + CUT_MATCH_MM, toEnd = box.max[0] >= reach.max[0] - CUT_MATCH_MM;
   const squareFrom = Math.max(...ends.filter((e) => e < length / 2)), squareTo = Math.min(...ends.filter((e) => e >= length / 2));
   if ((!toStart && box.min[0] < squareFrom - CUT_MATCH_MM) || (!toEnd && box.max[0] > squareTo + CUT_MATCH_MM)) return EMPTY_AT_END;
+  // One that runs out past the end from inside its angled part: the model may draw that part another way.
+  if (box.max[0] < squareFrom - CUT_MATCH_MM || box.min[0] > squareTo + CUT_MATCH_MM) return EMPTY_AT_END;
   const toFoot = box.min[2] <= reach.min[2] + CUT_MATCH_MM, toTop = box.max[2] >= reach.max[2] - CUT_MATCH_MM;
   return {
     id, kind: "recess", face,
