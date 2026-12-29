@@ -7670,8 +7670,8 @@ export interface LinkedModelElement {
   readonly typeClass?: string;
   /** Its predefined type, its own or else its type's ("SPRINKLER"). */
   readonly predefinedType?: string;
-  /** What the file calls the systems it is in ("DOMESTICCOLDWATER"). */
-  readonly systems?: readonly string[];
+  /** The systems the file puts it in, when each is of a kind this project knows. Left out otherwise: a pipe with systems and two disciplines is in both, one without may be either's. */
+  readonly systems?: readonly { readonly name?: string; readonly predefinedType?: string; readonly objectType?: string }[];
   readonly isExternal?: boolean;
   readonly uValueWPerM2K?: number;
   readonly shgc?: number;

@@ -12,9 +12,12 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { LINKED_SERVICES_SHOWCASE_SOURCE, showcaseLinkedTradeRows } from "@permitzip/bim-first-party/seed";
-import { DEFAULT_SETTINGS, asRevision, linkedObjectDisciplines, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
+import { importIfc } from "@permitzip/bim-ifc";
+import { DEFAULT_SETTINGS, asRevision, linkedObjectDisciplines, shownDisciplinesOf, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { fragmentReader } from "@permitzip/bim-mcp/linked-ifc";
 import { defineScript, modelSliceSchema, runScript, sliceModel, type ScriptContext } from "@permitzip/bim-script";
+import { hostModel } from "../../../packages/bim-ifc/__tests__/i9-fixtures";
+import { READ, join as joinPorts, material, segment, start } from "../../../packages/bim-ifc/__tests__/revit-mep-fixtures";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 const none = { x: 0, y: 0, z: 0, rotationDeg: 0 };
@@ -58,7 +61,7 @@ test("the reader tells an object's type, subtype and system, and the Showcase's 
   expect(byName(showcaseLinkedTradeRows(source))).toEqual(byName(showcaseLinkedTradeRows()));
   expect(Object.fromEntries(showcaseLinkedTradeRows(source).map((row) => [row.name, row.disciplines]))).toEqual({
     "Core wall": "Architecture", "Floor": "Architecture, Structure", "Column C1": "Structure", "Unnamed object": "Every discipline",
-    "Pipe in a cold water system": "Plumbing", "Pipe in no system": "Mechanical, Plumbing", "Heating pipe": "Mechanical, Plumbing",
+    "Pipe in a cold water system": "Plumbing", "Pipe in no system": "Mechanical, Plumbing", "Heating pipe": "Mechanical",
     "Fan EF-1": "Mechanical", "Light L1": "Electrical", "Sprinkler head": "Fire protection",
   });
 }, 60_000);
@@ -69,7 +72,7 @@ test("a script reads whose work each object is and keeps one discipline's", asyn
   expect(all.map((el) => el.disciplines)).toEqual(source.elements.map((el) => linkedObjectDisciplines(el)));
   const names = (discipline: string) => asked(source, (ctx) => ctx.model.linkedElements({ discipline }).map((el) => el.name));
   // The object nobody can place is in every answer.
-  expect(await names("plumbing")).toEqual(["Unnamed object", "Pipe in a cold water system", "Pipe in no system", "Heating pipe"]);
+  expect(await names("plumbing")).toEqual(["Unnamed object", "Pipe in a cold water system", "Pipe in no system"]);
   expect(await names("electrical")).toEqual(["Unnamed object", "Light L1"]);
   expect(await names("civil")).toEqual(["Unnamed object"]);
   await expect(asked(source, (ctx) => ctx.model.linkedElements({ discipline: "plumbers" }))).rejects.toThrow(/plumbers.*plumbing/);
@@ -84,18 +87,60 @@ test("an index made before the reader told these facts still opens and answers f
   });
 });
 
-test("a list of systems keeps every discipline it names, and a type that says nothing leaves the object's class", async () => {
-  // The heating pipe joins the cold water system too, through a second one for heating; its type says no kind.
-  const last = Math.max(...[...ifc.matchAll(/^#(\d+)=/gm)].map((m) => Number(m[1])));
-  const id = (name: string) => ifc.match(new RegExp(`^(#\\d+)=.*'${name}'`, "m"))![1];
-  const history = ifc.match(/^(#\d+)=IFCOWNERHISTORY/m)![1];
-  const more = `#${last + 1}=IFCDISTRIBUTIONSYSTEM('0OwnersMore00000000090',${history},'H-1',$,$,$,.HEATING.);\n#${last + 2}=IFCRELASSIGNSTOGROUP('0OwnersMore00000000091',${history},$,$,(${id("Pipe in a cold water system")}),$,#${last + 1});\n`
-    + `#${last + 3}=IFCDISTRIBUTIONSYSTEM('0OwnersMore00000000092',${history},'X',$,'Special gases',$,.USERDEFINED.);\n#${last + 4}=IFCRELASSIGNSTOGROUP('0OwnersMore00000000093',${history},$,$,(${id("Pipe in no system")}),$,#${last + 3});\n`;
-  const source = await linked(ifc.replace(/ENDSEC;\s*END-ISO/, `${more}ENDSEC;\nEND-ISO`));
-  expect(facts(source)["Pipe in a cold water system"]!.systems).toEqual(["DOMESTICCOLDWATER", "HEATING"]);
-  // A system of the author's own naming is kept as they wrote it, and settles nothing.
-  expect(facts(source)["Pipe in no system"]!.systems).toEqual(["Special gases"]);
-  const of = (name: string) => [...linkedObjectDisciplines(source.elements.find((el) => el.name === name)!)].sort();
-  expect(of("Pipe in a cold water system")).toEqual(["mechanical", "plumbing"]);
-  expect(of("Pipe in no system")).toEqual(["mechanical", "plumbing"]);
+/** The one trade of a run a person imported, and of the same run in the same file left linked. */
+async function bothWays(text: string, name: string): Promise<{ imported: readonly string[]; linked: readonly string[] }> {
+  const plan = importIfc(text, { model: hostModel(), ...READ });
+  const elements = Object.fromEntries(plan.records.map((record) => [record.id, record])) as ModelState["elements"];
+  const file = (await linked(text)).elements.find((el) => el.name === name);
+  const run = plan.records.find((record) => record.kind === "run_segment" && record.provenance?.ifcGlobalId === file?.globalId);
+  if (!file || !run) throw new Error(`"${name}" was not read both ways`);
+  return { imported: [...shownDisciplinesOf(elements, run)].sort(), linked: [...linkedObjectDisciplines(file)].sort() };
+}
+const assign = (t: ReturnType<typeof start>, pipe: number, system: string) => {
+  const id = t.add("IFCDISTRIBUTIONSYSTEM", `${t.guid()},$,${system}`);
+  t.add("IFCRELASSIGNSTOGROUP", `${t.guid()},$,$,$,(#${pipe}),$,#${id}`);
+};
+
+test("the file's own system comes before Revit's property, imported or linked", async () => {
+  const t = start();
+  const pipe = segment(t, "IFCPIPESEGMENT", "Pipe A", [0, 0, 3000], [3000, 0, 3000], { r: 24.13 });
+  material(t, "PVC", [pipe.id]);
+  assign(t, pipe.id, "'Domestic Cold Water 1',$,$,$,.DOMESTICCOLDWATER.");
+  t.pset("Mechanical", [pipe.id], { "System Classification": "Hydronic Supply", "System Name": "Hydronic Supply 1" });
+  expect(await bothWays(t.text(), "Pipe A")).toEqual({ imported: ["plumbing"], linked: ["plumbing"] });
+}, 60_000);
+
+test("a run only its neighbours settle has one trade imported, and keeps both linked", async () => {
+  const t = start();
+  const a = segment(t, "IFCPIPESEGMENT", "Pipe A", [0, 0, 3000], [3000, 0, 3000], { r: 24.13 });
+  const b = segment(t, "IFCPIPESEGMENT", "Pipe B", [3000, 0, 3000], [6000, 0, 3000], { r: 24.13 });
+  joinPorts(t, a.ports[1]!, b.ports[0]!);
+  material(t, "PVC", [a.id, b.id]);
+  t.pset("Mechanical", [a.id], { "System Classification": "Sanitary", "System Name": "Sanitary 1" });
+  const text = t.text();
+  expect(await bothWays(text, "Pipe A")).toEqual({ imported: ["plumbing"], linked: ["plumbing"] });
+  expect(await bothWays(text, "Pipe B")).toEqual({ imported: ["plumbing"], linked: ["mechanical", "plumbing"] });
+}, 120_000);
+
+test("an object in several systems, or in one the file only names, says so to a script", async () => {
+  const t = start();
+  const pipes = Object.fromEntries(["Two systems", "Revit list", "Half known", "Named only", "Disagreeing"].map((name, i) => [name, segment(t, "IFCPIPESEGMENT", name, [0, i * 1000, 3000], [3000, i * 1000, 3000], { r: 24.13 }).id]));
+  assign(t, pipes["Two systems"]!, "'CW-1',$,$,$,.DOMESTICCOLDWATER.");
+  assign(t, pipes["Two systems"]!, "'H-1',$,$,$,.HEATING.");
+  t.pset("Mechanical", [pipes["Revit list"]!], { "System Classification": "Hydronic Supply,Domestic Cold Water", "System Name": "H-1,CW-1" });
+  t.pset("Mechanical", [pipes["Half known"]!], { "System Classification": "Sanitary,Special Gases", "System Name": "S-1,X-1" });
+  t.pset("Mechanical", [pipes["Named only"]!], { "System Name": "S-1" });
+  t.pset("Mechanical", [pipes["Disagreeing"]!], { "System Classification": "Sanitary" });
+  t.pset("PSet_Revit_Mechanical", [pipes["Disagreeing"]!], { "System Classification": "Hydronic Supply" });
+  const source = await linked(t.text());
+  const read = Object.fromEntries((await asked(source, (ctx) => ctx.model.linkedElements())).map((el) => [el.name, { disciplines: [...el.disciplines].sort(), systems: el.systems }]));
+  const both = ["mechanical", "plumbing"];
+  expect(read).toEqual({
+    "Two systems": { disciplines: both, systems: [{ name: "CW-1", predefinedType: "DOMESTICCOLDWATER" }, { name: "H-1", predefinedType: "HEATING" }] },
+    "Revit list": { disciplines: both, systems: [{ objectType: "Hydronic Supply" }, { objectType: "Domestic Cold Water" }] },
+    // Not known which: still both disciplines', and no system to say otherwise.
+    "Half known": { disciplines: both, systems: undefined },
+    "Named only": { disciplines: both, systems: undefined },
+    "Disagreeing": { disciplines: both, systems: undefined },
+  });
 }, 60_000);

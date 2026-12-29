@@ -8,8 +8,10 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { disciplineDraws, ifcObjectDisciplines, importedClassDisciplines, linkedObjectDisciplines, listDisciplines, playCopy, shownDisciplinesOf, statedSystemDisciplines, type BimElement, type IfcObjectFacts, type ModelState } from "@permitzip/bim-kernel";
-import { ELECTRICAL_MANIFEST, FIRE_PROTECTION_MANIFEST, MECHANICAL_MANIFEST, PLUMBING_MANIFEST, PackSet, definePack, withPackSet, type PackManifest } from "@permitzip/bim-kernel/packs";
+import { disciplineDraws, ifcObjectDisciplines, importedClassDisciplines, linkedObjectDisciplines, listDisciplines, playCopy, shownDisciplinesOf, statedSystemDisciplines, type BimElement, type IfcObjectFacts, type LinkedSystem, type ModelState } from "@permitzip/bim-kernel";
+import { ELECTRICAL_MANIFEST, FIRE_PROTECTION_MANIFEST, MECHANICAL_MANIFEST, PLUMBING_GAS_MANIFEST, PackSet, contribute, definePack, withPackSet, type PackManifest } from "@permitzip/bim-kernel/packs";
+import { sliceModel, sliceReader } from "@permitzip/bim-script";
+import { SERVICE_POINT, serviceById } from "../../bim-kernel/src/services/registry";
 import { predefinedTypes } from "../src/schema-ifc4x3";
 import { hostModel } from "./i9-fixtures";
 
@@ -90,7 +92,7 @@ const EVERYONES = new Set([
   // Only "an object": parents that files should not write out.
   "IfcElement", "IfcElementComponent", "IfcBuildingElement", "IfcBuiltElement", "IfcBuildingElementComponent", "IfcBuildingElementProxy",
   // A cut or feature is its object's.
-  "IfcFeatureElement", "IfcFeatureElementAddition", "IfcFeatureElementSubtraction", "IfcOpeningElement", "IfcProjectionElement", "IfcSurfaceFeature", "IfcVoidingFeature", "IfcEdgeFeature", "IfcChamferEdgeFeature", "IfcRoundedEdgeFeature",
+  "IfcFeatureElement", "IfcFeatureElementAddition", "IfcFeatureElementSubtraction", "IfcOpeningElement", "IfcOpeningStandardCase", "IfcProjectionElement", "IfcSurfaceFeature", "IfcVoidingFeature", "IfcEdgeFeature", "IfcChamferEdgeFeature", "IfcRoundedEdgeFeature",
   "IfcVirtualElement",
   // Structure's, but their names hold words the kernel doesn't use.
   "IfcMechanicalFastener", "IfcTendonConduit",
@@ -158,28 +160,69 @@ describe("an object of a linked file", () => {
     expect(seen(facts)).toEqual(sorted(expected));
   });
 
-  it.each<[string, readonly string[]]>([
-    ["DOMESTICCOLDWATER", [P]], ["DRAINAGE", [M, P]], ["Sanitary", [P]], ["Unit B Domestic Cold Water", [P]], ["Hydronic Supply 1", [M]], ["Supply Air", [M]],
-    ["Fire Protection Wet", [F]], ["Fire Alarm", [E, "fire_alarm"]],
-    // Words nobody's service has settle nothing.
-    ["Fire Protection Pre-Action", []], ["Other", []], ["Undefined", []], ["USERDEFINED", []], ["S-1", []], ["", []],
-  ])("in a system the file calls %s", (stated, expected) => {
+  it.each<[string, LinkedSystem, readonly string[]]>([
+    ["by its IFC type", { predefinedType: "DOMESTICCOLDWATER" }, [P]],
+    ["by a type two disciplines use", { predefinedType: "DRAINAGE" }, [M, P]],
+    ["by its name", { name: "Unit B Domestic Cold Water" }, [P]],
+    ["by its exporter's word", { name: "S-1", objectType: "Hydronic Supply" }, [M]],
+    ["by a service's own IFC object type", { objectType: "HydronicReturn" }, [M]],
+    ["by a word written without its comma", { objectType: "Fire Protection Wet" }, [F]],
+    ["that one wires and another looks after", { objectType: "Fire Alarm" }, [E, "fire_alarm"]],
+    ["by a name that settles what its type leaves", { name: "Sanitary 1", predefinedType: "DRAINAGE" }, [P]],
+    ["by a name and a type that don't agree, so by both", { name: "Vent hood exhaust", predefinedType: "EXHAUST" }, [M, P]],
+    // Hot water, pinned: a change to the services' names or kinds shows up here.
+    ["domestic hot water supply", { objectType: "Domestic Hot Water" }, [P]],
+    ["domestic hot water return", { name: "Domestic Hot Water Return 1" }, [P]],
+    ["domestic hot water, by IFC type", { predefinedType: "DOMESTICHOTWATER" }, [P]],
+    ["heating hot water supply", { objectType: "Heating Hot Water Supply" }, [M]],
+    ["heating hot water return", { objectType: "Heating Hot Water Return" }, [M]],
+    ["hydronic return", { objectType: "Hydronic Return" }, [M]],
+    ["hot water nobody says the use of", { name: "Hot Water Supply" }, []],
+    // Words no service has settle nothing.
+    ["of a kind not known here", { objectType: "Fire Protection Pre-Action" }, []],
+    ["Revit calls Other", { name: "Other 1", objectType: "Other" }, []],
+    ["Revit calls Undefined", { objectType: "Undefined" }, []],
+    ["with only a number", { name: "S-1" }, []],
+    ["the file says nothing of", {}, []],
+  ])("in a system told %s", (_name, stated, expected) => {
     expect(sorted(statedSystemDisciplines(stated))).toEqual(sorted(expected));
   });
 
-  it("reads a linked object's own facts, and an index made before they were read by its class alone", () => {
-    const pipe = { ifcClass: "IFCFLOWSEGMENT", typeClass: "IFCPIPESEGMENTTYPE", systems: ["Sanitary"] };
-    expect(sorted(linkedObjectDisciplines(pipe))).toEqual([P]);
-    expect(sorted(linkedObjectDisciplines({ ...pipe, systems: ["Sanitary", "Hydronic Return"] }))).toEqual(sorted([M, P]));
-    expect(sorted(linkedObjectDisciplines({ ...pipe, systems: ["S-1"] }))).toEqual(sorted([M, P]));
-    expect(sorted(linkedObjectDisciplines({ ifcClass: pipe.ifcClass }))).toEqual(sorted([E, F, M, P]));
+  it("in several systems is every one's, and any one not known leaves it with all its class allows", () => {
+    const cold = { objectType: "Domestic Cold Water" }, heating = { objectType: "Hydronic Supply" }, unknown = { name: "S-1" };
+    const pipe = { ifcClass: "IFCFLOWSEGMENT", typeClass: "IFCPIPESEGMENTTYPE" };
+    const of = (...systems: LinkedSystem[]) => sorted(linkedObjectDisciplines({ ...pipe, systems }));
+    expect(of(cold)).toEqual([P]);
+    expect(of(cold, heating)).toEqual(sorted([M, P]));
+    expect(of(cold, unknown)).toEqual(sorted([M, P]));
+    expect(of(unknown)).toEqual(sorted([M, P]));
     // Wired by one trade, another's work: both keep it.
-    expect(sorted(linkedObjectDisciplines({ ifcClass: "IFCALARM", systems: ["Fire Alarm"] }))).toEqual(sorted([E, F]));
+    expect(sorted(linkedObjectDisciplines({ ifcClass: "IFCALARM", systems: [{ objectType: "Fire Alarm" }] }))).toEqual(sorted([E, F]));
+    // An index made before these were read.
+    expect(sorted(linkedObjectDisciplines({ ifcClass: pipe.ifcClass }))).toEqual(sorted([E, F, M, P]));
+  });
+
+  it("in a system only an add-on has is that add-on's service's, where the add-on is on", () => {
+    const row = serviceById("hydronic_supply");
+    if (!row) throw new Error("the built-in hydronic row");
+    const melt = { ...row, id: "melttest.snow_melt", label: "Snow melt", discipline: C, adapter: undefined, asLoad: false, sourceRoles: [] };
+    const pack = definePack({ id: "melttest", name: "Snow melt", version: "1.0.0", kernel: "^1.0.0" }, [contribute(SERVICE_POINT, [melt])]);
+    const pipe = { ifcClass: "IFCPIPESEGMENT", systems: [{ name: "Snow Melt 1" }] };
+    expect(sorted(linkedObjectDisciplines(pipe))).toEqual(sorted([M, P]));
+    expect(withPackSet(PackSet.create([pack]), () => linkedObjectDisciplines(pipe))).toEqual([C]);
+    // The script reads it in the model's own add-ons, not the process's.
+    const model: ModelState = { ...hostModel(), elements: {} };
+    const slice = { ...sliceModel(model, { linked: true }), linkedSources: [{ modelId: "l", label: "L", discipline: "mep" as const, elements: [{ globalId: "g", name: "Pipe", kind: "other", box: [0, 0, 0, 1, 1, 1] as const, ...pipe }] }] };
+    const read = (packs?: PackSet) => sliceReader(slice, () => model, packs).linkedElements()[0];
+    expect(read(PackSet.create([pack]))).toMatchObject({ disciplines: [C], systems: pipe.systems });
+    expect(sorted(read()?.disciplines ?? [])).toEqual(sorted([M, P]));
+    // Not known which: no system is given, so it isn't mistaken for a pipe of both.
+    expect(read()).not.toHaveProperty("systems");
   });
 
   it.each<[string, PackManifest, string, readonly string[], readonly string[]]>([
     ["Electrical", ELECTRICAL_MANIFEST, "IfcLightFixture", [E], ["all"]],
-    ["Plumbing", PLUMBING_MANIFEST, "IfcPipeSegment", [M, P], [M]],
+    ["Plumbing", PLUMBING_GAS_MANIFEST, "IfcPipeSegment", [M, P], [M]],
     ["Mechanical", MECHANICAL_MANIFEST, "IfcFan", [M], ["all"]],
     ["Fire protection", FIRE_PROTECTION_MANIFEST, "IfcFireSuppressionTerminal", [F], ["all"]],
   ])("with no rows from %s, is whoever's is left, or everyone's", (_name, manifest, entity, on, off) => {
@@ -195,7 +238,7 @@ const elementsOf = (...records: readonly object[]) => Object.fromEntries(records
 /** A part as an import leaves it: its type keeps the class the file gave it. */
 function imported(entity: string, stored: string, predefinedType?: string): readonly [ModelState["elements"], BimElement] {
   const el = { id: "p", kind: "part", typeId: "t", values: {}, partition: partition(stored) } as unknown as BimElement;
-  return [elementsOf(el, { id: "t", kind: "part_type", definition: { category: "generic", connectors: [], source: { kind: "ifc", entity, typeName: "x", ...(predefinedType ? { predefinedType } : {}) } } }), el];
+  return [elementsOf(el, { id: "t", kind: "part_type", definition: { familyName: "x", typeName: "x", category: "generic", connectors: [], typeParams: [], instanceParams: [], geometry: [], source: { kind: "ifc", entity, typeName: "x", ...(predefinedType ? { predefinedType } : {}) } } }), el];
 }
 /** One of ours, or an import's when it carries a record. */
 const shown = (el: object, ...rest: readonly object[]) => sorted(shownDisciplinesOf(elementsOf(el, ...rest), el as BimElement));

@@ -17,7 +17,7 @@ import type { LinkedSurfaceElement } from "../surfaces/surfaces-at";
 import type { BimElement, ModelState } from "../types";
 import { ifcClassOf, importedDisciplinesOf } from "./imported-disciplines";
 import { importSourceOf } from "./source-of";
-import { statedSystemDisciplines, systemKindDisciplines } from "./system-disciplines";
+import { statedSystemsDisciplines, systemKindDisciplines } from "./system-disciplines";
 
 const EVERY: readonly string[] = Object.freeze(["all"]);
 const UNPLACED = "general";
@@ -74,5 +74,5 @@ export function shownDisciplinesOf(elements: ModelState["elements"], el: BimElem
  * answers from the object's class alone.
  */
 export function linkedObjectDisciplines(el: Pick<LinkedSurfaceElement, "ifcClass" | "typeClass" | "predefinedType" | "systems">): readonly string[] {
-  return ifcObjectDisciplines({ entity: el.ifcClass, typeEntity: el.typeClass ?? null, subtype: el.predefinedType ?? null, systems: (el.systems ?? []).flatMap(statedSystemDisciplines) });
+  return ifcObjectDisciplines({ entity: el.ifcClass, typeEntity: el.typeClass ?? null, subtype: el.predefinedType ?? null, systems: statedSystemsDisciplines(el.systems ?? []) });
 }

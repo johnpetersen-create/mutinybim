@@ -22,6 +22,7 @@ import {
   isRegisteredDiscipline,
   linkedObjectDisciplines,
   listDisciplines,
+  statedSystemsDisciplines,
   extractLinkedOpenings,
   extractLinkedSpaces,
   extractLinkedWalls,
@@ -70,7 +71,7 @@ import {
   elementCount,
   timedWork,
 } from "@permitzip/bim-kernel";
-import { activePackSet, installedFirstPartyPacks, modelPackSet, modelStatePackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
+import { activePackSet, installedFirstPartyPacks, modelPackSet, modelStatePackSet, withModelStatePacks, withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 import { scriptReadsSchema, type ScriptReads } from "@permitzip/bim-library";
 import type { ScanCloud } from "@permitzip/bim-kernel";
 import type { MergeProposalChecks } from "@permitzip/bim-lint";
@@ -483,7 +484,7 @@ const linkedSurfaceElementSchema = z.object({
   typeName: z.string().max(400).optional(),
   typeClass: z.string().min(1).max(120).optional(),
   predefinedType: z.string().min(1).max(120).optional(),
-  systems: z.array(z.string().min(1).max(200)).max(16).optional(),
+  systems: z.array(z.object({ name: z.string().min(1).max(200).optional(), predefinedType: z.string().min(1).max(200).optional(), objectType: z.string().min(1).max(200).optional() })).max(16).optional(),
   isExternal: z.boolean().optional(),
   uValueWPerM2K: z.number().finite().positive().optional(),
   shgc: z.number().min(0).max(1).optional(),
@@ -1267,7 +1268,8 @@ export function sliceAsModel(slice: ModelSlice): ModelState {
 export interface LinkedModelElement extends LinkedSurfaceElement {
   /**
    * The disciplines it belongs to, by its class, its type's class, its subtype and its systems; `["all"]` when the file
-   * doesn't tell. An object may be several disciplines' (a floor is the architect's and the engineer's).
+   * doesn't tell. An object may be several disciplines' (a floor is the architect's and the engineer's). With `systems`,
+   * a pipe of two disciplines is in both; without, the file doesn't say which.
    */
   readonly disciplines: readonly string[];
   readonly linkedModelId: string;
@@ -1391,7 +1393,7 @@ function resolveLinkedStoreyUpperMm(
  * script's own edits made: an id that isn't there was never sent, so the
  * error names what to add to `reads`.
  */
-export function sliceReader(slice: ModelSlice, current: () => ModelState): SliceReader {
+export function sliceReader(slice: ModelSlice, current: () => ModelState, packs?: PackSet): SliceReader {
   const reads = slice.reads;
   const sources = (): readonly LinkedSurfaceSource[] => slice.linkedSources ?? [];
   function ofKind<K extends BimElement["kind"]>(kind: K): Extract<BimElement, { kind: K }>[];
@@ -1486,10 +1488,23 @@ export function sliceReader(slice: ModelSlice, current: () => ModelState): Slice
         filter.elevationMm === undefined && elevationMm !== undefined
           ? resolveLinkedStoreyUpperMm(elements, elevationMm)
           : undefined;
-      // Thousands of pipes say the same few things: each is worked out once a read.
-      const found = new Map<string, readonly string[]>();
       const wanted = filter.discipline?.trim();
-      if (wanted !== undefined && !isRegisteredDiscipline(wanted)) throw new ScriptReadError(`linkedElements was asked for the discipline "${wanted}", which this project doesn't have. Use one of: ${listDisciplines().map((d) => d.id).join(", ")}.`);
+      // Whose a system is depends on the model's add-ons. Thousands of pipes say the same few things: each is worked out once a read.
+      const worked = new Map<string, { readonly disciplines: readonly string[]; readonly wanted: boolean; readonly known: boolean }>();
+      const workOf = (el: LinkedSurfaceElement) => {
+        const said = JSON.stringify([el.ifcClass, el.typeClass, el.predefinedType, el.systems]);
+        const held = worked.get(said);
+        if (held) return held;
+        const disciplines = linkedObjectDisciplines(el);
+        const work = {
+          disciplines,
+          wanted: wanted === undefined || disciplines.some((own) => own === "all" || disciplineCovers(wanted, own)),
+          known: el.systems !== undefined && statedSystemsDisciplines(el.systems).length > 0,
+        };
+        worked.set(said, work);
+        return work;
+      };
+      if (wanted !== undefined && !withPackSet(packs, () => isRegisteredDiscipline(wanted))) throw new ScriptReadError(`linkedElements was asked for the discipline "${wanted}", which this project doesn't have. Use one of: ${withPackSet(packs, () => listDisciplines()).map((d) => d.id).join(", ")}.`);
       const clsFilter = filter.ifcClass?.trim().toUpperCase();
       const kindFilter = filter.kind?.trim().toLowerCase();
       const out: LinkedModelElement[] = [];
@@ -1516,16 +1531,16 @@ export function sliceReader(slice: ModelSlice, current: () => ModelState): Slice
               }
             }
           }
-          const said = `${el.ifcClass}|${el.typeClass ?? ""}|${el.predefinedType ?? ""}|${(el.systems ?? []).join("|")}`;
-          const disciplines = found.get(said) ?? linkedObjectDisciplines(el);
-          found.set(said, disciplines);
-          if (wanted !== undefined && !disciplines.some((own) => own === "all" || disciplineCovers(wanted, own))) continue;
+          const work = withPackSet(packs, () => workOf(el));
+          if (!work.wanted) continue;
+          const { systems, ...stated } = el;
           out.push({
             linkedModelId: source.modelId,
             ...(source.linkId && source.linkId !== source.modelId ? { linkedPlacementId: source.linkId } : {}),
             linkedModelLabel: source.label,
-            ...el,
-            disciplines,
+            ...stated,
+            ...(systems && work.known ? { systems } : {}),
+            disciplines: work.disciplines,
           });
         }
       }

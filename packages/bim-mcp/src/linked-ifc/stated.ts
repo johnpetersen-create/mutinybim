@@ -64,7 +64,7 @@ const SET_VALUES = query(["Name", "NominalValue"], "HasProperties");
 const VOIDED = query(["Name"], "VoidsElements");
 const UNITS = query(["UnitType", "Name", "Prefix"], "Units");
 
-function attribute(item: ItemData | undefined, key: string): ItemAttribute | undefined {
+export function attribute(item: ItemData | undefined, key: string): ItemAttribute | undefined {
   const value = item?.[key];
   return value && !Array.isArray(value) ? value : undefined;
 }
@@ -81,7 +81,7 @@ export function related(item: ItemData | undefined, key: string): ItemData[] {
   return Array.isArray(value) ? value : [];
 }
 
-function idOf(item: ItemData): number | undefined {
+export function idOf(item: ItemData): number | undefined {
   const value: unknown = attribute(item, "_localId")?.value;
   return typeof value === "number" && Number.isInteger(value) ? value : undefined;
 }
