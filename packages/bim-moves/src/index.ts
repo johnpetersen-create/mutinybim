@@ -7,6 +7,7 @@ export {
 } from "./move-vehicle";
 export { checkTimedVehiclePair, type TimedVehicle, type TimedVehicleDeclaration, type TimedVehicleAnswer, type TimedVehicleLeg } from "./timed-vehicle-pair";
 export { openDrive, type DriveCheck, type DriveStop } from "./move-drive";
+export { openJoints, type JointCheck, type JointStep } from "./move-joints";
 export type { DriveForks, ForkScene, ForksUnder, LoadShift } from "./move-load";
 export { checkUseMove, openUses, type UseCheck, type UseMove, type UseMoveAnswer, type UseObstacle, type UsePerson } from "./use-room";
 export { checkSectionalDuct, type SectionalDuctCheck } from "./sectional-duct";

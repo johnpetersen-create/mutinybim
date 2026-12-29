@@ -7,7 +7,10 @@
 import * as THREE from "three";
 import { asElementId, DEFAULT_SETTINGS, elementsOfKind, executeCommand, partDefinition, setPartMeshProvider, withUpgradePolicy, type Command, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { MeshCache } from "@permitzip/bim-geometry";
-import { openDrive } from "@permitzip/bim-moves";
+import { openDrive, openJoints } from "@permitzip/bim-moves";
+import { playable } from "../../bim-first-party/src/seed/showcase-playable-parts";
+import { serviceBaySheet } from "../../bim-first-party/src/seed/showcase-service-bay";
+import { showcaseVehicleType } from "../../bim-first-party/src/seed/showcase-site-vehicles";
 import { diggerType, showcaseDiggerSheet } from "../../bim-first-party/src/seed/showcase-digger";
 import { showcaseDrivablePartsSheet } from "../../bim-first-party/src/seed/showcase-drivable-parts";
 import { showcaseMovesSheet } from "../../bim-first-party/src/seed/showcase-moves";
@@ -67,7 +70,7 @@ type Key = "W" | "A" | "S" | "D" | "R" | "F" | "T" | "G" | "Space";
 interface Ride { readonly mark: string; readonly type: PartTypeDefinition; readonly values?: Readonly<Record<string, number>> }
 /** The forklift, or another machine, at the origin facing +y, someone beside it, and things placed in front. `slabTo`: a floor slab in the model, from behind it to this far ahead. */
 function yard(things: Record<string, { readonly at: readonly [number, number]; readonly type: PartTypeDefinition }>, guarded = true, ride: Ride = { mark: "FORKLIFT-A", type: typeIn(showcaseDrivablePartsSheet(), "TRUCK-1") }, slabTo = 0) {
-  stopAll();
+  if (ride.mark !== "TEST-LIFT") stopAll();
   let model: ModelState = { modelId: "walk-guard", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   const run = (command: Command) => {
     const result = withUpgradePolicy(() => true, () => executeCommand(model, command));
@@ -79,18 +82,23 @@ function yard(things: Record<string, { readonly at: readonly [number, number]; r
   if (slabTo) run({ type: "create_element", elementId: "ground", levelId: "L1", kind: "slab", placement: { kind: "area", outline: [{ x: -9000, y: -9000 }, { x: 9000, y: -9000 }, { x: 9000, y: slabTo }, { x: -9000, y: slabTo }] }, size: { thicknessMm: 150 } });
   for (const [mark, { at: [x, y], type }] of Object.entries(things)) run({ type: "place_part", partId: mark.toLowerCase(), typeId: `${mark}-type`, partType: type, levelId: "L1", position: { x, y }, mark });
 
+  if (things.PICKUP && ride.mark === "TEST-LIFT") run({ type: "set_element_values", elementIds: ["pickup"], values: { "use.rides_on": "truck", "use.rides_piece": "platform" } });
   const still = new THREE.Group();
   const floor = new THREE.Mesh(new THREE.BoxGeometry(80, 0.1, 80), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
   floor.position.y = -0.05;
   const draw = () => { still.clear(); for (const part of elementsOfKind(model.elements, "part")) for (const solid of elementSolids(part, DEFAULT_ELEVATIONS, model)) still.add(meshOf(solid)); };
   draw();
   let checked: { model: ModelState; check: ReturnType<typeof openDrive> } | null = null;
-  const guard: Pick<WalkPlayHost, "driveCheck" | "drawnNear" | "nameOf"> = {
+  let joints = openJoints(model);
+  const guard: Pick<WalkPlayHost, "driveCheck" | "drawnNear" | "nameOf" | "jointCheck"> = {
+    jointCheck: () => joints,
     driveCheck: (id) => { if (checked?.model !== model) checked = { model, check: openDrive(model, id) }; return checked.check; },
     drawnNear: () => ["ground", ...still.children.filter((o) => o.visible).map((o) => String(o.userData.elementId))],
     nameOf: (id) => metName(model.elements[asElementId(id)]),
   };
+  const people: { connection: string; feet: THREE.Vector3 }[] = [];
   const play = new WalkPlay({
+    people: () => people,
     part: (id) => {
       const part = model.elements[asElementId(id)], type = part?.kind === "part" ? model.elements[part.typeId] : undefined;
       return part?.kind === "part" && type?.kind === "part_type" ? { part, definition: type.definition } : null;
@@ -116,16 +124,20 @@ function yard(things: Record<string, { readonly at: readonly [number, number]; r
     for (const key of keys) press("keyup", key);
   };
   tick(0.1);
-  play.use(walk, camera);
-  if (!play.driving()) throw new Error("someone should be driving");
+  if (ride.mark !== "TEST-LIFT") {
+    play.use(walk, camera);
+    if (!play.driving()) throw new Error("someone should be driving");
+  }
   tick(0.6);
   const pose = () => play.said()?.drive?.pose ?? { xMm: NaN, yMm: NaN, headingDeg: NaN };
   return {
+    model: () => model, play, people, frame: (dt: number) => play.step(dt, walk, camera),
     tick, pose, /** The back of what is driven as it is drawn, millimetres ahead of where it was placed. */ tail: () => -play.root.children.reduce((box, mesh) => box.expandByObject(mesh, true), new THREE.Box3()).max.z * 1000, says: () => play.current()?.text ?? null, off: () => play.use(walk, camera) !== null && play.driving() === null,
     move: (id: string, x: number, y: number) => {
       const part = model.elements[asElementId(id)];
       if (part?.kind !== "part") throw new Error(`${id} should be a part`);
       model = { ...model, elements: { ...model.elements, [id]: { ...part, position: { x, y } } } };
+      joints = openJoints(model);
       draw(); walk.invalidateColliders(); play.redraw(walk);
     },
   };
@@ -134,6 +146,223 @@ function yard(things: Record<string, { readonly at: readonly [number, number]; r
 const RAIL = typeIn(showcaseMovesSheet(), "RAIL-A");
 const G450 = { "RAIL-A": { at: [0, 6930] as const, type: RAIL } };
 const boxed = (name: string, box: Box) => ({ [name]: { at: [box[0], box[1]] as const, type: boxType(name, box) } });
+
+describe("button travel", () => {
+  const lift = { mark: "TEST-LIFT", type: playable("Lift",
+    [{ name: "raise", label: "Raise", kind: "length", unit: "mm", min: 0, max: 2000, default: 0 }],
+    [{ id: "deck", plan: [-500, -500, 500, 500], z: [0, 100] }],
+    [{ id: "platform", name: "Platform", piece: "deck", joint: { kind: "prismatic", axis: { at: { x: 0, y: 0, z: 0 }, along: "z" }, value: { formula: "raise" } } }],
+    [{ id: "call", name: "Lift", trigger: "use", states: [{ name: "Down", values: { raise: 0 } }, { name: "Up", values: { raise: 2000 } }], seconds: 1 }]) };
+  const beam = boxed("BEAM", [0, 0, 750, 1200, 100, 2]);
+  it("finds the straight rail on G-446 even among curved and patterned features", () => {
+    const { play, frame } = yard(boxed("BEAM", [0, 0, 2500, 4000, 3000, 20]), true, { mark: "TEST-LIFT", type: showcaseVehicleType("lift") });
+    expect(play.play.use("truck", "call", 1)).toBe(true);
+    frame(7);
+    expect(play.play.valuesOf("truck").raise).toBeCloseTo(465, 2);
+    expect(play.play.inMotion()).toBe(false);
+  });
+  it("waits for a nearer person, resumes to the beam and then rests", () => {
+    // A platform coming up underfoot carries the person. Slide past them instead.
+    const slider = playable("Slider", lift.type.instanceParams,
+      [{ id: "deck", plan: [-100, -100, 100, 100], z: [500, 600] }],
+      [{ id: "platform", name: "Slide", piece: "deck", joint: { kind: "prismatic", axis: { at: { x: 0, y: 0, z: 0 }, along: "x" }, value: { formula: "raise" } } }],
+      [...lift.type.interactions ?? []]);
+    const { play, frame, people } = yard(boxed("BEAM", [751, 0, 0, 2, 500, 1000]), true, { ...lift, type: slider });
+    people.push({ connection: "guest", feet: new THREE.Vector3(0.7, 0, 0) });
+    play.play.use("truck", "call");
+    for (let i = 0; i < 60; i++) frame(1 / 60);
+    expect(play.play.valuesOf("truck").raise).toBeLessThan(425);
+    expect(play.play.inMotion()).toBe(true);
+    people.length = 0;
+    frame(1);
+    expect(play.play.valuesOf("truck").raise).toBeCloseTo(650, 2);
+    expect(play.play.inMotion()).toBe(false);
+  });
+  it("does not infer a stop from an unreadable extrusion", () => {
+    const { play, frame, says } = yard({ UNKNOWN: { at: [0, 0], type: extruded("Unknown", 500, 500, 750, 20) } }, true, lift);
+    play.play.use("truck", "call");
+    frame(1);
+    expect(play.play.valuesOf("truck").raise).toBe(2000);
+    expect(says() ?? "").not.toMatch(/clear|against/i);
+  });
+  it("finds a post between both ends of a hinge swing", () => {
+    const gate = playable("Swing arm", [{ name: "turn", label: "Turn", kind: "angle", min: 0, max: 90, default: 0 }],
+      [{ id: "bar", plan: [0, -10, 1000, 10], z: [800, 900] }],
+      [{ id: "arm", name: "Arm", piece: "bar", joint: { kind: "revolute", axis: { at: { x: 0, y: 0, z: 0 }, along: "z" }, value: { formula: "turn" } } }],
+      [{ id: "open", name: "Swing", trigger: "use", states: [{ name: "Closed", values: { turn: 0 } }, { name: "Open", values: { turn: 90 } }], seconds: 1 }]);
+    const { play, frame } = yard(boxed("POST", [500, 500, 0, 20, 20, 1000]), true, { mark: "TEST-LIFT", type: gate });
+    play.play.use("truck", "open");
+    frame(1);
+    expect(play.play.valuesOf("truck").turn).toBeGreaterThan(42);
+    expect(play.play.valuesOf("truck").turn).toBeLessThan(45);
+  });
+  it("queries the whole search envelope of a one-frame full turn", () => {
+    const gate = playable("Full turn arm", [{ name: "turn", label: "Turn", kind: "angle", min: 0, max: 360, default: 0 }],
+      [{ id: "bar", plan: [0, -10, 1000, 10], z: [800, 900] }],
+      [{ id: "arm", name: "Arm", piece: "bar", joint: { kind: "revolute", axis: { at: { x: 0, y: 0, z: 0 }, along: "z" }, value: { formula: "turn" } } }],
+      [{ id: "open", name: "Swing", trigger: "use", states: [{ name: "Closed", values: { turn: 0 } }, { name: "Open", values: { turn: 360 } }], seconds: 1 }]);
+    const { model } = yard(boxed("POST", [-950, 0, 0, 20, 20, 1000]), true, { mark: "TEST-LIFT", type: gate });
+    const check = openJoints(model()), valuesAt = (share: number) => ({ turn: 360 * share });
+    const witness = check({ id: "truck", valuesAt, near: () => ["post"] });
+    expect(witness?.obstacleId).toBe("post");
+    const spatial = check({ id: "truck", valuesAt, near: (x,y,r) => Math.hypot(x+950,y) <= r+15 ? ["post"] : [] });
+    expect(spatial).toEqual(witness);
+  });
+  it("indexes a thousand played stationary mechanisms at their live positions and preserves the stop", () => {
+    const slider = playable("Slider", lift.type.instanceParams,
+      [{ id: "deck", plan: [-100, -100, 100, 100], z: [500, 600] }],
+      [{ id: "platform", name: "Slide", piece: "deck", joint: { kind: "prismatic", axis: { at: { x: 0, y: 0, z: 0 }, along: "x" }, value: { formula: "raise" } } }],
+      [...lift.type.interactions ?? []]);
+    const { model } = yard({}, true, { ...lift, type: slider });
+    const base = model(), source = base.elements[asElementId("truck")];
+    if (source?.kind !== "part") throw new Error("missing slider");
+    const elements = { ...base.elements };
+    const copies = Array.from({ length: 1001 }, (_, index) => {
+      const id = asElementId("other-"+index);
+      elements[id] = { ...source, id, position: { x: 10000 + 2000 * index, y: 0 } };
+      return id;
+    });
+    const check = openJoints({ ...base, elements });
+    let calls = 0;
+    const parked = copies.map((id, i) => ({ id, stationary: true as const,
+      valuesAt: () => { calls++; return { raise: 0 }; },
+      ...(i === 0 ? { carry: [1,0,0,0,0,1,0,0,0,0,1,0,-9500,0,0,1] as const } : {}) }));
+    const valuesAt = (share: number) => ({ raise: 1000 * share });
+    const expected = check({ id: "truck", valuesAt, near: () => [], others: [{ ...parked[0]!, stationary: false }] });
+    expect(expected?.obstacleId).toBe("other-0");
+    expect((expected?.share ?? 0)*1000).toBeCloseTo(300,2);
+    calls = 0;
+    const result = check({ id: "truck", valuesAt, near: () => [], others: parked });
+    expect(result).toEqual(expected);
+    const cold = calls;
+    for(let i=0;i<4;i++) expect(check({ id: "truck", valuesAt, near: () => [], others: parked })).toEqual(expected);
+    console.info("played track controls", { coldValuesAtCalls: cold, afterFourMoreQueries: calls, stopMm: (result?.share ?? 0) * 1000 });
+    expect(calls).toBe(cold);
+    expect(cold).toBeLessThanOrEqual(2*parked.length);
+  });
+  it("checks the service bay rack and the two walkers' opposite press orders", () => {
+    const sheet = serviceBaySheet();
+    const bay = () => yard({
+      PICKUP: { at: [0, 0], type: typeIn(sheet, "TRUCK") },
+      HOIST: { at: [0, 0], type: typeIn(sheet, "HOIST") },
+      BEAM: { at: [0, 0], type: typeIn(sheet, "BEAM") },
+    }, true, { mark: "TEST-LIFT", type: typeIn(sheet, "LIFT") });
+    const alone = bay();
+    alone.play.play.use("truck", "call");
+    alone.frame(4);
+    expect(alone.play.play.valuesOf("truck").raise).toBeCloseTo(1200, 2);
+    const a = bay(), b = bay();
+    const eye = new THREE.Vector3(1, 1.6, 0);
+    expect(a.play.play.use("truck", "call")).toBe(true);
+    expect(b.play.play.use("hoist", "lower")).toBe(true);
+    expect(a.play.receive("hoist", "lower", 1, eye, [], "b")).toBe(true);
+    expect(b.play.receive("truck", "call", 1, eye, [], "a")).toBe(true);
+    for (const walk of [a, b]) {
+      for (let i = 0; i < 120; i++) walk.frame(1 / 60);
+      expect(walk.play.play.valuesOf("truck").raise).toBeCloseTo(900, 2);
+      expect(walk.play.play.valuesOf("hoist").drop).toBeCloseTo(900, 2);
+    }
+  });
+  const hook = playable("Hoist",
+    [{ name: "drop", label: "Drop", kind: "length", unit: "mm", min: 0, max: 2000, default: 0 }],
+    [{ id: "hook", plan: [-100, -100, 100, 100], z: [1600, 1700] }],
+    [{ id: "block", name: "Block", piece: "hook", joint: { kind: "prismatic", axis: { at: { x: 0, y: 0, z: 0 }, along: "z" }, value: { formula: "-drop" } } }],
+    [{ id: "lower", name: "Hoist", trigger: "use", states: [{ name: "Up", values: { drop: 0 } }, { name: "Low", values: { drop: 2000 } }], seconds: 1 }]);
+  it.each([[1, false], [1, true], [10, false], [10, true], [60, false], [60, true]] as const)("does not run a following slider through a leader stopped by a third solid (%i Hz, reverse=%s)", (hz, reverse) => {
+    const slider = playable("Slider", lift.type.instanceParams,
+      [{ id: "deck", plan: [-100, -100, 100, 100], z: [500, 600] }],
+      [{ id: "platform", name: "Slide", piece: "deck", joint: { kind: "prismatic", axis: { at: { x: 0, y: 0, z: 0 }, along: "x" }, value: { formula: "raise" } } }],
+      [...lift.type.interactions ?? []]);
+    const { play, frame } = yard({ ...boxed("BEAM", [701, 0, 0, 2, 500, 1000]), LEAD: { at: [300, 0], type: slider } }, true, { ...lift, type: slider });
+    if (reverse) play.play.use("lead", "call");
+    play.play.use("truck", "call");
+    if (!reverse) play.play.use("lead", "call");
+    for (let i = 0; i < hz; i++) {
+      frame(1 / hz);
+      const follower = Number(play.play.valuesOf("truck").raise), leader = 300 + Number(play.play.valuesOf("lead").raise);
+      expect(follower).toBeLessThanOrEqual(leader - 200 + 0.01);
+    }
+    expect(300 + Number(play.play.valuesOf("lead").raise)).toBeCloseTo(600, 2);
+    expect(Number(play.play.valuesOf("truck").raise)).toBeCloseTo(400, 2);
+  });
+  it("clips a leader paused by a person before admitting the following slider", () => {
+    const slider = playable("Slider", lift.type.instanceParams,
+      [{ id: "deck", plan: [-100, -100, 100, 100], z: [500, 600] }],
+      [{ id: "platform", name: "Slide", piece: "deck", joint: { kind: "prismatic", axis: { at: { x: 0, y: 0, z: 0 }, along: "x" }, value: { formula: "raise" } } }],
+      [...lift.type.interactions ?? []]);
+    const { play, frame, people } = yard({ LEAD: { at: [300, 0], type: slider } }, true, { ...lift, type: slider });
+    people.push({ connection: "guest", feet: new THREE.Vector3(1, 0, 0) });
+    expect(play.play.use("truck", "call")).toBe(true);
+    expect(play.play.use("lead", "call")).toBe(true);
+    frame(1);
+    const front = 300 + Number(play.play.valuesOf("lead").raise), rear = Number(play.play.valuesOf("truck").raise);
+    expect(front).toBeLessThan(800);
+    expect(rear).toBeLessThanOrEqual(front - 200 + 0.01);
+    expect(play.play.inMotion()).toBe(true);
+    people.length = 0;
+    frame(1);
+    expect(300 + Number(play.play.valuesOf("lead").raise)).toBe(2300);
+  });
+  it("propagates a third-solid stop along three co-directional sliders", () => {
+    const slider = playable("Slider", lift.type.instanceParams,
+      [{ id: "deck", plan: [-100, -100, 100, 100], z: [500, 600] }],
+      [{ id: "platform", name: "Slide", piece: "deck", joint: { kind: "prismatic", axis: { at: { x: 0, y: 0, z: 0 }, along: "x" }, value: { formula: "raise" } } }],
+      [...lift.type.interactions ?? []]);
+    const { play, frame } = yard({ ...boxed("BEAM", [1001, 0, 0, 2, 500, 1000]), MID: { at: [300, 0], type: slider }, LEAD: { at: [600, 0], type: slider } }, true, { ...lift, type: slider });
+    for (const id of ["mid", "truck", "lead"]) expect(play.play.use(id, "call")).toBe(true);
+    frame(1);
+    const front = 600 + Number(play.play.valuesOf("lead").raise);
+    const mid = 300 + Number(play.play.valuesOf("mid").raise);
+    const rear = Number(play.play.valuesOf("truck").raise);
+    expect(front).toBeCloseTo(900, 2);
+    expect(mid).toBeCloseTo(700, 2);
+    expect(rear).toBeCloseTo(500, 2);
+  });
+  it.each([10, 60, 144])("shares the 1500 mm gap at %i Hz, in either press order", hz => {
+    for (const reverse of [false, true]) {
+      const { play, frame } = yard({ HOIST: { at: [0, 0], type: hook } }, true, lift);
+      const press = () => play.play.use("hoist", "lower");
+      if (reverse) press();
+      play.play.use("truck", "call");
+      if (!reverse) press();
+      for (let i = 0; i < hz; i++) frame(1 / hz);
+      expect(play.play.valuesOf("truck").raise).toBeCloseTo(750, 2);
+      expect(play.play.valuesOf("hoist").drop).toBeCloseTo(750, 2);
+      if (reverse) press();
+      else play.play.use("truck", "call");
+      frame(1);
+      expect(reverse ? play.play.valuesOf("hoist").drop : play.play.valuesOf("truck").raise).toBe(0);
+    }
+  });
+  it("carries a truck whose rack reaches the beam 400 mm sooner", () => {
+    const type = { ...playable("Truck", [], [
+      { id: "cab", plan: [-350, -350, 350, 350], z: [100, 450] },
+      { id: "rack", plan: [-300, -100, 300, 100], z: [450, 500] },
+    ], [], []), behaviors: [{ kind: "load" }] };
+    const { play, frame } = yard({ ...beam, PICKUP: { at: [0, 0], type } }, true, lift);
+    play.play.use("truck", "call");
+    frame(1);
+    expect(play.play.valuesOf("truck").raise).toBeCloseTo(250, 2);
+    play.play.use("truck", "call");
+    frame(1);
+    expect(play.play.valuesOf("truck").raise).toBe(0);
+  });
+  it("stops at a thin beam even in one frame and reverses", () => {
+    const { play, frame } = yard(beam, true, lift);
+    expect(play.play.use("truck", "call")).toBe(true);
+    frame(1);
+    expect(play.play.valuesOf("truck").raise).toBeCloseTo(650, 2);
+    play.play.use("truck", "call");
+    frame(1);
+    expect(play.play.valuesOf("truck").raise).toBe(0);
+  });
+  it.each([true, false])("finishes unobstructed or without Moves (%s)", (guarded) => {
+    const { play, frame } = yard(guarded ? {} : beam, guarded, lift);
+    play.play.use("truck", "call");
+    frame(1);
+    expect(play.play.valuesOf("truck").raise).toBe(2000);
+  });
+});
 
 describe("driving with Moves", () => {
   it("stops G-451's forklift where the sheet says, names what met what, and still lets the driver off", () => {
@@ -230,7 +459,7 @@ describe("driving with Moves", () => {
   });
 
   it("stops under what is over its mast, says what it is, and goes on once it is lowered", () => {
-    // Moves is asked about driving, not about raising the forks: the inner rails start at 2,110 and rise half as far.
+    // This roof is unreadable by Moves. The mesh check still sees the inner rails rising from 2,110.
     const roof = extruded("Roof", 3000, 3000, 2600, 50);
     const { tick, says, pose } = yard({ "ROOF-1": { at: [0, 0], type: roof } });
     tick(6, "R");
@@ -367,6 +596,13 @@ describe("driving G-453's digger", () => {
     // Down past the slab's far edge at 8,000, then back into it. The pins put the weight's near face at 9,161.9.
     tick(3, "S");
     expect(says()).toBe("Get off · Test weight against a floor slab, 1,162 mm from where it was placed");
+    // From 17 to 17.5 degrees the near face retreats from 9161.90 to
+    // 9160.60 mm while the bottom rises from -200.74 to -120.79 mm.
+    // The weight would enter the slab. Drive clear before raising it.
+    tick(0.5, "R");
+    expect(says()).toBe("Get off · Test weight against a floor slab");
+    tick(1, "W");
+    tick(0.5, "Space");
     tick(3, "R");
     expect(says()).toBeNull();
   });

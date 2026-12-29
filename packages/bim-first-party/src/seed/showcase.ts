@@ -254,6 +254,7 @@ import { showcasePlugCheckParts, showcasePlugCheckSheet } from "./showcase-plug-
 import { showcaseWinterSheet, showcaseWinterViews } from "./showcase-winter-site";
 import { showcaseDockLevellerSheet } from "./showcase-dock-leveller";
 import { showcaseSiteVehiclesSheet } from "./showcase-site-vehicles";
+import { serviceBaySheet } from "./showcase-service-bay";
 import { showcaseArticulatedYardSheet } from "./showcase-articulated-yard";
 import { showcaseVehicleSteerSheet } from "./showcase-vehicle-steer";
 import { showcaseSkinsSheet, withSkinFiles } from "./showcase-skins";
@@ -9347,6 +9348,7 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcasePaintedPartsSheet());
   // G-446: a scissor lift to drive or call, the mezzanine it reaches and a dock leveler.
   m = runCmds(m, showcaseSiteVehiclesSheet());
+  m = runCmds(m, serviceBaySheet());
   // G-473: actual recorded declared changing-articulation checks, exposed by the script kit.
   m = runCmds(m, showcaseArticulatedYardSheet());
   // G-478: recorded synthetic dock support transfer, separately from the visual yard.

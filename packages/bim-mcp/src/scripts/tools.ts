@@ -2023,7 +2023,8 @@ function branchActionApprovalSummary(modelId: string, action: ScriptBranchAction
       : action.purpose === "finding" ? "record a finding on " + canonicalJson(action.anchor)
       : action.threadId ? "reply to thread " + action.threadId
       : action.anchor ? "comment on " + canonicalJson(action.anchor) : "start a thread";
-    return `${target} on model pull request ${action.id} (version ${action.version}) as the assistant with this text: ${JSON.stringify(action.body)}`;
+    const attachment = action.image ? " with one attached picture" : "";
+    return `${target} on model pull request ${action.id} (version ${action.version}) as the assistant${attachment} with this text: ${JSON.stringify(action.body)}`;
   }
   if (action.action === "merge_into") {
     const group = action.resolutions?.find(r => "elementIds" in r);
@@ -4696,6 +4697,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             modelId: onLine(normArgs, run.head.modelId).model_id,
             summary: branchActionApprovalSummary(onLine(normArgs, run.head.modelId).model_id, branchAction, run, got.closeTarget?.branch, approvalExtra),
             ...(branchAction.action === "pull_comment" ? { pullComment: true as const } : {}),
+            ...(branchAction.action === "pull_comment" && branchAction.image ? { pullPicture: branchAction.image } : {}),
             tier: branchAction.action === "pull_comment" || branchAction.action === "propose_merge" || branchAction.action === "close" || branchAction.action === "merge_into" ? "ask_every_time" : "session_allowed",
             outputEvidence: { baseRevision: run.slice.revision, previewHash, outputHash: args.output_hash },
             ...(branchAction.action === "propose_merge" ? { reasons: [BRANCH_PROPOSAL_APPROVAL_REASON] } : {}),

@@ -1502,6 +1502,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["model PR", "pull requests", "review discussion", "merge conflicts", "conflicting fields", "comment", "thread", "request review", "finding"],
   },
   {
+    name: "review-picture",
+    title: "Attach a sheet detail to a model pull request",
+    fixture: "showcase",
+    builds: "Renders a close-up of two marked return branches on M-101 and suggests a Markdown comment. A second run with the inspected picture and a hosted pull request id previews a finding anchored to that sheet.",
+    topics: ["pull request", "picture", "screenshot", "review evidence", "Markdown", "M-101", "markups.renderSheet", "pullRequests.finding"],
+  },
+  {
     name: "merge-clash-comparison",
     title: "Compare merge clashes with the target",
     fixture: "showcase",
