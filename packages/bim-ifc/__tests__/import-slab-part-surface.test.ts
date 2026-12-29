@@ -19,6 +19,7 @@ import { IndexState } from "../../bim-lint/src/index-state";
 import { partApproximation } from "../../bim-lint/src/shapes";
 import { clearanceEvidence, clearanceReadings, convexHull2, elementShape, LintEngine, verticalSpan, readLintConfig, type Finding, type LinkedModelIndex } from "../../bim-lint/src";
 import { ARCHITECTURE_PACK, BUILDING_CODE_UNVERIFIED_RULE, GARAGE_OPENNESS_RULE, GARAGE_VEHICLE_BARRIER_RULE, fallHazards, GUARD_HEIGHT_RULE, modelScene, spansAt, SLAB_PART_NOT_WALKED, STAIR_LANDING_RULE, STAIR_RISER_TREAD_RULE } from "../../bim-pack-architecture/src";
+import { pieceShape } from "../../bim-pack-architecture/src/barriers/shapes";
 import { importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
@@ -790,5 +791,67 @@ describe("a slab part's openings and inside corners are read from its own triang
     expect(over).toHaveLength(1);
     expect(upright).toHaveLength(1);
     expect(over![0]!.hi).toBeLessThan(upright![0]!.lo);
+  });
+});
+
+describe("before the geometry engine loads, a part kept as a mesh file is measured on an outline", () => {
+  // Before the engine loads, a mesh-file part is one piece, the plan hull of its file's points, which fills its holes:
+  // a place to look, as main's feature boxes were, never a hard clash or a body to lay a barrier on.
+  const hole = rect(3500, 2500, 4500, 3500);
+  const plate: Plate = { outline: rect(0, 0, 8000, 6000), holes: [hole], zb: 2760, th: 240 };
+  /** The same plate from another class: a generic model kept as a mesh file, not a slab. */
+  const memberFile = (): string => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    t.storey("Level 2", 3000);
+    t.product("Level 1", "IFCMEMBER", "Panel", [0, 0, 0], t.body([brep(t, plateFaces(plate.outline, plate.holes ?? [], plate.zb, plate.th))], "Body", "Brep"), ".PLATE.", { tag: "MB-1" });
+    return t.text();
+  };
+  // A 50 mm riser through the middle of the hole.
+  const riser: Command = { type: "route_run", idPrefix: "r", levelId: "L1", domain: "pipe", size: { shape: "pipe", nominalMm: 50, material: "copper" }, elevationMm: 1500, system: { id: "dcw", kind: "domestic_cold_water", name: "Cold" }, points: [{ x: 3000, y: 3000, elevationMm: 1500 }, { x: 4000, y: 3000, elevationMm: 1500 }, { x: 4000, y: 3000, elevationMm: 4500 }] } as unknown as Command;
+  const CLASHES = ["clash-hard", "clash-soft", "clash-outline"];
+  const rules = (found: readonly Finding[]) => found.filter((f) => CLASHES.includes(f.rule)).map((f) => `${f.rule} ${f.severity}`).sort();
+  const cases = [["a generic mesh part", memberFile], ["a slab part", () => file([plate])]] as const;
+
+  it.each(cases)("%s: a pipe through its hole is an outline warning, not a hard clash", (_, source) => {
+    setPartMeshProvider(null);
+    const model = landed(source(), [riser]);
+    const found = withPackSet(packs, () => {
+      const engine = new LintEngine();
+      engine.build(model, []);
+      return engine.check({ config: readLintConfig({ ruleset: "issue" }), onlyRules: CLASHES });
+    });
+    expect(rules(found)).toContain("clash-outline warning");
+    expect(rules(found).filter((r) => r.startsWith("clash-hard"))).toEqual([]);
+    expect(found.filter((f) => f.rule === "clash-outline").every((f) => /^Measured on an outline box \(the mesh file's plan hull\)/.test(f.message))).toBe(true);
+  });
+
+  it.each(cases)("%s: when the engine arrives, the same check reads the engine's pieces, with no outline warning left", async (_, source) => {
+    const loaded = new MeshCache(await nodeManifoldEngine());
+    setPartMeshProvider(null);
+    const model = landed(source(), [riser]);
+    const engine = new LintEngine();
+    const before = withPackSet(packs, () => {
+      engine.build(model, []);
+      return engine.check({ config: readLintConfig({ ruleset: "issue" }), onlyRules: CLASHES });
+    });
+    expect(rules(before)).toContain("clash-outline warning");
+    setPartMeshProvider(loaded);
+    const found = withPackSet(packs, () => engine.check({ config: readLintConfig({ ruleset: "issue" }), onlyRules: CLASHES }));
+    expect(rules(found).filter((r) => r.startsWith("clash-outline"))).toEqual([]);
+    expect(found.some((f) => /outline box/.test(f.message))).toBe(false);
+  });
+
+  it.each(cases)("%s: an air or water barrier piece on it is not laid on the filled outline", async (_, source) => {
+    const piece = (id: string) => ({ id: "AB-1", name: "", elementId: id, bodies: [], controls: [] });
+    setPartMeshProvider(null);
+    const model = landed(source());
+    const [part] = slabParts(model);
+    const off = withModelInForce(model.modelId, () => withPackSet(packs, () => pieceShape(model.elements, piece(part!.id))));
+    expect(off.problem).toBe("its body is only known as an outline box here, which is bigger than it is");
+    // Once the engine has loaded, the part's own pieces are read.
+    setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
+    const on = withModelInForce(model.modelId, () => withPackSet(packs, () => pieceShape(model.elements, piece(part!.id))));
+    expect(on.problem).not.toBe("its body is only known as an outline box here, which is bigger than it is");
   });
 });

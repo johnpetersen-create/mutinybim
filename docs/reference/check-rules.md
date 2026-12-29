@@ -112,7 +112,7 @@ Built in.
 | --- | --- | --- | --- | --- | --- |
 | `planned-not-checked` | info | 1 | `default`, `coordination`, `issue` | none | A part that isn't placed yet, so nothing checks it for clashes |
 | `clash-hard` | error | 13 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
-| `clash-outline` | warning | 3 | `default`, `coordination`, `issue` | none | Something overlaps the outline box of a part whose real shape couldn't be measured |
+| `clash-outline` | warning | 4 | `default`, `coordination`, `issue` | none | Something overlaps the outline box of a part whose real shape couldn't be measured |
 | `penetration` | info | 2 | `default`, `coordination`, `issue` | none | A run passes through a wall opening or a floor slab: it needs a sleeve and a seal |
 | `clash-self` | error | 3 | `default`, `coordination`, `issue` | none | A run crosses another run of the same system |
 | `clash-soft` | warning | 13 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |

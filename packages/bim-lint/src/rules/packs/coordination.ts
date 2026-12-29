@@ -1249,7 +1249,7 @@ export const coordinationRules: readonly RuleDef[] = [
     // overlap with those may be with a hole. It is a place to look, with an id of its own: accepted here, the same
     // pair still comes up under clash-hard once its real shape is measured.
     id: CLASH_OUTLINE,
-    version: 3,
+    version: 4,
     pack: "coordination",
     hardClash: true,
     softens: "clash-hard",

@@ -570,10 +570,13 @@ export function partApproximation(pieces: readonly Convex[]): string | undefined
   return source === "mesh" ? "mesh hulls" : source === "features" ? "feature boxes" : source === "mesh outline" ? "the mesh file's plan hull" : source;
 }
 
-/** Whether a part was measured on boxes round its features, holes filled, and not on its own shape. */
+/**
+ * Whether a part was measured on an outline round it, holes filled, and not on its own shape: boxes round its features,
+ * envelopes round its lofts, or, before the geometry engine loads, the plan hull of its mesh file.
+ */
 export function measuredOnOutline(pieces: readonly Convex[]): boolean {
   const source = partShapeBasis(pieces);
-  return source === "features" || source === "loft envelopes";
+  return source === "features" || source === "loft envelopes" || source === "mesh outline";
 }
 
 /**
