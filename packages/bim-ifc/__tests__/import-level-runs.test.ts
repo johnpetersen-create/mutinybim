@@ -14,7 +14,25 @@ import { exportIfc, readIfcSource } from "../src";
 import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { levelNearRun } from "../../bim-kernel/src/import/level-runs";
 import { hostModel } from "./i9-fixtures";
-import { READ, join, material, plan, segment, start, type P3 } from "./revit-mep-fixtures";
+import { levelRunNetwork, lostBetween } from "./level-run-networks";
+import { READ, join, material, plan, port, segment, start, type P3 } from "./revit-mep-fixtures";
+
+/** With `mockAsDrawn` set, a file is planned as if no run were ever set level: what came in before this rule. */
+let mockAsDrawn = false;
+/** How often the last file was planned. */
+let mockRounds = 0;
+jest.mock("../../bim-kernel/src/import/level-runs", () => {
+  const actual = jest.requireActual<typeof import("../../bim-kernel/src/import/level-runs")>("../../bim-kernel/src/import/level-runs");
+  const levelWithoutLoss: typeof actual.levelWithoutLoss = (model, plan) => {
+    mockRounds = 0;
+    const counted: typeof plan = (asDrawn) => {
+      mockRounds++;
+      return plan(asDrawn);
+    };
+    return mockAsDrawn ? counted(actual.ALL_AS_DRAWN) : actual.levelWithoutLoss(model, counted);
+  };
+  return { ...actual, levelWithoutLoss };
+});
 
 const SUPPLY = { "System Classification": "Supply Air", "System Name": "Mechanical Supply Air 1" };
 const DRAIN = { "System Classification": "Sanitary", "System Name": "Sanitary 1" };
@@ -223,6 +241,71 @@ it.each([[0.05, true], [0.2, false]])("sets a conduit that rises %d mm level: %s
   for (const r of runs) expect(r.start.z).toBe(r.end.z);
   expect(notes(p)).toEqual(comesIn ? [expect.stringMatching(/^1 conduit the file draws/)] : []);
 });
+
+it("plans a file once with no such run, and twice when nothing is lost", () => {
+  ducts([[[0, 0, 3000], [4000, 0, 3000]]]);
+  expect(mockRounds).toBe(1);
+  ducts([[[0, 0, 3000], [4000, 0, 3000.05]]]);
+  expect(mockRounds).toBe(2);
+});
+
+it("keeps a bend its duct would be levelled away from", () => {
+  const t = start();
+  // As drawn the two ducts end 0.925 apart at the bend, near enough to read it; with West set level, 1.105.
+  const west = duct(t, "West", [500, 0, 3000], [700, 0, 3000.09]);
+  const north = duct(t, "North", [1000, 300, 3001.15], [1000, 3000, 3001.15]);
+  const { p, at, landed } = landWith(t, [west.id, north.id, elbow(t, [850, 150, 2900], west.ports[1]!, north.ports[0]!)], 0.5);
+  expect(at("North")?.links.start?.elementId).toBe(fittings(landed.model)[0]?.id);
+  expect(at("North")?.start).toEqual({ x: 1000, y: 0, z: 3001.15 });
+  expect(at("West")).toBeUndefined();
+  expect(notes(p)).toEqual([expect.stringMatching(/^1 run the file draws a hair off level was left as drawn, so that what it joins comes in/)]);
+});
+
+it("doesn't blame levelling for a joint that is broken as the file draws it", () => {
+  const t = start();
+  const trunk = duct(t, "Trunk", [0, 0, 3000], [5000, 0, 3000.05]);
+  // Level as read, and drawn on to the trunk by its takeoff: further along its own line it would rise 0.0113.
+  const branch = duct(t, "Branch", [2500, 350, 3000.025], [2500, 1350, 3000.0348], SMALL);
+  const side = takeoff(t, [2500, 225, 2925], trunk.id, branch.ports[0]!, 150);
+  // A tap whose riser starts 0.8 off its opening, past the 0.5 tolerance.
+  const riser = duct(t, "Riser", [2500, 900, 3105.8299], [2500, 900, 4500], TINY);
+  const tap = t.product("Level 1", "IFCDUCTFITTING", "Tap", [0, 0, 0], t.body([t.extrude(t.rect(100, 100), 0.8, t.axis3([2500, 900, 3075.0299]))]), ".JUNCTION.");
+  join(t, port(t, branch.id, "Side", [2500, 900, 3075.0299], [0, 0, 1]), port(t, tap, "In", [2500, 900, 3075.0299], [0, 0, -1]));
+  join(t, riser.ports[0]!, port(t, tap, "Out", [2500, 900, 3105.8299], [0, 0, 1]));
+  const { p, at } = landWith(t, [trunk.id, branch.id, riser.id, side, tap], 0.5);
+  expect(at("Trunk")?.branches).toHaveLength(1);
+  expect(at("Branch")?.links.start?.elementId).toBe(at("Trunk")?.branches[0]);
+  expect(notes(p)).toEqual([expect.stringMatching(/^2 ducts the file draws a hair off level were set level/)]);
+});
+
+it("loses, opens and moves nothing that comes in with every run as drawn, in made-up networks near the limits", () => {
+  const base = hostModel();
+  let [more, leftDrawn, most] = [0, 0, 0];
+  for (let seed = 0; seed < 100; seed++) {
+    const { text, toleranceMm } = levelRunNetwork(seed);
+    const model = { ...base, settings: { ...base.settings, connectorToleranceMm: toleranceMm } };
+    const source = readIfcSource(text, READ);
+    const bringIn = (asDrawn: boolean) => {
+      mockAsDrawn = asDrawn;
+      try {
+        const p = planIfcImport(source, { model, ...READ });
+        return { p, elements: land(p.records, model).model.elements };
+      } finally {
+        mockAsDrawn = false;
+      }
+    };
+    const [had, now] = [bringIn(true), bringIn(false)];
+    expect({ seed, lost: lostBetween(had.elements, now.elements, Math.min(toleranceMm, 1)) }).toEqual({ seed, lost: [] });
+    most = Math.max(most, mockRounds);
+    if (Object.keys(now.elements).length > Object.keys(had.elements).length) more++;
+    if (notes(now.p).some((n) => /left as drawn/.test(n))) leftDrawn++;
+  }
+  // The networks do put both rules to work.
+  expect(more).toBeGreaterThan(50);
+  expect(leftDrawn).toBeGreaterThan(5);
+  // Once more than the two plans it compares, or twice, and then it stops.
+  expect([3, 4]).toContain(most);
+}, 60_000);
 
 it("leaves a cable tray or busway as drawn: its import matches exact faces", () => {
   const t = start();

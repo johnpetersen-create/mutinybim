@@ -148,12 +148,6 @@ export function linkProblem(elements: Elements, el: BimElement, port: string, se
   return issues[0] ?? null;
 }
 
-/** Whether no joint of a run or a fitting has a problem (`linkProblem`), at any of its ends or openings. */
-export function linksSound(elements: Elements, el: BimElement, settings: ModelSettings): boolean {
-  const ports = el.kind === "run_segment" ? ["start", "end"] : el.kind === "run_fitting" ? el.ports.map((p) => p.id) : [];
-  return ports.every((port) => linkProblem(elements, el, port, settings) === null);
-}
-
 /** A takeoff hosted on another system's run: the takeoff's service branches off the host's (`SERVICE_BRANCH_POINT`). */
 function hostedAcrossSystems(elements: Elements, takeoff: RunSegment | RunFitting, host: RunSegment): boolean {
   const sa = elements[takeoff.systemId];

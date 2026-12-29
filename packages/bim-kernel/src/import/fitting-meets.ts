@@ -3,7 +3,7 @@ import type { ElementId, RunSegment } from "../types";
 import type { ImportRuleContext } from "./rule-point";
 import { importedRunPoint } from "./rules";
 import type { ImportPoint, ImportPort, ImportProduct } from "./types";
-import { drawnOnLevel } from "./level-runs";
+import { type AsDrawn, drawnOnLevel } from "./level-runs";
 import { runSweep, straightSweep, type StraightSweep } from "./shape";
 import { capFace, offsetFaceHit } from "./fitting-kinds";
 
@@ -283,7 +283,7 @@ export function meetAtFittings(products: readonly ImportProduct[], isFitting: (p
 }
 
 /** The fitting rule alone sees these proposed run ends and ports. Commit both ends only with a converted fitting. */
-export function stageFitting(product: ImportProduct, reading: Reading, ctx: ImportRuleContext, hosts: ReadonlySet<string>, asDrawn: ReadonlySet<string>) {
+export function stageFitting(product: ImportProduct, reading: Reading, ctx: ImportRuleContext, hosts: ReadonlySet<string>, asDrawn: AsDrawn) {
   const runs = new Map<string, RunSegment>();
   const origins: ExtensionOrigin[] = [];
   /** Runs an end of which was kept at the run's own height, off the point the fitting meets it at. */

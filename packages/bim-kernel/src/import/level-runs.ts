@@ -1,7 +1,9 @@
 import { fineLengthText, type UnitSystem } from "../display-units";
 import { domainWord } from "../routing/rules";
-import { linksSound } from "../routing/validate";
+import { dist3, dot3, scale3, segmentAxis, sub3 } from "../routing/geometry";
+import { routingIssues, routingNeighbours, type RunIssue } from "../routing/validate";
 import { draftElements } from "../store";
+import { settleDropped, spareHosts } from "./apply";
 import type { BimElement, ElementId, ModelState, RunPoint, RunSegment } from "../types";
 
 /**
@@ -14,9 +16,9 @@ import type { BimElement, ElementId, ModelState, RunPoint, RunSegment } from "..
  * from the level run. A run the level check takes keeps its ends exactly, and so does one that rises more. Pipe is
  * never touched: it may be pitched, and has checks of its own.
  *
- * Joins between two runs, or a run and a part, are made afterwards from the level ends, and one that no longer meets
- * is left open. A fitting is placed from its runs, so a joint there that only just met could come apart, and landing
- * refuses both sides of such a joint: a sound neighbour with it. Those runs are left as drawn (`levelsThatBreakJoints`).
+ * Moving a run by a few hundredths can still cost something it joins: a fitting whose runs then lie too far apart to
+ * be read, or a joint that only just met. So a file with such a run is planned a second time with every run as drawn,
+ * and all that comes in that way has to come in still, joined as it was (`levelWithoutLoss`).
  */
 
 /** What the level check itself allows between a run's two ends, mm (`validate.ts`). */
@@ -61,48 +63,114 @@ export function recordLevelled(levelled: LevelledRuns, id: ElementId, movedMm: n
   levelled.set(id, Math.max(levelled.get(id) ?? 0, movedMm));
 }
 
+/** Which runs to leave as the file draws them. */
+export type AsDrawn = Pick<ReadonlySet<ElementId>, "has">;
+export const SET_LEVEL: AsDrawn = new Set();
+export const ALL_AS_DRAWN: AsDrawn = { has: () => true };
+
+/** One planning of the file: what it makes, and the runs it set level. */
+interface Planned {
+  readonly records: readonly BimElement[];
+  readonly levelled: LevelledRuns;
+}
+
 /**
- * The runs set level that leave a joint broken at one of their ends, or at any opening of a fitting they join or
- * carry. The plan is then made again with these left as the file draws them, so what they join comes in as it would have.
+ * The file planned with its near-level runs set level, and nothing lost by it. `plan` plans the file once. What comes in
+ * with every run as drawn is worked out once; where setting runs level loses some of it, the runs set level next to
+ * what is lost are left as drawn and the file is planned again, then every one joined to it however far along. If
+ * something is lost even so, all are left as drawn. So a file is planned once when it has no such run, twice when it has
+ * and nothing is lost, and never more than four times.
  */
-export function levelsThatBreakJoints(records: readonly BimElement[], levelled: LevelledRuns, model: ModelState): ElementId[] {
-  if (levelled.size === 0) return [];
-  const elements = draftElements(model.elements);
-  for (const r of records) elements[r.id] = r;
-  return [...levelled.keys()].filter((id) => {
-    const r = elements[id];
-    if (r?.kind !== "run_segment") return false;
-    return [id, ...joinedTo(r)].some((near) => {
-      const e = elements[near];
-      return e !== undefined && !linksSound(elements, e, model.settings);
-    });
-  });
-}
-
-/** The runs and fittings a run or fitting is joined to, and those on it. */
-function joinedTo(r: BimElement): ElementId[] {
-  if (r.kind === "run_segment") return [...[r.links.start, r.links.end].flatMap((l) => (l ? [l.elementId] : [])), ...r.branches];
-  if (r.kind === "run_fitting") return [...r.ports.flatMap((p) => (p.link ? [p.link.elementId] : [])), ...(r.host ? [r.host.segmentId] : [])];
-  return [];
-}
-
-/** `from`, and every other run set level that is joined to one of them, however far along the runs and fittings between. */
-export function levelledAlong(from: readonly ElementId[], records: readonly BimElement[], levelled: LevelledRuns): ElementId[] {
-  const byId = new Map(records.map((r) => [r.id, r]));
-  const seen = new Set(from);
-  for (const id of seen) {
-    const r = byId.get(id);
-    if (r) for (const near of joinedTo(r)) seen.add(near);
+export function levelWithoutLoss<P extends Planned>(model: ModelState, plan: (asDrawn: AsDrawn) => P): P {
+  let now = plan(SET_LEVEL);
+  if (now.levelled.size === 0) return now;
+  const drawn = plan(ALL_AS_DRAWN);
+  const had = comesIn(drawn.records, model);
+  const most = Math.min(model.settings.connectorToleranceMm, MEET_MM);
+  const leave = new Set<ElementId>();
+  for (const steps of [2, Infinity]) {
+    const lost = lostFrom(had, comesIn(now.records, model), most);
+    if (lost.length === 0) return now;
+    const near = joinedWithin(lost, steps, [drawn.records, now.records]);
+    const before = leave.size;
+    for (const id of now.levelled.keys()) if (near.has(id)) leave.add(id);
+    if (leave.size > before) now = plan(leave);
   }
-  return [...seen].filter((id) => levelled.has(id));
+  return lostFrom(had, comesIn(now.records, model), most).length === 0 ? now : drawn;
 }
 
-/** The note on runs left off level because setting them level would break a joint, or null when there are none. */
+/** The runs, fittings and parts of a plan that routing's own checks take, without the joins to those they refuse, as landing leaves them. */
+function comesIn(records: readonly BimElement[], model: ModelState): Map<ElementId, BimElement> {
+  let kept: readonly BimElement[] = records.filter(isRouted);
+  for (;;) {
+    const elements = draftElements(model.elements);
+    for (const r of records) if (!isRouted(r)) elements[r.id] = r;
+    for (const r of kept) elements[r.id] = r;
+    const refused = new Set<ElementId>();
+    for (const r of kept) {
+      const issues: RunIssue[] = [];
+      routingIssues(elements, r, model.settings, issues);
+      // Only the records an issue names are looked through for its hosts.
+      for (const issue of issues) for (const id of spareHosts(issue.elementIds.flatMap((id) => elements[id] ?? []), issue.elementIds)) refused.add(id);
+    }
+    const next = settleDropped(kept, refused).kept;
+    if (next.length === kept.length) return new Map(next.map((r) => [r.id, r]));
+    kept = next;
+  }
+}
+
+const isRouted = (r: BimElement): boolean => r.kind === "run_segment" || r.kind === "run_fitting" || r.kind === "part";
+
+/** What came in before (`had`) and now doesn't, has lost a joint, or lies more than `most` mm off where it was. */
+function lostFrom(had: ReadonlyMap<ElementId, BimElement>, now: ReadonlyMap<ElementId, BimElement>, most: number): ElementId[] {
+  return [...had].filter(([id, was]) => {
+    const is = now.get(id);
+    if (!is || movedMm(was, is) > most) return true;
+    const joins = new Set(routingNeighbours(is));
+    return routingNeighbours(was).some((other) => !joins.has(other));
+  }).map(([id]) => id);
+}
+
+/** How far a run's ends lie off its line now (a fitting may draw it on along that line), or a fitting from where it was. */
+function movedMm(was: BimElement, is: BimElement): number {
+  if (was.kind === "run_fitting" && is.kind === "run_fitting") return dist3(was.position, is.position);
+  if (was.kind !== "run_segment" || is.kind !== "run_segment") return 0;
+  const along = segmentAxis(is);
+  return Math.max(...[was.start, was.end].map((at) => {
+    const off = sub3(at, is.start);
+    return dist3(off, scale3(along, dot3(off, along)));
+  }));
+}
+
+/** `from`, and all that is joined to it in any of these plans within so many steps. */
+function joinedWithin(from: readonly ElementId[], steps: number, plans: readonly (readonly BimElement[])[]): Set<ElementId> {
+  const joins = new Map<ElementId, ElementId[]>();
+  for (const records of plans) for (const r of records) for (const other of routingNeighbours(r)) {
+    const own = joins.get(r.id);
+    if (own) own.push(other);
+    else joins.set(r.id, [other]);
+  }
+  const seen = new Set(from);
+  let edge: readonly ElementId[] = from;
+  for (let step = 0; step < steps && edge.length > 0; step++) {
+    const next: ElementId[] = [];
+    for (const id of edge) for (const other of joins.get(id) ?? []) {
+      if (seen.has(other)) continue;
+      seen.add(other);
+      next.push(other);
+    }
+    edge = next;
+  }
+  return seen;
+}
+
+/** The note on runs left off level so that nothing they join is lost, or null when there are none. */
 export function keptDrawnNote(count: number): string | null {
   if (count === 0) return null;
+  const why = "so that what they join comes in as it would have. Check the joint gaps in the file";
   return count === 1
-    ? "1 run the file draws a hair off level was left as drawn: setting it level would open a connection. Check the joint gaps in the file"
-    : `${count} runs the file draws a hair off level were left as drawn: setting them level would open a connection. Check the joint gaps in the file`;
+    ? `1 run the file draws a hair off level was left as drawn, ${why.replace("they join", "it joins")}`
+    : `${count} runs the file draws a hair off level were left as drawn, ${why}`;
 }
 
 /** The import's one note on them, or null when none was set level. `runs`: those that came in. */

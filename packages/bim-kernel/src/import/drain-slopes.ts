@@ -3,7 +3,7 @@ import type { MepSystem, RunPoint, RunSegment } from "../routing/types";
 import { isGravity } from "../routing/pipe/design";
 import { isPitchedOrLevel } from "../routing/pipe/gravity";
 import { pipeSegmentIssues } from "../routing/pipe/run-checks";
-import { linksSound } from "../routing/validate";
+import { linkProblem } from "../routing/validate";
 import { draftElements } from "../store";
 import type { BimElement, ModelState } from "../types";
 
@@ -50,7 +50,7 @@ export function settleDrainSlopes(records: readonly BimElement[], model: ModelSt
   for (const { next } of pending) elements[next.id] = next;
   for (const { original, next } of pending) {
     if (!settled.has(next.id)) continue;
-    if (linksSound(elements, next, model.settings)) continue;
+    if (!linkProblem(elements, next, "start", model.settings) && !linkProblem(elements, next, "end", model.settings)) continue;
     elements[next.id] = original;
     settled.delete(next.id);
     // A restored end can invalidate a neighbour checked earlier. Each

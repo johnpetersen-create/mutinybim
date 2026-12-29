@@ -28,7 +28,7 @@ import { meetAtFittings, settleRank, stageFitting } from "./fitting-meets";
 import { settleBoxRuns } from "./box-run-line";
 import { runSweep } from "./shape";
 import { type FileJoins, SQUARE_DEG, squareNearRuns } from "./square-runs";
-import { keptDrawnNote, levelledAlong, levelledNote, levelNearRun, levelsThatBreakJoints, recordLevelled, type LevelledRuns } from "./level-runs";
+import { type AsDrawn, keptDrawnNote, levelledNote, levelNearRun, levelWithoutLoss, recordLevelled, type LevelledRuns } from "./level-runs";
 import { settleDrainSlopes } from "./drain-slopes";
 import { closeLinks } from "./links";
 import { floorOffsetNote, LEVEL_OFFSET_NOTE_MM, type FloorsBefore } from "./floor-offset";
@@ -197,11 +197,14 @@ function clashReason(id: string): string {
 }
 
 export function planIfcImport(source: ImportSource, opts: PlanImportOptions): IfcImportPlan {
-  return withModelStatePacks(opts.model, () => planInScope(source, opts));
+  return withModelStatePacks(opts.model, () => levelWithoutLoss(opts.model, (asDrawn) => {
+    const { plan, levelled } = planInScope(source, opts, asDrawn);
+    return { plan, levelled, records: plan.records };
+  }).plan);
 }
 
-/** `asDrawn`: runs not to set level, since an earlier round found that doing so breaks a joint (`level-runs.ts`). */
-function planInScope(given: ImportSource, opts: PlanImportOptions, asDrawn: ReadonlySet<ElementId> = new Set(), round = 1): IfcImportPlan {
+/** The file planned once, and the runs it set level. `asDrawn`: runs not to set level (`level-runs.ts`). */
+function planInScope(given: ImportSource, opts: PlanImportOptions, asDrawn: AsDrawn): { readonly plan: IfcImportPlan; readonly levelled: LevelledRuns } {
   const source = settleBoxRuns(given);
   const registry = opts.registry ?? activeClassRegistry();
   const rules = opts.rules ?? activePackSet().items(IFC_IMPORT_RULE_POINT);
@@ -273,6 +276,8 @@ function planInScope(given: ImportSource, opts: PlanImportOptions, asDrawn: Read
   let placeOf: Map<string, number> | null = null;
   const changedBodies = new Set<ElementId>();
   const levelled: LevelledRuns = new Map();
+  /** Runs that would have been set level, had they not been left as drawn. */
+  let keptDrawn = 0;
   /** A revised record, in the place of the one with its id. */
   const replace = (r: BimElement) => {
     placeOf ??= new Map(records.map((have, i) => [have.id, i]));
@@ -843,8 +848,9 @@ function planInScope(given: ImportSource, opts: PlanImportOptions, asDrawn: Read
     for (const part of result.madeOf ?? []) cameWith.set(part, product.sourceId);
     // A run drawn a hair off level comes in level (`level-runs.ts`), before anything is joined to it.
     const drawn = made.records[made.records.length - 1];
-    const flat = drawn?.kind === "run_segment" && !asDrawn.has(drawn.id) ? levelNearRun(drawn) : null;
-    if (flat && drawn?.kind === "run_segment") {
+    const flat = drawn?.kind === "run_segment" ? levelNearRun(drawn) : null;
+    if (flat && asDrawn.has(flat.id)) keptDrawn++;
+    else if (flat && drawn?.kind === "run_segment") {
       made = { ...made, records: [...made.records.slice(0, -1), flat] };
       recordLevelled(levelled, flat.id, Math.max(Math.abs(flat.start.z - drawn.start.z), Math.abs(flat.end.z - drawn.end.z)));
     }
@@ -929,11 +935,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions, asDrawn: Read
   // Drains at exactly their least slope, once their ends are final (`drain-slopes.ts`).
   settleDrainSlopes(records, opts.model, replace, note);
   if (square.count > 0) note(`${square.count === 1 ? "1 run the file draws" : `${square.count} runs the file draws`} within ${SQUARE_DEG}° of straight up and down, or of a 45° heading in plan, ${square.count === 1 ? "was" : "were"} set square, no end moved more than the model's connector tolerance`);
-  const breaks = levelsThatBreakJoints(records, levelled, opts.model);
-  // Planned again without them, and checked again. At most four rounds, however the joints lie: the second leaves every
-  // run joined to a broken joint as drawn, however far along, and the third (not expected) every run.
-  if (breaks.length > 0) return planInScope(given, opts, new Set([...asDrawn, ...(round === 1 ? breaks : round === 2 ? levelledAlong(breaks, records, levelled) : levelled.keys())]), round + 1);
-  const kept = keptDrawnNote(asDrawn.size);
+  const kept = keptDrawnNote(keptDrawn);
   if (kept) note(kept);
   const level = levelled.size > 0 ? levelledNote(records.filter((r) => r.kind === "run_segment"), levelled, units) : null;
   if (level) note(level);
@@ -1128,7 +1130,8 @@ function planInScope(given: ImportSource, opts: PlanImportOptions, asDrawn: Read
     ? { total: source.products.length + source.unreadable.reduce((total, entry) => total + entry.count, 0), rows: [...convertedRows, ...linkedRows, ...source.unreadableObjects] }
     : undefined;
   const storeyLevels = new Map([...storeyLevel].map(([storey, level]) => [storey, level.id]));
-  return { records, converted, storeyLevels, ...(counted ? { convertedByClass: ordered.map(([key]) => counted.get(key) ?? []) } : {}), ...(linked ? { linked } : {}), ...(meshFiles.size > 0 ? { meshFiles } : {}), report: finalReport, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
+  const plan: IfcImportPlan = { records, converted, storeyLevels, ...(counted ? { convertedByClass: ordered.map(([key]) => counted.get(key) ?? []) } : {}), ...(linked ? { linked } : {}), ...(meshFiles.size > 0 ? { meshFiles } : {}), report: finalReport, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
+  return { plan, levelled };
 }
 
 /**
