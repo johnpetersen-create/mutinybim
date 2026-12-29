@@ -11,7 +11,8 @@
  */
 import { asElementId, partIsSlab, withUpgradePolicy, type BimElement, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { clearanceEvidence, clearanceReadings, LintEngine, lintEdit, type LinkedKind, type LinkedModelIndex } from "../src";
-import { partBodyRole } from "../src/shapes";
+import { heldToStructure } from "../src/body-pairs";
+import { partBodyRole, type BodyRole } from "../src/shapes";
 import { config, engineFor, FT, IN, Model, SUPPLY } from "./fixtures";
 
 type Size = readonly [number, number, number];
@@ -150,6 +151,40 @@ describe("a member brought in from IFC as a part is building fabric in coordinat
         expect(clearanceReadings(elements, a).readings.filter((r) => r.id === b).map((r) => r.clearanceMm)).toEqual(near ? [clearanceIn * IN] : []);
       }
     }
+  });
+
+  it("a pair without a member is held to structure when either body is a wall, a slab, a roof or structure, as before members were told apart", () => {
+    const m = walled();
+    place(m, "panel", piece(null, [600, 100, 1500]), 5000, 3000);
+    place(m, "floor", piece("IfcSlab", [600, 600, 200]), 7000, 3000);
+    m.duct("sa", SUPPLY, [[5, 20], [30, 20]], 5);
+    const { elements } = m.head;
+    const building: readonly (readonly [string, BodyRole])[] = [["wall", "architecture"], ["floor", "architecture"], ["wall", "roof"], ["panel", "structure"]];
+    // A service, equipment, a generic part, and each of them with no shape to read a role from.
+    const others: readonly (readonly [string, BodyRole | undefined])[] = [["sa-s1", "mep"], ["sa-s1", "equipment"], ["panel", "mep"], ["sa-s1", undefined], ["panel", undefined]];
+    const body = ([id, role]: readonly [string, BodyRole | undefined]) => ({ el: elements[id], role });
+    for (const a of building) for (const b of [...building, ...others]) expect([heldToStructure(elements, body(a), body(b)), heldToStructure(elements, body(b), body(a))]).toEqual([true, true]);
+    for (const a of others) for (const b of others) expect(heldToStructure(elements, body(a), body(b))).toBe(false);
+  });
+
+  it("clearanceEvidence holds a wall, a slab and a structure part to the structure clearance beside a unit whose shape isn't known", () => {
+    const m = walled();
+    place(m, "slab", piece("IfcSlab", [600, 600, 200]), 7000, 3000);
+    place(m, "post", piece(MEMBER, [100, 100, 2800]), 5000, 3000);
+    const post = m.head.elements["post"];
+    if (post?.kind !== "part") throw new Error("no post");
+    m.put({ ...post, classId: "struct.framing_part" } as BimElement);
+    place(m, "panel", piece(null, [600, 100, 1500]), 9000, 3000);
+    const unit = (id: string, level: string) => ({ id: asElementId(id), kind: "equipment", tag: id, category: "ahu", position: { x: 5000, y: 6000 }, size: { x: 600, y: 600 }, partition: { level, discipline: "mechanical" } }) as unknown as BimElement;
+    // One on the model's level, and one on a level name the model doesn't have, so its height isn't known.
+    m.put(unit("known", "Level 1"), unit("boxed", "Nowhere"));
+    const { elements } = m.head;
+    const clearance = (a: string, b: string) => { const e = clearanceEvidence(elements, a, b); return [e.status, e.clearanceMm]; };
+    for (const id of ["wall", "slab", "post"]) {
+      expect([clearance(id, "known"), clearance("known", id)]).toEqual([["measured", 2 * IN], ["measured", 2 * IN]]);
+      expect([clearance(id, "boxed"), clearance("boxed", id)]).toEqual([["broad_phase_only", 2 * IN], ["broad_phase_only", 2 * IN]]);
+    }
+    expect([clearance("panel", "known"), clearance("panel", "boxed")]).toEqual([["measured", IN], ["broad_phase_only", IN]]);
   });
 
   it("a part someone classed as structure stays structure, and one whose class isn't kept stays a service", () => {

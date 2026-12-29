@@ -304,8 +304,8 @@ export function clearanceEvidence(elements: Elements, firstId: string, secondId:
   }
   if (!coexist(model, firstId, secondId)) return out("unsupported", "The two are in phases that never stand together, so the check does not compare them.");
   for (const b of [first, second]) if (b.read === "unread") return out("unread", `${b.name}'s body could not be worked out, so the gap is not known. It is not clear.`);
-  const own = byId.get(firstId), other = byId.get(secondId);
-  const clearanceMm = own?.shape && other?.shape && heldToStructure(elements, { el: own.el, role: own.shape.role }, { el: other.el, role: other.shape.role }) ? structure : soft;
+  const body = (id: string) => ({ el: elements[id], role: byId.get(id)?.shape?.role });
+  const clearanceMm = heldToStructure(elements, body(firstId), body(secondId)) ? structure : soft;
   if (joined(firstId, secondId)) return out("unsupported", "The two are joined end to end, so the clash check leaves the pair out.");
   const r = (v: number) => Math.round(v * 100) / 100;
   if (!first.pieces || !second.pieces) {

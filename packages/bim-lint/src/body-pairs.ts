@@ -6,10 +6,10 @@ import { clashSize, isSweptElbow, type BodyRole } from "./shapes";
 
 type Elements = ModelState["elements"];
 
-/** One body of a pair: its element, unset for a linked one, and what the clash check reads it as. */
+/** One body of a pair: its element, unset for a linked one, and what the clash check reads it as, unset when its shape isn't known. */
 interface PairBody {
   readonly el: BimElement | undefined;
-  readonly role: BodyRole | BodyRecord["kind"];
+  readonly role: BodyRole | BodyRecord["kind"] | undefined;
 }
 
 /** A member brought in from IFC: the only part that is architecture and no slab. */
@@ -20,12 +20,12 @@ export function isMemberPart(elements: Elements, { el, role }: PairBody): boolea
 /** A part no trade's category claims, such as a panel, a plate or a covering, and that isn't building fabric or structure itself. */
 function isGenericPiece(elements: Elements, { el, role }: PairBody): boolean {
   const type = el?.kind === "part" ? elements[el.typeId] : undefined;
-  return role === "mep" && type?.kind === "part_type" && type.definition.category === "generic";
+  return (role === "mep" || role === undefined) && type?.kind === "part_type" && type.definition.category === "generic";
 }
 
 /**
  * Whether a pair is held to the clearance and the tolerance to structure, instead of those between services. It is when
- * either body is a wall, a slab, a roof or structure. A generic piece beside a member brought in from IFC is the
+ * either body is a wall, a slab, a roof or structure, whether or not the other's shape is known. A generic piece beside a member brought in from IFC is the
  * exception: a panel stands close to its own mullion. The clash check and `clearanceEvidence` both ask here.
  */
 export function heldToStructure(elements: Elements, a: PairBody, b: PairBody): boolean {
