@@ -126,7 +126,7 @@ export interface SessionEvents {
   onActivity(message: string): void
   /** An edit of yours left a recess uncut or cut off: `edit.note` says so. Without a listener it goes to `onActivity`. */
   onEditNote?(edit: SentEdit, label: string): void
-  /** An edit that had a note was undone or refused, so its note no longer holds. */
+  /** An edit that had a note was undone, refused or lost, or its model was left: its note no longer holds. */
   onEditNoteOver?(key: string): void
   /** Why live editing isn't connected (null once it is, or while it's still trying inside the timeout). */
   onProblem(problem: ConnectionProblem | null): void
@@ -635,8 +635,7 @@ function touchedIds(written: readonly ElementId[], change: TouchedRecord): Eleme
 const RECESSES_NAMED = 2
 
 /** A room whose walls an edit left open. */
-function isOpenRoom(model: ModelState, id: ElementId): boolean {
-  const el = model.elements[id]
+function isOpenRoom(el: BimElement | null | undefined): boolean {
   return el?.kind === 'space' && el.bounds.kind === 'bounded' && el.bounds.open !== undefined
 }
 
@@ -728,8 +727,11 @@ export class ModelSession {
   private stepping: 'undo' | 'redo' | null = null
   /** The keys of your edits that had a note (`onEditNote`). */
   private readonly noted = new Set<string>()
-  /** Rooms that are open because of an edit of yours, each with that edit. */
-  private readonly roomsOpened = new Map<ElementId, SentEdit>()
+  /**
+   * Rooms your edits opened, each with the edit that did. `sentAs`: the request that opened it, which for a redo isn't
+   * the edit's own key. `savedAt`: the revision it was saved as, until that revision shows whether it did open the room.
+   */
+  private readonly roomsOpened = new Map<ElementId, { readonly edit: SentEdit; readonly sentAs: string; savedAt?: number }>()
   /** The place of your newest edit that ends redo: a view or sheet edit when it is sent, a model edit when it is saved. */
   private newestEditSeq = 0
   /** The edit `submitCommand` sent last (`sentEdit`). */
@@ -1436,6 +1438,7 @@ export class ModelSession {
     this.undoing.clear()
     this.putBack.clear()
     this.unsaved.clear()
+    for (const key of this.noted) this.events.onEditNoteOver?.(key)
     this.noted.clear()
     this.roomsOpened.clear()
     // The line that would have answered these is closed. A dropped connection keeps its line, and them.
@@ -1536,7 +1539,10 @@ export class ModelSession {
         },
         onView: (view) => {
           // Closed again: if it opens later, that is someone else's doing or a new edit.
-          if (client === this.client) for (const id of this.roomsOpened.keys()) if (!isOpenRoom(view, id)) this.roomsOpened.delete(id)
+          if (client === this.client) {
+            for (const id of this.roomsOpened.keys()) if (!isOpenRoom(view.elements[id])) this.roomsOpened.delete(id)
+            this.checkRoomsOpened()
+          }
           if (this.view !== null || !this.viewer || this.is2dDrawingActive) return show(view)
           const waits = arriving !== null
           arriving = view
@@ -1593,7 +1599,10 @@ export class ModelSession {
           this.opened = Symbol('copy')
           this.answerAll('The model was reloaded before this was saved. Try again.')
           // The model may have gone back to an earlier revision, so a revision number no longer says which edit it was.
-          for (const key of this.sentKeys) this.refusedEdits.add(key)
+          for (const key of this.sentKeys) {
+            this.refusedEdits.add(key)
+            if (this.noted.delete(key)) this.events.onEditNoteOver?.(key)
+          }
           this.sentKeys.clear()
           const withoutEdit = ({ revision, label, seq }: UndoEntry): UndoEntry => ({ revision, label, seq })
           this.undoStack = this.undoStack.map(withoutEdit)
@@ -2121,7 +2130,7 @@ export class ModelSession {
           else hearer.hear(answer)
         }
         const after = client.view()
-        if (before && after && ids) this.noteEffects(before, after, ids, command, step ? { step } : { key: res.request.idempotencyKey, label })
+        if (before && after && ids) this.noteEffects(before, after, ids, command, res.request.idempotencyKey, step ? { step } : { label })
       } else if (
         res.error.code === 'forbidden' &&
         /Strict provenance enforcement refused/i.test(res.error.message) &&
@@ -2141,34 +2150,51 @@ export class ModelSession {
   }
 
   /** What an edit did that the person may not see: recesses it left uncut, and rooms it opened. */
-  private noteEffects(before: ModelState, after: ModelState, ids: readonly ElementId[], command: Command, by: { readonly key: string; readonly label?: string } | { readonly step: { readonly direction: 'undo' | 'redo'; readonly edit?: string } }) {
+  private noteEffects(before: ModelState, after: ModelState, ids: readonly ElementId[], command: Command, sentAs: string, by: { readonly label?: string } | { readonly step: { readonly direction: 'undo' | 'redo'; readonly edit?: string } }) {
     const kernel = this.kernel
     if (!kernel) return
     const modelId = this.authority?.modelId ?? null
     // A redo opens a room again by the edit it brings back. Nothing can undo an undo.
-    const opener = 'key' in by ? by.key : by.step.direction === 'redo' ? by.step.edit : undefined
+    const opener = !('step' in by) ? sentAs : by.step.direction === 'redo' ? by.step.edit : undefined
     for (const id of ids) {
-      if (!isOpenRoom(after, id) || isOpenRoom(before, id)) continue
+      if (!isOpenRoom(after.elements[id]) || isOpenRoom(before.elements[id])) continue
       if (opener === undefined) this.roomsOpened.delete(id)
-      else this.roomsOpened.set(id, { key: opener, modelId })
+      else this.roomsOpened.set(id, { edit: { key: opener, modelId }, sentAs })
     }
     const recesses = kernel.recessNotes(before, after, ids)
     if (recesses.length === 0) return
     // More than two sentences would fill the screen when names are long.
     const named = recesses.length > RECESSES_NAMED ? [...recesses.slice(0, RECESSES_NAMED), "More recesses changed; run the model checks to see which don't fit"] : recesses
     const note = `${named.join('. ')}.`
-    if (!('key' in by) || command.type === 'restore_document_elements' || !this.events.onEditNote) {
+    if ('step' in by || command.type === 'restore_document_elements' || !this.events.onEditNote) {
       this.events.onActivity(note)
       return
     }
-    this.noted.add(by.key)
-    this.lastNote = { key: by.key, note }
-    this.events.onEditNote({ key: by.key, modelId, note }, by.label ?? describeCommand(before, command))
+    this.noted.add(sentAs)
+    this.lastNote = { key: sentAs, note }
+    this.events.onEditNote({ key: sentAs, modelId, note }, by.label ?? describeCommand(before, command))
   }
 
   /** The edit of yours that opened this room. Null when it was opened by someone else, or before you opened the model. */
   roomOpenedBy(spaceId: ElementId): SentEdit | null {
-    return this.roomsOpened.get(spaceId) ?? null
+    return this.roomsOpened.get(spaceId)?.edit ?? null
+  }
+
+  /**
+   * Which edit opened a room was this page's own guess when it was sent. The saved change says: if someone else had
+   * opened the room by then, or the change can't be read, the room is no longer put down to your edit.
+   */
+  private checkRoomsOpened() {
+    const client = this.client
+    if (!client) return
+    for (const [id, opened] of this.roomsOpened) {
+      if (opened.savedAt === undefined || client.confirmedRevision() < opened.savedAt) continue
+      const saved = client.committed(opened.savedAt)
+      const now = saved?.elements.find((el) => el.id === id)
+      const was = saved?.before?.[id]
+      if (now && was !== undefined && isOpenRoom(now) && !isOpenRoom(was)) delete opened.savedAt
+      else this.roomsOpened.delete(id)
+    }
   }
 
   /** Fit standalone work, including its surroundings on linked sites. False if the view closed while measuring. */
@@ -3432,6 +3458,7 @@ export class ModelSession {
     }
     if (outcome.status === 'rejected') {
       if (mine) this.refusedEdits.add(request.idempotencyKey)
+      for (const [id, opened] of this.roomsOpened) if (opened.sentAs === request.idempotencyKey) this.roomsOpened.delete(id)
       if (this.noted.delete(request.idempotencyKey)) this.events.onEditNoteOver?.(request.idempotencyKey)
       const notUnderstood = this.notUnderstood.delete(request.idempotencyKey)
       const kernelWords =
@@ -3454,6 +3481,8 @@ export class ModelSession {
       return
     }
     this.tellHearer(request.idempotencyKey, null)
+    for (const opened of this.roomsOpened.values()) if (opened.sentAs === request.idempotencyKey) opened.savedAt = outcome.revision
+    this.checkRoomsOpened()
     if (!mine) return
     if (recovered) this.events.onActivity(`Saved to ${copyName} at revision ${outcome.revision}.`)
     if (!this.joinsUndoList(request.command)) return

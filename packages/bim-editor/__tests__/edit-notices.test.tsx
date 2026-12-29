@@ -651,6 +651,43 @@ describe('an edit that leaves a recess uncut', () => {
     expect(said().join()).not.toContain('no longer cut')
   }, 120_000)
 
+  it('names the one that is lost before those that are cut again', async () => {
+    const second = ['x1', 'x2'].map((cutId, i): kernel.Command => ({ type: 'set_wall_cut', wallId: 'x', cutId, cut: { kind: 'recess', face: 'left', fromMm: 1000 + i * 1000, toMm: 1800 + i * 1000, bottomMm: 500, topMm: 1500, depthMm: 100 } }))
+    const p = await open({ also: [...second, { ...thin(90), elementIds: ['x'] } as kernel.Command, RECESS] })
+    act(() => { expect(submit({ type: 'batch_edits', label: 'Two walls', commands: [{ ...thin(200), elementIds: ['x'] } as kernel.Command, thin(90)] }, 'two walls')).toBeNull() })
+    await p.saved()
+    expect(said()).toEqual([expect.stringMatching(/^Two wallsRecess r in Wall w is no longer cut, .*Recess x1 in Wall x is cut again\. More recesses changed/)])
+  }, 120_000)
+
+  it('takes the warning away when the model is reloaded without the edit, and keeps that of a saved one', async () => {
+    const p = await open({ also: [RECESS, { ...RECESS, wallId: 'x', cutId: 'q' } as kernel.Command] })
+    act(() => { expect(submit({ ...thin(90), elementIds: ['x'] } as kernel.Command, 'set the other wall')).toBeNull() })
+    await p.saved()
+    p.deaf(true)
+    act(() => { expect(submit(thin(90), 'set the wall thickness')).toBeNull() })
+    await settle()
+    expect(recessNotices()).toHaveLength(1)
+    // The server went back to an earlier model, and sends a fresh copy.
+    act(() => p.tellSam({ type: 'head', revision: 0 }))
+    await waitFor(() => expect(p.session.confirmedModel()).toBeNull())
+    p.deaf(false)
+    await waitFor(() => expect(p.session.confirmedModel()).not.toBeNull())
+    await settle()
+    expect(p.wall('w').thickness).toBe(200)
+    expect(recessNotices()).toEqual([])
+    expect(said().join()).toContain('Recess q in Wall x is no longer cut')
+  }, 120_000)
+
+  it('takes the warning away on a switch to another branch', async () => {
+    const p = await open({ also: [RECESS] })
+    act(() => { expect(submit(thin(90), 'set the wall thickness')).toBeNull() })
+    await p.saved()
+    expect(recessNotices()).toHaveLength(1)
+    await p.goTo(OTHER)
+    expect(p.wall('w').thickness).toBe(200)
+    expect(recessNotices()).toEqual([])
+  }, 120_000)
+
   it('takes back nothing after a newer edit, and says why', async () => {
     const p = await open({ also: [RECESS] })
     act(() => { expect(submit(thin(90), 'set the wall thickness')).toBeNull() })
@@ -752,6 +789,84 @@ describe('Undo under "A room is no longer closed"', () => {
     act(() => { expect(p.session.undo()).toBeNull() })
     await p.saved()
     expect([isOpen(p), mine(p)]).toEqual([true, null])
+  }, 120_000)
+
+  /** The Undo in the real Spaces panel. */
+  const undoButton = () => screen.queryByTestId('spaces-open-room')?.querySelector('button:last-of-type')?.textContent === 'Undo'
+  const showSpaces = async () => {
+    const plan = await screen.findByTestId('ribbon-group-model-plan')
+    fireEvent.keyDown(plan.querySelector('button') ?? plan, { key: 'Enter' })
+    fireEvent.click(await screen.findByTestId('ribbon-model-spaces'))
+  }
+
+  it('is in the Spaces panel, and takes the edit back there', async () => {
+    const p = await open({ also: ROOM })
+    await showSpaces()
+    act(() => { expect(submit(OPEN, 'move the wall')).toBeNull() })
+    await p.saved()
+    await screen.findByTestId('spaces-open-room', {}, { timeout: 30_000 })
+    expect(undoButton()).toBe(true)
+    fireEvent.click(screen.getByTestId('spaces-open-room').querySelector('button:last-of-type') ?? document.body)
+    await p.saved()
+    expect(isOpen(p)).toBe(false)
+    expect(screen.queryByTestId('spaces-open-room')).toBeNull()
+  }, 120_000)
+
+  it("isn't there when someone else's edit, not heard of yet, opened it first", async () => {
+    const p = await open({ also: ROOM })
+    await showSpaces()
+    p.slow(true)
+    await p.alexUnheard(OPEN)
+    const west: kernel.Command = { type: 'move_wall', wallId: 'o', delta: { x: -1000, y: 0 }, disjoin: true }
+    act(() => { expect(submit(west, 'move the other wall')).toBeNull() })
+    await settle()
+    const edit = mine(p)
+    expect(edit).not.toBeNull()
+    p.slow(false)
+    await p.saved()
+    await screen.findByTestId('spaces-open-room', {}, { timeout: 30_000 })
+    expect([isOpen(p), mine(p), undoButton()]).toEqual([true, null, false])
+    expect(p.wall('o').start.x).toBe(19_000)
+  }, 120_000)
+
+  it("isn't there when the server refused your edit, and someone else's opened it", async () => {
+    const p = await open({ also: ROOM })
+    await showSpaces()
+    p.slow(true)
+    await p.alexUnheard({ type: 'delete_elements', ids: ['e'], policy: 'cascade' })
+    act(() => { expect(submit(OPEN, 'move the wall')).toBeNull() })
+    await settle()
+    expect(mine(p)).not.toBeNull()
+    p.slow(false)
+    await p.saved()
+    await screen.findByTestId('spaces-open-room', {}, { timeout: 30_000 })
+    expect([isOpen(p), mine(p), undoButton()]).toEqual([true, null, false])
+  }, 120_000)
+
+  it("isn't there when the server refused your Redo, and someone else's edit opened it", async () => {
+    const p = await open({ also: ROOM })
+    act(() => { expect(submit(OPEN, 'move the wall')).toBeNull() })
+    await p.saved()
+    act(() => { expect(p.session.undo()).toBeNull() })
+    await p.saved()
+    p.slow(true)
+    await p.alexUnheard({ type: 'delete_elements', ids: ['e'], policy: 'cascade' })
+    act(() => { expect(p.session.redo()).toBeNull() })
+    expect(mine(p)).not.toBeNull()
+    p.slow(false)
+    await p.saved()
+    expect([isOpen(p), mine(p)]).toEqual([true, null])
+  }, 120_000)
+
+  it('stays with the edit that opened the room after a later edit to the room', async () => {
+    const p = await open({ also: ROOM })
+    act(() => { expect(submit(OPEN, 'move the wall')).toBeNull() })
+    await p.saved()
+    const first = mine(p)?.key
+    act(() => { expect(submit({ type: 'edit_space', spaceId: 'room', name: 'Study' }, 'rename the room')).toBeNull() })
+    await p.saved()
+    expect(first).toBeDefined()
+    expect([isOpen(p), mine(p)?.key]).toEqual([true, first])
   }, 120_000)
 
   it('is a button only on the rooms your own edits opened', () => {
