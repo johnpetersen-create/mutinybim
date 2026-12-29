@@ -158,7 +158,7 @@ Built in.
 | `view-shows-nothing` | warning | 2 | `default`, `documents`, `issue` | none | A plan whose crop holds no model or linked content |
 | `empty-schedule-on-sheet` | warning | 1 | `default`, `documents`, `issue` | none | A schedule placed on a sheet with no rows, or one that couldn't be checked |
 | `title-field-not-printing` | warning | 1 | `default`, `documents`, `issue` | none | A sheet field is set but the title block doesn't print it, or it prints the model id, or the title block couldn't be checked |
-| `viewport-off-sheet` | warning | 1 | `default`, `documents`, `issue` | none | A viewport outside the paper, or two viewports overlapping |
+| `viewport-off-sheet` | warning | 2 | `default`, `documents`, `issue` | none | A viewport outside the paper, or two viewports overlapping |
 | `labels-collide-on-sheet` | warning | 1 | `default`, `documents`, `issue` | none | Printed labels on a sheet land on top of each other, or the sheet couldn't be checked |
 | `edited-operator-view` | warning | 1 | `default`, `documents`, `issue` | none | The agent changed a person's own working view |
 | `linked-detail-stale` | warning | 1 | `default`, `documents`, `issue` | none | A drafting or detail view whose linked elements or systems changed or were deleted |

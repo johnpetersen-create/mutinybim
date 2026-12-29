@@ -240,7 +240,7 @@ describe("c6x-lint-order", () => {
       if (row[0] === "no-host") return [row[0], row[1], row[2], 4, ["ceiling", "organization"], "A device made for a ceiling, or an air terminal, that is above the ceiling or has no ceiling, slab or roof at its height"];
       if (row[0] === "floating-equipment") return [row[0], row[1], row[2], 8, ["space"], row[5]];
       if (row[0] === "buried-equipment") return [row[0], row[1], row[2], 3, row[4], row[5]];
-      if (row[0] === "zero-flow-terminal" || row[0] === "view-shows-nothing") return [row[0], row[1], row[2], 2, row[4], row[5]];
+      if (row[0] === "zero-flow-terminal" || row[0] === "view-shows-nothing" || row[0] === "viewport-off-sheet") return [row[0], row[1], row[2], 2, row[4], row[5]];
       if (row[0] === "dedicated-space-intrusion") return [row[0], row[1], row[2], row[3], row[4], "A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E))"];
       if (row[0] === "empty-schedule-on-sheet") return [row[0], row[1], row[2], row[3], row[4], "A schedule placed on a sheet with no rows, or one that couldn't be checked"];
       if (row[0] === "title-field-not-printing") return [row[0], row[1], row[2], row[3], row[4], "A sheet field is set but the title block doesn't print it, or it prints the model id, or the title block couldn't be checked"];

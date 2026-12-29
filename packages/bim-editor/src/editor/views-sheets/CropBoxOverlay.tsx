@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useReducer, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import { seenCut, type Rect, type Vec2, type ViewElement } from '@permitzip/bim-kernel'
 import { CROP_HANDLES, HANDLE_CURSOR, HANDLE_LABEL, annotationCropRect, dragRect, feet, handlePoint, type CropHandle } from './crop-geometry'
@@ -45,16 +45,21 @@ export function CropBoxOverlay({ viewer, view, crop, elevationMm, canEdit, block
 
   useEffect(() => viewer.onCameraChange(redraw), [viewer])
 
+  // The camera holds still while a grip is dragged, and moves again however the drag ends, even when this unmounts.
+  const dragging = drag !== null
+  useLayoutEffect(() => {
+    if (!dragging) return
+    viewer.setNavigationEnabled(false)
+    return () => viewer.setNavigationEnabled(true)
+  }, [dragging, viewer])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && drag) {
-        setDrag(null)
-        viewer.setNavigationEnabled(true)
-      }
+      if (e.key === 'Escape') setDrag(null)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [drag, viewer])
+  }, [])
 
   const stored = view.viewType === 'section' || view.viewType === 'elevation' ? view.props?.section : undefined
   const cut = stored ? seenCut(stored) : null
@@ -96,7 +101,6 @@ export function CropBoxOverlay({ viewer, view, crop, elevationMm, canEdit, block
       return
     }
     svgRef.current?.setPointerCapture(e.pointerId)
-    viewer.setNavigationEnabled(false)
     setError(null)
     setDrag({ handle, startClient: { x: e.clientX, y: e.clientY }, startPlan: cut ? null : viewer.planPointAt(e.clientX, e.clientY, elevationMm), startCrop: crop, rect: crop })
   }
@@ -111,7 +115,6 @@ export function CropBoxOverlay({ viewer, view, crop, elevationMm, canEdit, block
     const d = drag
     if (!d) return
     setDrag(null)
-    viewer.setNavigationEnabled(true)
     const moved = Math.abs(d.rect.min.x - d.startCrop.min.x) + Math.abs(d.rect.max.x - d.startCrop.max.x) + Math.abs(d.rect.min.y - d.startCrop.min.y) + Math.abs(d.rect.max.y - d.startCrop.max.y)
     if (moved < 1) return
     const rounded: Rect = { min: { x: Math.round(d.rect.min.x), y: Math.round(d.rect.min.y) }, max: { x: Math.round(d.rect.max.x), y: Math.round(d.rect.max.y) } }
@@ -134,10 +137,7 @@ export function CropBoxOverlay({ viewer, view, crop, elevationMm, canEdit, block
       className={`absolute inset-0 h-full w-full ${drag ? 'pointer-events-auto' : 'pointer-events-none'}`}
       onPointerMove={onMove}
       onPointerUp={onUp}
-      onPointerCancel={() => {
-        setDrag(null)
-        viewer.setNavigationEnabled(true)
-      }}
+      onPointerCancel={() => setDrag(null)}
       aria-label={`Crop box of ${view.name}`}
       data-testid="crop-overlay"
       data-crop={`${Math.round(shown.min.x)},${Math.round(shown.min.y)},${Math.round(shown.max.x)},${Math.round(shown.max.y)}`}

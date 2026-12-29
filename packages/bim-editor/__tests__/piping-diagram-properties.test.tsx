@@ -4,6 +4,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { installFirstPartyAddOns } from '@permitzip/bim-first-party'
 import { DEFAULT_SETTINGS, asRevision, commandSchema, executeCommand, withUpgradePolicy, type Command, type DiagramHints, type ModelState, type StoredDiagramKind, type ViewElement } from '@permitzip/bim-kernel'
+import { DiagramProperties } from '../src/editor/diagrams/DiagramProperties'
 import { PipingDiagramProperties } from '../src/editor/diagrams/PipingDiagramProperties'
 
 beforeAll(() => {
@@ -51,4 +52,62 @@ describe('PipingDiagramProperties: floors and viewing corner', () => {
     fireEvent.click(screen.getByLabelText('Show ceiling levels'))
     expect(sent()).toEqual({ showCeilingLevels: true })
   })
+})
+
+it('the diagram focus takes a space between words, still filters on each letter, and follows undo', () => {
+  const apply = (model: ModelState, command: Command): ModelState => {
+    const res = withUpgradePolicy(() => true, () => executeCommand(model, command, { actorId: 'test', at: '2026-12-27T00:00:00Z' }))
+    if (!res.ok) throw new Error(res.error.message)
+    return res.model
+  }
+  let model = apply(EMPTY, { type: 'create_view', viewId: 'v', name: 'Schematic', viewType: 'detail', props: { diagram: { kind: 'hvac_system_schematic', hints: {} } } })
+  const saved: string[] = []
+  const panel = () => <DiagramProperties model={model} view={model.elements['v'] as ViewElement} selectedIds={[]} canEdit blockedReason="" onSelect={() => {}} submit={submit} />
+  const submit = (command: Command) => {
+    model = apply(model, command)
+    const view = model.elements['v']
+    saved.push(view?.kind === 'view' ? (view.props?.diagram?.hints?.systemScope ?? '') : '?')
+    return null
+  }
+  const { rerender } = render(panel())
+  const box = () => screen.getByTestId('diagram-system-scope-custom')
+  let before = model
+  for (const text of ['R', 'RT', 'RTU', 'RTU ', 'RTU 1']) {
+    before = model
+    fireEvent.change(box(), { target: { value: text } })
+    rerender(panel())
+    expect(box()).toHaveValue(text)
+  }
+  expect(saved).toEqual(['R', 'RT', 'RTU', 'RTU 1'])
+
+  model = before
+  rerender(panel())
+  expect(box()).toHaveValue('RTU')
+  fireEvent.change(box(), { target: { value: 'RTU ' } })
+  fireEvent.blur(box())
+  expect(box()).toHaveValue('RTU')
+  expect(saved).toHaveLength(4)
+
+  // Another person's change drops the space for good, even when the focus comes back to the same words.
+  fireEvent.change(box(), { target: { value: 'RTU ' } })
+  model = apply(model, { type: 'set_view_properties', viewId: 'v', props: { diagram: { kind: 'hvac_system_schematic', hints: { systemScope: 'AHU' } } } })
+  rerender(panel())
+  expect(box()).toHaveValue('AHU')
+  model = before
+  rerender(panel())
+  expect(box()).toHaveValue('RTU')
+
+  // A space at the start goes at once.
+  fireEvent.change(box(), { target: { value: ' RTU' } })
+  expect(box()).toHaveValue('RTU')
+
+  // The space goes with the box when the view becomes a diagram without one.
+  fireEvent.change(box(), { target: { value: 'RTU ' } })
+  const schematic = model
+  model = apply(model, { type: 'set_view_properties', viewId: 'v', props: { diagram: { kind: 'plumbing_riser', hints: { systemScope: 'RTU' } } } })
+  rerender(panel())
+  expect(screen.queryByTestId('diagram-system-scope-custom')).toBeNull()
+  model = schematic
+  rerender(panel())
+  expect(box()).toHaveValue('RTU')
 })

@@ -7,6 +7,7 @@ import {
   liftTextOverColour,
   overlayLabelWriter,
   peerReads,
+  sizeWidth,
   spaceOutlines,
   spacesOfZone,
   straightPiece,
@@ -165,21 +166,6 @@ function polygonCentroid(pts: readonly Vec2[]): Vec2 {
     return { x: sx, y: sy };
   }
   return { x: cx / (3 * area), y: cy / (3 * area) };
-}
-
-function ductHalfWidthMm(seg: RunSegment): number {
-  switch (seg.size.shape) {
-    case "rect":
-      return seg.size.width * 0.5;
-    case "round":
-      return seg.size.diameter * 0.5;
-    case "pipe":
-      return seg.size.nominalMm * 0.5;
-    case "conduit":
-      return seg.size.tradeSizeMm * 0.5;
-    default:
-      return 100;
-  }
 }
 
 /**
@@ -714,7 +700,7 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
     for (const seg of segments) {
       const span = trimmedStraightPlanSpan(ctx.model, seg);
       if (!span) continue;
-      const hw = ductHalfWidthMm(seg) * DUCT_INSET;
+      const hw = (sizeWidth(seg.size) / 2) * DUCT_INSET;
       const rep = reportBySystemId.get(seg.systemId);
       const elp = rep?.elements[seg.id];
       const sys = systemById.get(seg.systemId);
@@ -824,7 +810,7 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
       visibleSys.add(seg.systemId);
       const span = trimmedStraightPlanSpan(ctx.model, seg);
       if (!span) continue;
-      const hw = ductHalfWidthMm(seg) * DUCT_INSET;
+      const hw = (sizeWidth(seg.size) / 2) * DUCT_INSET;
       const isCrit = criticalIdsBySystem.get(seg.systemId)?.has(seg.id) ?? false;
       const split = isCrit ? splitBySegId.get(seg.id) : undefined;
       if (split) {

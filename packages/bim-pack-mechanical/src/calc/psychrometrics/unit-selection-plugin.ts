@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { defineCalc, methodCite, round, type CalcIssue, type CalcStep, type CalcValue, type Citation } from "@permitzip/bim-calc";
-import { elementsOfKind, paramValue, siteBarometricPressurePa, siteOf, type ModelState, type PartInstance, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { paramValue, siteBarometricPressurePa, siteOf, type ModelState, type PartInstance, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import {
   coolingCapacityAt,
   DEHUMIDIFICATION_SETPOINT_PARAM,
@@ -12,6 +12,7 @@ import {
   SELECTION_BASIS_REQUIRED,
   selectionBasisParam,
   topCoolingStage,
+  unitSelectionTarget,
   type CoolingCapacityTables,
   type SelectionBasisKey,
 } from "@permitzip/bim-pack-thermal";
@@ -63,12 +64,9 @@ const unitSelectionInput = z
 
 /** A unit by id or mark, or a type by id. */
 function findUnitType(model: ModelState, ref: string): { readonly def: PartTypeDefinition; readonly values: PartInstance["values"]; readonly label: string; readonly elementId?: string } | string {
-  const own = model.elements[ref];
-  if (own?.kind === "part_type") return { def: own.definition, values: {}, label: own.definition.typeName, elementId: own.id };
-  const marked = own?.kind === "part" ? [own] : elementsOfKind(model.elements, "part").filter((p) => p.mark === ref);
-  const [part, ...others] = marked;
-  if (!part) return `No unit or part type "${ref}" in the model.`;
-  if (others.length > 0) return `${marked.length} parts are marked "${ref}". Give the unit's id.`;
+  const part = unitSelectionTarget(model, ref);
+  if (typeof part === "string") return part;
+  if (part.kind === "part_type") return { def: part.definition, values: {}, label: part.definition.typeName, elementId: part.id };
   const type = model.elements[part.typeId];
   if (type?.kind !== "part_type") return `"${ref}" has no part type in the model.`;
   return { def: type.definition, values: part.values, label: part.mark || part.id, elementId: part.id };

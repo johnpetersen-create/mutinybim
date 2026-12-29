@@ -155,9 +155,12 @@ export function AgentProposalQueueDrawer({
     viewer.setRedlineComparisonSide(side)
   }, [viewer, open, side])
 
-  function framePreview(ids: readonly string[]) {
-    if (!viewer) return
-    if (publicationPreview) void viewer.frameRedlineComparison?.(ids).catch(() => {})
+  function framePreview(row?: ElementRecordDiff) {
+    const ids = row ? [row.id] : active?.diff.changedIds
+    if (!viewer || !ids?.length) return
+    // Added parts only exist in the overlay. Keep individual saved parts independently focusable.
+    const comparison = readOnly && (!row || row.status === 'added') && viewer.frameRedlineComparison
+    if (publicationPreview || comparison) void viewer.frameRedlineComparison?.(ids).catch(() => {})
     else void viewer.frameElements(ids, true)
   }
 
@@ -461,7 +464,7 @@ export function AgentProposalQueueDrawer({
                                 setActiveSheetId(null)
                                 if (readOnly) onShowInModel(active.diff.changedIds)
                                 else onShowInModel(active.diff.changedIds, active.title)
-                                framePreview(active.diff.changedIds)
+                                framePreview()
                               }}
                             >
                               <Focus className="mr-1 size-3" aria-hidden />
@@ -478,7 +481,7 @@ export function AgentProposalQueueDrawer({
                                 setIsolate(next)
                                 if (next && active.diff.changedIds.length > 0) {
                                   setActiveSheetId(null)
-                                  framePreview(active.diff.changedIds)
+                                  framePreview()
                                 }
                               }}
                             >
@@ -562,7 +565,7 @@ export function AgentProposalQueueDrawer({
                                       setFocusRequest((prev) => ({ elementId: row.id, nonce: (prev?.nonce ?? 0) + 1 }))
                                     } else if (readOnly) {
                                       onShowInModel([row.id])
-                                      framePreview([row.id])
+                                      framePreview(row)
                                     } else {
                                       onShowInModel([row.id], `${row.label} (${row.status})`)
                                     }

@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { schemaOnce, schemaOnce2 } from "../support/edit-schemas";
 import { elementsOfKind, type Command, type MepSystem, type ModelState } from "@permitzip/bim-kernel";
-import { pipeTypeSchema, projectPlumbingSettings, PLUMBING_TOOL_ARGS, PLUMBING_TOOL_GROUPS, plumbingCatalog, stacksRead, type StacksRead } from "@permitzip/bim-pack-plumbing";
+import { patchPlumbingSettings, pipeTypeSchema, projectPlumbingSettings, PLUMBING_TOOL_ARGS, PLUMBING_TOOL_GROUPS, plumbingCatalog, stacksRead, type StacksRead } from "@permitzip/bim-pack-plumbing";
 import { tradeBaseRevision as baseRevision, explain, failure, runEdit, tradeTarget as target, withSession, type Extra, type ResolveBimCaller } from "../runtime";
 import { BIM_PLUMBING_DESIGN_EDIT_TOOL_NAMES, type BimPlumbingDesignEditToolName } from "../support/tool-names";
 import { registerPackTools, type HostedPackTool } from "../calc/pack-tools";
@@ -51,14 +51,10 @@ export function plumbingDesignCommand(raw: unknown, model: ModelState): Command 
     }
     case "project": {
       if (a.sizing_mode === undefined && a.building_type === undefined && a.demand_curve === undefined && a.insulation_schedule === undefined && a.insulation_source === undefined) return "Give sizing_mode, building_type, demand_curve or insulation_schedule to change.";
-      const now = projectPlumbingSettings(model.elements);
-      const buildingType = a.building_type === undefined ? now.buildingType : (a.building_type ?? undefined);
-      const demandCurve = a.demand_curve === undefined ? now.demandCurve : (a.demand_curve ?? undefined);
-      const pipeInsulation = a.insulation_schedule === undefined ? now.pipeInsulation : a.insulation_schedule === null ? undefined : a.insulation_schedule.map((r) => ({ systemKinds: r.system_kinds, belowNominalIn: r.below_in, thicknessIn: r.thickness_in, ...(r.material ? { material: r.material } : {}) }));
-      const pipeInsulationSource = a.insulation_source === undefined ? now.pipeInsulationSource : (a.insulation_source ?? undefined);
+      const pipeInsulation = a.insulation_schedule?.map((r) => ({ systemKinds: r.system_kinds, belowNominalIn: r.below_in, thicknessIn: r.thickness_in, ...(r.material ? { material: r.material } : {}) })) ?? (a.insulation_schedule === null ? null : undefined);
       return {
         type: "save_catalog_entry",
-        entry: { type: "plumbing_settings", name: "Project", sizingMode: a.sizing_mode ?? now.sizingMode, ...(buildingType ? { buildingType } : {}), ...(demandCurve ? { demandCurve } : {}), ...(pipeInsulation ? { pipeInsulation } : {}), ...(pipeInsulationSource ? { pipeInsulationSource } : {}) },
+        entry: patchPlumbingSettings(projectPlumbingSettings(model.elements), { sizingMode: a.sizing_mode ?? undefined, buildingType: a.building_type, demandCurve: a.demand_curve, pipeInsulation, pipeInsulationSource: a.insulation_source }),
       };
     }
     case "save_pipe_type": {

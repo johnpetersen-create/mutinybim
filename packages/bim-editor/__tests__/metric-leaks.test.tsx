@@ -50,6 +50,7 @@ import { formatFt2 } from '../src/editor/spaces/space-rows'
 import { boundaryAreaText, boundaryLengthText } from '../src/editor/spaces/SpaceBoundaryProperties'
 import { profileSizeText, selectionRows } from '../src/editor/selection-rows'
 import { GroupProperties } from '../src/editor/GroupProperties'
+import { MountingPlaneDialog, MountingPlaneProperties } from '../src/editor/MountingPlaneDialog'
 import { PartInspector } from '../src/editor/inspector/PartInspector'
 import { TooltipProvider } from '../src/ui/tooltip'
 
@@ -185,6 +186,55 @@ describe('property surfaces that follow the model (#659)', () => {
     metric.unmount()
     render(<TooltipProvider><PartInspector {...props} /></TooltipProvider>)
     expect(screen.getByLabelText('Height above level (ft)')).toHaveValue('3.937')
+  })
+  it.each([
+    { system: 'imperial', label: 'Height above level (ft)', refusal: 'Height above the level must be a number of feet.' },
+    { system: 'metric', label: 'Height above level (mm)', refusal: 'Height above the level must be a length in millimetres.' },
+  ] as const)('refuses a blank part height and takes 0 ($system)', ({ system, label, refusal }) => {
+    const part = { ...meta, id: id('p1'), kind: 'part', typeId: id('pt'), levelId: level.id, mark: 'P-1', offsetMm: 3048, values: {}, position: { x: 0, y: 0 } } as never
+    const type = { familyName: 'Box', typeName: 'Box', category: 'generic', geometry: [], connectors: [], instanceParams: [], typeParams: [], typeValues: {} } as never
+    const onInstance = jest.fn(() => null)
+    render(<TooltipProvider><PartInspector part={part} type={type} typeId="pt" levelName="Level 1" canEdit saving="saved" saveMessage={null} formatValue={() => ''} partsOfType={() => 1} onInstance={onInstance} onType={noop} onRotate={noop} onDelete={() => {}} {...(system === 'metric' ? { profile: displayProfileOf(units) } : {})} /></TooltipProvider>)
+    for (const blank of ['', '  ']) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value: blank } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+      expect(screen.getByRole('alert')).toHaveTextContent(refusal)
+    }
+    expect(onInstance).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText(label), { target: { value: '0' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(onInstance).toHaveBeenCalledWith({}, undefined, -3048)
+  })
+  it('refuses a blank mounting plane height and takes 0', () => {
+    const onSave = jest.fn(() => null)
+    const plane = { ...meta, id: id('mp'), kind: 'mounting_plane', levelId: level.id, name: 'Plane', heightMm: 3048 } as never
+    const saved = render(<MountingPlaneProperties plane={plane} levelName="Level 1" partsOnIt={1} canEdit onSave={onSave} onDelete={() => {}} />)
+    for (const blank of ['', '  ']) {
+      fireEvent.change(screen.getByLabelText('Height above Level 1 (ft)'), { target: { value: blank } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+      expect(screen.getByRole('alert')).toHaveTextContent('Height is a number of feet.')
+    }
+    expect(onSave).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText('Height above Level 1 (ft)'), { target: { value: '0' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(onSave).toHaveBeenCalledWith({ heightMm: 0 })
+    saved.unmount()
+
+    const onAdd = jest.fn(() => null)
+    const corner = { x: 0, y: 0 }
+    render(<MountingPlaneDialog levels={[{ id: 'l1', name: 'Level 1' }]} initialLevelId="l1" rectFor={() => ({ corner1: corner, corner2: { x: 3048, y: 3048 } })} onCancel={() => {}} onAdd={onAdd} />)
+    for (const field of ['mounting-plane-height', 'bm-plane-x1']) {
+      const input = field === 'bm-plane-x1' ? screen.getByLabelText('West x') : screen.getByTestId(field)
+      fireEvent.change(input, { target: { value: '' } })
+      fireEvent.click(screen.getByTestId('mounting-plane-add'))
+      expect(screen.getByRole('alert')).toHaveTextContent('Height and corners are numbers of feet.')
+      expect(onAdd).not.toHaveBeenCalled()
+      fireEvent.change(input, { target: { value: '0' } })
+    }
+    fireEvent.click(screen.getByTestId('mounting-plane-add'))
+    expect(onAdd).toHaveBeenCalledWith('l1', expect.any(String), 0, corner, { x: 3048, y: 3048 })
   })
   it('group properties length and move fields', () => {
     const totals = { summary: { segments: 2, fittings: 1, parts: 0, lengthMm: 1829, flowEntering: null, domain: 'duct' }, pressure: [] } as never
