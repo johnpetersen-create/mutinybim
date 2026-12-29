@@ -1331,6 +1331,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["bid package", "bid packages", "trade", "scope split", "cost code", "csi", "coverage", "gap", "live block", "sheet", "cost.bidPackages", "cost.bidPackagesBlock"],
   },
   {
+    name: "bids-per-package",
+    title: "Bids leveled within one bid package",
+    builds: "Levels two made-up HVAC bids with cost.compareBids, against the whole phase and then within the HVAC bid package alone (scope: a package cost.bidPackages returned; the Showcase's Building B by default). Within the package only its elements are priced and checked, so other trades' codes are no longer gaps and the line one bid priced only in part shows. The bids are held by the script; nothing is stored.",
+    topics: ["bid leveling", "bid package", "bids per package", "trade", "scope", "scope gaps", "subcontractor", "hvac", "cost.compareBids", "cost.bidPackages"],
+  },
+  {
     name: "version-delta",
     title: "Quantity change between two saved versions",
     builds: "Reads the quantity change between the saved versions named Issue 1 and Issue 2 with cost.versionDelta: the versions it resolved, how many elements changed, and one line per measure and group with the elements behind it. Quantities only; pass the lines to cost.priceDelta with your own book. Reports why when the model server keeps no saved versions. Saves nothing.",
@@ -1663,6 +1669,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "egress-designated-exits", title: "Egress lighting at designated exits",
     builds: "Compare automatic exit discharge with two single-door checks. The projecting exit discharges above a buried slab.",
     topics: ["egress lighting", "designated exit", "exit discharge", "exit door", "emergency lighting", "projecting exit", "buried slab", "exit over footing", "door setback", "exit_door_not_exterior"] },
+  { name: "leave-blank-marks", title: "Leave a blank mark blank instead of printing the type mark",
+    builds: "Two unit heaters of one type marked UH: one is UH-1, the other has no mark of its own. One plan sets typeMarkFallback: false and prints only UH-1. A second plan keeps the default and prints UH on the unmarked heater.",
+    topics: ["typeMarkFallback", "blank mark", "type mark", "suppress mark", "empty mark", "hide type mark", "part marks", "documents.setView"] },
   { name: "discipline-plan-labels", title: "Tags clear of a panel's working space; no framing sizes on MEP plans",
     builds: "Models an electrical room under two W16x26 beams with a panel on its north wall (its NEC 110.26 working space drawn in front). documents.autoTag tags the panel on a 1/8\" power plan with leaders always: the tag keeps off the working space's name and the plan's other words, moving off on its leader. A mechanical plan of the room draws the beams halftone without their sizes; the framing plan prints them. Puts the three plans on sheet E-901.",
     topics: ["auto tag", "autoTag", "working space", "110.26", "panel tag", "leader", "tag overlaps label", "discipline plan", "reference discipline", "showReferenceDisciplines", "beam sizes", "structural labels", "mechanical plan", "power plan", "halftone"] },
@@ -1671,6 +1680,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Precast framing piece-mark tags",
     builds: "A precast parking deck bay: columns on a grid, inverted-tee girders and double tees (each a flange slab and two stems sharing one piece mark). One documents.autoTag call tags every column, girder and double tee on the framing plan with its piece mark, the girders at midspan, and dedupeBy: \"mark\" prints one tag per piece.",
     topics: ["structural", "precast", "double tee", "inverted tee", "piece mark", "framing plan", "tag beams", "tag columns", "tag slabs", "autoTag", "dedupeBy", "one tag per mark", "midspan", "same_piece", "no_mark"],
+  },
+  {
+    name: "branch-wire-settings",
+    title: "Set project wire defaults and review branch circuits",
+    builds: "Keep the project copper sizes, set a 2.5% voltage drop target and check a wired branch and an unwired spare before committing.",
+    topics: ["electrical.branchWireSettings", "electrical.setBranchWireSettings", "electrical.reviewBranchWires", "breaker wire defaults", "voltage drop", "spare breaker"],
   },
   {
     name: "branch-wire",
@@ -2243,6 +2258,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Compare a revised utility survey with the saved sewer",
     builds: "Imports a TIN, lays an 8\" sanitary pipe and links two DXF survey revisions with 3D lines: the second re-shoots the sewer 40 mm lower downstream, drawn the other way, and adds a water line. Reviews the sewer's line on layer SAN-1 in both with civil.reviewCadUtilityRevision: inverts, slope, plan and invert shift, and cover at the ends. Nothing is changed.",
     topics: ["civil.reviewCadUtilityRevision", "documents.linkCad", "utility survey", "cad revision", "survey revision", "dxf", "3d lines", "invert", "sewer", "cover"],
+  },
+  {
+    name: "cad-survey-regrade",
+    title: "Re-grade a sewer to a revised utility survey",
+    builds: "Lays an 8\" sanitary pipe and links two DXF survey revisions; the second re-shoots it 40 mm lower downstream, drawn the other way. civil.regradeToCadSurvey holds the upstream end, which still matches, and grades the pipe with routes.slope so its downstream invert lands on the survey; plan position is kept. Reviews the pipe against the survey before and after.",
+    topics: ["civil.regradeToCadSurvey", "civil.reviewCadUtilityRevision", "routes.slope", "re-grade", "regrade", "utility survey", "survey revision", "dxf", "invert", "sewer"],
   },
   {
     name: "terrain-wall-contact",
@@ -3729,7 +3750,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sequence of operation", "sequence of operations", "SOO", "controls", "BAS", "rooftop unit", "electric heat", "hot gas reheat", "economizer", "barometric relief", "demand control ventilation", "exhaust interlock", "air balance", "alarms", "commissioning", "BA-102", "BA-103"],
   },
   { name: "tracer-slice", title: "Compare local tracer concentrations on a floor plan",
-    builds: "Plot a synthetic masked grid as percentages of one reference concentration. Identify the source and time after release. Refresh the plan on M-793.",
+    builds: "Play synthetic masked tracer snapshots as percentages of one reference concentration. Identify the source and time after release. Refresh the plan on M-793.",
     topics: ["tracer", "concentration map", "CFD", "thermal.setTracerSlice", "passive tracer", "purge"] },
   { name: "velocity-slice", title: "A velocity heatmap from an external CFD slice",
     builds: "Draw a synthetic 40 by 32 speed grid with null masks and a fixed m/s scale. Replace the run on the same M-792 floor plan.",

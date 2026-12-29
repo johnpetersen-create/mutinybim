@@ -4,6 +4,7 @@ import type { FramingOpeningInput } from "../wood-framing/wall-framing-members";
 import { cfsHeaderSchema, checkCfsHeader } from "./cfs-built-up";
 import { sectionFor, selectedProduct, type CfsProduct } from "./cfs-catalog";
 import { CheckList, type CfsCheck } from "./cfs-check";
+import { cfsFramingEditionSchema, type CfsEditions } from "./cfs-edition";
 import { cfsMemberSchema, checkCfsMember } from "./cfs-member";
 import { designationKey } from "./cfs-section";
 import { cfsShearWallSchema, checkCfsShearWall } from "./cfs-shear-wall";
@@ -39,7 +40,7 @@ const chord = z.strictObject({
   designation: z.string().trim().min(6).max(20).optional(), count: z.union([z.literal(1), z.literal(2)]), gravityLb: strap.chord.shape.gravityLb, leastGravityLb: strap.chord.shape.leastGravityLb,
   lyIn: plus, ltIn: plus, bracingSource: words, end: strap.chord.shape.end,
 });
-const place = { name: z.string().trim().min(1).max(20), /** Along the wall from its start, to the outsides of its end studs. */ fromMm: mm, toMm: mm, shearLb: plus, combination: words, loadSource: words, basis: z.enum(["seismic", "other"]), chord, holdDown: strap.holdDown, shearAnchorage: strap.shearAnchorage, overstrength: strap.overstrength, drift: strap.drift, above: strap.above };
+const place = { name: z.string().trim().min(1).max(20), /** Along the wall from its start, to the outsides of its end studs. */ fromMm: mm, toMm: mm, shearLb: plus, combination: words, loadSource: words, basis: z.enum(["seismic", "other"]), chord, holdDown: strap.holdDown, shearAnchorage: strap.shearAnchorage, overstrength: strap.overstrength, drift: strap.drift, above: strap.above, finish: strap.finish };
 /** The framed wall is one story, so a panel is as tall as the wall. */
 const panel = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("strap"), ...place, strap: strap.strap, strapEnd: strap.strapEnd, frame: strap.frame }),
@@ -96,6 +97,8 @@ export interface CfsSystemsInput {
   readonly codeReason: string | null;
   /** The same for panels that resist earthquakes. */
   readonly seismicReason: string | null;
+  /** The recorded editions its panels are worked out under. */
+  readonly editions: CfsEditions;
 }
 
 const steelOf = (products: readonly CfsProduct[], d: CfsWallDesign, designation: string, track = false) => {
@@ -314,7 +317,8 @@ export function designCfsSystems(i: CfsSystemsInput): CfsSystemsRead {
       if (ends.some((e) => e.length < p.chord.count)) return { refused: `The wall draws ${Math.min(...ends.map((e) => e.length))} full-height ${named} at an end of it, not ${p.chord.count}. Move the panel's ends or add studs.` };
       const steel = steelOf(s.products, d, named);
       const { designation: _d, ...own } = p.chord;
-      const it = { basis: p.basis, method: d.method, heightFt: i.heightMm / FT, lengthFt: lengthMm / FT, shearLb: p.shearLb, combination: p.combination, loadSource: p.loadSource, chord: { ...own, ...steel }, ...(p.holdDown ? { holdDown: p.holdDown } : {}), ...(p.shearAnchorage ? { shearAnchorage: p.shearAnchorage } : {}), ...(p.overstrength ? { overstrength: p.overstrength } : {}), ...(p.drift ? { drift: p.drift } : {}), ...(p.above ? { above: p.above } : {}) };
+      const edition = cfsFramingEditionSchema.safeParse(p.basis === "seismic" ? i.editions.s400 : i.editions.s240).data;
+      const it = { ...(edition ? { edition } : {}), basis: p.basis, method: d.method, heightFt: i.heightMm / FT, lengthFt: lengthMm / FT, shearLb: p.shearLb, combination: p.combination, loadSource: p.loadSource, chord: { ...own, ...steel }, ...(p.holdDown ? { holdDown: p.holdDown } : {}), ...(p.shearAnchorage ? { shearAnchorage: p.shearAnchorage } : {}), ...(p.overstrength ? { overstrength: p.overstrength } : {}), ...(p.drift ? { drift: p.drift } : {}), ...(p.above ? { above: p.above } : {}), ...(p.finish ? { finish: p.finish } : {}) };
       const elsewhere = new Set(p.chord.end?.kind === "connector" ? ["chord_end", "chord_end_axial"] : []);
       if (p.kind === "strap") {
         const r = checkCfsStrapWall({ ...it, strap: p.strap, ...(p.strapEnd ? { strapEnd: p.strapEnd } : {}), ...(p.frame ? { frame: p.frame } : {}) });

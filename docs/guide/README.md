@@ -16,3 +16,4 @@ For building, running or extending MutinyBIM, see the developer docs in
 | [Connect Claude or another assistant](connect-claude.md) | Connecting Claude, ChatGPT and other assistants to your models, approvals, running an example script, and tool families. |
 | [Editable open-shelf cabinet and panel receipt](open-shelf-cabinet.md) | Placing and resizing the parametric two-bay open-shelf cabinet in the Inspector or via script, and reading its geometry-backed panel receipt. |
 | [Characterizing `PartBuilder.connectorAt`](connector-at-frames.md) | Placing outward, inward, and tangent connectors on a rectangular part, default `widthAxis` conventions, placement warnings, and reading placed frames with `parts.connectorAt`. |
+| [Separating stair upper arrival evidence from lower support](stair-arrival-evidence.md) | Distinguishing verified upper stair arrival contact (`checks.stairArrival` / `architecture.stair_arrival`) from unrelated or missing lower support data. |

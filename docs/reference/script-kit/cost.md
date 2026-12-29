@@ -383,13 +383,13 @@ export default defineScript({
 
 ## cost.compareBids
 
-Hot-swap and level 2+ contractor bids, engineer estimates, or schematic pro formas directly against the working 3D model without mutating the model. Flags scope a bid left out or priced only in part (`scopeGaps`), labor hours, and the lowest bidder and spread per line among bids for its whole quantity.
+Hot-swap and level 2+ contractor bids, engineer estimates, or schematic pro formas directly against the working 3D model without mutating the model. Flags scope a bid left out or priced only in part (`scopeGaps`), labor hours, and the lowest bidder and spread per line among bids for its whole quantity. With `scope: <bid package>` (a package as cost.bidPackages takes it, or one it returned) the bids are leveled within that package alone: it is split again on this revision and phase, only its elements are priced and checked, so other trades' codes are no gap, and the answer's `scope` gives the package id, label, elementIds and unmatchedCodes. A scope needs reads: { all: true }.
 
 ```ts
 compareBids(ctx: ScriptContext, sourceIds: readonly string[], reader: ReaderParty, options?: CompareCostSourcesOptions): BidLevelingComparison
 ```
 
-Topics: cost, bids, bid leveling, contractor, hot swap, scope gaps, 5d
+Topics: cost, bids, bid leveling, contractor, hot swap, scope gaps, bid package, bids per package, trade, 5d
 
 <details><summary>Example script</summary>
 

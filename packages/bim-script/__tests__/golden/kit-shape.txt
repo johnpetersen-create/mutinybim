@@ -191,7 +191,7 @@ building.pathOfTravelInPhases :: pathOfTravelInPhases(ctx: ScriptContext, spec: 
 building.pedestal :: pedestal(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanPoint; readonly width: Measure; readonly depth?: Measure; readonly height: Measure; readonly shape?: "rectangular" | "round"; readonly rotationDeg?: number; readonly baseOffset?: Measure; readonly mark?: string; readonly label?: string; readonly typeId?: string; readonly material?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string
 building.phaseStatus :: phaseStatus(ctx: ScriptContext, ids: readonly string[], phase: string): Readonly<Record<string, "new" | "existing" | "demolished" | "temporary" | "future" | "gone">>
 building.pile :: pile(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanPoint; readonly diameter: Measure; readonly length?: Measure; readonly baseOffset?: Measure; readonly mark?: string; readonly label?: string; readonly typeId?: string; readonly material?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string
-building.placeAssetBasis :: placeAssetBasis(ctx: ScriptContext, basis: AssetDesignBasis, spec: { level: string; reviewedSha256: string; previous?: AssetDesignBasis; locked?: readonly string[] }): { gridIds: readonly string[]; placed: readonly string[]; envelopes: readonly string[]; envelopeReferenceOnly: readonly { id: string; reason: "provisional" | "concave_cover"; detail: string }[]; regenerated: readonly string[]; retained: readonly string[]; referenceOnly: readonly string[]; locked: readonly string[]; changed: readonly string[]; proof: GeneratedAssetBasis }
+building.placeAssetBasis :: placeAssetBasis(ctx: ScriptContext, basis: AssetDesignBasis, spec: { level: string; reviewedSha256: string; previous?: AssetDesignBasis; locked?: readonly string[] }): { gridIds: readonly string[]; placed: readonly string[]; envelopes: readonly string[]; envelopeReferenceOnly: readonly { id: string; reason: "provisional" | "concave_cover" | "concave_plane" | "plane_step"; detail: string }[]; regenerated: readonly string[]; retained: readonly string[]; referenceOnly: readonly string[]; locked: readonly string[]; changed: readonly string[]; proof: GeneratedAssetBasis }
 building.placeTemplateLoads :: placeTemplateLoads(ctx: ScriptContext, spec: PlaceTemplateLoadsSpec): PlaceTemplateLoadsResult
 building.placeWoodTrusses :: placeWoodTrusses(ctx: ScriptContext, spec: PlaceWoodTrussesSpec): readonly string[]
 building.planArea :: planArea(ctx: ScriptContext, elementId: string): PlanAreaRead
@@ -401,6 +401,7 @@ civil.plantingLayout :: plantingLayout(ctx: ScriptContext, spec: CivilPlantingLa
 civil.pool :: pool(ctx: ScriptContext, spec: PoolSpec): string
 civil.poolReport :: poolReport(ctx: ScriptContext, spec: PoolReportSpec): PoolReport
 civil.pressureHydraulics :: pressureHydraulics(ctx: ScriptContext, spec: CivilPressureHydraulicsSpec): RunResult
+civil.regradeToCadSurvey :: regradeToCadSurvey(ctx: ScriptContext, spec: CivilCadSurveyRegradeSpec): CivilCadSurveyRegrade
 civil.replayBucketCuts :: replayBucketCuts(ctx: ScriptContext, original: object): CivilBucketReplay
 civil.reviewCadUtilityRevision :: reviewCadUtilityRevision(ctx: ScriptContext, spec: CivilCadUtilityRevisionSpec): CivilCadUtilityRevision
 civil.reviewCadastralParcel :: reviewCadastralParcel(ctx: ScriptContext, spec: CivilCadastralParcelSpec): Promise<CivilCadastralParcel>
@@ -814,6 +815,7 @@ effects.handles :: handles(ctx: ScriptContext, part?: string | PlacedPart): read
 effects.simulate :: simulate(ctx: ScriptContext, steps: readonly EffectStep[]): EffectOutcome
 electrical.applyLibraryDemandProfile :: applyLibraryDemandProfile(ctx: ScriptContext, item: DemandProfileItem, spec?: { edition?: string; description?: string }): string
 electrical.boxFill :: boxFill(ctx: ScriptContext, spec: BoxFillSpec): RunResult
+electrical.branchWireSettings :: branchWireSettings(ctx: ScriptContext): BranchWireSettings
 electrical.comparePowerVariants :: comparePowerVariants(ctx: ScriptContext, input: PowerVariantComparisonSpec): PowerVariantComparison
 electrical.compareRacewayCosts :: compareRacewayCosts(ctx: ScriptContext, spec: RacewayCostSpec): RacewayCostComparison
 electrical.conduitReview :: conduitReview(ctx: ScriptContext, segmentId: string): ConduitReview
@@ -829,6 +831,7 @@ electrical.placeLoadScenarios :: placeLoadScenarios(ctx: ScriptContext, sheet: s
 electrical.powerScenario :: powerScenario(ctx: ScriptContext, input: PowerScenarioSpec): PowerScenarioReport
 electrical.racewayProduct :: racewayProduct(ctx: ScriptContext, spec: RacewayProductSpec): PartTypeDefinition
 electrical.removeDisconnect :: removeDisconnect(ctx: ScriptContext, equipmentRef: PlacedPart | string): { removedDisconnectId: string; restoredLinkId: string | null }
+electrical.reviewBranchWires :: reviewBranchWires(ctx: ScriptContext): readonly BranchWireReview[]
 electrical.reviewEquipmentSupply :: reviewEquipmentSupply(ctx: ScriptContext, spec: EquipmentSupplySpec): EquipmentSupplyReview
 electrical.runDaylightAnalysis :: runDaylightAnalysis<T = unknown>(ctx: ScriptContext, spec?: DaylightAnalysisSpec): T
 electrical.runEgressLightingCheck :: runEgressLightingCheck<T = unknown>(ctx: ScriptContext, spec?: EgressLightingCheckSpec): T
@@ -837,6 +840,7 @@ electrical.runPhotometrics :: runPhotometrics<T = unknown>(ctx: ScriptContext, s
 electrical.saveDemandProfile :: saveDemandProfile(ctx: ScriptContext, spec: DemandProfileSaveSpec): string
 electrical.schoolLightingMinimum2020 :: schoolLightingMinimum2020(area: Measure): SchoolLightingMinimum
 electrical.setBranchWire :: setBranchWire(ctx: ScriptContext, spec: { linkId: string; phaseSize: string; necEdition?: "2020" | "2023" }): BranchWireResult
+electrical.setBranchWireSettings :: setBranchWireSettings(ctx: ScriptContext, settings: BranchWireSettings, decision: BranchWireDecision): void
 electrical.setDemandProfile :: setDemandProfile(ctx: ScriptContext, node: string | PlacedPart, spec: NodeDemandProfileSpec): void
 electrical.setDisconnectRequirement :: setDisconnectRequirement(ctx: ScriptContext, equipmentRef: PlacedPart | string, required: boolean, reason?: string): { equipmentId: string; disconnectRequired: boolean }
 electrical.setLuminaireIes :: setLuminaireIes(ctx: ScriptContext, target: string | PlacedPart | readonly (string | PlacedPart)[], spec: LuminaireIesSpec): void
@@ -1314,7 +1318,7 @@ thermal.placeVentilationChart :: placeVentilationChart(ctx: ScriptContext, sheet
 thermal.returnPlenum :: returnPlenum(ctx: ScriptContext, spec: ReturnPlenumSpec): ReturnPlenumPlaced
 thermal.roomGainSchedule :: roomGainSchedule(ctx: ScriptContext, spec: RoomGainScheduleSpec): void
 thermal.runEnergyPlus :: runEnergyPlus(ctx: ScriptContext, spec?: RunEnergyPlusSpec): ScriptAnalysisRequest
-thermal.setTracerSlice :: setTracerSlice(ctx: ScriptContext, viewId: string, spec: { spaceId: string, solver: string, runId: string, ranAt: string, unit: "C/Cref", source: string, sourceColumn: number, sourceRow: number, reference: string, minutesAfterStop: number, x0Mm: number, y0Mm: number, zMm: number, dxMm: number, dyMm: number, rows: (number | null)[][], watchedIds?: string[], replacesRunId?: string }): void
+thermal.setTracerSlice :: setTracerSlice(ctx: ScriptContext, viewId: string, spec: { spaceId: string, solver: string, runId: string, ranAt: string, unit: "C/Cref", source: string, sourceColumn: number, sourceRow: number, reference: string, minutesAfterStop: number, x0Mm: number, y0Mm: number, zMm: number, dxMm: number, dyMm: number, rows: (number | null)[][], playback?: { stopSeconds: number, frames: { seconds: number, rows: (number | null)[][], remainingFraction?: number }[], outlets?: { label: string, removedFractions: number[] }[] }, watchedIds?: string[], replacesRunId?: string }): void
 thermal.setVelocitySlice :: setVelocitySlice(ctx: ScriptContext, viewId: string, spec: { spaceId: string, solver: string, runId: string, ranAt: string, unit: "m/s", x0Mm: number, y0Mm: number, zMm: number, dxMm: number, dyMm: number, rows: (number | null)[][], watchedIds?: string[], replacesRunId?: string, scale?: "low" | "room" }): void
 thermal.siteClimate :: siteClimate(ctx: ScriptContext): ResolvedSiteClimate
 thermal.stagedRunResult :: stagedRunResult(ctx: ScriptContext, unit: string | { id: string }): SavedStagedRun

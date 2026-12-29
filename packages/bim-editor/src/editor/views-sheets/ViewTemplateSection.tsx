@@ -277,6 +277,7 @@ function summarizeGroupProps(props: ViewProps, group: ViewTemplateLockKey, units
     case 'annotations': {
       const parts: string[] = []
       if (props.hideDeviceMarks) parts.push('Hide device marks')
+      if (props.typeMarkFallback === false) parts.push('Blank marks stay blank')
       if (props.showClearanceOutlines === false) parts.push('No clearance outlines')
       else if (props.showClearanceLabels === false) parts.push('No clearance labels')
       return parts.length > 0 ? parts.join(' · ') : 'Default'

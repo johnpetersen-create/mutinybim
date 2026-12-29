@@ -147,6 +147,7 @@ export type {
   AuditPricingIntegrityOptions,
   BidLevelingComparison,
   BidLevelingLine,
+  BidLevelingScope,
   BidLevelingSourceCell,
   BidLevelingSourceColumn,
   CoatingArea,
@@ -985,10 +986,27 @@ export const cost = {
     if ("refused" in flat) throw new ScriptRunError(`${helper}: ${flat.refused}`);
     return { template: BID_PACKAGES_SHEET_ID, options: flat };
   },
-  /** Hot-swap and level 2+ contractor bids or engineer estimates directly against the working model. */
+  /**
+   * Hot-swap and level 2+ contractor bids or engineer estimates directly against the working model. With
+   * `scope: <bid package>` (#2284) the bids are leveled within that package alone: a package as `cost.bidPackages`
+   * takes it, or one it returned. The package is split again on this revision, only its elements are priced and
+   * checked for gaps, and the answer's `scope` names the package and its elements. A scope needs reads: { all: true }.
+   */
   compareBids(ctx: ScriptContext, sourceIds: readonly string[], reader: ReaderParty, options?: CompareCostSourcesOptions): BidLevelingComparison {
+    const helper = "cost.compareBids";
+    if (options?.scope !== undefined) {
+      const scope = options.scope;
+      if (scope === null || typeof scope !== "object" || Array.isArray(scope)) throw new ScriptRunError(`${helper}: scope must be one bid package, { id, label?, system?, codes?, exclude?, include? }, or one of the packages cost.bidPackages returned.`);
+      return onCompleteWorking(ctx, helper, (model) => {
+        try {
+          return compareCostSources(model, sourceIds, reader, options);
+        } catch (err) {
+          throw new ScriptRunError(`${helper}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }, `${helper} with a scope splits the whole model into the package. Set reads: { all: true } and run the script again.`);
+    }
     try {
-      return onWorking(ctx, "cost.compareBids", (model) => compareCostSources(model, sourceIds, reader, options));
+      return onWorking(ctx, helper, (model) => compareCostSources(model, sourceIds, reader, options));
     } catch (err) {
       throw new ScriptRunError(err instanceof Error ? err.message : String(err));
     }

@@ -122,6 +122,7 @@ export type QuickProps = Partial<
     | 'showClearanceOutlines'
     | 'showClearanceLabels'
     | 'hideDeviceMarks'
+    | 'typeMarkFallback'
     | 'embeddedBeyond'
     | 'hiddenDraftingCategories'
     | 'showHiddenLines'
@@ -791,6 +792,23 @@ export function AnnotationsFields({
               Hide repetitive device marks
             </FieldLabel>
             <FieldDescription className="text-xs">Suppresses auto marks on repetitive wall/ceiling devices while keeping major equipment tags.</FieldDescription>
+          </FieldContent>
+        </Field>
+      )}
+      {showDeviceMarks && (
+        <Field orientation="horizontal">
+          <Checkbox
+            id={`${idPrefix}-blank-marks`}
+            checked={props.typeMarkFallback === false}
+            disabled={!canEdit}
+            data-testid={`${idPrefix}-blank-marks`}
+            onCheckedChange={(v) => setQuick({ typeMarkFallback: v !== true }, v === true ? 'leave blank marks blank' : 'print type marks for blank marks')}
+          />
+          <FieldContent>
+            <FieldLabel htmlFor={`${idPrefix}-blank-marks`} className="font-normal">
+              Leave blank marks blank
+            </FieldLabel>
+            <FieldDescription className="text-xs">A part with no mark of its own prints none, instead of its type mark.</FieldDescription>
           </FieldContent>
         </Field>
       )}

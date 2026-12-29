@@ -3537,6 +3537,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const sheetPlan = showDrawing && open.kind === 'sheet' && sheetPlanPointer && sheetPlanPointer.viewId === sheetModelView ? sheetPlanPointer : null
   const sheetOpenedViewType = sheetOpenedView?.kind === 'view' ? sheetOpenedView.viewType : null
   const workflowServices: WorkflowServices = {
+    actorName: userName,
     modelCopy: {
       scope: JSON.stringify([projectId, authorityModelId, pageBranch, onBranch?.branchId, userId]),
       generation: syncChannel?.confirmedCopyGeneration(),

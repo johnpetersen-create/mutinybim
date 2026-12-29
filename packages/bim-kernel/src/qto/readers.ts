@@ -1,3 +1,5 @@
+import { determinationSlot, subjectKeyOf } from "../graph/auxiliary";
+import { isDeterminationRecord } from "../graph/records";
 import { activePackSet } from "../packs/scope";
 import { packSetReadsRecorded, type PackSet } from "../packs/set";
 import { registerRevisionCarry } from "../revision-carry";
@@ -62,6 +64,10 @@ function follow(index: ReverseIndex, from: Elements, to: Elements, changedIds: I
   for (const id of changedIds) {
     out.add(id);
     addReaders(id);
+    // A rule that used a default before a decision existed could only name
+    // its graph slot. After the first record arrives it can read its actual id.
+    const added = to[id];
+    if (isDeterminationRecord(added)) addReaders(determinationSlot(subjectKeyOf(added), added.determination.key));
     for (const host of [hostIdOf(from[id]), hostIdOf(to[id])]) {
       if (host === null) continue;
       out.add(host);

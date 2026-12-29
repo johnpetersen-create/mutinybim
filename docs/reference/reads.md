@@ -10,6 +10,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `bim_plumbing_catalog` | Pipe types, pipe systems' looks and sizing |
 | `bim_propose_links_from_text` | Circuits proposed from typed circuit numbers |
 | `bim_read_panel` | A panel's slots |
+| `civil.cad_survey_regrade` | How one saved straight site pipe would be re-graded to its surveyed line in a linked CAD drawing: which end is held and the new fall |
 | `civil.cad_utility_revision` | Saved straight site pipes against one 3D line each in two linked CAD revisions: inverts, slope, shifts and end cover |
 | `civil.clear_vision` | What stands in a clear-vision triangle at a corner, for a triangle, height band and basis the caller gives |
 | `civil.esc_summary` | Phased Erosion & Sediment Control (E&SC) BMP quantities, USDA soils summary, and inlet/perimeter checks |
@@ -41,6 +42,8 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `civil.utility_ground_profile` | Ground, crown and invert at even stations along chosen straight pipes, from one grading surface |
 | `civil.zoning_envelope` | Derive a parcel's buildable footprint from a setback per edge, and check a drawn setback zone against it |
 | `electrical.branch_wire` | Manual branch wire and proportional equipment ground for voltage drop |
+| `electrical.branch_wire_review` | Review branch wire sizes and voltage drop against project defaults |
+| `electrical.branch_wire_settings` | Read or plan project copper wire defaults by breaker and voltage drop target |
 | `electrical.catalog` | Connection types, feeder types and room templates |
 | `electrical.check` | The electrical design check |
 | `electrical.circuit_template_plan` | A room template's circuits for the units given |

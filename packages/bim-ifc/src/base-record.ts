@@ -1,6 +1,6 @@
 import {
   DEFAULT_GROUPS, DEFAULT_GROUP_ID, DEFAULT_PHASES, DEFAULT_PHASE_ID, IFC_IMPORT_KIND, IFC_SET_KIND, MESH_FILE_KIND, ORGANIZATION_PARTITION, ORGANIZATION_SETTINGS_ID, asElementId, canonicalJson, elementValues, ifcImportOf, importFingerprint, importIdPrefix,
-  importStoreyLevels, keptQuantitiesHold, keptSetsFingerprint, projectLayerSetOf, projectMaterialOf, sha384Digest, type BimElement, type IfcImportRecord, type ImportSource, type ModelState, type OrganizationEntry, type PlanImportOptions,
+  importStoreyLevels, keptQuantitiesHold, keptSetsFingerprint, projectLayerSetOf, projectMaterialOf, sha384Digest, withoutGroupPhasesAndStage, type BimElement, type IfcImportRecord, type ImportSource, type ModelState, type OrganizationEntry, type PlanImportOptions,
 } from "@permitzip/bim-kernel";
 import { IfcBaseRefusal, type BasePlacement } from "./base-moves";
 
@@ -203,6 +203,12 @@ export class ImportThen {
   /** Whether `el` is in the group and phase that were active at the import, and in no other phase or stage. */
   assignedThen(el: BimElement): boolean {
     return el.phaseCreated === this.record.phase && el.groupId === this.record.group && el.phaseDemolished === undefined && Reflect.get(el, "constructionStageId") === undefined;
+  }
+
+  /** `el` in the group and phase that were active at the import, and in no other phase or stage. */
+  asAssigned(el: BimElement): BimElement {
+    const { group, phase } = this.record;
+    return { ...withoutGroupPhasesAndStage(el), ...(group === undefined ? {} : { groupId: group }), ...(phase === undefined ? {} : { phaseCreated: phase }) } as BimElement;
   }
 
   /** What the record knows of a phase, a group, a grid line or the true north: null when it can't tell. */

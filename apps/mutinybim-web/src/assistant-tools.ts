@@ -1276,10 +1276,10 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
   });
 
   /** The words an assistant reads for linked models, or why there are none (never fails the session). */
-  async function linkedLine(person: UserRow): Promise<string> {
+  async function linkedLine(person: UserRow, page?: number): Promise<string> {
     if (!options.linked) return "";
     try {
-      return await options.linked.assistantLine(person);
+      return await options.linked.assistantLine(person, page);
     } catch (err) {
       console.error("[mutinybim-web] listing linked models for an assistant failed", { userId: person.id, err });
       return "Linked projects couldn't be listed just now.";
@@ -1300,7 +1300,9 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         const row = await linked.byAlias(person.id, modelId);
         const provider = row ? linked.provider(row.provider) : null;
         const hostName = provider ? provider.label.replace(/^Log in with /i, "") : "the linked host";
-        if (!row || !provider) return refusedLinked("forbidden", `That ${provider?.models.label ?? "linked"} model isn't available to you any more. ${person.display_name} may have lost access, or turned linked projects off on ${origin}/models.`, modelId);
+        if (!row || !provider) {
+          return refusedLinked("forbidden", `That linked model ID is no longer available. Refresh the list using bim_model_summary with model_id set to 'list'. Select the current ID for the exact linked project and model and keep the same branch. Never choose by name alone or retry an edit. If the project is missing, check My models at ${origin}/models.`, modelId);
+        }
         if (!LINKED_FORWARDED.has(name) && !LINKED_GATED.has(name)) {
           return refusedLinked("not_here", `${name} doesn't reach ${hostName} models from here. Use the core tools (a script does almost everything), or open “${row.label}” in ${hostName}${row.open_url ? ` at ${row.open_url}` : ""} for that.`, modelId);
         }
@@ -1401,8 +1403,13 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           return inner(args, extra);
         }
         const asked = given && typeof given.model_id === "string" ? given.model_id.trim().toLowerCase() : null;
-        if (asked !== LIST_MODELS_WORD) return inner(args, extra);
-        const linkedNow = await linkedLine(person);
+        if (asked !== LIST_MODELS_WORD) {
+          const more = options.linked?.providers.length && name === "bim_model_summary" && asked?.match(/^list:([1-9][0-9]*)$/);
+          if (!more || Number(more[1]) < 2 || !Number.isSafeInteger(Number(more[1]))) return inner(args, extra);
+          const text = await linkedLine(person, Number(more[1]));
+          return { content: [{ type: "text" as const, text: text || 'No linked models on this page. Pass model_id "list" to start again.' }] };
+        }
+        const linkedNow = await linkedLine(person, 1);
         return { content: [{ type: "text" as const, text: `${await modelsLine(person)}${linkedNow ? ` ${linkedNow}` : ""} Call again with one of these model ids. New models are made under My models at ${origin}/models.` }] };
       };
       return (args: unknown, extra: unknown) => track(run(args, extra));

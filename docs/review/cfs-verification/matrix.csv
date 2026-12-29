@@ -298,7 +298,7 @@ V296,"Sheathed wall drift, 9 x 8 ft, 400 lb/ft OSB, in",cfs-shear-wall.ts,S400-1
 V297,Built-up column (I1.2),cfs-built-up.ts,S100-16 (2020) w/S2-20 I1.2,,none,none,-,-,,,-,-,-,NOT VERIFIED,Clause text read only; no independent number,#144
 V298,"Pull-out, pull-over, combined screw checks","cfs-strength.ts, cfs-member.ts","S100-16 (2020) w/S2-20 J4.4, J4.5",,none,none,-,-,,,-,-,-,NOT VERIFIED,Clause text read; hand arithmetic by the same agent; AISIS100.cs is S3-22 here,#144
 V299,Slip track; stud ends beside openings,cfs-strength.ts,S240-15 B3.2.5,,none,none,-,-,,,-,-,-,NOT VERIFIED,"Clause text read; track flange, track yield, screw size and end distance limits are not asked for",#144
-V300,L-headers,cfs-built-up.ts,S240-15 B3.3,,none,none,-,-,,,-,-,-,NOT VERIFIED,Not read this time,#144
+V300,L-headers,-,S240-15 B3.3,,none,none,-,-,,,-,-,-,UNSUPPORTED,Not implemented,#144
 V301,Strap wall strength and expected strength,cfs-strap-wall.ts,S400-15 E3,,none,none,-,-,,,-,-,-,NOT VERIFIED,Clause text read; hand arithmetic only,#144
 V302,Sheathed wall nominal strengths,cfs-shear-wall.ts,S400-15 Tables E1.3-1 and others,,none,none,-,-,,,-,-,-,NOT VERIFIED,Typed in by the user; compared with nothing,#144
 V303,Prescriptive limits,cfs-prescriptive.ts,S230-19,,none,none,-,-,,,-,-,-,NOT VERIFIED,Not read; spans typed in,#144
@@ -311,3 +311,15 @@ V309,Diaphragms,-,"S400, S310",,none,none,-,-,,,-,-,-,UNSUPPORTED,Not implemente
 V310,"S100-12, S100-24, S240-20, S400-20",-,other editions,,none,none,-,-,,,-,-,-,UNSUPPORTED,"Recordable, refused by name",#144
 V311,"S220, S310",-,other standards,,none,none,-,-,,,-,-,-,UNSUPPORTED,No edition record exists,#144
 V312,"Drift of gypsum, fiberboard, unblocked and Type II walls",-,S400-15,,none,none,-,-,,,-,-,-,UNSUPPORTED,Refused unless a measured value is stated,#144
+V313,"S400-20 sheathed wall: wood panels, Type I, blocked, up to 2:1, one face",-,"S400-20 E1.3.3, E2.3.3, E6.3.3",,none,none,-,-,,,-,-,-,UNSUPPORTED,Fits the rule; not built. See S400-20-WALLS.md,#144
+V314,S400-20 sheathed wall: gypsum or fiberboard,-,"S400-20 E1.3.3, E2.3.3, E6.3.3",,none,none,-,-,,,-,-,-,UNSUPPORTED,Fits the rule; not built. See S400-20-WALLS.md,#144
+V315,S400-20 sheathed wall: over 2:1,-,"S400-20 E1.3.3, E2.3.3, E6.3.3",,none,none,-,-,,,-,-,-,UNSUPPORTED,Not covered. See S400-20-WALLS.md,#144
+V316,S400-20 sheathed wall: unblocked,-,"S400-20 E1.3.3, E2.3.3, E6.3.3",,none,none,-,-,,,-,-,-,UNSUPPORTED,Not covered. See S400-20-WALLS.md,#144
+V317,S400-20 sheathed wall: Type II,-,"S400-20 E1.3.3, E2.3.3, E6.3.3",,none,none,-,-,,,-,-,-,UNSUPPORTED,Not covered. See S400-20-WALLS.md,#144
+V318,S400-20 sheathed wall: both faces,-,"S400-20 E1.3.3, E2.3.3, E6.3.3",,none,none,-,-,,,-,-,-,UNSUPPORTED,Not covered. See S400-20-WALLS.md,#144
+V319,S400-20 sheathed wall: steel sheet,-,"S400-20 E1.3.3, E2.3.3, E6.3.3",,none,none,-,-,,,-,-,-,UNSUPPORTED,Not covered: the text and its commentary name different tables. See S400-20-WALLS.md,#144
+V320,S400-20 sheathed wall: effective strip method,-,"S400-20 E1.3.3, E2.3.3, E6.3.3",,none,none,-,-,,,-,-,-,UNSUPPORTED,Not covered: no input. See S400-20-WALLS.md,#144
+V321,S400-20 sheathed wall: a different material on each face,-,"S400-20 E1.3.3, E2.3.3, E6.3.3",,none,none,-,-,,,-,-,-,UNSUPPORTED,Not covered: no input. See S400-20-WALLS.md,#144
+V322,"S400-20 strap wall: chords, hold-downs, anchorage, collector",-,"S400-20 B3, E3.3.3, E3.4.2",,none,none,-,-,,,-,-,-,UNSUPPORTED,Refused by name; planned. See S400-20-WALLS.md,#144
+V323,"S400-20 strap wall: strap end, gusset, eccentric moment",-,S400-20 E3.4.2,,none,none,-,-,,,-,-,-,UNSUPPORTED,The text and the load path give different forces: open. See S400-20-WALLS.md,#144
+V324,"Closely braced columns: the most one without the caution reads high, %",cfs-strength.ts shortColumnCaution,"S100-16 (2020) w/S2-20 E2, App. 2","2112 columns, 225 sections, 36 to 120 in, 33 and 50 ksi; upper estimate","independent.py, short_columns.py",Same-agent independent program (finite strip),under 10,7.8,,,10,The trigger in CFS-P1-05,whole-member buckling,OPEN DIFFERENCE,"392 read over 10% high and all carry the caution, as do 492 that don't. Strength is unchanged",#144
