@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { BimElement, Command, LinkedSurfaceSource, ModelState } from "@permitzip/bim-kernel";
+import { buildViewScene, executeCommand, type BimElement, type Command, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { BUILDING_CODE_CHECKS, reviewBuildingCode, STAIR_KIND, type CodeCheckItem } from "@permitzip/bim-pack-architecture";
 
 /**
@@ -24,7 +24,7 @@ const FLIGHTS: LinkedSurfaceSource["elements"] = [
 /** The host's index of the linked file: as first issued, and as reissued with the short landing. */
 export function linkedStairSource(version: "stair-1" | "stair-2"): LinkedSurfaceSource {
   return {
-    linkId: LINK, modelId: LINK, versionId: version, label: "stair.ifc", discipline: "architecture",
+    linkId: LINK, modelId: LINK, versionId: version, versionIds: version === "stair-1" ? ["stair-1"] : ["stair-1", "stair-2"], label: "stair.ifc", discipline: "architecture",
     elements: [
       { globalId: "3000000000000000000008", name: "Landing", ifcClass: "IFCSLAB", kind: "slab", box: [-75000, 62800, 1779, -72400, version === "stair-1" ? 64050 : 63400, 1829] },
       ...FLIGHTS,
@@ -54,7 +54,23 @@ const STAGES = [
   { stage: "3. Link updated to a new issue", landing: "600 mm", ours: true, version: "stair-2" },
 ] as const;
 
-/** One row per stage: the landing check on our stair, and what the same check says of the linked one. */
+/** Which stair a printed 3D view draws, read from the pictures themselves: with and without the link, with and without ours. */
+function printedStair(levels: ModelState, model: ModelState, linked: LinkedSurfaceSource): string {
+  const picture = (of: ModelState, linked3d: readonly LinkedSurfaceSource[]) => {
+    const made = executeCommand(of, {
+      type: "create_3d_view", viewId: "v3", name: "Stair", lookFrom: "south_west",
+      cropBox: { center: { x: -73700, y: 62000, z: 1800 }, halfSize: { x: 3000, y: 4000, z: 4000 }, rotationDeg: 0 },
+    });
+    if (!made.ok) throw new Error(`showcase: G-924: ${made.error.message}`);
+    return JSON.stringify(buildViewScene(made.model, "v3", [], { linked3d }).scene.primitives);
+  };
+  const alone = picture(model, []);
+  const ours = alone !== picture(levels, []);
+  if (picture(model, [linked]) === alone) return ours ? "Our stair only" : "Neither";
+  return ours ? "Both" : "The linked stair";
+}
+
+/** One row per stage: the landing check on our stair, what the same check says of the linked one, and which of them prints in 3D. */
 export function showcaseLinkedStairRows(model: ModelState): Record<string, string>[] {
   const limits = new Map(BUILDING_CODE_CHECKS.map((c) => [c.id, Object.fromEntries(Object.entries(c.params).map(([k, p]) => [k, p.default]))]));
   const levels: ModelState = { ...model, elements: Object.fromEntries(Object.entries(model.elements).filter(([, el]) => el.kind === "level")) };
@@ -63,8 +79,9 @@ export function showcaseLinkedStairRows(model: ModelState): Record<string, strin
   const withOurs: ModelState = { ...levels, elements: { ...levels.elements, [IMPORTED_STAIR.id]: stair } };
   const said = (items: readonly CodeCheckItem[], none: string) => items.map((i) => `${i.status.toUpperCase()}: ${i.message}`).join(" ") || none;
   return STAGES.map(({ stage, landing, ours, version }) => {
-    const { linkId, modelId, versionId, label, elements } = linkedStairSource(version);
-    const items = reviewBuildingCode(ours ? withOurs : levels, {
+    const source = linkedStairSource(version), now = ours ? withOurs : levels;
+    const { linkId, modelId, versionId, label, elements } = source;
+    const items = reviewBuildingCode(now, {
       params: (id) => limits.get(id) ?? {}, rules: ["architecture.stair_landing"],
       linked: [{ ...(linkId ? { linkId } : {}), modelId, ...(versionId ? { versionId } : {}), label, discipline: "architecture", storeys: [], elements: elements.map((e) => ({ ...e, kind: e.kind === "slab" ? "slab" : "other", storey: null })) }],
     });
@@ -72,15 +89,17 @@ export function showcaseLinkedStairRows(model: ModelState): Record<string, strin
       stage, landing,
       ours: said(items.filter((i) => !i.linked), "No stair of ours yet"),
       linked: said(items.filter((i) => i.linked), "Nothing: this version is the stair we check"),
+      printed: printedStair(levels, now, source),
     };
   });
 }
 
 const COLUMNS = [
-  { key: "stage", label: "STAGE", widthMm: 58 },
-  { key: "landing", label: "LANDING IN THE LINK", widthMm: 42 },
-  { key: "ours", label: "OUR STAIR", widthMm: 100 },
-  { key: "linked", label: "LINKED STAIR", widthMm: 110 },
+  { key: "stage", label: "STAGE", widthMm: 52 },
+  { key: "landing", label: "LANDING IN THE LINK", widthMm: 36 },
+  { key: "ours", label: "OUR STAIR", widthMm: 88 },
+  { key: "linked", label: "LINKED STAIR", widthMm: 96 },
+  { key: "printed", label: "PRINTED 3D VIEW", widthMm: 38 },
 ];
 
 /** Sheet G-924: a linked stair is never passed or failed, only reported as not checked. */
@@ -100,6 +119,7 @@ export function showcaseLinkedStairsSheet(model: ModelState): Command[] {
           footerNotes: [
             "OUR STAIR is measured. LINKED STAIR can't be, so it is never a pass or a fail.",
             "At stage 3 our stair still has the old landing. Its pass says nothing about the new issue.",
+            "PRINTED 3D VIEW: once a stair is ours, a printed 3D view leaves its linked copy out, also after the link is updated.",
           ],
         },
       },

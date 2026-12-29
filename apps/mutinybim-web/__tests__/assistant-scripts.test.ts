@@ -2554,8 +2554,11 @@ test("a reconnected assistant reads one pending still from the same saved copy, 
   expect(files).toContain("Pavilion");
   expect(files.match(/data-testid="model-file"/g)).toHaveLength(1);
   const again = await connect(access);
-  const result = await call(again, "bim_run_script", args).finally(() => again.close());
+  const reply = await again.callTool({ name: "bim_run_script", arguments: args }).finally(() => again.close());
+  const content = reply.content as { text?: string; data?: string }[];
+  const result = JSON.parse(content[0]!.text!) as Body;
   expect(result).toMatchObject({
+    still_preview: { image_index: 1, file_index: 1 },
     status: "reported", run_id: pending.run_id, report: [{ value: "Pavilion" }],
     exported_files: [{ target: "still", mime: "image/png", file_name: "pavilion.png" }],
   });
@@ -2564,6 +2567,8 @@ test("a reconnected assistant reads one pending still from the same saved copy, 
   const bytes = Buffer.from(await (await fetch(file!.download_url, { headers: { cookie: owner } })).arrayBuffer());
   expect(createHash("sha256").update(bytes).digest("hex")).toBe(file!.sha256);
   expect([bytes.readUInt32BE(16), bytes.readUInt32BE(20)]).toEqual([64, 36]);
+  expect(content.slice(1)).toEqual([{ type: "image", mimeType: "image/png", data: bytes.toString("base64") }]);
+  expect(content[0]!.text).not.toContain(bytes.toString("base64"));
   expect((await page()).match(/data-testid="model-file"/g)).toHaveLength(1);
 }, 120_000);
 

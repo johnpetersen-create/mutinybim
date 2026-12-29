@@ -1,5 +1,8 @@
 import type { CadReferences } from "./cad-references";
 import {
+  AppId,
+  ExtendedData,
+  ExtendedDataInteger32,
   Layout,
   PlotFlags,
   PlotPaperUnits,
@@ -161,6 +164,8 @@ function setUpPage(layout: Layout, paper: Vec2, unitsPerMm: number, inches: bool
   layout.numeratorScale = 1;
   layout.denominatorScale = 1;
   layout.flags = PlotFlags.PrintLineweights | PlotFlags.PlotPlotStyles | PlotFlags.UseStandardScale | PlotFlags.DrawViewportsFirst;
+  // The page setup's "Plot transparency" box. AutoCAD keeps it only here, and by default plots glass solid without it.
+  layout.extendedData.addByAppId(new AppId("PLOTTRANSPARENCY"), new ExtendedData([new ExtendedDataInteger32(1)]));
   const width = paper.x * unitsPerMm;
   const height = paper.y * unitsPerMm;
   layout.minLimits = new XY(0, 0);

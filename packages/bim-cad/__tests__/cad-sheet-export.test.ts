@@ -5,7 +5,7 @@ import {
   type Command, type DimensionSpan, type ModelState, type Primitive, type SceneFont, type Vec2,
 } from "@permitzip/bim-kernel";
 import {
-  ACadVersion, Circle, DimensionAligned, DimensionAngular3Pt, DimensionArc, DimensionDiameter, DimensionRadius, DimensionLinear, Insert, XYZ, DwgReader, DxfReader, Hatch, HatchBoundaryPathPolyline, Line, LwPolyline, MeasurementUnits, MText, TextEntity, Viewport, Wipeout,
+  ACadVersion, Circle, DimensionAligned, DimensionAngular3Pt, DimensionArc, DimensionDiameter, DimensionRadius, DimensionLinear, ExtendedDataInteger32, Insert, XYZ, DwgReader, DxfReader, Hatch, HatchBoundaryPathPolyline, Line, LwPolyline, MeasurementUnits, MText, TextEntity, Viewport, Wipeout,
   type CadDocument, type Entity,
 } from "@node-projects/acad-ts";
 import { exportCadWithReferences, exportDwg, exportDxf, parseCadFile, type ExportCadOptions } from "../src";
@@ -420,6 +420,15 @@ it.each(FORMATS)("fills a shaded 3D view in its surfaces' colors in %s, with the
     expect(h.color.b).toBeGreaterThan(h.color.r);
   }
   expect(fills.some((h) => !glass.includes(h) && h.color.r > 2 * h.color.b)).toBe(true);
+});
+
+it.each(FORMATS)("turns on Plot transparency in a %s sheet's page setup, so AutoCAD doesn't plot its glass solid", (format) => {
+  for (const version of ["AC1015", "AC1018", "AC1024", "AC1032"] as const) {
+    const doc = read(write(model, format, "sheet", { version }).bytes, format);
+    const layout = [...(doc.layouts ?? [])].find((l) => l.name === "A-101");
+    expect([...(layout?.extendedData ?? [])].map(([app, { records }]) => [app.name, records])).toEqual([["PLOTTRANSPARENCY", [new ExtendedDataInteger32(1)]]]);
+    expect([...(doc.appIds ?? [])].map((app) => app.name)).toContain("PLOTTRANSPARENCY");
+  }
 });
 
 it("draws an AC1015 DWG's views on the sheet itself, in colors that plot as printed", () => {
