@@ -538,6 +538,13 @@ export type Settled = (refused: string | null) => void
 /** An edit joins the undo list when the server has it. Before that, undo would take back the one before it. */
 const STILL_SAVING = 'Your last change is still saving. Try again in a moment.'
 
+/** Put an entry in the order the edits were sent: one the server had to store twice can be saved after a newer one. */
+function addInOrder(entries: UndoEntry[], entry: UndoEntry) {
+  let at = entries.length
+  while (at > 0 && (entries[at - 1]?.seq ?? 0) > entry.seq) at -= 1
+  entries.splice(at, 0, entry)
+}
+
 /** View/sheet edits and live blocks undo on the document stack, not the model stack. */
 function isDocumentCommand(kernel: KernelModule, command: Command): boolean {
   return kernel.isViewCommand(command) || kernel.isBlockCommand(command)
@@ -698,6 +705,12 @@ export class ModelSession {
   private redoStack: UndoEntry[] = []
   /** Undo / redo requests in flight, by request key. */
   private readonly undoing = new Map<string, { readonly direction: 'undo' | 'redo'; readonly label: string; readonly edit?: string }>()
+  /** Your edits not answered yet, by request key, each with its place in the order they were sent. `other`: joins no list when saved. */
+  private readonly unsaved = new Map<string, { readonly seq: number; readonly kind: 'edit' | 'undo' | 'redo' | 'other' }>()
+  /** What `step` is sending right now. */
+  private stepping: 'undo' | 'redo' | null = null
+  /** The place of your newest view or sheet edit. */
+  private documentEditSeq = 0
   /** The edit `submitCommand` sent last (`sentEdit`). */
   private lastSent: SentEdit | null = null
   /** The request keys of your edits the server refused. */
@@ -1399,6 +1412,7 @@ export class ModelSession {
     this.documentUndoStack.length = 0
     this.documentRedoStack.length = 0
     this.undoing.clear()
+    this.unsaved.clear()
     // The line that would have answered these is closed. A dropped connection keeps its line, and them.
     this.sentKeys.clear()
     this.emitUndoState()
@@ -1535,10 +1549,15 @@ export class ModelSession {
           if (client === this.client) this.walks.heardMeeting(message)
         },
         onRemoteChange: (revision, actor) => this.events.onActivity(`${actor.name} saved revision ${revision}`),
+        onSubmitted: (request) => {
+          if (client !== this.client) return
+          this.unsaved.set(request.idempotencyKey, { seq: ++this.undoSeq, kind: this.stepping ?? (this.joinsUndoList(request.command) ? 'edit' : 'other') })
+        },
         onOutcome: (request, outcome, recovered) => this.settleOutcome(request, outcome, recovered),
         onModelReset: (info) => {
           // The client dropped every unsaved edit without answering them one by one.
           this.predictedIds.clear()
+          this.unsaved.clear()
           this.opened = Symbol('copy')
           this.answerAll('The model was reloaded before this was saved. Try again.')
           // The model may have gone back to an earlier revision, so a revision number no longer says which edit it was.
@@ -3337,6 +3356,8 @@ export class ModelSession {
     const copyName = this.client?.branch()?.name ?? 'Main'
     const undo = this.undoing.get(request.idempotencyKey)
     this.undoing.delete(request.idempotencyKey)
+    const seq = this.unsaved.get(request.idempotencyKey)?.seq ?? ++this.undoSeq
+    this.unsaved.delete(request.idempotencyKey)
     if (this.predictedIds.has(request.idempotencyKey)) {
       const ended = this.predictedIds.get(request.idempotencyKey)
       this.predictedIds.delete(request.idempotencyKey)
@@ -3372,21 +3393,53 @@ export class ModelSession {
     this.tellHearer(request.idempotencyKey, null)
     if (!mine) return
     if (recovered) this.events.onActivity(`Saved to ${copyName} at revision ${outcome.revision}.`)
-    // A shortcut must never re-enable unattended work. Change the rule explicitly on Main.
-    if (request.command.type === 'batch_edits' && request.command.commands.some(step => step.type === 'set_branch_approvals')) return
-    // Views/sheets edits are on the document undo stack already (taken when sent).
-    if (this.kernel && isDocumentCommand(this.kernel, request.command)) return
-    if (undo?.direction === 'undo') this.redoStack.push({ revision: outcome.revision, label: undo.label, seq: ++this.undoSeq, edit: undo.edit })
-    else if (undo?.direction === 'redo') this.undoStack.push({ revision: outcome.revision, label: undo.label, seq: ++this.undoSeq, edit: undo.edit })
+    if (!this.joinsUndoList(request.command)) return
+    if (undo?.direction === 'undo') {
+      // A view or sheet edit sent after it has ended redo already.
+      if (seq > this.documentEditSeq) addInOrder(this.redoStack, { revision: outcome.revision, label: undo.label, seq, edit: undo.edit })
+    } else if (undo?.direction === 'redo') addInOrder(this.undoStack, { revision: outcome.revision, label: undo.label, seq, edit: undo.edit })
     else {
-      this.undoStack.push({ revision: outcome.revision, label: describeCommand(this.accepted, request.command), seq: ++this.undoSeq, edit: request.idempotencyKey })
+      addInOrder(this.undoStack, { revision: outcome.revision, label: describeCommand(this.accepted, request.command), seq, edit: request.idempotencyKey })
       if (this.undoStack.length > 100) this.undoStack.shift()
-      this.redoStack = []
-      this.documentRedoStack.length = 0
+      // It ends redo of what was undone before it was sent, not of a view edit undone while it was saving.
+      this.redoStack = this.redoStack.filter((e) => e.seq > seq)
+      this.documentRedoStack.splice(0, Infinity, ...this.documentRedoStack.filter((e) => e.seq > seq))
     }
     this.persistUndoHistory()
     this.emitUndoState()
     if (!undo && this.view) this.events.onSaved?.(request.command, this.view)
+  }
+
+  /** Whether an edit goes on the undo list when it is saved. */
+  private joinsUndoList(command: Command): boolean {
+    // Not an edit of yours to undo.
+    if (command.type === 'ensure_starter_level') return false
+    // A shortcut must never re-enable unattended work. Change the rule explicitly on Main.
+    if (command.type === 'batch_edits' && command.commands.some((step) => step.type === 'set_branch_approvals')) return false
+    // Views/sheets edits are on the document undo stack already (taken when sent).
+    return !(this.kernel && isDocumentCommand(this.kernel, command))
+  }
+
+  /**
+   * Why Undo or Redo has to wait: something newer than what it would take is still saving. Null when it needn't. Your
+   * own undos don't hold up the next one, so pressing Ctrl+Z several times quickly works. A view or sheet edit also
+   * waits for every unsaved edit of the same view or sheet: the server refuses to put back a version it doesn't have yet.
+   */
+  private waitsForSave(direction: 'undo' | 'redo'): string | null {
+    const newest = direction === 'undo' ? this.newestUndo() : this.newestRedo()
+    const newer = [...this.unsaved.values()].some((e) => e.kind !== direction && e.kind !== 'other' && e.seq > (newest?.seq ?? 0))
+    const entry = newest?.kind !== 'document' ? undefined : (direction === 'undo' ? this.documentUndoStack : this.documentRedoStack).at(-1)
+    const same = entry !== undefined && [...this.predictedIds].some(([key, ids]) => this.unsaved.has(key) && (ids === null || ids.some((id) => id in entry.before)))
+    return newer || same || this.queuedEdits.size > 0 || this.hearNext !== null || this.hearing.size > 0 ? this.savingWords() : null
+  }
+
+  /** What to say while your last change isn't saved. Never to wait a moment when that won't help. */
+  private savingWords(): string {
+    if (this.viewOnly()) return MODEL_VIEW_ONLY
+    if (this.halted) return "Your last change isn't saved, and live editing has stopped. Nothing was undone or redone."
+    if (this.deviceOffline || this.status === 'offline') return "The connection is lost, so your last change isn't saved yet. Keep this tab open: it is sent when the connection is back. Try again then."
+    if (this.status === 'degraded') return "The model server couldn't save your last change yet. It keeps trying. Try again once it is saved."
+    return STILL_SAVING
   }
 
   undoState(): UndoState {
@@ -3394,19 +3447,19 @@ export class ModelSession {
   }
 
   /** Your newest undoable edit, from either stack. */
-  private newestUndo(): { readonly kind: 'model' | 'document'; readonly label: string; readonly edit?: string } | null {
+  private newestUndo(): { readonly kind: 'model' | 'document'; readonly label: string; readonly seq: number; readonly edit?: string } | null {
     const model = this.undoStack[this.undoStack.length - 1]
     const doc = this.documentUndoStack[this.documentUndoStack.length - 1]
-    if (doc && (!model || doc.seq > model.seq)) return { kind: 'document', label: doc.label, edit: doc.edit }
-    return model ? { kind: 'model', label: model.label, edit: model.edit } : null
+    if (doc && (!model || doc.seq > model.seq)) return { kind: 'document', label: doc.label, seq: doc.seq, edit: doc.edit }
+    return model ? { kind: 'model', label: model.label, seq: model.seq, edit: model.edit } : null
   }
 
   /** Your newest redoable edit, from either stack. */
-  private newestRedo(): { readonly kind: 'model' | 'document'; readonly label: string } | null {
+  private newestRedo(): { readonly kind: 'model' | 'document'; readonly label: string; readonly seq: number } | null {
     const model = this.redoStack[this.redoStack.length - 1]
     const doc = this.documentRedoStack[this.documentRedoStack.length - 1]
-    if (doc && (!model || doc.seq > model.seq)) return { kind: 'document', label: doc.label }
-    return model ? { kind: 'model', label: model.label } : null
+    if (doc && (!model || doc.seq > model.seq)) return { kind: 'document', label: doc.label, seq: doc.seq }
+    return model ? { kind: 'model', label: model.label, seq: model.seq } : null
   }
 
   private emitUndoState() {
@@ -3415,7 +3468,8 @@ export class ModelSession {
 
   /** Undo the person's latest saved change; the model refuses (and says why) if someone has changed it since. */
   undo(): string | null {
-    if (this.queuedEdits.size || this.hearNext || this.hearing.size) return STILL_SAVING
+    const wait = this.waitsForSave('undo')
+    if (wait) return wait
     if (this.newestUndo()?.kind === 'document') {
       const res = this.undoDocumentEdit()
       this.emitUndoState()
@@ -3443,7 +3497,10 @@ export class ModelSession {
     if (!this.client || edit.modelId !== (this.authority?.modelId ?? null)) return no("That change was made in another branch or model, so it can't be undone here.")
     if (this.refusedEdits.has(edit.key)) return { message: "That change wasn't saved, so there is nothing to undo.", wait: false }
     const saving = this.queuedEdits.size > 0 || this.hearNext !== null || this.hearing.size > 0 || this.sentKeys.size > 0 || this.client.saveState().pending > 0
-    if (saving) return { message: 'Still saving. Wait a moment, then press Undo again.', wait: true }
+    if (saving) {
+      const why = this.savingWords()
+      return { message: why === STILL_SAVING ? 'Still saving. Wait a moment, then press Undo again.' : why, wait: !this.halted && !this.viewOnly() }
+    }
     // A view or sheet edit is listed when it is sent, so a refused one is still there.
     const made = this.documentUndoStack.filter((e) => !this.refusedEdits.has(e.edit))
     if (made.length < this.documentUndoStack.length) {
@@ -3461,7 +3518,8 @@ export class ModelSession {
   }
 
   redo(): string | null {
-    if (this.queuedEdits.size || this.hearNext || this.hearing.size) return STILL_SAVING
+    const wait = this.waitsForSave('redo')
+    if (wait) return wait
     if (this.newestRedo()?.kind === 'document') {
       const edit = this.documentRedoStack[this.documentRedoStack.length - 1]?.edit
       const res = this.redoDocumentEdit()
@@ -3484,7 +3542,13 @@ export class ModelSession {
     if (!entry || !this.client) return direction === 'undo' ? 'Nothing to undo.' : 'Nothing to redo.'
     // An undo puts back what that revision changed.
     const undone = this.client.committed(entry.revision)
-    const res = this.sendToClient(this.client, { type: 'undo', revision: entry.revision }, undone ? touchedIds(undone.elements.map((e) => e.id), undone) : null)
+    this.stepping = direction
+    let res: ReturnType<SyncClient['submit']>
+    try {
+      res = this.sendToClient(this.client, { type: 'undo', revision: entry.revision }, undone ? touchedIds(undone.elements.map((e) => e.id), undone) : null)
+    } finally {
+      this.stepping = null
+    }
     if (!res.ok) {
       this.emitUndoState()
       this.events.onRefused?.(res.error.message)
@@ -5862,6 +5926,7 @@ export class ModelSession {
         if (after) entry.after[id] = after
       }
       this.documentUndoStack.push(entry)
+      this.documentEditSeq = entry.seq
       if (this.documentUndoStack.length > 50) this.documentUndoStack.shift()
       this.documentRedoStack.length = 0
       this.redoStack = []

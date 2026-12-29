@@ -146,6 +146,8 @@ export interface SyncClientEvents {
   onModelArriving?(share: number): void;
   /** Fired whenever the view changes: confirmed head + local predictions. */
   onView?(view: ModelState, info: { confirmedRevision: number; pending: number }): void;
+  /** An edit of ours was taken in, whoever sent it (a schedule grid sends its own). Before anything can answer it. */
+  onSubmitted?(request: CommandRequest): void;
   onOutcome?(request: CommandRequest, outcome: CommitOutcome, recovered?: boolean): void;
   /** `guest`: let in by a link under a name nobody checked. */
   onPresence?(connectionId: string, presence: Presence | null, guest?: boolean): void;
@@ -1127,6 +1129,7 @@ export class SyncClient implements SyncAdapter {
     };
     this.submitted.set(request.idempotencyKey, request);
     if (!this.sentAt.has(request.idempotencyKey)) this.sentAt.set(request.idempotencyKey, startedAt);
+    this.events.onSubmitted?.(request);
     // While awaiting welcome on a reconnected socket (or offline), keep the edit queued until
     // welcome clamps baseRevision on failover — never transmit a pre-failover baseRevision early.
     if (this.helloAt === null && this.status !== "offline") {

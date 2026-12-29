@@ -482,14 +482,18 @@ it('leaves a view edit on the undo list when it was refused at first, then redon
   p.deaf(true)
   act(() => {
     expect(p.session.submitCommand({ type: 'rename_view', viewId: 'v', name: 'Plan B' }, 'rename the view')).toBeNull()
-    expect(p.session.undo()).toBeNull()
   })
-  // The server goes back before it decides either of them, and sends a fresh copy.
+  // The server goes back before it decides it, and sends a fresh copy.
   act(() => p.tellSam({ type: 'head', revision: 0 }))
   await waitFor(() => expect(p.session.confirmedModel()).toBeNull())
   p.deaf(false)
   await waitFor(() => expect(p.session.confirmedModel()).not.toBeNull())
   await settle()
+  expect(nameOf()).toBe('Plan A')
+  // Alex gives it the same name, so there is something for Sam's Undo to take back.
+  await p.alex({ type: 'rename_view', viewId: 'v', name: 'Plan B' })
+  act(() => { expect(p.session.undo()).toBeNull() })
+  await p.saved()
   expect(nameOf()).toBe('Plan A')
   act(() => { expect(p.session.redo()).toBeNull() })
   await p.saved()
