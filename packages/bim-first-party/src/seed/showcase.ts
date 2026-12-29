@@ -459,6 +459,7 @@ import { AIRFLOW_GROUP, AIRFLOW_SYSTEM, showcaseAirTerminalAirflowRuns, showcase
 import {
   DUCT_PRESSURE_GROUP,
   DUCT_PRESSURE_SYSTEM,
+  FUTURE_DUCT_SYSTEM,
   showcaseDuctPressureAttenuator,
   showcaseDuctPressureBranch,
   showcaseDuctPressureDamper,
@@ -601,6 +602,7 @@ import { showcaseTrailerHitchSheet } from "./showcase-trailer-hitch";
 import { showcaseGroupedRowLocksSheet } from "./showcase-grouped-row-locks";
 import { showcaseCsvFillApply, showcaseCsvFillSetup } from "./showcase-csv-fill";
 import { showcaseCsvDryRunSheet } from "./showcase-csv-dry-run";
+import { showcaseCsvExportSheet } from "./showcase-csv-export";
 /**
  * MutinyBIM flagship default showcase model:
  * **Two-Story Creative Office & Architecture Studio** (56'-0" × 28'-0", ~2,600 sq ft)
@@ -668,6 +670,7 @@ const STANDALONE_AIR_SYSTEMS = [
   FLAT_REDUCER_SYSTEM,
   AIRFLOW_SYSTEM,
   DUCT_PRESSURE_SYSTEM,
+  FUTURE_DUCT_SYSTEM,
   ...LINED_RETURN_SYSTEMS,
   FABRIC_DUCT_SYSTEM,
   DUCT_BLANKS_SYSTEM,
@@ -11090,6 +11093,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseCsvFillApply(m));
   // G-470 (#2320): a dry run of a follow-up CSV on the same markers, after the G-467 fill. It writes nothing.
   m = runCmds(m, showcaseCsvDryRunSheet(m));
+  // G-475 (#2307, #2320): the same schedule written as CSV, and the file read back by mark with nothing to change.
+  m = runCmds(m, showcaseCsvExportSheet(m));
   // A-1125 (#2292): Level 1's rooms in a live daylight study, with the rooms it can't study and why.
   m = runCmds(m, showcaseDaylightStudySheet());
   m = runCmds(m, showcaseFpMinimum());

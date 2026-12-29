@@ -44,6 +44,8 @@ export type WalkThrow = z.output<typeof walkThrowSchema>;
 /** Positions are sphere centers in model coordinates. The opening is measured to its inside edge. */
 export interface FlightSample {
   readonly center: RunPoint;
+  /** Orientation in model axes, quaternion [x,y,z,w] relative to release. */
+  readonly spin: readonly [number, number, number, number];
   readonly through: boolean;
   readonly settled: boolean;
 }
@@ -51,6 +53,10 @@ export interface FlightSample {
 // Limit displacement to less than half a radius, even with a small ball and a fast impact.
 // All clients advance whole substeps from launch, independent of the display frame rate.
 const GRAVITY = 9810;
+// Effective court coefficients for the walk, independent of the display cadence.
+const SLIDING = 0.45;
+const ROLLING = 0.055;
+const MIN_REBOUND = 250;
 const RAD = Math.PI / 180;
 const PASS_LIFT_DEG = 16;
 
@@ -79,6 +85,11 @@ export class WalkFlight {
   private readonly stepSeconds: number;
   private steps = 0;
   private contacts = 0;
+  private rolling = false;
+  private readonly spin: [number, number, number, number] = [0, 0, 0, 1];
+  // Surface speed at the bottom due to spin alone, with the sign of forward roll.
+  private rollX = 0;
+  private rollY = 0;
   private scored = false;
   private done = false;
   private readonly nx: number;
@@ -105,6 +116,11 @@ export class WalkFlight {
       this.vy = speed * Math.sin(aim);
       this.vz = pass ? h.passSpeedMmPerSec * Math.sin(angle) : -h.pushMmPerSec;
     }
+    // A modest backspin on release. A downward push imparts no initial spin.
+    const speed = Math.hypot(this.vx, this.vy);
+    const back = release === "Dribble" ? 0 : Math.min(0.2, 4 * Math.PI * spec.radiusMm / Math.max(1, speed));
+    this.rollX = -back * this.vx;
+    this.rollY = -back * this.vy;
     this.stepSeconds = 1 / Math.max(240, 60 * Math.ceil(32000 / (60 * spec.radiusMm)));
     this.nx = Math.cos((spec.board?.directionDeg ?? 0) * RAD);
     this.ny = Math.sin((spec.board?.directionDeg ?? 0) * RAD);
@@ -121,7 +137,7 @@ export class WalkFlight {
         this.release === "Dribble" && this.contacts === 1 && this.vz > 0) && caught(this.x, this.y, this.z, this.steps * this.stepSeconds)) break;
     }
     if (seconds >= 8) this.done = true;
-    return { center: { x: this.x, y: this.y, z: this.z }, through: this.scored, settled: this.done };
+    return { spin: [...this.spin], center: { x: this.x, y: this.y, z: this.z }, through: this.scored, settled: this.done };
   }
 
   private reflect(dx: number, dy: number, dz: number, distance: number): void {
@@ -137,9 +153,52 @@ export class WalkFlight {
     this.vz -= impulse * z;
   }
 
+  /** A thin spherical shell has I = 2mr²/3. A tangential impulse changes the
+   * surface speed by 1.5 times its change to translation. Stop at zero slip. */
+  private traction(normalDelta: number): boolean {
+    const x = this.vx - this.rollX, y = this.vy - this.rollY;
+    const slip = Math.hypot(x, y);
+    if (slip < 1e-8) return false;
+    const fraction = Math.min(1 / 2.5, SLIDING * normalDelta / slip);
+    this.vx -= x * fraction;
+    this.vy -= y * fraction;
+    this.rollX += 1.5 * x * fraction;
+    this.rollY += 1.5 * y * fraction;
+    return fraction < 1 / 2.5;
+  }
+
   private advance(): void {
     const { radiusMm: radius, heightMm, openingMm, edgeMm, board, bounce } = this.spec;
     const dt = this.stepSeconds;
+    // Integrate world-axis angular velocity at the same fixed cadence as collisions.
+    const speedAtRim = Math.hypot(this.rollX, this.rollY);
+    if (speedAtRim > 0) {
+      const half = speedAtRim * dt / (2 * radius);
+      const k = Math.sin(half) / speedAtRim;
+      const a = -this.rollY * k, b = this.rollX * k, c = Math.cos(half);
+      const [x, y, z, w] = this.spin;
+      this.spin[0] = c * x + a * w + b * z;
+      this.spin[1] = c * y + b * w - a * z;
+      this.spin[2] = c * z + a * y - b * x;
+      this.spin[3] = c * w - a * x - b * y;
+    }
+    if (this.rolling) {
+      // Continue slipping under gravity until pure rolling, then coast to rest.
+      const slip = this.traction(GRAVITY * dt);
+      const speed = Math.hypot(this.vx, this.vy);
+      const next = slip ? speed : Math.max(0, speed - ROLLING * GRAVITY * dt);
+      const scale = speed ? next / speed : 0;
+      this.x += this.vx * dt * (1 + scale) / 2;
+      this.y += this.vy * dt * (1 + scale) / 2;
+      this.vx *= scale;
+      this.vy *= scale;
+      if (!slip) {
+        this.rollX = this.vx;
+        this.rollY = this.vy;
+        this.done = next === 0;
+      }
+      return;
+    }
     const plane = this.target.z + heightMm;
     const before = this.z;
     this.x += this.vx * dt;
@@ -166,10 +225,11 @@ export class WalkFlight {
     if (this.z <= this.feet.z + radius) {
       this.contacts++;
       this.z = this.feet.z + radius;
-      this.vz = -this.vz * bounce;
-      this.vx *= 0.74;
-      this.vy *= 0.74;
-      if (this.vz < 250) this.done = true;
+      const rebound = -this.vz * bounce;
+      this.rolling = rebound < MIN_REBOUND;
+      const outgoing = this.rolling ? 0 : rebound;
+      this.traction(outgoing - this.vz);
+      this.vz = outgoing;
     }
   }
 }

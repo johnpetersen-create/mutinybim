@@ -5,7 +5,7 @@
  * submittal names, items naming nothing in the design, items waiting for a
  * review, and sent-back items a later revision left out. It reads only.
  */
-import { commandSchema, executeCommand, submittalCoverage, withUpgradePolicy, type Actor, type BimElement, type Command, type ModelState } from "../src";
+import { commandSchema, executeCommand, submittalCoverage, withUpgradePolicy, type Actor, type BimElement, type Command, type ModelState, type SubmittalCoverageScope } from "../src";
 import { floor } from "./g7-fixtures";
 
 // Shared CI runners skip absolute millisecond budgets and keep the same-run ratio (docs/PERFORMANCE.md).
@@ -160,6 +160,22 @@ describe("submittal coverage (#2303)", () => {
     expect(JSON.stringify(m.elements)).toBe(snapshot);
   });
 
+  it("reads requirements and named elements without expanding unrelated placements", () => {
+    const model = add(typed("coverage-targeted"), "SUB", [{ id: "1", label: "Grille" }], {
+      elementIds: ["W-12"], requirementRefs: ["CSI 23 37 13"],
+    });
+    const unrelated = model.elements["W-14"];
+    if (!unrelated) throw new Error("fixture W-14 missing");
+    const elements = { ...model.elements, "W-14": Object.defineProperty({ ...unrelated }, "typeId", {
+      get() { throw new Error("unrelated placement read"); },
+    }) };
+    for (const scope of [{ requirementRefs: ["CSI 23 37 13"] }, { elementIds: ["W-12"] }]) {
+      const read = submittalCoverage(elements, scope);
+      expect(read.totals.submitted).toBe(1);
+      expect(read.notInDesign).toEqual([]);
+    }
+  });
+
   it("reads one type with 60,000 placements in a single linear pass", () => {
     // Copying each type's member list per placement made this quadratic: 20,000 placements took seconds.
     const withPlacements = (count: number): Record<string, BimElement> => {
@@ -173,13 +189,13 @@ describe("submittal coverage (#2303)", () => {
       }
       return elements;
     };
-    const best = (elements: Record<string, BimElement>, reads: number): number => {
+    const best = (scope: SubmittalCoverageScope, elements: Record<string, BimElement>, reads: number): number => {
       let fastest = Infinity;
       for (let run = 0; run < 3; run++) {
         const counts: number[] = [];
         const started = performance.now();
         for (let read = 0; read < reads; read++) {
-          counts.push(submittalCoverage(elements, { requirementRefs: ["CSI 23 37 13"] }).totals.inScope);
+          counts.push(submittalCoverage(elements, scope).totals.inScope);
         }
         fastest = Math.min(fastest, (performance.now() - started) / reads);
         for (const count of counts) expect(count).toBe(1);
@@ -188,15 +204,18 @@ describe("submittal coverage (#2303)", () => {
     };
     const small = withPlacements(6_000);
     const large = withPlacements(60_000);
-    best(small, 1); // warm up
-    // Time 60,000 placements per trial on both sides to reduce the bias
-    // from scheduler pauses during longer reads on shared runners.
-    const smallMs = best(small, 10);
-    const largeMs = best(large, 1);
-    console.log(`[#2303 submittal coverage] 6,000 placements ${smallMs.toFixed(1)} ms, 60,000 placements ${largeMs.toFixed(1)} ms`);
-    // Ten times the placements: about ten times the time when linear, a hundred when quadratic.
-    expect(largeMs / Math.max(smallMs, 1)).toBeLessThan(35);
-    if (ABSOLUTE_BUDGETS) expect(largeMs).toBeLessThan(3000);
+    // Keep the requirement benchmark and exercise actual type expansion under the same limits.
+    for (const scope of [{ requirementRefs: ["CSI 23 37 13"] }, { typeIds: ["GR-1"] }]) {
+      best(scope, small, 1); // warm up
+      // Time 60,000 placements per trial on both sides to reduce the bias
+      // from scheduler pauses during longer reads on shared runners.
+      const smallMs = best(scope, small, 10);
+      const largeMs = best(scope, large, 1);
+      console.log(`[#2303 submittal coverage] ${scope.typeIds ? "type" : "requirement"}: 6,000 placements ${smallMs.toFixed(1)} ms, 60,000 placements ${largeMs.toFixed(1)} ms`);
+      // Ten times the placements: about ten times the time when linear, a hundred when quadratic.
+      expect(largeMs / Math.max(smallMs, 1)).toBeLessThan(35);
+      if (ABSOLUTE_BUDGETS) expect(largeMs).toBeLessThan(3000);
+    }
     expect(large["GR-1"]).toMatchObject({ kind: "element_type", name: "Supply grille" });
     const entry = submittalCoverage(large, { typeIds: ["GR-1"] }).entries[0];
     expect(entry?.label).toBe("Supply grille");

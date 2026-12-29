@@ -314,6 +314,7 @@ export interface AirBalanceResult {
     /** External static pressure for a connected fan. Without a fan this is null. Read totalPa and issues for the provisional path loss. */
     readonly requiredEspInWc: number | null;
     readonly totalPa: number | null;
+    /** Includes the load point label when the path ends at a future terminal on a duct. */
     readonly criticalEnd: string | null;
     /** The critical path from the fan to its end, one step per duct, fitting and part that adds to it. */
     readonly criticalPath: readonly AirPressureStep[];

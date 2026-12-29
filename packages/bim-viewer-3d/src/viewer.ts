@@ -77,6 +77,7 @@ import { MeshLines } from "./mesh-lines";
 import { boundsOf, sampleOf, StandIn, trianglesOf, WaitingDraws } from "./waiting-draws";
 import { KeptDraws, sameDrawSolids, settled, type Draw } from "./kept-draws";
 import { batchOwnerAt, groupMeshSolids, joinMeshSolids, type MeshBatch } from "./mesh-batches";
+import { WalkDistance } from "./walk-distance";
 import { bySquare, COPIES, drawnAlike, outlineNearest, placeOfHit, SolidBatch, type Outlined, type Piece } from "./solid-batch";
 import { frameShare, within } from "./frame-time";
 import { handShapeWithin } from "./walk-hand-shape";
@@ -749,9 +750,11 @@ export class ModelViewer3D {
   });
   private readonly insideShaders = new ShadersAhead();
   private insideAsked: { readonly looks: readonly InsideLook[]; readonly probes: THREE.Group } | null = null;
-  private readonly walkDetail = new WalkDetail((detail) => this.stepBuilt(detail));
+  private readonly walkDetail: WalkDetail;
   /** The view's own pixel ratio while a walk draws directly into a smaller buffer. */
   private beforeWalkRatio?: number;
+  private readonly softwareGpu: boolean;
+  private walkDistance: WalkDistance | undefined;
   private captures = 0;
   private readonly openSky = new OpenSky();
   private readonly shadowPace = new ShadowPace();
@@ -1036,6 +1039,22 @@ export class ModelViewer3D {
         throw firstErr;
       }
     }
+    // Antialiasing is fixed when WebGL creates its context. Multiple samples per pixel
+    // cost too much on a CPU. Keep the first renderer if the browser cannot make another.
+    let gpu = probeWebGLGpu(this.renderer);
+    if (gpu.isSoftwareGpu && this.renderer.getContext().getContextAttributes?.()?.antialias) {
+      const first = this.renderer;
+      try {
+        this.renderer = makeRenderer({ antialias: false, alpha: false, powerPreference: "high-performance" });
+      } catch {
+        this.renderer = first;
+      }
+      if (this.renderer !== first) {
+        first.dispose();
+        first.forceContextLoss();
+        gpu = probeWebGLGpu(this.renderer);
+      }
+    }
     const canvasEl = this.renderer.domElement;
     this.onContextLostHandler = (e: Event) => {
       e.preventDefault();
@@ -1057,8 +1076,9 @@ export class ModelViewer3D {
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", this.onVisibilityChangeHandler);
     }
-    const gpu = probeWebGLGpu(this.renderer);
     const softwareGpu = gpu.isSoftwareGpu;
+    this.softwareGpu = softwareGpu;
+    this.walkDetail = new WalkDetail((detail) => this.stepBuilt(detail), softwareGpu);
     this.coarseCorners = roundsCoarsely(gpu.renderer);
     this.deviceBudgets = updateDeviceGpuProfile(gpu);
     if (softwareGpu) {
@@ -1326,8 +1346,8 @@ export class ModelViewer3D {
   }
 
   /** Only the interactive frame sees people. Still captures and exports share this scene. */
-  private peopleInFrame(on: boolean): void {
-    this.walkUse?.show(on);
+  private peopleInFrame(on: boolean, skipRestingHands = false): void {
+    this.walkUse?.show(on, skipRestingHands);
     // The chase camera sees the walker's hands on their body.
     if (on && this.gameWalkOn && this.behind.shown() && this.walkUse) this.walkUse.hands.group.visible = false;
     if (this.gameWalkOn) this.avatars.group.visible = this.marks.group.visible = on;
@@ -1347,7 +1367,7 @@ export class ModelViewer3D {
   private walkBuffer(width: number, height: number, resolution: number): void {
     const renderer = this.renderer;
     const native = (this.beforeWalkRatio ??= renderer.getPixelRatio());
-    const ratio = bufferRatio(walkPixelRatio(native, width, height) * resolution, width, height, true);
+    const ratio = bufferRatio(walkPixelRatio(native, width, height, this.softwareGpu && this.renderQuality === "draft") * resolution, width, height, true);
     if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
   }
 
@@ -1507,7 +1527,7 @@ export class ModelViewer3D {
       this.planarReflectionController.render(this.renderer, this.scene, cam);
     }
     this.walkUse?.warm(this.renderer, Boolean(realisticFrame));
-    this.peopleInFrame(true);
+    this.peopleInFrame(true, adapt && ((this.softwareGpu && this.renderQuality === "draft") || this.walkDetail?.stalled));
     this.renderScene(cam, realisticFrame && this.activeBackend
       ? this.backendFrame(cam, width, hPx, frameDirty, detail)
       : null);
@@ -1549,9 +1569,17 @@ export class ModelViewer3D {
     // In first person the walker's own hands are drawn right behind the camera's own near limit.
     if (!this.gameWalkOn) return drawWithNearLimit(scene, camera, draw);
     // A shadow update, XR or a backend may draw from additional cameras.
-    // Reflections have already drawn with the full site.
+    // The built-in Draft backends draw directly and report that they handled the frame.
     const shadow = renderer.shadowMap;
-    if (realistic || !this.siteContextRenderer || renderer.xr?.enabled || (shadow?.enabled && (shadow.autoUpdate || shadow.needsUpdate))) return draw();
+    const direct = realistic?.quality === "draft" && (this.activeBackendId === "viewer.realistic" || this.activeBackendId === "viewer.studio");
+    if ((realistic && !direct) || !this.siteContextRenderer || renderer.xr?.enabled || (shadow?.enabled && (shadow.autoUpdate || shadow.needsUpdate))) return draw();
+    if (this.softwareGpu && this.renderQuality === "draft" && !this.captures && this.lastAuthored && camera instanceof THREE.PerspectiveCamera &&
+        (this.visualStyle === "shaded" || this.visualStyle === "shaded_edges" || this.visualStyle === "realistic") && !this.cropBoxPlanes?.length && this.nativeEntries.length > 100) {
+      const distance = this.walkDistance ??= new WalkDistance();
+      const { view } = this.lastAuthored;
+      return this.siteContextRenderer.drawInView(camera, () => distance.draw(scene, camera, view, this.nativeEntries, renderer.domElement.height, draw));
+    }
+    if (realistic) return draw();
     this.siteContextRenderer.drawInView(camera, draw);
   }
 
@@ -3794,6 +3822,8 @@ export class ModelViewer3D {
       for (const { object } of gone) disposeObject(object, shared);
       this.nativeRoot.clear();
     }, (fresh) => this.standFor(fresh));
+    this.walkDistance?.dispose();
+    this.walkDistance = undefined;
     this.nativeEntries = entries;
     this.batchGrid = this.solidGrid = null;
     this.bareDraws = [];
@@ -5561,6 +5591,7 @@ export class ModelViewer3D {
         said: () => this.walkInside.said(),
         heard: (from, person, inside) => this.walkInside.hear(from, person && { name: person.name, color: walkerAccent(person.id) }, inside),
       });
+    walk.group.softwareGpu = this.softwareGpu;
     this.together = walk;
     return () => { if (this.together === walk) this.endSharedWalk(); };
   }
@@ -7214,6 +7245,7 @@ export class ModelViewer3D {
       .then(() => this.fragments.dispose())
       .catch(() => undefined);
     const canvasEl = this.renderer.domElement;
+    this.walkDistance?.dispose();
     this.pace.dispose();
     canvasEl.removeEventListener("webglcontextlost", this.onContextLostHandler);
     canvasEl.removeEventListener("webglcontextrestored", this.onContextRestoredHandler);

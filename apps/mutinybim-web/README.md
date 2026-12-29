@@ -29,7 +29,7 @@ account in a private window and share the model with it to edit together.
 | `/signup`, `/login` | Email and password, or a configured sign-in provider ("Log in with …"). |
 | `/forgot`, `/reset/<link>` | Getting back in without email: a linked sign-in, or a one-time link from the operator. |
 | `/models` | Their models and the ones shared with them, each with its drawing. Finds one by name or owner; makes one (blank, the sample or one of their templates); makes templates; renames, forks or deletes from the **⋯** menu (asks first, and deletes the model's stored files with it); answers invitations and ownership offers. |
-| `/models/<model>/share` | The owner invites someone by email, to view or to edit. Nothing is shared until they accept from an account with that address confirmed. Changes or removes it (asks first). |
+| `/models/<model>/share` | Anyone with model access can invite by email up to their own role. The owner manages existing access and pending invitations. |
 | `/models/<model>/files` | The model's printed and issued drawing sets, newest first, each with a Download button. Anyone who can open the model sees the page and can download, view-only included. |
 | `/m/<model>` | The editor. The bar above it has the way back, the theme toggle, **Ask AI** and **Connect an assistant**; "View only" on a model shared to view. |
 | `/settings` | Their name; password; linking a sign-in provider; **Your AI**: their own provider key, kept only in their browser. |
@@ -523,29 +523,35 @@ services firm for quotes: `MUTINYBIM_WEB_QUOTE` takes a JSON object with
 
 ## Sharing
 
-The owner of a model invites people by email to **Can edit** (edit, make
-branches, save versions) or **View only** (the model server refuses their
-edits). Inviting never looks up whether an account uses the address, so the
+On **My models**, select **Share** on a model you own or that someone
+shared with you. Owners and editors can invite people by email to **Edit**
+or **View only**. Viewers can invite other viewers. This includes people
+with access through an organization. Everyone who accepts can also invite
+others up to their own role. Inviting never looks up whether an account uses the address, so the
 reply is the same either way. Nothing is shared until an account whose
 **confirmed** address matches accepts, on **My models** or from
 the invitation's link. The invitation works for 7 days, only while its inviter
-still owns the model. Only its link's digest is stored.
+can grant that role. Transferring ownership cancels all open invitations.
+Accepted invitations create independent personal shares. Removing the
+inviter's access leaves those shares in place. Only the link's digest is stored.
 
 - **With mail on**, the invitation is emailed. Each address gets at most three
   invitation emails an hour.
-- **With mail off**, the owner sees the link once, right after inviting, and
+- **With mail off**, the sender sees the link once, right after inviting, and
   sends it themselves. The link only points at the invitation: sending it to
   someone else shares nothing. Without a sign-in provider, the person's address
   is confirmed by the operator (see Confirmed addresses).
-- The Share page lists open invitations by address. The owner can cancel one,
-  and inviting the same address again replaces it.
+- Only the owner sees all pending invitations and can cancel or replace
+  any of them. Other senders can replace their own invitations. Their
+  invitations leave existing personal roles unchanged.
 - Shares made before invitations keep working. Changing a share's role needs
   no invitation.
 
 When a personal share changes, the app rechecks that person's open editors and
-disconnects any whose role changed. Only the model owner shares, renames or
-deletes. Invitations apply to native hosted models only; a linked host's
-models keep that host's own sharing.
+disconnects any whose role changed. Only the model owner can change or
+remove a personal share, start sharing the model with an organization,
+rename the model or delete it. Invitations apply to native hosted models
+only. A linked host's models keep that host's own sharing.
 
 For hosted models, the model owner is the model manager. Only the owner
 can change the firm and project check rules stored in that model. Shared
@@ -579,8 +585,8 @@ internal-note access to ordinary shared roles or publish notes from copies.
 The hosted stores resolve personal and team grants together. A person with
 personal view and team edit can edit. Shared models appear once in **My
 models** and the assistant's model list, with the names of the teams through
-which the person has access. Team owners, managers and ordinary members use
-the role granted to their team. Each model counts toward its individual
+which the person has access. Everyone on the team uses the model access
+granted to that team. Each model counts toward its individual
 owner's limit.
 
 ### Organizations
@@ -589,8 +595,19 @@ Choose **Organizations** in My models or the account menu. With a confirmed
 email you can create an organization and paste up to 30 email addresses at
 once. People join from My models using the invited, confirmed email address.
 They have seven days to accept. With email off, tell them to check My models.
-The owner can name managers. Managers can invite people and remove ordinary
-members. Only owners and managers can see pending addresses.
+
+Open **Permissions** next to a member to delegate any combination of these tasks.
+
+- **Invite people** includes viewing pending addresses and cancelling invitations.
+  Losing this permission cancels outstanding invitations sent by that person.
+- **Remove ordinary members** applies only to members without delegated powers.
+  Selecting just this permission and invitations gives the existing manager role.
+- **Manage delegated model shares** applies only to the shares described below.
+
+The organization owner can also choose **Make admin**. Admins have all three
+powers and may assign individual permissions or remove non-admin members.
+Only the owner can appoint, demote or remove an admin. Returning an admin to
+ordinary membership clears all permissions. Leaving clears delegated rights.
 
 In **New model**, leave **Only me** selected for a personal model, or select
 an organization and its access level. On an existing model, use **Share** to
@@ -600,8 +617,20 @@ to find shared work. Joining gives access to existing organization shares.
 Leaving removes only the access you got that way. Models you shared with the
 organization remain shared until you stop sharing them.
 
+To let someone else adjust an existing organization share, the model owner
+chooses **Share → Delegate sharing** for that organization. Its owner, admins
+and sharing delegates can then use **Organizations → Delegated model shares**
+to allow editing, limit everyone to viewing, or stop the share. These controls
+apply to current and future members. **Revoke delegation** keeps current model
+access in place. Stopping the share, leaving the organization as model owner,
+or transferring the model ends the delegation. Private models stay private.
+
+See the [owner’s permission controls](docs/organization-permissions-light.png)
+and [a delegate’s sharing controls](docs/organization-delegation-dark.png).
+
 Each organization uses one team roster. For Supabase, apply
-`20261229000000_organizations.sql` before updating the web server. SQLite
+`20261229000000_organizations.sql` and then
+`20261229220000_organization_permissions.sql` before updating the web server. SQLite
 upgrades on startup. Run `db/tests/organizations.sql` on a disposable
 PostgreSQL database after the migrations.
 

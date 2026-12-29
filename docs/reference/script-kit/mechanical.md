@@ -104,13 +104,13 @@ export default defineScript({
 
 ## mechanical.airBalance
 
-Runs `mech.pressurization` (exhaust vs makeup/outdoor air balance for building, level, or zone) and optionally `mech.duct_system_pressure` (fan ESP & critical path) on a duct system. For one zone, pass scope: "zone" and zoneId. The raw calculation detail limits makeup heat to contributors in scope. See zone-air-balance. Without a connected fan, `pressure.requiredEspInWc` is null. See open-duct-pressure for estimated `pressure.totalPa` and warnings. With a connected fan, `pressure.requiredEspInWc` is duct friction and routed fittings plus every inline part and terminal that has a pressure drop entered; `pressure.criticalPath` lists each step (`kind`: duct, fitting or part) with what it adds in in. w.g., and `pressure.partsWithoutDrop` names the parts the total leaves out (also one warning in `pressure.issues`). Enter them with `mechanical.setPressureDrop` or `PartBuilder.airPressureDrop`. See duct-pressure-part-losses.
+Runs `mech.pressurization` (exhaust vs makeup/outdoor air balance for building, level, or zone) and optionally `mech.duct_system_pressure` (fan ESP & critical path) on a duct system. For one zone, pass scope: "zone" and zoneId. The raw calculation detail limits makeup heat to contributors in scope. See zone-air-balance. Without a connected fan, `pressure.requiredEspInWc` is null. A load point on either duct end counts its airflow and identifies the end of the path before a diffuser is placed. See open-duct-pressure for estimated `pressure.totalPa` and warnings. With a connected fan, `pressure.requiredEspInWc` is duct friction and routed fittings plus every inline part and terminal that has a pressure drop entered; `pressure.criticalPath` lists each step (`kind`: duct, fitting or part) with what it adds in in. w.g., and `pressure.partsWithoutDrop` names the parts the total leaves out (also one warning in `pressure.issues`). Enter them with `mechanical.setPressureDrop` or `PartBuilder.airPressureDrop`. See duct-pressure-part-losses.
 
 ```ts
 airBalance(ctx: ScriptContext, spec?: AirBalanceSpec): AirBalanceResult
 ```
 
-Topics: mechanical, hvac, air balance, pressurization, zone air balance, makeup air, makeup air load, kitchen exhaust, outdoor air, exhaust, fan esp, static pressure, external static pressure, critical path, duct pressure
+Topics: mechanical, hvac, air balance, pressurization, zone air balance, makeup air, makeup air load, kitchen exhaust, outdoor air, exhaust, fan esp, static pressure, external static pressure, critical path, duct pressure, duct load point, pressure to a future diffuser, duct pressure at a load point
 
 <details><summary>Example script</summary>
 

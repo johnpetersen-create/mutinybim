@@ -334,6 +334,11 @@ import {
   storedScheduleFields,
   stageScheduleCsvFill,
   checkScheduleCsv,
+  scheduleCsvDefinitionOf,
+  scheduleCsvFillMap,
+  writeScheduleCsv,
+  ScheduleCsvExportError,
+  type ScheduleCsvExport,
   SCHEDULE_CSV_MAX_COLUMNS,
   ScheduleCsvError,
   type ScheduleCsvCheck,
@@ -350,6 +355,7 @@ import {
   type ScheduleRebasePreview,
   type StyledGanttReview,
 } from "@permitzip/bim-kernel/schedules";
+export type { ScheduleCsvExport, ScheduleCsvExportColumn, ScheduleCsvProtectedCell, ScheduleCsvSkippedColumn } from "@permitzip/bim-kernel/schedules";
 export type { ScheduleCsvCell, ScheduleCsvCheck, ScheduleCsvCheckLine, ScheduleCsvCheckSpec, ScheduleCsvCheckStatus, ScheduleCsvColumnMap, ScheduleCsvFillSpec, ScheduleCsvLine, ScheduleCsvLineStatus, ScheduleCsvReceipt } from "@permitzip/bim-kernel/schedules";
 export type { PhaseBlocker, PhaseDeliverable, PhaseFreezeReceipt, PhaseHandoffReceipt, PhaseParty, PhaseReadinessEvidence, PhaseReadinessPlan,
   PhaseReadinessReport, PhaseReadinessRow, PhaseWaiverWindow, ReadinessPhase } from "@permitzip/bim-kernel";
@@ -2943,6 +2949,33 @@ function scheduleCellsFromCsv(ctx: ScriptContext, schedule: string, spec: Schedu
   return { edited: staged.receipt.counts.applied, affectedElementIds: staged.affectedElementIds, scopes: staged.commands.length ? ["instance"] : [], confirm: [], csv: staged.receipt };
 }
 
+export interface ScheduleCsvOptions {
+  /** The column (id or heading) lines match on when the file is read back, such as "mark". Gives `fill`. */
+  readonly key?: string;
+}
+
+/** `documents.scheduleCsv`: the file, and with `key` the map that reads it back. */
+export interface ScheduleCsvText extends ScheduleCsvExport {
+  /** With `key`: `{ match, columns }` for `documents.previewScheduleCsv` or `documents.editScheduleCells` (every column a row can be typed into). */
+  readonly fill?: { readonly match: { readonly csv: string; readonly column: string }; readonly columns: readonly ScheduleCsvFillSpec["columns"][number][] };
+}
+
+const SCHEDULE_CSV_OPTIONS = knownOptionKeys<ScheduleCsvOptions>({ key: true });
+
+/** A schedule view's CSV as the `csv` export target writes it, with script errors in words. */
+function scheduleCsvOfView(model: ModelState, view: ViewElement, slice: ModelSlice | undefined): ScheduleCsvExport {
+  try {
+    const def = scheduleCsvDefinitionOf(view);
+    if (slice) openRows(model, def, view.id, slice);
+    const phase = { ...(view.props?.phaseId ? { phaseId: view.props.phaseId } : {}), ...(view.props?.phaseFilterId ? { phaseFilterId: view.props.phaseFilterId } : {}) };
+    return writeScheduleCsv(model, def, { viewId: view.id, phase });
+  } catch (err) {
+    if (err instanceof ScheduleCsvExportError) throw new ScriptRunError(err.message);
+    if (err instanceof ScheduleDefinitionError) throw new ScriptRunError(`This schedule can't be built: ${err.problems.map((p) => p.message).join(" ")}`);
+    throw err;
+  }
+}
+
 function storedDefinition(view: ViewElement): ScheduleDefinitionV2 {
   const props = view.props;
   if (props?.scheduleV2) {
@@ -3331,7 +3364,7 @@ export interface BcfFindingLike {
 }
 
 export interface ExportModelSpec {
-  /** Registered export format id: `"glb"` (glTF 2.0 binary, default), `"obj"` (Wavefront OBJ), `"stl"` (Binary STL), `"ifc"` (IFC 4.3, the whole model or selected elements; `metadata.skipped` lists what it left out and why), `"dwg"` (DWG), `"dxf"` (DXF), `"pdf"` (sheet review), or `"<pack>.<name>"`. */
+  /** Registered export format id: `"glb"` (glTF 2.0 binary, default), `"obj"` (Wavefront OBJ), `"stl"` (Binary STL), `"ifc"` (IFC 4.3, the whole model or selected elements; `metadata.skipped` lists what it left out and why), `"dwg"` (DWG), `"dxf"` (DXF), `"pdf"` (sheet review), `"csv"` (one schedule's rows, with `scope: { view }`), or `"<pack>.<name>"`. */
   readonly format?: string;
   /** What to export: `"model"` (default), `{ level: "<id or name>" }`, `{ elements: ["<id, type, or mark>", ...] }`, `{ view: "<id or name>" }` (DWG/DXF at full size in model space), or `{ sheet: "<id or number>" }` (DWG/DXF as a layout with a viewport to scale for each view, or a review PDF), or an ordered list of sheet ids or numbers in `{ sheets }` (one review PDF). */
   readonly scope?: "model" | { readonly level: string } | { readonly elements: readonly string[] } | { readonly view: string } | { readonly sheet: string } | { readonly sheets: readonly string[] };
@@ -5219,6 +5252,29 @@ export const documents = {
         model.settings?.unitSystem,
         window.units ?? "si",
       );
+    });
+  },
+  /**
+   * A schedule's rows as CSV text, the same file `documents.exportModel(ctx, { format: "csv", scope: { view } })`
+   * writes: a heading line from the columns (units in the headings), then one line per row in the schedule's
+   * order, RFC 4180 quoting, UTF-8 with no byte-order mark. Quantities are plain numbers in the heading's unit.
+   * A text value a spreadsheet would run as a formula gets a leading apostrophe and is listed in `protectedCells`.
+   * Pass `{ key: "mark" }` for `fill`, the `{ match, columns }` that reads the file back with
+   * `documents.previewScheduleCsv` or `documents.editScheduleCells`.
+   */
+  scheduleCsv(ctx: ScriptContext, schedule: string, opts: ScheduleCsvOptions = {}): ScheduleCsvText {
+    assertKnownOptions(opts, SCHEDULE_CSV_OPTIONS, "documents.scheduleCsv");
+    if (opts.key !== undefined && (typeof opts.key !== "string" || !opts.key.trim())) throw new ScriptRunError("documents.scheduleCsv key is the id or heading of the column lines match on, such as \"mark\".");
+    return onWorking(ctx, "documents.scheduleCsv", (model) => {
+      const view = viewIn(model, schedule, "schedule view");
+      const file = scheduleCsvOfView(model, view, sliceOf(ctx));
+      if (opts.key === undefined) return file;
+      try {
+        return { ...file, fill: scheduleCsvFillMap(file, opts.key) };
+      } catch (err) {
+        if (err instanceof ScheduleCsvExportError) throw new ScriptRunError(err.message);
+        throw err;
+      }
     });
   },
   /**
@@ -7868,6 +7924,8 @@ export const documents = {
     if (isBcf && spec.questions !== undefined && spec.findings !== undefined) throw new ScriptRunError("A BCF file carries questions or findings, not both. Export two files.");
     const findings = isBcf && spec.findings !== undefined ? bcfFindingsForExport(ctx, spec.findings) : undefined;
     const questions = isBcf && findings === undefined ? bcfQuestionsForExport(ctx, spec.questions) : undefined;
+    const isScheduleCsv = target === "csv";
+    if (isScheduleCsv && (!spec.scope || spec.scope === "model" || !("view" in spec.scope))) throw new ScriptRunError('A CSV is written from one schedule: documents.exportModel(ctx, { format: "csv", scope: { view: "<schedule id or name>" } }).');
     const isMetrics = target === "metrics-json";
     if (!isMetrics && spec.metrics !== undefined) throw new ScriptRunError('metrics is for format "metrics-json" only.');
     if (isMetrics && spec.scope !== undefined && spec.scope !== "model") throw new ScriptRunError('A metrics package is computed on the whole saved revision: leave scope out.');
@@ -7897,6 +7955,8 @@ export const documents = {
         defaultLabel = `${level.name} (${target.toUpperCase()})`;
       } else if ("view" in rawScope) {
         const v = viewIn(model, rawScope.view, "exportModel");
+        // Build it now, so a view that isn't a list schedule is refused before anyone approves the run.
+        if (isScheduleCsv) scheduleCsvOfView(model, v, sliceOf(ctx));
         scope = { kind: "view", viewId: v.id };
         defaultLabel = `${v.name} (${target.toUpperCase()})`;
       } else if ("sheets" in rawScope) {
