@@ -5412,7 +5412,7 @@ exportModel(ctx: ScriptContext, spec?: ExportModelSpec): ScriptExportRequest
 
 Topics: export, pdf, print pdf, sheet set PDF, combined PDF, multiple sheets, multipage PDF, merge sheets, print set, vector PDF, one PDF, print sheet, sheet pdf, export pdf, export 3d, glb, gltf, obj, stl, ifc, dwg, dxf, DWG sheet, DXF sheet, CAD export, CAD ZIP, paper space, editable dimensions, DWG viewport, DXF layout, sketchup, blender, rhino, cad, mesh, part, download, pdf time limit, export_note, export ifc, ifc 4.3, skipped, left out, bcf, bcf 3.0, questions, metrics-json, metrics package, record evidence, globalid, recordEvidenceIds, ifc-record-evidence, include4d, 4d export, IFC work schedule, IfcTask, ifc-work-schedule, IFC manhole, storm structures, ifc-storm-parts
 
-Search phrases: DWG with images, DXF with images, DWG with PDF, DXF with PDF, CAD with attachments, export CAD layers, drawing zip, package a drawing, send a DXF, sheet with pictures, DWG references
+Search phrases: export a GLB, export equipment by mark, export object by mark, DWG with images, DXF with images, DWG with PDF, DXF with PDF, CAD with attachments, export CAD layers, drawing zip, package a drawing, send a DXF, sheet with pictures, DWG references
 
 <details><summary>Example script</summary>
 
