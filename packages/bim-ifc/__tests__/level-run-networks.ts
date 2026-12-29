@@ -131,3 +131,18 @@ export function lostBetween(had: Readonly<Record<string, BimElement>>, now: Read
   }
   return out;
 }
+
+/**
+ * The runs of `had` whose ends aren't exactly where they were, though no run set level is joined to them, directly or
+ * by one fitting. Setting other runs level must not touch these.
+ */
+export function movedUntouched(had: Readonly<Record<string, BimElement>>, now: Readonly<Record<string, BimElement>>, levelled: ReadonlySet<string>): string[] {
+  return Object.entries(had).filter(([id, was]) => {
+    const is = now[id];
+    if (was.kind !== "run_segment" || is?.kind !== "run_segment") return false;
+    const near = new Set<string>([id, ...joins(is)]);
+    for (const other of [...near]) for (const next of now[other] ? joins(now[other]) : []) near.add(next);
+    if ([...near].some((other) => levelled.has(other))) return false;
+    return [[was.start, is.start], [was.end, is.end]].some(([a, b]) => a!.x !== b!.x || a!.y !== b!.y || a!.z !== b!.z);
+  }).map(([id]) => id);
+}

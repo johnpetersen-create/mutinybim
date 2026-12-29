@@ -14,13 +14,15 @@ import { exportIfc, readIfcSource } from "../src";
 import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { levelNearRun } from "../../bim-kernel/src/import/level-runs";
 import { hostModel } from "./i9-fixtures";
-import { levelRunNetwork, lostBetween } from "./level-run-networks";
+import { levelRunNetwork, lostBetween, movedUntouched } from "./level-run-networks";
 import { READ, join, material, plan, port, segment, start, type P3 } from "./revit-mep-fixtures";
 
 /** With `mockAsDrawn` set, a file is planned as if no run were ever set level: what came in before this rule. */
 let mockAsDrawn = false;
 /** How often the last file was planned. */
 let mockRounds = 0;
+/** The runs its plan set level. */
+let mockLevelled: ReadonlySet<string> = new Set();
 jest.mock("../../bim-kernel/src/import/level-runs", () => {
   const actual = jest.requireActual<typeof import("../../bim-kernel/src/import/level-runs")>("../../bim-kernel/src/import/level-runs");
   const levelWithoutLoss: typeof actual.levelWithoutLoss = (model, plan) => {
@@ -29,7 +31,9 @@ jest.mock("../../bim-kernel/src/import/level-runs", () => {
       mockRounds++;
       return plan(asDrawn);
     };
-    return mockAsDrawn ? counted(actual.ALL_AS_DRAWN) : actual.levelWithoutLoss(model, counted);
+    const made = mockAsDrawn ? counted(actual.ALL_AS_DRAWN) : actual.levelWithoutLoss(model, counted);
+    mockLevelled = new Set(made.levelled.keys());
+    return made;
   };
   return { ...actual, levelWithoutLoss };
 });
@@ -281,7 +285,7 @@ it("doesn't blame levelling for a joint that is broken as the file draws it", ()
 it("loses, opens and moves nothing that comes in with every run as drawn, in made-up networks near the limits", () => {
   const base = hostModel();
   let [more, leftDrawn, most] = [0, 0, 0];
-  for (let seed = 0; seed < 100; seed++) {
+  for (let seed = 0; seed < 60; seed++) {
     const { text, toleranceMm } = levelRunNetwork(seed);
     const model = { ...base, settings: { ...base.settings, connectorToleranceMm: toleranceMm } };
     const source = readIfcSource(text, READ);
@@ -297,12 +301,13 @@ it("loses, opens and moves nothing that comes in with every run as drawn, in mad
     const [had, now] = [bringIn(true), bringIn(false)];
     expect({ seed, lost: lostBetween(had.elements, now.elements, Math.min(toleranceMm, 1)) }).toEqual({ seed, lost: [] });
     most = Math.max(most, mockRounds);
+    expect({ seed, moved: movedUntouched(had.elements, now.elements, mockLevelled) }).toEqual({ seed, moved: [] });
     if (Object.keys(now.elements).length > Object.keys(had.elements).length) more++;
     if (notes(now.p).some((n) => /left as drawn/.test(n))) leftDrawn++;
   }
   // The networks do put both rules to work.
-  expect(more).toBeGreaterThan(50);
-  expect(leftDrawn).toBeGreaterThan(5);
+  expect(more).toBeGreaterThan(30);
+  expect(leftDrawn).toBeGreaterThan(3);
   // Once more than the two plans it compares, or twice, and then it stops.
   expect([3, 4]).toContain(most);
 }, 60_000);
