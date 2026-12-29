@@ -7,6 +7,7 @@ import { Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
+import { isCutOff } from "./ifc-complete";
 import { planRequest, type CutInput } from "./ifc-plan-input";
 import { z } from "zod";
 import { BRANCH_SEPARATOR, isReferencePlan, modelLevels, type ModelState, type ReferencePlan, type SheetReference, type ViewElement } from "@permitzip/bim-kernel";
@@ -37,6 +38,7 @@ const fileMessages = {
   frame: "Could not verify the linked IFC placement. Check its units, levels and placed geometry.",
   cut: "Could not cut the linked IFC plan. Check the storey and view range.",
   output: "The linked plan worker reached its output limit. Reduce the linked detail or view range and retry.",
+  cutOff: "This file is incomplete. Upload it again.",
   size: "The file is over 150 MiB, the most one plan can read.",
   timeout: "The linked plan worker reached its time limit. Reduce the linked detail or view range and retry.",
   unread: "The file could not be read. Check that it opens as an IFC file, or retry.",
@@ -128,6 +130,11 @@ export function hostedPlans(list: (model: string) => Promise<readonly IfcReferen
           if (!source) throw new Error("Missing IFC.");
           await pipeline(Readable.fromWeb(source.body as NodeReadableStream<Uint8Array>), createWriteStream(file, { flags: "wx" }));
           if ((await stat(file)).size !== v.bytes || !await allowed()) throw new Error("Plan unavailable.");
+          // The reader draws whatever such a file still holds, so the plan would look right with objects missing.
+          if (await isCutOff(file)) {
+            leaveOut(ref, "cutOff");
+            continue;
+          }
           const discipline = ref.disciplines[0] ?? "other";
           const spec: CutInput = { id: ref.id, label: ref.label, cut, placement: placement(ref.adjustment),
             discipline };

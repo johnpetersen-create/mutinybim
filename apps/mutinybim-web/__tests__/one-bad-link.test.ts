@@ -100,6 +100,14 @@ const padded = (bytes: Uint8Array, mib: number) => {
   return big;
 };
 
+/** Cut just after the data's `n`th object of `kind`, counted from the end. */
+const cutAfter = (bytes: Uint8Array, kind: string, n: number) => {
+  const text = textOf(bytes);
+  const at = [...text.matchAll(new RegExp(`=${kind}\\([^;]*;`, "g"))].at(-n);
+  if (!at) throw new Error(`No ${kind}`);
+  return bytesOf(text.slice(0, at.index + at[0].length));
+};
+
 interface Bad { readonly name: string; readonly file: () => Uint8Array; readonly why: RegExp; readonly workerMs?: number; readonly asksAgain?: boolean }
 const BAD: readonly Bad[] = [
   { name: "its placement can't be checked", file: () => servicesIfc({ bodies: ["unreadable"] }), why: /Could not verify the linked IFC placement/ },
@@ -108,6 +116,9 @@ const BAD: readonly Bad[] = [
   { name: "it needs more memory than one file may use", file: () => servicesIfc({ bodies: ["dense-copies"], triangles: 20_000, copies: 800 }), why: /could not be read/, asksAgain: true },
   { name: "it has no storeys", file: () => servicesIfc({ bodies: ["extruded"], storeys: false }), why: /has no levels/ },
   { name: "it takes too long", file: () => slowIfc(300_000), why: /time limit/, workerMs: 5_000, asksAgain: true },
+  { name: "it was cut off after some of its objects", file: () => cutAfter(services(), "IFCFLOWSEGMENT", 1), why: /This file is incomplete\. Upload it again\./ },
+  { name: "it was cut off half way", file: () => { const all = services(); return all.slice(0, all.length / 2); }, why: /This file is incomplete/ },
+  { name: "it was cut off in its header", file: () => bytesOf(textOf(services()).slice(0, 60)), why: /This file is incomplete/ },
   { name: "it is over 150 MiB by itself", file: () => padded(services(), 151), why: /over 150 MiB/ },
 ];
 
