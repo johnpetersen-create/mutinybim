@@ -46,7 +46,7 @@ async function open() {
   let slow = false, deaf = false, lost = ''
   const held: (() => void)[] = []
   /** What the server says when Sam's page asks whether an edit was saved. */
-  let receipt: kernel.CommitOutcome | null = null
+  let receipt: sync.CommitOutcome | null = null
   let samSocket: WebSocket | undefined
   server.on('connection', (socket, request) => {
     if (request.url?.endsWith('sam')) samSocket = socket
@@ -118,7 +118,7 @@ async function open() {
       await waitFor(() => expect(sam['copyCanWrite']).toBe(true))
     },
     /** The server finds the edit it had no record of. */
-    found: (key: string, outcome: kernel.CommitOutcome) => { receipt = outcome; samSocket?.send(JSON.stringify({ type: 'save_receipt', idempotencyKey: key, outcome })) },
+    found: (key: string, outcome: sync.CommitOutcome) => { receipt = outcome; samSocket?.send(JSON.stringify({ type: 'save_receipt', idempotencyKey: key, outcome })) },
     /** The connection drops, with every answer on its way. */
     lose: () => { held.length = 0; samSocket?.terminate() },
     goTo: async (id: string) => {
