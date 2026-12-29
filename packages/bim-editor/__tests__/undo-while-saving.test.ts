@@ -492,6 +492,29 @@ describe('is never held up for good', () => {
     expect(p.now()).toBe('a Plan 0')
   })
 
+  it('and after such a lost edit, a new one that is saving still says only that', async () => {
+    const p = await open()
+    p.deaf(true)
+    p.move('a')
+    await p.viewOnlyForAWhile()
+    p.deaf(false)
+    await waitFor(() => expect(p.sam.syncChannel()?.saveState().retrying).toBe(1))
+    p.slow(true)
+    const key = p.move('b')
+    expect(p.sam.undo()).toBe(SAVING)
+    // The new one can't be stored either: now it is true.
+    p.loseEdit(key)
+    p.tellSam({ type: 'unsaved', idempotencyKey: key, message: 'The disk is full.' })
+    await waitFor(() => expect(p.sam.undo()).toMatch(/^The model server couldn't save/))
+    // And once it is stored, the next one is only saving again.
+    p.loseEdit('')
+    p.slow(false)
+    await waitFor(() => expect(p.sam.syncChannel()?.saveState()).toMatchObject({ pending: 1, retrying: 1 }))
+    p.slow(true)
+    p.move('c')
+    expect(p.sam.undo()).toBe(SAVING)
+  })
+
   it('when someone waits to hear how that lost edit went', async () => {
     const p = await open()
     p.move('a')
