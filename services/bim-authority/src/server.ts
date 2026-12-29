@@ -49,9 +49,9 @@ import {
 } from "@permitzip/bim-sync/lineages";
 import { LineageError, lineageModelId } from "@permitzip/bim-kernel/lineages";
 import { ForkHistoryError, branchAcceptsEdits, branchClosedMessage, branchModelId, parseBranchModelId, warmModel, type Actor, type BranchRef, type Changeset, type ModelState, type WarmTimings } from "@permitzip/bim-kernel";
-import { unbindModelPacks, withModelPacks } from "@permitzip/bim-kernel/packs";
+import { MissingAddOnsError, unbindModelPacks, withModelPacks } from "@permitzip/bim-kernel/packs";
 import { authorityProtocol } from "./authority-protocol";
-import { bindServedModelState, ensureFirstPartyAddOns, setInstalledPacks, touchesModelSetup } from "./packs";
+import { bindServedModelState, ensureFirstPartyAddOns, setInstalledPacks, setMissingAddOnsPolicy, touchesModelSetup } from "./packs";
 import { loadOptInAddOns } from "./opt-in";
 import { loadConfig, servedModelId, type ServedModels } from "./config";
 import { OPENING_ELSEWHERE, RECONNECTING, REFRESHING_SIGN_IN, REVOKED, WRONG_MODEL } from "./messages";
@@ -84,6 +84,7 @@ const config = loadConfig(process.env, { forbiddenDbRefDigests: hostModule?.forb
 // The opt-in add-ons (MUTINYBIM_OPT_IN_ADDONS), checked against the script runner's list when one is named; a wrong list stops the start like any other [config] error.
 const optIn = await loadOptInAddOns(process.env);
 setInstalledPacks(optIn.packs);
+setMissingAddOnsPolicy(config.missingAddOns);
 if (optIn.carried.length > 0) console.log(`[bim-authority] opt-in add-ons available (on only where a model pins them): ${optIn.carried.map((a) => `${a.id} ${a.version} (${a.package})`).join(", ")}${optIn.comparedWith ? `; matches the script runner's ${optIn.comparedWith}` : ""}`);
 const sql = connect(config.dbUrl, 8);
 const nativeBrowser = config.authMode === "native" ? nativeBrowserRoutes(sql, process.env, config.local) : null;
@@ -365,6 +366,7 @@ function mergeHandler(input: {
               onMain = sequencerLander({ sequencer: main.runtime.sequencer, actor, managerRequired, branchModelId: input.modelId });
             } catch (err) {
               if (err instanceof LeaseHeldError) return { ok: false, message: "Main is open on another model server right now, so this part didn't land. Try Merge approved parts again in a moment." };
+              if (err instanceof MissingAddOnsError) return { ok: false, message: err.message };
               console.error("[bim-authority] opening Main to land a merge failed", { branch: input.modelId, err });
               return { ok: false, message: STORAGE_UNAVAILABLE };
             }
@@ -587,13 +589,13 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
   let head;
   try {
     head = await store.head();
+    bindServedModelState(head);
   } catch (err) {
     keeper.stop();
     await store.releaseLease().catch((releaseErr: unknown) => console.error("[bim-authority] release after failed load failed", { modelId, releaseErr }));
     throw err;
   }
   const t2 = performance.now();
-  bindServedModelState(head);
   // Commands already resolve a switch from the model itself; this keeps reads by id (graph, schedules, warm-up) in step.
   sequencer.onCommit((changeset) => {
     if (!touchesModelSetup(changeset.elements.map((element) => element.id))) return;
@@ -639,6 +641,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
               opened = await runtimeFor(lineageModelId(baseModelId, target.lineage));
             } catch (err) {
               if (err instanceof LeaseHeldError) throw new LineageError("The copy these records go back to is open on another model server right now, so nothing landed. Try again in a moment.");
+              if (err instanceof MissingAddOnsError) throw new LineageError(err.message);
               console.error("[bim-authority] opening a copy to check its upgrade policy failed", { baseModelId, targetLineageId, err });
               throw new LineageError(STORAGE_UNAVAILABLE);
             }
@@ -654,6 +657,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
               opened = await runtimeFor(lineageModelId(baseModelId, target.lineage));
             } catch (err) {
               if (err instanceof LeaseHeldError) throw new LineageError("The copy these records go back to is open on another model server right now, so nothing landed. Try again in a moment.");
+              if (err instanceof MissingAddOnsError) throw new LineageError(err.message);
               console.error("[bim-authority] opening a copy to accept records back failed", { baseModelId, targetLineageId, err });
               throw new LineageError(STORAGE_UNAVAILABLE);
             }
@@ -928,6 +932,11 @@ function onConnection(socket: WebSocket, req: IncomingMessage, urlModel: string 
           }
           if (err instanceof ForkHistoryError) {
             console.error("[bim-authority] branch history cannot be rebuilt", { id, model: admission.modelId, reason: err.message });
+            deny(socket, err.message);
+            return;
+          }
+          if (err instanceof MissingAddOnsError) {
+            console.error("[bim-authority] refused model with missing add-ons", { id, model: admission.modelId, missing: err.missing });
             deny(socket, err.message);
             return;
           }
@@ -1246,6 +1255,7 @@ function safeDecodePathParam(value: string): string | null {
       return json(res, 200, { revision: head.revision, cold, headMs: performance.now() - t0, startup: runtime.startup, machine: config.machineId });
     } catch (err) {
       if (err instanceof LeaseHeldError) return json(res, 503, { error: OPENING_ELSEWHERE }, { "retry-after": "1" });
+      if (err instanceof MissingAddOnsError) return json(res, 409, { error: err.message });
       throw err;
     }
   }

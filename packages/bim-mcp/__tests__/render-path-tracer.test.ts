@@ -274,10 +274,49 @@ describe("glowing surfaces", () => {
     // Bounces add nothing (the ceiling reflects no light), so the light sample alone and the two strategies weighed together agree.
     const mesh = quads([[-1e6, -1e6, 1e6, 1e6, 0, 0], [-3000, -3000, 3000, 3000, 1000, 1]]);
     const glowing: TraceMesh = { ...mesh, materials: new Float32Array([0.7, 0.7, 0.7, 1, 0, 1, 0, 0, 0, 1, 0, 1]), emission: new Float32Array([0, 0, 0, 1, 1, 1]) };
-    const scene = buildTraceScene(glowing);
+    // The tiled version reaches both close and distant lamps through the spatial sampler.
+    const tiles = Array.from({ length: 36 }, (_, i) => {
+      const x = (i % 6 - 3) * 1000, y = (Math.floor(i / 6) - 3) * 1000;
+      return [x, y, x + 1000, y + 1000, 1000, 1] as const;
+    });
+    const tiled = { ...quads([GROUND, ...tiles]), materials: glowing.materials, emission: Float32Array.of(0, 0, 0, 1, 1, 1) };
     const camera: TraceCamera = { eye: [0, 0.001, 500], target: [0, 0, 0], fovDeg: 30, projection: "perspective", orthoHeightMm: 1 };
-    for (const bounces of [0, 1, 3]) {
-      expect(mean(traceFrame(scene, camera, DARK, { width: 8, height: 8, samples: 64, bounces, seed: 1 }))).toBeCloseTo(0.7 * 0.917, 1);
+    for (const scene of [buildTraceScene(glowing), buildTraceScene(tiled)]) {
+      for (const bounces of [0, 1, 3]) {
+        expect(mean(traceFrame(scene, camera, DARK, { width: 8, height: 8, samples: 64, bounces, seed: 1 }))).toBeCloseTo(0.7 * 0.917, 1);
+      }
+    }
+  });
+
+  it("samples nearby lamps on either face without losing energy to lamps behind a wall", () => {
+    // Only one 0.8 m square, 2 m overhead, can illuminate this 100 mm patch. The black
+    // divider hides the other 99 lamps. Power-only sampling misses the room 99% of the time.
+    const camera: TraceCamera = { ...LOOK_DOWN, eye: [0, 0, 1000], projection: "orthographic", orthoHeightMm: 100 };
+    const settings = { ...SETTINGS, width: 40, height: 40 };
+    const ratio = 0.2 / Math.sqrt(1 + 0.2 ** 2);
+    const expected = 0.7 * 2.4 * (4 / Math.PI) * ratio * Math.atan(ratio);
+    for (const side of [-1, 1]) {
+      const lamps = Array.from({ length: 99 }, (_, i) => {
+        const x = 5000 + 1000 * (i % 10), y = 1000 * Math.floor(i / 10);
+        return [x - 400, y - 400, x + 400, y + 400, 2000, 1] as const;
+      });
+      const mesh = quads([[0, 0, 0, 0, 0, 2], [-1000, -1000, 1000, 1000, 0, 0], [-400 * side, -400, 400 * side, 400, 2000, 1], ...lamps]);
+      mesh.positions.set([2500, -20000, -100, 2500, 20000, -100, 2500, 20000, 2500, 2500, -20000, 2500]);
+      const glowing = {
+        ...mesh,
+        materials: Float32Array.of(0.7, 0.7, 0.7, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1),
+        emission: Float32Array.of(0, 0, 0, 2.4, 2.4, 2.4, 0, 0, 0),
+      };
+      const scene = buildTraceScene(glowing);
+      for (const bounces of [0, 2]) {
+        const pixels = traceFrame(scene, camera, DARK, { ...settings, bounces });
+        expect(mean(pixels)).toBeCloseTo(expected, 2);
+        expect(pixels.filter(v => v === 0).length).toBeLessThan(pixels.length / 10);
+      }
+      const shared = buildTraceScene(glowing, { shared: true });
+      const out = new Float32Array(settings.width * settings.height * 3);
+      for (const start of [0, 1]) traceFrame(shared, camera, DARK, settings, { out, start, step: 2 });
+      expect(sha256(out)).toBe(sha256(traceFrame(scene, camera, DARK, settings)));
     }
   });
 
