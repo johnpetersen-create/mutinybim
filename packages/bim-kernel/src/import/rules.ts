@@ -523,8 +523,7 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
     const lo = Math.max(base, box.min[2]), hi = Math.min(top, box.max[2]);
     if (b - a < 1 || hi - lo < 1) { leave(f, EMPTY_AT_END); continue; }
     // A hole the wall's whole length would leave no wall, or two walls where the file has one.
-    // Both ends are rounded, and a turned wall's length isn't, so within 1 mm.
-    if (a <= CUT_MATCH_MM && b >= length - CUT_MATCH_MM) return { reason: EMPTY_OPENING_WHOLE_LENGTH };
+    if (a === 0 && b === length) return { reason: EMPTY_OPENING_WHOLE_LENGTH };
     const width = round(b - a);
     // Flush with an end, it stays on it: the model refuses an opening even a hair past its wall's end.
     const offset = a === 0 ? width / 2 : b === length ? length - width / 2 : (a + b) / 2;
@@ -611,7 +610,9 @@ function recessesThatFit(all: readonly FileRecess[], wall: Wall, cutThrough: Rea
     const pairs = tooMany ? [] : alone.flatMap((a, i) => alone.slice(i + 1).map((b) => [a, b] as const));
     for (const pair of pairs) {
       const { problem } = check(pair);
-      if (problem) for (const r of pair) unfit.set(r, problem === "recess" ? RECESSES_OVERLAP : RECESSES_BACK_TO_BACK);
+      // One in two others' way says it overlaps, whichever pair comes last.
+      if (problem === "recess") for (const r of pair) unfit.set(r, RECESSES_OVERLAP);
+      else if (problem) for (const r of pair) if (!unfit.has(r)) unfit.set(r, RECESSES_BACK_TO_BACK);
     }
   }
   return { fit: all.filter((r) => !unfit.has(r)).map((r) => r.cut).sort((a, b) => (a.id < b.id ? -1 : 1)), unfit };
