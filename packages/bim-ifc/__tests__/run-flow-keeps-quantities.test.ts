@@ -16,12 +16,16 @@ import { join, segment, start } from "./revit-mep-fixtures";
 
 beforeAll(() => installFirstPartyAddOns());
 
-/** Two ducts of one system, each with a quantity set; `served`: with a diffuser that takes 0.1 m3/s on the end of the first. */
-const file = (served = false): string => {
+/**
+ * Two ducts of one system, each with a quantity set; `served`: with a diffuser that takes 0.1 m3/s on the end of the
+ * first; `plain`: with no property or quantity set on either, so that the import leaves no mark on them.
+ */
+const file = ({ served = false, plain = false } = {}): string => {
   const t = start();
   const ducts = [0, 9000].map((y, i) => segment(t, "IFCDUCTSEGMENT", `Duct ${i + 1}`, [0, y, 3000], [3000, y, 3000], { r: 150 }));
-  t.pset("Mechanical", ducts.map((d) => d.id), { "System Classification": "Supply Air", "System Name": "Supply 1" });
-  ducts.forEach((d, i) => {
+  if (plain) t.assign(t.system("Supply 1", "AIRCONDITIONING"), ducts.map((d) => d.id));
+  else t.pset("Mechanical", ducts.map((d) => d.id), { "System Classification": "Supply Air", "System Name": "Supply 1" });
+  if (!plain) ducts.forEach((d, i) => {
     const reach = t.add("IFCQUANTITYLENGTH", "'Reach',$,$,3000.,$");
     t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${d.id}),#${t.add("IFCELEMENTQUANTITY", `${t.guid()},$,'Survey_${i + 1}',$,$,(#${reach})`)}`);
   });
@@ -89,10 +93,12 @@ describe("a load put on an imported duct", () => {
     }
   });
 
-  it("isn't an edit to the duct for an export onto the original file, with or without the import's record", () => {
-    const text = file();
+  it.each([["with", false], ["without", true]] as const)("isn't an edit to a duct %s property sets for an export onto the original file, with or without the import's record", (_sets, plain) => {
+    const text = file({ plain });
     const { model } = importInto(hostModel(), text);
+    expect(runs(model).map((el) => el.provenance?.ifcSetsOf === undefined)).toEqual([plain, plain]);
     const loaded = run(model, load(model));
+    expect(duct(loaded).flow).toBe(150);
     const bare: ModelState = { ...loaded, elements: Object.fromEntries(Object.entries(loaded.elements).filter(([, el]) => String(el.kind) !== "ifc_import")) };
     const stops = (m: ModelState): readonly string[] => {
       try {
@@ -131,7 +137,7 @@ describe("marks and records made before flows were left out", () => {
 });
 
 it("ducts that land with a load beyond them fit their marks at once", () => {
-  const { model } = importInto(hostModel(), file(true));
+  const { model } = importInto(hostModel(), file({ served: true }));
   expect(duct(model).flow).toBeGreaterThan(200);
   expect(keptSetsCurrent(duct(model), model.elements)).toBe(true);
   expect(written(model)).toEqual(BOTH);
