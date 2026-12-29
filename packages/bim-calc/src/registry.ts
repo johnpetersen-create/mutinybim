@@ -7,6 +7,7 @@ import { IFGC_EDITIONS, ifgcEdition, isIfgcYear } from "./packs/ifgc/pack";
 import { IPC_EDITIONS, ipcEdition, isIpcYear } from "./packs/ipc/pack";
 import { CODE_ADOPTIONS, ELECTRICAL_ADOPTIONS, ELECTRICAL_ADOPTIONS_SOURCE, adoptionFor, adoptionTableKey, codeBookFor, isNecYear, modelYearFromAdoption, necYearFromAdoption, noTablesForCode, recordedCodeOutsideNec, recordedCodeWords, type CodeDiscipline, type ProjectCodeAdoption, type ProjectElectricalAdoption } from "./packs/jurisdictions";
 import { NEC_EDITIONS, isNecEdition, necEdition, type NecEdition, type NecEditionYear } from "./packs/nec/pack";
+import { checkReferenceCases, compareReferenceCase, referenceSummary, type CalcReferenceCase, type CalcReferenceMismatch, type CalcReferenceSummary } from "./reference-cases";
 import type { CalcContext, CalcDomain, CalcPlugin, CalcRun, CalcStep, Citation, CodeEdition, DesignCriteria } from "./types";
 
 export interface CalcInfo {
@@ -24,10 +25,14 @@ export interface CalcInfo {
   readonly example: unknown;
   /** JSON Schema of the raw input. */
   readonly inputSchema: unknown;
+  /** How many reference cases check it, by kind of source. Left out by a calc made without `defineCalc`. */
+  readonly references?: CalcReferenceSummary;
 }
 
 export interface RegisteredCalc {
   readonly info: CalcInfo;
+  /** Its reference cases (`CalcPlugin.references`), checked when it was defined. */
+  readonly references?: readonly CalcReferenceCase[];
   execute(raw: unknown, ctx: CalcContext): { ok: true; parsed: unknown; output: Omit<CalcRun, "calc" | "code" | "criteria" | "inputs" | "citations" | "runKey"> } | { ok: false; reason: string };
 }
 
@@ -39,7 +44,9 @@ export function defineCalc<S extends z.ZodType, D>(plugin: CalcPlugin<S, D>): Re
   } catch (err) {
     console.error(`[bim-calc] ${plugin.id}: input schema could not be expressed as JSON Schema; listing it without one`, err);
   }
+  const references = checkReferenceCases(plugin.id, plugin.references ?? []);
   return {
+    references,
     info: {
       id: plugin.id,
       version: plugin.version,
@@ -52,6 +59,7 @@ export function defineCalc<S extends z.ZodType, D>(plugin: CalcPlugin<S, D>): Re
       ...((plugin.needsModel || plugin.readsGivenModel) && plugin.modelKinds ? { modelKinds: [...plugin.modelKinds] } : {}),
       example: plugin.example,
       inputSchema: schema,
+      references: referenceSummary(references),
     },
     execute(raw, ctx) {
       const parsed = plugin.input.safeParse(raw);
@@ -204,6 +212,25 @@ export class CalcRegistry {
       },
     };
   }
+}
+
+/** What running one reference case gave: the mismatches (none when it agrees), or why it could not run. */
+export type ReferenceCaseResult =
+  | { readonly ok: true; readonly mismatches: readonly CalcReferenceMismatch[] }
+  | { readonly ok: false; readonly reason: string };
+
+/**
+ * Runs a reference case through the registry, the same path `ctx.calc` takes,
+ * and compares the run with the case. A case for another version of the calc
+ * fails: it needs looking at again before it counts.
+ */
+export function runReferenceCase(registry: CalcRegistry, reference: CalcReferenceCase): ReferenceCaseResult {
+  const calc = registry.get(reference.calc);
+  if (!calc) return { ok: false, reason: `${reference.calc} (${reference.label}): no such calc is registered` };
+  if (calc.info.version !== reference.version) return { ok: false, reason: `${reference.calc} (${reference.label}): the case was checked against version ${reference.version}, the calc is now ${calc.info.version}; check the case again and update its version` };
+  const result = registry.run({ calc: reference.calc, inputs: reference.inputs, ...(reference.editions ? { editions: reference.editions } : {}) });
+  if (!result.ok) return { ok: false, reason: `${reference.calc} (${reference.label}): ${result.reason}` };
+  return { ok: true, mismatches: compareReferenceCase(reference, result.run.values) };
 }
 
 /** Which NEC edition applies: the one asked for, else the project's adopted code, else the state's adoption; else the reason it can't be told. */

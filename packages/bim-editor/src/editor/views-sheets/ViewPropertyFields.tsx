@@ -76,6 +76,7 @@ export type QuickProps = Partial<
     ViewPropsPatch,
     | 'hiddenCategories'
     | 'hiddenElementIds'
+    | 'showClearanceOutlines'
     | 'showClearanceLabels'
     | 'hideDeviceMarks'
     | 'embeddedBeyond'
@@ -688,23 +689,41 @@ export function HeightRangeFields({
 
 /** Shared annotation toggles (clearance labels and repetitive device marks) used by ViewPropertiesPanel and ViewTemplateSection. */
 export function AnnotationsFields({
+  showDeviceMarks = true,
   props,
   canEdit,
   setQuick,
   idPrefix = 'vp',
 }: {
+  showDeviceMarks?: boolean
   props: ViewProps
   canEdit: boolean
   setQuick: (patch: QuickProps, label: string) => void
   idPrefix?: string
 }) {
+  const outlines = props.showClearanceOutlines !== false
   return (
     <FieldGroup className="gap-1.5">
       <Field orientation="horizontal">
         <Checkbox
-          id={`${idPrefix}-clearance-labels`}
-          checked={props.showClearanceLabels !== false}
+          id={`${idPrefix}-clearance-outlines`}
+          checked={outlines}
           disabled={!canEdit}
+          data-testid={`${idPrefix}-clearance-outlines`}
+          onCheckedChange={(v) => setQuick({ showClearanceOutlines: v === true }, v === true ? 'show clearance outlines' : 'hide clearance outlines')}
+        />
+        <FieldContent>
+          <FieldLabel htmlFor={`${idPrefix}-clearance-outlines`} className="font-normal">
+            Show clearance outlines
+          </FieldLabel>
+          <FieldDescription className="text-xs">Draw working and service zones in this view and on its sheets. Equipment and clearance checks stay active.</FieldDescription>
+        </FieldContent>
+      </Field>
+      <Field orientation="horizontal">
+        <Checkbox
+          id={`${idPrefix}-clearance-labels`}
+          checked={outlines && props.showClearanceLabels !== false}
+          disabled={!canEdit || !outlines}
           data-testid={`${idPrefix}-clearance-labels`}
           onCheckedChange={(v) => setQuick({ showClearanceLabels: v === true }, v === true ? 'show clearance labels' : 'hide clearance labels')}
         />
@@ -712,24 +731,26 @@ export function AnnotationsFields({
           <FieldLabel htmlFor={`${idPrefix}-clearance-labels`} className="font-normal">
             Show clearance labels
           </FieldLabel>
-          <FieldDescription className="text-xs">Applies to all trades (working clearances, service access zones, etc.). Uncheck to keep dashed outlines without text.</FieldDescription>
+          <FieldDescription className="text-xs">Show text inside visible clearance outlines.</FieldDescription>
         </FieldContent>
       </Field>
-      <Field orientation="horizontal">
-        <Checkbox
-          id={`${idPrefix}-hide-device-marks`}
-          checked={props.hideDeviceMarks === true}
-          disabled={!canEdit}
-          data-testid={`${idPrefix}-hide-device-marks`}
-          onCheckedChange={(v) => setQuick({ hideDeviceMarks: v === true }, v === true ? 'hide repetitive device marks' : 'show device marks')}
-        />
-        <FieldContent>
-          <FieldLabel htmlFor={`${idPrefix}-hide-device-marks`} className="font-normal">
-            Hide repetitive device marks
-          </FieldLabel>
-          <FieldDescription className="text-xs">Suppresses auto marks on repetitive wall/ceiling devices while keeping major equipment tags.</FieldDescription>
-        </FieldContent>
-      </Field>
+      {showDeviceMarks && (
+        <Field orientation="horizontal">
+          <Checkbox
+            id={`${idPrefix}-hide-device-marks`}
+            checked={props.hideDeviceMarks === true}
+            disabled={!canEdit}
+            data-testid={`${idPrefix}-hide-device-marks`}
+            onCheckedChange={(v) => setQuick({ hideDeviceMarks: v === true }, v === true ? 'hide repetitive device marks' : 'show device marks')}
+          />
+          <FieldContent>
+            <FieldLabel htmlFor={`${idPrefix}-hide-device-marks`} className="font-normal">
+              Hide repetitive device marks
+            </FieldLabel>
+            <FieldDescription className="text-xs">Suppresses auto marks on repetitive wall/ceiling devices while keeping major equipment tags.</FieldDescription>
+          </FieldContent>
+        </Field>
+      )}
     </FieldGroup>
   )
 }

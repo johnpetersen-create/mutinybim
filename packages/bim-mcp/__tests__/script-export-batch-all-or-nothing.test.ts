@@ -95,3 +95,19 @@ it("writes separate IFC selections on shared L1 and rejects an incomplete batch 
     await rm(dir, { recursive: true, force: true });
   }
 }, 120_000);
+
+it("resolves a list of part marks and type names in order, deduplicates IDs and preserves out-of-slice IDs for the host", async () => {
+  const model = createShowcaseDemoModel("showcase-export-marks");
+  const elements = Object.values(model.elements);
+  const part = elements.find((el) => el.kind === "part" && el.mark === "G-W");
+  const type = elements.find((el) => el.kind === "part_type" && el.definition.typeName.trim());
+  const wall = elements.find((el) => el.kind === "wall");
+  if (part?.kind !== "part" || type?.kind !== "part_type" || !wall) throw new Error("Missing Showcase parts or walls");
+  const refs = [" g-w ", type.definition.typeName.toUpperCase(), part.id, "G-W", wall.id];
+  const script = defineScript({
+    kind: "layout", reads: { kinds: ["part", "part_type"] }, parameters: {},
+    run(ctx) { documents.exportModel(ctx, { format: "glb", scope: { elements: refs } }); },
+  });
+  const output = await runScript(script, { slice: sliceModel(model, script.manifest.reads), values: {}, scriptHash: "export-mark-list" });
+  expect(output).toMatchObject({ kind: "edits", exports: [{ scope: { kind: "elements", ids: [part.id, type.id, wall.id] } }] });
+});

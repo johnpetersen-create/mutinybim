@@ -12,7 +12,7 @@ import { items, readPacket, summarize } from "./report.mjs";
 const reportFile = fileURLToPath(new URL("./report.mjs", import.meta.url));
 const sha256 = (content) => createHash("sha256").update(content).digest("hex");
 const revision = "a".repeat(40);
-const reportTest = "includes evidence hashes and reports all eleven items without inventing evidence";
+const reportTest = "includes evidence hashes and reports all twelve items without inventing evidence";
 const row = {
   item: 11, id: "report-evidence-contract", method: "implementation-tested", outcome: "pass",
   scope: "Synthetic evidence for evidence reader tests only.", assumptions: ["No production code is executed."],
@@ -54,10 +54,10 @@ test(reportTest, async (t) => {
   const checks = await readPacket(file);
   assert.match(checks[0].packetSha256, /^[0-9a-f]{64}$/u);
   const report = summarize(checks);
-  assert.equal(report.length, 11);
+  assert.equal(report.length, 12);
   assert.equal(report[10].status, "implementation-tested");
   assert.equal(report[10].claimId, "evidence-report-contract");
-  assert.equal(report.filter(({ status }) => status === "not-checked").length, 10);
+  assert.equal(report.filter(({ status }) => status === "not-checked").length, 11);
   assert.equal(report[10].evidence[0].sourceRevision, revision);
 });
 
@@ -109,7 +109,7 @@ test("CLI has distinct exits for no evidence, check failure and invalid packet",
 
 const registry = () => ({ format: "mutinybim-claim-registry/v1", claims: structuredClone(items) });
 test("registry keys are stable, unique, and connected to a code boundary", () => {
-  assert.equal(validateRegistry(registry()).length, 11);
+  assert.equal(validateRegistry(registry()).length, 12);
   const dup = registry();
   dup.claims[1].id = dup.claims[0].id;
   assert.throws(() => validateRegistry(dup), /duplicate stable claim ID/u);

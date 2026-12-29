@@ -29,6 +29,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.stormNetwork`](#civilstormnetwork): Reads per-pipe upstream and downstream inverts (mm), sump and orifice dimensions, chamber storage, storm runoff, Manning full-flow pipe capacity and upstream/downstream structure trace (`civil.storm_network`).
 - [`civil.siteDiagnostics`](#civilsitediagnostics): Reads storm pipe cover depths against grading surfaces and 3D utility crossing clearances (`civil.site_diagnostics`).
 - [`civil.utilityGroundProfile`](#civilutilitygroundprofile): Samples one grading surface above 1 to 16 straight pipes (`civil.utility_ground_profile`): at even stations, at most `spacing` apart with both ends included, it gives ground (null where the surface has no face), crown, invert and cover, plus how many stations had ground.
+- [`civil.reviewCadUtilityRevision`](#civilreviewcadutilityrevision): Compares saved straight site pipes with a revised CAD utility survey (`civil.cad_utility_revision`).
 - [`civil.placeInletChart`](#civilplaceinletchart): Places a live printable FHWA HEC-22 Inlet Capacity Curve chart (`civil.inlet_capacity_curve`) onto a sheet.
 - [`civil.fireFlow`](#civilfireflow): ISO/IFC Appendix B fire flow, duration & storage (`civil.fire_flow`).
 - [`civil.utilityDemand`](#civilutilitydemand): Potable water & Harmon sanitary GPD/GPM demand (`civil.utility_demand`).
@@ -40,7 +41,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.exportLandXml`](#civilexportlandxml): Exports civil pipe networks, surfaces & alignments to LandXML 1.2 (`civil.export_landxml`).
 - [`civil.plant`](#civilplant): Places a built-in planting part: royal, sabal (cabbage), foxtail or Medjool date palm (trunkHeight, frondLength), clipped hedge (length, width, plantHeight), clumping ornamental grass or tropical broadleaf shrub (plantHeight).
 - [`civil.plantList`](#civilplantlist): Counts the plants placed in the model by key, botanical and common name, size and container, with the ids of the plants behind each count and the beds they stand in.
-- [`civil.plantingLayout`](#civilplantinglayout): Fills one planting bed (a zone whose purpose is civil.landscape_bed, or a slab such as civil.groundcover) with one plant, or a mix of several, at the spacing, edge setback and square or triangular pattern you give, clear of the bed's holes and any exclusions.
+- [`civil.plantingLayout`](#civilplantinglayout): Fills one planting bed (a zone whose purpose is civil.landscape_bed, or a slab such as civil.groundcover) with one plant, or a mix of several, at the spacing, edge setback and square or triangular pattern you give, clear of the bed's holes and any exclusions. scatter: { distance, seed } moves each plant off the grid by up to that distance (at most a quarter of the spacing), the same way every time for one seed, with the same places and setback; neighbours are then at least the spacing less twice the distance apart.
 - [`civil.groundcover`](#civilgroundcover): A groundcover planting as an area fill: a civil.site_surface of civil.groundcover, depth thick (default 6 in.) on the level.
 - [`civil.amenity`](#civilamenity): Places a built-in amenity: sling chaise lounge, 9 ft market umbrella (open: false furls it), 10 ft freestanding cabana, or round fire pit in a curved bench (its fire glows at dusk).
 - [`civil.scaleFigure`](#civilscalefigure): Places a scale figure: standing adult 1750 mm tall, or seated with hips on an 18 in. seat (on a bench or chair).
@@ -786,6 +787,39 @@ export default defineScript({
 
 </details>
 
+## civil.reviewCadUtilityRevision
+
+Compares saved straight site pipes with a revised CAD utility survey (`civil.cad_utility_revision`). Each binding names one pipe, one layer that holds exactly one 3D line for it in each of two linked DWG/DXF drawings, and what the line's height marks (`invert`, `centerline` or `crown`, read down to the invert with the pipe's outside diameter). For each pipe it returns the saved end inverts and slope, and for each revision the line's end inverts matched to the pipe's start and end (a line drawn the other way is turned round), the plan and invert shift from the saved pipe at each end, the signed slope, and cover at the two ends only. `revisionInvertShiftMm` is after minus before. Heights are read where the drawing is placed: link it in the stated `unit` on a level, flat and facing up. A hidden drawing or layer is still read. It refuses in words a layer with no line or several, a 2D line, a line whose ends it can't match, a pipe it can't read, and a unit that isn't stated or doesn't match the drawing. A read: nothing is changed and no connection is inferred. See the cad-utility-revision example.
+
+```ts
+reviewCadUtilityRevision(ctx: ScriptContext, spec: CivilCadUtilityRevisionSpec): CivilCadUtilityRevision
+```
+
+Topics: civil, utility, survey, cad, dxf, revision, underlay, pipe, invert, slope, cover, sewer
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "civil.grading_surface", "drawing_underlay"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Survey datum", elevation: units.m(0) });
+    civil.importLandXml(ctx, { level, landXml: '<LandXML version="1.2"><Units><Metric linearUnit="meter"/></Units><Surfaces><Surface name="Survey Ground"><Definition surfType="TIN"><Pnts><P id="1">0 0 5</P><P id="2">3 0 5</P><P id="3">3 12 5.3</P><P id="4">0 12 5.3</P></Pnts><Faces><F>1 2 3</F><F>1 3 4</F></Faces></Definition></Surface></Surfaces></LandXML>' });
+    const run = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(units.in(8), "pvc"), system: { id: "san-1", kind: "sanitary", name: "Sanitary" }, height: units.m(3.5), slope: { rise: units.m(0.02), per: units.m(1) }, flow: "with_points", points: [{ x: units.m(1), y: units.m(1) }, { x: units.m(11), y: units.m(1) }] });
+    const rev = (z: number) => ({ cadUnit: "m" as const, layers: [{ name: "SAN-1" }], segments: [], segments3d: [[1, 1, 3.39, 11, 1, z, 0] as const], bounds: { minX: 1, minY: 1, maxX: 11, maxY: 1 } });
+    const before = documents.linkCad(ctx, { name: "survey-rev-a.dxf", format: "dxf", cadUnit: "m", host: { kind: "level", level }, vectors: rev(3.19) });
+    const after = documents.linkCad(ctx, { name: "survey-rev-b.dxf", format: "dxf", cadUnit: "m", host: { kind: "level", level }, vectors: rev(3.15) });
+    const r = civil.reviewCadUtilityRevision(ctx, { before, after, surface: "gs-survey-ground", unit: "m", bindings: [{ segment: run.segment(1), layer: "SAN-1", z: "invert" }] });
+    ctx.report("SAN-1 survey revision", r.rows[0]);
+  },
+});
+```
+
+</details>
+
 ## civil.placeInletChart
 
 Places a live printable FHWA HEC-22 Inlet Capacity Curve chart (`civil.inlet_capacity_curve`) onto a sheet.
@@ -1131,13 +1165,13 @@ export default defineScript({
 
 ## civil.plantingLayout
 
-Fills one planting bed (a zone whose purpose is civil.landscape_bed, or a slab such as civil.groundcover) with one plant, or a mix of several, at the spacing, edge setback and square or triangular pattern you give, clear of the bed's holes and any exclusions. For a mix, give each plant a weight in place of plant: each gets the whole number of places nearest its share, and groupSize keeps that many of a kind together. A mix with too few places for every plant, or for its atLeast, is refused (example planting-mix). Previews by default and returns every place; create: true places them with civil.plant and writes the plant schedule's values. A second run places nothing twice: a place with a plant closer than one spacing is reported as taken, with that plant's id. A plant from an earlier run that has moved, in plan or to another level, is listed in outOfPlace and create is refused. More than maxPlants (default 250) refuses the layout. Needs reads: { all: true }. It knows no planting rule, and doesn't follow terrain.
+Fills one planting bed (a zone whose purpose is civil.landscape_bed, or a slab such as civil.groundcover) with one plant, or a mix of several, at the spacing, edge setback and square or triangular pattern you give, clear of the bed's holes and any exclusions. scatter: { distance, seed } moves each plant off the grid by up to that distance (at most a quarter of the spacing), the same way every time for one seed, with the same places and setback; neighbours are then at least the spacing less twice the distance apart. For a mix, give each plant a weight in place of plant: each gets the whole number of places nearest its share, and groupSize keeps that many of a kind together. A mix with too few places for every plant, or for its atLeast, is refused (example planting-mix). Previews by default and returns every place; create: true places them with civil.plant and writes the plant schedule's values. A second run places nothing twice: a place with a plant closer than one spacing minus twice the scatter distance (zero by default) is reported as taken, with that plant's id. A plant from an earlier run that has moved, in plan or to another level, is listed in outOfPlace and create is refused. More than maxPlants (default 250) refuses the layout. Needs reads: { all: true }. It knows no planting rule, and doesn't follow terrain.
 
 ```ts
 plantingLayout(ctx: ScriptContext, spec: CivilPlantingLayoutSpec): CivilPlantingLayout
 ```
 
-Topics: civil, landscape, planting layout, planting, plant spacing, on center, fill bed, planting bed, shrub, triangular spacing, square spacing, plant grid, mass planting, plant schedule, planting mix, mixed planting, species mix, plant palette, drifts, percent of each plant
+Topics: civil, landscape, planting layout, planting, plant spacing, on center, fill bed, planting bed, shrub, triangular spacing, square spacing, plant grid, mass planting, random seed, scatter, natural planting, plant schedule, planting mix, mixed planting, species mix, plant palette, drifts, percent of each plant
 
 <details><summary>Example script</summary>
 

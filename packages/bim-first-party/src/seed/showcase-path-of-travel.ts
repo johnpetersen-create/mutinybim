@@ -2,6 +2,7 @@
 import {
   doorwayObstructions,
   findPathsOfTravel,
+  measureRouteOfTravel,
   openingThroat,
   phaseStandingOf,
   planObstaclesInBand,
@@ -12,6 +13,7 @@ import {
   type Command,
   type ModelState,
   type PathOfTravel,
+  type RouteOfTravel,
   type Vec2,
 } from "@permitzip/bim-kernel";
 import { SWEEP_KIND, encodeSweepPoints } from "@permitzip/bim-pack-architecture";
@@ -27,11 +29,18 @@ import { SWEEP_KIND, encodeSweepPoints } from "@permitzip/bim-pack-architecture"
  * runs from a script as `building.pathOfTravel`. A layout check, not a code
  * determination.
  *
+ * A second study measures a route a reviewer marks by hand (`building.measurePathOfTravel`): from the print room,
+ * where the search finds no route, out through D106, between the studio tables, through D104 and out the front
+ * door. The plan draws it dashed; the note gives its length and every leg that comes too close to something.
+ *
  * The studio's wall base (`showcaseStudioBase`) runs round the room from door to door.
  * It blocks the 12 mm strip it stands on, never the floor it goes round.
  */
 export const PATH_OF_TRAVEL_SHEET = "sheet-a1099-path-of-travel";
 export const PATH_OF_TRAVEL_PLAN = "view-a1099-path-of-travel";
+export const MEASURED_ROUTE_NOTE = "note-a1099-measured-route";
+const MEASURED_NOTE_AT = { x: 20, y: 34 };
+const MEASURED_NOTE_WIDTH = 100;
 const EXITS = ["d-101", "d-105", "d-107"] as const;
 const WIDTH = 915;
 const DOOR_WIDTH = 813;
@@ -94,6 +103,22 @@ export function showcasePathsOfTravel(model: ModelState, unitSystem: UnitSystem 
     return inArea(doorway.center);
   });
   return { unread: read.unread, routes: res.routes, area, exits: Object.fromEntries(read.openings.map((o) => [o.id, o.mark || o.id])), obstructed };
+}
+
+/** The marked route: the print room's most open spot, out through D106, between studio tables 3 and 4, and on along the studio route to D107. */
+export const MEASURED_ROUTE: readonly Vec2[] = [
+  { x: 14976, y: 6898 }, { x: 15698, y: 6898 }, { x: 15698, y: 5900 }, { x: 13716, y: 5900 }, { x: 13716, y: 3648 },
+  { x: 11739, y: 3648 }, { x: 10075, y: 3025 }, { x: 9675, y: 2625 }, { x: 8975, y: 1475 }, { x: 7925, y: 25 }, { x: 7924, y: 0 },
+];
+
+/** The marked route measured with the same exact check as the search, or null when the main building isn't in the model. */
+export function showcaseMeasuredRoute(model: ModelState): RouteOfTravel | null {
+  if (!["d-104", "d-106", "d-107"].every((id) => model.elements[id]) || model.elements["L1"]?.kind !== "level") return null;
+  const read = planObstaclesInBand(model, "L1", { bottomMm: 50, topMm: 2000 });
+  return measureRouteOfTravel({
+    obstacles: read.obstacles, route: MEASURED_ROUTE, widthMm: WIDTH,
+    throats: read.openings.map((o) => openingThroat(o, WIDTH / 2, DOOR_WIDTH)),
+  });
 }
 
 const metres = (mm: number) => `${(mm / 1000).toFixed(2)} m`;
@@ -182,6 +207,21 @@ export function showcasePathOfTravel(model: ModelState): Command[] {
       lines.push(`${r.origin}: ${r.status.replace("_", " ").toUpperCase()}. ${r.message}`);
     }
   });
+  const measured = showcaseMeasuredRoute(model);
+  const measuredLines: string[] = [];
+  if (measured) {
+    MEASURED_ROUTE.slice(1).forEach((to, k) => {
+      const from = MEASURED_ROUTE[k];
+      if (!from) throw new Error("showcase: A-1099 measured route has a gap");
+      cmds.push({ type: "add_drawing_item", itemId: `a1099-measured-${k}`, ownerId: PATH_OF_TRAVEL_PLAN, shape: "line", points: [from, to], lineStyle: { weight: "medium", pattern: "dashed" } });
+    });
+    // Each leg once, by what comes nearest it.
+    const legs = new Map<number, string[]>();
+    for (const b of measured.blockedBy) legs.set(b.leg, [...(legs.get(b.leg) ?? []), `${nameOf(model, b.id)} ${b.distanceMm === 0 ? "in the way" : `${Math.round(b.distanceMm)} mm`}`]);
+    const via = measured.through.map((t) => study.exits[t] ?? t).join(", ");
+    measuredLines.push(`Dashed, through ${via}: ${metres(measured.lengthMm)}, ${measured.status.replace("_", " ").toUpperCase()}. The same exact check as the routes found, on points given, with no search. Closer than ${WIDTH / 2} mm (${DOOR_WIDTH / 2} mm in a doorway):`);
+    for (const [leg, what] of legs) measuredLines.push(`Leg ${leg + 1}, from its centreline: ${what.slice(0, 3).join(", ")}${what.length > 3 ? ` and ${what.length - 3} more` : ""}.`);
+  }
   cmds.push(
     { type: "create_sheet", sheetId: PATH_OF_TRAVEL_SHEET, number: "A-1099", name: "PATH OF TRAVEL", discipline: "architecture", group: "Architectural", sortOrder: 1099, titleBlock: "ansi_b_mutinybim" },
     { type: "place_viewport", viewportId: "vp-a1099-plan", sheetId: PATH_OF_TRAVEL_SHEET, viewId: PATH_OF_TRAVEL_PLAN, center: { x: 125, y: 150 } },
@@ -200,5 +240,14 @@ export function showcasePathOfTravel(model: ModelState): Command[] {
       ],
     },
   );
+  if (measuredLines.length) {
+    cmds.push({
+      type: "create_text_note", itemId: MEASURED_ROUTE_NOTE, ownerId: PATH_OF_TRAVEL_SHEET, at: MEASURED_NOTE_AT, width: MEASURED_NOTE_WIDTH, textSize: 2.2,
+      paragraphs: [
+        { runs: [{ text: "MEASURED ROUTE: 105 ALONG A MARKED PATH", bold: true }] },
+        ...measuredLines.map((text) => ({ runs: [{ text }] })),
+      ],
+    });
+  }
   return cmds;
 }

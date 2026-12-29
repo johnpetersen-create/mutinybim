@@ -5,12 +5,14 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import * as screen from "./screen-session.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const bounds = {
   SaveRetry: "Two clients, two keys, two command payloads, one failover, one durable log, up to three journal entries including mutants.",
   ApprovalApply: "One preview, two branches, two people, two output identities and two attempts, up to two revisions per branch.",
+  [screen.moduleName]: screen.bounds,
 };
 const modelAssumptions = {
   SaveRetry: [
@@ -23,7 +25,9 @@ const modelAssumptions = {
     "An accepted apply rechecks the branch revision at the atomic durable boundary.",
     "This is the desired contract. The production deferred approval binding and transaction behavior are not proved to implement it.",
   ],
+  [screen.moduleName]: screen.assumptions,
 };
+const modelIds = { SaveRetry: "save-retry-model", ApprovalApply: "approval-apply-model", [screen.moduleName]: screen.assertionId };
 const saveInvariants = ["UniqueKeys", "Fenced", "DurableBeforeSave", "SavedPayloadMatches"];
 const approvalInvariants = ["HumanApproved", "ExactIntent", "CurrentPreview", "AtMostOneLanding"];
 const saveMutants = [
@@ -116,7 +120,7 @@ function checkModel(out, jar, item, module, invariants, mutants, extras = []) {
   const controls = extras.map(invariant => runTlc(out, jar, module, module + "-" + invariant, "none", [invariant], invariant));
   return {
     item,
-    id: module === "SaveRetry" ? "save-retry-model" : "approval-apply-model",
+    id: modelIds[module],
     method: "model-checked",
     outcome: "pass",
     scope: bounds[module] + " TLC checked " + accepted.states + " distinct states and detected " + negatives.length + " broken-rule controls.",
@@ -171,7 +175,7 @@ const { values } = parseArgs({
   options: { tlc: { type: "string" }, out: { type: "string" }, only: { type: "string" } },
 });
 const selection = values.only ?? "all";
-if (!["save", "replay", "approval", "all"].includes(selection)) throw new Error("use --only save, replay, approval, or all");
+if (!["save", "replay", "approval", "screen", "all"].includes(selection)) throw new Error("use --only save, replay, approval, screen, or all");
 const jarPath = values.tlc ?? process.env.TLA_TOOLS_JAR;
 if (!jarPath) throw new Error("supply --tlc <tla2tools.jar> or set TLA_TOOLS_JAR; see the protocol README");
 const jar = resolve(jarPath);
@@ -181,11 +185,12 @@ if (revision.code !== 0 || !/^[a-f0-9]{40}$/u.test(sourceRevision)) throw new Er
 const out = values.out ? resolve(values.out) : mkdtempSync(join(tmpdir(), "mutiny-protocol-"));
 if (values.out) mkdirSync(out); // Deliberately refuse to mix old and new artifacts.
 const checks = [];
-for (const item of ["save", "replay", "approval"]) {
+for (const item of ["save", "replay", "approval", "screen"]) {
   if (selection !== "all" && selection !== item) continue;
   if (item === "save") checks.push(checkModel(out, jar, 1, "SaveRetry", saveInvariants, saveMutants));
   if (item === "replay") checks.push(checkReplay(out, jar));
   if (item === "approval") checks.push(checkModel(out, jar, 3, "ApprovalApply", approvalInvariants, approvalMutants, ["WitnessLanding"]));
+  if (item === "screen") checks.push(checkModel(out, jar, screen.claimItem, screen.moduleName, screen.invariants, screen.mutants, screen.witnesses));
 }
 writeFileSync(join(out, "evidence.json"), JSON.stringify({ format: "mutinybim-verification/v1", sourceRevision, checks }, null, 2) + "\n");
 for (const check of checks) console.log(check.id + " " + check.outcome + " — " + check.scope);

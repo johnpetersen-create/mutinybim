@@ -82,7 +82,7 @@ const VIEW_PROPS: readonly (keyof ViewProps)[] = [...VIEW_LOOK, ...(Object.keys(
 function playView(view: KindOf<"view">, ctx: PlayContext): Partial<KindOf<"view">> | null {
   if (!ctx.viewIds.has(view.id)) return null;
   const from = resolveViewProps(ctx.elements, view).props;
-  const { atmosphere, discipline, level, walkGame, hiddenElementIds } = from;
+  const { atmosphere, discipline, level, walkGame } = from;
   const props: Record<string, unknown> = {};
   for (const key of VIEW_PROPS) if (from[key] !== undefined) props[key] = from[key];
   // A box that isn't cropping is the host's own, so a guest hears only that nothing is cut off. Left out, the view would be.
@@ -93,8 +93,10 @@ function playView(view: KindOf<"view">, ctx: PlayContext): Partial<KindOf<"view"
   // Nobody arrives in the others, so where they look from stays behind.
   if (view.id !== ctx.startViewId) delete props.camera3d;
   // What another view shows, or something drawn needs, is hidden here and sent. Of the rest a guest isn't told that it is there.
-  const hidden = hiddenElementIds?.filter((id) => ctx.sent(id)) ?? [];
-  if (hidden.length > 0) props.hiddenElementIds = hidden;
+  for (const key of ["hiddenElementIds", "halftoneElementIds"] as const) {
+    const sent = from[key]?.filter((id) => ctx.sent(id));
+    if (sent?.length) props[key] = sent;
+  }
   const game = walkGame && playGame(walkGame);
   if (game) props.walkGame = game;
   if (atmosphere) props.atmosphere = playSky(atmosphere);

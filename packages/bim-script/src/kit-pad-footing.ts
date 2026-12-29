@@ -2,6 +2,7 @@ import { unitSystemOf, type BimElement } from "@permitzip/bim-kernel";
 import { onWorkingIfAny } from "./working";
 import { PAD_DESIGN_KEYS as KEYS, PadModelError, padApplyPlan, padInputFromModel, padStaleOf, type FindElement, type PadAssemblyDetail, type PadFootingAssemblyInput } from "@permitzip/bim-pack-structural";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 
 /**
  * The pad footing, base plate and anchor rod design (`struct.pad_footing_assembly`)
@@ -87,6 +88,11 @@ export interface PadFootingStaleResult {
 /** Keys the design writes on the footing. */
 export const PAD_DESIGN_KEYS = KEYS;
 
+const FROM_MODEL_OPTIONS = knownOptionKeys<PadFootingFromModelSpec>({ column: true, footing: true, anchorAssembly: true, base: true, mode: true });
+const APPLY_OPTIONS = knownOptionKeys<PadFootingApplySpec>({
+  column: true, footing: true, anchorAssembly: true, result: true, allowFootingResize: true, storeRecord: true, savedAt: true, mark: true,
+});
+
 const finder = (ctx: ScriptContext): FindElement => (id: string): BimElement | undefined => ctx.model.find(id);
 /** The shared model layer's refusals, as the kit's. */
 function kit<T>(run: () => T): T {
@@ -108,6 +114,7 @@ function padFootingAssembly(ctx: ScriptContext, input: PadFootingAssemblyInput):
 
 /** Build a `struct.pad_footing_assembly` input from the column, footing and anchor assembly in the model and the engineer's base input. Read only. */
 function padFootingAssemblyFromModel(ctx: ScriptContext, spec: PadFootingFromModelSpec): PadFootingFromModelResult {
+  assertKnownOptions(spec, FROM_MODEL_OPTIONS, "structural.padFootingAssemblyFromModel");
   return kit(() => padInputFromModel(finder(ctx), spec));
 }
 
@@ -118,6 +125,7 @@ function padFootingAssemblyFromModel(ctx: ScriptContext, spec: PadFootingFromMod
  * full calc record beside it, so a later edit shows the design is stale. Writing a design does not make it pass.
  */
 function applyPadFootingAssembly(ctx: ScriptContext, spec: PadFootingApplySpec): PadFootingApplyResult {
+  assertKnownOptions(spec, APPLY_OPTIONS, "structural.applyPadFootingAssembly");
   const unitSystem = onWorkingIfAny(ctx, unitSystemOf);
   const plan = kit(() =>
     padApplyPlan(finder(ctx), spec.result.detail, {

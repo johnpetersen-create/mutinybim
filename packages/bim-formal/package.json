@@ -33,7 +33,7 @@
   ],
   "scripts": {
     "type-check": "tsc -p ifc/tsconfig.json && tsc -p protocol/tsconfig.json",
-    "test": "node --test report.test.mjs attest.test.mjs run-tier.test.mjs geometry/room-coverage.test.mjs geometry/segment-reference.test.mjs"
+    "test": "node --test report.test.mjs attest.test.mjs run-tier.test.mjs geometry/room-coverage.test.mjs geometry/segment-reference.test.mjs protocol/screen-session.test.mjs"
   },
   "peerDependencies": {
     "@permitzip/bim-authorship": "*",

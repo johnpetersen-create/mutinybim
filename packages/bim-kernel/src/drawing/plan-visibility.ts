@@ -206,7 +206,7 @@ function markOf(el: BimElement): string | null {
 }
 
 function hiddenReason(model: ModelState, view: ViewElement, el: BimElement, outside: ((el: BimElement) => boolean) | null, aboveCut: ((el: BimElement) => boolean) | null, fromOtherLevel: boolean): PlanVisibilityReason {
-  if (leftOutOfDisciplineView(view, el)) return "another discipline's run, left out of this discipline's plan";
+  if (leftOutOfDisciplineView(view, el, model.elements)) return "another discipline's run, left out of this discipline's plan";
   if (!elementLook(model, view, el).visible) return "its category is hidden in this view";
   // Asking for another discipline's framing cannot bring back a member outside the view range.
   if (!fromOtherLevel && outside?.(el)) return "outside the view range";

@@ -40,6 +40,7 @@ import {
   wallBaseAtMm,
   slabTop,
   readSlabEdgeThickenings,
+  wallCutsOf,
   wallBodyProfile,
   fittingBody,
   fittingInsulationShell,
@@ -1926,6 +1927,9 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         ], el.thickness)
         : geo.strip(Math.hypot(dx, dy), el.thickness, el.height);
       product = writeElement(el, cls, el.wallType || null, null, placement, body);
+      // The body is the whole wall. A recess is a change to the solid the export doesn't write yet.
+      const recesses = wallCutsOf(els, el).recesses.length;
+      if (recesses > 0) warn(`${el.id}: its ${recesses} recess${recesses === 1 ? "" : "es"} (wall the model leaves out of its volume) ${recesses === 1 ? "is" : "are"} not in the file; the wall is written whole`);
       layerPlace = wallLayerPlace(el.thickness, elementTypeValue(els, el, MATERIAL_EXTERIOR_SIDE_KEY)) ?? "side";
       if (cls.typeEntity && el.wallType && !elementTypeOf(els, el)) writeType(`wall:${el.wallType}|${cls.entity}`, cls.typeEntity, cls.predefinedType, el.wallType, null, null, {}, cls.objectType).members.push(product.ref);
     } else if (el.kind === "slab") {

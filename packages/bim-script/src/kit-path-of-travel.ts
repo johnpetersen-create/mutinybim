@@ -20,6 +20,7 @@ import {
   unitSystemOf,
   type BimElement,
   type ModelState,
+  measureRouteOfTravel,
   type PathOfTravel as KernelRoute,
   type PathOfTravelPoint,
   type PlanObstacle,
@@ -97,6 +98,9 @@ const routeKeys = {
 const ROUTE_KEYS = knownOptionKeys<PathOfTravelSpec>(routeKeys);
 const FIXED_PLACE_KEYS = knownOptionKeys<PathOfTravelPlace>({ at: true, label: true });
 const PHASE_ROUTE_KEYS = knownOptionKeys<PathOfTravelInPhasesSpec>({ ...routeKeys, phaseIds: true });
+const MEASURE_KEYS = knownOptionKeys<MeasurePathOfTravelSpec>({
+  level: true, points: true, width: true, doorWidth: true, height: true, floorClearance: true, keepOut: true, limit: true,
+});
 
 export interface PathOfTravelNarrowest {
   /** The clear width across the route there, square to it, read outside doorways (a door's own width governs in one). A reading, not a proof. */
@@ -169,7 +173,8 @@ export interface PathOfTravelResult {
   };
 }
 
-const len = (mmv: number): Measure => measure("length", Math.round(mmv * 10) / 10, "mm");
+const len = (mmv: number): Measure => measure("length", mmv, "mm");
+const displayedShift = (mmv: number): Measure => len(Math.round(mmv * 10) / 10);
 const pt = (p: Vec2): PlanPoint => ({ x: len(p.x), y: len(p.y) });
 
 function lengthMm(m: Measure | undefined, what: string): number {
@@ -233,7 +238,10 @@ export function pathOfTravel(ctx: ScriptContext, spec: PathOfTravelSpec): PathOf
     "building.pathOfTravel reads everything standing on the level, so a route never looks clear past something unread. Set reads: { all: true } and run the script again.");
 }
 
-function pathOfTravelInModel(model: ModelState, spec: PathOfTravelSpec, phaseStanding?: PhaseStanding, fixedEndpoints = false): PathOfTravelResult {
+type BandSpec = Pick<PathOfTravelSpec, "level" | "width" | "doorWidth" | "height" | "floorClearance" | "keepOut">;
+
+/** The level, widths and band a route is read at, what stands in that band, and the caller's keep-out zones: one read for the search and for a given route. */
+function readBand(model: ModelState, spec: BandSpec, phaseStanding?: PhaseStanding) {
     const levelId = levelIdOf(model, spec.level);
     const widthMm = lengthMm(spec.width, "width");
     if (!(widthMm > 0)) throw new ScriptRunError("width must be above zero.");
@@ -242,10 +250,6 @@ function pathOfTravelInModel(model: ModelState, spec: PathOfTravelSpec, phaseSta
     const bottom = spec.floorClearance !== undefined ? lengthMm(spec.floorClearance, "floorClearance") : 50;
     const top = spec.height !== undefined ? lengthMm(spec.height, "height") : 2000;
     if (!(bottom >= 0 && top > bottom)) throw new ScriptRunError("height must be above floorClearance, and floorClearance at least 0.");
-    if (!isReadonlyArray(spec.from) || spec.from.length === 0) throw new ScriptRunError("from needs at least one { at, label? }.");
-    if (!isReadonlyArray(spec.to) || spec.to.length === 0) throw new ScriptRunError("to needs at least one door (id or mark) or { at, label? }.");
-    if (spec.from.length > 500) throw new ScriptRunError("from takes at most 500 points.");
-
     const read = planObstaclesInBand(model, levelId, { bottomMm: bottom, topMm: top }, phaseStanding);
     const labels = new Map<string, string>();
     const keepOut: PlanObstacle[] = (spec.keepOut ?? []).map((k, i) => {
@@ -254,10 +258,29 @@ function pathOfTravelInModel(model: ModelState, spec: PathOfTravelSpec, phaseSta
       const id = `keep-out:${i + 1}`;
       labels.set(id, k.label);
       const outline = k.outline.map((p, j) => planOf(p, `keepOut "${k.label}" point ${j + 1}`));
-      return { id, grade: isConvexRing(outline) ? "exact" as const : "outer" as const, outline: convexHull2D(outline) };
+      const hull = convexHull2D(outline);
+      if (hull.length < 3) throw new ScriptRunError(`keepOut "${k.label}" needs an outline enclosing an area.`);
+      return { id, grade: isConvexRing(outline) ? "exact" as const : "outer" as const, outline: hull };
     });
     const labelOf = (id: string) => labels.get(id) ?? nameOf(model, id);
     const label = (id: string | null) => (id === null ? null : labelOf(id));
+    const doorName = new Map(read.openings.map((o) => [o.id, o.mark || o.id] as const));
+    const larger = [...new Set([...read.obstacles, ...keepOut].filter((o) => o.grade === "outer").map((o) => o.id))];
+    const approximate = [...new Set(larger.map((id) => label(id) ?? id))].sort();
+    return {
+      levelId, widthMm, doorMm, read, keepOut, labelOf, label, doorName, approximate,
+      // Every doorway, so a route says which doors it goes through; the body narrows in one only when doorWidth is less.
+      throats: read.openings.map((o) => openingThroat(o, widthMm / 2, doorMm)),
+      band: { bottom: len(read.bandMm.bottom), top: len(read.bandMm.top) },
+      obstructedDoors: doorwayObstructions(read, widthMm / 2).map((d) => ({ door: doorName.get(d.opening) ?? d.opening, by: d.by.map((id) => labelOf(id)) })),
+    };
+}
+
+function pathOfTravelInModel(model: ModelState, spec: PathOfTravelSpec, phaseStanding?: PhaseStanding, fixedEndpoints = false): PathOfTravelResult {
+    const { levelId, widthMm, doorMm, read, keepOut, label, doorName, approximate, throats, band, obstructedDoors } = readBand(model, spec, phaseStanding);
+    if (!isReadonlyArray(spec.from) || spec.from.length === 0) throw new ScriptRunError("from needs at least one { at, label? }.");
+    if (!isReadonlyArray(spec.to) || spec.to.length === 0) throw new ScriptRunError("to needs at least one door (id or mark) or { at, label? }.");
+    if (spec.from.length > 500) throw new ScriptRunError("from takes at most 500 points.");
 
     const usedFrom = new Set<string>();
     const standing = [...read.obstacles, ...keepOut];
@@ -287,7 +310,6 @@ function pathOfTravelInModel(model: ModelState, spec: PathOfTravelSpec, phaseSta
       }
       return { id: typeof t?.label === "string" && t.label.trim() ? t.label : `to ${i + 1}`, at: planOf(t?.at, `to ${i + 1}`) };
     });
-    const doorName = new Map(read.openings.map((o) => [o.id, o.mark || o.id] as const));
     const area = spec.area ? { min: planOf(spec.area.min, "area min"), max: planOf(spec.area.max, "area max") } : undefined;
     if (area && !(area.max.x > area.min.x && area.max.y > area.min.y)) throw new ScriptRunError("area max must be above and to the right of area min.");
     const limitMm = spec.limit !== undefined ? lengthMm(spec.limit, "limit") : undefined;
@@ -299,15 +321,12 @@ function pathOfTravelInModel(model: ModelState, spec: PathOfTravelSpec, phaseSta
       origins,
       targets,
       widthMm,
-      // Every doorway, so a route says which doors it goes through; the body narrows in one only when doorWidth is less.
-      throats: read.openings.map((o) => openingThroat(o, widthMm / 2, doorMm)),
+      throats,
       ...(spec.grid !== undefined ? { cellMm: lengthMm(spec.grid, "grid") } : {}),
       ...(area ? { area } : {}),
     });
 
     const nothingUnread = read.unread.length === 0;
-    const larger = [...new Set([...read.obstacles, ...keepOut].filter((o) => o.grade === "outer").map((o) => o.id))];
-    const approximate = [...new Set(larger.map((id) => label(id) ?? id))].sort();
     const mayShorten = approximate.length ? " Some bodies were read larger than they are, so a shorter route can exist; see approximate." : "";
     const mayExist = approximate.length ? " Some bodies were read larger than they are, so one can exist; see approximate." : "";
     const routes = res.routes.map((r: KernelRoute): PathOfTravelRoute => {
@@ -330,8 +349,8 @@ function pathOfTravelInModel(model: ModelState, spec: PathOfTravelSpec, phaseSta
         length: len(r.lengthMm),
         ...(within !== undefined ? { withinLimit: within } : {}),
         points: r.route.map(pt),
-        startMoved: len(r.startMovedMm),
-        targetMoved: len(r.targetMovedMm),
+        startMoved: displayedShift(r.startMovedMm),
+        targetMoved: displayedShift(r.targetMovedMm),
         minClearance: measure("length", r.minClearanceMm, "mm"),
         minClearanceIsLowerBound: r.minClearanceIsLowerBound,
         through: r.through.map((id) => doorName.get(id) ?? id),
@@ -342,7 +361,7 @@ function pathOfTravelInModel(model: ModelState, spec: PathOfTravelSpec, phaseSta
     const count = (s: string) => routes.filter((r) => r.status === s).length;
     return {
       level: levelId,
-      band: { bottom: len(read.bandMm.bottom), top: len(read.bandMm.top) },
+      band,
       width: len(widthMm),
       doorWidth: len(doorMm),
       grid: len(res.cellMm),
@@ -350,7 +369,7 @@ function pathOfTravelInModel(model: ModelState, spec: PathOfTravelSpec, phaseSta
       approximate,
       unread: read.unread,
       blockedTargets: res.targetsBlocked,
-      obstructedDoors: doorwayObstructions(read, widthMm / 2).map((d) => ({ door: doorName.get(d.opening) ?? d.opening, by: d.by.map((id) => labelOf(id)) })),
+      obstructedDoors,
       routes,
       summary: {
         reached: reached.length,
@@ -429,4 +448,114 @@ export function pathOfTravelInPhases(ctx: ScriptContext, spec: PathOfTravelInPha
     const firstNonClear = phases.find(p=>p.verdict !== "clear") ?? null;
     return {checkpoint:"after_demolition_with_temporary_work",allClear:firstNonClear === null,firstNonClear,phases};
   });
+}
+
+export interface MeasurePathOfTravelSpec {
+  /** The level, by id or name. */
+  readonly level: string;
+  /** The route to measure: straight pieces between these plan points, in order (2 to 500 points). Used as given, never moved. */
+  readonly points: readonly PlanPoint[];
+  /** The body's width: every point of the route must keep half of it clear of everything in the band. */
+  readonly width: Measure;
+  /** The clear width a body needs through a doorway (default `width`), as for building.pathOfTravel. */
+  readonly doorWidth?: Measure;
+  /** The top of the band read above the floor (default 2000 mm). */
+  readonly height?: Measure;
+  /** The bottom of the band: things lower than it are stepped over (default 50 mm). */
+  readonly floorClearance?: Measure;
+  readonly keepOut?: readonly PathOfTravelKeepOut[];
+  /** A travel distance to test the route's length against. */
+  readonly limit?: Measure;
+}
+
+export interface MeasurePathOfTravelBlock {
+  /** The piece, counted from 1: leg 1 runs from points[0] to points[1]. */
+  readonly leg: number;
+  /** What it comes too close to or passes through (mark, label or id; a keep-out zone's label). */
+  readonly by: string;
+  /** Least distance from the route's centreline to it: 0 when the route passes through it. */
+  readonly distance: Measure;
+  /** False when only an outline read larger than the body is in the way (see approximate): it may still fit. */
+  readonly exact: boolean;
+}
+
+export interface MeasurePathOfTravelResult {
+  readonly level: string;
+  readonly band: { readonly bottom: Measure; readonly top: Measure };
+  readonly width: Measure;
+  readonly doorWidth: Measure;
+  /**
+   * clear: every leg keeps half the width clear of everything in the band (exact), and nothing on the level went unread.
+   * blocked: a leg comes closer than that to something read as its own shape (named in blockedBy).
+   * not_checked: something on the level was unread, or only bodies read larger than they are are in the way.
+   */
+  readonly status: "clear" | "blocked" | "not_checked";
+  readonly message: string;
+  readonly length: Measure;
+  /** With `limit`: whether this route's length is within it. */
+  readonly withinLimit?: boolean;
+  /** The route as measured. */
+  readonly points: readonly PlanPoint[];
+  /** Least distance to an outline, measured out to half the width plus 300 mm. */
+  readonly minClearance: Measure;
+  readonly minClearanceIsLowerBound: boolean;
+  /** The doors the route passes through, in order (marks, else ids). */
+  readonly through: readonly string[];
+  /** The clear width square to the route outside doorways, and what bounds it left then right. A reading, not a proof. */
+  readonly narrowest: PathOfTravelNarrowest | null;
+  /** Every leg that comes closer to something than the body allows, nearest first within a leg. */
+  readonly blockedBy: readonly MeasurePathOfTravelBlock[];
+  readonly approximate: readonly string[];
+  readonly unread: readonly string[];
+  readonly obstructedDoors: readonly { readonly door: string; readonly by: readonly string[] }[];
+}
+
+/**
+ * Measures a route you give across one level, with the same exact check building.pathOfTravel holds its routes to:
+ * each leg keeps half the width clear of everything standing in the band (half doorWidth inside a doorway). Reports
+ * the length, the narrowest width and what bounds it, the doors passed, and every leg that comes too close to or
+ * passes through something, and what. Searches nothing and moves no point. Reads the whole model: declare
+ * reads: { all: true }. Read-only.
+ */
+export function measurePathOfTravel(ctx: ScriptContext, spec: MeasurePathOfTravelSpec): MeasurePathOfTravelResult {
+  if (!spec || typeof spec !== "object") throw new ScriptRunError("building.measurePathOfTravel needs { level, points, width }.");
+  assertKnownOptions(spec, MEASURE_KEYS, "building.measurePathOfTravel");
+  return onCompleteWorking(ctx, "building.measurePathOfTravel", (model) => {
+    if (!isReadonlyArray(spec.points) || spec.points.length < 2) throw new ScriptRunError("points needs at least two plan points { x, y }.");
+    if (spec.points.length > 500) throw new ScriptRunError("points takes at most 500 points.");
+    const route = spec.points.map((p, i) => planOf(p, `points ${i + 1}`));
+    const limitMm = spec.limit !== undefined ? lengthMm(spec.limit, "limit") : undefined;
+    const { levelId, widthMm, doorMm, read, keepOut, label, doorName, approximate, throats, band, obstructedDoors } = readBand(model, spec);
+    const m = measureRouteOfTravel({ obstacles: [...read.obstacles, ...keepOut], route, widthMm, throats });
+    const unitSystem = unitSystemOf(model);
+    const blockedBy = m.blockedBy.map((b) => ({ leg: b.leg + 1, by: label(b.id) ?? b.id, distance: len(b.distanceMm), exact: b.grade === "exact" }));
+    const status = m.status === "blocked" ? "blocked" : m.status === "not_checked" || read.unread.length ? "not_checked" : "clear";
+    const first = m.blockedBy.find((b) => b.grade === "exact") ?? m.blockedBy[0];
+    const message = status === "clear"
+      ? `Clear: ${lengthText(m.lengthMm, unitSystem)}.`
+      : status === "blocked" && first
+        ? `Blocked: leg ${first.leg + 1} ${first.distanceMm === 0 ? "passes through" : "comes too close to"} ${label(first.id) ?? first.id}.`
+        : m.status === "not_checked"
+          ? "Only bodies read larger than they are are in the way, so the route may still fit; see approximate."
+          : `${read.unread.length} element(s) on the level were not read; see unread.`;
+    return {
+      level: levelId,
+      band,
+      width: len(widthMm),
+      doorWidth: len(doorMm),
+      status,
+      message,
+      length: len(m.lengthMm),
+      ...(limitMm !== undefined ? { withinLimit: m.lengthMm <= limitMm } : {}),
+      points: route.map(pt),
+      minClearance: len(m.minClearanceMm),
+      minClearanceIsLowerBound: m.minClearanceIsLowerBound,
+      through: m.through.map((id) => doorName.get(id) ?? id),
+      narrowest: m.narrowest ? { width: len(m.narrowest.widthMm), at: pt(m.narrowest.at), between: [label(m.narrowest.between[0]), label(m.narrowest.between[1])] } : null,
+      blockedBy,
+      approximate,
+      unread: read.unread,
+      obstructedDoors,
+    };
+  }, "building.measurePathOfTravel reads everything standing on the level, so a route never looks clear past something unread. Set reads: { all: true } and run the script again.");
 }

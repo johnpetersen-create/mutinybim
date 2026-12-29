@@ -223,10 +223,12 @@ import { passageBottleneckEvidence } from "./passage-evidence";
 import { foundationAnchors } from "./kit-foundation-anchors";
 import { massing } from "./kit-massing";
 import { materialFlow } from "./kit-material-flow";
-import { pathOfTravel, pathOfTravelInPhases } from "./kit-path-of-travel";
+import { measurePathOfTravel, pathOfTravel, pathOfTravelInPhases } from "./kit-path-of-travel";
 import { daylight } from "./kit-daylight";
 import { roomConstraints } from "./kit-room-constraints";
 import { furnitureList } from "./kit-furniture-list";
+import { sunHours } from "./kit-sun-hours";
+import { ffeSchedule, ffeValues } from "./kit-ffe";
 import { roomProgramComparison, spaceAdjacency } from "./kit-room-program";
 import { turningSpace } from "./kit-turning-space";
 import { compareMaterialFlowAlternatives } from "./kit-material-flow-alternatives";
@@ -1670,7 +1672,11 @@ export type CeilingGridSpec =
       readonly rotationDeg?: number;
     };
 
+const CEILING_GRID_PRESET_OPTIONS = knownOptionKeys<Extract<CeilingGridSpec, { readonly preset: string }>>({ preset: true, origin: true, rotationDeg: true });
+const CEILING_GRID_OPTIONS = knownOptionKeys<Extract<CeilingGridSpec, { readonly spacingX: Measure }>>({ preset: true, spacingX: true, spacingY: true, origin: true, rotationDeg: true });
+
 function ceilingGridMm(spec: CeilingGridSpec): CeilingGrid {
+  assertKnownOptions(spec, spec.preset ? CEILING_GRID_PRESET_OPTIONS : CEILING_GRID_OPTIONS, "ceiling grid");
   const spacingXMm = "preset" in spec && spec.preset ? (spec.preset === "2x4" ? TILE_4FT_MM : TILE_2FT_MM) : mm((spec as { spacingX: Measure }).spacingX, "Ceiling grid spacingX");
   const spacingYMm = "preset" in spec && spec.preset ? TILE_2FT_MM : mm((spec as { spacingY: Measure }).spacingY, "Ceiling grid spacingY");
   return {
@@ -2094,6 +2100,54 @@ function reviewScopeIssue(ctx: ScriptContext): string | null {
   return slice?.complete === true ? null : "Include all model kinds (set reads: { all: true }) so the review sees phase order and the current group, category and element locks.";
 }
 
+const PHASE_OPTIONS = knownOptionKeys<PhaseSpec>({ name: true, after: true, id: true });
+const SET_PHASES_OPTIONS = knownOptionKeys<Parameters<typeof building.setPhases>[2]>({ created: true, demolished: true });
+const MOVE_WALL_OPTIONS = knownOptionKeys<NonNullable<Parameters<typeof building.moveWall>[3]>>({ disjoin: true });
+const SET_SECTION_OPTIONS = knownOptionKeys<NonNullable<Parameters<typeof building.setSection>[3]>>({ width: true });
+const HEAD_CONTACT_OPTIONS = knownOptionKeys<Parameters<typeof building.columnHeadContact>[1]>({ columnId: true, targetId: true, clearance: true, id: true });
+const SITE_CRS_OPTIONS = knownOptionKeys<SiteCrsSpec>({
+  crsCode: true, crsLabel: true, horizontalDatum: true, verticalDatum: true, linearUnit: true, gridScaleFactor: true, benchmarks: true,
+  projectBaseElevation: true,
+});
+const BENCHMARK_OPTIONS = knownOptionKeys<SiteBenchmarkSpec>({ id: true, name: true, elevation: true, easting: true, northing: true, description: true });
+const SITE_LOCATION_OPTIONS = knownOptionKeys<SetSiteLocationSpec>({ location: true, climate: true, designConditions: true });
+const LOCATION_OPTIONS = knownOptionKeys<SiteLocationSpec>({ latitudeDeg: true, longitudeDeg: true, elevation: true, timeZoneOffsetHours: true, label: true });
+const DESIGN_CONDITION_OPTIONS = knownOptionKeys<SiteDesignConditionSpec>({
+  id: true, label: true, season: true, basis: true, dryBulb: true, wetBulb: true, dewPoint: true, enthalpy: true, enthalpyBtuLb: true,
+  relativeHumidity: true, dailyRange: true, month: true, day: true, windSpeed: true, windDirectionDeg: true, skyClearness: true,
+});
+const TILE_CENTER_OPTIONS = knownOptionKeys<NonNullable<Parameters<typeof building.ceilingTileCenter>[3]>>({ deviceWidth: true, deviceDepth: true });
+const LOAD_TEMPLATE_OPTIONS = knownOptionKeys<LoadTemplateSpec>({ key: true, name: true, description: true, items: true, sourceGroupId: true, replaces: true });
+const LOAD_TEMPLATE_ITEM_OPTIONS = knownOptionKeys<LoadTemplateItemSpec>({ connectionType: true, count: true, service: true, label: true, values: true });
+const PLACE_LOADS_OPTIONS = knownOptionKeys<PlaceTemplateLoadsSpec>({ template: true, instances: true });
+const LOAD_INSTANCE_OPTIONS = knownOptionKeys<TemplateLoadInstanceSpec>({
+  id: true, anchor: true, service: true, count: true, servedBy: true, values: true, mark: true, note: true,
+});
+type LoadAnchorOf<K extends TemplateLoadAnchorSpec["kind"]> = Extract<TemplateLoadAnchorSpec, { readonly kind: K }>;
+const LOAD_ANCHOR_OPTIONS = {
+  none: knownOptionKeys<LoadAnchorOf<"none">>({ kind: true }),
+  space: knownOptionKeys<LoadAnchorOf<"space">>({ kind: true, space: true }),
+  zone: knownOptionKeys<LoadAnchorOf<"zone">>({ kind: true, zone: true }),
+  run_end: knownOptionKeys<LoadAnchorOf<"run_end">>({ kind: true, hostId: true, port: true }),
+  point: knownOptionKeys<LoadAnchorOf<"point">>({ kind: true, level: true, at: true }),
+  part: knownOptionKeys<LoadAnchorOf<"part">>({ kind: true, partId: true, connector: true }),
+};
+/** An anchor whose options are checked, with the kind they were checked for. Placing uses that kind, so it is read only once. */
+type CheckedAnchor = { [K in TemplateLoadAnchorSpec["kind"]]: { readonly kind: K; readonly spec: LoadAnchorOf<K> } }[TemplateLoadAnchorSpec["kind"]];
+function checkedAnchor(anchor: TemplateLoadAnchorSpec): CheckedAnchor {
+  const label = "placeTemplateLoads anchor";
+  if (typeof anchor !== "object") throw new ScriptRunError(`building.placeTemplateLoads: an anchor is an object with a kind, such as { kind: "none" }; got ${JSON.stringify(anchor)}.`);
+  const kind = anchor.kind;
+  // A list such as ["none"] would pass as the name "none".
+  if (typeof kind !== "string" || !Object.hasOwn(LOAD_ANCHOR_OPTIONS, kind)) {
+    // A misspelt `kind` is named like any other option.
+    assertKnownOptions(anchor, new Set(Object.values(LOAD_ANCHOR_OPTIONS).flatMap((keys) => [...keys])), label);
+    throw new ScriptRunError(`building.placeTemplateLoads: an anchor's kind must be one of ${Object.keys(LOAD_ANCHOR_OPTIONS).join(", ")}; got ${typeof kind === "string" ? JSON.stringify(kind) : "something other than text"}.`);
+  }
+  assertKnownOptions(anchor, LOAD_ANCHOR_OPTIONS[kind], label);
+  return { kind, spec: anchor } as CheckedAnchor;
+}
+
 export const building = {
   /** Record the flag and its evidence together. Replacing an existing decision requires its exact id. */
   setSprinklered(ctx: ScriptContext, spec: SprinkleredSpec, replaceId?: string): string {
@@ -2153,9 +2207,16 @@ export const building = {
   /** Routes a person can take across one level past what stands there, each checked exactly: length, narrowest width and what bounds it. Read-only. */
   pathOfTravel,
   pathOfTravelInPhases,
+  /** Measures a route you give across one level with the same exact check: length, narrowest width, doors passed, and every leg that hits something. Read-only. */
+  measurePathOfTravel,
   /** What a layout in one room works round: outline, doors with their swings and clear paths, windows, what stands on the floor, and keep-clear zones with what stands in each. Read-only. */
   roomConstraints,
   furnitureList,
+  sunHours,
+  /** Checks FF&E values (tag, vendor, item code, finish, fabric, the vendor's size) and keys them by parameter, to store on a furniture element type. */
+  ffeValues,
+  /** The FF&E schedule of the furniture placed: one row per item with its quantity, the rooms it stands in (inferred) and its values, blanks counted. Read-only. */
+  ffeSchedule,
   /** For named pairs of spaces, what lies between them on plan and whether a door or open opening crosses it, checked as required, preferred or prohibited. Read-only. */
   spaceAdjacency,
   /** Counts and measures the supplied spaces per space use against a brief's counts and areas. Read-only. */
@@ -2206,6 +2267,7 @@ export const building = {
       ctx.edit({ type: "set_site_crs", crs: null });
       return;
     }
+    assertKnownOptions(spec, SITE_CRS_OPTIONS, "setSiteCrs");
     const crs: SiteCrs = {
       ...(spec.crsCode !== undefined ? { crsCode: spec.crsCode } : {}),
       ...(spec.crsLabel !== undefined ? { crsLabel: spec.crsLabel } : {}),
@@ -2215,14 +2277,17 @@ export const building = {
       ...(spec.gridScaleFactor !== undefined ? { gridScaleFactor: spec.gridScaleFactor } : {}),
       ...(spec.benchmarks !== undefined
         ? {
-            benchmarks: spec.benchmarks.map((b) => ({
-              id: b.id,
-              name: b.name,
-              elevationMm: mm(b.elevation, `Benchmark ${b.name} elevation`),
-              ...(b.easting !== undefined ? { eastingMm: mm(b.easting, `Benchmark ${b.name} easting`) } : {}),
-              ...(b.northing !== undefined ? { northingMm: mm(b.northing, `Benchmark ${b.name} northing`) } : {}),
-              ...(b.description !== undefined ? { description: b.description } : {}),
-            })),
+            benchmarks: spec.benchmarks.map((b) => {
+              assertKnownOptions(b, BENCHMARK_OPTIONS, "setSiteCrs benchmark");
+              return {
+                id: b.id,
+                name: b.name,
+                elevationMm: mm(b.elevation, `Benchmark ${b.name} elevation`),
+                ...(b.easting !== undefined ? { eastingMm: mm(b.easting, `Benchmark ${b.name} easting`) } : {}),
+                ...(b.northing !== undefined ? { northingMm: mm(b.northing, `Benchmark ${b.name} northing`) } : {}),
+                ...(b.description !== undefined ? { description: b.description } : {}),
+              };
+            }),
           }
         : {}),
     };
@@ -2324,6 +2389,7 @@ export const building = {
    * created in the first phase already, so it stays visible in every phase after.
    */
   createPhase(ctx: ScriptContext, spec: PhaseSpec): string {
+    assertKnownOptions(spec, PHASE_OPTIONS, "createPhase");
     const id = spec.id ?? phaseSlug(spec.name);
     // The preview counts work in every later phase. Check completeness before staging the edit.
     const after = onCompleteWorking(ctx, "building.createPhase", (model) =>
@@ -2346,6 +2412,7 @@ export const building = {
    * as one set_element_phases edit. A demolition before creation is refused in words.
    */
   setPhases(ctx: ScriptContext, ids: readonly string[], spec: { readonly created?: string; readonly demolished?: string | null }): void {
+    assertKnownOptions(spec, SET_PHASES_OPTIONS, "setPhases");
     const [created, demolished] = withPhaseOrder(ctx, "building.setPhases", (model) => [
       spec.created === undefined ? undefined : phaseIdIn(model, spec.created),
       spec.demolished === undefined || spec.demolished === null ? spec.demolished : phaseIdIn(model, spec.demolished),
@@ -3327,6 +3394,7 @@ export const building = {
   },
   /** Declare contact over a column's entire head. Neither member is moved or cut. */
   columnHeadContact(ctx: ScriptContext, spec: { readonly columnId: string; readonly targetId: string; readonly clearance?: Measure; readonly id?: string }): string {
+    assertKnownOptions(spec, HEAD_CONTACT_OPTIONS, "columnHeadContact");
     const id = (spec.id ?? ctx.id("contact")).trim();
     ctx.edit({
       type: "struct.create_column_head_contact", id, columnId: spec.columnId, targetId: spec.targetId,
@@ -3633,6 +3701,7 @@ export const building = {
    * A wide flange the catalogue lacks is given with its own published dimensions (`WideFlangeSpec`).
    */
   setSection(ctx: ScriptContext, memberIds: string | readonly string[], section: string | WideFlangeSpec, opts: { readonly width?: Measure } = {}): void {
+    assertKnownOptions(opts, SET_SECTION_OPTIONS, "setSection");
     const ids = typeof memberIds === "string" ? [memberIds] : [...memberIds];
     if (ids.length === 0) throw new ScriptRunError("building.setSection: name the columns or beams to re-section.");
     const own = typeof section === "object" && section !== null ? ownWideFlange(ctx, "setSection", section) : null;
@@ -4065,6 +4134,7 @@ export const building = {
   },
   /** Move a wall by a plan delta, carrying joined walls and collinear slab/ceiling/roof edges unless `disjoin: true`. */
   moveWall(ctx: ScriptContext, wallId: string, delta: PlanPoint, opts?: { readonly disjoin?: boolean }): void {
+    if (opts) assertKnownOptions(opts, MOVE_WALL_OPTIONS, "moveWall");
     ctx.edit({ type: "move_wall", wallId, delta: planMm(delta, "Delta"), ...(opts?.disjoin ? { disjoin: true } : {}) });
   },
   /** Compares two proposed edits on the same saved input snapshot without staging either. */
@@ -4136,6 +4206,7 @@ export const building = {
   },
   /** Stretch or move one end of a wall (or any joinable line) to `to`, carrying joined ends unless `disjoin: true`. */
   moveWallEnd(ctx: ScriptContext, wallId: string, end: "start" | "end", to: PlanPoint, opts?: { readonly disjoin?: boolean }): void {
+    if (opts) assertKnownOptions(opts, MOVE_WALL_OPTIONS, "moveWallEnd");
     ctx.edit({ type: "move_line_end", elementId: wallId, end, to: planMm(to, "Wall end"), ...(opts?.disjoin ? { disjoin: true } : {}) });
   },
   /**
@@ -5028,6 +5099,7 @@ export const building = {
     near: PlanPoint,
     opts?: { readonly deviceWidth?: Measure; readonly deviceDepth?: Measure },
   ): PlanPoint {
+    if (opts) assertKnownOptions(opts, TILE_CENTER_OPTIONS, "ceilingTileCenter");
     let grid: CeilingGrid | null;
     if (typeof ceilingOrGrid === "string") {
       grid = onWorking(ctx, "building.ceilingTileCenter", (model) => {
@@ -5073,6 +5145,8 @@ export const building = {
    * accept `@permitzip/bim-units` `Measure` values so units stay strictly typed.
    */
   setSiteLocation(ctx: ScriptContext, spec: SetSiteLocationSpec): void {
+    assertKnownOptions(spec, SITE_LOCATION_OPTIONS, "setSiteLocation");
+    if (spec.location) assertKnownOptions(spec.location, LOCATION_OPTIONS, "setSiteLocation location");
     const tempC = (v: Measure | number, what: string): number => {
       if (typeof v === "number") {
         if (!Number.isFinite(v)) throw new ScriptRunError(`${what} must be a finite number.`);
@@ -5114,23 +5188,26 @@ export const building = {
         ? undefined
         : spec.designConditions === null
           ? null
-          : spec.designConditions.map((d) => ({
-              id: d.id,
-              label: d.label,
-              season: d.season,
-              ...(d.basis !== undefined ? { basis: d.basis } : {}),
-              dryBulbC: tempC(d.dryBulb, `Design condition "${d.id}" dryBulb`),
-              ...(d.wetBulb !== undefined ? { wetBulbC: tempC(d.wetBulb, `Design condition "${d.id}" wetBulb`) } : {}),
-              ...(d.dewPoint !== undefined ? { dewPointC: tempC(d.dewPoint, `Design condition "${d.id}" dewPoint`) } : {}),
-              ...(d.enthalpy !== undefined || d.enthalpyBtuLb !== undefined ? { enthalpyKJPerKg: moistAirInputKJPerKg(d.enthalpy, d.enthalpyBtuLb, `Design condition "${d.id}" enthalpy`) } : {}),
-              ...(d.relativeHumidity !== undefined ? { relativeHumidity: d.relativeHumidity } : {}),
-              ...(d.dailyRange !== undefined ? { dailyRangeC: deltaC(d.dailyRange, `Design condition "${d.id}" dailyRange`) } : {}),
-              ...(d.month !== undefined ? { month: d.month } : {}),
-              ...(d.day !== undefined ? { day: d.day } : {}),
-              ...(d.windSpeed !== undefined ? { windSpeedMPerS: speedMPerS(d.windSpeed, `Design condition "${d.id}" windSpeed`) } : {}),
-              ...(d.windDirectionDeg !== undefined ? { windDirectionDeg: d.windDirectionDeg } : {}),
-              ...(d.skyClearness !== undefined ? { skyClearness: d.skyClearness } : {}),
-            }));
+          : spec.designConditions.map((d) => {
+              assertKnownOptions(d, DESIGN_CONDITION_OPTIONS, "setSiteLocation design condition");
+              return {
+                id: d.id,
+                label: d.label,
+                season: d.season,
+                ...(d.basis !== undefined ? { basis: d.basis } : {}),
+                dryBulbC: tempC(d.dryBulb, `Design condition "${d.id}" dryBulb`),
+                ...(d.wetBulb !== undefined ? { wetBulbC: tempC(d.wetBulb, `Design condition "${d.id}" wetBulb`) } : {}),
+                ...(d.dewPoint !== undefined ? { dewPointC: tempC(d.dewPoint, `Design condition "${d.id}" dewPoint`) } : {}),
+                ...(d.enthalpy !== undefined || d.enthalpyBtuLb !== undefined ? { enthalpyKJPerKg: moistAirInputKJPerKg(d.enthalpy, d.enthalpyBtuLb, `Design condition "${d.id}" enthalpy`) } : {}),
+                ...(d.relativeHumidity !== undefined ? { relativeHumidity: d.relativeHumidity } : {}),
+                ...(d.dailyRange !== undefined ? { dailyRangeC: deltaC(d.dailyRange, `Design condition "${d.id}" dailyRange`) } : {}),
+                ...(d.month !== undefined ? { month: d.month } : {}),
+                ...(d.day !== undefined ? { day: d.day } : {}),
+                ...(d.windSpeed !== undefined ? { windSpeedMPerS: speedMPerS(d.windSpeed, `Design condition "${d.id}" windSpeed`) } : {}),
+                ...(d.windDirectionDeg !== undefined ? { windDirectionDeg: d.windDirectionDeg } : {}),
+                ...(d.skyClearness !== undefined ? { skyClearness: d.skyClearness } : {}),
+              };
+            });
     ctx.edit({
       type: "set_site_location",
       ...(location !== undefined ? { location } : {}),
@@ -5287,13 +5364,17 @@ export const building = {
    * named in `items` (e.g. `"WC-FT"`, `"LAV"`, `"SHW"`, `"KS"`) are adopted automatically.
    */
   loadTemplate(ctx: ScriptContext, spec: LoadTemplateSpec): LoadTemplateSummary {
-    const items: LoadTemplateItem[] = (spec.items ?? []).map((item) => ({
-      ...(item.connectionType ? { connectionType: item.connectionType } : {}),
-      count: item.count ?? 1,
-      ...(item.service ? { service: item.service } : {}),
-      ...(item.label ? { label: item.label } : {}),
-      ...(item.values ? { values: item.values } : {}),
-    }));
+    assertKnownOptions(spec, LOAD_TEMPLATE_OPTIONS, "loadTemplate");
+    const items: LoadTemplateItem[] = (spec.items ?? []).map((item) => {
+      assertKnownOptions(item, LOAD_TEMPLATE_ITEM_OPTIONS, "loadTemplate item");
+      return {
+        ...(item.connectionType ? { connectionType: item.connectionType } : {}),
+        count: item.count ?? 1,
+        ...(item.service ? { service: item.service } : {}),
+        ...(item.label ? { label: item.label } : {}),
+        ...(item.values ? { values: item.values } : {}),
+      };
+    });
     // Auto-adopt missing starter connection types referenced by the template's items.
     const missingStarters = onWorkingIfAny(ctx, (model) => {
       const needed: string[] = [];
@@ -5380,18 +5461,25 @@ export const building = {
    * Each instance inherits live template quantities projected to its service/host.
    */
   placeTemplateLoads(ctx: ScriptContext, spec: PlaceTemplateLoadsSpec): PlaceTemplateLoadsResult {
-    if (spec.instances.length === 0) throw new ScriptRunError("building.placeTemplateLoads requires at least one instance.");
-    const toKernelAnchor = (anchor: TemplateLoadAnchorSpec | undefined): LoadAnchor => {
+    assertKnownOptions(spec, PLACE_LOADS_OPTIONS, "placeTemplateLoads");
+    // Every instance's options are checked before the first edit, so a misspelt one leaves the loads before it alone.
+    const instances = Array.from(spec.instances, (inst) => {
+      assertKnownOptions(inst, LOAD_INSTANCE_OPTIONS, "placeTemplateLoads instance");
+      const anchor = inst.anchor;
+      return { inst, anchor: anchor ? checkedAnchor(anchor) : undefined };
+    });
+    if (instances.length === 0) throw new ScriptRunError("building.placeTemplateLoads requires at least one instance.");
+    const toKernelAnchor = (anchor: CheckedAnchor | undefined): LoadAnchor => {
       if (!anchor || anchor.kind === "none") return { kind: "none" };
-      if (anchor.kind === "space") return { kind: "space", id: asElementId(anchor.space) };
-      if (anchor.kind === "zone") return { kind: "zone", id: asElementId(anchor.zone) };
-      if (anchor.kind === "run_end") return { kind: "run_end", hostId: asElementId(anchor.hostId), port: anchor.port };
-      if (anchor.kind === "point") return { kind: "point", levelId: asElementId(levelOf(ctx, anchor.level)), position: planMm(anchor.at, "Template load position") };
-      return { kind: "part", partId: asElementId(anchor.partId), ...(anchor.connector ? { connector: anchor.connector } : {}) };
+      if (anchor.kind === "space") return { kind: "space", id: asElementId(anchor.spec.space) };
+      if (anchor.kind === "zone") return { kind: "zone", id: asElementId(anchor.spec.zone) };
+      if (anchor.kind === "run_end") return { kind: "run_end", hostId: asElementId(anchor.spec.hostId), port: anchor.spec.port };
+      if (anchor.kind === "point") return { kind: "point", levelId: asElementId(levelOf(ctx, anchor.spec.level)), position: planMm(anchor.spec.at, "Template load position") };
+      return { kind: "part", partId: asElementId(anchor.spec.partId), ...(anchor.spec.connector ? { connector: anchor.spec.connector } : {}) };
     };
     const toCreate: Array<Record<string, unknown>> = [];
     const ids: string[] = [];
-    for (const inst of spec.instances) {
+    for (const { inst, anchor } of instances) {
       const id = inst.id ?? ctx.id("lp-tpl");
       ids.push(id);
       const existing = onWorkingIfAny(ctx, (model) => model.elements[id]?.kind === "load_point") === true;
@@ -5411,7 +5499,7 @@ export const building = {
       } else {
         toCreate.push({
           id,
-          anchor: toKernelAnchor(inst.anchor),
+          anchor: toKernelAnchor(anchor),
           templateKey: spec.template,
           ...(inst.service ? { service: inst.service } : {}),
           ...(count ? { basis: "count", count } : {}),
@@ -5909,6 +5997,12 @@ function resolvePartMount(
   });
 }
 
+const WALL_MOUNT_OPTIONS = knownOptionKeys<WallMountSpec>({ wall: true, along: true, side: true, toward: true, offset: true });
+function checkWallMount(onWall: WallMountSpec | "nearest"): void {
+  if (onWall === "nearest") return;
+  if (typeof onWall !== "object") throw new ScriptRunError(`onWall must be "nearest" or an object that names the wall, such as { wall: "w1" }; got ${JSON.stringify(onWall)}.`);
+  assertKnownOptions(onWall, WALL_MOUNT_OPTIONS, "onWall");
+}
 function resolveWallMount(
   ctx: ScriptContext,
   levelId: string,
@@ -5971,6 +6065,9 @@ function resolveWallMount(
 interface LinkedMountOptions { readonly linkedModelId: string; readonly globalId?: string; readonly toward?: PlanPoint; readonly maxDistance?: Measure }
 const LINKED_MOUNT_OPTIONS = knownOptionKeys<LinkedMountOptions>({ linkedModelId: true, globalId: true, toward: true, maxDistance: true });
 
+const HOST_ON_WALL_OPTIONS = knownOptionKeys<NonNullable<Parameters<typeof equipment.hostOnWall>[3]>>({ maxDistance: true });
+const CONTROL_ZONE_OPTIONS = knownOptionKeys<Parameters<typeof equipment.controlZone>[1]>({ leg: true, controllers: true, loads: true, protocol: true, emergencyMode: true });
+
 export const equipment = {
   /** Put placed parts in a named position of their respective types. */
   setPosition(ctx: ScriptContext, partIds: string | readonly string[], position: string): void {
@@ -5986,6 +6083,9 @@ export const equipment = {
       }
       if (seen.has(member.id) || ctx.model.find(member.id)) throw new ScriptRunError(`Subsystem member "${member.id}" must have a fresh, unique model ID.`);
       seen.add(member.id);
+      // A script can pass a wall mount too. Checked here, a misspelt option stops before any part is placed.
+      const { onWall } = member as SubsystemMemberPlacement & Pick<PlaceSpec, "onWall">;
+      if (onWall) checkWallMount(onWall);
     }
     return members.map((member) => equipment.place(ctx, member));
   },
@@ -6008,7 +6108,9 @@ export const equipment = {
     if (spec.curb !== undefined && spec.height) throw new ScriptRunError("equipment.place: `curb` seats the part on its slab or roof, so it takes no `height`. Use one or the other.");
     const rawAt = spec.at ? planMm(spec.at, "Position") : undefined;
     const heightMm = spec.height ? mm(spec.height, "Height") : 0;
-    const wallMount = spec.onWall ? resolveWallMount(ctx, levelId, spec.onWall, heightMm, rawAt) : null;
+    const onWall = spec.onWall;
+    if (onWall) checkWallMount(onWall);
+    const wallMount = onWall ? resolveWallMount(ctx, levelId, onWall, heightMm, rawAt) : null;
     const carrierId = spec.onPart ?? spec.onPointComponent;
     const partMount = carrierId !== undefined ? resolvePartMount(ctx, levelId, carrierId, rawAt, heightMm, spec.rotationDeg, spec.onPart !== undefined ? "part" : "point_component") : null;
     const position = wallMount ? wallMount.position : partMount ? partMount.position : rawAt;
@@ -6204,6 +6306,8 @@ export const equipment = {
     onWall: WallMountSpec | "nearest" = "nearest",
     opts: { readonly maxDistance?: Measure } = {},
   ): readonly { readonly partId: string; readonly wallId: string; readonly side: 1 | -1; readonly stationMm: number }[] {
+    assertKnownOptions(opts, HOST_ON_WALL_OPTIONS, "equipment.hostOnWall");
+    checkWallMount(onWall);
     const ids = typeof partIds === "string" ? [partIds] : [...partIds];
     const maxDistMm = opts.maxDistance ? mm(opts.maxDistance, "Max snap distance") : 1500;
     const mounted: { readonly partId: string; readonly wallId: string; readonly side: 1 | -1; readonly stationMm: number }[] = [];
@@ -6283,6 +6387,7 @@ export const equipment = {
       readonly emergencyMode?: "none" | "unswitched" | "switched";
     },
   ): void {
+    assertKnownOptions(spec, CONTROL_ZONE_OPTIONS, "equipment.controlZone");
     const leg = spec.leg.trim().toLowerCase();
     if (!leg) throw new ScriptRunError("equipment.controlZone needs a non-empty switch-leg designation (e.g. \"a\").");
     if (spec.controllers.length === 0 && spec.loads.length === 0) {

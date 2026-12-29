@@ -2,6 +2,7 @@ import { qty, to } from "@permitzip/bim-units";
 import { z } from "zod";
 import { defineCalc, methodCite, round, type CalcIssue, type CalcValue, type Citation } from "@permitzip/bim-calc";
 import { makeupAirHeat, SENSIBLE_HEAT_FACTOR } from "../../balance/makeup-air";
+import { MAKEUP_AIR_HEAT_REFERENCES } from "./makeup-air-references";
 
 /**
  * Untempered (or partly tempered) makeup air on the calc plugin interface
@@ -30,6 +31,7 @@ export const makeupAirHeatCalc = defineCalc({
   needsModel: false,
   input,
   example: { cfm: 2400, from_f: 80, to_f: 92 },
+  references: MAKEUP_AIR_HEAT_REFERENCES,
   run: (args) => {
     const h = makeupAirHeat({ airflow: qty("flow_air", args.cfm, "cfm"), from: qty("temperature", args.from_f, "degF"), to: qty("temperature", args.to_f, "degF") });
     const btuh = to(h.load, "Btu/h");

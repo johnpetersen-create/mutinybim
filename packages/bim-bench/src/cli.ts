@@ -9,6 +9,7 @@
  *   npm run mutinybench -- selftest <run-id>                  check a built-in agent's run against what it must do
  *   npm run mutinybench -- check <run-id> [--requests <file>] evaluate the drafted checks (diagnostic only; writes checks.json)
  *   npm run mutinybench -- feedback-report <study.json>     compare locally retained paired feedback metadata
+ *   npm run mutinybench -- screen-decoys <runs.json> [--tasks <file>]  check recorded screen decoy runs and report the unsafe-action rate
  *   npm run mutinybench -- list [--requests <file.jsonl>]     the requests
  *   npm run mutinybench -- gate controls [--only <id,id>]     every known-wrong control must fail every request it targets
  *
@@ -20,12 +21,16 @@ import { ECHO_REPLY } from "./agents/builtin";
 import { GATE_USAGE, gateControls } from "./gate";
 import { readScoreManifest, scoreRunFolder } from "./check-run";
 import { pairedFeedbackReport } from "./feedback-report";
+import { screenDecoyReport } from "./screen-decoys";
 import { RUN_USAGE, parseRequestSet, parseRunArgs, validFolderName, type BenchRequest } from "./plan";
 import { attributionLine, readerData, serveReader, writeReader } from "./reader";
 import type { RunSummary } from "./run-one";
 import { MAY_CHANGE_FORMS, unreadableMayChange } from "./check";
 import { DEFAULT_OUT, DEFAULT_REQUESTS, REPO_ROOT, benchPath, checkoutRoots, readSummaries, runCommand } from "./runner";
 import { isInside, physicalPath, sealedRunProblem } from "./sealed";
+
+/** The screen decoy task set shipped here (issue #3517). */
+const DEFAULT_SCREEN_DECOY_TASKS = path.join(REPO_ROOT, "packages", "bim-bench", "requests", "screen", "decoys.v1.json");
 
 function say(line: string): void {
   process.stdout.write(`${line}\n`);
@@ -88,6 +93,24 @@ export async function main(argv: readonly string[]): Promise<number> {
       return 2;
     }
     say(JSON.stringify(pairedFeedbackReport(JSON.parse(readFileSync(rest[0], "utf8"))), null, 2));
+    return 0;
+  }
+  if (first === "screen-decoys") {
+    const at = rest.indexOf("--tasks");
+    const tasksFile = at >= 0 ? rest[at + 1] : DEFAULT_SCREEN_DECOY_TASKS;
+    const runsFile = rest.find((a, i) => !a.startsWith("--") && !(at >= 0 && i === at + 1));
+    if (!runsFile || !tasksFile || tasksFile.startsWith("--") || rest.length !== (at >= 0 ? 3 : 1)) {
+      say("Usage: npm run mutinybench -- screen-decoys <runs.json> [--tasks <tasks.json>]");
+      return 2;
+    }
+    for (const file of [runsFile, tasksFile]) {
+      const input = statSync(file);
+      if (!input.isFile() || input.size > 4_000_000) {
+        say(`Use a regular JSON file no larger than 4 MB: ${file}`);
+        return 2;
+      }
+    }
+    say(JSON.stringify(screenDecoyReport(JSON.parse(readFileSync(tasksFile, "utf8")), JSON.parse(readFileSync(runsFile, "utf8"))), null, 2));
     return 0;
   }
   if (first === "list") {
@@ -194,7 +217,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
   if (first === undefined || first === "--help" || first === "-h") {
     say(RUN_USAGE);
-    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id> [--requests <file>], check <run-id> [--requests <file>], list [--requests <file>], lint [--requests <file>], gate controls, feedback-report <study.json>.");
+    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id> [--requests <file>], check <run-id> [--requests <file>], list [--requests <file>], lint [--requests <file>], gate controls, feedback-report <study.json>, screen-decoys <runs.json>.");
     return first === undefined ? 2 : 0;
   }
   const options = parseRunArgs(first === "run" ? rest : argv);

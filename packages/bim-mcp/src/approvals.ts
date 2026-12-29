@@ -30,6 +30,8 @@ export interface ScriptApprovalPlan {
     readonly worldBasis?: { readonly centerXmm: number; readonly centerYmm: number; readonly mmPerUnit: number };
   }[];
   readonly omitted: number;
+  /** Walls drawn as unchanged whose recesses do change: above or below the height a plan is cut at. */
+  readonly recessedWallIds?: readonly string[];
 }
 
 export interface ApprovalProposal {

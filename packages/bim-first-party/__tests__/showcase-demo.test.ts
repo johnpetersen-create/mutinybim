@@ -1669,6 +1669,8 @@ describe("createShowcaseDemoModel", () => {
       "A-1141",
       "A-1143",
       "A-1158",
+      "A-1160",
+      "A-1159",
       "A-1165",
       "A-1170",
       "A-1260",
@@ -1976,6 +1978,7 @@ describe("createShowcaseDemoModel", () => {
       "S-101",
       "S-102",
       "S-103",
+      "S-110",
       "S-151",
       "S-201",
       "S-202",
@@ -2627,10 +2630,19 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.primitives.length).toBeGreaterThan(100);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("DO THE LEVEL 1 ROOMS MEET THE BRIEF?");
         expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "A-1159") {
+        // The office floor plan and the live FF&E schedule, with a note counting the blanks.
+        expect(scene.primitives.length).toBeGreaterThan(100);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("FF&amp;E SCHEDULE FROM FURNITURE TYPES");
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "A-1158") {
         // Six pieces of furniture and the live list, with a note.
         expect(scene.primitives.length).toBeGreaterThan(100);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("The list has 4 of C-1");
+      } else if (sh.number === "A-1160") {
+        // One room, three marked points and the live count, with a note.
+        expect(scene.primitives.length).toBeGreaterThan(100);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("south of the room");
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-941") {
         expect(scene.primitives.length).toBeGreaterThan(30);
@@ -3046,6 +3058,8 @@ describe("createShowcaseDemoModel", () => {
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["NO GROUND", "GROUND (SAMPLED)", "INVERT"]) expect(printed).toContain(text);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-c303-pipe-ground")).toBe(true);
+        // And a note quoting a survey revision review of the same sewer (showcase-cad-utility-revision.test.ts).
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-c303-cad-revision")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "P-119") {
         // One elevation of four vents, each labeled where it ends, and what the check says (showcase-vent-open-ends.test.ts).

@@ -1906,7 +1906,7 @@ export class ModelSession {
         return current() ? bytes : null
       },
     }
-    void kernel.loadMeshFiles(model, store).then(
+    void kernel.loadMeshFiles(model, store, kernel.meshFileBodies, { wanted: current }).then(
       ({ loaded, missing: all }) => {
         if (!current()) return
         const missing = all.filter((m) => asking.has(m.digest))
@@ -2020,9 +2020,9 @@ export class ModelSession {
       if (reason) return { ok: false, error: { code: 'forbidden', message: reason, elementIds: [] } }
     }
     let ids = changed
+    // `view` is the client's view as of its last view event (never a drag preview).
+    const before = this.view
     if (ids === undefined) {
-      // `view` is the client's view as of its last view event (never a drag preview).
-      const before = this.view
       const predicted = before && this.kernel ? this.decideLikeServer(this.kernel, before, command) : null
       ids = predicted?.ok ? touchedIds(predicted.changedIds, predicted) : null
     }
@@ -2038,6 +2038,10 @@ export class ModelSession {
           if (answer === undefined) this.hearing.set(res.request.idempotencyKey, hearer)
           else hearer.hear(answer)
         }
+        // A recess the edit left uncut or cut off is often out of sight: say so.
+        const after = client.view()
+        const recesses = before && after && ids && this.kernel ? this.kernel.recessNotes(before, after, ids) : []
+        if (recesses.length > 0) this.events.onActivity(`${recesses.join('. ')}.`)
       } else if (
         res.error.code === 'forbidden' &&
         /Strict provenance enforcement refused/i.test(res.error.message) &&

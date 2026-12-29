@@ -1,6 +1,7 @@
 import { defineCalc, type CalcOutput } from "@permitzip/bim-pack/runtime";
 import { qty, to } from "@permitzip/bim-units";
 import type { z } from "zod";
+import { SIMPLE_BEAM_REFERENCES } from "./simple-beam-references";
 import { SIMPLE_BEAM_CALC_ID, SIMPLE_BEAM_CALC_VERSION, SimpleBeamInputError, simpleBeam, simpleBeamCalcInputSchema, type SimpleBeamResult } from "./simple-beam";
 import { steelCatalogueFromLookupTable } from "./steel-catalogue/lookup-table";
 
@@ -143,5 +144,6 @@ export const SIMPLE_BEAM_CALC = defineCalc({
   needsModel: false,
   input: simpleBeamCalcInputSchema,
   example: { span_ft: 30, uniform_plf: 526, point_loads: [{ p_lbf: 2000, a_ft: 10, label: "RTU-1" }], allowable_moment_kip_ft: 100 },
+  references: SIMPLE_BEAM_REFERENCES,
   run: (input) => runSimpleBeam(input),
 });

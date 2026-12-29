@@ -48,7 +48,7 @@ describe('where right-click opens the selection menu', () => {
     render(<SelectionContextMenu at={{ x: 10, y: 10 }} onClose={jest.fn()} selectionLabel="Linked classrooms" visibility={visibility} />)
     expect(screen.queryByTestId('context-crop-3d-to-selection')).toBeNull()
     expect(screen.queryByTestId('context-new-3d-view-of-selection')).toBeNull()
-    expect(screen.getByTestId('context-hide-category-in-view').textContent).toContain('Hide category (IFCWALL) in this view')
+    expect(screen.getByTestId('context-hide-category-in-view').textContent).toContain('Hide category (IFCWALL: all walls) in this view')
     fireEvent.click(screen.getByTestId('context-hide-element-in-view'))
     expect(sent).toHaveLength(1)
     expect(sent[0]).toEqual({ type: 'set_view_properties', viewId: 'view-plan', props: { references: { [LINK]: { visible: true, halftone: true, hiddenElements: [WALL] } } } })

@@ -23,6 +23,7 @@ import {
   type RunFitting,
   type RunSegment,
 } from "../src";
+import { branchFitMessage } from "../src/routing/rules";
 import {
   runReadout,
 } from "@permitzip/bim-pack-mechanical";
@@ -257,6 +258,25 @@ describe("resize_stretch", () => {
   it("refuses a branch that would be as wide as its trunk, with the reason", () => {
     const m = airSystem();
     expect(m.refused({ type: "resize_stretch", idPrefix: "rs", segmentIds: ["br-s1"], size: { shape: "round", diameter: 14 * IN } })).toMatch(/as wide as its 14"x10" trunk|as wide as its/);
+  });
+
+  it("reports a round branch larger than both trunk dimensions as taller and wider", () => {
+    const m = airSystem();
+    const reason = m.refused({ type: "resize_stretch", idPrefix: "rs", segmentIds: ["br-s1"], size: { shape: "round", diameter: 16 * IN } });
+    expect(reason).toContain("taller and wider than its");
+  });
+
+  it("distinguishes excess width from an offset and from a permitted exact fit", () => {
+    const square = { ...TRUNK, width: 8 * IN, height: 8 * IN };
+    const wide = { ...TRUNK, width: 10 * IN, height: 4 * IN };
+    expect(branchFitMessage(wide, square, "top", false)).toContain("wider than its");
+    expect(branchFitMessage(square, square, "top", false)).toBeNull();
+    expect(branchFitMessage(square, square, "top", false, "its", IN)).toContain("at that offset");
+  });
+
+  it("does not claim a round branch is taller when only the width limit fails", () => {
+    const narrow = { ...TRUNK, width: 8 * IN, height: 16 * IN };
+    expect(branchFitMessage(ROUND12, narrow, undefined, false)).toBe('a 12"Ø branch is wider than its 8"x16" trunk');
   });
 
   it("refuses a size of the wrong kind", () => {

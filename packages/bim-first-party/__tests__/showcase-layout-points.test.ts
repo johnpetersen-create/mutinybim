@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { buildSheetSceneFor, evaluateFormSchedule, executeCommand, sceneToSvg, sheetProof, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, evaluateFormSchedule, executeCommand, sceneToSvg, sheetProof, supportAnchorPoints, type ModelState } from "@permitzip/bim-kernel";
 import { layoutBasisOf, layoutPointFromSite, readLayoutPoints } from "@permitzip/bim-kernel/formats";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 import { LAYOUT_POINTS_SHOWCASE_SHEET, LAYOUT_POINTS_SHOWCASE_VIEW } from "../src/seed/showcase-layout-points";
@@ -33,12 +33,14 @@ describe("G-945 layout points", () => {
     const svg = sceneToSvg(buildSheetSceneFor(model, LAYOUT_POINTS_SHOWCASE_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
     expect(svg).toContain("NORTHING");
     expect(svg).toContain("EPSG:2283");
+    // A clipped name can give two different holes the same printed label.
+    for (const row of rowsOf(model)) expect(svg).toContain(`>${row.name}<`);
   });
 
-  it("lists every Level 1 grid intersection and sleeve with the coordinates the point file writes", () => {
+  it("lists every Level 1 grid intersection, sleeve and ceiling anchor with the coordinates the point file writes", () => {
     const rows = rowsOf(model);
     const names = rows.map((r) => r.name);
-    for (const n of ["A-1", "A-4", "C-1", "C-4", "wc-core-1-1", "gas-opening-w-l1-core", "SF-WO-1", "SF-WO-2"]) expect(names).toContain(n);
+    for (const n of ["A-1", "A-4", "C-1", "C-4", "wc-core-1-1", "gas-opening-w-l1-core", "SF-WO-1", "SF-WO-2", "RS-1-A1", "RS-1-A2"]) expect(names).toContain(n);
     expect(new Set(names).size).toBe(names.length);
     // The main building's corner A-1 is the project base point: site 0, 0 at the saved 102 ft NAVD88.
     expect(rows.find((r) => r.name === "A-1")).toMatchObject({ code: "grid", northing: "0.0000", easting: "0.0000", elevation: (102 * 304.8 / (1_200_000 / 3937)).toFixed(4) });
@@ -46,16 +48,29 @@ describe("G-945 layout points", () => {
     const found = layoutBasisOf(model);
     if ("problem" in found) throw new Error(found.problem);
     expect(found.basis).toMatchObject({ crsCode: "EPSG:2283", linearUnit: "ftUS", gridScaleFactor: 0.99995 });
-    const { points } = readLayoutPoints(model, { levelId: "L1", gridIntersections: true, sleeves: true });
+    const { points } = readLayoutPoints(model, { levelId: "L1", gridIntersections: true, sleeves: true, anchors: true });
     expect(rows).toHaveLength(points.length);
     const { rowIds } = table(model).grid;
     expect(rowIds.flat().sort()).toEqual(points.flatMap(p => p.sourceIds).sort());
-    expect(rowIds.flat().every(id => ["grid", "opening"].includes(model.elements[id]?.kind ?? ""))).toBe(true);
+    expect(rowIds.flat().every(id => ["grid", "opening", "part", "slab", "beam"].includes(model.elements[id]?.kind ?? ""))).toBe(true);
     for (const [i, r] of rows.entries()) {
       const back = layoutPointFromSite(found.basis, { northing: Number(r.northing), easting: Number(r.easting), elevation: Number(r.elevation) });
       const p = points[i]!;
       expect([r.name, r.code]).toEqual([p.name, p.code]);
       expect(Math.hypot(back.x - p.x, back.y - p.y, back.z - p.z)).toBeLessThan(0.1);
+    }
+  });
+
+  it("lists RS-1's two drill holes as E-105 rings them, at the Level 2 slab underside", () => {
+    const anchors = rowsOf(model).filter((r) => r.code === "anchor");
+    expect(anchors.map((r) => r.name)).toEqual(["RS-1-A1", "RS-1-A2"]);
+    const kernel = supportAnchorPoints(model, { levelIds: ["L1"] }).points;
+    const found = layoutBasisOf(model);
+    if ("problem" in found) throw new Error(found.problem);
+    for (const [i, r] of anchors.entries()) {
+      const back = layoutPointFromSite(found.basis, { northing: Number(r.northing), easting: Number(r.easting), elevation: Number(r.elevation) });
+      const at = kernel[i]!.at;
+      expect(Math.hypot(back.x - at.x, back.y - at.y, back.z - at.z)).toBeLessThan(0.1);
     }
   });
 

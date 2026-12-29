@@ -90,6 +90,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.materialFlow`](#buildingmaterialflow): Review named production stages, routes, equipment footprints and native service connections on a saved model, without routing or process design.
 - [`building.turningSpace`](#buildingturningspace): The largest unobstructed circle in a room at a band of heights, and whether the diameter you ask for fits (a wheelchair turning circle, a cart, a service clearance).
 - [`building.pathOfTravel`](#buildingpathoftravel): Routes a person can take across one level, for a body `width` wide (36 in. for a wheelchair's route), from each `from` (a plan point, or a space by id or number, started from its most open spot) to the nearest `to` it can reach (a door by id or mark, reached in its doorway, or a plan point).
+- [`building.measurePathOfTravel`](#buildingmeasurepathoftravel): Measures a route you already have across one level (the marked egress path on a plan, a cart's route to a dock): straight legs between `points`, in order, used as given and never moved or searched.
 - [`building.pathOfTravelInPhases`](#buildingpathoftravelinphases): Check fixed plan endpoints and the same width at selected construction checkpoints in saved phase order.
 - [`building.daylight`](#buildingdaylight): A daylight study of rooms, typed: per room the mean and minimum daylight factor (meanDf, minDf as fractions, 0.02 = 2 %) under a CIE overcast sky, the illuminance on a workplane grid (mean, minimum, maximum and every point as measures), and shareAboveThreshold: the share of grid points at or above a threshold you supply (threshold: { daylightFactor } or { illuminance }; no rating-scheme threshold is built in). sky: "overcast" (default) or { kind: "sunny", at: "2027-03-21T12:00" }, the sun placed from the site's location at that local standard time (sky.sun gives altitude and azimuth).
 - [`building.countertop`](#buildingcountertop): Draws a countertop or vanity top with its cutouts and returns its id.
@@ -97,8 +98,11 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.spaceAdjacency`](#buildingspaceadjacency): Read only.
 - [`building.roomProgramComparison`](#buildingroomprogramcomparison): Read only.
 - [`building.furnitureList`](#buildingfurniturelist): Counts the furniture and casework placed in the model by mark, name, size and product, with their ids and rooms, and says what doesn't add up. problems names pieces with no mark or product, pieces in no room, one mark on different pieces, two marks on the same piece, and two pieces on one spot.
+- [`building.ffeValues`](#buildingffevalues): Checks FF&E values for a furniture type and keys them by the architecture add-on's FF&E parameters: tag, vendor, itemCode, finish, fabric and vendorSize { width, depth, height } (the vendor's stated size, kept apart from the modelled box).
+- [`building.ffeSchedule`](#buildingffeschedule): The FF&E schedule of the furniture placed: one row per item (its element type, values and modelled size) with its tag, vendor, item code, finish, fabric, vendor size, quantity, ids and the rooms it stands in, worked out from where each piece stands (basis "inferred"); inNoRoom counts the rest. missing counts the rows with no value for each field: a blank stays blank and is never guessed. rooms narrows it to rooms by space id or number.
 - [`building.compartment`](#buildingcompartment): Names a fire compartment (a fire area, or a smoke one) and puts the rooms you list in it.
 - [`building.compartmentReport`](#buildingcompartmentreport): Reads each compartment (building.compartment, or a fire area drawn as an outline) as the model stands: its rooms, every wall round it with its length, fire rating, where the rating comes from, what is beyond it, and how far its top stops below the floor above, and each door, window and hole in those walls with its own rating.
+- [`building.sunHours`](#buildingsunhours): Counts the hours of direct sun a place gets on one day: a point on a level, or a slab, room or outlined zone sampled on a grid.
 - [`building.roomConstraints`](#buildingroomconstraints): One read of what a layout in a room has to work round, as typed geometry, for an assistant writing a layout script: the room's outline (`outline`, the largest ring, and every ring), its doors (leaf swings as the plan draws them, each with the quarter disc it sweeps and whether it swings into the room; a `clearPath` the door's width, `approach` deep into the room from the wall face, default 48 in.), its windows (sill and head above the floor), every body standing on its floor between `floorClearance` (default 50 mm) and `height` (default 2000 mm) above the floor (walls, columns, furniture, casework, parts, runs) with the piece outlines that overlap the room, and `keepOut` zones (door swings into the room, door clear paths, placed parts' service and working clearances), each with the ids `standing` in it now.
 - [`building.curtainWall`](#buildingcurtainwall): A glazed architectural storefront / curtain wall from `from` to `to` with its own mullions and glass in plan, elevation, section, 3D and stills, and optional `mullionMaterial` and `glazingMaterial`; returns its id.
 - [`building.setMullions`](#buildingsetmullions): Set how storefronts are framed, by wall id or wall type id; a wall's own setting beats its type's. `spacing` is the widest a bay may be (the bays between openings stay even), or give `positions`: each mullion's centre from the wall's start.
@@ -3704,6 +3708,88 @@ export default defineScript({
 
 </details>
 
+## building.measurePathOfTravel
+
+Measures a route you already have across one level (the marked egress path on a plan, a cart's route to a dock): straight legs between `points`, in order, used as given and never moved or searched. Each leg is held to the same exact check building.pathOfTravel gives the routes it finds: every point keeps half the body `width` clear of everything with a body between `floorClearance` (default 50 mm) and `height` (default 2000 mm) above the floor, and of `keepOut` zones; half `doorWidth` inside a doorway. Reports status clear (exact, and nothing on the level unread), blocked (a leg comes too close to something read as its own shape) or not_checked (something unread, or only bodies read larger than they are in the way); `blockedBy`, every leg (counted from 1) that comes too close to something, with what (mark, label or id) and its distance from the centreline (0: the route passes through it); the length, withinLimit with `limit`, the doors passed through, the least clearance and the narrowest width outside doorways with what bounds it either side. Door leaves are not read: a door counts as its open gap. A layout check, not a code determination. Reads the whole model: declare reads: { all: true }. Read-only.
+
+```ts
+measurePathOfTravel(ctx: ScriptContext, spec: MeasurePathOfTravelSpec): MeasurePathOfTravelResult
+```
+
+Topics: path of travel, measure a route, given route, marked route, egress, travel distance, clear width, pinch point, accessible route, corridor, circulation, obstruction
+
+Search phrases: measure the marked egress path, how long is this route, what does this route hit, check a route I drew, narrowest point along a given path, does a cart fit along this path
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Measure a route you already have along a corridor, and name what it hits.
+ *
+ * A 12 m by 1.8 m corridor with a 36 in. door at its east end and a 600 mm deep
+ * cabinet, CAB-3, against its north wall. A reviewer marks two routes to the door
+ * and measures each for a 36 in. body (`building.measurePathOfTravel`): the
+ * corridor's centreline, and a line that keeps to the south side past the cabinet.
+ * Each leg is held to the same exact check `building.pathOfTravel` gives the routes
+ * it finds: every point keeps 18 in. clear of everything standing between 50 mm and
+ * 2 m above the floor. Nothing is searched and no point moves.
+ *
+ * The centreline comes within 225 mm of the cabinet, so it is blocked on its first
+ * leg, by CAB-3. The south-side line is clear: its length, the narrowest width
+ * beside the cabinet and the door it goes through are reported. Last, the route
+ * `building.pathOfTravel` finds is measured again and gives the same length.
+ *
+ * This is a layout check, not a code determination.
+ *
+ * Start with a blank model. Run it: `npm run example -- measure-path-of-travel`, or
+ * paste it to an assistant connected to the MutinyBIM tool server.
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const mm = units.mm;
+// Clear of anything else in the model.
+const X = 640_000;
+const Y = 300_000;
+const at = (x: number, y: number) => ({ x: mm(X + x), y: mm(Y + y) });
+
+export default defineScript({
+  kind: "layout",
+  // Everything standing on the level can narrow a route, so the check reads the whole model.
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Measure a marked route along a corridor");
+    ctx.note({ publicNote: "Measure two marked routes along a corridor past a cabinet, and name what the blocked one hits." });
+
+    const level = building.level(ctx, { name: "Corridor level", elevation: mm(0) });
+    // South wall first, then the east wall that holds the door.
+    const walls = building.walls(ctx, { level, points: [at(0, 0), at(12000, 0), at(12000, 1800), at(0, 1800)], closed: true, thickness: mm(150), height: mm(3000) });
+    building.door(ctx, { wall: walls.element(2), along: mm(900), width: units.in(36), height: units.in(84), mark: "D1" });
+    building.furniture(ctx, { level, at: at(5600, 1425), width: mm(1200), depth: mm(600), height: mm(900), category: "casework", label: "CAB-3" });
+
+    const spec = { level, width: units.in(36) };
+    const centreline = building.measurePathOfTravel(ctx, { ...spec, points: [at(700, 900), at(12000, 900)] });
+    ctx.report("Centreline", { status: centreline.status, message: centreline.message, length: centreline.length, blockedBy: centreline.blockedBy });
+
+    const southSide = building.measurePathOfTravel(ctx, { ...spec, points: [at(700, 900), at(4400, 560), at(6800, 560), at(11400, 900), at(12000, 900)], limit: units.ft(75) });
+    ctx.report("South side", {
+      status: southSide.status, length: southSide.length, withinLimit: southSide.withinLimit, through: southSide.through,
+      narrowest: southSide.narrowest, minClearance: southSide.minClearance,
+    });
+
+    // A route the search finds, measured as given: the same check, so the same length.
+    const found = building.pathOfTravel(ctx, { ...spec, from: [{ at: at(700, 900), label: "West end" }], to: ["D1"] }).routes[0];
+    if (found?.points) {
+      const again = building.measurePathOfTravel(ctx, { ...spec, points: found.points });
+      ctx.report("Found, then measured", { found: found.length, measured: again.length, status: again.status });
+    }
+  },
+});
+```
+
+</details>
+
 ## building.pathOfTravelInPhases
 
 Check fixed plan endpoints and the same width at selected construction checkpoints in saved phase order. Each is after demolition with temporary work still standing, independent of view filters. Reports clear, exact blocked origin, or not_proven with the first non-clear phase, unread bodies and the native path result. A grid search that finds no route is not proof of blockage; moved endpoints never count clear. One level only. No continuous intra-phase, terrain, grade or accessibility determination. Requires reads: { all: true }. Read-only.
@@ -4156,6 +4242,174 @@ export default defineScript({
 
 </details>
 
+## building.ffeValues
+
+Checks FF&E values for a furniture type and keys them by the architecture add-on's FF&E parameters: tag, vendor, itemCode, finish, fabric and vendorSize { width, depth, height } (the vendor's stated size, kept apart from the modelled box). Every field is optional; a blank, an unknown field or a size outside 0 to 20 m is refused, never stored. Store the result as the values of a furniture element type: ctx.edit({ type: "create_element_type", typeId, name, forKinds: ["component"], values }), or set_element_values on the type. No prices: those stay out of the model.
+
+```ts
+ffeValues(spec: FfeValuesSpec): Readonly<Record<string, number | string | boolean>>
+```
+
+Topics: FF&E, furniture, vendor, item code, finish, fabric, furniture type, interiors, A-1159
+
+Search phrases: set the vendor and item code on a chair type, store FF&E data on furniture, furniture finish and fabric
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * An FF&E schedule from furniture types.
+ *
+ * Builds two small rooms, an open office and a meeting room, and three
+ * furniture types. Each type carries its FF&E values: tag, vendor, item code,
+ * finish, fabric and the vendor's stated size, which is kept apart from the
+ * modelled box. The meeting table has no item code on purpose, so it is
+ * counted as missing, never filled in. The read gives each item's quantity
+ * and the rooms it stands in, worked out from where each piece stands. A live
+ * schedule prints the same items on sheet A-1161.
+ *
+ * Vendor names and codes are invented and only illustrate the fields. No
+ * prices are stored in the model.
+ *
+ * Run: npm run example -- ffe-schedule
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+// Clear of anything else in the model.
+const X = 720_000, Y = 340_000;
+const at = (x: number, y: number) => ({ x: mm(X + x), y: mm(Y + y) });
+const box = (x0: number, x1: number) => [at(x0, 0), at(x1, 0), at(x1, 5000), at(x0, 5000)];
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Store FF&E values on furniture types and print an FF&E schedule with counts by room." });
+    const level = building.level(ctx, { name: "FF&E sample", elevation: mm(0) });
+    const office = building.space(ctx, { level, number: "FFE-201", name: "Open office", outline: box(0, 7000) });
+    const meeting = building.space(ctx, { level, number: "FFE-202", name: "Meeting", outline: box(7000, 12000) });
+
+    // Illustrative values, invented for the example.
+    const type = (typeId: string, name: string, values: Parameters<typeof building.ffeValues>[0]) =>
+      ctx.edit({ type: "create_element_type", typeId, name, forKinds: ["component"], values: building.ffeValues(values) });
+    type("ffe-chair", "Task chair", { tag: "CH-1", vendor: "Example Seating Co.", itemCode: "TC-200", finish: "Graphite mesh", fabric: "Charcoal knit", vendorSize: { width: units.in(26), depth: units.in(25), height: units.in(40) } });
+    type("ffe-desk", "Workstation desk", { tag: "DK-1", vendor: "Example Office Works", itemCode: "WD-1560", finish: "White laminate", vendorSize: { width: units.in(60), depth: units.in(30), height: units.in(29) } });
+    type("ffe-table", "Meeting table", { tag: "TB-1", vendor: "Example Tables Ltd.", finish: "White oak" });
+
+    const piece = (typeId: string, label: string, x: number, y: number, w: number, d: number, h: number) =>
+      building.furniture(ctx, { level, label, typeId, at: at(x, y), width: mm(w), depth: mm(d), height: mm(h) });
+    for (const x of [1500, 3500, 5500]) {
+      piece("ffe-desk", "Workstation desk", x, 1500, 1500, 750, 740);
+      piece("ffe-chair", "Task chair", x, 2400, 650, 650, 1000);
+    }
+    piece("ffe-table", "Meeting table", 9500, 2500, 2400, 1100, 740);
+    for (const [x, y] of [[8800, 1600], [10200, 1600], [8800, 3400], [10200, 3400]] as const) piece("ffe-chair", "Task chair", x, y, 650, 650, 1000);
+
+    // Only the two sample rooms: a real model would leave rooms out to read every piece.
+    const ffe = building.ffeSchedule(ctx, { rooms: [office, meeting] });
+    ctx.report("FF&E schedule", ffe.rows.map((r) => ({
+      tag: r.tag, item: r.name, vendor: r.vendor, itemCode: r.itemCode, finish: r.finish, quantity: r.quantity,
+      rooms: r.rooms.map((x) => `${x.number} ${x.name} x${x.quantity} (${x.basis})`),
+    })));
+    ctx.report("Blank values, counted by item", ffe.missing);
+
+    const schedule = documents.ffeSchedule(ctx, { name: "FF&E schedule (sample)", rooms: [office, meeting] });
+    const sheet = documents.sheet(ctx, { number: "A-1161", name: "FF&E SCHEDULE (SAMPLE)", discipline: "architecture" });
+    documents.place(ctx, sheet, schedule, { x: mm(200), y: mm(150) });
+    ctx.label("FF&E schedule from furniture types");
+  },
+});
+```
+
+</details>
+
+## building.ffeSchedule
+
+The FF&E schedule of the furniture placed: one row per item (its element type, values and modelled size) with its tag, vendor, item code, finish, fabric, vendor size, quantity, ids and the rooms it stands in, worked out from where each piece stands (basis "inferred"); inNoRoom counts the rest. missing counts the rows with no value for each field: a blank stays blank and is never guessed. rooms narrows it to rooms by space id or number. Read-only; set reads: { all: true }. For the printed schedule use documents.ffeSchedule.
+
+```ts
+ffeSchedule(ctx: ScriptContext, spec?: FfeScheduleSpec): FfeScheduleResult
+```
+
+Topics: FF&E, furniture schedule, furniture count, vendor, item code, finish, rooms, interiors, A-1159
+
+Search phrases: FF&E schedule, furniture schedule with vendor and item code, how many chairs in each room, which furniture has no item code
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * An FF&E schedule from furniture types.
+ *
+ * Builds two small rooms, an open office and a meeting room, and three
+ * furniture types. Each type carries its FF&E values: tag, vendor, item code,
+ * finish, fabric and the vendor's stated size, which is kept apart from the
+ * modelled box. The meeting table has no item code on purpose, so it is
+ * counted as missing, never filled in. The read gives each item's quantity
+ * and the rooms it stands in, worked out from where each piece stands. A live
+ * schedule prints the same items on sheet A-1161.
+ *
+ * Vendor names and codes are invented and only illustrate the fields. No
+ * prices are stored in the model.
+ *
+ * Run: npm run example -- ffe-schedule
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+// Clear of anything else in the model.
+const X = 720_000, Y = 340_000;
+const at = (x: number, y: number) => ({ x: mm(X + x), y: mm(Y + y) });
+const box = (x0: number, x1: number) => [at(x0, 0), at(x1, 0), at(x1, 5000), at(x0, 5000)];
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Store FF&E values on furniture types and print an FF&E schedule with counts by room." });
+    const level = building.level(ctx, { name: "FF&E sample", elevation: mm(0) });
+    const office = building.space(ctx, { level, number: "FFE-201", name: "Open office", outline: box(0, 7000) });
+    const meeting = building.space(ctx, { level, number: "FFE-202", name: "Meeting", outline: box(7000, 12000) });
+
+    // Illustrative values, invented for the example.
+    const type = (typeId: string, name: string, values: Parameters<typeof building.ffeValues>[0]) =>
+      ctx.edit({ type: "create_element_type", typeId, name, forKinds: ["component"], values: building.ffeValues(values) });
+    type("ffe-chair", "Task chair", { tag: "CH-1", vendor: "Example Seating Co.", itemCode: "TC-200", finish: "Graphite mesh", fabric: "Charcoal knit", vendorSize: { width: units.in(26), depth: units.in(25), height: units.in(40) } });
+    type("ffe-desk", "Workstation desk", { tag: "DK-1", vendor: "Example Office Works", itemCode: "WD-1560", finish: "White laminate", vendorSize: { width: units.in(60), depth: units.in(30), height: units.in(29) } });
+    type("ffe-table", "Meeting table", { tag: "TB-1", vendor: "Example Tables Ltd.", finish: "White oak" });
+
+    const piece = (typeId: string, label: string, x: number, y: number, w: number, d: number, h: number) =>
+      building.furniture(ctx, { level, label, typeId, at: at(x, y), width: mm(w), depth: mm(d), height: mm(h) });
+    for (const x of [1500, 3500, 5500]) {
+      piece("ffe-desk", "Workstation desk", x, 1500, 1500, 750, 740);
+      piece("ffe-chair", "Task chair", x, 2400, 650, 650, 1000);
+    }
+    piece("ffe-table", "Meeting table", 9500, 2500, 2400, 1100, 740);
+    for (const [x, y] of [[8800, 1600], [10200, 1600], [8800, 3400], [10200, 3400]] as const) piece("ffe-chair", "Task chair", x, y, 650, 650, 1000);
+
+    // Only the two sample rooms: a real model would leave rooms out to read every piece.
+    const ffe = building.ffeSchedule(ctx, { rooms: [office, meeting] });
+    ctx.report("FF&E schedule", ffe.rows.map((r) => ({
+      tag: r.tag, item: r.name, vendor: r.vendor, itemCode: r.itemCode, finish: r.finish, quantity: r.quantity,
+      rooms: r.rooms.map((x) => `${x.number} ${x.name} x${x.quantity} (${x.basis})`),
+    })));
+    ctx.report("Blank values, counted by item", ffe.missing);
+
+    const schedule = documents.ffeSchedule(ctx, { name: "FF&E schedule (sample)", rooms: [office, meeting] });
+    const sheet = documents.sheet(ctx, { number: "A-1161", name: "FF&E SCHEDULE (SAMPLE)", discipline: "architecture" });
+    documents.place(ctx, sheet, schedule, { x: mm(200), y: mm(150) });
+    ctx.label("FF&E schedule from furniture types");
+  },
+});
+```
+
+</details>
+
 ## building.compartment
 
 Names a fire compartment (a fire area, or a smoke one) and puts the rooms you list in it. Returns the zone's id. It picks no room for you and sets no rating. Make the rooms with building.spaceInWalls so their walls can be checked. Read it back with building.compartmentReport. To change its rooms later, give edit_zone addSpaceIds or removeSpaceIds.
@@ -4282,6 +4536,73 @@ export default defineScript({
 
     const sheet = documents.sheet(ctx, { number: params.sheet, name: "FIRE COMPARTMENTS", discipline: "architecture" });
     documents.placeCalcBlock(ctx, sheet, "architecture.compartments", { x: mm(20), y: mm(20) }, { title: "SAMPLE COMPARTMENTS", options: { ids: ids.join(", "), wallHours: params.wallHours, openingHours: params.doorHours, skipOutside: true } });
+  },
+});
+```
+
+</details>
+
+## building.sunHours
+
+Counts the hours of direct sun a place gets on one day: a point on a level, or a slab, room or outlined zone sampled on a grid. The sun comes from the site's own location, time zone and true north, and it refuses when the site has no location (set it with building.setSiteLocation). Walls, columns, slabs, ceilings and roofs in the model cast shade, and sun through a window counts and is also given on its own. Each place gets its hours, the least and most over an area, and the times it is in the sun. from and to narrow the count, such as 09:00 to 15:00. Clock times are standard time, with no daylight saving. The sun's place is within about half a degree. notCounted says what casts no shade here: trees, ground, neighbours, linked models, furniture and stairs, and a pitched roof is taken as flat. It is a clear day's geometry. For light inside a room under a sky use building.daylight, and for heat use the thermal tools. It is no test against a planning or solar access rule: compare the hours with the rule you have. For a live sheet: documents.placeCalcBlock(ctx, sheet, "architecture.sun_hours", at, { options: { date: "2027-12-21", over: slabId } }). Set reads: { all: true }.
+
+```ts
+sunHours(ctx: ScriptContext, spec: SunHoursSpec): SunHoursResult
+```
+
+Topics: sun hours, direct sun, shadow study, shade, solar access, solar study, terrace, courtyard, overshadowing, sun path, A-1160
+
+Search phrases: how many hours of sun does the terrace get, is this spot in shadow at noon, shadow study, which side of the building is shaded
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Hours of direct sun on a terrace, in summer and winter.
+ *
+ * Builds a 10 m by 5 m terrace and counts the direct sun on it, and at a bench,
+ * on 21 June and 21 December. Then it adds a 3 m wall along the south edge and
+ * counts December again: the low winter sun leaves the bench in shadow all day.
+ * Sheet A-1161 shows the plan beside a live block of the winter count.
+ *
+ * A clear day's geometry: not daylight in a room, not heat, and not a test
+ * against a rule. A blank model gets a sample site first.
+ *
+ * Run: npm run example -- sun-hours
+ */
+import { building, defineScript, documents, units, type SunHoursResult } from "@permitzip/bim-script";
+
+const { mm } = units;
+// Clear of anything else in the model.
+const X = 700_000, Y = 360_000;
+const at = (x: number, y: number) => ({ x: mm(X + x), y: mm(Y + y) });
+const brief = (r: SunHoursResult) => ({ possible: Math.round(r.possibleHours * 10) / 10, places: r.places.map((p) => `${p.name}: ${p.hours.toFixed(1)} h`) });
+
+export default defineScript({
+  kind: "layout",
+  // Anything in the model can cast a shadow.
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Count the direct sun on a terrace in summer and winter, before and after a wall goes up." });
+    if (!building.siteLocation(ctx).location) building.setSiteLocation(ctx, { location: { latitudeDeg: 37.5407, longitudeDeg: -77.436, timeZoneOffsetHours: -5, label: "Sample site" } });
+    const level = building.level(ctx, { name: "Sun sample", elevation: units.m(200) });
+    const terrace = building.floor(ctx, { level, points: [at(0, 0), at(10_000, 0), at(10_000, 5000), at(0, 5000)], thickness: mm(150) });
+    const places = [{ name: "Terrace", over: terrace }, { name: "Bench", at: at(5000, 1500), level, height: mm(450) }];
+    const winter = { date: "2027-12-21", places, grid: mm(500) };
+
+    ctx.report("June, open", brief(building.sunHours(ctx, { ...winter, date: "2027-06-21" })));
+    ctx.report("December, open", brief(building.sunHours(ctx, winter)));
+    building.wall(ctx, { level, from: at(-3000, -75), to: at(13_000, -75), thickness: mm(150), height: mm(3000) });
+    ctx.report("December, with a 3 m wall to the south", brief(building.sunHours(ctx, winter)));
+
+    const plan = documents.planView(ctx, { level, name: "Sun sample terrace", scale: 100, discipline: "architecture", crop: { from: at(-3500, -1500), to: at(13_500, 6000) } });
+    const sheet = documents.sheet(ctx, { number: "A-1161", name: "TERRACE SUN", discipline: "architecture" });
+    documents.place(ctx, sheet, plan, { x: mm(112), y: mm(70) });
+    documents.placeCalcBlock(ctx, sheet, "architecture.sun_hours", { x: mm(212), y: mm(20) }, {
+      title: "TERRACE, 21 DECEMBER", options: { date: "2027-12-21", over: `Terrace = ${terrace}`, gridMm: 500, points: `Bench = ${X + 5000}, ${Y + 1500}, 450`, levelId: level },
+    });
   },
 });
 ```

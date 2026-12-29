@@ -620,6 +620,31 @@ describe("3D mesh export targets (glb, obj, stl)", () => {
     expect(stl.bytes.length).toBe(84 + 50 * stl.row.counts.triangles!);
   });
 
+  it("smooths a dense cap in face order but preserves a reversed face at its hub", () => {
+    const model = buildModel();
+    const count = 128;
+    const positions = new Float32Array((count + 1) * 3);
+    const indices = new Uint32Array(count * 3);
+    positions[2] = 1;
+    for (let i = 0; i < count; i++) {
+      const angle = 2 * Math.PI * i / count;
+      positions.set([100 * Math.cos(angle), 100 * Math.sin(angle), 0], (i + 1) * 3);
+      indices.set([0, i + 1, (i + 1) % count + 1], i * 3);
+    }
+    setPartMeshProvider({
+      get: () => ({ positions, indices, triangleCount: count, bounds: { min: [-100, -100, 0], max: [100, 100, 1] } }),
+      pieces: () => { throw new Error("Unexpected clash read"); },
+    });
+    const normals = () => extractExportScene(model, { kind: "elements", ids: [asElementId("type-rtu")] }, { creaseAngleDeg: 38 }).nodes[0]?.normals;
+    const smooth = normals();
+    expect(smooth?.length).toBe(count * 9);
+    for (let i = 0; i < count; i++) expect(smooth?.[9 * i + 2]).toBeCloseTo(1, 6);
+    indices.set([0, 2, 1]);
+    const sharp = normals();
+    expect(sharp?.[2]).toBeLessThan(-0.99);
+    expect(sharp?.[11]).toBeGreaterThan(0.99);
+  });
+
   it("exports a Manifold-3D modeled part at full fine detail to GLB, OBJ, and STL and round-trips through bim-geometry readers", async () => {
     setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
     const model = buildModel();

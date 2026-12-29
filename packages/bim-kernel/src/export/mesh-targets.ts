@@ -3,7 +3,8 @@ import type { MeshArtifactManifest } from "./mesh-manifest";
 import { extractExportScene, type CollectedExportMeshScene, type ExportDetail, type ExportMeshOptions, type ExportMeshScene, type ExportUnit } from "./mesh-scene";
 import { writeGlb, writeObj, writeStl } from "./mesh-writers";
 import { USDZ_COORDINATES, USDZ_TRIAL_BYTES, usdzScale, writeUsdz, type UsdzScaleDenominator } from "./mesh-usdz";
-import { registerBuiltinExportTarget, type ExportScope, type ExportTargetDef, type ExportTargetInput, type ExportTargetOutput } from "./target-point";
+import { isLiveElement } from "../store";
+import { ExportTargetError, registerBuiltinExportTarget, type ExportScope, type ExportTargetDef, type ExportTargetInput, type ExportTargetOutput } from "./target-point";
 import type { ModelState } from "../types";
 
 /**
@@ -94,12 +95,21 @@ function countsFor(scene: ExportMeshScene): Readonly<Record<string, number>> {
   };
 }
 
+/** Check against the full proposed revision, never a script's limited slice.
+ * Keep partial selections: the manifest names exclusions alongside the geometry. */
+function checkMeshSelection({ model, scope }: Pick<ExportTargetInput, "model" | "scope">): void {
+  if (scope.kind === "elements" && !scope.ids.some((id) => isLiveElement(model.elements[id]))) {
+    throw new ExportTargetError("None of the selected elements were found. Check the element IDs, part marks or type names. Nothing was written.");
+  }
+}
+
 export const GLB_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
   id: "glb",
   label: "glTF Binary (GLB)",
   extension: ".glb",
   mediaType: "model/gltf-binary",
   scopes: ["model", "level", "elements"],
+  checkSelection: checkMeshSelection,
   write: (input) => {
     const opts = parseMeshOptions(input.options);
     const scene = extractExportScene(input.model, input.scope, { ...opts, separatePartMaterials: true, float32Unit: GLB_COORDINATES.unit });
@@ -122,6 +132,7 @@ export const OBJ_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
   extension: ".obj",
   mediaType: "model/obj",
   scopes: ["model", "level", "elements"],
+  checkSelection: checkMeshSelection,
   write: (input) => {
     const opts = parseMeshOptions(input.options);
     const scene = extractExportScene(input.model, input.scope, { ...opts, doublePrecision: true });
@@ -145,6 +156,7 @@ export const STL_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
   extension: ".stl",
   mediaType: "model/stl",
   scopes: ["model", "level", "elements"],
+  checkSelection: checkMeshSelection,
   write: (input) => {
     const opts = parseMeshOptions(input.options);
     const scene = extractExportScene(input.model, input.scope, { ...opts, float32Unit: opts.unit ?? STL_COORDINATES.unit });
@@ -175,6 +187,7 @@ export const USDZ_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
   extension: ".usdz",
   mediaType: "model/vnd.usdz+zip",
   scopes: ["model", "level", "elements"],
+  checkSelection: checkMeshSelection,
   write: (input) => {
     const raw = input.options;
     if (raw?.centerAtOrigin === false || raw?.originShiftMm !== undefined ||

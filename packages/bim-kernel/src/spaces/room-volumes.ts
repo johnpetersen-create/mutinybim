@@ -2,9 +2,9 @@
 import { elementLevel, surfaceFaceKinds } from "../surfaces/faces";
 import { structureAboveAt } from "../surfaces/surfaces-at";
 import { nextStoryLevel } from "../routing/levels-across";
-import { elementsOfKind, recordsOfKinds } from "../store";
+import { isLiveElement, elementsOfKind, recordsOfKinds } from "../store";
 import type { BimElement, ElementId, Level, Room, Vec2 } from "../types";
-import { roomBody } from "./room-body";
+import { roomBody, roomFloorPlacement } from "./room-body";
 import { boxOf, containsPoint, outlineAreaMm2, spaceOutlines, type Box } from "./space-geometry";
 import type { Space } from "./types";
 
@@ -41,6 +41,34 @@ export function levelOfRoom(elements: Elements, el: Roomlike): Level | null {
   const own = el.kind === "space" ? (el.levelId ?? (el.bounds.kind === "bounded" ? el.bounds.levelId : undefined)) : undefined;
   const level = own ? elements[own] : undefined;
   return level?.kind === "level" ? level : elementLevel(elements, el);
+}
+
+/** Resolve each contributing floor separately. A missing room or level leaves the whole result unknown. */
+export function roomFloorRegions(elements: Elements, target: Roomlike): readonly {
+  readonly outline: readonly Vec2[];
+  readonly holes: readonly (readonly Vec2[])[];
+  readonly floorMm: number;
+}[] | null {
+  const sources: Roomlike[] = [];
+  if (target.kind === "space" && target.bounds.kind === "rooms") {
+    for (const id of new Set(target.bounds.roomIds)) {
+      const room = elements[id];
+      if (room?.kind !== "room" || !isLiveElement(room)) return null;
+      sources.push(room);
+    }
+  } else sources.push(target);
+  const floors = [];
+  for (const source of sources) {
+    const level = levelOfRoom(elements, source);
+    if (!level || !isLiveElement(level) || !Number.isFinite(level.elevationMm)) return null;
+    if (source.kind === "room") {
+      floors.push({ outline: source.outline, holes: roomFloorPlacement(source)?.holes ?? [],
+        floorMm: level.elevationMm + roomBody(source).floorOffsetMm });
+    } else {
+      for (const outline of spaceOutlines(elements, source)) floors.push({ outline, holes: [], floorMm: level.elevationMm });
+    }
+  }
+  return floors;
 }
 
 /** From a space's floor to its top, mm: the height it states, else to the storey over it. `levels` are the model's. */

@@ -355,17 +355,19 @@ interface Recovery {
 
 /**
  * In the copy each failed value is NaN, and its part's ports have no flow or size. The drawing then gives no flow at all: the
- * pipes store sums that may rest on a failed one.
+ * pipes store sums that may rest on a failed one. `reached` holds the units the pipes led to, whose types may have no ports.
  */
-function withoutFailedValues(model: Elements): Recovery {
+function withoutFailedValues(model: Elements, reached: ReadonlySet<ElementId>): Recovery {
   const elements = draftElements(model);
   const types = new Map<ElementId, ElementId>();
   const failures = new Map<ElementId, number>();
   // A controller is drawn for its link alone.
   const linked = new Set([...elementsOfKind(model, "service_link")].flatMap((link) => [link.source, ...link.members].map((end) => end.elementId)));
+  // A part can name a type that is missing, and must not find a copy under that name.
+  const named = new Set([...elementsOfKind(model, "part")].map((part) => part.typeId));
   for (const part of elementsOfKind(model, "part")) {
     const def = partDefOf(model, part);
-    if (!def || !(linked.has(part.id) || def.sections?.length || def.connectors.some((c) => c.domain === "pipe"))) continue;
+    if (!def || !(linked.has(part.id) || reached.has(part.id) || def.sections?.length || def.connectors.some((c) => c.domain === "pipe"))) continue;
     const failed = new Set([...def.typeParams, ...def.instanceParams].filter((p) => p.formula && !worksOut(() => paramValue(def, part.values, p.name))).map((p) => p.name));
     const kept = { ...def, typeParams: def.typeParams.filter((p) => !failed.has(p.name)), instanceParams: def.instanceParams.filter((p) => !failed.has(p.name)) };
     const values = { ...part.values, ...Object.fromEntries([...failed].map((name) => [name, NaN])) };
@@ -376,7 +378,7 @@ function withoutFailedValues(model: Elements): Recovery {
     failures.set(part.id, failed.size + (portsWorkOut ? 0 : 1));
     // A type of its own, because a formula can fail for one part and not for another of the same type.
     let typeId = asElementId(`${part.typeId}:${part.id}`);
-    while (elements[typeId]) typeId = asElementId(`${typeId}+`);
+    while (elements[typeId] || named.has(typeId)) typeId = asElementId(`${typeId}+`);
     const definition: PartTypeDefinition = {
       ...kept,
       connectors: def.connectors.map(({ flow: _flow, ...c }) => ({ ...c, position: [0, 0, 0], width: 0, height: 0, diameter: 0, voltage: 0, motorHp: 0 })),
@@ -612,19 +614,28 @@ function discoverRoutedHydronicEdges(
  * modular hydronic equipment parts, and mechanical `ServiceLink`s.
  */
 export function hydronicSchematicGraph(elements: Elements, hints: DiagramHints = {}, context: DiagramBuildContext = { units: "imperial" }): DiagramGraph {
+  const reads = new Set<ElementId>();
   try {
-    return buildGraph(elements, hints, context);
+    return buildGraph(elements, hints, context, reads);
   } catch (err) {
     if (!(err instanceof FormulaError)) throw err;
-    const recovery = withoutFailedValues(elements);
-    return buildGraph(recovery.elements, hints, context, recovery);
+  }
+  // A build stops at the first failed formula, so the next one can reach another unit that needs the same.
+  for (;;) {
+    const known = reads.size;
+    const recovery = withoutFailedValues(elements, reads);
+    try {
+      return buildGraph(recovery.elements, hints, context, reads, recovery);
+    } catch (err) {
+      if (!(err instanceof FormulaError) || reads.size === known) throw err;
+    }
   }
 }
 
-function buildGraph(elements: Elements, hints: DiagramHints, context: DiagramBuildContext, recovery?: Recovery): DiagramGraph {
+function buildGraph(elements: Elements, hints: DiagramHints, context: DiagramBuildContext, reads: Set<ElementId>, recovery?: Recovery): DiagramGraph {
   const hidden = new Set<string>(hints.hidden ?? []);
   const showControls = hints.showControls !== false;
-  const reads = new Set<ElementId>([...(recovery?.types ?? [])].flat());
+  for (const id of [...(recovery?.types ?? [])].flat()) reads.add(id);
   const warnings: DiagramGraph["warnings"][number][] = [];
   const edges: DiagramLinkEdge[] = [];
   const partIds = new Set<ElementId>();
@@ -675,14 +686,12 @@ function buildGraph(elements: Elements, hints: DiagramHints, context: DiagramBui
     reads.add(sys.id);
     for (const pId of disc.partIds) {
       if (!hidden.has(pId)) partIds.add(pId);
-      else {
-        // The hidden branch still contributes to its visible header.
-        const part = elements[pId];
-        if (part?.kind !== "part") continue;
-        const def = partDefOf(elements, part);
-        reads.add(recovery?.types.get(pId) ?? part.typeId);
-        if (def) unitFlowGpm(def, part);
-      }
+      // A unit left off the drawing, also as a control, still contributes to its visible header.
+      const part = elements[pId];
+      if (part?.kind !== "part") continue;
+      const def = partDefOf(elements, part);
+      reads.add(recovery?.types.get(pId) ?? part.typeId);
+      if (def) unitFlowGpm(def, part);
     }
     const inlets = new Map<RunGraphNode, RoutedHydronicEdge>();
     disc.edges.forEach((re, idx) => {

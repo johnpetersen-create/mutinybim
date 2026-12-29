@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+import { supportAnchorPoints } from "../anchor-points";
 import { levelOf } from "../fields/providers/level-room";
 import { openingBottomOffsetMm } from "../hosting/voids";
 import { wallBaseAtMm } from "../placement/wall-span";
 import { SITE_ID, modelToShared, sharedToModel, siteOf, type SiteFrame, type SiteLinearUnit, type SitePoint } from "../site";
-import type { BimElement, ModelState, Vec2 } from "../types";
+import { isPlaced } from "../placement/types";
+import { partBaseMm } from "../spatial";
+import { DEFAULT_SETTINGS, type BimElement, type ModelState, type Revision, type Vec2 } from "../types";
 import { gridArcMeetings, gridCurveOf } from "./grid-curve";
 import { elementsOfKind } from "../store";
 
@@ -11,8 +14,9 @@ import { elementsOfKind } from "../store";
  * Layout points: named points a field crew stakes out with a total station or
  * a robotic layout tool, written as a point file in the site's survey system.
  *
- * Any reader can make the points (grid intersections, wall corners and wall
- * sleeves here; ceiling anchors and drill points from another reader) as
+ * Any reader can make the points (grid intersections, wall corners, wall
+ * sleeves and part insertion points here, and the ceiling anchor drill points
+ * of `supportAnchorPoints`; other readers hand their own) as
  * `LayoutPoint`s in model millimetres. One writer turns them into site
  * coordinates with the model's saved survey basis, and refuses without one.
  * It never guesses coordinates.
@@ -23,7 +27,7 @@ import { elementsOfKind } from "../store";
  * saved CRS linear unit. Elevations are not scaled.
  */
 
-/** One point to stake: a name the crew reads, a code (`grid`, `wall`, `sleeve`, `anchor`...) and its model position, mm. */
+/** One point to stake: a name the crew reads, a code (`grid`, `wall`, `sleeve`, `part`, `anchor`...) and its model position, mm. */
 export interface LayoutPoint {
   readonly name: string;
   readonly code: string;
@@ -33,7 +37,7 @@ export interface LayoutPoint {
 }
 
 /** The codes the readers here give. Any short code is accepted from other readers. */
-export const LAYOUT_POINT_CODES = ["grid", "wall", "sleeve", "anchor"] as const;
+export const LAYOUT_POINT_CODES = ["grid", "wall", "sleeve", "part", "anchor"] as const;
 
 /** At most this many points in one file. */
 export const MAX_LAYOUT_POINTS = 5000;
@@ -146,7 +150,7 @@ export function layoutPointProblems(points: readonly LayoutPoint[]): string[] {
   for (const [i, p] of points.entries()) {
     const at = `Point ${i + 1}${typeof p?.name === "string" ? ` (${JSON.stringify(p.name)})` : ""}`;
     if (!p || typeof p.name !== "string" || !NAME_RE.test(p.name.trim())) out.push(`${at} needs a name of 1 to 40 characters without commas, quotes or line breaks.`);
-    if (!p || typeof p.code !== "string" || !CODE_RE.test(p.code)) out.push(`${at} needs a code of 1 to 16 letters, digits, - or _ (grid, wall, sleeve, anchor).`);
+    if (!p || typeof p.code !== "string" || !CODE_RE.test(p.code)) out.push(`${at} needs a code of 1 to 16 letters, digits, - or _ (grid, wall, sleeve, part, anchor).`);
     if (!p || ![p.x, p.y, p.z].every((v) => typeof v === "number" && Number.isFinite(v))) out.push(`${at} needs a finite x, y and z in model millimetres.`);
     const key = typeof p?.name === "string" ? p.name.trim() : "";
     if (key && seen.has(key)) out.push(`${at}: the name is used twice. A crew stakes a point by its name, so each must be unique.`);
@@ -165,6 +169,17 @@ export interface LayoutPointSelection {
   readonly wallCorners?: readonly string[];
   /** The centre of every plain opening (a sleeve or cored hole) in a wall on the level, named by its mark or id. */
   readonly sleeves?: boolean;
+  /** The insertion point of each named placed part on the level (its position at the level plus its offset), named by its mark or id. */
+  readonly parts?: readonly string[];
+  /**
+   * Ceiling anchor drill points (`supportAnchorPoints`): `true` for every
+   * support on the level that declares the run it carries, or the support ids
+   * to take. Each hole is named `<support mark or id>-A<n>`, numbered per
+   * support as sheet E-105 rings them, at the drill elevation. A rod with
+   * nothing above it, or a hole inside a slab opening, is listed in `skipped`
+   * and never written.
+   */
+  readonly anchors?: true | readonly string[];
 }
 
 /** The model elements defining a point, for live schedule selection. */
@@ -203,7 +218,12 @@ function gridPairName(a: string, b: string): string {
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
-/** The layout points a selection names, in a stable order: grid intersections, then wall corners, then sleeves. */
+/** The model the anchor read takes, from the elements (it looks at nothing else, as on sheet E-105). */
+function anchorModelOf(model: Pick<ModelState, "elements">): ModelState {
+  return { modelId: "layout-points", revision: 0 as Revision, elements: model.elements, connections: [], settings: DEFAULT_SETTINGS };
+}
+
+/** The layout points a selection names, in a stable order: grid intersections, wall corners, sleeves, parts, then anchors. */
 export function readLayoutPoints(model: Pick<ModelState, "elements">, sel: LayoutPointSelection): LayoutPointsRead {
   const elements = model.elements;
   const level = elements[sel.levelId];
@@ -266,6 +286,42 @@ export function readLayoutPoints(model: Pick<ModelState, "elements">, sel: Layou
       points.push({ sourceIds: [o.id], name: o.mark?.trim() || o.id, code: "sleeve", x: r3(o.position.x), y: r3(o.position.y), z: r3(elevation + bottom + o.height / 2) });
     }
     if (sleeves.length === 0) skipped.push(`No wall on ${level.name} has a plain opening (sleeve).`);
+  }
+
+  for (const id of sel.parts ?? []) {
+    const part = elements[id];
+    if (!live(part) || part.kind !== "part") {
+      skipped.push(`${id} is not a part.`);
+      continue;
+    }
+    if (!isPlaced(part)) {
+      skipped.push(`Part ${part.mark || id} is not placed yet.`);
+      continue;
+    }
+    if (part.levelId !== sel.levelId) {
+      skipped.push(`Part ${part.mark || id} is not on ${level.name}.`);
+      continue;
+    }
+    points.push({ sourceIds: [id], name: part.mark?.trim() || id, code: "part", x: r3(part.position.x), y: r3(part.position.y), z: r3(partBaseMm(model, part)) });
+  }
+
+  if (sel.anchors) {
+    const asked = sel.anchors === true ? undefined : sel.anchors;
+    const set = supportAnchorPoints(anchorModelOf(model), { levelIds: [sel.levelId], ...(asked ? { supportIds: asked } : {}) });
+    const perSupport = new Map<string, number>();
+    for (const p of set.points) {
+      const n = (perSupport.get(p.supportId) ?? 0) + 1;
+      perSupport.set(p.supportId, n);
+      const name = `${p.mark.trim() || p.supportId}-A${n}`;
+      if (p.openingDistanceMm === 0 && p.beamId === null) {
+        skipped.push(`Anchor ${name} is inside an opening in ${p.hostSlabId}: nothing to drill into, so it is not in the file.`);
+        continue;
+      }
+      points.push({ sourceIds: [p.supportId, ...(p.beamId ? [p.beamId] : [p.hostSlabId])], name, code: "anchor", x: p.at.x, y: p.at.y, z: p.at.z });
+    }
+    for (const u of set.unhosted) skipped.push(`Anchor ${u.id} of ${u.mark || u.supportId}: ${u.reason} It is not in the file.`);
+    for (const s of set.skipped) skipped.push(s.reason);
+    if (asked === undefined && set.points.length === 0 && set.unhosted.length === 0) skipped.push(`No support on ${level.name} declares the run it carries, so there are no anchor points.`);
   }
   return { points, skipped };
 }

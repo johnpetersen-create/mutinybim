@@ -1,7 +1,8 @@
 'use client'
 
 import type { ReactNode } from 'react'
-import type { BranchRef } from '@permitzip/bim-kernel'
+import { branchCreator, type BranchRef } from '@permitzip/bim-kernel'
+import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
 import { Badge } from '@permitzip/bim-ui'
 import CheckIcon from 'lucide-react/icons/check'
 import ChevronDownIcon from 'lucide-react/icons/chevron-down'
@@ -41,6 +42,7 @@ export interface BranchPickerProps {
   readonly current: BranchRef | null
   /** Actions for the current standalone branch, above the list of destinations. */
   readonly currentActions?: ReactNode
+  readonly creatorNames?: ReadonlyMap<string, string>
   readonly state: BranchListState
   /** Open a branch, or Main (null). */
   readonly onOpen: (branch: BranchRef | null) => void
@@ -87,18 +89,33 @@ function BranchStatusBadge({ words }: { readonly words: string | null }) {
 }
 
 /**
- * Building Model › header › Branch: Main ▾. Main first, then every open
- * branch (a branch whose merge waits for approval says so, with a way to the
+ * Building Model › header › Branch: Main ▾. Main first, then my open branches and
+ * everyone else's (a pending merge has a link to the
  * proposal), then merged and closed branches with their state: a branch
  * never leaves the list without saying why. Loading, error with Retry and
  * "No branches yet" are shown in the menu. A server without branches shows
  * nothing (`unavailable`).
  */
-export function BranchPicker({ current, currentActions, state, onOpen, onNewBranch, onApprovals, manager = null, onRetry, cantStartReason, proposals, onReviewProposal, onOpenChange }: BranchPickerProps) {
+export function BranchPicker({ current, currentActions, creatorNames, state, onOpen, onNewBranch, onApprovals, manager = null, onRetry, cantStartReason, proposals, onReviewProposal, onOpenChange }: BranchPickerProps) {
+  const viewerId = useOptionalEditorHost()?.identity.userId
   if (state.status === 'unavailable') return null
-  const others = state.status === 'ready' ? state.branches.filter((b) => !currentActions || b.modelId !== current?.modelId) : []
-  const open = others.filter(isOpenBranch)
-  const ended = others.filter((b) => !isOpenBranch(b))
+  const branches = state.status === 'ready' ? state.branches : []
+  const mine: BranchRef[] = []
+  const others: BranchRef[] = []
+  const ended: BranchRef[] = []
+  for (const branch of branches) {
+    if (currentActions && branch.modelId === current?.modelId) continue
+    if (!isOpenBranch(branch)) ended.push(branch)
+    else if (branchCreator(branch, viewerId).mine) mine.push(branch)
+    else others.push(branch)
+  }
+  const creator = (branch: BranchRef) => {
+    const { personId, assistant, mine } = branchCreator(branch, viewerId)
+    const name = creatorNames?.get(personId)
+    const label = mine ? (assistant ? 'Your assistant' : 'You')
+      : assistant ? (name ? `Assistant for ${name}` : 'Assistant') : name
+    return label && <bdi className="shrink-0 max-w-[45%] truncate text-xs font-normal text-muted-foreground" title={label}>{label}</bdi>
+  }
   const currentProposal = current && isOpenBranch(current) ? proposals?.get(current.branchId) : undefined
   const progress = current && isOpenBranch(current) ? branchStatusWords(current, currentProposal) : null
   const rule = current === null || isOpenBranch(current) ? approvalRuleWords(state, current !== null) : null
@@ -108,9 +125,12 @@ export function BranchPicker({ current, currentActions, state, onOpen, onNewBran
       <DropdownMenuGroup key={b.modelId}>
         <DropdownMenuItem onSelect={() => onOpen(b)} data-testid="branch-row" data-branch-state={b.state} data-proposal={proposal && (proposal.review ?? 'pending')}>
           {current?.modelId === b.modelId ? <CheckIcon aria-hidden /> : <span aria-hidden className="size-4 shrink-0" />}
-          <span className="flex min-w-0 flex-col gap-0.5">
-            <span className="truncate">{b.name}</span>
-            <span className="text-xs text-muted-foreground" data-testid="branch-parent-label">{branchRevisionLabel(b, parentNameOf(b, state.status === 'ready' ? state.branches : []))}</span>
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="flex items-baseline justify-between gap-2">
+              <span className="truncate" title={b.name}>{b.name}</span>
+              {creator(b)}
+            </span>
+            <span className="text-xs text-muted-foreground" data-testid="branch-parent-label">{branchRevisionLabel(b, parentNameOf(b, branches))}</span>
             <BranchStatusBadge words={branchStatusWords(b, proposal)} />
           </span>
         </DropdownMenuItem>
@@ -136,7 +156,7 @@ export function BranchPicker({ current, currentActions, state, onOpen, onNewBran
         {current && currentActions ? (
           <>
             <DropdownMenuLabel className="break-words">
-              {current.name}
+              <span className="flex items-baseline justify-between gap-2"><span className="min-w-0">{current.name}</span>{creator(current)}</span>
               <span className="block text-xs font-normal text-muted-foreground">{branchRevisionLabel(current)}</span>
               <span className="block text-xs font-normal text-muted-foreground">Changes here leave Main untouched.</span>
               <span className="mt-1 block font-normal"><BranchStatusBadge words={branchStatusWords(current, currentProposal)} /></span>
@@ -167,7 +187,7 @@ export function BranchPicker({ current, currentActions, state, onOpen, onNewBran
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuLabel className="flex items-center gap-2">
-          {currentActions ? 'Other branches' : 'Branches'}
+          {mine.length ? 'My branches' : currentActions ? 'Other branches' : 'Branches'}
           {state.status === 'ready' && state.refreshing ? (
             <span role="status" className="flex items-center gap-1 text-xs font-normal text-muted-foreground" data-testid="branch-list-refreshing">
               <Spinner aria-hidden className="size-3" /> Refreshing…
@@ -189,10 +209,17 @@ export function BranchPicker({ current, currentActions, state, onOpen, onNewBran
             </Button>
           </div>
         ) : null}
-        {state.status === 'ready' && open.length === 0 ? (
+        {state.status === 'ready' && mine.length === 0 && others.length === 0 ? (
           <div className="px-2 py-1.5 text-sm text-muted-foreground">{currentActions ? 'No other open branches' : ended.length > 0 ? 'No open branches' : 'No branches yet'}</div>
         ) : null}
-        {open.map(row)}
+        {mine.map(row)}
+        {mine.length > 0 && others.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel>Other branches</DropdownMenuLabel>
+          </>
+        )}
+        {others.map(row)}
         {ended.length > 0 ? (
           <>
             <DropdownMenuSeparator />

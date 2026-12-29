@@ -1,6 +1,7 @@
 import type { ModelState } from "@permitzip/bim-kernel";
 import type { UnitCode } from "@permitzip/bim-units";
 import type { z } from "zod";
+import type { CalcReferenceCase } from "./reference-cases";
 import type { Unit } from "./units";
 
 /**
@@ -130,6 +131,12 @@ export interface CalcPlugin<S extends z.ZodType, D> {
   readonly input: S;
   /** A worked input an agent can copy (the raw form, before defaults). */
   readonly example: z.input<S>;
+  /**
+   * Cases that check this calc against a value worked out some other way: a
+   * published worked example, a hand calculation or another program. Each
+   * names its source; one without is refused when the calc is defined.
+   */
+  readonly references?: readonly CalcReferenceCase[];
   run(input: z.output<S>, ctx: CalcContext): CalcOutput<D>;
 }
 

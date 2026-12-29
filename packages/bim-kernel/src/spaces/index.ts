@@ -27,7 +27,7 @@ export * from "./outdoor-air-reader";
 export * from "./detect";
 export * from "./room-body";
 export { OpenEdgeReader, type OpenEdge } from "./open-edges";
-export { RoomVolumeReader, spaceExtentMm, type RoomVolume } from "./room-volumes";
+export { RoomVolumeReader, levelOfRoom, roomFloorRegions, spaceExtentMm, type RoomVolume } from "./room-volumes";
 export { spaceCommandSchema, spaceIdForRoom, type SpaceDesignCommand } from "./space-commands";
 export { ceilingIdForSpace, makeCeilingFromHeightRefusal } from "./space-commands";
 export { boundingElementWords, noRoomWords, previewRoomFromWalls, type RoomFromWallsPreview } from "./boundaries/preview";

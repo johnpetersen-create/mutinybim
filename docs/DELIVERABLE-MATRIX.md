@@ -1,6 +1,6 @@
 # Declared deliverables by phase and discipline
 
-Use `documents.deliverableMatrix(ctx, template, evidence)` to inspect what a phase and discipline are expected to hand over. In Showcase, open General sheet **G-902, Permit deliverable checklist**. Run `npm run example -- deliverable-matrix` or fetch `bim_script_reference({ example: "deliverable-matrix" })` to try the synthetic matrix. The example optionally creates a display sheet. The matrix itself does not edit the model, issue a file, or approve any package.
+Use `documents.deliverableMatrix(ctx, template, evidence)` to inspect what a phase and discipline are expected to hand over. In Showcase, open General sheet **G-902, Campus BEP deliverable matrix**. Run `npm run example -- deliverable-matrix` or fetch `bim_script_reference({ example: "deliverable-matrix" })` to try the synthetic matrix. The example optionally creates a display sheet. The matrix itself does not edit the model, issue a file, or approve any package.
 
 A versioned template contains rules with phase IDs, discipline IDs, and deliverable requirements. Each rule expands across its listed phases and disciplines. Use the same stable IDs across projects when a template is reused. Each requirement names its own kind, label, and required standing. Duplicate generated rows fail rather than choosing an implicit precedence rule.
 
@@ -21,3 +21,19 @@ A host can use `buildHostedDeliverableMatrix` after admitting the viewer and loa
 This adapter is a read operation. It does not record an approval or revocation, issue a file, or add a permission. A host that already resolves verified approval standing may continue using the existing `buildDeliverableMatrix` callback directly.
 
 Only rows that still need action appear in `outstanding`. Choose a required standing per rule rather than treating every received item as if it needed a signature. The matrix is a review aid and does not replace existing issue preflight, sharing rules, or the user's approval step.
+
+## Who is reviewing each deliverable
+
+`documents.reviewAssignments(ctx, { template, assignments, deliveries, evidence })` adds named reviewers on top of the same matrix. An assignment names one declared row, the reviewing organisation, a role, one person by account id and the date assigned. `evidence.arrivals` record when a revision of the file reached that person. `evidence.responses` record a dated answer (accepted, changes-requested or declined) against one arrival.
+
+| State | Meaning |
+| --- | --- |
+| Not required | The row is waived. |
+| Awaiting file | The matrix has no current file, or the current revision has not reached the reviewer. |
+| Awaiting response | The current revision arrived and no counted answer has been given. |
+| Accepted, changes requested, declined | The latest counted answer about the current revision. |
+| Unresolved | Two different answers were given on the same latest day. Neither is picked. |
+
+Sending the same pinned revision again leaves its answer in force. The latest arrival is shown and earlier deliveries remain in `history` as `repeat-delivery`, so the arrival behind an answer can always be found. If the latest day's answers agree, the first by id sets the state and the others remain in history as `same-day-answer`. When they disagree, all of that day's answers appear in `conflicting`.
+
+When the matrix holds a new revision, the reviewer stays and the earlier arrival and answer move to `history` with the reason `earlier-revision`. An answer from before the assignment or before its arrival, or from anyone but the named person, is listed in history but not counted. A response can name a `delegationRef`, but this read does not check delegations, so it is listed as `delegate-not-checked`. Run `npm run example -- review-assignments` to try it. G-902 shows a reviewer whose acceptance of R1 is in history while R2 waits for an answer. The read sends nothing and is not a signature or approval to issue.

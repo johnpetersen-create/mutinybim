@@ -354,7 +354,7 @@ function mergeHandler(input: {
       const canEdit = principal.lineage ? (principal.lineage.rights.get(input.parentLineageId)?.has("edit") ?? false) : conn?.canWrite === true;
       return conn ? { userId: conn.userId, token: conn.token, canEdit } : null;
     },
-    lander: (actor) => {
+    lander: (actor, managerRequired) => {
       // One lander per apply: its parts share one session, so later parts don't read earlier ones as someone else's change.
       let onMain: MainLander | null = null;
       return {
@@ -362,7 +362,7 @@ function mergeHandler(input: {
           if (!onMain) {
             try {
               const main = await runtimeFor(input.parentModelId);
-              onMain = sequencerLander({ sequencer: main.runtime.sequencer, actor, branchModelId: input.modelId });
+              onMain = sequencerLander({ sequencer: main.runtime.sequencer, actor, managerRequired, branchModelId: input.modelId });
             } catch (err) {
               if (err instanceof LeaseHeldError) return { ok: false, message: "Main is open on another model server right now, so this part didn't land. Try Merge approved parts again in a moment." };
               console.error("[bim-authority] opening Main to land a merge failed", { branch: input.modelId, err });
@@ -470,7 +470,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
         return closed && branchChanged(closed);
       });
     },
-    land: async ({ target, source, actor, plan, sourceRevision, targetHead, label, recheck }) => {
+    land: async ({ target, source, actor, managerRequired, plan, sourceRevision, targetHead, label, recheck }) => {
       let opened;
       try {
         opened = await runtimeFor(target.modelId);
@@ -479,7 +479,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
         console.error("[bim-authority] opening a branch to merge into it failed", { target: target.modelId, source: source.modelId, err });
         return { ok: false, message: STORAGE_UNAVAILABLE };
       }
-      return sequencerLander({ sequencer: opened.runtime.sequencer, actor, branchModelId: source.modelId, sourceFork: source, recheck }).land({
+      return sequencerLander({ sequencer: opened.runtime.sequencer, actor, managerRequired, branchModelId: source.modelId, sourceFork: source, recheck }).land({
         writes: plan.writes,
         add: plan.addConnections,
         remove: plan.removeConnections,
@@ -644,7 +644,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
             }
             return opened.runtime.sequencer.upgradePolicy();
           },
-          lander: async (targetLineageId: string, actor: Actor, fromLineageId: string) => {
+          lander: async (targetLineageId, actor, fromLineageId, managerRequired) => {
             const rows = await pgLineages.rows(baseModelId);
             const target = rows.find((r) => r.lineage.id === targetLineageId);
             const from = rows.find((r) => r.lineage.id === fromLineageId);
@@ -657,7 +657,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
               console.error("[bim-authority] opening a copy to accept records back failed", { baseModelId, targetLineageId, err });
               throw new LineageError(STORAGE_UNAVAILABLE);
             }
-            return sequencerLander({ sequencer: opened.runtime.sequencer, actor, branchModelId: lineageModelId(baseModelId, from.lineage) });
+            return sequencerLander({ sequencer: opened.runtime.sequencer, actor, managerRequired, branchModelId: lineageModelId(baseModelId, from.lineage) });
           },
         }
       : {}),

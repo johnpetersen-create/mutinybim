@@ -10,6 +10,7 @@ import { asElementId, type BimElement, type ElementId, type ModelState, type Vec
 import { MIN_WALL_MM } from "../validate";
 import { carryJoinedEndsOfReshapeCommand } from "./carry";
 import { checkHostedMotion, lineNameOf, openingNameOf } from "./hosted-openings";
+import { keepRecessesInPlace } from "./keep-recesses";
 import { rebaseWallMounts } from "./wall-mounts";
 import { lineJoinRow } from "./contract";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
@@ -61,6 +62,7 @@ export function executeLineEndCommand(reader: TrackedReader, working: Record<str
   const next = command.end === "start" ? { start: to, end: line.end } : { start: line.start, end: to };
   const reshaped = row.withLine(el, { ...line, ...next }, working);
   working[el.id] = reshaped;
+  keepRecessesInPlace(model.elements, working, [el.id], undefined, el.id);
   const touched = new Set<ElementId>([el.id]);
   const authored: AuthoredWrite[] = [];
   const after = row.line(reshaped, working) ?? { ...line, ...next };

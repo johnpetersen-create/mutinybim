@@ -34,8 +34,11 @@ pull requests.
 - triage issues and security reports;
 - close, lock or remove issues, discussions and pull requests at their discretion.
 
-At launch the maintainers are PermitZIP's MutinyBIM team. The current list is
-in [`.github/CODEOWNERS`](.github/CODEOWNERS).
+The PR workflow reads the maintainer list from
+[`.github/pr-governance.json`](.github/pr-governance.json). GitHub uses
+[`.github/CODEOWNERS`](.github/CODEOWNERS) on the target branch for required
+reviews. Keep the repository-wide maintainers on the default rule and every
+scoped rule because GitHub uses the last matching rule for each path.
 
 **Discipline leads.** Licensed or experienced professionals who co-own an
 add-on with the maintainers, for example a structural lead for
@@ -56,8 +59,8 @@ scoped non-engine folder in [`.github/CODEOWNERS`](.github/CODEOWNERS) (today
 - peer-review and merge pull requests scoped strictly to their owned folder
   once CI passes (self-approval is blocked by GitHub);
 - any pull request that also touches `packages/`, `services/`, `apps/`,
-  `.github/`, or root manifests still requires maintainer approval under
-  `* @keneek`.
+  `.github/`, or root manifests still requires approval by one of the repository-wide
+  maintainers.
 
 ## How decisions are made
 
@@ -84,8 +87,8 @@ There is no fixed quota. We look for people who have, over several months:
 - for a discipline lead, shown professional judgment in that trade.
 
 Any maintainer may nominate someone in a private maintainer discussion. The
-existing maintainers decide. New maintainers and leads are added to
-CODEOWNERS in a pull request.
+existing maintainers decide. Update CODEOWNERS in a pull request. For a
+maintainer change, update the maintainer list in the same pull request.
 
 Maintainers who step away move to emeritus status. They can return by asking.
 

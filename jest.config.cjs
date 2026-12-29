@@ -19,8 +19,8 @@ module.exports = {
   // Runs a very slow test file as its parts, unless it's asked for by name.
   filter: "<rootDir>/tools/jest/parts.cjs",
   transform: { "^.+\\.(c|m)?[jt]sx?$": "<rootDir>/tools/jest/esbuild-transform.cjs" },
-  // three (0.187+), three/examples, Lucide icons, jose, manifold-3d, @node-projects/acad-ts, TypeScript 7 and @noble/hashes 2 ship ES modules only.
-  transformIgnorePatterns: [`/node_modules/(?!(three|lucide-react/dist/esm|jose|manifold-3d|@node-projects/acad-ts|@typescript/native${hashesPattern})/)`],
+  // three (0.187+), three/examples, Lucide icons, jose, eventsource-parser 4, manifold-3d, @node-projects/acad-ts, TypeScript 7 and @noble/hashes 2 ship ES modules only.
+  transformIgnorePatterns: [`/node_modules/(?!(three|lucide-react/dist/esm|eventsource-parser(?=/dist/[^/]+[.]js$)|jose|manifold-3d|@node-projects/acad-ts|@typescript/native${hashesPattern})/)`],
   moduleFileExtensions: ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "json"],
   moduleNameMapper: {
     "\\.(css|less|scss)$": "<rootDir>/tools/jest/style-stub.cjs",

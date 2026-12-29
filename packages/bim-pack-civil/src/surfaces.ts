@@ -597,11 +597,20 @@ function buildGradingIndex(el: BimElement): GradingEvaluator | null {
   // Only copy cells that contain a sample-only face. One entry above the
   // budget suffices to refuse a sample without truncating it into a pass.
   const sampleCells = new Map<number, SampleTinFace[]>();
-  for (const t of sampleOnly) visitCells(t, key => {
-    const bucket = sampleCells.get(key) ?? (cells.get(key) ?? []).slice(0, SAMPLED_TIN_BUCKET_LIMIT + 1);
-    if (bucket.length <= SAMPLED_TIN_BUCKET_LIMIT) bucket.push(t);
-    sampleCells.set(key, bucket);
-  });
+  // Sample-only faces can extend past the drawing. Keep the legacy grid
+  // and bounds intact. Both insertion and lookup clamp to its edge cells.
+  let sampleMinX = minX, sampleMinY = minY, sampleMaxX = maxX, sampleMaxY = maxY;
+  for (const t of sampleOnly) {
+    sampleMinX = Math.min(sampleMinX, t.minX);
+    sampleMinY = Math.min(sampleMinY, t.minY);
+    sampleMaxX = Math.max(sampleMaxX, t.maxX);
+    sampleMaxY = Math.max(sampleMaxY, t.maxY);
+    visitCells(t, key => {
+      const bucket = sampleCells.get(key) ?? (cells.get(key) ?? []).slice(0, SAMPLED_TIN_BUCKET_LIMIT + 1);
+      if (bucket.length <= SAMPLED_TIN_BUCKET_LIMIT) bucket.push(t);
+      sampleCells.set(key, bucket);
+    });
+  }
 
   const BARY_EPS = -1e-6;
   const hitTriangle = (xMm: number, yMm: number): { readonly tri: IndexedTinTri; readonly zMm: number } | null => {
@@ -711,7 +720,7 @@ function buildGradingIndex(el: BimElement): GradingEvaluator | null {
       // The indexed candidate bucket includes any face whose exact bounding
       // box contains the point. Membership and height agreement are exact
       // on the decoded doubles; no widened barycentric tolerance is used.
-      if (!Number.isFinite(xMm) || !Number.isFinite(yMm) || xMm < minX || xMm > maxX || yMm < minY || yMm > maxY)
+      if (!Number.isFinite(xMm) || !Number.isFinite(yMm) || xMm < sampleMinX || xMm > sampleMaxX || yMm < sampleMinY || yMm > sampleMaxY)
         return { status: "off_surface", faces: [] };
       const ix = clampCell(Math.floor((xMm - minX) / cellW));
       const iy = clampCell(Math.floor((yMm - minY) / cellH));

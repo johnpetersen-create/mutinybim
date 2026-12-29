@@ -30,6 +30,22 @@ test("a non-owner frame carries neither note shape, at any depth", () => {
   expect(sent).toContain("Basis of design accepted.");
 });
 
+test("a merge conflict or comparison about a note keeps the field's name, never its contents", () => {
+  const notes = record.determination.privateNotes;
+  const conflict = { path: "privateNotes", base: null, ours: notes, theirs: [notes[0]] };
+  const frame = JSON.stringify({
+    type: "merge_preview_result",
+    conflicts: [{ elementId: "q-1", words: "Both sides changed it.", fields: [conflict, { path: "text", base: "a", ours: "b", theirs: "c" }] }],
+    differences: [{ recordId: "q-1", fields: [
+      { key: "privateNotes", before: notes, after: [notes[1]] }, { key: "privateNote", before: "Internal: old", after: "Internal: new" }, { key: "text", before: "a", after: "b" },
+    ] }],
+  });
+  const sent = JSON.parse(withoutInternalNotesOnWire(frame)) as { conflicts: { fields: unknown[] }[]; differences: { fields: unknown[] }[] };
+  expect(sent.conflicts[0]!.fields).toEqual([{ path: "privateNotes" }, { path: "text", base: "a", ours: "b", theirs: "c" }]);
+  expect(sent.differences[0]!.fields).toEqual([{ key: "privateNotes" }, { key: "privateNote" }, { key: "text", before: "a", after: "b" }]);
+  expect(withoutInternalNotesOnWire(frame, true)).toBe(frame);
+});
+
 test("the owner keeps notes, but never the internal authorship marker", () => {
   const frame = JSON.stringify({ type: "state", elements: { "det-1": record }, privateNoteOrigin: { accountId: "acct-1", ids: ["det-1"] } });
   const sent = withoutInternalNotesOnWire(frame, true);
