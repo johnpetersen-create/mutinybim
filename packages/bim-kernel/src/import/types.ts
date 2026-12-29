@@ -829,6 +829,8 @@ export interface IfcImportPlan {
   readonly converted: ReadonlyMap<string, ElementId>;
   /** One destination per counted source, in report.classes order. Kept only for branch landing. */
   readonly convertedByClass?: readonly (readonly ElementId[])[];
+  /** The level each storey of the file stands for, by the storey's source id: the model's own, or one this import adds. */
+  readonly storeyLevels?: ReadonlyMap<string, ElementId>;
   /** Source ids that stayed linked, by the first reason the planner gave. Only when collectLinkedReasons is requested. */
   readonly linked?: ReadonlyMap<string, string>;
   readonly report: IfcImportReport;

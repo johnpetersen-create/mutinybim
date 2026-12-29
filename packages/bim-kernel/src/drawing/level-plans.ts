@@ -3,7 +3,7 @@ import { datumRow } from "../datums/point";
 import { derivedId } from "../derived-id";
 import { DEFAULT_CUT_HEIGHT_MM, DEFAULT_PLAN_SCALE } from "../documents";
 import { kindRowOf } from "../kinds/rows";
-import { modelLevels, viewLevelNamesIn } from "../levels";
+import { modelLevels, normalizeLevelName, SAME_FLOOR_MM } from "../levels";
 import { partitionOf } from "../partition";
 import { elementValues, isLiveElement } from "../store";
 import { asElementId, type BimElement, type Level, type ModelState, type ViewElement } from "../types";
@@ -22,7 +22,9 @@ import { availableViewName, floorPlanName } from "./view-name";
  * - A floor needs a plan when something asked about stands on it and the plan
  *   would draw it, at the cut and range the plan really gets. A plan that
  *   opens empty is worse than none.
- * - A floor that already has a floor plan gets no second one.
+ * - A floor that already has a floor plan gets no second one. Two levels are
+ *   one floor when they are at one height, never because their names are alike:
+ *   "Level -1" and "Level 1" are two floors.
  * - A plan's id comes from its level's, so a plan someone renamed, moved to
  *   another level or deleted is still found and never made again.
  * - Every new plan shares one box, as the New floor plan window gives them, so
@@ -33,8 +35,9 @@ import { availableViewName, floorPlanName } from "./view-name";
 const MARGIN_MM = 3000;
 /** Work with this much empty ground before the rest may be a stray object. */
 const FAR_APART_MM = 100_000;
-/** And it is one when it is no more than this share of the objects (or a single object). */
+/** And it is when it is a single object, or a group of no more than this share of the objects and this many. */
 const STRAY_SHARE = 0.01;
+const STRAYS_TOGETHER = 10;
 /** What puts no lines on a floor plan: it looks down, so never a ceiling, and of a room only the name. Text alone is an empty plan (`view-shows-nothing`). */
 const NO_LINES: ReadonlySet<string> = new Set(["ceiling", "room"]);
 /** Objects of a floor tried before all the others. */
@@ -47,6 +50,8 @@ export interface FloorPlansAsk {
   readonly elementIds: Iterable<string>;
   /** Levels to answer for even when none of the objects stands on them, by id. */
   readonly levelIds?: Iterable<string>;
+  /** Why none of the objects stands on a level, by its id, where the caller knows better than "nothing stands on it". */
+  readonly emptyReasons?: ReadonlyMap<string, string>;
   /** Levels whose plan was made and then deleted, by id, for a model that came without its deleted records. */
   readonly removedLevelIds?: Iterable<string>;
   /** Work the model only links to, which the plans should take in as well. */
@@ -83,9 +88,12 @@ export function levelFloorPlans(model: ModelState, ask: FloorPlansAsk): LevelFlo
   const { views } = documentIndex(model);
   const taken = new Set(views.filter((v) => !v.deleted).map((v) => v.name.trim().toLowerCase()));
   const covered = new Set<string>();
+  const unclear = new Map<string, string>();
   for (const v of views) {
     if (v.deleted || v.viewType !== "floor_plan" || !v.props?.level) continue;
-    for (const name of viewLevelNamesIn(levels, v.props.level, v.props.levelElevationMm)) covered.add(name);
+    const of = floorsOfPlan(levels, v.props.level, v.props.levelElevationMm);
+    for (const name of of.sure) covered.add(name);
+    for (const name of of.maybe) if (!unclear.has(name)) unclear.set(name, v.name);
   }
 
   const commands: Extract<ViewCommand, { readonly type: "create_view" }>[] = [];
@@ -94,7 +102,7 @@ export function levelFloorPlans(model: ModelState, ask: FloorPlansAsk): LevelFlo
   for (const level of levels) {
     if (covered.has(level.name) || !(onLevel.has(level.name) || asked.has(level.id))) continue;
     // Two levels at one height are one floor, with one plan.
-    const floor = viewLevelNamesIn(levels, level.name, level.elevationMm);
+    const floor = levelsAt(levels, level.elevationMm);
     for (const name of floor) covered.add(name);
     const viewId = planIdOf(level);
     // Made before, whatever became of it: a deleted plan stays deleted.
@@ -106,7 +114,12 @@ export function levelFloorPlans(model: ModelState, ask: FloorPlansAsk): LevelFlo
     }
     const ids = new Set([...floor].flatMap((name) => [...(onLevel.get(name) ?? [])]));
     if (ids.size === 0) {
-      pass("nothing stands on it");
+      pass(ask.emptyReasons?.get(level.id) ?? "nothing stands on it");
+      continue;
+    }
+    const other = unclear.get(level.name);
+    if (other !== undefined) {
+      pass(`"${other}" may be its plan already: it is of a level with a name like this one, and doesn't say at what height`);
       continue;
     }
     shared ??= sharedBox(model, ask.linked ?? []);
@@ -128,6 +141,25 @@ export function levelFloorPlans(model: ModelState, ask: FloorPlansAsk): LevelFlo
     });
   }
   return { commands, passedOver, strays: commands.length > 0 || passedOver.length > 0 ? shared?.strays ?? 0 : 0 };
+}
+
+/** The names of the levels at this height: one floor. */
+function levelsAt(levels: readonly Level[], elevationMm: number): ReadonlySet<string> {
+  return new Set(levels.filter((l) => Math.abs(l.elevationMm - elevationMm) < SAME_FLOOR_MM).map((l) => l.name));
+}
+
+/**
+ * The floors a floor plan is of, by level name. It names its level, by name or (older plans) by id; when the model has no
+ * such level any more, its stored height says which. With neither, a level whose name is only alike may be the one.
+ */
+function floorsOfPlan(levels: readonly Level[], ref: string, elevationMm: number | undefined): { readonly sure: ReadonlySet<string>; readonly maybe: ReadonlySet<string> } {
+  const none: ReadonlySet<string> = new Set();
+  const own = levels.find((l) => l.name === ref) ?? levels.find((l) => l.id === ref);
+  if (own) return { sure: new Set([own.name, ...levelsAt(levels, own.elevationMm)]), maybe: none };
+  if (elevationMm !== undefined) return { sure: levelsAt(levels, elevationMm), maybe: none };
+  // A name without a Latin letter or digit normalizes to nothing, which is like no other name.
+  const like = normalizeLevelName(ref);
+  return { sure: none, maybe: like ? new Set(levels.filter((l) => normalizeLevelName(l.name) === like).map((l) => l.name)) : none };
 }
 
 const planIdOf = (level: Level): string => derivedId(`floor-plan-${level.id}`);
@@ -193,11 +225,11 @@ function sharedBox(model: ModelState, linked: Iterable<PlanBox>): SharedBox | nu
 
 /**
  * The boxes without the few that stand far from all the rest: an object left
- * at the survey origin would shrink every plan to a dot. A second building is
- * no stray, however far. O(n log n).
+ * at the survey origin would shrink every plan to a dot. A group of more than
+ * STRAYS_TOGETHER is a building, however far. O(n log n).
  */
 function withoutStrays(boxes: readonly PlanBox[]): readonly PlanBox[] {
-  const few = Math.max(1, Math.floor(boxes.length * STRAY_SHARE));
+  const few = Math.min(STRAYS_TOGETHER, Math.max(1, Math.floor(boxes.length * STRAY_SHARE)));
   const clusters = apart(boxes, "minX", "maxX").flatMap((part) => apart(part, "minY", "maxY"));
   const kept = clusters.filter((part) => part.length > few);
   return kept.length > 0 ? kept.flat() : boxes;

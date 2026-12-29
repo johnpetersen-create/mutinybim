@@ -58,6 +58,7 @@ it("answers for the floors named, by id or name, and refuses one that isn't ther
   expect(result.made.map((p) => p.level)).toEqual(["Level 2"]);
   expect(result.passedOver).toEqual([{ level: "Level 3", reason: "nothing stands on it" }]);
   await expect(making(start, { levels: ["Level 9"] })).rejects.toThrow(/there is no level "Level 9"/);
+  await expect(making(start, { levels: "Level 1" } as never)).rejects.toThrow(/give levels as a list/);
 });
 
 it("doesn't make a plan again after someone deleted it", async () => {

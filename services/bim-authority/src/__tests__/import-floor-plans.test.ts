@@ -88,7 +88,7 @@ describe("floor plans made with an import", () => {
     expect(planNames(without.head)).toEqual([]);
     expect(without.report).not.toHaveProperty("floorPlans");
     const { floorPlans: _made, ...rest } = asked.report;
-    expect(rest.notes).toEqual(["No floor plan was made for Spare (nothing stands on it)", ...without.report.notes]);
+    expect(rest.notes).toEqual(["No floor plan was made for Spare (the file has nothing on it)", ...without.report.notes]);
     expect({ ...rest, notes: [], objectEvidence: undefined }).toEqual({ ...without.report, notes: [], objectEvidence: undefined });
     const records = Object.fromEntries(Object.entries(asked.head.elements).filter(([, e]) => e.kind !== "view"));
     expect(records).toEqual({ ...without.head.elements });
@@ -103,6 +103,44 @@ describe("floor plans made with an import", () => {
     expect(r.report.levelsAdded).toContain("Upper");
     expect(r.report.floorPlans).toEqual(["Level 1 plan", "Level 2 plan"]);
     expect(r.report.notes[0]).toMatch(/^No floor plan was made for .*Upper/);
+  });
+
+  it("names a floor the project has already when everything the file has on it stayed linked", async () => {
+    const source = readIfcSource(threeStoreys(), { sourceId: "ver-plans-1", label: "House", disciplines: ["architecture"] });
+    const levels = source.storeys.map((s, i) => ({ id: asElementId(`L${i}`), kind: "level" as const, version: 1, authoredRev: {}, name: s.name, elevationMm: s.elevationMm, partition: { level: "*", zone: "*", discipline: "*" } }));
+    const site = siteModel();
+    const host = await InMemoryBranchHost.start({ ...site, elements: { ...site.elements, ...Object.fromEntries(levels.map((l) => [l.id, l])) } as unknown as ModelState["elements"] });
+    const second = source.storeys.find((s) => s.name === "Level 2")?.sourceId;
+    const products = source.products.map((p) => (p.storeyId === second ? { ...p, entity: "IfcUnheardOf", geometry: { ...p.geometry, extrusions: [] } } : p));
+    const r = await landed(host, { ...source, products }, { floorPlans: true });
+    expect(r.report.levelsAdded).toEqual([]);
+    expect(r.report.floorPlans).toEqual(["Level 1 plan"]);
+    expect(r.report.notes[0]).toBe("No floor plan was made for Level 2 (nothing the file has on it came in); Spare (the file has nothing on it)");
+  });
+
+  it("says when objects far from the rest are left out", async () => {
+    const r = await landed(await start(), building((t) => void t.wall("Level 1", "Far wall", [4_000_000, 0], 6000, 200, 3000)), { floorPlans: true });
+    expect(r.report.notes).toContain("1 object stands far from the rest of the building, so the new floor plans don't reach it");
+  });
+
+  it.each([["and the host can say they are saved", true], ["but the host can't say they are saved", false]])("the plans go in and the answer is lost, %s", async (_how, knows) => {
+    const source = readIfcSource(threeStoreys(), { sourceId: "ver-plans-1", label: "House", disciplines: ["architecture"], collectObjectEvidence: true });
+    const host = await start();
+    const deps = depsFor(host, (s) => ({
+      head: () => s.head(),
+      ...(knows ? { durableRevision: (revision: number) => revision } : {}),
+      submit: async (submission, opts) => {
+        const answer = await s.submit(submission, opts);
+        if (submission.command.type === "batch_documents") throw new Error("the connection dropped");
+        return answer;
+      },
+    }));
+    const quiet = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const r = await landed(host, source, { floorPlans: true }, deps).finally(() => quiet.mockRestore());
+    expect(planNames(r.head)).toEqual(["Level 1 plan", "Level 2 plan"]);
+    expect(r.report.floorPlans).toEqual(knows ? planNames(r.head) : []);
+    expect(r.report.objectEvidence?.landing?.revision).toBe(Number(r.head.revision) - (knows ? 0 : 1));
+    expect(r.report.notes.some((n) => n.startsWith("The floor plans couldn't be made"))).toBe(!knows);
   });
 
   it.each([["with the plans", false], ["without them, when they can't be made", true]])("says the import ended on the revision %s", async (_how, refuses) => {

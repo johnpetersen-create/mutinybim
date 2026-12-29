@@ -1739,7 +1739,6 @@ export interface PlanViewSpec {
   readonly id?: string;
 }
 
-/** Ceiling plan creation options (adds `showFloorUnderlay` for below-cut floor-plan coordination). */
 /** Which floors `documents.floorPlans` answers for. */
 export interface FloorPlansSpec {
   /** Level ids or names. Left out: every level. */
@@ -1757,6 +1756,7 @@ export interface FloorPlansResult {
   readonly strays: number;
 }
 
+/** Ceiling plan creation options (adds `showFloorUnderlay` for below-cut floor-plan coordination). */
 export interface CeilingViewSpec extends PlanViewSpec {
   /** Ceiling plans: draw floor-level doors, swings, devices, and casework below the cut plane screened for coordination. */
   readonly showFloorUnderlay?: boolean;
@@ -3848,6 +3848,10 @@ export const documents = {
    */
   floorPlans(ctx: ScriptContext, spec: FloorPlansSpec = {}): FloorPlansResult {
     assertKnownOptions(spec, FLOOR_PLANS_OPTIONS, "documents.floorPlans");
+    const { levels: wanted }: { readonly levels?: unknown } = spec;
+    if (wanted !== undefined && !(Array.isArray(wanted) && wanted.every((ref) => typeof ref === "string"))) {
+      throw new ScriptRunError('documents.floorPlans: give levels as a list of level ids or names, for example { levels: ["Level 1"] }.');
+    }
     const plans = onCompleteWorking(ctx, "documents.floorPlans", (model) => {
       const levels = modelLevels(model);
       const chosen = !spec.levels ? levels : spec.levels.map((ref) => {

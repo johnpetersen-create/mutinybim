@@ -15,7 +15,7 @@ import type { Level, ModelState } from "./types";
  */
 
 /** Floors closer than this are the same floor (a linked storey's elevation is rounded to the export's unit). */
-const SAME_FLOOR_MM = 5;
+export const SAME_FLOOR_MM = 5;
 
 /** "LEVEL 01", "Level 1" and "level-1" all read "level1". */
 export function normalizeLevelName(name: string): string {

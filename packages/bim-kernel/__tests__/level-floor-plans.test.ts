@@ -124,6 +124,44 @@ describe("a floor plan for each floor", () => {
     expect(plansOf(model).commands).toHaveLength(1);
   });
 
+  it.each([
+    ["names that differ only by a sign", ["Level -1", "Level 1", "Level 2"]],
+    ["numbers below and above the ground", ["-2", "-1", "0", "1", "2"]],
+    ["heights for names", ["-3.50", "0.00", "+3.50"]],
+    ["names without a Latin letter or digit", ["地下", "一层", "二层", "屋顶"]],
+    ["Greek names", ["Ισόγειο", "Όροφος"]],
+  ])("gives every floor its plan: %s", (_what, floors) => {
+    const model = modelOf(...floors.flatMap((name, i) => [level(`L${i}`, name, i * 3500), wall(`w${i}`, name)]));
+    const made = plansOf(model);
+    expect(made.commands.map((c) => c.props?.level)).toEqual(floors);
+    expect(made.passedOver).toEqual([]);
+    expect(plansOf(make(model, made))).toMatchObject({ commands: [], passedOver: [] });
+  });
+
+  describe("a floor plan someone made by hand", () => {
+    const hand = (model: ModelState, props: object) => run(model, { type: "create_view", viewId: "mine", name: "By hand", viewType: "floor_plan", props });
+    const basement = modelOf(level("LB", "Level -1", -3500), level("L1", "Level 1", 0), wall("wb", "Level -1"), wall("w1", "Level 1"));
+
+    it("covers the level it names, and not one with a name like it, with or without a stored height", () => {
+      expect(names(plansOf(hand(basement, { level: "Level 1" })))).toEqual(["Level -1 plan"]);
+      expect(names(plansOf(hand(basement, { level: "Level 1", levelElevationMm: 0 })))).toEqual(["Level -1 plan"]);
+    });
+
+    it("of a level that is gone covers the floor at its stored height", () => {
+      expect(names(plansOf(hand(basement, { level: "Cellar", levelElevationMm: -3500 })))).toEqual(["Level 1 plan"]);
+    });
+
+    it("of a level that is gone, with no height, never makes a floor go without a word", () => {
+      const made = plansOf(hand(basement, { level: "LEVEL 01" }));
+      expect(made.commands).toEqual([]);
+      expect(made.passedOver.map((p) => p.level)).toEqual(["Level -1", "Level 1"]);
+      for (const p of made.passedOver) expect(p.reason).toContain('"By hand" may be its plan already');
+      expect(names(plansOf(hand(basement, { level: "Annex" })))).toEqual(["Level -1 plan", "Level 1 plan"]);
+      const chinese = modelOf(level("a", "一层", 0), level("b", "二层", 3500), wall("wa", "一层"), wall("wb", "二层"));
+      expect(plansOf(hand(chinese, { level: "地下" })).commands).toHaveLength(2);
+    });
+  });
+
   it("passes over a floor whose name a view can't keep, and makes the rest", () => {
     const long = "The mezzanine over the loading dock and stores";
     const made = plansOf(modelOf(FLOORS[0]!, level("LX", long, 3500), wall("w1", "Level 1"), wall("w2", long)));
@@ -138,6 +176,11 @@ describe("a floor whose plan would open empty", () => {
     const made = levelFloorPlans(model, { elementIds: physical(model), levelIds: ["L2"] });
     expect(names(made)).toEqual(["Level 1 plan"]);
     expect(made.passedOver.map((p) => p.level)).toEqual(["Level 2", "Level 3"]);
+  });
+
+  it("looks at every object of a floor, not only the first ones", () => {
+    const above = Array.from({ length: 40 }, (_, i) => roof(`a${i}`, "Level 2", 2500));
+    expect(names(plansOf(modelOf(...FLOORS, ...above, wall("z", "Level 2"))))).toEqual(["Level 2 plan"]);
   });
 
   const cases: [string, readonly { readonly id: string }[]][] = [
@@ -196,5 +239,13 @@ describe("the box the plans share", () => {
     const made = plansOf(modelOf(...FLOORS, wall("a", "Level 1"), wall("b", "Level 1", 0, 3000), wall("c", "Level 1", 500_000, 0), wall("d", "Level 1", 500_000, 3000)));
     expect(cropOf(made).max.x).toBe(509_000);
     expect(made.strays).toBe(0);
+  });
+
+  it("leaves out a far group of ten objects at most, however large the model", () => {
+    const walls = (n: number, id: string, x: number) => Array.from({ length: n }, (_, i) => wall(`${id}${i}`, "Level 1", x, i * 10));
+    const ten = plansOf(modelOf(...FLOORS, ...walls(1500, "a", 0), ...walls(10, "far", 500_000)));
+    expect([ten.strays, cropOf(ten).max.x]).toEqual([10, 9000]);
+    const eleven = plansOf(modelOf(...FLOORS, ...walls(1500, "a", 0), ...walls(11, "far", 500_000)));
+    expect([eleven.strays, cropOf(eleven).max.x]).toEqual([0, 509_000]);
   });
 });
