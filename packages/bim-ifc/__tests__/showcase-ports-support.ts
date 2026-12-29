@@ -14,6 +14,7 @@ import { ofType, ref, refs } from "./a13a-ifc-support";
  */
 export const SHOWCASE_INLINE_ITEMS: readonly (readonly [string, string])[] = [
   ["dhwr-balance", "pipe.valve.balancing"],
+  ["p147-cbv", "pipe.valve.balancing"],
   ["co-head", "dwv.cleanout_wye"],
   ["co-ext", "dwv.cleanout_wye"],
   ["co-stack-base", "dwv.cleanout_wye"],

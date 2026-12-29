@@ -514,6 +514,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "schedule-csv-dry-run", title: "Check a pasted CSV before choosing lines",
     builds: "Checks a supplier's CSV against a schedule with documents.previewScheduleCsv, which writes nothing: each line gets a status (ready, invalid, no_row and so on) and `ready` lists the lines that would write. It then fills only those lines with documents.editScheduleCells. A length with no unit and a mark with no row are reported and never chosen. On Showcase it uses sheet G-467's schedule; on a new model it places four markers first.",
     topics: ["csv", "paste csv", "dry run", "preview csv", "check csv", "line status", "ready lines", "choose lines", "previewScheduleCsv", "editScheduleCells", "supplier list", "fill schedule"] },
+  { name: "schedule-csv-export", title: "A schedule written as a CSV file",
+    builds: "Writes an equipment schedule as CSV with documents.scheduleCsv: a heading line with the unit in brackets for a quantity, one line per row in the schedule's order, RFC 4180 quoting, UTF-8 with no byte-order mark, and formula text made inert. It reads the file straight back through documents.previewScheduleCsv by mark, checks that no value changes, then asks the host for the file with documents.exportModel(ctx, { format: \"csv\", scope: { view } }). On Showcase it writes sheet G-467's schedule (G-475 prints the file); on a new model it places four markers first.",
+    topics: ["csv", "export csv", "csv export", "schedule export", "export schedule", "download schedule", "spreadsheet", "excel", "dealer", "ff&e", "round trip", "scheduleCsv", "exportModel", "previewScheduleCsv", "formula injection", "units in headings"] },
   { name: "drawing-index", title: "Live drawing index by discipline",
     builds: "A cover sheet with a live list of the model's sheets, in the order the set prints (`set_order`), under a heading for each discipline. The titles and numbers line up on the left (`align` on a column, or the `align_column` step on a schedule that exists); a column without it prints centered. The setting works on every schedule.",
     topics: ["drawing index", "sheet index", "sheet list", "list of drawings", "cover sheet", "doc.sheet", "set order", "set_order", "sheet order", "discipline headings", "sort sheets", "group by discipline", "align", "alignment", "left align", "right align", "centered", "align_column", "schedule column"] },
@@ -782,6 +785,24 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Stagger overlapping grid bubbles on a plan",
     builds: "Separate crowded grid heads on a 1:96 plan. Jog both ends of adjacent grid lines by signed paper lengths without moving the axes or changing dimensions.",
     topics: ["grid bubbles", "grid head offsets", "offset grid heads", "move grid bubbles", "jog grid lines", "stagger grid heads", "gridHeadOffsets", "overlapping grids", "crowded grid labels", "grid labels"],
+  },
+  {
+    name: "water-service-and-return",
+    title: "A 4 in. water service with an RPZ, and a hot water return on its own system",
+    builds: "A 4 in. copper cold water service with a 4 in. reduced pressure backflow preventer, a hot water main, and a return that is drawn on the supply's system and then moved to its own, with a balancing valve. A booster made as mechanical equipment is made plumbing so it prints in full. The plan carries a note and prints CW, HW and HWR, with one CW code moved along its pipe.",
+    topics: ["rpz", "backflow preventer", "4 inch", "water service", "balancing valve", "circuit setter", "hot water return", "hwr", "recirculation", "branch system", "discipline", "booster pump", "halftone", "move pipe label", "pipe label overlap", "line code", "plan note"],
+  },
+  {
+    name: "roof-drain-and-scupper",
+    title: "A roof drain's storm outlet, an overflow scupper and a downspout nozzle",
+    builds: "A roof drain type with no pipe port gets a 4 in. storm outlet and a leader from it. A scupper through the parapet drains overflow into an outside leader, and a nozzle ends an indoor overflow leader at the wall. The wall is cut for both. Sizes, overflow height and flashing aren't checked.",
+    topics: ["roof drain", "storm outlet", "add connector", "missing connector", "water heater connections", "scupper", "overflow drain", "downspout nozzle", "conductor head", "parapet", "roof drainage"],
+  },
+  {
+    name: "hangers-and-pull-box",
+    title: "Hangers with rods up to the slab, and a pull box in a conduit run",
+    builds: "A 4 in. pipe hung from the slab above by three clevis hangers and a trapeze whose rods reach the slab, and a 2 in. EMT feeder with a pull box part way, so a fifth 90° bend is allowed past it. Hanger capacity, spacing and anchors, and box fill and angle pulls, aren't checked.",
+    topics: ["pipe hanger", "hanger rod", "threaded rod", "clevis", "trapeze", "strut", "rod length", "support", "pull box", "junction box", "conduit bends", "360 degrees", "conduit tee"],
   },
   {
     name: "grid-dimension-chains",
@@ -2953,6 +2974,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     fixture: "showcase",
     builds: "Compares five marks on Showcase G-958's linked E-601 PDF page with exemplar mark A: moved, turned, scaled, mirrored and one with its outline changed. Reports match, needs opt in or no match with the reason; tick a box to count that transform. Counts and places nothing.",
     topics: ["pdf", "vector", "symbol", "mark", "copy", "match", "rotate", "turn", "mirror", "scale", "underlay", "count symbols", "G-958"],
+  },
+  {
+    name: "count-vector-mark-copies",
+    title: "Find every copy of a PDF symbol on the page or in a room",
+    fixture: "showcase",
+    builds: "Searches Showcase G-959's linked E-602 PDF page, or room 102 of it, for every copy of exemplar mark A. Lists each copy's segments, transform and centre in page points and model millimetres, and counts what it compared and left out; tick a box to count turned, scaled or mirrored copies. Counts and places nothing.",
+    topics: ["pdf", "vector", "symbol", "mark", "copy", "find", "search", "count", "count symbols", "region", "room", "underlay", "G-959"],
   },
   {
     name: "fixture-symbols",

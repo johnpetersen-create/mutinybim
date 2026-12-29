@@ -481,7 +481,8 @@ export class WalkHands {
     this.hands[1].keep(right, this.reduced());
   }
 
-  private busy(): boolean {
+  /** Includes the time it takes to reach out and return to rest. */
+  busy(): boolean {
     return this.hands.some((hand) => hand.busy());
   }
 

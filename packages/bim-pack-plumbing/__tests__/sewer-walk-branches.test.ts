@@ -518,6 +518,49 @@ describe("sewer walk checks every branch (PR #224 + IPC 715.1 & DWV alignment)",
     expect(lint(s.head)).toEqual([expect.objectContaining({ elementIds: [downstream, "mh-1"] })]);
   });
 
+  it("distinguishes an unchecked outfall from a clean audit in the calculation and kit", async () => {
+    const opts = { plumbingEdition: "2021" };
+    const script = defineScript({
+      kind: "edits",
+      parameters: {},
+      reads: { all: true, calc: ["plumbing.outfall_audit"] },
+      run(ctx) {
+        const calc = ctx.calc({ calc: "plumbing.outfall_audit", inputs: { outfall_id: "MISSING" }, ...opts });
+        ctx.report("calc", calc.ok ? calc.run.issues : []);
+        ctx.report("missing", plumbing.outfallReport(ctx, "MISSING", opts));
+        ctx.report("blank", plumbing.outfallReport(ctx, "", opts));
+        ctx.report("spaces", plumbing.outfallReport(ctx, { ...opts, outfall: "   " }));
+        ctx.report("mark", plumbing.outfallReport(ctx, "OUTFALL", opts));
+        ctx.report("padded", plumbing.outfallReport(ctx, "  outfall  ", opts));
+        ctx.report("all", plumbing.outfallReport(ctx, opts));
+      },
+    });
+    const read = async (model: ModelState) => {
+      const { output } = await dryRunScript(script, {
+        slice: sliceModel(model, script.manifest.reads), values: {}, scriptHash: "outfall-selection",
+      });
+      if (output.kind !== "edits") throw new Error("Expected a report");
+      return (label: string) => output.report?.find((r) => r.label === label)?.value;
+    };
+    const site = await read(branches(ORDER, true));
+    expect(site("all")).toMatchObject({ ok: true, totalBranches: 2, issues: [] });
+    expect(site("missing")).toMatchObject({ ok: false, outfalls: [], issues: [expect.stringContaining("MISSING")] });
+    expect(site("calc")).toEqual([expect.objectContaining({ severity: "error", message: expect.stringContaining("MISSING") })]);
+    expect(site("blank")).toMatchObject({ ok: false, outfalls: [] });
+    expect(site("spaces")).toMatchObject({ ok: false, outfalls: [] });
+    expect(site("padded")).toEqual(site("all"));
+    expect(site("mark")).toEqual(site("all"));
+    const duplicate = branches(ORDER, true);
+    const part = duplicate.elements[OUTFALL];
+    if (part?.kind !== "part") throw new Error("Missing outlet");
+    const other = asElementId("outfall-2");
+    const shared = await read({ ...duplicate, elements: { ...duplicate.elements, [other]: { ...part, id: other, links: {} } } });
+    expect(shared("mark")).toMatchObject({ ok: false, outfalls: [], issues: [expect.stringMatching(/multiple gravity outfalls/i)] });
+    expect(shared("padded")).toEqual(site("padded"));
+    const empty = await read(new DrainageBuilding().head);
+    expect(empty("all")).toMatchObject({ ok: false, outfalls: [], findingCount: 0, issues: [expect.stringMatching(/no gravity outfall/i)] });
+  });
+
   it("flagship showcase-demo MH-1 passes outfallAuditAt and plumbing.outfallReport cleanly across all 9 fixtures (including reducer-connected lavatories; excluding GCO-1/VTR-1)", async () => {
     const model = createShowcaseDemoModel("showcase-outfall-check");
     const direct = outfallAuditAt(model, asElementId("mh-1"));

@@ -40,6 +40,7 @@ Validated at start (`src/config.ts`); anything wrong stops the process with a li
 | `MUTINYBIM_AUTHORIZER_MODULE` | config | The host plug-in: a path from the working directory, or a package name. It reads its own settings from the same environment. A module that doesn't keep the contract stops the process at start. |
 | `MUTINYBIM_OPT_IN_ADDONS` | config | Opt-in add-on packages, by name, comma-separated; each exports `addOnPack` and must resolve from this service (the supplied image carries none). Available, not on: a model gets one only by pinning it. A package that won't load, has no add-on, or reuses a first-party or listed id stops the process at start. |
 | `MUTINYBIM_OPT_IN_INVENTORY` | config | The script runner's build folder, or its `opt-in-addons.json`. When set, a difference from this server's opt-in list (package, id or version) stops the process at start. |
+| `MUTINYBIM_MISSING_ADDONS` | config | What to do when a model uses add-ons this server doesn't have: `open` (default, logs and opens without them) or `refuse` (refuses to open the model and names the missing add-ons to the person). Any other value stops the process at start. |
 | `MUTINYBIM_FORBIDDEN_DB_REFS` | config | More database project refs the authority must never use (comma-separated). |
 | `MUTINYBIM_SUPABASE_URL` | config | The disposable stack's own Auth, for seeded test logins (must be the same project as the database). |
 | `BIM_AUTHORITY_SERVED_MODELS` | config | Model ids this deployment serves. |

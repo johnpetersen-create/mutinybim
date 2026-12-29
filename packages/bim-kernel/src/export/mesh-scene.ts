@@ -33,7 +33,7 @@ import { activeClassRegistry } from "../registry";
 import { tessellateSweptDisk } from "../math/swept-disk";
 import type { KindSolidShape } from "../registry/kind-row-faces";
 import { faceOpeningMesh } from "../routing/fittings/face-openings";
-import { cutsStraightEnd, drawsLibraryBody, fittingBody, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
+import { cutsStraightEnd, drawsLibraryBody, fittingBody, loftRim, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
 import { flexRings } from "../routing/flex";
 import { len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
 import { drawnWidth } from "../routing/pipe/geometry";
@@ -107,6 +107,9 @@ export interface ExportMaterial {
    * Absent at 1 or below.
    */
   readonly emissiveStrength?: number;
+  /** Optical properties of the resolved finish, used by presentation renders. */
+  readonly ior?: number;
+  readonly transmission?: number;
   /** The material id a Realistic view draws in its place, at its real size. Written to a glTF file as `extras.finish`. */
   readonly finish?: string;
 }
@@ -467,13 +470,6 @@ function appendEdgeThickening(builder: MeshBuilder, edge: EdgeThickeningBody): v
   }
 }
 
-function ringOutline(r: Ring, radialSegments: number): RunPoint[] {
-  if (r.shape === "rect") return [0, 1, 2, 3].map((k) => ringPoint(r, Math.PI / 4 + (k * Math.PI) / 2));
-  const out: RunPoint[] = [];
-  for (let i = 0; i < radialSegments; i++) out.push(ringPoint(r, (2 * Math.PI * i) / radialSegments));
-  return out;
-}
-
 function sizeRing(center: RunPoint, along: RunPoint, size: RunSize): Ring {
   const t = unit3(along);
   const wAxis = widthAxisFor(t, p3(1, 0, 0));
@@ -485,14 +481,15 @@ function sizeRing(center: RunPoint, along: RunPoint, size: RunSize): Ring {
 }
 
 function appendLoft(builder: MeshBuilder, r0: Ring, r1: Ring, radialSegments: number, cap0: boolean, cap1: boolean): void {
-  const p0 = ringOutline(r0, radialSegments);
-  const p1 = ringOutline(r1, radialSegments);
+  const p0 = loftRim(r0, r1, radialSegments);
+  const p1 = loftRim(r1, r0, radialSegments);
   const n = p0.length;
   if (n < 3 || p1.length !== n) return;
-  const smooth = r0.shape !== "rect";
+  const smooth = r0.shape !== "rect" && r1.shape !== "rect";
   const caps = Number(cap0) + Number(cap1);
-  const ovalCaps = Number(cap0 && r0.shape === "oval") + Number(cap1 && r1.shape === "oval");
-  builder.reserve(n * ((smooth ? 2 : 4) + caps) + ovalCaps, 6 * n + 3 * ((n - 2) * caps + 2 * ovalCaps));
+  const needsCenter = (shape: Ring["shape"]) => shape === "oval" || (shape === "rect" && n > 4);
+  const centeredCaps = Number(cap0 && needsCenter(r0.shape)) + Number(cap1 && needsCenter(r1.shape));
+  builder.reserve(n * ((smooth ? 2 : 4) + caps) + centeredCaps, 6 * n + 3 * ((n - 2) * caps + 2 * centeredCaps));
 
   // Check ring winding relative to loft axis (center1 - center0) so outward normals always point away from the tube center.
   const axis = sub3(r1.center, r0.center);
@@ -537,9 +534,9 @@ function appendLoft(builder: MeshBuilder, r0: Ring, r1: Ring, radialSegments: nu
     const vertex = builder.capVertex(unit3(normal));
     const ids = rim.map(vertex);
     if (reverse) ids.reverse();
-    // Flat ovals can have several collinear rim samples. A fan from one
+    // Flat ovals and subdivided rectangles can have collinear rim samples. A fan from one
     // of those points would produce zero-area triangles on the same edge.
-    if (shape === "oval") {
+    if (needsCenter(shape)) {
       const middle = vertex(center);
       for (let i = 0; i < n; i++) builder.addTriangle(middle, geometryAt(ids, i), geometryAt(ids, (i + 1) % n));
       return;
@@ -918,8 +915,7 @@ function systemColorName(system: MepSystem): string {
 }
 
 /** The material of one piece of an element: the surface the 3D editor and printed drawings show there. */
-function exportMaterialOf(model: ModelState, el: BimElement, surface: Surface): ExportMaterial {
-  const mat = surface.finish ?? (surface.materialId ? materialIn(model.elements, surface.materialId) : null);
+function exportMaterialOf(model: ModelState, el: BimElement, surface: Surface, mat: MaterialDef | null): ExportMaterial {
   const look = surfaceLook(surface, mat);
   const system = surface.tint !== undefined && "systemId" in el && typeof el.systemId === "string" ? model.elements[el.systemId] : undefined;
   const hexColor = mat && surface.tint === undefined ? mat.color : `#${look.color.toString(16).padStart(6, "0")}`;
@@ -938,6 +934,7 @@ function exportMaterialOf(model: ModelState, el: BimElement, surface: Surface): 
     doubleSided: surface.group === "translucent",
     alphaMode: alpha < 0.99 ? "BLEND" : "OPAQUE",
     ...(mat ? emissionOf(mat) : {}),
+    ...(mat?.transmission !== undefined ? { transmission: clamp01(mat.transmission, 0), ior: mat.ior ?? 1.5 } : {}),
   };
 }
 
@@ -1276,13 +1273,17 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
   const materialMap = new Map<string, number>();
   const materials: ExportMaterial[] = [];
 
+  let omitsPaint = false;
   const materialIndexesOf = (el: BimElement): ((ref: PieceRef) => number) => {
     let surfaceOf: ReturnType<typeof elementSurfaces> | undefined;
     return (ref) => {
       surfaceOf ??= elementSurfaces(model, el);
       // A piece naming a material the model doesn't have shows the element's own.
       const materialId = ref.materialId && (isPartMaterialRef(ref.materialId) || materialIn(model.elements, ref.materialId)) ? ref.materialId : undefined;
-      const material = exportMaterialOf(model, el, surfaceOf({ group: ref.group ?? elementSurfaceGroup(model, el) ?? "structure", ...(materialId ? { materialId } : {}) }));
+      const surface = surfaceOf({ group: ref.group ?? elementSurfaceGroup(model, el) ?? "structure", ...(materialId ? { materialId } : {}) });
+      const mat = surface.finish ?? (surface.materialId ? materialIn(model.elements, surface.materialId) : null);
+      if (mat?.textures?.paint?.color) omitsPaint = true;
+      const material = exportMaterialOf(model, el, surface, mat);
       let index = materialMap.get(material.id);
       if (index === undefined) {
         index = materials.push(material) - 1;
@@ -1403,6 +1404,7 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
       };
     }
   }
+  if (omitsPaint) warn("This mesh leaves out surface artwork. Check the 3D view for painted lettering, logos and other details.");
   const [ox, oy, oz] = originMm ?? [0, 0, 0];
   // Account for both the scene in mm and the converted writer coordinates.
   const scale = UNIT_SCALE_FROM_MM[options.float32Unit ?? "mm"];

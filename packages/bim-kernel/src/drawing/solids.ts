@@ -16,7 +16,7 @@ import { mountBox, mountedPositions } from "../part-mount";
 import { isFaceConnection } from "../routing/topology";
 import { flexRings } from "../routing/flex-path";
 import { faceOpeningMesh } from "../routing/fittings/face-openings";
-import { cutsStraightEnd, drawsLibraryBody, fittingBody, openSectionTubes, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
+import { cutsStraightEnd, drawsLibraryBody, fittingBody, openSectionTubes, loftRim, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
 import { len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
 import { drawnWidth } from "../routing/pipe/geometry";
 import { surfaceGroupOfPart, shapeMaterial, surfaceGroupOfClassPart, surfaceGroupOfShape, type SurfacePiece } from "../materials/surface";
@@ -112,10 +112,7 @@ const lift = (p: RunPoint, dz: number): RunPoint => p3(p.x, p.y, p.z + dz);
 
 /** A ring's outline: a rectangle's four corners, or a round / oval sampled evenly. */
 export function ringPoints(r: Ring): RunPoint[] {
-  if (r.shape === "rect") return [0, 1, 2, 3].map((k) => ringPoint(r, Math.PI / 4 + (k * Math.PI) / 2));
-  const out: RunPoint[] = [];
-  for (let i = 0; i < ROUND_SAMPLES; i++) out.push(ringPoint(r, (2 * Math.PI * i) / ROUND_SAMPLES));
-  return out;
+  return loftRim(r, r, ROUND_SAMPLES);
 }
 
 function sizeRing(center: RunPoint, along: RunPoint, size: RunSize): Ring {
@@ -128,8 +125,8 @@ function sizeRing(center: RunPoint, along: RunPoint, size: RunSize): Ring {
   return { center, a: scale3(wAxis, w / 2), b: scale3(hAxis, (size.shape === "rect" || size.shape === "oval" ? sizeHeight(size) : w) / 2), shape };
 }
 
-function loft(a: Ring, b: Ring, edge0: boolean, edge1: boolean): Piece {
-  return { r0: ringPoints(a), r1: ringPoints(b), smooth: a.shape !== "rect", edge0, edge1 };
+export function loft(a: Ring, b: Ring, edge0: boolean, edge1: boolean): Piece {
+  return { r0: loftRim(a, b, ROUND_SAMPLES), r1: loftRim(b, a, ROUND_SAMPLES), smooth: a.shape !== "rect" && b.shape !== "rect", edge0, edge1 };
 }
 
 /** An upright prism over a convex plan outline, from z0 to z1; a tilted end is a sloped plane through that height (`Tilt`). */

@@ -595,6 +595,10 @@ async function cmdRender(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
   const sheet = sheets.find((s) => s.id.toLowerCase() === want) ?? sheets.find((s) => s.number.toLowerCase() === want);
   if (!sheet) throw new Refusal(sheets.length > 0 ? `${file} has no sheet ${which ?? "(none named)"}. Its sheets: ${sheets.map((s) => `${s.number} (${s.title})`).join(", ")}.` : `${file} has no sheets yet.`);
   const ext = (target.match(/\.([a-z]+)$/i)?.[1] ?? "").toLowerCase();
+  if (ext !== "svg" && ext !== "png" && ext !== "pdf") throw new UsageError(`--out ends in .svg, .png or .pdf; not ${target}.`);
+  const { solidEngineFor } = await import("@permitzip/bim-mcp");
+  const engineWarning = await solidEngineFor(model);
+  if (engineWarning) io.stderr(engineWarning);
   const scene = () => buildSheetSceneFor(model, sheet.id, { projectName: "" });
   let bytes: Uint8Array;
   if (ext === "svg") bytes = encode(sceneToSvg(scene()));
@@ -604,13 +608,16 @@ async function cmdRender(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
     const [image] = await renderScriptRequests(model, [{ kind: "sheet", targetId: sheet.id, label: sheet.number, dpi, maxPx: 8000 }]);
     if (!image) throw new Error(`Sheet ${sheet.number} didn't render.`);
     bytes = image.png;
-  } else if (ext === "pdf") {
+  } else {
     const { renderSheetPdf } = await import("@permitzip/bim-sheets");
     const snapshotSha256 = createHash("sha256").update(canonicalJson(model)).digest("hex");
     bytes = (await renderSheetPdf(scene(), { title: `${sheet.number} ${sheet.title}`, modelRevision: model.revision, snapshotSha256, renderer: "mutiny" })).bytes;
-  } else throw new UsageError(`--out ends in .svg, .png or .pdf; not ${target}.`);
+  }
   await io.writeFile(target, bytes);
-  out({ status: "written", file: target, sheet, bytes: bytes.length }, `Wrote ${target}: sheet ${sheet.number} ${sheet.title}.`);
+  out(
+    { status: "written", file: target, sheet, bytes: bytes.length, ...(engineWarning ? { warnings: [engineWarning] } : {}) },
+    `Wrote ${target}: sheet ${sheet.number} ${sheet.title}.`,
+  );
   return 0;
 }
 

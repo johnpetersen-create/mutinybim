@@ -1937,6 +1937,15 @@ export interface SetPartClassSpec {
 }
 const SET_PART_CLASS_OPTIONS = knownOptionKeys<SetPartClassSpec>({ parts: true, type: true, classId: true });
 
+/** `equipment.setDiscipline`: the parts, and the trade they belong to. */
+export interface SetPartDisciplineSpec {
+  /** The placed parts: ids, or what `equipment.place` returned. */
+  readonly parts: string | PlacedPart | readonly (string | PlacedPart)[];
+  /** `"plumbing"`, `"mechanical"`, … or null for the discipline the part's category gives it. */
+  readonly discipline: string | null;
+}
+const SET_PART_DISCIPLINE_OPTIONS = knownOptionKeys<SetPartDisciplineSpec>({ parts: true, discipline: true });
+
 /** `equipment.changeLevel`: the parts, the level they go to, what stays the same, and the slab or roof they stand on there. */
 export interface ChangeLevelSpec {
   /** The placed parts: ids, or what `equipment.place` returned. */
@@ -6463,6 +6472,23 @@ export const equipment = {
     const all = [...ids];
     for (const chunk of chunkElementIds(all)) ctx.edit({ type: "set_element_class", elementIds: chunk, classId: spec.classId });
     return all;
+  },
+
+  /**
+   * Says which trade placed parts belong to (`set_part_discipline`), so a view of that trade prints them in full
+   * and others leave them grey: a booster made as mechanical equipment, put on its plumbing sheet. Each part keeps
+   * its id, place, values and connections, and its type and every other part of that category stay as they are.
+   * Refused: a discipline the model doesn't know, or one that what the part connects to rules out (a pump with
+   * water ports as fire protection). `null` goes back to the category's own. To change one view only, leave the
+   * part alone and give the view `categoryOverrides: { <category>: { halftone: false } }`.
+   */
+  setDiscipline(ctx: ScriptContext, spec: SetPartDisciplineSpec): readonly string[] {
+    assertKnownOptions(spec, SET_PART_DISCIPLINE_OPTIONS, "equipment.setDiscipline");
+    const ids = [...new Set(placedPartIds(spec.parts))];
+    if (ids.length === 0) throw new ScriptRunError("equipment.setDiscipline needs at least one part.");
+    if (spec.discipline !== null && typeof spec.discipline !== "string") throw new ScriptRunError('equipment.setDiscipline needs `discipline`: "plumbing", "mechanical" or another the model knows, or null for the category\'s own.');
+    for (const chunk of chunkElementIds(ids)) ctx.edit({ type: "set_part_discipline", elementIds: chunk, discipline: spec.discipline });
+    return ids;
   },
 
   /**

@@ -7283,6 +7283,11 @@ export type ScheduleCsvLineStatus = "applied" | "not_selected" | "blank_key" | "
 export interface ScheduleCsvCell { readonly column: string; readonly supplied: string; readonly unit: string | null; readonly priorValue?: number | string | boolean | null; readonly value?: number | string | boolean; readonly status: "applies" | "blank" | "invalid"; readonly reason?: string }
 export interface ScheduleCsvLine { readonly line: number; readonly key: string; readonly status: ScheduleCsvLineStatus; readonly row?: string; readonly cells: readonly ScheduleCsvCell[]; readonly reason?: string }
 export interface ScheduleCsvReceipt { readonly basis: "supplied"; readonly mapping: { readonly match: { readonly csv: string; readonly column: string }; readonly columns: readonly ScheduleCsvColumnMap[]; readonly selectedLines: readonly number[] }; readonly counts: Readonly<Record<ScheduleCsvLineStatus, number>>; readonly lines: readonly ScheduleCsvLine[] }
+/** documents.scheduleCsv options. key: the column lines match on when read back ("mark"); gives fill. */
+export interface ScheduleCsvOptions { readonly key?: string }
+export interface ScheduleCsvExportColumn { readonly id: string; readonly heading: string; /** The heading in the file, unit in brackets for a quantity. */ readonly csv: string; readonly valueType: "quantity" | "text" | "boolean" | "choice"; readonly quantityKind?: string; readonly unit?: string; /** A row can be typed into it, so a CSV fill can write it. */ readonly fillable: boolean }
+/** The file the csv export target writes (UTF-8, no byte-order mark, RFC 4180, CRLF), and with key the map that reads it back. */
+export interface ScheduleCsvText { readonly name: string; readonly text: string; readonly encoding: "utf-8"; readonly byteOrderMark: false; readonly columns: readonly ScheduleCsvExportColumn[]; readonly rows: number; readonly skippedColumns: readonly { readonly id: string; readonly heading: string; readonly reason: string }[]; /** Text cells written with a leading apostrophe: line in the file, column id. */ readonly protectedCells: readonly { readonly line: number; readonly column: string }[]; readonly fill?: { readonly match: { readonly csv: string; readonly column: string }; readonly columns: readonly ScheduleCsvColumnMap[] } }
 /** documents.previewScheduleCsv: the CSV fill's csv, match and columns, with no apply list. Writes nothing. */
 export interface ScheduleCsvCheckSpec { readonly csv: string; readonly match: { readonly csv: string; readonly column: string }; readonly columns: readonly ScheduleCsvColumnMap[] }
 export type ScheduleCsvCheckStatus = "ready" | "blank_key" | "duplicate_key" | "no_row" | "several_rows" | "invalid" | "nothing_to_apply";
@@ -11263,7 +11268,7 @@ export interface LayoutPointSet {
   readonly skipped: readonly string[];
 }
 export interface ExportModelSpec {
-  /** Use format "pdf" and scope { sheet: "M-101" } to print one review sheet or { sheets: ["M-101", "A-101"] } for one ordered PDF. Format "ifc" writes the whole model as IFC 4.3, or only chosen rooms, ceilings, slabs, walls with what is cut in them, parts, run segments and fittings with scope { elements: [...] }; the file's metadata.skipped lists what it left out and why. */
+  /** Use format "pdf" and scope { sheet: "M-101" } to print one review sheet or { sheets: ["M-101", "A-101"] } for one ordered PDF. Format "ifc" writes the whole model as IFC 4.3, or only chosen rooms, ceilings, slabs, walls with what is cut in them, parts, run segments and fittings with scope { elements: [...] }; the file's metadata.skipped lists what it left out and why. Format "csv" with scope { view: "<schedule>" } writes one schedule's rows (documents.scheduleCsv gives the same text). */
   readonly format?: string;
   readonly scope?: "model" | { readonly level: string } | { readonly elements: readonly string[] } | { readonly view: string } | { readonly sheet: string } | { readonly sheets: readonly string[] };
   readonly label?: string;
@@ -11673,6 +11678,48 @@ export interface VectorMarkFit {
 export type VectorMarkReview =
   | ({ readonly status: "match" | "needs_opt_in"; readonly reason: string } & VectorMarkFit)
   | { readonly status: "no_match" | "unavailable"; readonly reason: string };
+/** Page points, PDF y up. */
+export interface VectorMarkRegion { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number }
+export interface VectorMarkSearchSpec {
+  readonly underlayId: string;
+  /** The exemplar's segment indexes, 2 to 16, joined end to end on one layer. Only that layer is searched. */
+  readonly exemplar: readonly number[];
+  readonly allow?: readonly VectorMarkTransform[];
+  /** Search only marks lying wholly inside this box. Default the whole page. */
+  readonly region?: VectorMarkRegion;
+}
+export interface VectorMarkCopy extends VectorMarkFit {
+  readonly segments: readonly number[];
+  /** Centre of the copy's bounding box, in page points. */
+  readonly at: { readonly x: number; readonly y: number };
+  readonly bounds: VectorMarkRegion;
+  /** The same centre in model millimetres, when the drawing is calibrated and its level was read. */
+  readonly modelAt?: { readonly x: number; readonly y: number; readonly z: number };
+  readonly reason: string;
+}
+/**
+ * A candidate is a run of segments on the exemplar's layer joined end to end with nothing else touching it.
+ * A copy drawn onto other linework is counted in otherShapes, never guessed.
+ */
+export type VectorMarkSearch =
+  | {
+    readonly status: "searched";
+    readonly reason: string;
+    readonly layer: string;
+    readonly corners: number;
+    readonly closed: boolean;
+    /** Copies that count, top of the page first, then left to right. */
+    readonly copies: readonly VectorMarkCopy[];
+    /** Copies through a transform the script did not allow. */
+    readonly needsOptIn: readonly VectorMarkCopy[];
+    readonly checked: number;
+    readonly notCopies: number;
+    readonly otherShapes: number;
+    readonly crossingRegion: number;
+    readonly truncated: boolean;
+    readonly modelNote?: string;
+  }
+  | { readonly status: "unavailable"; readonly reason: string };
 export interface ReadDrawingScheduleSpec {
   /** Source units, as linked. Give strictly increasing x boundaries and exclude the header. */
   readonly edges: readonly number[];
@@ -12611,7 +12658,9 @@ export interface PlumbingSystemDesignSpec {
   readonly demandMethod?: "table" | "hunter_formula" | "flow_is_gpm";
   readonly demandTable?: readonly { readonly fu: number; readonly gpm: number }[];
   readonly fixtureTable?: readonly { readonly fixture: string; readonly wsfu?: number; readonly dfu?: number; readonly mbh?: number }[];
-  readonly flowTest?: WaterFlowTestSpec; readonly dhwr?: DhwrDesignSpec;
+  /** Read service_catalog. Give flowTest on a domestic supply without a fixed pressure override. */
+  readonly flowTest?: WaterFlowTestSpec;
+  readonly dhwr?: DhwrDesignSpec;
   readonly rainfallInPerHr?: number;
   readonly slopes?: readonly { readonly maxNominalIn: number; readonly inPerFt: number }[];
   readonly fillRatio?: number; readonly manningN?: number;

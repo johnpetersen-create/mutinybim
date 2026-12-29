@@ -58,6 +58,36 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(report?.find(r => r.label === "Pipe spans")?.value).toHaveLength(10);
   });
 
+  it("runs hangers-and-pull-box: rods to the slab, and a feeder joined on both sides of its box", async () => {
+    const { model } = await run("hangers-and-pull-box");
+    const parts = ofKind(model, "part");
+    const linked = (e: BimElement) => Object.keys(field<Record<string, unknown>>(e, "links") ?? {}).sort();
+    expect(parts.filter((e) => (field<{ rod_length?: number }>(e, "values")?.rod_length ?? 0) > 0)).toHaveLength(4);
+    expect(parts.filter((e) => field<string>(e, "typeId")?.startsWith("builtin:conduit-")).map(linked)).toEqual([["a", "b"]]);
+  }, 120_000);
+
+  it("runs roof-drain-and-scupper: every drain, scupper and nozzle is joined at its storm port", async () => {
+    const { model } = await run("roof-drain-and-scupper");
+    const parts = ofKind(model, "part");
+    expect(parts).toHaveLength(3);
+    for (const part of parts) expect(Object.keys(field<Record<string, unknown>>(part, "links") ?? {})).toHaveLength(1);
+    expect(ofKind(model, "opening")).toHaveLength(2);
+  }, 120_000);
+
+  it("runs water-service-and-return: a 4 in. RPZ, a return that prints HWR, a moved label and the plan's note", async () => {
+    const { model } = await run("water-service-and-return");
+    const [sheet] = ofKind(model, "sheet");
+    const [plan] = ofKind(model, "view");
+    if (!sheet || !plan) throw new Error("The example draws a plan on a sheet");
+    const printed = sceneToSvg(buildSheetSceneFor(model, sheet.id, { projectName: "Study" }));
+    for (const code of ["CW", "HW", "HWR"]) expect(printed).toContain(`>${code}<`);
+    expect(printed).toContain("data-note-id=");
+    expect(Object.keys(field<{ runLabelMoves?: object }>(plan, "props")?.runLabelMoves ?? {})).toHaveLength(1);
+    const rpz = ofKind(model, "part").find((e) => field<string>(e, "typeId")?.includes("rpz"));
+    expect(Object.keys(field<Record<string, unknown>>(rpz, "links") ?? {}).sort()).toEqual(["in", "out"]);
+    expect(ofKind(model, "run_fitting").map((e) => field<string>(e, "family"))).toContain("pipe.valve.balancing");
+  }, 120_000);
+
   it("runs The Garage as a read-only report on Showcase A-109 through the core tools", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["the-garage"] ?? "", { repoRoot: REPO_ROOT, start: "showcase" });
     expect(result.report?.[0]?.value).toMatchObject({
@@ -2330,8 +2360,8 @@ describe("examples: every showcase script runs through the core tools", () => {
         expect.objectContaining({ point: "hp1-saddle#1", support: "RS-1", run: "hp1-raceway-s1", slab: "slab-l2-main", beam: null, drill: { x_mm: 261, y_mm: 1722, elevation_mm: 3455 }, flags: ["clear"] }),
         expect.objectContaining({ point: "hp1-saddle#2", drill: { x_mm: 349, y_mm: 1722, elevation_mm: 3455 }, flags: ["clear"] }),
       ] },
-      // The two Showcase trunk bearers are away from the main building and have no slab above them.
-      { label: "No structure above", value: ["A-S: No slab or deck above this point.", "B-S: No slab or deck above this point."] },
+      // The two trunk bearers and four rods on three P-147 hangers are outside the building.
+      { label: "No structure above", value: ["A-S", "B-S", "p147-h1", "p147-h2", "p147-h3", "p147-h3"].map(mark => `${mark}: No slab or deck above this point.`) },
     ]);
     const wide = await runScriptThroughCoreTools(freshShowcase(), KIT_EXAMPLE_SOURCES["anchor-drill-points"] ?? "", { repoRoot: REPO_ROOT, apply: false, acceptReports: true, values: { zoneIn: 12 } });
     const rows = (wide.preview?.report as { value: { point: string; flags: string[] }[] }[] | undefined)?.[0]?.value ?? [];
@@ -3906,9 +3936,22 @@ export default defineScript({
   }, 120_000);
 
   it("shaded-3d-order prints three mats on a floor, every face in order", async () => {
-    const { report } = await run("shaded-3d-order");
+    // The host renders a sheet during preview, then runs the script again for the approved save.
+    const { model, report } = await run("shaded-3d-order");
     expect(report?.[0]?.value).toMatchObject({ mats: 3, unordered: 0 });
-  });
+
+    // An empty viewport also has zero unordered faces. Trace the printed fills to each mat and its floor.
+    const sheet = ofKind(model, "sheet").find(s => s.kind === "sheet" && s.number === "A-951");
+    const view = ofKind(model, "view").find(v => v.kind === "view" && v.viewType === "three_d");
+    if (!sheet || !view) throw new Error("Expected A-951 with its shaded 3D view");
+    expect(report?.[0]?.value).toMatchObject({ view: view.id });
+    expect(view).toMatchObject({ props: { visualStyle: "shaded_edges" } });
+    const viewport = ofKind(model, "viewport").find(v => v.kind === "viewport" && v.sheetId === sheet.id && v.viewId === view.id);
+    if (!viewport) throw new Error("The shaded view is missing from A-951");
+    const scene = buildSheetSceneFor(model, sheet.id, { projectName: "Example", traceSources: true });
+    const faces = scene.primitives.filter(p => p.kind === "fill" && p.source?.viewportId === viewport.id);
+    expect(faces.map(p => p.source?.elementId)).toEqual(expect.arrayContaining(["mat-floor", "equipment-mat-1", "equipment-mat-2", "equipment-mat-3"]));
+  }, 120_000);
 
   it("printed-3d-floors prints the floor, roof and ceiling as solids that hide what is behind them", async () => {
     const { model, report } = await run("printed-3d-floors");
@@ -4601,6 +4644,30 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(values("csv-4")).toMatchObject({ run_length: 3100, supplier_note: "Duplicate resolved" });
     // The line with no unit was reported and never chosen: CSV-1 keeps G-467's values.
     expect(values("csv-1")).toMatchObject({ run_length: 2500, supplier_note: "Checked on site" });
+  }, 120_000);
+
+  it("schedule-csv-export on Showcase: writes G-467's schedule as CSV, reads it back by mark with nothing to change, then asks for the file (#2307, #2320)", async () => {
+    const r = await runExample(KIT_EXAMPLE_SOURCES["schedule-csv-export"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(r.report?.find((x) => x.label === "Headings")?.value).toEqual(["MARK", "RUN LENGTH (ft)", "NOTE"]);
+    expect(String(r.report?.find((x) => x.label === "CSV")?.value)).toMatch(/^MARK,RUN LENGTH \(ft\),NOTE\r\nCSV-1,8\.202099737532809,Checked on site\r\n/);
+    expect(r.report?.find((x) => x.label === "Read back")?.value).toMatchObject({ lines: 4, changed: [], unmatched: [] });
+    // The host wrote the file through the csv export target: the same bytes the script read, counted on its row.
+    const [file] = r.exported ?? [];
+    expect([file?.target, file?.mime, file?.fileName]).toEqual(["csv", "text/csv", "equipment-schedule.csv"]);
+    expect(file?.metadata).toMatchObject({ counts: { rows: 4, columns: 3, protected_cells: 0 } });
+    const bytes = await readFile(file!.filePath!);
+    expect(bytes[0]).not.toBe(0xef); // no byte-order mark
+    expect(bytes.toString("utf8")).toBe(r.report?.find((x) => x.label === "CSV")?.value);
+  }, 120_000);
+
+  it("schedule-csv-export on a new model: places four markers, then writes and reads back their schedule", async () => {
+    const r = await run("schedule-csv-export");
+    const text = String(r.report?.find((x) => x.label === "CSV")?.value);
+    // 2438.4 mm is 8 ft exactly; quotes are doubled and a comma is quoted.
+    expect(text).toMatch(/\r\nCSV-1,8\.202099737532809,"Checked, on site"\r\nCSV-2,,Length to follow\r\nCSV-3,8,"Marked ""hold"""\r\n/);
+    expect(r.report?.find((x) => x.label === "Read back")?.value).toMatchObject({ lines: 4, changed: [], unmatched: [] });
+    const [file] = r.exported ?? [];
+    expect(file?.filePath && (await readFile(file.filePath, "utf8"))).toBe(text);
   }, 120_000);
 
   it("drawing-index: a live list of the sheets in set order, under discipline headings, its numbers and titles on the left", async () => {
@@ -5321,23 +5388,28 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(String(report?.find((r) => r.label === "Point file")?.value)).toMatch(/no saved survey basis/);
   }, 120_000);
 
+  const supportNames = ["RS-1", "A-S", "B-S", "p147-h1", "p147-h2", "p147-h3"];
   const unhostedBearers = [
     expect.stringContaining("m208-a-bearer#1 of A-S: No slab or deck"),
     expect.stringContaining("m208-b-bearer#1 of B-S: No slab or deck"),
+    expect.stringContaining("p147-h1#1 of p147-h1: No slab or deck"),
+    expect.stringContaining("p147-h2#1 of p147-h2: No slab or deck"),
+    expect.stringContaining("p147-h3#1 of p147-h3: No slab or deck"),
+    expect.stringContaining("p147-h3#2 of p147-h3: No slab or deck"),
   ];
 
-  it("anchor-layout-points writes three support insertions and only the two hosted RS-1 holes", async () => {
+  it("anchor-layout-points writes six support insertions and only the two hosted RS-1 holes", async () => {
     const { exported, report, steps } = await runExample(KIT_EXAMPLE_SOURCES["anchor-layout-points"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
     expect(steps).toBe(0);
     const [file] = exported ?? [];
     expect([file?.target, file?.mime, file?.fileName]).toEqual(["layout-points-csv", "text/csv", "L1-anchors.csv"]);
     const listed = report?.find((r) => r.label === "Drill points")?.value as { name: string; code: string; elevation: number }[];
-    expect(listed.map((p) => `${p.name}:${p.code}`)).toEqual(["RS-1:part", "A-S:part", "B-S:part", "RS-1-A1:anchor", "RS-1-A2:anchor"]);
+    expect(listed.map((p) => `${p.name}:${p.code}`)).toEqual([...supportNames.map(name => `${name}:part`), "RS-1-A1:anchor", "RS-1-A2:anchor"]);
     expect(report?.find((r) => r.label === "Left out")?.value).toEqual(unhostedBearers);
-    expect(file?.metadata).toMatchObject({ counts: { points: 5, part: 3, anchor: 2 } });
+    expect(file?.metadata).toMatchObject({ counts: { points: 8, part: 6, anchor: 2 } });
     const lines = (await readFile(file!.filePath!, "utf8")).trim().split("\r\n");
     expect(lines[0]).toBe("name,northing,easting,elevation,code");
-    expect(lines.slice(1).map((l) => l.split(",")[0])).toEqual(["RS-1", "A-S", "B-S", "RS-1-A1", "RS-1-A2"]);
+    expect(lines.slice(1).map((l) => l.split(",")[0])).toEqual([...supportNames, "RS-1-A1", "RS-1-A2"]);
     // The holes are at the Level 2 slab underside, 3455 mm up, the same elevation routes.anchorPoints gives; the CSV is in US survey feet from the saved 102 ft.
     const usFt = 1_200_000 / 3937;
     const anchorElevation = Number(lines.find((l) => l.startsWith("RS-1-A1,"))?.split(",")[3]);
@@ -5350,18 +5422,18 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     if (saddle?.kind !== "part") throw new Error("Expected the RS-1 support");
     const start = { ...model, elements: { ...model.elements, [saddle.id]: { ...saddle, position: { x: -1_000_000, y: -1_000_000 } } } };
     const { exported, report } = await runExample(KIT_EXAMPLE_SOURCES["anchor-layout-points"] ?? "", { repoRoot: REPO_ROOT, start });
-    expect(report?.find((r) => r.label === "Drill points")?.value).toMatchObject(["RS-1", "A-S", "B-S"].map(name => ({ name, code: "part" })));
+    expect(report?.find((r) => r.label === "Drill points")?.value).toMatchObject(supportNames.map(name => ({ name, code: "part" })));
     expect(report?.find((r) => r.label === "Left out")?.value).toEqual([
       expect.stringContaining("hp1-saddle#1 of RS-1: No slab or deck"),
       expect.stringContaining("hp1-saddle#2 of RS-1: No slab or deck"),
       ...unhostedBearers,
     ]);
-    expect(exported?.[0]?.metadata).toMatchObject({ counts: { points: 3, part: 3 } });
+    expect(exported?.[0]?.metadata).toMatchObject({ counts: { points: 6, part: 6 } });
     const drill = await runExample(KIT_EXAMPLE_SOURCES["anchor-drill-points"] ?? "", { repoRoot: REPO_ROOT, start });
     expect(drill.steps).toBe(0);
     expect(drill.report?.find((r) => r.label === "Anchor points")?.value).toMatch(/^No drill points/);
     expect(drill.report?.find((r) => r.label === "No structure above")?.value).toEqual(
-      ["RS-1", "RS-1", "A-S", "B-S"].map(mark => `${mark}: No slab or deck above this point.`),
+      ["RS-1", "RS-1", "A-S", "B-S", "p147-h1", "p147-h2", "p147-h3", "p147-h3"].map(mark => `${mark}: No slab or deck above this point.`),
     );
   }, 120_000);
 

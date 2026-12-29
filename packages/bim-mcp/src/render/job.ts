@@ -272,7 +272,9 @@ function traceMeshOf(model: ModelState, view: ViewElement | null, shared: boolea
     t += tris;
   }
   const materials = f32(Math.max(1, scene.materials.length) * 6);
+  const optics = scene.materials.some(m => m.transmission !== undefined) ? f32(scene.materials.length * 2) : undefined;
   scene.materials.forEach((m, i) => {
+    if (optics && m.transmission !== undefined) optics.set([m.ior ?? 1.5, m.transmission], i * 2);
     materials.set([m.baseColorFactor[0], m.baseColorFactor[1], m.baseColorFactor[2], m.alphaMode === "BLEND" ? m.baseColorFactor[3] : 1, m.metallicFactor, m.roughnessFactor], i * 6);
   });
   // A glowing material's radiance: the emissive colour times its intensity, as the 3D viewer draws it (and the GLB export carries it).
@@ -288,7 +290,7 @@ function traceMeshOf(model: ModelState, view: ViewElement | null, shared: boolea
     for (let i = 0; i < triMaterials.length && i < scene.triangleCount; i += 1) if (glowing[triMaterials[i] ?? NaN]) glowingTriangles += 1;
   }
   return {
-    mesh: { positions, normals, indices, triMaterials, materials, ...(emission && glowingTriangles > 0 ? { emission } : {}) },
+    mesh: { positions, normals, indices, triMaterials, materials, ...(optics ? { optics } : {}), ...(emission && glowingTriangles > 0 ? { emission } : {}) },
     bounds: scene.boundsMm,
     warnings: scene.warnings,
     skippedNoGeometry: scene.skipped.noGeometry + scene.skipped.noProvider,

@@ -1,5 +1,6 @@
 import { elementClass } from "../categories/element";
 import { activeCategoryRegistry } from "../categories/registry";
+import { isLiveElement, readonlyElementValues } from "../store";
 import type { BimElement } from "../types";
 import { divergencesIn, submittalsIn } from "./records";
 import { labelOf, live, text, typeIdOf } from "./selection";
@@ -184,14 +185,19 @@ export function submittalCoverage(elements: Elements, scope: SubmittalCoverageSc
   const categories = new Set(scope.categories ?? []);
   const classes = new Set(scope.classes ?? []);
   const registry = classes.size > 0 ? activeCategoryRegistry() : null;
-  for (const el of Object.values(elements)) {
-    if ("deleted" in el && el.deleted === true) continue;
+  // Requirements and explicit elements need no placement list. A category or
+  // class can introduce a type after some of its members have already passed.
+  const discoverTypes = categories.size > 0 || classes.size > 0;
+  const placements = discoverTypes || typeSet.size > 0 ? readonlyElementValues(elements) : [];
+  for (const el of placements) {
+    if (!isLiveElement(el)) continue;
     const typeId = typeIdOf(el);
-    if (typeId) {
+    if (typeId && (discoverTypes || typeSet.has(typeId))) {
       const list = byType.get(typeId);
       if (list) list.push(el.id);
       else byType.set(typeId, [el.id]);
     }
+    if (!discoverTypes) continue;
     let wanted = categories.size > 0 && categories.has(categoryOf(elements, el) ?? "");
     if (!wanted && registry) {
       const cls = elementClass(elements, el, registry);
@@ -274,8 +280,9 @@ export function submittalCoverage(elements: Elements, scope: SubmittalCoverageSc
   }
 
   // In scope, for an element or type a submittal names.
-  const scopeTypeElements = new Set(scopeTypes.flatMap((t) => byType.get(t) ?? []));
-  const scopeElementTypes = new Set<string>(scopeElements.map((id) => { const el = live(elements, id); return el ? typeIdOf(el) : null; }).filter((t) => t !== null));
+  // Resolve just the members a record names, without copying the lists into sets.
+  const memberType = (id: string) => typeIdOf(live(elements, id));
+  const scopeElementTypes = new Set<string>(scopeElements.map(memberType).filter((t) => t !== null));
   const requirementSet = new Set(scopeRequirements);
   // A named member narrows a type offer for instance checks. Type and requirement
   // rows still match their own keys, independent of the instance scope.
@@ -285,7 +292,10 @@ export function submittalCoverage(elements: Elements, scope: SubmittalCoverageSc
   const touchesScope = (b: DesignBasisRef): boolean =>
     matchInstance(b, (id) => elementSet.has(id), (id) => scopeElementTypes.has(id)) !== null ||
     (b.typeIds ?? []).some((t) => typeSet.has(t)) ||
-    (b.elementIds ?? []).some((e) => scopeTypeElements.has(e)) ||
+    (typeSet.size > 0 && (b.elementIds ?? []).some((id) => {
+      const typeId = memberType(id);
+      return typeId !== null && typeSet.has(typeId);
+    })) ||
     (b.requirementRefs ?? []).some((r) => requirementSet.has(r));
   const missingIn = (b: DesignBasisRef): string[] => [...(b.elementIds ?? []), ...(b.typeIds ?? [])].filter((id) => !live(elements, id));
 
@@ -338,9 +348,8 @@ export function submittalCoverage(elements: Elements, scope: SubmittalCoverageSc
   const entries: SubmittalCoverageEntry[] = [
     ...scopeTypes.map((typeId) => {
       const members = byType.get(typeId) ?? [];
-      const memberSet = new Set(members);
       return entry({ typeId }, labelOf(elements[typeId], typeId), members, (b) =>
-        (b.typeIds ?? []).some((t) => t === typeId) ? "type" : (b.elementIds ?? []).some((e) => memberSet.has(e)) ? "element" : null);
+        (b.typeIds ?? []).some((t) => t === typeId) ? "type" : (b.elementIds ?? []).some((e) => memberType(e) === typeId) ? "element" : null);
     }),
     ...scopeElements.map((elementId) => {
       const el = elements[elementId];

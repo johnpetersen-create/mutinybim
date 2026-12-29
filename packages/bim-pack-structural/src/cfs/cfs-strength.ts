@@ -293,16 +293,16 @@ export function axialCompression(s: CfsShape, m: CfsMaterial, l: CfsLengths, o: 
 }
 
 /** Gross yielding and net rupture, Sections D2 and D3. */
-export function axialTension(s: CfsShape, m: CfsMaterial, netAreaIn2: number): CfsStrength {
+export function axialTension(s: CfsShape, m: CfsMaterial, netAreaIn2: number, method: CfsMethod = "ASD"): CfsStrength {
   const g = cfsGross(s);
   if (!(netAreaIn2 > 0 && netAreaIn2 <= g.areaIn2)) {
     return { ok: false, clause: "D3", reason: "The net area must be stated, more than zero and no more than the gross area." };
   }
   const yielding = g.areaIn2 * m.fyKsi;
   const rupture = netAreaIn2 * m.fuKsi;
-  return yielding / 1.67 <= rupture / 2
-    ? { ok: true, nominal: yielding, mode: "yielding of the gross section", clause: "D2", safety: 1.67, phi: 0.9, notes: [] }
-    : { ok: true, nominal: rupture, mode: "rupture of the net section", clause: "D3", safety: 2, phi: 0.75, notes: [] };
+  const gross: CfsStrength = { ok: true, nominal: yielding, mode: "yielding of the gross section", clause: "D2", safety: 1.67, phi: 0.9, notes: [] };
+  const net: CfsStrength = { ok: true, nominal: rupture, mode: "rupture of the net section", clause: "D3", safety: 2, phi: 0.75, notes: [] };
+  return availableStrength(gross, method) <= availableStrength(net, method) ? gross : net;
 }
 
 /** The stress a flexural member reaches before it buckles sideways, Section F2.1. */

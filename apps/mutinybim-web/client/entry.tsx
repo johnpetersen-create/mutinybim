@@ -208,7 +208,7 @@ function HostedEditor() {
       <ReviewProgress connecting={activeCopy === undefined} state={reviewState} />}
     <ReviewChoices detail={reviewState === 'current' || reviewState === 'retrying' ? request : undefined}>
       <EditorHostProvider host={host}>
-        <BuildingModelSurface compareMergeItems projectId={data.modelId} projectName={data.modelName} projectNumber="" userId={data.userId} userName={data.displayName} initialView={initialView} initialSheetNumber={new URLSearchParams(location.search).get('sheet') ?? undefined}
+        <BuildingModelSurface compareMergeItems projectId={data.modelId} projectName={data.modelName} projectNumber="" userId={data.userId} userName={data.displayName} initialView={initialView} preferInitial3D={initialView === '3d' && params.get('opening') === '1'} initialSheetNumber={new URLSearchParams(location.search).get('sheet') ?? undefined}
           branchReview={reviewState === 'current' ? branchReview : undefined}
           workspaceActions={<HostedBar activeCopy={activeCopy ?? null} onComparison={setComparison} />}
           publishedReview={comparison?.review} onClosePublishedReview={comparison?.close} onPublishedReviewDetails={comparison?.details}

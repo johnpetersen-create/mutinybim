@@ -48,6 +48,12 @@ test("a stalled walk never probes a richer picture, and can still recover", () =
   expect(run(pace, 30, () => 12).at(-1)).toBe(0);
 });
 
+test("software rendering waits for quick frames before spending more on the picture", () => {
+  const pace = new FramePace(3, false);
+  expect(new Set(run(pace, 45, () => 36))).toEqual(new Set([3]));
+  expect(run(pace, 12, () => 12).at(-1)).toBe(0);
+});
+
 test("a screen capped at 30 fps can recover from a stall", () => {
   const pace = new FramePace(3);
   run(pace, 20, () => 500);

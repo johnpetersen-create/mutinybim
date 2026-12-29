@@ -1,10 +1,10 @@
 /**
  * @jest-environment node
  *
- * Invitations to a native hosted model (#26, closes #27). The owner names an
+ * Invitations to a native hosted model (#26, closes #27). The sender names an
  * address and always gets the same reply; nothing is shared until an account
- * whose confirmed address matches accepts, while the inviter still owns the
- * model. With mail off the owner copies a one-time link; with mail on it is
+ * whose confirmed address matches accepts, while the inviter has sufficient
+ * access. With mail off the sender copies a one-time link; with mail on it is
  * emailed. Only the link's digest is kept.
  */
 import { execFile } from "node:child_process";
@@ -46,7 +46,7 @@ function recordingMailer(): Mailer & { readonly sent: Mail[] } {
   return { sent, async send(mail) { sent.push(mail); } };
 }
 
-function post(pathname: string, form: Record<string, string>, cookie = ""): Promise<Response> {
+function post(pathname: string, form: Record<string, string> | URLSearchParams, cookie = ""): Promise<Response> {
   return fetch(`${base}${pathname}`, { method: "POST", redirect: "manual", headers: { origin: base, cookie, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form).toString() });
 }
 
@@ -118,6 +118,84 @@ afterEach(async () => {
   await app?.close();
   app = null;
   await rm(dataDir, { recursive: true, force: true });
+});
+
+describe("invitations from shared models", () => {
+  test.each(["view", "edit"] as const)("%s members can invite within their role without seeing owner controls", async (role) => {
+    const { db } = await start();
+    const owner = await signUpOwner("alex@example.test", "Alex");
+    const member = await signUpOwner("bea@example.test", "Bea");
+    const recipient = await signUpOwner("cam@example.test", "Cam");
+    const id = await makeModel(owner, "Plant room");
+    const ownerId = await idOf("alex@example.test");
+    const memberId = await idOf("bea@example.test");
+    const share = `/models/${id}/share`;
+    await db.share({ modelId: id, userId: memberId, role, invitedBy: ownerId });
+    await post(share, { email: "private@example.test", role: "edit" }, owner);
+    expect(await (await get("/models", member)).text()).toContain(share);
+    const page = await (await get(share, member)).text();
+    expect(page).toContain("Invite someone");
+    expect(page).not.toMatch(/private@example.test|Owner and personal shares|Transfer ownership|No invitations waiting/);
+    expect(page.includes('value="edit"')).toBe(role === "edit");
+    expect((await post(share, { email: "private@example.test", role }, member)).status).toBe(409);
+    const email = "cam@example.test";
+    if (role === "view") {
+      expect((await post(share, { email, role: "edit" }, member)).status).toBe(403);
+      expect(await db.invitations.inbox(email)).toEqual([]);
+    }
+    // A missing, unrecognized or repeated field must never turn into an edit invitation.
+    for (const roles of [[], ["owner"], ["edit", "view"]]) {
+      const invalid = new URLSearchParams({ email });
+      for (const value of roles) invalid.append("role", value);
+      expect((await post(share, invalid, member)).status).toBe(400);
+    }
+    expect(await db.invitations.inbox(email)).toEqual([]);
+    const token = linkToken(await (await post(share, { email, role }, member)).text());
+    const [card] = await db.invitations.inbox(email);
+    expect(card).toMatchObject({ role, invited_by: memberId, inviter_name: "Bea" });
+    expect(await (await get(`/invitations/${token}`, recipient)).text()).toContain("Bea invited");
+    expect(await (await get(share, owner)).text()).toContain(email);
+    const cancel = `/models/${id}/invitations/${card!.id}/cancel`;
+    expect((await post(cancel, {}, member)).status).toBe(403);
+    expect((await post(cancel, {}, owner)).status).toBe(200);
+    expect(await db.invitations.inbox(email)).toEqual([]);
+    await shareByInvitation(base, dataDir, { owner: member, recipient, modelId: id, email, role });
+    const recipientId = await idOf(email);
+    expect(await db.accessTo(recipientId, id)).toMatchObject({ access: role });
+    expect((await post(`${share}/${memberId}/delete`, {}, member)).status).toBe(403);
+
+    // Accepting another invitation from the collaborator cannot undo the owner's role change.
+    const before = (await db.sharesOf(id)).find(s => s.user_id === recipientId)!;
+    const changed = role === "view" ? "edit" : "view";
+    expect(await db.changeShareRole(id, recipientId, ownerId, before.grant_id, changed)).toBe(true);
+    await shareByInvitation(base, dataDir, { owner: member, recipient, modelId: id, email, role });
+    expect((await db.sharesOf(id)).find(s => s.user_id === recipientId)).toEqual({ ...before, role: changed });
+    await db.unshare(id, memberId, ownerId);
+    expect(await db.accessTo(recipientId, id)).toMatchObject({ access: changed });
+  });
+
+  test("a revoked inviter's link, inbox card and pending acceptance stop working", async () => {
+    const { db } = await start();
+    const owner = await signUpOwner("alex@example.test", "Alex");
+    const member = await signUpOwner("bea@example.test", "Bea");
+    const email = "cam@example.test";
+    await signUpOwner(email, "Cam");
+    const id = await makeModel(owner, "Plant room");
+    const ownerId = await idOf("alex@example.test");
+    const memberId = await idOf("bea@example.test");
+    await db.share({ modelId: id, userId: memberId, role: "edit", invitedBy: ownerId });
+    const share = `/models/${id}/share`;
+    await post(share, { email, role: "edit" }, member);
+    const [card] = await db.invitations.inbox(email);
+    expect(card).toBeDefined();
+    const hash = rows("SELECT token_hash FROM model_invitations WHERE id = ?", card!.id)[0]?.token_hash;
+    await db.unshare(id, memberId, ownerId);
+    expect(await db.invitations.inbox(email)).toEqual([]);
+    expect(await db.invitations.byToken(String(hash))).toBeNull();
+    expect(await db.invitations.respond(card!.id, await idOf(email), "accept")).toBe("unavailable");
+    expect((await post(share, { email, role: "view" }, member)).status).toBe(404);
+    expect(await db.accessTo(await idOf(email), id)).toBeNull();
+  });
 });
 
 describe("the owner's reply", () => {
@@ -232,7 +310,7 @@ describe("the owner's reply", () => {
     expect(rows("SELECT state, count(*) AS n FROM model_invitations GROUP BY state")).toEqual([{ state: "cancelled", n: 3 }, { state: "open", n: 1 }]);
   });
 
-  test("refuses an owner's own address or a malformed one, and someone else's model, a shared editor or a linked alias takes none", async () => {
+  test("refuses an owner's own address or a malformed one, and someone else's model, an unconfirmed editor or a linked alias takes none", async () => {
     const a = await start();
     const alex = await signUpOwner("alex@example.test", "Alex");
     const cam = await signUp("cam@example.test", "Cam");
@@ -515,7 +593,7 @@ describe("Google through Supabase", () => {
     await a.db.createUser({ id: "legacy-bea", email: "bea@example.test", displayName: "Not Bea", passwordHash: password === null ? null : await hashPassword(password) });
     await a.db.createUser({ id: "legacy-alex", email: "alex@example.test", displayName: "Alex", passwordHash: null });
     await a.db.createModel({ id: "plant", ownerId: "legacy-alex", name: "East plant" });
-    await a.db.invitations.create({ id: "i-1", modelId: "plant", ownerId: "legacy-alex", email: "bea@example.test", role: "edit", tokenHash: "h", expiresAt: new Date(Date.now() + 86_400_000) });
+    await a.db.invitations.create({ id: "i-1", modelId: "plant", inviterId: "legacy-alex", email: "bea@example.test", role: "edit", tokenHash: "h", expiresAt: new Date(Date.now() + 86_400_000) });
 
     // The real Bea signs in with Google: Variant B attaches the subject to the existing account.
     expect((await googleSignIn()).status).toBe(303);
@@ -581,7 +659,7 @@ describe("the SQLite store", () => {
     await db.createModel({ id: "plant", ownerId: "alex", name: "Plant room" });
     const raw = new DatabaseSync(file);
     raw.exec("UPDATE users SET email_confirmed_at = '2026-11-27T00:00:00.000Z'");
-    const invite = (id: string, email: string, role: "view" | "edit" = "edit") => db.invitations.create({ id, modelId: "plant", ownerId: "alex", email, role,
+    const invite = (id: string, email: string, role: "view" | "edit" = "edit") => db.invitations.create({ id, modelId: "plant", inviterId: "alex", email, role,
       tokenHash: `hash-${id}`, expiresAt: new Date(Date.now() + 86_400_000) });
     return { db, second, raw, invite };
   }
@@ -603,6 +681,22 @@ describe("the SQLite store", () => {
       expect(replacement?.role).toBe("view");
       expect(replacement?.grant_id).not.toBe(grant);
     } finally { raw.close(); await second.close(); await db.close(); }
+  });
+
+  test("collaborator invitations respect grant limits and leave an existing personal role intact", async () => {
+    const { db, second, raw } = await store();
+    try {
+      await db.share({ modelId: "plant", userId: "bea", role: "view", invitedBy: "alex" });
+      await db.share({ modelId: "plant", userId: "cam", role: "edit", invitedBy: "alex" });
+      const request = { id: "i", modelId: "plant", inviterId: "bea", email: "cam@example.test",
+        tokenHash: "hash-i", expiresAt: new Date(Date.now() + 86_400_000) };
+      expect(await db.invitations.create({ ...request, role: "edit" })).toBe(false);
+      expect(await db.invitations.create({ ...request, role: "view" })).toBe(true);
+      expect(await second.invitations.outgoing("plant", "bea")).toEqual([]);
+      expect(await second.invitations.cancel("i", "plant", "bea")).toBe(false);
+      expect(await second.invitations.respond("i", "cam", "accept")).toBe("accepted");
+      expect(await db.accessTo("cam", "plant")).toMatchObject({ access: "edit" });
+    } finally { raw.close(); second.close(); db.close(); }
   });
 
   test("accepting takes the invitation's role, keeps an existing share's grant, and only one of two answers wins", async () => {
@@ -662,7 +756,7 @@ describe("the SQLite store", () => {
       expect(await db.invitations.respond("i-1", "cam", "accept")).toBe("unavailable");
       expect(await db.invitations.inbox("cam@example.test")).toHaveLength(1);
 
-      expect(await db.invitations.create({ id: "i-2", modelId: "plant", ownerId: "bea", email: "x@example.test", role: "edit", tokenHash: "h2", expiresAt: new Date(Date.now() + 1000) })).toBe(false);
+      expect(await db.invitations.create({ id: "i-2", modelId: "plant", inviterId: "bea", email: "x@example.test", role: "edit", tokenHash: "h2", expiresAt: new Date(Date.now() + 1000) })).toBe(false);
       await db.deleteModel("plant", "alex");
       expect(raw.prepare("SELECT count(*) AS n FROM model_invitations").get()).toEqual({ n: 0 });
     } finally { raw.close(); await second.close(); await db.close(); }
@@ -681,10 +775,11 @@ test("the Supabase store keeps invitations through PostgREST and answers them in
     if (url.pathname === "/rest/v1/rpc/web_create_model_invitation") return Response.json(true);
     if (url.pathname === "/rest/v1/rpc/web_open_model_invitations") return Response.json([card]);
     if (url.pathname === "/rest/v1/rpc/web_respond_model_invitation") return Response.json(body?.p_action === "accept" ? "accepted" : "unavailable");
-    if (url.pathname === "/rest/v1/model_invitations" && init?.method === "PATCH") return Response.json([{ id: "i-1" }]);
+    if (url.pathname === "/rest/v1/rpc/web_cancel_model_invitation") return Response.json(true);
+    if (url.pathname === "/rest/v1/rpc/web_outgoing_model_invitations") return Response.json([card]);
     return Response.json([]);
   } });
-  expect(await store.invitations.create({ id: "i-1", modelId: "plant", ownerId: "alex", email: " Bea@Example.test ", role: "edit", tokenHash: "h", expiresAt: new Date("2026-12-04T00:00:00Z") })).toBe(true);
+  expect(await store.invitations.create({ id: "i-1", modelId: "plant", inviterId: "alex", email: " Bea@Example.test ", role: "edit", tokenHash: "h", expiresAt: new Date("2026-12-04T00:00:00Z") })).toBe(true);
   expect(await store.invitations.inbox("BEA@example.test")).toEqual([card]);
   expect(await store.invitations.byToken("h")).toEqual(card);
   expect(await store.invitations.respond("i-1", "bea", "accept")).toBe("accepted");
@@ -696,7 +791,7 @@ test("the Supabase store keeps invitations through PostgREST and answers them in
     ["POST", "/rest/v1/rpc/web_open_model_invitations", { p_email: null, p_token_hash: "h" }],
     ["POST", "/rest/v1/rpc/web_respond_model_invitation", { p_id: "i-1", p_user: "bea", p_action: "accept" }],
     ["POST", "/rest/v1/rpc/web_respond_model_invitation", { p_id: "i-1", p_user: "bea", p_action: "decline" }],
-    ["PATCH", "/rest/v1/model_invitations", { state: "cancelled", answered_at: expect.any(String) }],
+    ["POST", "/rest/v1/rpc/web_cancel_model_invitation", { p_id: "i-1", p_model: "plant", p_owner: "alex" }],
   ]);
   seen.length = 6;
   expect(await store.confirmEmail("bea", "bea@example.test")).toBe(false);
@@ -705,8 +800,8 @@ test("the Supabase store keeps invitations through PostgREST and answers them in
   expect(seen[7]).toMatchObject({ method: "POST", path: "/rest/v1/rpc/web_update_model_share_role",
     body: { p_model: "plant", p_user: "bea", p_owner: "alex", p_grant: "current-grant", p_role: "view" } });
   expect(await store.changeShareRole("plant", "bea", "alex", "removed-grant", "edit")).toBe(false);
-  const cancel = new URLSearchParams(seen[5]?.query);
-  expect(Object.fromEntries(cancel)).toEqual({ id: "eq.i-1", model_id: "eq.plant", invited_by: "eq.alex", state: "eq.open", select: "id" });
+  expect(await store.invitations.outgoing("plant", "alex")).toMatchObject([{ id: "i-1" }]);
+  expect(seen.at(-1)).toMatchObject({ path: "/rest/v1/rpc/web_outgoing_model_invitations", body: { p_model: "plant", p_owner: "alex" } });
 });
 
 test("the copier carries invitations to Postgres with the inviter's remapped account and the link digest", async () => {
@@ -715,7 +810,7 @@ test("the copier carries invitations to Postgres with the inviter's remapped acc
   await sqlite.createUser({ id: "local-ada", email: "ada@example.com", displayName: "Ada", passwordHash: null });
   await sqlite.confirmEmail("local-ada", "ada@example.com");
   await sqlite.createModel({ id: "mdl-1", ownerId: "local-ada", name: "Studio" });
-  await sqlite.invitations.create({ id: "i-1", modelId: "mdl-1", ownerId: "local-ada", email: "bea@example.test", role: "view", tokenHash: "kept-digest", expiresAt: new Date(Date.now() + 86_400_000) });
+  await sqlite.invitations.create({ id: "i-1", modelId: "mdl-1", inviterId: "local-ada", email: "bea@example.test", role: "view", tokenHash: "kept-digest", expiresAt: new Date(Date.now() + 86_400_000) });
   await sqlite.close();
   const posted: { path: string; body: unknown }[] = [];
   const fetchImpl: Fetch = async (input, init) => {
@@ -781,6 +876,11 @@ describe("organization membership and model access", () => {
     expect(await db.accessTo(camId, id)).toBeNull();
     expect((await db.organizations.read(beaId, undefined, true)).pending).toEqual([]);
     expect((await org(bea, { action: "invite", team, emails: "new@example.test" })).status).toBe(409);
+    // Organization membership management and personal model invitations have different authority.
+    const personal = { email: "cam@example.test", role: "edit" };
+    expect((await post(`/models/${id}/share`, personal, bea)).status).toBe(200);
+    const [pending] = await db.invitations.inbox(personal.email);
+    expect(pending).toMatchObject({ model_id: id, invited_by: beaId, role: "edit" });
     const privateId = await makeModel(bea, "Personal");
     expect(await db.accessTo(ownerId, privateId)).toBeNull();
     const route = `/models/${privateId}/organizations`;
@@ -800,6 +900,9 @@ describe("organization membership and model access", () => {
     expect((await org(owner, { ...fields, action: "remove" })).status).toBe(303);
     expect((await roster()).pending.map((p) => p.email)).toEqual(["cam@example.test"]);
     expect(await db.accessTo(beaId, id)).toMatchObject({ access: "view" });
+    expect(await db.invitations.inbox(personal.email)).toEqual([]);
+    expect(await db.invitations.respond(pending!.id, camId, "accept")).toBe("unavailable");
+    expect((await post(`/models/${id}/share`, personal, bea)).status).toBe(403);
     expect(await db.accessTo(beaId, privateId)).toMatchObject({ access: "owner" });
     expect((await post(route, { team, grant: "remove", previous: "view" }, bea)).status).toBe(303);
     expect(await db.accessTo(ownerId, privateId)).toBeNull();
@@ -807,6 +910,71 @@ describe("organization membership and model access", () => {
     expect((await post("/models", request, owner)).status).toBe(409);
     expect((await db.organizations.read(ownerId, id)).groups[0]?.grant).toBeNull();
     expect(await db.modelsOf(ownerId)).toHaveLength(1);
+  }, 30_000);
+
+  test("admin delegation is scoped, versioned and independent of the model owner's consent", async () => {
+    const { db } = await start();
+    const owner = await signUpOwner("owner@example.test", "Owner");
+    const bea = await signUpOwner("bea@example.test", "Bea");
+    const cam = await signUpOwner("cam@example.test", "Cam");
+    const ownerId = await idOf("owner@example.test");
+    const beaId = await idOf("bea@example.test");
+    const camId = await idOf("cam@example.test");
+    const org = async (cookie: string, form: Record<string, string>) => (await post("/organizations", form, cookie)).status;
+    const roster = (actor: string) => db.organizations.read(actor, undefined, true);
+    expect(await org(owner, { action: "create", name: "Studio" })).toBe(303);
+    const team = (await roster(ownerId)).groups[0]!.id;
+    expect(await org(owner, { action: "invite", team, emails: "bea@example.test,cam@example.test" })).toBe(303);
+    for (const [cookie, actor] of [[bea, beaId], [cam, camId]] as const) {
+      expect(await org(cookie, { action: "accept", id: (await roster(actor)).inbox[0]!.id })).toBe(303);
+    }
+    const members = (await roster(ownerId)).members;
+    const fields = (person: string) => ({ action: "permissions", team, person, previous: "member:",
+      since: members.find((m) => m.id === person)!.since });
+    const admin = { ...fields(beaId), permission: "admin" };
+    expect(await org(bea, admin)).toBe(409);
+    expect(await org(owner, { ...admin, permission: "owner" })).toBe(400);
+    expect(await org(owner, admin)).toBe(303);
+    expect(await org(owner, { ...admin, action: "promote" })).toBe(409);
+    expect(await org(bea, { ...fields(camId), permission: "admin" })).toBe(409);
+    expect(await org(bea, { ...fields(ownerId), previous: "owner:", permission: "invite" })).toBe(409);
+    expect(await org(bea, { ...fields(camId), permission: "invite" })).toBe(303);
+    expect(await org(owner, { ...fields(camId), permission: "share" })).toBe(409);
+    expect(await org(cam, { ...fields(beaId), action: "remove" })).toBe(409);
+    expect(await org(cam, { action: "invite", team, emails: "test@example.test" })).toBe(303);
+    expect((await roster(camId)).pending).toHaveLength(1);
+    const model = await makeModel(owner, "Plan");
+    const route = `/models/${model}/organizations`;
+    const delegate = { team, action: "delegate", previous: "view" };
+    expect((await post(route, delegate, owner)).status).toBe(409);
+    expect((await post(route, { team, previous: "", grant: "view" }, owner)).status).toBe(303);
+    expect((await post(route, delegate, bea)).status).toBe(403);
+    expect((await roster(beaId)).delegated).toEqual([]);
+    expect((await post(route, delegate, owner)).status).toBe(303);
+    expect((await roster(camId)).delegated).toEqual([]);
+    const id = (await roster(beaId)).delegated[0]!.id;
+    const upgrade = { action: "manageShare", team, model, id, previous: "view", grant: "edit" };
+    expect(await org(cam, upgrade)).toBe(409);
+    expect(await org(bea, { ...fields(camId), previous: "member:invite", permission: "share" })).toBe(303);
+    expect((await roster(ownerId)).pending).toEqual([]);
+    expect(await org(cam, { action: "invite", team, emails: "guest@example.test" })).toBe(409);
+    expect(await org(cam, { ...upgrade, team: "other" })).toBe(409);
+    expect(await org(cam, upgrade)).toBe(303);
+    expect(await org(bea, upgrade)).toBe(409);
+    expect(await db.accessTo(beaId, model)).toMatchObject({ access: "edit" });
+    expect(await db.accessTo(ownerId, model)).toMatchObject({ access: "owner" });
+    const downgrade = { ...upgrade, grant: "view", previous: "edit" };
+    expect(await org(owner, { ...fields(camId), previous: "member:share" })).toBe(303);
+    expect(await org(cam, downgrade)).toBe(409);
+    expect((await post(route, { team, id, action: "revoke", previous: "edit" }, owner)).status).toBe(303);
+    expect(await org(bea, downgrade)).toBe(409);
+    expect((await post(route, { ...delegate, previous: "edit" }, owner)).status).toBe(303);
+    expect(await org(bea, downgrade)).toBe(409);
+    expect(await org(bea, { ...downgrade, id: (await roster(beaId)).delegated[0]!.id, grant: "remove" })).toBe(303);
+    expect(await db.accessTo(camId, model)).toBeNull();
+    expect((await roster(beaId)).delegated).toEqual([]);
+    expect(await org(owner, { ...fields(beaId), previous: "member:admin" })).toBe(303);
+    expect(await org(bea, { ...fields(camId), permission: "remove" })).toBe(409);
   }, 30_000);
 
   test("a cancelled, replaced, declined or expired invitation cannot add a member", async () => {

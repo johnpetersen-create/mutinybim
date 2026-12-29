@@ -123,7 +123,7 @@ describe("what a part mounts on", () => {
       expect(found.filter((e) => e.definition.hosting !== undefined || tooNewForOlderServer(e))).toEqual([]);
       return [...new Set(found.map((e) => e.definition.familyName))].sort();
     };
-    expect(families("suspended")).toEqual(["Linear pendant, LED"]);
+    expect(families("suspended")).toEqual(["Linear pendant, LED", "Pipe hanger, clevis", "Strut hanger, one rod", "Trapeze hanger, strut and rods"]);
     expect(families("ceiling_space")).toEqual(["Inline cabinet exhaust fan", "Inline centrifugal fan", "Inline centrifugal fan, outdoor air", "VAV terminal unit, single duct"]);
     expect(partHosting("firm:vav", ALL.find((e) => e.id === "builtin:vav-8@2")!.definition)).toBeUndefined();
   });

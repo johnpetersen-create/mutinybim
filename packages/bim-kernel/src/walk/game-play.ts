@@ -14,7 +14,7 @@ import {
   type WalkActivity, type WalkChase, type WalkGame, type WalkGameObjective, type WalkGamePenalty, type WalkMove, type WalkRole,
   type WalkStop,
 } from "./game";
-import { WalkFlight, releaseFor, type WalkThrow } from "./flight";
+import { WalkFlight, releaseFor, returnPassPitch, type FlightSample, type Release, type WalkThrow } from "./flight";
 import { WalkNearWatch } from "./near";
 import { walkCheckpointReached, walkDistanceMm } from "./place";
 import { walkActions, walkHappened, walkHolds, WalkRules } from "./rules";
@@ -95,7 +95,7 @@ export const walkIsFor = (it: object, gentle: boolean): boolean => !("gentle" in
 export type WalkGameEffect =
   | { readonly type: "pick"; readonly role: string; readonly partId: string }
   /** `at` is where the thing stands now. */
-  | { readonly type: "drop"; readonly role: string; readonly partId: string; readonly at: RunPoint; /** It leans from there on its foot. */ readonly leans?: WalkLeans }
+  | { readonly type: "drop"; readonly role: string; readonly partId: string; readonly at: RunPoint; readonly spin?: FlightSample["spin"]; /** It leans from there on its foot. */ readonly leans?: WalkLeans }
   | { readonly type: "done"; readonly role: string; readonly objectiveId: string; readonly points: number; readonly late: boolean }
   /** `role` is null when nobody set it off. */
   | { readonly type: "penalty"; readonly role: string | null; readonly penaltyId: string; readonly points: number }
@@ -314,6 +314,7 @@ interface Item extends WalkCarryLoad {
   at: RunPoint;
   /** How far above `at` it was set down. */
   raisedMm: number;
+  spin?: FlightSample["spin"];
   heldBy: string | null;
 }
 
@@ -858,13 +859,13 @@ export class WalkGamePlay {
     this.stood(this.roles.get(roleId), at);
     const held = this.tossOf(roleId, partId);
     if (!held) return false;
-    this.launch(held, headingDeg, pitchDeg, this.elapsed);
+    this.launch(held, headingDeg, pitchDeg, this.elapsed, releaseFor(held.spec, pitchDeg));
     return true;
   }
 
-  private launch(held: NonNullable<ReturnType<WalkGamePlay["tossOf"]>>, headingDeg: number, pitchDeg: number, at: number): void {
+  private launch(held: NonNullable<ReturnType<WalkGamePlay["tossOf"]>>, headingDeg: number, pitchDeg: number, at: number, release: Release): void {
     const { role, feet, part, item, spec, target } = held;
-    const path = new WalkFlight(spec, target, feet, headingDeg, pitchDeg, releaseFor(spec, pitchDeg));
+    const path = new WalkFlight(spec, target, feet, headingDeg, pitchDeg, release);
     this.replies.delete(part);
     letGo(role, part);
     item.heldBy = null;
@@ -887,12 +888,12 @@ export class WalkGamePlay {
         continue;
       }
       const x = to.x - from.at.x, y = to.y - from.at.y;
-      // Low ballistic arc to the receiver's position at release. No homing after release.
-      const ratio = Math.hypot(x, y) * 9810 / held.spec.handling.passSpeedMmPerSec ** 2;
-      const pitch = Math.min(19, Math.asin(Math.min(1, ratio)) * 90 / Math.PI);
+      // The partner has already chosen to pass. A high arc must not turn it
+      // into a shot just because a player would look up to select one.
+      const pitch = returnPassPitch(Math.hypot(x, y), held.spec.handling.passSpeedMmPerSec);
       // A slow frame can span both the catch and the return. Advance the new
       // flight from the scheduled release, including the rest of that frame.
-      this.launch(held, Math.atan2(y, x) * 180 / Math.PI, pitch - 16, reply.due);
+      this.launch(held, Math.atan2(y, x) * 180 / Math.PI, pitch, reply.due, "Pass");
     }
   }
 
@@ -908,7 +909,7 @@ export class WalkGamePlay {
       let caughtAt = now;
       const receivers = handling && release !== "Throw" ? [...this.roles.values()].filter(r =>
         (release === "Dribble" ? r.id === role : r.id !== role) && r.at && Math.abs(r.at.z - floor) <= 150 && this.canCarry(r, part)) : [];
-      const { center, through, settled } = shot.path.at(Math.min(elapsed, spec.returnSeconds ?? 8),
+      const { center, through, settled, spin } = shot.path.at(Math.min(elapsed, spec.returnSeconds ?? 8),
         handling && receivers.length ? (x, y, z, seconds) => {
           if (z - floor < (release === "Dribble" ? 850 : 650) || z - floor > 1850) return false;
           const receiver = receivers.find(r => r.at && Math.hypot(r.at.x - x, r.at.y - y) <= handling.reachMm);
@@ -931,9 +932,11 @@ export class WalkGamePlay {
       const back = spec.returnSeconds !== undefined && elapsed >= spec.returnSeconds;
       const end = back || (settled && spec.returnSeconds === undefined);
       item.at = back ? item.from : { x: center.x, y: center.y, z: floor };
+      if (back) delete item.spin;
+      else item.spin = spin;
       item.raisedMm = end ? 0 : Math.max(0, center.z - floor - spec.radiusMm);
       this.version++;
-      this.effects.push({ type: "drop", role, partId: item.partId, at: { ...item.at, z: item.at.z + item.raisedMm } });
+      this.effects.push({ type: "drop", role, partId: item.partId, ...(back ? {} : { spin }), at: { ...item.at, z: item.at.z + item.raisedMm } });
       if (release === "Throw" && through && !shot.scored) {
         shot.scored = true;
         this.happen({ kind: "through", role, part }, now);
@@ -1159,7 +1162,8 @@ export class WalkGamePlay {
     const start = new Map((this.game.counters ?? []).map((c) => [c.id, c.start ?? 0]));
     for (const [id, value] of this.counters) if (value !== (start.get(id) ?? 0)) say(value, "counter", id);
     for (const [id, { start: from, at }] of this.own) for (const [seat, value] of at) if (value !== from) say(value, "counter", id, seat);
-    for (const [part, { at, from, raisedMm, heldBy, leans }] of this.items) {
+    for (const [part, { at, from, raisedMm, heldBy, leans, spin }] of this.items) {
+      if (spin && heldBy === null) say([Math.round(spin[0] * 10000), Math.round(spin[1] * 10000), Math.round(spin[2] * 10000), Math.round(spin[3] * 10000)], "spin", part);
       if (leans) say([tenths(leans.turnDeg), tenths(leans.tiltDeg)], "leans", part);
       if (heldBy !== null) say(heldBy, "item", part);
       else if (at !== from) say([Math.round(at.x), Math.round(at.y), Math.round(at.z), Math.round(raisedMm)], "item", part);
@@ -1297,8 +1301,14 @@ export class WalkGamePlay {
       const { kind, name = "" } = readWalkStateKey(key) ?? {};
       if (kind === "nth") order.set(name, readWalkEntry("nth", value) ?? 0);
     }
-    const first = (key: string) => ({ seat: 0, away: 1, reply: 3 } as Readonly<Record<string, number>>)[readWalkStateKey(key)?.kind ?? ""] ?? 2;
-    for (const [key, value] of entries.sort((a, b) => first(a[0]) - first(b[0]))) this.standAt(key, value);
+    const first = (key: string) => ({ spin: -1, seat: 0, away: 1, reply: 3 } as Readonly<Record<string, number>>)[readWalkStateKey(key)?.kind ?? ""] ?? 2;
+    // Apply orientation before translation, and draw at most once per item.
+    const rotated = new Set<string>();
+    for (const [key, value] of entries.sort((a, b) => first(a[0]) - first(b[0]))) this.standAt(key, value, rotated);
+    for (const name of rotated) {
+      const item = this.items.get(name);
+      if (item && item.heldBy === null) this.drawItem(item, "");
+    }
     for (const { carrying } of this.roles.values()) carrying.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
     this.version++;
     this.left = 0;
@@ -1324,7 +1334,7 @@ export class WalkGamePlay {
   }
 
   /** Stand one entry where it is told, or as the game starts it when it is gone. */
-  private standAt(key: string, value: WalkStateValue | undefined): void {
+  private standAt(key: string, value: WalkStateValue | undefined, rotated: Set<string>): void {
     const entry = readWalkStateKey(key);
     if (!entry) return;
     const { kind, name, more } = entry;
@@ -1358,8 +1368,19 @@ export class WalkGamePlay {
         else if (!own && this.counters.has(name)) this.counters.set(name, read("counter") ?? spec?.start ?? 0);
         return;
       }
+      case "spin": {
+        const item = this.items.get(name);
+        if (!item || !this.game.items?.some(i => i.part === name && i.toss)) return;
+        const q = read("spin");
+        if (q) {
+          const n = Math.hypot(...q);
+          item.spin = [q[0] / n, q[1] / n, q[2] / n, q[3] / n];
+        } else delete item.spin;
+        rotated.add(name);
+        return;
+      }
       case "item":
-        this.takeItem(name, read("item"));
+        this.takeItem(name, read("item"), rotated.delete(name));
         return;
       case "reply": {
         this.replies.delete(name);
@@ -1513,7 +1534,7 @@ export class WalkGamePlay {
     for (const [part, holder] of this.missingGrips) if (holder === role) this.missingGrips.delete(part);
   }
 
-  private takeItem(name: string, is: WalkStateOf<"item"> | null): void {
+  private takeItem(name: string, is: WalkStateOf<"item"> | null, rotated = false): void {
     const item = this.items.get(name);
     const holder = typeof is === "string" ? this.roles.get(is) : undefined;
     if (!item) {
@@ -1531,6 +1552,7 @@ export class WalkGamePlay {
     }
     if (holder) {
       this.forgetGrip(holder);
+      delete item.spin;
       item.heldBy = holder.id;
       item.leans = null;
       if (!holder.carrying.includes(name)) holder.carrying.push(name);
@@ -1543,7 +1565,12 @@ export class WalkGamePlay {
     item.heldBy = null;
     item.at = Array.isArray(is) ? { x, y, z } : item.from;
     item.raisedMm = raisedMm;
-    if (moved) this.effects.push({ type: "drop", role: before ?? "", partId: item.partId, at: { x, y, z: z + raisedMm }, ...(item.leans ? { leans: item.leans } : {}) });
+    if (moved || rotated) this.drawItem(item, before ?? "");
+  }
+
+  private drawItem(item: Item, role: string): void {
+    this.effects.push({ type: "drop", role, partId: item.partId, at: { ...item.at, z: item.at.z + item.raisedMm },
+      ...(item.spin ? { spin: item.spin } : {}), ...(item.leans ? { leans: item.leans } : {}) });
   }
 
   private takeSeat(id: string, is: WalkStateOf<"seat"> | null): void {
@@ -1952,6 +1979,7 @@ export class WalkGamePlay {
     const item = this.items.get(part);
     if (!item || this.flights.has(part)) return;
     this.forgetGrip(role);
+    delete item.spin;
     item.heldBy = role.id;
     item.leans = null;
     role.carrying.push(part);

@@ -194,17 +194,17 @@ export const egcCalc = defineCalc({
 
 const fillInput = z
   .object({
-    conduit: z.enum(["emt", "pvc40", "pvc80"]),
+    conduit: z.enum(["fmc", "emt", "pvc40", "pvc80"]),
     conductors: z.array(z.object({ size, insulation: z.enum(["THHN", "XHHW-2"]).default("THHN"), count: z.number().int().min(1).max(200) }).strict()).min(1).max(50),
   })
   .strict();
 
 export const conduitFillCalc = defineCalc({
   id: "nec.conduit_fill",
-  version: "1.0.0",
+  version: "1.1.0",
   domain: "electrical",
   title: "Conduit size by fill (NEC Chapter 9)",
-  summary: "Sum of conductor areas (Chapter 9 Table 5) against the allowed fill (Table 1: 53% one conductor, 31% two, 40% over two) of each trade size (Table 4) for EMT, PVC Schedule 40 or 80; the smallest that fits.",
+  summary: "Sum of conductor areas (Chapter 9 Table 5) against the allowed fill (Table 1: 53% one conductor, 31% two, 40% over two) of each trade size (Table 4) for EMT, PVC Schedule 40 or 80, or FMC (NEC 2023 only, 1/2 through 1-1/4 in). Check built-in values before permit use.",
   codeFamily: "nec",
   needsModel: false,
   input: fillInput,
@@ -212,7 +212,11 @@ export const conduitFillCalc = defineCalc({
   run: (input, ctx) => {
     const n = nec(ctx);
     const fill = conduitFill(n, input.conduit, input.conductors.map((c) => ({ ...c, role: "conductor" })));
-    const issues: CalcIssue[] = fill.missing.length > 0 ? [{ severity: "error", message: `Chapter 9 Table 5 has no area for ${fill.missing.join(", ")}.`, cite: [necCite(n, "conductor_areas")] }] : !fill.conduit ? [{ severity: "error", message: `Too much for one ${conduitLabel(input.conduit)}; split into two raceways.`, cite: fill.cite }] : [];
+    const issues: CalcIssue[] = fill.missing.length > 0 ? [{ severity: "error", message: `Chapter 9 Table 5 has no area for ${fill.missing.join(", ")}.`, cite: [necCite(n, "conductor_areas")] }] : !fill.conduit && input.conduit === "fmc" ? [{
+      severity: "error",
+      message: n.edition === "2023" ? "No supported FMC size fits. Check Table 4 above 1-1/4 in separately." : `FMC areas are unverified for NEC ${n.edition}. Check Chapter 9 Table 4.`,
+      cite: fill.cite,
+    }] : !fill.conduit ? [{ severity: "error", message: `Too much for one ${conduitLabel(input.conduit)}; split into two raceways.`, cite: fill.cite }] : [];
     return {
       values: [
         { key: "area_in2", label: "Conductor area", value: round(fill.areaIn2, 4), unit: "in2", cite: [necCite(n, "conductor_areas")] },

@@ -107,6 +107,14 @@ describe("Table 250.122 and the other lookups", () => {
     }
   });
 
+  it("limits the FMC profile to cross-checked full and 40% areas in square inches", () => {
+    const rows = necTables.conduitAreas("2023", "fmc");
+    expect(rows.map(r => [r.metric, r.totalIn2, r.fill40In2])).toEqual([
+      [16, 0.317, 0.127], [21, 0.533, 0.213], [27, 0.817, 0.327], [35, 1.277, 0.511],
+    ]);
+    expect(necTables.conduitAreas("2020", "fmc")).toEqual([]);
+  });
+
   it("standard ratings are sorted and include 125 A and 1600 A", () => {
     const r = necTables.STANDARD_OCPD_RATINGS;
     expect([...r].sort((a, b) => a - b)).toEqual(r);
@@ -115,7 +123,8 @@ describe("Table 250.122 and the other lookups", () => {
 
   it("every table carries a source note", () => {
     // The December addition uses a cross-check against secondary sources.
-    const { boxFill, ...october } = necTables.SOURCES;
+    const { boxFill, fmc, ...october } = necTables.SOURCES;
+    expect(fmc?.note).toMatch(/NEC 2023 only.*southwire.*electriflex.*loomi/);
     if (!boxFill) throw new Error("Missing NEC box fill source");
     for (const s of Object.values(october)) expect(s.note).toMatch(/Transcribed 2026-10-2\d/);
     expect(boxFill.table).toContain("314.16(B)");
