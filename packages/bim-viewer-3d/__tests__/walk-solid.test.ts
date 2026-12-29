@@ -155,3 +155,32 @@ test("five re-entries keep the meshes and buffers of a large model, including sa
   expect(changes).toEqual([true, ...Array(5).fill([false, true]).flat()]);
   expect(drawn).not.toHaveBeenCalled();
 });
+
+test("a shaded walk starts light, keeps its pixel budget across frames and restores the view on exit", () => {
+  const { viewer, walk, pass } = opened(view({}));
+  let ratio = 2;
+  jest.spyOn(viewer.renderer, "getPixelRatio").mockImplementation(() => ratio);
+  const resize = jest.spyOn(viewer.renderer, "setPixelRatio").mockImplementation(value => { ratio = value; });
+  Object.assign(viewer, { size: () => ({ width: 3840, height: 2160 }) });
+  walk();
+  expect(ratio).toBe(0.25);
+  viewer.requestRedraw();
+  pass(0.05);
+  expect(resize).toHaveBeenCalledTimes(1);
+  viewer.setGameWalk(false);
+  expect(ratio).toBe(2);
+});
+
+test("changing quality in a walk replaces the ratio restored when leaving", () => {
+  const { viewer, walk, pass } = opened(view({}));
+  let ratio = 2;
+  jest.spyOn(viewer.renderer, "getPixelRatio").mockImplementation(() => ratio);
+  jest.spyOn(viewer.renderer, "setPixelRatio").mockImplementation(value => { ratio = value; });
+  Object.assign(viewer, { size: () => ({ width: 1280, height: 720 }) });
+  walk();
+  viewer.setRenderQuality("draft");
+  pass(0.05);
+  expect(ratio).toBe(0.5);
+  viewer.setGameWalk(false);
+  expect(ratio).toBe(1);
+});

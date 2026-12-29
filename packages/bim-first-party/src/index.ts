@@ -21,6 +21,7 @@ import { curatedVisualAssetsForDomain } from "./curated-visual-assets";
 
 export { ELECTRICAL_ADDON, MECHANICAL_ADDON, PLUMBING_GAS_ADDON, FIRE_PROTECTION_ADDON, ARCHITECTURE_ADDON, STRUCTURAL_ADDON, CIVIL_ADDON };
 export { FIRE_PROTECTION_DISCIPLINES } from "./fire-protection";
+export { fpSupplyCommand, type FpSupply } from "./fp-supply";
 export { fpTeeCommand } from "./fp-tee";
 export { fpDeviceType, type FpDeviceKind } from "@permitzip/bim-library";
 export type { FpDevice } from "./fp-devices";

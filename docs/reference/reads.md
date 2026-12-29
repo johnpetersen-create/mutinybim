@@ -10,6 +10,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `bim_plumbing_catalog` | Pipe types, pipe systems' looks and sizing |
 | `bim_propose_links_from_text` | Circuits proposed from typed circuit numbers |
 | `bim_read_panel` | A panel's slots |
+| `civil.cad_survey_regrade` | How one saved straight site pipe would be re-graded to its surveyed line in a linked CAD drawing: which end is held and the new fall |
 | `civil.cad_utility_revision` | Saved straight site pipes against one 3D line each in two linked CAD revisions: inverts, slope, shifts and end cover |
 | `civil.clear_vision` | What stands in a clear-vision triangle at a corner, for a triangle, height band and basis the caller gives |
 | `civil.esc_summary` | Phased Erosion & Sediment Control (E&SC) BMP quantities, USDA soils summary, and inlet/perimeter checks |
@@ -41,6 +42,8 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `civil.utility_ground_profile` | Ground, crown and invert at even stations along chosen straight pipes, from one grading surface |
 | `civil.zoning_envelope` | Derive a parcel's buildable footprint from a setback per edge, and check a drawn setback zone against it |
 | `electrical.branch_wire` | Manual branch wire and proportional equipment ground for voltage drop |
+| `electrical.branch_wire_review` | Review branch wire sizes and voltage drop against project defaults |
+| `electrical.branch_wire_settings` | Read or plan project copper wire defaults by breaker and voltage drop target |
 | `electrical.catalog` | Connection types, feeder types and room templates |
 | `electrical.check` | The electrical design check |
 | `electrical.circuit_template_plan` | A room template's circuits for the units given |
@@ -68,7 +71,8 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `fire_alarm.notification` | Notification appliances by space with the visual and audible outputs each declares; coverage always unverified |
 | `fire_alarm.voltage_drop` | DC voltage drop to the far end of one fire-alarm circuit, from a stated supply voltage, length and conductor resistance |
 | `fire_protection.hydraulic_pin` | Pin a wet study on the complete working model. Pass systemId. Returns the request for fire_protection.hydraulic_schedule. |
-| `fire_protection.hydraulic_schedule` | Wet sprinkler tree scenario in gpm and psi. Use fire_protection.hydraulic_pin or pass modelId, revision, snapshotDigest (sha384 or sha512 tagged digest of canonicalJson of the entire model) and systemId. Requires rated sprinklers, listed straight pipes, supported fittings and explicit system Hazen-Williams C. Uses stored centreline lengths for friction and elevation. Authored tee K uses outgoing flow and bore per path. An absent study means tee loss omitted. Incomplete pairs refuse. Open study valves and same-material water reducers require authored body K referenced to the incoming bore. No supply or compliance assessment. |
+| `fire_protection.hydraulic_schedule` | Wet sprinkler tree scenario in gpm and psi. Use fire_protection.hydraulic_pin or pass modelId, revision, snapshotDigest (sha384 or sha512 tagged digest of canonicalJson of the entire model) and systemId. Requires rated sprinklers, listed straight pipes, supported fittings and explicit system Hazen-Williams C. Uses stored centreline lengths for friction and elevation. Authored tee K uses outgoing flow and bore per path. An absent study means tee loss omitted. Incomplete pairs refuse. Open study valves and same-material water reducers require authored body K referenced to the incoming bore. Optional entry supply uses static psi at zero flow and residual psi at the authored residual gpm, with exponent 1.852 and no extrapolation. Omitted tee losses allow only a modeled margin. No compliance assessment. |
+| `fire_protection.prepare_supply` | Prepare one disconnected entry study marker on a complete wet tree. Provide systemId, staticPsi at zero flow, residualPsi at residualGpm and source. Requires a free upstream entry. Apply the command and re-pin before evaluating. |
 | `fire_protection.prepare_tee` | Prepare a native study marker for one unmarked hosted wet tee. Requires complete scope, systemId, teeId, dimensionless mainK and branchK (0 to 100), and source. Apply the returned command before reading the new snapshot. |
 | `mechanical.control_points` | Control points |
 | `mechanical.control_points_list` | Points list schedule |

@@ -211,6 +211,8 @@ export type TablePlacer = (sheet: Sheet, submit: SubmitCommand, levelId: Element
  * own workflow's input in its own folder; the surface builds it once.
  */
 export interface WorkflowServices {
+  /** Display name for decision records. The host verifies identity and edit rights. */
+  readonly actorName: string
   /** The active editing context. A branch can be replaced without changing its revision number. */
   readonly modelCopy?: { readonly scope: string; readonly generation?: string }
   /** The host project (its Code Study). */

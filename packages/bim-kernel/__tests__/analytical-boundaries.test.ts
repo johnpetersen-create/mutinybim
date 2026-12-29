@@ -96,7 +96,7 @@ function makeWall(
 function makeOpening(
   id: string,
   host: Wall,
-  openingType: "window" | "door",
+  openingType: "window" | "door" | "opening",
   offset: number,
   width: number,
   height: number,
@@ -245,6 +245,26 @@ describe("high windows on a wall spanning two stories", () => {
     const result = extractModelAnalyticalBoundaries(model);
     expect(result.bySpaceId.get(bounded.id)?.surfaces.flatMap(s => s.subSurfaces.map(o => o.elementId))).toEqual([high.id]);
     expect(result.totals.windowAreaM2).toBeCloseTo(2.64);
+  });
+
+  it("keeps a round cut on the lower room when assigning the high window upstairs", () => {
+    const bore = makeOpening("bore", wall, "opening", 3500, 1200, 1200, { sillMm: 500, values: { "opening.shape": "round" } });
+    const { model, bounded } = explicitlyBounded([bore, high]);
+    const result = extractModelAnalyticalBoundaries(model);
+    const lowerFace = result.bySpaceId.get(below.id)?.surfaces.find(s => s.sourceElementId === wall.id);
+    const upperFace = result.bySpaceId.get(bounded.id)?.surfaces.find(s => s.sourceElementId === wall.id);
+    const circle = Math.PI * 0.6 ** 2;
+    expect(lowerFace?.subSurfaces).toMatchObject([{ elementId: bore.id, grossAreaM2: expect.closeTo(circle, 8) }]);
+    expect(upperFace?.subSurfaces).toMatchObject([{ elementId: high.id, grossAreaM2: expect.closeTo(1.2, 8) }]);
+    expect(result.totals.windowAreaM2).toBeCloseTo(1.2);
+    expect(result.totals.exteriorWallGrossAreaM2 - result.totals.exteriorWallNetAreaM2).toBeCloseTo(circle + 1.2, 8);
+
+    // Removing the last window must not move or duplicate the lower cut.
+    const remaining = explicitlyBounded([bore]);
+    const cold = extractSpaceAnalyticalBoundaries(remaining.model, remaining.bounded.id);
+    expect(cold?.surfaces.flatMap(s => s.subSurfaces)).toEqual([]);
+    const { totals } = extractModelAnalyticalBoundaries(remaining.model);
+    expect(totals.exteriorWallGrossAreaM2 - totals.exteriorWallNetAreaM2).toBeCloseTo(circle, 8);
   });
 
   it("does not duplicate a low window upstairs after the last high window is removed", () => {
@@ -477,6 +497,15 @@ describe("analytical-boundaries (permitzip/mutinybim#304)", () => {
       expect(after.closureFluxM2).toBe(before.closureFluxM2);
       expect(south(after)[0]?.subSurfaces).toEqual(south(before)[0]?.subSurfaces);
       expect(hosted(after).map(([hostId, id]) => [hostId, id])).toEqual([[host.id, a.id], [add.id, `door-${add.id}`]]);
+    });
+
+    it("partitions a reversed-host round opening by circular area at a retained adjacency boundary", () => {
+      const left = wall("left", 8000, 0);
+      const right = wall("right", 8000, 12000);
+      const bore = makeOpening("vent", left, "opening", 1500, 2400, 2000, { sillMm: 500, values: { "opening.shape": "round" } });
+      const result = extract(room(), left, right, bore, neighbour(1, 0, 6000), neighbour(2, 6000, 12000));
+      const cap = Math.PI / 3 - Math.sqrt(3) / 4;
+      expect(hosted(result)).toEqual([[left.id, bore.id, true, expect.closeTo(cap, 8)], [left.id, bore.id, true, expect.closeTo(Math.PI - cap, 8)]]);
     });
 
     it("partitions a reversed-host opening at a retained interior adjacency boundary", () => {

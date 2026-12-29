@@ -1,8 +1,9 @@
-import { pipeSegmentOf, pipeFamilyOf, type BimElement, type MepSystem, type ModelState, type PipeDesign } from "@permitzip/bim-kernel";
+import { catalogElementId, pipeSegmentOf, pipeFamilyOf, type BimElement, type MepSystem, type ModelState, type PipeDesign } from "@permitzip/bim-kernel";
 import type { CalcSheetBuildRequest, CalcSheetCitation, CalcSheetInput, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
-import { fastestWaterPipe, waterPressureParts, waterReportOf } from "../fields/water";
+import { fastestWaterPipe, pressureResultOf, waterPressureParts } from "../fields/water";
 import { DEMAND_CURVE_LABELS } from "../routing/pipe/demand-curves";
-import { directWaterFlow, pipeSystemReportOf, type WaterReport } from "../routing/pipe/hydraulics";
+import { directWaterFlow, pipeSystemReportOf, PRESSURE_TOLERANCE_PSI } from "../routing/pipe/hydraulics";
+import { PLUMBING_SETTINGS_NAME } from "../routing/pipe/plumbing-settings";
 
 /**
  * Water pressure loss as a live sheet (round 12 P12, upgraded for explicit
@@ -55,12 +56,6 @@ function levelLabelOf(elements: Readonly<Record<string, BimElement>>, elementId:
   return el.levelId;
 }
 
-/** The water report with some of the system's design inputs replaced; the model is untouched. */
-function solvedWith(elements: Readonly<Record<string, BimElement>>, systemId: string, inPlaceOf: PipeDesign): WaterReport | null {
-  const report = pipeSystemReportOf(elements, systemId, { inPlaceOf });
-  return report?.kind === "water" ? report : null;
-}
-
 export function waterPressureLossSpec(model: Pick<ModelState, "elements">, request: CalcSheetBuildRequest): CalcSheetSpec | { readonly refused: string } {
   if (!request.subjectId) return { refused: "Pick the water system this sheet checks" };
   const system = systemOf(model, request.subjectId);
@@ -85,12 +80,13 @@ export function waterPressureLossSpec(model: Pick<ModelState, "elements">, reque
           ...(supplyOverride !== null ? { supplyPressurePsi: supplyOverride, flowTest: undefined } : {}),
         }
       : null;
-  const report = inPlaceOf ? solvedWith(model.elements, system.id, inPlaceOf) : waterReportOf(model.elements, system.id);
+  const outcome = inPlaceOf ? pipeSystemReportOf(model.elements, system.id, { inPlaceOf }) : pressureResultOf(model.elements, system.id);
+  const report = outcome?.kind === "water" ? outcome : null;
   const parts = report ? waterPressureParts(system, report) : null;
   const fastest = report ? fastestWaterPipe(report) : null;
   /** The model's field, or this sheet's own solve when it doesn't use the model's inputs. */
   const bind = (path: string, solved: number | null | undefined) =>
-    inPlaceOf && typeof solved === "number" && Number.isFinite(solved) ? { from: "typed" as const, value: Math.round(solved * 100) / 100 } : field(path);
+    inPlaceOf && typeof solved === "number" && Number.isFinite(solved) ? { from: "typed" as const, value: solved } : field(path);
 
   // Compute explicit engineering basis text for every row (zero vague "from the model"!)
   const supplyBasis =
@@ -120,10 +116,12 @@ export function waterPressureLossSpec(model: Pick<ModelState, "elements">, reque
 
   const effectiveGpm = Math.round((report?.peakGpm ?? 0) * 10) / 10;
   const totalRunFt = report ? Math.round(report.segments.reduce((s, seg) => s + seg.lengthFt, 0)) : 0;
-  const cFactor = report?.method.friction === "darcy" ? "Darcy" : "H-W C=130";
+  const c = system.design?.pipe?.hazenC;
+  const cFactor = report?.method.friction === "darcy" ? "Darcy" : c === undefined ? "H-W C by material" : `H-W C=${c}`;
   const curveName = !report ? "not solved yet" : (report.method.demandCurveLabel ?? (report.method.demand === "flow_is_gpm" ? "Loads read as gpm" : DEMAND_CURVE_LABELS.legacy_fit));
+  const direct = report?.method.demand === "flow_is_gpm";
   const frictionBasis = report
-    ? `${Math.round(report.totalFixtureUnits * 10) / 10} WSFU → ${effectiveGpm} gpm (${curveName}, ${cFactor}${totalRunFt > 0 ? `, ${totalRunFt} ft net` : ""})`
+    ? `${direct ? "" : `${Math.round(report.totalFixtureUnits * 10) / 10} WSFU → `}${effectiveGpm} gpm (${curveName}, ${cFactor}${totalRunFt > 0 ? `, ${totalRunFt} ft net` : ""})`
     : `${curveName} (${cFactor})`;
 
   const neededBasis = report?.critical
@@ -133,7 +131,15 @@ export function waterPressureLossSpec(model: Pick<ModelState, "elements">, reque
   const velBasis = fastest ? `Peak in ${fastest.label} (${Math.round(fastest.gpm * 10) / 10} gpm)` : "Peak pipe velocity across system";
 
   // A pass this report can't stand behind is left empty with its reason; a failure stands.
-  const unverified = report && report.pass !== false ? (report.unverified ?? []) : [];
+  const unverified = outcome?.kind === "not_calculated" ? [outcome.reason] : report && report.pass !== false ? (report.unverified ?? []) : [];
+  // A changed level can move the critical fixture and a changed project
+  // flow test or demand curve can alter the residual without a pipe edit.
+  const members = [...(outcome?.memberIds ?? []), ...(report?.otherRuns ?? []).flatMap((run) => run.memberIds)];
+  const reads = new Set([...members, catalogElementId("plumbing_settings", PLUMBING_SETTINGS_NAME)]);
+  for (const id of members) {
+    const el = model.elements[id];
+    if (el?.kind === "run_segment" || el?.kind === "run_fitting") reads.add(el.levelId);
+  }
 
   const inputs: CalcSheetInput[] = [
     {
@@ -183,8 +189,8 @@ export function waterPressureLossSpec(model: Pick<ModelState, "elements">, reque
   const citations: CalcSheetCitation[] = [
     { section: "Most remote fixture method", note: "Friction from hydraulic pressure solve to most remote fixture; static head at 0.433 psi/ft." },
     {
-      section: "Hunter WSFU demand",
-      note: report
+      section: direct ? "Direct flow" : "Hunter WSFU demand",
+      note: direct ? `Loads read as gpm: ${effectiveGpm} gpm at root. No fixture-unit curve applied.` : report
         ? `${curveName}: ${report.totalFixtureUnits} WSFU → ${effectiveGpm} gpm at root; branches capped at simultaneous fixture flow (IPC Table 604.3).`
         : `${curveName}; branches capped at simultaneous fixture flow (IPC Table 604.3).`,
     },
@@ -204,7 +210,7 @@ export function waterPressureLossSpec(model: Pick<ModelState, "elements">, reque
     steps: [
       { key: "available", label: "Residual at critical fixture", formula: "{supply} - {fixed} - {elevation} - {friction}", unit: "psi" },
       { key: "spare", label: "Margin above minimum", formula: "{available} - {needed}", unit: "psi" },
-      { key: "passes", label: "Pressure adequate (1=yes, 0=no)", formula: "{available} >= {needed}", unit: "1", ...(unverified.length > 0 ? { withheld: unverified.join(" ") } : {}) },
+      { key: "passes", label: "Pressure adequate (1=yes, 0=no)", formula: `{spare} >= -${PRESSURE_TOLERANCE_PSI.toFixed(9)}`, unit: "1", ...(unverified.length > 0 ? { withheld: unverified.join(" ") } : {}) },
     ],
     checks: [
       {
@@ -223,7 +229,7 @@ export function waterPressureLossSpec(model: Pick<ModelState, "elements">, reque
       },
     ],
     citations,
-    ...(report ? { reads: [...report.memberIds, ...(report.otherRuns ?? []).flatMap((run) => run.memberIds)] } : {}),
+    reads: [...reads],
     result: { key: "available", label: "Residual at critical fixture (psi)" },
   };
 }

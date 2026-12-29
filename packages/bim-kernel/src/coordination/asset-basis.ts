@@ -3,7 +3,8 @@ import { convert, formatMeasure, measure, PROFILE_METRIC_MM } from "@permitzip/b
 import { z } from "zod";
 import { canonicalBytes, payloadDigest } from "../authorship/canonical";
 import { CONTENT_DIGEST_RE } from "../graph/document-evidence";
-import { assetEnvelopeHeight, assetEnvelopeSection, generateAssetEnvelope } from "./asset-envelope";
+import { aabbOf } from "../math/point-bounds";
+import { assetEnvelopeHeight, assetEnvelopeSection, generateAssetEnvelope, planeCover, type AssetEnvelopeBody, type GeneratedAssetEnvelope } from "./asset-envelope";
 
 const id = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
 const name = z.string().trim().min(1).max(64).refine((value) => [...value].every((c) => c.charCodeAt(0) >= 32), "Labels cannot contain control characters.");
@@ -31,18 +32,21 @@ const datum = z.discriminatedUnion("mode", [
     controls: z.array(z.object({ id, local: point, sharedMm: point }).strict()).min(3).max(30),
   }).strict(),
 ]);
-const envelope = { id, label: name, outline: z.array(z.object({ x: id, y: id }).strict()).min(3).max(64), reference, thickness: amount.positive() };
+const outline = z.array(z.object({ x: id, y: id }).strict()).min(3).max(64);
+const envelope = { id, label: name, outline, reference, thickness: amount.positive() };
+const grade = z.object({ axis: z.enum(["x", "y"]), toward: z.enum(["positive", "negative"]), rise: z.number().finite().positive().max(10) }).strict();
 const envelopes = z.array(z.discriminatedUnion("surface", [
   z.object({ ...envelope, surface: z.literal("floor"), top: amount }).strict(),
   z.object({ ...envelope, surface: z.literal("flat_cover"), underside: amount }).strict(),
-  z.object({ ...envelope, surface: z.literal("shed_cover"), underside: amount,
-    grade: z.object({ axis: z.enum(["x", "y"]), toward: z.enum(["positive", "negative"]), rise: z.number().finite().positive().max(10) }).strict(),
-  }).strict(),
+  z.object({ ...envelope, surface: z.literal("shed_cover"), underside: amount, grade }).strict(),
+  // Several roof planes, such as a gable or hip: convex planes that tile `outline`, each flat or graded from the same underside.
+  z.object({ ...envelope, surface: z.literal("multi_plane_cover"), underside: amount,
+    planes: z.array(z.object({ id, outline, grade: grade.optional() }).strict()).min(2).max(24) }).strict(),
 ])).max(40);
 const basisSchema = z.object({
   assetId: id, revision: id, name, unit: z.enum(["mm", "m", "in", "ft"]),
   datum, grid, zones: z.array(zone).min(1).max(200), members: z.array(member).max(800),
-  /** Floors and flat or shed covers outlined by grid-station corners. Optional; a basis without it is unchanged. */
+  /** Floors and flat, shed or multi-plane covers outlined by grid-station corners. Optional; a basis without it is unchanged. */
   envelopes: envelopes.optional(),
   sections: z.array(z.object({ id, axis: z.enum(["x", "y"]), station: id }).strict()).max(24),
 }).strict();
@@ -192,14 +196,38 @@ export function generateAssetBasis(input: unknown) {
       reference: item.reference, geometry, body: geometry ? "specified" as const : "reference-line-only" as const };
   });
   const envelopeRows = (basis.envelopes ?? []).map((row) => generateAssetEnvelope(key, row, (axis, name) => lookup(axis, name).atMm, mm));
-  const envelopeExtents = envelopeRows.flatMap(({ body, outlineMm }) => body ? outlineMm.flatMap((corner) => {
-    const height = assetEnvelopeHeight(body, corner);
-    return [p(corner.x, corner.y, height.bottomMm), p(corner.x, corner.y, height.topMm)];
-  }) : []);
-  const extents = [...zones.flatMap(({ min, max }) => [min, max]), ...members.flatMap((m) => m.geometry?.verticesMm ?? [m.a, m.b]), ...envelopeExtents];
+  function* corners(body: AssetEnvelopeBody, outline: GeneratedAssetEnvelope["outlineMm"]) {
+    for (const corner of outline) {
+      const height = assetEnvelopeHeight(body, corner);
+      yield p(corner.x, corner.y, height.bottomMm);
+      yield p(corner.x, corner.y, height.topMm);
+    }
+  }
+  function* extents() {
+    for (const zone of zones) {
+      yield zone.min;
+      yield zone.max;
+    }
+    for (const member of members) {
+      if (member.geometry) yield* member.geometry.verticesMm;
+      else {
+        yield member.a;
+        yield member.b;
+      }
+    }
+    for (const { body, outlineMm } of envelopeRows) {
+      if (!body) continue;
+      if (body.kind === "planes") {
+        // Include ridge ends at each plane's own grade, even inside the join tolerance.
+        for (const plane of body.planes) yield* corners(planeCover(body, plane), plane.outlineMm);
+      } else yield* corners(body, outlineMm);
+    }
+  }
+  const { min, max } = aabbOf(extents());
+  // The grid limits the plan, but its station markers at z=0 do not extend the body.
   const bounds = {
-    min: p(Math.min(planBounds.min.x, ...extents.map((v) => v.x)), Math.min(planBounds.min.y, ...extents.map((v) => v.y)), Math.min(...extents.map((v) => v.z))),
-    max: p(Math.max(planBounds.max.x, ...extents.map((v) => v.x)), Math.max(planBounds.max.y, ...extents.map((v) => v.y)), Math.max(...extents.map((v) => v.z))),
+    min: p(Math.min(planBounds.min.x, min.x), Math.min(planBounds.min.y, min.y), min.z),
+    max: p(Math.max(planBounds.max.x, max.x), Math.max(planBounds.max.y, max.y), max.z),
   };
   const sections = basis.sections.map((cut) => {
     const { atMm } = lookup(cut.axis, cut.station), along = cut.axis === "x" ? "y" : "x";

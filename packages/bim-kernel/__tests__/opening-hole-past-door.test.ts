@@ -321,3 +321,20 @@ describe("touching openings keep their exact dimensions", () => {
     expect(m.refused({ type: "move_elements", ids: ["a"], delta: { x: 1, y: 0 } })).toMatch(/overlap/);
   });
 });
+
+it.each(["edit", "move"])("a demolished door does not block a later %s, but a live neighbour still does", (action) => {
+  const m = wall();
+  m.ok({ type: "set_element_phases", ids: ["w"], phaseCreated: "phase-existing" });
+  m.ok(door("old", 1300));
+  m.ok({ type: "set_element_phases", ids: ["old"], phaseCreated: "phase-existing", phaseDemolished: "phase-new" });
+  m.ok({ type: "set_active_phase", phaseId: "phase-new" });
+  m.ok(door("new", 2600, { [CUT.start]: 10 }));
+  m.ok(door("live", 3900));
+  if (action === "move") {
+    m.ok({ type: "move_elements", ids: ["new"], delta: { x: -500, y: 0 } });
+    expect(m.refused({ type: "move_elements", ids: ["new"], delta: { x: 1000, y: 0 } })).toMatch(/overlap/);
+  } else {
+    m.ok({ type: "set_element_values", elementIds: ["new"], values: { [CUT.start]: 500 } });
+    expect(m.refused({ type: "set_element_values", elementIds: ["new"], values: { [CUT.end]: 500 } })).toMatch(/overlap/);
+  }
+});

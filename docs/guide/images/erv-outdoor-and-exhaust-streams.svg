@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 420" width="880" height="420" role="img" aria-labelledby="title desc">
+  <title id="title">Synthetic ERV with two separate air streams: 1,000 CFM outdoor air in and 1,200 CFM exhaust air out</title>
+  <desc id="desc">Schematic diagram of synthetic unit ERV-1 showing two separate airstreams crossing the heat-recovery core: +1,000 CFM outdoor air entering the building and 1,200 CFM exhaust air leaving the building, giving outdoor air minus exhaust = -200 CFM for those two streams alone.</desc>
+  <defs>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0369a1"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309"/>
+    </marker>
+  </defs>
+
+  <style>
+    .bg { fill: #ffffff; }
+    .heading { font: 700 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0f172a; }
+    .sub { font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #475569; }
+    .label { font: 600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0f172a; }
+    .muted { font: 400 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #334155; }
+    .blue { font: 700 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0369a1; }
+    .amber { font: 700 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #b45309; }
+    .red { font: 700 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #b91c1c; }
+  </style>
+
+  <rect class="bg" x="0" y="0" width="880" height="420"/>
+
+  <!-- Header -->
+  <text class="heading" x="28" y="30">One ERV, Two Separate Air Streams (Synthetic Example)</text>
+  <text class="sub" x="28" y="49">Read outdoor air (+1,000 CFM) and exhaust air (−1,200 CFM) separately — never as one single equipment flow.</text>
+
+  <!-- Outdoors / Building labels -->
+  <rect x="28" y="72" width="170" height="218" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" rx="6"/>
+  <text class="label" x="113" y="96" text-anchor="middle">OUTDOORS</text>
+  <text class="muted" x="113" y="114" text-anchor="middle">(Intake &amp; Discharge)</text>
+
+  <rect x="682" y="72" width="170" height="218" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" rx="6"/>
+  <text class="label" x="767" y="96" text-anchor="middle">BUILDING SIDE</text>
+  <text class="muted" x="767" y="114" text-anchor="middle">(Served Zones)</text>
+
+  <!-- ERV-1 Cabinet -->
+  <rect x="330" y="84" width="220" height="194" fill="#f1f5f9" stroke="#1e293b" stroke-width="2" rx="8"/>
+  <text class="label" x="440" y="106" text-anchor="middle">Synthetic Unit: ERV-1</text>
+
+  <!-- Heat / Energy Recovery Core (diamond in center) -->
+  <polygon points="440,126 488,181 440,236 392,181" fill="#ffffff" stroke="#475569" stroke-width="1.6"/>
+  <text class="muted" x="440" y="177" text-anchor="middle" style="font-weight:600;">Recovery</text>
+  <text class="muted" x="440" y="192" text-anchor="middle">Core</text>
+  <text class="muted" x="440" y="264" text-anchor="middle" style="font-size:11px;">Two distinct ducted air paths</text>
+
+  <!-- STREAM 1: Outdoor Air IN (+1,000 CFM) — top path left to right -->
+  <line x1="170" y1="150" x2="394" y2="150" stroke="#0369a1" stroke-width="3.2" marker-end="url(#arrow-blue)"/>
+  <line x1="486" y1="150" x2="700" y2="150" stroke="#0369a1" stroke-width="3.2" marker-end="url(#arrow-blue)"/>
+  <rect x="206" y="122" width="114" height="22" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="1" rx="4"/>
+  <text class="blue" x="263" y="137" text-anchor="middle" style="font-size:11.5px;">OA IN: +1,000 CFM</text>
+  <rect x="562" y="122" width="112" height="22" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="1" rx="4"/>
+  <text class="blue" x="618" y="137" text-anchor="middle" style="font-size:11.5px;">Supply: 1,000 CFM</text>
+
+  <!-- STREAM 2: Exhaust Air OUT (-1,200 CFM) — bottom path right to left -->
+  <line x1="708" y1="212" x2="486" y2="212" stroke="#b45309" stroke-width="3.2" marker-end="url(#arrow-amber)"/>
+  <line x1="394" y1="212" x2="178" y2="212" stroke="#b45309" stroke-width="3.2" marker-end="url(#arrow-amber)"/>
+  <rect x="558" y="220" width="118" height="22" fill="#fef3c7" stroke="#fcd34d" stroke-width="1" rx="4"/>
+  <text class="amber" x="617" y="235" text-anchor="middle" style="font-size:11.5px;">Extract: 1,200 CFM</text>
+  <rect x="202" y="220" width="122" height="22" fill="#fef3c7" stroke="#fcd34d" stroke-width="1" rx="4"/>
+  <text class="amber" x="263" y="235" text-anchor="middle" style="font-size:11.5px;">EA OUT: −1,200 CFM</text>
+
+  <!-- Bottom Result & Scope Warning Card -->
+  <rect x="28" y="310" width="824" height="88" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.3" rx="6"/>
+  <text class="label" x="44" y="335">Two-stream difference for ERV-1 alone:  Outdoor Air − Exhaust Air  =  1,000 CFM − 1,200 CFM  =  −200 CFM (−94.4 L/s)</text>
+  <text class="red" x="44" y="358">Not a pressure measurement and not proof of whole-building balance:</text>
+  <text class="muted" x="44" y="378">Other RTUs, makeup air units, exhaust fans, relief dampers, and envelope leakage all affect building balance and pressure (Pa / in. w.c.).</text>
+</svg>

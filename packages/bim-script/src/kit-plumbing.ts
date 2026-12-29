@@ -1733,6 +1733,34 @@ export interface WetBodyWitness extends WetBodyLoss {
   readonly ports: readonly string[];
 }
 
+/** Synthetic supply at the same upstream datum as the required entry pressure. */
+export interface WetSupplyStudy {
+  readonly systemId: string;
+  readonly staticPsi: number;
+  readonly residualPsi: number;
+  readonly residualGpm: number;
+  readonly source: string;
+}
+
+const WET_SUPPLY_OPTIONS = knownOptionKeys<WetSupplyStudy>({ systemId:true, staticPsi:true, residualPsi:true, residualGpm:true, source:true });
+
+export interface WetSupplyWitness extends WetSupplyStudy {
+  readonly id: string;
+  readonly version: number | null;
+  readonly typeId: string;
+  readonly typeVersion: number | null;
+  readonly entryId: string;
+  readonly totalGpm: number;
+  readonly entryPsi: number;
+  readonly exponent: number;
+  readonly status: "evaluated" | "above_range";
+  readonly availablePsi: number | null;
+  readonly marginPsi: number | null;
+  readonly modeledMarginPsi: number | null;
+  readonly marginBasis: "all_supported_losses_modeled" | "modeled_losses_only_tee_losses_omitted";
+  readonly omittedTeeIds: readonly string[];
+}
+
 export interface WetTreeReport {
   readonly systemId: string;
   readonly modelId: string;
@@ -1749,6 +1777,7 @@ export interface WetTreeReport {
       readonly loss: "tee losses included" | "tee loss omitted";
     }[];
     readonly teeLosses?: readonly WetTeeWitness[];
+    readonly supplyCurve?: WetSupplyWitness;
     readonly fittings?: readonly WetBodyWitness[];
     readonly products: readonly {
       readonly runId: string; readonly materialId: string; readonly productId: string;
@@ -1770,6 +1799,14 @@ export const plumbing = {
     const prepared = ctx.read<{ command: Command; geometryDigest: string }>("fire_protection.prepare_tee", spec);
     ctx.edit(prepared.command);
     return prepared.geometryDigest;
+  },
+
+  /** Bind one supply curve at a free entry. Returns the marker ID. Re-pin with wetTree. */
+  markWetSupply(ctx: ScriptContext, spec: WetSupplyStudy): string {
+    assertKnownOptions(spec, WET_SUPPLY_OPTIONS, "plumbing.markWetSupply");
+    const prepared = ctx.read<{ command: Command; markerId: string }>("fire_protection.prepare_supply", spec);
+    ctx.edit(prepared.command);
+    return prepared.markerId;
   },
 
   /** Pin and evaluate this complete working snapshot, including pending script edits. */

@@ -200,6 +200,7 @@ viewsFlythrough = views:flythrough
 viewsGridHeads = views:grid_heads
 viewsHalftoneElements = views:halftone_elements
 viewsHashMarks = views:hash_marks
+viewsHatchedElements = views:hatched_elements
 viewsHiddenElements = views:hidden_elements
 viewsLinkedHiddenElements = views:linked_hidden_elements
 viewsMarkerLevel = views:marker_level
@@ -208,6 +209,7 @@ viewsSiteImagery = views:site_imagery
 viewsSurfaceColors = views:surface_colors
 viewsTemplates = views:templates
 viewsTypLabels = views:typ_labels
+viewsTypeMarkFallback = views:type_mark_fallback
 viewsWalkBehind = views:walk-behind
 viewsWalkCourse = views:walk-course
 viewsWalkGame = views:walk-game_2
@@ -402,6 +404,7 @@ views:flythrough
 views:grid_heads
 views:halftone_elements
 views:hash_marks
+views:hatched_elements
 views:hidden_elements
 views:linked_hidden_elements
 views:marker_level
@@ -413,6 +416,7 @@ views:site_imagery
 views:surface_colors
 views:templates
 views:typ_labels
+views:type_mark_fallback
 views:walk-behind
 views:walk-course
 views:walk-game_2
@@ -606,6 +610,7 @@ views:flythrough
 views:grid_heads
 views:halftone_elements
 views:hash_marks
+views:hatched_elements
 views:hidden_elements
 views:linked_hidden_elements
 views:marker_level
@@ -617,6 +622,7 @@ views:site_imagery
 views:surface_colors
 views:templates
 views:typ_labels
+views:type_mark_fallback
 views:walk-behind
 views:walk-course
 views:walk-game_2

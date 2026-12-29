@@ -32,13 +32,15 @@ const runner = withSuiteRunner(REPO_ROOT);
 /** Below what any render here takes: a call that blocked past it would have timed out at the client. */
 const ANSWER_MS = 150;
 
-const PAVILION = `import { building, defineScript, units } from "@permitzip/bim-script";
+const PAVILION = `import { building, defineScript, documents, units } from "@permitzip/bim-script";
 const { ft, in: inch } = units;
 const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
 export default defineScript({ kind: "layout", reads: { levels: true }, parameters: {}, run(ctx) {
   const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
   building.floor(ctx, { level, points: [at(-20, -20), at(40, -20), at(40, 30), at(-20, 30)], thickness: inch(6) });
   building.walls(ctx, { level, points: [at(0, 0), at(20, 0), at(20, 12), at(0, 12)], closed: true, thickness: inch(8), height: ft(10) });
+  documents.sheet(ctx, { number: "G-001", name: "Cover" });
+  documents.sheet(ctx, { number: "A-001", name: "Notes" });
   ctx.label("A small pavilion to render");
 } });`;
 
@@ -211,6 +213,57 @@ describe("bim_run_script answers pending while it renders", () => {
     } finally {
       finish.resolve();
       kept.dispose();
+    }
+  }, 120_000);
+
+  it("resumes a slow sheet PDF across connections without repeating the print or sharing other results", async () => {
+    const ledger = createApplyLedger({ answerMs: ANSWER_MS });
+    const renders = createApplyLedger({ tool: "bim_run_script", answerMs: ANSWER_MS });
+    const finish = Promise.withResolvers<void>();
+    const write = jest.fn<ReturnType<NonNullable<BimToolHost["exportFiles"]>>, Parameters<NonNullable<BimToolHost["exportFiles"]>>>(
+      async (_extra, _args, head, requests) => {
+        reportLongCallProgress({ done: 0, message: "Printing two sheets" });
+        await finish.promise;
+        return exportScriptRequests(head, requests, { persist: async () => ({ downloadUrl: "https://example.test/set.pdf" }) });
+      },
+    );
+    let allowed = true;
+    const session = (scopeId: string) => connect({
+      exportFiles: write, canReadApplyResult: async () => allowed, applyResume: { scopeId, ledger, renders },
+    });
+    const source = `import { defineScript, documents } from "@permitzip/bim-script";
+      export default defineScript({ kind: "layout", reads: { kinds: ["sheet"] }, parameters: {}, run(ctx) {
+        ctx.report("Count", ctx.model.ofKind("sheet").length);
+        documents.exportModel(ctx, { format: "pdf", scope: { sheets: ["G-001", "A-001"] }, fileName: "set.pdf" });
+      } });`;
+    const args = { model_id: "render-demo", script: { source } };
+    try {
+      const first = await session("grant");
+      const pending = await first.call(args);
+      expect(pending).toMatchObject({ status: "pending", waiting_for: "rendering" });
+      await first.close();
+      const again = await session("grant");
+      expect(await again.call(args)).toMatchObject({ status: "pending", run_id: pending.run_id });
+      expect(write).toHaveBeenCalledTimes(1);
+      const other = await session("other");
+      const distinct = await other.call(args);
+      expect(distinct.status).toBe("pending");
+      expect(distinct.run_id).not.toBe(pending.run_id);
+      await other.close();
+      finish.resolve();
+      allowed = false;
+      expect(await again.call(args)).toMatchObject({ status: "refused" });
+      allowed = true;
+      let result = await again.call(args);
+      for (let i = 0; i < 20 && result.status === "pending"; i++) result = await again.call(args);
+      expect(result).toMatchObject({
+        status: "reported", run_id: pending.run_id, report: [{ label: "Count", value: 2 }],
+        exported_files: [{ file_name: "set.pdf", mime: "application/pdf", revision: model.revision }],
+      });
+      expect(write).toHaveBeenCalledTimes(2);
+      await again.close();
+    } finally {
+      finish.resolve();
     }
   }, 120_000);
 

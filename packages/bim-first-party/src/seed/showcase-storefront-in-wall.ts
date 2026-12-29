@@ -34,7 +34,7 @@ function walls(): readonly Command[] {
       values: { "material.id": "architecture.brick_red", "architecture.is_external": true },
     })),
     { type: "create_hosted", elementId: holeId, kind: "opening", openingType: "opening", hostId: wallId, s: 3000, side: 1, mark: "SF-WO-1", size: { widthMm: 4000, heightMm: 2700 }, values: { "opening.sill_mm": 0 } },
-    { type: "create_hosted", elementId: emptyId, kind: "opening", openingType: "opening", hostId: wallId, s: 7500, side: 1, mark: "SF-WO-2", size: { widthMm: 1200, heightMm: 1200 }, values: { "opening.sill_mm": 900 } },
+    { type: "create_hosted", elementId: emptyId, kind: "opening", openingType: "opening", hostId: wallId, s: 7500, side: 1, mark: "SF-WO-2", size: { widthMm: 1200, heightMm: 1200 }, values: { "opening.sill_mm": 900, "opening.shape": "round" } },
     {
       type: "create_element", elementId: frontId, kind: "wall", levelId: "L1", typeId: "type-wall-curtain",
       placement: { kind: "line", start: placed(1000, 0), end: placed(5000, 0) }, size: { heightMm: 2700, thicknessMm: 115 },
@@ -94,7 +94,7 @@ export function showcaseStorefrontInWall(model: ModelState, run: SeedRunner): re
       paragraphs: [
         { runs: [{ text: "A STOREFRONT IN A WALL OPENING IS THAT WALL'S GLASS", bold: true }] },
         { runs: [{ text: "The storefront is a wall of its own, set in opening SF-WO-1 of the brick wall. The energy tools count its glass once, on the brick wall, with the storefront's own U-value and SHGC. Door SF-3 counts as a door." }] },
-        { runs: [{ text: "Nothing stands in opening SF-WO-2. It is not glass. The loads count it as wall, and each energy tool names it until something fills it." }] },
+        { runs: [{ text: "SF-WO-2 is a round opening. The audit measures its circular area. The loads treat the empty opening as wall." }] },
         { runs: [{ text: "Run the example storefront-in-wall-opening, or call building.envelopeAudit(ctx) on your own model." }] },
       ],
     },

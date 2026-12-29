@@ -44,7 +44,7 @@ function Grid({ b, editBlocked }: { b: Building; editBlocked: string | null }) {
     return null
   }
   const workflow = useElectricalWorkflow({
-    projectId: model.modelId, model, selectedIds: [], submit, editBlocked, modelToolsBlocked: null,
+    projectId: model.modelId, actorName: 'Sample', model, selectedIds: [], submit, editBlocked, modelToolsBlocked: null,
     activeTab: '', place: jest.fn(), notify: jest.fn(), select: jest.fn(), pickPartAt: jest.fn(),
   })
   if (view.kind !== 'view' || !view.props?.formSchedule) throw new Error('Missing feeder schedule')

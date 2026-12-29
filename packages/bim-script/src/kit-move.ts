@@ -1,5 +1,5 @@
 import { canonicalJson, copyPlainData, isReadonlyArray, sha384Digest } from "@permitzip/bim-kernel";
-import type { FlexPaveInput as NativeFlexPaveInput, FlexBox, FlexPaveCheck, ArticulatedYardInput, ArticulatedYardReceipt, HeldTrackInput, LoadHandoverInput, JointPathAnswer, JointPathMove, MoveAnswer, StraightMove, TierCheck, TierFixture, TimedVehicleDeclaration, TimedVehicleAnswer, TurnMove, TurnMoveAnswer, UseMove, UseMoveAnswer, VehicleMove, VehicleMoveAnswer, ScissorLiftInput, MomentBalanceInput, VehicleSteerInput as NativeSteering, VehicleSteerWitnessCheck } from "@permitzip/bim-moves";
+import type { FlexPaveInput as NativeFlexPaveInput, FlexBox, FlexPaveCheck, ArticulatedYardInput, ArticulatedYardReceipt, HeldTrackInput, LoadHandoverInput, JointPathAnswer, JointPathMove, MoveAnswer, MoveSequence, MoveSequenceAnswer, MoveStep, StraightMove, TierCheck, TierFixture, TimedVehicleDeclaration, TimedVehicleAnswer, TurnMove, TurnMoveAnswer, UseMove, UseMoveAnswer, VehicleMove, VehicleMoveAnswer, ScissorLiftInput, MomentBalanceInput, VehicleSteerInput as NativeSteering, VehicleSteerWitnessCheck } from "@permitzip/bim-moves";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import { refuseExtraUnit } from "./length-option";
@@ -31,7 +31,11 @@ export interface VehicleCheckSpec {
 }
 /** Each frame names every direct joint angle on the placed part. */
 export type JointPathCheckSpec = Omit<JointPathMove, "frames"> & { frames: readonly Readonly<Record<string, Measure>>[] };
-export type MoveCheckSpec = SlideCheckSpec | TurnCheckSpec | VehicleCheckSpec | JointPathCheckSpec;
+/** One move in a sequence, `by` a length or an angle from where the steps before it left the part. */
+export type MoveStepSpec = (Omit<SlideCheckSpec, "kind" | "from" | "to"> & { kind: "slide"; by: Measure }) | (Omit<TurnCheckSpec, "from" | "to"> & { by: Measure });
+/** Moves of any parts, one after another. */
+export interface MoveSequenceSpec { kind: "sequence"; steps: readonly MoveStepSpec[] }
+export type MoveCheckSpec = SlideCheckSpec | TurnCheckSpec | VehicleCheckSpec | JointPathCheckSpec | MoveSequenceSpec;
 
 const PATH_OPTIONS = knownOptionKeys<JointPathCheckSpec>({ partId: true, kind: true, frames: true, maxPoses: true });
 function jointPathMove(spec: JointPathCheckSpec): JointPathMove {
@@ -114,13 +118,34 @@ function vehicleMove(spec: VehicleCheckSpec): VehicleMove {
 const TURN_OPTIONS = knownOptionKeys<TurnCheckSpec>({ partId: true, kind: true, localAxis: true, localPivot: true, from: true, to: true, restsOn: true });
 
 /** Left out, the pivot is the insertion point. One given but unreadable, even undefined, must stop the check: the wrong pivot could read clear. */
-function pivotMm(spec: TurnCheckSpec): TurnMove["localPivotMm"] {
+function pivotMm(spec: Pick<TurnCheckSpec, "localPivot">): TurnMove["localPivotMm"] {
   if (!("localPivot" in spec)) return [0, 0, 0];
   const pivot = spec.localPivot;
   if (!Array.isArray(pivot) || pivot.length !== 3 || Array.from<Partial<Measure> | null | undefined>(pivot).some(v => v?.kind !== "length" || !Number.isFinite(v.value)))
     throw new ScriptBuildError("Give localPivot as three lengths in checks.move, such as [units.mm(-450), units.mm(0), units.mm(0)]. Leave it out to turn the part about its insertion point.");
   const [x, y, z] = pivot;
   return [mm(x), mm(y), mm(z)];
+}
+
+const SEQUENCE_OPTIONS = knownOptionKeys<MoveSequenceSpec>({ kind: true, steps: true });
+const STEP_OPTIONS = new Map<string, ReadonlySet<string>>([
+  ["slide", knownOptionKeys<OfKind<MoveStepSpec, "slide">>({ partId: true, kind: true, localAxis: true, by: true, restsOn: true })],
+  ["turn", knownOptionKeys<OfKind<MoveStepSpec, "turn">>({ partId: true, kind: true, localAxis: true, localPivot: true, by: true, restsOn: true })],
+]);
+
+/** Copied before the first await, like a pair of drives. */
+function moveSequence(request: MoveSequenceSpec): MoveSequence {
+  const spec = copyPlainData(request, () => { throw new ScriptBuildError("Give checks.move a sequence as plain data with finite lengths and angles. Leave out restsOn or localPivot instead of passing undefined."); });
+  assertKnownOptions(spec, SEQUENCE_OPTIONS, "checks.move sequence");
+  if (!isReadonlyArray(spec.steps) || spec.steps.length < 1 || spec.steps.length > 32) throw new ScriptBuildError("Give checks.move a sequence of 1 to 32 steps.");
+  const steps = spec.steps.map((step): MoveStep => {
+    assertKnownKind(step, STEP_OPTIONS, "checks.move sequence step");
+    const { partId, localAxis, restsOn } = step, unit = step.kind === "turn" ? "angle" : "length";
+    if (step.by?.kind !== unit) throw new ScriptBuildError(`Give \`by\` as ${unit === "angle" ? "an angle" : "a length"} in a checks.move sequence ${step.kind}. It counts from where the steps before it left the part.`);
+    const same = { partId, localAxis, ...(restsOn === undefined ? {} : { restsOn }) };
+    return step.kind === "turn" ? { ...same, kind: "turn", localPivotMm: pivotMm(step), byDeg: measureIn(step.by, "deg") } : { ...same, kind: "slide", byMm: mm(step.by) };
+  });
+  return { kind: "sequence", steps };
 }
 
 type VehiclePair = readonly [VehicleCheckSpec, VehicleCheckSpec];
@@ -140,14 +165,16 @@ export async function move(ctx: ScriptContext, spec: SlideCheckSpec): Promise<Mo
 export async function move(ctx: ScriptContext, spec: TurnCheckSpec): Promise<TurnMoveAnswer>;
 export async function move(ctx: ScriptContext, spec: JointPathCheckSpec): Promise<JointPathAnswer>;
 export async function move(ctx: ScriptContext, spec: VehicleCheckSpec): Promise<VehicleMoveAnswer>;
-export async function move(ctx: ScriptContext, spec: MoveCheckSpec): Promise<MoveAnswer | TurnMoveAnswer | VehicleMoveAnswer | JointPathAnswer>;
-export async function move(ctx: ScriptContext, request: MoveCheckSpec | VehiclePair): Promise<MoveAnswer | TurnMoveAnswer | VehicleMoveAnswer | JointPathAnswer | [VehicleMoveAnswer, VehicleMoveAnswer]> {
-  const input = pairRequest(request) ? { drives: readDrivePair(request) } : { spec: request };
-  const { checkJointPathMove, checkStraightMove, checkTurnMove, checkVehicleMove, checkVehiclePair, linkedMoveBounds } = await import("@permitzip/bim-moves");
+export async function move(ctx: ScriptContext, spec: MoveSequenceSpec): Promise<MoveSequenceAnswer>;
+export async function move(ctx: ScriptContext, spec: MoveCheckSpec): Promise<MoveAnswer | TurnMoveAnswer | VehicleMoveAnswer | JointPathAnswer | MoveSequenceAnswer>;
+export async function move(ctx: ScriptContext, request: MoveCheckSpec | VehiclePair): Promise<MoveAnswer | TurnMoveAnswer | VehicleMoveAnswer | JointPathAnswer | MoveSequenceAnswer | [VehicleMoveAnswer, VehicleMoveAnswer]> {
+  const input = pairRequest(request) ? { drives: readDrivePair(request) } : request?.kind === "sequence" ? { sequence: moveSequence(request) } : { spec: request };
+  const { checkJointPathMove, checkMoveSequence, checkStraightMove, checkTurnMove, checkVehicleMove, checkVehiclePair, linkedMoveBounds } = await import("@permitzip/bim-moves");
   return onCompleteWorking(ctx, "checks.move", model => {
     const links = onUneditedInput(ctx, "checks.move", (_, slice) =>
       linkedMoveBounds(slice?.linkedSources ?? [], slice?.moveLinkInventoryComplete));
     if (input.drives) return checkVehiclePair(model, input.drives, links);
+    if (input.sequence) return checkMoveSequence(model, input.sequence, links);
     const { spec } = input;
     if (spec.kind === "joint-path") return checkJointPathMove(model, jointPathMove(spec), links);
     if (spec.kind === "vehicle") return checkVehicleMove(model, vehicleMove(spec), links);

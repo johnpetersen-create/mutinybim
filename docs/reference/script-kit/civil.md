@@ -30,6 +30,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.siteDiagnostics`](#civilsitediagnostics): Reads storm pipe cover depths against grading surfaces and 3D utility crossing clearances (`civil.site_diagnostics`).
 - [`civil.utilityGroundProfile`](#civilutilitygroundprofile): Samples one grading surface above 1 to 16 straight pipes (`civil.utility_ground_profile`): at even stations, at most `spacing` apart with both ends included, it gives ground (null where the surface has no face), crown, invert and cover, plus how many stations had ground.
 - [`civil.reviewCadUtilityRevision`](#civilreviewcadutilityrevision): Compares saved straight site pipes with a revised CAD utility survey (`civil.cad_utility_revision`).
+- [`civil.regradeToCadSurvey`](#civilregradetocadsurvey): Re-grades one saved straight site pipe to its line in a linked CAD survey (`civil.cad_survey_regrade`, then `routes.slope`).
 - [`civil.placeInletChart`](#civilplaceinletchart): Places a live printable FHWA HEC-22 Inlet Capacity Curve chart (`civil.inlet_capacity_curve`) onto a sheet.
 - [`civil.fireFlow`](#civilfireflow): ISO/IFC Appendix B fire flow, duration & storage (`civil.fire_flow`).
 - [`civil.utilityDemand`](#civilutilitydemand): Potable water & Harmon sanitary GPD/GPM demand (`civil.utility_demand`).
@@ -820,6 +821,36 @@ export default defineScript({
     const after = documents.linkCad(ctx, { name: "survey-rev-b.dxf", format: "dxf", cadUnit: "m", host: { kind: "level", level }, vectors: rev(3.15) });
     const r = civil.reviewCadUtilityRevision(ctx, { before, after, surface: "gs-survey-ground", unit: "m", bindings: [{ segment: run.segment(1), layer: "SAN-1", z: "invert" }] });
     ctx.report("SAN-1 survey revision", r.rows[0]);
+  },
+});
+```
+
+</details>
+
+## civil.regradeToCadSurvey
+
+Re-grades one saved straight site pipe to its line in a linked CAD survey (`civil.cad_survey_regrade`, then `routes.slope`). The binding is the one `civil.reviewCadUtilityRevision` reads: one layer with one 3D line, and what its height marks. The end whose surveyed invert is within `tolerance` (default 3 mm) of the saved one keeps its height; the other end moves to the surveyed invert, and what is joined beyond it follows as `routes.slope` moves it. Plan position is kept. It refuses in words, changing nothing, when both ends moved, the survey drains the other way or is level, the line sits further than `planTolerance` (default 100 mm) from the pipe in plan, the pipe has recorded inverts, or the review would not read the line. `state: "matches"` with no graded pieces when the pipe already matches. One pipe per call: preview it, then apply. See the cad-survey-regrade example.
+
+```ts
+regradeToCadSurvey(ctx: ScriptContext, spec: CivilCadSurveyRegradeSpec): CivilCadSurveyRegrade
+```
+
+Topics: civil, utility, survey, cad, dxf, revision, regrade, re-grade, slope, pipe, invert, sewer
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "drawing_underlay"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Survey datum", elevation: units.m(0) });
+    const run = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(units.in(8), "pvc"), system: { id: "san-1", kind: "sanitary", name: "Sanitary" }, height: units.m(3.5), slope: { rise: units.m(0.02), per: units.m(1) }, flow: "with_points", points: [{ x: units.m(1), y: units.m(1) }, { x: units.m(11), y: units.m(1) }] });
+    const after = documents.linkCad(ctx, { name: "survey-rev-b.dxf", format: "dxf", cadUnit: "m", host: { kind: "level", level }, vectors: { cadUnit: "m" as const, layers: [{ name: "SAN-1" }], segments: [], segments3d: [[1, 1, 3.39, 11, 1, 3.15, 0] as const], bounds: { minX: 1, minY: 1, maxX: 11, maxY: 1 } } });
+    const r = civil.regradeToCadSurvey(ctx, { drawing: after, unit: "m", segment: run.segment(1), layer: "SAN-1", z: "invert" });
+    ctx.report("SAN-1 re-graded", { hold: r.state === "regrade" ? r.hold : null, target: r.state === "regrade" ? r.targetInvertsMm : r.savedInvertsMm, graded: r.graded });
   },
 });
 ```

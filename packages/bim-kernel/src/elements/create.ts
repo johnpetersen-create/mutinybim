@@ -1,3 +1,4 @@
+import { organizationOf, phasesCoexist } from "../organization/model";
 import { useSettingsProblem } from "../use/settings";
 import { geometryAt } from "../math/geometry-index";
 import { glazingMaterialProblem } from "../materials";
@@ -860,12 +861,6 @@ function createHosted(d: Draft, c: CreateHosted): string {
   const hole = { a: c.s - width / 2 - cut.start, b: c.s + width / 2 + cut.end, lo: newLo - cut.below, hi: newLo + height + cut.above };
   const holeWhy = openingHoleProblem(what, hole, len, units);
   if (holeWhy) refuse("invalid_value", holeWhy, [host.id]);
-  for (const id of hostedIds(d.reader.model.elements, host.id)) {
-    const other = d.reader.model.elements[id];
-    if (other?.kind !== "opening") continue;
-    const o = openingHoleSpan(other, d.reader.model.elements);
-    if (openingHolesOverlap(hole, o)) refuse("invalid_value", `The ${what} would overlap ${other.mark ? `${other.openingType.replace(/_/g, " ")} ${other.mark}` : `the ${other.openingType.replace(/_/g, " ")} already there`} in this wall; move it along the wall`, [other.id]);
-  }
   const eid = fresh(d, c.elementId);
   const opening: Opening = {
     id: eid,
@@ -883,6 +878,16 @@ function createHosted(d: Draft, c: CreateHosted): string {
     ...(type ? { typeId: type.id } : {}),
     ...(Object.keys(values).length > 0 ? { values } : {}),
   };
+  for (const id of hostedIds(d.reader.model.elements, host.id)) {
+    const other = d.reader.model.elements[id];
+    if (other?.kind !== "opening") continue;
+    const o = openingHoleSpan(other, d.reader.model.elements);
+    if (!openingHolesOverlap(hole, o)) continue;
+    // New openings are stamped with the active phase after creation.
+    const org = organizationOf(d.reader.model);
+    if (!phasesCoexist(org, { ...opening, phaseCreated: org.activePhaseId }, other)) continue;
+    refuse("invalid_value", `The ${what} would overlap ${other.mark ? `${other.openingType.replace(/_/g, " ")} ${other.mark}` : `the ${other.openingType.replace(/_/g, " ")} already there`} in this wall; move it along the wall`, [other.id]);
+  }
   const upgraded = upgradeToElementCore(opening);
   d.working[eid] = { ...(upgraded.kind === "opening" ? upgraded : opening), schemaVersion: currentSchemaVersion("opening") };
   d.touched.push(eid);

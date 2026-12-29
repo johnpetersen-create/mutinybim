@@ -295,6 +295,7 @@ import type { ProvenanceBlockedEdit } from './checklist/ProvenanceOverrideDialog
 import { proposedSystemName } from './system-name'
 import { runCreateSimilar, useCreateSimilar } from './create-similar'
 import { ToolReadinessNotice } from './ToolReadinessNotice'
+import { noticeWithUndo } from './undo-notice'
 import { typingInField } from './input/typing-in-field'
 import { MeetButton } from './meet/MeetButton'
 import { useGuestLink } from './meet/use-guest-link'
@@ -1787,14 +1788,18 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     [requestedView, viewDisplayPrefs],
   )
 
-  /** After an edit, a toast with Undo (Ctrl+Z does the same). */
+  /** After an edit, a notice whose Undo takes back that edit and no other. */
   const submitWithUndo = useCallback<SubmitCommand>(
     (command, label = 'change') => {
       const refusal = submit(command, label)
-      if (!refusal) toast(`${label.charAt(0).toUpperCase()}${label.slice(1)}`, { action: { label: 'Undo', onClick: undo } })
-      return refusal
+      if (refusal) return refusal
+      const title = `${label.charAt(0).toUpperCase()}${label.slice(1)}`
+      const edit = sessionRef.current?.sentEdit()
+      if (edit) noticeWithUndo(title, edit, () => sessionRef.current)
+      else toast(title)
+      return null
     },
-    [submit, undo],
+    [submit],
   )
 
   // Sync 3D Focus / X-Ray isolation to ModelViewer3D and allow Escape to exit focus cleanly.
@@ -3529,6 +3534,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const sheetPlan = showDrawing && open.kind === 'sheet' && sheetPlanPointer && sheetPlanPointer.viewId === sheetModelView ? sheetPlanPointer : null
   const sheetOpenedViewType = sheetOpenedView?.kind === 'view' ? sheetOpenedView.viewType : null
   const workflowServices: WorkflowServices = {
+    actorName: userName,
     modelCopy: {
       scope: JSON.stringify([projectId, authorityModelId, pageBranch, onBranch?.branchId, userId]),
       generation: syncChannel?.confirmedCopyGeneration(),

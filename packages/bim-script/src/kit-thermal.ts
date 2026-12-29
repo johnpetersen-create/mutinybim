@@ -1112,7 +1112,7 @@ export const thermal = {
     ctx.edit(cmd);
   },
 
-  /** Plot externally calculated local concentration divided by a fixed reference after release stops. */
+  /** Plot a local concentration snapshot and optionally play measured grids from the same run. */
   setTracerSlice(ctx: ScriptContext, viewId: string, spec: TracerSliceInput): void {
     const what = "thermal.setTracerSlice";
     assertKnownOptions(spec, TRACER_SLICE_OPTIONS, what);

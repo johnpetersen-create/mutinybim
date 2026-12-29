@@ -14,7 +14,8 @@ import { onCompleteWorking, onWorking, sliceOf } from "./working";
 /**
  * Inspection and quality checklists read from the model (#2286), as a read
  * and as a live schedule. A template names what to look at (element classes,
- * optionally families and levels) and the checks in plain words. The read
+ * optionally families, levels, construction stages and grid locations) and
+ * the checks in plain words. The read
  * gives one row per matching element per check, with the element's tag,
  * level, room and the sheet that locates it; the schedule prints the same
  * elements with a box per check to tick on paper or a tablet. Nothing is
@@ -50,8 +51,15 @@ export function checklistSchedule(ctx: ScriptContext, input: ChecklistScheduleIn
   if (problem) throw new ScriptRunError(`${helper}: ${problem}.`);
   if (id !== undefined && (typeof id !== "string" || id.trim() === "")) throw new ScriptRunError(`${helper}: id must be words.`);
   const slice = sliceOf(ctx);
-  if (slice && template.filter?.levels !== undefined && !sliceHoldsAll(slice, "level")) {
-    throw new ScriptReadError(`${helper} finds the levels the template names: add "level" to reads.kinds (or set reads: { all: true }).`);
+  const needs: readonly (readonly [unknown, string, string])[] = [
+    [template.filter?.levels, "level", "levels"],
+    [template.filter?.stages, "construction_stage", "construction stages"],
+    [template.filter?.grids, "grid", "grid lines"],
+  ];
+  for (const [named, kind, what] of needs) {
+    if (slice && named !== undefined && !sliceHoldsAll(slice, kind)) {
+      throw new ScriptReadError(`${helper} finds the ${what} the template names: add "${kind}" to reads.kinds (or set reads: { all: true }).`);
+    }
   }
   const definition = onWorking(ctx, helper, (model) => checklistScheduleDefinition(model.elements, checked(helper, template, model.elements)));
   const viewId = id ?? ctx.id("checklist");

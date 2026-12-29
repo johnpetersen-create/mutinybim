@@ -28,6 +28,12 @@ test("reads both in the model, height of the level included", () => {
   });
 });
 
+test.each(["plug", "home", "plug-type", "home-type", "L2"])("a deleted %s leaves no connector fit to measure", (id) => {
+  const m = model([1, 0, 0]);
+  expect(fit(change(m, id, { deleted: true }))).toEqual({ result: "unknown", reason: expect.any(String) });
+  expect(fit(change(m, id, { deleted: false }))).toMatchObject({ result: "pass", offByMm: 0 });
+});
+
 test("the angle is right near 1 degree whichever way the parts stand, and unknown only at the limit", () => {
   const wrong: unknown[] = [];
   for (const facing of [[1, 0, 0], [0.6, 0.8, 0], [1, 1, 1], [0.3, 0.2, -0.9]] as const) {
@@ -68,6 +74,8 @@ test("checks the named fitting port in its own level frame and refuses missing o
     { ...end, id: "in", direction: { x: 1, y: 0, z: 0 } }, end,
   ] });
   expect(check(fitted)).toMatchObject({ result: "pass", offByMm: 0, turnedDeg: 0 });
+  expect(check(change(fitted, "piece", { deleted: true }))).toEqual({ result: "unknown", reason: expect.stringContaining("piece") });
+  expect(check(change(fitted, "L1", { deleted: true }))).toEqual({ result: "unknown", reason: expect.stringContaining("level") });
   expect(check(change(fitted, "piece", { levelId: "gone" }))).toMatchObject({ result: "unknown", reason: expect.stringContaining("level") });
   expect(check(change(fitted, "piece", { ports: [{ ...end, direction: { x: 0, y: 0, z: 0 } }] }))).toMatchObject({ result: "unknown" });
   expect(check(change(fitted, "piece", { kind: "run_segment", flex: { path: [position] } }))).toMatchObject({ result: "unknown", reason: expect.stringContaining("flexible") });
@@ -84,6 +92,8 @@ test("never measures a different port or guesses a direction from incomplete rou
   const start = { ...end, x: 6034 };
   const run = change(base, "piece", { id: "piece", kind: "run_segment", levelId: "L1", start, end, links: {} });
   expect(check(run)).toMatchObject({ result: "pass", offByMm: 0, turnedDeg: 0 });
+  expect(check(change(run, "piece", { deleted: true }))).toEqual({ result: "unknown", reason: expect.stringContaining("piece") });
+  expect(check(change(run, "L1", { deleted: true }))).toEqual({ result: "unknown", reason: expect.stringContaining("level") });
   // Missing coordinates can otherwise be coerced into a usable direction.
   expect(check(change(run, "piece", { start: { ...start, x: "6034" } }))).toMatchObject({ result: "unknown" });
   expect(check(change(run, "piece", { start: undefined }))).toMatchObject({ result: "unknown" });

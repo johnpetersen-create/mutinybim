@@ -58,6 +58,9 @@ import type { EndCleanup } from "../joins/contract";
  *   `leftBehind`. Several walls copy together: the corners and tees among
  *   them join again on each target, end attachments inside the set point at
  *   the copies, and `wallEnds` reports each copied end's joins there (#2325).
+ *   A part mounted on a copied wall (on a finish face or on its line) and
+ *   chosen with it is mounted on the wall's copy, at the same station, face
+ *   and height; `mountedParts` lists them (#2325).
  * - Refused, in words: an id that already exists, a target that is the source
  *   level, a kind it can't copy, a tap whose host isn't copied, and a run piece
  *   that leaves its storey on the source or a target level (a riser is one
@@ -162,6 +165,25 @@ export interface CopiedOpening {
 }
 
 /**
+ * A part mounted on a copied wall that goes with it (#2325): chosen with the
+ * wall, its copy is mounted on the wall's copy at the same station, face and
+ * height above its level.
+ */
+export interface CopiedMountedPart {
+  readonly sourceId: string;
+  readonly copyId: string;
+  /** The copied wall it is mounted on. */
+  readonly hostId: string;
+  /** `wall_face`: flush on one finish face. `element`: standing on the wall's line. */
+  readonly mount: "wall_face" | "element";
+  readonly stationMm: number;
+  /** The face it is on, for a `wall_face` mount: 1 the left face, -1 the right. */
+  readonly side?: 1 | -1;
+  /** Its height above its own level, mm. */
+  readonly offsetMm: number;
+}
+
+/**
  * One end of a copied wall on a target level (#2325): how it is joined there,
  * as the join solve derives it from the copies' plan lines, against how the
  * source's end was joined on its own level.
@@ -194,6 +216,8 @@ export interface LevelCopy {
   readonly detached: readonly CopyDetached[];
   /** Doors and windows copied with their walls on this level. */
   readonly openings: readonly CopiedOpening[];
+  /** Parts mounted on a copied wall, chosen with it: each copy is mounted on the wall's copy (#2325). */
+  readonly mountedParts: readonly CopiedMountedPart[];
   /** The ends of the copied walls that meet anything, here or at the source: joins inside the copied set rewired to the copies, the ones lost and the ones newly met. */
   readonly wallEnds: readonly CopiedWallEnd[];
 }
@@ -328,7 +352,7 @@ function leftBehindOf(model: ModelState, sources: readonly Copyable[], inSet: Re
   }
   for (const part of elementsOfKind(model.elements, "part")) {
     const host = part.host && "elementId" in part.host ? part.host.elementId : undefined;
-    if (host && wallIds.has(host) && !inSet.has(part.id)) out.push({ id: part.id, kind: "wall_mounted_part", sourceId: host, reason: `${labelOf(part)} is mounted on ${host}; place it on the copy separately` });
+    if (host && wallIds.has(host) && !inSet.has(part.id)) out.push({ id: part.id, kind: "wall_mounted_part", sourceId: host, reason: `${labelOf(part)} is mounted on ${host} and wasn't chosen; list it with the wall to copy it on the wall's copy` });
   }
   // A wall that meets a copied wall and isn't copied: the copy doesn't meet it on any target.
   for (const wall of walls) {
@@ -442,6 +466,7 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
     }
   }
   const leftBehind = leftBehindOf(model, sources, inSet);
+  const copiedWalls = new Set<string>(walls.map((w) => w.id));
   // An absent group is stamped with the active group at commit. Keep the
   // promised General destination explicit when stamping would change it.
   const wallGroup = walls.length && organizationOf(model).activeGroupId !== DEFAULT_GROUP_ID
@@ -470,6 +495,7 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
     const openEnds: CopyOpenEnd[] = [];
     const detached: CopyDetached[] = [];
     const openings: CopiedOpening[] = [];
+    const mountedParts: CopiedMountedPart[] = [];
     const rewire = (sourceId: string, port: string, link: PortRef | undefined): PortRef | undefined => {
       if (!link) return undefined;
       const to = map.get(link.elementId);
@@ -499,13 +525,18 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
             const to = rewire(src.id, connector, link);
             if (to) nextLinks[connector] = to;
           }
-          if (host) detached.push({ copyId: newId, field: "host", was: ("elementId" in host && host.elementId) || ("globalId" in host && host.globalId) || host.kind });
+          // A part mounted on a copied wall goes with it: same station and face, on the wall's copy (#2325).
+          const wallCopy = host && (host.kind === "wall_face" || host.kind === "element") && copiedWalls.has(host.elementId) ? map.get(host.elementId) : undefined;
+          const nextHost = host && wallCopy ? { host: { ...host, elementId: asElementId(wallCopy) } } : {};
+          if (host && wallCopy && (host.kind === "wall_face" || host.kind === "element")) {
+            mountedParts.push({ sourceId: src.id, copyId: newId, hostId: wallCopy, mount: host.kind, stationMm: host.stationMm, ...(host.kind === "wall_face" ? { side: host.side } : {}), offsetMm: src.offsetMm });
+          } else if (host) detached.push({ copyId: newId, field: "host", was: ("elementId" in host && host.elementId) || ("globalId" in host && host.globalId) || host.kind });
           if (planeId) detached.push({ copyId: newId, field: "planeId", was: planeId });
           // Like copy_elements, a new part starts without a parked relationship, even when both parts are copied.
           if (straightSlider) detached.push({ copyId: newId, field: "straightSlider", was: straightSlider.parent.partId });
           const supportedCopy = supportedRunId && map.get(supportedRunId);
           if (supportedRunId && !supportedCopy) detached.push({ copyId: newId, field: "supportedRunId", was: supportedRunId });
-          records.push({ ...rest, ...fresh, values, mark: mark(src.mark), ...(supportedCopy ? { supportedRunId: asElementId(supportedCopy) } : {}), ...(Object.keys(nextLinks).length > 0 ? { links: nextLinks } : {}) } as PartInstance);
+          records.push({ ...rest, ...fresh, ...nextHost, values, mark: mark(src.mark), ...(supportedCopy ? { supportedRunId: asElementId(supportedCopy) } : {}), ...(Object.keys(nextLinks).length > 0 ? { links: nextLinks } : {}) } as PartInstance);
           break;
         }
         case "run_segment": {
@@ -568,7 +599,7 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
         }
       }
     }
-    if (!join) return { levelId: level.id, levelName: level.name, ids: Object.fromEntries(map), openEnds, rejoined: [], detached, openings, wallEnds: [] };
+    if (!join) return { levelId: level.id, levelName: level.name, ids: Object.fromEntries(map), openEnds, rejoined: [], detached, openings, mountedParts, wallEnds: [] };
     const linkTo = t.linkTo ?? {};
     for (const [from, to] of Object.entries(linkTo)) {
       if (inSet.has(from)) refuse("invalid_value", `${from} is being copied, so its links go with the copy; linkTo names elements the copied set meets outside itself`, [asElementId(from)]);
@@ -577,7 +608,7 @@ export function planCopyToLevels(model: ModelState, command: CopyToLevels, reade
       }
     }
     const { open, rejoined } = join(level, records, levelStart, openEnds, linkTo);
-    return { levelId: level.id, levelName: level.name, ids: Object.fromEntries(map), openEnds: open, rejoined, detached, openings, wallEnds: [] };
+    return { levelId: level.id, levelName: level.name, ids: Object.fromEntries(map), openEnds: open, rejoined, detached, openings, mountedParts, wallEnds: [] };
   });
   const withEnds = walls.length > 0 ? wallEndsOf(model, walls, copies, records) : copies;
   return { sourceLevelId: source.id, sourceLevelName: source.name, copies: withEnds, leftBehind, records, joined: join ? join.joined() : [] };
@@ -838,11 +869,13 @@ export function executeCopyToLevelsCommand(model: ModelState, command: CopyToLev
     for (const r of plan.joined) working[r.id] = r;
     const open = plan.copies.reduce((n, c) => n + c.openEnds.length, 0);
     const rejoined = plan.copies.reduce((n, c) => n + c.rejoined.length, 0);
+    const mounted = plan.copies[0]?.mountedParts.length ?? 0;
     const per = plan.copies[0] ? Object.keys(plan.copies[0].ids).length : 0;
     const summary = [
       `Copied ${per} element${per === 1 ? "" : "s"} from ${plan.sourceLevelName} to ${plan.copies.map((c) => c.levelName).join(", ")}`,
       ...(rejoined > 0 ? [`Rejoined ${rejoined} link${rejoined === 1 ? "" : "s"} to elements already on the target levels`] : []),
       ...(open > 0 ? [`${open} open end${open === 1 ? "" : "s"} where the originals connect to elements that weren't copied`] : []),
+      ...(mounted > 0 ? [`Kept ${mounted} wall-mounted part${mounted === 1 ? "" : "s"} on the copied walls`] : []),
       ...wallEndLines(plan),
       ...(plan.leftBehind.length > 0 ? [`Left ${plan.leftBehind.length} thing${plan.leftBehind.length === 1 ? "" : "s"} behind: ${plan.leftBehind.slice(0, 5).map((l) => l.id).join(", ")}${plan.leftBehind.length > 5 ? ", …" : ""}`] : []),
     ];

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-/** What a walk leaves out of a Realistic picture on a device that can't keep up, one step at a time. */
+/** What a walk leaves out of a picture on a device that can't keep up, one step at a time. */
 import { FramePace } from "./frame-pace";
 
 export interface FrameDetail {
@@ -12,6 +12,9 @@ export interface FrameDetail {
 }
 
 export const FULL_DETAIL: FrameDetail = { resolution: 1, corners: true, glow: true };
+
+/** Only after the usual starting picture has sustained ten frames a second or less. */
+const STALLED_DETAIL: FrameDetail = { resolution: 1 / 3, corners: false, glow: false };
 
 /** From all of it to the least. What saves most for the least seen goes first. */
 export const WALK_DETAIL: readonly FrameDetail[] = [
@@ -43,8 +46,8 @@ export class WalkDetail {
   }
 
   /**
-   * Called for each frame about to be drawn. `adapts`: this is a walk drawn
-   * Realistic, and nobody asked for the best picture whatever it costs.
+   * Called for each frame about to be drawn. `adapts`: this is a walk,
+   * and nobody asked for the best picture whatever it costs.
    */
   frame(adapts: boolean, now: number): FrameDetail {
     if (!adapts) {
@@ -55,7 +58,7 @@ export class WalkDetail {
     // The time from one frame to the next holds everything: the page's own work, and a graphics card that is behind.
     if (this.drawnAt > 0) this.pace.frame(now - this.drawnAt, (step) => this.built(this.at(step)));
     this.drawnAt = now;
-    this.now = this.at(this.pace.step);
+    this.now = this.pace.stalled ? STALLED_DETAIL : this.at(this.pace.step);
     return this.now;
   }
 

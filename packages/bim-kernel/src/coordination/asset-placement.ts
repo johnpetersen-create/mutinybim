@@ -8,6 +8,7 @@ import { partDefinition } from "../parts";
 import { elementsOfKind } from "../store";
 import { elementLevel } from "../surfaces/faces";
 import type { ModelState } from "../types";
+import { planeCover } from "./asset-envelope";
 import { compareGeneratedAssetBases, type GeneratedAssetBasis } from "./asset-basis";
 
 type EditStep = EditBatchCommand["commands"][number];
@@ -96,34 +97,41 @@ export function planAssetMembers(model: ModelState, proof: GeneratedAssetBasis, 
 type Envelope = NonNullable<GeneratedAssetBasis["envelopes"]>[number];
 type CoverSpec = (cover: Extract<Envelope["body"], { kind: "cover" }>, levelElevationMm: number) => Pick<CreateElement, "kind" | "values">;
 
-function envelopeCommand(envelope: Envelope, levelId: string, levelElevationMm: number, coverSpec: CoverSpec): CreateElement | null {
+/** The element id of one placed plane of a multi-plane cover. */
+export const assetPlaneElementId = (envelopeId: string, planeId: string) => `${envelopeId}-plane-${planeId}`;
+
+function envelopeCommands(envelope: Envelope, levelId: string, levelElevationMm: number, coverSpec: CoverSpec): CreateElement[] {
   const { body } = envelope;
-  if (!body) return null;
-  const outline = envelope.outlineMm.map(({ x, y }) => ({ x, y }));
+  if (!body) return [];
+  const area = (ring: readonly { x: number; y: number }[]) => ({ kind: "area" as const, outline: ring.map(({ x, y }) => ({ x, y })) });
   const size = { thicknessMm: round(body.thicknessMm) };
   if (body.kind === "floor") {
-    return { type: "create_element", elementId: envelope.id, levelId, kind: "slab", label: envelope.label,
-      placement: { kind: "area", outline }, baseOffsetMm: round(body.topMm - levelElevationMm), size };
+    return [{ type: "create_element", elementId: envelope.id, levelId, kind: "slab", label: envelope.label,
+      placement: area(envelope.outlineMm), baseOffsetMm: round(body.topMm - levelElevationMm), size }];
+  }
+  if (body.kind === "planes") {
+    // One native flat or shed roof per declared plane. Their shared edges meet at a ridge, hip or valley.
+    return body.planes.map((plane): CreateElement => {
+      const { kind, values } = coverSpec(planeCover(body, plane), levelElevationMm);
+      return { type: "create_element", elementId: assetPlaneElementId(envelope.id, plane.id), levelId, kind,
+        label: `${envelope.label} ${plane.id}`, placement: area(plane.outlineMm), size, values };
+    });
   }
   const { kind, values } = coverSpec(body, levelElevationMm);
-  return { type: "create_element", elementId: envelope.id, levelId, kind, label: envelope.label,
-    placement: { kind: "area", outline }, size, values };
+  return [{ type: "create_element", elementId: envelope.id, levelId, kind, label: envelope.label, placement: area(envelope.outlineMm), size, values }];
 }
 
 /**
- * Fresh native slabs and flat or shed roofs for the envelopes a basis can place. Provisional envelopes
- * and concave covers stay reference only, with the reason. Callers preflight these with the datum lines.
+ * Fresh native slabs and flat or shed roofs for the envelopes a basis can place, one roof per plane of a
+ * multi-plane cover. Provisional envelopes, concave covers and stepped or notched planes stay reference only, with the reason. Callers preflight these with the datum lines.
  */
 export function planAssetEnvelopes(model: ModelState, proof: GeneratedAssetBasis, levelId: string, coverSpec: CoverSpec) {
   const level = model.elements[levelId];
   if (level?.kind !== "level") throw new Error("Choose one existing level for the envelope candidates.");
   const rows = proof.envelopes ?? [];
-  const occupied = rows.find(({ id, body }) => body !== null && model.elements[id] !== undefined);
-  if (occupied) throw new Error(`Envelope ${occupied.id} is already in the model. This only creates fresh candidates.`);
-  const commands = rows.flatMap((row) => {
-    const command = envelopeCommand(row, levelId, level.elevationMm, coverSpec);
-    return command ? [command] : [];
-  });
+  const commands = rows.flatMap((row) => envelopeCommands(row, levelId, level.elevationMm, coverSpec));
+  const occupied = commands.find(({ elementId }) => model.elements[elementId] !== undefined);
+  if (occupied) throw new Error(`Envelope ${occupied.elementId} is already in the model. This only creates fresh candidates.`);
   const referenceOnly = rows.flatMap(({ id, referenceOnly: why }) => why ? [{ id, reason: why.reason, detail: why.detail }] : []);
   return { commands, referenceOnly };
 }

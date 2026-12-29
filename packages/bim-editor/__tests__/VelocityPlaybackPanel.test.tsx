@@ -69,6 +69,47 @@ it('plays irregular times, scrubs, stops and hides stale frames while leaving th
   } finally { jest.useRealTimers() }
 })
 
+it('shows real sample spacing at the selected rate and signed speed changes at one unmasked point', () => {
+  if (!Element.prototype.hasPointerCapture) Element.prototype.hasPointerCapture = () => false
+  if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = () => {}
+  const frames: VelocityPlaybackInput['frames'] = [
+    { seconds: 0, vectors: [null, [0, 3, 4], null, null] },
+    { seconds: 6, vectors: [[8, 0, 0], [0, 0, 7], null, null] },
+    { seconds: 7.5, vectors: [[9, 0, 0], [0, 0, 0], null, null] },
+    { seconds: 9, vectors: [[9, 0, 0], null, null, null] },
+  ]
+  const replacement = velocityPlaybackCommand(model, 'plan', { ...spec, frames })
+  const demo = { ...view, props: { ...view.props, ...replacement.props } }
+  render(<VelocityPlaybackPanel model={{ ...model, elements: { ...model.elements, plan: demo } } as ModelState} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Airflow playback' }))
+  const probe = screen.getByLabelText('Probe cell') as HTMLInputElement
+  const seek = (value: number) => fireEvent.change(screen.getByLabelText('Velocity frame'), { target: { value: String(value) } })
+  expect(probe.value).toBe('1')
+  expect(screen.getByText(/Arrows stay at fixed points/)).toBeTruthy()
+  expect(screen.getByText(/Speed 5.00 m\/s/)).toBeTruthy()
+  expect(screen.getByText('Next step · 6 s simulated · 6 s at 1×')).toBeTruthy()
+  expect(screen.queryByText(/Speed change/)).toBeNull()
+  fireEvent.click(screen.getByLabelText('Playback speed'))
+  fireEvent.click(screen.getByRole('option', { name: '30×' }))
+  expect(screen.getByText('Next step · 6 s simulated · 0.2 s at 30×')).toBeTruthy()
+  seek(1)
+  expect(screen.getByText('Next step · 1.5 s simulated · 0.05 s at 30×')).toBeTruthy()
+  expect(screen.getByText('Speed change +2.00 m/s since 0 s')).toBeTruthy()
+  seek(2)
+  expect(screen.getByText('Speed change -7.00 m/s since 6 s')).toBeTruthy()
+  seek(3)
+  expect(probe.value).toBe('1')
+  expect(screen.getByText('Masked cell')).toBeTruthy()
+  expect(screen.queryByText(/Speed change/)).toBeNull()
+  expect(screen.getByText('Final sample')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Select available probe' }))
+  expect(probe.value).toBe('0')
+  expect(screen.getByText('Speed change 0 m/s since 7.5 s')).toBeTruthy()
+  seek(1)
+  expect(screen.getByText('Previous sample masked')).toBeTruthy()
+  expect(screen.queryByText(/Speed change/)).toBeNull()
+})
+
 it('identifies a fully masked elevation without inventing zero velocity', () => {
   const frames = spec.frames.map(f => ({ ...f, vectors: f.vectors.map((v, i) => i < 2 ? null : v) }))
   const replacement = velocityPlaybackCommand(model, 'plan', { ...spec, frames })
