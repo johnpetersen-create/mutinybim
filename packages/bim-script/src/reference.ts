@@ -9160,6 +9160,8 @@ export interface PartMaterialSpec extends Omit<RenderingProjectMaterialSpec, "id
 }
 /** What a person can do with a part while walking (\`PartBuilder.interaction\`). */
 export interface PartInteractionSpec {
+  /** Visual stream while a numeric control is positive. Both points use the part's own XYZ coordinates. */
+  readonly waterJet?: { readonly param: string; readonly from: readonly [Length, Length, Length]; readonly to: readonly [Length, Length, Length]; readonly diameter: Length; readonly flightSeconds: number };
   readonly id: string;
   /** What the person uses, as the prompt names it: "Panel door". */
   readonly name: string;
@@ -12123,6 +12125,63 @@ export interface LoadScenariosResult {
 }
 export interface PlaceLoadScenariosOptions { readonly id?: string; readonly title?: string; readonly textSize?: Measure }
 /** Chapter 9 fill is separate from the current-carrying screen. Neither verifies final ampacity. */
+/** One currency. Per-metre material rates include no waste. Labor is on installed length. */
+export interface RacewayCostSpec {
+  readonly currency: string;
+  readonly rateSource: string;
+  readonly wastePct: number;
+  readonly ambientC: number;
+  readonly terminalC: 60 | 75;
+  readonly maxDropPct: number;
+  readonly circuits: readonly { readonly id: string; readonly loadA: number; readonly breakerA: number; readonly volts: number; readonly powerFactor: number }[];
+  readonly wire: readonly { readonly size: string; readonly materialMinorPerM?: number; readonly laborMinorPerM?: number }[];
+  readonly emt: readonly { readonly metric: number; readonly materialMinorPerM?: number; readonly laborMinorPerM?: number }[];
+  readonly alternatives: readonly {
+    readonly id: string;
+    /** Fixed fittings, support and hardware cost, then fixed installation and setup labor. */
+    readonly hardwareMinor?: number;
+    readonly laborMinor?: number;
+    readonly groups: readonly {
+      /** Conduit lengths from model QTO. Supply any additional length such as fitting arcs separately. */
+      readonly segmentIds: readonly string[];
+      readonly extraLengthM?: number;
+      /** NEC metric designator, e.g. 16 for half-inch EMT. */
+      readonly metric: number;
+      readonly circuits: readonly { readonly id: string; readonly size: string }[];
+    }[];
+  }[];
+}
+
+export interface RacewayCostComparison {
+  readonly edition: string;
+  readonly basis: string;
+  readonly rateSource: string;
+  readonly currency: string;
+  readonly winner: string | null;
+  readonly alternatives: readonly {
+    readonly id: string;
+    readonly issues: readonly string[];
+    readonly total: MoneyAmount | null;
+    readonly hardwareMinor?: number;
+    readonly laborMinor?: number;
+    readonly groups: readonly {
+      readonly metric: number;
+      readonly lengthM: number | null;
+      readonly currentCarrying: number;
+      readonly fill: "within_limit" | "over_limit" | "unverified";
+      readonly fillPct: number | null;
+      readonly circuits: readonly {
+        readonly id: string; readonly size: string; readonly adjustment: number;
+        readonly allowableA: number | null; readonly dropPct: number | null;
+      }[];
+    }[];
+    readonly lines: readonly {
+      readonly item: string; readonly lengthM: number; readonly purchaseM: number;
+      readonly material: MoneyAmount; readonly labor: MoneyAmount;
+    }[];
+  }[];
+}
+
 export type ConduitReview = {
   readonly segmentId: string;
   readonly linkIds: readonly string[];
@@ -18966,6 +19025,8 @@ export interface IfcKeptSetsRead {
   readonly elementId: string; readonly ifcGlobalId: string | null;
   /** False once the element was edited after import or had a door or window added or taken out: an IFC export then leaves out its kept quantity sets and the sizes in its property sets. */
   readonly quantitiesCurrent: boolean; readonly sets: readonly IfcKeptSet[];
+  /** Source-only warning if a run's flow changed or its flow at import is unknown. Otherwise null. */
+  readonly flowWarning: string | null;
 }
 /** A part whose shape is a mesh kept from its IFC file, as ifc.mesh reads it. Box, volume (mm³) and surface (mm²) in the part's own frame, millimetres. */
 export interface IfcMeshRead {

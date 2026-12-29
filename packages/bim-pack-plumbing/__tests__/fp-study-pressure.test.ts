@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { asElementId, asRevision, type DiagramNode, commandSchema, DEFAULT_SETTINGS, executeCommand, type ModelState } from "@permitzip/bim-kernel";
 import { sampleMarket, sampleMarketLoadPointCommand, SAMPLE_MARKET_CW } from "../../bim-kernel/__tests__/fixtures/sample-market";
-import { layoutWaterRiser, plumbingDiagramGraph, pipeSystemAnalysisOf, pipeSystemReport, pipeSystemReportOf } from "../src";
+import { getPlumbingNodeMeta, layoutWaterRiser, plumbingDiagramGraph, pipeSystemAnalysisOf, pipeSystemReport, pipeSystemReportOf } from "../src";
 
 function apply(model: ModelState, command: unknown): ModelState {
   const cmd = commandSchema.parse(command);
@@ -48,6 +48,29 @@ describe("generic pressure reports on inline water study valves", () => {
       const rated = apply(model, { type: "set_fitting_coefficient", fittingId: "valve", role: "body", c: 2, by: "QA", at: "2026-01-01T00:00:00Z" });
       expect(pipeSystemReport(rated, system)?.kind).toBe("water");
     }
+  });
+
+  it("keeps an inline balancing valve on the riser and needs its own verified loss", () => {
+    expect(() => place(baseline, "pipe.valve.balancing", "san-s1")).toThrow(/Balancing valve can't go on/);
+    const model = place(baseline, "pipe.valve.balancing");
+    const graph = plumbingDiagramGraph(model.elements, { systemKinds: ["domestic_cold_water"] });
+    const pending = [...graph.roots];
+    const valves = [];
+    while (pending.length) {
+      const node = pending.pop()!;
+      if (node.elementId === "valve") valves.push(getPlumbingNodeMeta(node)?.deviceKind);
+      pending.push(...node.children);
+    }
+    expect(valves).toContain("balancing_valve");
+    const unrated = pipeSystemReport(model, system);
+    expect(unrated).toMatchObject({ kind: "water", pass: null });
+    if (unrated?.kind !== "water") throw Error("Expected a water report");
+    expect(unrated.warnings).toContainEqual({ elementId: "valve", message: expect.stringMatching(/loss is omitted/) });
+    const rated = apply(model, { type: "set_fitting_coefficient", fittingId: "valve", role: "body", c: 2, by: "QA", at: "2026-01-01T00:00:00Z" });
+    const result = pipeSystemReport(rated, system);
+    if (result?.kind !== "water") throw Error("Expected a water report with K");
+    expect(result.fittings.find(f => f.elementId === "valve")?.paths[0]?.k).toBe(2);
+    expect(result.warnings.some(w => w.elementId === "valve")).toBe(false);
   });
 
   for (const family of ["pipe.valve.study_ball", "pipe.valve.study_gate"]) {

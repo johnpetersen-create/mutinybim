@@ -193,8 +193,8 @@ function WaitingNotices({ waiting, listed }: { waiting: readonly WaitingApproval
               title={<>{w.assistant} {w.outdated ? "asked" : "is waiting"} for your approval to change {w.modelId ? `“${w.modelName}”` : w.modelName}</>}
               actions={
                 <form method="post" action={w.href} className="flex flex-wrap items-center gap-1">
-                  {!w.hasPlan ? <Button type="submit" name="decision" value="approve" variant="outline" className="bg-transparent font-normal">Approve</Button> : null}
-                  <Button asChild variant={w.hasPlan && !w.outdated ? "outline" : "ghost"} className="bg-transparent font-normal"><a href={w.href}>{w.outdated ? "See what changed" : w.hasPlan ? "Review before and after" : "See exactly what changes"}</a></Button>
+                  {!w.hasPlan && !w.hasPicture ? <Button type="submit" name="decision" value="approve" variant="outline" className="bg-transparent font-normal">Approve</Button> : null}
+                  <Button asChild variant={(w.hasPlan || w.hasPicture) && !w.outdated ? "outline" : "ghost"} className="bg-transparent font-normal"><a href={w.href}>{w.outdated ? "See what changed" : w.hasPicture ? "Review picture" : w.hasPlan ? "Review before and after" : "See exactly what changes"}</a></Button>
                   <Button type="submit" name="decision" value="decline" variant="ghost" className="font-normal text-(--mutiny-muted)">
                     {w.outdated ? "Dismiss" : "Decline"}
                   </Button>

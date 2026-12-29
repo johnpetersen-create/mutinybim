@@ -105,3 +105,17 @@ test("scripts can explain destination roles without receiving admin identities o
   const output = await runScript(script, { ...input, slice: { ...input.slice, pullRequests: [visible] } });
   expect("report" in output && output.report?.[0]?.value).toEqual(policy);
 });
+
+test("review evidence survives script output and keeps the text budget independent", async () => {
+  const { reads, input } = reviewFixture();
+  const image = { alt: "Plan crop", dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=" };
+  const script = defineScript({
+    kind: "layout", reads, parameters: {},
+    run(ctx) { pullRequests.comment(ctx, { body: "**Verify** this opening", image }); },
+  });
+  const output = await runScript(script, input);
+  expect(parseScriptOutput(output)).toMatchObject({ branchAction: { image } });
+  for (const dataUrl of ["https://example.org/track", "data:image/svg+xml;base64,AAAA", "x".repeat(160001)]) {
+    expect(() => parseScriptOutput({ ...output, branchAction: { action: "pull_comment", id: reviewFixture().pull.id, version: 4, body: "Check", image: { ...image, dataUrl } } })).toThrow();
+  }
+});

@@ -165,13 +165,13 @@ export default defineScript({
 
 ## plumbing.placeAccessory
 
-Places a typed inline plumbing/gas accessory on a straight pipe segment (`place_run_accessory` for gas regulators with outlet/drop/vent params, shutoff/ball/gate/check/balancing valves, cleanouts, drip legs, P-traps; or inline `insertPartOnRun` for backflow devices `rpz`/`dcva`/`pvb`) using typed length units for `at` or `fromEnd`.
+Places a typed inline plumbing/gas accessory on a straight pipe segment (`place_run_accessory` for gas regulators with outlet/drop/vent params, shutoff/ball/gate/check/balancing valves, cleanouts, drip legs, P-traps; or inline `insertPartOnRun` for backflow devices `rpz`/`dcva`/`pvb`) using typed length units for `at` or `fromEnd`. A `balancing_valve` places a water balancing valve. Supply a verified loss coefficient at its selected setting. See domestic-water-recirc-pressure-loss.
 
 ```ts
 placeAccessory(ctx: ScriptContext, spec: PlacePlumbingAccessorySpec): PlacePlumbingAccessoryResult
 ```
 
-Topics: plumbing, accessory, gas regulator, regulator, shutoff valve, ball valve, check valve, balancing valve, drip leg, cleanout, backflow, rpz, dcva, pvb
+Topics: plumbing, accessory, gas regulator, regulator, shutoff valve, ball valve, check valve, balancing valve, balancing_valve, circuit setter, drip leg, cleanout, backflow, rpz, dcva, pvb
 
 <details><summary>Example script</summary>
 

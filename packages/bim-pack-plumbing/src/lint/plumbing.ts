@@ -2,6 +2,7 @@ import { ifgcEdition } from "@permitzip/bim-calc";
 import {
   connectionTypeOfLoadPoint,
   elementsOfKind,
+  isPlaced,
   lengthText,
   loadAnchorOf,
   paramValue,
@@ -359,6 +360,8 @@ function greaseWasteHitAt(els: Elements, targetId: ElementId, targetPort?: strin
 
 // ------------------------------------------------------------------ VTR vs outdoor air intake / operable opening (IPC 903.5)
 
+const VTR_CLEARANCE_VERSION = 2;
+
 function isVtrPart(els: Elements, part: PartInstance): boolean {
   const def = partDef(els, part);
   if (!def) return false;
@@ -388,7 +391,8 @@ function intakeTargetsInModel(ctx: RuleContext, vtrId: ElementId): IntakeTarget[
   const targets: IntakeTarget[] = [];
 
   for (const part of elementsOfKind(els, "part")) {
-    if (part.id === vtrId || isVtrPart(els, part)) continue;
+    // A planned part has no place yet: its position is a placeholder.
+    if (part.id === vtrId || !isPlaced(part) || isVtrPart(els, part)) continue;
     const type = els[part.typeId];
     if (type?.kind !== "part_type") continue;
     const def = type.definition;
@@ -1198,7 +1202,7 @@ export const plumbingCodeRules: readonly RuleDef[] = [
   },
   {
     id: "vtr-air-intake-clearance",
-    version: 1,
+    version: VTR_CLEARANCE_VERSION,
     pack: "systems",
     severity: "error",
     title: "Vent roof termination (VTR) within 10 ft horizontally and less than 3 ft above an outdoor air intake, RTU or operable opening (IPC 903.5)",
@@ -1206,7 +1210,7 @@ export const plumbingCodeRules: readonly RuleDef[] = [
     kinds: ["part"],
     reads: ["part", "opening"],
     run: (ctx, el) => {
-      if (el.kind !== "part") return;
+      if (el.kind !== "part" || !isPlaced(el)) return;
       const els = ctx.model.elements;
       if (!isVtrPart(els, el)) return;
       const def = partDef(els, el);
@@ -1229,12 +1233,13 @@ export const plumbingCodeRules: readonly RuleDef[] = [
         const vertDesc = aboveMm >= 0 ? `only ${len(ctx, aboveMm)} above it` : `${len(ctx, -aboveMm)} below it`;
         ctx.emit({
           rule: "vtr-air-intake-clearance",
+          ruleVersion: String(VTR_CLEARANCE_VERSION),
           severity: "error",
           elementIds: target.linked ? [el.id] : [el.id, target.id],
           ...(target.linked ? { linked: [target.linked] } : {}),
           at: atElement(ctx, el),
           message: clip(`${partName(els, el.id)} is ${len(ctx, horizMm)} horizontally from ${target.label} and ${vertDesc}; keep VTR >= ${atLeast(ctx, horizLimitMm)} away or >= ${atLeast(ctx, vertLimitMm)} above (${rules.codeBasis} / IPC 903.5)`),
-          fix: { tool: "bim_move_part", hint: `relocate the VTR at least ${atLeast(ctx, horizLimitMm)} horizontally from the intake/opening, or extend it at least ${atLeast(ctx, vertLimitMm)} above` },
+          fix: { tool: "bim_move_elements", hint: `relocate the VTR at least ${atLeast(ctx, horizLimitMm)} horizontally from the intake/opening, or extend it at least ${atLeast(ctx, vertLimitMm)} above` },
         });
       }
     },

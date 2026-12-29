@@ -734,6 +734,6 @@ function emitHit(ctx: RuleContext, el: BimElement, rule: keyof typeof SEVERITY, 
     ...(d.linked ? { linked: [d.linked] } : {}),
     at: { level: d.level ?? ctx.levelNameOf(el), x_ft: feet(d.centre.x, 5), y_ft: feet(d.centre.y, 5), z_ft: feet(d.baseMm, 5) },
     message: clip(message, MESSAGE_MAX),
-    fix: { tool: "ctx.edit", hint: assumed && beside === undefined ? `${hint} ${ASSUMED_HINT}` : hint },
+    fix: { tool: "bim_run_script", hint: assumed && beside === undefined ? `${hint} ${ASSUMED_HINT}` : hint },
   });
 }

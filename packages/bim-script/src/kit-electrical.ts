@@ -1,7 +1,7 @@
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { partMountState, isReadonlyArray, elementsOfKind, type ConduitType, type ModelState, type ParamValue, type PartTypeDefinition, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { refuseExtraUnit } from "./length-option";
-import { measureIn, type Measure } from "@permitzip/bim-units";
+import { measureIn, type Measure, type MoneyAmount } from "@permitzip/bim-units";
 import { DEMAND_FACT_NAME, type RunResult } from "@permitzip/bim-calc";
 import { schoolLightingMinimum2020 } from "@permitzip/bim-library/bim-calc";
 import { officeReceptacleMinimum2020, type DemandProfileItem } from "@permitzip/bim-library";
@@ -489,6 +489,63 @@ function scenarioInput(spec: readonly LoadScenarioSpec[]): readonly Record<strin
 }
 
 /** Chapter 9 fill is separate from the current-carrying screen. Neither verifies final ampacity. */
+/** One currency. Per-metre material rates include no waste. Labor is on installed length. */
+export interface RacewayCostSpec {
+  readonly currency: string;
+  readonly rateSource: string;
+  readonly wastePct: number;
+  readonly ambientC: number;
+  readonly terminalC: 60 | 75;
+  readonly maxDropPct: number;
+  readonly circuits: readonly { readonly id: string; readonly loadA: number; readonly breakerA: number; readonly volts: number; readonly powerFactor: number }[];
+  readonly wire: readonly { readonly size: string; readonly materialMinorPerM?: number; readonly laborMinorPerM?: number }[];
+  readonly emt: readonly { readonly metric: number; readonly materialMinorPerM?: number; readonly laborMinorPerM?: number }[];
+  readonly alternatives: readonly {
+    readonly id: string;
+    /** Fixed fittings, support and hardware cost, then fixed installation and setup labor. */
+    readonly hardwareMinor?: number;
+    readonly laborMinor?: number;
+    readonly groups: readonly {
+      /** Conduit lengths from model QTO. Supply any additional length such as fitting arcs separately. */
+      readonly segmentIds: readonly string[];
+      readonly extraLengthM?: number;
+      /** NEC metric designator, e.g. 16 for half-inch EMT. */
+      readonly metric: number;
+      readonly circuits: readonly { readonly id: string; readonly size: string }[];
+    }[];
+  }[];
+}
+
+export interface RacewayCostComparison {
+  readonly edition: string;
+  readonly basis: string;
+  readonly rateSource: string;
+  readonly currency: string;
+  readonly winner: string | null;
+  readonly alternatives: readonly {
+    readonly id: string;
+    readonly issues: readonly string[];
+    readonly total: MoneyAmount | null;
+    readonly hardwareMinor?: number;
+    readonly laborMinor?: number;
+    readonly groups: readonly {
+      readonly metric: number;
+      readonly lengthM: number | null;
+      readonly currentCarrying: number;
+      readonly fill: "within_limit" | "over_limit" | "unverified";
+      readonly fillPct: number | null;
+      readonly circuits: readonly {
+        readonly id: string; readonly size: string; readonly adjustment: number;
+        readonly allowableA: number | null; readonly dropPct: number | null;
+      }[];
+    }[];
+    readonly lines: readonly {
+      readonly item: string; readonly lengthM: number; readonly purchaseM: number;
+      readonly material: MoneyAmount; readonly labor: MoneyAmount;
+    }[];
+  }[];
+}
+
 export type ConduitReview = {
   readonly segmentId: string;
   readonly linkIds: readonly string[];
@@ -540,6 +597,32 @@ const BODY_OPTIONS = knownOptionKeys<Exclude<RacewayProductSpec, { kind: "sweep"
   ...RACEWAY_BASE, widthMm: true, lengthMm: true, depthMm: true, hubs: true, pullPointSource: true,
 });
 
+const RACEWAY_COST_OPTIONS = knownOptionKeys<RacewayCostSpec>({
+  currency: true, rateSource: true, wastePct: true, ambientC: true, terminalC: true,
+  maxDropPct: true, circuits: true, wire: true, emt: true, alternatives: true,
+});
+const COST_CIRCUIT_KEYS = knownOptionKeys<RacewayCostSpec["circuits"][number]>({
+  id: true, loadA: true, breakerA: true, volts: true, powerFactor: true,
+});
+const COST_WIRE_KEYS = knownOptionKeys<RacewayCostSpec["wire"][number]>({ size: true, materialMinorPerM: true, laborMinorPerM: true });
+const COST_EMT_KEYS = knownOptionKeys<RacewayCostSpec["emt"][number]>({ metric: true, materialMinorPerM: true, laborMinorPerM: true });
+type CostAlternative = RacewayCostSpec["alternatives"][number];
+type CostGroup = CostAlternative["groups"][number];
+const COST_ALTERNATIVE_KEYS = knownOptionKeys<CostAlternative>({ id: true, hardwareMinor: true, laborMinor: true, groups: true });
+const COST_GROUP_KEYS = knownOptionKeys<CostGroup>({ segmentIds: true, extraLengthM: true, metric: true, circuits: true });
+const COST_PLACEMENT_KEYS = knownOptionKeys<CostGroup["circuits"][number]>({ id: true, size: true });
+
+// Name the exact row with the typo. The pack's strict schema still checks values and shapes.
+function checkCostRows<T extends object>(rows: readonly T[], keys: ReadonlySet<string>, path: string, nested?: (row: T, label: string) => void): void {
+  if (!isReadonlyArray(rows)) return;
+  for (const [i, row] of rows.entries()) {
+    if (!row || typeof row !== "object") continue;
+    const label = `${path}[${i}]`;
+    assertKnownOptions(row, keys, label);
+    nested?.(row, label);
+  }
+}
+
 const BRANCH_WIRE_OPTIONS = knownOptionKeys<Parameters<typeof electrical.setBranchWire>[1]>({ linkId: true, phaseSize: true, necEdition: true });
 
 export const electrical = {
@@ -555,6 +638,20 @@ export const electrical = {
     const { linkId, ...result } = ctx.read<BranchWireResult & { linkId: string }>("electrical.branch_wire", spec);
     ctx.edit({ type: "edit_service_link", linkId, electrical: { conductors: result.conductors } });
     return result;
+  },
+
+  /** Rank proposed two-wire groups using measured run lengths and declared rates. */
+  compareRacewayCosts(ctx: ScriptContext, spec: RacewayCostSpec): RacewayCostComparison {
+    assertKnownOptions(spec, RACEWAY_COST_OPTIONS, "electrical.compareRacewayCosts");
+    checkCostRows(spec.circuits, COST_CIRCUIT_KEYS, "electrical.compareRacewayCosts.circuits");
+    checkCostRows(spec.wire, COST_WIRE_KEYS, "electrical.compareRacewayCosts.wire");
+    checkCostRows(spec.emt, COST_EMT_KEYS, "electrical.compareRacewayCosts.emt");
+    checkCostRows(spec.alternatives, COST_ALTERNATIVE_KEYS, "electrical.compareRacewayCosts.alternatives", (alternative, path) => {
+      checkCostRows(alternative.groups, COST_GROUP_KEYS, path + ".groups", (group, groupPath) => {
+        checkCostRows(group.circuits, COST_PLACEMENT_KEYS, groupPath + ".circuits");
+      });
+    });
+    return ctx.read<RacewayCostComparison>("electrical.raceway_cost", spec);
   },
 
   /** Read the modeled span and its assigned circuit inventory together. */

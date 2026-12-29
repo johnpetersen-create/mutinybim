@@ -11,7 +11,7 @@ type Elements = ModelState["elements"];
 
 // A jurisdiction alone does not identify the adopted local amendments. Do not
 // promote draft, superseded, ambiguous or non-NEC records to governing editions.
-function recordedNec(elements: Elements): NecEdition | null {
+export function recordedNec(elements: Elements): NecEdition | null {
   const record = readRecordedCode(elements, "electrical");
   // The printable label omits local amendments. Built-in tables cover only
   // the base code, and both the label and structured inputs must agree.

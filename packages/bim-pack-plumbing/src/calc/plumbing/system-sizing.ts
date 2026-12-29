@@ -16,6 +16,7 @@ import {
   pipeLoadWalk,
   pipeNodeId,
   pipeSegmentHeatLossBtuh,
+  requiredAccessoryLossPsi,
   resolveDhwrDesign,
   resolveWaterFlowTest,
   WATER_STATIC_PSI_PER_FT,
@@ -89,6 +90,7 @@ export type PipeSizingFindingCode =
   | "no_rainfall_rate"
   | "no_vent_terminal"
   | "storm_slope"
+  | "missing_fitting_loss"
   | "pump_undersized"
   | "walk";
 
@@ -595,6 +597,8 @@ function sizeDhwr(model: ModelState, system: MepSystem, ipc: IpcEdition, mode: R
 
   const proposals: PipeSizeProposal[] = [];
   let proposedPipeFrictionPsi = 0;
+  let deviceLossPsi = 0;
+  let missingFittingLoss = false;
   for (const seg of segList) {
     const spec = seg.size.shape === "pipe" ? specOfSize(seg.size) : null;
     const label = labelOf(model, seg);
@@ -618,6 +622,15 @@ function sizeDhwr(model: ModelState, system: MepSystem, ipc: IpcEdition, mode: R
     }
     const at = fits(chosen);
     proposedPipeFrictionPsi += (at.psi * lengthFt(seg)) / 100;
+    for (const id of seg.branches) {
+      const fit = model.elements[id];
+      if (fit?.kind !== "run_fitting" || fit.fittingType !== "accessory" || fit.host?.segmentId !== seg.id || seg.size.shape !== "pipe") continue;
+      const loss = requiredAccessoryLossPsi(system, fit, { ...seg.size, nominalMm: chosen.nominalIn * MM_PER_IN }, designFlowGpm, design, tempF);
+      if (loss === null) {
+        missingFittingLoss = true;
+        findings.push({ code: "missing_fitting_loss", severity: "warning", elementId: fit.id, message: "Inline valve loss is omitted. Supply a verified coefficient for the selected setting before relying on pump duty." });
+      } else deviceLossPsi += loss;
+    }
     const byVelocity = sizes.find((s) => designFlowGpm / 448.831 / ((Math.PI * (s.idMm / MM_PER_IN / 12) ** 2) / 4) <= vmax + 1e-9);
     const governs =
       chosen.nominalIn <= USUAL_FIXTURE_MIN_IN + 1e-9 && at.fps < vmax * 0.5
@@ -629,7 +642,6 @@ function sizeDhwr(model: ModelState, system: MepSystem, ipc: IpcEdition, mode: R
     proposals.push(proposalOf(seg, label, "dhwr_return", chosen.nominalIn, carries, governs, { frictionPsiPer100Ft: round(at.psi, 3), velocityFps: round(at.fps, 2), demandBasis: "dhwr_loop", demandNote }));
   }
 
-  let deviceLossPsi = 0;
   for (const part of connectedParts) {
     if (pumpPart && part.id === pumpPart.id) continue;
     const drop = evaluateDevicePressureDrop(model.elements, part, designFlowGpm);
@@ -638,7 +650,7 @@ function sizeDhwr(model: ModelState, system: MepSystem, ipc: IpcEdition, mode: R
   const loopFrictionPsi = proposedPipeFrictionPsi * (1 + fitAllowPct / 100);
   const totalHeadPsi = loopFrictionPsi + deviceLossPsi;
   const totalHeadFt = totalHeadPsi / WATER_STATIC_PSI_PER_FT;
-  const pump = buildDhwrPumpMetadata(model.elements, pumpPart, designFlowGpm, totalHeadFt, dhwrDesign);
+  const pump = buildDhwrPumpMetadata(model.elements, pumpPart, designFlowGpm, totalHeadFt, dhwrDesign, missingFittingLoss);
   if (pump && pump.meetsDuty === false) {
     findings.push({
       code: "pump_undersized",

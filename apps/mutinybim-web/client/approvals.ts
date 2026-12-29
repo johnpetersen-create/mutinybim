@@ -14,12 +14,13 @@ export interface WaitingApproval extends EditorWaitingApproval {
   readonly modelName: string;
   /** Approved only on its review page, after seeing the before and after. */
   readonly hasPlan?: boolean | undefined;
+  readonly hasPicture?: boolean | undefined;
 }
 
 const waitingAnswer: z.ZodType<{ readonly waiting: readonly Omit<WaitingApproval, "here">[] }> = z.looseObject({
   waiting: z.array(z.looseObject({
     id: z.string(), assistant: z.string(), modelId: z.string(), modelName: z.string(), title: z.string(), href: z.string(),
-    hasPlan: z.boolean().optional(), outdated: z.string().optional(),
+    hasPlan: z.boolean().optional(), hasPicture: z.boolean().optional(), outdated: z.string().optional(),
   })),
 });
 
@@ -50,7 +51,7 @@ export async function fetchWaitingApprovals(signal?: AbortSignal): Promise<reado
     console.error("[mutinybim-web] the list of approval requests couldn't be read", read.error.issues.slice(0, 3));
     throw new ApprovalsError("Checking for approval requests failed (this page can't read the server's answer). Open Approvals to see what is waiting.");
   }
-  return read.data.waiting.map((item) => ({ ...item, here: !item.hasPlan && !item.outdated }));
+  return read.data.waiting.map((item) => ({ ...item, here: !item.hasPlan && !item.hasPicture && !item.outdated }));
 }
 
 /** Sends the person's answer; the words say what happened (applied, declined, or why not). */
