@@ -2,7 +2,7 @@
 import { unitSystemOf, type ModelState } from "@permitzip/bim-kernel";
 import type { CalcSheetBuildRequest, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
 import type { BlockDependencyDef } from "@permitzip/bim-pack/runtime";
-import { printableCalcText as print } from "../calc-words";
+import { inUnitSystem, printableCalcText as print } from "../calc-words";
 import { comparedOn } from "../catalog-source";
 import { catalogIssue, catalogUses, connectorCatalogs, isConnectorCatalog, readConnectorCatalog } from "./connector-catalog";
 import { capacityWords, fastenerWords, rangeWords } from "./connector-words";
@@ -59,12 +59,12 @@ const reason = (r: ConnectorComparisonRow): string => {
   const said = from < 0 ? why : why.slice(from + r.model.length + 3);
   return said.length > 160 ? `${said.slice(0, 157)}...` : said;
 };
-const comparisonRow = (r: ConnectorComparisonRow): string[] => {
+const comparisonRow = (r: ConnectorComparisonRow, units: ReturnType<typeof unitSystemOf>): string[] => {
   const g = r.governing;
   return [
     `${print(r.model)}, ${r.productId === null ? "catalog only" : r.productId === r.model ? "in library" : `in library as ${print(r.productId)}`}`,
     g ? `${Math.round(g.demand.lb)} lb ${g.demand.direction}, ${print(g.demand.name)}, on ${g.capacity ? `${g.capacity} lb` : "none stated"}` : "-", g?.ratio != null ? g.ratio.toFixed(2) : "-",
-    String(r.product.fasteners.reduce((n, f) => n + f.count, 0) || "-"), r.fits ? "PASSES" : print(reason(r)),
+    String(r.product.fasteners.reduce((n, f) => n + f.count, 0) || "-"), r.fits ? "PASSES" : print(inUnitSystem(reason(r), units)),
   ];
 };
 
@@ -85,7 +85,7 @@ export function connectorComparisonSheetSpec(model: ModelState, request: CalcShe
     ],
     sections: [
       ...tried.map(({ c, rows }) => ({ title: `Products tried on ${c.id}`, headers: ["Product", "Load on capacity", "Ratio", "Fasteners", "Result"], rows: [
-        ...rows.slice(0, SHOWN).map(comparisonRow), ...(rows.length > SHOWN ? [[`and ${rows.length - SHOWN} more`, "", "", "", ""]] : []),
+        ...rows.slice(0, SHOWN).map(r => comparisonRow(r, units)), ...(rows.length > SHOWN ? [[`and ${rows.length - SHOWN} more`, "", "", "", ""]] : []),
       ] })),
       { title: "Chosen now", headers: ["Mark", "Product", "Status", "Choice"], rows: read.connections.map((c) => [c.id, print(c.product?.model ?? "NOT CHOSEN"), c.status.replace(/_/g, " "), c.choice]) },
     ],

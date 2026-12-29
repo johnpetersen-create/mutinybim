@@ -64,7 +64,7 @@ import { ORG_FIELDS, organizationFieldValue } from "./fields";
 import { DRAFTING_CAD_STANDARDS_FEATURE } from "../annotation/detailing";
 import { GRAPHIC_PEN_NAMES, GRAPHIC_TONES, HATCH_PATTERNS, LINE_PATTERNS, graphicStyleBindingProblem, graphicStyleNeedsCadStandards, graphicStyleProblem, referencesToGraphicStyle, referencesToGraphicStyleSet } from "./graphic-style-rules";
 import { keepFallbackLine, unresolvableTagStyleFields } from "../annotation/tag-types";
-import { DOCUMENTS_PRINT_CAPITALS_FEATURE, DOCUMENTS_PRINT_BLACK_ONLY_FEATURE, ORGANIZATION_ELEMENT_LOCKS_FEATURE, TAGS_MASK_LEADER_FEATURE, TAGS_SLOPE_ARROW_FEATURE, TAGS_SLAB_STYLES_FEATURE, TAGS_STRUCTURAL_STYLES_FEATURE, TAG_STYLE_ARROWS, TAG_STYLE_CATEGORIES_B16, TAG_STYLE_CATEGORIES_STRUCTURAL, TYPICALS_MIRROR_FEATURE, VIEW_TITLE_TEXT_STYLE_FEATURE, type TypicalCopy, type TypicalSpec } from "./model";
+import { DOCUMENTS_PRINT_CAPITALS_FEATURE, DOCUMENTS_PRINT_CAPITALS_OPT_OUT_FEATURE, DOCUMENTS_PRINT_BLACK_ONLY_FEATURE, ORGANIZATION_ELEMENT_LOCKS_FEATURE, TAGS_MASK_LEADER_FEATURE, TAGS_SLOPE_ARROW_FEATURE, TAGS_SLAB_STYLES_FEATURE, TAGS_STRUCTURAL_STYLES_FEATURE, TAG_STYLE_ARROWS, TAG_STYLE_CATEGORIES_B16, TAG_STYLE_CATEGORIES_STRUCTURAL, TYPICALS_MIRROR_FEATURE, VIEW_TITLE_TEXT_STYLE_FEATURE, type TypicalCopy, type TypicalSpec } from "./model";
 import { ORGANIZATION_SETUP_FEATURE, addonSetupId, disciplineSetupId, modelSetupHostPacks, setupProblems, setupWithFirm, setupWithSwitch } from "./setup";
 import { peerReads } from "../elements/feature";
 import { partitionMembers } from "../partition";
@@ -473,6 +473,12 @@ function orderBetween(before: number | undefined, after: number | undefined): nu
   return (before + after) / 2;
 }
 
+function requireLetteringSupport(): void {
+  if (!peerReads(DOCUMENTS_PRINT_CAPITALS_FEATURE) || !peerReads(DOCUMENTS_PRINT_CAPITALS_OPT_OUT_FEATURE)) {
+    refuse("invalid_value", "Update the model server and connected apps before saving settings that affect drawing lettering", []);
+  }
+}
+
 class Edit {
   readonly reader: TrackedReader;
   readonly working: Record<string, BimElement>;
@@ -509,18 +515,22 @@ class Edit {
   setSettings(change: Partial<Omit<OrganizationSettingsEntry, "type">>): void {
     const stored = this.org.stored.get(ORGANIZATION_SETTINGS_ID)?.entry;
     const kept = stored?.type === "settings" ? stored : null;
+    // All settings share one record. Even a black-only or active-phase edit
+    // on an old writer would silently discard the stored lettering choice.
+    if (kept?.printCapitals === false && change.printCapitals === undefined) requireLetteringSupport();
     // Every stored setting is kept; only the ones named change.
     const cap = kept?.typicalCap !== undefined ? { typicalCap: kept.typicalCap } : {};
-    const letters = kept?.printCapitals === true ? { printCapitals: true as const } : {};
+    const letters = kept?.printCapitals !== undefined ? { printCapitals: kept.printCapitals } : {};
     const black = kept?.printBlackOnly === true ? { printBlackOnly: true as const } : {};
     const lockedEls = kept?.lockedElementIds && kept.lockedElementIds.length > 0 ? { lockedElementIds: kept.lockedElementIds } : {};
     const lockedCats = kept?.lockedCategories && kept.lockedCategories.length > 0 ? { lockedCategories: kept.lockedCategories } : {};
     const merged: OrganizationSettingsEntry = { type: "settings", activeGroupId: this.org.activeGroupId, activePhaseId: this.org.activePhaseId, ...cap, ...black, ...letters, ...lockedEls, ...lockedCats, ...change };
-    // Defaults are omitted rather than stored as false/empty.
+    // Keep an older writer's explicit true on unrelated edits. Otherwise
+    // enabling capitals returns to the new implicit default.
     const { printCapitals, printBlackOnly: blackNow, lockedElementIds: idsNow, lockedCategories: catsNow, ...rest } = merged;
     const next: OrganizationSettingsEntry = {
       ...rest,
-      ...(printCapitals ? { printCapitals: true as const } : {}),
+      ...(printCapitals !== undefined && change.printCapitals !== true ? { printCapitals } : {}),
       ...(blackNow ? { printBlackOnly: true as const } : {}),
       ...(idsNow && idsNow.length > 0 ? { lockedElementIds: idsNow } : {}),
       ...(catsNow && catsNow.length > 0 ? { lockedCategories: catsNow } : {}),
@@ -580,7 +590,10 @@ function mustBeNewId(edit: Edit, elementId: string): void {
     edit.model.elements[elementId] ||
     [...DEFAULT_GROUPS, ...DEFAULT_PHASES, ...DEFAULT_PHASE_FILTERS, ...DEFAULT_TAG_STYLES].some((d) => d.id === elementId) ||
     elementId === ORGANIZATION_SETTINGS_ID ||
-    elementId === ORGANIZATION_ROUTING_ZONES_ID
+    elementId === ORGANIZATION_ROUTING_ZONES_ID ||
+    // Built-in text types, and tag styles from add-ons, have nothing stored until someone edits them.
+    edit.org.textStyleById.has(elementId) ||
+    edit.org.tagStyleById.has(elementId)
   ) {
     refuse("already_exists", `${elementId} is already used; choose a new id`, [asElementId(elementId)]);
   }
@@ -736,7 +749,8 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
         return edit.done([`"${g.entry.name}" is no longer a typical: its copies are gone and its loads count once`]);
       }
       case "set_print_capitals": {
-        if (!peerReads(DOCUMENTS_PRINT_CAPITALS_FEATURE)) refuse("invalid_value", "Update the model server before changing drawing lettering", []);
+        // Check even a local no-op: an older server has the opposite default.
+        requireLetteringSupport();
         if (org.printCapitals === command.capitals) return edit.done(["Drawing lettering is unchanged"]);
         edit.setSettings({ printCapitals: command.capitals });
         return edit.done([command.capitals ? "Sheets now print in capitals. Check wrapping and fit before issue." : "Sheets now use the original lettering"]);

@@ -8,6 +8,7 @@
  * angle covers the whole path up to that limit. If something could get
  * in the way sooner, the first contact stays unknown.
  *
+ * For the stand beside DOOR-A, run check-turn-supports.
  * It reads the Showcase and changes nothing. Move RAIL-A, COLUMN-A or
  * PALLET-A1, then run it again. The Showcase also holds things a check can't
  * read yet, so a move with no confirmed contact reads "not-proven".

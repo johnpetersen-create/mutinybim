@@ -2,7 +2,7 @@
 /**
  * @jest-environment node
  *
- * Showcase G-458 is what `games.fromFindings` makes of P-109's two doors. The
+ * Showcase G-458 is what `games.fromFindings` makes of two doors on P-109. The
  * seed runs no scripts, so its commands are recorded here: RECORD_FINDING_GAME=1
  * writes them again.
  */
@@ -69,7 +69,7 @@ it("prints only what is in its box", () => {
   expect(drawn(after(alone, [far]))).toBe(drawn(alone));
 });
 
-it("has a stand by both of P-109's findings and the author's own, and adds no finding", async () => {
+it("has a stand by each selected P-109 finding and the author's own, and adds no finding", async () => {
   const model = after(doors, showcaseFindingGameSheet());
   const read = defineScript({
     kind: "layout", notes: { publicNote: "Read the game." }, reads: { all: true }, parameters: {},
@@ -81,8 +81,9 @@ it("has a stand by both of P-109's findings and the author's own, and adds no fi
   const report = (await run(read, model)).report ?? [];
   const [finds, all] = ["Finds", "All"].map((label) => report.find((r) => r.label === label)?.value as readonly string[]);
   expect(finds).toEqual(expect.arrayContaining([DOOR_CLEARANCE_IDS.stack, DOOR_CLEARANCE_IDS.sinkInSwing, DOOR_CLEARANCE_IDS.sinkBeside]));
-  // Both bodies are still screened, even though the game has one stand by the stack.
-  expect(all).toEqual(expect.arrayContaining([DOOR_CLEARANCE_IDS.stack, "p109-stack-co"]));
+  // The cleanout and the other cabinet remain screened outside the game's selection.
+  expect(all).toEqual(expect.arrayContaining([DOOR_CLEARANCE_IDS.stack, "p109-stack-co", DOOR_CLEARANCE_IDS.cabinetInApproach]));
+  expect(finds).not.toContain(DOOR_CLEARANCE_IDS.cabinetInApproach);
   const stands = elementsOfKind(model.elements, "part").filter((p) => p.typeId === "games.call-stand").map((p): string => p.id);
   expect(stands).toHaveLength(4);
   expect((all ?? []).filter((id) => stands.includes(id))).toEqual([]);

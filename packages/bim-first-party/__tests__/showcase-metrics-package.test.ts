@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { buildSheetSceneFor, evaluateFormSchedule, metricsPackage, planCommit, sceneToSvg, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, evaluateFormSchedule, metricsPackage, planCommit, sceneToSvg, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { STARTER_METRIC_SET } from "@permitzip/bim-pack-architecture";
 import { createShowcaseDemoModel } from "../src/seed";
 import { BCF_TOPICS_SHOWCASE_QUESTION } from "../src/seed/showcase-bcf-topics";
@@ -26,7 +26,7 @@ describe("G-997 metrics package", () => {
     expect(placed).toEqual([METRICS_PACKAGE_SHOWCASE_VIEW]);
     const svg = print(model);
     expect(svg).toContain("SOURCE OR REASON");
-    expect(svg).toContain("Slab plan area");
+    expect(svg).toContain(drawingCaps("Slab plan area"));
     expect(svg).toContain("NOT AVAILABLE");
   });
 

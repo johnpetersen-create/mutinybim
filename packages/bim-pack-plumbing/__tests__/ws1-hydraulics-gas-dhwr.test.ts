@@ -43,6 +43,7 @@ import {
   IPC_912_3_WET_VENT_TABLE,
   pipeLoadWalk,
   pipeSystemReportOf,
+  plumbingDiagramGraph,
   PLUMBING_SERVICE_ROWS,
   PLUMBING_SERVICE_SOLVERS,
   PLUMBING_SETTINGS_NAME,
@@ -192,6 +193,32 @@ const LINE_REGULATOR: PartTypeDefinition = {
 
 // ================================================================== 1. Generic water-heater / equipment coupling
 describe("WS-1.1: Generic water-heater / equipment load coupling", () => {
+  it.each(["RPZ", "Water meter"])("keeps the %s as the cold feed when a return check discharges downstream", (familyName) => {
+    const cold = { id: "sys-cw", kind: "domestic_cold_water", name: "CW" };
+    const back = { id: "sys-hwr", kind: "domestic_hot_water_return", name: "Return" };
+    const device = (name: string, inlet: string): PartTypeDefinition => ({
+      ...WATER_SOURCE, familyName: name, typeName: "Inline", category: "pipe_accessory",
+      connectors: [
+        { id: "in", label: "In", domain: "pipe", systemKind: inlet, position: [-150, 0, 0], direction: [-1, 0, 0], shape: "round", diameter: IN, flowDirection: "in" },
+        { id: "out", label: "Out", domain: "pipe", systemKind: cold.kind, position: [150, 0, 0], direction: [1, 0, 0], shape: "round", diameter: IN, flowDirection: "out" },
+      ],
+    });
+    const run = { type: "route_run", levelId: "L1", domain: "pipe", size: COPPER_1, elevationMm: 1000, system: cold } as const;
+    const m = apply(emptyModel("return-check"), [
+      { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+      { type: "place_part", partId: "entry", typeId: "service", partType: device(familyName, cold.kind), levelId: "L1", position: { x: 0, y: 0 }, offsetMm: 1000 },
+      { type: "place_part", partId: "check", typeId: "valve", partType: device("Return check", back.kind), levelId: "L1", position: { x: 0, y: 5 * FT }, offsetMm: 1000 },
+      { ...run, idPrefix: "street", from: { kind: "part", partId: "entry", connectorId: "in" }, points: [{ x: -5 * FT, y: 0 }] },
+      { ...run, idPrefix: "supply", from: { kind: "part", partId: "entry", connectorId: "out" }, points: [{ x: 20 * FT, y: 0 }] },
+      { ...run, idPrefix: "return", system: back, from: { kind: "part", partId: "check", connectorId: "in" }, points: [{ x: -5 * FT, y: 5 * FT }] },
+      { ...run, idPrefix: "tie", from: { kind: "part", partId: "check", connectorId: "out" }, points: [{ x: 5 * FT, y: 5 * FT }, { x: 5 * FT, y: 0 }], to: { kind: "run_branch", segmentId: "supply-s1" } },
+    ]);
+    expect(loadWalkOf(m, cold.id).root).toBe("entry#out");
+    expect(pipeSystemReportOf(m.elements, cold.id)?.rootId).toBe("entry");
+    const graph = plumbingDiagramGraph(m.elements, { systemKinds: [cold.kind] });
+    expect(graph.roots.map((node) => node.elementId)).toEqual(["entry"]);
+  });
+
   it("carries modeled part hot-water WSFU across a non-'water heater' plate heat exchanger onto cold water", () => {
     const m = apply(emptyModel("ws1-couple"), [
       { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
@@ -692,6 +719,35 @@ describe("WS-1.5: DHWR recirculation solver & loop sizing", () => {
     ]);
   }
 
+  it("withholds pump duty until the balancing loss is known and keeps known failures", () => {
+    const loop = (headFt: number, maxVelocityFps = 8) => apply(buildDhwr(headFt, { designFlowGpm: 2, maxVelocityFps, fittingAllowancePct: 0 }), [
+      { type: "place_run_accessory", accessoryId: "balance", segmentId: "dhwr-s1", atMm: 5 * FT, family: "pipe.valve.balancing" },
+    ]);
+    const check = (model: ModelState, expected: boolean | null) => {
+      const report = pipeSystemReportOf(model.elements, "sys-dhwr");
+      if (report?.kind !== "water") throw Error("Expected a return pressure report");
+      expect(report.pass).toBe(expected);
+      expect(report.dhwr?.pump?.meetsDuty).toBe(expected);
+      const sizing = runSizeSystem(model, "sys-dhwr");
+      expect(sizing.dhwr?.pump?.meetsDuty).toBe(expected);
+      return sizing;
+    };
+    const base = loop(25);
+    expect(check(base, null).findings).toContainEqual(expect.objectContaining({ elementId: "balance", severity: "warning" }));
+    check(loop(0.5), false);
+    const rated = (c: number, model = base) => apply(model, [
+      { type: "set_fitting_coefficient", fittingId: "balance", role: "body", c, by: "QA", at: "2026-01-01T00:00:00Z" },
+    ]);
+    // At 2 gpm through a 0.545 in. bore, K=2 costs 0.10 psi. K=100 pushes the head above 26.2 ft.
+    expect(check(rated(2), true).dhwr?.deviceLossPsi).toBeCloseTo(0.10, 2);
+    expect(check(rated(100), false).dhwr?.deviceLossPsi).toBeCloseTo(5.01, 2);
+    // A 2 ft/s limit forces the 0.785 in. bore. K loss at fixed flow scales with 1/D^4.
+    const larger = runSizeSystem(rated(100, loop(25, 2)), "sys-dhwr");
+    expect(larger.proposals[0]?.proposedIn).toBe(0.75);
+    expect(larger.dhwr?.deviceLossPsi).toBeCloseTo(5.01 * (0.545 / 0.785) ** 4, 2);
+    expect(larger.dhwr?.pump?.meetsDuty).toBe(true);
+  });
+
   it("hosts a return tee on the hot supply without mixing their flow walks or opening other connections", () => {
     const hot = { id: "hw", kind: "domestic_hot_water", name: "Hot supply" } as const;
     const recirc = { id: "hwr", kind: "domestic_hot_water_return", name: "Return" } as const;
@@ -757,6 +813,24 @@ describe("WS-1.5: DHWR recirculation solver & loop sizing", () => {
     expect(prop!.role).toBe("dhwr_return");
     expect(prop!.proposedIn).toBeGreaterThanOrEqual(0.75);
     expect(prop!.velocityFps!).toBeLessThanOrEqual(3 + 1e-6);
+  });
+
+  it("charges a return shutoff for its pressure loss without adding another loop of flow", () => {
+    const base = buildDhwr(25, { designFlowGpm: 2 });
+    const valved = apply(base, [
+      { type: "place_run_accessory", accessoryId: "shutoff", segmentId: "dhwr-s1", atMm: 50 * FT, family: "pipe.valve.ball" },
+    ]);
+    const before = pipeSystemReportOf(base.elements, "sys-dhwr");
+    const after = pipeSystemReportOf(valved.elements, "sys-dhwr");
+    if (before?.kind !== "water" || after?.kind !== "water") throw new Error("Expected return reports");
+    expect(after.dhwr?.designFlowGpm).toBe(2);
+    expect(after.segments.map((s) => s.gpm)).toEqual([2]);
+    const barePipe = before.segments[0];
+    const valvedPipe = after.segments[0];
+    const valvePath = after.fittings.find((f) => f.elementId === "shutoff")?.paths[0];
+    if (!barePipe || !valvedPipe || !valvePath) throw new Error("Expected both pipe segments and the shutoff path");
+    expect(valvedPipe.frictionPsi).toBeCloseTo(barePipe.frictionPsi, 4);
+    expect(valvePath.loss).toBeGreaterThan(0);
   });
 
   it("supports explicit GPM and flags pump_undersized when pump curve falls below loop head", () => {

@@ -222,6 +222,7 @@ describe("c6x-lint-order", () => {
       ["conduit-bend-radius", "error", "electrical", 1, undefined, "Conduit or SE cable bend radius below minimum or unverifiable"],
       ["conduit-size-unlisted", "warning", "electrical", 1, undefined, "Conduit or SE cable segment uses an unlisted trade size"],
       ["conduit-fill", "warning", "electrical", 1, ["service_link", "service_catalog", "determination"], "Assigned conduit exceeds its fill limit or cannot be verified"],
+      ["conduit-ampacity-adjustment", "warning", "electrical", 1, ["service_link", "service_catalog", "determination"], "Assigned conduit needs conductor adjustment or neutral review"],
     ];
     // Pin terminal demand, closed linked faces and the full dedicated footprint
     // without changing the historical fixture or relaxing the other fields.
@@ -235,12 +236,13 @@ describe("c6x-lint-order", () => {
       if (row[0] === "clash-self") return [row[0], row[1], row[2], 3, row[4], row[5]];
       if (row[0] === "clash-soft") return [row[0], row[1], row[2], 13, row[4], row[5]];
       if (row[0] === "clearance-intrusion") return [row[0], row[1], row[2], 4, row[4], "Something inside a part's clearance or an opening's fixed keep-out zone"];
-      if (row[0] === "outside-building") return [row[0], row[1], row[2], 10, ["wall", "room", "space"], row[5]];
+      if (row[0] === "outside-building") return [row[0], row[1], row[2], 11, ["wall", "room", "space"], row[5]];
       if (row[0] === "no-host") return [row[0], row[1], row[2], 4, ["ceiling", "organization"], "A device made for a ceiling, or an air terminal, that is above the ceiling or has no ceiling, slab or roof at its height"];
-      if (row[0] === "floating-equipment") return [row[0], row[1], row[2], 8, ["space"], row[5]];
-      if (row[0] === "buried-equipment") return [row[0], row[1], row[2], 3, row[4], row[5]];
-      if (row[0] === "zero-flow-terminal" || row[0] === "view-shows-nothing") return [row[0], row[1], row[2], 2, row[4], row[5]];
+      if (row[0] === "floating-equipment") return [row[0], row[1], row[2], 9, ["space"], row[5]];
+      if (row[0] === "buried-equipment") return [row[0], row[1], row[2], 4, row[4], row[5]];
+      if (row[0] === "zero-flow-terminal" || row[0] === "view-shows-nothing" || row[0] === "viewport-off-sheet") return [row[0], row[1], row[2], 2, row[4], row[5]];
       if (row[0] === "dedicated-space-intrusion") return [row[0], row[1], row[2], row[3], row[4], "A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E))"];
+      if (row[0] === "unit-sanity") return [row[0], row[1], row[2], 2, row[4], row[5]];
       if (row[0] === "empty-schedule-on-sheet") return [row[0], row[1], row[2], row[3], row[4], "A schedule placed on a sheet with no rows, or one that couldn't be checked"];
       if (row[0] === "title-field-not-printing") return [row[0], row[1], row[2], row[3], row[4], "A sheet field is set but the title block doesn't print it, or it prints the model id, or the title block couldn't be checked"];
       return row;
@@ -264,9 +266,10 @@ describe("c6x-lint-order", () => {
     const planSymbol: Row = ["lighting-control-plan-symbol", "warning", "placement", 1, undefined, "A lighting control with no plan symbol at any detail level"];
     const slabOpening: Row = [SLAB_OPENING_INVALID, "warning", "placement", 1, undefined, "A slab opening outside the slab, duplicated, overlapping another or crossing itself"];
     const symbolReview: Row = ["electrical-plan-symbol-review", "warning", "placement", 2, undefined, "A wall outlet resembling a floor box, a boxed disconnect label or a fixture drawn over a downlight"];
-    const ranked = [...expected.slice(0, firstLoad), planSymbol, symbolReview, ...conduit, ...expected.slice(firstLoad)];
+    const wallHost: Row = ["wall-receptacle-host", "warning", "placement", 1, undefined, "A wall receptacle with no attached host"];
+    const ranked = [...expected.slice(0, firstLoad), planSymbol, symbolReview, wallHost, ...conduit, ...expected.slice(firstLoad)];
     expect(now).toEqual(ranked.flatMap((row) => row[0] === "makeup-air-tempering-unknown" ? [row, ...controls] : row[0] === "no-host" ? [row, slabOpening] : [row]));
-    expect(activeLintRules().filter((r) => conduit.some(([id]) => r.id === id)).map(lintRuleRank)).toEqual([650, 650, 650]);
+    expect(activeLintRules().filter((r) => conduit.some(([id]) => r.id === id)).map(lintRuleRank)).toEqual([650, 650, 650, 650]);
   });
 
   it("runs the building-code rules together, in their order", () => {
@@ -352,7 +355,7 @@ describe("c6x-lint-order", () => {
     const rules = activeLintRules();
     const door = rules.filter((r) => ADDED_DOOR_CLEARANCE.includes(r.id));
     expect(door.map((r) => [r.id, r.severity, r.pack, r.version, lintRuleRank(r)])).toEqual([
-      ["architecture.door_clearance", "warning", "architecture", 7, 1296],
+      ["architecture.door_clearance", "warning", "architecture", 8, 1296],
       ["architecture.exterior_door_landing", "error", "architecture", 7, 1296],
       ["architecture.door_landing_side", "info", "architecture", 2, 1296],
     ]);

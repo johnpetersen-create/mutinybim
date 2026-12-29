@@ -161,7 +161,7 @@ const tableCommands = (key: string, t: EnergyCodeTable, center: { readonly x: nu
         columns: t.columns.map((c) => ({ id: c.key, kind: "field", path: c.key, heading: c.label, widthMm: c.widthMm })),
         filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
         presentation: { kind: "list" },
-        display: { textSizeMm: 2.3, emptyText: "—" },
+        display: { textSizeMm: 2, emptyText: "—" },
         footerNotes: [...t.footerNotes],
       },
     },

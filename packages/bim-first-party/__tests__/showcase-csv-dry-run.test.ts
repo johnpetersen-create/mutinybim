@@ -43,10 +43,10 @@ describe("Showcase G-470 CSV dry run", () => {
 
   it("prints the CSV, each line's status and the ready lines beside the unchanged schedule", () => {
     const svg = sceneToSvg(buildSheetSceneFor(model, CSV_DRY_RUN_SHEET, { projectName: "MutinyBIM Showcase" })).replace(/\u00a0/g, " ").replace(/&#39;|&apos;/g, "'");
-    for (const text of ["CSV DRY RUN", "A CSV DRY RUN BEFORE CHOOSING LINES", "EQUIPMENT, UNCHANGED BY THE DRY RUN", "CSV-8,1,m,No such mark", "Line 2, CSV-2: READY TO APPLY.", "Line 5, CSV-8: NO ROW WITH THIS MARK.", "Line 6, no mark: NO MARK.", "Line 7, CSV-3: ALL BLANK.", "Ready to apply: lines 2 and 3."]) {
+    for (const text of ["CSV DRY RUN", "A CSV DRY RUN BEFORE CHOOSING LINES", "EQUIPMENT, UNCHANGED BY THE DRY RUN", "CSV-8,1,m,NO SUCH MARK", "LINE 2, CSV-2: READY TO APPLY.", "LINE 5, CSV-8: NO ROW WITH THIS MARK.", "LINE 6, NO MARK: NO MARK.", "LINE 7, CSV-3: ALL BLANK.", "READY TO APPLY: LINES 2 AND 3."]) {
       expect(svg).toContain(text);
     }
-    expect(svg).toMatch(/Line 4, CSV-1: NOT READABLE\. Say which unit/);
+    expect(svg).toMatch(/LINE 4, CSV-1: NOT READABLE\. SAY WHICH UNIT/);
     expect(model.elements[CSV_DRY_RUN_VIEW]?.kind).toBe("view");
   });
 

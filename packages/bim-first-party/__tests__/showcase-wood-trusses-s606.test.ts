@@ -6,7 +6,7 @@
  */
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
-import { buildSheetSceneFor, buildViewScene, elementClass, explainPlanVisibility, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, buildViewScene, elementClass, explainPlanVisibility, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
 import { readWoodTruss } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import { WOOD_TRUSS_GROUP, WOOD_TRUSS_IDS, WOOD_TRUSS_SHEET, WOOD_TRUSS_VIEWS } from "../src/seed/showcase-wood-trusses";
@@ -39,7 +39,7 @@ describe("Showcase S-606: prefabricated wood trusses", () => {
   });
 
   it("schedules each mark once, with the supplier's figures and blanks where none was given", () => {
-    for (const text of ["WOOD TRUSS SCHEDULE", "9 ea", "fink", "per drawing", "6/12", "1,240 lbf", "310 lbf", "4,850 lbf", "EX-1001"]) expect(svg).toContain(text);
+    for (const text of ["WOOD TRUSS SCHEDULE", "9 ea", "fink", "per drawing", "6/12", "1,240 lbf", "310 lbf", "4,850 lbf", "EX-1001"]) expect(svg).toContain(drawingCaps(text));
     expect(svg).not.toContain("KING POST</");
   });
 

@@ -58,6 +58,11 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   every coefficient from a code table are inputs given with their source
   (`{ value, source }`): none are built in. Without S1 the S1 floor is null
   with a "Not checked" warning. Three hand-worked reference cases come with it.
+  It is Method 2 of §12.8.1.1 (SDS and SD1, Eq. 12.8-3 to 12.8-7, with Ta by
+  Eq. 12.8-8); Method 1 (Sa, Eq. 12.8-2) is not worked. The equation numbers
+  sit in one table, `ASCE7_22_ELF_EQ`. The sheet prints Ta, Cu·Ta when a
+  computed period is given, and enough digits of Cs to check the printed V
+  by hand. The calculation uses the unrounded Cs.
 - **A standalone W-beam strength calc** (`struct.w_beam_strength`): explicit
   LRFD or ASD moment and shear demands, material properties, restraint inputs
   and a property-verified section catalogue are required. It applies AISC

@@ -18,6 +18,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `civil.grading_diagnostics` | Civil feature lines, live grading spot/slope annotations, and ADA/drainage/ponding findings |
 | `civil.grading_surfaces` | Civil LandXML grading TIN surfaces (metadata, bounds, plan area, and what bucket cuts hauled) |
 | `civil.junction_report` | Read a road junction's corners, paving, quantities and what is wrong with it |
+| `civil.massing_compare` | Compare massing options (groups of slabs) on one parcel: gross area, storeys, height, lot coverage and envelope fit with the worst breach |
 | `civil.massing_fit` | Check one massing option (a group of slabs) against a parcel's zoning envelope: setbacks, height, coverage and FAR |
 | `civil.plant_list` | Count the placed plants by key, species and size, and say what the list lacks |
 | `civil.plant_spread` | Where plants' stored mature spreads overlap each other or cross a parcel line, and the plants with no usable spread |
@@ -43,7 +44,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `electrical.catalog` | Connection types, feeder types and room templates |
 | `electrical.check` | The electrical design check |
 | `electrical.circuit_template_plan` | A room template's circuits for the units given |
-| `electrical.conduit_fill` | Check conductor fill of a modeled conduit by segmentId (NEC Chapter 9) |
+| `electrical.conduit_fill` | Check modeled conduit fill and current-carrying conductor adjustment by segmentId (NEC Chapter 9 and 310.15) |
 | `electrical.conduit_products` | Conduit types, trade sizes, outside diameters, internal areas and bend radii |
 | `electrical.daylight_study` | Daylight factor and illuminance per room under an overcast or sunny sky, with the rooms not checked and why |
 | `electrical.device_load` | Apparent power on the first device connector |
@@ -57,6 +58,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `electrical.luminaire_source_evidence` | The distribution and aiming used by selected native luminaires |
 | `electrical.outage` | What loses power when a breaker opens: equipment, loads and the rooms they serve, and what stays on and why |
 | `electrical.planned_row_facts` | A planned part's circuit |
+| `electrical.raceway_cost` | Compare installed raceway costs with conduit takeoff, conductor adjustment and voltage drop |
 | `electrical.raceway_product` | Build a conduit body or sweep part definition from a drawing |
 | `electrical.rebalance_plan` | Phase moves that balance a panel |
 | `electrical.standby` | Standby sources (generator, transfer switch, UPS, inverter), what one backs up, and emergency loads no standby source reaches |
@@ -89,6 +91,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `plumbing.review_hot_water_loop` | Review a water heater's return and the pipe to each outlet |
 | `plumbing.review_indirect_waste` | Review indirect waste discharge |
 | `plumbing.review_roof_drainage` | Review a roof's drains and overflow |
+| `plumbing.review_trap_arms` | Measure each fixture's trap arm against its limit |
 | `run_performance` | Duct velocity and friction |
 | `struct.load_path` | Structural: the gravity load path (beam reactions, column and footing loads, deflections, unsupported beam ends). A beam end bears only where a column's resolved top reaches it; a shared level alone is not enough. An end on a wood plate between two studs is shared between them by distance (startSupport or endSupport of kind plate, with each stud's share); the plate's bending is not checked, and problems names a phase in which nothing it can read carries the end. Forces are plain numbers in newtons and lengths in metres: units.in_(units.of('force', n, 'N'), 'lbf') gives pounds. Each beam's deflectionInputStatus says whether its deflections come from complete inputs (Modeled, Live incomplete, Live unavailable, Total unavailable, Unavailable). Footing load is null without a bearing column that carries a counted load. loadCounted false on a beam or column: no load was counted, so its zeros are not calculated results. |
 | `structural.load_criteria` | Structural: project-level gravity load criteria by model level, including explicit floor/roof classification, source, unset values, and whether the criteria are applied |

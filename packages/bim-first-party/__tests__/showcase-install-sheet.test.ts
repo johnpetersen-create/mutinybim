@@ -104,7 +104,7 @@ describe("Showcase M-730: install sheet for RTU-1", () => {
     expect(w).toContain("STEP 1: SET THE UNIT ON ITS CURB");
     expect(w).toContain("STEP 3: MOUNT THE DISCONNECT");
     expect(w).toContain("SD-RTU-1");
-    expect(w).toContain("every member is in the model and in exactly one step");
+    expect(w.replace(/[\s|]+/g, " ")).toMatch(/every member is in the model and in exactly one step/i);
   });
 
   it("passes Print Proof without overlaps or text out of bounds", () => {

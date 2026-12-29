@@ -154,6 +154,18 @@ export function openingHoleSpan(el: Opening, elements: Elements, size: { readonl
   return { a: at - w / 2 - cut.start, b: at + w / 2 + cut.end, lo: lo - cut.below, hi: lo + (size.height ?? el.height) + cut.above };
 }
 
+// A jamb (or head and sill) computed from different inch dimensions can differ by a few
+// floating-point steps. Scale the roundoff allowance to each axis, without rounding the cut.
+function spansOverlap(a: number, b: number, c: number, d: number): boolean {
+  const depth = Math.min(b, d) - Math.max(a, c);
+  return depth > 4 * Number.EPSILON * Math.max(1, Math.abs(a), Math.abs(b), Math.abs(c), Math.abs(d));
+}
+
+/** Two wall cuts can share an edge. Only their interiors must stay clear. */
+export function openingHolesOverlap(left: ReturnType<typeof openingHoleSpan>, right: ReturnType<typeof openingHoleSpan>): boolean {
+  return spansOverlap(left.a, left.b, right.a, right.b) && spansOverlap(left.lo, left.hi, right.lo, right.hi);
+}
+
 /**
  * Why the hole around an opening doesn't fit its wall, or null: it can't run past either end of the wall or below
  * the wall's base. `len` is the wall's length.

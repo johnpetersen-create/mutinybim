@@ -42,7 +42,7 @@ describe("c11 IFC on the format points", () => {
   it("a scope IFC doesn't write, and a writer nobody registered, are refused in words", () => {
     const model = syntheticModel();
     expect(() => exportTo("ifc", { model, project, timeStamp: TIME_STAMP, scope: { kind: "elements", ids: [] } })).toThrow(ExportTargetError);
-    expect(() => exportTo("ifc", { model, project, timeStamp: TIME_STAMP, scope: { kind: "elements", ids: [] } })).toThrow(/Select one or more slab, wall, part, run segment or fitting ids/);
+    expect(() => exportTo("ifc", { model, project, timeStamp: TIME_STAMP, scope: { kind: "elements", ids: [] } })).toThrow(/Select one or more slab, wall, opening, room, ceiling, part, run segment or fitting ids/);
     expect(() => exportTo("c11nope.points", { model, project, timeStamp: TIME_STAMP, scope: { kind: "model" } })).toThrow(/No writer for "c11nope.points"/);
   });
 

@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { drawingCaps } from "@permitzip/bim-kernel";
 import {
   buildSheetSceneFor, evaluateFormSchedule, sheetProof, sheetViewportOverlaps, planCommit, sceneToSvg, withUpgradePolicy, type Changeset, type Command, type ModelState, type Wall,
 } from "@permitzip/bim-kernel";
@@ -38,7 +39,7 @@ describe("A-1120 warehouse starter rule trace", () => {
     expect(sheetViewportOverlaps(model, BUILDING_STARTER_SHEET)).toEqual([]);
     expect(sheetProof(model, BUILDING_STARTER_SHEET, { projectName: "Showcase" }).findings).toEqual([]);
     const svg = print(model);
-    for (const words of ["RULE OR GIVEN VALUE", "GIVEN BY THE PERSON", "bay.clear_height", "FIRM", "RULE OF THUMB"]) expect(svg).toContain(words);
+    for (const words of ["RULE OR GIVEN VALUE", "GIVEN BY THE PERSON", "bay.clear_height", "FIRM", "RULE OF THUMB"]) expect(svg).toContain(drawingCaps(words));
   });
 
   it("prints every rule with its source and value, and the one given value as given", () => {

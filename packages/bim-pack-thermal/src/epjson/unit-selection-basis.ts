@@ -1,5 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { ParamDef } from "@permitzip/bim-kernel";
+import { elementsOfKind, type ModelState, type ParamDef, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
+
+/** The calculation and the load it saves must agree on the target. Exact ids precede marks. */
+export function unitSelectionTarget(model: ModelState, ref: string): PartInstance | PartTypeElement | string {
+  const own = model.elements[ref];
+  if (own?.kind === "part_type" || own?.kind === "part") return own;
+  const marked = elementsOfKind(model.elements, "part").filter((p) => p.mark === ref);
+  if (!marked[0]) return `No unit or part type "${ref}" in the model.`;
+  if (marked.length > 1) return `${marked.length} parts are marked "${ref}". Give the unit's id.`;
+  return marked[0];
+}
 
 /**
  * The design load a packaged unit was picked for, kept on the placed unit.

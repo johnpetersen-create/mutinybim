@@ -211,7 +211,7 @@ export function showcaseKeptIfcDataSheet(model: ModelState): Command[] {
         { runs: [{ text: "Every property set and quantity set the IFC file gave it, with lists, ranges, choices, tables and groups as written. An IFC export writes them back; the model's own fields win where both name a value." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g912-kept-ifc-data", sheetId: SHEET, viewId: TABLE, center: { x: 140, y: 120 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g912-kept-ifc-data", sheetId: SHEET, viewId: TABLE, center: { x: 148, y: 120 }, title: "none" },
     { type: "place_viewport", viewportId: "vp-g912-ifc-import", sheetId: SHEET, viewId: FILE_TABLE, center: { x: 140, y: 210 }, title: "none" },
   ];
 }

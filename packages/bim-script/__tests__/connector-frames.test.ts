@@ -1,7 +1,8 @@
 /** @jest-environment node */
-import { resolveConnectors } from "@permitzip/bim-kernel";
+import { asRevision, DEFAULT_SETTINGS, executeCommand, resolveConnectors, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { kitDeclarations, parts, units, type ConnectorAtSpec } from "../src";
+import { serverProtocol } from "@permitzip/bim-sync";
+import { building, defineScript, equipment, kitDeclarations, parts, runScript, sliceModel, units, type ConnectorAtSpec } from "../src";
 
 beforeAll(() => installFirstPartyAddOns());
 
@@ -68,4 +69,156 @@ test("the declarations shipped to kit users expose point frames and linked load 
   expect(types).toContain("readonly facing: Face | readonly [number, number, number]");
   expect(types).toContain("readonly widthAxis?: readonly [number, number, number]");
   expect(types).toContain("readonly motorHp?: Dim");
+});
+
+describe("connectorAt on a 200 x 100 x 50 mm rectangular part (#2391)", () => {
+  const mm = units.mm;
+  const frontCenter = [mm(100), mm(0), mm(25)] as const;
+  const basePort: Omit<ConnectorAtSpec, "id" | "label" | "facing"> = {
+    domain: "duct",
+    systemKind: "supply_air",
+    shape: "rect",
+    at: frontCenter,
+    width: mm(40),
+    height: mm(20),
+    flowDirection: "out",
+    endType: "mechanical.flanged",
+  };
+
+  function makeBoxPart() {
+    const b = parts.part("Connector frame test box", { type: "200x100x50", category: "mechanical_equipment" });
+    b.box({ length: mm(200), width: mm(100), height: mm(50) });
+    return b;
+  }
+
+  test("preserves face-centre origin and supplied outward, inward, and tangent vectors without silent flipping", () => {
+    const outward = makeBoxPart().connectorAt({ ...basePort, id: "outward", label: "Outward", facing: [5, 0, 0] });
+    const inward = makeBoxPart().connectorAt({ ...basePort, id: "inward", label: "Inward", facing: [-1, 0, 0] });
+    const tangentY = makeBoxPart().connectorAt({ ...basePort, id: "tangent_y", label: "Tangent Y", facing: [0, 1, 0] });
+    const tangentZ = makeBoxPart().connectorAt({ ...basePort, id: "tangent_z", label: "Tangent Z", facing: [0, 0, 1] });
+    const tangentPastCenter = makeBoxPart().connectorAt({
+      ...basePort,
+      id: "tangent_offset",
+      label: "Tangent offset",
+      at: [mm(100), mm(-10), mm(25)],
+      facing: [0, 1, 0],
+    });
+
+    const outChecked = outward.check();
+    const inChecked = inward.check();
+    const tanYChecked = tangentY.check();
+    const tanZChecked = tangentZ.check();
+    const tanOffChecked = tangentPastCenter.check();
+
+    const [outPort] = resolveConnectors(outChecked.definition);
+    const [inPort] = resolveConnectors(inChecked.definition);
+    const [tanYPort] = resolveConnectors(tanYChecked.definition);
+    const [tanZPort] = resolveConnectors(tanZChecked.definition);
+
+    // Origin stays fixed at the +x front face centre for all three directions.
+    expect(outPort?.position).toEqual([100, 0, 25]);
+    expect(inPort?.position).toEqual([100, 0, 25]);
+    expect(tanYPort?.position).toEqual([100, 0, 25]);
+    expect(tanZPort?.position).toEqual([100, 0, 25]);
+
+    // Supplied unit vectors are preserved verbatim (never flipped); default widthAxis follows [-y, x, 0] or [0, 1, 0] when vertical.
+    expect(outChecked.definition.connectors[0]).toMatchObject({ position: [100, 0, 25], direction: [1, 0, 0], widthAxis: [0, 1, 0] });
+    expect(inChecked.definition.connectors[0]).toMatchObject({ position: [100, 0, 25], direction: [-1, 0, 0], widthAxis: [0, -1, 0] });
+    expect(tanYChecked.definition.connectors[0]).toMatchObject({ position: [100, 0, 25], direction: [0, 1, 0], widthAxis: [-1, 0, 0] });
+    expect(tanZChecked.definition.connectors[0]).toMatchObject({ position: [100, 0, 25], direction: [0, 0, 1], widthAxis: [0, 1, 0] });
+    expect(outPort).toMatchObject({ position: [100, 0, 25], direction: [1, 0, 0] });
+    expect(inPort).toMatchObject({ position: [100, 0, 25], direction: [-1, 0, 0] });
+    expect(tanYPort).toMatchObject({ position: [100, 0, 25], direction: [0, 1, 0] });
+    expect(tanZPort).toMatchObject({ position: [100, 0, 25], direction: [0, 0, 1] });
+
+    // Placement warnings are non-blocking: outward is clean, inward warns that it faces into the body.
+    expect(outChecked.warnings).toEqual([]);
+    expect(inChecked.warnings).toHaveLength(1);
+    expect(inChecked.warnings[0]).toMatch(/Inward faces into the part \(7\.87 in of body ahead of it\)/);
+
+    // At the exact face centre, tangent reach (50 mm / 25 mm) equals half the body depth along that axis (strict >), so no warning fires;
+    // offsetting behind centre along the tangent direction (reach 60 mm > 50 mm) triggers the same inward-facing warning.
+    expect(tanYChecked.warnings).toEqual([]);
+    expect(tanZChecked.warnings).toEqual([]);
+    expect(tanOffChecked.warnings).toHaveLength(1);
+    expect(tanOffChecked.warnings[0]).toMatch(/Tangent offset faces into the part/);
+  });
+
+  test("parts.connectorAt reports the same world origin and distinct world directions for outward, inward, and tangent ports", async () => {
+    const script = defineScript({
+      kind: "layout",
+      reads: { levels: true, kinds: ["part", "part_type"] },
+      parameters: {},
+      run(ctx) {
+        const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+        const box = makeBoxPart()
+          .connectorAt({ ...basePort, id: "outward", label: "Outward", facing: [1, 0, 0] })
+          .connectorAt({ ...basePort, id: "inward", label: "Inward", facing: [-1, 0, 0] })
+          .connectorAt({ ...basePort, id: "tangent", label: "Tangent", facing: [0, 1, 0] });
+        const typeId = "test:connector-at-box";
+        ctx.edit({ type: "save_part_types", types: [{ typeId, definition: box.build() }] });
+        const unrotated = equipment.place(ctx, { level, type: typeId, at: { x: mm(1000), y: mm(2000) }, mark: "BOX-0" });
+        const rotated = equipment.place(ctx, { level, type: typeId, at: { x: mm(1000), y: mm(3000) }, rotationDeg: 90, mark: "BOX-90" });
+
+        const vec = (v: { readonly x: number; readonly y: number; readonly z: number } | null) =>
+          v ? [Math.round(v.x * 1e6) / 1e6 + 0, Math.round(v.y * 1e6) / 1e6 + 0, Math.round(v.z * 1e6) / 1e6 + 0] : null;
+        const summarize = (partId: string, portId: string) => {
+          const c = parts.connectorAt(ctx, partId, portId);
+          const step = c.ahead(mm(100));
+          return {
+            x: Math.round(units.in_(c.x, "mm") * 1000) / 1000,
+            y: Math.round(units.in_(c.y, "mm") * 1000) / 1000,
+            z: Math.round(units.in_(c.z, "mm") * 1000) / 1000,
+            direction: vec(c.direction),
+            widthAxis: vec(c.widthAxis),
+            headingDeg: c.headingDeg,
+            aheadX: Math.round(units.in_(step.x, "mm") * 1000) / 1000,
+            aheadY: Math.round(units.in_(step.y, "mm") * 1000) / 1000,
+          };
+        };
+
+        ctx.report("frames", {
+          unrotated: {
+            outward: summarize(unrotated.id, "outward"),
+            inward: summarize(unrotated.id, "inward"),
+            tangent: summarize(unrotated.id, "tangent"),
+          },
+          rotated: {
+            outward: summarize(rotated.id, "outward"),
+            inward: summarize(rotated.id, "inward"),
+            tangent: summarize(rotated.id, "tangent"),
+          },
+        });
+      },
+    });
+
+    const empty: ModelState = { modelId: "connector-frames", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const slice = sliceModel(empty, script.manifest.reads, [], serverProtocol().features);
+    const result = await withUpgradePolicy(() => true, () => runScript(script, { slice, values: {}, scriptHash: "connector-frames-test" }));
+    expect(result.kind).toBe("edits");
+    if (result.kind !== "edits") return;
+
+    // Confirm all generated edit commands commit cleanly to the kernel too.
+    let applied = empty;
+    const cmds = result.batches.flatMap((b) => b.commands);
+    expect(cmds.length).toBeGreaterThan(0);
+    for (const cmd of cmds) {
+      const committed = withUpgradePolicy(() => true, () => executeCommand(applied, cmd));
+      expect(committed.ok).toBe(true);
+      if (committed.ok) applied = committed.model;
+    }
+
+    const frames = result.report?.find((r) => r.label === "frames")?.value as {
+      unrotated: Record<string, { x: number; y: number; z: number; direction: number[]; widthAxis: number[]; headingDeg: number | null; aheadX: number; aheadY: number }>;
+      rotated: Record<string, { x: number; y: number; z: number; direction: number[]; widthAxis: number[]; headingDeg: number | null; aheadX: number; aheadY: number }>;
+    };
+
+    expect(frames.unrotated.outward).toEqual({ x: 1100, y: 2000, z: 25, direction: [1, 0, 0], widthAxis: [0, 1, 0], headingDeg: 0, aheadX: 1200, aheadY: 2000 });
+    expect(frames.unrotated.inward).toEqual({ x: 1100, y: 2000, z: 25, direction: [-1, 0, 0], widthAxis: [0, -1, 0], headingDeg: 180, aheadX: 1000, aheadY: 2000 });
+    expect(frames.unrotated.tangent).toEqual({ x: 1100, y: 2000, z: 25, direction: [0, 1, 0], widthAxis: [-1, 0, 0], headingDeg: 90, aheadX: 1100, aheadY: 2100 });
+
+    expect(frames.rotated.outward).toEqual({ x: 1000, y: 3100, z: 25, direction: [0, 1, 0], widthAxis: [-1, 0, 0], headingDeg: 90, aheadX: 1000, aheadY: 3200 });
+    expect(frames.rotated.inward).toEqual({ x: 1000, y: 3100, z: 25, direction: [0, -1, 0], widthAxis: [1, 0, 0], headingDeg: 270, aheadX: 1000, aheadY: 3000 });
+    expect(frames.rotated.tangent).toEqual({ x: 1000, y: 3100, z: 25, direction: [-1, 0, 0], widthAxis: [0, -1, 0], headingDeg: 180, aheadX: 900, aheadY: 3100 });
+  });
 });

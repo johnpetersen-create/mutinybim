@@ -104,6 +104,18 @@ describe("s12-design-limit-resolve", () => {
 });
 
 describe("s12-design-limit-finding", () => {
+  it("keeps violations at both ends of a measurement batch larger than a JS argument list", () => {
+    withPackSet(PackSet.create([pack]), () => {
+      const count = 150_000;
+      const runs = Array.from({ length: count }, (_, i): Run => ({
+        id: `r${i}`, kind: "tw_run", system: "cold", velocity: i === 0 || i === count - 1 ? 9 : 8,
+      }));
+      const source = designLimitFindingSource({ limits: () => ({}) });
+      const all = source.all({ model: modelOf(runs), lineageId: "main" });
+      expect(all.map((f) => f.id)).toEqual(["design_limit:tw.cold_velocity:r0", "design_limit:tw.cold_velocity:r149999"]);
+    });
+  });
+
   it("lists a violation with the limit and who set it; one edit re-measures only what it touched", () => {
     withPackSet(PackSet.create([pack]), () => {
       const firm = [lim("tw.cold_velocity", "velocity", "ft/s", { max: 8 }, { discipline: "tw", systems: ["cold"] }, { setBy: { name: "Quinn", at: "2026-11-03T20:00:00Z" }, severity: "error" })];

@@ -42,9 +42,9 @@ it("connects each grouped callout and a distant freehand note to the final mask"
 
 it("keeps a sheet label clear of the last digits in a fixed-pitch text style", () => {
   const [original] = layoutMarkupLabels([mark], paper);
-  // The proportional estimate ends at 437.56 mm. Courier prints through 455.51 mm,
+  // The proportional estimate ends before 442 mm. Courier prints through 455.51 mm,
   // so the nominally clear mask at 442 mm used to hide the end of the value.
-  const value = { kind: "text", anchor: "start", text: "Circuit limit 125 A", at: { x: 392, y: 241.1 }, size: 4 } as const;
+  const value = { kind: "text", anchor: "start", text: "1 1/2 1 1/4 1 1/8 1", at: { x: 392, y: 241.1 }, size: 4 } as const;
   expect(layoutMarkupLabels([mark], paper, { base: sheet([value]) })[0]!.at).toEqual(original!.at);
   for (const fontFamily of ["Courier New", "ui-monospace"]) {
     const [label] = layoutMarkupLabels([mark], paper, { base: sheet([{ ...value, fontFamily }]) });

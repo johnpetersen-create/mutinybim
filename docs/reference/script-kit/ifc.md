@@ -152,7 +152,7 @@ export default defineScript({
 
 ## ifc.keptSets
 
-Every property set and quantity set an element kept from the IFC file it was imported from, as the file wrote them: single values, lists, ranges (bounded values), choices with their enumeration, tables, groups of properties (complex properties) and quantities with the unit the file settles, its type's sets merged under its own. An element drawn in this model has none. `quantitiesCurrent` is false once the element was edited after import, or had a door or window added to it or taken out: an IFC export then leaves out its kept quantity sets and the lengths, areas and volumes in its kept property sets (they described the shape it had), and keeps writing the rest. Renaming its level (`update_level`, `sync_levels`), or changing its group, its construction stage or the phases it is created and demolished in, is no edit of it; moving it to another level is. The model's own fields still win in an export. Read-only.
+Every property set and quantity set an element kept from the IFC file it was imported from, as the file wrote them: single values, lists, ranges (bounded values), choices with their enumeration, tables, groups of properties (complex properties) and quantities with the unit the file settles, its type's sets merged under its own. An element drawn in this model has none. `quantitiesCurrent` is false once the element was edited after import, or had a door or window added to it or taken out: an IFC export then leaves out its kept quantity sets and the lengths, areas and volumes in its kept property sets (they described the shape it had), and keeps writing the rest. Renaming its level (`update_level`, `sync_levels`), or changing its group, its construction stage or the phases it is created and demolished in, is no edit of it; moving it to another level is. A pipe or duct's derived flow can change while `quantitiesCurrent` stays true. Check `flowWarning` before using a kept flow, velocity or pressure drop. It flags these values as source only when flow changed or the flow at import is unknown, and is null otherwise. The model's own fields still win in an export. Read-only.
 
 ```ts
 keptSets(ctx: ScriptContext, elementId: string): IfcKeptSetsRead
@@ -705,7 +705,7 @@ export default defineScript({
 
 ## ifc.roomBody
 
-A room's floor offset from its level and its height (`{ roomId, floorOffsetMm, heightMm }`, mm): the body an IFC export sweeps its IfcSpace to. A room brought in from an IFC file keeps both from its space's body (extrusion depth, and where it sits relative to its storey); `heightMm` is null for a room that states none, which an export sweeps to the next storey.
+A room's floor offset from its level and its height (`{ roomId, floorOffsetMm, heightMm }`, mm): the body an IFC export sweeps its IfcSpace to. The height comes from building.room or the imported space body. When heightMm is null, export uses the next storey or reports an assumed height.
 
 ```ts
 roomBody(ctx: ScriptContext, roomId: string): IfcRoomBodyRead
@@ -729,8 +729,8 @@ Search phrases: how tall is this imported room, room height from the IFC file, i
  *
  * `ifc.roomBody` gives each room's floor offset from its level and its
  * height, as its IFC space's body drew them: what an IFC export sweeps the
- * room to. A room drawn here states no height (`heightMm` null), and an
- * export then sweeps it to the next storey. On an empty model the rooms
+ * room to. A room drawn with building.room can state its own height.
+ * Otherwise heightMm is null and export looks for the next storey. On an empty model the rooms
  * aren't there, so the script reports that and stops. Makes no edits.
  */
 import { defineScript, ifc } from "@permitzip/bim-script";

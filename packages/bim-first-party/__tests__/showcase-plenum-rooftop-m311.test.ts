@@ -5,7 +5,7 @@
  * The room is drawn in a copy of the Showcase; the sheet prints the unit's
  * air path and coil load.
  */
-import { buildSheetSceneFor, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 import { PLENUM_ROOFTOP as P } from "../src/seed/showcase-plenum-rooftop";
 
@@ -17,13 +17,13 @@ describe("Showcase M-311 rooftop unit with a plenum return", () => {
     .replace(/[\u00a0\s]+/g, " ");
 
   it("prints how the air mixes and a return of the supply less the outdoor air", () => {
-    expect(sheet).toContain("The open return assumes room conditions. This study assumes zero relief at the unit.");
-    expect(sheet).toContain("Outdoor air and return mix, then pass the cooling coil to the supply.");
-    expect(sheet).toContain("Supply 2,000 CFM (944 L/s). Outdoor air 400 CFM (189 L/s). Return 1,600 CFM (755 L/s): the supply less the outdoor air.");
+    expect(sheet).toContain("THE OPEN RETURN ASSUMES ROOM CONDITIONS. THIS STUDY ASSUMES ZERO RELIEF AT THE UNIT.");
+    expect(sheet).toContain("OUTDOOR AIR AND RETURN MIX, THEN PASS THE COOLING COIL TO THE SUPPLY.");
+    expect(sheet).toContain(drawingCaps("SUPPLY 2,000 CFM (944 L/s). OUTDOOR AIR 400 CFM (189 L/s). RETURN 1,600 CFM (755 L/s): THE SUPPLY LESS THE OUTDOOR AIR."));
   });
 
   it("prints what was missing as placed, then a coil load that is the sum of its lines", () => {
-    expect(sheet).toContain("As placed, no coil load: Connect the return duct, or mark the return port as open if it takes air from the rooms or the ceiling plenum.");
+    expect(sheet).toContain("AS PLACED, NO COIL LOAD: CONNECT THE RETURN DUCT, OR MARK THE RETURN PORT AS OPEN IF IT TAKES AIR FROM THE ROOMS OR THE CEILING PLENUM.");
     const btuh = [...sheet.matchAll(/([\d,]+) Btu\/h \(/gi)].map((m) => Number(m[1]?.replace(/,/g, "")));
     expect(btuh).toHaveLength(6);
     const total = btuh.pop() ?? 0;
@@ -32,9 +32,9 @@ describe("Showcase M-311 rooftop unit with a plenum return", () => {
   });
 
   it("prints the two distinct ways to deliver treated air and the combined load at one hour", () => {
-    expect(sheet).toContain("Supply to room");
-    expect(sheet).toContain("Supply to return");
-    expect(sheet).toContain("separate air treatment");
+    expect(sheet).toContain("SUPPLY TO ROOM");
+    expect(sheet).toContain("SUPPLY TO RETURN");
+    expect(sheet).toContain("SEPARATE AIR TREATMENT");
   });
 
   it("fits the sheet and saves none of the study in the campus", () => {

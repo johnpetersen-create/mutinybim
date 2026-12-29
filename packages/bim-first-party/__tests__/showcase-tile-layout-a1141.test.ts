@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
-import { buildSheetSceneFor, sceneToSvg, sheetProof, tileFaceOf, tileLayout } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, sceneToSvg, sheetProof, tileFaceOf, tileLayout } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 import { TILE, TILE_LAYOUT_FLOOR, TILE_LAYOUT_SHOWCASE_SHEET as SHEET } from "../src/seed/showcase-tile-layout";
 
@@ -24,7 +24,7 @@ describe("Showcase A-1141 tile layout", () => {
   it.each(["imperial", "metric"] as const)("prints in %s with nothing overlapping", (units) => {
     const switched = showcaseInUnits(model, units);
     const text = sceneToSvg(buildSheetSceneFor(switched, SHEET, { projectName: "Showcase" }));
-    expect(text).toContain("Whole tiles");
+    expect(text).toContain(drawingCaps("Whole tiles"));
     expect(sheetProof(switched, SHEET).findings).toEqual([]);
   });
 });

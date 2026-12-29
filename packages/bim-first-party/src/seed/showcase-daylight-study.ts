@@ -13,7 +13,7 @@ export function showcaseDaylightStudySheet(): Command[] {
   return [
     {
       type: "create_view", viewId: DAYLIGHT_STUDY_SHOWCASE_VIEW, name: "Daylight study: Level 1", viewType: "schedule",
-      props: { discipline: "architecture", formSchedule: { kind, elementId: "L1", template: builtinFormTemplate(kind), textSizeMm: 2 } },
+      props: { discipline: "architecture", formSchedule: { kind, elementId: "L1", template: builtinFormTemplate(kind), textSizeMm: 1.7 } },
     },
     {
       // The main building's Level 1, where the studied rooms' windows are.

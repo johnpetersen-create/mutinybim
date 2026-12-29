@@ -143,7 +143,7 @@ export interface ProjectElectricalAdoption {
   readonly jurisdiction?: JurisdictionId | string;
 }
 
-const NEC_NAME = /^(?:NEC|NFPA\s*70|National Electrical Code)(?:\s+((?:19|20)\d{2}))?$/i;
+const NEC_NAME = /^(?:NEC|NFPA\s*70(?:\s+\(NEC\))?|National Electrical Code)(?:\s+((?:19|20)\d{2}))?$/i;
 
 /** A text that is the NEC's name and nothing else, with the year when it gives one ("NEC 2023", "NFPA 70"); null for any other text. */
 export function necNameOnly(text: string): { readonly year: string | null } | null {

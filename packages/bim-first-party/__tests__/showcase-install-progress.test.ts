@@ -7,7 +7,7 @@
  * print. The shell's hand-entered percent stays as entered and the table
  * says it disagrees with the count.
  */
-import { buildSheetSceneFor, elementsOfKind, sheetProof, installProgress, installStatusFilter, planCommit, sceneToSvg, sheetDependsOn, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, elementsOfKind, sheetProof, installProgress, installStatusFilter, planCommit, sceneToSvg, sheetDependsOn, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { INSTALL_PROGRESS_SHEET_ID, INSTALL_STATUS_KEY_SHEET_ID } from "@permitzip/bim-kernel/calc-sheets";
 import { INSTALL_PROGRESS_BLOCK, INSTALL_PROGRESS_MEP_STAGE, INSTALL_PROGRESS_ON, INSTALL_PROGRESS_SHEET, INSTALL_PROGRESS_SHELL_STAGE, INSTALL_STATUS_KEY_BLOCK, INSTALL_STATUS_KEY_SHEET } from "../src/seed/showcase-install-progress";
 import { withShowcaseFixture } from "../testing/showcase";
@@ -51,11 +51,11 @@ describe("Showcase G-988: installed against the 4D plan", () => {
     expect(p.problems).toEqual([]);
     const text = textOf(print(model));
     expect(text).toContain(`INSTALLED AGAINST PLAN ON ${INSTALL_PROGRESS_ON} (LIVE)`);
-    expect(text).toContain(`NO, ${shell.disagreement!.difference} pts apart`);
-    expect(text).toContain(`${mep.recordedAfter[0]} recorded installed after ${INSTALL_PROGRESS_ON}: not counted yet`);
-    expect(text).not.toMatch(/NaN|undefined/);
+    expect(text).toContain(drawingCaps(`NO, ${shell.disagreement!.difference} pts apart`));
+    expect(text).toContain(drawingCaps(`${mep.recordedAfter[0]} recorded installed after ${INSTALL_PROGRESS_ON}: not counted yet`));
+    expect(text).not.toMatch(/NaN|undefined/i);
     // Only Building B's two stages, and the table fits the drawing area.
-    expect(text).not.toContain("esc-stage");
+    expect(text).not.toContain("ESC-STAGE");
     expect(sheetProof(model, INSTALL_PROGRESS_SHEET).findings).toEqual([]);
   });
 
@@ -92,8 +92,8 @@ describe("Showcase G-988: installed against the 4D plan", () => {
     const before = keyPrint(model);
     const text = textOf(before);
     expect(text).toContain(`INSTALLED STATUS ON ${INSTALL_PROGRESS_ON} (LIVE)`);
-    for (const g of f.groups) expect(text).toContain(g.label);
-    expect(text).not.toMatch(/NaN|undefined/);
+    for (const g of f.groups) expect(text).toContain(drawingCaps(g.label));
+    expect(text).not.toMatch(/NaN|undefined/i);
     expect(sheetProof(model, INSTALL_STATUS_KEY_SHEET).findings).toEqual([]);
 
     const target = f.groups.find((g) => g.status === "late")!.elementIds[0]!;

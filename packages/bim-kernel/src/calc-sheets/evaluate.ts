@@ -190,6 +190,11 @@ export function evaluateSheet(model: Pick<ModelState, "elements">, spec: CalcShe
   for (const step of spec.steps) {
     units.set(step.key, step.unit);
     labels.set(step.key, step.label);
+    if (step.withheld) {
+      missing.push(`${step.label}: ${step.withheld}`);
+      values.set(step.key, null);
+      continue;
+    }
     const reads = formulaDependencies(step.formula);
     if (!reads.ok) {
       missing.push(`${step.label}: ${reads.errors.map((e) => e.message).join("; ")}`);

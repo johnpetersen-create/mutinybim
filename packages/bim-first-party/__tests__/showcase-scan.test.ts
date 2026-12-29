@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { buildSheetSceneFor, sceneToSvg } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, sceneToSvg } from "@permitzip/bim-kernel";
 import { copyOfShowcase, SCAN_SHOWCASE_FILE, SCAN_SHOWCASE_LINK, SCAN_SHOWCASE_SHEET, showcaseScanCloud, syntheticScanLas } from "../src/seed";
 import { showcaseScanCandidates, showcaseScanDeviationRows } from "../src/seed/showcase-scan";
 
@@ -56,7 +56,7 @@ it("prints G-928 with both tables in the Showcase", () => {
   expect(sheet).toMatchObject({ kind: "sheet", number: "G-928" });
   expect(JSON.stringify(sheet)).toContain("SCAN TO WALLS");
   const svg = sceneToSvg(buildSheetSceneFor(model, SCAN_SHOWCASE_SHEET, { projectName: "Showcase" }));
-  expect(svg).toContain("Beyond 10 mm");
-  expect(svg).toContain("Within 10 mm");
+  expect(svg).toContain(drawingCaps("BEYOND 10 mm"));
+  expect(svg).toContain("WITHIN 10 mm");
   expect(svg.replace(/\s+/gu, " ")).toMatch(/MADE.UP, NOT A REAL SCAN/u);
 }, 300_000);

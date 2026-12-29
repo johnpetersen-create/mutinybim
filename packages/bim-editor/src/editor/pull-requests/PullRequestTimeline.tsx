@@ -5,6 +5,8 @@ import { Field, Label, Textarea } from '@permitzip/bim-ui'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
 import { Card } from '../../ui/card'
+import { ReviewFigure, ReviewMarkdown } from './ReviewMarkdown'
+import { readReviewFile } from './read-review-file'
 import { Reactions } from './Reactions'
 import { Avatar, Author, DateLabel, type Pull, type Save } from './presentation'
 
@@ -33,17 +35,41 @@ function CommentBox({ pull, save, busy, thread, anchor, cancel }: {
   cancel?: () => void
 }) {
   const [body, setBody] = useState('')
+  const [picture, setPicture] = useState('')
+  const [caption, setCaption] = useState('')
+  const [preview, setPreview] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const filePicker = useRef<HTMLInputElement>(null)
+  const attach = async (file: File) => {
+    if (busy || loading) return
+    setLoading(true)
+    setError('')
+    setPicture('')
+    setCaption('')
+    try {
+      setPicture(await readReviewFile(file))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Choose another picture.')
+    } finally { setLoading(false) }
+  }
+  const incomplete = loading || (!!picture && !caption.trim())
   const ref = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     if (thread?.id !== undefined || anchor) ref.current?.focus()
   }, [thread?.id, anchor])
   const id = thread ? 'reply-' + thread.id : 'pr-comment-body'
   const submit = async () => {
-    if (busy || !body.trim() || (anchor && anchor.revision !== pull.branchHead)) return
+    if (busy || incomplete || !body.trim() || (anchor && anchor.revision !== pull.branchHead)) return
     const saved = await save({ action: 'pullComment', id: pull.id, version: pull.version, body: body.trim(),
+      ...(picture ? { image: { dataUrl: picture, alt: caption.trim() } } : {}),
       ...(thread ? { threadId: thread.id } : { anchor }) })
     if (saved) {
       setBody('')
+      setPicture('')
+      setCaption('')
+      setPreview(false)
+      setError('')
       cancel?.()
     }
   }
@@ -58,12 +84,42 @@ function CommentBox({ pull, save, busy, thread, anchor, cancel }: {
     </div>}
     <Field>
       <Label htmlFor={id}>{thread ? 'Reply to thread' : 'Add a comment'}</Label>
-      <Textarea ref={ref} id={id} data-testid={thread ? 'pr-reply-body' : 'pr-comment-body'} maxLength={4000} value={body}
+      <Textarea ref={ref} onPaste={event => {
+        const file = event.clipboardData.files[0]
+        if (file && file.type.startsWith('image/')) {
+          event.preventDefault()
+          void attach(file)
+        }
+      }} id={id} data-testid={thread ? 'pr-reply-body' : 'pr-comment-body'} maxLength={4000} value={body}
         placeholder={thread ? 'Write a reply' : 'Ask a question or share feedback'} onChange={e => setBody(e.target.value)} />
     </Field>
+    <input hidden type="file" ref={filePicker} accept="image/png,image/jpeg" aria-label="Choose a review picture"
+      onChange={event => {
+        const file = event.target.files?.[0]
+        event.target.value = ''
+        if (file) void attach(file)
+      }} />
+    <div className="flex flex-wrap items-center gap-2">
+      <Button type="button" size="xs" variant="outline" disabled={busy || loading} onClick={() => filePicker.current?.click()}>
+        {loading ? 'Preparing picture…' : picture ? 'Replace picture' : 'Attach picture'}
+      </Button>
+      <Button type="button" size="xs" variant="ghost" aria-pressed={preview} onClick={() => setPreview(!preview)}>Preview Markdown</Button>
+      <span className="text-xs text-muted-foreground">Paste a screenshot or attach a PNG or JPEG.</span>
+    </div>
+    {error && <p role="alert">{error}</p>}
+    {preview && <ReviewMarkdown body={body} />}
+    {picture && <>
+      <ReviewFigure key={picture.slice(-48)} image={{ dataUrl: picture, alt: caption.trim() || 'Preview' }} />
+      <Field>
+        <Label htmlFor={id + '-alt'}>Describe the picture</Label>
+        <Textarea id={id + '-alt'} value={caption} required maxLength={240} rows={1}
+          onChange={event => setCaption(event.target.value)} placeholder="Location and what to check" />
+      </Field>
+      <Button type="button" variant="outline" size="xs" onClick={() => { setPicture(''); setCaption('') }}>Remove picture</Button>
+    </>}
     <div className="flex justify-end gap-2">
       {thread && <Button type="button" variant="ghost" size="sm" onClick={cancel}>Cancel</Button>}
-      <Button type="submit" size="sm" disabled={busy || !body.trim() || (!!anchor && anchor.revision !== pull.branchHead)} data-testid={thread ? 'pr-reply-submit' : 'pr-comment-submit'}>
+      <Button type="submit" size="sm" disabled={busy || incomplete || !body.trim() || (!!anchor && anchor.revision !== pull.branchHead)} data-testid={thread ? 'pr-reply-submit' : 'pr-comment-submit'}>
         {thread ? 'Send reply' : 'Comment'}
       </Button>
     </div>
@@ -96,7 +152,7 @@ function Thread({ pull, thread, save, busy, canResolve, viewerId, reactions, loc
       {first?.purpose && <Badge variant="outline">{first.purpose === 'request_review' ? 'Review requested' : 'Finding'}</Badge>}
       {first?.purpose === 'request_review' && !!first.recipients?.length &&
         <span>For <bdi>{first.recipients.map(r => r.name).join(', ')}</bdi></span>}
-      {anchor && <Button size="xs" variant="link" className="max-w-full truncate"
+      {anchor && <Button size="xs" variant="link" className="max-w-full truncate text-foreground underline"
         disabled={anchor.revision !== pull.branchHead} onClick={() => locate(anchor)}>
         {anchor.label || anchor.kind} · Rev {anchor.revision}{anchor.revision !== pull.branchHead && ' · Earlier revision'}
       </Button>}
@@ -110,7 +166,8 @@ function Thread({ pull, thread, save, busy, canResolve, viewerId, reactions, loc
         <Avatar name={c.agent?.name ?? c.author.name} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2 text-xs"><Author {...c} /><DateLabel at={c.createdAt} /></div>
-          <p className="mt-1 whitespace-pre-wrap">{c.body}</p>
+          <ReviewMarkdown body={c.body} />
+          {c.image && <ReviewFigure image={c.image} />}
           {reactions && <Reactions {...{ comment: c, pull, viewerId, save, busy }} />}
         </div>
       </div>)}
@@ -182,7 +239,7 @@ export function PullRequestTimeline({ anchor, clearAnchor, ...actions }: Actions
         <Avatar name={pull.author.name} /><Author author={pull.author} />
         <span className="text-muted-foreground">Description</span>
       </div>
-      <p className="whitespace-pre-wrap leading-relaxed">{pull.body || 'No description provided.'}</p>
+      <ReviewMarkdown body={pull.body || 'No description provided.'} />
     </Card>
     {pull.earlierCommits && <p className="text-xs text-muted-foreground">Showing the latest 200 branch revisions.</p>}
     <ol className="ml-3 space-y-3 border-l pl-5">
@@ -197,7 +254,7 @@ export function PullRequestTimeline({ anchor, clearAnchor, ...actions }: Actions
             <span>Rev {event.branchHead}</span><DateLabel at={event.createdAt} />
           </div>
           {event.body && ['approved', 'changes_requested', 'refreshed', 'merged'].includes(event.kind) &&
-            <p className="mt-1 whitespace-pre-wrap">{event.body}</p>}
+            <ReviewMarkdown body={event.body} />}
           {event.kind === 'edited' && event.body && <details className="text-xs">
             <summary className="cursor-pointer text-muted-foreground">Show edit</summary><p className="whitespace-pre-wrap">{event.body}</p>
           </details>}

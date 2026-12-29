@@ -216,7 +216,7 @@ export function showcasePlayablePartsSheet(): readonly Command[] {
     },
     { type: "create_sheet", sheetId, number: "G-441", name: "PARTS TO USE WHILE WALKING", discipline: "general", group: "Coordination", sortOrder: 8441, titleBlock: "ansi_b_mutinybim" },
     {
-      type: "create_text_note", itemId: "note-g441-playable-parts", ownerId: sheetId, at: { x: 22, y: 20 }, width: 330, textSize: 3.2,
+      type: "create_text_note", itemId: "note-g441-playable-parts", ownerId: sheetId, at: { x: 22, y: 20 }, width: 322, textSize: 3,
       paragraphs: [
         { runs: [{ text: "SYNTHETIC PLAY YARD", bold: true }] },
         { runs: [{ text: "Open the 3D view, start a walk and press E at what you face. PLAY-1 throws you 2.4 m up. PLAY-2 opens, and its breakers switch. PLAY-3 and PLAY-7 open gate PLAY-4: all three hold the link value \"yard gate\". Shutter PLAY-5 is an ordinary door with settings of its own: it answers the same link value, and shuts by itself after 8 seconds. Its pull bars go up with it. Overhead door PLAY-6 takes the hinges, rollers and struts of its hardware part with it, and leaves the spring. Your hand takes hold of what you use: it presses, flicks, hooks an edge or closes round a bar, by the shape of what moves. The grip on PLAY-7 says where. Play never edits the model. Leaving the walk puts every part back. Script your own with PartBuilder.interaction and use.set." }] },

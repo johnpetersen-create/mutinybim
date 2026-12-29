@@ -18,6 +18,9 @@ export type GuideDrawing = {
   focus?: readonly [number, number, number, number]
   traces?: readonly Trace[]
   target?: { kind: 'sheet' | 'view'; id: string }
+  /** Overrides the shared stop notes. Supply on every drawing in a stop
+   * to step through the drawings individually with Next and Previous. */
+  scope?: ReactNode
 }
 type Stop = {
   name: string
@@ -143,6 +146,10 @@ export function ReviewDrawing({ drawing, base, proposed, locate, locateLabel = '
   </section>
 }
 
+function stepsByDrawing(stop: Stop) {
+  return stop.drawings.length > 0 && stop.drawings.every(drawing => !!drawing.scope)
+}
+
 export function ReviewGuideTab({ guide, onLocate, canLocate, initiallyOpen = false, locateLabel }: {
   guide: ReviewGuide; onLocate?: (target: NonNullable<GuideDrawing['target']>) => void
   canLocate?: (target: NonNullable<GuideDrawing['target']>) => boolean
@@ -166,8 +173,11 @@ export function ReviewGuideTab({ guide, onLocate, canLocate, initiallyOpen = fal
   const { stops } = guide
   const stop = stops[index]
   const drawing = stop?.drawings[view]
-  const nextStop = stops[index + 1]
-  useLayoutEffect(() => { panel.current?.scrollTo(0, 0) }, [summary, index, open])
+  const drawingKey = drawing && JSON.stringify([guide.revision, index, view, drawing.name, !!drawing.before])
+  // Reset disclosures and scroll only when the notes change. Shared notes
+  // and the summary keep their place while switching between drawings.
+  const scopeKey = summary || drawing?.scope == null ? undefined : drawingKey
+  useLayoutEffect(() => { panel.current?.scrollTo(0, 0) }, [summary, index, open, scopeKey])
   // Keep one drawing mounted when the review fills a small screen. A
   // replaced navigation control must not send shortcuts back to the model.
   useLayoutEffect(() => {
@@ -180,7 +190,7 @@ export function ReviewGuideTab({ guide, onLocate, canLocate, initiallyOpen = fal
     const small = window.matchMedia?.('(max-width: 740px), (max-height: 540px)')
     small?.addEventListener('change', focus)
     return () => small?.removeEventListener('change', focus)
-  }, [open, index, summary, stop?.drawings.length, drawing?.before])
+  }, [open, index, view, summary, stop?.drawings.length, drawing?.before])
   const navigation = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     navigation.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -206,6 +216,24 @@ export function ReviewGuideTab({ guide, onLocate, canLocate, initiallyOpen = fal
     }
     return null
   }
+  // Alternate views of the same change stay together. A stop with distinct
+  // notes for every drawing has a separate destination for each one.
+  const sequential = stepsByDrawing(stop)
+  const destination = (direction: -1 | 1) => {
+    const adjacent = sequential && stop.drawings[view + direction]
+    if (adjacent) return { name: adjacent.name, individual: true, go: () => setView(view + direction) }
+    const neighbor = stops[index + direction]
+    if (!neighbor) return
+    const individual = stepsByDrawing(neighbor)
+    const tab = individual && direction < 0 ? neighbor.drawings.length - 1 : 0
+    return {
+      name: individual ? neighbor.drawings[tab]?.name ?? neighbor.name : neighbor.name,
+      individual,
+      go: () => select(index + direction, tab),
+    }
+  }
+  const previous = destination(-1)
+  const next = destination(1)
   const stepDrawing = (next: number) => {
     // A newly disabled end button would otherwise move focus out of the review.
     if (next === 0 || next === stop.drawings.length - 1) {
@@ -215,6 +243,7 @@ export function ReviewGuideTab({ guide, onLocate, canLocate, initiallyOpen = fal
   }
   function close() { restoreFocus.current = true; setOpen(false) }
   const target = drawing.target && (!canLocate || canLocate(drawing.target)) ? drawing.target : undefined
+  const scope = drawing.scope ?? stop.scope
   if (!open) return <div className="rg-entry"><style>{guideStyles}</style>
     <Button ref={entry} size="sm" type="button" onClick={() => setOpen(true)}><Layers />{guide.name} · {guide.badge}</Button></div>
   return <section ref={root} tabIndex={-1} className="rg-root" aria-label={guide.name} onKeyDown={e => {
@@ -258,7 +287,7 @@ export function ReviewGuideTab({ guide, onLocate, canLocate, initiallyOpen = fal
           <div className="rg-tabs">{stop.drawings.map((item, i) =>
             <Button key={item.name} variant="ghost" type="button" aria-pressed={i === view} onClick={() => setView(i)}>{item.name}</Button>)}</div>
         )}
-        <ReviewDrawing key={JSON.stringify([guide.revision, index, view, drawing.name, !!drawing.before])} drawing={drawing} base={guide.base} proposed={guide.proposed}
+        <ReviewDrawing key={drawingKey} drawing={drawing} base={guide.base} proposed={guide.proposed}
           locateLabel={locateLabel} locate={target && onLocate ? () => { setOpen(false); onLocate(target) } : undefined} />
       </div>
       <aside className="rg-aside">
@@ -266,7 +295,7 @@ export function ReviewGuideTab({ guide, onLocate, canLocate, initiallyOpen = fal
           {summary ? guide.summary(select, index) : <>
             <small>Change {index + 1} of {stops.length}</small>
             <h2>{stop.title}</h2>
-            {stop.scope && <div className="rg-scope">{stop.scope}</div>}
+            {scope && <div key={scopeKey} className="rg-scope">{scope}</div>}
             <p>{stop.description}</p>
             <h3>Why it matters</h3><p>{stop.consequence}</p>
             <div className="rg-question"><h3>Still to verify</h3>{stop.question}</div>
@@ -274,9 +303,10 @@ export function ReviewGuideTab({ guide, onLocate, canLocate, initiallyOpen = fal
           </>}
         </div>
         <div className="rg-nav">
-          {!summary && index > 0 && <Button variant="outline" type="button" aria-label="Previous change" onClick={() => select(index - 1)}><ArrowLeft /></Button>}
-          <Button type="button" className="rg-next" onClick={() => summary ? setSummary(false) : !nextStop ? setSummary(true) : select(index + 1)}>
-            {summary ? 'Back to change ' + (index + 1) : nextStop ? 'Next · ' + nextStop.name : guide.summaryLabel}<ArrowRight />
+          {!summary && previous && <Button variant="outline" type="button" aria-label={previous.individual ? 'Previous · ' + previous.name : 'Previous change'} onClick={previous.go}><ArrowLeft /></Button>}
+          <Button type="button" className="rg-next" onClick={summary ? () => setSummary(false) : next ? next.go : () => setSummary(true)}>
+            {summary ? 'Back to change ' + (index + 1) : !next ? guide.summaryLabel : next.individual ?
+              <span>Next · {next.name}</span> : 'Next · ' + next.name}<ArrowRight />
           </Button>
         </div>
       </aside>

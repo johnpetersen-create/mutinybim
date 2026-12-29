@@ -253,8 +253,7 @@ describe("m8 merge", () => {
     expect(text).not.toMatch(/change_order|changeorder|"cost|price/);
   });
 
-  it("m8-merge-perf (flag M8_PERF=1): 2,000 changed records merge and plan under the round's budgets", () => {
-    if (process.env.M8_PERF !== "1") return;
+  (process.env.M8_PERF === "1" ? it : it.skip)("m8-merge-perf (flag M8_PERF=1): 2,000 changed records merge and plan under the round's budgets", () => {
     const n = 2000;
     const base: Record<string, BimElement | null> = {};
     const main: Record<string, BimElement | null> = {};

@@ -212,6 +212,34 @@ receives as `extra`. Nothing changes in the kernel, the changeset or the
 stored model format. The run's result lists every apply with its status, who
 approved it, the verdict (when the build reports one) and its AgentRun.
 
+## Run record
+
+Pass `record: true`, or `record: { maxBytes, onEntry }`, and the result also
+holds an `AgentRunRecord` (`mutinybim.agent-record/1`, internal for now). It
+shows how the AI got to an edit:
+
+- the task, the plan and the first model revision a tool answer named;
+- every tool call in order, with its step, tool, status and:
+  - for a check or a preview, the script's source, its values and its
+    `sha384:` digest;
+  - for a preview, its change counts, findings and the output hash and base
+    revision its apply is pinned to;
+  - for a read, the element ids;
+  - for a reference lookup, what it looked up;
+- an `apply-sent` line, made before `bim_apply_output` is sent, naming the
+  script's digest and the preview binding. A record that stops there was cut
+  off during the apply;
+- the applies, the receipts, the `AgentRun` and the read-back outcome.
+
+`onEntry` gets each entry as it is made, so a host can write them out as the
+run goes. Before anything is kept, keys, tokens and local file paths are cut
+from the task, the plan, script sources and statuses. The digest is of the
+exact source sent to the tool, so it matches the preview. Past `maxBytes`
+(default 2 MiB), script sources are left out (their digests stay), then later
+entries are counted in `cut`. The line saying how the run ended is always
+kept. The record is off by default. It is never sent anywhere: the host decides
+where it goes.
+
 ## Tests
 
 `npx jest packages/bim-agent`. Recorded LLM replies (OpenAI Chat Completions

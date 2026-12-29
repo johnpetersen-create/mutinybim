@@ -6,7 +6,7 @@
  * their necks carry it up the ERV exhaust run: the run upstream of all three
  * carries 150 CFM, and the sheet's air device schedule reads 50 CFM per grille.
  */
-import { buildSheetSceneFor, sceneToSvg, scheduleV2Paper, sheetProof, type BimElement, type RunSegment } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, sceneToSvg, scheduleV2Paper, sheetProof, type BimElement, type RunSegment } from "@permitzip/bim-kernel";
 import { controlsIndexOf, isHardwarePoint } from "@permitzip/bim-pack-mechanical";
 import { createShowcaseDemoModel } from "../src/seed";
 import { AIRFLOW_BATH_CFM, AIRFLOW_GRILLES, AIRFLOW_SCHEDULE_VIEW, AIRFLOW_SHEET, AIRFLOW_SYSTEM } from "../src/seed/showcase-air-terminal-airflow";
@@ -67,7 +67,7 @@ describe("Showcase M-401 air terminal design airflow (#1245 / #1340)", () => {
 
   it("draws M-401 with its note, plan and schedule clear of each other", () => {
     const svg = sceneToSvg(buildSheetSceneFor(model, AIRFLOW_SHEET, { projectName: "Showcase" }));
-    for (const words of ["AIR TERMINAL DESIGN AIRFLOW", "BATH EXHAUST GRILLES", "mechanical.setTerminalAirflow", "EG-2", "150 CFM"]) expect(svg).toContain(words);
+    for (const words of ["AIR TERMINAL DESIGN AIRFLOW", "BATH EXHAUST GRILLES", "mechanical.setTerminalAirflow", "EG-2", "150 CFM"]) expect(svg).toContain(drawingCaps(words));
     const findings = sheetProof(model, AIRFLOW_SHEET, { projectName: "Showcase" }).findings;
     expect(findings.filter((f) => f.kind === "collision")).toEqual([]);
   });

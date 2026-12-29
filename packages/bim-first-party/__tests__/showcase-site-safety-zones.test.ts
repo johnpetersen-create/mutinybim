@@ -6,6 +6,7 @@
  * model, and it is drawn from the model each time: an edit changes the print
  * and undo restores it.
  */
+import { drawingCaps } from "@permitzip/bim-kernel";
 import {
   SITE_ZONE_KEY, SITE_ZONE_TO_KEY, buildSheetSceneFor, evaluateFormSchedule, executeCommand, planCommit, readSiteZones, sceneToSvg, sheetProof, siteZoneCentroid, withUpgradePolicy,
   type Changeset, type Command, type ModelState,
@@ -49,7 +50,7 @@ describe("Showcase C-120: site safety zones", () => {
     const placed = Object.values(model.elements).filter((e) => e.kind === "viewport" && Reflect.get(e, "sheetId") === SITE_SAFETY_SHOWCASE_SHEET).map((e) => Reflect.get(e, "viewId"));
     expect(placed).toEqual([SITE_SAFETY_SHOWCASE_VIEW]);
     const svg = print(model);
-    for (const w of ["CENTRE E", "Tower crane TC-1 swing", "Muster point", "Level 2 boundary", "EPSG:2283"]) expect(svg).toContain(w);
+    for (const w of ["CENTRE E", "Tower crane TC-1 swing", "Muster point", "Level 2 boundary", "EPSG:2283"]) expect(svg).toContain(drawingCaps(w));
   });
 
   it("lists three restricted zones, the stockpile hazard, the muster point and two level boundaries, as the zone file writes them", () => {
@@ -98,7 +99,7 @@ describe("Showcase C-120: site safety zones", () => {
     const before = print(model);
     const { model: edited, changeset } = commit(model, { type: "set_element_values", elementIds: [SITE_SAFETY_CRANE_ZONE], values: { [SITE_ZONE_TO_KEY]: "2027-12-31" } } as Command);
     const after = print(edited);
-    expect(after).toContain("2027-03-01 to 2027-12-31");
+    expect(after).toContain("2027-03-01 TO 2027-12-31");
     expect(after).not.toContain("2027-09-30");
     const { model: restored } = commit(edited, { type: "undo", revision: changeset.revision }, [changeset]);
     expect(print(restored)).toBe(before);

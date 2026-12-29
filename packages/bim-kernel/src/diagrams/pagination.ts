@@ -1,3 +1,4 @@
+import { drawingCaps } from "../annotation/drawing-caps";
 import { oneLineItemsExtent, type OneLineItem, type OneLineTextLine } from "../layout/one-line";
 import type { Vec2 } from "../types";
 
@@ -127,7 +128,7 @@ export interface DiagramTitleNotes {
 
 /** The numbered notes block as it prints: NOTES: then "1. …", upper case. */
 export function diagramNotesLines(notes: readonly string[]): OneLineTextLine[] {
-  return [{ text: "NOTES:", bold: true }, ...notes.map((n, i) => ({ text: `${i + 1}. ${n.toUpperCase()}` }))];
+  return [{ text: "NOTES:", bold: true }, ...notes.map((n, i) => ({ text: `${i + 1}. ${drawingCaps(n)}` }))];
 }
 
 /**
@@ -141,7 +142,7 @@ export function diagramTitleAndNotesItems(extent: { readonly min: Vec2; readonly
   const width = extent.max.x - extent.min.x;
   const cap = (w: number) => (opts.maxWidthMm !== undefined && opts.maxWidthMm > 0 ? Math.min(w, Math.max(width, opts.maxWidthMm)) : w);
   if (opts.title) {
-    out.push({ shape: "text", at: { x: extent.min.x, y: r2(extent.max.y + 10) }, widthMm: cap(Math.max(opts.titleMinWidthMm ?? 100, width)), lines: [{ text: opts.title.toUpperCase(), bold: true }], nodeId: "title", role: "note" });
+    out.push({ shape: "text", at: { x: extent.min.x, y: r2(extent.max.y + 10) }, widthMm: cap(Math.max(opts.titleMinWidthMm ?? 100, width)), lines: [{ text: drawingCaps(opts.title), bold: true }], nodeId: "title", role: "note" });
   }
   if (opts.notes && opts.notes.length > 0) {
     out.push({ shape: "text", at: { x: extent.min.x, y: r2(extent.min.y - 8) }, widthMm: cap(Math.max(opts.notesMinWidthMm ?? 120, width)), lines: diagramNotesLines(opts.notes), nodeId: "notes", role: "note" });

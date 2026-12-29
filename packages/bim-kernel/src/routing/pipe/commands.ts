@@ -65,6 +65,8 @@ export interface PitchOptions {
   readonly other: "rigid" | "slide" | "free";
   readonly tol: number;
   readonly minStraightMm: number;
+  /** The shortest straight piece this size may be (`shortestStraightMm`); absent: `minStraightMm`. */
+  readonly shortestMm?: number;
   /** What a refusal prints lengths in (feet and inches when absent). */
   readonly units?: UnitSystem;
 }
@@ -114,28 +116,86 @@ export function pitchNodes(nodes: readonly RunPoint[], o: PitchOptions): { nodes
     if (n === 2) return { refusal: `The fixed ends do not provide the requested fall of ${inPerFtLabel(o.inPerFt, o.units)} in the flow direction. Change a connection height or the grade` };
   }
   // The vertical leg nearest the fixed connector takes up the difference: it and everything past it move by the miss.
-  for (let i = otherIdx; i !== anchorIdx; i += towardAnchor) {
-    const a = nodes[i + towardAnchor];
-    const b = nodes[i];
-    if (!a || !b || Math.hypot(b.x - a.x, b.y - a.y) >= 0.01 || Math.abs(b.z - a.z) < 0.01) continue;
-    const before = b.z - a.z;
-    const after = (out[i]?.z ?? 0) + miss - (out[i + towardAnchor]?.z ?? 0);
-    if (Math.sign(after) === Math.sign(before) && Math.abs(after) >= o.minStraightMm) {
-      for (let j = i; j !== otherIdx - towardAnchor; j -= towardAnchor) {
-        const q = out[j];
-        if (q) out[j] = round3(p3(q.x, q.y, q.z + miss));
+  const absorbedAt = (minMm: number): RunPoint[] | null => {
+    for (let i = otherIdx; i !== anchorIdx; i += towardAnchor) {
+      const a = nodes[i + towardAnchor];
+      const b = nodes[i];
+      if (!a || !b || Math.hypot(b.x - a.x, b.y - a.y) >= 0.01 || Math.abs(b.z - a.z) < 0.01) continue;
+      const before = b.z - a.z;
+      const after = (out[i]?.z ?? 0) + miss - (out[i + towardAnchor]?.z ?? 0);
+      if (Math.sign(after) === Math.sign(before) && Math.abs(after) >= minMm) {
+        for (let j = i; j !== otherIdx - towardAnchor; j -= towardAnchor) {
+          const q = out[j];
+          if (q) out[j] = round3(p3(q.x, q.y, q.z + miss));
+        }
+        out[otherIdx] = round3(p3(out[otherIdx]?.x ?? 0, out[otherIdx]?.y ?? 0, want));
+        return out;
       }
-      out[otherIdx] = round3(p3(out[otherIdx]?.x ?? 0, out[otherIdx]?.y ?? 0, want));
-      return { nodes: out };
+      break;
     }
-    break;
-  }
+    return null;
+  };
+  const shortest = o.shortestMm ?? o.minStraightMm;
+  const absorbed = absorbedAt(o.minStraightMm) ?? withSlopedLeg(nodes, out, o, otherIdx, want, shortest);
+  if (absorbed) return { nodes: absorbed };
   // No such leg: a drop of its own on the last level leg, just short of the fixed connector, when it falls the way the water runs.
   const dropped = withDropAtEnd(nodes, out, o, otherIdx, want);
   if (dropped) return { nodes: dropped };
+  // A short vertical leg: the size's own shortest piece still has to fit, and its elbows' take-outs are checked once they are chosen.
+  const short = absorbedAt(shortest);
+  if (short) return { nodes: short };
   return {
     refusal: `Sloped at ${inPerFtLabel(o.inPerFt, o.units)}, the drain would reach its other end ${lengthText(Math.abs(miss), o.units)} ${miss > 0 ? "below" : "above"} the connection there. Leave that end open, add a rise or drop next to it, or connect into a stack, where the branch finds its own height`,
   };
+}
+
+/**
+ * A drawn 45° (or 60°, 22½°) rise or drop taking up the miss at a fixed far
+ * end: the leg nearest that end grows or shrinks along its own slope, so its
+ * elbows keep their turn, and the graded leg it runs on into gives up or gains
+ * the plan length and keeps its grade. Null when there is no such leg, the leg
+ * on from it turns off line, either would be shorter than `shortest`, or the
+ * drop would have to turn into a rise.
+ */
+function withSlopedLeg(nodes: readonly RunPoint[], out: readonly RunPoint[], o: PitchOptions, otherIdx: number, want: number, shortest: number): RunPoint[] | null {
+  const toward = o.fixed === "first" ? -1 : 1;
+  const anchorIdx = o.fixed === "first" ? 0 : nodes.length - 1;
+  // Grade along the walk from the fixed end to the other: what one unit of plan adds to the height.
+  const k = ((o.flowWithPoints ? toward : -toward) * o.inPerFt) / 12;
+  for (let i = otherIdx + toward; i !== anchorIdx; i += toward) {
+    const [a, b, c] = [out[i + toward], out[i], out[i - toward]];
+    if (!a || !b || !c) return null;
+    const plan = Math.hypot(b.x - a.x, b.y - a.y);
+    const rise = b.z - a.z;
+    if (plan < 0.01 || isPitchedOrLevel({ start: a, end: b })) continue;
+    const on = Math.hypot(c.x - b.x, c.y - b.y);
+    if (on < 0.01 || !isPitchedOrLevel({ start: b, end: c })) return null;
+    const u = { x: (b.x - a.x) / plan, y: (b.y - a.y) / plan };
+    if (((c.x - b.x) * u.x + (c.y - b.y) * u.y) / on < 1 - 1e-6) return null;
+    const miss = want - (out[otherIdx]?.z ?? 0);
+    const perRise = plan / rise;
+    // Meet the next graded leg at its fixed height. Solving from the
+    // already rounded fall of that leg can compound the storage rounding.
+    const targetZ = i - toward === otherIdx ? want : c.z + miss;
+    const more = (targetZ - b.z - k * on) / (1 - k * perRise);
+    const grown = rise + more;
+    const shift = more * perRise;
+    if (Math.sign(grown) !== Math.sign(rise) || Math.hypot(grown, plan + shift) < shortest || on - shift < shortest) return null;
+    const next = [...out];
+    const corner = round3(p3(b.x + u.x * shift, b.y + u.y * shift, b.z + more));
+    const remaining = Math.hypot(c.x - corner.x, c.y - corner.y);
+    // Compute the fall over the stored plan length, then round it once
+    // from the fixed end just as pitchNodes does from the anchor.
+    const adjusted = round3(p3(corner.x, corner.y, targetZ - k * remaining));
+    if (Math.sign(adjusted.z - a.z) !== Math.sign(rise) || len3(sub3(adjusted, a)) < shortest || remaining < shortest) return null;
+    next[i] = adjusted;
+    for (let j = i - toward; j !== otherIdx - toward; j -= toward) {
+      const q = out[j];
+      if (q) next[j] = round3(p3(q.x, q.y, j === otherIdx ? want : q.z + miss));
+    }
+    return next;
+  }
+  return null;
 }
 
 /**

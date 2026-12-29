@@ -82,7 +82,6 @@ export const REBAR: Readonly<Record<string, { readonly db: number; readonly area
   "#14": { db: 1.693, area: 2.25 },
   "#18": { db: 2.257, area: 4.0 },
 };
-export const REBAR_SIZES = Object.keys(REBAR) as readonly string[];
 export const barSizeSchema = z.enum(["#3", "#4", "#5", "#6", "#7", "#8", "#9", "#10", "#11", "#14", "#18"]);
 export type BarSize = z.infer<typeof barSizeSchema>;
 export const bar = (size: BarSize): { readonly db: number; readonly area: number } => REBAR[size] as { db: number; area: number };

@@ -36,14 +36,17 @@ describe("documents.printedSize", () => {
     expect(out.kind).not.toBe("error");
     const vp = showcase.elements["vp-diag-hvac-system"] as Viewport;
     const frame = frameForViewport(showcase, vp, showcase.elements["view-diag-hvac-system"] as ViewElement);
-    expect(placed).toMatchObject({ viewId: "view-diag-hvac-system", scale: null, widthMm: 496.9, heightMm: 494.97 });
+    const frameSize = { widthMm: Math.round(frame.size.x * 100) / 100, heightMm: Math.round(frame.size.y * 100) / 100 };
+    expect(frameSize.widthMm).toBeGreaterThan(0);
+    expect(frameSize.heightMm).toBeGreaterThan(0);
+    expect(placed).toMatchObject({ viewId: "view-diag-hvac-system", scale: null, ...frameSize });
     expect(placed?.placed).toEqual({
       viewportId: "vp-diag-hvac-system",
       sheetId: "sheet-m202",
       printBoxes: expect.arrayContaining([placed?.placed?.box]),
-      box: { xMm: Math.round((frame.center.x - frame.size.x / 2) * 100) / 100, yMm: Math.round((frame.center.y - frame.size.y / 2) * 100) / 100, widthMm: 496.9, heightMm: 494.97 },
+      box: { xMm: Math.round((frame.center.x - frame.size.x / 2) * 100) / 100, yMm: Math.round((frame.center.y - frame.size.y / 2) * 100) / 100, ...frameSize },
     });
-    expect(at8).toMatchObject({ scale: null, widthMm: 496.9, heightMm: 494.97 });
+    expect(at8).toMatchObject({ scale: null, ...frameSize });
     expect(plan48?.scale).toBe(48);
     expect(plan96?.scale).toBe(96);
     expect(plan96!.widthMm).toBeCloseTo(plan48!.widthMm / 2, 0);

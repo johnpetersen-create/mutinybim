@@ -1,4 +1,5 @@
 import {
+  drawingCaps,
   peerReads,
   VIEW_LINK_SWEEP_FEATURE,
   rotatePlanVector,
@@ -1445,7 +1446,7 @@ function linkGraphic(model: ModelState, view: ViewElement, link: ServiceLink, sh
       const parts: string[] = [isTyp ? `${baseName} TYP.` : baseName];
       const note = explicitNote?.trim();
       if (note) {
-        parts.push(note.toUpperCase());
+        parts.push(drawingCaps(note));
       } else {
         const desc = (l.description ?? "").toUpperCase();
         const designRec = (l.design?.electrical ?? l.electrical) as Record<string, unknown> | undefined;
@@ -1713,7 +1714,8 @@ export function deriveCircuitGraphics(model: ModelState, view: ViewElement, show
   for (const part of shown.values()) {
     for (const id of Object.values(part.served ?? {})) {
       const link = model.elements[id];
-      if (link?.kind === "service_link" && link.role === "branch") links.set(id, link);
+      if (link?.kind !== "service_link") continue;
+      if (link.role === "branch" || (link.role === "feeder" && link.trade === "electrical" && settings.hints[id])) links.set(id, link);
     }
   }
   const typicals = new Map<string, TypicalSpec>();
@@ -1735,6 +1737,31 @@ export function deriveCircuitGraphics(model: ModelState, view: ViewElement, show
   }
   if (settings.showCircuits || settings.homeRuns) {
     for (const link of [...links.values()].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+      // A feeder has a real source and destination. Only draw explicitly routed spans
+      // between visible endpoints. Never infer a tree, a home run or typical copies.
+      if (link.role === "feeder") {
+        if (!settings.showCircuits || settings.style === "numbers") continue;
+        const source = shown.get(link.source.elementId);
+        const hint = settings.hints[link.id];
+        if (!source || !hint) continue;
+        const paths: Vec2[][] = [];
+        const joins: Array<[string, string]> = [];
+        for (const member of link.members) {
+          const load = shown.get(member.elementId);
+          if (!load || load.id === source.id) continue;
+          const pins = spanWaypoints(hint, source.id, load.id);
+          if (!pins) continue;
+          const a = nodeOf(model, source, link.source.port, scale, detail, symbolScale);
+          const b = nodeOf(model, load, member.connector, scale, detail, symbolScale);
+          const radius = spanRadiusOverride(settings, hint, bendKey(a.id, b.id)) ?? settings.chamferRadiusMm;
+          const path = joinPath(settings.style, a, b, pins, false, drawn, scale, radius);
+          if (settings.style !== "arcs") drawn.add(path);
+          paths.push(path);
+          joins.push([a.id, b.id]);
+        }
+        if (paths.length) out.push({ key: link.id, linkId: link.id, kind: "circuit", priority: hint.priority ?? 3, dashed: false, paths, joins, homeRun: null, numbers: [] });
+        continue;
+      }
       // A circuit wholly inside one typical repeats with it.
       const groups = new Set(link.members.map((m) => model.elements[m.elementId]?.groupId));
       const only = groups.size === 1 ? [...groups][0] : undefined;
@@ -2021,7 +2048,7 @@ export function circuitHomeRunsOnPaper(model: ModelState, rawView: ViewElement, 
     const segLen = Math.max(1e-6, dist(lastSegFrom, tipPaper));
     const u = { x: (tipPaper.x - lastSegFrom.x) / segLen, y: (tipPaper.y - lastSegFrom.y) / segLen };
     const n = { x: -u.y, y: u.x };
-    const text = textLook?.uppercase ? hr.label.toUpperCase() : hr.label;
+    const text = textLook?.uppercase ? drawingCaps(hr.label) : hr.label;
     const w = Math.max(labelSize, text.length * labelSize * 0.62);
     const defaultPos = homeRunLabel(fromPaper, tipPaper, u, n, w, labelSize, hr.sweep)[0];
     const rawLabelAt = hr.labelAt ? toPaper(hr.labelAt) : defaultPos.at;
@@ -2390,7 +2417,7 @@ function drawCircuitGraphicsInk(
         }
         if (drawLabels) {
           const rawText = source.homeRun.label;
-          const text = textLook?.uppercase ? rawText.toUpperCase() : rawText;
+          const text = textLook?.uppercase ? drawingCaps(rawText) : rawText;
           const w = text.length * labelSize * 0.6;
           if (text !== "") {
             if (source.homeRun.labelAt) {

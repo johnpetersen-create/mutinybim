@@ -17,6 +17,7 @@ export const VENT_HEADER_DRAIN_SYSTEM = "sys-p109-san";
 export const VENT_HEADER_SHEET = "sheet-p109";
 export const VENT_HEADER_PLAN = "view-p109-vent-header";
 export const VENT_HEADER_ELEVATION = "view-p109-vent-header-elev";
+export const VENT_HEADER_RISER = "view-p109-vent-header-riser";
 /** The three stacks: id prefix, name and plan offset (ft east of X0). B rises to the one roof terminal. */
 export const VENT_HEADER_STACKS: readonly (readonly [string, string, number])[] = [
   ["p109-a", "1", 0],
@@ -185,9 +186,10 @@ export function showcaseVentHeaderSize(model: ModelState): readonly Command[] {
 /**
  * The sheet, its plan, its elevation and its note, with every piece kept to
  * those views. `asDrawn` is the sizing before `showcaseVentHeaderSize`, so the
- * note says what was drawn and what the code needed.
+ * note says what was drawn and what the code needed. `otherDrainSystems` stay off
+ * the riser, which prints each stack's number as the schedule lists it (#1120).
  */
-export function showcaseVentHeaderSheet(model: ModelState, asDrawn: readonly PipeSizeProposal[]): readonly Command[] {
+export function showcaseVentHeaderSheet(model: ModelState, asDrawn: readonly PipeSizeProposal[], otherDrainSystems: readonly string[] = []): readonly Command[] {
   const groupId = VENT_HEADER_GROUP;
   const ids = Object.values(model.elements)
     .filter((el) => (el.kind === "run_segment" || el.kind === "run_fitting") && (el.systemId === VENT_HEADER_SYSTEM || el.systemId === VENT_HEADER_DRAIN_SYSTEM))
@@ -199,6 +201,8 @@ export function showcaseVentHeaderSheet(model: ModelState, asDrawn: readonly Pip
   const { roof } = heights(model);
   const [a, , c] = VENT_HEADER_STACKS;
   if (!a || !c) throw new Error("P-111 draws three stacks");
+  // Where each stack carries on as its vent: the elevation shows that, so the drainage riser stops at the top branch.
+  const ventEnds = VENT_HEADER_STACKS.flatMap(([prefix]) => ["start", "end"].map((end) => `${topPiece(model, prefix)}:${end}`));
   return [
     { type: "create_group", groupId, name: "P-111 Vent Header", description: "Three soil stacks whose stack vents join a vent header to one roof terminal; shown only on P-111.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", ids, groupId },
@@ -223,9 +227,17 @@ export function showcaseVentHeaderSheet(model: ModelState, asDrawn: readonly Pip
         section: { start: pt(X0 - 3 * FT, Y0 - 2 * FT), end: pt(X0 + 19 * FT, Y0 - 2 * FT), depthMm: Math.round(9 * FT), direction: 1 },
       },
     },
+    {
+      type: "create_view",
+      viewId: VENT_HEADER_RISER,
+      name: "Sanitary riser, stacks 1 to 3",
+      viewType: "detail",
+      props: { discipline: "plumbing", diagram: { kind: "plumbing_riser", hints: { systemKinds: ["sanitary"], hidden: [...otherDrainSystems, ...ventEnds] } } },
+    },
     { type: "create_sheet", sheetId: VENT_HEADER_SHEET, number: "P-111", name: "VENT HEADER JOINING THREE STACKS", discipline: "plumbing", group: "Plumbing", sortOrder: 611 },
     { type: "place_viewport", viewportId: "vp-p109-vent-header-elev", sheetId: VENT_HEADER_SHEET, viewId: VENT_HEADER_ELEVATION, center: { x: 240, y: 340 }, scale: 24 },
-    { type: "place_viewport", viewportId: "vp-p109-vent-header", sheetId: VENT_HEADER_SHEET, viewId: VENT_HEADER_PLAN, center: { x: 600, y: 340 }, scale: 24 },
+    { type: "place_viewport", viewportId: "vp-p109-vent-header", sheetId: VENT_HEADER_SHEET, viewId: VENT_HEADER_PLAN, center: { x: 600, y: 250 }, scale: 24 },
+    { type: "place_viewport", viewportId: "vp-p109-vent-header-riser", sheetId: VENT_HEADER_SHEET, viewId: VENT_HEADER_RISER, center: { x: 600, y: 455 } },
     {
       type: "create_view",
       viewId: "sched-p109-header-stacks",

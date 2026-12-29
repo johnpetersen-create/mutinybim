@@ -22,7 +22,7 @@ export function showcaseEgressRoutes(): readonly Command[] {
     { type: "place_viewport", viewportId: "vp-a1150-upper", sheetId: EGRESS_ROUTE_SHOWCASE_SHEET, viewId: UP, center: { x: 98, y: 60 }, scale: 128 },
     { type: "place_viewport", viewportId: "vp-a1150-lower", sheetId: EGRESS_ROUTE_SHOWCASE_SHEET, viewId: DOWN, center: { x: 98, y: 160 }, scale: 128 },
     {
-      type: "create_text_note", itemId: "note-a1150", ownerId: EGRESS_ROUTE_SHOWCASE_SHEET, at: { x: 182, y: 190 }, width: 155, textSize: 2.2,
+      type: "create_text_note", itemId: "note-a1150", ownerId: EGRESS_ROUTE_SHOWCASE_SHEET, at: { x: 182, y: 202 }, width: 155, textSize: 2.2,
       paragraphs: [
         { runs: [{ text: "WAYS OUT, NAMED STOP BY STOP", bold: true }] },
         { runs: [{ text: "Someone named each route's room, doors and stair. The table walks each stretch and measures it each time this sheet draws, or says what is in the way." }] },

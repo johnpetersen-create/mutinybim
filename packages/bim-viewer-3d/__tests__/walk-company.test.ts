@@ -181,3 +181,32 @@ it("hears another walker from where they stand, on any storey, and has no place 
   expect(together.hear("blake", walk.pose(), { ...TALKING_RANGE, faintFromMm: 5000 })?.volume).toBe(TALKING_RANGE.faintest);
   expect(together.hear("blake", null, TALKING_RANGE)).toBeNull();
 });
+
+it("shares a blocked arrival over frames and stops searching when the walker takes control", () => {
+  const { walk, together, company, at } = setup([]);
+  open.push(walk);
+  const attempt = jest.spyOn(walk, "walkTo").mockReturnValue(false);
+  at();
+  company.come("blake", 1);
+  company.step(walk, together, 1 / 60);
+  expect(attempt.mock.calls.length).toBeGreaterThan(0);
+  expect(attempt.mock.calls.length).toBeLessThanOrEqual(4);
+  attempt.mockClear();
+  walk.holdDirection("forward", true);
+  company.step(walk, together, 1 / 60);
+  walk.holdDirection("forward", false);
+  company.step(walk, together, 1 / 60);
+  expect(attempt).not.toHaveBeenCalled();
+});
+
+it("checks only nearby paths when there is no landing by the host", () => {
+  const { walk, company, at, run } = setup([]);
+  open.push(walk);
+  const attempt = jest.spyOn(walk, "walkTo");
+  at();
+  company.come("blake", 1);
+  run(0.6);
+  expect(attempt.mock.calls.length).toBeGreaterThan(4);
+  expect(attempt.mock.calls.length).toBeLessThanOrEqual(20);
+  for (const [x, z] of attempt.mock.calls) expect(Math.hypot(x - there.x, z - there.z)).toBeLessThanOrEqual(4);
+});

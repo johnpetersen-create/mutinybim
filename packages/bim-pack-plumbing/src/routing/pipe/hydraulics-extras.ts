@@ -480,6 +480,7 @@ export function buildDhwrPumpMetadata(
   designFlowGpm: number,
   requiredHeadFt: number,
   dhwrDesign: DhwrDesign,
+  missingFittingLoss = false,
 ): DhwrPumpMetadata | null {
   if (!pumpPart) return null;
   const ev = evaluatePumpCurve(elements, pumpPart, designFlowGpm, requiredHeadFt);
@@ -498,7 +499,8 @@ export function buildDhwrPumpMetadata(
     ratedGpm: ev.ratedGpm,
     ratedHeadFt: ev.ratedHeadFt,
     availableHeadAtDutyFt: ev.availableHeadAtDutyFt,
-    meetsDuty: ev.meetsDuty,
+    // Omitted losses can only add head. A known shortfall still stands.
+    meetsDuty: missingFittingLoss && ev.meetsDuty ? null : ev.meetsDuty,
     hasCurve: ev.curve !== null,
   };
 }

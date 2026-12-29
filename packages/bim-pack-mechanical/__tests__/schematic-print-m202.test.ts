@@ -62,6 +62,7 @@ describe("Showcase system schematics on M-202", () => {
 
   it("wraps edge labels without splitting a size phrase and routes verticals clear of equipment boxes", () => {
     expect(fitEdgeLabel("CHWS · 600 GPM", 60)).toEqual(["CHWS · 600 GPM"]);
+    expect(fitEdgeLabel('HWS 2" Steel', 21)).toEqual(["HWS", '2" Steel']);
     const lines = fitEdgeLabel('CWS Primary CHW 6" Sch 40 · 600 GPM', 28);
     expect(lines.some((l) => l.includes('6" Sch 40'))).toBe(true);
     expect(lines[lines.length - 1]).toBe("600 GPM");

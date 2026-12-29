@@ -24,9 +24,10 @@ describe("G-980 BCF 3.0 topics", () => {
     expect(placed).toEqual([BCF_TOPICS_SHOWCASE_VIEW]);
     const svg = print(model);
     expect(svg).toContain("COMMENTS");
-    expect(svg).toContain("NOTES LEFT");
+    expect(svg.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")).toContain("NOTES LEFT");
     expect(svg).toContain("RFI-104");
-    expect(svg).not.toContain("client walk-through");
+    expect(svg).not.toContain("CLIENT WALK-THROUGH");
+    expect(svg).not.toMatch(/CLIENT WALK-THROUGH/i);
   });
 
   it("lists every question as the export plans it: RFI-104 with its reply, its orthographic viewpoint and one private note left out", () => {

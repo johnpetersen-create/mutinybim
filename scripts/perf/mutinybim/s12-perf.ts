@@ -73,7 +73,7 @@ const sheet = (id: string): CalcSheetSpec => ({
 });
 
 function stats(ms: number[]) {
-  return { p50: round(percentile(ms, 50) ?? 0), p95: round(percentile(ms, 95) ?? 0) };
+  return { p50: round(percentile(ms, 0.5) ?? 0), p95: round(percentile(ms, 0.95) ?? 0) };
 }
 
 function recompute(n: number) {
@@ -98,6 +98,10 @@ function limitOneEdit(n: number) {
   const m = modelOf(n);
   const source = designLimitFindingSource({ limits: () => ({}) });
   const all = source.all({ model: m, lineageId: "main" });
+  // Only samples 11 and 12 in each cycle exceed 8 ft/s. A failed measure
+  // would otherwise time an edit against an empty ledger.
+  const expected = Math.floor(n / 13) * 2 + Math.max(0, (n % 13) - 11);
+  if (all.length !== expected) throw new Error(`Expected ${expected} velocity findings for ${n} elements, got ${all.length}.`);
   const ledger = new Map<string, FindingRef>(all.map((f) => [f.id, f]));
   const bySubject = new Map<string, FindingRef[]>();
   for (const f of all) for (const s of f.subjects) bySubject.set(s, [...(bySubject.get(s) ?? []), f]);

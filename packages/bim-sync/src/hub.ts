@@ -930,7 +930,9 @@ export class SyncHub {
         const key = request.idempotencyKey;
         // Kept with the edit: this connection may be gone, or say something else, when the edit is decided.
         const sender = this.peers.get(conn.id);
-        const senderReads = (feature: string): boolean => peerHas(sender, feature);
+        // A level grip implies grade only if this server and its writer agreed on that meaning.
+        const senderReads = (feature: string): boolean => peerHas(sender, feature) &&
+          (feature !== PROTOCOL_FEATURES.routingDragGrade || peerHas(this.protocol, feature));
         this.origin.set(key, conn.id);
         let outcome;
         try {

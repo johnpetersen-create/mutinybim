@@ -19,7 +19,7 @@ export function edgeLabelTopY(lineY: number, lineCount: number): number {
  * longer than the room stays whole.
  */
 export function fitEdgeLabel(text: string, maxWidthMm: number): string[] {
-  const room = Math.max(1, Math.floor(Math.max(maxWidthMm, 24) / EDGE_LABEL_CHAR_MM));
+  const room = Math.max(1, Math.floor(maxWidthMm / EDGE_LABEL_CHAR_MM));
   if (text.length <= room) return [text];
   const lines: string[] = [];
   for (const part of text.split(" · ")) {

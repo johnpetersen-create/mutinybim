@@ -1,5 +1,5 @@
 import { isReadonlyArray, optionPieces, type Command, type PackCommand, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
-import { massingFitReadInput, readMassingFit, type MassingFit, type MassingFitSpec } from "./kit-massing";
+import { compareMassing, massingCompareReadInput, massingFitReadInput, readMassingFit, type CompareMassingSpec, type MassingComparison, type MassingFit, type MassingFitSpec } from "./kit-massing";
 import { type RunResult } from "@permitzip/bim-calc";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -12,7 +12,10 @@ import { documents } from "./kit-documents";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { lengthOptionIn, refuseExtraUnit } from "./length-option";
 import { levelOf } from "./levels";
-import { CADASTRAL_PARCEL_OPTIONS, CadastralParcelRefusal, reviewParcelFile, type CivilCadastralParcel, type CivilCadastralParcelSpec } from "./civil-parcel-file";
+import {
+  CADASTRAL_PARCEL_OPTIONS, CADASTRAL_PARCELS_OPTIONS, CadastralParcelRefusal, reviewParcelFile, reviewParcelsFile,
+  type CivilCadastralParcel, type CivilCadastralParcels, type CivilCadastralParcelSpec, type CivilCadastralParcelsSpec,
+} from "./civil-parcel-file";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onCompleteWorking, onWorking, sliceOf } from "./working";
 import { layPool, reportPool, type PoolReport, type PoolReportSpec, type PoolSpec } from "./kit-pools";
@@ -1946,6 +1949,50 @@ export const civil = {
   },
 
   /**
+   * Massing options side by side: one to six options on one parcel, each the slabs in a group of its own (what
+   * `building.stackFloors` writes), in one read and one table. Each row is the option's own `civil.massingFit` against
+   * the same parcel, setback zone and controls, on the same model revision: gross floor area, storeys, height, lot
+   * coverage (footprint over the parcel's area), pass or fail in the envelope and the worst breach (the one furthest
+   * over its own limit). Units and cost come from `cost.proForma` on each option's group when you pass `proForma` with
+   * your own assumptions; otherwise, or when the option has no modelled units or priced floor area, they read "not
+   * available" with the reason, never zero. There is no ranking and no score. Writes nothing.
+   */
+  compareMassing(ctx: ScriptContext, parcelId: string, spec: CompareMassingSpec): MassingComparison {
+    return compareMassing(ctx, parcelId, spec, "civil.compareMassing");
+  },
+
+  /**
+   * Places the massing comparison on a sheet as one live table (`civil.massing_compare` calculation block): a row per
+   * option with gross area, storeys, height, lot coverage, pass or fail and the worst breach, then every breach and
+   * every open check. The block stores the parcel, the groups and the stated controls, never the figures, so an edit to
+   * any option's slabs, the parcel or its setback zone, or an undo, shows the next time the sheet draws or prints.
+   * Units and cost read "not available" on a sheet: pro forma assumptions are a script's own and are not stored there.
+   * Returns the block's id.
+   */
+  placeMassingComparison(
+    ctx: ScriptContext,
+    sheet: string,
+    at: { readonly x: Measure; readonly y: Measure },
+    parcelId: string,
+    spec: Omit<CompareMassingSpec, "proForma">,
+    options: { readonly id?: string; readonly title?: string; readonly textSize?: Measure } = {},
+  ): string {
+    assertKnownOptions(options, YIELD_BLOCK_OPTIONS, "civil.placeMassingComparison");
+    if (spec && typeof spec === "object" && "proForma" in spec) throw new ScriptRunError("civil.placeMassingComparison: a sheet doesn't store pro forma assumptions. Leave proForma out; read units and cost with civil.compareMassing.");
+    const input = massingCompareReadInput(ctx, parcelId, spec, "civil.placeMassingComparison");
+    const flat = yieldSheetOptions({ parcelId, display: input.display, controls: input.controls ?? {}, floorToFloor: {}, ...(input.buildableZoneId !== undefined ? { buildableZoneId: input.buildableZoneId } : {}) });
+    const groups = Object.fromEntries(input.groupIds.map((g, i) => [`group${i + 1}`, g]));
+    return documents.placeCalcBlock(ctx, sheet, "civil.massing_compare", at, {
+      subjectId: parcelId,
+      title: options.title ?? "MASSING OPTIONS COMPARED",
+      caption: `Massing options compared on ${parcelId}`,
+      options: { ...flat, ...groups, ...(input.targetGrossMm2 !== undefined ? { targetGrossMm2: input.targetGrossMm2 } : {}) },
+      ...(options.id !== undefined ? { id: options.id } : {}),
+      ...(options.textSize !== undefined ? { textSize: options.textSize } : {}),
+    });
+  },
+
+  /**
    * Which grading feature lines an IFC export writes as true 3D curves, with each curve's points, and why any line has
    * none. It reads the same face the export writes from, so the answer and the file agree point for point. A line's
    * points count only when each height is stated (an elevation, a grade from the point before, a height between two
@@ -2416,6 +2463,34 @@ export const civil = {
       throw error;
     }
     if (review.proposedZone) ctx.edit(review.proposedZone);
+    return review;
+  },
+
+  /**
+   * Read every parcel in one GeoJSON FeatureCollection, WKT MULTIPOLYGON or WKT file with one POLYGON per line, in the
+   * saved site's projected CRS, for lot consolidation. Each parcel is placed through the site frame and reported on its
+   * own: read, with corners, area and perimeter, or turned away with the reason (holes, a self-crossing ring, not a
+   * polygon). A problem with the whole file (size, format, CRS) refuses the run. At most 1 MiB, 200 parcels and 10,000
+   * corners. With `keepOnLevel` it proposes one `civil.parcel` zone per parcel, only when every parcel was read, saved
+   * only when the person applies the run. A reference, not a survey. Async: await it.
+   */
+  async reviewCadastralParcels(ctx: ScriptContext, spec: CivilCadastralParcelsSpec): Promise<CivilCadastralParcels> {
+    const fn = "civil.reviewCadastralParcels";
+    if (!spec || typeof spec !== "object" || Array.isArray(spec)) throw new ScriptRunError(`${fn} needs a parcels options object.`);
+    assertKnownOptions(spec, CADASTRAL_PARCELS_OPTIONS, fn);
+    if (typeof spec.text !== "string" || typeof spec.fileName !== "string" || typeof spec.crsCode !== "string") {
+      throw new ScriptRunError(`${fn} needs { text, fileName, crsCode }: the file's text, its name and its EPSG code.`);
+    }
+    const levelId = spec.keepOnLevel !== undefined ? levelOf(ctx, spec.keepOnLevel) : undefined;
+    const model = onCompleteWorking(ctx, fn, (m) => m);
+    let review: CivilCadastralParcels;
+    try {
+      review = await reviewParcelsFile(model, spec, { ...(levelId !== undefined ? { levelId } : {}), newZoneId: () => ctx.id("parcel") });
+    } catch (error) {
+      if (error instanceof CadastralParcelRefusal) throw new ScriptRunError(`${fn}: ${error.message}`);
+      throw error;
+    }
+    for (const parcel of review.parcels) if (parcel.proposedZone) ctx.edit(parcel.proposedZone);
     return review;
   },
 

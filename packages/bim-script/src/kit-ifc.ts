@@ -1,4 +1,4 @@
-import { asElementId, checkImportedObject, fittingInsulationShell, readonlyElementValues, hostedOpenings, hostVoidsOf, keptProperty, keptQuantitiesHold, keptSetsOf, meshFileBodies, meshFileBodyOf, meshFileInfoOf, importLevelSource, roomBody, type BimElement, type IfcKeptSet, type IfcKeptValue, type ImportDecision, type MeshFileBounds } from "@permitzip/bim-kernel";
+import { asElementId, checkImportedObject, fittingInsulationShell, readonlyElementValues, hostedOpenings, hostVoidsOf, keptFlowWarning, keptProperty, keptQuantitiesHold, keptSetsOf, meshFileBodies, meshFileBodyOf, meshFileInfoOf, importLevelSource, roomBody, type BimElement, type IfcKeptSet, type IfcKeptValue, type ImportDecision, type MeshFileBounds } from "@permitzip/bim-kernel";
 import { ExportTargetError, exportReportOf, exportTargets, type ExportClassCoverage, type ExportSkippedKind } from "@permitzip/bim-kernel/formats";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { globalIdOf, readFlex, readRunFittings, type IfcFlexRead, type IfcRunFittingsRead } from "./ifc-reads";
@@ -45,11 +45,13 @@ export interface IfcKeptSetsRead {
   /** The GlobalId it had in the file; null for an element that didn't come from one. */
   readonly ifcGlobalId: string | null;
   /**
-   * True while the element is as it landed with the same openings in it, so its kept quantity sets still describe
-   * it, whatever group, phase or construction stage it is in; false once it was edited or had a door or window added or taken out (an IFC export then leaves out its
-   * quantity sets and the lengths, areas and volumes in its property sets). Its sets stay on it either way.
+   * True while the imported shape and openings still match. An IFC export then keeps the quantity sets
+   * and sizes in the property sets. Changes to group, phase, construction stage or derived flow leave this
+   * flag alone. See flowWarning before using any measurements that depend on flow.
    */
   readonly quantitiesCurrent: boolean;
+  /** Source-only warning if a run's flow changed or its flow at import is unknown. Otherwise null. */
+  readonly flowWarning: string | null;
   readonly sets: readonly IfcKeptSet[];
 }
 
@@ -307,7 +309,7 @@ export const ifc = {
     const sets = onWorking(ctx, "ifc.keptSets", (model) => keptSetsOf(el, model.elements));
     const globalId = "provenance" in el ? el.provenance?.ifcGlobalId : undefined;
     const current = sets.length > 0 && onWorking(ctx, "ifc.keptSets", (model) => keptQuantitiesHold(el, model.elements));
-    return { elementId, ifcGlobalId: typeof globalId === "string" ? globalId : null, quantitiesCurrent: current, sets };
+    return { elementId, ifcGlobalId: typeof globalId === "string" ? globalId : null, quantitiesCurrent: current, flowWarning: keptFlowWarning(el), sets };
   },
 
   /** One kept property or quantity by set and name, as the file wrote it, or null when the element kept none of that name. Reads the model only. */

@@ -200,3 +200,64 @@ describe("double-line rise symbols in hidden-line floor plans", () => {
     expect(plan("round", true)).toEqual({ rim: [], strokes: [] });
   });
 });
+
+describe("an opaque fixture below a service", () => {
+  function draw(detail: "coarse" | "fine", visualStyle: "wireframe" | "hidden_line", elevationMm = 2700, y = 3000, mixed = false) {
+    const fixture: PartTypeDefinition = {
+      ...TEST_TERMINAL, familyName: "Basin", typeName: "Basin", category: "plumbing_fixture", connectors: [],
+    };
+    let m = runAll({ modelId: "overhead", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS }, [
+      { type: "create_level", levelId: "L1", name: "Ground", elevationMm: 0 },
+      { type: "save_part_types", types: [{ typeId: "basin", definition: fixture }] },
+      { type: "place_part", partId: "low", typeId: "basin", levelId: "L1", position: { x: 3000, y: 3000 }, offsetMm: 700 },
+      { type: "route_run", idPrefix: "run", levelId: "L1", domain: "pipe",
+        size: { shape: "pipe", nominalMm: 25.4, material: "copper" },
+        elevationMm, system: { id: "water", kind: "domestic_cold_water", name: "Water" },
+        points: [{ x: 1000, y }, { x: 5000, y }] },
+      { type: "create_view", viewId: "plan", name: "Ground", viewType: "floor_plan",
+        crop: { min: { x: 0, y: 0 }, max: { x: 6000, y: 6000 } },
+        props: { level: "Ground", scale: 48, detailLevel: detail, visualStyle, showLineCodes: false, hiddenCategories: ["part_marks", "run_labels"] } },
+      { type: "create_sheet", sheetId: "sheet", number: "P-101", name: "Water" },
+      { type: "place_viewport", viewportId: "vp", sheetId: "sheet", viewId: "plan", center: { x: 300, y: 250 } },
+    ]);
+    if (mixed) m = runAll(m, [{
+      type: "route_run", idPrefix: "lower", levelId: "L1", domain: "pipe",
+      size: { shape: "pipe", nominalMm: 25.4, material: "copper" },
+      elevationMm: 300, system: { id: "other", kind: "domestic_hot_water", name: "Other" },
+      points: [{ x: 1000, y: 3200 }, { x: 5000, y: 3200 }],
+    }]);
+    const view = buildViewScene(m, "plan", [], { traceSources: true }).scene.primitives;
+    const sheet = buildSheetSceneFor(m, "sheet", { projectName: "Test" }).primitives;
+    return [view, sheet].map(prims => {
+      const mask = prims.findIndex(p => p.kind === "fill" && p.grey === 1 && Math.abs(Math.max(...p.points.map(q => q.x)) - Math.min(...p.points.map(q => q.x)) - 610 / 48) < 0.01);
+      expect(mask).toBeGreaterThanOrEqual(0);
+      if (prims === view) expect(prims[mask]?.source?.elementId).toBe("low");
+      const edges = prims.filter(p => p.kind === "line" && Math.abs(Math.abs(p.a.x - p.b.x) - 4000 / 48) < 0.01);
+      const above = edges.filter(e => prims.indexOf(e) > mask);
+      if (mixed && prims === view) expect(above.map(e => e.source?.elementId)).toEqual(["run-s1"]);
+      return { total: edges.length, afterMask: above.length };
+    });
+  }
+
+  describe.each(["hidden_line", "wireframe"] as const)("%s floor plan", style => {
+    it.each(["coarse", "fine"] as const)("keeps the %s pipe visible above the mask on screen and paper", detail => {
+      const count = detail === "coarse" ? 1 : 2;
+      for (const scene of draw(detail, style)) expect(scene).toEqual({ total: count, afterMask: count });
+    });
+
+    it("keeps the mask above a lower pipe", () => {
+      for (const scene of draw("coarse", style, 300)) expect(scene.afterMask).toBe(0);
+    });
+
+    it("shows only the upper pipe across a mask that also covers a lower pipe", () => {
+      for (const scene of draw("coarse", style, 2700, 3000, true)) {
+        expect(scene.afterMask).toBe(1);
+        if (style === "wireframe") expect(scene.total).toBe(2);
+      }
+    });
+
+    it("leaves an unrelated mask in its original position", () => {
+      for (const scene of draw("coarse", style, 2700, 3600)) expect(scene).toEqual({ total: 1, afterMask: 0 });
+    });
+  });
+});

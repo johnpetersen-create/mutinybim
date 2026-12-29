@@ -11,7 +11,7 @@
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { branchModelId, buildSheetSceneFor, sceneToSvg, type Actor, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { branchModelId, buildSheetSceneFor, drawingCaps, sceneToSvg, type Actor, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { AgentSession } from "@permitzip/bim-sync";
 import { LOCAL_SCHEMAS, createBimToolServer } from "@permitzip/bim-mcp";
@@ -163,8 +163,9 @@ it("applies, reads back, edits, checks the stale save and redraws against the ne
   expect(old.views).toEqual(original.views);
   for (const [sheet, page, saved, rev] of [["G-983", old, firstSave.savedVersion, firstSave.revision], [number, current, versionId, revision]] as const) {
     for (const v of page.views) expect(v?.kind === "view" && v.name).toContain(`${sheet} r${rev}`);
-    expect(page.svg).toContain(saved);
-    expect(page.svg).toContain(`revision ${rev}`);
+    // A random ID can hold something that reads as a unit, such as the 6m4 in my8mchin3r6m4, and units keep their case.
+    expect(page.svg).toContain(drawingCaps(saved));
+    expect(page.svg).toContain(`REVISION ${rev}`);
     expect(page.svg).toContain("LIVE VIEWS");
     expect(page.svg).toContain("DISPATCH");
     expect(page.svg).not.toContain("UPSTAIRS");

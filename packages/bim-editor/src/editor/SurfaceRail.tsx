@@ -177,7 +177,7 @@ export const SurfaceRail = memo<(props: SurfaceRailProps) => ReactNode>(function
   useEffect(() => {
     if (tool || props.linkOpen) setExpandNonce((n) => n + 1)
     if (props.linkOpen) setPage('display')
-  }, [tool, props.linkOpen])
+  }, [tool, props.linkOpen, props.addonRail?.props.viewRequest?.nonce])
   return (
     <ResizableSideRail
       side="left"

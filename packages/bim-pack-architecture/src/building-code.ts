@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { elementLevel, elementsOfKind, slabIsSloped, type BimElement, type Slab, type Vec2 } from "@permitzip/bim-kernel";
-import { clip, feet, type LinkedRef, type RuleParamDef, type RuleParamValue } from "@permitzip/bim-lint";
+import { clipPolygonToConvex, elementLevel, signedPolygonArea, elementsOfKind, slabIsSloped, type BimElement, type Slab, type Vec2 } from "@permitzip/bim-kernel";
+import { clip, convexHull2, feet, verticalSpan, type LinkedRef, type RuleParamDef, type RuleParamValue } from "@permitzip/bim-lint";
 import { checkStairArrival } from "./stair-arrival";
 import { insideSlab, resolvedStair, slabEdges, slabTop, spansAt, type CodeScene, type CodeSolid } from "./building-code-geometry";
 import { asStair, stairLandingDepth, STAIR_KIND, type StairFlightLayout, type StairLandingLayout, type StairRecord } from "./kinds";
@@ -341,14 +341,47 @@ const HEADROOM_PARAMS = {
 
 const NOT_OVERHEAD = new Set(["wall", "column", RAILING_KIND]);
 
+const OVERHEAD_GAP_MM = 25; // Ignore material resting at or crossing the walking surface.
+
 /** The lowest thing over a set of points, each with its walking height. */
 function lowestAbove(scene: CodeScene, points: readonly { p: Vec2; z: number }[], searchMm: number, exclude: ReadonlySet<string>, skipKinds: ReadonlySet<string>) {
   let best: { clear: number; id: string; p: Vec2; z: number } | null = null;
   for (const { p, z } of points) {
-    for (const s of spansAt(scene, p.x, p.y, z + 25, z + searchMm, (solid) => !exclude.has(solid.id) && !skipKinds.has(solid.kind))) {
-      if (s.lo <= z + 25) continue; // resting on it or standing through it: not overhead
+    for (const s of spansAt(scene, p.x, p.y, z + OVERHEAD_GAP_MM, z + searchMm, (solid) => !exclude.has(solid.id) && !skipKinds.has(solid.kind))) {
+      if (s.lo <= z + OVERHEAD_GAP_MM) continue; // resting on it or standing through it: not overhead
       const clear = s.lo - z;
       if (!best || clear < best.clear) best = { clear, id: s.solid.id, p, z };
+    }
+  }
+  return best;
+}
+
+/**
+ * A floor or beam can end between nosings. Over a flat underside the least
+ * clearance is at the uphill end of its overlap with the flight. Clip each
+ * convex piece separately so a floor opening stays open.
+ */
+function flightEdgeClearance(scene: CodeScene, f: StairFlightLayout, search: number, best: ReturnType<typeof lowestAbove>) {
+  const strip = [flightPoint(f, 0, -1), flightPoint(f, f.runMm, -1), flightPoint(f, f.runMm, 1), flightPoint(f, 0, 1)];
+  const xs = strip.map(p => p.x), ys = strip.map(p => p.y);
+  const near = scene.near({
+    min: { x: Math.min(...xs), y: Math.min(...ys), z: f.z0 },
+    max: { x: Math.max(...xs), y: Math.max(...ys), z: f.z1 + search },
+  });
+  for (const solid of near) {
+    const kind = scene.model.elements[solid.id]?.kind;
+    if (kind !== "slab" && kind !== "beam") continue;
+    for (const piece of solid.pieces()) {
+      const overlap = clipPolygonToConvex(convexHull2(piece.points), strip);
+      if (Math.abs(signedPolygonArea(overlap)) < 1e-6) continue; // touching the side alone is clear
+      for (const p of overlap) {
+        const d = (p.x - f.start.x) * f.u.x + (p.y - f.start.y) * f.u.y;
+        const z = nosingZ(f, d);
+        const span = verticalSpan(piece, p.x, p.y);
+        if (!span || span.lo <= z + OVERHEAD_GAP_MM || span.lo > z + search) continue;
+        const clear = span.lo - z;
+        if (!best || clear < best.clear) best = { clear, id: solid.id, p, z };
+      }
     }
   }
   return best;
@@ -362,8 +395,9 @@ function headroom(scene: CodeScene, el: BimElement, p: CodeParams, once: Once): 
   const search = Math.max(need * 1.5, 3000);
   const self = new Set([el.id]);
   const out: CodeCheckItem[] = [];
-  const judge = (subject: string, points: { p: Vec2; z: number }[], fallback: { p: Vec2; z: number }) => {
-    const low = lowestAbove(scene, points, search, self, NOT_OVERHEAD);
+  const judge = (subject: string, points: { p: Vec2; z: number }[], fallback: { p: Vec2; z: number }, flight?: StairFlightLayout) => {
+    const sampled = lowestAbove(scene, points, search, self, NOT_OVERHEAD);
+    const low = flight ? flightEdgeClearance(scene, flight, search, sampled) : sampled;
     const ok = !low || low.clear >= need - EPS;
     const at = low ? marker(c.level, low.p, low.z) : marker(c.level, fallback.p, fallback.z);
     out.push({
@@ -382,7 +416,7 @@ function headroom(scene: CodeScene, el: BimElement, p: CodeParams, once: Once): 
         points.push({ p: flightPoint(f, d, side), z: nosingZ(f, d) });
       }
     }
-    judge(`flight ${i + 1}`, points, { p: flightPoint(f, f.runMm / 2), z: nosingZ(f, f.runMm / 2) });
+    judge(`flight ${i + 1}`, points, { p: flightPoint(f, f.runMm / 2), z: nosingZ(f, f.runMm / 2) }, f);
   });
   c.landings.forEach((l, i) => {
     const cx = l.outline.reduce((s, q) => s + q.x, 0) / l.outline.length;

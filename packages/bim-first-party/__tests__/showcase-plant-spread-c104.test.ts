@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
 import { reviewPlantSpread } from "@permitzip/bim-pack-civil";
-import { buildSheetSceneFor, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 
 const FT = 304.8;
@@ -35,10 +35,10 @@ describe("Showcase C-104 mature spread", () => {
     const options = { projectName: "Showcase" };
     const page = sceneToSvg(buildSheetSceneFor(metric, "sheet-c104", options)).replace(/\u00a0/g, " ");
     expect(page).toContain("MATURE SPREAD");
-    expect(page).toContain("1 219 mm O.C.");
-    expect(page).toContain("64 mm caliper");
-    expect(page).toContain("2.4 m Ht.");
-    expect(page).toContain("76 mm Bark");
+    expect(page).toContain(drawingCaps("1 219 mm O.C."));
+    expect(page).toContain("64 mm CALIPER");
+    expect(page).toContain("2.4 m HT.");
+    expect(page).toContain("76 mm BARK");
     for (const m of [model, metric]) {
       const findings = sheetProof(m, "sheet-c104", options).findings;
       expect(findings).toEqual([]);

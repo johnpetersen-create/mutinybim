@@ -57,9 +57,12 @@ function refsOf(model: ModelState, lineageId: string, measured: readonly DesignL
 function measureAll(model: ModelState, rows: readonly DesignLimitMeasureRow[], ids?: ReadonlySet<string>): DesignLimitMeasurement[] {
   const out: DesignLimitMeasurement[] = [];
   for (const row of rows) {
+    const start = out.length;
     try {
-      out.push(...row.measure(model, ids));
+      // A whole-model measurement can exceed the argument limit of push(...values).
+      for (const value of row.measure(model, ids)) out.push(value);
     } catch (err) {
+      out.length = start; // A failed measure must not leave a partial set.
       console.error("[bim-kernel/policy] a design limit measure failed; its values aren't checked this time", { measure: row.id, err });
     }
   }

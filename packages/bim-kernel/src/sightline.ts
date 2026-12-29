@@ -1,3 +1,4 @@
+import { drawingCaps } from "./annotation/drawing-caps";
 import { lengthLabelText, type LengthLabel } from "./length-label";
 import { layoutResolved, resolveNote } from "./annotation/text-note";
 import type { Command } from "./commands";
@@ -590,7 +591,7 @@ export function sightlineSectionCommands(report: SightlineReport, target: Sightl
     const slope = (c.lineAtTargetMm - eye.z) / reach;
     const carried = reach + Math.min(beyond - FT_MM, 3 * FT_MM);
     line("grazing", { x: eyeU, y: eye.z }, { x: u(carried), y: round1(eye.z + slope * carried) }, "thin", "center");
-    const screen = (c.occluderLabel ?? "screen").toUpperCase();
+    const screen = drawingCaps(c.occluderLabel ?? "screen");
     // Ends just short of the screen, on the eye's side, and 45 mm of paper short of the target, clear of the dimension's words.
     const short = u(c.grazingDistanceMm) - run * scale;
     const clear = targetU - run * 45 * scale;
@@ -610,7 +611,7 @@ export function sightlineSectionCommands(report: SightlineReport, target: Sightl
   const who = spec.targetLabel ?? target.id;
   const outcome = `${who}: ${verdict}, ${target.visibleSamples} OF ${target.samples} SAMPLES SEEN\n`;
   const caption: string | LengthLabel = c.clearanceMm === null
-    ? outcome + sightlineClearanceText(c, units).toUpperCase()
+    ? outcome + drawingCaps(sightlineClearanceText(c, units))
     : { kind: "length", mm: Math.abs(c.clearanceMm), prefix: outcome + "TOP ", suffix: c.clearanceMm >= 0 ? " BELOW THE SIGHTLINE" : " ABOVE THE SIGHTLINE", units };
   text("verdict", { x: crop.min.x, y: crop.max.y }, caption, "left");
   return [
