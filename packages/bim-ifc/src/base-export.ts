@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, flatSlabTopOffsetMm, hostedCuts, importedAssetRefs, keptFlowWarning, keptSetsCurrent, keptSetsFingerprint, keptSetsOf, landImport, localBounds, meshFileBodies, meshFileBodyOf, meshFileIdsOf, meshFileDigestsOf, meshFileInfoOf, partBaseMm, partToWorld, partTypeIsSlab, placedGeometry, planIfcImport, rotatePlanVector, sharedKeptSetIds, withUpgradePolicy, withoutGroupPhasesAndStage, withoutIfcImports, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type PartInstance, type Slab, type Vec2 } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, flatSlabTopOffsetMm, hostedCuts, importedAssetRefs, keptFlowWarning, keptSetsCurrent, keptSetsFingerprint, keptSetsOf, landImport, localBounds, meshFileBodies, meshFileBodyOf, meshFileIdsOf, meshFileDigestsOf, meshFileInfoOf, partBaseMm, partToWorld, partTypeIsSlab, placedGeometry, planBoxOf, planIfcImport, rotatePlanVector, sharedKeptSetIds, withUpgradePolicy, withoutGroupPhasesAndStage, withoutIfcImports, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type PartInstance, type Slab, type Vec2 } from "@permitzip/bim-kernel";
 import { IfcBaseRefusal, moveInFile, objectWords, type BaseMove, type BaseObject, type BasePlacement } from "./base-moves";
 import { RecordContradicted, chosenPlace, placeText, rememberedImport, samePlace, type ImportThen, type Remembered } from "./base-record";
 import { exportIfc } from "./export";
@@ -165,11 +165,6 @@ function anchorOf(el: Fields): Vec2 | null {
 
 const tidy = (v: number): number => Math.round(v * 1e6) / 1e6;
 
-/** The box round `points`, and round heights `z`. */
-const boxOf = (points: readonly Vec2[], z: readonly [number, number]): readonly [Vec3, Vec3] => {
-  const [xs, ys] = [points.map((p) => p.x), points.map((p) => p.y)];
-  return [[Math.min(...xs), Math.min(...ys), z[0]], [Math.max(...xs), Math.max(...ys), z[1]]];
-};
 /** How far the sides of a slab that was squared off could reach past the flat face its outline was taken from. */
 const SIDES_PAST_MM = 10;
 type Vec3 = readonly [number, number, number];
@@ -178,8 +173,9 @@ type Vec3 = readonly [number, number, number];
  * How far a slab's box is from that of the part the file gives for it now, mm, in plan and in height: both in the part's own plan
  * frame, where a turned link changes nothing, with their middles in plan. Null when nothing says how big the part is.
  */
-function boxesApart(slab: Slab, part: PartInstance, model: ModelState, again: ModelState): { readonly planMm: number; readonly upMm: number; readonly was: Vec2; readonly now: Vec2 } | null {
-  const [type, level] = [again.elements[part.typeId], model.elements[levelIdOf(fieldsOf(slab), Object.values(model.elements)) ?? ""]];
+function boxesApart(slab: Slab, part: PartInstance, levels: readonly BimElement[], again: ModelState): { readonly planMm: number; readonly upMm: number; readonly was: Vec2; readonly now: Vec2 } | null {
+  const levelId = levelIdOf(fields(slab), levels);
+  const [type, level] = [again.elements[part.typeId], levels.find((l) => l.id === levelId)];
   if (type?.kind !== "part_type" || level?.kind !== "level") return null;
   // A mesh has no solids of its own. Its file's record says how big it is.
   const body = meshFileBodyOf(type.definition);
@@ -187,9 +183,10 @@ function boxesApart(slab: Slab, part: PartInstance, model: ModelState, again: Mo
   const box = body ? meshFileInfoOf(again.elements[body.fileId])?.bounds : solids.length > 0 ? localBounds(solids) : undefined;
   if (!box) return null;
   const base = partBaseMm(again, part);
-  const was = boxOf([{ x: box.min[0], y: box.min[1] }, { x: box.max[0], y: box.max[1] }], [base + box.min[2], base + box.max[2]]);
+  const was: [Vec3, Vec3] = [[box.min[0], box.min[1], base + box.min[2]], [box.max[0], box.max[1], base + box.max[2]]];
   const top = level.elevationMm + flatSlabTopOffsetMm(slab);
-  const now = boxOf(slab.outline.map((p) => rotatePlanVector({ x: p.x - part.position.x, y: p.y - part.position.y }, -part.rotationDeg)), [top - slab.thickness, top]);
+  const plan = planBoxOf(slab.outline.map((p) => rotatePlanVector({ x: p.x - part.position.x, y: p.y - part.position.y }, -part.rotationDeg)));
+  const now: [Vec3, Vec3] = [[plan.minX, plan.minY, top - slab.thickness], [plan.maxX, plan.maxY, top]];
   const middle = ([a, b]: readonly [Vec3, Vec3]): Vec2 => partToWorld(part, { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 });
   const [x, y, upMm] = ([0, 1, 2] as const).map((axis) => Math.max(Math.abs(now[0][axis] - was[0][axis]), Math.abs(now[1][axis] - was[1][axis]))) as [number, number, number];
   return { planMm: Math.max(x, y), upMm, was: middle(was), now: middle(now) };
@@ -741,7 +738,7 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
       continue;
     }
     // A slab and the part it is now hold different points, so their boxes say where each is.
-    const apart = held.kind === "slab" && made.kind === "part" ? boxesApart(held, made, model, again) : null;
+    const apart = held.kind === "slab" && made.kind === "part" ? boxesApart(held, made, levelsHeld, again) : null;
     const slab = slabs.get(made.id);
     if (slab !== undefined) {
       const now = fieldsOf(held);

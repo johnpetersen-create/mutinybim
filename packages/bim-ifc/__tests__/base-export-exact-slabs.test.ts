@@ -198,6 +198,15 @@ describe.each([["with", true], ["without", false]] as const)("a slab that was sq
   });
 });
 
+it("refuses an edited slab even with more outline points than can be spread into a call", () => {
+  const { model, slab, text } = old(true);
+  const outline = Array.from({ length: 140_000 }, (_, i) => {
+    const angle = i * Math.PI / 70_000;
+    return { x: 3000 + 3000 * Math.cos(angle), y: 22_000 + 2000 * Math.sin(angle) };
+  });
+  expect(refusal(patched(model, slab, { outline }), text, true)).toContain("it was edited here");
+});
+
 it("a fingerprint of the slab that doesn't fit, or none, is no proof", () => {
   const { text, model, stored, read, slab } = old(false);
   const { [slab]: own, ...others } = read.made ?? {};
