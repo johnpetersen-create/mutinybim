@@ -1,3 +1,4 @@
+import { showcaseRacewayCost } from "./showcase-raceway-cost";
 import { showcaseAutomation } from "./showcase-automation";
 import { SEQUENCE_GROUP, SEQUENCE_PART_IDS, SEQUENCE_STAGES } from "./showcase-sequence";
 import { REGISTER_DETAIL_GROUP, REGISTER_DETAIL_IDS, showcaseRegisterRuns, showcaseRegisterSheet } from "./showcase-duct-registers";
@@ -3068,6 +3069,7 @@ function buildShowcase(modelId: string): ModelState {
       ],
       to: { kind: "part", partId: "rp-1", connectorId: "in" },
     },
+    { type: "place_run_accessory", accessoryId: "dhwr-balance", segmentId: "dhwr-return-s3", atMm: Math.round(1.2 * FT), family: "pipe.valve.balancing" },
     {
       type: "route_run",
       idPrefix: "dhwr-discharge",
@@ -8712,7 +8714,11 @@ function buildShowcase(modelId: string): ModelState {
     ...showcaseDataHall(),
   ]);
 
-  // The data hall seed records the electrical code used by the HP-1 screen.
+  // Assign Building B Data Hall MEP segments to Phase 2B stage, then derive Campus 4D / 5D / BEP sheets
+  // from the live Showcase model state, and finally enable strict provenance governance out of the box.
+  m = runCmds(m, assignDataHallMepStageCommands(m));
+
+  // Stage assignments record the electrical code for both HP-1 screens.
   const hp1Screen = conduitFillReader(m)("hp1-raceway-s1").adjustment;
   const hp1Grouping = hp1Screen.status === "unverified" ? "Run raceway-adjustment to review HP-1 fill and neutral duty."
     : hp1Screen.status === "neutral_review" ? `HP-1 grouping at seed • ${hp1Screen.minimumCount.currentCarrying} or ${hp1Screen.maximumCount.currentCarrying} current-carrying conductors. Check neutral duty.`
@@ -8722,12 +8728,10 @@ function buildShowcase(modelId: string): ModelState {
       { runs: [{ text: "RS-1    /    CONTACT STUDY", bold: true }] },
       { runs: [{ text: "Channel and keeper at the HP-1 span. Verify anchorage separately." }] },
       { runs: [{ text: hp1Grouping }] },
+      { runs: [{ text: showcaseRacewayCost(m) }] },
     ] },
   ]);
 
-  // Assign Building B Data Hall MEP segments to Phase 2B stage, then derive Campus 4D / 5D / BEP sheets
-  // from the live Showcase model state, and finally enable strict provenance governance out of the box.
-  m = runCmds(m, assignDataHallMepStageCommands(m));
   // E-153 (#2285): lead times stored on the Building B equipment types and a live bill of materials schedule.
   m = runCmds(m, showcaseBillOfMaterials(m));
   // M-154: which data hall mechanical equipment has a submittal (#2303), beside SUB-26-01.

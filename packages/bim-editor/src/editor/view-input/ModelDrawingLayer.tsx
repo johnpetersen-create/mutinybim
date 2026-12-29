@@ -33,7 +33,7 @@ import {
   type ViewPickIndex,
 } from '@permitzip/bim-kernel'
 import { DRAFTING_GRID_MM, snapPoint, type Snap } from '../architecture/tools/snap'
-import { endDragHint, endDropCommand } from '../architecture/WallEndGrips'
+import { atPress, endDragHint, endDropCommand, useWallEndDrag, type GripPress } from '../architecture/WallEndGrips'
 import { isElementLockedInModel, isSelectableUnderLocks, useSelectionLocks } from '../selection-locks'
 import {
   WireContextMenu,
@@ -527,7 +527,9 @@ export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, p
   const [hoverSwitchLabel, setHoverSwitchLabel] = useState<WireSwitchLabelOnPaper | null>(null)
   const [wireMenu, setWireMenu] = useState<WireMenuState | null>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
-  const [wallEndDrag, setWallEndDrag] = useState<{ readonly wallId: string; readonly end: 'start' | 'end'; readonly at: Vec2; readonly snap: Snap | null; readonly disjoin: boolean } | null>(null)
+  const { drag: wallEndDrag, handlers: wallGripHandlers, cancel: cancelWallEndDrag } = useWallEndDrag<{
+    readonly press: GripPress; readonly end: 'start' | 'end'; readonly at: Vec2; readonly snap: Snap | null; readonly disjoin: boolean
+  }>(bridge.selectedIds.length === 1 ? bridge.selectedIds[0] : undefined)
   const overlapRef = useRef<{ stack: string[]; idx: number }>({ stack: [], idx: 0 })
   const pickIdsAt = (p: Vec2): string[] =>
     prioritizePickIds(
@@ -770,7 +772,7 @@ export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, p
         e.stopPropagation()
         if (step === 'cancel-drag' && (drag || wallEndDrag)) {
           if (wallEndDrag) {
-            setWallEndDrag(null)
+            cancelWallEndDrag()
             emitHint('Wall end drag cancelled; nothing changed.')
           } else if (drag) {
             setDrag(null)
@@ -1945,13 +1947,14 @@ export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, p
         const startPaper = modelToPaperPoint(view, { x: line.start.x, y: line.start.y, z: 0 })
         const endPaper = modelToPaperPoint(view, { x: line.end.x, y: line.end.y, z: 0 })
         const gripR = Math.max(1.2, 5.5 * paperMmPerPx)
-        const aimEnd = (end: 'start' | 'end', e: React.PointerEvent<SVGCircleElement>) => {
+        const aimEnd = (press: GripPress, end: 'start' | 'end', e: React.PointerEvent<SVGCircleElement>, disjoin = e.altKey) => {
+          if (atPress(press, e)) return { press, end, at: line[end], snap: null, disjoin }
           const pp = paperOf(e)
           if (!pp) return null
           const m = view.mapping.toModel(paperToDrawing(view, pp))
           if (!m) return null
           const fixed = end === 'start' ? line.end : line.start
-          const partners = e.altKey
+          const partners = disjoin
             ? []
             : joinedEndFollowers(model.elements, el.id, end).filter((fid) => {
                 const other = model.elements[fid]
@@ -1960,7 +1963,7 @@ export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, p
                 return ol !== null && ((ol.start.x === pt.x && ol.start.y === pt.y) || (ol.end.x === pt.x && ol.end.y === pt.y))
               })
           const snap = snapPoint({ model, levelId: level.id, raw: { x: m.x, y: m.y }, toleranceMm: snapTolerance, corners: [fixed], gridMm: DRAFTING_GRID_MM, ignoreIds: [el.id, ...partners] })
-          return { wallId: el.id, end, at: snap.point, snap, disjoin: e.altKey }
+          return { press, end, at: snap.point, snap, disjoin }
         }
         const previewPaper = wallEndDrag ? modelToPaperPoint(view, { x: wallEndDrag.at.x, y: wallEndDrag.at.y, z: 0 }) : null
         const fixedPaper = wallEndDrag ? (wallEndDrag.end === 'start' ? endPaper : startPaper) : null
@@ -1983,49 +1986,17 @@ export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, p
                   style={{ cursor: 'grab' }}
                   data-testid="drawing-wall-end-grip"
                   data-end={end}
-                  onPointerDown={(e) => {
-                    if (e.button !== 0) return
-                    e.stopPropagation()
-                    e.currentTarget.setPointerCapture(e.pointerId)
-                    const next = aimEnd(end, e)
-                    if (next) {
-                      setWallEndDrag(next)
-                      const len = Math.hypot(next.at.x - (end === 'start' ? line.end.x : line.start.x), next.at.y - (end === 'start' ? line.end.y : line.start.y))
-                      emitHint(endDragHint(model.elements, el.id, end, next.snap, len, next.disjoin))
-                    }
-                  }}
-                  onPointerMove={(e) => {
-                    if (!wallEndDrag) return
-                    e.stopPropagation()
-                    const next = aimEnd(wallEndDrag.end, e)
-                    if (next) {
-                      setWallEndDrag(next)
-                      const len = Math.hypot(next.at.x - (wallEndDrag.end === 'start' ? line.end.x : line.start.x), next.at.y - (wallEndDrag.end === 'start' ? line.end.y : line.start.y))
-                      emitHint(endDragHint(model.elements, el.id, wallEndDrag.end, next.snap, len, next.disjoin))
-                    }
-                  }}
-                  onPointerUp={(e) => {
-                    if (!wallEndDrag) return
-                    e.stopPropagation()
-                    const d = wallEndDrag
-                    setWallEndDrag(null)
-                    emitHint(null)
+                  {...wallGripHandlers(end, aimEnd, (d) => {
                     const cmd = endDropCommand(wallObj, d.end, d.at, d.disjoin)
                     if (typeof cmd === 'string') return
                     const err = bridge.submit(cmd, d.disjoin ? "disjoin and move the wall's end" : "move the wall's end")
                     if (err) toast.error(err)
-                  }}
-                  onPointerCancel={(e) => {
-                    if (!wallEndDrag) return
-                    e.stopPropagation()
-                    setWallEndDrag(null)
-                    emitHint(null)
-                  }}
-                  onLostPointerCapture={() => {
-                    if (!wallEndDrag) return
-                    setWallEndDrag(null)
-                    emitHint(null)
-                  }}
+                  }, (next) => {
+                    if (!next) return emitHint(null)
+                    const fixed = next.end === 'start' ? line.end : line.start
+                    const len = Math.hypot(next.at.x - fixed.x, next.at.y - fixed.y)
+                    emitHint(endDragHint(model.elements, el.id, next.end, next.snap, len, next.disjoin))
+                  })}
                   onClick={(e) => e.stopPropagation()}
                 />
               )

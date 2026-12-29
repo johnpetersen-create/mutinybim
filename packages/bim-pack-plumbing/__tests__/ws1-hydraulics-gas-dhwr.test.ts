@@ -719,6 +719,35 @@ describe("WS-1.5: DHWR recirculation solver & loop sizing", () => {
     ]);
   }
 
+  it("withholds pump duty until the balancing loss is known and keeps known failures", () => {
+    const loop = (headFt: number, maxVelocityFps = 8) => apply(buildDhwr(headFt, { designFlowGpm: 2, maxVelocityFps, fittingAllowancePct: 0 }), [
+      { type: "place_run_accessory", accessoryId: "balance", segmentId: "dhwr-s1", atMm: 5 * FT, family: "pipe.valve.balancing" },
+    ]);
+    const check = (model: ModelState, expected: boolean | null) => {
+      const report = pipeSystemReportOf(model.elements, "sys-dhwr");
+      if (report?.kind !== "water") throw Error("Expected a return pressure report");
+      expect(report.pass).toBe(expected);
+      expect(report.dhwr?.pump?.meetsDuty).toBe(expected);
+      const sizing = runSizeSystem(model, "sys-dhwr");
+      expect(sizing.dhwr?.pump?.meetsDuty).toBe(expected);
+      return sizing;
+    };
+    const base = loop(25);
+    expect(check(base, null).findings).toContainEqual(expect.objectContaining({ elementId: "balance", severity: "warning" }));
+    check(loop(0.5), false);
+    const rated = (c: number, model = base) => apply(model, [
+      { type: "set_fitting_coefficient", fittingId: "balance", role: "body", c, by: "QA", at: "2026-01-01T00:00:00Z" },
+    ]);
+    // At 2 gpm through a 0.545 in. bore, K=2 costs 0.10 psi. K=100 pushes the head above 26.2 ft.
+    expect(check(rated(2), true).dhwr?.deviceLossPsi).toBeCloseTo(0.10, 2);
+    expect(check(rated(100), false).dhwr?.deviceLossPsi).toBeCloseTo(5.01, 2);
+    // A 2 ft/s limit forces the 0.785 in. bore. K loss at fixed flow scales with 1/D^4.
+    const larger = runSizeSystem(rated(100, loop(25, 2)), "sys-dhwr");
+    expect(larger.proposals[0]?.proposedIn).toBe(0.75);
+    expect(larger.dhwr?.deviceLossPsi).toBeCloseTo(5.01 * (0.545 / 0.785) ** 4, 2);
+    expect(larger.dhwr?.pump?.meetsDuty).toBe(true);
+  });
+
   it("hosts a return tee on the hot supply without mixing their flow walks or opening other connections", () => {
     const hot = { id: "hw", kind: "domestic_hot_water", name: "Hot supply" } as const;
     const recirc = { id: "hwr", kind: "domestic_hot_water_return", name: "Return" } as const;

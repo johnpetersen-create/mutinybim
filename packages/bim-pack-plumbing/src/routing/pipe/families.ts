@@ -388,6 +388,11 @@ export const PIPE_FITTING_FAMILIES: readonly FittingFamily[] = [
     types: ["accessory"], loss: "pipe_k", extra: [valveState],
     info: water("inline", { accessory: "valve", layingOverOd: 2.6, lOverD: { body: 8 } }),
     description: "Gate isolation valve with an authored study position." }),
+  // Use the generic valve envelope only. The selected valve and setting determine its loss.
+  family({ id: "pipe.valve.balancing", name: "Balancing valve", trade: "Balancing valve",
+    types: ["accessory"], loss: "coefficient_required",
+    info: water("inline", { accessory: "valve", layingOverOd: 2.6 }),
+    description: "Adjusts branch flow. Supply a verified loss coefficient for the selected valve setting." }),
 ];
 
 // ------------------------------------------------------------------ slot defaults

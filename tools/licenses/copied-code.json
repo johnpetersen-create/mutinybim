@@ -104,7 +104,7 @@
       ],
       "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
       "sha384": "e4d9c1c03d4b96771e7ab2b21d10a15cfc969fd909f545b624da8bb30f68c0cf6abfa4d39ee63c67f5c021648a55b7f9",
-      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream. Since then, sizes and colors read from CSS variables use Tailwind 4 syntax."
     },
     {
       "path": "packages/bim-editor/src/ui/card.tsx",
@@ -126,7 +126,7 @@
       ],
       "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
       "sha384": "d33c24ee9c96e49dbf65e1e53de8a641bdae54309b1045d12a8c9efd7bebffb62bbc3b3145a1b7865f010f5db0f1f45d",
-      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream. Since then, sizes and colors read from CSS variables use Tailwind 4 syntax."
     },
     {
       "path": "packages/bim-editor/src/ui/checkbox.tsx",
@@ -203,7 +203,7 @@
       ],
       "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
       "sha384": "a915ed81d13596ad62c42342e2aa6bead3f682093397a8a5296f0badc2dab9df629a8df17ccde8140cfe5b641075fb51",
-      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream. Since then, sizes and colors read from CSS variables use Tailwind 4 syntax."
     },
     {
       "path": "packages/bim-editor/src/ui/empty.tsx",
@@ -324,7 +324,7 @@
       ],
       "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
       "sha384": "02456e600a12c122efad08ef915ceaec5290e49dc6c5125a4b24a29824dc7a1f83489af930f9b47e00be1d230235e782",
-      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream. Since then, sizes and colors read from CSS variables use Tailwind 4 syntax. Only the list inside a select scrolls."
     },
     {
       "path": "packages/bim-editor/src/ui/separator.tsx",

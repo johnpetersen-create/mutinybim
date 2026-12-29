@@ -355,6 +355,32 @@ describe("power and switched lighting on the same plan", () => {
     expect(deriveCircuitGraphics(m, view(m), shownParts(m), SCALE)[0]?.joins).toEqual([["sw", "sw2"]]);
   });
 
+  it("uses the load protocol ahead of a controller description in the schedule and diagram", () => {
+    const m = keypadPlan("Programmable station", "lighting_control", "Scene selector");
+    for (const [id, protocol] of [["f1", "0-10v"], ["f3", "dali"]] as const) {
+      const part = m.elements[id];
+      if (part?.kind !== "part") throw new Error(id);
+      m.elements[id] = { ...part, values: { ...part.values, "electrical.control_type": protocol } };
+    }
+    const form = evaluateFormSchedule(m, { kind: "lighting_controls", template: builtinFormTemplate("lighting_controls") });
+    const diagram = lightingControlsDiagramGraph(m.elements, diagramHintsSchema.parse({}));
+    expect({
+      schedule: form.grid.rows.map(row => [row[4], row.at(-1)]),
+      diagram: diagram.roots.flatMap(r => r.children.map(z => z.lines[1]?.text)),
+    }).toEqual({
+      schedule: [["0-10V Dimming", "Continuous dimming"], ["DALI", "Continuous dimming"]],
+      diagram: ["0-10V DIM", "DALI"],
+    });
+  });
+
+  it("keeps a custom protocol when it is the only value on the leg", () => {
+    const m = keypadPlan("Programmable station", "lighting_control", "custom bus");
+    const form = evaluateFormSchedule(m, { kind: "lighting_controls", template: builtinFormTemplate("lighting_controls") });
+    expect(form.grid.rows[0]?.[4]).toBe("custom bus");
+    const diagram = lightingControlsDiagramGraph(m.elements, diagramHintsSchema.parse({}));
+    expect(diagram.roots[0]?.children[0]?.lines[1]?.text).toBe("CUSTOM BUS");
+  });
+
   it("does not promote a controlled receptacle, keypad without a protocol or access device", () => {
     for (const m of [keypadPlan("Controlled receptacle"), keypadPlan("Keypad", "", ""), keypadPlan("Keypad", "access_control")]) {
       const feed = deriveCircuitGraphics(m, view(m), shownParts(m), SCALE);

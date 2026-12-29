@@ -7,7 +7,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { asRevision, withTypeInstances, DEFAULT_SETTINGS, DISCARD_ON_MAIN, branchApprovalsOf, MAX_EDIT_BATCH_STEPS, assistantSelectionContextSchema, branchAcceptsEdits, commandSchema, parseBranchModelId, modelSetupHostPacks, canonicalJson, checkAssistantSelection, draftElements, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, HOST_VOID_POINT, hostedIds, inInterest, isDeterminationRecord, orphanedMarkups, markupOwnerWarning, elementsOfKind, partitionOf, recordsOfKinds, renameLevelReferences, slabCutKinds, summarizeMergeConflicts, surfaceBoundPlacement, withUpgradePolicy, type AssistantSelectionContext, type BimElement, type BranchBase, type BranchRef, type Command, type LinkedSurfaceSource, type MergeConflict, type ModelState, type ScanCloud, MAIN_LINE_ID, partWithoutPictures, picturesLeftWords, timedWork } from "@permitzip/bim-kernel";
 import { renderNeedsLinked3d } from "./render-images";
-import { contentHashOf, makeItem, scriptItemSchema, scriptReadsSchema, type PartTypeItem, type ScriptItem, type ScriptReads } from "@permitzip/bim-library";
+import { contentHashOf, makeItem, MAX_SCRIPT_SOURCE_CHARS, scriptItemSchema, scriptReadsSchema, type PartTypeItem, type ScriptItem, type ScriptReads } from "@permitzip/bim-library";
 import { installedFirstPartyPacks, activePackSet, PackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import {
   CLASH_DETAIL_LEVELS,
@@ -61,6 +61,7 @@ import {
   readsWarnings,
   recipesForStage,
   DISCOVERY_LIMIT,
+  INLINE_SCRIPT_HELP,
   SCRIPT_RULES,
   SENDING_SCRIPTS,
   kitTopic,
@@ -222,12 +223,27 @@ const MODEL_ID = z.string().min(1).max(200);
 const area = { level: z.string().min(1).max(40).optional(), zone: z.string().min(1).max(40).optional() };
 const readsArg = z.record(z.string(), z.unknown());
 const replaceArg = z.array(z.object({ old: z.string().min(1).max(20_000), new: z.string().max(50_000), all: z.boolean().optional() })).min(1).max(40);
-// The union describes each input. Usage and examples live once in the Sending scripts topic.
-const scriptArg = z.union([
-  z.object({ source: z.string().min(1).max(200_000), reads: readsArg.optional() }),
+// Zod's string max counts code points. Match the library's UTF-16 source.length check.
+const inlineSource = z.string().min(1)
+  .refine((source) => source.length <= MAX_SCRIPT_SOURCE_CHARS, INLINE_SCRIPT_HELP)
+  .meta({ maxLength: MAX_SCRIPT_SOURCE_CHARS });
+const scriptForms = z.union([
+  z.object({ source: inlineSource, reads: readsArg.optional() }),
   z.object({ key: z.string().min(1).max(120), version: z.string().min(1).max(40) }),
   z.object({ id: z.string().min(1).max(80), replace: replaceArg.optional(), reads: readsArg.optional() }),
 ]);
+// An explicit source selects the inline form. Otherwise a failed inline parse can
+// fall through to another union member and silently run a different script.
+const scriptArg = z.preprocess((raw, ctx) => {
+  if (!isPlainRecord(raw) || !("source" in raw)) return raw;
+  const inline = { source: raw.source, ...("reads" in raw ? { reads: raw.reads } : {}) };
+  const checked = validateScriptArg(inline);
+  if (!checked.ok) {
+    ctx.addIssue({ code: "custom", message: checked.message });
+    return z.NEVER;
+  }
+  return inline;
+}, scriptForms);
 const valuesArg = z.record(z.string(), z.union([z.string().max(400), z.number(), z.boolean()])).optional().describe("Use SI units (m for length).");
 const selectionArg = z.array(z.string().min(1).max(200)).max(5000).optional();
 const selectionContextArg = z.record(z.string(), z.unknown()).optional().describe("Copy the editor's attached selection JSON unchanged.");
@@ -261,7 +277,7 @@ function scriptPreviewHash(hash: string, context: AssistantSelectionContext | un
   return hashApprovalPreview({ outputHash: bound, modelId });
 }
 
-type ScriptArg = z.infer<typeof scriptArg>;
+type ScriptArg = z.infer<typeof scriptForms>;
 
 interface ResolvedScript {
   readonly source: string;
