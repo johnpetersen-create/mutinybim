@@ -7,7 +7,7 @@
  * beside the connector ("Sloped at 1/4" per ft, the drain would reach its other
  * end … below the connection there").
  */
-import { executeCommand, pitchNodes, type Command } from "../src";
+import { executeCommand, pitchNodes, slopeMeets, type Command } from "../src";
 import { FT, IN, K15Model, LAV, PVC, SAN, zAtX } from "./k15-fixtures";
 
 describe("pitchNodes: the drop it adds", () => {
@@ -20,6 +20,22 @@ describe("pitchNodes: the drop it adds", () => {
     expect(out.nodes.map((p) => p.z)).toEqual(fixed === "first" ? [-930, -919.833, 3310.167, 3320.334] : [-950.334, -940.167, 3289.833, 3300]);
     const reversed = pitchNodes([...points].reverse(), { ...base, flowWithPoints: true, fixed: fixed === "first" ? "last" : "first", other: "free" });
     expect(reversed).toEqual({ nodes: [...out.nodes].reverse() });
+  });
+
+  it.each(["first", "last"] as const)("keeps the actual stored fall after adjusting a 45 degree offset (fixed %s)", (fixed) => {
+    for (const [inPerFt, tail] of [[0.125, 414], [0.25, 424]] as const) {
+      const path = [{ x: 0, y: 0, z: 3000 }, { x: 1000, y: 0, z: 3000 }, { x: 1200, y: 0, z: 2800 }, { x: 1200 + tail, y: 0, z: 2800 }];
+      const reversed = fixed === "last";
+      const out = pitchNodes(reversed ? [...path].reverse() : path, { ...base, inPerFt, fixed, flowWithPoints: !reversed });
+      if ("refusal" in out) throw new Error(out.refusal);
+      const [start, before, after, end] = reversed ? [...out.nodes].reverse() : out.nodes;
+      if (!start || !before || !after || !end) throw new Error("missing offset");
+      expect(start).toEqual(path[0]);
+      expect(end).toEqual(path[3]);
+      expect(before.z - after.z).toBeCloseTo(after.x - before.x, 2);
+      expect(slopeMeets({ start, end: before }, inPerFt)).toBe(true);
+      expect(slopeMeets({ start: after, end }, inPerFt)).toBe(true);
+    }
   });
 
   it("upstream connector 175 mm above where the fall brings the drain: a drop 200 mm from it, the short piece keeps the fall", () => {

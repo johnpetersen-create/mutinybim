@@ -6,7 +6,7 @@
  * run here from start to finish against a stand-in for Jest.
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { REPO_ROOT, invariantVerdict, loadBudgets, roundFailure, suiteOf, type InvariantRun } from "../lib";
@@ -85,8 +85,26 @@ it("a size or ratio that goes missing fails, and the message names its suite", (
 
 it("names the suite that reports each kind of check", () => {
   expect(["editAffected.move_group", "editAffected.add_sheet_markup", "x11.previewFullSyncs.50", "partSolveMismatches", "calcMismatches", "diagram.nondeterministic"].map(suiteOf)).toEqual(["synthetic", "sheets", "batch", "parts", "calc", "electrical"]);
-  expect(["3d.reference.convert.x", "3d.edit.redraw", "schedule.grid.x", "schedule.evaluate", "linked.reference.x", "linked.background.open"].map(suiteOf)).toEqual(["reference", "browser", "schedules", "synthetic", "batch", "linked"]);
+  expect(["3d.reference.convert.x", "3d.edit.redraw", "schedule.grid.x", "schedule.evaluate", "linked.reference.x", "linked.background.open", "remote.visible.slide_branch", "remote.server.commit"].map(suiteOf)).toEqual(["reference", "browser", "schedules", "synthetic", "batch", "linked", "synthetic", "remote"]);
 });
+
+it("lists a suite whose private script isn't in this checkout as not run, and says why", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "perf-absent-"));
+  const scripts = { reference: "reference-model.ts", parameters: "revit-parameters.ts", browser: "browser-3d.ts", remote: "remote.ts" };
+  // A checkout that has one runs it, which is no unit test.
+  const absent = Object.entries(scripts).filter(([, script]) => !existsSync(path.join(REPO_ROOT, "scripts/perf/mutinybim", script)));
+  try {
+    if (absent.length === 0) return;
+    const args = [`--suites=${absent.map(([suite]) => suite).join(",")}`, `--out=${dir}`, `--fixture-dir=${dir}`, `--params-file=${path.join(dir, "some.parameters.json")}`];
+    const r = spawnSync(process.execPath, ["--import", "tsx", path.join(REPO_ROOT, "scripts/perf/mutinybim/run.ts"), ...args], { cwd: REPO_ROOT, encoding: "utf8", env: { ...process.env, NODE_OPTIONS: "" } });
+    expect(r.stderr).not.toMatch(/ERR_MODULE_NOT_FOUND|failed/);
+    expect(r.status).toBe(0);
+    const report = readFileSync(path.join(dir, "report.md"), "utf8");
+    for (const [suite, script] of absent) expect(report).toContain(`- ${suite}: NOT RUN — this checkout does not have its script, ${script} (private)`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
 
 describe("npm run perf:suites", () => {
   const K9 = "packages/bim-pack/__tests__/k9-perf.test.ts";
