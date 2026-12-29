@@ -173,7 +173,6 @@ export default defineScript({
     // Configure DCW hydrant flow-test curve + ASHRAE demand curve, DHW, and DHWR loop metadata.
     plumbing.setSystemDesign(ctx, "dcw-1", {
       demandCurve: "ashrae_d",
-      staticPressurePsi: 65,
       fixedLossesPsi: 15,
       minFixturePressurePsi: 25,
       maxVelocityFps: 8,
@@ -233,8 +232,7 @@ export default defineScript({
     const waterReport = plumbing.waterReport(ctx, "dcw-1", {
       plumbingEdition: "2021",
       pressure: {
-        supplyKind: "flow_test",
-        supplyPsi: 65,
+        // The sizer supplies the pressure at design flow from the measured curve.
         meterLossPsi: 4,
         backflowLossPsi: 12,
         backflowDevice: "RPZ",

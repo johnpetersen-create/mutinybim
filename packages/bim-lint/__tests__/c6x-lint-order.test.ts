@@ -182,7 +182,7 @@ const ADDED_PLUMBING_VENT_LAYOUT = [
 // so the new document rule follows edited-operator-view in the filtered rows.
 const LOST_ANCHOR: Row = [
   "annotation-lost-anchor", "warning", "documents", 1, undefined,
-  "A dimension that stopped following its element, a tag in a section or elevation that shows none of it, or a note, tag or dimension on a 3D view whose element was deleted or is not drawn there",
+  "A dimension that stopped following its element, a tag in a section or elevation that shows none of it, a note, tag or dimension on a 3D view whose element was deleted or is not drawn there, or a note standing outside its view's crop",
 ];
 const PARALLEL_SUPPLY: Row = [
   "parallel-supply-flow", "warning", "systems", 1, undefined,

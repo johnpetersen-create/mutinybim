@@ -98,9 +98,11 @@ describe('3D HVAC space & duct scalar heatmap builder (#354)', () => {
     expect(all.summary).toContain('Room + outdoor air')
     expect(Number(all.stats.spaceCount)).toBe(7)
     expect(Number(all.stats.nonConvexSpaces)).toBeGreaterThanOrEqual(1)
-    // The seven rooms' own peaks: 727.18 + 3,970.91 + 10,210.85 + 665.67 + 6,485.02 + 540.53 + 3,495.18 = 26,095.34 W.
+    // The seven rooms' own peaks: 727.18 + 4,333.13 + 10,210.85 + 665.67 + 6,485.02 + 540.53 + 3,495.18 = 26,457.56 W.
     // Each counts its design people: 3, 3 and 1 in the offices and 19 in 201, rounded up, and nobody in the two restrooms.
-    expect(Number(all.stats.totalTons)).toBeCloseTo(7.42, 2)
+    // Room 103 includes the south glass door D-107 (about 362 W through 2.601 m² at SHGC 0.34).
+    expect(rooms.find((room) => room.id === 'sp-103')?.btuh).toBeCloseTo(convert(4333.13, 'W', 'Btu/h'), 2)
+    expect(Number(all.stats.totalTons)).toBeCloseTo(7.52, 2)
     expect(Number(all.stats.avgBtuhPerFt2)).toBeGreaterThanOrEqual(10)
     expect(Number(all.stats.avgBtuhPerFt2)).toBeLessThanOrEqual(60)
     expect(all.stats.peakBtuhPerFt2).toBe(Math.max(...values))

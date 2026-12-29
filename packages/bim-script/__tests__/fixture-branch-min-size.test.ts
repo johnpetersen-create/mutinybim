@@ -13,7 +13,7 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { DEFAULT_SETTINGS, executeCommand, runNeighbours, withUpgradePolicy, type ModelState, type PartInstance, type RunSegment } from "@permitzip/bim-kernel";
-import { runScript, sliceModel, type ScriptOutput } from "@permitzip/bim-script";
+import { defineScript, plumbing, runScript, sliceModel, type ScriptOutput } from "@permitzip/bim-script";
 import waterExample from "../examples/domestic-water-recirc-pressure-loss";
 
 installFirstPartyAddOns();
@@ -23,6 +23,10 @@ const IN = 25.4;
 async function build(): Promise<ModelState> {
   const empty: ModelState = { modelId: "fixture-min", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   const output = (await runScript(waterExample, { slice: sliceModel(empty, waterExample.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:fixture-min" })) as ScriptOutput;
+  return applyEdits(empty, output);
+}
+
+function applyEdits(empty: ModelState, output: ScriptOutput): ModelState {
   if (output.kind !== "edits") throw new Error("the example made no edits");
   let model = empty;
   withUpgradePolicy(
@@ -69,7 +73,27 @@ describe("Table 604.5: a fixture's minimum supply size holds back to the main", 
     }
   });
 
-  it("a lavatory's branch keeps Table 604.5's 3/8\" for a lavatory (the minimum is the fixture's own, not a blanket 1/2\")", () => {
-    for (const sys of ["dcw-1", "dhw-1"]) for (const s of branchTo(model, "L-1", sys)) expect({ sys, id: s.id, inches: inches(s) }).toEqual({ sys, id: s.id, inches: 0.375 });
+  it("the measured supply requires a larger cold branch without imposing that size on the hot branch", () => {
+    for (const s of branchTo(model, "L-1", "dcw-1")) expect(inches(s)).toBe(0.5);
+    for (const s of branchTo(model, "L-1", "dhw-1")) expect(inches(s)).toBe(0.375);
   });
+
+  it("a lavatory with the original fixed 65 psi supply still sizes down to its own 3/8-inch minimum", async () => {
+    // Control for pressure. The worked example now uses the hydrant curve and its safety margin.
+    const fixedSupply = defineScript({
+      kind: "layout",
+      parameters: {},
+      reads: { kinds: ["mep_system", "service_catalog", "part_type"], calc: ["plumbing.size_system"] },
+      run(ctx) {
+        plumbing.setSystemDesign(ctx, "dcw-1", { staticPressurePsi: 65 });
+        plumbing.sizeSystem(ctx, { system: "dcw-1", apply: true, plumbingEdition: "2021" });
+      },
+    });
+    const out = await runScript(fixedSupply, { slice: sliceModel(model, fixedSupply.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:fixed-pressure" });
+    const fixed = applyEdits(model, out as ScriptOutput);
+    for (const sys of ["dcw-1", "dhw-1"]) {
+      for (const s of branchTo(fixed, "L-1", sys)) expect(inches(s)).toBe(0.375);
+      for (const s of branchTo(fixed, "SK-3", sys)) expect(inches(s)).toBeGreaterThanOrEqual(0.5);
+    }
+  }, 120_000);
 });

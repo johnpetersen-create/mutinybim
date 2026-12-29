@@ -1608,6 +1608,27 @@ export default defineScript({
     topics: ["riser", "drop", "vertical", "stack", "pumped", "force main"],
   },
   {
+    name: "routes.setBranchSystem",
+    summary: "Puts everything past a takeoff on a system of its own (`set_branch_system`; `takeoff` is what `routes.branch` returned, or the fitting's id), still joined to its trunk: a hot water return drawn as part of the supply gets its own code (HWR), line style and sizing. Nothing moves. Taken only where that service may leave the trunk's by a takeoff (a return off hot water, a vent off a drain), or to put the branch back on the trunk's system. Refused, changing nothing: any other service, a second system of the trunk's own service, a branch that comes back to its trunk, and equipment past the takeoff that takes another service. A return that carries straight on from the end of the supply has no takeoff and can't be split off this way. Reads: run_segment, run_fitting, mep_system, part, part_type.",
+    signature: "setBranchSystem(ctx: ScriptContext, spec: { takeoff: string | RouteHandle; system: { id: string; kind: string; name?: string } }): { readonly systemId: string; readonly elementIds: readonly string[] }",
+    example: kitExampleSource("water-service-and-return"),
+    topics: ["hot water return", "hwr", "dhwr", "return prints hw", "recirculation", "branch system", "change system", "line code", "line style", "set_branch_system"],
+  },
+  {
+    name: "routes.placeHanger",
+    summary: "Puts a hanger with its rods on a straight pipe, duct or conduit: the library clevis that fits a pipe its size, or a named trapeze (18, 24, 36 in.) or strut. `rods` is a length, or `\"to_structure\"`: up to the slab, deck or beam above (reads.all). The rods are part of the hanger, so they show in 3D, sections and quantities. Refused: a point off the run, a run too steep, a hanger too small for the pipe, rods outside the type's range, or nothing above to hang from. Capacity, spacing and anchors aren't checked.",
+    signature: "placeHanger(ctx: ScriptContext, spec: { segment: string; at?: Measure; fromEnd?: Measure; type?: string; rods: Measure | \"to_structure\"; mark?: string; id?: string }): { readonly id: string; readonly typeId: string; readonly rodLengthMm: number }",
+    example: kitExampleSource("hangers-and-pull-box"),
+    topics: ["pipe hanger", "hanger", "hanger rod", "threaded rod", "rod length", "clevis", "trapeze", "strut", "support", "all-thread"],
+  },
+  {
+    name: "routes.setRodLength",
+    summary: "Changes the rods of hangers already placed: a length, or `\"to_structure\"` to reach the slab, deck or beam above again after it moved. All of them change or none does. Refused: a part with no adjustable rods, a length outside its type's range, or nothing above. Doesn't check capacity.",
+    signature: "setRodLength(ctx: ScriptContext, spec: { hangers: string | readonly string[]; rods: Measure | \"to_structure\" }): readonly { readonly id: string; readonly rodLengthMm: number }[]",
+    example: kitExampleSource("hangers-and-pull-box"),
+    topics: ["hanger rod", "rod length", "threaded rod", "adjust hanger", "hanger"],
+  },
+  {
     name: "routes.connectInto",
     summary: "Join open ends to a run with its fittings and slope. For a drawn path, give one end, a named run and up to 100 points. Heights are above the run's level. The last leg meets it squarely (duct-dogleg). Name a riser to cross levels (riser-datum-taps). Nearest stays on the source level. Automatic routing can tap a level trunk above or below. Pump discharges and pumped runs skip gravity slope automatically, or set pumped: true.",
     signature: "connectInto(ctx: ScriptContext, spec: { from: readonly { elementId: string; port: string }[]; into: string; id?: string; pumped?: boolean; points?: readonly { x: Measure; y: Measure; height?: Measure }[] }): string",
@@ -3942,6 +3963,13 @@ export default defineScript({
     topics: ["struct.cast_in_part", "cast-in part", "embedded plate", "structural part", "part is structure", "mark part as structure", "frame part", "framing part", "struct.framing_part", "set_element_class", "element class", "class", "classify", "steel frame", "metal building", "base plate", "cap plate", "brace rod", "rod bracing", "purlin", "girt", "part in wall", "obstacle", "generic part", "arch.roof_part", "roof part", "rake part", "flashing part", "gutter part", "downspout part", "skylight above the cut", "roof hatch above the cut"],
   },
   {
+    name: "equipment.setDiscipline",
+    summary: "Says which trade placed parts belong to (`set_part_discipline`), so a view of that trade prints them in full and others print them grey: a booster made as mechanical equipment, on its plumbing sheet. Each part keeps its id, place, values and connections, and its type and every other part of that category stay as they are. `null` goes back to the category's own discipline. Refused: a discipline the model doesn't know, one that what the part connects to rules out, or no change. To change one view and leave the part alone, use `documents.setView(ctx, view, { categoryOverrides: { \"mep.pipe_accessory\": { halftone: false } } })`.",
+    signature: "setDiscipline(ctx: ScriptContext, spec: { parts: string | PlacedPart | readonly (string | PlacedPart)[]; discipline: string | null }): readonly string[]",
+    example: kitExampleSource("water-service-and-return"),
+    topics: ["discipline", "trade", "halftone", "grey", "gray", "reference tone", "wrong discipline", "classification", "booster pump", "plumbing plan", "set_part_discipline"],
+  },
+  {
     name: "equipment.changeLevel",
     summary: "Moves placed parts (equipment, fans, heat pumps, terminals, fixtures, devices) to another level in one edit (`set_part_level`). Each keeps its id, type, mark, values, plan position, rotation, the service links it feeds or is served by, and the runs joined to it. `keep: \"offset\"` (default) keeps its height above the level, so it goes up or down with the level change and a plumb riser joined to it stretches or shrinks; `keep: \"elevation\"` keeps where it is in the building and works out its height above the new level. `onSlab` names the slab or roof it stands on at the new level (null: none); left out, its host is kept, and a part that stood on it is refused if it wouldn't still stand on it. A level duct or pipe, or a fitting, joined to it that would have to move with it and stay on the old level is refused, naming the connector and the run. Returns each part's new height above the level and elevation, mm. Not delete-and-place: nothing is rebuilt (example `change-level`).",
     signature: "changeLevel(ctx: ScriptContext, spec: { parts: string | PlacedPart | readonly (string | PlacedPart)[]; level: string; keep?: \"offset\" | \"elevation\"; onSlab?: string | null }): { levelId: string; keep: \"offset\" | \"elevation\"; parts: readonly { id: string; fromLevelId: string; offsetMm: number; elevationMm: number }[] }",
@@ -4155,6 +4183,20 @@ export default defineScript({
     signature: "planPicks(ctx: ScriptContext, spec: { view: string; at: PlanPoint; tolerance?: Measure }): readonly { id: string; kind: string }[]",
     example: layout(`    ctx.note({ publicNote: "Create a sample wall and plan to review overlapping picks." });\n${WALLS}\n${PLAN}\n    ctx.report("Plan picks", documents.planPicks(ctx, { view: plan, at: { x: units.ft(15), y: units.ft(0) } }));`, "{ all: true }"),
     topics: ["overlap", "pick", "selection", "floor plan", "plan drawing"],
+  },
+  {
+    name: "documents.moveRunLabel",
+    summary: "Moves a label a plan prints on a run by itself, in that view and its sheets only. `code` moves the letters in the line (\"CW\") along the pipe, toward its end or, negative, its start: every one on the run, or the one `which` counts from the start. `size` moves the size beside the line right and up from its usual first spot. Distances are on paper. The run doesn't move, the label stays its run's when the drawing is made again, and a code stops at the end of its straight piece. Calling it again replaces the move. Refused: a run that isn't there, a fitting, or a view that prints no run labels. `documents.resetRunLabel` puts it back.",
+    signature: "moveRunLabel(ctx: ScriptContext, spec: { view: string; run: string; code?: Measure; which?: number; size?: { right?: Measure; up?: Measure } }): void",
+    example: kitExampleSource("water-service-and-return"),
+    topics: ["move label", "pipe label", "inline label", "line code", "label overlap", "overlapping label", "CW label", "size label", "runLabelMoves"],
+  },
+  {
+    name: "documents.resetRunLabel",
+    summary: "Puts moved run labels back where the plan prints them by itself: one run's, or every one in the view without `run`. Returns the runs whose labels went back.",
+    signature: "resetRunLabel(ctx: ScriptContext, spec: { view: string; run?: string }): readonly string[]",
+    example: kitExampleSource("water-service-and-return"),
+    topics: ["reset label", "pipe label", "inline label", "move label", "runLabelMoves"],
   },
   {
     name: "documents.setView",
@@ -4876,6 +4918,13 @@ export default defineScript({
     ctx.report("Panel", { state: panel?.state ?? null, says: panel?.says ?? null, inTheWay: panel?.inTheWay.map((o) => o.obstacleId) ?? [] });
     ctx.report("Filters", { state: filters?.state ?? null, hasMm: filters?.hasMm ?? null, standsIn: [...filters?.person?.standsIn ?? []] });`, "{ all: true }").replace("run(ctx)", "async run(ctx)"),
     topics: ["service", "serviceable", "access panel", "hinge", "swing", "slide", "drawer", "filter", "coil pull", "clearance", "screen", "in the way", "how much room", "reach", "stand", "interaction", "use", "maintenance", "G-459"],
+  },
+  {
+    name: "electrical.placeConduitBox",
+    summary: "Puts a pull or junction box on a straight conduit already drawn. The run ends at one hub and carries on from the opposite one, so its bends count from zero again past the box (360° between pull points), and the other two hubs are free to start runs from: conduit has no tee, so a run that splits, splits here. Without `kind`: a junction box up to 1 in. conduit, a pull box from 1-1/4 to 4 in. Returns the pieces `before` and `after`, and `connector(hub)`. Refused where the box doesn't fit the piece, covers a branch, or has no hub the conduit's size. Box fill, angle pulls and support aren't checked.",
+    signature: "placeConduitBox(ctx: ScriptContext, spec: { segment: string; at?: Measure; fromEnd?: Measure; kind?: \"pull\" | \"junction\"; type?: string; mark?: string; id?: string }): { readonly id: string; readonly typeId: string; readonly before: string; readonly after: string; connector(hub: string): ReturnType<PlacedPart[\"connector\"]> }",
+    example: kitExampleSource("hangers-and-pull-box"),
+    topics: ["pull box", "junction box", "conduit box", "conduit tee", "split conduit", "360 degrees", "conduit bends", "pull point"],
   },
   {
     name: "electrical.comparePowerVariants",
@@ -6067,6 +6116,13 @@ export default defineScript({
     searchPhrases: ["switch", "switches", "wall switch", "wall switches", "place wall switches", "lighting control", "lighting controls", "native switches", "single pole switch"],
   },
   {
+    name: "parts.addConnectors",
+    summary: "Adds the ports a part type lacks: a roof drain with no storm outlet, a water heater with only power. Name the type by id, family and type name, or a placed part's id or mark. Its geometry, values and existing ports stay as they are, and each part already placed gets the new ports where it stands, turned with it, so a route can start or end on them. Positions and facing are in the part's own frame, as `PartBuilder.connectorAt` takes them; take them from the manufacturer's drawing. Refused: a port id the type already has, two alike in one call, or a port the model can't store. For a library type an old model holds without its ports, use `parts.refreshBuiltins(ctx, { mode: \"full\" })`.",
+    signature: "addConnectors(ctx: ScriptContext, partTypeRef: string, connectors: readonly ConnectorAtSpec[]): { readonly typeId: string; readonly connectors: readonly string[] }",
+    example: kitExampleSource("roof-drain-and-scupper"),
+    topics: ["add connector", "missing connector", "port", "roof drain", "storm outlet", "water heater", "hot water outlet", "cold water inlet", "only power", "connector"],
+  },
+  {
     name: "parts.refreshBuiltins",
     summary: "Upgrades stale built-in part types already pinned in an existing model to the latest library symbols and missing wall hosting (`mode: \"symbols\"`, default) or full definitions (`mode: \"full\"`) as one atomic edit, leaving placed parts and custom types untouched.",
     signature: "refreshBuiltins(ctx: ScriptContext, opts?: { typeIds?: readonly string[]; mode?: \"symbols\" | \"full\" }): readonly { typeId: string; familyName: string; typeName: string }[]",
@@ -6462,6 +6518,13 @@ export default defineScript({
     signature: "scheduleRows(ctx: ScriptContext, schedule: string, window?: ScheduleRowsOptions): ScheduleRows",
     example: layout(`${UNIT}\n    const rooms = documents.schedule(ctx, { name: "Room schedule", classes: ["arch.room"], columns: ["number", "name", "area"], sort: ["number"], totals: true });\n    const read = documents.scheduleRows(ctx, rooms, { units: "display" });\n    const areaUnit = read.columns.find((c) => c.id === "area")?.unit ?? "";\n    ctx.label(\`\${read.totalRows} rooms, total \${read.displayTotals.area ?? ""} (\${areaUnit})\`);`),
     topics: ["schedule rows", "read a schedule", "window schedule", "totals", "displayTotals", "display units", "formatted schedule", "room areas", "schedule values", "script and sheet disagree", "reads slice", "missing kinds"],
+  },
+  {
+    name: "documents.scheduleCsv",
+    summary: "A schedule's rows as CSV text, the same file `documents.exportModel(ctx, { format: \"csv\", scope: { view: schedule } })` asks the host to write: a heading line from the columns, with the unit in brackets for a quantity (`RUN LENGTH (mm)`), then one line per row in the schedule's order. Totals and group headings are left out. RFC 4180 quoting (a comma, quote or line break is quoted, a quote doubled), CRLF line ends, UTF-8 with no byte-order mark. Quantities are plain numbers in the heading's unit, not the sheet's rounded text. A text value a spreadsheet would run as a formula (starting `=`, `+`, `-`, `@`, a tab or a CR, other than a plain negative number) gets a leading apostrophe and is listed in `protectedCells` (by the line the fill numbers it with): read back, such a cell keeps the apostrophe, so leave those lines out of `apply`. `columns` gives each heading, unit and whether a row can be typed into it. Pass `{ key: \"mark\" }` for `fill`, the `{ match, columns }` that reads the file back with `documents.previewScheduleCsv` (example `schedule-csv-export`, Showcase G-475).",
+    signature: "scheduleCsv(ctx: ScriptContext, schedule: string, opts?: ScheduleCsvOptions): ScheduleCsvText",
+    example: kitExampleSource("schedule-csv-export"),
+    topics: ["csv", "export csv", "csv export", "schedule export", "export schedule", "download schedule", "schedule to spreadsheet", "excel", "dealer list", "ff&e csv", "round trip", "formula injection", "units in headings", "rfc 4180"],
   },
   {
     name: "documents.previewScheduleCsv",
@@ -7348,7 +7411,7 @@ export default defineScript({
   },
   {
     name: "plumbing.setSystemDesign",
-    summary: "Set planHeadings to \"any\" for deliberately skewed straight pipe, or null to restore standard headings; off-angle pieces are then reported by validation. Elbow turns do not change. Configures design inputs on a pipe system via `set_system_design`: fuel gas (inlet pressure, allowable drop, `longest_length` vs `branch_length`, natural gas/propane, heating value), domestic water (static pressure, WS-1 `flowTest` curve, demand curve, fixed losses), DHWR, storm (`rainfallInPerHr`), and drainage slopes/rules. For dhwr include service_catalog in reads.kinds. The Project plumbing_settings entry stores loop overrides at dhwrBySystem[systemId]. Use heatLossBtuhPerFt and deltaTF for heat loss or designFlowGpm for explicit flow. Pump head and controls belong to the equipment.",
+    summary: "Set planHeadings to \"any\" for deliberately skewed straight pipe, or null to restore standard headings; off-angle pieces are then reported by validation. Elbow turns do not change. Configures design inputs on a pipe system via `set_system_design`: fuel gas (inlet pressure, allowable drop, `longest_length` vs `branch_length`, natural gas/propane, heating value), domestic water (static pressure, WS-1 `flowTest` curve, demand curve, fixed losses), DHWR, storm (`rainfallInPerHr`), and drainage slopes/rules. For flowTest or dhwr include service_catalog in reads.kinds. On domestic cold or hot water, flowTest replaces Project plumbing_settings.flowTests[systemId]. Use a system without a fixed pressure override. The Project plumbing_settings entry stores loop overrides at dhwrBySystem[systemId]. Use heatLossBtuhPerFt and deltaTF for heat loss or designFlowGpm for explicit flow. Pump head and controls belong to the equipment.",
     signature: "setSystemDesign(ctx: ScriptContext, systemRef: string, spec: PlumbingSystemDesignSpec): { readonly systemId: string }",
     example: route(`    routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(1.25), "black_steel"), system: { id: "gas-1", kind: "natural_gas", name: "Fuel Gas" }, height: units.ft(10), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }] });\n    plumbing.setSystemDesign(ctx, "gas-1", { fuel: "natural_gas", inletPressurePsi: 2, allowableDropPsi: 1, gasSizing: "longest_length", heatingValueBtuPerCf: 1000 });`),
     topics: ["plumbing", "system design", "fuel gas", "gas pressure", "inlet pressure", "flow test", "dhwr", "dhwrBySystem", "recirculation", "loop heat loss", "demand curve", "storm", "rainfall", "drainage"],
@@ -7362,10 +7425,17 @@ export default defineScript({
   },
   {
     name: "plumbing.placeAccessory",
-    summary: "Places a typed inline plumbing/gas accessory on a straight pipe segment (`place_run_accessory` for gas regulators with outlet/drop/vent params, shutoff/ball/gate/check/balancing valves, cleanouts, drip legs, P-traps; or inline `insertPartOnRun` for backflow devices `rpz`/`dcva`/`pvb`) using typed length units for `at` or `fromEnd`. `segment` takes a pipe drawn earlier in the same script or one already in the model: a segment id, or the route's handle or id when the run has one straight piece. A `balancing_valve` places a water balancing valve. Supply a verified loss coefficient at its selected setting. See domestic-water-recirc-pressure-loss.",
+    summary: "Places a typed inline plumbing/gas accessory on a straight pipe segment (`place_run_accessory` for gas regulators with outlet/drop/vent params, shutoff/ball/gate/check/balancing valves, cleanouts, drip legs, P-traps; or inline `insertPartOnRun` for backflow devices `rpz`/`dcva`/`pvb`) using typed length units for `at` or `fromEnd`. `segment` takes a pipe drawn earlier in the same script or one already in the model: a segment id, or the route's handle or id when the run has one straight piece. On a 4 in. pipe `rpz` selects the 4 in. Zurn Wilkins 375. A size with no matching device is refused. A `balancing_valve` places a water balancing valve (`pipe.valve.balancing`) from 1/2 through 4 in. Supply a verified loss coefficient at its selected setting. See domestic-water-recirc-pressure-loss.",
     signature: "placeAccessory(ctx: ScriptContext, spec: PlacePlumbingAccessorySpec): PlacePlumbingAccessoryResult",
     example: route(`    const main = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(1.25), "black_steel"), system: { id: "gas-1", kind: "natural_gas", name: "Fuel Gas" }, height: units.ft(10), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }] });\n    plumbing.placeAccessory(ctx, { segment: main.segment(1), at: units.ft(15), kind: "gas_regulator", regulator: { role: "line", outletInWc: 7, dropInWc: 0.5, vent: "vent_limiter" } });\n    plumbing.placeAccessory(ctx, { segment: main.segment(1), at: units.ft(5), kind: "gas_shutoff" });`),
-    topics: ["plumbing", "accessory", "valve on new pipe", "same script", "gas regulator", "regulator", "shutoff valve", "ball valve", "check valve", "balancing valve", "balancing_valve", "circuit setter", "drip leg", "cleanout", "backflow", "rpz", "dcva", "pvb"],
+    topics: ["plumbing", "accessory", "valve on new pipe", "same script", "gas regulator", "regulator", "shutoff valve", "ball valve", "check valve", "balancing valve", "balancing_valve", "circuit setter", "drip leg", "cleanout", "backflow", "4 in. rpz", "rpz", "dcva", "pvb"],
+  },
+  {
+    name: "plumbing.placeRoofScupper",
+    summary: "Puts roof overflow through a wall: a `\"scupper\"` that empties into a conductor head outside, or the `\"nozzle\"` an indoor overflow leader ends at. It sits on the outside face with its depth read from the wall, the wall is cut for it (`cutWall: false` when the opening is there), and `leader` is the storm port to start or end a leader on. Moving the wall carries it. Refused off the wall, on anything but a wall, or where the hole can't be cut. It doesn't size the opening, set the overflow height above the primary drains, or detail the flashing.",
+    signature: "placeRoofScupper(ctx: ScriptContext, spec: { level: string; wall: string; along: Measure; outside: PlanPoint; kind?: \"scupper\" | \"nozzle\"; height: Measure; type?: string; cutWall?: boolean; mark?: string; id?: string }): PlacedPart & { readonly leader: ReturnType<PlacedPart[\"connector\"]>; readonly opening: string | null }",
+    example: kitExampleSource("roof-drain-and-scupper"),
+    topics: ["scupper", "overflow scupper", "downspout nozzle", "overflow nozzle", "conductor head", "parapet", "roof drainage", "secondary drainage", "storm"],
   },
   {
     name: "plumbing.markOpenEnd",
@@ -7499,7 +7569,7 @@ export default defineScript({
   },
   {
     name: "plumbing.waterReport",
-    summary: "Runs `plumbing.size_system`, `plumbing.pipe_system`, and `plumbing.pressure_report` on a domestic water system, returning WSFU, design GPM, available/allowable friction, critical fixture pressure, proposals, and findings.",
+    summary: "Runs `plumbing.size_system`, `plumbing.pipe_system`, and `plumbing.pressure_report` on a domestic water system, returning WSFU, design GPM, available/allowable friction, critical fixture pressure, proposals, and findings. A pressure report uses the flow test at design flow unless you specify pressure.supplyPsi.",
     signature: "waterReport(ctx: ScriptContext, systemRef: string, opts?: WaterReportOptions): WaterSystemReport",
     example: route(`    const lav = equipment.place(ctx, { level: "L1", type: "builtin:plumbing-lavatory@1", at: { x: units.ft(10), y: units.ft(4) }, mark: "L-1" });\n    const main = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(1), "copper"), system: { id: "dcw-1", kind: "domestic_cold_water", name: "Domestic Cold Water" }, height: units.ft(9), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }] });\n    routes.connectInto(ctx, { from: [{ elementId: lav.id, port: "cw" }], into: main.segment(1) });\n    plumbing.setSystemDesign(ctx, "dcw-1", { demandCurve: "ashrae_d", staticPressurePsi: 60, fixedLossesPsi: 12, minFixturePressurePsi: 15 });\n    const report = plumbing.waterReport(ctx, "dcw-1", { plumbingEdition: "2021" });\n    ctx.report("Water report", { totalWsfu: report.totalWsfu, designGpm: report.designGpm, availablePsi: report.availablePsi });`, '{ levels: true, calc: ["plumbing.size_system", "plumbing.pipe_system"] }'),
     topics: ["plumbing", "water report", "pressure loss", "pressure report", "wsfu", "hunter curve", "domestic water", "hydraulics"],
@@ -7520,10 +7590,10 @@ export default defineScript({
   },
   {
     name: "plumbing.outfallReport",
-    summary: "Audits every gravity drainage branch reaching one or all sewer outfalls (`plumbing.outfall_audit`): slope, invert clearance (IPC 712.1), per-branch fixture flood-level rim vs. manhole rim, and IPC 715.1 backwater valve protection (excluding vents and cleanout/VTR terminals).",
+    summary: "Audits every gravity drainage branch reaching one or all sewer outfalls (`plumbing.outfall_audit`): slope, invert clearance (IPC 712.1), per-branch fixture flood-level rim vs. manhole rim, and IPC 715.1 backwater valve protection (excluding vents and cleanout/VTR terminals). A missing outfall returns `ok: false` with a reason in `issues`. Omit the id or mark to check every outfall.",
     signature: "outfallReport(ctx: ScriptContext, outfallOrOpts?: string | OutfallReportOptions, opts?: OutfallReportOptions): OutfallReport",
-    example: route(`    const audit = plumbing.outfallReport(ctx);\n    ctx.report("Sewer outfall audit", { outfalls: audit.outfalls.length, branches: audit.totalBranches, findings: audit.findingCount });`, '{ levels: true, calc: ["plumbing.outfall_audit"] }'),
-    topics: ["plumbing", "outfall", "sewer", "backwater valve", "ipc 715", "ipc 712", "flood rim", "drainage", "manhole", "gravity"],
+    example: route(`    const audit = plumbing.outfallReport(ctx);\n    ctx.report("Sewer outfall audit", { ok: audit.ok, issues: audit.issues, outfalls: audit.outfalls.length, branches: audit.totalBranches, findings: audit.findingCount });`, '{ kinds: ["level", "part", "part_type", "run_segment", "run_fitting", "mep_system"], calc: ["plumbing.outfall_audit"] }'),
+    topics: ["plumbing", "outfall", "sewer", "sewer audit", "outfall report", "drainage audit", "backwater valve", "ipc 715", "ipc 712", "flood rim", "drainage", "manhole", "gravity"],
   },
   {
     name: "plumbing.requiredFixtures",
@@ -7591,10 +7661,10 @@ export default defineScript({
   },
   {
     name: "mechanical.airBalance",
-    summary: "Runs `mech.pressurization` (exhaust vs makeup/outdoor air balance for building, level, or zone) and optionally `mech.duct_system_pressure` (fan ESP & critical path) on a duct system. For one zone, pass scope: \"zone\" and zoneId. The raw calculation detail limits makeup heat to contributors in scope. See zone-air-balance. Without a connected fan, `pressure.requiredEspInWc` is null. See open-duct-pressure for estimated `pressure.totalPa` and warnings. With a connected fan, `pressure.requiredEspInWc` is duct friction and routed fittings plus every inline part and terminal that has a pressure drop entered; `pressure.criticalPath` lists each step (`kind`: duct, fitting or part) with what it adds in in. w.g., and `pressure.partsWithoutDrop` names the parts the total leaves out (also one warning in `pressure.issues`). Enter them with `mechanical.setPressureDrop` or `PartBuilder.airPressureDrop`. See duct-pressure-part-losses.",
+    summary: "Runs `mech.pressurization` (exhaust vs makeup/outdoor air balance for building, level, or zone) and optionally `mech.duct_system_pressure` (fan ESP & critical path) on a duct system. For one zone, pass scope: \"zone\" and zoneId. The raw calculation detail limits makeup heat to contributors in scope. See zone-air-balance. Without a connected fan, `pressure.requiredEspInWc` is null. A load point on either duct end counts its airflow and identifies the end of the path before a diffuser is placed. See open-duct-pressure for estimated `pressure.totalPa` and warnings. With a connected fan, `pressure.requiredEspInWc` is duct friction and routed fittings plus every inline part and terminal that has a pressure drop entered; `pressure.criticalPath` lists each step (`kind`: duct, fitting or part) with what it adds in in. w.g., and `pressure.partsWithoutDrop` names the parts the total leaves out (also one warning in `pressure.issues`). Enter them with `mechanical.setPressureDrop` or `PartBuilder.airPressureDrop`. See duct-pressure-part-losses.",
     signature: "airBalance(ctx: ScriptContext, spec?: AirBalanceSpec): AirBalanceResult",
     example: route(`    equipment.place(ctx, { level: "L1", type: "builtin:rtu-5-ton@2", at: { x: units.ft(10), y: units.ft(10) }, mark: "RTU-1" });\n    const bal = mechanical.airBalance(ctx, { scope: "model" });\n    ctx.report("Air balance", bal.building);`, '{ levels: true, calc: ["mech.pressurization"] }'),
-    topics: ["mechanical", "hvac", "air balance", "pressurization", "zone air balance", "makeup air", "makeup air load", "kitchen exhaust", "outdoor air", "exhaust", "fan esp", "static pressure", "external static pressure", "critical path", "duct pressure"],
+    topics: ["mechanical", "hvac", "air balance", "pressurization", "zone air balance", "makeup air", "makeup air load", "kitchen exhaust", "outdoor air", "exhaust", "fan esp", "static pressure", "external static pressure", "critical path", "duct pressure", "duct load point", "pressure to a future diffuser", "duct pressure at a load point"],
   },
   {
     name: "mechanical.setPressureDrop",
@@ -9034,7 +9104,7 @@ export default defineScript({
     signature: "renderStill(ctx: ScriptContext, spec?: RenderStillSpec): RenderJobInfo",
     example: layout(`    const entry = rendering.realisticView(ctx, { name: "Entry at dusk", eye: [units.ft(-30), units.ft(-40), units.ft(6)], target: [units.ft(20), units.ft(10), units.ft(8)] });\n    const still = rendering.renderStill(ctx, { view: entry, width: 1280, height: 720, samples: 32, timeOfDay: 16.5, dayOfYear: 355, exposure: 0.3, fileName: "entry-dusk.png" });\n    ctx.report("Still", still);`, "{ kinds: [\"view\"] }"),
     topics: ["rendering", "render", "still", "final render", "presentation render", "path tracing", "pathtracer", "path traced", "photorealistic", "image", "png", "picture", "hero shot", "time of day", "sun", "exposure", "download", "export image", "dusk", "night", "emissive", "glow", "lights", "pending"],
-    searchPhrases: ["render a still", "final quality render", "path traced still", "presentation render", "dusk render with lights", "long render pending"],
+    searchPhrases: ["render a still", "final quality render", "path traced still", "presentation render", "dusk render with lights", "long render pending", "glass refraction", "sun through windows"],
   },
   {
     name: "rendering.renderFlythrough",

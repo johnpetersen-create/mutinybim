@@ -11,6 +11,8 @@ import type { PlacedPart } from "./kit-building";
 import { onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { reviewEquipmentSupply } from "./kit-equipment-supply";
 export type { EquipmentSupplyReview, EquipmentSupplySpec } from "./kit-equipment-supply";
+import { placeConduitBox as placeConduitBoxImpl, type PlacedConduitBox, type PlaceConduitBoxSpec } from "./kit-run-parts";
+export type { PlacedConduitBox, PlaceConduitBoxSpec } from "./kit-run-parts";
 import { powerScenario } from "./kit-power-scenario";
 import { comparePowerVariants } from "./kit-power-variants";
 import { loadBasis } from "./kit-load-basis";
@@ -680,6 +682,16 @@ export const electrical = {
     return ctx.read<readonly BranchWireReview[]>("electrical.branch_wire_review");
   },
 
+  /**
+   * Puts a pull or junction box on a straight conduit already drawn. The run ends at one hub and carries on from
+   * the opposite one, so its bends count from zero again past the box (360° between pull points). The other two
+   * hubs are free to start runs from: conduit has no tee, and a run that splits, splits here. Refused where the
+   * box doesn't fit the piece, covers a branch, or has no hub the conduit's size. Box fill, angle pulls and
+   * support aren't checked.
+   */
+  placeConduitBox(ctx: ScriptContext, spec: PlaceConduitBoxSpec): PlacedConduitBox {
+    return placeConduitBoxImpl(ctx, spec);
+  },
   /** Override a single-set branch for voltage drop, keeping its breaker and material. */
   setBranchWire(ctx: ScriptContext, spec: { linkId: string; phaseSize: string; necEdition?: "2020" | "2023" }): BranchWireResult {
     assertKnownOptions(spec, BRANCH_WIRE_OPTIONS, "electrical.setBranchWire");

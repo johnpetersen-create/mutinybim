@@ -61,7 +61,7 @@ export class FramePace {
   }
 
   /** `steps`: how many steps down there are. It starts with the least, so the first pictures come soonest. */
-  constructor(private readonly steps: number) {
+  constructor(private readonly steps: number, private readonly compareWhenSlow = true) {
     this.now = steps;
   }
 
@@ -145,7 +145,7 @@ export class FramePace {
     this.trying = false;
     if (this.now >= this.steps) {
       this.quickMs = 0;
-      if (usual < this.richerMs * WORTH_IT) return false;
+      if (!this.compareWhenSlow || usual < this.richerMs * WORTH_IT) return false;
       // Nothing to compare with yet, or it is slower here than it was with more in the picture.
       this.slowMs += lookedMs;
       if (this.slowMs < COMPARE_AFTER_MS) return false;

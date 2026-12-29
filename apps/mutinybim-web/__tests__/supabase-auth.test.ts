@@ -15,6 +15,7 @@ import { createApp, type App } from "../src/app";
 import type { WebConfig } from "../src/config";
 import { openSupabaseStore } from "../src/db-supabase";
 import { openDb } from "../src/db";
+import { hostedOrganizations } from "../src/organizations";
 import { migrateSqliteToSupabase } from "../src/migrate-sqlite";
 import { seedTeamShare } from "../__fixtures__/team-share";
 import type { Fetch } from "../src/oauth";
@@ -423,6 +424,18 @@ test("a populated SQLite upgrade preserves confirmation across a restart and cle
   }
 });
 
+test("a rolling organization upgrade keeps existing hosted rosters readable without new powers", async () => {
+  const legacy = hostedOrganizations(async () => ({
+    groups: [{ id: "studio", name: "Studio", owner: "Alex", size: 2, role: "member", grant: "view" }],
+    members: [{ team: "studio", id: "peer", name: "Peer", role: "member", since: "2026-01-01" }],
+    owned: [], pending: [], inbox: [],
+  }));
+  const roster = await legacy.read("peer", undefined, true);
+  expect(roster.groups[0]?.delegation).toBeUndefined();
+  expect(roster.members[0]?.rights).toEqual([]);
+  expect(roster.delegated).toEqual([]);
+});
+
 test("migrateSqliteToSupabase copies records and remaps foreign keys when a confirmed email already exists in Postgres", async () => {
   const sqlitePath = path.join(dataDir, "accounts.sqlite");
   const sqlite = openDb(sqlitePath);
@@ -436,6 +449,11 @@ test("migrateSqliteToSupabase copies records and remaps foreign keys when a conf
   await sqlite.createModel({ id: "mdl-1", ownerId: legacyUser.id, name: "Studio" });
   const peer = await sqlite.createUser({ id: "peer", email: "peer@example.test", displayName: "Peer", passwordHash: null });
   seedTeamShare(sqlitePath, { id: "old-team", name: "Studio team", ownerId: legacyUser.id, memberId: peer.id, modelId: "mdl-1", role: "edit" });
+  const member = (await sqlite.organizations.read(legacyUser.id, undefined, true)).members.find((m) => m.id === peer.id)!;
+  expect(await sqlite.organizations.change(legacyUser.id, { action: "permissions", team: "old-team", person: peer.id,
+    since: member.since, previous: "member:", rights: ["share", "invite"] })).toBe(true);
+  expect(await sqlite.organizations.change(legacyUser.id, { action: "delegate", team: "old-team", model: "mdl-1",
+    previous: "edit", id: "delegation" })).toBe(true);
   await sqlite.share({ modelId: "mdl-1", userId: peer.id, role: "view", invitedBy: legacyUser.id });
   const offer = await sqlite.transfers.offer("offer-1", "mdl-1", legacyUser.id, peer.id, "edit");
   if (typeof offer === "string") throw new Error("Missing test offer");
@@ -487,6 +505,13 @@ test("migrateSqliteToSupabase copies records and remaps foreign keys when a conf
   ]);
   expect(posted.find((p) => p.path === "/rest/v1/team_shares")?.body).toEqual([
     expect.objectContaining({ model_id: "mdl-1", team_id: "old-team", role: "edit", shared_by: existingPgId }),
+  ]);
+  expect(posted.find((p) => p.path === "/rest/v1/organization_permissions")?.body).toEqual(expect.arrayContaining([
+    { team_id: "old-team", user_id: peer.id, permission: "share" },
+    { team_id: "old-team", user_id: peer.id, permission: "invite" },
+  ]));
+  expect(posted.find((p) => p.path === "/rest/v1/organization_delegations")?.body).toEqual([
+    { model_id: "mdl-1", team_id: "old-team", id: "delegation" },
   ]);
   expect(summary.tables.models).toBe(1);
   expect(summary.tables.model_creations).toBe(1);

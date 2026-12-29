@@ -33,7 +33,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { WebSocketServer } from "ws";
-import { asRevision, branchModelId, buildSheetScene, buildSheetSceneFor, definitionTypes, demoSheetDefinition, documentIndex, elementValues, exampleRooftopUnit, executeCommand, isBranchId, isPartialApplySelection, parseBranchModelId, PICTURE_LIMITS, type Command, type DrawingItem, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
+import { asRevision, branchModelId, buildSheetScene, buildSheetSceneFor, definitionTypes, demoSheetDefinition, documentIndex, elementValues, exampleRooftopUnit, executeCommand, isBranchId, isPartialApplySelection, modelSetupOf, parseBranchModelId, PICTURE_LIMITS, pinnedPacks, resolveModelSetup, type Command, type DrawingItem, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
+import { missingAddOnsMessage, missingAddOnsPolicy } from "@permitzip/bim-kernel/packs";
 import { createDemoModel, createPlacedDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { captureSnapshot, issueFromSnapshot, renderSheetPdf } from "@permitzip/bim-sheets";
 import { eachInTurn, InMemoryBranchHost, kernelScheduleEvaluator, presenceSender, type SyncHub } from "@permitzip/bim-sync";
@@ -121,6 +122,13 @@ function firmPartsDemo(id: "firm-parts-a" | "firm-parts-b"): ModelState {
 // Opt-in add-ons (#447) the demo was started with: models that pin them can use them, and the Showcase seeds their sheets.
 const optInAddOns = await loadLocalOptInAddOns();
 if (optInAddOns.length) installOptInPacks(optInAddOns);
+const missingAddOnsMode = missingAddOnsPolicy(process.env);
+
+function missingAddOnsForModel(head: ModelState) {
+  const setup = modelSetupOf(head);
+  if (!setup.hasEntries) return pinnedPacks(head.settings.packs ?? [], optInAddOns).missing;
+  return resolveModelSetup(setup, optInAddOns).missing;
+}
 
 const startingModel =
   process.env.BIM_DEV_MODEL === "showcase"
@@ -186,11 +194,11 @@ if (process.env.BIM_DEV_MODEL === "showcase" && process.env.BIM_DEV_SHOWCASE_PRO
  * project model, or no id at all) gets Main, as this server always did; an
  * unknown branch gets null.
  */
-async function hubFor(modelId: string | null): Promise<SyncHub | null> {
-  if (modelId === null) return hub;
+async function servedFor(modelId: string | null): Promise<{ readonly hub: SyncHub; readonly sequencer: typeof sequencer } | null> {
+  if (modelId === null) return { hub, sequencer };
   const served = await models.open(modelId);
-  if (served) return served.hub;
-  return parseBranchModelId(modelId) ? null : hub;
+  if (served) return served;
+  return parseBranchModelId(modelId) ? null : { hub, sequencer };
 }
 
 /** The model id a connection's first message asks for: undefined when it is not a hello, null when the hello names none. */
@@ -778,13 +786,24 @@ async function main() {
           conn.send(JSON.stringify({ type: "error", message: "Say hello first: this connection has not named a model yet." }));
           return;
         }
-        const target = await hubFor(modelId);
+        const target = await servedFor(modelId);
         if (!target) {
           console.error("[bim-devserver] a connection asked for a branch this server doesn't have", { id: conn.id, modelId });
           conn.send(JSON.stringify({ type: "denied", reason: "This branch isn't on the local dev server (it keeps branches only until it restarts). Switch back to Main." }));
           return;
         }
-        joined = target;
+        if (missingAddOnsMode === "refuse") {
+          const head = await target.sequencer.head();
+          const missing = missingAddOnsForModel(head);
+          if (missing.length > 0) {
+            const reason = missingAddOnsMessage(missing);
+            console.error("[bim-devserver] refused model with missing add-ons", { id: conn.id, modelId, missing });
+            conn.send(JSON.stringify({ type: "denied", reason }));
+            socket.close(4003, "denied");
+            return;
+          }
+        }
+        joined = target.hub;
         joined.join(conn);
       }
       await joined.handle(conn, raw);

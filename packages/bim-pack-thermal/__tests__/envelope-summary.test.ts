@@ -109,7 +109,9 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     // The terrazzo ground slab declares architecture.floor_terrazzo_on_concrete: its layers plus the authored R-1.76 residual.
     expect(constructions["Const_LayerSet_architecture.floor_terrazzo_on_concrete_R1_76"]).toBeDefined();
     expect(constructions["Const_Window_U1_98_S0_34"]).toBeDefined();
-    expect(constructions["Const_Door_R0_169"]).toBeDefined();
+    // D101 and D107 carry an SHGC. D105 has a U-factor only.
+    const openings = Object.values(doc["FenestrationSurface:Detailed"] ?? {});
+    expect(openings).toContainEqual(expect.objectContaining({ surface_type: "GlassDoor", construction_name: "Const_Window_U2_95_S0_34" }));
     expect(constructions["Const_Door_R0_335"]).toBeDefined();
 
     // Per-space infiltration ACH must be emitted as ZoneInfiltration:DesignFlowRate

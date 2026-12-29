@@ -48,7 +48,7 @@ import { approveAuthorize, checkAuthorize, errorRedirect, verifyAccessToken, typ
 import { createAssistantTools, type AttachModel, type ModelEndpoint } from "./assistant-tools";
 import { localScriptHost, meetingRelayAnswer, type OAuthProviderConfig, type WebConfig } from "./config";
 import { DEFAULT_RUNNER_DIR, localScripts, ScriptSandbox, scriptMachineIssue, scriptMachineScripts, scriptsOff, sealedScripts, type HostedScripts } from "./script-sandbox";
-import { isColorScheme, isMainReviewMarker, openDb, type Db, type ModelAccess, type ModelRow, type ShareRole, type UserRow } from "./db";
+import { isColorScheme, isMainReviewMarker, openDb, type Db, type ModelAccess, type ModelRow, type UserRow } from "./db";
 import { withoutInternalNotesOnWire } from "./internal-note-wire";
 import { NotePublication } from "./note-publication";
 import { openSupabaseStore } from "./db-supabase";
@@ -77,6 +77,7 @@ import { approvalPlanMode } from "./approval-plan-view";
 import { approvalPlanEvidence, approvalStanding, outdatedWords, type ApprovalPlanEvidence, type ApprovalStanding } from "./approval-plan";
 import type { LargeModelFile } from "./model-file-size";
 import { organizationsPage, hostedApprovalUnavailablePage, hostedApprovalPage, approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, filesPage, forgotPage, forkPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, notePublicationPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedSwitch, type MeetRow, meetPage } from "./pages";
+import { permissions } from "./organization-permissions";
 import type { Audience, OrganizationChange } from "./organizations";
 import { modelsPage, type LinkedModelsView } from "./my-models";
 import { openingSheet, openHref } from "./model-opening";
@@ -520,7 +521,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
   const resetMailLimit = new Throttle(3, 60 * 60_000);
   // The same for confirmation emails, which a signed-in person asks for about their own address.
   const confirmMailLimit = new Throttle(3, 60 * 60_000);
-  // Invitations: a cap per owner on making them, and per invited address on emailing them.
+  // Invitations: a cap per sender on making them, and per invited address on emailing them.
   const inviteLimit = new Throttle(30, 60 * 60_000);
   const inviteMailLimit = new Throttle(3, 60 * 60_000);
   const afterReply = new Set<Promise<void>>();
@@ -847,7 +848,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     return revision;
   }
 
-  /** Renaming, deleting and sharing are the owner's alone. */
+  /** Renaming, deleting and managing existing access are the owner's alone. */
   const ownModel = async (user: UserRow, modelId: string): Promise<ModelRow> => {
     const found = await reachableModel(user, modelId);
     if (found.access !== "owner") throw new Refusal(403, `Only the owner can do that. You can ${found.access === "edit" ? "edit" : "view"} “${found.model.name}”.`);
@@ -1047,8 +1048,9 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     }
   }
 
-  /** The owner's Share page: personal shares, open invitations and any ownership offer. */
-  async function shareView(user: UserRow, model: ModelRow, options: { email?: string; flash?: Flash; link?: { readonly email: string; readonly url: string } } = {}): Promise<string> {
+  /** Only the owner can see the roster, pending invitations and ownership offer. */
+  async function shareView(user: UserRow, model: ModelRow, options: { email?: string; flash?: Flash; link?: { readonly email: string; readonly url: string } } = {}, access?: ModelAccess): Promise<string> {
+    if (model.owner_id !== user.id) return sharePage(config, user, model, [], { ...options, access, mail: mailer !== null });
     const [shares, offer, invitations, directory] = await Promise.all([
       db.sharesOf(model.id), db.transfers.outgoing(model.id), db.invitations.outgoing(model.id, user.id), db.organizations.read(user.id, model.id),
     ]);
@@ -1982,15 +1984,27 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           change = { action, team, invitations: emails.map((email) => ({ id: randomUUID(), email })) };
         } else if (action === "accept" || action === "decline" || action === "cancel") {
           change = { action, id };
-        } else if (action === "remove" || action === "promote" || action === "demote") {
+        } else if (action === "manageShare") {
+          const model = form.get("model");
+          const grant = form.get("grant");
+          const previous = form.get("previous");
+          if (!model || !team || !id || (grant !== "view" && grant !== "edit" && grant !== "remove") ||
+              (previous !== "view" && previous !== "edit")) throw new Refusal(400, "Check the model and access level.");
+          change = { action, team, model, id, grant: grant === "remove" ? null : grant, previous };
+        } else if (action === "permissions" || action === "remove" || action === "promote" || action === "demote") {
           const person = form.get("person") ?? "";
           const since = form.get("since") ?? "";
           if (!person || !Number.isFinite(Date.parse(since))) throw new Refusal(400, "Reload the organization and try again.");
-          change = { action, team, person, since };
+          if (action === "permissions") {
+            const rights = permissions.safeParse(form.getAll("permission"));
+            if (!rights.success) throw new Refusal(400, "Choose valid organization permissions.");
+            change = { action, team, person, since, previous: form.get("previous") ?? "", rights: rights.data };
+          } else change = { action, team, person, since };
         } else throw new Refusal(400, "Choose an organization action.");
         if (!await db.organizations.change(user.id, change)) {
-          throw new Refusal(409, "This invitation or membership is unavailable. Check your confirmed email and reopen Organizations.");
+          throw new Refusal(409, "Access is unavailable or has changed. Check your confirmed email and reopen Organizations.");
         }
+        if (change.action === "manageShare") await refreshOrganizationAccess(undefined, change.model);
         if (change.action === "accept" || change.action === "remove") {
           await refreshOrganizationAccess(change.action === "remove" ? change.person : user.id);
         }
@@ -2017,6 +2031,15 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       const team = form.get("team") ?? "";
       const grant = form.get("grant");
       const previous = form.get("previous");
+      const action = form.get("action");
+      if (action === "delegate" || action === "revoke") {
+        const id = action === "delegate" ? randomUUID() : form.get("id");
+        if (!team || !id || (previous !== "view" && previous !== "edit")) throw new Refusal(400, "Check the current share.");
+        if (!await db.organizations.change(user.id, { action, model: model.id, team, id, previous })) {
+          throw new Refusal(409, "Could not change delegation. Reopen Share to check the current permissions.");
+        }
+        return redirect(res, `/models/${model.id}/share`);
+      }
       if (!team || (grant !== "view" && grant !== "edit" && grant !== "remove") ||
           (previous !== "view" && previous !== "edit" && previous !== "")) throw new Refusal(400, "Check the organization and access level.");
       const saved = await db.organizations.change(user.id, { action: "share", team, model: model.id,
@@ -2275,32 +2298,36 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     }
     const shareRoute = pathname.match(/^\/models\/([a-z0-9-]+)\/share$/);
     if (user && shareRoute?.[1]) {
-      const model = await ownModel(user, shareRoute[1]);
-      if (method === "GET") return html(res, 200, await shareView(user, model));
+      const { model, access } = await reachableModel(user, shareRoute[1]);
+      const renderShare = (options?: Parameters<typeof shareView>[2]) => shareView(user, model, options, access);
+      if (method === "GET") return html(res, 200, await renderShare());
       if (method === "POST") {
         if (!user.email_confirmed_at) {
-          return html(res, 403, await shareView(user, model, { flash: { kind: "error", text: "Confirm your email before sending invitations." } }));
+          return html(res, 403, await renderShare({ flash: { kind: "error", text: "Confirm your email before sending invitations." } }));
         }
         const form = await readForm(req);
         const email = normalizeInviteEmail(form.get("email") ?? "");
-        const role: ShareRole = form.get("role") === "view" ? "view" : "edit";
-        const fail = async (status: number, text: string) => html(res, status, await shareView(user, model, { email, flash: { kind: "error", text } }));
+        const roles = form.getAll("role");
+        const role = roles[0];
+        const fail = async (status: number, text: string) => html(res, status, await renderShare({ email, flash: { kind: "error", text } }));
+        if (roles.length !== 1 || (role !== "view" && role !== "edit")) return fail(400, "Choose View only or Edit.");
+        if (access === "view" && role !== "view") return fail(403, "You can only invite people to view this model.");
         if (email.length > 254 || !EMAIL_SHAPE.test(email)) return fail(400, "Enter one email address, like colleague@example.com.");
-        if (email === normalizeInviteEmail(user.email)) return fail(400, "That's your own address; you already own this model.");
+        if (email === normalizeInviteEmail(user.email)) return fail(400, "You already have access to this model.");
         if (!inviteLimit.allow(user.id)) return fail(429, "You've sent a lot of invitations this hour. Wait a while, then try again.");
         // Nothing here asks whether an account uses this address, so the reply is the same either way (#27).
         const id = randomUUID();
         const token = randomToken();
-        const saved = await db.invitations.create({ id, modelId: model.id, ownerId: user.id, email, role, tokenHash: digest(token),
+        const saved = await db.invitations.create({ id, modelId: model.id, inviterId: user.id, email, role, tokenHash: digest(token),
           expiresAt: new Date(Date.now() + INVITATION_DAYS * 86_400_000) });
-        if (!saved) throw new Refusal(404, NOT_YOURS);
-        console.log("[mutinybim-web] model invitation saved", { modelId: model.id, ownerId: user.id, invitationId: id, role });
+        if (!saved) return fail(409, "Could not send this invitation. Check your access or ask the owner to check pending invitations.");
+        console.log("[mutinybim-web] model invitation saved", { modelId: model.id, inviterId: user.id, invitationId: id, role });
         if (mailer) {
-          html(res, 200, await shareView(user, model, { flash: { kind: "ok", text: `Invitation saved. We're emailing a link to ${email}. Nothing is shared until they accept.` } }));
+          html(res, 200, await renderShare({ flash: { kind: "ok", text: `Invitation saved. We're emailing a link to ${email}. Nothing is shared until they accept.` } }));
           return afterReplying(() => mailInvitation(id, email, token, { inviter: user.display_name, model: model.name, role }));
         }
-        // With mail off the owner sends the link. It's shown this once; only its digest is kept.
-        return html(res, 200, await shareView(user, model, { flash: { kind: "ok", text: `Invitation saved for ${email}. Nothing is shared until they accept.` },
+        // With mail off the inviter sends the link. It's shown this once; only its digest is kept.
+        return html(res, 200, await renderShare({ flash: { kind: "ok", text: `Invitation saved for ${email}. Nothing is shared until they accept.` },
           link: { email, url: `${config.origin}/invitations/${token}` } }));
       }
     }

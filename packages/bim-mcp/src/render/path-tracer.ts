@@ -17,7 +17,7 @@
  *   (multiple importance sampling, power heuristic).
  * - Surfaces: Lambertian diffuse with the material's base color; metallic
  *   surfaces reflect a roughness-blurred mirror lobe; a see-through material
- *   (alpha below 1) lets light through without refraction.
+ *   with optical properties reflects and refracts at its interfaces.
  * - Several bounces of indirect light, Russian roulette after the second.
  * - Box-filtered anti-aliasing, ACES filmic tone mapping, sRGB output.
  *
@@ -42,6 +42,8 @@ export interface TraceMesh {
   readonly triMaterials: Uint16Array;
   /** Per material: linear r, g, b, alpha, metallic, roughness. */
   readonly materials: Float32Array;
+  /** Per material, index of refraction and transmission. Zero index uses legacy alpha. */
+  readonly optics?: Float32Array;
   /**
    * Per material: emitted radiance, linear r, g, b (the emissive colour times
    * its intensity; zero for a material that gives off no light). Absent: no
@@ -93,6 +95,20 @@ export interface TraceSettings {
   readonly seed: number;
 }
 
+/** Unpolarized Fresnel reflectance and Snell refraction for an air / solid interface.
+ * Returns the cosine in the transmitted medium, or -1 for total internal reflection. */
+export function transmittedCosine(cosine: number, ratio: number): number {
+  const squared = 1 - ratio * ratio * Math.max(0, 1 - cosine * cosine);
+  return squared <= 0 ? -1 : Math.sqrt(squared);
+}
+
+function reflectance(ci: number, ct: number, ratio: number): number {
+  if (ct < 0) return 1;
+  const s = (ratio * ci - ct) / (ratio * ci + ct);
+  const p = (ci - ratio * ct) / (ci + ratio * ct);
+  return (s * s + p * p) / 2;
+}
+
 /** A built bounding volume hierarchy over a mesh's triangles. */
 export interface TraceScene {
   readonly mesh: TraceMesh;
@@ -111,7 +127,7 @@ export interface TraceScene {
   readonly lights: TraceLights | null;
 }
 
-/** Glowing triangles, picked in proportion to their power (area times luminance). */
+/** Glowing triangles, grouped by position and weighted by power (area times luminance). */
 export interface TraceLights {
   /** Leaf-order triangle per light. */
   readonly tris: Uint32Array;
@@ -119,6 +135,8 @@ export interface TraceLights {
   readonly cdf: Float64Array;
   /** Total power: area (mm²) times luminance, summed. */
   readonly power: number;
+  /** Binary hierarchy of bounds, or null for small lists. */
+  readonly bounds: Float32Array | null;
 }
 
 const LEAF_SIZE = 4;
@@ -303,7 +321,7 @@ export function buildTraceScene(mesh: TraceMesh, options: { readonly shared?: bo
     triGeom[o + 6] = (pos[c] ?? NaN) - ax; triGeom[o + 7] = (pos[c + 1] ?? NaN) - ay; triGeom[o + 8] = (pos[c + 2] ?? NaN) - az;
   }
   const diagonalMm = triCount > 0 ? Math.hypot(sMaxX - sMinX, sMaxY - sMinY, sMaxZ - sMinZ) : 1;
-  return { mesh, nodeBounds, nodeData, nodeCount: triCount > 0 ? nodeCount : 0, triGeom, triOrder: order, diagonalMm, lights: buildLights(mesh, triGeom, order, options.shared === true) };
+  return { mesh, nodeBounds, nodeData, nodeCount: triCount > 0 ? nodeCount : 0, triGeom, triOrder: order, diagonalMm, lights: buildLights(mesh, triGeom, order, cMin, cMax, options.shared === true) };
 }
 
 /** Rec. 709 luminance of linear rgb. */
@@ -312,7 +330,7 @@ function luminance(r: number, g: number, b: number): number {
 }
 
 /** The glowing triangles in leaf order and their power distribution, or null when nothing glows. */
-function buildLights(mesh: TraceMesh, triGeom: Float32Array, order: Uint32Array, shared: boolean): TraceLights | null {
+function buildLights(mesh: TraceMesh, triGeom: Float32Array, order: Uint32Array, cMin: Float32Array, cMax: Float32Array, shared: boolean): TraceLights | null {
   const emission = mesh.emission;
   if (!emission) return null;
   const tris: number[] = [];
@@ -344,13 +362,105 @@ function buildLights(mesh: TraceMesh, triGeom: Float32Array, order: Uint32Array,
   }
   for (let i = 0; i < n; i += 1) cdf[i] = (cdf[i] ?? NaN) / total;
   cdf[n - 1] = 1;
-  return { tris: t, cdf, power: total };
+  return { tris: t, cdf, power: total, bounds: lightBounds(t, order, cMin, cMax, shared) };
+}
+
+/** Full binary tree over contiguous BVH-ordered lights. Each subtree owns a
+ * CDF interval, so a sampled path and the reverse path of a bounce hit both
+ * cost O(log n). At most 96 KiB, shared across workers. */
+function lightBounds(tris: Uint32Array, order: Uint32Array, cMin: Float32Array, cMax: Float32Array, shared: boolean): Float32Array | null {
+  if (tris.length <= 8) return null;
+  const leaves = 1 << Math.min(11, 31 - Math.clz32(tris.length));
+  const bounds = shared ? sharedFloat32(leaves * 12) : new Float32Array(leaves * 12);
+  function build(node: number, lo: number, hi: number): void {
+    const at = node * 6;
+    if (node < leaves) {
+      const mid = (lo + hi) >>> 1;
+      build(2 * node, lo, mid);
+      build(2 * node + 1, mid, hi);
+      for (let k = 0; k < 3; k += 1) {
+        const j = at * 2 + k;
+        bounds[at + k] = Math.min(bounds[j] ?? NaN, bounds[j + 6] ?? NaN);
+        bounds[at + k + 3] = Math.max(bounds[j + 3] ?? NaN, bounds[j + 9] ?? NaN);
+      }
+      return;
+    }
+    for (let k = 0; k < 3; k += 1) {
+      let min = Infinity, max = -Infinity;
+      for (let i = lo; i < hi; i += 1) {
+        const j = (order[tris[i] ?? NaN] ?? NaN) * 3 + k;
+        min = Math.min(min, cMin[j] ?? NaN);
+        max = Math.max(max, cMax[j] ?? NaN);
+      }
+      bounds[at + k] = min;
+      bounds[at + k + 3] = max;
+    }
+  }
+  build(1, 0, tris.length);
+  return bounds;
+}
+
+function lightDistance2(b: Float32Array, j: number, x: number, y: number, z: number): number {
+  const dx = Math.max(0, (b[j] ?? NaN) - x, x - (b[j + 3] ?? NaN));
+  const dy = Math.max(0, (b[j + 1] ?? NaN) - y, y - (b[j + 4] ?? NaN));
+  const dz = Math.max(0, (b[j + 2] ?? NaN) - z, z - (b[j + 5] ?? NaN));
+  return 1 + dx * dx + dy * dy + dz * dz;
+}
+
+/** Draw with u, or follow an already-hit triangle, using the very same
+ * conditional CDF. Return its density relative to pure power sampling.
+ * Keeping 1/16 global power bounds the cost of a poor distance estimate. */
+function spatialLight(lights: TraceLights, x: number, y: number, z: number, u: number, hit: number, pick: { index: number; cache: Float64Array }): number {
+  const { bounds, cdf, tris } = lights;
+  if (!bounds) {
+    if (hit < 0) pick.index = pickLight(cdf, u);
+    return 1;
+  }
+  // Repeated samples in the same 128 mm cell lazily share split points.
+  // A cache miss costs one distance pair per split, never a scan of the lamps.
+  const cx = Math.floor(x / 128) * 128 + 64;
+  const cy = Math.floor(y / 128) * 128 + 64;
+  const cz = Math.floor(z / 128) * 128 + 64;
+  const cache = pick.cache;
+  let lo = 0, hi = tris.length, node = 1;
+  let start = 0, end = 1, from = 0, to = 1;
+  while (node * 12 < bounds.length) {
+    const mid = (lo + hi) >>> 1;
+    const cut = cdf[mid - 1] ?? NaN;
+    if (cut <= start || cut >= end) break;
+    const j = node * 4;
+    let split = cache[j + 3] ?? NaN;
+    if (cache[j] !== cx || cache[j + 1] !== cy || cache[j + 2] !== cz) {
+      const left = (cut - start) / lightDistance2(bounds, node * 12, cx, cy, cz);
+      const right = (end - cut) / lightDistance2(bounds, node * 12 + 6, cx, cy, cz);
+      const spatial = (to - from) - (end - start) / 16;
+      split = from + (cut - start) / 16 + spatial * left / (left + right);
+      cache[j] = cx;
+      cache[j + 1] = cy;
+      cache[j + 2] = cz;
+      cache[j + 3] = split;
+    }
+    // Fall back to this interval’s power distribution if one side rounds away.
+    if (!(split > from && split < to)) break;
+    if (hit < 0 ? u < split : hit < (tris[mid] ?? NaN)) {
+      hi = mid;
+      end = cut;
+      to = split;
+      node *= 2;
+    } else {
+      lo = mid;
+      start = cut;
+      from = split;
+      node = node * 2 + 1;
+    }
+  }
+  const scale = (to - from) / (end - start);
+  if (hit < 0) pick.index = pickLight(cdf, start + (u - from) / scale, lo, hi - 1);
+  return scale;
 }
 
 /** The light whose share of the power holds `u` in [0, 1): a binary search of the running sum. */
-function pickLight(cdf: Float64Array, u: number): number {
-  let lo = 0;
-  let hi = cdf.length - 1;
+function pickLight(cdf: Float64Array, u: number, lo = 0, hi = cdf.length - 1): number {
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
     if ((cdf[mid] ?? NaN) > u) hi = mid;
@@ -571,6 +681,7 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
   const sunOn = lighting.sunIrradiance[0] + lighting.sunIrradiance[1] + lighting.sunIrradiance[2] > 0 && sdz > -0.05;
   const sunTan = Math.tan(lighting.sunAngularRadius);
   const mats = scene.mesh.materials;
+  const optics = scene.mesh.optics;
   const triMat = scene.mesh.triMaterials;
   const nrm = scene.mesh.normals;
   const idx = scene.mesh.indices;
@@ -580,6 +691,7 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
   const invPi = 1 / Math.PI;
   const emission = scene.mesh.emission;
   const lights = scene.lights;
+  const pick = { index: 0, cache: new Float64Array(lights?.bounds ? lights.bounds.length / 3 : 0) };
   let rowsDone = 0;
 
   for (let py = Math.max(0, Math.floor(rows.start ?? 0)); py < H; py += rowStep) {
@@ -625,7 +737,9 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
           const ar = mats[m] ?? NaN, ag = mats[m + 1] ?? NaN, ab = mats[m + 2] ?? NaN, alpha = mats[m + 3] ?? NaN, metal = mats[m + 4] ?? NaN, rough = mats[m + 5] ?? NaN;
           const hx = ox + dx * hitT, hy = oy + dy * hitT, hz = oz + dz * hitT;
           // See-through: continue straight on, tinted, with probability 1 - alpha.
-          if (alpha < 0.999 && rand() > alpha && passes < 8) {
+          const ior = optics?.[material * 2] ?? 0;
+          const transmission = optics?.[material * 2 + 1] ?? 0;
+          if (!ior && alpha < 0.999 && rand() > alpha && passes < 8) {
             passes += 1;
             const tint = 0.85;
             tr *= tint * (0.5 + 0.5 * ar); tg *= tint * (0.5 + 0.5 * ag); tb *= tint * (0.5 + 0.5 * ab);
@@ -643,7 +757,25 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
           let gz = e1x * e2y - e1y * e2x;
           const gl = Math.hypot(gx, gy, gz) || 1;
           gx /= gl; gy /= gl; gz /= gl;
-          if (gx * dx + gy * dy + gz * dz > 0) { gx = -gx; gy = -gy; gz = -gz; }
+          const leaving = gx * dx + gy * dy + gz * dz > 0;
+          if (leaving) { gx = -gx; gy = -gy; gz = -gz; }
+          // Modelled solids have two interfaces. Share the absorption across both.
+          if (ior > 0 && transmission > 0 && passes < 8) {
+            const ratio = leaving ? ior : 1 / ior;
+            const ci = Math.min(1, -(gx * dx + gy * dy + gz * dz));
+            const ct = transmittedCosine(ci, ratio);
+            const reflect = rand() < reflectance(ci, ct, ratio);
+            const k = reflect ? 2 * ci : ratio * ci - ct;
+            const scale = reflect ? 1 : ratio;
+            dx = dx * scale + gx * k; dy = dy * scale + gy * k; dz = dz * scale + gz * k;
+            if (!reflect) {
+              tr *= Math.sqrt(transmission * ar); tg *= Math.sqrt(transmission * ag); tb *= Math.sqrt(transmission * ab);
+            }
+            passes += 1;
+            ox = hx + dx * eps; oy = hy + dy * eps; oz = hz + dz * eps;
+            bouncePdf = 0;
+            continue;
+          }
           const ia = (idx[tri * 3] ?? NaN) * 3, ib = (idx[tri * 3 + 1] ?? NaN) * 3, ic = (idx[tri * 3 + 2] ?? NaN) * 3;
           const w = 1 - hitU - hitV;
           let nx = (nrm[ia] ?? NaN) * w + (nrm[ib] ?? NaN) * hitU + (nrm[ic] ?? NaN) * hitV;
@@ -662,7 +794,8 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
               let mis = 1;
               if (bouncePdf > 0 && lights) {
                 const cosL = -(gx * dx + gy * dy + gz * dz);
-                const lightPdf = cosL > 1e-6 ? (luminance(er, eg, eb) / lights.power) * hitT * hitT / cosL : 0;
+                const scale = spatialLight(lights, ox, oy, oz, 0, leaf, pick);
+                const lightPdf = cosL > 1e-6 ? scale * (luminance(er, eg, eb) / lights.power) * hitT * hitT / cosL : 0;
                 mis = (bouncePdf * bouncePdf) / (bouncePdf * bouncePdf + lightPdf * lightPdf);
               }
               lr += tr * er * mis; lg += tg * eg * mis; lb += tb * eb * mis;
@@ -680,22 +813,38 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
             lx /= ll; ly /= ll; lz /= ll;
             const cos = nx * lx + ny * ly + nz * lz;
             if (cos > 0 && gx * lx + gy * ly + gz * lz > 0) {
-              let blocked = false;
+              // Straight-line daylight approximation through flat panes. A shadow ray
+              // must still check for an opaque surface behind the last pane.
+              let sr = 1, sg = 1, sb = 1;
               if (clipToBox(box, px0, py0, pz0, lx, ly, lz, far)) {
-                blocked = intersect(scene, px0, py0, pz0, lx, ly, lz, Math.max(eps, clipLo), clipHi, true);
+                let near = Math.max(eps, clipLo);
+                for (let layer = 0; intersect(scene, px0, py0, pz0, lx, ly, lz, near, clipHi, false); layer++) {
+                  const id = triMat[order[hitTri] ?? NaN] ?? NaN;
+                  const offset = id * 6;
+                  const index = optics?.[id * 2] ?? 0;
+                  const through = index > 0 ? optics?.[id * 2 + 1] ?? 0 : 1 - (mats[offset + 3] ?? 1);
+                  if (through <= 0 || layer === 8) { sr = sg = sb = 0; break; }
+                  const red = mats[offset] ?? 0, green = mats[offset + 1] ?? 0, blue = mats[offset + 2] ?? 0;
+                  if (index > 0) {
+                    const weight = (1 - ((index - 1) / (index + 1)) ** 2) * Math.sqrt(through);
+                    sr *= weight * Math.sqrt(red); sg *= weight * Math.sqrt(green); sb *= weight * Math.sqrt(blue);
+                  } else {
+                    const weight = through * 0.85;
+                    sr *= weight * (0.5 + 0.5 * red); sg *= weight * (0.5 + 0.5 * green); sb *= weight * (0.5 + 0.5 * blue);
+                  }
+                  near = hitT + eps;
+                }
               }
-              if (!blocked) {
-                const k = cos * invPi;
-                lr += tr * ar * lighting.sunIrradiance[0] * k;
-                lg += tg * ag * lighting.sunIrradiance[1] * k;
-                lb += tb * ab * lighting.sunIrradiance[2] * k;
-              }
+              const k = cos * invPi;
+              lr += tr * ar * lighting.sunIrradiance[0] * k * sr;
+              lg += tg * ag * lighting.sunIrradiance[1] * k * sg;
+              lb += tb * ab * lighting.sunIrradiance[2] * k * sb;
             }
           }
-          // Next-event estimation toward one glowing triangle, picked by power, a point uniform on it.
+          // Next-event estimation toward one glowing triangle, picked by power and distance, a point uniform on it.
           if (!specular && lights && emission) {
-            const j = pickLight(lights.cdf, rand());
-            const lt = lights.tris[j] ?? NaN;
+            const scale = spatialLight(lights, px0, py0, pz0, rand(), -1, pick);
+            const lt = lights.tris[pick.index] ?? NaN;
             const r1 = rand(), r2 = rand();
             const su = Math.sqrt(r1);
             const bu = su * (1 - r2), bv = su * r2;
@@ -725,7 +874,7 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
                 if (!blocked) {
                   const e = (triMat[order[lt] ?? NaN] ?? NaN) * 3;
                   const er = emission[e] ?? NaN, eg = emission[e + 1] ?? NaN, eb = emission[e + 2] ?? NaN;
-                  const lightPdf = (luminance(er, eg, eb) / lights.power) * d2 / cosL;
+                  const lightPdf = scale * (luminance(er, eg, eb) / lights.power) * d2 / cosL;
                   // The bounce ray may find this light too unless the path ends here.
                   const bsdfPdf = depth < bounces ? cos * invPi : 0;
                   const mis = (lightPdf * lightPdf) / (lightPdf * lightPdf + bsdfPdf * bsdfPdf);

@@ -19,8 +19,8 @@ import {
   type SpaceAnalyticalBoundaries,
   type Vec2,
 } from "@permitzip/bim-kernel";
-import { DEFAULT_DESIGN_CONDITIONS, compileModelToEpJson, resolveSpaceInternalLoads } from "../epjson/compiler";
-import { glazedWallFenestration, storefrontFenestration } from "../epjson/glazed-wall";
+import { DEFAULT_DESIGN_CONDITIONS, DEFAULT_DOOR_U_SI, compileModelToEpJson, resolveSpaceInternalLoads } from "../epjson/compiler";
+import { glazedWallFenestration, storefrontFenestration, usableShgc } from "../epjson/glazed-wall";
 import { plenumGeometry } from "../epjson/return-plenum";
 import { personSensibleW } from "../gain-inputs";
 import { coolingDayGainHours, roomGainSchedulesByKind, type RoomGainSchedule } from "../gain-schedules";
@@ -80,7 +80,6 @@ const DEFAULT_U_SI: Readonly<Record<AnalyticalSurface["category"], number>> = {
 };
 const DEFAULT_WINDOW_U_SI = 2.27;
 const DEFAULT_WINDOW_SHGC = 0.38;
-const DEFAULT_DOOR_U_SI = 2.2;
 
 // ASHRAE Fundamentals clear-sky constants (A: W/m², B: optical depth, C: diffuse ratio) by month 1..12
 const ASHRAE_SOLAR_MONTH: ReadonlyArray<readonly [number, number, number, number]> = [
@@ -307,7 +306,7 @@ function subSurfaceUValueSi(sub: AnalyticalSubSurface): number {
 }
 
 function subSurfaceShgc(sub: AnalyticalSubSurface): number {
-  if (sub.openingType === "door") return 0;
+  if (sub.openingType === "door") return usableShgc(sub.shgc.parsedNumericSi) ?? 0;
   if (sub.shgc.parsedNumericSi !== undefined && sub.shgc.parsedNumericSi > 0 && sub.shgc.parsedNumericSi <= 1) {
     return sub.shgc.parsedNumericSi;
   }

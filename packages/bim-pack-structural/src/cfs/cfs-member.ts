@@ -257,7 +257,7 @@ function memberChecks(input: CfsMemberParsed): CfsMemberResult | { refused: stri
   } else if (axial < 0) {
     const tension: CfsStrength = input.netAreaIn2 === undefined
       ? { ok: false, clause: "D3", reason: "State the net area at the connection." }
-      : axialTension(shape, m, input.netAreaIn2);
+      : axialTension(shape, m, input.netAreaIn2, method);
     const ta = add("tension", "Axial tension", "lbf", -axial, tension);
     if (weak) checks.push({ key: "tension_bending", label: "Tension with bending both ways", status: "unsupported", demand: null, capacity: null, unit: "1", ratio: null, clause: "H1.1", how: "Not worked out here." });
     else if (ta !== null && ma !== null) {

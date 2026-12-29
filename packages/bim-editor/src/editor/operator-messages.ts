@@ -1,5 +1,6 @@
 import type { ConnectionStatus, SaveState } from '@permitzip/bim-sync'
 import type { CommandError } from '@permitzip/bim-kernel'
+import { MISSING_ADDONS_PREFIX } from '@permitzip/bim-kernel/packs'
 
 /** What a person sees when the model refuses an edit: what stopped it, in drawing terms, not element ids. */
 const MESSAGES: Record<CommandError['code'], string> = {
@@ -31,7 +32,7 @@ export function operatorMessage(code: CommandError['code']): string {
 // Editors never get it: their first opening creates the model.
 const NO_SUCH_MODEL = 'No such model'
 
-export type ConnectionProblemKind = 'loading' | 'waiting' | 'unreachable' | 'device_offline' | 'quiet' | 'signed_out' | 'sign_in_refused' | 'no_model' | 'no_access'
+export type ConnectionProblemKind = 'loading' | 'waiting' | 'unreachable' | 'device_offline' | 'quiet' | 'signed_out' | 'sign_in_refused' | 'no_model' | 'no_access' | 'missing_addons'
 
 /** Why live editing isn't connected, in words a person can act on. */
 export interface ConnectionProblem {
@@ -62,6 +63,8 @@ export function connectionProblem(kind: ConnectionProblemKind, serverReason?: st
       return { kind, title: "Live editing isn't set up for this project yet", message: 'The linked models still show here. Live editing starts the first time someone who can edit this project opens it.', retryable: false }
     case 'no_access':
       return { kind, title: 'No access to edit this model', message: serverReason ? `The model server said: ${serverReason}` : 'Ask a project lead to give you access.', retryable: false }
+    case 'missing_addons':
+      return { kind, title: "Server missing model's add-ons", message: serverReason ?? "This model uses add-ons this server doesn't have. Ask whoever runs the server to add them.", retryable: false }
   }
 }
 
@@ -73,6 +76,7 @@ export function modelArriving(share: number): ConnectionProblem {
 /** Map the model server's refusal to a problem. */
 export function problemForDenied(reason: string): ConnectionProblem {
   if (reason === NO_SUCH_MODEL) return connectionProblem('no_model')
+  if (reason.startsWith(MISSING_ADDONS_PREFIX)) return connectionProblem('missing_addons', reason)
   if (/sign in/i.test(reason)) return connectionProblem('sign_in_refused', reason)
   return connectionProblem('no_access', reason)
 }
@@ -116,6 +120,7 @@ export function statusBadge(
 ): { label: string; tone: BadgeTone } {
   if (status === 'read_only') return { label: 'View only — live editing not connected', tone: 'muted' }
   if (problem?.kind === 'no_model') return { label: "View only — live editing isn't set up yet", tone: 'muted' }
+  if (problem?.kind === 'missing_addons') return { label: "Server missing model's add-ons", tone: 'warn' }
   if (status === 'denied' || (problem?.kind === 'no_access' && status !== 'live')) return { label: 'No access to edit this model', tone: 'warn' }
   // An open socket may still be receiving its first snapshot. Keep any unsaved-edit warning first.
   if ((status === 'connecting' || status === 'catching_up') && (problem?.kind === 'loading' || problem?.kind === 'waiting')) {

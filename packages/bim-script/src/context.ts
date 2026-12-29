@@ -978,6 +978,11 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         }
         findings = parsed.data;
       }
+      if (target === "csv") {
+        if (cleanScope.kind !== "view") throw new ScriptRunError('A CSV export is one schedule\'s rows: ctx.export({ target: "csv", scope: { kind: "view", viewId: "<schedule id>" } }).');
+        const v = working.elements[cleanScope.viewId];
+        if (v && (v.kind !== "view" || v.viewType !== "schedule")) throw new ScriptRunError(`A CSV export is written from a schedule view; ${cleanScope.viewId} is not one.`);
+      }
       if (target === "metrics-json" && scope.kind !== "model") throw new ScriptRunError("A metrics package export requires model scope.");
       if (target === "metrics-json" && request.metrics === undefined) {
         throw new ScriptRunError('A metrics package needs its metric set: ctx.export({ target: "metrics-json", scope: { kind: "model" }, metrics: { id, metrics } }).');

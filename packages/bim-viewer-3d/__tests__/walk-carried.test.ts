@@ -129,3 +129,18 @@ test("a part is carried as its 3D file draws it, held by its plain body, and giv
   expect(file.parent).toBeNull();
   expect(gone).not.toHaveBeenCalled();
 });
+
+test("spin is about the ball center and never tilts the next pickup", () => {
+  const { thing, lift } = carried([[[0, 0.125, 0], [0.25, 0.25, 0.25]]]);
+  lift();
+  const s = Math.SQRT1_2;
+  thing.put(7, 2, -8, undefined, [0, s, 0, s]);
+  const frame = thing.group;
+  const middle = frame.localToWorld(new THREE.Vector3(0, 0.125, 0));
+  expect(middle.distanceTo(new THREE.Vector3(7, 2.125, -8))).toBeLessThan(1e-6);
+  expect(thing.center.distanceTo(middle)).toBeLessThan(1e-6);
+  expect(frame.localToWorld(new THREE.Vector3(0, 0.25, 0)).x).toBeCloseTo(7.125);
+  lift();
+  thing.put(3, 1, 2, 0);
+  expect(frame.quaternion.angleTo(new THREE.Quaternion())).toBeCloseTo(0);
+});

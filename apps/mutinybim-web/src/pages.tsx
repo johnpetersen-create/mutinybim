@@ -840,23 +840,27 @@ export function organizationsPage(config: WebConfig, user: UserRow, directory: D
 }
 
 export interface ShareOptions {
+  readonly access?: ModelAccess;
   readonly groups?: Directory["groups"];
   readonly email?: string;
   readonly flash?: Flash;
   readonly offer?: Transfer | null;
   readonly invitations?: readonly Invitation[];
-  /** Whether this server emails invitations. Without mail, the owner copies each link. */
+  /** Whether this server emails invitations. Without mail, the inviter copies each link. */
   readonly mail?: boolean;
   /** A link to copy, shown once right after an invitation is saved with mail off. */
   readonly link?: { readonly email: string; readonly url: string };
 }
 
 export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, shares: readonly ShareRow[], options: ShareOptions = {}): string {
+  const owner = user.id === model.owner_id;
+  const canInviteEditors = owner || options.access === "edit";
+  const intro = owner ? "Share with an organization or invite people by email." : "Invite people by email. Only the owner can change or remove personal shares.";
   const invitations = options.invitations ?? [];
   const now = new Date().toISOString();
   return page(
     <>
-      <PageTitle lede={`Share with an organization or invite people by email. Individuals accept from their My models page, signed in with that address once it's confirmed, and then see the model there with your name. ${options.mail ? "This server emails each invitation." : "This server sends no email, so you send each invitation's link yourself."}`}>Share “{model.name}”</PageTitle>
+      <PageTitle lede={`${intro} Recipients accept on My models after confirming their email. Anyone with access can invite others up to their own access level. ${options.mail ? "This server emails each invitation." : "This server sends no email, so you send each invitation's link yourself."}`}>Share “{model.name}”</PageTitle>
       {options.link ? (
         <Card data-testid="invitation-link">
           <CardHeader>
@@ -873,6 +877,7 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
           </CardContent>
         </Card>
       ) : null}
+      {owner && <>
       {!model.is_template && <OrganizationShares groups={options.groups ?? []} model={model.id} confirmed={!!user.email_confirmed_at} />}
       <Card>
         <CardHeader>
@@ -942,11 +947,13 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
           </ul> : <p className="text-(--mutiny-muted)">No invitations waiting.</p>}
         </CardContent>
       </Card>
+      </>}
       <Card>
         <CardHeader>
           <CardTitle>Invite someone</CardTitle>
           <CardDescription>{user.email_confirmed_at
-            ? "“Can edit” lets them change the model, make branches and save versions. A personal “View only” share can coexist with edit access through a team."
+            ? !canInviteEditors ? "You can invite people to view this model."
+              : "“Can edit” lets them change the model, make branches and save versions. A personal “View only” share can coexist with edit access through a team."
             : options.mail
               ? "Send a confirmation link from Settings to confirm your address before inviting someone."
               : "This server sends no email. Ask whoever runs it to confirm your address, or link a sign-in provider in Settings before inviting someone."}</CardDescription>
@@ -958,8 +965,8 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
           </Field>
           <Field>
             <Label htmlFor="share-role">Can</Label>
-            <NativeSelect id="share-role" name="role" defaultValue="edit">
-              <option value="edit">Edit</option>
+            <NativeSelect id="share-role" name="role" defaultValue={canInviteEditors ? "edit" : "view"}>
+              {canInviteEditors && <option value="edit">Edit</option>}
               <option value="view">View only</option>
             </NativeSelect>
           </Field>
@@ -968,7 +975,7 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
           </Button>
         </form> : <CardContent><Button asChild><a href="/settings">Go to Settings</a></Button></CardContent>}
       </Card>
-      {options.offer ? (
+      {owner && (options.offer ? (
         <Card>
           <CardHeader>
             <CardTitle>Ownership offered to {options.offer.recipient_name}</CardTitle>
@@ -1001,7 +1008,7 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
             </ConfirmForm>
           </CardContent>
         </Card>
-      )}
+      ))}
       <div>
         <Button asChild variant="ghost">
           <a href="/models">← Back to my models</a>

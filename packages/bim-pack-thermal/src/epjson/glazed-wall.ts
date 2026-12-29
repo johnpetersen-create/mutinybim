@@ -18,6 +18,12 @@ export const GLAZED_WALL_DEFAULT_U_SI = 2.27;
 /** Default fixed-glazing SHGC, shared with the compiler's default window. */
 export const GLAZED_WALL_DEFAULT_SHGC = 0.38;
 
+/** EnergyPlus 26.1 WindowMaterial:SimpleGlazingSystem excludes both endpoints.
+ * Only an explicit rating in this range tells the thermal model a door transmits sun. */
+export function usableShgc(value: number | undefined): number | undefined {
+  return value !== undefined && value > 0 && value < 1 ? value : undefined;
+}
+
 const SHGC_KEYS = ["architecture.shgc", "shgc", "thermal.shgc"] as const;
 
 /** The glazing properties of a wall that is glass (`AnalyticalSurface.glazedWall`). */
@@ -94,9 +100,7 @@ export function glazedWallFenestration(model: Pick<ModelState, "elements">, surf
     shgc = fromMaterial.shgc;
     shgcSource = "material";
   }
-  // EnergyPlus SimpleGlazingSystem excludes both endpoints, even though
-  // the model can store a material rating of zero or one.
-  const invalidShgc = shgc !== undefined && !(shgc > 0 && shgc < 1) ? shgc : undefined;
+  const invalidShgc = usableShgc(shgc) === undefined ? shgc : undefined;
   const invalidVt = fromMaterial.vt !== undefined && !(fromMaterial.vt > 0 && fromMaterial.vt < 1) ? fromMaterial.vt : undefined;
   const finalShgc = invalidShgc === undefined && shgc !== undefined ? shgc : GLAZED_WALL_DEFAULT_SHGC;
   const vt = invalidVt === undefined && fromMaterial.vt !== undefined

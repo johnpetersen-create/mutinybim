@@ -189,3 +189,27 @@ it("agrees on printed and interactive size positions after a code moves", () => 
   expect(positions).toHaveLength(2);
   for (const at of positions) expect(hits.some((hit) => hit.at.x === at.x && hit.at.y === at.y)).toBe(true);
 });
+
+it("keeps automatic clearance on untouched repeats and breaks the line only for a printed move", () => {
+  const base = plan("domestic_cold_water");
+  const moved = (code: Record<string, number>) => read(apply(base, {
+    type: "set_view_properties", viewId: "v", props: { runLabelMoves: { "trunk-s1": { code } } },
+  }));
+  // Only the first repeat fits this crop. Moving another must not put the first back onto the tee.
+  const untouched = read(base);
+  expect(untouched.codes).toHaveLength(1);
+  expect(moved({ "1": 12 }).codes).toEqual(untouched.codes);
+  const blocked = moved({ "0": 1 });
+  expect(blocked.codes).toHaveLength(0);
+  expect(blocked.gaps).toHaveLength(0);
+  expect(blocked.lines).toHaveLength(1);
+  const clear = moved({ "0": 16 });
+  expect(clear.codes).toHaveLength(1);
+  expect(clear.gaps).toHaveLength(1);
+  expect(clear.lines).toHaveLength(2);
+  const label = clear.codes[0]!;
+  expect(Math.abs(label.at.y - clear.center.y)).toBeCloseTo(16);
+  const [from, to] = clear.gaps[0]!;
+  const y = clear.seg.start.y + ((from + to) / 2) * (clear.seg.end.y - clear.seg.start.y);
+  expect(modelToPaper(clear.frame, { x: 0, y }).y).toBeCloseTo(label.at.y);
+});
