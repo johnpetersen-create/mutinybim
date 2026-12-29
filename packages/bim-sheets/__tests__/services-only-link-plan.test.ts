@@ -266,6 +266,30 @@ describe("a large file", () => {
     expect(looked).toEqual(looked.map((_, i) => i * 8));
   });
 
+  it("reads only sampled ids from the reader and checks the linear placement limit before copying ids", () => {
+    const real = api.GetLineIDsWithType.bind(api);
+    let reads = 0;
+    let excess = false;
+    jest.spyOn(api, "GetLineIDsWithType").mockImplementation((model, type, inherited) => {
+      const ids = real(model, type, inherited);
+      return new Proxy(ids, { get: (list, key) => {
+        if (key === "size" && excess && type === WebIFC.IFCLINEARPLACEMENT) return () => 10_001;
+        if (key === "get") return (i: number) => { reads++; return excess ? 0 : list.get(i); };
+        const member: unknown = Reflect.get(list, key);
+        return typeof member === "function" ? (...args: unknown[]) => Reflect.apply(member, list, args) : member;
+      } });
+    });
+    const unit = { metres: 1, name: "METRE" };
+    open({ bodies: many("faceted", 500) }, (id) => {
+      expect(unitFrame(api, id, unit).derivation.samples).toBe(60);
+      expect(reads).toBe(60);
+      reads = 0;
+      excess = true;
+      expect(() => unitFrame(api, id, unit)).toThrow(/curve/);
+      expect(reads).toBe(0);
+    });
+  });
+
   it("reads each shape once, however many copies there are", () => {
     const lines = jest.spyOn(api, "GetLine");
     const geometries = jest.spyOn(api, "GetGeometry");

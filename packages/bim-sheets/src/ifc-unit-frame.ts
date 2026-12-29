@@ -146,11 +146,15 @@ export function unitFrame(api: IfcApi, modelId: number, unit: { readonly metres:
 }
 
 function followsCurves(api: IfcApi, modelId: number): boolean {
-  const placements = idsOf(api, modelId, WebIFC.IFCLINEARPLACEMENT);
   const next = (id: number | undefined, key: string) => (id === undefined ? undefined : refOf(field(line(api, modelId, id), key)));
-  return placements.length <= LINEAR_PLACEMENTS && placements.every((id) => {
-    const curve = next(next(next(id, "RelativePlacement"), "Location"), "BasisCurve");
-    return curve !== undefined && typeName(api, modelId, curve) === FOLLOWED_CURVE;
+  return withIds(api, modelId, WebIFC.IFCLINEARPLACEMENT, true, (ids) => {
+    const n = ids.size();
+    if (n > LINEAR_PLACEMENTS) return false;
+    for (let i = 0; i < n; i++) {
+      const curve = next(next(next(ids.get(i), "RelativePlacement"), "Location"), "BasisCurve");
+      if (curve === undefined || typeName(api, modelId, curve) !== FOLLOWED_CURVE) return false;
+    }
+    return true;
   });
 }
 
@@ -160,19 +164,17 @@ function sampleBodies(api: IfcApi, modelId: number, meshToIfcMetres: Mat4, unitM
   let unread = false;
   if (count(api, modelId, WebIFC.IFCPRODUCTDEFINITIONSHAPE) === 0) return { verdicts, unread };
   const bodies = new BodyReader(api, modelId);
-  const elements = new Set<number>();
-  // Building elements first: they leave out sites, spaces and ports, which are read only if no element gave a shape.
-  for (const type of [WebIFC.IFCELEMENT, WebIFC.IFCPRODUCT]) {
-    const ids = idsOf(api, modelId, type).filter((id) => !elements.has(id));
+  const sample = (ids: Pick<WebIFC.Vector<number>, "size" | "get">): void => {
     let read = 0;
     let entries = 0;
-    for (const id of spread(ids)) {
+    for (const entry of spread(ids.size())) {
       if (verdicts.length >= CHECKED_BODIES || (bodies.loaded >= LOADED_TRIANGLES && verdicts.length >= ENOUGH_BODIES)) break;
       if (read >= CHECKED_OBJECTS || entries >= CHECKED_ENTRIES) {
         unread = true;
         break;
       }
       entries++;
+      const id = ids.get(entry);
       if (NOT_SAMPLED.has(typeName(api, modelId, id))) continue;
       read++;
       const product = line(api, modelId, id);
@@ -189,9 +191,10 @@ function sampleBodies(api: IfcApi, modelId: number, meshToIfcMetres: Mat4, unitM
         verdicts.push(verdictOf(bodies, pg.item, world, multiply(meshToIfcMetres, pg.flat), parts));
       }
     }
-    if (verdicts.length > 0) break;
-    for (const id of ids) elements.add(id);
-  }
+  };
+  // Building elements first; consult other products only when no element gave a shape.
+  withIds(api, modelId, WebIFC.IFCELEMENT, true, sample);
+  if (verdicts.length === 0) withOtherProducts(api, modelId, sample);
   return { verdicts, unread };
 }
 
@@ -594,10 +597,47 @@ function withIds<T>(api: IfcApi, modelId: number, type: number, inherited: boole
 }
 
 const count = (api: IfcApi, modelId: number, type: number) => withIds(api, modelId, type, false, (ids) => ids.size());
-const idsOf = (api: IfcApi, modelId: number, type: number) => withIds(api, modelId, type, true, (ids) => Array.from({ length: ids.size() }, (_, i) => ids.get(i)));
+
+/** Read the other product classes in web-ifc's schema order. Excluding element
+ * classes here keeps even a site behind a million empty elements reachable
+ * without copying all the file's product ids into JS to subtract the elements. */
+function withOtherProducts(api: IfcApi, modelId: number, use: (ids: Pick<WebIFC.Vector<number>, "size" | "get">) => void): void {
+  const schema = api.GetModelSchema(modelId).toUpperCase();
+  const index = WebIFC.SchemaNames.findIndex((names) => names?.includes(schema));
+  const types = field(WebIFC.InheritanceDef, String(index));
+  const children = (type: number) => listOf(field(types, String(type))).filter((id): id is number => typeof id === "number");
+  const elements = new Set([WebIFC.IFCELEMENT, ...children(WebIFC.IFCELEMENT)]);
+  const products = children(WebIFC.IFCPRODUCT);
+  if (products.length === 0 || elements.size === 1) throw new IfcFrameError("no geometry", "No product classes for this IFC schema");
+  const lists: { ids: WebIFC.Vector<number>; end: number }[] = [];
+  try {
+    let size = 0;
+    for (const type of [WebIFC.IFCPRODUCT, ...products]) {
+      if (elements.has(type)) continue;
+      const ids = api.GetLineIDsWithType(modelId, type, false);
+      const part = { ids, end: size };
+      lists.push(part);
+      size += ids.size();
+      part.end = size;
+    }
+    use({
+      size: () => size,
+      get(i) {
+        let from = 0;
+        for (const { ids, end } of lists) {
+          if (i < end) return ids.get(i - from);
+          from = end;
+        }
+        throw new RangeError("Missing IFC product");
+      },
+    });
+  } finally {
+    for (const { ids } of lists) free(ids);
+  }
+}
 
 /** Evenly spread first: a file lists one kind after another, so its first objects are all alike. */
-function* spread(ids: readonly number[]): Generator<number> {
-  const step = Math.max(1, Math.floor(ids.length / CHECKED_BODIES));
-  for (let from = 0; from < step; from++) for (let i = from; i < ids.length; i += step) yield ids[i] ?? 0;
+function* spread(size: number): Generator<number> {
+  const step = Math.max(1, Math.floor(size / CHECKED_BODIES));
+  for (let from = 0; from < step; from++) for (let i = from; i < size; i += step) yield i;
 }
