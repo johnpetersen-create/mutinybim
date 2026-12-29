@@ -26,8 +26,8 @@ const view = "detail";
 type Row = readonly [name: string, call: (ctx: ScriptContext, spec: never) => unknown, spec: object, typo: string, meant: string];
 
 const DOCUMENTS: readonly Row[] = [
-  ["planView", documents.planView, { level: "L1", name: "Plan 2" }, "cutHieght", "cutHeight"],
-  ["ceilingView", documents.ceilingView, { level: "L1", name: "RCP", showFloorUnderlay: true }, "detialLevel", "detailLevel"],
+  ["planView", documents.planView, { level: "L1", name: "Plan 2", showClearanceOutlines: false }, "cutHieght", "cutHeight"],
+  ["ceilingView", documents.ceilingView, { level: "L1", name: "RCP", showFloorUnderlay: true, showClearanceOutlines: true }, "detialLevel", "detailLevel"],
   ["sectionView", documents.sectionView, { name: "Section", from, to }, "dpeth", "depth"],
   ["elevationView", documents.elevationView, { name: "Elevation", from, to }, "directon", "direction"],
   ["detailView", documents.detailView, { name: "Detail 2" }, "sclae", "scale"],
@@ -39,7 +39,7 @@ const DOCUMENTS: readonly Row[] = [
   ["setCalloutBoundary", (ctx, spec) => { documents.enlargedPlan(ctx, { parent: "plan", name: "Enlarged", calloutId: "bubble", ...crop }); documents.setCalloutBoundary(ctx, "bubble", spec); },
     { from: at(0, 0), to: at(8, 8) }, "syncViewCorp", "syncViewCrop"],
   ["setCrop", (ctx, spec) => documents.setCrop(ctx, "plan", spec), crop, "anotationCrop", "annotationCrop"],
-  ["viewTemplate", documents.viewTemplate, { name: "Template", locks: ["detail_level"], detailLevel: "fine" }, "viewTyeps", "viewTypes"],
+  ["viewTemplate", documents.viewTemplate, { name: "Template", locks: ["detail_level", "annotations"], detailLevel: "fine", showClearanceOutlines: false }, "viewTyeps", "viewTypes"],
   ["sheet", documents.sheet, { number: "A-102", name: "Second" }, "disicpline", "discipline"],
   ["setSheet", (ctx, spec) => documents.setSheet(ctx, "sheet", spec), { name: "Renamed" }, "sortOder", "sortOrder"],
   ["place", (ctx, title) => documents.place(ctx, "sheet", "plan", paper(200, 200), 96, title), { title: "none" }, "rulerLength", "ruleLength"],

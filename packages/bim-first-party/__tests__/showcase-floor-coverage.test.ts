@@ -10,7 +10,7 @@
 import { buildSheetSceneFor, sceneToSvg, sheetProof, type ModelState } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 import {
-  FLOOR_COVERAGE_SHEET, FLOOR_COVERAGE_SLAB, FLOOR_COVERAGE_SPACES, areaText, showcaseFloorCoverageRead,
+  FLOOR_CONTACT_BELOW, FLOOR_COVERAGE_SHEET, FLOOR_COVERAGE_SLAB, FLOOR_COVERAGE_SPACES, areaText, lengthPair, showcaseFloorContactRead, showcaseFloorCoverageRead,
 } from "../src/seed/showcase-floor-coverage";
 
 const FT = 304.8;
@@ -40,6 +40,27 @@ describe("Showcase G-468: room coverage on a slab with openings", () => {
     expect(read.coveredArea.value).toBeCloseTo(read.floorArea.value, 9);
     expect(read).toMatchObject({ unclaimed: { regionCount: 0 }, overlap: { regionCount: 0 } });
     expect(read.excluded).toEqual([expect.objectContaining({ roomId: "sp-204", code: "outside" })]);
+  });
+
+  it("reads the slab in contact mode: the Level 2 spaces stand on its top, the Level 1 space below is apart by its gap", () => {
+    const plan = showcaseFloorCoverageRead(model);
+    const contact = showcaseFloorContactRead(model);
+    if (plan.status !== "checked") throw new Error(plan.reason);
+    if (contact.status !== "checked") throw new Error(contact.reason);
+    expect(contact).toMatchObject({ mode: "horizontal_contact", checkedRoomIds: FLOOR_COVERAGE_SPACES.slice(0, 3) });
+    expect(contact.coveredArea.value).toBeCloseTo(plan.coveredArea.value, 9);
+    const below = contact.excluded.find((e) => e.roomId === FLOOR_CONTACT_BELOW);
+    expect(below).toMatchObject({ code: "vertical_separation" });
+    expect(below?.verticalGap?.value).toBeLessThan(-2);
+    // Plan mode only knew it was on another level.
+    expect(plan.excluded.find((e) => e.roomId === FLOOR_CONTACT_BELOW)).toBeUndefined();
+    const svg = print(model);
+    expect(svg).toContain(`Contact mode, adding ${FLOOR_CONTACT_BELOW} on Level 1 below:`);
+    // The sheet escapes the inch mark.
+    const onSheet = (text: string) => text.replaceAll('"', "&quot;");
+    expect(svg).toContain(onSheet(`Slab top: ${lengthPair(contact.contactElevation?.value ?? NaN)} above project zero.`));
+    expect(svg).toContain(onSheet(`${FLOOR_CONTACT_BELOW}: floor ${lengthPair(Math.abs(below?.verticalGap?.value ?? NaN))} below the slab top, not counted.`));
+    expect(lengthPair(3.658)).toBe(`3.658 m (12'-0")`);
   });
 
   it("prints the read's own figures", () => {

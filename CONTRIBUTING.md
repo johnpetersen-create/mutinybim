@@ -324,6 +324,10 @@ these rules.
 - **No copied text.** Do not paste code, tables or text from standards,
   manufacturer catalogs or other software unless its license allows it and
   you say where it came from. Write formulas and citations in your own words.
+  Record each copied code file with
+  `npm run licenses:copied -- --record <file> --source <id> --revision <commit> --upstream <path> --notice <file>`;
+  `COPIED_CODE.md` lists them and `npm run licenses` checks them. Ideas and
+  prior-art links need no entry.
 - **No client data.** Never commit a real project, client, address, drawing or
   model. Use synthetic buildings ("Sample Warehouse", `demo-site`). Exception:
   benchmarks under `benchmarks/` may use public-tender buildings under an open

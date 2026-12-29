@@ -265,11 +265,30 @@ export interface IfcExportReport<Schema extends string = typeof IFC_SCHEMA> {
    * failed are not in it.
    */
   readonly coverage: Readonly<Record<string, IfcClassCoverage>>;
+  /**
+   * What the writer did to building elements instead of writing them as the model has them, as it decided while
+   * writing each one, one entry per thing it did (an element can have two): written as a proxy, with a predefined type it adjusted, with a placeholder body, with no body, or
+   * with a modelled solid as triangles. Sorted by element id. An element whose writer failed is not in it.
+   */
+  readonly approximated: readonly IfcApproximation[];
   /** The GlobalId each exported model record got, by its id. */
   readonly globalIds: Readonly<Record<string, string>>;
   readonly recordEvidence?: ExportRecordEvidence;
   /** With `include4d`: what the work schedule in the file holds, and the stages and links it could not write in full. */
   readonly workSchedule?: IfcWorkScheduleReport;
+}
+
+/** What the writer did instead of writing the element as the model has it. */
+export type IfcApproximationKind = "proxy" | "predefined_type" | "placeholder_body" | "no_body" | "mesh";
+
+/** One element in `IfcExportReport.approximated`. */
+export interface IfcApproximation {
+  readonly elementId: string;
+  /** The IFC class it is written as ("IfcBuildingElementProxy"). */
+  readonly ifcClass: string;
+  readonly kind: IfcApproximationKind;
+  /** The writer's words, the same as its warning where it gives one. */
+  readonly why: string;
 }
 
 /** One IFC class in `IfcExportReport.coverage`. */
@@ -317,6 +336,21 @@ function writtenCoverage(g: StepGraph) {
     coverage: Object.fromEntries([...rows].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
     propertySets: properties.size, quantitySets: quantities.size,
   };
+}
+
+/** The elements the file holds, each approximation once, sorted by element id: only those written as a building element. */
+function approximatedOf(
+  approximations: ReadonlyMap<string, readonly { kind: IfcApproximationKind; why: string }[]>,
+  writtenClass: ReadonlyMap<string, string>,
+  globalIds: Readonly<Record<string, string>>,
+): IfcApproximation[] {
+  const out: IfcApproximation[] = [];
+  for (const id of [...approximations.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const ifcClass = writtenClass.get(id);
+    if (ifcClass === undefined || globalIds[id] === undefined) continue;
+    for (const a of approximations.get(id) ?? []) out.push({ elementId: id, ifcClass, kind: a.kind, why: a.why });
+  }
+  return out;
 }
 
 export interface IfcExportResult<Schema extends string = typeof IFC_SCHEMA> {
@@ -1053,6 +1087,20 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   const warnings: string[] = [];
   const missingProxyClasses = new Map<string, number>();
   const warn = (s: string) => warnings.push(s);
+  /** What each element's writer did instead of writing it as the model has it, decided as it writes (#2155). */
+  const approximations = new Map<string, { kind: IfcApproximationKind; why: string }[]>();
+  /** The IFC class each building element is written as, by its id. */
+  const writtenClass = new Map<string, string>();
+  const noteApproximation = (elementId: string, kind: IfcApproximationKind, why: string) => {
+    const list = approximations.get(elementId) ?? [];
+    if (!list.some((a) => a.kind === kind && a.why === why)) list.push({ kind, why });
+    approximations.set(elementId, list);
+  };
+  /** A warning that is also an approximation of one element: the same words in both. */
+  const approximate = (elementId: string, kind: IfcApproximationKind, why: string) => {
+    warn(why);
+    noteApproximation(elementId, kind, why);
+  };
   /**
    * The width axis a body is swept with, found by walking what the record joins. A neighbour a store holds in a shape
    * no command would write can make that walk throw: the record itself is sound, so its body is still written, turned
@@ -1641,6 +1689,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         : [str(guid), $, opt(name), $, opt(cls.objectType), placement ?? $, body ?? $, tag === null ? $ : str255(tag), ...tail];
     const ref = g.add(cls.entity.toUpperCase(), attrs);
     tally(cls.entity);
+    writtenClass.set(el.id, cls.entity);
     // An opening written as the hole itself is a feature element, not an element: it counts with the openings.
     if (cls.entity === "IfcOpeningElement") counts.openings++;
     else if (!isFeatureElementEntity(cls.entity)) counts.elements++;
@@ -1649,8 +1698,9 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       missingClass = el.classId;
       missingProxyClasses.set(el.classId, (missingProxyClasses.get(el.classId) ?? 0) + 1);
     }
-    if (cls.note && cls.entity === PROXY) warn(`${el.id}: written as ${PROXY} (${cls.note})`);
-    else if (cls.note) warn(`${el.id}: ${cls.note}`);
+    if (cls.note && cls.entity === PROXY) approximate(el.id, "proxy", `${el.id}: written as ${PROXY} (${cls.note})`);
+    else if (cls.note) approximate(el.id, "predefined_type", `${el.id}: ${cls.note}`);
+    else if (cls.entity === PROXY) noteApproximation(el.id, "proxy", missingClass ? `${el.id}: written as ${PROXY} because class "${missingClass}" is unavailable` : `${el.id}: written as ${PROXY}`);
     const p = { ref, guid, placement, body, missingClass };
     products.set(el.id, p);
     return p;
@@ -1869,8 +1919,11 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
               if (file && !fileMesh) throw new Error("Its mesh file has no body to write.");
               body = fileMesh ? geo.meshes([{ positions: mountedPositions(fileMesh.positions, el.mount), indices: fileMesh.indices }], true, true)
                 : geo.meshes(bodies.map((b) => ({ positions: mountedPositions(b.mesh.positions, el.mount), indices: b.mesh.indices })), true);
+              // A mesh file is triangles already; a modelled solid's curved faces become flat ones.
+              if (!body) approximate(el.id, "no_body", `${el.id}: its geometry has no triangles, so it has no body in the file`);
+              else if (!fileMesh) noteApproximation(el.id, "mesh", `${el.id}: its modelled solid is written as triangles`);
             } else if (!body) {
-              if (type.definition.model) warn(`${el.id}: the geometry engine isn't loaded, so its modeled body is written as its box`);
+              if (type.definition.model) approximate(el.id, "placeholder_body", `${el.id}: the geometry engine isn't loaded, so its modeled body is written as its box`);
               const solids = resolveGeometry(type.definition, el.values);
               // One upright prism or cylinder, placed as drawn, is written as itself; anything else as its box.
               const [only] = solids;
@@ -1893,13 +1946,17 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
                 // Its box as it stands: on its side or turned over, not as drawn.
                 const box = localBounds(mountedGeometry(solids, el.mount));
                 body = geo.box({ x: box.min[0], y: box.min[1], z: box.min[2] }, { x: box.max[0], y: box.max[1], z: box.max[2] });
+                // A single box is its own shape; anything else loses its form.
+                if (!type.definition.model && !(solids.length === 1 && only?.kind === "box")) noteApproximation(el.id, "placeholder_body", `${el.id}: its ${solids.length === 1 ? "solid is" : `${solids.length} solids are`} written as the box around ${solids.length === 1 ? "it" : "them"}`);
               }
             }
           } catch (err) {
             console.error("[bim-ifc] part geometry did not resolve; exported without a body", { partId: el.id, err });
-            warn(`${el.id}: its part geometry did not resolve, so it has no body in the file`);
+            approximate(el.id, "no_body", `${el.id}: its part geometry did not resolve, so it has no body in the file`);
           }
         }
+        // A part whose type is missing has nothing to draw: it is placed, but has no body in the file.
+        if (!type) approximate(el.id, "no_body", `${el.id}: its part type ${el.typeId} is not in the model, so it has no body in the file`);
         product = writeElement(el, cls, name, mark, placement, body);
         bag.set("MutinyBIM_Placement", { kind: "text", name: "State", value: "PLACED" });
       }
@@ -1912,7 +1969,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         t.members.push(product.ref);
         typeObjectSources.set(t.ref.ref, type.id);
         partValues(bag, type.definition, el.values, "instance");
-      } else warn(`${el.id}: its part type ${el.typeId} is not in the model`);
+      } else if (planned) warn(`${el.id}: its part type ${el.typeId} is not in the model`);
     } else if (el.kind === "wall") {
       const dx = el.end.x - el.start.x;
       const dy = el.end.y - el.start.y;
@@ -1993,6 +2050,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
           if (parts && (activePocket(el) || parts.some(p => p.look === "glazing"))) {
             body = geo.openingParts(parts, { ...el.position, z: wallBase + sill }, angle, materialIn(els, parts.find((p) => p.look === "glazing")?.materialId));
           }
+          if (!body && parts?.length) noteApproximation(el.id, "placeholder_body", `${el.id}: its opening parts are written as one box`);
           // Its frame fills the hole, so in one that reaches further past one end its middle is not the middle of its body.
           const cut = openingCutOf(el, els);
           if (body && cut.start !== cut.end) bag.set("MutinyBIM_Placement", { kind: "text", name: "Origin", value: "Centre" });
@@ -2133,8 +2191,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const trunk = el.host ? els[el.host.segmentId] : undefined;
       const trunkAlong = trunk?.kind === "run_segment" ? { x: trunk.end.x - trunk.start.x, y: trunk.end.y - trunk.start.y, z: trunk.end.z - trunk.start.z } : undefined;
       body ??= geo.legs(sized.map((port) => ({ start: { x: 0, y: 0, z: 0 }, end: { x: port.position.x - at.x, y: port.position.y - at.y, z: port.position.z - at.z }, section: bodySectionOf(port.size), across: widthAxisOf(el.id, () => fittingWidthAt(els, el, port, trunkAlong)) })));
-      if (!body) warn(unresolved ? `${el.id}: its fitting shape did not resolve and it has no ports with length, so it has no body in the file` : `${el.id}: its fitting has no library body and no ports with length, so it has no body in the file`);
-      else if (unresolved) warn(`${el.id}: its fitting shape did not resolve, so it is written as a leg to each port`);
+      if (!body) approximate(el.id, "no_body", unresolved ? `${el.id}: its fitting shape did not resolve and it has no ports with length, so it has no body in the file` : `${el.id}: its fitting has no library body and no ports with length, so it has no body in the file`);
+      else if (unresolved) approximate(el.id, "placeholder_body", `${el.id}: its fitting shape did not resolve, so it is written as a leg to each port`);
       product = writeElement(el, cls, stringField(el, "mark") ?? stringField(el, "label"), stringField(el, "mark"), placement, body);
       // Its make and settings, so they come back on import.
       putFittingMake(bag, el);
@@ -2147,7 +2205,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     } else if (el.kind === "ceiling") {
       // The board the 3D view draws: its outline, less its holes, from its underside up, as thick as it is. In its room when it has one.
       const placement = geo.placement(frame, geo.axis({ x: 0, y: 0, z: 0 }));
-      if (ceilingSlope(el)) warn(`${el.id}: a sloped ceiling is written flat at its stated height, so its body is only right where that height is measured`);
+      if (ceilingSlope(el)) approximate(el.id, "placeholder_body", `${el.id}: a sloped ceiling is written flat at its stated height, so its body is only right where that height is measured`);
       product = writeElement(el, cls, ceilingRole(el).label, null, placement, geo.prism(el.outline, el.heightMm, ceilingThicknessMm(el), Array.isArray(el.holes) ? el.holes : []));
       hostSpace = el.spaceId && spaceRefs.has(el.spaceId) ? el.spaceId : null;
     } else if (el.kind === "column") {
@@ -2244,7 +2302,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         bag.set("MutinyBIM_Placement", { kind: "text", name: "SectionSource", value: "AxisOnly" });
         if (size.widthMm !== undefined) bag.set("MutinyBIM_Placement", { kind: "number", name: "SectionWidth", value: size.widthMm, unit: "mm" });
         if (size.depthMm !== undefined) bag.set("MutinyBIM_Placement", { kind: "number", name: "SectionDepth", value: size.depthMm, unit: "mm" });
-        warn(`${el.id}: beam section is incomplete. Only the reference axis is written, without a solid or volume.`);
+        approximate(el.id, "no_body", `${el.id}: beam section is incomplete. Only the reference axis is written, without a solid or volume.`);
       }
       // A plain rectangle uses the exact same section frame as the kernel's clash and drawing bodies.
       const roll = p && !axisOnly && !stored && !classParts?.length
@@ -2364,8 +2422,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         } catch (err) {
           console.error("[bim-ifc] a kind's body did not resolve; exported without a body", { elementId: el.id, kind: el.kind, err });
         }
-        if (!body && line && !solidFace) warn(`${el.id}: no valid 3D path was available, so the record was written without a body. Check the path points and their elevations.`);
-        else if (!body) warn(`${el.id}: the model has no shape for this ${(kindRowOf(el.kind)?.label ?? el.kind).toLowerCase()}, so it has no body in the file. Open it in a 3D view: if it is missing there too, fix it in the model and export again`);
+        if (!body && line && !solidFace) approximate(el.id, "no_body", `${el.id}: no valid 3D path was available, so the record was written without a body. Check the path points and their elevations.`);
+        else if (!body) approximate(el.id, "no_body", `${el.id}: the model has no shape for this ${(kindRowOf(el.kind)?.label ?? el.kind).toLowerCase()}, so it has no body in the file. Open it in a 3D view: if it is missing there too, fix it in the model and export again`);
       } else if (el.kind === "component" && el.category === "footing" && el.size.x > 0 && el.size.y > 0) {
         // Use the same class body as sections and takeoff. Only the pad class
         // supplies a default depth. A fabricated depth becomes real concrete on re-import.
@@ -2391,7 +2449,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
             ? geo.prism(local, shape.z0 - offsetZ, shape.z1 - shape.z0)
             : geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: shape.z0 - offsetZ }, { x: el.size.x / 2, y: el.size.y / 2, z: shape.z1 - offsetZ });
         } else {
-          warn(`${el.id}: this footing has no block to export. Check its thickness and class. The file keeps the footing without a body.`);
+          approximate(el.id, "no_body", `${el.id}: this footing has no block to export. Check its thickness and class. The file keeps the footing without a body.`);
         }
       } else if (el.kind === "component" && el.category === "pedestal" && el.size.x > 0) {
         // The class body (its stated height up from its bottom), as sections and takeoff use it: a box in the pedestal's own
@@ -2403,7 +2461,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
             ? geo.sweep({ x: 0, y: 0, z: shape.z0 - offsetZ }, { x: 0, y: 0, z: shape.z1 - offsetZ }, { diameter: el.size.x })
             : geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: shape.z0 - offsetZ }, { x: el.size.x / 2, y: el.size.y / 2, z: shape.z1 - offsetZ });
         } else {
-          warn(`${el.id}: this pedestal has no height to export. Set its pedestal height. The file keeps the pedestal without a body.`);
+          approximate(el.id, "no_body", `${el.id}: this pedestal has no height to export. Set its pedestal height. The file keeps the pedestal without a body.`);
         }
       } else if (el.kind === "component" && cls.entity === "IfcReinforcingBar" && el.placement?.kind === "point") {
         // Straight bars are centered on local X. The occurrence placement already
@@ -2423,14 +2481,14 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         const parts = classSolidsOf(el, { elements: els, floorMm }, registry, "check");
         if (parts) {
           body = geo.classPrisms(parts, { ...p, z: p.z + offsetZ + floorMm }, rotation);
-          if (!body) warn(`${el.id}: its class has no complete set of upright prisms to export. The file keeps the component without a body.`);
+          if (!body) approximate(el.id, "no_body", `${el.id}: its class has no complete set of upright prisms to export. The file keeps the component without a body.`);
         } else if (el.category === "floor_finish" && el.placement?.kind === "point") {
           // Without a class solid, only the sample footprint is known. Its
           // placement carries the turn and elevation. Keep the face open.
           if ([el.size.x, el.size.y].every((span) => Number.isFinite(span) && span >= 0.01)) {
             const corners = rectCorners({ x: 0, y: 0 }, el.size);
             body = geo.mesh(corners.flatMap(({ x, y }) => [x, y, 0]), [0, 1, 2, 0, 2, 3], false);
-          } else warn(`${el.id}: its finish footprint has no usable dimensions. The file keeps the component without a body.`);
+          } else approximate(el.id, "no_body", `${el.id}: its finish footprint has no usable dimensions. The file keeps the component without a body.`);
         }
       }
       const mark = stringField(el, "mark") ?? (el.kind !== "load_point" && "values" in el && el.values && typeof el.values.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);
@@ -2612,6 +2670,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     if (guarded(el, writeBuildingElement)) continue;
     // Take back what its writer had registered: the product, its missing-class count, a type it made or joined.
     const product = products.get(el.id);
+    approximations.delete(el.id);
+    writtenClass.delete(el.id);
     if (product) {
       products.delete(el.id);
       const n = product.missingClass === null ? 0 : (missingProxyClasses.get(product.missingClass) ?? 0);
@@ -3483,7 +3543,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   };
   if (schema === IFC4_ARCHITECTURE_SCHEMA) assertIfc4ArchitectureGraph(model, g, warnings, guids.byRecord, header);
   const report: IfcExportReport<Schema> = {
-    schema, counts, byEntity, skipped, warnings, coverage, globalIds: guids.byRecord,
+    schema, counts, byEntity, skipped, warnings, coverage, approximated: approximatedOf(approximations, writtenClass, guids.byRecord), globalIds: guids.byRecord,
     ...(keptSetsOutOfProfile > 0 ? { notes: [`${keptSetsOutOfProfile === 1 ? "1 set" : `${keptSetsOutOfProfile} sets`} kept from imported IFC files left out: the IFC4 architecture profile writes the model's own fields only. Export IFC4X3_ADD2 to keep them.`] } : {}),
     ...(evidenceIds ? { recordEvidence: recordEvidence(model, evidenceIds, guids.byRecord, leftOut, records !== undefined) } : {}),
     ...(workSchedule ? { workSchedule } : {}),

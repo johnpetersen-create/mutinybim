@@ -79,6 +79,7 @@ import { gasPressurePair, partInventoryOf, requiredFixturesOf, densityLoads, noT
 import { assignDataHallMepStageCommands, showcaseDataHall } from "./showcase-data-hall";
 import { showcaseBillOfMaterials } from "./showcase-bill-of-materials";
 import { showcaseSubmittalCoverageRecords, showcaseSubmittalCoverageSheet } from "./showcase-submittal-coverage";
+import { showcaseSubmittalLinesSheet } from "./showcase-submittal-lines";
 import { showcaseLongLeadTimeline } from "./showcase-long-lead-timeline";
 import { showcaseAssetRegister } from "./showcase-asset-register";
 import { showcaseInspectionChecklist } from "./showcase-inspection-checklist";
@@ -566,6 +567,7 @@ import { zoningLimitNote } from "./showcase-zoning-limits";
 import { showcaseTrailerHitchSheet } from "./showcase-trailer-hitch";
 import { showcaseGroupedRowLocksSheet } from "./showcase-grouped-row-locks";
 import { showcaseCsvFillApply, showcaseCsvFillSetup } from "./showcase-csv-fill";
+import { showcaseCsvDryRunSheet } from "./showcase-csv-dry-run";
 /**
  * MutinyBIM flagship default showcase model:
  * **Two-Story Creative Office & Architecture Studio** (56'-0" × 28'-0", ~2,600 sq ft)
@@ -8651,6 +8653,8 @@ function buildShowcase(modelId: string): ModelState {
   // M-154: which data hall mechanical equipment has a submittal (#2303), beside SUB-26-01.
   m = runCmds(m, showcaseSubmittalCoverageRecords());
   m = runCmds(m, showcaseSubmittalCoverageSheet(m));
+  // M-156: SUB-26-01's bill lines against the selection and the catalog ratings (#2346).
+  m = runCmds(m, showcaseSubmittalLinesSheet(m));
   // E-154 (#2285): the long-lead types against the 4D stage that needs them, with order-by dates.
   m = runCmds(m, showcaseLongLeadTimeline(m));
 
@@ -10891,6 +10895,8 @@ function buildShowcase(modelId: string): ModelState {
   // G-467 (#2320): a supplier's CSV pasted into a schedule, matched by mark, with what each line did.
   m = runCmds(m, showcaseCsvFillSetup());
   m = runCmds(m, showcaseCsvFillApply(m));
+  // G-470 (#2320): a dry run of a follow-up CSV on the same markers, after the G-467 fill. It writes nothing.
+  m = runCmds(m, showcaseCsvDryRunSheet(m));
   // A-1125 (#2292): Level 1's rooms in a live daylight study, with the rooms it can't study and why.
   m = runCmds(m, showcaseDaylightStudySheet());
   m = runCmds(m, showcaseFpMinimum());

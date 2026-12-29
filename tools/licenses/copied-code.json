@@ -1,0 +1,603 @@
+{
+  "sources": {
+    "shadcn-ui": {
+      "project": "shadcn/ui",
+      "repository": "https://github.com/shadcn-ui/ui",
+      "license": "MIT"
+    }
+  },
+  "files": [
+    {
+      "path": "packages/bim-editor/demo/vendor/shadcn-tailwind.css",
+      "source": "shadcn-ui",
+      "revision": "shadcn@4.22.1",
+      "upstream": [
+        "dist/tailwind.css"
+      ],
+      "notice": "packages/bim-editor/demo/vendor/LICENSE-shadcn.md",
+      "sha384": "757d4154df66aa18bd2c72e18137a06d27d31551266e8ce80c5c3a016b07986e7d4c26c7b525a2666fe8da1035616ef2",
+      "changed": "A first line naming the source and its license added."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/accordion.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/accordion.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "84e8fe466b95c266f9057eba065fe1a96dd1e0a645772d694b6e0b8061abe50ad536f7294f5f6956b7bb9b8fd5cff53f",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/alert-dialog.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/alert-dialog.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "3b5b472c979db68b43036a22702509e857babfecaf5343d98810ab379721dc10991f687128aeeec43a0bb8791aadab7b",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/alert.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/alert.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "b74505fdf317b117768e91cb61d05e1eed74ddbcb59d4bf3cf897f57e4d1506955bf89a2c03b7538157c7786c563d882",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/avatar.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/avatar.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "0813937fa7bf5f1006ee0ca86b613ab03370a95b72ab5502ee4acb761c65e15cd002981c7d1c5b2acb39548be0eceefa",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/badge.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/badge.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "494697db303345fd2774f6ed0a201924eb1b8dc4495334959759eeba90bf58f2c2283a1311e66958459e52f2fd3e7c44",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/button-group.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/button-group.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "59a49af62c9b50389e87b1c0d7dcc2051ea1f547c6435c458313b15ce49a0ea79819f651ce5f58cd845737c0b8278fae",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/button.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/button.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "f271d0b33c4de0ca8b25c4693a422b010a849d54586a973977089baef55b324d6cf6e51239fdbf79587de11266121cf2",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/calendar.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/calendar.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "e4d9c1c03d4b96771e7ab2b21d10a15cfc969fd909f545b624da8bb30f68c0cf6abfa4d39ee63c67f5c021648a55b7f9",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/card.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/card.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "044a0a622c55cff2d335f70904ba71b8dbb008cb6fb1b5b81592ddfbef306d01472d32380b48679e8e4f58cb265fec06",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/chart.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/chart.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "d33c24ee9c96e49dbf65e1e53de8a641bdae54309b1045d12a8c9efd7bebffb62bbc3b3145a1b7865f010f5db0f1f45d",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/checkbox.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/checkbox.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "578c205ea8e1eba826237df4901be7af4c209d60773482a0ae3b810d3cf9033737256db1c62f5bb9a265dd2451c77adc",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/cn.ts",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/lib/utils.ts"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "dbe1d8ec0a5c60523c560187e0dd7992cf5064200d9036350218915c5dfd9430b88e06a745f1a51e6893900addb2e883",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/collapsible.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/collapsible.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "04b3a108b07eb62601ec230ce678fcff1ecd7f3da51737a5f16dafdecee829015cc2a8f966ab272e8efe853dae94df23",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/command.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/command.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "7b4ca3ec3dc769d1a1198db6ae424f49e73b7073060864b5f2ce365f11d1c0fcd4c0c4e3c5bede9fa185b052a6b6c421",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/context-menu.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/context-menu.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "2ee48cb2260acd6ea07cd98eb236716417f6460e68b7ecbb0846f7a81044fdcfd5a4fbf8da635bbb9994808d3594184f",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/dialog.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/dialog.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "e95932575c3edeb4eac719831665a420c6e2d472cb362acbdb04aa60fe0cf3943ed4c363c4948825c98b1a9e15da310e",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/dropdown-menu.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/dropdown-menu.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "a915ed81d13596ad62c42342e2aa6bead3f682093397a8a5296f0badc2dab9df629a8df17ccde8140cfe5b641075fb51",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/empty.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/empty.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "b669789d966baa931227c30cd88c1aace08653f455250ce9dea3faabf7443c0d5ba67885797eca19f02719b790f6f742",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/field.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/field.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "5ac5652b025d2201fd63e32d09d8d1c5bd03b246b3ef4651d8762effea9a75936740ca0e4238ae47a00a9675fde6dfe1",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/input-group.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/input-group.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "d680fc0783ea8ddeb55e48423111c03fd166feb39669c8c104ef69c2be90811b9c6673bf3f5fbd51512e509100559299",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/input.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/input.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "384fb23cdb5ebc205c629ce4720c9fb92c51b3ceff9b9cce93d2ad90e846e49b1a500922d114b79025928b60036d5ea3",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/item.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/item.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "9875cd35280b537fb4800afa1da08b44c86919ff2e89f0032a8b456168a951cd740cf499d74d0646d3830be4dc695dae",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/label.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/label.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "d7085e1e29ed9d1b4538050eaf86e38ddb9fe7a815236d0f07398b2582197694061ebc5a486a81b77e571a4c2f1f9ecc",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/popover.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/popover.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "a1928c513eb1fd1bc2f8b79f46242730430e3c15741989fb34afea0874682631ad8181712d14fe6d52578550fd2fa5be",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/progress.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/progress.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "bb33567d6bec598d7cfc5dcb8c0da95aee2c103ccfe44b15bcfb99f3e00caead0c36c27fd1d2a9c154c0b1d2e4f9e52e",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/radio-group.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/radio-group.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "97ba706f785d89e0353e9fa838b35a1ea40ec996d6e803791875d677954eaa646404021de3d368220bc2e33ee3216e7c",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/scroll-area.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/scroll-area.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "12f34740a97636c379bbcc5a52eb371221f0a0c23f0f026fb7d30ad4189d4504f0744dd039a7445ec710bbd77c11ec5a",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/select.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/select.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "02456e600a12c122efad08ef915ceaec5290e49dc6c5125a4b24a29824dc7a1f83489af930f9b47e00be1d230235e782",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/separator.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/separator.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "3e06b754e544f95ebb487e2e318449897b0bafce92ce9f3fba7268950cf15867e2bcb52b5e3a65a5fd81e43d4d862c21",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/skeleton.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/skeleton.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "cf3b1b9128a4f607b8c1d29c07c0635022eb962d5c3196b89260c951041ac725fde925ecfc578434828dded3509489ab",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/slider.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/slider.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "5770571f23de144232069c1d0583a9a0778ee5cd2ab124f5f2adbd0ea32c0dcb93e73447fc57bc9ea774358e5ec56ad7",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/spinner.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/spinner.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "d670ceb4e2c86fed088ea955fbbdcda63198eba8c455daf5d1f9922a08914c37bb977c618376cbc245b2f1bf4f2b75d6",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/switch.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/switch.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "e0f25fe6936e29ae6c6066a37835b62ff76c0d6c0a10ea08c78aa6755b8a05f6b91cc44de2a9334946e9ed2b12917529",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/table.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/table.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "16c5b4fdfbf6c20ff20ba3ce98b780249344948808168fce4dcae6dfc22aa62c8a93141c072cc3c9d90bab23fe20cd34",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/tabs.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/tabs.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "da35c9e65a4b3fecbbf60b706aaf647b5aab885e8433089b0535e1b02256385ac1417be15b7d936af2f191c7546c5e01",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/textarea.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/textarea.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "886832ce54106ece8e7ef4ede204f5f14b772e7748a89580b08adb0733990db2b9712a20db5dea4a9db4864958647f0a",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/toggle-group.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/toggle-group.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "879c5991cb1e87242d5d3bed9bac5333f0832a3befc9cf069db4cb9a9890bf0378b5cd4f10f3288ea8c13f9f8e6bb079",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/toggle.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/toggle.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "aa9944db688e9d576da41138a6c459602b194e2e5f8c808a1c2fc681ec9de39c96c8707f611187b3e148cc07c4b0b51b",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/tooltip.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/tooltip.tsx"
+      ],
+      "notice": "packages/bim-editor/src/ui/LICENSE-shadcn.md",
+      "sha384": "c50bead5695e36c5a0780ada036f04339d502a33399b420181b50160909d12b8095c8e90d97740c86e70de810e7104dc",
+      "changed": "Import paths changed, and some components extended for the editor, before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-ui/src/ui/button.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/button.tsx"
+      ],
+      "notice": "packages/bim-ui/src/ui/LICENSE-shadcn.md",
+      "sha384": "bd24899c07bec7ea0a535b08332ec8ed74e05c766a6512e202f45915d29e383e5091a65b46d0f29596bbec3bdfde61a0",
+      "changed": "Restyled to read the --mutiny-* variables and fitted to MutinyBIM before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-ui/src/ui/cn.ts",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/lib/utils.ts"
+      ],
+      "notice": "packages/bim-ui/src/ui/LICENSE-shadcn.md",
+      "sha384": "d7b50b76553c3b44c056f5ac38b30f5738e31738b22fc524e03836d6a927d4d3ff15462a7bff77956c16af337df0ff7b",
+      "changed": "Restyled to read the --mutiny-* variables and fitted to MutinyBIM before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-ui/src/ui/dialog.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/dialog.tsx"
+      ],
+      "notice": "packages/bim-ui/src/ui/LICENSE-shadcn.md",
+      "sha384": "114b050b602c0cc865e422ac25624342ab023f19240f4a03f58f339646bf660e63106cd66479c55690c1ed3f34da46e9",
+      "changed": "Restyled to read the --mutiny-* variables and fitted to MutinyBIM before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-ui/src/ui/form.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/card.tsx",
+        "apps/v4/registry/new-york-v4/ui/input.tsx",
+        "apps/v4/registry/new-york-v4/ui/textarea.tsx",
+        "apps/v4/registry/new-york-v4/ui/label.tsx",
+        "apps/v4/registry/new-york-v4/ui/field.tsx"
+      ],
+      "notice": "packages/bim-ui/src/ui/LICENSE-shadcn.md",
+      "sha384": "d05f35a292b28dcfd0a06a3781252aa2ec1a5c9c42b916afbc01665732ff670bdb7199fa1beb66066fc0b6912f4e1874",
+      "changed": "Restyled to read the --mutiny-* variables and fitted to MutinyBIM before this record began. Not compared with upstream. Adds a native select of our own."
+    },
+    {
+      "path": "packages/bim-ui/src/ui/primitives.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/badge.tsx",
+        "apps/v4/registry/new-york-v4/ui/separator.tsx",
+        "apps/v4/registry/new-york-v4/ui/spinner.tsx",
+        "apps/v4/registry/new-york-v4/ui/empty.tsx",
+        "apps/v4/registry/new-york-v4/ui/alert.tsx"
+      ],
+      "notice": "packages/bim-ui/src/ui/LICENSE-shadcn.md",
+      "sha384": "73d4d935848db7b5a18c1cda3810c203eacb3b7cf8d2755aecdde890c54d6fe7d0f46bf31762c5b274db4c4af3be894d",
+      "changed": "Restyled to read the --mutiny-* variables and fitted to MutinyBIM before this record began. Not compared with upstream. Five upstream components in one file."
+    },
+    {
+      "path": "packages/bim-ui/src/ui/progress.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/progress.tsx"
+      ],
+      "notice": "packages/bim-ui/src/ui/LICENSE-shadcn.md",
+      "sha384": "bf93a93e7ae1a1b9ee5a1b7cf2e0f44d025fd63d75cce7ccbc0d7bc5b57c70310a12767d2e5c30886cc10c702f7b95a3",
+      "changed": "Restyled to read the --mutiny-* variables and fitted to MutinyBIM before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-ui/src/ui/slider.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/slider.tsx"
+      ],
+      "notice": "packages/bim-ui/src/ui/LICENSE-shadcn.md",
+      "sha384": "759dd187d015b0a22e77e5be85543fb7e3c746844cc0941b2e37ea7fce8f7126a449019c619332ee0e3cbf77a6d20388",
+      "changed": "Restyled to read the --mutiny-* variables and fitted to MutinyBIM before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-ui/src/ui/switch.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/switch.tsx"
+      ],
+      "notice": "packages/bim-ui/src/ui/LICENSE-shadcn.md",
+      "sha384": "714759247ff54b46cdd72508762e0c75d69f7bed51934fc6e3beb4abd36a199a286b11b386a5504a2a29e1c7a052bd0c",
+      "changed": "Restyled to read the --mutiny-* variables and fitted to MutinyBIM before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-ui/src/ui/toggle-group.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/toggle-group.tsx"
+      ],
+      "notice": "packages/bim-ui/src/ui/LICENSE-shadcn.md",
+      "sha384": "73f5d5eee2cfdccfc968ec9e33b0e77c6b8352ff79d66d32d4eb3506368dcfa60b9e39c3709d78c8c58926decd5c573e",
+      "changed": "Restyled to read the --mutiny-* variables and fitted to MutinyBIM before this record began. Not compared with upstream."
+    },
+    {
+      "path": "packages/bim-ui/src/ui/tooltip.tsx",
+      "source": "shadcn-ui",
+      "revision": "unrecorded",
+      "upstream": [
+        "apps/v4/registry/new-york-v4/ui/tooltip.tsx"
+      ],
+      "notice": "packages/bim-ui/src/ui/LICENSE-shadcn.md",
+      "sha384": "1db151e451e51ff8defb060e2ee1ee89e7f44ebe327810cd34c71637f8e24364d09f3892455309570696e9b96a50c6bd",
+      "changed": "Restyled to read the --mutiny-* variables and fitted to MutinyBIM before this record began. Not compared with upstream."
+    }
+  ],
+  "own": [
+    {
+      "path": "packages/bim-ui/src/ui/file-dropzone.tsx",
+      "why": "Written for MutinyBIM (it carries our Apache-2.0 header); shadcn/ui has no such component."
+    },
+    {
+      "path": "packages/bim-ui/src/ui/menu.tsx",
+      "why": "Written for MutinyBIM: a menu built on details, so it works on server-rendered pages; shadcn/ui has no such component."
+    },
+    {
+      "path": "packages/bim-ui/src/ui/paper.tsx",
+      "why": "Written for MutinyBIM: the paper surface drawings sit on; shadcn/ui has no such component."
+    },
+    {
+      "path": "packages/bim-ui/src/ui/scroll-strip.tsx",
+      "why": "Written for MutinyBIM: a one-line strip of controls; shadcn/ui has no such component."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/confirm-action.tsx",
+      "why": "Written for MutinyBIM: wraps the alert dialog for destructive actions."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/overlay-boundary.tsx",
+      "why": "Written for MutinyBIM: the collision bounds the editor's popovers keep inside."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/settings-page.tsx",
+      "why": "Written for MutinyBIM: the one layout every Settings page uses."
+    },
+    {
+      "path": "packages/bim-editor/src/ui/sheet-resize-handle.tsx",
+      "why": "Written for MutinyBIM: the drag grip that resizes a side sheet."
+    }
+  ]
+}

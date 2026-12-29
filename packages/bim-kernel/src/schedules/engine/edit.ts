@@ -1,3 +1,4 @@
+import { instanceValueIssues } from "../../parts";
 import { instancesOfType } from "../../elements/types";
 import { quantityValues } from "../../elements/quantity-values";
 import { fromSI } from "@permitzip/bim-units";
@@ -44,7 +45,7 @@ export type CellEditPlan =
       /** The question to ask before committing, null when the edit only touches the row's own elements. */
       readonly confirm: string | null;
     } & ({ readonly scope: "instance"; readonly lockedCount?: number } | { readonly scope: "type"; readonly typeLabel: string }))
-  | { readonly ok: false; readonly reason: string };
+  | { readonly ok: false; readonly reason: string; readonly writeRefusal?: true };
 
 /** Which argument names the element a command edits. */
 const TARGET_ARGUMENT: Readonly<Record<string, (el: BimElement) => string>> = {
@@ -199,13 +200,21 @@ export function planFieldEdit(elements: Elements, rowElements: readonly BimEleme
     return { ok: true, commands, scope, typeLabel: names, affectedElementIds: affected.length > 0 ? affected : typeIds, confirm };
   }
 
-  // A combined row leaves out the items a lock holds and says so, instead of
-  // the whole row being refused at commit. One item keeps the commit's own refusal.
-  const held = rowElements.length > 1 ? lockedOf(elements, rowElements) : new Set<string>();
+  // A single held item cannot be promised by a grid or CSV preview.
+  // Combined rows continue to explain which members were left out.
+  const held = lockedOf(elements, rowElements);
+  if (rowElements.length === 1 && held.size) return { ok: false, reason: "This item is locked. Unlock it first.", writeRefusal: true };
   const open = held.size > 0 ? rowElements.filter((el) => !held.has(el.id)) : rowElements;
   if (open.length === 0) return { ok: false, reason: `All ${rowElements.length} items on this row are locked, so none can be changed. Unlock them first.` };
   const commands: Command[] = [];
   for (const el of open) {
+    // Use the same parameter rules as set_parameters, after conversion from SI.
+    if (target.kind === "parameter" && el.kind === "part" && typeof v.value !== "object") {
+      const partType = elements[el.typeId];
+      if (partType?.kind !== "part_type") return { ok: false, reason: "The part type is missing.", writeRefusal: true };
+      const issue = instanceValueIssues(partType.definition, { [target.name]: v.value }).find((i) => i.field === target.name);
+      if (issue) return { ok: false, reason: issue.message, writeRefusal: true };
+    }
     const c = commandFor(target, el, v.value, "instance");
     if (!c.ok) return c;
     commands.push(c.command);

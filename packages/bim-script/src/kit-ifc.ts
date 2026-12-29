@@ -160,6 +160,23 @@ export interface IfcExportReportRead {
   readonly warnings: readonly string[];
   /** What the writer leaves out by design, which isn't a warning. */
   readonly notes: readonly string[];
+  /**
+   * Each thing the writer would do to a building element instead of writing it as the model has it, sorted by element
+   * id (an element can have two entries, such as a proxy written as a box), as the writer decided while writing it: `proxy` (written as IfcBuildingElementProxy), `predefined_type` (a predefined type it adjusted),
+   * `placeholder_body` (a box, flat or a leg per port instead of its shape), `no_body`, or `mesh` (a modelled solid
+   * as triangles). `why` is the writer's words, the same as its warning where it gives one. Empty when none.
+   */
+  readonly approximated: readonly IfcExportApproximation[];
+}
+
+/** One element `ifc.exportReport` names in `approximated`. */
+export interface IfcExportApproximation {
+  readonly elementId: string;
+  /** The IFC class it would be written as ("IfcBuildingElementProxy"). */
+  readonly ifcClass: string;
+  /** "proxy", "predefined_type", "placeholder_body", "no_body" or "mesh". */
+  readonly kind: string;
+  readonly why: string;
 }
 
 /**
@@ -211,7 +228,8 @@ const IMPORT_READ_KEYS = knownOptionKeys<IfcImportFileReads>({ entity: true, sto
 export const ifc = {
   /**
    * What an IFC export of the whole model would write: its schema, counts, entities by name, what it leaves out and
-   * why, which IFC classes carry their own property and quantity sets, and the writer's warnings and notes. It runs
+   * why, which IFC classes carry their own property and quantity sets, which elements it approximates and how, and
+   * the writer's warnings and notes. It runs
    * the same writer as documents.exportModel(ctx, { format: "ifc" }) on the model as this script has it now (its own
    * edits included), drops the file and keeps the report. Writes no file and makes no edit. Needs reads: { all: true }.
    * It walks the whole model like an export does, so call it once and keep the result.
@@ -245,6 +263,7 @@ export const ifc = {
         coverage: row.coverage ?? {},
         warnings: row.warnings,
         notes: row.notes ?? [],
+        approximated: (row.approximated ?? []).map((a) => ({ elementId: a.elementId, ifcClass: a.entity, kind: a.kind, why: a.why })),
       };
     }, "ifc.exportReport reads the whole model, as an IFC export writes it: set reads: { all: true } and run the script again.");
   },
