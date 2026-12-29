@@ -361,14 +361,16 @@ function straightWallFrom(p: ImportProduct, ctx: ImportRuleContext, level: Level
   let hosted: Opening[] = [];
   if (p.features?.length) {
     // Openings with nothing in them that are boxes cut right through it come in as its own openings; the rest it can't hold.
-    const held = emptyOpeningsHeld(p, ctx, level, record, body);
+    const held = emptyOpeningsHeld(p, ctx, level, record, body, piece.outline);
     if ("reason" in held) return fail(held.reason);
+    const { missed } = held;
     hosted = held.openings;
     // Compare with what is left after both cuts. An invalid profile gives no allowance.
     const face = body.stations ? profileAreaMm2(body.stations, (s) => s.top - s.base) : length * (body.top - body.bottom);
     const unheld = featuresNotHeld(p, axis, (face ?? 0) * axis.thickness, held.rest, held.why);
     if (unheld && "reason" in unheld) return fail(unheld.reason);
     if (unheld) ctx.note(unheld.note);
+    if (missed > 0) ctx.note(`${nameOf(p)}: ${missed === 1 ? "1 opening the file gives it doesn't touch it and was" : `${missed} openings the file gives it don't touch it and were`} left out`);
   }
   rememberWall(ctx.joinedTo, p.sourceId, { level, ...(piece.angled ? { angled: { label: nameOf(p), footprint: piece.outline, ...(piece.stepped ? { stepped: true } : {}) } } : {}) });
   return { ok: true, records: [record], ...(hosted.length > 0 ? { hosted } : {}) };
@@ -381,7 +383,7 @@ const EMPTY_NO_BODY = "its body couldn't be read as straight solids";
 const EMPTY_NO_ID = "it has no GlobalId";
 const EMPTY_NOT_BOX = "it isn't a box square to the wall";
 const EMPTY_PART_WAY = "it stops part way through the wall";
-const EMPTY_MISSES = "it misses the wall";
+const EMPTY_AT_END = "it only cuts the wall's angled or stepped end";
 
 /** Why a wall stays linked when two of its holes would overlap: the model keeps the holes in a wall apart. */
 /** Why a wall stays linked when an opening with nothing in it runs its whole length. */
@@ -398,11 +400,13 @@ const PLAIN_OPENING_SILL_MM = 900;
  * the model's plain `opening`: each one a box cut right through the wall square to it (every corner of its body on
  * its bounding box in the wall's frame within 1 mm, all eight there, as a door's hole is read), across the whole
  * thickness. What it cuts past the wall's ends, top or foot takes nothing from the wall, so the opening is that box
- * clipped to the wall: exact. The rest (`rest`, each with `why` it isn't one) are left to `featuresNotHeld`. A wall
+ * clipped to the wall: exact. A box that doesn't touch the wall (some files give a wall the holes of the walls beside
+ * it) takes nothing from it and is only counted (`missed`). The rest (`rest`, each with `why` it isn't one) are left to
+ * `featuresNotHeld`. A wall
  * whose top or foot isn't level brings none in. Two holes that would overlap, these or a door's or a window's, keep
  * the wall linked (`reason`), as `create_hosted` refuses them.
  */
-function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Level, wall: Wall, body: CutBody): { openings: Opening[]; rest: ImportFeature[]; why: string[] } | { reason: string } {
+function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Level, wall: Wall, body: CutBody, outline: readonly Vec2[]): { openings: Opening[]; rest: ImportFeature[]; why: string[]; missed: number } | { reason: string } {
   const openings: Opening[] = [];
   const rest: ImportFeature[] = [];
   const why: string[] = [];
@@ -419,25 +423,30 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
   const base = level.elevationMm + wallBaseAtMm(wall, 0);
   const top = base + wall.height;
   const holes: { a: number; b: number; lo: number; hi: number }[] = [];
+  // How far the wall itself reaches, for a hole that takes nothing from it: an angled end runs past its line's end.
+  const ends = outline.map((q) => along({ ...q, z: 0 }));
+  const reach = { min: [Math.min(...ends), -wall.thickness / 2, body.bottom], max: [Math.max(...ends), wall.thickness / 2, body.top] } as const;
+  let missed = 0;
   for (const f of p.features ?? []) {
     if (f.kind !== "empty") {
       rest.push(f);
       continue;
     }
-    if (body.stations) { leave(f, EMPTY_NOT_LEVEL); continue; }
-    if (!f.extrusions) { leave(f, EMPTY_NO_BODY); continue; }
-    if (!f.sourceId) { leave(f, EMPTY_NO_ID); continue; }
+    if (!f.extrusions) { leave(f, body.stations ? EMPTY_NOT_LEVEL : EMPTY_NO_BODY); continue; }
     // Eight bounding corners alone don't prove that the opening removes everything inside them.
     // A hollow or rounded profile can supply just its bounds, and distinct wedges can share the same box.
     const [solid] = f.extrusions;
-    if (!solid || f.extrusions.length !== 1 || solid.outerBound || solid.holes?.length || solid.circle) { leave(f, EMPTY_NOT_BOX); continue; }
+    if (!solid || f.extrusions.length !== 1 || solid.outerBound || solid.holes?.length || solid.circle) { leave(f, body.stations ? EMPTY_NOT_LEVEL : EMPTY_NOT_BOX); continue; }
     const up = solid.along;
     const box = squareBox(solid.base.flatMap((q) => [q, { x: q.x + up.x, y: q.y + up.y, z: q.z + up.z }]), along, across);
+    if (box && ([0, 1, 2] as const).some((i) => Math.min(box.max[i], reach.max[i]) - Math.max(box.min[i], reach.min[i]) < 1)) { missed++; continue; }
+    if (body.stations) { leave(f, EMPTY_NOT_LEVEL); continue; }
     if (!box) { leave(f, EMPTY_NOT_BOX); continue; }
+    if (!f.sourceId) { leave(f, EMPTY_NO_ID); continue; }
     if (box.min[1] > -wall.thickness / 2 + CUT_MATCH_MM || box.max[1] < wall.thickness / 2 - CUT_MATCH_MM) { leave(f, EMPTY_PART_WAY); continue; }
     const a = Math.max(0, steady(box.min[0])), b = Math.min(length, steady(box.max[0]));
     const lo = Math.max(base, box.min[2]), hi = Math.min(top, box.max[2]);
-    if (b - a < 1 || hi - lo < 1) { leave(f, EMPTY_MISSES); continue; }
+    if (b - a < 1 || hi - lo < 1) { leave(f, EMPTY_AT_END); continue; }
     // A hole the wall's whole length would leave no wall, or two walls where the file has one.
     if (a === 0 && b === length) return { reason: EMPTY_OPENING_WHOLE_LENGTH };
     const width = round(b - a);
@@ -466,7 +475,7 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
       ...(sill !== PLAIN_OPENING_SILL_MM ? { values: { [OPENING_SILL_KEY]: sill } } : {}),
     });
   }
-  if (openings.length === 0) return { openings, rest, why };
+  if (openings.length === 0) return { openings, rest, why, missed };
   // The holes the file cuts for its doors and windows, and their bodies, above the wall's base.
   const others: { a: number; b: number; lo: number; hi: number }[] = [];
   for (const o of ctx.openingsIn?.(p) ?? []) {
@@ -481,7 +490,7 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
   for (const [i, h] of holes.entries()) {
     if (holes.some((o, j) => j > i && meet(h, o)) || others.some((o) => meet(h, o))) return { reason: EMPTY_OPENINGS_OVERLAP };
   }
-  return { openings, rest, why };
+  return { openings, rest, why, missed };
 }
 
 /**

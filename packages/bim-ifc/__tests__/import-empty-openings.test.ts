@@ -170,6 +170,45 @@ describe("an opening with nothing in it, in a wall", () => {
     expect(small.plan.report.notes.some((n) => /came in without the file's 1 opening with nothing in it/.test(n))).toBe(true);
   });
 
+  it.each([
+    ["beside its face", { at: 2000, width: 1000, bottom: 0, height: 2100, depth: 200, across: 400 }],
+    ["against its face", { at: 2000, width: 1000, bottom: 0, height: 2100, depth: 200, across: 200 }],
+    ["past its end", { at: 7000, width: 900, bottom: 0, height: 2100 }],
+    ["above its top", { at: 2000, width: 900, bottom: 2800, height: 500 }],
+    ["under its foot", { at: 2000, width: 900, bottom: -500, height: 500 }],
+  ] as const)("a hole %s takes nothing from the wall: it is left out, the rest come in, and the report says so", (_where, off) => {
+    const { plan, openings, model } = imported(wallFile([off, { at: 4000, width: 800, bottom: 0, height: 2100 }]));
+    expect(linkedReasons(plan)).toEqual([]);
+    expect(holes(model, openings)).toEqual([[3600, 4400, 0, 2100]]);
+    expect(plan.report.notes).toContain("Wall: 1 opening the file gives it doesn't touch it and was left out");
+  });
+
+  it("a wall whose every hole is another wall's comes in with its door, and one note counts them", () => {
+    const beside = [500, 2000, 5000].map((at) => ({ at, width: 900, bottom: 0, height: 2100, depth: 200, across: 900 }));
+    const { plan, openings } = imported(wallFile(beside, { door: { at: 3500, width: 900, bottom: 0, height: 2100 } }));
+    expect(linkedReasons(plan)).toEqual([]);
+    expect(openings.map((o) => o.openingType)).toEqual(["door"]);
+    expect(plan.report.notes.filter((n) => n.includes("touch"))).toEqual(["Wall: 3 openings the file gives it don't touch it and were left out"]);
+  });
+
+  it("one that isn't a box, beside the wall, still keeps it linked: only a box's reach is known", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    const wall = f.wall("Level 1", "Wall", [0, 0], 6000, 200, 2800);
+    openingIn(f, "IFC4", wall, [2000, 900, 0], f.body([f.extrude(f.polygon([[-600, 0], [600, 0], [450, 400], [-450, 400]]), 2100)]));
+    expect(linkedReasons(imported(f.text()).plan)).toEqual([expect.stringContaining("isn't a box square to the wall")]);
+  });
+
+  it("one in the tip of a mitred end does touch the wall, though the wall's line stops short of it", () => {
+    const mitred = (f: IfcText) => f.body([f.extrude(f.polygon([[0, -100], [6000, -100], [6200, 100], [0, 100]]), 2800)]);
+    // The line ends at 6100; the tip reaches 6200 along the left face.
+    const { plan } = imported(wallFile([{ at: 6250, width: 260, bottom: 0, height: 2800 }], { body: mitred }));
+    expect(plan.report.notes.filter((n) => n.includes("touch"))).toEqual([]);
+    const past = imported(wallFile([{ at: 6500, width: 400, bottom: 0, height: 2800 }], { body: mitred }));
+    expect(past.plan.report.notes.filter((n) => n.includes("touch"))).toHaveLength(1);
+    expect(linkedReasons(past.plan)).toEqual([]);
+  });
+
   it("a hole that isn't a box square to the wall (a trapezoid) keeps the wall linked and says why", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
