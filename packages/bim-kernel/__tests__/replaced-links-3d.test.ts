@@ -1,12 +1,13 @@
 /**
  * @jest-environment node
  *
- * Which linked copies a printed 3D view leaves out, for two records the
+ * Which linked copies a printed 3D view leaves out, for three records the
  * kernel alone decides: one object of ours made from several linked parts,
- * and a duct run whose fittings leave nothing of it to print.
+ * a duct run whose fittings leave nothing of it to print, and the note an
+ * import leaves about itself.
  */
 import {
-  DEFAULT_SETTINGS, asRevision, buildViewScene, executeCommand, straightPiece, withUpgradePolicy,
+  DEFAULT_SETTINGS, asRevision, buildViewScene, executeCommand, ifcImportOf, ifcImportRecord, replacedGlobalIds, straightPiece, withUpgradePolicy,
   type BimElement, type Command, type LinkedSurfaceElement, type LinkedSurfaceSource, type ModelState, type RunSegment,
 } from "../src";
 
@@ -58,4 +59,22 @@ it("keeps the linked copy of a run whose fittings use up its whole length", () =
   const copy = piece("duct", [2800, 0, 1350, 3200, 1500, 1650]);
   expect(picture(model, linkOf("link-1", [copy]))).toEqual(picture(model, linkOf("other", [copy])));
   expect(picture(model, linkOf("link-1", [copy]))).not.toEqual(picture(model));
+});
+
+it("never takes the record of an import for a converted object", () => {
+  const record = ifcImportRecord({
+    main: START, landed: START, referenceId: "link-1", sourceKey: "k", planned: [],
+    source: {
+      id: "v1", label: "Made up", disciplines: ["architecture"], storeys: [{ sourceId: "storey", name: "Level 1", elevationMm: 0 }], products: [], groups: [], unreadable: [],
+      file: { digest: `sha384:${"0".repeat(96)}`, schema: "IFC4" },
+    },
+  });
+  if (!record) throw new Error("No record");
+  // It names the link, its version and the storey's GlobalId.
+  expect(ifcImportOf(record)).toMatchObject({ provenance: { ifcReferenceId: "link-1", source: "v1" }, storeys: { storey: "lvl-1" } });
+  const model: ModelState = { ...START, elements: { ...START.elements, [record.id]: record } };
+  expect(replacedGlobalIds(model, () => true).size).toBe(0);
+  const link = linkOf("link-1", [piece("storey", [2000, -500, 0, 3000, 500, 900])]);
+  expect(picture(model, link)).toEqual(picture(START, link));
+  expect(picture(model, link)).not.toEqual(picture(model));
 });
