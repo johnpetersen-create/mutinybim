@@ -38,6 +38,29 @@ interface Props {
   readonly onSelect: (elementId: string) => void
 }
 
+/** The saved focus has no outer spaces, so the box keeps one typed at the end until the next word follows it. */
+function FocusInput({ saved, disabled, onSave }: { saved: string; disabled: boolean; onSave: (text: string) => void }) {
+  const [text, setText] = useState(saved)
+  if (text.trim() !== saved) setText(saved)
+  return (
+    <Input
+      id="diagram-system-scope-custom"
+      placeholder="Optional equipment mark or subsystem (e.g. AHU-1, CHW)"
+      value={text}
+      disabled={disabled}
+      maxLength={40}
+      onBlur={() => setText(saved)}
+      onChange={(e) => {
+        setText(e.target.value.trimStart())
+        const trimmed = e.target.value.trim()
+        if (trimmed !== saved) onSave(trimmed)
+      }}
+      className="h-7 text-xs"
+      data-testid="diagram-system-scope-custom"
+    />
+  )
+}
+
 /**
  * A live diagram's own properties: what it draws now and its warnings, and
  * the engineer's layout choices (direction, look, detail, what it shows, the
@@ -246,18 +269,11 @@ export function DiagramProperties({ model, view, selectedIds, canEdit, blockedRe
                 </SelectContent>
               </Select>
             ) : null}
-            <Input
-              id="diagram-system-scope-custom"
-              placeholder="Optional equipment mark or subsystem (e.g. AHU-1, CHW)"
-              value={currentScope}
+            <FocusInput
+              key={view.id}
+              saved={currentScope}
               disabled={!canEdit}
-              maxLength={40}
-              onChange={(e) => {
-                const trimmed = e.target.value.trim()
-                set({ systemScope: trimmed.length > 0 ? trimmed : undefined }, trimmed ? `filter ${view.name} to ${trimmed}` : `clear system scope on ${view.name}`)
-              }}
-              className="h-7 text-xs"
-              data-testid="diagram-system-scope-custom"
+              onSave={(text) => set({ systemScope: text || undefined }, text ? `filter ${view.name} to ${text}` : `clear system scope on ${view.name}`)}
             />
             <FieldDescription>Isolate a loop (CHW / HW / air-side) or a single equipment mark.</FieldDescription>
           </Field>

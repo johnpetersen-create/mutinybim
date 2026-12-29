@@ -460,6 +460,15 @@ function mm(m: Measure, what: string): number {
   return Math.round(measureIn(m, "mm") * 1000) / 1000;
 }
 
+/** A vertical snap plane defined by two points on one level. */
+export interface ReferencePlaneSpec {
+  readonly level: string;
+  readonly from: PlanPoint;
+  readonly to: PlanPoint;
+  readonly name?: string;
+  readonly id?: string;
+}
+
 /** The circular arc a ring grid line is drawn on: degrees counter-clockwise from east (+x). */
 export interface GridArcSpec {
   readonly center: PlanPoint;
@@ -1300,6 +1309,10 @@ function newLeafValues(model: ModelState, spec: DoorSpec, extra: Values): Values
     return {};
   }
   const { door, elements } = made;
+  const operation = resolveDoorOperation(door, elements);
+  if (spec.glazedLeaf !== undefined && !operation.includes("SWING")) {
+    throw new Error("Use glazedLeaf on a door that swings, single or double. Leave it out for other operations.");
+  }
   const units = unitSystemOf(model);
   const own: Partial<Record<LeafSize, number>> = {
     ...(spec.stile === undefined ? {} : { stileMm: mm(spec.stile, LEAF_SIZE_OPTIONS.stileMm.what) }),
@@ -1319,7 +1332,6 @@ function newLeafValues(model: ModelState, spec: DoorSpec, extra: Values): Values
   }
   const leaf = doorLeafSizes(door, elements, own);
   const glazed = elementTypeValue(elements, door, GLAZED_LEAF_KEY);
-  const operation = resolveDoorOperation(door, elements);
   const inherited = elementTypeValue(elements, door, GLAZING_DIVIDERS_KEY);
   if (spec.glazingDividers !== undefined) {
     requireGlazedSwing(glazed, operation);
@@ -1389,14 +1401,11 @@ function resolveDoorSpecValues(ctx: ScriptContext, spec: DoorSpec): { readonly v
   }
   if (spec.pocket !== undefined) extra[DOOR_POCKET_KEY] = spec.pocket;
   if (op) extra[DOOR_OPERATION_KEY] = op;
-  if (spec.glazedLeaf !== undefined && op && !op.includes("SWING")) {
-    throw new Error("Use glazedLeaf on a door that swings, single or double. Leave it out for other operations.");
-  }
   if (spec.glazedLeaf !== undefined) extra[GLAZED_LEAF_KEY] = spec.glazedLeaf;
   if (spec.values?.[GLAZING_DIVIDERS_KEY] !== undefined) throw new Error("Set glazingDividers directly on the door so its panes can be checked.");
   if (spec.values?.[BOTTOM_RAIL_KEY] !== undefined) throw new Error("Set bottomRail directly on the door so it can be checked.");
   if (spec.values?.[STILE_KEY] !== undefined) throw new Error("Set stile directly on the door so it can be checked.");
-  if (spec.glazingDividers !== undefined || spec.bottomRail !== undefined || spec.stile !== undefined || spec.typeId !== undefined) {
+  if (spec.glazedLeaf !== undefined || spec.glazingDividers !== undefined || spec.bottomRail !== undefined || spec.stile !== undefined || spec.typeId !== undefined) {
     Object.assign(extra, onWorking(ctx, "building.door", (model) => newLeafValues(model, spec, extra)));
   }
   const swingUpper = spec.swing ? spec.swing.toUpperCase() : undefined;
@@ -1822,6 +1831,7 @@ const CHAIN_OPTIONS = knownOptionKeys<ChainSpec>({ level: true, points: true, cl
 const SPACE_EDIT_OPTIONS = knownOptionKeys<SpaceEditSpec>({ retrace: true, number: true, name: true, level: true, outline: true, use: true, occupants: true, occupantsBasis: true, ceilingHeight: true, slabToSlab: true, note: true });
 const WALL_OPTIONS = knownOptionKeys<WallSpec>({ level: true, from: true, to: true, typeId: true, thickness: true, height: true, top: true, base: true, topLevel: true, topOffset: true, material: true, classId: true, values: true, label: true, id: true });
 const STRUCTURAL_WALL_OPTIONS = knownOptionKeys<StructuralWallSpec>({ level: true, from: true, to: true, typeId: true, thickness: true, height: true, top: true, base: true, topLevel: true, topOffset: true, material: true, values: true, label: true, id: true, kind: true, mark: true, fc: true, reinforcementNotes: true });
+const REFERENCE_PLANE_OPTIONS = knownOptionKeys<ReferencePlaneSpec>({ level: true, from: true, to: true, name: true, id: true });
 const GRID_OPTIONS = knownOptionKeys<Parameters<typeof building.grid>[1]>({ level: true, from: true, to: true, label: true, id: true, arc: true });
 const GRID_ARC_OPTIONS = knownOptionKeys<GridArcSpec>({ center: true, radius: true, startDeg: true, sweepDeg: true });
 const STAIR_OPTIONS = knownOptionKeys<Parameters<typeof building.stair>[1]>({
@@ -3371,6 +3381,17 @@ export const building = {
     // Keep the placement instructions with the sweep so the check can compare them with the wall later.
     ctx.edit({ type: "set_element_values", elementIds: [id], values: { [SWEEP_WALL_BINDING_KEY]: encoded } });
     return id;
+  },
+  /** A level-local snap line for a face or offset. The returned id can also host a linked drawing. */
+  referencePlane(ctx: ScriptContext, spec: ReferencePlaneSpec): string {
+    assertKnownOptions(spec, REFERENCE_PLANE_OPTIONS, "building.referencePlane");
+    const elementId = spec.id ?? ctx.id("plane");
+    ctx.edit({
+      type: "create_element", kind: "reference_plane", elementId, levelId: levelOf(ctx, spec.level),
+      placement: { kind: "line", start: planMm(spec.from, "Reference plane start"), end: planMm(spec.to, "Reference plane end") },
+      ...(spec.name !== undefined ? { label: spec.name } : {}),
+    });
+    return elementId;
   },
   /**
    * A structural column grid line (`grid`, e.g. `1`, `A`) shown as a vertical 3D datum across every plan, RCP, and building section; returns its id.

@@ -134,6 +134,22 @@ describe('DecalPlacementDialog', () => {
     })
   })
 
+  it('says so when the 3D view could not load the image address', () => {
+    render(<DecalPlacementDialog decals={INITIAL_DECALS} onSaveDecals={jest.fn()} />)
+    const dialog = openDecalDialog()
+    const add = (uri: string) => {
+      fireEvent.change(within(dialog).getByTestId('decal-label-input'), { target: { value: 'Door Sign' } })
+      fireEvent.change(within(dialog).getByTestId('decal-uri-input'), { target: { value: uri } })
+      fireEvent.click(within(dialog).getByTestId('decal-add-btn'))
+    }
+    add('//cdn.example.com/sign.png')
+    expect(within(dialog).getByTestId('decal-form-error')).toHaveTextContent(/Image URI must be/)
+    expect(within(dialog).queryByText('Door Sign')).toBeNull()
+    add('/files/sign.png')
+    expect(within(dialog).queryByTestId('decal-form-error')).toBeNull()
+    expect(within(dialog).getByText('Door Sign')).toBeInTheDocument()
+  })
+
   it('removes an existing decal and saves the remaining decals', async () => {
     const onSaveDecals = jest.fn<void, [readonly SurfaceDecal[]]>()
 

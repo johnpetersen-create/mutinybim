@@ -160,7 +160,7 @@ describe("WS-5 plumbing kit (pack-decoupled)", () => {
     const script = defineScript({
       kind: "layout",
       parameters: {},
-      reads: { levels: true },
+      reads: { levels: true, kinds: ["service_catalog"] },
       run(ctx) {
         routes.along(ctx, {
           level: "L1",
@@ -219,7 +219,11 @@ describe("WS-5 plumbing kit (pack-decoupled)", () => {
             location: "Hydrant #4",
           },
         });
-        plumbing.setSystemDesign(ctx, "dhwr-1", {
+        ctx.edit({ type: "save_catalog_entry", entry: {
+          type: "plumbing_settings", name: "Project", sizingMode: "auto", demandCurve: "ashrae_d",
+          dhwr: { deltaTF: 15 }, dhwrBySystem: { "dhwr-1": { ambientTempF: 72 }, other: { deltaTF: 8 } },
+        } });
+        plumbing.setSystemDesign(ctx, "DHWR", {
           maxVelocityFps: 4,
           waterTempF: 130,
           dhwr: {
@@ -233,6 +237,7 @@ describe("WS-5 plumbing kit (pack-decoupled)", () => {
             bufferTankGal: 40,
           },
         });
+        plumbing.setSystemDesign(ctx, "dhwr-1", { dhwr: { fittingAllowancePct: 20 } });
         plumbing.setSystemDesign(ctx, "storm-1", {
           rainfallInPerHr: 4.5,
           slopes: [{ maxNominalIn: 12, inPerFt: 0.125 }],
@@ -240,7 +245,7 @@ describe("WS-5 plumbing kit (pack-decoupled)", () => {
       },
     });
 
-    const { result, model } = await execScript(emptyModel(), script);
+    const { result, model, output } = await execScript(emptyModel(), script);
     expect(result.ok).toBe(true);
 
     const gas = model.elements["gas-1"] as MepSystem;
@@ -257,9 +262,40 @@ describe("WS-5 plumbing kit (pack-decoupled)", () => {
     const dhwr = model.elements["dhwr-1"] as MepSystem;
     expect(dhwr.design?.pipe?.maxVelocityFps).toBe(4);
     expect(dhwr.design?.pipe?.waterTempF).toBe(130);
+    const catalog = Object.values(model.elements).find((e) => e.kind === "service_catalog");
+    expect(catalog?.entry).toEqual({
+      type: "plumbing_settings", name: "Project", sizingMode: "auto", demandCurve: "ashrae_d",
+      dhwr: { deltaTF: 15 }, dhwrBySystem: {
+        "dhwr-1": { ambientTempF: 72, deltaTF: 10, heatLossBtuhPerFt: 11.5, maxVelocityFps: 4, designFlowGpm: 5, bufferTankGal: 40, fittingAllowancePct: 20 },
+        other: { deltaTF: 8 },
+      },
+    });
+    expect(reportValue(output!, "DHWR inputs not stored")).toMatchObject({ systemId: "dhwr-1", fields: expect.arrayContaining(["pumpHeadFt"]) });
 
     const storm = model.elements["storm-1"] as MepSystem;
     expect(storm.design?.pipe?.rainfallInPerHr).toBe(4.5);
+  });
+
+  it("refuses a partial catalog read or a DHWR override on a supply", async () => {
+    const script = (supply: boolean) => defineScript({
+      kind: "layout",
+      parameters: {},
+      reads: { levels: true, kinds: supply ? ["service_catalog"] : [] },
+      run(ctx) {
+        routes.along(ctx, {
+          level: "L1", domain: "pipe", size: routes.pipe(units.in(0.75), "copper"),
+          system: { id: "water", kind: supply ? "domestic_hot_water" : "domestic_hot_water_return", name: "Water" },
+          height: units.ft(8), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }],
+        });
+        plumbing.setSystemDesign(ctx, "water", { dhwr: { designFlowGpm: 3 } });
+      },
+    });
+    const { model } = await execScript(emptyModel(), defineScript({
+      kind: "layout", parameters: {}, reads: { kinds: ["service_catalog"] },
+      run(ctx) { ctx.edit({ type: "save_catalog_entry", entry: { type: "plumbing_settings", name: "Project", sizingMode: "auto" } }); },
+    }));
+    await expect(execScript(model, script(false))).rejects.toThrow(/service_catalog/);
+    await expect(execScript(emptyModel(), script(true))).rejects.toThrow(/hot water return/);
   });
 
   it("places gas regulators/shutoffs/drip legs, sizes hybrid gas systems, and returns plumbing.gasReport", async () => {
@@ -1234,6 +1270,11 @@ describe("WS-5 worked commercial plumbing examples", () => {
     const dhwr = model.elements["dhwr-1"] as MepSystem | undefined;
     expect(dcw?.kind).toBe("mep_system");
     expect(dhwr?.kind).toBe("mep_system");
+    const settings = Object.values(model.elements).find((e) => e.kind === "service_catalog" && e.entry.type === "plumbing_settings");
+    expect(settings).toMatchObject({ entry: {
+      dhwrBySystem: { "dhwr-1": { heatLossBtuhPerFt: 12, deltaTF: 10, maxVelocityFps: 4 } },
+      pipeInsulation: expect.any(Array),
+    } });
   });
 
   it("runs commercial-kitchen-dwv-grease end-to-end with zero self-clashes", async () => {

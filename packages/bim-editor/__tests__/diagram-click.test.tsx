@@ -1,6 +1,8 @@
 import { fireEvent, render } from '@testing-library/react'
 import { airModel, diagramView, withView } from '../../bim-pack-mechanical/__tests__/m14-air-fixtures'
 import { DiagramLayer } from '../src/editor/diagrams/DiagramLayer'
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '../src/ui/context-menu'
+import { PortalContainerProvider } from '../src/ui/overlay-boundary'
 
 const view = diagramView('air', 'air_schematic', 'Air schematic')
 const model = withView(airModel(), view)
@@ -80,4 +82,28 @@ it.each(['pointercancel', 'blur', 'view switch', 'lock'])('abandons a pending mo
   pointer('pointerup', 2)
   expect(onSelect).not.toHaveBeenCalled()
   expect(submit).not.toHaveBeenCalled()
+})
+
+it('opens right-click menus inside the full screen element', () => {
+  const root = document.body.appendChild(document.createElement('div'))
+  const { container, getByTestId, getByText } = render(
+    <PortalContainerProvider container={root}>
+      <svg viewBox="0 0 400 300">
+        <DiagramLayer
+          model={model} view={view} selectedIds={[]} canEdit blockedReason=""
+          toPaper={(p) => p} toDrawing={(p) => p} paperOf={() => null}
+          onSelect={() => undefined} submit={() => null} hint={() => undefined}
+        />
+      </svg>
+      <ContextMenu>
+        <ContextMenuTrigger>Origin</ContextMenuTrigger>
+        <ContextMenuContent data-testid="shared-menu"><ContextMenuItem>Move</ContextMenuItem></ContextMenuContent>
+      </ContextMenu>
+    </PortalContainerProvider>,
+  )
+  fireEvent.contextMenu(container.querySelector('[data-text-key]')!)
+  expect(root).toContainElement(getByTestId('diagram-label-context-menu'))
+  fireEvent.contextMenu(getByText('Origin'))
+  expect(root).toContainElement(getByTestId('shared-menu'))
+  root.remove()
 })

@@ -22,6 +22,8 @@ export interface LayerBody {
   readonly z1: number;
   /** A sloped body: both faces rise along this plane. Absent: level. */
   readonly tilt?: Tilt;
+  /** A soffit skirt may end on a different plane than the one it starts on. */
+  readonly topTilt?: Tilt;
 }
 
 /**

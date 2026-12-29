@@ -5806,6 +5806,13 @@ export interface SupportStatus {
   readonly wallBaseMm: number | null;
   readonly footingTopMm: number | null;
 }
+export interface ReferencePlaneSpec {
+  readonly level: string;
+  readonly from: PlanPoint;
+  readonly to: PlanPoint;
+  readonly name?: string;
+  readonly id?: string;
+}
 export interface GridArcSpec { readonly center: PlanPoint; readonly radius: Measure; readonly startDeg?: number; readonly sweepDeg?: number }
 export type GridSpec = { readonly level: string; readonly label?: string; readonly id?: string } & (
   | { readonly from: PlanPoint; readonly to: PlanPoint; readonly arc?: undefined }
@@ -8045,6 +8052,7 @@ export interface PlanViewSpec {
   visualStyle?: "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | "realistic";
   /** Shaded styles: the materials' own colors (default) or gray. */
   surfaceColors?: "material" | "gray";
+  /** On single-line runs, codes move clear of fittings, other ink and pinned leader dots. Crowded spans stay continuous. */
   showLineCodes?: boolean;
   offsetStackedRuns?: boolean;
   stackedRunSpacingMm?: number;
@@ -8091,6 +8099,7 @@ export interface ViewChanges {
   visualStyle?: "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | "realistic";
   /** Shaded styles: the materials' own colors (default) or gray. */
   surfaceColors?: "material" | "gray";
+  /** On single-line runs, codes move clear of fittings, other ink and pinned leader dots. Crowded spans stay continuous. */
   showLineCodes?: boolean;
   offsetStackedRuns?: boolean;
   stackedRunSpacingMm?: number;
@@ -12336,7 +12345,11 @@ export interface WaterFlowTestSpec {
   readonly elevationFt?: number; readonly safetyMarginPsi?: number; readonly testedAt?: string; readonly location?: string;
 }
 export interface DhwrDesignSpec {
-  readonly deltaTF?: number; readonly heatLossBtuPerHrFt?: number; readonly maxVelocityFps?: number; readonly minVelocityFps?: number;
+  readonly designFlowGpm?: number; readonly deltaTF?: number; readonly heatLossBtuh?: number; readonly heatLossBtuhPerFt?: number;
+  readonly supplyLoopLengthFt?: number; readonly ambientTempF?: number; readonly fittingAllowancePct?: number;
+  readonly maxVelocityFps?: number; readonly maxFrictionPsiPer100Ft?: number; readonly bufferTankLossBtuh?: number; readonly externalPump?: boolean;
+  /** Legacy aliases heatLossBtuPerHrFt and pumpGpm map to heatLossBtuhPerFt and designFlowGpm. */
+  readonly heatLossBtuPerHrFt?: number; readonly minVelocityFps?: number;
   readonly supplyTempF?: number; readonly returnTempF?: number; readonly pumpGpm?: number; readonly pumpHeadFt?: number;
   readonly bufferTankGal?: number; readonly aquastatLowF?: number; readonly aquastatHighF?: number;
 }
@@ -13462,7 +13475,7 @@ export interface UnitSelectionSpec {
     readonly maxRelativeHumidityPct?: number;
     /** Where that limit comes from, printed beside it: "owner's questionnaire", or "assumed". */
     readonly maxRelativeHumiditySource?: string;
-    /** Humidity that calls for the unit's subcooling or hot gas reheat. Default: \`maxRelativeHumidityPct\`, else \`relativeHumidityPct\`. */
+    /** Humidity that calls for subcooling or hot gas reheat. When saving, an omitted value uses the unit's existing setpoint if present. Otherwise it defaults to \`maxRelativeHumidityPct\`, else \`relativeHumidityPct\`. */
     readonly humiditySetpointPct?: number;
     /** Change in the room's own sensible load per °F it warms, Btu/h per °F. It only sizes the temperature drift (default 0). */
     readonly uaBtuhPerF?: number;

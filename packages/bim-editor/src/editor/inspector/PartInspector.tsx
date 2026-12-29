@@ -248,7 +248,9 @@ function PartInspectorFields(props: PartInspectorProps) {
     }
     const markText = texts[MARK] ?? ''
     const mark = markText !== part.mark ? markText : undefined
-    const heightMm = units === 'metric' ? parseLengthMm(texts[HEIGHT] ?? '', units) : Number(texts[HEIGHT]) * MM_PER_FT
+    const height = texts[HEIGHT] ?? ''
+    // Number('') is 0, which would drop the part to the level.
+    const heightMm = units === 'metric' ? parseLengthMm(height, units) : height.trim() === '' ? null : Number(height) * MM_PER_FT
     if (heightMm === null || !Number.isFinite(heightMm)) {
       setError(units === 'metric' ? 'Height above the level must be a length in millimetres.' : 'Height above the level must be a number of feet.')
       return
@@ -327,7 +329,7 @@ function PartInspectorFields(props: PartInspectorProps) {
             </Field>
             <Field>
               <FieldLabel className="text-xs" htmlFor="bm-part-height">Height above level ({units === 'metric' ? 'mm' : 'ft'})</FieldLabel>
-              <Input id="bm-part-height" inputMode="decimal" value={texts[HEIGHT] ?? ''} onChange={(e) => setTexts({ ...texts, [HEIGHT]: e.target.value })} disabled={!canEdit} />
+              <Input id="bm-part-height" inputMode="decimal" value={texts[HEIGHT] ?? ''} onChange={(e) => { setTexts({ ...texts, [HEIGHT]: e.target.value }); setError(null) }} disabled={!canEdit} />
             </Field>
           </FieldGroup>
           {props.typeChoices && props.typeChoices.length > 0 && props.onChangeType && (

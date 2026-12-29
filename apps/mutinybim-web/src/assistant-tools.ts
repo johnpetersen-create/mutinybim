@@ -62,6 +62,7 @@ import { permitsTool } from "./cli-grant";
 import { bearerChallenge, exchangeToken, protectedResourceMetadata, authorizationServerMetadata, registerClient, toolPathOf, verifyAccessToken, type AssistantGrant, type AssistantAuthOptions } from "./assistant-auth";
 import type { AssistantSessionRow, Db, ModelAccess, ModelRow, UserRow } from "./db";
 import { isLinkedAlias, linkedRefusal, type LinkedHosts } from "./linked-hosts";
+import { linkedScriptCheck } from "./linked-script-check";
 import { startToolCall } from "./loop-delay";
 import { callsIn, SessionWork } from "./session-work";
 import { isBearerExport, laterIssues, modelExportKind } from "./model-files";
@@ -1304,7 +1305,10 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         }
         const who = { agentName: grant.clientName, runId };
         const forward = () => linked.call(person, row, name, given, who).catch((err: unknown) => linkedRefusal(err, modelId));
-        if (LINKED_FORWARDED.has(name)) return name === "bim_run_script" || name === "bim_check_output" ? inTurn(person.id, forward) : forward();
+        if (LINKED_FORWARDED.has(name)) {
+          if (name === "bim_check_output") return linkedScriptCheck(await inTurn(person.id, forward));
+          return name === "bim_run_script" ? inTurn(person.id, forward) : forward();
+        }
         if (!row.can_edit) return refusedLinked("forbidden", `You can only view “${row.label}” in ${hostName}, so nothing was changed. Ask a project lead there for edit access.`, modelId);
         const landing: ForwardLanding = { grantId: grant.grantId, forward: { alias: row.alias_id, tool: name, args: given } };
         const edit = name === "bim_apply_output" ? linkedEditContext(row.label, hostName, modelId, given) : null;

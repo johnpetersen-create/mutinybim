@@ -105,6 +105,7 @@ import {
   type BimElement,
   type Discipline,
   type ElementId,
+  type ModelElementBase,
   type ModelSettings,
   type ModelState,
   type Partition,
@@ -770,6 +771,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     shape: drawingShape,
     points: z.array(vec2).min(1).max(500),
     text: z.string().max(500).optional(),
+    lengthLabel: lengthLabelSchema.optional(),
     textSize: z.number().positive().max(50).optional(),
     note: richTextNoteSchema.optional(),
     dim: dimSpecSchema.optional(),
@@ -792,6 +794,11 @@ const documentRecord = z.discriminatedUnion("kind", [
   }),
 ]);
 type DocumentRecord = z.infer<typeof documentRecord>;
+
+type MissingField = { [K in DocumentRecord["kind"]]: Exclude<keyof Extract<BimElement, { kind: K }>, keyof ModelElementBase | keyof Extract<DocumentRecord, { kind: K }>> }[DocumentRecord["kind"]];
+/** Fails to compile when a document kind gains a field of its own that its record above lacks, so undo can't drop it. */
+const exhaustive: MissingField extends never ? true : MissingField = true;
+void exhaustive;
 
 /** A view, view template, sheet, viewport or drawing item as `restore_document_elements` takes it back (null for any other kind). */
 export function toDocumentRecord(el: BimElement): DocumentRecord | null {

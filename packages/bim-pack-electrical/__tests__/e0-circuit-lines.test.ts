@@ -562,3 +562,52 @@ describe("lighting controls on a shared leg", () => {
     }
   });
 });
+
+describe("explicit feeder paths", () => {
+  function distribution() {
+    const b = new Building();
+    b.place("mdp", "switchboard", { panel_name: "MDP" }, "MDP", { x: 0, y: 0 });
+    b.place("h1", "panel480", { panel_name: "H1" }, "H1", { x: 4000, y: 3000 });
+    b.ok({ type: "create_service_link", linkId: "f", sourceId: "mdp", positions: [1, 3, 5], members: [{ elementId: "h1" }], electrical: { ratingA: 225 } });
+    plan(b, { style: "orthogonal", homeRuns: true });
+    return b.head;
+  }
+
+  const pins = [{ x: 4000, y: 1500 }, { x: 0, y: 1500 }];
+  const hints = { f: { waypoints: { "h1|mdp": pins } } };
+  const paper = ({ x, y }: Vec2) => ({ x: x / SCALE, y: y / SCALE });
+
+  it("prints and picks the same pinned source-to-load path without a home run", () => {
+    const m = distribution();
+    const shown = shownParts(m);
+    const v = { ...view(m), props: { ...view(m).props, circuitGraphics: { style: "orthogonal" as const, hints } } };
+    const gs = deriveCircuitGraphics(m, v, shown, SCALE);
+    expect(gs).toHaveLength(1);
+    expect(gs[0]).toMatchObject({ key: "f", joins: [["mdp", "h1"]], homeRun: null, numbers: [] });
+    const [join] = circuitJoinsOnPaper(m, v, shown, SCALE, paper);
+    expect(join?.waypointsModel).toEqual([...pins].reverse());
+    expect(join?.points).toEqual(layoutCircuitGraphics(gs, paper)[0]!.lines[0]);
+    expect(join?.points).toEqual(expect.arrayContaining(pins.map(paper)));
+    for (const id of ["mdp", "h1"]) {
+      const visible = new Map(shown);
+      visible.delete(id);
+      expect(deriveCircuitGraphics(m, v, visible, SCALE)).toEqual([]);
+    }
+  });
+
+  it("leaves unrequested, reset, unrelated and disabled feeders off the plan", () => {
+    const m = distribution();
+    const settings: CircuitGraphicsProps[] = [
+      { style: "arcs" },
+      { style: "orthogonal", hints: { f: { waypoints: { "h1|mdp": [] } } } },
+      { style: "chamfered", hints: { f: { waypoints: { "h1|other": pins } } } },
+      { style: "orthogonal", showCircuits: false, homeRuns: true, hints },
+      { style: "numbers", hints },
+      { style: "off", hints },
+    ];
+    for (const circuitGraphics of settings) {
+      const v = { ...view(m), props: { ...view(m).props, circuitGraphics } };
+      expect(deriveCircuitGraphics(m, v, shownParts(m), SCALE)).toEqual([]);
+    }
+  });
+});

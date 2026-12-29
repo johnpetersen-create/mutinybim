@@ -49,7 +49,7 @@ export interface LintBlock {
   readonly reason?: string;
 }
 
-/** A placed part the coordination rules read as structure or building fabric (`partBodyRole`): an obstacle that starts no clash pair. */
+/** A placed part the coordination rules read as structure or building fabric (`partBodyRole`): an obstacle that starts no clash pair with ours. */
 function isObstaclePart(model: ModelState, id: string): boolean {
   const el = model.elements[id];
   if (el?.kind !== "part") return false;
@@ -131,7 +131,7 @@ function lintModelEdit(engine: LintEngine, input: LintEditInput, t0: number): Li
   const obstacleIds = moved.filter((id) => {
     const was = before.elements[id]?.kind;
     const now = after.elements[id]?.kind;
-    // A part read as structure or building fabric starts no pair of its own, as a column or slab: the services near it speak, on either side of the edit.
+    // A part read as structure or building fabric starts no pair with ours, as a column or slab: the services near it speak, on either side of the edit.
     return wakesNeighbors(was) || (was !== now && wakesNeighbors(now)) || isObstaclePart(before, id) || isObstaclePart(after, id);
   });
   const pairPadMm = Math.max(Math.max(config.soft_clearance_in, config.structure_clearance_in, 1) * 25.4, config.tolerance_in * 25.4 + obstacles.paddingMm);

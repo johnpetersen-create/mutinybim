@@ -208,6 +208,7 @@ building.readCampusDisciplineHandoff :: readCampusDisciplineHandoff(ctx: ScriptC
 building.readCampusFootprints :: readCampusFootprints(ctx: ScriptContext, input: CampusFootprintReview): CampusFootprintReviewResult
 building.rebarMat :: rebarMat(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanPoint; readonly xLength: Measure; readonly yLength: Measure; readonly xCount: number; readonly yCount: number; readonly spacing: Measure; readonly diameter: Measure; readonly lower: 'x' | 'y'; readonly bottomCenter: Measure; readonly clearGap: Measure; readonly mark: string }): string[]
 building.redrawSpaceRegion :: redrawSpaceRegion(ctx: ScriptContext, input: SpaceRegionRedraw): SpaceRegionReview
+building.referencePlane :: referencePlane(ctx: ScriptContext, spec: ReferencePlaneSpec): string
 building.removeOpening :: removeOpening(ctx: ScriptContext, spec: RemoveOpeningSpec): string
 building.removeSlabEdge :: removeSlabEdge(ctx: ScriptContext, slabId: string, id: string): void
 building.removeWallRecess :: removeWallRecess(ctx: ScriptContext, wall: string, id: string): void

@@ -15,6 +15,9 @@ const NOBODY_LISTENS_MS = 20_000
 const RELAY_AGAIN_MS = 5 * 60_000
 /** Several connections' worth of notes, for the second it takes the relay to answer. */
 const EARLY_NOTES = 200
+/** Leave at least half the member's 20 requests per ten minutes for joining and manual retries. */
+const PEER_REFRESH_MS = 60_000
+type Note = Extract<MeetingEvent, { kind: 'signal' }>
 
 const VOICE_HINTS: Partial<Record<VoiceFailure, string>> = {
   encryption: "This browser couldn't start encrypted voice. Update the browser and rejoin.",
@@ -106,7 +109,9 @@ export class MeetRoom {
   /** The server said it has no relay. Until it has answered, nothing with a guest in it may connect directly. */
   private direct: boolean
   /** Connection notes with a guest that came before this browser knew how it may reach them. */
-  private early: Extract<MeetingEvent, { kind: 'signal' }>[] = []
+  private early: Note[] = []
+  private readonly restarting = new Map<string, Note[]>()
+  private nextPeerRefresh = 0
   private certificate: RTCCertificate | null = null
   private readonly listeners = new Set<() => void>()
   private readonly stopped = new AbortController()
@@ -229,7 +234,7 @@ export class MeetRoom {
           if (this.early.length < EARLY_NOTES) this.early.push(event)
           return
         }
-        return this.takeNote(event)
+        return this.peerNote(event)
       case 'chat': {
         const from = state.people.find((p) => p.id === event.from)
         const name = from ? shownName(from) : 'Someone who left'
@@ -304,7 +309,35 @@ export class MeetRoom {
     return null
   }
 
-  private takeNote({ from, data }: Extract<MeetingEvent, { kind: 'signal' }>): void {
+  /** If the other member retries first, both ends need fresh settings before they rebuild the connection. */
+  private peerNote(note: Note): void {
+    const { from, data } = note
+    const { state } = this
+    if (!state) return
+    const peer = state.people.find((p) => p.id === from)
+    if (!peer || this.withGuest(peer)) return this.takeNote(note)
+    const queued = this.restarting.get(from)
+    if (queued) {
+      if (queued.length < EARLY_NOTES) queued.push(note)
+      return
+    }
+    const retry = from < state.you ? data.type === 'offer' && (data.generation ?? 0) > 0 : data.type === 'retry'
+    if (!retry || !this.port.relay || hasTurn(this.relay) || this.mesh?.state(from) !== 'failed'
+      || (!this.fetching && Date.now() < this.nextPeerRefresh)) return this.takeNote(note)
+
+    // Keep the offer ahead of its candidates. A dropped session discards the whole queue.
+    const notes = [note]
+    this.restarting.set(from, notes)
+    this.nextPeerRefresh = Date.now() + PEER_REFRESH_MS
+    void this.renewRelay().then(() => {
+      if (this.restarting.get(from) !== notes) return
+      this.restarting.delete(from)
+      const current = this.state?.people.find((p) => p.id === from)
+      if (current?.voice === peer.voice && !this.withGuest(current)) for (const message of notes) this.takeNote(message)
+    })
+  }
+
+  private takeNote({ from, data }: Note): void {
     this.mesh?.receive({ sender: from, payload: data }).catch(() => {
       // The connection times out and retries by itself. Browser errors can contain private addresses.
       console.warn('[meeting] a connection note could not be used.')
@@ -494,6 +527,8 @@ export class MeetRoom {
     this.watchedMic = null
     this.talking = false
     this.early = []
+    this.restarting.clear()
+    this.nextPeerRefresh = 0
     const { mesh } = this
     this.mesh = null
     this.lock = null

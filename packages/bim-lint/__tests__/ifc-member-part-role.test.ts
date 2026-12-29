@@ -3,13 +3,14 @@
  *
  * A member brought in from IFC as a generic model of its exact shape (a rafter, a mullion, a stringer) is building
  * fabric in coordination: a rafter resting on its beam or a mullion against a wall starts no clash, and one past the
- * floor's edge is not equipment outside the building. Services and equipment are still checked against it. The role is
+ * floor's edge is not equipment outside the building. Services and equipment are still checked against it, and so are
+ * the ducts and pipes of a linked model, which start no pair themselves. The role is
  * read from the class stored on the part's type, so a model saved before has it too.
  *
  * Fails before the fix: every such part was a service (`mep`), so each rafter was a hard clash with the beam under it.
  */
 import { asElementId, partIsSlab, withUpgradePolicy, type BimElement, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
-import { LintEngine, lintEdit } from "../src";
+import { LintEngine, lintEdit, type LinkedKind, type LinkedModelIndex } from "../src";
 import { partBodyRole } from "../src/shapes";
 import { config, engineFor, FT, IN, Model, SUPPLY } from "./fixtures";
 
@@ -106,6 +107,28 @@ describe("a member brought in from IFC as a part is building fabric in coordinat
     expect(beside(null)).toEqual([]);
   });
 
+  it("a panel, plate or covering beside a member keeps the clearance and tolerance between parts; equipment gets the structure's", () => {
+    /** A 100 mm deep piece whose near face is `gapMm` from the post's, or that far into it when negative. */
+    const near = (other: PartTypeDefinition, gapMm: number, post: string | null = MEMBER) => {
+      const m = walled();
+      place(m, "post", piece(post, [100, 100, 2800]), 5000, 3000);
+      place(m, "other", other, 5000, 3000 + 50 + gapMm + 50);
+      return findings(m.head);
+    };
+    const size: Size = [600, 100, 1500];
+    for (const panel of [piece("IfcPlate", size), piece("IfcCovering", size), piece(null, size)]) {
+      for (const gap of [1.5 * IN, 0.5 * IN, -6]) expect(near(panel, gap)).toEqual(near(panel, gap, null));
+      expect(near(panel, 1.5 * IN)).toEqual([]);
+      expect(near(panel, 0.5 * IN)).toEqual(["clash-soft: other + post"]);
+      // 6 mm deep, inside the 1/2 in. a service may stand into structure.
+      expect(near(panel, -6)).toEqual(["clash-hard: other + post"]);
+    }
+    for (const category of ["mechanical_equipment", "electrical_device", "pipe_accessory"] as const) {
+      expect(near(piece(null, size, category), 1.5 * IN)).toEqual(["clash-soft: other + post"]);
+      expect(near(piece(null, size, category), -6)).toEqual(["clash-soft: other + post"]);
+    }
+  });
+
   it("a part someone classed as structure stays structure, and one whose class isn't kept stays a service", () => {
     const m = walled();
     place(m, "kept", piece(MEMBER, [100, 100, 2800]), 2000, 3000);
@@ -121,6 +144,14 @@ describe("a member brought in from IFC as a part is building fabric in coordinat
       return partBodyRole(m.head.elements, part, type);
     };
     expect([role("kept"), role("classed"), role("provenance")]).toEqual(["architecture", "structure", "mep"]);
+  });
+
+  it("a member type saved under another category is no member any more, as the export then writes it", () => {
+    const m = rafterOnBeam(MEMBER);
+    const type = m.head.elements["type-rafter"], part = m.head.elements["rafter"];
+    if (type?.kind !== "part_type" || part?.kind !== "part") throw new Error("no rafter");
+    const role = (category: PartTypeDefinition["category"]) => partBodyRole(m.head.elements, part, { ...type, definition: { ...type.definition, category } });
+    expect([role("generic"), role("mechanical_equipment"), role("electrical_device")]).toEqual(["architecture", "equipment", "mep"]);
   });
 
   it("is never read as a slab", () => {
@@ -147,6 +178,64 @@ describe("a member brought in from IFC as a part is building fabric in coordinat
     };
     expect(outside(null)).toHaveLength(1);
     expect(outside(MEMBER)).toEqual([]);
+  });
+});
+
+/** One element of a linked model, by its box in mm. */
+const linked = (kind: LinkedKind, ifcClass: string, box: readonly [number, number, number, number, number, number]): LinkedModelIndex => ({
+  modelId: "link", label: "Linked", discipline: "mep", storeys: [], elements: [{ globalId: "theirs", name: "Theirs", ifcClass, kind, storey: null, box: [...box] }],
+});
+/** A linked duct along x at y = 3 m, 1.5 m up. */
+const LINKED_DUCT = linked("mep", "IfcDuctSegment", [0, 2850, 1500, 10_000, 3150, 1800]);
+
+describe("a member and a linked model", () => {
+  const post = (entity: string | null, y = 3000) => {
+    const m = walled();
+    place(m, "post", piece(entity, [100, 100, 2800]), 5000, y);
+    return m;
+  };
+  const seen = (m: Model, link: LinkedModelIndex) => engineFor(m.head, [link]).check({ config: config({ ruleset: "coordination" }) })
+    .filter((f) => f.elementIds.includes(asElementId("post")) && f.rule.startsWith("clash-")).map((f) => `${f.rule}: ${(f.linked ?? []).map((l) => l.globalId).join()}`);
+
+  it("a linked duct or pipe through a member is a hard clash, as through a library part", () => {
+    expect(seen(post(null), LINKED_DUCT)).toEqual(["clash-hard: theirs"]);
+    expect(seen(post(MEMBER), LINKED_DUCT)).toEqual(["clash-hard: theirs"]);
+    expect(seen(post(MEMBER), linked("mep", "IfcPipeSegment", [0, 2975, 1500, 10_000, 3025, 1550]))).toEqual(["clash-hard: theirs"]);
+  });
+
+  it("a linked duct beside a member is held to the structure clearance, as one drawn here is", () => {
+    // 1.5 in. from the duct's near face.
+    expect(seen(post(MEMBER, 3150 + 1.5 * IN + 50), LINKED_DUCT)).toEqual(["clash-soft: theirs"]);
+    expect(seen(post(MEMBER, 3150 + 2.5 * IN + 50), LINKED_DUCT)).toEqual([]);
+  });
+
+  it.each([["wall", "IfcWall"], ["beam", "IfcBeam"], ["column", "IfcColumn"], ["slab", "IfcSlab"], ["roof", "IfcRoof"]] as const)("a linked %s against a member is no clash; against a library part it is", (kind, ifcClass) => {
+    const link = linked(kind, ifcClass, [0, 2850, 1500, 10_000, 3150, 1800]);
+    expect(seen(post(null), link)).toEqual(["clash-hard: theirs"]);
+    expect(seen(post(MEMBER), link)).toEqual([]);
+  });
+
+  it("a linked pipe through a slab part stays unreported: pipes pass through floors by design", () => {
+    expect(seen(post("IfcSlab"), LINKED_DUCT)).toEqual([]);
+  });
+
+  it("moving a member into and away from a linked duct gives the feedback the full check gives", () => {
+    const m = post(MEMBER, 6000);
+    const engine = new LintEngine();
+    engine.build(m.head, [LINKED_DUCT]);
+    const move = (dy: number) => {
+      const before = m.head;
+      const changedIds = m.ok({ type: "move_elements", ids: ["post"], delta: { x: 0, y: dy } });
+      return lintEdit(engine, { before, after: m.head, changedIds, options: { config: config({ ruleset: "coordination" }) }, budgetMs: Number.POSITIVE_INFINITY });
+    };
+    expect(seen(m, LINKED_DUCT)).toEqual([]);
+    const into = move(-3000);
+    expect(into.new.map((f) => `${f.rule}: ${f.ids.join()}`)).toEqual(["clash-hard: post,linked:theirs"]);
+    expect(seen(m, LINKED_DUCT)).toEqual(["clash-hard: theirs"]);
+    const away = move(3000);
+    expect(away.new.filter((f) => f.rule.startsWith("clash-"))).toEqual([]);
+    expect(away.resolved.filter((r) => r.startsWith("clash-hard:"))).toHaveLength(1);
+    expect(seen(m, LINKED_DUCT)).toEqual([]);
   });
 });
 

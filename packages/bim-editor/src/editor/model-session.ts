@@ -5827,7 +5827,13 @@ export class ModelSession {
         return { ok: false, message: `Someone changed this since your edit, so undo would overwrite their work. Nothing was undone.` }
       }
       const prior = entry.before[id] ?? null
-      items.push({ elementId: id, before: prior ? kernel.toDocumentRecord(prior) : null, expectedVersion: current.version })
+      const record = prior ? kernel.toDocumentRecord(prior) : null
+      // Restoring null deletes, so stop when there was an element but no record of it can be made.
+      if (prior && !record) {
+        this.documentUndoStack.pop()
+        return { ok: false, message: "This can't be put back exactly as it was, so nothing was undone. Change it back by hand." }
+      }
+      items.push({ elementId: id, before: record, expectedVersion: current.version })
     }
     const refusal = this.submitCommand({ type: 'restore_document_elements', items })
     if (refusal) return { ok: false, message: refusal }
@@ -5865,6 +5871,10 @@ export class ModelSession {
         return { ok: false, message: `Someone changed this since your undo, so redo would overwrite their work. Nothing was redone.` }
       }
       const record = kernel.toDocumentRecord(after)
+      if (!record) {
+        this.documentRedoStack.pop()
+        return { ok: false, message: "This can't be put back exactly as it was, so nothing was redone. Make the change again by hand." }
+      }
       items.push({ elementId: id, before: record, expectedVersion: current.version })
     }
     const refusal = this.submitCommand({ type: 'restore_document_elements', items })
