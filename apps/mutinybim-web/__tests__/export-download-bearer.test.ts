@@ -123,6 +123,9 @@ type Row = { target: string; download_url: string; download_auth?: string; sha25
 
 /** Run all formats together to verify each link gets its own download policy. */
 async function exportWith(access: string, modelId: string) {
+  // Build the local script bundle once, within the test budget and before
+  // starting the MCP request clock. Later calls reuse the same runner.
+  expect(await runner.availability()).toEqual({ ok: true });
   const client = new Client({ name: "test-assistant", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", base), { requestInit: { headers: { authorization: `Bearer ${access}` } } }));
   try {
@@ -289,14 +292,15 @@ test("a script's render is saved as a Render file the signed-in browser download
   try {
     const levelId = Object.values(main.model().elements).find((e) => e.kind === "level")!.id;
     expect(await main.edit(commandSchema.parse({
-      type: "create_element", kind: "wall", elementId: "wall", levelId,
-      placement: { kind: "line", start: { x: -4000, y: 0 }, end: { x: 4000, y: 0 } }, size: { thicknessMm: 150, heightMm: 3000 },
+      type: "create_element", kind: "wall", elementId: "pavilion-wall", levelId,
+      placement: { kind: "line", start: { x: -9000, y: 0 }, end: { x: 9000, y: 0 } },
+      size: { thicknessMm: 200, heightMm: 6000 },
     }), { idempotencyKey: "pavilion-wall" })).toMatchObject({ status: "saved" });
   } finally { main.close(); }
   const ownerToken = await token(owner);
   const client = new Client({ name: "test-assistant", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", base), { requestInit: { headers: { authorization: `Bearer ${ownerToken}` } } }));
-  let rows: (Row & { mime: string; file_name: string; metadata?: { render?: { quality_tier?: string; frames?: number } } })[] = [];
+  let rows: (Row & { mime: string; file_name: string; metadata?: { render?: { quality_tier?: string; frames?: number; triangles?: number } } })[] = [];
   try {
     const request = { name: "bim_run_script", arguments: { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { source: RENDER, reads: {} } } };
     const deadline = Date.now() + 180_000;
@@ -323,6 +327,7 @@ test("a script's render is saved as a Render file the signed-in browser download
   expect([still?.target, still?.mime, still?.file_name, frames?.target, frames?.mime]).toEqual(["still", "image/png", "overview.png", "flythrough", "application/zip"]);
   expect([still?.metadata?.render?.quality_tier, frames?.metadata?.render?.frames]).toEqual(["cpu_path_traced", 2]);
   for (const row of [still!, frames!]) {
+    expect(row.metadata?.render?.triangles).toBeGreaterThan(0);
     expect(new URL(row.download_url).pathname).toMatch(/^\/files\/f-[0-9a-f]{32}$/);
     expect(row.download_auth).toBeUndefined();
     // The token that made it, even beside the owner's cookie, gets the missing-file answer.

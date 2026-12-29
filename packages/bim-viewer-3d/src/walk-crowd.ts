@@ -115,6 +115,8 @@ class BodyShadow extends THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshSta
 
 /** The peer roots stay first. Only a live walk draws the default bodies together. */
 export class WalkCrowd extends THREE.Group {
+  /** Set by the viewer before the first person arrives. Only the default body uses this. */
+  softwareGpu = false;
   private readonly bodies = new THREE.Group();
   private readonly shapes = new Map<THREE.BufferGeometry, BodyDraw>();
   private readonly shadows = new Map<THREE.BufferGeometry, BodyShadow>();

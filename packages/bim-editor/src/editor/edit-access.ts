@@ -19,9 +19,11 @@ export function editAccess({ status, model, problem, live, requireWriteGrant, ed
 }): { readonly canEdit: boolean; readonly blockedReason: string } {
   const refused = requireWriteGrant ? (live ? editPaused : AWAITING_WRITE_ACCESS) : editPaused === MODEL_VIEW_ONLY ? editPaused : null
   return {
-    canEdit: status !== 'read_only' && model && problem?.kind !== 'no_access' && status !== 'denied' && !refused,
+    canEdit: status !== 'read_only' && model && problem?.kind !== 'no_access' && problem?.kind !== 'missing_addons' && status !== 'denied' && !refused,
     blockedReason: status === 'read_only' || problem?.kind === 'no_model'
       ? "Live editing isn't connected for this project, so views and sheets can't be made here yet."
+      : problem?.kind === 'missing_addons'
+        ? problem.message
       : problem?.kind === 'no_access' || status === 'denied'
         ? "You can look, but you don't have editing access to this model. Ask a project lead."
         : refused ?? 'Connecting to the model server…',

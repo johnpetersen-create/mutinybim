@@ -29,6 +29,7 @@ import {
   routeFittingSlotsFor,
   segmentWidthAxis,
   collectHeightChange,
+  collectBranch,
   anchorPointsFieldPath,
   ANCHOR_POINTS_HINTS_KEY,
   type AnchorPointSet,
@@ -53,6 +54,8 @@ import {
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
+import { placeHanger as placeHangerImpl, setRodLength as setRodLengthImpl, type PlacedHanger, type PlaceHangerSpec, type SetRodLengthSpec } from "./kit-run-parts";
+export type { PlacedHanger, PlaceHangerSpec, RunStation, SetRodLengthSpec } from "./kit-run-parts";
 import { runReachability, type ReachableFromOptions, type RunReachability } from "./kit-reachability";
 import { suggestConduitRoutes, type ConduitRouteSuggestions, type ConduitRouteSuggestionSpec } from "./kit-conduit-routes";
 import { onCompleteWorking, onUneditedInput, onWorking, sliceOf } from "./working";
@@ -628,6 +631,15 @@ function serviceLink(ctx: ScriptContext, linkId: string) {
   return link;
 }
 
+export interface SetBranchSystemSpec {
+  /** What `routes.branch` returned for the branch, or the id of the fitting it leaves its trunk by. */
+  readonly takeoff: string | RouteHandle;
+  /** The branch's own system: one in the model, or a new one. Name the trunk's system to put it back. */
+  readonly system: RouteSpec["system"];
+}
+
+const SET_BRANCH_SYSTEM_OPTIONS = knownOptionKeys<SetBranchSystemSpec>({ takeoff: true, system: true });
+
 export const routes = {
   /**
    * Store the product a system's runs are bought as (busway, cable tray, duct, pipe): manufacturer, model,
@@ -659,6 +671,23 @@ export const routes = {
   /** Declare the segment a placed saddle, hanger or rack supports. Null clears it. */
   setSupport(ctx: ScriptContext, partId: string, segmentId: string | null): void {
     ctx.edit({ type: "set_run_support", partId, segmentId });
+  },
+  /**
+   * Hangs a straight run: a hanger at a point along it, turned to the run, tied to it, with rods as long as
+   * you say or up to the slab, deck or beam above (`rods: "to_structure"`). With no `type`, the library clevis
+   * that fits the pipe; name a trapeze (`builtin:hanger-trapeze-24@1`) or strut for anything else. Refused: a
+   * riser, a hanger too small for the run, a rod length outside the type's limits, nothing above to reach.
+   * It places geometry. Load, spacing, rod size and anchors aren't checked.
+   */
+  placeHanger(ctx: ScriptContext, spec: PlaceHangerSpec): PlacedHanger {
+    return placeHangerImpl(ctx, spec);
+  },
+  /**
+   * Changes how long placed hangers' rods are, to a length or to the structure above as it stands now (run it
+   * again after the slab or the run moves). Every hanger is checked before any changes.
+   */
+  setRodLength(ctx: ScriptContext, spec: SetRodLengthSpec): readonly { readonly id: string; readonly rodLengthMm: number }[] {
+    return setRodLengthImpl(ctx, spec);
   },
   /**
    * Where to drill for each hanger, trapeze or rack that carries a run: its
@@ -1304,6 +1333,30 @@ export const routes = {
     }
     ctx.edit({ type: "delete_elements", ids: [...collected.elementIds], policy: spec.policy ?? "disconnect", ...(spec.openEnds ? { openEnds: spec.openEnds } : {}) });
     return { ...collected, removedIds: collected.elementIds };
+  },
+
+  /**
+   * Puts everything past a takeoff on a system of its own (`set_branch_system`), still joined to its trunk: a hot
+   * water return drawn as part of the supply becomes a return, with its own code, line style and sizing. Nothing
+   * moves. Only a service that may leave the trunk's by a takeoff is taken (a return off hot water, a vent off a
+   * drain); anything else, a branch that comes back to its trunk, or equipment at the far end that takes another
+   * service is refused and changes nothing. Returns the pieces moved.
+   * Reads: `run_segment`, `run_fitting`, `mep_system`, `part`, `part_type`.
+   */
+  setBranchSystem(ctx: ScriptContext, spec: SetBranchSystemSpec): { readonly systemId: string; readonly elementIds: readonly string[] } {
+    assertKnownOptions(spec, SET_BRANCH_SYSTEM_OPTIONS, "routes.setBranchSystem");
+    const { takeoffId, elementIds } = onWorking(ctx, "routes.setBranchSystem", (m) => {
+      const named = typeof spec.takeoff === "string" ? spec.takeoff : spec.takeoff.segment(1);
+      let el = m.elements[named];
+      if (typeof spec.takeoff !== "string" && el?.kind === "run_segment") {
+        el = [el.links.start, el.links.end].map((l) => (l ? m.elements[l.elementId] : undefined)).find((f) => f?.kind === "run_fitting" && f.host);
+        if (!el) throw new ScriptRunError(`routes.setBranchSystem: ${named} doesn't leave a trunk by a takeoff. Draw the branch with routes.branch, or name its takeoff.`);
+      }
+      if (el?.kind !== "run_fitting") throw new ScriptRunError(`routes.setBranchSystem: "${named}" ${el ? "isn't a fitting" : "isn't in what the script reads"}. Name the fitting the branch leaves its trunk by, or pass what routes.branch returned.`);
+      return { takeoffId: el.id, elementIds: collectBranch(m.elements, el).ids };
+    });
+    ctx.edit({ type: "set_branch_system", takeoffId, system: { id: spec.system.id, kind: spec.system.kind, ...(spec.system.name ? { name: spec.system.name } : {}) } });
+    return { systemId: spec.system.id, elementIds };
   },
 
   /**

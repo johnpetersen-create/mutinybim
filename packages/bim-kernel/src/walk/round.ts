@@ -68,11 +68,14 @@ const happening = z.object({
  * (fired, stopped); one that waits (which, until when, what set it off); a
  * penalty's times; and a part the game moved.
  */
+// Fixed-point orientation travels separately so older readers still see the item.
+const component = z.number().int().min(-10000).max(10000);
 export const WALK_STATE_ENTRIES = {
   phase: z.enum(["complete", "lost", "time_up"]),
   objective: z.tuple([seconds, z.number().min(-1).max(WALK_GAME_MAX_SECONDS), flag, seconds]),
   counter: z.number().min(-1e9).max(1e9),
   item: z.union([who, z.tuple([whole, whole, whole, whole])]),
+  spin: z.tuple([component, component, component, component]).refine(q => Math.abs(Math.hypot(...q) - 10000) <= 1.001),
   reply: z.tuple([who, who, z.number().min(0).max(WALK_GAME_MAX_SECONDS + 4)]),
   leans: z.tuple([z.number().min(-720).max(720), z.number().min(0).max(90)]),
   nth: z.number().int().min(1).max(31),
@@ -237,6 +240,7 @@ export function walkStateSize(game: WalkGame): WalkStateSize {
   count("counters everybody shares", "counter", counters(false), amount);
   count("counters and scores each person has (`each`, `scoreEach`)", "counter", counters(true), amount, seats);
   count("items", "item", (game.items ?? []).map((i) => i.part), [far, far, far, far]);
+  count("items", "spin", (game.items ?? []).filter(i => i.toss).map(i => i.part), [-10000, -10000, -10000, -10000]);
   count("items", "reply", (game.items ?? []).filter((i) => i.toss?.handling?.replySeconds).map((i) => i.part), [longest(seats), longest(seats), at]);
   count("items", "leans", (game.items ?? []).map((i) => i.part), [-179.9, 75.5]);
   if (game.carries) count("items", "nth", (game.items ?? []).map((i) => i.part), 31);

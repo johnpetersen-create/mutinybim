@@ -17,7 +17,7 @@ import { build } from "esbuild";
 import type { RenderJobData } from "../src/render/worker";
 import { storedZip } from "@permitzip/bim-kernel/stored-zip";
 import { encodePng, readPngHeader } from "../src/render/encode";
-import { buildTraceScene, toneMap, traceFrame, type TraceCamera, type TraceLighting, type TraceMesh } from "../src/render/path-tracer";
+import { buildTraceScene, toneMap, traceFrame, transmittedCosine, type TraceCamera, type TraceLighting, type TraceMesh } from "../src/render/path-tracer";
 import { decodePng, readZip } from "../testing/render-files";
 
 /** Axis-aligned horizontal quads: [x0, y0, x1, y1, z, material]. */
@@ -173,6 +173,39 @@ describe("CPU path tracer", () => {
     expect(Buffer.from(out.buffer).equals(Buffer.from(whole.buffer))).toBe(true);
   });
 
+  it("bends a ray in glass, reverses at the second face and reflects beyond the critical angle", () => {
+    const glass = transmittedCosine(0.5, 1 / 1.5);
+    expect(glass).toBeCloseTo(Math.sqrt(2 / 3), 8);
+    expect(transmittedCosine(glass, 1.5)).toBeCloseTo(0.5, 8);
+    expect(transmittedCosine(0.5, 1.5)).toBe(-1);
+  });
+
+  it("uses optical transmission on both faces even when the fallback alpha is opaque", () => {
+    const mesh = quads([GROUND, CANOPY, [-8000, -8000, 8000, 8000, 10010, 1]]);
+    mesh.materials.set([1, 1, 1, 1, 0, 0], 6);
+    const optics = new Float32Array([0, 0, 1.5, 0.8]);
+    const lit = { ...DARK, sunIrradiance: NOON.sunIrradiance };
+    const settings = { ...SETTINGS, bounces: 0 };
+    const render = (m: TraceMesh) => mean(traceFrame(buildTraceScene(m), LOOK_DOWN, lit, settings));
+    expect(render(mesh)).toBe(0);
+    expect(render({ ...mesh, optics }) / render(quads([GROUND]))).toBeCloseTo(0.8 * 0.96 ** 2, 5);
+  });
+
+  it("transmits sunlight through a tinted pane and stops at a second opaque layer", () => {
+    const lit = { ...DARK, sunIrradiance: NOON.sunIrradiance };
+    const settings = { ...SETTINGS, bounces: 0 };
+    const render = (mesh: TraceMesh) => traceFrame(buildTraceScene(mesh), LOOK_DOWN, lit, settings);
+    const open = render(quads([GROUND]));
+    const pane = quads([GROUND, CANOPY]);
+    pane.materials.set([1, 0.25, 0, 0.4, 0, 0], 6);
+    const tinted = render(pane);
+    expect(tinted[0]).toBeCloseTo((open[0] ?? 0) * 0.6 * 0.85, 5);
+    expect(tinted[2]).toBeCloseTo((tinted[0] ?? 0) * 0.5, 5);
+    const behind = quads([GROUND, CANOPY, [-9000, -9000, 9000, 9000, 11000, 0]]);
+    behind.materials.set(pane.materials);
+    expect(mean(render(behind))).toBe(0);
+  });
+
   it("shades ground the sun can't reach, and lights it again when a crop box leaves the canopy out", () => {
     const open = mean(traceFrame(buildTraceScene(quads([GROUND])), LOOK_DOWN, NOON, SETTINGS));
     const covered = buildTraceScene(quads([GROUND, CANOPY]));
@@ -241,10 +274,49 @@ describe("glowing surfaces", () => {
     // Bounces add nothing (the ceiling reflects no light), so the light sample alone and the two strategies weighed together agree.
     const mesh = quads([[-1e6, -1e6, 1e6, 1e6, 0, 0], [-3000, -3000, 3000, 3000, 1000, 1]]);
     const glowing: TraceMesh = { ...mesh, materials: new Float32Array([0.7, 0.7, 0.7, 1, 0, 1, 0, 0, 0, 1, 0, 1]), emission: new Float32Array([0, 0, 0, 1, 1, 1]) };
-    const scene = buildTraceScene(glowing);
+    // The tiled version reaches both close and distant lamps through the spatial sampler.
+    const tiles = Array.from({ length: 36 }, (_, i) => {
+      const x = (i % 6 - 3) * 1000, y = (Math.floor(i / 6) - 3) * 1000;
+      return [x, y, x + 1000, y + 1000, 1000, 1] as const;
+    });
+    const tiled = { ...quads([GROUND, ...tiles]), materials: glowing.materials, emission: Float32Array.of(0, 0, 0, 1, 1, 1) };
     const camera: TraceCamera = { eye: [0, 0.001, 500], target: [0, 0, 0], fovDeg: 30, projection: "perspective", orthoHeightMm: 1 };
-    for (const bounces of [0, 1, 3]) {
-      expect(mean(traceFrame(scene, camera, DARK, { width: 8, height: 8, samples: 64, bounces, seed: 1 }))).toBeCloseTo(0.7 * 0.917, 1);
+    for (const scene of [buildTraceScene(glowing), buildTraceScene(tiled)]) {
+      for (const bounces of [0, 1, 3]) {
+        expect(mean(traceFrame(scene, camera, DARK, { width: 8, height: 8, samples: 64, bounces, seed: 1 }))).toBeCloseTo(0.7 * 0.917, 1);
+      }
+    }
+  });
+
+  it("samples nearby lamps on either face without losing energy to lamps behind a wall", () => {
+    // Only one 0.8 m square, 2 m overhead, can illuminate this 100 mm patch. The black
+    // divider hides the other 99 lamps. Power-only sampling misses the room 99% of the time.
+    const camera: TraceCamera = { ...LOOK_DOWN, eye: [0, 0, 1000], projection: "orthographic", orthoHeightMm: 100 };
+    const settings = { ...SETTINGS, width: 40, height: 40 };
+    const ratio = 0.2 / Math.sqrt(1 + 0.2 ** 2);
+    const expected = 0.7 * 2.4 * (4 / Math.PI) * ratio * Math.atan(ratio);
+    for (const side of [-1, 1]) {
+      const lamps = Array.from({ length: 99 }, (_, i) => {
+        const x = 5000 + 1000 * (i % 10), y = 1000 * Math.floor(i / 10);
+        return [x - 400, y - 400, x + 400, y + 400, 2000, 1] as const;
+      });
+      const mesh = quads([[0, 0, 0, 0, 0, 2], [-1000, -1000, 1000, 1000, 0, 0], [-400 * side, -400, 400 * side, 400, 2000, 1], ...lamps]);
+      mesh.positions.set([2500, -20000, -100, 2500, 20000, -100, 2500, 20000, 2500, 2500, -20000, 2500]);
+      const glowing = {
+        ...mesh,
+        materials: Float32Array.of(0.7, 0.7, 0.7, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1),
+        emission: Float32Array.of(0, 0, 0, 2.4, 2.4, 2.4, 0, 0, 0),
+      };
+      const scene = buildTraceScene(glowing);
+      for (const bounces of [0, 2]) {
+        const pixels = traceFrame(scene, camera, DARK, { ...settings, bounces });
+        expect(mean(pixels)).toBeCloseTo(expected, 2);
+        expect(pixels.filter(v => v === 0).length).toBeLessThan(pixels.length / 10);
+      }
+      const shared = buildTraceScene(glowing, { shared: true });
+      const out = new Float32Array(settings.width * settings.height * 3);
+      for (const start of [0, 1]) traceFrame(shared, camera, DARK, settings, { out, start, step: 2 });
+      expect(sha256(out)).toBe(sha256(traceFrame(scene, camera, DARK, settings)));
     }
   });
 

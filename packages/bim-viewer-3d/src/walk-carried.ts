@@ -59,6 +59,7 @@ export class CarriedPart {
   private readonly fromPart = new THREE.Matrix4();
   private restore: readonly (() => void)[] | null = null;
   private pickedYaw = 0;
+  private spinning = false;
   /** How a person takes it, worked out once each time it is picked up. Null: nothing of it can be held. */
   private taken: { readonly grips: CarryGrips; readonly hands: Held } | null = null;
   /** It takes both hands. */
@@ -139,6 +140,7 @@ export class CarriedPart {
 
   /** Someone facing this way picks it up, with both hands if it takes them. They square it up, so it keeps very nearly the way it lay before them. */
   lift(root: THREE.Object3D, yaw: number, both = false): void {
+    this.endSpin();
     this.pickedYaw = yaw - this.group.rotation.y;
     this.hold = this.taken = null;
     this.both = both;
@@ -222,11 +224,26 @@ export class CarriedPart {
     return stands && face && object === face ? { leans: { forward: stands.forward, perM: stands.perM, middle: this.group.position, halfWidth: this.across().width / 2, body: face } } : null;
   }
 
-  put(x: number, y: number, z: number, yaw?: number): void {
+  private endSpin(): void {
+    if (!this.spinning) return;
+    this.group.quaternion.identity();
+    this.group.position.copy(this.center);
+    this.group.position.y -= this.size.y / 2;
+    this.spinning = false;
+  }
+
+  put(x: number, y: number, z: number, yaw?: number, spin?: readonly [number, number, number, number]): void {
+    if (!spin) this.endSpin();
     this.stands = null;
     this.group.position.set(x, y, z);
     if (yaw !== undefined) this.group.rotation.y = yaw - this.pickedYaw;
     this.center.set(x, y + this.size.y / 2, z);
+    if (spin) {
+      this.spinning = true;
+      // Model Z-up to scene Y-up. The carry group pivots at the base.
+      this.group.quaternion.set(spin[0], spin[2], -spin[1], spin[3]);
+      this.group.position.copy(this.center).add(point.set(0, -this.size.y / 2, 0).applyQuaternion(this.group.quaternion));
+    }
   }
 
   /** In a pocket or on a belt: with whoever has it, and nothing to see. */
@@ -259,6 +276,7 @@ export class CarriedPart {
 
   /** Stand where another drawing of the same part stood, after the model was drawn again. */
   follow(before: CarriedPart, root: THREE.Object3D): void {
+    this.spinning = before.spinning;
     this.pickedYaw = before.pickedYaw;
     this.arm = before.arm;
     this.both = before.both;

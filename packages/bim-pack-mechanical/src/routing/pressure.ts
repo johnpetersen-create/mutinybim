@@ -9,10 +9,12 @@ import {
   lengthText,
   livePartType,
   loadPointLoad,
+  loadPointLabel,
   partLabelOf,
   resolveCoefficient,
   resolveConnectors,
   resolveFitting,
+  runEndOf,
   runLabel,
   runNeighbours,
   runOpenEnds,
@@ -529,6 +531,7 @@ function computeReport(elements: Elements, system: MepSystem, anchor: ElementId 
   const label = (n: RunGraphNode) => {
     const el = elementOfNode(elements, n);
     if (el?.kind === "part") return partLabelOf(elements, el);
+    if (el?.kind === "load_point") return loadPointLabel(elements, el);
     if (el?.kind === "run_segment" || el?.kind === "run_fitting") return runLabel(elements, el);
     return n;
   };
@@ -598,7 +601,8 @@ function computeReport(elements: Elements, system: MepSystem, anchor: ElementId 
     const flowHere = walk.load.get(n) ?? 0;
     if (!el) continue;
     if (el.kind === "load_point") {
-      // A requirement on a run end or a part's connector: it carries the pressure, and adds none.
+      // A run-end load is the terminal. A connector load is already counted at its part.
+      if (runEndOf(el)) ends.push({ node: n, pathPa: start });
       pressureAt.set(n, start);
       continue;
     }
@@ -635,6 +639,8 @@ function computeReport(elements: Elements, system: MepSystem, anchor: ElementId 
         if (seg.links.start?.elementId === id) return 0;
         if (seg.links.end?.elementId === id) return total;
         const hosted = elements[id];
+        const anchor = hosted?.kind === "load_point" ? runEndOf(hosted) : null;
+        if (anchor?.elementId === seg.id) return anchor.port === "end" ? total : 0;
         if (hosted?.kind === "run_fitting" && hosted.host?.segmentId === seg.id) return hosted.host.s;
         return 0;
       };

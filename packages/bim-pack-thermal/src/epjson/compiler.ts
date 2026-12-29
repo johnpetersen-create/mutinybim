@@ -103,7 +103,7 @@ import { resolveRoomCapacitance, roomCapacitanceNotes, roomCapacitanceObjects, t
 import { applyStagedUnits, stagedUnitWarnings, type CompiledStagedUnits, type StagedUnitRunOptions } from "./staged-unit-export";
 import { applyVentilation, type CompiledVentilation, type VentilationRunOptions } from "./ventilation-export";
 import { plenumGeometry, type ReturnPlenumInput } from "./return-plenum";
-import { glazedWallFenestration, storefrontFenestration, unfilledOpeningWarnings, type GlazedWallFenestration } from "./glazed-wall";
+import { glazedWallFenestration, storefrontFenestration, usableShgc, unfilledOpeningWarnings, type GlazedWallFenestration } from "./glazed-wall";
 import { fitSubSurfaceToBase, offBaseEdges, type SubSurfaceFit } from "./fenestration-fit";
 import { resolveSiteClimate, type ResolvedSiteClimate } from "../climate";
 
@@ -877,17 +877,17 @@ function resolveSubSurfaceConstruction(
   sub: AnalyticalSubSurface,
   model: ModelState,
   at: OpeningPlace,
-): string {
+): { surfaceType: "Door" | "GlassDoor" | "Window"; name: string } {
   const storefront = storefrontFenestration(model, sub);
   if (storefront) {
     recordLegacyThermalWarning(reg, sub.elementId, sub.id, sub.uValue);
     recordLegacyThermalWarning(reg, sub.elementId, sub.id, sub.rValue);
     recordLegacyThermalWarning(reg, sub.elementId, sub.id, sub.shgc);
     recordGlazingDefaults(reg, sub.elementId, at, storefront);
-    return simpleGlazingConstruction(reg, sub.elementId, storefront);
+    return { surfaceType: "Window", name: simpleGlazingConstruction(reg, sub.elementId, storefront) };
   }
-  // Also inspect raw opening element values in case an author used an alternate thermal key
-  const rawEl = model.elements[sub.elementId];
+  // Doors use the rating resolved by the kernel. Retain the raw fallback for window imports.
+  const rawEl = sub.openingType === "door" ? undefined : model.elements[sub.elementId];
   const rawValues = rawEl && "values" in rawEl ? (rawEl.values as Readonly<Record<string, unknown>> | undefined) : undefined;
   let uParsed: ParsedThermalValue = sub.uValue;
   if (uParsed.source === "missing" && rawValues) {
@@ -903,9 +903,16 @@ function resolveSubSurfaceConstruction(
   recordLegacyThermalWarning(reg, sub.elementId, sub.id, uParsed);
   recordLegacyThermalWarning(reg, sub.elementId, sub.id, shgcParsed);
 
+  const shgc = usableShgc(shgcParsed.parsedNumericSi);
   if (sub.openingType === "door") {
-    if (uParsed.parsedNumericSi !== undefined && uParsed.parsedNumericSi > 0) {
-      const rSi = roundN(Math.max(0.05, 1 / uParsed.parsedNumericSi - R_AIR_FILMS_SI), 3);
+    const uSi = uParsed.parsedNumericSi !== undefined && uParsed.parsedNumericSi > 0 ? uParsed.parsedNumericSi : undefined;
+    if (uSi === undefined) recordOpeningDefault(reg, "door-u", sub.elementId, at);
+    if (shgc !== undefined) {
+      const name = simpleGlazingConstruction(reg, sub.elementId, { uSi: uSi ?? DEFAULT_DOOR_U_SI, shgc });
+      return { surfaceType: "GlassDoor", name };
+    }
+    if (uSi !== undefined) {
+      const rSi = roundN(Math.max(0.05, 1 / uSi - R_AIR_FILMS_SI), 3);
       const matName = `Mat_Door_R${String(rSi).replace(".", "_")}`;
       const constName = `Const_Door_R${String(rSi).replace(".", "_")}`;
       if (!reg.noMass[matName]) {
@@ -920,20 +927,19 @@ function resolveSubSurfaceConstruction(
       if (!reg.constructions[constName]) {
         reg.constructions[constName] = { outside_layer: matName };
       }
-      return constName;
+      return { surfaceType: "Door", name: constName };
     }
-    recordOpeningDefault(reg, "door-u", sub.elementId, at);
-    return "Const_Door_Default";
+    return { surfaceType: "Door", name: "Const_Door_Default" };
   }
 
   if (uParsed.parsedNumericSi === undefined) recordOpeningDefault(reg, "window-u", sub.elementId, at);
-  const g = shgcParsed.parsedNumericSi;
-  if (g === undefined || !(g > 0 && g < 1)) recordOpeningDefault(reg, "window-shgc", sub.elementId, at);
-  return simpleGlazingConstruction(reg, sub.elementId, {
+  if (shgc === undefined) recordOpeningDefault(reg, "window-shgc", sub.elementId, at);
+  const name = simpleGlazingConstruction(reg, sub.elementId, {
     uSi: uParsed.parsedNumericSi ?? DEFAULT_WINDOW_U_SI,
     shgc: shgcParsed.parsedNumericSi ?? DEFAULT_WINDOW_SHGC,
     ...(shgcParsed.source === "unparseable_text" ? { invalidShgc: shgcParsed.originalText ?? "unknown" } : {}),
   });
+  return { surfaceType: "Window", name };
 }
 
 /** Keep the solver input and construction identity at source precision. EnergyPlus 26.1
@@ -950,7 +956,7 @@ function simpleGlazingConstruction(
   },
 ): string {
   const { uSi } = input;
-  const invalidShgc = input.invalidShgc ?? (input.shgc > 0 && input.shgc < 1 ? undefined : input.shgc);
+  const invalidShgc = input.invalidShgc ?? (usableShgc(input.shgc) === undefined ? input.shgc : undefined);
   const shgc = invalidShgc === undefined ? input.shgc : DEFAULT_WINDOW_SHGC;
   const inferredVt = Math.min(0.85, Math.max(0.2, shgc * 1.45));
   const vt = input.visibleTransmittance ?? inferredVt;
@@ -1859,10 +1865,10 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
           continue;
         }
       }
-      const subConstructionName = resolveSubSurfaceConstruction(matReg, sub, model, { spaceId: ps.spaceId, epSurfaceName: ps.name });
+      const { surfaceType, name: subConstructionName } = resolveSubSurfaceConstruction(matReg, sub, model, { spaceId: ps.spaceId, epSurfaceName: ps.name });
       subSurfaceConstructionNames.set(sub.id, subConstructionName);
       const fenEntry: Record<string, unknown> = {
-        surface_type: sub.openingType === "door" ? "Door" : "Window",
+        surface_type: surfaceType,
         construction_name: subConstructionName,
         building_surface_name: ps.name,
       };

@@ -29,6 +29,7 @@ import {
   type ScriptExportRequest,
 } from "@permitzip/bim-script";
 import type { TraceCamera, TraceCropBox, TraceLighting, TraceMesh } from "./path-tracer";
+import { finishSamples } from "./finish-atlas";
 import { solidEngineFor } from "./solid-engine";
 import { startRenderThread } from "./thread";
 import type { RenderFrameSpec, RenderJobAnswer, RenderJobData, RenderJobProgress } from "./worker";
@@ -245,7 +246,7 @@ const STILL_GROUND_DROP_MM = 3;
 /** The saved model's triangles as the trace mesh, on shared memory when threads share it. */
 function traceMeshOf(model: ModelState, view: ViewElement | null, shared: boolean, maxTriangles: number): { readonly mesh: TraceMesh; readonly bounds: Bounds | null; readonly warnings: readonly string[]; readonly skippedNoGeometry: number; readonly glowingTriangles: number } {
   // Each part's own surface materials (a light's glowing lens apart from its housing), as the GLB export and the 3D viewer read them.
-  const scene = extractExportScene(model, view ? { kind: "view", viewId: view.id } : { kind: "model" }, { detail: "fine", separatePartMaterials: true });
+  const scene = extractExportScene(model, view ? { kind: "view", viewId: view.id } : { kind: "model" }, { detail: "fine", separatePartMaterials: true, physicalFinishes: true });
   if (scene.triangleCount > maxTriangles) {
     throw new RenderJobError(`The saved model is ${scene.triangleCount.toLocaleString("en-US")} triangles; a render job traces at most ${maxTriangles.toLocaleString("en-US")}. Cropping the picture does not lower the triangle count. Nothing was rendered.`);
   }
@@ -254,7 +255,11 @@ function traceMeshOf(model: ModelState, view: ViewElement | null, shared: boolea
   const positions = f32(vertexCount * 3);
   const normals = f32(vertexCount * 3);
   const indices = shared ? new Uint32Array(new SharedArrayBuffer(scene.triangleCount * 12)) : new Uint32Array(scene.triangleCount * 3);
-  const triMaterials = shared ? new Uint16Array(new SharedArrayBuffer(Math.max(2, scene.triangleCount * 2))) : new Uint16Array(scene.triangleCount);
+  // Placed UV offsets may give one material many distinct transforms.
+  const slots = Math.max(1, scene.triangleCount);
+  const triMaterials = scene.materials.length > 65536
+    ? (shared ? new Uint32Array(new SharedArrayBuffer(slots * Uint32Array.BYTES_PER_ELEMENT)) : new Uint32Array(scene.triangleCount))
+    : (shared ? new Uint16Array(new SharedArrayBuffer(slots * Uint16Array.BYTES_PER_ELEMENT)) : new Uint16Array(scene.triangleCount));
   const kinds = new Set(scene.nodes.map((node) => node.kind));
   const groundKinds = withModelPacks(model.modelId, () => new Set([...kinds].filter((kind) => kindRowOf(kind)?.surfaceQuery)));
   let v = 0;
@@ -271,8 +276,11 @@ function traceMeshOf(model: ModelState, view: ViewElement | null, shared: boolea
     v += node.positions.length / 3;
     t += tris;
   }
+  const scans = finishSamples(scene.materials, shared);
   const materials = f32(Math.max(1, scene.materials.length) * 6);
+  const optics = scene.materials.some(m => m.transmission !== undefined) ? f32(scene.materials.length * 2) : undefined;
   scene.materials.forEach((m, i) => {
+    if (optics && m.transmission !== undefined) optics.set([m.ior ?? 1.5, m.transmission], i * 2);
     materials.set([m.baseColorFactor[0], m.baseColorFactor[1], m.baseColorFactor[2], m.alphaMode === "BLEND" ? m.baseColorFactor[3] : 1, m.metallicFactor, m.roughnessFactor], i * 6);
   });
   // A glowing material's radiance: the emissive colour times its intensity, as the 3D viewer draws it (and the GLB export carries it).
@@ -288,7 +296,7 @@ function traceMeshOf(model: ModelState, view: ViewElement | null, shared: boolea
     for (let i = 0; i < triMaterials.length && i < scene.triangleCount; i += 1) if (glowing[triMaterials[i] ?? NaN]) glowingTriangles += 1;
   }
   return {
-    mesh: { positions, normals, indices, triMaterials, materials, ...(emission && glowingTriangles > 0 ? { emission } : {}) },
+    mesh: { positions, normals, indices, triMaterials, materials, ...(scans ? { scans } : {}), ...(optics ? { optics } : {}), ...(emission && glowingTriangles > 0 ? { emission } : {}) },
     bounds: scene.boundsMm,
     warnings: scene.warnings,
     skippedNoGeometry: scene.skipped.noGeometry + scene.skipped.noProvider,

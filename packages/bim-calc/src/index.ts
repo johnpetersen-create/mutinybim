@@ -13,7 +13,7 @@ export * from "./packs/nec/pack";
 export * from "./packs/structural/editions";
 export * from "./packs/nec/sizes";
 export * as necTables from "./packs/nec/tables";
-export type { ConduitSize, ConduitType, DemandStep, InsulationType, LightingOccupancy, MotorOcpdDevice, Table9Raceway, TableSource, TempColumns } from "./packs/nec/tables";
+export type { ConduitSize, ConduitType, FillConduitType, DemandStep, InsulationType, LightingOccupancy, MotorOcpdDevice, Table9Raceway, TableSource, TempColumns } from "./packs/nec/tables";
 export { CONDUIT_TABLE9_RACEWAY, INSULATION_TEMP_C } from "./packs/nec/tables";
 export * from "./packs/jurisdictions";
 export * from "./packs/design-criteria";

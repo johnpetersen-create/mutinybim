@@ -7,6 +7,9 @@
  * route). Before this, fittings had no type beyond "elbow" / "transition",
  * no length, no loss coefficient, and runs could not jog or change height.
  */
+import { exportGlb } from "../src/formats";
+import { elementSolid } from "../src/drawing/solids";
+import { readGltf } from "@permitzip/bim-geometry";
 import {
   DEFAULT_SETTINGS,
   fittingFamilies,
@@ -260,16 +263,17 @@ describe("fitting geometry: connector faces line up with the ports and the duct 
     expect(fittingMesh(double).indices.length - fittingMesh(single).indices.length).toBe(7 * 2 * 3);
   });
 
+  const transition = (family: string, params: Record<string, string | number>, a: RunSize, b: RunSize): RunFitting => ({
+    ...elbow(a, family, params, east, east),
+    fittingType: "transition",
+    label: "Transition",
+    ports: [
+      { id: "a", position: { x: 0, y: 0, z: 3000 }, direction: { x: -1, y: 0, z: 0 }, size: a },
+      { id: "b", position: { x: 0, y: 0, z: 3000 }, direction: east, size: b },
+    ],
+  });
+
   it("transitions: length = largest side change / tan(wall angle); eccentric keeps a side flat; rect-to-round lofts", () => {
-    const transition = (family: string, params: Record<string, string | number>, a: RunSize, b: RunSize): RunFitting => ({
-      ...elbow(a, family, params, east, east),
-      fittingType: "transition",
-      label: "Transition",
-      ports: [
-        { id: "a", position: { x: 0, y: 0, z: 3000 }, direction: { x: -1, y: 0, z: 0 }, size: a },
-        { id: "b", position: { x: 0, y: 0, z: 3000 }, direction: east, size: b },
-      ],
-    });
     const big: RunSize = { shape: "rect", width: 24 * IN, height: 12 * IN };
     const conc = fittingBody(EL, transition("duct.transition.concentric", { wall_angle_deg: 30 }, big, TRUNK));
     // Width 24 → 14: 5" a side; height 12 → 10: 1" a side. 127 mm / tan 30°.
@@ -282,6 +286,46 @@ describe("fitting geometry: connector faces line up with the ports and the duct 
     const r2r = fittingBody(EL, transition("duct.transition.rect_round", { wall_angle_deg: 30 }, TRUNK, BRANCH));
     expect(r2r.tubes[0]?.rings.map((r) => r.shape)).toEqual(["rect", "round"]);
     expect(r2r.lengthMm).toBeCloseTo((3 * IN) / Math.tan(Math.PI / 6), 0);
+  });
+
+  it("draws and exports both directions of mixed duct transitions with closed, nondegenerate caps", () => {
+    const base = fixture().head;
+    const rect: RunSize = { shape: "rect", width: 16 * IN, height: 8 * IN };
+    const oval: RunSize = { shape: "oval", width: 18 * IN, height: 8 * IN };
+    for (const curved of [oval, BRANCH]) for (const reverse of [false, true]) {
+      const fitting = {
+        ...transition("duct.transition.rect_round", { wall_angle_deg: 5 }, reverse ? curved : rect, reverse ? rect : curved),
+        levelId: "lvl-1" as RunFitting["levelId"],
+      };
+      const model = { ...base, elements: { ...base.elements, ...EL, [fitting.id]: fitting } };
+      for (const detail of ["coarse", "medium", "fine"] as const) {
+        const { bytes, scene } = exportGlb(model, { kind: "elements", ids: [fitting.id] }, { detail });
+        expect(scene.nodes.map(n => n.id)).toEqual([fitting.id]);
+        const { positions, indices } = readGltf(bytes, { mmPerUnit: 1000, upAxis: "y" });
+        const edges = new Map<string, { count: number; balance: number }>();
+        const key = (v: number) => positions.slice(v, v + 3).join(",");
+        for (let i = 0; i < indices.length; i += 3) {
+          const a = Number(indices[i]) * 3, b = Number(indices[i + 1]) * 3, c = Number(indices[i + 2]) * 3;
+          const delta = (j: number, k: number) => Number(positions[j + k]) - Number(positions[a + k]);
+          const area = (j: number, k: number) => delta(b, j) * delta(c, k) - delta(b, k) * delta(c, j);
+          expect(Math.hypot(area(0, 1), area(1, 2), area(2, 0))).toBeGreaterThan(1e-5);
+          // Across each crease the two triangle edges must run in opposite directions.
+          for (const [p, q] of [[a, b], [b, c], [c, a]] as const) {
+            const start = key(p), end = key(q);
+            const edge = [start, end].sort().join("/");
+            const tally = edges.get(edge) ?? { count: 0, balance: 0 };
+            tally.count++;
+            tally.balance += start < end ? 1 : -1;
+            edges.set(edge, tally);
+          }
+        }
+        expect(edges.size).toBeGreaterThan(0);
+        for (const tally of edges.values()) expect(tally).toEqual({ count: 2, balance: 0 });
+      }
+      const piece = elementSolid(model, fitting, 0)?.pieces[0];
+      expect(piece?.r0.length).toBeGreaterThan(4);
+      expect(piece?.r0.length).toBe(piece?.r1.length);
+    }
   });
 
   it("every duct family builds a closed, finite mesh", () => {

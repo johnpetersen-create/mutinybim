@@ -26,6 +26,15 @@ export default defineScript({
       points: [at(12, 0), at(12, 9)], to: terminal(12, 9, "SD-B").connector("neck"),
     });
     ctx.report("Provisional duct loss", mechanical.airBalance(ctx, { system: system.id }).pressure);
-    ctx.label("Estimate supply loss from the open end of the trunk");
+    // A future diffuser can be a run-end load before its product is known.
+    // This second duct has one open end and one 400 CFM load. Leave it unlined to compare across projects.
+    const trial = { id: "future-supply", kind: "supply_air", name: "Future outlet" } as const;
+    const duct = routes.along(ctx, {
+      id: "future-leg", level, domain: "duct", system: trial, insulation: null, size: routes.round(units.in(10)), height: ft(10),
+      points: [at(0, 25), at(100, 25)],
+    });
+    ctx.edit({ type: "create_load_point", points: [{ hostId: duct.segment(1), port: "end", mark: "Future S-3", values: { cfm: 400 } }] });
+    ctx.report("Loss to a future diffuser", mechanical.airBalance(ctx, { system: trial.id }).pressure);
+    ctx.label("Estimate supply loss to diffusers and a run-end load point");
   },
 });

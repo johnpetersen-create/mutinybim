@@ -138,6 +138,7 @@ export * from "./commands/view3d";
 export * from "./levels";
 export * from "./linked-levels";
 export * from "./reference-geometry";
+export { OutlineGrid } from "./outline-grid";
 export * from "./commands/levels";
 export * from "./routing/types";
 export * from "./routing/rules";
@@ -146,6 +147,7 @@ export { BRANCH_PORT, OPPOSITE_BRANCH_PORT, DOUBLE_STATION_TOL_MM, doubleFamilie
 export * from "./routing/topology";
 export { collectHeightChange, type HeightChangeSet } from "./routing/height-change";
 export * from "./routing/commands";
+export { collectBranch } from "./routing/branch-system";
 export * from "./routing/run-face";
 export * from "./routing/last-resort";
 export { routeFittingSlots, routeFittingSlotsFor } from "./routing/route-fitting-slots";

@@ -111,11 +111,11 @@ Built in.
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
 | `planned-not-checked` | info | 1 | `default`, `coordination`, `issue` | none | A part that isn't placed yet, so nothing checks it for clashes |
-| `clash-hard` | error | 13 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
-| `clash-outline` | warning | 4 | `default`, `coordination`, `issue` | none | Something overlaps the outline box of a part whose real shape couldn't be measured |
+| `clash-hard` | error | 14 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
+| `clash-outline` | warning | 5 | `default`, `coordination`, `issue` | none | Something overlaps the outline box of a part whose real shape couldn't be measured |
 | `penetration` | info | 2 | `default`, `coordination`, `issue` | none | A run passes through a wall opening or a floor slab: it needs a sleeve and a seal |
 | `clash-self` | error | 3 | `default`, `coordination`, `issue` | none | A run crosses another run of the same system |
-| `clash-soft` | warning | 13 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
+| `clash-soft` | warning | 14 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
 | `duplicate-footprint` | warning | 2 | `default`, `coordination`, `issue` | none | Two slabs, matching straight walls on one line or same-category parts overlap more than 90% of the smaller footprint (generic parts must share a family) |
 | `off-linked-drawing` | warning | 1 | `default`, `coordination`, `issue` | none | A wall or column off the line a linked CAD or PDF drawing shows for it |
 | `envelope-non-convex-space` | warning | 1 | `default`, `coordination`, `issue` | none | A space footprint has non-convex (reflex) corners that require splitting or FullExterior solar distribution |
@@ -163,7 +163,7 @@ Built in.
 | `labels-collide-on-sheet` | warning | 1 | `default`, `documents`, `issue` | none | Printed labels on a sheet land on top of each other, or the sheet couldn't be checked |
 | `edited-operator-view` | warning | 1 | `default`, `documents`, `issue` | none | The agent changed a person's own working view |
 | `linked-detail-stale` | warning | 1 | `default`, `documents`, `issue` | none | A drafting or detail view whose linked elements or systems changed or were deleted |
-| `annotation-lost-anchor` | warning | 1 | `default`, `documents`, `issue` | none | A dimension that stopped following its element, a tag in a section or elevation that shows none of it, or a note, tag or dimension on a 3D view whose element was deleted or is not drawn there |
+| `annotation-lost-anchor` | warning | 1 | `default`, `documents`, `issue` | none | A dimension that stopped following its element, a tag in a section or elevation that shows none of it, a note, tag or dimension on a 3D view whose element was deleted or is not drawn there, or a note standing outside its view's crop |
 | `annotation-leader-unresolved` | error | 1 | `default`, `documents`, `issue` | none | A note leader in a plan, section, elevation or detail whose element or drawing item was deleted, or that the view can't place |
 | `question-anchor-gone` | warning | 1 | `default`, `documents`, `issue` | none | A question or assumption pinned to elements that were deleted |
 | `typicals-over-contract` | warning | 1 | `default`, `documents`, `issue` | none | More typical types than the contract covers |
@@ -201,7 +201,7 @@ Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
-| `outside-building` | error | 11 | `default`, `coordination`, `issue` | none | Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building |
+| `outside-building` | error | 12 | `default`, `coordination`, `issue` | none | Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building |
 | `floating-equipment` | warning | 9 | `default`, `coordination`, `issue`, `constructability` | none | Standing equipment above the surface under it (or its stated host and curb), or with nothing under it |
 | `buried-equipment` | warning | 4 | `default`, `coordination`, `issue` | none | Standing equipment sunk into the surface under it |
 | `no-host` | warning | 4 | `default`, `coordination`, `issue`, `constructability` | none | A device made for a ceiling, or an air terminal, that is above the ceiling or has no ceiling, slab or roof at its height |

@@ -4,7 +4,7 @@ import type { ConductorSize } from "./sizes";
  * NEC table values as data. Numbers and table numbers only; no code prose
  * (NFPA 70 text is copyrighted). Every table carries a source note saying
  * where it was transcribed from and what it was cross-checked against.
- * These values are identical in the 2020 and 2023 editions (the editions
+ * Except where limited by edition evidence, the values are identical in the 2020 and 2023 editions (the editions
  * differ in some clause and table numbers, which live in pack.ts).
  *
  * Never fill a gap by estimate: a size or row the table doesn't list is
@@ -223,6 +223,9 @@ export const TABLE_9: Readonly<Partial<Record<ConductorSize, Table9Row>>> = {
 
 export type ConduitType = "emt" | "pvc40" | "pvc80";
 
+/** Chapter 9 Table 4 support does not establish a Table 9 material. */
+export type FillConduitType = ConduitType | "fmc";
+
 export interface ConduitSize {
   readonly tradeSize: string;
   readonly metric: number;
@@ -274,6 +277,22 @@ export const CONDUIT_AREAS: Readonly<Record<ConduitType, readonly ConduitSize[]>
     { tradeSize: "6", metric: 155, totalIn2: 25.598, fill40In2: 10.239 },
   ],
 };
+
+// 2023 NEC Chapter 9 Table 4, Art. 348. Compute from internal diameters in
+// inches, rounding each area independently. Only the contiguous ordinary
+// range with matching full and 40% areas in all references is supported.
+// Special-use 3/8 in and larger sizes with conflicting rounding stay out.
+const FMC_2023: readonly ConduitSize[] = ([
+  ["1/2", 16, 0.635], ["3/4", 21, 0.824], ["1", 27, 1.020], ["1-1/4", 35, 1.275],
+] as const).map(([tradeSize, metric, diameter]) => {
+  const area = Math.PI * diameter ** 2 / 4;
+  return { tradeSize, metric, totalIn2: Math.round(area * 1000) / 1000, fill40In2: Math.round(area * 400) / 1000 };
+});
+
+export function conduitAreas(edition: string, type: FillConduitType): readonly ConduitSize[] {
+  if (type === "fmc") return edition === "2023" ? FMC_2023 : [];
+  return CONDUIT_AREAS[type];
+}
 
 /** Raceway material group Table 9 reads for each conduit type. */
 export const CONDUIT_TABLE9_RACEWAY: Readonly<Record<ConduitType, Table9Raceway>> = { emt: "steel", pvc40: "pvc", pvc80: "pvc" };
@@ -508,6 +527,10 @@ export const SOURCES: Readonly<Record<string, TableSource>> = {
   conduit: {
     table: "Chapter 9, Table 4",
     note: `${TRANSCRIBED}: EMT and PVC Schedule 40 to 2 in from an NEC 2023 transcription (loomi.fyi), PVC 40 above 2 in and PVC 80 from two independent transcriptions that agree (tradesmanmath.com, concretecalculate.com), all matching the 2017 printed table scan (lorisweb.com) where it overlaps.`,
+  },
+  fmc: {
+    table: "Chapter 9, Table 4",
+    note: "NEC 2023 only, FMC 1/2 through 1-1/4 in. Southwire NEC calculator internal diameters (southwire.com/calculator-conduit), full and 40% areas checked against electriflex.com/engineering-data/conduit-fill-chart/ and loomi.fyi/nec/tables/chapter-9-table-4/. Verify before permit use.",
   },
   conductorArea: { table: "Chapter 9, Table 5", note: `${TRANSCRIBED} from an NEC 2023 transcription (loomi.fyi); THHN, THWN, THWN-2 and XHHW, XHHW-2.` },
   fill: { table: "Chapter 9, Table 1", note: `${TRANSCRIBED}; 53% one conductor, 31% two, 40% over two.` },

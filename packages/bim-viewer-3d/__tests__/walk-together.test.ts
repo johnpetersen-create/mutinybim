@@ -29,6 +29,45 @@ it("keeps the default figure's triangles without expanding every corner to a ver
   figure.dispose();
 });
 
+it("draws fewer triangles per software peer without changing the joints or sharing buffers across detail levels", () => {
+  const full = new WalkTogether(new THREE.Scene(), jest.fn(), jest.fn());
+  const light = new WalkTogether(new THREE.Scene(), jest.fn(), jest.fn());
+  light.group.softwareGpu = true;
+  const pose = { x: 1, y: 0, z: -3, yaw: 0, pitch: 0, eyeHeight: 1.65 };
+  const arrive = (share: WalkTogether, id: string) => {
+    share.receive(id, { id, name: "Avery", pose }, 0);
+    const body = share.group.children.at(-1)!;
+    let triangles = 0;
+    body.traverse((part) => {
+      if (!(part instanceof THREE.Mesh)) return;
+      const geometry: THREE.BufferGeometry = part.geometry;
+      triangles += (geometry.index?.count ?? geometry.getAttribute("position").count) / 3;
+    });
+    const vest = body.getObjectByName("Vest");
+    if (!(vest instanceof THREE.Mesh)) throw new Error("Missing vest");
+    const geometry: THREE.BufferGeometry = vest.geometry;
+    return { triangles, geometry, glove: body.getObjectByName("Right glove")!.getWorldPosition(new THREE.Vector3()) };
+  };
+  try {
+    const first = arrive(light, "a"), normal = arrive(full, "a");
+    expect(first.triangles).toBeLessThan(4300);
+    expect(normal.triangles).toBe(17586);
+    expect(first.glove).toEqual(normal.glove);
+    expect(first.geometry).not.toBe(normal.geometry);
+    expect(arrive(light, "b").geometry).toBe(first.geometry);
+    const freed = jest.fn();
+    first.geometry.addEventListener("dispose", freed);
+    light.receive("a", null);
+    expect(freed).not.toHaveBeenCalled();
+    light.receive("b", null);
+    expect(freed).toHaveBeenCalledTimes(1);
+    expect(arrive(full, "b").geometry).toBe(normal.geometry);
+  } finally {
+    light.dispose();
+    full.dispose();
+  }
+});
+
 it("tracks motion behind the camera without drawing, then draws entry and clears the last visible frame", () => {
   const camera = new THREE.PerspectiveCamera();
   const controller = new GameWalkController();

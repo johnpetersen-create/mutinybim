@@ -9,7 +9,7 @@ import { straightPiece } from "./fittings/geometry";
 import { resolveFitting } from "./fittings/library";
 import { add3, connectorAccepts, dot3, len3, p3, round3, scale3, segmentAxis, sub3 } from "./geometry";
 import { hostedHalfLength } from "./pipe/geometry";
-import { domainWord, sizeLabel } from "./rules";
+import { connectorDomainOf, domainWord, sizeLabel } from "./rules";
 import { runLabel } from "./run-label";
 import { branchClearance } from "./validate";
 import type { RunPoint, RunSegment } from "./types";
@@ -90,7 +90,7 @@ export function insertPartOnRun(model: Pick<ModelState, "elements" | "settings">
   const inModel = model.elements[request.partDefinitionId];
   const definition = inModel?.kind === "part_type" ? inModel.definition : request.partType;
   if (!definition) return { refused: `There is no part type ${request.partDefinitionId} in the model or the request` };
-  const pairs = inlinePairs(resolveConnectors(definition), seg.domain);
+  const pairs = inlinePairs(resolveConnectors(definition), connectorDomainOf(seg.domain));
   const partName = `${definition.familyName} ${definition.typeName}`.trim();
   if (pairs.length === 0) return { refused: `The ${partName} has no pair of connectors a run passes straight through, so it can't go on the ${name}` };
   const fitting = pairs.find(([a, b]) => connectorAccepts(a, seg.size) && connectorAccepts(b, seg.size));

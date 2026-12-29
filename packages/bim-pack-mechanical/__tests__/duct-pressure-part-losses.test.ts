@@ -396,3 +396,50 @@ describe("incremental recalculation", () => {
     expect(engine.stats).toMatchObject({ computed: 3, reused: 3, scans: 0 });
   });
 });
+
+describe("pressure to a future terminal on a duct end", () => {
+  function straight(port: "start" | "end", fan = false) {
+    if (!RTU) throw new Error("starter library");
+    let model: ModelState = { modelId: "future-air", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    model = commit(model, { type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    if (fan) model = commit(model, { type: "place_part", partId: "rtu", typeId: RTU.id, partType: RTU.definition, levelId: "lvl-1", position: { x: 0, y: 0 }, offsetMm: 14 * FT, mark: "RTU-1" });
+    model = commit(model, {
+      type: "route_run", idPrefix: "future", levelId: "lvl-1", domain: "duct", size: { shape: "round", diameter: 10 * IN },
+      elevationMm: 10 * FT, system: { id: "future-sa", kind: "supply_air" },
+      ...(fan ? { from: { kind: "part", partId: "rtu", connectorId: "supply" } as const } : {}),
+      points: [...(fan ? [] : [{ x: 0, y: 0 }]), { x: 100 * FT, y: 0 }],
+    });
+    const last = Object.values(model.elements).find(e => e.kind === "run_segment" && e.end.x === 100 * FT);
+    if (!last) throw new Error("missing last duct");
+    return commit(model, { type: "create_load_point", points: [{ hostId: last.id, port, values: { cfm: 400 }, mark: "Future S-3" }] });
+  }
+
+  it.each(["start", "end"] as const)("counts the whole straight duct to a load on its %s", port => {
+    const m = straight(port);
+    const report = systemPressure(m, "future-sa");
+    // 100 ft of 10 in round galvanized duct carrying 400 CFM, sea level at 20 C.
+    // Colebrook with 0.09 mm roughness, Re = 62,831, gives f = 0.02123.
+    // Darcy-Weisbach: f x (30.48 / 0.254) x 1.2041 x 3.7256² / 2 = 21.29 Pa.
+    expect(report?.totalPa).toBeCloseTo(21.29, 1);
+    expect(report?.totalInWc).toBeCloseTo(0.08545, 3);
+    expect(report?.requiredEspInWc).toBeNull();
+    expect(report?.criticalPath.map(step => step.elementId)).toEqual(["future-s1"]);
+    expect(report?.ends).toEqual([{ elementId: report?.criticalEndId, label: "Load point Future S-3", pathPa: report?.totalPa }]);
+    const ran = builtinCalcRegistry().run({ calc: "mech.duct_system_pressure", inputs: { system_id: "future-sa" }, model: m });
+    if (!ran.ok) throw new Error(ran.reason);
+    expect(ran.run.values.find(v => v.key === "critical_end")?.value).toBe("Load point Future S-3");
+    expect(ran.run.values.find(v => v.key === "total_pa")?.value).toBe(report?.totalPa);
+  });
+
+  it("keeps the last leg in the fan requirement and invalidates the estimate when the load disappears", () => {
+    const m = straight("end", true);
+    const engine = new PressureEngine();
+    const result = engine.report(m, "future-sa");
+    expect(result?.requiredEspInWc).toBeGreaterThan(0.07);
+    const point = Object.values(m.elements).find(e => e.kind === "load_point");
+    if (!point) throw new Error("missing load point");
+    expect(result?.criticalEndId).toEqual(point.id);
+    const empty = commit(m, { type: "delete_load_points", loadPointIds: [point.id] });
+    expect(engine.report(empty, "future-sa")).toMatchObject({ calculable: false, requiredEspInWc: null });
+  });
+});

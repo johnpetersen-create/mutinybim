@@ -316,6 +316,11 @@ describe.each<[string, number, number]>([["half round", 180, 4000], ["a quarter 
     const two = beside(turned, [LEFT, ["Floor 2", 12_000, 1000, 6000, d]]);
     expect(back(moved(bare(two.model), two.text), two.text, true, turned).report.moved.map((o) => o.name)).toEqual(["SD-1", "SD-2"]);
     expect(refusal(moved(bare(two.model), two.text), two.text, true)).not.toBe("it went through");
+    // Without a place given as well: these two show it, so nothing about it is left open.
+    const straight = beside(none, [LEFT, ["Floor 2", 12_000, 1000, 6000, d]]);
+    const r = back(moved(bare(straight.model), straight.text), straight.text, true);
+    expect(r.report.moved.map((o) => o.name)).toEqual(["SD-1", "SD-2"]);
+    expect(r.report.warnings.join("\n")).not.toContain("The link was taken to sit at 0,0,0,0");
     // Two round one middle say no more than one.
     const stacked = beside(turned, [LEFT, ["Floor 2", ...LEFT.slice(1) as [number, number, number, number]]]);
     expect(refusal(bare(stacked.model), stacked.text, true)).toContain("--base-placement");
@@ -330,6 +335,7 @@ describe.each<[string, number, number]>([["half round", 180, 4000], ["a quarter 
       const r = back(moved(bare(model), text), text, true, turned);
       expect(r.report.moved.map((o) => o.name)).toEqual(["SD-1", "SD-2"]);
       expect(r.report.keptOriginal).toHaveLength(3);
+      expect(r.report.warnings.join("\n")).not.toContain("Nothing certain in the model shows that it was there.");
       expect(refusal(moved(bare(model), text), text, true, none)).not.toBe("it went through");
     }
   });

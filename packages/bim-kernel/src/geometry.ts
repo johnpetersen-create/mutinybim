@@ -352,3 +352,5 @@ export function segmentCovered3(
   }
   return false;
 }
+
+export { FINISH_UV_MM, finishFace, finishU, finishV, srgbToLinear } from "./materials/finish-mapping";

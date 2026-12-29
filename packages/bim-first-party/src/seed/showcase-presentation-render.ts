@@ -71,7 +71,7 @@ export function showcasePresentationRenderSheet(): readonly Command[] {
         p("• rendering.renderFlythrough renders a camera path the same way, as a ZIP of numbered PNG frames with flythrough.json and an ffmpeg line for video. The server has no video encoder, so it writes no MP4 or WebM."),
         p(""),
         p("QUALITY: CPU PATH TRACED", true),
-        p("• Sun and sky light, soft sun shadows, diffuse and metallic surfaces, indirect light. Glowing (emissive) materials draw bright and light the scene, so a dusk or night still shows its lights. A fixture lights only through an emissive material (its photometry is not traced); no textures or refraction."),
+        p("• Sun and sky light, soft sun shadows, diffuse and metallic surfaces, indirect light. Glowing (emissive) materials draw bright and light the scene, so a dusk or night still shows its lights. Fixture light uses emissive materials. Glass reflects and refracts rays. Sun travels straight through tinted panes. Built-in finishes use color scans at real scale where available. Look for bare metal on exposed ducts. Fixture photometry is omitted."),
         p("• A render still running after 40 s answers pending, with progress for a client that asks; the same call again reads the file."),
         p(""),
         p("LIMITS (REFUSED IN WORDS, NOTHING RENDERED)", true),

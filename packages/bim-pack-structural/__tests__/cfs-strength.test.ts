@@ -79,6 +79,19 @@ const check = (o: Partial<CfsMemberInput> = {}) => { const r = checkCfsMember(me
 const by = (r: ReturnType<typeof check>, key: string) => r.checks.find((c) => c.key === key)!;
 
 describe("a member", () => {
+  it("compares gross yielding and net rupture under the selected design method", () => {
+    const grossKip = cfsGross(shape("600S162-54")).areaIn2 * G50.fyKsi;
+    // Between 2 / 1.67 and 0.90 / 0.75, the governing limit state changes.
+    const netKip = grossKip * 1.199;
+    const load = { netAreaIn2: netKip / G50.fuKsi, axialLb: -0.8996 * grossKip * 1000, uniformPlf: 0 };
+    const lrfd = by(check({ ...load, method: "LRFD" }), "tension");
+    expect(lrfd).toMatchObject({ clause: "D3", status: "over" });
+    expect(lrfd.capacity).toBeCloseTo(0.75 * netKip * 1000, 5);
+    const asd = by(check({ ...load, method: "ASD" }), "tension");
+    expect(asd.clause).toBe("D2");
+    expect(asd.capacity).toBeCloseTo(grossKip * 1000 / 1.67, 5);
+  });
+
   it("passes with every check made, and the demand is wL2/8 and wL/2", () => {
     const r = check();
     expect(r).toMatchObject({ passes: true, complete: true });

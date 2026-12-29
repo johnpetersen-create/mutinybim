@@ -26,16 +26,24 @@ export const WALK_DETAIL: readonly FrameDetail[] = [
 
 /** How much of the picture one walk shows now. The only place that decides it. A walk starts with the least, so its first pictures come soonest. */
 export class WalkDetail {
-  private readonly pace = new FramePace(WALK_DETAIL.length - 1);
+  private readonly pace: FramePace;
   private drawnAt = 0;
   private now: FrameDetail = WALK_DETAIL.at(-1) ?? FULL_DETAIL;
 
   /** `built`: whether what a richer picture needs is ready. It is asked on each frame while one is wanted. */
-  constructor(private readonly built: (detail: FrameDetail) => boolean = () => true) {}
+  constructor(private readonly built: (detail: FrameDetail) => boolean = () => true, software = false) {
+    // On a CPU the extra shading competes with input and the other meeting client.
+    // Wait for quick frames instead of testing a larger buffer during a slowdown.
+    this.pace = new FramePace(WALK_DETAIL.length - 1, !software);
+  }
 
   /** What the picture shows now. */
   get shown(): FrameDetail {
     return this.now;
+  }
+
+  get stalled(): boolean {
+    return this.pace.stalled;
   }
 
   /** A walk starts: from the least again. */

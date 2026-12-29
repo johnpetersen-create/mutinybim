@@ -20,6 +20,8 @@ import { airAdmittanceValves } from "./library/air-admittance";
 import { gasServiceRegulators } from "./library/service-regulator";
 import { commercialHeaterConnections, commercialHeaters } from "./library/commercial-heaters";
 import { pumpProducts } from "./library/pump-products";
+import { pipeHangers } from "./library/hangers";
+import { roofScuppers } from "./library/roof-scuppers";
 import { PLUMBING_STARTER_CONNECTION_TYPES, plumbingStarterTypes } from "./library/plumbing";
 import { DRAINAGE_RUN_CHECK } from "./routing/pipe/drainage";
 import { GAS_FUEL_SYSTEM_LABEL } from "./routing/pipe/gas-fuel";
@@ -147,6 +149,8 @@ const offeredParts = [
   ...commercialHeaters(plumbingStarters),
   ...airAdmittanceValves(BUILTIN_LIBRARY_VERSION),
   ...gasServiceRegulators(BUILTIN_LIBRARY_VERSION),
+  ...roofScuppers(BUILTIN_LIBRARY_VERSION),
+  ...pipeHangers(BUILTIN_LIBRARY_VERSION),
 ];
 const PART_TYPES = [
   ...offeredParts.map((entry) => ({ entry })),

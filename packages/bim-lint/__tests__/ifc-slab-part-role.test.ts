@@ -47,7 +47,7 @@ describe("a slab brought in from IFC as a part is building fabric in coordinatio
   });
 
   it("a part from another IFC entity keeps its role", () => {
-    expect(findings(roof("IfcMember"))).toEqual(findings(roof(null)));
+    expect(findings(roof("IfcCovering"))).toEqual(findings(roof(null)));
   });
 
   it("a duct through an IFC slab plate is still found, from the duct", () => {
