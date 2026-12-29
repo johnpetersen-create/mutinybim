@@ -544,19 +544,15 @@ it('leaves a view edit on the undo list when it was refused at first, then redon
   const drag = p.session.sentEdit()
   if (!drag) throw new Error('no edit')
   await p.saved()
-  p.deaf(true)
-  act(() => {
-    expect(p.session.submitCommand({ type: 'rename_view', viewId: 'v', name: 'Plan B' }, 'rename the view')).toBeNull()
-  })
-  // The server goes back before it decides it, and sends a fresh copy.
-  act(() => p.tellSam({ type: 'head', revision: 0 }))
-  await waitFor(() => expect(p.session.confirmedModel()).toBeNull())
-  p.deaf(false)
-  await waitFor(() => expect(p.session.confirmedModel()).not.toBeNull())
-  await settle()
-  expect(nameOf()).toBe('Plan A')
-  // Alex gives it the same name, so there is something for Sam's Undo to take back.
-  await p.alex({ type: 'rename_view', viewId: 'v', name: 'Plan B' })
+  p.slow(true)
+  await p.alexUnheard({ type: 'delete_view', viewId: 'v' })
+  act(() => { expect(p.session.submitCommand({ type: 'rename_view', viewId: 'v', name: 'Plan B' }, 'rename the view')).toBeNull() })
+  p.slow(false)
+  await p.saved()
+  expect(nameOf()).toBeNull()
+  expect(p.session.undoState().undo).toBe('rename the view')
+  // Alex puts it back with the new name, so there is something for Sam's Undo to take back.
+  await p.alex({ type: 'create_view', viewId: 'v', name: 'Plan B', viewType: 'detail' })
   act(() => { expect(p.session.undo()).toBeNull() })
   await p.saved()
   expect(nameOf()).toBe('Plan A')
@@ -596,6 +592,26 @@ it('gives the full 20 seconds again on each press while saving', () => {
     expect(undoHeight()).toBeDefined()
     pass(10)
     expect(undoHeight()).toBeUndefined()
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+it('stays 20 seconds with a warning, and the usual few without', () => {
+  jest.useFakeTimers()
+  try {
+    render(<Toaster />)
+    act(() => {
+      noticeWithUndo('With a warning', { key: 'k1', modelId: 'm', note: 'Recess r is no longer cut.' }, () => null)
+      noticeWithUndo('Without', { key: 'k2', modelId: 'm' }, () => null)
+    })
+    const pass = (seconds: number) => act(() => { jest.advanceTimersByTime(seconds * 1000) })
+    pass(10)
+    expect(said()).toEqual([expect.stringMatching(/^With a warning/)])
+    pass(8)
+    expect(said()).toHaveLength(1)
+    pass(5)
+    expect(said()).toEqual([])
   } finally {
     jest.useRealTimers()
   }
