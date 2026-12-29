@@ -566,6 +566,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "folding-door-mechanism", title: "Folding door mechanism", builds: "Two rigid leaves with a driven jamb pivot and a fold hinge solved by a head track.", topics: ["folding door", "rigid bodies", "joints", "closures"] },
   { name: "folding-door-positions", title: "Folding door positions and travel", builds: "A folding door with flat and folded positions and a travel sweep; places it and sets it to Folded.", topics: ["folding door", "position", "travel", "sweep"] },
   { name: "playable-parts", title: "Parts to use while walking", builds: "A trampoline that throws you 2.4 m up, a panelboard whose door opens and whose six breakers switch, a push button and a lever that open a lift gate, and a pole to climb. Walk up to one in 3D and press E.", topics: ["interactive parts", "interaction", "game", "walk", "play", "trampoline", "panelboard", "breaker", "switch", "button", "gate", "lever", "grip", "hand", "signal", "bounce", "joints"] },
+  { name: "walk-water", title: "Run a timed tap while walking", builds: "A tap with a push button and a stream that stops after 20 seconds. Walk up to it in 3D and press E.", topics: ["waterJet", "running water", "tap", "faucet", "timed fixture", "interaction", "walk"] },
   { name: "walk-uses", title: "Change what using a door does", builds: "Two ordinary doors and a push button. One door closes by itself and the other opens only from the button. Lists what people can use in a walk and tries it out without a viewer.", topics: ["use", "door", "closer", "self closing", "button", "signal", "walk", "interactive parts", "prompt"] },
   { name: "door-hardware-rides", title: "Take a door's hardware along when it opens", builds: "An overhead door with its hinges, struts, track angles and spring in one part. Says which of them go up with the door, and has a second part follow a door it isn't on.", topics: ["hardware", "overhead door", "hinge", "track", "spring", "ride", "walk", "opening accessory"] },
   { name: "drivable-forklift", title: "Forklift to drive while walking", builds: "A forklift with a mast that tilts and forks that lift 3 m, in a small warehouse of racks and pallets to drive around. Walk up to it in 3D, press E, and drive with W A S D.", topics: ["forklift", "drive", "vehicle", "interactive parts", "game", "racing", "walk", "play", "warehouse", "factory", "forks", "mast", "rack", "pallet", "joints"] },
@@ -1501,6 +1502,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["model PR", "pull requests", "review discussion", "merge conflicts", "conflicting fields", "comment", "thread", "request review", "finding"],
   },
   {
+    name: "review-picture",
+    title: "Attach a sheet detail to a model pull request",
+    fixture: "showcase",
+    builds: "Renders a close-up of two marked return branches on M-101 and suggests a Markdown comment. A second run with the inspected picture and a hosted pull request id previews a finding anchored to that sheet.",
+    topics: ["pull request", "picture", "screenshot", "review evidence", "Markdown", "M-101", "markups.renderSheet", "pullRequests.finding"],
+  },
+  {
     name: "merge-clash-comparison",
     title: "Compare merge clashes with the target",
     fixture: "showcase",
@@ -1666,6 +1674,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Upsize a branch wire and equipment ground for voltage drop",
     builds: "Keeps a 20 A breaker, selects #10 copper and reports the #10 equipment grounding conductor calculated under NEC 2020 250.122(B).",
     topics: ["electrical.setBranchWire", "voltage drop", "equipment ground", "EGC", "branch circuit", "panel schedule", "NEC 250.122(B)"],
+  },
+  {
+    name: "raceway-cost",
+    title: "Compare conduit costs for splitting EMT or upsizing conductors",
+    fixture: "showcase",
+    builds: "Use E-104 geometry and synthetic rates to compare installed cost. Reject an inexpensive bundle on ampacity, then rank split runs and larger copper.",
+    topics: ["electrical.compareRacewayCosts", "raceway cost", "conduit costs", "conduit optimization", "cheapest conduit", "installed cost", "routing alternatives", "labor", "wire upsizing", "takeoff", "E-104"],
   },
   {
     name: "raceway-adjustment",

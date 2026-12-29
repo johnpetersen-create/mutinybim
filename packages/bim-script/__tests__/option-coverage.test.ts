@@ -77,3 +77,27 @@ it("checks casework options before reading the whole model", () => {
     expect(() => kit.cost.caseworkRuns(ctx as unknown as kit.ScriptContext, { elementIds })).toThrow(/elementIds must be a list/);
   }
 });
+
+it("names raceway pricing and inventory typos before reading the model", () => {
+  const read = jest.fn();
+  const script = { ...ctx, read } as unknown as kit.ScriptContext;
+  const group = { segmentIds: ["run"], metric: 16, circuits: [{ id: "A", size: "12" }] };
+  const alternative = { id: "east", hardwareMinor: 100, laborMinor: 200, groups: [group] };
+  const spec = {
+    currency: "USD", rateSource: "Test", wastePct: 5, ambientC: 30, terminalC: 60 as const, maxDropPct: 3,
+    circuits: [{ id: "A", loadA: 12, breakerA: 20, volts: 120, powerFactor: 1 }],
+    wire: [{ size: "12", materialMinorPerM: 20, laborMinorPerM: 5 }],
+    emt: [{ metric: 16, materialMinorPerM: 30, laborMinorPerM: 10 }],
+    alternatives: [alternative, { ...alternative, id: "west" }],
+  };
+  const compare = (change: object) => () => kit.electrical.compareRacewayCosts(script, { ...spec, ...change });
+  expect(compare({ watsePct: 10 })).toThrow(/"watsePct".*"wastePct"/);
+  expect(compare({ wire: [{ ...spec.wire[0], laborMinorPerFt: 15 }] })).toThrow(/wire\[0\].*"laborMinorPerFt".*"laborMinorPerM"/);
+  const nested = { ...group, circuits: [{ id: "A", size: "12", sze: "14" }] };
+  expect(compare({ alternatives: [alternative, { ...alternative, groups: [nested] }] })).toThrow(
+    /alternatives\[1\]\.groups\[0\]\.circuits\[0\].*"sze".*"size"/,
+  );
+  expect(read).not.toHaveBeenCalled();
+  kit.electrical.compareRacewayCosts(script, spec);
+  expect(read).toHaveBeenCalledWith("electrical.raceway_cost", spec);
+});

@@ -1321,7 +1321,7 @@ export const coordinationRules: readonly RuleDef[] = [
         const crossing = p.crossing;
         if (!crossing) continue;
         const opening = ctx.name(crossing.void.elementId);
-        emitPair(ctx, "penetration", "info", el, p, `${a} passes through ${otherName(ctx, p.other)} at ${opening}`, `sleeve and seal ${a} where it passes ${opening}`, "bim_set_element_values");
+        emitPair(ctx, "penetration", "info", el, p, `${a} passes through ${otherName(ctx, p.other)} at ${opening}`, `sleeve and seal ${a} where it passes ${opening}`, "bim_run_script");
       }
       // Risers: the clash pairs leave plumb runs and slabs alone, so every floor they pass is listed here.
       const body = ctx.body(el.id);
@@ -1335,7 +1335,7 @@ export const coordinationRules: readonly RuleDef[] = [
         if (pairsOf(ctx, el).some((pair) => pair.clipsHole && pair.other.key === other.key)) continue;
         if ((ctx.measured(body.key, other.key, 1) ?? measureNeighbor(ctx, body, other, 1)).kind !== "overlap") continue;
         const p: PairResult = { other, measure: { kind: "gap", gapMm: 0 }, clearanceMm: 0, isStructure: true };
-        emitPair(ctx, "penetration", "info", el, p, `${a} passes through floor ${otherName(ctx, other)}`, `sleeve and seal ${a} where it passes ${otherName(ctx, other)}, or model a shaft`, "bim_set_element_values");
+        emitPair(ctx, "penetration", "info", el, p, `${a} passes through floor ${otherName(ctx, other)}`, `sleeve and seal ${a} where it passes ${otherName(ctx, other)}, or model a shaft`, "bim_run_script");
       }
     },
   },

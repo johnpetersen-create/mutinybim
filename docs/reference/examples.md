@@ -2282,22 +2282,20 @@ Run it: `npm run example -- pad-footing-hss`, or paste it to an assistant connec
  * HSS column, the same workflow as a W column (pad-footing-assembly), and
  * apply it to the model.
  *
- * Only the plate and weld change with the shape: Design Guide 1 takes both
- * plate cantilevers at 0.95 times the tube's depth and width and drops the
- * λn' yield line; the design wall is 0.93 × the nominal wall (AISC 360-22
- * B4.2, an ERW tube; give column.t for an A1085 tube); the fillet is counted
- * on the tube's flat faces. Round HSS and pipe are refused as UNSUPPORTED.
+ * For a tube, Design Guide 1 measures both plate cantilevers from 0.95 times
+ * the tube's depth and width and drops the λn' yield line; the design wall is
+ * 0.93 × the nominal wall (AISC 360-22 B4.2, an ERW tube; give column.t for an
+ * A1085 tube); the fillet is counted on the tube's flat faces. Round HSS and
+ * pipe are refused.
  *
- * building.column takes W and precast sections only, so the column is drawn
- * 8 in. square and the HSS designation is written to its struct.section,
- * which the pad calc reads.
+ * building.column takes the HSS designation as its section, draws the tube
+ * hollow and stores the section, which the pad calc reads.
  *
  * Synthetic data only.
  */
 import { building, defineScript, structural, units, type PadFootingAssemblyInputSpec } from "@permitzip/bim-script";
 
 const ft = units.ft;
-const inch = units.in;
 // Far outside the Showcase campus and the other structural examples.
 const at = { x: ft(1340), y: ft(900) };
 
@@ -2323,8 +2321,7 @@ export default defineScript({
   run(ctx) {
     const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
     const l1 = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
-    const column = building.column(ctx, { id: "pad-c8", level: l1, at, width: inch(8), depth: inch(8), height: ft(12), mark: "C8" });
-    ctx.edit({ type: "set_element_values", elementIds: [column], values: { "struct.section": "HSS8X8X1/2" } });
+    const column = building.column(ctx, { id: "pad-c8", level: l1, at, section: "HSS8X8X1/2", height: ft(12), mark: "C8" });
 
     // The section comes from the column; everything else is the engineer's.
     const fromModel = structural.padFootingAssemblyFromModel(ctx, { column, base: engineerInput, mode: "auto" });
@@ -13116,6 +13113,52 @@ export default defineScript({
     equipment.place(ctx, { level, type: "example.lift-gate", mark: "PLAY-4", at: at(6000, 2000), values: { link: "yard gate" } });
     equipment.place(ctx, { level, type: "example.climbing-pole", mark: "PLAY-6", at: at(8200, 2000) });
     ctx.label("Place six parts to use while walking: press W in 3D, then E");
+  },
+});
+```
+
+## Run a timed tap while walking
+
+A tap with a push button and a stream that stops after 20 seconds. Walk up to it in 3D and press E.
+
+Run it: `npm run example -- walk-water`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/walk-water.ts`](../../packages/bim-script/examples/walk-water.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, equipment, parts, units, use } from "@permitzip/bim-script";
+
+// npm run example -- walk-water
+// Walk up to the fixture in 3D. Press E to run water, then wait for the automatic stop.
+export default defineScript({
+  kind: "layout", reads: { all: true }, parameters: {},
+  run(ctx) {
+    const mm = units.mm;
+    const b = parts.part("Tap demonstrator", { type: "Timed", category: "generic" });
+    b.box({ length: mm(400), width: mm(350), height: mm(40) }, { base: mm(760) });
+    b.cylinder({ diameter: mm(40), height: mm(240) }, { base: mm(800), y: mm(125) });
+    b.cylinder({ diameter: mm(30), length: mm(160), axis: "y" }, { y: mm(55), z: mm(1035) });
+    b.cylinder({ diameter: mm(28), height: mm(40) }, { base: mm(996) });
+    b.instanceParam("valve", { kind: "length", label: "Valve travel", min: 0, max: 4, default: 0 });
+    b.cylinder({ diameter: mm(30), height: mm(16) }, { id: "cap", base: mm(1050), y: mm(125) });
+    b.mechanism({
+      bodies: [{ id: "button", name: "Button", features: ["cap"] }],
+      joints: [{ kind: "prismatic", id: "travel", parent: "ground", child: "button", name: "Travel",
+        axis: { at: { x: 0, y: 0, z: 0 }, along: "z" }, value: { formula: "-valve" } }],
+      closures: [],
+    });
+    b.interaction({
+      id: "wash", name: "Tap", trigger: "use", seconds: 0.2, returnAfterSeconds: 20,
+      states: [{ name: "Off", values: { valve: 0 } }, { name: "On", values: { valve: 4 } }],
+      waterJet: { param: "valve", from: [mm(0), mm(0), mm(996)], to: [mm(0), mm(0), mm(800)],
+        diameter: mm(8), flightSeconds: 0.15 },
+    });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "example.timed-tap", definition: b.build() }] });
+    const level = building.level(ctx, { name: "Water demo", elevation: mm(0) });
+    const at = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+    building.floor(ctx, { level, points: [at(-1800, -1800), at(1800, -1800), at(1800, 1800), at(-1800, 1800)], thickness: mm(100) });
+    const tap = equipment.place(ctx, { level, type: "example.timed-tap", mark: "Tap", at: at(0, 0) });
+    ctx.label("Place a timed tap to use while walking in 3D");
+    ctx.report("Tap actions", use.list(ctx, tap).map(action => action.name));
   },
 });
 ```
@@ -28389,6 +28432,56 @@ export default defineScript({
 });
 ```
 
+## Attach a sheet detail to a model pull request
+
+Renders a close-up of two marked return branches on M-101 and suggests a Markdown comment. A second run with the inspected picture and a hosted pull request id previews a finding anchored to that sheet.
+
+Run it: `npm run example -- review-picture --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/review-picture.ts`](../../packages/bim-script/examples/review-picture.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, markups, pullRequests } from "@permitzip/bim-script";
+
+// npm run example -- review-picture --showcase
+// First inspect the M-101 crop. To preview a finding on the same hosted
+// Showcase branch, replace all: true below with pullRequests: "your-review-id"
+// using an id from pullRequests.list. Set picture to the inspected PNG or JPEG
+// data URL (160,000 characters maximum). A person confirms publication.
+const picture: string = "";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const body = "Verify the **310 CFM** and **630 CFM** branches at the return junction on M-101.";
+    const alt = "M-101 return main at the two marked branches";
+    const sheetId = "sheet-m101";
+    if (!picture) {
+      const focusMarkupIds = ["markup-bccf2c3f-3c91-4cd0-9327-47b4ff4f6141", "markup-de1100bc-68c8-48a2-8866-0f5902df08d5"];
+      if (ctx.model.find(sheetId)?.kind !== "sheet" || focusMarkupIds.some(id => !ctx.model.find(id))) {
+        ctx.report("Review", "Run this example on Showcase to inspect the two marked branches on M-101.");
+        return;
+      }
+      markups.renderSheet(ctx, sheetId, {
+        label: alt, padMm: 35, longEdgePx: 640, focusMarkupIds,
+      });
+      ctx.report("Suggested comment", body);
+      return;
+    }
+    const pr = pullRequests.get(ctx);
+    if (!pr?.canComment) {
+      ctx.report("Review", "Select a writable Showcase pull request.");
+      return;
+    }
+    pullRequests.finding(ctx, {
+      anchor: { kind: "sheet", id: sheetId, revision: pr.branchHead },
+      body, image: { alt, dataUrl: picture },
+    });
+  },
+});
+```
+
 ## Compare merge clashes with the target
 
 Reviews an incoming copy of CRAH-1 on G-711 and separates new, inherited and resolved hard clashes.
@@ -30172,6 +30265,55 @@ export default defineScript({
     const result = electrical.setBranchWire(ctx, { linkId, phaseSize: "10", necEdition: "2020" });
     ctx.report("20 A branch with #10 copper and #10 equipment ground", result);
     ctx.label("Upsize branch wire and equipment ground for voltage drop");
+  },
+});
+```
+
+## Compare conduit costs for splitting EMT or upsizing conductors
+
+Use E-104 geometry and synthetic rates to compare installed cost. Reject an inexpensive bundle on ampacity, then rank split runs and larger copper.
+
+Run it: `npm run example -- raceway-cost --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/raceway-cost.ts`](../../packages/bim-script/examples/raceway-cost.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Use the E-104 HP-1 span only as a length template for new, ordinary two-wire branches. */
+import { defineScript, electrical } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["run_segment", "determination"] },
+  parameters: {},
+  run(ctx) {
+    if (!ctx.model.find("hp1-raceway-s1")) {
+      ctx.report("Missing length template", "Run this example on Showcase or point each group at measured conduit segments in a model with recorded NEC.");
+      return;
+    }
+    const ids = ["A", "B", "C", "D"];
+    const group = (names: string[], size: string, metric: number) => ({
+      segmentIds: ["hp1-raceway-s1"], metric, circuits: names.map(id => ({ id, size })),
+    });
+    const study = electrical.compareRacewayCosts(ctx, {
+      currency: "USD", rateSource: "Synthetic example in cents, no market prices", wastePct: 10,
+      ambientC: 40, terminalC: 60, maxDropPct: 3,
+      circuits: ids.map(id => ({ id, loadA: 12, breakerA: 20, volts: 120, powerFactor: 1 })),
+      wire: [
+        { size: "12", materialMinorPerM: 100, laborMinorPerM: 50 },
+        { size: "10", materialMinorPerM: 200, laborMinorPerM: 60 },
+      ],
+      emt: [
+        { metric: 16, materialMinorPerM: 200, laborMinorPerM: 100 },
+        { metric: 27, materialMinorPerM: 400, laborMinorPerM: 150 },
+      ],
+      alternatives: [
+        { id: "bundled", hardwareMinor: 400, laborMinor: 500, groups: [group(ids, "12", 27)] },
+        { id: "upsized", hardwareMinor: 400, laborMinor: 500, groups: [group(ids, "10", 27)] },
+        { id: "split", hardwareMinor: 600, laborMinor: 900,
+          groups: [group(ids.slice(0, 2), "12", 16), group(ids.slice(2), "12", 16)] },
+      ],
+    });
+    ctx.report("Installed cost screen", { winner: study.winner, edition: study.edition, basis: study.basis });
+    ctx.report("Alternatives", study.alternatives.map(a => ({ id: a.id, issues: a.issues, total: a.total, groups: a.groups })));
   },
 });
 ```

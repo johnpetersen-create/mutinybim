@@ -123,7 +123,8 @@ function wrapLines(text: string, maxWidthMm: number, capHeightMm: number, bold: 
   const clean = text.trim();
   if (!clean) return [""];
   const limit = Math.max(MIN_COLUMN_WIDTH_MM, maxWidthMm);
-  if (measureMm(clean, capHeightMm, bold) <= limit) return [clean];
+  // A paragraph keeps the line breaks its author typed. A heading (the bold text) stays on one row when it fits.
+  if (measureMm(clean, capHeightMm, bold) <= limit) return bold ? [clean] : clean.split(/\r?\n/).map((line) => line.trim());
 
   const out: string[] = [];
   for (const rawLine of clean.split(/\r?\n/)) {

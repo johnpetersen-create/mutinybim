@@ -812,6 +812,7 @@ effects.simulate :: simulate(ctx: ScriptContext, steps: readonly EffectStep[]): 
 electrical.applyLibraryDemandProfile :: applyLibraryDemandProfile(ctx: ScriptContext, item: DemandProfileItem, spec?: { edition?: string; description?: string }): string
 electrical.boxFill :: boxFill(ctx: ScriptContext, spec: BoxFillSpec): RunResult
 electrical.comparePowerVariants :: comparePowerVariants(ctx: ScriptContext, input: PowerVariantComparisonSpec): PowerVariantComparison
+electrical.compareRacewayCosts :: compareRacewayCosts(ctx: ScriptContext, spec: RacewayCostSpec): RacewayCostComparison
 electrical.conduitReview :: conduitReview(ctx: ScriptContext, segmentId: string): ConduitReview
 electrical.deviceLoadVa :: deviceLoadVa(ctx: ScriptContext, partId: string): Measure | null
 electrical.enablePhotometricOverlay :: enablePhotometricOverlay(ctx: ScriptContext, viewRef: string, spec: PhotometricOverlaySpec): void
@@ -997,12 +998,12 @@ plumbing.setSystemDesign :: setSystemDesign(ctx: ScriptContext, systemRef: strin
 plumbing.sizeSystem :: sizeSystem(ctx: ScriptContext, spec: PlumbingSizeSystemSpec): PlumbingSizeSystemResult
 plumbing.waterReport :: waterReport(ctx: ScriptContext, systemRef: string, opts?: WaterReportOptions): WaterSystemReport
 plumbing.wetTree :: wetTree(ctx: ScriptContext, systemId: string): WetTreeReport
-pullRequests.comment :: comment(ctx: ScriptContext, spec: { body: string; anchor?: ScriptPullAnchor }): void
+pullRequests.comment :: comment(ctx: ScriptContext, spec: { image?: { alt: string; dataUrl: string }; body: string; anchor?: ScriptPullAnchor }): void
 pullRequests.conflicts :: conflicts(ctx: ScriptContext): readonly ScriptPullConflict[] | null
-pullRequests.finding :: finding(ctx: ScriptContext, spec: { anchor: ScriptPullAnchor; body: string }): void
+pullRequests.finding :: finding(ctx: ScriptContext, spec: { image?: { alt: string; dataUrl: string }; anchor: ScriptPullAnchor; body: string }): void
 pullRequests.get :: get(ctx: ScriptContext): ScriptPullRequest | null
 pullRequests.list :: list(ctx: ScriptContext): readonly ScriptPullRequest[] | null
-pullRequests.reply :: reply(ctx: ScriptContext, spec: { threadId: string; body: string }): void
+pullRequests.reply :: reply(ctx: ScriptContext, spec: { image?: { alt: string; dataUrl: string }; threadId: string; body: string }): void
 pullRequests.requestReview :: requestReview(ctx: ScriptContext, spec: { body: string }): void
 reinforcement.label :: label(ctx: ScriptContext, spec: RebarLabelSpec): string
 rendering.addSurfaceDecal :: addSurfaceDecal(ctx: ScriptContext, spec: SurfaceDecalInput): SurfaceDecal

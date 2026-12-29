@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
+import { reviewPictureSchema } from "@permitzip/bim-kernel";
 
 // A script receives only the review projection. Membership and model settings
 // never enter the runner, and a write has no author or decision field.
@@ -76,7 +77,7 @@ export const scriptPullRequestSchema = z.object({
 export type ScriptPullRequest = z.infer<typeof scriptPullRequestSchema>;
 
 export const scriptPullCommentSchema = z.object({
-  action: z.literal("pull_comment"), purpose,
+  action: z.literal("pull_comment"), purpose, image: reviewPictureSchema.optional(),
   id: z.string().uuid(), version: revision, body: z.string().trim().min(1).max(4000),
   anchor: anchor.omit({ label: true }).strict().optional(), threadId: z.string().uuid().optional(),
 }).strict();

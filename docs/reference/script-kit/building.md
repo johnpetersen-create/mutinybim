@@ -1557,6 +1557,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Ground", elevation: units.mm(0) });
+    ctx.note({ publicNote: "Set out the finish face as a snap guide on this level." });
     const face = building.referencePlane(ctx, { level, name: "Finish face", from: { x: units.mm(150), y: units.mm(0) }, to: { x: units.mm(150), y: units.m(4) } });
     ctx.report("Finish face", face);
   },

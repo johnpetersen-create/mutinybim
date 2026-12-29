@@ -196,7 +196,10 @@ export function importIdPrefix(id: string): string | null {
   return /^imp\.[^.]+\./.exec(id)?.[0] ?? null;
 }
 
-/** A record's fingerprint for `made`: without its partition, which importers write differently and a level's new name changes. */
+/**
+ * A record's fingerprint for `made`: without its partition, which importers write differently and a level's new name
+ * changes. It holds the flow a run landed with, as records already saved do.
+ */
 export function importFingerprint(el: BimElement, elements: Readonly<Record<string, BimElement>>): string {
-  return keptSetsFingerprint({ ...el, partition: undefined }, hostedCuts(elements, el.id));
+  return keptSetsFingerprint({ ...el, partition: undefined }, hostedCuts(elements, el.id), el.kind === "run_segment" ? el.flow : undefined);
 }

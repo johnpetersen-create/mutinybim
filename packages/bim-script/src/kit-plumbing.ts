@@ -10,7 +10,6 @@ import {
   elbowTakeoffMm,
   elementsOfKind,
   executeCommand,
-  fittingFamilies,
   insertPartOnRun,
   len3,
   lengthText,
@@ -1131,6 +1130,7 @@ const ACCESSORY_FAMILY_MAP: Readonly<Record<string, string>> = {
   shutoff_valve: "pipe.valve.ball",
   gate_valve: "pipe.valve.gate",
   check_valve: "pipe.valve.check",
+  balancing_valve: "pipe.valve.balancing",
   prv: "pipe.valve.prv",
   pressure_reducing_valve: "pipe.valve.prv",
   cleanout: "dwv.cleanout_wye",
@@ -2321,13 +2321,7 @@ export const plumbing = {
       }
 
       // Fitting-family accessory mode (`place_run_accessory`)
-      let familyId = spec.family;
-      if (!familyId && spec.kind === "balancing_valve") {
-        const families = fittingFamilies();
-        familyId = families.some((f) => f.id === "pipe.valve.balancing") ? "pipe.valve.balancing" : "pipe.valve.ball";
-      } else if (!familyId && spec.kind) {
-        familyId = ACCESSORY_FAMILY_MAP[spec.kind];
-      }
+      const familyId = spec.family || (spec.kind && ACCESSORY_FAMILY_MAP[spec.kind]);
       if (!familyId) {
         throw new ScriptRunError('plumbing.placeAccessory requires `kind`, `family`, or `partTypeId` (e.g. kind: "gas_regulator", "ball_valve", "drip_leg", "cleanout_wye", "rpz").');
       }
