@@ -3,6 +3,8 @@ import { datumRow } from "../datums/point";
 import { derivedId } from "../derived-id";
 import { DEFAULT_CUT_HEIGHT_MM, DEFAULT_PLAN_SCALE } from "../documents";
 import { kindRowOf } from "../kinds/rows";
+import { canonicalJson } from "../canonical";
+import { gridHeadSettings } from "../annotation/grid-heads";
 import { modelLevels, normalizeLevelName, SAME_FLOOR_MM } from "../levels";
 import { partitionOf } from "../partition";
 import { elementValues, isLiveElement } from "../store";
@@ -162,7 +164,30 @@ function floorsOfPlan(levels: readonly Level[], ref: string, elevationMm: number
   return { sure: none, maybe: like ? new Set(levels.filter((l) => normalizeLevelName(l.name) === like).map((l) => l.name)) : none };
 }
 
-const planIdOf = (level: Level): string => derivedId(`floor-plan-${level.id}`);
+const PLAN_ID_PREFIX = "floor-plan-";
+const planIdOf = (level: Level): string => derivedId(`${PLAN_ID_PREFIX}${level.id}`);
+
+/** What a made plan may hold, besides its own name, box and settings. */
+const MADE_PLAN_KEYS: ReadonlySet<string> = new Set(["id", "kind", "version", "authoredRev", "partition", "groupId", "phaseCreated", "name", "viewType", "cropMin", "cropMax", "props"]);
+
+/**
+ * Whether this is a plan made here that nobody has edited since: its id, name and settings are the ones it was made
+ * with, and no edit is stamped on it. Every edit of a view stamps the field it sets (`authoredRev`), and the stamp
+ * stays through undo and catching up with Main; `version` starts again there, so it can't say. Only the box is free.
+ * An add-on's own default on a new view can't be known here, so any further setting must be as on `other`, the copy it is
+ * compared with.
+ */
+export function isUneditedFloorPlan(el: BimElement | null, other: ViewElement): el is ViewElement {
+  if (el?.kind !== "view" || el.deleted || el.viewType !== "floor_plan" || !el.id.startsWith(PLAN_ID_PREFIX) || !el.props?.level) return false;
+  if (Object.keys(el.authoredRev).length > 0 || Object.keys(el).some((key) => !MADE_PLAN_KEYS.has(key))) return false;
+  const { level, levelElevationMm, gridHeads, scale, cutHeightMm, viewDepthMm, detailLevel, discipline, ...further } = el.props;
+  const name = floorPlanName(level);
+  if (el.name !== name && !(el.name.startsWith(`${name} `) && /^[1-9]\d?$/.test(el.name.slice(name.length + 1)))) return false;
+  if (gridHeads !== undefined && canonicalJson(gridHeads) !== canonicalJson(gridHeadSettings(true))) return false;
+  if (levelElevationMm === undefined || scale !== DEFAULT_PLAN_SCALE || cutHeightMm !== DEFAULT_CUT_HEIGHT_MM || viewDepthMm !== 0 || detailLevel !== "medium" || discipline !== undefined) return false;
+  const others = new Map<string, unknown>(Object.entries(other.props ?? {}));
+  return Object.entries(further).every(([key, value]) => others.has(key) && canonicalJson(value) === canonicalJson(others.get(key)));
+}
 
 /** Whether the plan made for this level was since deleted. */
 export function floorPlanRemoved(model: ModelState, level: Level): boolean {
