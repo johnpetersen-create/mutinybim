@@ -39,7 +39,7 @@ import { DISALLOW_JOIN_KEYS, LINE_JOIN_POINT, type EndCleanup, type LineJoinRow 
 
 type Elements = Readonly<Record<string, BimElement>>;
 
-/** Ends always meet this close (and up to the thinner one's half width); an end this close to another's face tees into it. */
+/** Ends always meet this close (and up to the thinner one's half width, plus `END_ROUNDING_MM`); an end this close to another's face tees into it. */
 export const JOIN_TOLERANCE_MM = 5;
 /** Ends drawn exactly half a wall apart are common. A turned import rounds each to 0.1 mm, so they can land this side or that of the reach. */
 const END_ROUNDING_MM = 0.5;
@@ -555,7 +555,8 @@ function bendCut(me: Frame, stem: Arm, a: Arm, b: Arm, reach: number,
 /**
  * Two lines that each run into the other's body, at or near its far side, make a corner: each only sees the other's
  * side, so both would stop at the near one and leave the corner empty. Only where the two meet nothing else, or a
- * third line would be drawn over. This is about the shape: `lineMeetingsOf` still says each ends on the other's side.
+ * third line would be drawn over. A third line whose own end meets the two, but which neither of their ends meets, isn't
+ * seen: it can overlap the filled corner. This is about the shape: `lineMeetingsOf` still says each ends on the other's side.
  */
 function crossedCorner(ctx: Ctx, me: Frame, p: Vec2, only: Meeting): Meeting {
   const o = only.frame;

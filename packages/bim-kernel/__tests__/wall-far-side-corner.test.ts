@@ -80,6 +80,19 @@ describe("two walls that each run to the other's far side", () => {
     expect(styles(m, "b")).toEqual(["miter", "free"]);
   });
 
+  // Not wanted, only recorded: a change to it should be noticed.
+  it("a third wall in the corner that neither end meets isn't seen, and overlaps the filled part", () => {
+    const m = twoLevels();
+    wall(m, "a", v(200, 0), v(-3800, 0), 250);
+    wall(m, "b", v(0, -125), v(0, 937), 400);
+    wall(m, "c", v(-90, 125), v(-90, -3875), 140);
+    expect(["a", "b", "c"].map((id) => styles(m, id)?.[0])).toEqual(["miter", "miter", "butt"]);
+    const overlap = (p: string, q: string) => convexIntersectionArea([...outline(m, p)], [...outline(m, q)]);
+    expect(overlap("a", "b")).toBeLessThan(1);
+    // Together, the 140 by 250 mm of it that stands in the corner.
+    expect(overlap("a", "c") + overlap("b", "c")).toBeCloseTo(140 * 250, 3);
+  });
+
   it("moving and framing still see each wall end on the other's side", () => {
     const m = crossing({ a: 100, b: 100 });
     expect(lineMeetingsOf(m.head.elements, "a")).toEqual({ atEnds: [{ end: "end", otherId: "b", otherEnd: null }], onFace: [{ otherId: "b", otherEnd: "start" }] });
