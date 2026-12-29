@@ -13,14 +13,29 @@
  */
 import { disciplineCovers, importedClassDisciplines } from "../disciplines/registry";
 import { partitionOf } from "../partition";
-import type { BimElement, ModelState } from "../types";
+import { isRecord } from "../stored-record";
+import type { BimElement, ModelState, PartTypeElement } from "../types";
 
 const UNPLACED = "general";
-const statesNothing = (value: string | null | undefined): boolean => !value || value === "NOTDEFINED" || value === "USERDEFINED";
+const NO_SUBTYPE_WORDS = new Set(["", "NOTDEFINED", "USERDEFINED"]);
 
-/** Whether an element takes its disciplines from the IFC class its type names, if any: a part filed under none. */
-function takesFromClass(el: BimElement): el is Extract<BimElement, { kind: "part" }> {
-  return el.kind === "part" && partitionOf(el).discipline === UNPLACED;
+/**
+ * The IFC class a type names and the subtype it states, or null when it names
+ * none. A stored record can be damaged, and one bad type must not stop a
+ * drawing: what isn't text where text belongs names nothing.
+ */
+function ifcClassOf(type: PartTypeElement): { readonly entity: string; readonly subtype: string | null } | null {
+  const definition: unknown = type.definition;
+  const source = isRecord(definition) ? definition.source : undefined;
+  if (!isRecord(source) || source.kind !== "ifc" || typeof source.entity !== "string") return null;
+  const exported = isRecord(source.exportClass) ? source.exportClass : {};
+  let subtype: string | null = null;
+  for (const value of [source.predefinedType, exported.occurrence, exported.type]) {
+    if (value === undefined || value === null) continue;
+    if (typeof value !== "string") return null;
+    if (subtype === null && !NO_SUBTYPE_WORDS.has(value.toUpperCase())) subtype = value;
+  }
+  return { entity: source.entity, subtype };
 }
 
 /**
@@ -30,18 +45,12 @@ function takesFromClass(el: BimElement): el is Extract<BimElement, { kind: "part
  * names. Those keep their stored discipline.
  */
 export function importedDisciplinesOf(elements: ModelState["elements"], el: BimElement): readonly string[] | null {
-  if (!takesFromClass(el)) return null;
+  if (el.kind !== "part" || partitionOf(el).discipline !== UNPLACED) return null;
   const type = elements[el.typeId];
-  if (type?.kind !== "part_type" || type.definition.source.kind !== "ifc") return null;
-  const { entity, predefinedType, exportClass } = type.definition.source;
-  const subtype = [predefinedType, exportClass?.occurrence, exportClass?.type].find((value) => !statesNothing(value)) ?? null;
-  const found = importedClassDisciplines(entity, subtype);
+  const named = type?.kind === "part_type" ? ifcClassOf(type) : null;
+  if (!named) return null;
+  const found = importedClassDisciplines(named.entity, named.subtype);
   return found.length > 0 ? found : null;
-}
-
-/** Whether the disciplines of a part stored under none can't be read because its type isn't among `elements` (a partial read). */
-export function importedTypeMissing(elements: ModelState["elements"], el: BimElement): boolean {
-  return takesFromClass(el) && elements[el.typeId] === undefined;
 }
 
 /** Every discipline whose views draw an element as their own work: the stored one, then those its IFC class adds. */
@@ -51,7 +60,7 @@ export function drawnDisciplinesOf(elements: ModelState["elements"], el: BimElem
   return imported ? [stored, ...imported] : [stored];
 }
 
-/** Whether a view of `discipline` draws an element as its own work, in ink. The one test every view, sheet list and legend reads. */
+/** Whether a view of `discipline` draws an element as its own work, in ink. The one test every view, the sheet lists and the change marks read. Legends list by class (`partMatchesDiscipline`). */
 export function disciplineDraws(discipline: string, elements: ModelState["elements"], el: BimElement): boolean {
   if (disciplineCovers(discipline, partitionOf(el).discipline)) return true;
   return importedDisciplinesOf(elements, el)?.some((own) => own === "all" || disciplineCovers(discipline, own)) ?? false;

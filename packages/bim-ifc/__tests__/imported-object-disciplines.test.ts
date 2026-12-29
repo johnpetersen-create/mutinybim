@@ -10,7 +10,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { base64UrlEncode, buildSheetSceneFor, buildViewScene, canonicalJson, collectLegendData, contentDigestOfSync, drawnDisciplinesOf, executeCommand, explainPlanVisibility, generateMlDsa87Key, importSourceOf, importedClassDisciplines, landImport, listDisciplines, partitionOf, recordSetChanges, recordSetManifest, recordSetPlan, sheetsShowingElements, shownOnSheets, signRecordSet, verifyRecordSet, withUpgradePolicy, type BimElement, type ModelState, type PartInstance, type PartTypeElement, type ViewElement } from "@permitzip/bim-kernel";
+import { DISCIPLINE_POINT, base64UrlEncode, buildSheetSceneFor, buildViewScene, canonicalJson, collectLegendData, contentDigestOfSync, drawnDisciplinesOf, executeCommand, explainPlanVisibility, findImpactedSheets, generateMlDsa87Key, importSourceOf, importedClassDisciplines, landImport, listDisciplines, partitionOf, recordSetChanges, recordSetManifest, recordSetPlan, sheetsShowingElements, shownOnSheets, signRecordSet, verifyRecordSet, withUpgradePolicy, type BimElement, type ModelState, type PartInstance, type PartTypeElement, type ViewElement } from "@permitzip/bim-kernel";
+import { PackSet, contribute, definePack, withPackSet } from "@permitzip/bim-kernel/packs";
 import { partTypeItemSchema } from "@permitzip/bim-library";
 import { nodeNoteFonts } from "../../bim-sheets/src/pdf";
 import { issueDrawingSet, renderDrawingSet } from "../../bim-sheets/src/set-issue";
@@ -67,28 +68,27 @@ describe("the table of IFC classes and disciplines", () => {
     expect(Object.keys(rows).filter((subtype) => subtype && !predefinedTypes(entity).has(subtype))).toEqual([]);
   });
 
-  it("names only classes and subtypes that exist, in every discipline's list", () => {
-    const older = new Set(["IfcElectricalElement", "IfcElectricDistributionPoint", "IfcEquipmentElement", "IfcBuildingElement", "IfcBuildingElementComponent"]);
+  it("names nothing else but beams, and only subtypes that exist, once per discipline", () => {
     const rows = listDisciplines().flatMap((row) => (row.importedClasses ?? []).map((rule) => ({ of: row.id, ...rule })));
-    expect(rows.length).toBeGreaterThan(100);
-    const spatialOrAbstract = new Set(["IfcSite", "IfcAlignment", "IfcLinearElement", "IfcTransportationDevice", "IfcReinforcingElement", "IfcGeotechnicalElement", "IfcGeotechnicalStratum", "IfcEarthworksElement"]);
-    expect(rows.filter(({ entity }) => !isInstantiableEntity(entity) && !older.has(entity) && !spatialOrAbstract.has(entity)).map((r) => r.entity)).toEqual([]);
-    const wrong = rows.flatMap(({ of, entity, only, except }) => [...(only ?? []), ...(except ?? [])].filter((t) => t !== "" && !predefinedTypes(entity).has(t)).map((t) => `${of} ${entity} ${t}`));
-    expect(wrong).toEqual([]);
-    // One discipline names a class once.
+    expect([...new Set(rows.map((r) => r.entity))].sort()).toEqual([...Object.keys(KEPT_AS_GENERIC).filter((entity) => entity !== "IfcBuildingElementProxy"), "IfcBeam"].sort());
+    expect(rows.flatMap(({ of, entity, only, except }) => [...(only ?? []), ...(except ?? [])].filter((t) => t !== "" && !predefinedTypes(entity).has(t)).map((t) => `${of} ${entity} ${t}`))).toEqual([]);
     const keys = rows.map((r) => `${r.of} ${r.entity}`);
     expect(keys.filter((key, i) => keys.indexOf(key) !== i)).toEqual([]);
   });
 
   it.each([
-    ["IfcFan", null, [M]], ["IfcSpaceHeater", null, [M]], ["IfcProtectiveDevice", null, [E]], ["IfcTransformer", null, [E]],
-    ["IfcSensor", null, [E, M]], ["IfcSensor", "SMOKESENSOR", [E, F]], ["IfcHeatExchanger", null, [M, P]], ["IfcAlarm", null, [E, F]],
-    ["IfcBeam", null, [S]], ["IfcFlowTerminal", null, [E, F, M, P]], ["IfcPipeSegment", "CULVERT", [C]], ["IfcPlateStandardCase", "BASE_PLATE", [S]],
-    ["IfcBuildingElement", null, ["all"]], ["IfcNoSuchThing", null, []],
-    // Structural work, but the kernel may not spell these names (trade-terms.test.ts), so they stay as they were.
-    ["IfcMechanicalFastener", null, []], ["IfcTendonConduit", null, []],
-  ] as const)("an older import's %s %s", (entity, subtype, expected) => {
+    ["IfcBeam", null, [S]], ["IfcPlateStandardCase", "BASE_PLATE", [S]], ["IFCSLABELEMENTEDCASE", null, [A, S]], ["ifcmember", "Mullion", [A]],
+    ["IfcFan", null, []], ["IfcNoSuchThing", null, []], ["", null, []],
+  ] as const)("%s %s", (entity, subtype, expected) => {
     expect([...importedClassDisciplines(entity, subtype)].sort()).toEqual([...expected].sort());
+  });
+
+  it("follows the add-ons in force, and goes back when they do", () => {
+    const zz = definePack({ id: "zz", name: "Gizmos", version: "1.0.0", kernel: "^1.0.0" }, [contribute(DISCIPLINE_POINT, [{ id: "zz.gizmos", label: "Gizmos", display: { colour: "#112233" }, importedClasses: [{ entity: "IfcGizmo", only: ["round"] }, { entity: "IfcRailing" }] }])]);
+    const read = () => [importedClassDisciplines("IfcGizmo", "ROUND"), importedClassDisciplines("IfcRailing", null)];
+    expect(read()).toEqual([[], [A]]);
+    expect(withPackSet(PackSet.create([zz]), read)).toEqual([["zz.gizmos"], [A, "zz.gizmos"]]);
+    expect(read()).toEqual([[], [A]]);
   });
 });
 
@@ -232,9 +232,54 @@ describe("an imported object stored under general", () => {
     expect(read({ ...older, exportClass: { occurrence: "BRACE", type: "NOTDEFINED" } })).toEqual([S]);
     expect(read({ ...older, exportClass: { occurrence: null, type: "BRACE" } })).toEqual([S]);
     expect(read({ ...older, exportClass: { occurrence: "NOTDEFINED", type: "NOTDEFINED" } })).toEqual([A, S]);
-    // Imports before 2026-12-15 kept the class alone.
+    // An import can keep the class alone.
     expect(read({ kind: "ifc", entity: "IfcMember", typeName: "x" })).toEqual([A, S]);
-    expect(read({ kind: "ifc", entity: "IfcFan", typeName: "x" })).toEqual([M]);
+    // The type's own subtype comes first. One that names nothing, in any case, leaves it to the next.
+    expect(read({ ...older, predefinedType: "MULLION", exportClass: { occurrence: "BRACE", type: "BRACE" } })).toEqual([A]);
+    for (const nothing of ["USERDEFINED", "NOTDEFINED", "notdefined", ""]) {
+      expect([nothing, read({ kind: "ifc", entity: "IfcPlate", typeName: "x", predefinedType: nothing })]).toEqual([nothing, [A, S]]);
+      expect([nothing, read({ ...older, predefinedType: nothing, exportClass: { occurrence: "BRACE", type: "BRACE" } })]).toEqual([nothing, [S]]);
+    }
+    expect(read({ ...older, predefinedType: "brace" })).toEqual([S]);
+  });
+});
+
+describe("where else a view's own work counts", () => {
+  it("draws a typical group's copies as it draws the original", () => {
+    let m = run(model, { type: "create_group", groupId: "unit", name: "Unit" });
+    m = run(m, { type: "assign_elements_to_group", ids: [el("railing").id], groupId: "unit" });
+    const lines = (of: ModelState, discipline: string) => buildViewScene(of, `plan-${discipline}`, [], { traceSources: true }).scene.primitives.filter((p) => Reflect.get(Reflect.get(p, "source") ?? {}, "elementId") === el("railing").id).length;
+    const once: Record<string, number> = { [A]: lines(m, A), [E]: lines(m, E) };
+    m = run(m, { type: "set_group_typical", groupId: "unit", mark: "1", array: { count: 2, columns: 2, spacingMm: { x: 1000, y: 0 } } });
+    for (const discipline of [A, E]) {
+      expect([discipline, lines(m, discipline)]).toEqual([discipline, 2 * (once[discipline] ?? 0)]);
+      expect([discipline, tones(m, `plan-${discipline}`, el("railing").id)]).toEqual([discipline, [discipline === A ? "ink" : "halftone"]]);
+    }
+  });
+
+  it("marks a moved object as a change on its own disciplines' sections, and no others", () => {
+    let m = model;
+    for (const discipline of VIEW_DISCIPLINES) {
+      m = run(m, { type: "create_sheet", sheetId: `cuts-${discipline}`, number: `Z-${VIEW_DISCIPLINES.indexOf(discipline)}`, name: `cuts ${discipline}` });
+      m = run(m, { type: "place_viewport", viewportId: `vp-cuts-${discipline}`, sheetId: `cuts-${discipline}`, viewId: `cut-${discipline}`, center: { x: 300, y: 300 } });
+    }
+    const p = part("railing");
+    const moved: ModelState = { ...m, elements: { ...m.elements, [p.id]: { ...p, position: { ...p.position, x: p.position.x + 200 } } } };
+    const marked = findImpactedSheets(m, moved).filter((s) => s.sheetId.startsWith("cuts-") && s.highlights.some((h) => h.elementId === p.id));
+    expect(marked.map((s) => s.sheetId)).toEqual([`cuts-${A}`]);
+  });
+
+  it("lists another first sheet in a schedule already drawn, when its type's class changes", () => {
+    const schedule = { name: "Where", source: { kind: "classes", classes: ["gen.generic_model"], includeSubclasses: true }, columns: [{ id: "sheet", kind: "field", path: "sheet" }], filters: [], sort: [], groups: [], grandTotals: false, itemize: true, presentation: { kind: "list" }, display: { textSizeMm: 2.5, emptyText: "NONE" } };
+    let m = run(model, { type: "create_view", viewId: "where", name: "Where", viewType: "schedule", props: { scheduleV2: schedule } });
+    m = run(m, { type: "create_sheet", sheetId: "where-sheet", number: "W-1", name: "Where" });
+    m = run(m, { type: "place_viewport", viewportId: "vp-where", sheetId: "where-sheet", viewId: "where", center: { x: 300, y: 300 } });
+    const count = (of: ModelState, number: string) => buildSheetSceneFor(of, "where-sheet", { projectName: "x" }).primitives.filter((p) => p.kind === "text" && p.text === number).length;
+    const type = typeOf(m, part("brace"));
+    const structure = `X-${VIEW_DISCIPLINES.indexOf(S)}`, architecture = `X-${VIEW_DISCIPLINES.indexOf(A)}`;
+    const before = [count(m, structure), count(m, architecture)];
+    const edited = run(m, { type: "save_part_types", label: "Now a mullion", types: [{ typeId: type.id, definition: { ...type.definition, source: { ...type.definition.source, predefinedType: "MULLION" } } }] });
+    expect([count(edited, structure), count(edited, architecture)]).toEqual([(before[0] ?? 0) - 1, (before[1] ?? 0) + 1]);
   });
 });
 
@@ -342,8 +387,14 @@ describe("a part placed by hand", () => {
     expect([stored(fromLibrary, "library"), drawnFor(fromLibrary, "library", "plan")]).toEqual([A, [A]]);
   });
 
-  it("keeps its stored discipline and its tone when its class is set by hand", () => {
+  it("keeps its stored discipline, tone, sheets and legend when its class is set by hand", () => {
     const placed = place(model, "plain", {});
+    const listed = (m: ModelState, discipline: string) => collectLegendData(m, { kind: "legend", discipline } as Parameters<typeof collectLegendData>[1]).parts.find((p) => p.typeId === type().id)?.count ?? 0;
+    const own = el("railing").id;
+    const classed = run(model, { type: "set_element_class", elementIds: [own], classId: "mep.mechanical_equipment" });
+    // Its views draw it, so the architect's legend goes on listing it, beside the discipline its new class adds.
+    expect([A, M, E].map((d) => [listed(model, d), listed(classed, d)])).toEqual([[1, 1], [0, 1], [0, 0]]);
+    expect(sheetsShowingElements(classed, [own]).map((s) => s.sheetTitle)).toEqual(sheetsShowingElements(model, [own]).map((s) => s.sheetTitle));
     for (const [id, was] of [["plain", A], [el("railing").id, "general"]] as const) {
       for (const classId of ["gen.generic_model", "mep.mechanical_equipment"]) {
         const m = run(placed, { type: "set_element_class", elementIds: [id], classId });
@@ -366,6 +417,23 @@ describe("what keeps its stored discipline", () => {
     const unlisted = withType(model, p, { kind: "ifc", entity: "IfcNoSuchThing", typeName: "x" });
     only(unlisted.elements, p);
     expect(drawnFor(unlisted, p.id, "plan")).toEqual([]);
+  });
+
+  it.each([
+    ["a subtype that isn't text", { kind: "ifc", entity: "IfcRailing", typeName: "x", predefinedType: 42 }],
+    ["an exported subtype that isn't text", { kind: "ifc", entity: "IfcRailing", typeName: "x", exportClass: { occurrence: {}, type: "HANDRAIL" } }],
+    ["no class", { kind: "ifc", typeName: "x" }],
+    ["a class that is null", { kind: "ifc", entity: null, typeName: "x" }],
+    ["a class that is a number", { kind: "ifc", entity: 7, typeName: "x" }],
+    ["no source", undefined],
+  ])("a part whose stored type is damaged: %s", (_what, source) => {
+    const p = part("railing");
+    const type = typeOf(model, p);
+    const damaged: ModelState = { ...model, elements: { ...model.elements, [type.id]: { ...type, definition: { ...type.definition, source } as unknown as PartTypeElement["definition"] } } };
+    only(damaged.elements, p);
+    // Plan, section, printed 3D and live 3D all still draw, with this part grey and the rest as before.
+    expect(drawnFor(damaged, p.id, "plan")).toEqual([]);
+    expect(drawnFor(damaged, el("mullion").id, "plan")).toEqual([A]);
   });
 });
 
@@ -393,7 +461,7 @@ it("redraws every sheet that shows an object when its type's subtype changes, on
 describe("an issued record set", () => {
   const PLAN = { level: "Level 1", scale: 100 };
   const WHOLE = { min: { x: -1000, y: 0 }, max: { x: 32000, y: 4000 } };
-  /** Two sheets the change reaches, and four it doesn't: only grey objects of others, no discipline, general, and walls alone. */
+  /** Two plans the change reaches, and four it doesn't: only grey objects of others, no discipline, general, and walls alone. */
   const PAGES = [
     ["page-arch", { ...PLAN, discipline: A }, WHOLE, true],
     ["page-elec", { ...PLAN, discipline: E }, WHOLE, true],
@@ -402,21 +470,32 @@ describe("an issued record set", () => {
     ["page-general", { ...PLAN, discipline: "general" }, WHOLE, false],
     ["page-walls", { ...PLAN, discipline: A }, { min: { x: 0, y: 0 }, max: { x: 1900, y: 4000 } }, false],
   ] as const;
-  const now = PAGES.reduce((m, [id, props, crop], i) => {
+  const schedule = { name: "Where", source: { kind: "classes", classes: ["gen.generic_model"], includeSubclasses: true }, columns: [{ id: "sheet", kind: "field", path: "sheet" }], filters: [], sort: [], groups: [], grandTotals: false, itemize: true, presentation: { kind: "list" }, display: { textSizeMm: 2.5, emptyText: "NONE" } };
+  const plans = PAGES.reduce((m, [id, props, crop], i) => {
     let next = run(m, { type: "create_view", viewId: `${id}-view`, name: id, viewType: "floor_plan", crop, props });
     next = run(next, { type: "create_sheet", sheetId: id, number: `R-${i + 1}`, name: id });
     return run(next, { type: "place_viewport", viewportId: `${id}-vp`, sheetId: id, viewId: `${id}-view`, center: { x: 300, y: 300 } });
   }, model);
+  /** Two more pages it reaches with no plan on them: a discipline's legend, and a schedule that says which sheet shows each object. */
+  const listed = [
+    { type: "create_sheet", sheetId: "page-legend", number: "R-7", name: "Legend" },
+    { type: "create_view", viewId: "page-where-view", name: "Where", viewType: "schedule", props: { scheduleV2: schedule } },
+    { type: "create_sheet", sheetId: "page-where", number: "R-8", name: "Where" },
+    { type: "place_viewport", viewportId: "page-where-vp", sheetId: "page-where", viewId: "page-where-view", center: { x: 300, y: 300 } },
+  ].reduce(run, plans);
+  const legend = { id: "legend", kind: "drawing_item", version: 1, authoredRev: {}, shape: "field_block", ownerId: "page-legend", points: [{ x: 50, y: 50 }], partition: { level: "*", zone: "documents", discipline: A }, block: { table: { kind: "legend", discipline: A } } } as unknown as BimElement;
+  const now: ModelState = { ...listed, elements: { ...listed.elements, legend } };
   /** The same model as it printed before views read the class: every generic type names a class no discipline lists. */
   const old: ModelState = { ...now, elements: Object.fromEntries(Object.entries(now.elements).map(([id, e]) => [id, e.kind === "part_type" && e.definition.source.kind === "ifc" ? { ...e, definition: { ...e.definition, source: { ...e.definition.source, entity: "IfcNoSuchThing" } } } : e])) as ModelState["elements"] };
-  const sheets = PAGES.map(([id]) => id);
+  const REACHED: readonly (readonly [string, boolean])[] = [...PAGES.map(([id, , , reached]) => [id, reached] as const), ["page-legend", true], ["page-where", true]];
+  const sheets = REACHED.map(([id]) => id);
   const sha512 = (bytes: Uint8Array) => contentDigestOfSync(bytes, "sha512");
 
   it("prints as before in the copy that stands in for the old look", () => {
     for (const name of GENERIC) expect([name, inInk(old, "page-arch-view", el(name).id), inInk(old, "page-any-view", el(name).id)]).toEqual([name, false, true]);
   });
 
-  withMlDsa("keeps its PDFs, record and signature, and lists only the pages that now print differently", async () => {
+  withMlDsa("still verifies from its saved files, and lists only the pages that now print differently", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "mutinybim-record-set-"));
     try {
       // Issued and signed while the objects printed grey.
@@ -430,14 +509,13 @@ describe("an issued record set", () => {
       for (const [name, bytes] of Object.entries(stored)) await writeFile(path.join(dir, name), bytes);
 
       // The same model as views draw it now: the affected pages are listed, and reprinting them makes other files.
-      const changed = PAGES.filter(([, , , reached]) => reached).map(([id]) => id);
-      expect(recordSetChanges(now, manifest).map((s) => [s.sheetId, s.status])).toEqual(PAGES.map(([id, , , reached]) => [id, reached ? "changed" : "matches"]));
+      const changed = REACHED.filter(([, reached]) => reached).map(([id]) => id);
+      expect(recordSetChanges(now, manifest).map((s) => [s.sheetId, s.status])).toEqual(REACHED.map(([id, reached]) => [id, reached ? "changed" : "matches"]));
       expect(recordSetChanges(old, manifest).every((s) => s.status === "matches")).toBe(true);
       const reprint = await renderDrawingSet(now, { sheets, projectName: "x", title: "Record set", renderer: "test", noteFonts: nodeNoteFonts(), snapshotSha256: issued.snapshot.sha256 });
       expect(reprint.sheetPdfs.filter((p) => sha512(p.bytes) !== digests[p.sheetId]).map((p) => p.sheetId)).toEqual(changed);
 
-      // What was stored is byte for byte what was issued, and still verifies.
-      for (const [name, bytes] of Object.entries(stored)) expect([name, (await readFile(path.join(dir, name))).equals(Buffer.from(bytes))]).toEqual([name, true]);
+      // The saved files alone still verify: the pages hash to what was signed, and nothing here redraws them.
       const measured = Object.fromEntries(await Promise.all(issued.sheetFiles.map(async (f) => [f.sheetId, sha512(await readFile(path.join(dir, f.name)))] as const)));
       const trustedKeys = [{ subject: signer.subject, keyId: key.keyId, publicKey: base64UrlEncode(key.publicKey) }];
       const read = async (name: string): Promise<unknown> => JSON.parse(await readFile(path.join(dir, name), "utf8"));
