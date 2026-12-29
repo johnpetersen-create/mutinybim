@@ -3,6 +3,7 @@ import type { LegendGroupBy, LegendRiseDropKind, LegendSortBy, LegendTableSpec }
 import type { RenderedBlock } from "../blocks/types";
 import { activeCategoryRegistry, viewCategoryOfPartCategory } from "../categories/registry";
 import { disciplineCovers } from "../disciplines/registry";
+import { drawnDisciplinesOf } from "../import/imported-disciplines";
 import type { DrawingItem } from "../documents";
 import { PART_CATEGORY_CLASSES } from "../registry/builtin";
 import { activeClassRegistry } from "../registry/index";
@@ -128,6 +129,17 @@ function systemDiscipline(sys: MepSystem, segmentDisciplines: ReadonlyMap<string
   const own = sys.partition?.discipline;
   if (own && own !== "general") return own;
   return segmentDisciplines.get(sys.id) ?? svcDisc ?? own;
+}
+
+/**
+ * Whether a legend of one discipline lists a part. One stored under none is listed for each discipline its IFC class
+ * belongs to, but not one the file never identified: every plan draws it, and it would fill every discipline's legend
+ * with objects that aren't its own.
+ */
+function partMatchesDiscipline(filter: string | undefined, elements: ModelState["elements"], part: PartInstance, partType: PartTypeElement): boolean {
+  const own = partDiscipline(part, partType);
+  if (matchesDiscipline(filter, own)) return true;
+  return own === "general" && drawnDisciplinesOf(elements, part).some((d) => d !== "all" && matchesDiscipline(filter, d));
 }
 
 function partDiscipline(part: PartInstance, partType: PartTypeElement): string | undefined {
@@ -430,8 +442,7 @@ export function collectLegendData(model: Pick<ModelState, "elements">, spec: Leg
       const tokens = partCategoryTokens(el, pt);
       if (includeCatSet && !Array.from(tokens).some((t) => includeCatSet.has(t))) continue;
       if (excludeCatSet && Array.from(tokens).some((t) => excludeCatSet.has(t))) continue;
-      const disc = partDiscipline(el, pt);
-      if (!includeCatSet && !matchesDiscipline(spec.discipline, disc)) continue;
+      if (!includeCatSet && !partMatchesDiscipline(spec.discipline, elements, el, pt)) continue;
       const existing = partsByType.get(el.typeId);
       if (existing) {
         existing.count += 1;

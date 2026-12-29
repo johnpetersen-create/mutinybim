@@ -590,7 +590,7 @@ export function planKeyHidden(model: Pick<ModelState, "elements">, view: Pick<Vi
 
 /** An element's tone: its category's halftone where the view sets one, otherwise by the view's discipline. */
 function toneFor(model: ModelState, view: ViewElement, el: BimElement): Tone {
-  return lookTone(elementLook(model, view, el), disciplineTone(view, el));
+  return lookTone(elementLook(model, view, el), disciplineTone(model.elements, view, el));
 }
 
 /**
@@ -734,11 +734,11 @@ function planVisibility(model: ModelState, rawView: ViewElement, listed?: PlanLi
 /** Resolve phase, group, category and discipline tone once per plan traversal. */
 export function planToneResolver(model: ModelState, view: ViewElement): (el: BimElement) => "ink" | "halftone" {
   const shownAs = organizationDisplay(model, view);
-  return el => planElementTone(view, el, elementLook(model, view, el), shownAs(el).halftone);
+  return el => planElementTone(model, view, el, elementLook(model, view, el), shownAs(el).halftone);
 }
 
-function planElementTone(view: ViewElement, el: BimElement, look: ReturnType<typeof elementLook>, halftone: boolean): "ink" | "halftone" {
-  return halftone ? "halftone" : lookTone(look, disciplineTone(view, el));
+function planElementTone(model: ModelState, view: ViewElement, el: BimElement, look: ReturnType<typeof elementLook>, halftone: boolean): "ink" | "halftone" {
+  return halftone ? "halftone" : lookTone(look, disciplineTone(model.elements, view, el));
 }
 
 /** Margin around the window for the quick reject, so ducts and labels straddling the crop edge still draw (and clip). */
@@ -1601,7 +1601,7 @@ function drawPlan(
     if (excluded && !isUnderlayBelow) continue;
     const shown = shownAs(el);
     if (!shown.visible) continue;
-    const baseTone = planElementTone(view, el, look, shown.halftone);
+    const baseTone = planElementTone(model, view, el, look, shown.halftone);
     const tone: Tone = isUnderlayBelow ? "screened" : baseTone;
     p.dash = shown.dashed ? PHASE_DASH : patternDash(look);
     const category = elementViewCategory(model.elements, el);
@@ -2272,7 +2272,7 @@ function drawPlanConnections(
   const symScale = view.props?.symbolScale ?? 1;
   for (const copy of typicalCopiesOf(model, shownParts.values())) {
     const look = elementLook(model, view, copy);
-    const tone = lookTone(look, disciplineTone(view, copy));
+    const tone = lookTone(look, disciplineTone(model.elements, view, copy));
     drawing(p, { elementId: copy.id });
     drawPartSymbol(model, copy, (a, b, pen) => lineIn(p, a, b, pen, tone), (at, text, size, anchor, style) => textIn(p, at, text, size, anchor ?? "middle", tone, style), look.planSymbol, display.detail, {
       scale: p.scale,
@@ -2932,7 +2932,7 @@ function drawSpaceLabels(model: ModelState, view: ViewElement, p: Painter, shown
     const rs = resolveTextStyle(model, "space_label");
     const positioned = spaceLabelLines(model, space, anchor, p.scale, p.page.turnDeg);
     if (positioned.length === 0) continue;
-    const spaceTone = planElementTone(view, space, look, shown.halftone);
+    const spaceTone = planElementTone(model, view, space, look, shown.halftone);
     const styleObj = rs
       ? { bold: rs.bold, italic: rs.italic, fontFamily: rs.fontFamily, mask: rs.mask ?? true, color: rs.color }
       : { mask: true };
@@ -4299,7 +4299,7 @@ function drawItemsInModelBody(p: Painter, items: readonly DrawingItem[], model: 
       if (host) {
         if (host.kind === "space" || host.kind === "room") {
           const roomLook = categoryLook(view, "rooms");
-          if (roomLook.halftone === true || disciplineTone(view, host) === "halftone") makeHalftone = true;
+          if (roomLook.halftone === true || disciplineTone(model.elements, view, host) === "halftone") makeHalftone = true;
         } else if (toneFor(model, shown, host) === "halftone") {
           makeHalftone = true;
         }

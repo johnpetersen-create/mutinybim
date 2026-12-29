@@ -13,7 +13,7 @@ import { isRegistryIdShape, rawRegistryWords } from "../ids";
 import { activePackSet } from "../packs/scope";
 import { installedFirstPartyPacks, type PackSet } from "../packs/set";
 import { CLASS_DISCIPLINES } from "../registry/types";
-import { DISCIPLINE_POINT, type DisciplineDef } from "./types";
+import { DISCIPLINE_POINT, NO_SUBTYPE, UNIDENTIFIED_CLASSES, type DisciplineDef, type ImportedClass } from "./types";
 
 /** The four class disciplines peers store behind `partition:class_disciplines` (round 5c). */
 export const CLASS_DISCIPLINE_EXTRAS: readonly string[] = Object.freeze(["civil", "general_contracting", "documentation", "general"]);
@@ -30,6 +30,8 @@ interface DisciplineTable {
   /** Ancestors nearest first, self excluded; a parent cycle or a missing parent stops the walk. */
   readonly ancestors: ReadonlyMap<string, readonly string[]>;
   readonly children: ReadonlyMap<string, readonly string[]>;
+  /** The disciplines that name an IFC class (upper case), each with its rule. */
+  readonly importedClasses: ReadonlyMap<string, readonly { readonly id: string; readonly rule: ImportedClass }[]>;
 }
 
 function buildTable(set: PackSet): DisciplineTable {
@@ -53,7 +55,16 @@ function buildTable(set: PackSet): DisciplineTable {
       children.set(row.parent, list);
     }
   }
-  return { rows, byId, ancestors, children };
+  const importedClasses = new Map<string, { id: string; rule: ImportedClass }[]>();
+  for (const row of rows) {
+    for (const rule of row.importedClasses ?? []) {
+      const key = rule.entity.toUpperCase();
+      const named = importedClasses.get(key);
+      if (named) named.push({ id: row.id, rule });
+      else importedClasses.set(key, [{ id: row.id, rule }]);
+    }
+  }
+  return { rows, byId, ancestors, children, importedClasses };
 }
 
 function table(set: PackSet = activePackSet()): DisciplineTable {
@@ -134,6 +145,22 @@ export function disciplineCovers(scope: string, id: string, set?: PackSet): bool
 /** Whether a view's list of disciplines (`showReferenceDisciplines`, `showInDisciplines`) takes in `id`: it lists `"all"`, the id itself or a parent. */
 export function disciplineListCovers(list: readonly string[], id: string): boolean {
   return list.some((d) => d === "all" || disciplineCovers(d, id));
+}
+
+const UNIDENTIFIED: ReadonlySet<string> = new Set(UNIDENTIFIED_CLASSES.map((name) => name.toUpperCase()));
+/** IFC's own names for a class with a plain layout, which say nothing about whose it is. */
+const LAYOUT_NAME = /(?:STANDARD|ELEMENTED)CASE$/;
+
+/**
+ * The disciplines that draw an object of this IFC class and subtype as their
+ * own (`DisciplineDef.importedClasses`), in registry order; `["all"]` for a
+ * class that only says "an object". Empty for a class no discipline here names.
+ */
+export function importedClassDisciplines(entity: string, subtype: string | null, set?: PackSet): readonly string[] {
+  const key = entity.toUpperCase().replace(LAYOUT_NAME, "");
+  if (UNIDENTIFIED.has(key)) return ["all"];
+  const own = subtype?.toUpperCase() ?? NO_SUBTYPE;
+  return (table(set).importedClasses.get(key) ?? []).filter(({ rule }) => (rule.only?.includes(own) ?? true) && !rule.except?.includes(own)).map(({ id }) => id);
 }
 
 /** The protocol feature a writer needs the peers to advertise before storing `id`; null for the six frozen ids. */
