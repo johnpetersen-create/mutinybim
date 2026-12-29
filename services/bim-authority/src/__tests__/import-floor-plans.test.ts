@@ -8,11 +8,26 @@
  */
 import { asElementId, buildViewScene, commandSchema, executeCommand, levelFloorPlans, type Actor, type BimElement, type ImportSource, type ModelState, type ViewElement } from "@permitzip/bim-kernel";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
-import { readIfcSource } from "@permitzip/bim-ifc";
+import { exportIfcOntoBase, readIfcSource } from "@permitzip/bim-ifc";
 import { IfcText, architectureAndStructure, hostModel, mechanicalAndSprinkler } from "../../../../packages/bim-ifc/__tests__/i9-fixtures";
 import { landImportOnBranch, type ImportLandDeps } from "../import";
 
 const rao: Actor = { id: "user-rao", name: "J. Rao", kind: "human" };
+
+let fileText: string | undefined;
+/** One file, kept: a new one would have new GlobalIds. */
+function threeStoreys(): string {
+  if (fileText === undefined) {
+    const t = IfcText.start("mm");
+    t.storey("Level 1", 0);
+    t.storey("Level 2", 3500);
+    t.storey("Spare", 7000);
+    t.wall("Level 1", "Wall 1", [0, 0], 6000, 200, 3000);
+    t.wall("Level 2", "Wall 2", [0, 2000], 6000, 200, 3000);
+    fileText = t.text();
+  }
+  return fileText;
+}
 
 /** Two floors of walls, a roof floor whose roof hangs above its cut, and an empty storey. */
 function building(extra?: (t: IfcText) => void): ImportSource {
@@ -88,6 +103,32 @@ describe("floor plans made with an import", () => {
     expect(r.report.levelsAdded).toContain("Upper");
     expect(r.report.floorPlans).toEqual(["Level 1 plan", "Level 2 plan"]);
     expect(r.report.notes[0]).toMatch(/^No floor plan was made for .*Upper/);
+  });
+
+  it.each([["with the plans", false], ["without them, when they can't be made", true]])("says the import ended on the revision %s", async (_how, refuses) => {
+    const deps = (host: InMemoryBranchHost) => depsFor(host, (s) => ({
+      head: () => s.head(),
+      submit: async (submission, opts) => {
+        if (refuses && submission.command.type === "batch_documents") throw new Error("the connection dropped");
+        return s.submit(submission, opts);
+      },
+    }));
+    const source = readIfcSource(threeStoreys(), { sourceId: "ver-plans-1", label: "House", disciplines: ["architecture"], collectObjectEvidence: true });
+    const quiet = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const host = await start();
+    const r = await landed(host, source, { floorPlans: true }, deps(host)).finally(() => quiet.mockRestore());
+    expect(r.report.floorPlans).toHaveLength(refuses ? 0 : 2);
+    expect(r.report.objectEvidence?.landing).toEqual({ modelId: r.branch.modelId, revision: Number(r.head.revision) });
+  });
+
+  it("leaves an export onto the original file byte for byte the same, and none of its plans looks like an imported object", async () => {
+    const r = await landed(await start(), readIfcSource(threeStoreys(), { sourceId: "ver-plans-1", label: "House", disciplines: ["architecture"] }), { floorPlans: true });
+    const plans = plansIn(r.head);
+    expect(plans).toHaveLength(2);
+    expect(Object.values(r.head.elements).some((e) => e.kind === "level" && e.id.startsWith("imp."))).toBe(true);
+    for (const v of plans) expect(v.id).toMatch(/^floor-plan-/);
+    const base = new TextEncoder().encode(threeStoreys());
+    expect(new TextDecoder().decode(exportIfcOntoBase({ model: r.head, base }).bytes)).toBe(threeStoreys());
   });
 
   it("a stop during the plans closes the branch, so nothing is left of them", async () => {

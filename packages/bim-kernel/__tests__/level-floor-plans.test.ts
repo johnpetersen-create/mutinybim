@@ -48,6 +48,18 @@ const inkOf = (model: ModelState, name: string) => buildViewScene(model, viewOf(
 const FLOORS = [level("L1", "Level 1", 0), level("L2", "Level 2", 3500), level("L3", "Level 3", 7000)];
 
 describe("a floor plan for each floor", () => {
+  it("gives each level its own plan id, the same every time, even when the level ids are as long as an id may be", () => {
+    const long = (end: string) => `imp.v1.${"x".repeat(192)}${end}`;
+    const [one, two] = [long("1"), long("2")];
+    expect(one).toHaveLength(200);
+    const model = modelOf(level(one, "Level 1", 0), level(two, "Level 2", 3500), wall("w1", "Level 1"), wall("w2", "Level 2"));
+    const ids = plansOf(model).commands.map((c) => c.viewId ?? "");
+    expect(new Set(ids).size).toBe(2);
+    for (const id of ids) expect(id).toMatch(/^floor-plan-.{1,189}$/);
+    expect(plansOf(model).commands.map((c) => c.viewId)).toEqual(ids);
+    expect(plansOf(make(model)).commands).toEqual([]);
+  });
+
   it("makes one for each floor with something on it, lowest first, showing every trade", () => {
     const model = modelOf(FLOORS[2]!, FLOORS[0]!, FLOORS[1]!, wall("w1", "Level 1"), wall("w2", "Level 2"));
     const made = plansOf(model);

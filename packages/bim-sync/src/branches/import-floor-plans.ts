@@ -10,6 +10,8 @@ export interface FloorPlansLanded {
   readonly made: readonly string[];
   readonly notes: readonly string[];
   readonly revisions: number;
+  /** The revision the import ended on: the plans' own, or the one before when there are none or someone else is editing the branch already. */
+  readonly landedRevision: number;
 }
 
 /**
@@ -20,11 +22,12 @@ export interface FloorPlansLanded {
  */
 export async function landFloorPlans(
   sequencer: Pick<Sequencer, "head" | "submit">,
-  input: { readonly source: ImportSource; readonly plan: IfcImportPlan; readonly gone: ReadonlySet<string>; readonly actor: Actor; readonly session: string },
+  input: { readonly source: ImportSource; readonly plan: IfcImportPlan; readonly gone: ReadonlySet<string>; readonly actor: Actor; readonly session: string; readonly landedRevision: number },
 ): Promise<FloorPlansLanded> {
   const { source, plan, gone, actor, session } = input;
   const made: string[] = [];
   const notes: string[] = [];
+  let { landedRevision } = input;
   try {
     const head = await sequencer.head();
     const landed = plan.records.filter((r) => !gone.has(r.id));
@@ -56,12 +59,13 @@ export async function landFloorPlans(
         break;
       }
       made.push(...commands.map((c) => c.name));
+      if (outcome.revision === landedRevision + 1) landedRevision = outcome.revision;
     }
   } catch (err) {
     console.error("[bim-sync/import-floor-plans] making the floor plans failed; the import stays", { err });
     notes.unshift("The floor plans couldn't be made. Everything else came in; make them with New floor plan");
   }
-  return { made, notes, revisions: Math.ceil(made.length / MAX_BATCH_STEPS) };
+  return { made, notes, revisions: Math.ceil(made.length / MAX_BATCH_STEPS), landedRevision };
 }
 
 export function withFloorPlans(report: IfcImportReport, plans: FloorPlansLanded): IfcImportReport {

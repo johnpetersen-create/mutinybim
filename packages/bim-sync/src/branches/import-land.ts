@@ -251,7 +251,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
     }
     input.onProgress?.({ landed, total: plan.records.length, branch });
   }
-  let report = withDropped(plan, dropped, lostLinks, needing);
+  const report = withDropped(plan, dropped, lostLinks, needing);
   let branchHead: ModelState | undefined;
   if (landed > 0 && (plan.fieldProbes || input.source.duplicateSourceIds)) {
     try {
@@ -262,21 +262,24 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
       console.warn("[bim-sync/import-land] couldn't read the finished branch for field checks", { modelId: branch.modelId, error });
     }
   }
-  if (input.floorPlans && landed > 0) {
-    const plans = await landFloorPlans(sequencer, { source: input.source, plan, gone: goneIds(dropped, lostLinks, needing), actor: input.actor, session });
-    report = withFloorPlans(report, plans);
+  // Last of all: anything the import still writes about itself needs the branch as its records left it.
+  let told = report;
+  if (input.floorPlans && landedRevision !== undefined) {
+    const plans = await landFloorPlans(sequencer, { source: input.source, plan, gone: goneIds(dropped, lostLinks, needing), actor: input.actor, session, landedRevision });
+    told = withFloorPlans(report, plans);
     revisions += plans.revisions;
+    landedRevision = plans.landedRevision;
   }
   // A stop can arrive while the final submission or the field check is in flight.
   if (await input.isCancelled?.()) {
     await closeQuietly(deps, branch.modelId);
-    return { status: "cancelled", report, landed };
+    return { status: "cancelled", report: told, landed };
   }
   const branchElements = branchHead?.elements;
   const ambiguous = branchElements ? ambiguousImportSourceIds(branchElements, input.source.id, input.source.duplicateSourceIds) : new Set<string>();
   const landing = branchElements && landedRevision !== undefined && input.source.duplicateSourceIds
     ? { modelId: branch.modelId, revision: landedRevision, ambiguous } : undefined;
-  return { status: "done", branch, report: withObjectEvidence(plan, report, [dropped, lostLinks, needing], true, branchHead, landing), revisions, landed };
+  return { status: "done", branch, report: withObjectEvidence(plan, told, [dropped, lostLinks, needing], true, branchHead, landing), revisions, landed };
 }
 
 export type ImportPreview =
