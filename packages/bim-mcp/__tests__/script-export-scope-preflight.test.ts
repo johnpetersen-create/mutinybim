@@ -172,6 +172,15 @@ describe("file requests a format can't write", () => {
     await expect(exportScriptRequests(model, [MODEL_IFC, LEVEL_IFC], { project })).rejects.toThrow(/Level 1 only.*Nothing was written\./);
   });
 
+  it.each(["glb", "obj", "stl", "usdz"])("refuses a wholly missing %s selection before writing a batch, but keeps partial selections", async (target) => {
+    const model = await models.head("demo");
+    if (!model) throw new Error("Expected demo model");
+    const selection = (ids: string[]): ScriptExportRequest => ({ target, scope: { kind: "elements", ids }, label: "Equipment" });
+    await expect(exportScriptRequests(model, [MODEL_IFC, selection(["absent"])], {}))
+      .rejects.toThrow(/Equipment.*None of the selected elements.*Nothing was written/);
+    expect(await exportScopeIssue(model, [selection(["absent", "level-1"])])).toBeNull();
+  });
+
   it("leaves unknown formats to the host at preview, and refuses a PDF of a level", async () => {
     const model = (await models.head("demo"))!;
     expect(await exportScopeIssue(model, [{ target: "acme.scan", scope: { kind: "level", levelId: "L1" }, label: "Scan" }])).toBeNull();

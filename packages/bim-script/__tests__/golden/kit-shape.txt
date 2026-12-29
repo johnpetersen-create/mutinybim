@@ -132,6 +132,8 @@ building.duplicateFoundationType :: duplicateFoundationType(ctx: ScriptContext, 
 building.editSpace :: editSpace(ctx: ScriptContext, spaceId: string, changes: SpaceEditSpec): void
 building.elements :: elements(ctx: ScriptContext, kind: string, spec: ChainSpec): ChainHandle
 building.envelopeAudit :: envelopeAudit(ctx: ScriptContext): EnvelopeAuditReport
+building.ffeSchedule :: ffeSchedule(ctx: ScriptContext, spec?: FfeScheduleSpec): FfeScheduleResult
+building.ffeValues :: ffeValues(spec: FfeValuesSpec): Readonly<Record<string, number | string | boolean>>
 building.fitWalls :: fitWalls(ctx: ScriptContext, slice: ScanSlice, spec?: FitWallsSpec): readonly WallCandidate[]
 building.flipDoor :: flipDoor(ctx: ScriptContext, doorId: string, which?: "hinge" | "swing" | "both"): void
 building.floor :: floor(ctx: ScriptContext, spec: Omit<ChainSpec, "closed" | "topLevel" | "topOffset" | "top" | "base"> & { readonly holes?: readonly (readonly PlanPoint[])[]; readonly spanDirectionDeg?: number; readonly baseOffset?: Measure; readonly slope?: { readonly directionDeg: number; readonly pitch: number }; readonly classId?: string; readonly occupancy?: string; readonly mark?: string }): string
@@ -573,6 +575,7 @@ documents.enlargedPlan :: enlargedPlan(ctx: ScriptContext, spec: EnlargedPlanSpe
 documents.exportDecisionTemplate :: exportDecisionTemplate(ctx: ScriptContext, determinationId: string, meta: { readonly id?: string; readonly name?: string; readonly discipline: string; readonly revision?: number; readonly firmPrivateNote?: string; readonly codeCitations?: readonly string[]; readonly tags?: readonly string[] }): DecisionTemplateItem
 documents.exportModel :: exportModel(ctx: ScriptContext, spec?: ExportModelSpec): ScriptExportRequest
 documents.extractProjectTemplate :: extractProjectTemplate(workspace: unknown): { readonly schema: 'project-reference-template/v1'; readonly template: unknown; readonly sha256: string }
+documents.ffeSchedule :: ffeSchedule(ctx: ScriptContext, input?: { name?: string; id?: string; rooms?: readonly string[] }): string
 documents.flipWireArc :: flipWireArc(ctx: ScriptContext, viewRef: string, hintKey: string, fromElementId: string, toElementId: string, flipped?: boolean): void
 documents.formKinds :: formKinds(ctx: ScriptContext): readonly { kind: string; boundToElement: boolean }[]
 documents.formSchedule :: formSchedule(ctx: ScriptContext, spec: FormScheduleSpec): string

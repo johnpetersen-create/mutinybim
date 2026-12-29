@@ -15813,6 +15813,27 @@ export interface SunHoursResult {
   /** What casts no shade in this count, in words. */
   readonly notCounted: readonly string[];
 }
+/** FF&E values for a furniture type (building.ffeValues). Every field optional; give at least one. vendorSize is the vendor's stated size, kept apart from the modelled box. No prices. */
+export interface FfeValuesSpec {
+  readonly tag?: string; readonly vendor?: string; readonly itemCode?: string; readonly finish?: string; readonly fabric?: string;
+  readonly vendorSize?: { readonly width?: Measure; readonly depth?: Measure; readonly height?: Measure };
+}
+/** building.ffeSchedule options. rooms: space ids or numbers; absent, every piece of furniture. */
+export interface FfeScheduleSpec { readonly rooms?: readonly string[] }
+/** A field an FF&E row counts when blank. */
+export type FfeField = "tag" | "vendor" | "itemCode" | "finish" | "fabric" | "vendorSize";
+/** One FF&E item: a furniture type with the same values and modelled size. rooms are inferred from where each piece stands. missing: the fields it has no value for. */
+export interface FfeScheduleRow {
+  readonly tag: string | null; readonly name: string; readonly typeId: string | null;
+  readonly vendor: string | null; readonly itemCode: string | null; readonly finish: string | null; readonly fabric: string | null;
+  readonly vendorSize: { readonly width: Measure | null; readonly depth: Measure | null; readonly height: Measure | null };
+  readonly modelledSize: { readonly width: Measure; readonly depth: Measure; readonly height: Measure | null };
+  readonly quantity: number; readonly ids: readonly string[];
+  readonly rooms: readonly { readonly room: string; readonly number: string | null; readonly name: string | null; readonly quantity: number; readonly basis: "inferred" }[];
+  readonly inNoRoom: number; readonly missing: readonly FfeField[];
+}
+/** rows sorted by tag (untagged last). missing: how many rows have no value for each field; a blank is counted, never filled. */
+export interface FfeScheduleResult { readonly rows: readonly FfeScheduleRow[]; readonly quantity: number; readonly missing: Readonly<Record<FfeField, number>> }
 
 export type SpaceAdjacencyRelation = "required" | "preferred" | "prohibited";
 /** One named pair of spaces and how they should relate. */
