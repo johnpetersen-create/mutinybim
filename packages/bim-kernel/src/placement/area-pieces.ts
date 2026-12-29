@@ -48,8 +48,12 @@ export function signedPolygonArea(points: readonly PlanPoint[]): number {
 }
 
 /** Keep the nonnegative side of a line in a convex ring. A vertex on the
- * line is emitted once. Callers choose the plane and their own cleanup tolerance. */
-export function clipConvexHalfPlane(ring: readonly PlanPoint[], side: (p: PlanPoint) => number): PlanPoint[] {
+ * line is emitted once. Callers can supply a crossing to keep a known coordinate exact. */
+export function clipConvexHalfPlane(
+  ring: readonly PlanPoint[],
+  side: (p: PlanPoint) => number,
+  crossing?: (p: PlanPoint, q: PlanPoint, t: number) => PlanPoint,
+): PlanPoint[] {
   if (ring.length < 3) return [];
   const out: PlanPoint[] = [];
   const first = ring[0];
@@ -64,7 +68,7 @@ export function clipConvexHalfPlane(ring: readonly PlanPoint[], side: (p: PlanPo
     if (sp >= 0) out.push(p);
     if ((sp > 0 && sq < 0) || (sp < 0 && sq > 0)) {
       const t = sp / (sp - sq);
-      out.push({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
+      out.push(crossing ? crossing(p, q, t) : { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
     }
     p = q;
     sp = sq;

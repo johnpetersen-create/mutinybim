@@ -14,6 +14,8 @@ export interface CfsCheck {
   ratio: number | null;
   clause: string;
   how: string;
+  /** What to compare before relying on the number. It changes no strength, ratio or status. */
+  caution?: string;
 }
 export type CfsMethod = "ASD" | "LRFD";
 
@@ -49,4 +51,13 @@ export class CheckList {
   get complete(): boolean { return this.checks.length > 0 && this.checks.every((c) => c.status === "ok" || c.status === "over"); }
   get passes(): boolean { return this.complete && this.checks.every((c) => c.status === "ok"); }
   get worst(): number | null { const r = this.checks.flatMap((c) => (c.ratio === null ? [] : [c.ratio])); return r.length ? Math.max(...r) : null; }
+}
+
+/** One note naming every row whose checks ask for a comparison, with the first one's reason. It opens nothing and changes no result. */
+export function cautionFinding(rows: readonly { readonly target: string; readonly checks: readonly CfsCheck[] }[]): { code: string; severity: "info"; message: string }[] {
+  const told = rows.flatMap((r) => { const c = r.checks.find((x) => x.caution); return c ? [{ target: r.target, caution: c.caution }] : []; });
+  const [first] = told;
+  if (!first) return [];
+  const names = told.slice(0, 6).map((t) => t.target).join(", ") + (told.length > 6 ? ` and ${told.length - 6} more` : "");
+  return [{ code: "short-column", severity: "info", message: `Compression strength to compare: ${names}. ${told.length > 1 ? `${first.target}: ` : ""}${first.caution}` }];
 }

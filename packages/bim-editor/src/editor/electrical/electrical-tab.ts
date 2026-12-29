@@ -98,6 +98,7 @@ export interface ElectricalRibbon {
   readonly diagram?: { readonly open: (kind: 'one_line' | 'electrical_riser' | 'controls_diagram') => void; readonly blocked: string | null }
   /** Connection types, feeder types and room templates (the project's electrical catalog). */
   readonly types?: ElectricalAction
+  readonly wireSettings?: ElectricalAction
   /** One entry per docked record (the add-on's `docks` declaration), each opened beside the plan. */
   readonly docked?: { readonly addon: string; readonly dock: DockDeclaration; readonly list: readonly { readonly id: string; readonly name: string }[]; readonly open: (id: string) => void }
   /** Continue circuit: every device placed while it is on joins the picked circuit (Esc or Stop ends it). */
@@ -336,6 +337,12 @@ export function electricalTab(e: ElectricalRibbon, select: RibbonGroup): RibbonT
           // One entry per docked record opens its schedule beside the plan.
           ...(e.docked && e.docked.list.length > 0 ? { split: true, children: dockChildren(e.docked.addon, e.docked.dock, CircleDot, e.docked.list, e.docked.open) } : {}),
         },
+        ...(e.wireSettings ? [{
+          id: 'branch-wire-sizes', label: 'Branch wire sizes', icon: Cable,
+          description: 'Set project copper sizes by breaker rating and review branch circuits for wire size and voltage drop.',
+          keywords: ['wire defaults', 'awg', 'conductor', 'voltage drop', 'copper', 'breaker'],
+          disabledReason: e.wireSettings.blocked, run: e.wireSettings.run, testId: 'ribbon-electrical-branch-wire-sizes',
+        }] : []),
         ...(e.check ? [{ id: 'electrical-check', label: 'Check', icon: ClipboardCheck, description: 'What needs attention: devices on no circuit, voltage mismatches, overloaded or unbalanced panels', keywords: ['findings', 'errors', 'uncircuited', 'overloaded', 'unbalanced', 'audit'], disabledReason: e.check.blocked, run: e.check.run, testId: 'ribbon-electrical-check' }] : []),
         ...(e.balance ? [{ id: 'electrical-balance', label: 'Balance phases', icon: Scale, description: 'Suggest slot moves that even out the load on A, B and C; you choose which to apply', keywords: ['rebalance', 'phase balance', 'load balance'], disabledReason: e.balance.blocked, run: e.balance.run, testId: 'ribbon-electrical-balance' }] : []),
         ...(e.photometrics3d

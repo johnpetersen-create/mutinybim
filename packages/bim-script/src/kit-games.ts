@@ -106,6 +106,11 @@ export type GameWhen =
   /** A counter came into the range. `score` is one. */
   | { readonly kind: "counter"; readonly counter: string; readonly atLeast?: number; readonly atMost?: number }
   | { readonly kind: "pick"; readonly part: GamePart; readonly role?: string }
+  | { readonly kind: "dribble"; readonly part: GamePart; readonly role?: string }
+  | { readonly kind: "catch"; readonly part: GamePart; readonly role?: string }
+  | { readonly kind: "turnover"; readonly part: GamePart; readonly role?: string }
+  | { readonly kind: "through"; readonly part: GamePart; readonly role?: string }
+  | { readonly kind: "miss"; readonly part: GamePart; readonly role?: string }
   | { readonly kind: "drop"; readonly part: GamePart; readonly role?: string; readonly place?: GameAt }
   | { readonly kind: "done"; readonly objective: string }
   /** `role` came `within` this of the role `other` (default 1.2 m). `sees`: and `other` can see them. Again only once they have parted. */
@@ -194,7 +199,7 @@ export interface GameRoleSpec {
   readonly name: string;
   /** Where they begin. A person who takes the role is put there. */
   readonly start: GameAt;
-  /** The part type they are drawn as: the id of one with an avatar, the model's own or a built-in. */
+  /** The part type they are drawn as: the id of one with an avatar, the model's own, a built-in, or a library type named in reads.partTypes. */
   readonly avatar?: string;
   /** How far its NPC walks in a second. Default 1.4 m. */
   readonly speedPerSecond?: Measure;
@@ -210,6 +215,30 @@ export interface GameRoleSpec {
 }
 
 export interface GameItemSpec {
+  /** Aim with the camera and use the carried item to throw. All distances are lengths. */
+  readonly toss?: {
+    readonly target: GameAt;
+    readonly radius: Measure;
+    readonly release: Measure;
+    /** Additional launch angle above the line of sight, allowing a player to see the target. */
+    readonly loftDeg?: number;
+    readonly speedPerSecond: Measure;
+    readonly height: Measure;
+    /** Clear radius of the horizontal opening. */
+    readonly opening: Measure;
+    readonly edge?: Measure;
+    readonly bounce?: number;
+    readonly returnSeconds?: number;
+    /** Optional ball handling. Look down 18–55 degrees to bounce, level to pass, up to shoot.
+     * NPC receivers can pass back after replySeconds. Follow is a right palm path relative to the eyes on a shot. */
+    readonly handling?: {
+      readonly passSpeedPerSecond: Measure; readonly reach: Measure; readonly pushPerSecond: Measure;
+      readonly replySeconds?: number;
+      readonly follow?: readonly { readonly seconds: number; readonly ahead: Measure; readonly below: Measure; readonly side: Measure }[];
+    };
+    /** Vertical rebound surface behind the opening. Direction from target, east = 0, north = 90. */
+    readonly board?: { readonly directionDeg: number; readonly distance: Measure; readonly width: Measure; readonly bottom: Measure; readonly top: Measure };
+  };
   readonly part: GamePart;
   /** What people read. Default: the part's mark. */
   readonly name?: string;
@@ -451,7 +480,7 @@ const REUSE_OPTIONS = knownOptionKeys<GameReuseSpec>({ id: true, name: true, gam
 const ROLE_OPTIONS = knownOptionKeys<GameRoleSpec>({ id: true, name: true, start: true, avatar: true, speedPerSecond: true, npc: true, many: true, does: true, chases: true, away: true });
 const CHASE_OPTIONS = knownOptionKeys<GameChaseSpec>({ roles: true, sees: true, near: true, speedPerSecond: true, lookSeconds: true, avoids: true, if: true });
 const HIDE_OPTIONS = knownOptionKeys<GameHideSpec>({ place: true, if: true });
-const ITEM_OPTIONS = knownOptionKeys<GameItemSpec>({ part: true, name: true, at: true, team: true, hands: true, kg: true });
+const ITEM_OPTIONS = knownOptionKeys<GameItemSpec>({ toss: true, part: true, name: true, at: true, team: true, hands: true, kg: true });
 const CARRIES_OPTIONS = knownOptionKeys<GameCarriesSpec>({ hands: true, kg: true });
 const TRIPS_OPTIONS = knownOptionKeys<GameTripsSpec>({ things: true, carries: true });
 const LEAN_OPTIONS = knownOptionKeys<GameLeanSpec>({ part: true, rise: true, room: true });
@@ -541,6 +570,7 @@ interface Tables {
 
 /** What a script says about a game, read against the model it runs on. Everything it mentions gets a name in the game's own tables. */
 class GameReader {
+  readonly libraryAvatars = new Map<string, PartTypeDefinition>();
   readonly tables: Tables;
 
   constructor(private readonly ctx: ScriptContext, private readonly model: ModelState, private readonly caller: string, private readonly level: string | null, from: WalkBindings = {}, private readonly partRefs: "names-or-ids" | "ids" = "names-or-ids") {
@@ -698,8 +728,12 @@ class GameReader {
   private avatar(id: string | undefined, what: string): string | undefined {
     if (id === undefined) return undefined;
     const type = this.model.elements[id];
-    const definition = type?.kind === "part_type" ? type.definition : builtinPartType(id)?.definition;
-    if (definition && avatarOf(definition)) return id;
+    const known = type?.kind === "part_type" ? type.definition : builtinPartType(id)?.definition;
+    const definition = known ?? (type ? undefined : this.ctx.model.libraryPart(id));
+    if (definition && avatarOf(definition)) {
+      if (!known) this.libraryAvatars.set(id, definition);
+      return id;
+    }
     throw new ScriptRunError(`${what} avatar: ${definition ? `"${id}" isn't made to be worn` : `no part type "${id}" here`}. The built-in ones: ${builtinPartTypes().filter((t) => avatarOf(t.definition)).map((t) => t.id).join(", ")}.`);
   }
 
@@ -744,7 +778,32 @@ class GameReader {
       items: each("items", spec.items, ITEM_OPTIONS, (item, what) => {
         const part = this.part(item.part, what);
         const el = this.model.elements[this.tables.parts[part] ?? ""];
-        return { part, name: item.name ?? (el?.kind === "part" && el.mark ? el.mark : part), at: item.at && this.place(item.at, `${what} at`, part), team: item.team, ...loadOf(this.model, this.tables.parts[part], item) };
+        const t = item.toss;
+        const board = t?.board;
+        if (t) assertKnownOptions(t, new Set(["target", "radius", "release", "speedPerSecond", "loftDeg", "height", "opening", "edge", "bounce", "returnSeconds", "handling", "board"]), what + " toss");
+        if (board) assertKnownOptions(board, new Set(["directionDeg", "distance", "width", "bottom", "top"]), what + " toss board");
+        const h = t?.handling;
+        if (h) assertKnownOptions(h, new Set(["passSpeedPerSecond", "reach", "pushPerSecond", "replySeconds", "follow"]), what + " handling");
+        const handling = h && said({
+          passSpeedMmPerSec: lengthMm(h.passSpeedPerSecond, what + " pass speed"),
+          reachMm: lengthMm(h.reach, what + " reach"), pushMmPerSec: lengthMm(h.pushPerSecond, what + " push"),
+          replySeconds: h.replySeconds,
+          follow: h.follow?.map(p => {
+            assertKnownOptions(p, new Set(["seconds", "ahead", "below", "side"]), what + " follow");
+            return { seconds: p.seconds, aheadMm: lengthMm(p.ahead, what + " ahead"), belowMm: lengthMm(p.below, what + " below"), sideMm: lengthMm(p.side, what + " side") };
+          }),
+        });
+        const toss = t && said({
+          handling,
+          target: this.place(t.target, what + " toss target", part + "-target"),
+          radiusMm: lengthMm(t.radius, what + " radius"), releaseMm: lengthMm(t.release, what + " release"),
+          speedMmPerSec: lengthMm(t.speedPerSecond, what + " speedPerSecond"), heightMm: lengthMm(t.height, what + " height"),
+          openingMm: lengthMm(t.opening, what + " opening"), edgeMm: t.edge === undefined ? 10 : lengthMm(t.edge, what + " edge"),
+          loftDeg: t.loftDeg, bounce: t.bounce ?? 0.7, returnSeconds: t.returnSeconds,
+          board: board && { directionDeg: board.directionDeg, distanceMm: lengthMm(board.distance, what + " board distance"),
+            widthMm: lengthMm(board.width, what + " board width"), bottomMm: lengthMm(board.bottom, what + " board bottom"), topMm: lengthMm(board.top, what + " board top") },
+        });
+        return { part, toss, name: item.name ?? (el?.kind === "part" && el.mark ? el.mark : part), at: item.at && this.place(item.at, `${what} at`, part), team: item.team, ...loadOf(this.model, this.tables.parts[part], item) };
       }),
       roles: each("roles", spec.roles, ROLE_OPTIONS, ({ speedPerSecond, ...role }, what) => ({
         ...role, start: this.place(role.start, `${what} start`, `${role.id}-start`), avatar: this.avatar(role.avatar, what),
@@ -839,7 +898,17 @@ function saveGame(ctx: ScriptContext, spec: GameSpec, partRefs: "names-or-ids" |
   const caller = "games.save";
   assertKnownOptions(spec, GAME_OPTIONS, caller);
   if (typeof spec.level !== "string") throw new ScriptRunError(`${caller} needs the level the game is on.`);
-  return store(ctx, caller, spec, (model, name) => checked(caller, new GameReader(ctx, model, caller, spec.level, {}, partRefs).game(spec, spec.title ?? name)));
+  return store(ctx, caller, spec, (model, name) => {
+    const reader = new GameReader(ctx, model, caller, spec.level, {}, partRefs);
+    const game = checked(caller, reader.game(spec, spec.title ?? name));
+    // Roles have no placed instance to bring the library definition into the model.
+    // Save only after validating every role, once per type, before writing the view.
+    if (reader.libraryAvatars.size) {
+      const types = Array.from(reader.libraryAvatars, ([typeId, definition]) => ({ typeId, definition }));
+      ctx.edit({ type: "save_part_types", types });
+    }
+    return game;
+  });
 }
 
 /** Games people play while walking through the model in 3D. The rules are data saved on a view: no script runs while someone plays. */

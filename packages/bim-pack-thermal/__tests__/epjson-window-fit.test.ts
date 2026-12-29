@@ -9,7 +9,7 @@
  * with no part on the face is reported, not written. Each is a row in
  * `openingFits` and a warning: no window is dropped silently.
  */
-import { asElementId, DEFAULT_SETTINGS, type BimElement, type ModelState, type Opening, type Space, type Vec2, type Vec3, type Wall } from "@permitzip/bim-kernel";
+import { asElementId, DEFAULT_SETTINGS, fineLengthText, unitSystemOf, type BimElement, type ModelState, type Opening, type Space, type Vec2, type Vec3, type Wall } from "@permitzip/bim-kernel";
 import { AnalyticalDesignDaySolver, compileModelToEpJson, HttpThermalSolver, thermalDesignDayBasis, validateEpJsonDocument, WasmThermalSolver } from "../src";
 import { fitSubSurfaceToBase } from "../src/epjson/fenestration-fit";
 
@@ -156,11 +156,31 @@ describe("epJSON windows fit their base surface", () => {
 
   it("reports a window with no part inside the room's wall surface instead of dropping it silently", () => {
     // A clerestory above the 3 m ceiling: sill 3.2 m on the 4 m wall.
-    const { compiled, rows } = written(twoRooms((s) => [win("win-high", s, 2000, 1000, 500, 3200)]));
+    const model = twoRooms((s) => [win("win-high", s, 2000, 1000, 500, 3200)]);
+    const { compiled, rows } = written(model);
+    const z = (mm: number) => fineLengthText(mm, unitSystemOf(model));
     expect(rows).toHaveLength(0);
     expect(compiled.openingFits).toEqual([expect.objectContaining({ elementId: "win-high", clipped: true, exportedAreaM2: 0 })]);
     expect(compiled.openingFits[0]!.fenestrationName).toBeUndefined();
+    expect(compiled.warnings.join("\n")).toContain(`Opening elevations ${z(3200)} to ${z(3700)}, room face ${z(0)} to ${z(3000)}`);
     expect(compiled.warnings.join("\n")).toMatch(/WIN-HIGH \(win-high\) has no part inside wall surface .* not in the energy model/);
+  });
+
+  it("exports a clerestory only on the matching upper story of the same wall", () => {
+    const base = twoRooms((s) => [win("clerestory", s, 2000, 1000, 500, 3200)]);
+    const south = base.elements["w-s"];
+    const lower = base.elements.a;
+    if (south?.kind !== "wall" || lower?.kind !== "space" || lower.bounds.kind !== "bounded") throw Error("Missing test room");
+    const level = { ...core, id: asElementId("L2"), kind: "level", name: "Level 2", elevationMm: 3000, buildingStory: true } as const;
+    const above: Space = { ...lower, id: asElementId("above"), levelId: level.id, number: "2", name: "Upper",
+      bounds: { kind: "outline", outline: lower.bounds.outline } };
+    const { rows, compiled } = written({ ...base, elements: {
+      ...base.elements, [level.id]: level, [above.id]: above, [south.id]: { ...south, height: 6000 },
+    } });
+    expect(rows).toEqual([expect.objectContaining({ inside: true, z: [3.2, 3.7], areaM2: 0.5 })]);
+    expect(zoneOf(above.id)(rows[0]!.zone)).toBe(true);
+    expect(compiled.openingFits).toEqual([]);
+    expect(validateEpJsonDocument(compiled.epJson).errors).toEqual([]);
   });
 
   it("leaves a window that already fits as it is, with no row", () => {

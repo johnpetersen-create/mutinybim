@@ -8,6 +8,9 @@ import {
   asElementId,
   elementsOfKind,
   extractModelAnalyticalBoundaries,
+  openingFaceElevations,
+  fineLengthText,
+  unitSystemOf,
   leafSpaceIndex,
   loadAnchorOf,
   normalizeAzimuthDeg,
@@ -1663,7 +1666,9 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     const who = `${what} ${label}${mark ? ` (${sub.elementId})` : ""}`;
     let message: string;
     if (fit.kind === "outside") {
-      message = `${who} has no part inside wall surface ${ps.name} (it is above the room's ceiling or past the wall's end), so it is not written there: ${openingAreaM2} m² of it is not in the energy model on that surface.`;
+      const { sillMm, headMm, bottomMm, topMm } = openingFaceElevations(ps.surface, sub);
+      const z = (mm: number) => fineLengthText(mm, unitSystemOf(model));
+      message = `${who} has no part inside wall surface ${ps.name} of room ${ps.spaceId}. Opening elevations ${z(sillMm)} to ${z(headMm)}, room face ${z(bottomMm)} to ${z(topMm)}. Its ${roundN(sub.grossAreaM2, 4)} m² on this run is not in the energy model on that surface. Check for another room on the same wall.`;
     } else if (fit.kind === "clipped") {
       message = `${who} reaches past wall surface ${ps.name} (above the room's ceiling or past the wall's end): ${fenName} is cut to the ${exportedAreaM2} m² that fits${split ? ` of its part on this surface; the opening is ${openingAreaM2} m² and crosses onto the next face of its wall` : ` of its ${openingAreaM2} m²`}. The part cut off is not in the energy model.`;
     } else {

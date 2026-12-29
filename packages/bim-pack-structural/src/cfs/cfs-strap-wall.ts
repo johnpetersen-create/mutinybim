@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
 import { cfsEndSchema, cfsHoleSchema, cfsMemberSchema, checkCfsMember, shapeOf, type CfsCheck } from "./cfs-member";
+import { cfsEditionOf, cfsFinishSchema, cfsFramingEditionSchema, editionRefusal, type CfsFramingEdition } from "./cfs-edition";
 import { CFS_E } from "./cfs-strength";
 import { backToBack } from "./cfs-built-up";
 import { cfsGross } from "./cfs-section";
@@ -29,6 +30,8 @@ const plus = n.positive();
 const words = z.string().trim().min(3).max(200);
 
 export const cfsStrapWallSchema = z.strictObject({
+  /** The edition of S240 and S400 to work it out under. Left out: 2015, the only one worked out so far. */
+  edition: cfsFramingEditionSchema.optional(),
   basis: z.enum(["seismic", "other"]),
   method: z.enum(["ASD", "LRFD"]),
   heightFt: plus.max(40),
@@ -72,13 +75,17 @@ export const cfsStrapWallSchema = z.strictObject({
    * The wall of the story above, stacked on this one with its chords over these: what its overturning pushes and pulls
    * them by, before gravity (its result's `overturningLb`). Its gravity load goes in `chord`, with this story's.
    */
-  above: z.strictObject({ overturningLb: n.nonnegative(), source: words }).optional(),
+  above: z.strictObject({ overturningLb: n.nonnegative(), source: words, /** The edition that story was worked out under. Left out: 2015. */ edition: cfsFramingEditionSchema.optional() }).optional(),
+  /** Seismic, S400-20 only: how strong the wall's finish is, all of it on both faces, or that there is none. It has to be said. */
+  finish: cfsFinishSchema.optional(),
   /** Drift under the stated shear times `amplify`, against the limit. */
   drift: z.strictObject({ amplify: plus.max(10), limitIn: plus, source: words }).optional(),
 });
 export type CfsStrapWallInput = z.input<typeof cfsStrapWallSchema>;
 
 export interface CfsStrapWallResult {
+  /** The edition of S240 and S400 it was worked out under. */
+  readonly edition: CfsFramingEdition;
   readonly checks: readonly CfsCheck[];
   readonly passes: boolean;
   readonly complete: boolean;
@@ -102,6 +109,8 @@ export const STORIES = "The other stories: each wall's shear, `above` for the st
 
 export function checkCfsStrapWall(i: z.output<typeof cfsStrapWallSchema>): CfsStrapWallResult | { refused: string } {
   const seismic = i.basis === "seismic";
+  const refused = editionRefusal(i, { clause: seismic ? "E3.3.3" : "B5.3", finish: true });
+  if (refused) return { refused };
   if (seismic && i.method !== "LRFD") return { refused: "The seismic check compares strengths at strength level. State LRFD loads." };
   const ratio = i.heightFt / i.lengthFt;
   const slim = ratio > (seismic ? 1.9 : 2) + 1e-9;
@@ -194,7 +203,7 @@ export function checkCfsStrapWall(i: z.output<typeof cfsStrapWallSchema>): CfsSt
   ];
   const elsewhere = new Set(chord.checks.filter((c) => c.status === "not_checked" && i.chord.end?.kind === "connector").map((c) => `chord_${c.key}`));
   const complete = checks.every((c) => c.status === "ok" || c.status === "over" || elsewhere.has(c.key));
-  return { checks, complete, passes: complete && checks.every((c) => c.status !== "over"), designTensionLb: T, overturningLb: turning, chordCompressionLb: compression, upliftLb: uplift, deflectionIn, frame, external };
+  return { edition: cfsEditionOf(i), checks, complete, passes: complete && checks.every((c) => c.status !== "over"), designTensionLb: T, overturningLb: turning, chordCompressionLb: compression, upliftLb: uplift, deflectionIn, frame, external };
 }
 
 /** The strap with the chords and top member as a rigid frame on a fixed base, under `V` kips at the top. */

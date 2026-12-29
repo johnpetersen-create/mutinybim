@@ -9,7 +9,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cfsGross, cfsMemberSchema, cfsShearWallSchema, checkCfsMember, checkCfsShearWall, parseCfsDesignation, type CfsShape } from "@permitzip/bim-pack-structural";
-import { axialCompression, distortionalStress, effectiveArea, effectiveBending, globalColumnStress, strongAxisBending, webShear } from "../src/cfs/cfs-strength";
+import { axialCompression, distortionalStress, effectiveArea, effectiveBending, globalColumnStress, shortColumnCaution, strongAxisBending, webShear } from "../src/cfs/cfs-strength";
 
 interface Buckling { minima: { halfWaveIn: number; ksi: number }[]; at: Record<string, number>; global_: Record<string, number> }
 interface Section {
@@ -23,6 +23,7 @@ const STUDY = JSON.parse(readFileSync(join(__dirname, "../../../docs/review/cfs-
   sections: Record<string, Record<"compression" | "bending", { halfWaveIn: number; wholeMember: Whole }>>;
   cufsm: { files: Record<string, { lengths: number; least: number; most: number }> };
 };
+const SHORT = JSON.parse(readFileSync(join(__dirname, "../../../docs/review/cfs-verification/short-columns.json"), "utf8")) as { lengthsIn: number[]; stripKsi: Record<string, number[]> };
 const shape = (d: string, dimensions = {}): CfsShape => { const p = parseCfsDesignation(d, dimensions); if (!p.ok) throw new Error(p.reason); return p.shape; };
 const of = (name: string) => { const r = REF.sections[name]!; const s = shape("600S250-54", r.dimensions); return { r, s, g: cfsGross(s) }; };
 /** Not over the independent value by more than `over`, nor under it by more than `under`. */
@@ -154,6 +155,62 @@ describe("the finite strip analysis", () => {
     const local = effectiveArea(s, r.fyKsi) * r.fyKsi;
     // A column held against all other buckling, the worst case for it.
     near(Math.min(local, curve(d.fcrdKsi)), Math.min(local, curve(strip)), 0.1, 0.01);
+  });
+});
+
+describe("the caution on a closely braced column (CFS-P1-05)", () => {
+  // The strip's lowest stress read as Fcre, with the program's own local and distortional limits: an upper estimate, as in the README.
+  const cases = Object.entries(SHORT.stripKsi).flatMap(([name, ksi]) => {
+    const read = parseCfsDesignation(name);
+    if (!read.ok) return [];
+    const s = read.shape;
+    const area = cfsGross(s).areaIn2;
+    const fcrd = distortionalStress(s, "compression").fcrdKsi;
+    return [33, 50].flatMap((fy) => SHORT.lengthsIn.flatMap((L, i) => {
+      const lengths = { lxIn: L, lyIn: L, ltIn: L };
+      const p = axialCompression(s, { fyKsi: fy, fuKsi: 65 }, lengths);
+      if (!p.ok) return [];
+      const x = Math.sqrt(fy / fcrd);
+      const distortional = x <= 0.561 ? area * fy : (area * fy * (1 - 0.25 / x ** 1.2)) / x ** 1.2;
+      const l2 = fy / ksi[i]!;
+      const fn = l2 <= 2.25 ? 0.658 ** l2 * fy : (0.877 / l2) * fy;
+      return [{ at: `${name} ${fy} ksi ${L} in`, high: p.nominal / Math.min(effectiveArea(s, fn) * fn, distortional) - 1, told: shortColumnCaution(s, lengths) !== null }];
+    }));
+  });
+
+  it("is on every single section that reads more than 10% high, and on fewer than half of them all", () => {
+    expect(cases.length).toBeGreaterThan(2000);
+    expect(cases.filter((c) => c.high > 0.1 && !c.told).map((c) => c.at)).toEqual([]);
+    const told = cases.filter((c) => c.told);
+    // These, and the most that goes untold, are in the README.
+    expect([cases.length, cases.filter((c) => c.high > 0.1).length, told.length]).toEqual([2112, 392, 884]);
+    expect(told.length).toBeLessThan(cases.length / 2);
+    expect(Math.max(...cases.filter((c) => !c.told).map((c) => c.high))).toBeCloseTo(0.078, 3);
+  });
+
+  it("changes no strength, ratio or status, and is not on a stud its sheathing braces or one held all along", () => {
+    const stud = { designation: "600S162-54", fyKsi: 50, fuKsi: 65, materialSource: "test", method: "ASD" as const, lengthFt: 9, uniformPlf: 0, axialLb: 1500, combination: "test", loadSource: "test" };
+    const at = (lyIn: number) => checkCfsMember(cfsMemberSchema.parse({ ...stud, lyIn, ltIn: lyIn, bracingSource: "test" }));
+    const [close, far] = [at(48), at(100)];
+    if ("refused" in close || "refused" in far) throw new Error(JSON.stringify([close, far]));
+    const compression = close.checks.find((c) => c.key === "compression");
+    expect(compression?.caution).toMatch(/^Braced every 48 in, 8\.0 web depths\./);
+    expect(close.checks.filter((c) => c.caution)).toHaveLength(1);
+    // No strength was calculated for a web this slender. There is no number to compare.
+    const blocked = checkCfsMember(cfsMemberSchema.parse({ ...stud, designation: "1200S137-33", lyIn: 36, ltIn: 36, bracingSource: "test" }));
+    if ("refused" in blocked) throw new Error(blocked.refused);
+    const unsupported = blocked.checks.find((c) => c.key === "compression");
+    expect(unsupported).toMatchObject({ status: "unsupported", capacity: null });
+    expect(unsupported?.caution).toBeUndefined();
+    expect(far.checks.some((c) => c.caution)).toBe(false);
+    const p = axialCompression(of("600S162-54").s, { fyKsi: 50, fuKsi: 65 }, { lxIn: 108, lyIn: 48, ltIn: 48 });
+    expect(compression?.capacity).toBeCloseTo(p.ok ? (p.nominal / 1.8) * 1000 : NaN, 6);
+    expect(compression?.status).toBe("ok");
+    expect(shortColumnCaution(of("600S162-54").s, { lyIn: 1, ltIn: 1 })).toBeNull();
+    const sheathed = checkCfsMember(cfsMemberSchema.parse({ ...stud, sheathing: { fastenerSpacingIn: 12, maxAxialLb: 5000, source: "test" }, lyIn: 108, ltIn: 108, bracingSource: "test" }));
+    if ("refused" in sheathed) throw new Error(sheathed.refused);
+    expect(sheathed.checks.some((c) => c.key === "compression")).toBe(true);
+    expect(sheathed.checks.some((c) => c.caution)).toBe(false);
   });
 });
 

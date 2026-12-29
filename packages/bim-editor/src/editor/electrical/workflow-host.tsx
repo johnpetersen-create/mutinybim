@@ -8,6 +8,8 @@ import { useElectricalWorkflow } from './use-electrical-workflow'
 function inputFrom(s: WorkflowServices) {
   return {
     projectId: s.projectId,
+    actorName: s.actorName,
+    modelCopy: s.modelCopy,
     model: s.model,
     selectedIds: s.selectedIds,
     editBlocked: s.editBlocked,

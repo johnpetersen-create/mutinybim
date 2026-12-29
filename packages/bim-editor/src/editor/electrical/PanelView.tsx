@@ -143,6 +143,7 @@ export function PanelView({
   onPanel,
   onClose,
   onEditCircuit,
+  onWireSettings,
   onFeed,
   nec,
   drop,
@@ -159,6 +160,7 @@ export function PanelView({
   readonly onPanel: (id: string) => void
   readonly onClose: () => void
   readonly onEditCircuit: (linkId: string) => void
+  readonly onWireSettings?: () => void
   readonly onFeed: (panelId: string) => void
   /** Drag and drop onto the schedule; absent when editing isn't allowed. */
   readonly drop?: PanelDrop
@@ -221,6 +223,11 @@ export function PanelView({
           Supply from: {s.fedBy ? `${s.fedBy.sourceName}${s.fedBy.positions.length > 0 ? ` via ${s.fedBy.ratingA ? `${s.fedBy.ratingA} A ` : ''}breaker ${s.fedBy.positions.join(',')}` : ''}` : 'not fed yet'}
         </span>
         {s.spaces !== null && <span className="text-xs text-muted-foreground">{s.freeSlots} of {s.spaces} slots free</span>}
+        {onWireSettings && (
+          <Button variant="outline" size="sm" onClick={onWireSettings} data-testid="panel-view-branch-wire-sizes">
+            Branch wire sizes
+          </Button>
+        )}
         {onRebalance && hasPositions(s.kind) && s.circuits.length > 1 && (
           <Button variant="outline" size="sm" onClick={() => onRebalance(panelId)} disabled={!canEdit} title={canEdit ? 'Even out the load on A, B and C' : (editBlocked ?? undefined)} data-testid="panel-view-rebalance">
             <Scale data-icon="inline-start" />

@@ -5,11 +5,14 @@ import { areaOf } from "../placement/geometric-math";
 import { flatSlabTopOffsetMm } from "../placement/slab-top";
 import { hasPotentialHostedCut, slabCutKinds } from "../surfaces/floor-junction-clearance";
 import type { BimElement, Level, Vec2 } from "../types";
+import { floorAreaBudget, floorAreaBudgetProblem, type FloorAreaBudget, type FloorAreaBudgetInput } from "./area-budget";
 import { visitDiagonalCoverage, type CoverageRing } from "./floor-coverage-diagonal";
 import { axisRectangle, rectangleArea, type FloorRoomCoverageAreas, type FloorRoomCoverageRegion, type RoomRectangle } from "./rectangle-coverage";
 import { roomBody } from "./room-body";
 import { boxOf, type Box } from "./space-geometry";
 export type { FloorRoomCoverageRegion, FloorRoomCoverageAreas } from "./rectangle-coverage";
+export type { FloorAreaBudget, FloorAreaBudgetInput, FloorAreaBudgetRoom } from "./area-budget";
+export { floorAreaBudgetProblem } from "./area-budget";
 
 const MAX_ROOMS = 64;
 const MAX_VERTICES = 512;
@@ -62,6 +65,8 @@ export type FloorRoomCoverage =
         readonly unclaimedArea: Measure;
         readonly overlapArea: Measure;
       };
+      /** Present when a budget was supplied: the net plan floor area against each room's target and a reserve. */
+      readonly budget?: FloorAreaBudget;
     };
 
 type Records = Readonly<Record<string, BimElement>>;
@@ -107,13 +112,15 @@ interface Tally {
   readonly checked: Set<string>;
   readonly unclaimed: FloorRoomCoverageRegion[];
   readonly overlap: FloorRoomCoverageRegion[];
+  /** Each room's own area on the solid slab. */
+  readonly roomMm2: Map<string, number>;
   coveredMm2: number;
   unclaimedMm2: number;
   overlapMm2: number;
   unclaimedCount: number;
   overlapCount: number;
 }
-const tally = (): Tally => ({ checked: new Set(), unclaimed: [], overlap: [], coveredMm2: 0, unclaimedMm2: 0, overlapMm2: 0, unclaimedCount: 0, overlapCount: 0 });
+const tally = (): Tally => ({ checked: new Set(), unclaimed: [], overlap: [], roomMm2: new Map(), coveredMm2: 0, unclaimedMm2: 0, overlapMm2: 0, unclaimedCount: 0, overlapCount: 0 });
 
 /** Counts one solid slab cell. `sample` runs only when the cell still fits in its list. */
 function addCell(t: Tally, mm2: number, active: ReadonlySet<string>, limit: number, sample: () => FloorRoomCoverageRegion) {
@@ -123,7 +130,10 @@ function addCell(t: Tally, mm2: number, active: ReadonlySet<string>, limit: numb
     if (t.unclaimed.length < limit) t.unclaimed.push(sample());
     return;
   }
-  for (const id of active) t.checked.add(id);
+  for (const id of active) {
+    t.checked.add(id);
+    t.roomMm2.set(id, (t.roomMm2.get(id) ?? 0) + mm2);
+  }
   t.coveredMm2 += mm2;
   if (active.size < 2) return;
   t.overlapCount++;
@@ -208,9 +218,11 @@ function roomRings(room: Extract<BimElement, { kind: "room" | "space" }>): RoomR
  * zero. Areas are union areas within the slab, not per-pair sums, and do not
  * imply a clash. Pass the records so that a slab with a hosted cut, whose
  * geometry this read does not measure, is refused rather than read as solid.
+ * With a budget, the net plan area is also set against each room's target
+ * and a reserve; on a sloped slab the budget uses plan areas.
  */
 export function floorRoomCoverage(records: Records | ((id: string) => BimElement | undefined), slabId: string, roomIds: readonly string[], levels: readonly Level[],
-  mode: FloorRoomCoverageMode = "plan", units: UnitSystem = DEFAULT_UNIT_SYSTEM): FloorRoomCoverage {
+  mode: FloorRoomCoverageMode = "plan", units: UnitSystem = DEFAULT_UNIT_SYSTEM, budget?: FloorAreaBudgetInput): FloorRoomCoverage {
   const excluded: FloorRoomCoverageExclusion[] = [];
   const notChecked = (reason: string): FloorRoomCoverage => ({ status: "not_checked", slabId, reason, excluded });
   const find = typeof records === "function" ? records : (id: string) => Object.hasOwn(records, id) ? records[id] : undefined;
@@ -230,6 +242,8 @@ export function floorRoomCoverage(records: Records | ((id: string) => BimElement
   if (!levelId || !lookup.levelIds.has(levelId)) return notChecked("This slab does not have a known level.");
   if (!readableSlope(placement?.slope)) return notChecked("This slab does not have a readable slope.");
   if (mode !== "plan" && mode !== "horizontal_contact") return notChecked('Choose mode "plan" or "horizontal_contact".');
+  const budgetProblem = budget === undefined ? undefined : floorAreaBudgetProblem(budget);
+  if (budgetProblem) return notChecked(budgetProblem);
   // Contact compares each room floor with one flat top. A sloped, curved or gable surface is not read.
   let contactMm: number | undefined;
   if (mode === "horizontal_contact") {
@@ -351,6 +365,7 @@ export function floorRoomCoverage(records: Records | ((id: string) => BimElement
       unclaimedArea: rectangleArea(result.unclaimedMm2 * surfaceFactor),
       overlapArea: rectangleArea(result.overlapMm2 * surfaceFactor),
     } }),
+    ...(budget === undefined ? {} : { budget: floorAreaBudget(budget, planAreaMm2, result.roomMm2) }),
   };
 }
 

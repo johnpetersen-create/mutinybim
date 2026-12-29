@@ -292,7 +292,8 @@ export function scriptSourceParts(source: string): {
  * between the tokens neither breaks binding nor moves later diagnostics. */
 export function scriptDefaultExport(source: string): { readonly exportAt: number; readonly defaultAt: number; readonly definesScript: boolean } | null {
   const code = scriptCodeAtSourceOffsets(source);
-  const match = /(?:^|;)[ \t]*export\s+default\b/m.exec(code);
+  // A helper declaration can end immediately before the export, without a semicolon.
+  const match = /(?:^|[;}])[ \t]*export\s+default\b/m.exec(code);
   if (!match) return null;
   const end = match.index + match[0].length;
   return {

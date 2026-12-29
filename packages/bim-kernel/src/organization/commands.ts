@@ -590,7 +590,10 @@ function mustBeNewId(edit: Edit, elementId: string): void {
     edit.model.elements[elementId] ||
     [...DEFAULT_GROUPS, ...DEFAULT_PHASES, ...DEFAULT_PHASE_FILTERS, ...DEFAULT_TAG_STYLES].some((d) => d.id === elementId) ||
     elementId === ORGANIZATION_SETTINGS_ID ||
-    elementId === ORGANIZATION_ROUTING_ZONES_ID
+    elementId === ORGANIZATION_ROUTING_ZONES_ID ||
+    // Built-in text types, and tag styles from add-ons, have nothing stored until someone edits them.
+    edit.org.textStyleById.has(elementId) ||
+    edit.org.tagStyleById.has(elementId)
   ) {
     refuse("already_exists", `${elementId} is already used; choose a new id`, [asElementId(elementId)]);
   }

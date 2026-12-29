@@ -23,8 +23,12 @@ export function subjectKeyOf(d: DeterminationElement): string {
 }
 
 /** Slot names: what a record not there yet would fill, so its arrival re-runs what looked for it. */
+export function determinationSlot(subject: string, key: string): string {
+  return `slot:det:${subject}:${key}`;
+}
+
 export const slot = {
-  determination: (subject: string, key: string) => `slot:det:${subject}:${key}`,
+  determination: determinationSlot,
   ceiling: (spaceId: string) => `slot:ceiling:${spaceId}`,
   classIn: (spaceId: string, classId: string) => `slot:class:${spaceId}:${classId}`,
 } as const;

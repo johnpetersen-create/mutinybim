@@ -24,6 +24,7 @@ import {
   phaseCreatedOf,
   phaseStatusAt,
   planCommit,
+  withUpgradePolicy,
   type BimElement,
   type Changeset,
   type Command,
@@ -116,6 +117,21 @@ describe("defaults and existing models", () => {
     m.ok(AVERY, { type: "undo", revision: cs.revision });
     expect(organizationOf(m.head).groupById.get("grp-new")?.entry.name).toBe("New work");
     expect(organizationOf(m.head).groupById.get("grp-new")?.builtIn).toBe(true);
+  });
+
+  it("a new record can't take a built-in text type's id, and the built-in can still be edited", () => {
+    withUpgradePolicy(() => true, () => {
+      const m = new Model(createDemoModel());
+      const builtIns = organizationOf(m.head).textStyles;
+      expect(builtIns).toHaveLength(4);
+      for (const { id } of builtIns) {
+        expect(m.refused(AVERY, { type: "create_text_style", styleId: id, name: `Mine ${id}`, textSizeMm: 5 }).code).toBe("already_exists");
+        expect(m.refused(AVERY, { type: "create_group", groupId: id, name: `Mine ${id}` }).code).toBe("already_exists");
+      }
+      m.ok(AVERY, { type: "create_text_style", styleId: "txt-mine", name: "Mine", textSizeMm: 5 });
+      m.ok(AVERY, { type: "update_text_style", styleId: "txt-annotation-3-32", textSizeMm: 5 });
+      expect(organizationOf(m.head).textStyleById.get("txt-annotation-3-32")?.entry.textSizeMm).toBe(5);
+    });
   });
 });
 

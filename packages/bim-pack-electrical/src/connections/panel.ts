@@ -196,6 +196,11 @@ export function existingCircuitRefusal(elements: Elements, link: ServiceLink, ch
   return `${serviceLinkName(elements, link)} is an existing circuit (made in ${phase}), so it keeps its panel and circuit number on this renovation. To ${moving ? "move" : "renumber"} it, set its phase to the one you are designing first.`;
 }
 
+/** Membership distinguishes a spare breaker from an active circuit with zero or unknown load. */
+export function isSpareBranch(link: ServiceLink): boolean {
+  return link.role === "branch" && link.members.length === 0;
+}
+
 /** Breaker poles: the slots it takes, else (a transformer's secondary, an empty spare) what its first member needs. */
 function circuitPoles(elements: Elements, link: ServiceLink, positions: readonly number[]): number {
   if (positions.length > 0) return positions.length;

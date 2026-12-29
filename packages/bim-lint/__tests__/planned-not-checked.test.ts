@@ -7,7 +7,7 @@
  * On code that predates `planned`, the two panels stacked at the origin clash.
  */
 import type { BimElement, ModelState } from "@permitzip/bim-kernel";
-import { rulesFired } from "./fixtures";
+import { config, engineFor, rulesFired } from "./fixtures";
 import { Building } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 function stacked(): Building {
@@ -47,5 +47,10 @@ describe("planned parts in the lint", () => {
       "PA isn't placed yet: 2 planned elements not checked for clashes",
       "PB isn't placed yet: 2 planned elements not checked for clashes",
     ]);
+  });
+
+  it("names the edit that places the part it already has", () => {
+    const found = engineFor(stampPlanned(stacked().head, ["pb"])).check({ config: config({ ruleset: "issue" }) }).find((f) => f.rule === "planned-not-checked");
+    expect(found?.fix).toEqual({ tool: "bim_place_part", hint: expect.stringContaining("a place_planned_part edit, or bim_place_part with part_id") });
   });
 });

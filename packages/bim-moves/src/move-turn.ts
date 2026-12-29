@@ -1,7 +1,8 @@
-import { canonicalJson, mountPoint, partBaseMm, partToWorld, sha256HexOf, type ModelState, type Vec3 } from "@permitzip/bim-kernel";
+import { canonicalJson, mountPoint, partBaseMm, partToWorld, sha256HexOf, type ModelState, type PartInstance, type Vec3 } from "@permitzip/bim-kernel";
 import { aabbOfPoints, p3, type Convex, type P3 } from "@permitzip/bim-lint";
 import type { MoveLink } from "./linked-bounds";
-import { axisOf, byCodePoint, finite, motionSnapshot, moveScene, startsAway, underfoot, UNRESOLVED_SUPPORT, WAY_NOT_CLEAR, type MoveAnswer, type MovePrefix } from "./moves";
+import { axisOf, byCodePoint, finite, motionSnapshot, moveScene, ROUNDING_OF_MOVES, startsAway, underfoot, UNRESOLVED_SUPPORT, WAY_NOT_CLEAR, within, type Body, type MoveAnswer, type MovePrefix, type OrderScene } from "./moves";
+import type { RigidMove } from "./rigid-move";
 import { slideRoundoff } from "./slide-contact";
 import { sweepTurn, turnsAway } from "./turn-contact";
 
@@ -12,7 +13,7 @@ export interface TurnMove {
   partId: string; kind: "turn"; localAxis: Vec3;
   /** Left out, the part turns about its insertion point. One that is given but unreadable, even undefined, leaves the turn not proven. */
   localPivotMm?: Vec3; fromDeg: number; toDeg: number;
-  /** A vertical turn may touch named supports wholly at or below the base. */
+  /** A vertical turn may touch a named support that lies wholly at or below everything that passes over it, such as rails at two heights. */
   restsOn?: readonly string[];
 }
 /** The angle the part is proven free up to on one side, and a pose where it touches on the other. */
@@ -38,8 +39,33 @@ const pointOf = (point: unknown): Vec3 | null => {
   return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) && !more.length ? [x, y, z] as Vec3 : null;
 };
 
+/** The line a part turns about, once it has been moved. */
+export function turnLine(model: ModelState, part: PartInstance, turn: Pick<TurnMove, "localAxis" | "localPivotMm">, at: RigidMove | undefined): { axis: P3; pivot: P3 } | null {
+  const localAxis = pointOf(turn.localAxis), pivotAt = "localPivotMm" in turn ? pointOf(turn.localPivotMm) : [0, 0, 0] as const;
+  const saved = localAxis && axisOf(part, localAxis);
+  if (!saved || !pivotAt) return null;
+  const [x, y, z] = mountPoint(part.mount, pivotAt), xy = partToWorld(part, { x, y });
+  const point = p3(xy.x, xy.y, z + partBaseMm(model, part));
+  const axis = at ? at.vector(saved) : saved, pivot = at ? at.point(point) : point;
+  return finite(axis) && finite(pivot) ? { axis, pivot } : null;
+}
+
+interface Ring { inner: number; outer: number; low: number; high: number }
+/** The ring a solid draws about an upright axis, and its heights, which a turn about that axis never changes. The solid lies past
+ * every plane tried, so `inner` is never too far out: its nearest point is a corner or the foot of a face, and both are tried. */
+function ringOf(c: Convex, about: P3): Ring {
+  const at = c.points.map(p => [p.x - about.x, p.y - about.y] as const);
+  let inner = 0;
+  for (const [x, y] of [...at, ...c.normals.map(n => [n.x, n.y] as const), ...c.normals.map(n => [-n.x, -n.y] as const)]) {
+    const size = Math.hypot(x, y);
+    if (size > 0) inner = Math.max(inner, Math.min(...at.map(([px, py]) => (px * x + py * y) / size)));
+  }
+  const { min, max } = aabbOfPoints(c.points);
+  return { inner, outer: Math.max(...at.map(([x, y]) => Math.hypot(x, y))), low: min.z, high: max.z };
+}
+
 /** An enclosing shape can shorten the proven turn. It never proves a hit or a measured gap. */
-export function checkTurnMove(model: ModelState, request: TurnMove, links: readonly MoveLink[]): TurnMoveAnswer {
+export function checkTurnMove(model: ModelState, request: TurnMove, links: readonly MoveLink[], order?: OrderScene): TurnMoveAnswer {
   const result = motionSnapshot(model, request, "turn");
   if (result.spec === null) return {
     ...result.answer, kind: "turn", firstContactDeg: null, minimumClearance: null,
@@ -49,21 +75,14 @@ export function checkTurnMove(model: ModelState, request: TurnMove, links: reado
   const { spec } = result;
   const element = model.elements[spec.partId];
   const part = element?.kind === "part" ? element : undefined;
-  const { moving, obstacleBodies, basis, coverage, note, context, standsOn, unresolvedSupports } = moveScene(model, spec, links, part, spec.restsOn);
+  const { moving, obstacleBodies, basis, coverage, note, context, standsOn, unresolvedSupports } = moveScene(model, spec, links, part, spec.restsOn, order);
 
-  const pivotAt = "localPivotMm" in spec ? pointOf(spec.localPivotMm) : [0, 0, 0] as const;
-  let axis: P3 | null = null, pivot: P3 | null = null;
-  const localAxis = pointOf(spec.localAxis);
-  if (part && localAxis && pivotAt) {
-    axis = axisOf(part, localAxis);
-    const [x, y, z] = mountPoint(part.mount, pivotAt);
-    const xy = partToWorld(part, { x, y });
-    pivot = p3(xy.x, xy.y, z + partBaseMm(model, part));
-  }
+  const pivotReads = !("localPivotMm" in spec) || pointOf(spec.localPivotMm) !== null;
+  const line = part ? turnLine(model, part, spec, order?.moved.get(spec.partId)) : null;
   // The same solid can be placed from different insertion points, which gives a different path.
-  basis.geometryKey = sha256HexOf(canonicalJson([basis.geometryKey, pivot, axis]));
-  const path = standsOn && spec.kind === "turn" && axis && finite(axis) && pivot && finite(pivot) &&
-    Number.isFinite(spec.fromDeg) && Number.isFinite(spec.toDeg) && Math.max(Math.abs(spec.fromDeg), Math.abs(spec.toDeg)) <= 360_000 ? { axis, pivot } : null;
+  basis.geometryKey = sha256HexOf(canonicalJson([basis.geometryKey, line?.pivot ?? null, line?.axis ?? null]));
+  const path = standsOn && spec.kind === "turn" && line &&
+    Number.isFinite(spec.fromDeg) && Number.isFinite(spec.toDeg) && Math.max(Math.abs(spec.fromDeg), Math.abs(spec.toDeg)) <= 360_000 ? line : null;
 
   const contacts: TurnMoveAnswer["contacts"] = [];
   const unresolvedEvidence: TurnMoveAnswer["unresolvedEvidence"] = [];
@@ -71,29 +90,49 @@ export function checkTurnMove(model: ModelState, request: TurnMove, links: reado
   for (const id of unresolvedSupports) doubt(id, UNRESOLVED_SUPPORT);
   const progress = (deg: number) => Math.abs(deg - spec.fromDeg);
   const startOf = (b: Pick<TurnBracket, "loDeg" | "hiDeg">) => Math.min(progress(b.loDeg), progress(b.hiDeg));
-  if (moving.grade === "unknown" || !path) doubt(spec.partId, !standsOn ? "invalid-rests-on" : moving.grade === "unknown" ? moving.reason : pivotAt ? "invalid-turn-axis-or-angle" : "invalid-turn-pivot");
+  if (moving.grade === "unknown" || !path) doubt(spec.partId, !standsOn ? "invalid-rests-on" : moving.grade === "unknown" ? moving.reason : pivotReads ? "invalid-turn-axis-or-angle" : "invalid-turn-pivot");
 
   // The part never leaves a sphere about its pivot. `awayMm` is each obstacle box's distance from that sphere, less rounding.
   const reach = (p: P3) => path ? Math.hypot(p.x - path.pivot.x, p.y - path.pivot.y, p.z - path.pivot.z) : Infinity;
   const reaches = moving.pieces.map(a => Math.max(...a.points.map(reach)));
   const radius = Math.max(0, ...reaches);
-  const nearby: { id: string; exact: boolean; reason: string; piece: Convex; awayMm: number }[] = [];
+  const nearby: { id: string; exact: boolean; reason: string; piece: Convex; awayMm: number; offMm: number; maybeUnder: boolean }[] = [];
   // Use the mounted world axis. Even a slight tilt can lower a corner.
-  const upright = path && path.axis.x === 0 && path.axis.y === 0;
-  const isUnderfoot = underfoot(moving, 0, slideRoundoff(moving.pieces, 0), 0);
+  // Null when only rounding in earlier moves tilts it. The height bound already counts what that can lower a corner by.
+  const tilt = path ? Math.hypot(path.axis.x, path.axis.y) : Infinity;
+  const upright = tilt === 0 ? true : tilt <= 2*(moving.tiltOff ?? 0) ? null : false;
+  const slack = slideRoundoff(moving.pieces, 0);
+  const isUnderfoot = underfoot(moving, 0, slack, 0);
+  const either = (...said: readonly (boolean | null)[]) => said.includes(true) ? true : said.includes(null) ? null : false;
+  let rings: Ring[] | undefined;
+  const isPassedOver = (obstacle: Body): boolean | null => {
+    if (!path || moving.grade === "unknown" || obstacle.grade !== "exact" && obstacle.grade !== "outer" || !obstacle.pieces.length) return false;
+    const over = rings ??= moving.pieces.map(a => ringOf(a, path.pivot));
+    const offMm = (moving.offMm ?? 0) + (obstacle.offMm ?? 0), heightOffMm = (moving.heightOffMm ?? 0) + (obstacle.heightOffMm ?? 0);
+    const said = obstacle.pieces.flatMap(b => {
+      const under = ringOf(b, path.pivot);
+      // Only the radial separation proof needs extra allowance for the pivot and projections.
+      // Heights are unchanged by the turn, so use the same contact tolerance as underfoot.
+      const heightSlack = Math.max(slack, slideRoundoff([b], 0));
+      const apartMm = 1024 * Number.EPSILON * Math.max(1, radius, Math.abs(path.pivot.x), Math.abs(path.pivot.y), ...b.points.map(reach));
+      return over.map(a => either(within(under.high - a.low, heightSlack, heightOffMm),
+        within(a.outer - under.inner, -apartMm, offMm), within(under.outer - a.inner, -apartMm, offMm)));
+    });
+    return said.includes(false) ? false : said.includes(null) ? null : true;
+  };
   for (const [id, obstacle] of obstacleBodies) {
-    const named = standsOn?.has(id), excused = named && upright && isUnderfoot(obstacle);
+    const named = standsOn?.has(id), under = named && upright !== false && either(isUnderfoot(obstacle), isPassedOver(obstacle)), excused = upright === true && under === true;
     coverage.push({ id, grade: obstacle.grade, reason: note(id, obstacle.reason) +
       (excused ? "; stood-on-and-excused" : named ? "; named-as-stood-on-but-not-excused" : "") });
     if (excused) continue;
     if (obstacle.grade === "unknown") doubt(id, obstacle.reason);
     if (!path) continue;
-    const { x, y, z } = path.pivot;
+    const { x, y, z } = path.pivot, offMm = (moving.offMm ?? 0) + (obstacle.offMm ?? 0);
     for (const piece of obstacle.pieces) {
       const { min, max } = aabbOfPoints(piece.points);
       const gap = Math.max(min.x - x, x - max.x, min.y - y, y - max.y, min.z - z, z - max.z);
       const rounding = 1024 * Number.EPSILON * Math.max(1, radius, reach(min), reach(max));
-      nearby.push({ id, exact: moving.grade === "exact" && obstacle.grade === "exact", piece, awayMm: gap - radius - rounding,
+      nearby.push({ id, exact: moving.grade === "exact" && obstacle.grade === "exact", piece, offMm, maybeUnder: under !== false, awayMm: gap - radius - rounding - offMm,
         reason: obstacle.grade === "exact" ? "moving-body-is-outer" : obstacle.reason });
     }
   }
@@ -114,13 +153,13 @@ export function checkTurnMove(model: ModelState, request: TurnMove, links: reado
   // `nearestMm` is the smallest gap found to any shape. One to an enclosing shape can end a search but is never reported as measured.
   let lowerMm = Infinity, nearestMm = Infinity;
   let best: { upperMm: number; atDeg: number; obstacleId: string } | undefined;
-  for (const { id, exact, reason, piece, awayMm } of nearby) {
+  for (const { id, exact, reason, piece, awayMm, offMm, maybeUnder } of nearby) {
     if (!path) break;
     for (const [i, a] of moving.pieces.entries()) {
       // Once the turn can't read clear, only obstacles it can reach matter.
       const withinMm = contacts.length || unresolvedEvidence.length ? 0 : exact ? best?.upperMm ?? Infinity : nearestMm;
       if (awayMm + radius - (reaches[i] ?? radius) > withinMm) continue;
-      const result = sweepTurn(a, piece, path.pivot, path.axis, spec.fromDeg, spec.toDeg, withinMm);
+      const result = sweepTurn(a, piece, path.pivot, path.axis, spec.fromDeg, spec.toDeg, withinMm, offMm);
       if (result.state === "clear") {
         lowerMm = Math.min(lowerMm, result.lowerMm);
         nearestMm = Math.min(nearestMm, result.upperMm);
@@ -129,6 +168,9 @@ export function checkTurnMove(model: ModelState, request: TurnMove, links: reado
         doubt(id, result.reason, result.travelDeg);
       } else if (!exact) {
         doubt(id, reason, startOf(result));
+      } else if (maybeUnder) {
+        // Named, and only rounding in earlier moves keeps it from being excused.
+        doubt(id, ROUNDING_OF_MOVES, startOf(result));
       } else {
         const { loDeg, hiDeg, atDeg, overlapMm } = result;
         contacts.push({ partId: spec.partId, obstacleId: id, atDeg, overlapMm, loDeg, hiDeg, widthDeg: hiDeg - loDeg });

@@ -9,6 +9,7 @@ import { z } from "zod";
 import { modelEnvelopeSchema, type ModelState } from "@permitzip/bim-kernel";
 import { PRESENTATION_RENDER_LIMITS, type ScriptExportRequest } from "@permitzip/bim-script";
 import { renderPresentation, type PresentationRenderArtifact, type PresentationRenderOptions, type PresentationRenderer } from "./job";
+import { BUILD_REFUSAL, buildWait } from "../machine/build-wait";
 import { MAX_MACHINE_CLOCK_SKEW_MS, MIN_MACHINE_SECRET_CHARS, mac, reasonOf, sameMac, secretIssue, sha384, signingSecret, sizeWords, sleep } from "../machine/signing";
 import { RenderJobError, ranPastWords } from "./words";
 
@@ -513,7 +514,7 @@ export function createRenderService(options: RenderServiceOptions): RenderServic
     const theirBuild = header(H.build);
     if (options.build && theirBuild && theirBuild !== options.build) {
       req.resume();
-      return reply.refuse(409, "build", `The render machine runs build ${options.build.slice(0, 12)} and the app build ${theirBuild.slice(0, 12)}. Deploy both from the same commit. Nothing was rendered.`);
+      return reply.refuse(409, BUILD_REFUSAL, `The render machine runs build ${options.build.slice(0, 12)} and the app build ${theirBuild.slice(0, 12)}. Deploy both from the same commit. Nothing was rendered.`);
     }
     if (req.method === "PUT") {
       const leftMs = Number(left);
@@ -640,7 +641,7 @@ export interface RenderServiceClientOptions {
    * words and renders nothing; "local" renders on this machine instead.
    */
   readonly fallback?: "refuse" | "local";
-  /** How long to keep trying while a stopped render machine starts (default 60 s; never past the render limit). */
+  /** How long to keep trying while a stopped render machine starts, or while a release leaves it on another build (default 60 s; never past the render limit). */
   readonly wakeMs?: number;
   /** How long a render may go unheard from before it counts as lost (default 20 s). */
   readonly lostMs?: number;
@@ -692,6 +693,7 @@ export function renderServiceRenderer(options: RenderServiceClientOptions): Pres
   const pollWaitMs = Math.min(options.pollWaitMs ?? 15_000, RENDER_SERVICE_LIMITS.maxWaitMs);
   const log = options.log ?? (() => {});
   const secret = options.secret;
+  const builds = buildWait({ machine: `render machine at ${where}`, waitMs: wakeMs, log });
 
   async function call(method: "PUT" | "GET" | "DELETE", path: string, body: Buffer | null, timeoutMs: number, leftMs: number, signal?: AbortSignal): Promise<Heard> {
     const time = String(Date.now());
@@ -769,10 +771,21 @@ export function renderServiceRenderer(options: RenderServiceClientOptions): Pres
       const heard = await call("PUT", path, body, Math.min(30_000, left()), left(), signal);
       if (heard.kind === "answer") {
         if (heard.status === 200 || heard.status === 202) {
+          builds.matched();
           first = heard;
           break;
         }
-        const { message } = answerOf(heard.body);
+        const { code, message } = answerOf(heard.body);
+        if (code === BUILD_REFUSAL && message) {
+          // Refused before it was read, so sending the same id again is safe.
+          const remaining = builds.refused(message, startedAt);
+          if (remaining > 0) {
+            attempt += 1;
+            await sleep(Math.min(remaining, 2_000, 200 * attempt, Math.max(0, left())), signal);
+            continue;
+          }
+          throw new RenderJobError(builds.words(message, "render"));
+        }
         throw new RenderJobError(message ?? `The render machine refused the render (HTTP ${heard.status}). Nothing was rendered.`);
       }
       if (heard.kind === "unverified") {
@@ -815,6 +828,7 @@ export function renderServiceRenderer(options: RenderServiceClientOptions): Pres
           return artifact;
         }
         const state = answerOf(heard.body);
+        if (heard.status >= 400 && state.code === BUILD_REFUSAL) throw new RenderJobError("The render machine was updated to another build while it rendered. Nothing was saved. Render again in a minute.");
         if (state.status === "failed") throw new RenderJobError(state.message ?? "The render failed. Nothing was saved.");
         if (heard.status >= 400) throw new RenderJobError(state.message ?? `The render machine stopped the render (HTTP ${heard.status}). Nothing was saved.`);
         if (state.progress !== undefined) {

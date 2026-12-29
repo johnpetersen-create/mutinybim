@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import type { ShareRole } from "../src/db";
 
-/** The roster forms arrive in the following slice. Seed their records, then
+/** Seed existing team records directly, then
  * exercise the app's real discovery, editing and personal sharing routes. */
 export function seedTeamShare(file: string, team: {
   id: string; name: string; ownerId: string; memberId: string; modelId: string; role: ShareRole;

@@ -3,7 +3,7 @@ import { asElementId, type BimElement, type ElementId } from "../types";
 import { linksOf, portInfo, withLink } from "./geometry";
 import { systemRules, fittingLabel } from "./rules";
 import { chooseFitting } from "./follow-core";
-import { findOrphanedFittingsAfterDelete } from "./topology";
+import { findOrphanedFittingsAfterDelete, isBranchTakeoff } from "./topology";
 import { isDoubleBranch, withoutBranch } from "./hosted-double";
 import type { PortRef, RunFitting } from "./types";
 import { runEndIsOpen } from "../connections/open-ends";
@@ -78,21 +78,32 @@ export function planRunDelete(reader: TrackedReader, removed: ReadonlySet<Elemen
   return { cuts, trims };
 }
 
+/** A takeoff (not a valve or another item in line) hosted on a run that isn't going. */
+function staysOnTrunk(el: BimElement | undefined, reader: TrackedReader, removed: ReadonlySet<string>): boolean {
+  if (el?.kind !== "run_fitting" || !el.host || !isBranchTakeoff(el)) return false;
+  const host = reader.get(el.host.segmentId);
+  return host?.kind === "run_segment" && !removed.has(host.id);
+}
+
 /**
  * Expand `removed` with any surviving `run_fitting`s that the planned cuts would
  * strand with zero live connections to any surviving `run_segment`, `part`, or
  * `load_point` (0-link floating elbows/transitions/caps, dead trunk-hosted branch
  * tees/wyes/taps, and fitting-only islands). Every pruned fitting is recorded on
- * `reader` so conflict detection and undo track it cleanly.
+ * `reader` so conflict detection and undo track it cleanly. With
+ * `keepTakeoffs`, a takeoff on a run that stays is not pruned.
  */
 export function expandOrphanedFittings(
   reader: TrackedReader,
   removed: Set<ElementId>,
   cuts: readonly RunCut[],
+  keepTakeoffs = false,
 ): ElementId[] {
   if (cuts.length === 0) return [];
   const cutNeighbors = cuts.map((c) => c.keep.elementId);
-  const pruned = findOrphanedFittingsAfterDelete(reader.model.elements, removed, cutNeighbors);
+  const { elements } = reader.model;
+  const orphaned = findOrphanedFittingsAfterDelete(elements, removed, cutNeighbors);
+  const pruned = keepTakeoffs ? orphaned.filter((id) => !staysOnTrunk(elements[id], reader, removed)) : orphaned;
   for (const id of pruned) {
     reader.get(id);
     removed.add(id);
@@ -105,7 +116,7 @@ export function expandOrphanedFittings(
  * open gets a cap (parts are never capped: their connector is just free).
  * Returns the elements changed and created, and what happened, in words.
  */
-export function applyRunDelete(working: Record<string, BimElement>, plan: RunDeletePlan, cap: boolean): { touched: ElementId[]; summary: string[]; leftOpen: PortRef[] } {
+export function applyRunDelete(working: Record<string, BimElement>, plan: RunDeletePlan, cap: boolean, keepTakeoffs = false): { touched: ElementId[]; summary: string[]; leftOpen: PortRef[] } {
   const touched: ElementId[] = [];
   let capped = 0;
   const maybeOpen: PortRef[] = [];
@@ -114,7 +125,7 @@ export function applyRunDelete(working: Record<string, BimElement>, plan: RunDel
     const keep = working[cut.keep.elementId];
     if (!keep) continue;
     // Back-to-back branches on one double fitting: taking one off leaves the single fitting the other still needs (#1176).
-    if (keep.kind === "run_fitting" && keep.host && isDoubleBranch(keep)) {
+    if (!keepTakeoffs && keep.kind === "run_fitting" && keep.host && isDoubleBranch(keep)) {
       const host = working[keep.host.segmentId];
       const halved = host?.kind === "run_segment" ? withoutBranch(host, keep, cut.keep.port) : null;
       if (halved) {
@@ -132,8 +143,9 @@ export function applyRunDelete(working: Record<string, BimElement>, plan: RunDel
         continue;
       }
     }
-    const next = withLink(keep, cut.keep.port, null);
-    if (!next) continue;
+    const freedEnd = withLink(keep, cut.keep.port, null);
+    if (!freedEnd) continue;
+    const next = keepTakeoffs && freedEnd.kind === "run_fitting" && isBranchTakeoff(freedEnd) ? { ...freedEnd, branchKept: true as const } : freedEnd;
     working[next.id] = next;
     touched.push(next.id);
     if (next.kind === "part") {

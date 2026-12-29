@@ -76,7 +76,10 @@ describe("checks.rules: the rule ids a script can name", () => {
     expect(layout.map((r) => r.id)).toEqual([...VENT_LAYOUT_RULES]);
     for (const r of layout) {
       expect(r.title).toMatch(/IPC/);
-      expect(r.version).toBe(({ "vent-roof-terminal": 3, "vent-roof-review": 2, "air-admittance-valve-check": 2 } as Record<string, number>)[r.id] ?? 1);
+      expect(r.version).toBe(({
+        "dry-vent-rise": 2, "air-admittance-valve-check": 2, "vent-roof-terminal": 3,
+        "vent-roof-review": 2, "vent-header-sizing": 2,
+      } as Record<string, number>)[r.id] ?? 1);
       expect(r.rulesets).toEqual(["default", "issue"]);
     }
   });
@@ -318,6 +321,17 @@ describe("the venting limits a script sets are the limits the rules read", () =>
     await expect(run(["service_catalog"])).rejects.toThrow(/run_segment/);
     const { output } = await run(network, [catalogElementId("plumbing_settings", "Project")]);
     expect(report<number>(output, "count")).toBe(0);
+  });
+
+  it.each(["dry-vent-rise-review", "vent-header-review"])("requires the network and project limits when only %s is requested", async (rule) => {
+    const model = await longTrapArmModel();
+    const run = (kinds: string[]) => exec(model, defineScript({
+      kind: "check", parameters: {}, reads: { levels: true, kinds },
+      run(ctx) { ctx.report("hits", checks.clashes(ctx, { onlyRules: [rule], scope: "all" }).length); },
+    }));
+    await expect(run(["service_catalog"])).rejects.toThrow(/run_segment/);
+    await expect(run(READS.kinds.filter(kind => kind !== "service_catalog"))).rejects.toThrow(/service_catalog/);
+    expect(report<number>((await run(READS.kinds)).output, "hits")).toBe(0);
   });
 
   it("an open pipe below the roof is found only by the roof review rule", async () => {

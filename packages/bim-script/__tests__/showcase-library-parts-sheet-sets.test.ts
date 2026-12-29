@@ -7,7 +7,8 @@
  * now sends the definition from the library's part types (the kernel's and
  * the add-ons' rows). (4) The kit offered `documents.sheetSet`, which the
  * kernel refuses ("Sheet sets aren't built yet"): the kit no longer offers
- * it, and a script that sends the command is told why before anything runs.
+ * it, and a script that sends the command is told why and saves nothing.
+ * The same goes for the planned `insert_library_view`.
  */
 import { DEFAULT_SETTINGS, GLOBAL_PARTITION, builtinPartType, type BimElement, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import * as kit from "../src";
@@ -69,5 +70,22 @@ describe("showcase: library parts and sheet sets from a script", () => {
       ctx.edit({ type: "create_sheet_set", setId: "set-1", name: "Permit set", sheetIds: [] });
     } });
     await expect(run(direct, model())).rejects.toThrow(/Sheet sets aren't built yet, so a script can't make one/);
+  });
+
+  it("the kit offers no library view command, and the way it names instead works", async () => {
+    expect(kit.scriptCommands().map((c) => c.type)).not.toContain("insert_library_view");
+    const direct = defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) {
+      ctx.edit({ type: "insert_library_view", viewId: "v", idPrefix: "lib", item: { itemId: "roof-curb", revision: 1, contentHash: "sha256:0", body: {} } });
+    } });
+    await expect(run(direct, model())).rejects.toThrow(/isn't built yet, so a script can't make one\. Make a view with documents\.detailView and draw the detail on it with documents\.placeDetailAssembly/);
+    expect(kit.scriptRefusalOf(await run(direct, model()).catch((e: unknown) => e))).toEqual({ kernel_code: "invalid_value", element_ids: [] });
+    const instead = defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) {
+      const view = kit.documents.detailView(ctx, { name: "Roof curb", scale: 10 });
+      kit.documents.placeDetailAssembly(ctx, view, { id: "roof-curb", name: "Roof curb", discipline: "architecture", category: "Roof", widthMm: 600, heightMm: 300, items: [{ id: "curb", kind: "rect", points: [{ x: 0, y: 0 }, { x: 600, y: 300 }] }] });
+    } });
+    const output = JSON.parse(JSON.stringify(await run(instead, model()))) as { batches: { commands: { type: string }[] }[] };
+    expect(output.batches.flatMap((b) => b.commands.map((c) => c.type))).toEqual(["create_view", "add_drawing_item"]);
+    const check = checkScriptOutput(model(), output);
+    expect(check.kind === "edits" && check.batches.map((b) => b.status)).toEqual(["checked"]);
   });
 });

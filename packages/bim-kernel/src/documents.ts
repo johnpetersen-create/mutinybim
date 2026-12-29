@@ -319,6 +319,8 @@ export const VIEW_GRID_HEADS_FEATURE = "views:grid_heads";
 /** Peers that store and draw cut walls, slabs and roofs by material (`ViewProps.cutFill`). */
 export const VIEW_CUT_FILL_FEATURE = "views:cut_fill";
 
+/** Peers that store whether a plan prints a type mark on a part with no mark of its own (`ViewProps.typeMarkFallback`). */
+export const VIEW_TYPE_MARK_FALLBACK_FEATURE = "views:type_mark_fallback";
 /** Peers that store and draw what runs on past a section's cut inside the bodies it cuts (`ViewProps.embeddedBeyond`). */
 export const VIEW_EMBEDDED_BEYOND_FEATURE = "views:embedded_beyond";
 
@@ -360,7 +362,7 @@ export const VIEW_TEMPLATES_FEATURE = "views:templates";
  * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `stackedRunSpacingMm`, `stackedRunCallout`, `cutPattern`, `cutFill`, `embeddedBeyond`, `graphicStyleSetId`, `graphicsProfile`
  * - `visual_style`: `visualStyle`, `surfaceColors`, `showHiddenLines`, `hiddenLineCategories`, `atmosphere`, `siteImagery`
  * - `discipline`: `discipline`, `browserGroup`, `showReferenceDisciplines`
- * - `annotations`: `hideDeviceMarks`, `showClearanceOutlines`, `showClearanceLabels`
+ * - `annotations`: `hideDeviceMarks`, `typeMarkFallback`, `showClearanceOutlines`, `showClearanceLabels`
  * - `pack_props`: any add-on `ViewGraphicsHints` records stored on the template
  */
 export const VIEW_TEMPLATE_LOCK_KEYS = [
@@ -381,14 +383,14 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
   detail_level: ["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern", "cutFill", "embeddedBeyond", "graphicStyleSetId", "graphicsProfile"],
   visual_style: ["visualStyle", "surfaceColors", "showHiddenLines", "hiddenLineCategories", "atmosphere", "siteImagery"],
   discipline: ["discipline", "browserGroup", "showReferenceDisciplines"],
-  annotations: ["hideDeviceMarks", "showClearanceOutlines", "showClearanceLabels", "gridHeads", "gridHeadOffsetsMm"],
+  annotations: ["hideDeviceMarks", "typeMarkFallback", "showClearanceOutlines", "showClearanceLabels", "gridHeads", "gridHeadOffsetsMm"],
   pack_props: [],
 };
 
 /** Reusable view settings stored on a `view_template` (including any pack-registered `ViewGraphicsHints`). */
 export type ViewTemplateProps = Omit<
   ViewProps,
-  "level" | "markerLevelId" | "levelElevationMm" | "section" | "profile" | "chart" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "walkCourse" | "walkGame" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision" | "detailSource"
+  "level" | "markerLevelId" | "levelElevationMm" | "section" | "profile" | "chart" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "walkProfile" | "walkCourse" | "walkGame" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision" | "detailSource"
 >;
 
 /** A saved, reusable view template bound live to any number of views via `ViewProps.viewTemplateId`. */
@@ -414,8 +416,7 @@ export interface ResolvedViewProps {
   readonly lockedGroups: ReadonlySet<ViewTemplateLockKey>;
 }
 
-/** All kernel-owned `ViewProps` keys (templateable and view-instance-only); any other key is treated as add-on `pack_props`. */
-export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
+const KERNEL_VIEW_KEYS = [
   "viewTemplateId",
   "level",
   "markerLevelId",
@@ -439,6 +440,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "showClearanceOutlines",
   "showClearanceLabels",
   "hideDeviceMarks",
+  "typeMarkFallback",
   "gridHeads",
   "hiddenDraftingCategories",
   "references",
@@ -487,13 +489,22 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "lastReviewedRevision",
   "camera3d",
   "cropBox3d",
+  "walkProfile",
   "walkCourse",
   "walkGame",
   "atmosphere",
   "flythrough",
   "workingFor",
   "locked",
-]);
+] as const satisfies readonly (keyof ViewProps)[];
+
+type MissingViewKey = Exclude<keyof ViewProps, keyof ViewGraphicsHints | (typeof KERNEL_VIEW_KEYS)[number]>;
+/** Fails to compile when `ViewProps` gains a kernel key this list lacks. Add-ons declare theirs on `ViewGraphicsHints`. */
+const exhaustive: MissingViewKey extends never ? true : MissingViewKey = true;
+void exhaustive;
+
+/** All kernel-owned `ViewProps` keys (templateable and view-instance-only); any other key is treated as add-on `pack_props`. */
+export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set(KERNEL_VIEW_KEYS);
 
 function isPlainTemplateRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -720,6 +731,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly showClearanceLabels?: boolean;
   /** Plans: hide automatic per-instance marks on repetitive devices (outlets, switches, luminaires) while keeping equipment & manual tags visible. Absent: off. */
   readonly hideDeviceMarks?: boolean;
+  /** Plans: false leaves a part with no mark of its own unmarked. Absent or true: it prints its type mark. Marks of its own and placed tags print either way. */
+  readonly typeMarkFallback?: boolean;
   /**
    * Plans: how grid heads (the bubbles) print in this view. The grid lines never move: heads that would overlap are jogged
    * sideways on their own (`auto` is enabled on new plans only), and `manual` keeps a head where a person put it, in paper mm from its line.

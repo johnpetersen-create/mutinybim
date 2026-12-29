@@ -532,6 +532,8 @@ export class GameWalkController {
   private eyeSpeed = 0;
   private readonly velocity = new THREE.Vector3();
   private readonly heldKeys = new Set<WalkKey>();
+  /** A direction pressed since the last movement slice. A whole tap can fall between slow frames. */
+  private readonly freshKeys = new Set<WalkKey>();
 
   private readonly scratchEuler = new THREE.Euler(0, 0, 0, "YXZ");
   private readonly scratchForward = new THREE.Vector3();
@@ -585,9 +587,9 @@ export class GameWalkController {
     this.useKeyTaken = taken;
   }
 
-  /** This person is moving themselves: a direction, jump or fly key is down. */
+  /** This person is moving themselves: a key is held or a short tap is waiting for its first step. */
   isSteering(): boolean {
-    return this.heldKeys.size > 0 || this.spaceHeld;
+    return this.heldKeys.size > 0 || this.freshKeys.size > 0 || this.spaceHeld;
   }
 
   /** Stand exactly where someone else stands, seeing what they see. Walking goes on from there once nobody calls this for a frame. */
@@ -1048,6 +1050,7 @@ export class GameWalkController {
   }
 
   private resetAir(): void {
+    this.freshKeys.clear();
     this.verticalSpeed = 0;
     this.jumpSoon = 0;
     this.landing = false;
@@ -1318,10 +1321,13 @@ export class GameWalkController {
     this.scratchRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
 
     this.scratchDesiredVel.set(0, lift, 0);
-    if (this.heldKeys.has("forward")) this.scratchDesiredVel.add(this.scratchForward);
-    if (this.heldKeys.has("back")) this.scratchDesiredVel.sub(this.scratchForward);
-    if (this.heldKeys.has("right")) this.scratchDesiredVel.add(this.scratchRight);
-    if (this.heldKeys.has("left")) this.scratchDesiredVel.sub(this.scratchRight);
+    // Give a missed tap one normal collision-checked slice, never a whole slow frame.
+    const keys = this.heldKeys.size ? this.heldKeys : this.freshKeys;
+    if (keys.has("forward")) this.scratchDesiredVel.add(this.scratchForward);
+    if (keys.has("back")) this.scratchDesiredVel.sub(this.scratchForward);
+    if (keys.has("right")) this.scratchDesiredVel.add(this.scratchRight);
+    if (keys.has("left")) this.scratchDesiredVel.sub(this.scratchRight);
+    if (this.freshKeys.size) this.freshKeys.clear();
 
     const stoop = this.flying ? 0 : this.stoop();
     const sprinting = this.sprinting && (this.flying || !this.crouched) && stoop < 0.1 && this.scratchDesiredVel.lengthSq() > 0;
@@ -1780,6 +1786,7 @@ export class GameWalkController {
         if (dir === "up" && !this.heldKeys.has("up") && (e.repeat || this.useKeyTaken?.())) return;
         if (dir) {
           e.preventDefault();
+          if (!e.repeat && !this.riding && dir !== "up" && dir !== "down") this.freshKeys.add(dir);
           this.holdDirection(dir, true);
         }
       };
@@ -1806,6 +1813,7 @@ export class GameWalkController {
         this.jumpSoon = 0;
         this.lastSpaceAt = -Infinity;
         this.heldKeys.clear();
+        this.freshKeys.clear();
         this.stopKeyLook();
         this.sprinting = false;
         this.draggingLook = false;

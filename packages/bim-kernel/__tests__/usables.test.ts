@@ -288,3 +288,13 @@ it("stores the newer interaction fields, asks a peer to read them, and refuses o
   expect(partTypeIssues(withOne({ level, states: [{ name: "a", values: { fold_q: 0 } }, { name: "b", values: { fold_q: 1 } }] }))).not.toEqual([]);
   expect(partTypeIssues(withOne({ level, how: { a: 1 } }))).not.toEqual([]);
 });
+
+it("uses the same target wording on ordinary controls without losing short marks", () => {
+  const button: Usable = {
+    id: "button", trigger: "use", name: "Pump",
+    states: [{ name: "Idle", values: { on: 0 } }, { name: "Active", action: "Start pump now", values: { on: 1 } }],
+  };
+  expect(usePrompt(button, 0)).toBe("Start pump now");
+  expect(usePrompt({ ...button, name: "A" }, 0)).toBe("Start pump now · A");
+  expect(usePrompt({ ...button, name: " idle " }, 1)).toBe("Idle");
+});

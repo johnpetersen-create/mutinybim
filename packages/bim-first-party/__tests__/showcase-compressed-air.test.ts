@@ -51,8 +51,34 @@ test("a real routed ring splits at hosted stations and handles gauge or absolute
   expect(sheetProof(model, AIR_SHEET).findings).toEqual([]);
 });
 
+test("an explicitly idle lateral retains its tee pressure with no flow or friction loss", () => {
+  const r = review({ ...spec, loads: [load("west", 20), load("east", 0)] });
+  expect(r).not.toHaveProperty("refused");
+  expect(measureIn(r.totalStandardFlow, "cfm")).toBeCloseTo(20, 10);
+  const idle = r.spans.find(s => s.segment === "p146-east-s1");
+  expect(idle).toMatchObject({ standardFlow: { value: 0 }, peakVelocity: { value: 0 }, drop: pa(0), reynolds: 0 });
+  const tee = r.spans.find(s => s.segment === "p146-ring-s3" && s.index === 0)?.endAbsolute;
+  expect(tee?.value).toBeLessThan(r.sourceAbsolute.value);
+  expect(idle?.startAbsolute).toEqual(tee);
+  expect(r.outlets[1]?.absolute).toEqual(tee);
+  expect(r.outlets[1]?.margin?.value).toBeCloseTo((tee?.value ?? 0) - 101325 - 701000, 7);
+});
+
+test("with all outlets idle the ring stays at source pressure", () => {
+  const r = review({ ...spec, loads: [load("west", 0), load("east", 0)] });
+  expect(r).toMatchObject({ totalStandardFlow: { value: 0 }, maximumDrop: pa(0), minimumGauge: pa(700000) });
+  for (const s of r.spans) {
+    expect(s.startAbsolute).toEqual(r.sourceAbsolute);
+    expect(s.endAbsolute).toEqual(r.sourceAbsolute);
+    expect(s.standardFlow.value).toBe(0);
+    expect(s.friction).toBe(0);
+  }
+});
+
 test("refuses missing demands, stale K counts, partial network reads, mixed units, duplicates and overloading", () => {
+  expect(review({ ...spec, loads: [load("west", 0)] })).toMatchObject({ refused: expect.stringContaining("p146-east-s1") });
   for (const change of [
+    { loads: [load("west", 1e-10), load("east", 0)] }, { loads: [load("west", -1), load("east", 20)] },
     { loads: [load("west", 20)] }, { loads: [load("west", 20), load("east", 20000)] },
     { pipes: spec.pipes.slice(1) }, { pipes: [...spec.pipes, pipe("west-s1", [1])] },
     { pipes: [pipe("ring-s1", [0.4]), ...spec.pipes.slice(1)] },

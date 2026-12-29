@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { elementsOfKind, orderedPartSections, type BimElement, type ElementId, type PartInstance, type PartSection, type ServiceLink } from "@permitzip/bim-kernel";
+import { elementsOfKind, livePartType, orderedPartSections, type BimElement, type ElementId, type PartInstance, type PartSection, type ServiceLink } from "@permitzip/bim-kernel";
 import { linkControllerId } from "@permitzip/bim-pack-thermal";
 import { mechanicalLogicalLinks } from "../connections/couplings";
 import { olderRtuPoints } from "./older-record";
@@ -60,8 +60,8 @@ export const MISSING_DEVICE = "MISSING DEVICE";
 export const NO_CONTROLLER = "NO CONTROLLER";
 
 export function sectionsOf(elements: Elements, part: PartInstance): readonly PartSection[] {
-  const type = elements[part.typeId];
-  return type?.kind === "part_type" ? orderedPartSections(type.definition.sections) : [];
+  const type = livePartType(elements, part);
+  return type ? orderedPartSections(type.definition.sections) : [];
 }
 
 /** The unit's own controller: the `controls` section of its type. */
@@ -78,8 +78,8 @@ export function controlName(elements: Elements, id: string): string {
 }
 
 const isEquipment = (elements: Elements, part: PartInstance): boolean => {
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type" || type.definition.category !== "mechanical_equipment") return false;
+  const type = livePartType(elements, part);
+  if (!type || type.definition.category !== "mechanical_equipment") return false;
   const sections = sectionsOf(elements, part);
   return sections.length === 0 || sections.some((s) => s.role !== "controls" && s.role !== "sensor");
 };

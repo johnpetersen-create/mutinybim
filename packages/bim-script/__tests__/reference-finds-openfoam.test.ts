@@ -13,6 +13,7 @@ describe("external OpenFOAM results in the script reference", () => {
 
   it.each([
     ["OpenFOAM velocity", "thermal.setVelocitySlice"],
+    ["tracer playback", "thermal.setTracerSlice"],
     ["OpenFOAM tracer", "thermal.setTracerSlice"],
   ])("%s leads to the matching field", (query, name) => {
     expect(searchHits(query, true)[0]?.name).toBe(name);

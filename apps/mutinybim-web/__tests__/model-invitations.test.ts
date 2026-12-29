@@ -8,13 +8,14 @@
  * emailed. Only the link's digest is kept.
  */
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
-import { confirmAddress } from "../__fixtures__/invitation";
+import { confirmAddress, shareByInvitation } from "../__fixtures__/invitation";
 import { createApp, type App, type AppOptions } from "../src/app";
 import type { WebConfig } from "../src/config";
 import { openDb } from "../src/db";
@@ -738,4 +739,98 @@ test("an invitation email keeps names out of the subject and on one line in the 
   expect(mail.text.split("\n")[0]).toBe('Alex Subject: hi invited bea@example.test to edit the model "Plant room" on MutinyBIM.');
   expect(mail.text).toContain("https://app.example.test/invitations/tok");
   expect(() => invitationMail("https://app.example.test", "bea@example.test\nBcc: x@example.test", "tok", { inviter: "A", model: "M", role: "view" })).toThrow();
+});
+
+describe("organization membership and model access", () => {
+  test("one batch, confirmed recipients only, dynamic access and independent personal shares", async () => {
+    const mailer = recordingMailer();
+    const { db } = await start({}, { mailer });
+    const owner = await signUpOwner("owner@example.test", "Owner");
+    const bea = await signUp("bea@example.test", "Bea");
+    const cam = await signUpOwner("cam@example.test", "Cam");
+    const ownerId = await idOf("owner@example.test");
+    const beaId = await idOf("bea@example.test");
+    const camId = await idOf("cam@example.test");
+    const org = (cookie: string, form: Record<string, string>) => post("/organizations", form, cookie);
+    expect((await org(owner, { action: "create", name: "Studio" })).status).toBe(303);
+    const team = (await db.organizations.read(ownerId)).groups[0]!.id;
+    expect(await (await get("/models", owner)).text()).toContain(`edit:${team}`);
+    expect((await org(cam, { action: "invite", team, emails: "outsider@example.test" })).status).toBe(409);
+    expect((await org(owner, { action: "invite", team, emails: "bea@example.test, broken" })).status).toBe(400);
+    expect((await org(owner, { action: "invite", team, emails: "Bea@example.test, bea@example.test\ncam@example.test" })).status).toBe(303);
+    await app?.settled();
+    expect(mailer.sent.filter((m) => m.purpose === "invite").map((m) => m.to)).toEqual(["bea@example.test", "cam@example.test"]);
+    const roster = () => db.organizations.read(ownerId, undefined, true);
+    const invitation = (await roster()).pending.find((i) => i.email === "bea@example.test")!;
+    const join = { action: "accept", id: invitation.id };
+    expect((await org(cam, join)).status).toBe(409);
+    expect((await org(bea, join)).status).toBe(409);
+    expect((await db.organizations.read(beaId)).inbox).toEqual([]);
+    confirmAddress(dataDir, "bea@example.test");
+    expect(await (await get("/models", bea)).text()).toContain("Join Studio?");
+    const request = { name: "Studio plan", creation_key: randomUUID(), audience: `edit:${team}` };
+    expect((await post("/models", request, cam)).status).toBe(400);
+    expect(await db.modelsOf(camId)).toEqual([]);
+    expect((await post("/models", request, owner)).status).toBe(303);
+    const id = (await db.modelsOf(ownerId))[0]!.id;
+    expect(await db.accessTo(beaId, id)).toBeNull();
+    expect((await org(bea, join)).status).toBe(303);
+    expect((await org(bea, join)).status).toBe(409);
+    expect(await db.accessTo(beaId, id)).toMatchObject({ access: "edit" });
+    expect(await db.sharesOf(id)).toEqual([]);
+    expect(await db.accessTo(camId, id)).toBeNull();
+    expect((await db.organizations.read(beaId, undefined, true)).pending).toEqual([]);
+    expect((await org(bea, { action: "invite", team, emails: "new@example.test" })).status).toBe(409);
+    const privateId = await makeModel(bea, "Personal");
+    expect(await db.accessTo(ownerId, privateId)).toBeNull();
+    const route = `/models/${privateId}/organizations`;
+    const share = { team, grant: "view", previous: "" };
+    expect((await post(route, share, owner)).status).toBe(404);
+    expect((await post(route, share, bea)).status).toBe(303);
+    expect((await post(route, { team, grant: "edit", previous: "view" }, owner)).status).toBe(403);
+    expect(await (await get("/models", bea)).text()).toContain('data-find="Personal Studio"');
+    expect((await post(route, share, bea)).status).toBe(409);
+    expect(await db.accessTo(ownerId, privateId)).toMatchObject({ access: "view" });
+    const member = (await roster()).members.find((m) => m.id === beaId)!;
+    const fields = { team, person: beaId, since: member.since };
+    expect((await org(owner, { ...fields, action: "promote" })).status).toBe(303);
+    expect((await org(bea, { action: "invite", team, emails: "new@example.test" })).status).toBe(303);
+    expect((await org(owner, { ...fields, action: "remove", since: "2020-01-01" })).status).toBe(409);
+    await shareByInvitation(base, dataDir, { owner, recipient: bea, modelId: id, email: "bea@example.test", role: "view" });
+    expect((await org(owner, { ...fields, action: "remove" })).status).toBe(303);
+    expect((await roster()).pending.map((p) => p.email)).toEqual(["cam@example.test"]);
+    expect(await db.accessTo(beaId, id)).toMatchObject({ access: "view" });
+    expect(await db.accessTo(beaId, privateId)).toMatchObject({ access: "owner" });
+    expect((await post(route, { team, grant: "remove", previous: "view" }, bea)).status).toBe(303);
+    expect(await db.accessTo(ownerId, privateId)).toBeNull();
+    expect((await post(`/models/${id}/organizations`, { team, grant: "remove", previous: "edit" }, owner)).status).toBe(303);
+    expect((await post("/models", request, owner)).status).toBe(409);
+    expect((await db.organizations.read(ownerId, id)).groups[0]?.grant).toBeNull();
+    expect(await db.modelsOf(ownerId)).toHaveLength(1);
+  }, 30_000);
+
+  test("a cancelled, replaced, declined or expired invitation cannot add a member", async () => {
+    const { db } = await start();
+    const owner = await signUpOwner("alex@example.test", "Alex");
+    const bea = await signUpOwner("bea@example.test", "Bea");
+    const actor = await idOf("alex@example.test");
+    const person = await idOf("bea@example.test");
+    await post("/organizations", { action: "create", name: "Studio" }, owner);
+    const team = (await db.organizations.read(actor)).groups[0]!.id;
+    const invite = async () => {
+      await post("/organizations", { action: "invite", team, emails: "bea@example.test" }, owner);
+      return (await db.organizations.read(person)).inbox[0]!.id;
+    };
+    const replaced = await invite();
+    const cancelled = await invite();
+    expect((await post("/organizations", { action: "cancel", id: cancelled }, owner)).status).toBe(303);
+    const declined = await invite();
+    expect((await post("/organizations", { action: "decline", id: declined }, bea)).status).toBe(303);
+    const expired = await invite();
+    exec("UPDATE organization_invitations SET expires_at = '2000-01-01' WHERE id = ?", expired);
+    for (const id of [replaced, cancelled, declined, expired]) {
+      expect((await post("/organizations", { action: "accept", id }, bea)).status).toBe(409);
+    }
+    expect((await db.organizations.read(person)).groups).toEqual([]);
+  });
 });

@@ -424,7 +424,7 @@ export class LintEngine {
     const subjects = new Set<string>();
     const settling = rules.filter((r) => r.settles && r.scope === "element");
     const settlers = (obstacle: BimElement) => !subjects.has(obstacle.id) ? [] : settling.filter((r) => (!r.kinds || r.kinds.some((k) => k === obstacle.kind)) && (!r.pairsOnly || !scope.pairsFrom || scope.pairsFrom.includes(obstacle.id)));
-    const ctx: RuleContext = this.context(model, state, opts, settlers, found, new Set(scope.all ? [] : scope.changed), scope.pairsFrom ? new Set(scope.pairsFrom) : null, scope.changedKinds);
+    const ctx: RuleContext = this.context(model, state, opts, rules, settlers, found, new Set(scope.all ? [] : scope.changed), scope.pairsFrom ? new Set(scope.pairsFrom) : null, scope.changedKinds);
     const tick = () => {
       if (opts.deadline !== undefined && performance.now() > opts.deadline) throw new LintDeadline();
     };
@@ -821,7 +821,7 @@ export class LintEngine {
     return [...targets].sort();
   }
 
-  private context(model: ModelState, state: IndexState, opts: LintRunOptions, settlers: (obstacle: BimElement) => readonly RuleDef[], found: Map<string, Finding>, changed: ReadonlySet<string>, pairsFrom: ReadonlySet<string> | null, changedKinds?: ReadonlySet<string>): RuleContext {
+  private context(model: ModelState, state: IndexState, opts: LintRunOptions, rules: readonly RuleDef[], settlers: (obstacle: BimElement) => readonly RuleDef[], found: Map<string, Finding>, changed: ReadonlySet<string>, pairsFrom: ReadonlySet<string> | null, changedKinds?: ReadonlySet<string>): RuleContext {
     const elements = model.elements;
     // The index doesn't change during a run, so each body's record is built once per run.
     const records = new Map<number, BodyRecord | undefined>();
@@ -842,6 +842,9 @@ export class LintEngine {
     const bodiesNear = (box: Aabb): BodyRecord[] => recordsAt(state.grid.query(box));
     // Whole-model reads a rule asks for by name: made once per run, shared by every rule call in it.
     const onceValues = new Map<string, unknown>();
+    // Resolve the emitted rule, including add-on rules, once per run. Version 1
+    // keeps its legacy representation. An explicit finding version still wins.
+    let versions: Map<string, string> | undefined;
     const ctx: RuleContext = {
       model,
       config: opts.config,
@@ -897,9 +900,14 @@ export class LintEngine {
         const subject = said?.trim();
         const keys = group ? groupFindingKeys(f.rule, group, linked, subject) : { id: findingId(f.rule, elementIds, linked ?? [], subject) };
         const { id } = keys;
-        const key = linked?.length ? clashComparisonKey({ id, linked, ruleVersion: f.ruleVersion }) : id;
+        if (!versions) {
+          versions = new Map();
+          for (const rule of rules) if (rule.version !== 1) versions.set(rule.id, String(rule.version));
+        }
+        const ruleVersion = f.ruleVersion ?? versions.get(f.rule);
+        const key = linked?.length ? clashComparisonKey({ id, linked, ruleVersion }) : id;
         if (found.has(key)) return;
-        found.set(key, { ...rest, ...keys, elementIds, ...(linked ? { linked } : {}), ...(subject ? { subject } : {}) });
+        found.set(key, { ...rest, ...keys, elementIds, ...(ruleVersion ? { ruleVersion } : {}), ...(linked ? { linked } : {}), ...(subject ? { subject } : {}) });
       },
     };
     return ctx;

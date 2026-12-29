@@ -118,6 +118,12 @@ export function roundOpening(el: OpeningSource, elements: Elements): boolean {
   return el.openingType === "opening" && elementTypeValue(elements, el as BimElement, OPENING_SHAPE_KEY) === "round";
 }
 
+/** Inscribed bore in host stations and heights above the host base, in mm. */
+export function openingBore(el: Opening, elements: Elements): { center: Vec2; radiusMm: number } | undefined {
+  if (!roundOpening(el, elements) || el.width <= 0 || el.height <= 0) return undefined;
+  return { center: { x: el.offset, y: effectiveSillMm(el, elements) + el.height / 2 }, radiusMm: Math.min(el.width, el.height) / 2 };
+}
+
 /** Effective extensions of the cut. A round bore ignores stored rectangular extensions, including on moves. */
 export function openingCutOf(el: OpeningSource, elements: Elements = {}): OpeningCut {
   const v = el.values;
@@ -187,9 +193,9 @@ export const OPENING_VOID_ROW: HostVoidRow = {
     const w = Math.max(0, el.width);
     const h = Math.max(0, el.height);
     if (w === 0 || h === 0) return null;
-    if (roundOpening(el, elements)) {
-      const sill = effectiveSillMm(el, elements);
-      const profile = roundBore({ x: el.offset, y: sill + h / 2 }, Math.min(w, h));
+    const bore = openingBore(el, elements);
+    if (bore) {
+      const profile = roundBore(bore.center, 2 * bore.radiusMm);
       return { elementId: el.id, hostId: host.id, profile, role: "open" };
     }
     // The hole can reach past the opening on each side (a frame or fitting gap the file draws).

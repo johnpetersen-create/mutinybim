@@ -5,7 +5,7 @@ import type { CalcIssue, CalcValue } from "../aci-concrete";
 import { cfsBuiltUpColumnSchema, cfsHeaderSchema, checkBuiltUpColumn, checkCfsHeader, type CfsBuiltUpColumnInput, type CfsHeaderInput, type CfsBuiltUpColumn, type CfsHeader } from "./cfs-built-up";
 import type { CfsCheck } from "./cfs-check";
 import { citeChecks, FROM_STATED_LOADS } from "../calc-basis";
-import { cite } from "./cfs-cite";
+import { cautions, cite, editionValue } from "./cfs-cite";
 import { cfsConnectorSchema, checkCfsConnector, type CfsConnectorInput, type CfsConnectorResult } from "./cfs-connector";
 import { cfsShearWallSchema, checkCfsShearWall, type CfsShearWallInput, type CfsShearWallResult } from "./cfs-shear-wall";
 import { cfsSpansSchema, checkCfsSpans, type CfsSpansInput, type CfsSpansResult } from "./cfs-spans";
@@ -29,6 +29,7 @@ function report<R extends Checked>(r: R | { readonly refused: string }, review: 
     steps: r.checks.map((c) => ({ label: c.label, detail: `${c.ratio === null ? c.status.replace("_", " ") : c.ratio.toFixed(3)}. ${c.how}`, cite: cite(c.clause) })),
     issues: [
       aid,
+      ...cautions(r.checks),
       ...r.checks.flatMap((c): CalcIssue[] => (c.status === "over" ? [{ severity: "error", message: `${c.label} is at ${(c.ratio ?? 0).toFixed(2)}.`, cite: cite(c.clause) }] : c.status === "ok" ? [] : [{ severity: "warning", message: `${c.label} is not checked. ${c.how}`, cite: cite(c.clause) }])),
       ...(r.external ?? []).map((message): CalcIssue => ({ severity: "info", message: `Not worked out here: ${message}`, cite: [] })),
     ],
@@ -102,10 +103,11 @@ const SHEAR_EXAMPLE: CfsShearWallInput = {
   holdDown: { availableLb: 4000, stretchIn: 0.1, source: "SAMPLE, from no maker" }, shearAnchorage: { availableLb: 2500, source: "SAMPLE" }, collector: { share: 0.5, availableLb: 1500, source: "SAMPLE" }, drift: { amplify: 1, limitIn: 0.54, source: "SAMPLE: height over 200" },
 };
 export const CFS_SHEAR_WALL_CALC = defineCalc({
-  id: "struct.cfs_shear_wall", version: "1.0.0", domain: "struct", title: "Sheathed steel shear wall (AISI S400-15 E1, E2, E6; S240-15 B5.2)",
+  id: "struct.cfs_shear_wall", version: "1.1.0", domain: "struct", title: "Sheathed steel shear wall (AISI S400-15 E1, E2, E6; S240-15 B5.2)",
   summary: "One story of a Type I or Type II wall sheathed with wood panels, steel sheet, gypsum or fiberboard. The engineer types the nominal strength in with its document, table, row and limits. Checks the row's framing, shape and spacing limits, wall shear, chords, hold-downs, track anchorage, collector and, for blocked Type I walls of wood or steel, drift. Seismic walls hold the wall's expected strength. Type II is limited to wood and steel, with its opening factor worked out.",
   codeFamily: null, needsModel: false, input: cfsShearWallSchema, example: SHEAR_EXAMPLE,
   run: (input: z.output<typeof cfsShearWallSchema>) => report<CfsShearWallResult>(checkCfsShearWall(input), AID, (r): CalcValue[] => [
+    editionValue(input.basis === "seismic" ? "S400" : "S240", r),
     lb("nominal", "Nominal shear strength", r.nominalLb), lb("design_shear", "Shear the chords and hold-downs are designed for", r.designShearLb), lb("chord_compression", "Chord compression", r.chordCompressionLb), lb("uplift", "Uplift at the hold-down", r.upliftLb),
     ...(r.openingFactor < 1 ? [<CalcValue>{ key: "opening_factor", label: "Factor for openings", value: Math.round(r.openingFactor * 1000) / 1000, unit: "1", cite: cite("S400-15 C-E1.3.1.2") }] : []),
     ...(r.deflectionIn === null ? [] : [<CalcValue>{ key: "deflection", label: "Deflection at the stated shear", value: Math.round(r.deflectionIn * 1000) / 1000, unit: "in", cite: citeChecks(r.checks, cite) }]),

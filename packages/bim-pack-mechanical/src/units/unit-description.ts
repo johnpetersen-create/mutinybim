@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { isLiveElement, orderedPartSections, paramValue, resolveConnectors, type ElementId, type ModelState, type PartInstance, type PartSection, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { isLiveElement, livePartType, orderedPartSections, paramValue, resolveConnectors, type ElementId, type ModelState, type PartInstance, type PartSection, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { cfmOfM3PerS, economizerHighLimit, readHvacProductData, unitSections, type EconomizerHighLimit } from "@permitzip/bim-pack-thermal";
 import { convert } from "@permitzip/bim-units";
 
@@ -46,8 +46,8 @@ const known = (cfm: number | undefined, reason: string): UnitAirflow => (cfm !==
 export function unitDescription(elements: ModelState["elements"], unitId: string): UnitDescription | null {
   const part = elements[unitId];
   if (part?.kind !== "part" || !isLiveElement(part)) return null;
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return null;
+  const type = livePartType(elements, part);
+  if (!type) return null;
   const def = type.definition;
   const sections = orderedPartSections(def.sections);
   const withRole = (role: string) => sections.find((s) => s.role === role);

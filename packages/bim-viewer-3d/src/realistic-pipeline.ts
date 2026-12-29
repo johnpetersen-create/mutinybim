@@ -42,6 +42,7 @@ import {
   type RenderBackendFrame,
   type RenderBackendProgress,
 } from "./render-backend";
+import { bufferRatio } from "./walk-frame";
 import { FULL_DETAIL, type FrameDetail } from "./walk-detail";
 import type { SceneLightingPreset, ScenePresetConfig } from "./scene-lighting";
 import { SolidBatch } from "./solid-batch";
@@ -649,7 +650,7 @@ export class RealisticPostProcessBackend implements RenderBackend {
     const h = Math.max(1, Math.floor(frame.height));
     // The canvas keeps its size: the last pass stretches a smaller picture over it.
     const { resolution, corners, glow } = frame.detail ?? FULL_DETAIL;
-    const pr = Math.max(0.5, (frame.pixelRatio || 1) * resolution);
+    const pr = bufferRatio((frame.pixelRatio || 1) * resolution, w, h, frame.walking);
 
     if (!this.composer) {
       try {
@@ -833,7 +834,7 @@ export class RealisticPostProcessBackend implements RenderBackend {
   resize(width: number, height: number, pixelRatio: number): void {
     const w = Math.max(1, Math.floor(width));
     const h = Math.max(1, Math.floor(height));
-    const pr = Math.max(0.5, pixelRatio || 1);
+    const pr = bufferRatio(pixelRatio || 1, w, h, this.walking);
     this.width = w;
     this.height = h;
     this.pixelRatio = pr;

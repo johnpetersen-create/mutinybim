@@ -1,0 +1,152 @@
+// An organization is one reusable roster. Existing team shares remain the
+// single source of model permissions for the editor, files and assistants.
+import type { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
+import type { ShareRole } from "./db";
+
+const role = z.enum(["owner", "manager", "member"]);
+const access = z.enum(["view", "edit"]);
+const directory = z.looseObject({
+  groups: z.array(z.looseObject({
+    id: z.string(), name: z.string(), owner: z.string(), size: z.number(),
+    role: role.nullable(), grant: access.nullable(),
+  })),
+  owned: z.array(z.looseObject({ model: z.string(), name: z.string() })),
+  inbox: z.array(z.looseObject({ id: z.string(), name: z.string(), owner: z.string() })),
+  members: z.array(z.looseObject({
+    team: z.string(), id: z.string(), name: z.string(), role, since: z.string(),
+  })),
+  pending: z.array(z.looseObject({ team: z.string(), id: z.string(), email: z.string() })),
+});
+export type Directory = z.infer<typeof directory>;
+export type Organization = Directory["groups"][number];
+export type Audience = { organization_id: string; organization_role: ShareRole };
+export type OrganizationChange =
+  | { action: "create"; team: string; name: string }
+  | { action: "invite"; team: string; invitations: { id: string; email: string }[] }
+  | { action: "accept" | "decline" | "cancel"; id: string }
+  | { action: "remove" | "promote" | "demote"; team: string; person: string; since: string }
+  | { action: "share"; team: string; model: string; grant: ShareRole | null; previous: ShareRole | null };
+
+export interface Organizations {
+  read(actor: string, model?: string, roster?: boolean): Promise<Directory>;
+  change(actor: string, change: OrganizationChange): Promise<boolean>;
+}
+
+export function hostedOrganizations(rpc: (fn: string, args: Record<string, unknown>) => Promise<unknown>): Organizations {
+  return {
+    async read(actor, model, roster = false) {
+      const result = directory.safeParse(await rpc("web_organizations", { p_actor: actor, p_model: model ?? null, p_roster: roster }));
+      if (!result.success) throw new Error("Invalid organization list from web_organizations");
+      return result.data;
+    },
+    async change(actor, change) {
+      return await rpc("web_change_organization", { p_actor: actor, p_change: change }) === true;
+    },
+  };
+}
+
+export const ORGANIZATION_SCHEMA = `
+CREATE TABLE IF NOT EXISTS organization_invitations (
+  id TEXT PRIMARY KEY NOT NULL,
+  team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  invited_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL,
+  UNIQUE(team_id, email)
+);
+CREATE INDEX IF NOT EXISTS organization_inbox ON organization_invitations(email, expires_at);
+CREATE VIEW IF NOT EXISTS organization_roster AS
+  SELECT id AS team_id, owner_id AS user_id, 'owner' AS role, created_at FROM teams
+  UNION ALL SELECT team_id, user_id, role, created_at FROM team_members;
+`;
+
+export function sqliteOrganizations(db: DatabaseSync, write: <T>(body: () => T) => T): Organizations {
+  function position(actor: string, team: string) {
+    return db.prepare("SELECT role FROM organization_roster WHERE user_id = ? AND team_id = ?").get(actor, team)?.role;
+  }
+  return {
+    async read(actor, model, roster = false) {
+      const now = new Date().toISOString();
+      const groups = db.prepare(`WITH mine AS (SELECT team_id, role FROM organization_roster WHERE user_id = ?),
+        shared AS (SELECT s.team_id, s.role FROM team_shares s JOIN models m ON s.model_id = m.id
+          WHERE m.id = ? AND m.owner_id = ?),
+        visible AS (SELECT team_id FROM mine UNION SELECT team_id FROM shared)
+        SELECT t.id, t.name, u.display_name AS owner, r.role, s.role AS grant,
+        (SELECT count(*) FROM team_members WHERE team_id = t.id) + 1 AS size
+        FROM visible v JOIN teams t ON t.id = v.team_id JOIN users u ON u.id = t.owner_id
+        LEFT JOIN mine r ON r.team_id = t.id LEFT JOIN shared s ON s.team_id = t.id
+        ORDER BY t.name, t.id`).all(actor, model ?? null, actor);
+      const owned = !model && !roster ? db.prepare(`SELECT m.id AS model, t.name FROM models m
+        JOIN team_shares s ON s.model_id = m.id JOIN teams t ON t.id = s.team_id
+        WHERE m.owner_id = ? ORDER BY t.name`).all(actor) : [];
+      const inbox = db.prepare(`SELECT i.id, t.name, o.display_name AS owner FROM organization_invitations i
+        JOIN teams t ON t.id = i.team_id JOIN users o ON o.id = t.owner_id
+        JOIN users u ON i.email = lower(u.email) WHERE u.id = ? AND u.email_confirmed_at IS NOT NULL AND i.expires_at > ?`).all(actor, now);
+      const members = roster ? db.prepare(`SELECT r.team_id AS team, r.user_id AS id, u.display_name AS name,
+        r.role, r.created_at AS since FROM organization_roster me JOIN organization_roster r ON me.team_id = r.team_id
+        JOIN users u ON u.id = r.user_id WHERE me.user_id = ? ORDER BY u.display_name`).all(actor) : [];
+      const pending = roster ? db.prepare(`SELECT i.team_id AS team, i.id, i.email FROM organization_invitations i
+        JOIN organization_roster me ON me.team_id = i.team_id WHERE me.user_id = ?
+        AND me.role IN ('owner','manager') AND i.expires_at > ? ORDER BY i.email`).all(actor, now) : [];
+      return directory.parse({ groups, owned, inbox, members, pending });
+    },
+    async change(actor, c) {
+      return write(() => {
+        const now = new Date().toISOString();
+        const email = db.prepare("SELECT lower(email) AS email FROM users WHERE id = ? AND email_confirmed_at IS NOT NULL").get(actor)?.email;
+        if (c.action === "accept" || c.action === "decline" || c.action === "cancel") {
+          const i = db.prepare("SELECT * FROM organization_invitations WHERE id = ? AND expires_at > ?").get(c.id, now);
+          if (!i || typeof i.team_id !== "string") return false;
+          const mine = position(actor, i.team_id);
+          if (c.action === "cancel" ? mine !== "owner" && mine !== "manager" : email !== i.email) return false;
+          if (c.action === "accept" && !mine) {
+            db.prepare(`INSERT INTO team_members(team_id,user_id,role,added_by,created_at)
+              SELECT team_id, ?, 'member', invited_by, ? FROM organization_invitations WHERE id = ?`).run(actor, now, c.id);
+          }
+          db.prepare("DELETE FROM organization_invitations WHERE id = ?").run(c.id);
+          return true;
+        }
+        if (!("team" in c)) return false;
+        if (c.action === "create") {
+          if (!email) return false;
+          db.prepare("INSERT INTO teams(id,name,owner_id,created_by,created_at) VALUES (?,?,?,?,?)").run(c.team, c.name, actor, actor, now);
+          return true;
+        }
+        const mine = position(actor, c.team);
+        if (c.action === "share") {
+          if (!db.prepare("SELECT 1 FROM models WHERE id = ? AND owner_id = ? AND is_template = 0").get(c.model, actor)) return false;
+          const previous = db.prepare("SELECT role FROM team_shares WHERE model_id = ? AND team_id = ?").get(c.model, c.team)?.role ?? null;
+          if (previous !== c.previous) return false;
+          if (!c.grant) return db.prepare("DELETE FROM team_shares WHERE model_id = ? AND team_id = ?").run(c.model, c.team).changes === 1;
+          if (!mine || !email) return false;
+          db.prepare(`INSERT INTO team_shares(model_id,team_id,role,shared_by,created_at) VALUES (?,?,?,?,?)
+            ON CONFLICT(model_id,team_id) DO UPDATE SET role=excluded.role,shared_by=excluded.shared_by,created_at=excluded.created_at`)
+            .run(c.model, c.team, c.grant, actor, now);
+          return true;
+        }
+        if (c.action === "invite") {
+          if (!email || (mine !== "owner" && mine !== "manager")) return false;
+          const expires = new Date(Date.now() + 7 * 86400_000).toISOString();
+          const add = db.prepare(`INSERT INTO organization_invitations(id,team_id,email,invited_by,expires_at) VALUES (?,?,?,?,?)
+            ON CONFLICT(team_id,email) DO UPDATE SET id=excluded.id,invited_by=excluded.invited_by,expires_at=excluded.expires_at`);
+          for (const invitation of c.invitations) add.run(invitation.id, c.team, invitation.email, actor, expires);
+          return true;
+        }
+        const target = position(c.person, c.team);
+        if (target !== "member" && target !== "manager") return false;
+        if (c.action === "remove") {
+          if (actor !== c.person && mine !== "owner" && !(mine === "manager" && target === "member")) return false;
+          if (!db.prepare("DELETE FROM team_members WHERE team_id = ? AND user_id = ? AND created_at = ?").run(c.team, c.person, c.since).changes) return false;
+          db.prepare(`DELETE FROM organization_invitations WHERE team_id = ? AND (invited_by = ?
+            OR email = (SELECT lower(email) FROM users WHERE id = ?))`).run(c.team, c.person, c.person);
+          return true;
+        }
+        if (mine !== "owner") return false;
+        const next = c.action === "promote" ? "manager" : "member";
+        return db.prepare("UPDATE team_members SET role = ? WHERE team_id = ? AND user_id = ? AND created_at = ? AND role <> ?")
+          .run(next, c.team, c.person, c.since, next).changes === 1;
+      });
+    },
+  };
+}
