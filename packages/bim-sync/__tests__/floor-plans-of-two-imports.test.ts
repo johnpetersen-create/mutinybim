@@ -158,6 +158,45 @@ describe("what isn't such a plan", () => {
     expect(merged(ours, theirs).conflicts.map((c) => c.kind)).toEqual(["both_added"]);
   });
 
+  it("reads the branch's records once more when plans were deleted on Main, however many, and not at all otherwise", () => {
+    const planOf = (i: number, over: Partial<ViewElement> = {}) => view({ id: asElementId(`floor-plan-l${i}`), name: `L${i} plan`, ...over }, { level: `L${i}` });
+    const bystander = { id: asElementId("w-1"), kind: "grid", version: 1, authoredRev: {}, label: "A", start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, partition: { level: "Ground", zone: "Z1", discipline: "architecture" } } as BimElement;
+    const reads = (plans: number, deleted: boolean) => {
+      const ours = new Map<string, BimElement>();
+      const theirs = new Map<string, BimElement>([[bystander.id, bystander]]);
+      for (let i = 0; i < plans; i++) {
+        const mine = planOf(i, { cropMax: { x: 5000, y: 5000 }, ...(deleted ? { deleted: true } : {}) });
+        ours.set(mine.id, mine);
+        theirs.set(mine.id, planOf(i));
+      }
+      let count = 0;
+      const branch = (id: string) => {
+        if (id === bystander.id) count++;
+        return theirs.get(id) ?? null;
+      };
+      const out = threeWayMerge(() => null, (id) => ours.get(id) ?? null, branch, [...theirs.values()].map((e) => e.id), [...ours.values()].map((e) => e.id));
+      expect(out.conflicts).toEqual([]);
+      expect(out.alreadyOnMain).toHaveLength(plans);
+      return count;
+    };
+    const ordinary = reads(0, false);
+    expect(reads(40, false)).toBe(ordinary);
+    expect(reads(1, true)).toBe(ordinary + 1);
+    expect(reads(40, true)).toBe(ordinary + 1);
+  });
+
+  it.each([
+    ["a viewport's view", { kind: "viewport", viewId: PLAN, sheetId: "s-1" }],
+    ["a note's owner", { kind: "drawing_item", ownerId: PLAN }],
+    ["a key", { kind: "view", props: { shownOn: { [PLAN]: true } } }],
+  ])("a deleted plan something on the branch still names, as %s: a conflict", (_what, fields) => {
+    const user = { id: asElementId("user-1"), version: 1, authoredRev: {}, ...fields } as unknown as BimElement;
+    const theirs = new Map<string, BimElement>([[PLAN, view()], [user.id, user]]);
+    const run = (by: BimElement) => threeWayMerge(() => null, (id) => (id === PLAN ? { ...other, deleted: true } : null), (id) => (id === user.id ? by : theirs.get(id) ?? null), [asElementId(PLAN), user.id], [asElementId(PLAN)]).conflicts.map((c) => c.elementId);
+    expect(run(user)).toEqual([PLAN]);
+    expect(run({ ...user, deleted: true } as BimElement)).toEqual([]);
+  });
+
   it("a plan both sides already had", () => {
     const base = view({ cropMax: { x: 7000, y: 7000 } });
     expect(merged(other, view(), base).conflicts.map((c) => c.kind)).toEqual(["both_modified"]);

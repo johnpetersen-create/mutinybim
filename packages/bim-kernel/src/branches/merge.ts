@@ -767,9 +767,26 @@ function isNewlyAddedLiveRecord(baseEl: BimElement | null, theirs: BimElement | 
   return false;
 }
 
-/** Whether a live record says this id anywhere: a viewport's view, a note's owner, a callout. */
-function namesRecord(el: BimElement | null, id: ElementId): boolean {
-  return el !== null && !("deleted" in el && el.deleted) && canonicalJson(el).includes(JSON.stringify(id));
+/** Every word the live ones of these records hold, as a value or a key, but not a record's own id: whatever one of them uses (a viewport's view, a note's owner, a callout) is in it. */
+function wordsIn(ids: readonly ElementId[], read: ElementAt): ReadonlySet<string> {
+  const words = new Set<string>();
+  const add = (value: unknown, own: string): void => {
+    if (typeof value === "string") {
+      if (value !== own) words.add(value);
+    } else if (Array.isArray(value)) for (const item of value) add(item, own);
+    else if (typeof value === "object" && value !== null) {
+      for (const [key, item] of Object.entries(value)) {
+        if (item === undefined) continue;
+        if (key !== own) words.add(key);
+        add(item, own);
+      }
+    }
+  };
+  for (const id of ids) {
+    const el = read(id);
+    if (el !== null && !("deleted" in el && el.deleted)) add(el, id);
+  }
+  return words;
 }
 
 /**
@@ -829,6 +846,8 @@ export function threeWayMerge(
   const autoMerged: ElementId[] = [];
   const conflicts: MergeConflict[] = [];
   const seen = new Set<ElementId>();
+  /** Read once, and only when a made plan was deleted on the receiving side. */
+  let incomingWords: ReadonlySet<string> | undefined;
 
   // Index live Main schedule views and viewports so newly-added branch documents
   // cannot silently duplicate or stack on top of Main's schedules on the same sheet.
@@ -971,7 +990,7 @@ export function threeWayMerge(
       alreadyOnMain.push(id);
       continue;
     }
-    if (keepsReceivingFloorPlan(baseEl, ours, theirs, () => changedOnBranch.some((other) => other !== id && namesRecord(branch(other), id)))) {
+    if (keepsReceivingFloorPlan(baseEl, ours, theirs, () => (incomingWords ??= wordsIn(changedOnBranch, branch)).has(id))) {
       alreadyOnMain.push(id);
       continue;
     }
