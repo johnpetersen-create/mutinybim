@@ -5,3 +5,4 @@ export { executeSubmittalCommand, isSubmittalCommand, submittalCommandSchema, su
 export * from "./lineage";
 export * from "./coverage";
 export * from "./line-review";
+export * from "./revision-compare";

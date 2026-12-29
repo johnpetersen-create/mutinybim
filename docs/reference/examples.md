@@ -15372,6 +15372,68 @@ export default defineScript({
 });
 ```
 
+## Open a door, roll a trolley through, shut the door
+
+On Showcase sheet G-451, DOOR-A opens 50 degrees, TROLLEY-A rolls through and the door shuts behind it. Then the trolley goes first and meets the shut door. Reports each step and any gaps in model coverage. Changes nothing.
+
+Run it: `npm run example -- check-moves-in-order --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/check-moves-in-order.ts`](../../packages/bim-script/examples/check-moves-in-order.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A door, a trolley and the door again, in order, on Showcase sheet G-451.
+ *
+ * DOOR-A opens 50 degrees, TROLLEY-A rolls 2,100 mm through and DOOR-A shuts
+ * behind it. Each step sees the parts moved before it where they were left.
+ * Then the trolley goes first, and meets the shut door after 760 mm.
+ *
+ * It changes nothing. The Showcase holds things a check can't read yet, so
+ * the good order reads "not-proven" there with no contact found. In a model
+ * it can read all of, it reads "clear".
+ *
+ * Run it: `npm run example -- check-moves-in-order`.
+ */
+import { checks, defineScript, units, type MoveStepSpec } from "@permitzip/bim-script";
+
+const angle = (deg: number) => units.of("angle", deg, "deg");
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Checked the door and the trolley on Showcase sheet G-451, in both orders." },
+  // A check that hasn't read everything can't say what is in the way.
+  reads: { all: true },
+  parameters: {},
+  async run(ctx) {
+    const parts = ctx.model.ofKind("part");
+    const [door, trolley] = ["DOOR-A", "TROLLEY-A"].map((mark) => parts.find((part) => part.mark === mark));
+    if (!door || !trolley) {
+      ctx.report("Open Showcase", "Use the door and the trolley on G-451 for this check.");
+      return;
+    }
+    const restsOn = ["showcase-moves-floor"];
+    const swing = (deg: number): MoveStepSpec => ({ kind: "turn", partId: door.id, localAxis: [0, 0, 1], by: angle(deg), restsOn });
+    const roll: MoveStepSpec = { kind: "slide", partId: trolley.id, localAxis: [0, 1, 0], by: units.mm(2100), restsOn };
+    const orders: readonly (readonly [string, readonly MoveStepSpec[]])[] = [
+      ["Open the door, roll through, shut the door", [swing(50), roll, swing(-50)]],
+      ["Roll first", [roll, swing(50)]],
+    ];
+    for (const [name, steps] of orders) {
+      const answer = await checks.move(ctx, { kind: "sequence", steps });
+      ctx.report(name, {
+        state: answer.state, blockedAt: answer.blockedAt, firstNotClear: answer.firstNotClear,
+        steps: answer.steps.map((step) => {
+          const hit = step?.contacts[0];
+          return step && {
+            state: step.state, meets: hit ? parts.find((part) => part.id === hit.obstacleId)?.mark ?? hit.obstacleId : null,
+            afterMm: hit && "enterMm" in hit ? hit.enterMm : null, unresolvedCount: step.unresolved.length,
+          };
+        }),
+      });
+    }
+  },
+});
+```
+
 ## Check a forklift, a door and a truck in the Showcase
 
 On Showcase sheet G-451, a forklift drives ahead under a rail, a door swings into a column and a truck turns left beside pallets. Reports a confirmed contact and how far each move is proven clear. Earlier obstacles may be unresolved. Changes nothing.
@@ -19223,8 +19285,8 @@ export default defineScript({
       values: { "architecture.thermal_transmittance": 1.8, "architecture.shgc": 0.27 },
     });
     building.door(ctx, { wall: storefront, along: mm(1500), width: mm(1000), height: mm(2100), mark: "SF-3" });
-    // Nothing stands in this one yet, 1200 mm square.
-    const hole = building.wallOpening(ctx, { wall: walls.element(1), along: mm(7500), width: mm(1200), height: mm(1200), sill: mm(900) });
+    // Nothing stands in this one yet, 1200 mm diameter.
+    const hole = building.wallOpening(ctx, { wall: walls.element(1), along: mm(7500), diameter: mm(1200), sill: mm(900) });
     const shop = building.spaceInWalls(ctx, { level, inside: at(4500, 3000), number: "SF-101", name: "Shop" });
 
     const room = building.spaceBoundaries(ctx, shop);
@@ -20643,7 +20705,7 @@ Run it: `npm run example -- asset-generation`, or paste it to an assistant conne
 ```ts
 /**
  * One explicit design-basis generator, exercised on two unrelated layouts.
- * Slots, grades, member sections, floor and roof outlines are declared inputs, not guesses. These
+ * Slots, grades, member sections, floor and roof outlines and roof planes are declared inputs, not guesses. These
  * synthetic models are coordination candidates, not engineering designs.
  * Run: npm run example -- asset-generation
  */
@@ -20693,6 +20755,16 @@ const distribution: Basis = {
     { id: "brace", label: "Graded diagonal", a: { x: "x1", y: "y1", height: 6 }, b: { x: "x2", y: "y2", height: 10 }, section: { width: 0.375, depth: 0.5 }, reference: specified },
   ],
   sections: [{ id: "depot-cut", axis: "y", station: "y1" }],
+  // A gable over the depot as two declared roof planes. The ridge sits on D-Y2, 24 ft from the south eave and 28 ft
+  // from the north one, so the south plane is steeper: 24 × 0.35 = 28 × 0.30 = 8.4 ft, and both meet at the ridge.
+  envelopes: [
+    { id: "depot-roof", label: "Depot gable roof", surface: "multi_plane_cover", underside: 16, thickness: 0.75, reference: specified,
+      outline: [{ x: "x1", y: "y0" }, { x: "x3", y: "y0" }, { x: "x3", y: "y3" }, { x: "x1", y: "y3" }],
+      planes: [
+        { id: "south", outline: [{ x: "x1", y: "y0" }, { x: "x3", y: "y0" }, { x: "x3", y: "y1" }, { x: "x1", y: "y1" }], grade: { axis: "y", toward: "positive", rise: 0.35 } },
+        { id: "north", outline: [{ x: "x1", y: "y1" }, { x: "x3", y: "y1" }, { x: "x3", y: "y3" }, { x: "x1", y: "y3" }], grade: { axis: "y", toward: "negative", rise: 0.3 } },
+      ] },
+  ],
 };
 
 export default defineScript({
@@ -20713,7 +20785,7 @@ export default defineScript({
       const placed = building.placeAssetBasis(ctx, basis, { level, reviewedSha256: proof.sha256 });
       const slope = proof.members[0]?.slope;
       const cuts = proof.sections.flatMap((cut) => cut.envelopeCuts ?? []);
-      if (cuts.length) ctx.report(`${proof.name}: where the section crosses the floor and roof`, cuts);
+      if (cuts.length) ctx.report(`${proof.name}: where the section crosses its floors and roofs`, cuts);
       const covers = placed.envelopes.length ? `, ${placed.envelopes.length} floors and roofs` : "";
       return `${proof.name}: ${proof.grids.length} datum lines, ${placed.placed.length} member bodies${covers}, first axis slope ${slope}, ${proof.provisional.length} provisional`;
     });
@@ -20741,7 +20813,7 @@ export default defineScript({
       documents.place(ctx, sheet, plan, { x: units.mm(370), y: units.mm(310) });
     }
     ctx.note({ publicNote: regenerateOnly ? "Regenerate only the reviewed candidate member. Retain the datum lines, leg and annex." :
-      "Build the declared datum grids, rectangular member candidates, notched floor and shed roof for two synthetic asset bases." });
+      "Build the declared datum grids, rectangular member candidates, notched floor, shed roof and two-plane gable roof for two synthetic asset bases." });
     ctx.label(status.join("; "));
   },
 });
@@ -25518,6 +25590,120 @@ export default defineScript({
 });
 ```
 
+## Compare two revisions of one supplier submittal line by line
+
+Two air handlers and a pump, revision 0 of a submittal and a revision 1 record that supersedes it, and a small synthetic rating catalog. The read finds one line unchanged, one whose new variant now meets its need, a removed line that was not in the selection, an expired datasheet replaced by a valid one, and a certificate not yet valid on the review date.
+
+Run it: `npm run example -- submittal-revisions`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/submittal-revisions.ts`](../../packages/bim-script/examples/submittal-revisions.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Compare two revisions of one supplier submittal: which bill lines were
+ * added, removed or changed, what each change means against the selection
+ * and the catalog ratings, and whether each document is valid on the review
+ * date.
+ *
+ * The script places two air handlers of one type and a pump, and logs
+ * revision 0 of a submittal offered for the air handlers. Its bill names
+ * AHU-2 as the compact variant, whose rating was not tested at the -7 °C
+ * design condition, and a pump nobody selected. Revision 1 is a new record
+ * that supersedes revision 0: AHU-2 is now the standard variant and the pump
+ * line is gone. Its datasheet has a new validity date, and a test
+ * certificate only becomes valid after the review date.
+ *
+ * documents.compareSubmittalRevisions reads both bills against the same
+ * selection and catalog: line 1 is unchanged, line 2 changed its variant and
+ * now meets its need, and removing line 3 clears a line that was not in the
+ * selection. Revision 0's datasheet had expired by the review date; revision
+ * 1's is valid, and the certificate is not valid yet. It reads only and never
+ * sets a review state. Sheet M-157 shows the same read for SUB-26-01 in the
+ * data hall.
+ *
+ * Products, variants, ratings, dates and the catalog are illustrative only.
+ *
+ * Run: npm run example -- submittal-revisions
+ */
+import { building, defineScript, documents, equipment, parts, units, type ComponentCatalog, type ComponentRatingQuery } from "@permitzip/bim-script";
+
+// Clear of anything else in the model.
+const at = (x: number, y: number) => ({ x: units.mm(790_000 + x), y: units.mm(670_000 + y) });
+const source = { id: "synthetic-datasheet", revision: "01", digest: "sha384:" + "2".repeat(96) };
+const installation = { environment: "exterior", orientation: "horizontal", mounting: "freestanding" } as const;
+const design: ComponentRatingQuery["conditions"] = { mode: "heating", ambient: { value: -7, unit: "degC" }, inletTemperature: null, pressure: null, installation };
+const catalog: ComponentCatalog = { format: "mutiny-component-catalog/v1", id: "synthetic-air-handlers", revision: "01", variants: [
+  { id: "ahu-standard", componentId: "example-ahu", modelVariant: "standard", family: "air_treatment", ratings: [
+    { id: "standard-heating", source: { ...source, sourceLine: "Table 2!4" }, metric: "heating_output", basis: "test", conditions: design,
+      range: { unit: "kW", minimum: 24, typical: 25, maximum: 26 } },
+  ] },
+  { id: "ahu-compact", componentId: "example-ahu", modelVariant: "compact", family: "air_treatment", ratings: [
+    { id: "compact-heating", source: { ...source, sourceLine: "Table 3!4" }, metric: "heating_output", basis: "test",
+      conditions: { ...design, ambient: { value: 2, unit: "degC" } }, range: { unit: "kW", minimum: 21, typical: 22, maximum: 23 },
+      testedExtent: { ambient: { lower: { value: -2, unit: "degC" }, upper: { value: 7, unit: "degC" } } } },
+  ] },
+] };
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: { publicNote: "Worked example: two revisions of one supplier submittal compared line by line." },
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const box = (name: string, type: string) => {
+      const p = parts.part(name, { category: "mechanical_equipment", type });
+      p.box({ length: units.mm(1800), width: units.mm(900), height: units.mm(1200) });
+      return p.build();
+    };
+    const ahuType = ctx.id("example-air-handler");
+    const pumpType = ctx.id("example-pump");
+    ctx.edit({ type: "save_part_types", types: [
+      { typeId: ahuType, definition: box("Air handler", "Packaged, illustrative") },
+      { typeId: pumpType, definition: box("Circulating pump", "Inline, illustrative") },
+    ] });
+    const ahu1 = equipment.place(ctx, { level, type: ahuType, at: at(0, 0), mark: "AHU-1" });
+    const ahu2 = equipment.place(ctx, { level, type: ahuType, at: at(4000, 0), mark: "AHU-2" });
+    equipment.place(ctx, { level, type: pumpType, at: at(8000, 0), mark: "P-1" });
+
+    const items = [{ id: "ahu", label: "Air handlers AHU-1 and AHU-2" }];
+    const rev0 = documents.addSubmittal(ctx, { id: ctx.id("sub-23-75-r0"), title: "SUB 23-75 Air handlers", revision: "0", elementIds: [ahu1.id, ahu2.id], items });
+    const rev1 = documents.addSubmittal(ctx, { id: ctx.id("sub-23-75-r1"), title: "SUB 23-75 Air handlers", revision: "1", elementIds: [ahu1.id, ahu2.id], items });
+    documents.linkRecords(ctx, rev1, { target: { kind: "submittal", id: rev0 }, relation: "supersedes", note: "Revision 1 of SUB 23-75" });
+
+    const need = { metric: "heating_output", atLeast: { value: 22, unit: "kW" } } as const;
+    const delta = documents.compareSubmittalRevisions(ctx, {
+      reviewDate: "2027-02-01",
+      previous: {
+        submittalId: rev0,
+        lines: [
+          { id: "1", partIds: [ahu1.id], typeId: ahuType, variantId: "ahu-standard", quantity: 1, need },
+          { id: "2", partIds: [ahu2.id], typeId: ahuType, variantId: "ahu-compact", quantity: 1, need },
+          { id: "3", typeId: pumpType, quantity: 1 },
+        ],
+        documents: [{ id: "datasheet", label: "Air handler datasheet", validUntil: "2026-12-31" }],
+      },
+      current: {
+        submittalId: rev1,
+        lines: [
+          { id: "1", partIds: [ahu1.id], typeId: ahuType, variantId: "ahu-standard", quantity: 1, need },
+          { id: "2", partIds: [ahu2.id], typeId: ahuType, variantId: "ahu-standard", quantity: 1, need },
+        ],
+        documents: [
+          { id: "datasheet", label: "Air handler datasheet", validUntil: "2027-06-30" },
+          { id: "certificate", label: "Low-temperature test certificate", validFrom: "2027-03-01" },
+        ],
+      },
+      catalog: { catalog, digest: documents.componentCatalogDigest(catalog) },
+      condition: design,
+    });
+    ctx.report("Revisions", { previous: delta.previous.revision, current: delta.current.revision, link: delta.link });
+    ctx.report("Changes", delta.totals);
+    ctx.report("Lines", delta.lines.map((l) => ({ line: l.id, label: l.label, change: l.change, effect: l.effect, meaning: l.meaning })));
+    ctx.report("Documents on the review date", delta.documents.map((d) => ({ id: d.id, change: d.change, previous: d.previous?.atReviewDate ?? null, current: d.current?.atReviewDate ?? null })));
+  },
+});
+```
+
 ## Name fire compartments and check their walls
 
 Three sample rooms in two named fire compartments, a report of their walls and doors against hours you give, before and after a door is rated, and a live block that lists them on a new sheet.
@@ -26022,6 +26208,85 @@ export default defineScript({
         return { line: `${line.category} / ${line.line}`, status: line.status, findings: findings.filter((f) => rows.includes(f.sourceLine)).map((f) => f.kind) };
       }),
       arithmetic: { status: result.reportChecks.status, budget: result.reportChecks.budget.status, estimate: result.reportChecks.estimate.counts },
+    });
+  },
+});
+```
+
+## Check a change order quote against your own pricing
+
+Prices a change order's shared quantity lines with the owner's own book (cost.priceDelta), turns them into a report with cost.fromPricedDelta, and reconciles it with the contractor's quote with checkReport on: each line's standing beside the quote's own arithmetic (a transposed quantity × rate, a credit not marked as a deduction), and the lines the owner's book can't price, named. Reports only.
+
+Run it: `npm run example -- change-order-quote-check`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/change-order-quote-check.ts`](../../packages/bim-script/examples/change-order-quote-check.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Check a contractor's priced change order quote against the owner's own pricing of the same change order lines.
+// The owner prices the shared quantity lines with cost.priceDelta, turns them into a report with cost.fromPricedDelta,
+// and reconciles it with the quote with checkReport on. Synthetic books and quote; nothing is stored in the model.
+// npm run example -- change-order-quote-check
+import { cost, defineScript, type CostReport, type CostSourceDef } from "@permitzip/bim-script";
+
+const usd = (minor: number) => ({ minor, currency: "USD" });
+const code = (c: string) => ({ group: `code:firm:csi_2018:${c}`, classification: { system: "firm:csi_2018", code: c } });
+
+// The change order's shared lines: quantities only. The last one takes cable tray off, so it is a credit.
+const deltas = [
+  { ...code("26 25 00"), measure: "qto.length", unit: "ft", delta: 184, label: "+184 ft of 26 25 00 (2N overhead busway)" },
+  { ...code("23 64 26"), measure: "qto.count", unit: "ea", delta: 2, label: "+2 ea of 23 64 26 (300 kW CRAH units)" },
+  { ...code("23 21 13"), measure: "qto.length", unit: "ft", delta: 140, label: "+140 ft of 23 21 13 (CHW header piping)" },
+  { ...code("26 05 36"), measure: "qto.length", unit: "ft", delta: -60, label: "-60 ft of 26 05 36 (cable tray taken off)" },
+];
+
+// The owner's own synthetic book. It has no rate for the CHW piping.
+const ownerBook: CostSourceDef = {
+  id: "owner-estimate", party: { kind: "owner", id: "owner-1", label: "Campus Owner" }, basis: "estimate", currency: "USD",
+  effectiveDate: "2026-12-01", visibility: { kind: "party_only" },
+  rates: () => ([["26 25 00", "qto.length", "ft", 40_500], ["23 64 26", "qto.count", "ea", 6_650_000], ["26 05 36", "qto.length", "ft", 9_000]] as const)
+    .map(([c, measure, per, minor]) => ({ classification: { system: "firm:csi_2018", code: c }, measure, per, unitRate: usd(minor),
+      provenance: { ownedBy: { party: "owner-1" }, source: "owner-estimate", date: "2026-12-01" } })),
+};
+
+const scope = { projectId: "sample-campus", scopeId: "pco-001", basis: "direct-costs-before-tax", currency: "USD" };
+// The contractor's quote for the same change order, as structured lines.
+const quote: CostReport = { id: "pco-001-quote", revision: "A", kind: "detail_estimate", scope, lines: [
+  // Two digits transposed: 184 ft at $405.00 is $74,520.00, not $75,420.00.
+  { category: "26 Electrical", line: "busway", sourceLine: "Quote!A4:F4", quantity: 184, unit: "ft", unitRate: usd(40_500), amount: usd(7_542_000) },
+  { category: "23 HVAC", line: "crah-units", sourceLine: "Quote!A5:F5", quantity: 2, unit: "ea", unitRate: usd(6_650_000), amount: usd(13_300_000) },
+  { category: "23 HVAC", line: "chw-piping", sourceLine: "Quote!A6:F6", quantity: 140, unit: "ft", unitRate: usd(19_200), amount: usd(2_688_000) },
+  // A credit nobody marked as a deduction.
+  { category: "26 Electrical", line: "cable-tray-credit", sourceLine: "Quote!A7:F7", quantity: -60, unit: "ft", unitRate: usd(9_000), amount: usd(-540_000) },
+] };
+// Pinned from the retained copy of the quote, not from this run.
+const quoteDigest = "sha256:38cc930f037fa2701579e3a4d0c4ee9ae2789cc9f3ce510b48d79b5c8b96aaf1";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const priced = cost.priceDelta(ctx, deltas, ownerBook.id, "owner-1", { sources: [ownerBook] });
+    // Key the owner's lines as the quote's, so the two line up.
+    const owner = cost.fromPricedDelta(priced, { id: "pco-001-owner", revision: "1", kind: "approved_budget", scope, lineMap: {
+      [deltas[0]!.label]: { category: "26 Electrical", line: "busway" },
+      [deltas[1]!.label]: { category: "23 HVAC", line: "crah-units" },
+      [deltas[2]!.label]: { category: "23 HVAC", line: "chw-piping" },
+      [deltas[3]!.label]: { category: "26 Electrical", line: "cable-tray-credit" },
+    } });
+    const result = cost.reconcile(owner, { report: quote, digest: quoteDigest }, { roundingTolerance: usd(100), checkReport: true });
+    // With checkReport the result carries each report's arithmetic in reportChecks.
+    if (!("reportChecks" in result)) throw new Error("Pass checkReport to cost.reconcile to check the quote's arithmetic.");
+    const findings = result.reportChecks.estimate.findings;
+    ctx.report("Change order quote, checked", {
+      // Each line's standing beside the quote's own arithmetic on its rows.
+      lines: result.lines.map((line) => {
+        const rows = line.estimate?.rows.map((row) => row.sourceLine) ?? [];
+        return { line: `${line.category} / ${line.line}`, status: line.status, findings: findings.filter((f) => rows.includes(f.sourceLine)).map((f) => f.kind) };
+      }),
+      // The owner's pricing adds up and its credit is a marked deduction; a line its book can't price is named, never $0.
+      ownerArithmetic: result.reportChecks.budget.status,
+      ownerNotPriced: owner.notPriced.map((l) => `${l.label} (${l.reason})`),
+      quoteArithmetic: result.reportChecks.estimate.counts,
     });
   },
 });
@@ -30363,6 +30628,76 @@ export default defineScript({
 });
 ```
 
+## Leave a blank mark blank instead of printing the type mark
+
+Two unit heaters of one type marked UH: one is UH-1, the other has no mark of its own. One plan sets typeMarkFallback: false and prints only UH-1. A second plan keeps the default and prints UH on the unmarked heater.
+
+Run it: `npm run example -- leave-blank-marks`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/leave-blank-marks.ts`](../../packages/bim-script/examples/leave-blank-marks.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Leave a blank mark blank.
+ *
+ * A part with no mark of its own prints its type's mark on a plan. Where a
+ * blank mark is meant to be blank, set `typeMarkFallback: false` on the view:
+ *
+ * - a part's own mark still prints;
+ * - a tag somebody placed still prints what it says;
+ * - other views keep printing the type mark.
+ *
+ * `typeMarkFallback: true` puts it back. A view template that locks
+ * `annotations` can carry it.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- leave-blank-marks`.
+ */
+import { building, defineScript, documents, equipment, units } from "@permitzip/bim-script";
+
+const { ft } = units;
+// Clear of the building in the Showcase demo.
+const at = (x: number, y: number) => ({ x: ft(1800 + x), y: ft(1600 + y) });
+const crop = { from: at(-6, -4), to: at(20, 16) };
+const TYPE = "example.unit-heater";
+const BODY: [number, number][] = [[-300, -250], [300, -250], [300, 250], [-300, 250]];
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Print no mark on the heater whose own mark is blank." },
+  reads: { levels: true, kinds: ["part_type"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    ctx.edit({
+      type: "save_part_types",
+      label: "A unit heater whose type mark is UH",
+      types: [{
+        typeId: TYPE,
+        definition: {
+          familyName: "Unit heater", typeName: "Example, 600 x 500", category: "mechanical_equipment", typeMark: "UH",
+          typeParams: [], typeValues: {}, instanceParams: [], connectors: [],
+          geometry: [{ kind: "extrusion", profile: BODY, z: 0, height: 500 }],
+          symbol: [{ kind: "polyline", points: BODY, closed: true }],
+          tagFields: ["mark"],
+          source: { kind: "script", key: "leave-blank-marks" },
+        },
+      }],
+    });
+    equipment.place(ctx, { level, type: TYPE, at: at(3, 5), height: ft(8), mark: "UH-1" });
+    equipment.place(ctx, { level, type: TYPE, at: at(11, 5), height: ft(8), mark: "" });
+
+    const own = documents.planView(ctx, { level, name: "Level 1 - Own marks only", scale: 48, typeMarkFallback: false, crop });
+    const usual = documents.planView(ctx, { level, name: "Level 1 - Type marks", scale: 48, crop });
+
+    const sheet = documents.sheet(ctx, { number: "M-901", name: "Blank marks" });
+    documents.place(ctx, sheet, own, { x: units.mm(200), y: units.mm(200) });
+    documents.place(ctx, sheet, usual, { x: units.mm(500), y: units.mm(200) });
+
+    ctx.label("One plan leaves the unmarked heater blank; the other prints its type mark, UH");
+  },
+});
+```
+
 ## Tags clear of a panel's working space; no framing sizes on MEP plans
 
 Models an electrical room under two W16x26 beams with a panel on its north wall (its NEC 110.26 working space drawn in front). documents.autoTag tags the panel on a 1/8" power plan with leaders always: the tag keeps off the working space's name and the plan's other words, moving off on its leader. A mechanical plan of the room draws the beams halftone without their sizes; the framing plan prints them. Puts the three plans on sheet E-901.
@@ -30527,6 +30862,45 @@ export default defineScript({
     documents.place(ctx, sheet, plan, { x: units.mm(300), y: units.mm(280) });
 
     ctx.label(`${done.tagged} piece marks on the Level 2 framing plan (${samePiece} elements share a tagged piece)`);
+  },
+});
+```
+
+## Set project wire defaults and review branch circuits
+
+Keep the project copper sizes, set a 2.5% voltage drop target and check a wired branch and an unwired spare before committing.
+
+Run it: `npm run example -- branch-wire-settings`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/branch-wire-settings.ts`](../../packages/bim-script/examples/branch-wire-settings.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, electrical, equipment, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Compare a connected branch and an unwired spare under the project copper defaults." },
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const defaults = electrical.branchWireSettings(ctx);
+    // A new project starts at #14, #12 and #10 copper for 15, 20 and 30 A respectively.
+    electrical.setBranchWireSettings(ctx, { ...defaults, dropPct: 2.5 }, {
+      decidedBy: "Example team", decidedAt: "2026-01-01T00:00:00Z",
+      reasoning: "Limit branch voltage drop to 2.5% to leave room for feeder drop.",
+    });
+    const level = building.level(ctx, { name: "Annex", elevation: units.ft(0) });
+    const at = (x: number) => ({ x: units.ft(x), y: units.ft(0) });
+    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@3", at: at(2), mark: "LP" });
+    const outlet = equipment.place(ctx, { level, type: "builtin:duplex-receptacle@1", at: at(50) });
+    // Omit conductors to follow the project defaults. An unwired spare stays blank.
+    ctx.edit({ type: "create_service_link", linkId: ctx.id("branch"), sourceId: panel.id, positions: [1],
+      members: [{ elementId: outlet.id, connector: "power" }], electrical: { ratingA: 15, lengthFt: 60 } });
+    ctx.edit({ type: "create_service_link", linkId: ctx.id("spare"), sourceId: panel.id, positions: [3],
+      members: [], electrical: { ratingA: 20 } });
+    ctx.report("Project wire defaults", electrical.branchWireSettings(ctx));
+    // Check oversized wires and confirm voltage drop against the actual route and load before committing.
+    ctx.report("Branch wire review", electrical.reviewBranchWires(ctx));
+    ctx.label("Set project wire defaults and review branches");
   },
 });
 ```
@@ -36828,6 +37202,96 @@ export default defineScript({
 });
 ```
 
+## Re-grade a sewer to a revised utility survey
+
+Lays an 8" sanitary pipe and links two DXF survey revisions; the second re-shoots it 40 mm lower downstream, drawn the other way. civil.regradeToCadSurvey holds the upstream end, which still matches, and grades the pipe with routes.slope so its downstream invert lands on the survey; plan position is kept. Reviews the pipe against the survey before and after.
+
+Run it: `npm run example -- cad-survey-regrade`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/cad-survey-regrade.ts`](../../packages/bim-script/examples/cad-survey-regrade.ts).
+
+```ts
+/**
+ * Re-grade a saved sewer to a revised utility survey: two linked DXF revisions of one sanitary
+ * line, the second re-shot 40 mm lower at the downstream manhole. The review shows the change;
+ * civil.regradeToCadSurvey then holds the upstream end, which still matches, and grades the pipe
+ * with routes.slope so its downstream invert lands on the survey. Plan position is kept. Preview
+ * it, then apply. All geometry is synthetic.
+ *
+ * Run: npm run example -- cad-survey-regrade
+ */
+import { building, civil, defineScript, documents, routes, units } from "@permitzip/bim-script";
+
+const m = units.m;
+// LandXML points are northing, easting, elevation: ground rising gently to the east.
+const TIN = `<LandXML version="1.2"><Units><Metric linearUnit="meter"/></Units><Surfaces>
+  <Surface name="Regrade Ground"><Definition surfType="TIN"><Pnts>
+    <P id="1">0 0 5.0</P><P id="2">3 0 5.0</P><P id="3">3 12 5.3</P><P id="4">0 12 5.3</P>
+  </Pnts><Faces><F>1 2 3</F><F>1 3 4</F></Faces></Definition></Surface>
+</Surfaces></LandXML>`;
+
+/** One survey revision as a DXF reader stores it: metres, heights kept on 3D lines (x1, y1, z1, x2, y2, z2, layer). */
+function survey(line: readonly [number, number, number, number, number, number, number]) {
+  return {
+    cadUnit: "m" as const,
+    layers: [{ name: "SAN-1", color: "#16a34a" }],
+    segments: [],
+    segments3d: [line],
+    bounds: { minX: 1, minY: 1, maxX: 11, maxY: 1.02, minZ: 3.1, maxZ: 3.4 },
+  };
+}
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "civil.grading_surface", "drawing_underlay"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Re-grade the sewer to the revised survey");
+    ctx.note({ publicNote: "Grade the saved sewer to its line in the revised survey, holding the end that still matches. Preview it, then apply." });
+    const level = building.level(ctx, { name: "Regrade datum", elevation: m(0) });
+    civil.importLandXml(ctx, { landXml: TIN, level, roles: { "Regrade Ground": "existing" } });
+    const run = routes.along(ctx, {
+      level, domain: "pipe", size: routes.pipe(units.in(8), "pvc"),
+      system: { id: "regrade-sanitary", kind: "sanitary", name: "Sanitary" },
+      height: m(3.5), slope: { rise: m(0.02), per: m(1) }, flow: "with_points",
+      points: [{ x: m(1), y: m(1) }, { x: m(11), y: m(1) }],
+    });
+    const pipe = run.segment(1);
+
+    // Revision A matches the saved pipe. Revision B is drawn from the downstream end, 40 mm lower there and 20 mm north.
+    const before = documents.linkCad(ctx, {
+      id: "cad-regrade-rev-a", name: "regrade-survey-rev-a.dxf", format: "dxf", cadUnit: "m",
+      host: { kind: "level", level }, vectors: survey([1, 1, 3.39, 11, 1, 3.19, 0]),
+    });
+    const after = documents.linkCad(ctx, {
+      id: "cad-regrade-rev-b", name: "regrade-survey-rev-b.dxf", format: "dxf", cadUnit: "m",
+      host: { kind: "level", level }, vectors: survey([11, 1.02, 3.15, 1, 1, 3.39, 0]),
+    });
+    const binding = { segment: pipe, layer: "SAN-1", z: "invert" } as const;
+    const review = () => {
+      const row = civil.reviewCadUtilityRevision(ctx, { before, after, surface: "gs-regrade-ground", unit: "m", bindings: [binding] }).rows[0];
+      if (row?.state !== "read" || row.after.state !== "read") throw new Error("The sewer's line in revision B was not read.");
+      return { saved: row.saved, survey: row.after };
+    };
+    const was = review();
+
+    // One pipe: hold the end that matches the survey, grade the other end to it.
+    const regrade = civil.regradeToCadSurvey(ctx, { ...binding, drawing: after, unit: "m" });
+    const now = review();
+    ctx.report("Sewer re-graded to survey revision B", {
+      pipe,
+      hold: regrade.state === "regrade" ? regrade.hold : null,
+      graded: regrade.graded,
+      savedInvertsMm: was.saved.invertsMm,
+      surveyInvertsMm: regrade.surveyInvertsMm,
+      shiftFromSurveyBeforeMm: was.survey.invertShiftMm,
+      shiftFromSurveyAfterMm: now.survey.invertShiftMm,
+      savedSlope: was.saved.slope,
+      gradedSlope: now.saved.slope,
+      message: regrade.message,
+    });
+  },
+});
+```
+
 ## Check terrain against an exterior wall
 
 Checks a 50 mm setback in the terrain along one stretch of wall and a 150 mm dip below a sloping design line along another.
@@ -40985,7 +41449,7 @@ export default defineScript({
     const prescriptive = structural.steelPrescriptive({ stories: 1, storyHeightFt: 9.1, studLengthFt: WALL / 12, meanRoofHeightFt: 12, wind: { mph: 115, exposure: "B" }, seismicCategory: "B" });
     ctx.report("4. Choices", {
       walls: walls.map((w) => `${w.name}: ${w.verdict}${w.weightLb ? `, ${Math.round(w.weightLb)} lb` : ""}${w.reasons[0] ? `, ${w.reasons[0]}` : ""}`),
-      strapWall: { passes: strap.passes, holdDownLb: Math.round(strap.upliftLb), stillNeeds: strap.external.length }, prescriptive: prescriptive.verdict, sections: sections.map((s) => `${s.designation}: ${s.verdict}, ${s.reason}`), screws: { shear: `${Math.round(screws.demand ?? 0)} of ${Math.round(screws.capacity ?? 0)} lb`, joint: screws.passes } });
+      strapWall: { edition: strap.edition, passes: strap.passes, compare: strap.checks.flatMap((c) => (c.caution ? [`${c.label}: ${c.caution}`] : [])), holdDownLb: Math.round(strap.upliftLb), stillNeeds: strap.external.length }, prescriptive: prescriptive.verdict, sections: sections.map((s) => `${s.designation}: ${s.verdict}, ${s.reason}`), screws: { shear: `${Math.round(screws.demand ?? 0)} of ${Math.round(screws.capacity ?? 0)} lb`, joint: screws.passes } });
 
     // 5. The checks pass, and the wall is still open: the connections, anchorage and the rest are worked out elsewhere, so say where.
     const open = structural.steelWallOf(ctx, framing).unresolved;
@@ -57279,7 +57743,7 @@ export default defineScript({
 
 ## Compare local tracer concentrations on a floor plan
 
-Plot a synthetic masked grid as percentages of one reference concentration. Identify the source and time after release. Refresh the plan on M-793.
+Play synthetic masked tracer snapshots as percentages of one reference concentration. Identify the source and time after release. Refresh the plan on M-793.
 
 Run it: `npm run example -- tracer-slice`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/tracer-slice.ts`](../../packages/bim-script/examples/tracer-slice.ts).
 
@@ -57314,7 +57778,14 @@ export default defineScript({
     const sheet = documents.sheet(ctx, { number: "M-793", name: "Air tracer sample only" });
     documents.place(ctx, sheet, plan, { x: units.mm(230), y: units.mm(230) });
     // A later run needs only this update with its own provenance and cell values.
-    thermal.setTracerSlice(ctx, plan, { ...basis, replacesRunId: "sample-A", runId: "sample-B", ranAt: "2026-01-02T00:00:00Z", rows: samples(0.12) });
+    // Only test data. For a real run, import solved grids with their own timestamps.
+    const rows = samples(0.12);
+    thermal.setTracerSlice(ctx, plan, { ...basis, replacesRunId: "sample-A", runId: "sample-B", ranAt: "2026-01-02T00:00:00Z", rows,
+      playback: { stopSeconds: 300, outlets: [{ label: "Demo vent", removedFractions: [0, 0.2, 0.6, 0.88] }], frames: [
+        { seconds: 0, rows: samples(0) }, { seconds: 300, rows: samples(1.1) },
+        { seconds: 600, rows: samples(0.4) }, { seconds: 900, rows },
+      ] },
+    });
     ctx.report("Synthetic tracer field", { spaceId, plan, sheet, runId: "sample-B" });
     ctx.label("Refresh synthetic tracer overlay on M-793");
   },

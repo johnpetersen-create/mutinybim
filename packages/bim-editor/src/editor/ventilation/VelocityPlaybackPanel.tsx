@@ -1,6 +1,7 @@
 'use client'
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useSampleClock } from '../use-sample-clock'
 import { elementsOfKind, fineLengthText, isLiveElement, unitSystemOf, type ModelState } from '@permitzip/bim-kernel'
 import { readVelocityPlayback, velocityGlyphs, type VelocityPlayback } from '@permitzip/bim-pack-thermal'
 import type { VectorSymbol } from '@permitzip/bim-viewer-3d'
@@ -62,20 +63,13 @@ export function VelocityPlaybackPanel({ model, initialPlanId, ...viewer }: Playb
 
 function Player({ series, model, vectorViewer, onOpenModel3d }: PlaybackProps & { series: VelocityPlayback }) {
   const { frames, grid, solver, runId, ranAt } = series
-  const [index, setIndex] = useState(0)
+  const { index, frame, last, rate, setRate, playing, setPlaying, seek } = useSampleClock(frames, 1)
   const [layer, setLayer] = useState(series.printLayer)
-  const [playing, setPlaying] = useState(false)
-  const [rate, setRate] = useState(1)
-  const [probe, setProbe] = useState(0)
-  // Keep the elapsed simulation time through pause and speed changes. A seek
-  // gets a new clock so the old timer cleanup cannot move the new position.
-  const clock = useRef({ elapsedMs: 0 })
-  const seek = (position: number) => {
-    clock.current = { elapsedMs: 0 }
-    setIndex(position)
-  }
-  const last = frames.length - 1
-  const frame = frames[index]
+  const stride = grid.nx * grid.ny
+  const firstAvailable = () => Math.max(0, frames[index]?.vectors
+    .slice(layer * stride, (layer + 1) * stride).findIndex(v => v !== null) ?? -1)
+  // Pick a readable starting cell, then keep that location even as masks change.
+  const [probe, setProbe] = useState(firstAvailable)
   const symbols = useMemo(() => velocityGlyphs(series, index, layer), [series, index, layer])
   const [show3d, setShow3d] = useState(false)
   const [sliceOnly, setSliceOnly] = useState(false)
@@ -96,29 +90,20 @@ function Player({ series, model, vectorViewer, onOpenModel3d }: PlaybackProps & 
     })
     visible.setVectorField(field)
   }, [visible, grid, index, layer, sliceOnly, series, symbols])
-  useEffect(() => {
-    const next = frames[index + 1]
-    if (!playing || !frame || !next) return
-    const interval = clock.current
-    const start = performance.now()
-    const remainingMs = (next.seconds - frame.seconds) * 1000 - interval.elapsedMs
-    const timer = window.setTimeout(() => {
-      if (clock.current !== interval) return
-      seek(index + 1)
-      if (index + 1 === last) setPlaying(false)
-    }, Math.max(0, Math.ceil(remainingMs / rate)))
-    return () => {
-      window.clearTimeout(timer)
-      interval.elapsedMs += (performance.now() - start) * rate
-    }
-  }, [playing, index, frame, frames, last, rate])
   if (!frame) return null
   const units = unitSystemOf(model)
   const z = (i: number) => fineLengthText(grid.zMm[i] ?? 0, units)
   const { x0Mm, y0Mm, dxMm, dyMm, nx, ny } = grid
   const width = dxMm * nx, height = dyMm * ny
   const x = x0Mm + (probe % nx) * dxMm, y = y0Mm + Math.floor(probe / nx) * dyMm
-  const v = frame.vectors[layer * nx * ny + probe]
+  const cell = layer * stride + probe
+  const v = frame.vectors[cell]
+  const previous = frames[index - 1]
+  const before = previous?.vectors[cell]
+  const speed = v ? Math.hypot(...v) : null
+  const change = speed !== null && before ? speed - Math.hypot(...before) : null
+  const next = frames[index + 1]
+  const step = next ? next.seconds - frame.seconds : null
   const room = model.elements[series.spaceId]
   return <>
     <p className="break-words">{room?.kind === 'space' ? room.name : series.spaceId} · {solver} · {runId} · {ranAt.slice(0, 10)}</p>
@@ -158,14 +143,26 @@ function Player({ series, model, vectorViewer, onOpenModel3d }: PlaybackProps & 
     </div>
     <div className="tabular-nums">
       Time {frame.seconds} s · Frame {index + 1} / {frames.length}
+      <p>{step === null ? 'Final sample' :
+        `Next step · ${Number(step.toPrecision(6))} s simulated · ${Number((step / rate).toPrecision(3))} s at ${rate}×`}</p>
     </div>
     <Input type="range" min={0} max={last} step={1} value={index} aria-label="Velocity frame" aria-valuetext={`${frame.seconds} seconds`}
       onChange={event => { setPlaying(false); seek(Number(event.target.value)) }} />
+    <p>Arrows stay at fixed points. Read speed at the probe.</p>
     <label>Probe · X {fineLengthText(x, units)}, Y {fineLengthText(y, units)}
       <Input type="range" min={0} max={nx * ny - 1} step={1} value={probe} aria-label="Probe cell"
         onChange={event => setProbe(Number(event.target.value))} />
     </label>
-    <p className="tabular-nums">{v ? `XYZ (${v.map(c => c.toPrecision(3)).join(', ')}) m/s · Speed ${Math.hypot(...v).toPrecision(3)} m/s` : 'Masked cell'}</p>
+    {v && speed !== null ? <div className="tabular-nums">
+      <p>Speed {speed.toPrecision(3)} m/s</p>
+      {previous && <p>{change === null ? 'Previous sample masked' :
+        `Speed change ${change > 0 ? '+' : ''}${change === 0 ? '0' : change.toPrecision(3)} m/s since ${previous.seconds} s`}</p>}
+      <p className="text-muted-foreground">XYZ ({v.map(c => c.toPrecision(3)).join(', ')}) m/s</p>
+    </div> : <>
+      <p>Masked cell</p>
+      {symbols.length > 0 && <Button type="button" size="sm" variant="outline" className="h-auto whitespace-normal"
+        onClick={() => setProbe(firstAvailable())}>Select available probe</Button>}
+    </>}
     <p className="text-muted-foreground">Printed at {frames[series.printFrame]?.seconds} s, Z = {z(series.printLayer)}. Playback leaves the sheet unchanged.</p>
   </>
 }

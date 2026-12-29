@@ -17,6 +17,7 @@ export {
   type GraphStats,
   type SourceBinding,
 } from "./engine";
+export { determinationSlot } from "./auxiliary";
 export { anchorKeyOf, type AnchorRef as RequirementAnchorRef } from "./inputs";
 export { anchorKindTable, BUILTIN_ANCHOR_KIND_ROWS, GRAPH_ANCHOR_POINT, GRAPH_OWN_ANCHOR_KINDS, type AnchorKindTable, type GraphAnchorKindRow } from "./anchors";
 export {

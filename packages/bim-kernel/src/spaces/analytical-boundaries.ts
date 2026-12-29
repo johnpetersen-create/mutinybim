@@ -9,7 +9,7 @@ import { ceilingsOnLevel } from "../ceilings/ceiling-index";
 import { ceilingForm, ceilingSlope, isOpenToStructure } from "../ceilings/read";
 import type { Ceiling } from "../ceilings/types";
 import { distanceToOutline } from "../geometry";
-import { hostLineOf, OPENING_SILL_KEY } from "../hosting/rows";
+import { hostLineOf, OPENING_SILL_KEY, openingBore } from "../hosting/rows";
 import { hostVoidsOf } from "../hosting/voids";
 import { GLAZING_CATEGORY, MATERIAL_ID_KEY } from "../materials/contract";
 import { layerSetIn, materialLayerSetCatalogue, materialIn } from "../materials/registry";
@@ -201,7 +201,38 @@ export type SurfaceAdjacency =
   | { readonly kind: "surface"; readonly adjacentSpaceId: ElementId }
   | { readonly kind: "air_boundary"; readonly adjacentSpaceId?: ElementId };
 
+interface BoreBand {
+  readonly centerMm: number;
+  readonly radiusMm: number;
+  /** Heights of a storefront part relative to the bore centre. */
+  readonly bottomMm: number;
+  readonly topMm: number;
+}
+
+/** Area of a bore between wall stations, clipped to the part's sill and head. */
+function boreStripM2(bore: BoreBand, lo: number, hi: number): number {
+  const { centerMm, radiusMm: r } = bore;
+  const primitive = (x: number) => {
+    const t = Math.max(-1, Math.min(1, (x - centerMm) / r));
+    return (Math.asin(t) + t * Math.sqrt(1 - t * t)) * r * r / 2;
+  };
+  const halfStrip = primitive(hi) - primitive(lo);
+  // Signed area from the diameter to y. Between the ends of the chord at
+  // height y, replace the curved part of the half strip by a rectangle.
+  const toHeight = (y: number) => {
+    const h = Math.abs(y);
+    if (h >= r) return Math.sign(y) * halfStrip;
+    const chord = Math.sqrt(r * r - h * h);
+    const a = Math.max(lo, centerMm - chord);
+    const b = Math.min(hi, centerMm + chord);
+    return Math.sign(y) * (a < b ? halfStrip - (primitive(b) - primitive(a)) + h * (b - a) : halfStrip);
+  };
+  return (toHeight(bore.topMm) - toHeight(bore.bottomMm)) / MM2_PER_M2;
+}
+
 export interface AnalyticalSubSurface {
+  /** For a round wall cut, stations and vertices bound the cut. Area follows its circular profile. */
+  readonly bore?: BoreBand;
   readonly id: string;
   /** The door, window or opening, or the storefront when this is the glass of one set in a plain opening. */
   readonly elementId: ElementId;
@@ -1413,7 +1444,6 @@ function extractSubSurfacesForWallEdge(
     const w = Math.max(0, op.width);
     const h = Math.max(0, op.height);
     if (w <= 0 || h <= 0) continue;
-    const sill = openingSillMm(elements, op);
     const parts = fills.partsOf.get(op.id);
     if (parts) {
       for (const p of parts) {
@@ -1422,6 +1452,13 @@ function extractSubSurfacesForWallEdge(
       seenIds.add(op.id);
       continue;
     }
+    const bore = openingBore(op, elements);
+    if (bore) {
+      const { center, radiusMm: r } = bore;
+      consider(op, op.openingType, "open", center.x - r, center.x + r, center.y - r, 2 * r, 2 * r);
+      continue;
+    }
+    const sill = openingSillMm(elements, op);
     const role: "fill" | "open" = op.openingType === "door" || op.openingType === "window" ? "fill" : "open";
     consider(op, op.openingType, role, op.offset - w / 2, op.offset + w / 2, sill, w, h);
   }
@@ -1480,9 +1517,19 @@ function extractSubSurfacesForWallEdge(
       [p1.x, p1.y, c.zHead],
       [p0.x, p0.y, c.zHead],
     ]);
-    const grossAreaM2 = (c.widthMm * c.heightMm) / MM2_PER_M2;
+    const source = elements[c.inOpeningId ?? c.elementId];
+    const cut = source?.kind === "opening" ? openingBore(source, elements) : undefined;
+    const bore = cut ? {
+      centerMm: tLo + (cut.center.x - c.vLo) * (ux * ex + uy * ey),
+      radiusMm: cut.radiusMm,
+      bottomMm: c.sillMm - cut.center.y,
+      topMm: c.sillMm + c.heightMm - cut.center.y,
+    } : undefined;
+    const grossAreaM2 = bore ? boreStripM2(bore, alongStartMm, alongEndMm) : (c.widthMm * c.heightMm) / MM2_PER_M2;
+    if (bore && grossAreaM2 <= 0) continue;
 
     out.push({
+      ...(bore ? { bore } : {}),
       id: `${hostSurfaceId}:sub:${subSurfaceKey(c)}`,
       elementId: c.elementId,
       hostSurfaceId,
@@ -2741,9 +2788,13 @@ function subdivideWallRun(
       const { x: x1, y: y1 } = point(hi);
       const sill = geometryAt(sub.verticesMm, 0)[2];
       const head = geometryAt(sub.verticesMm, sub.verticesMm.length - 1)[2];
+      const grossAreaM2 = sub.bore && clip ? boreStripM2(sub.bore, lo, hi) : sub.grossAreaM2 * fraction;
+      if (sub.bore && grossAreaM2 <= 0) continue;
       p.openings.push({ ...sub, id: `${id}:sub:${subSurfaceKey(sub)}`, hostSurfaceId: id,
         verticesMm: cleanPoly3([[x0, y0, sill], [x1, y1, sill], [x1, y1, head], [x0, y0, head]]),
-        widthMm: sub.widthMm * fraction, grossAreaM2: sub.grossAreaM2 * fraction,
+        widthMm: sub.widthMm * fraction,
+        grossAreaM2,
+        ...(sub.bore ? { bore: { ...sub.bore, centerMm: sub.bore.centerMm - p.lo } } : {}),
         ...(clip || sub.openingWidthMm !== undefined ? { openingWidthMm: sub.openingWidthMm ?? sub.widthMm } : {}),
         alongStartMm: roundCoord(lo - p.lo), alongEndMm: roundCoord(hi - p.lo),
         withinHostBounds: sub.withinHostBounds && covered && !crowded,
@@ -2961,9 +3012,10 @@ function flatRun(s: AnalyticalSurface): string | undefined {
 }
 
 /** A face explicitly bounded by a wall from a lower level repeats that
- * wall's windows, even when all the originals fit the lower room. */
-function needsWindowStack(elements: Elements, face: AnalyticalSurface): boolean {
-  if (!face.subSurfaces.some((o) => o.openingType === "window")) return false;
+ * wall's openings, even when all the originals fit the lower room. A lower
+ * cut can repeat upstairs even after the last window has been removed. */
+function needsOpeningStack(elements: Elements, face: AnalyticalSurface): boolean {
+  if (!face.subSurfaces.length) return false;
   const host = face.sourceElementId && elements[face.sourceElementId];
   const base = geometryAt(face.verticesMm, 0)[2];
   return (!!host && wallLevelElevationMm(elements, host, base) < base) ||
@@ -2976,10 +3028,10 @@ function needsWindowStack(elements: Elements, face: AnalyticalSurface): boolean 
  * actually covers its full face. Leave every uncertain fit in the audit. */
 function assignHighWindows(elements: Elements, rooms: SpaceAnalyticalBoundaries[], opts?: AnalyticalBoundaryOptions): void {
   const stacks = new Map<string, AnalyticalSurface[]>();
-  // Index only runs with a possible transfer. Most models have none.
+  // Index only runs with a possible transfer or repeated opening.
   for (const room of rooms) {
     for (const face of room.surfaces) {
-      if (!needsWindowStack(elements, face)) continue;
+      if (!needsOpeningStack(elements, face)) continue;
       const key = flatRun(face);
       if (key) stacks.set(key, []);
     }
@@ -3011,7 +3063,7 @@ function assignHighWindows(elements: Elements, rooms: SpaceAnalyticalBoundaries[
       if (!span?.collinear || span.lo > LEN_EPS_MM || span.hi < Math.hypot(b[0] - a[0], b[1] - a[1]) - LEN_EPS_MM) continue;
       const ceiling = geometryAt(face.verticesMm, 2)[2];
       // Remove synthetic upper copies independently of a successful transfer.
-      // Otherwise deleting the last high window adds the low windows upstairs.
+      // Otherwise deleting the last high window adds the low openings upstairs.
       const repeated = stack.filter((f) => f !== face && f.sourceElementId === host.id);
       const copy = repeated[0];
       if (copy && repeated.length === 1 && geometryAt(copy.verticesMm, 0)[2] >= ceiling &&
@@ -3324,7 +3376,7 @@ export function extractSpaceAnalyticalBoundaries(
   // An outline room may have no wall at all. Resolve both against the stack.
   if (room && allLevels.length > 1 && childrenOf(model.elements, spaceId).length === 0) {
     const base = room.verticalBounds.baseElevationMm;
-    const needsStack = room.surfaces.some((f) => needsWindowStack(model.elements, f) && flatRun(f));
+    const needsStack = room.surfaces.some((f) => needsOpeningStack(model.elements, f) && flatRun(f));
     // A host can sit on a reference datum below the first building story.
     const unhosted = allLevels.some((l) => l.elevationMm < base) && room.surfaces.some((f) => !f.sourceElementId && flatRun(f));
     if (needsStack || (unhosted && elementsOfKind(model.elements, "opening").some((o) => {

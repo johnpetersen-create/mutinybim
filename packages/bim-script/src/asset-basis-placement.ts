@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { commandIssueMessage, commandSchema, executeCommand, planAssetEnvelopes, planAssetMembers, planAssetRegeneration, type Command, type GeneratedAssetBasis } from "@permitzip/bim-kernel";
+import { commandIssueMessage, commandSchema, executeCommand, planAssetEnvelopes, planAssetMembers, planAssetRegeneration, type AssetEnvelopeReferenceReason, type Command, type GeneratedAssetBasis } from "@permitzip/bim-kernel";
 import { assetCoverSpec, ROOF_KIND } from "@permitzip/bim-pack-architecture";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { chunkEdits, type EditStep } from "./output";
@@ -39,7 +39,7 @@ export function regenerateAssetMembers(ctx: ScriptContext, previous: GeneratedAs
 }
 
 /** A floor or cover the basis keeps as reference only, and why. */
-export interface AssetEnvelopeReferenceOnly { readonly id: string; readonly reason: "provisional" | "concave_cover"; readonly detail: string }
+export interface AssetEnvelopeReferenceOnly { readonly id: string; readonly reason: AssetEnvelopeReferenceReason; readonly detail: string }
 
 /** Check all datum lines, reviewed member bodies and envelopes before staging any of them. */
 export function placeAssetMembers(ctx: ScriptContext, proof: GeneratedAssetBasis, levelId: string,

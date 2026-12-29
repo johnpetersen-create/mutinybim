@@ -1365,15 +1365,15 @@ export default defineScript({
 
 ## thermal.setTracerSlice
 
-Run OpenFOAM separately or use another external CFD solver, then plot local tracer concentration after a release on a floor plan and its sheets. Supply a grid of C/Cref ratios, e.g. 0.1 for 10% of the reference concentration. These are local values, not total mass remaining or exposure limits. Give the same reference and basis across plans. S marks the source cell (zero-based column, row). Use reads: { all: true }. Up to 64 by 64 cells, null outside the air domain, first centre at x0Mm, y0Mm. Columns advance in +X, rows in +Y, zMm absolute. Leave 34 mm of paper below the grid, plan at least 170 by 50 mm. Fixed percentage boundaries are 0, 2, 5, 10, 20, 50 and 100. Refresh with the displayed replacesRunId, a new ID and later UTC ranAt on the same grid, source and reference. The space, level, site and explicit watchedIds are tracked for changes after import.
+Run OpenFOAM separately or use another external CFD solver, then plot local tracer concentration after a release on a floor plan and its sheets. Supply a grid of C/Cref ratios, e.g. 0.1 for 10% of the reference concentration. These are local values, not total mass remaining or exposure limits. Give the same reference and basis across plans. S marks the source cell (zero-based column, row). Use reads: { all: true }. Up to 64 by 64 cells, null outside the air domain, first centre at x0Mm, y0Mm. Columns advance in +X, rows in +Y, zMm absolute. Leave 34 mm of paper below the grid, plan at least 170 by 50 mm. Fixed percentage boundaries are 0, 2, 5, 10, 20, 50 and 100. Refresh with the displayed replacesRunId, a new ID and later UTC ranAt on the same grid, source and reference. The space, level, site and explicit watchedIds are tracked for changes after import. For Thermal & loads → Tracer playback, add 2 to 120 frames with increasing elapsed seconds from release start, a stopSeconds shutoff time and the same grid and mask throughout (32768 cells total across frames). Printed rows must equal the sample at stopSeconds + 60 × minutesAfterStop. Optional remainingFraction (0..1) is independently measured domain mass divided by the full emitted mass. Supply it on every frame or none. Optional outlets (1 to 16 unique labels up to 24 characters) give cumulative removedFractions of that same full release, one nondecreasing value from 0 to 1 per frame. Total removed plus remaining must be at most 1.00001. Omit unknown outlets, never infer them from a slice.
 
 ```ts
-setTracerSlice(ctx: ScriptContext, viewId: string, spec: { spaceId: string, solver: string, runId: string, ranAt: string, unit: "C/Cref", source: string, sourceColumn: number, sourceRow: number, reference: string, minutesAfterStop: number, x0Mm: number, y0Mm: number, zMm: number, dxMm: number, dyMm: number, rows: (number | null)[][], watchedIds?: string[], replacesRunId?: string }): void
+setTracerSlice(ctx: ScriptContext, viewId: string, spec: { spaceId: string, solver: string, runId: string, ranAt: string, unit: "C/Cref", source: string, sourceColumn: number, sourceRow: number, reference: string, minutesAfterStop: number, x0Mm: number, y0Mm: number, zMm: number, dxMm: number, dyMm: number, rows: (number | null)[][], playback?: { stopSeconds: number, frames: { seconds: number, rows: (number | null)[][], remainingFraction?: number }[], outlets?: { label: string, removedFractions: number[] }[] }, watchedIds?: string[], replacesRunId?: string }): void
 ```
 
 Topics: thermal, CFD, OpenFOAM, passive tracer, concentration map, purge
 
-Search phrases: openfoam tracer, openfoam concentration, tracer heatmap, tracer concentration, passive tracer, gas dispersion map, purge map, tracer slice, CFD tracer, concentration grid, plot tracer on sheet
+Search phrases: tracer playback, animate tracer, OpenFOAM tracer playback, purge animation, concentration playback, tracer time series, play tracer, tracer frames, tracer snapshots, animate purge, openfoam tracer, openfoam concentration, tracer heatmap, tracer concentration, passive tracer, gas dispersion map, purge map, tracer slice, CFD tracer, concentration grid, plot tracer on sheet
 
 <details><summary>Example script</summary>
 
@@ -1408,7 +1408,14 @@ export default defineScript({
     const sheet = documents.sheet(ctx, { number: "M-793", name: "Air tracer sample only" });
     documents.place(ctx, sheet, plan, { x: units.mm(230), y: units.mm(230) });
     // A later run needs only this update with its own provenance and cell values.
-    thermal.setTracerSlice(ctx, plan, { ...basis, replacesRunId: "sample-A", runId: "sample-B", ranAt: "2026-01-02T00:00:00Z", rows: samples(0.12) });
+    // Only test data. For a real run, import solved grids with their own timestamps.
+    const rows = samples(0.12);
+    thermal.setTracerSlice(ctx, plan, { ...basis, replacesRunId: "sample-A", runId: "sample-B", ranAt: "2026-01-02T00:00:00Z", rows,
+      playback: { stopSeconds: 300, outlets: [{ label: "Demo vent", removedFractions: [0, 0.2, 0.6, 0.88] }], frames: [
+        { seconds: 0, rows: samples(0) }, { seconds: 300, rows: samples(1.1) },
+        { seconds: 600, rows: samples(0.4) }, { seconds: 900, rows },
+      ] },
+    });
     ctx.report("Synthetic tracer field", { spaceId, plan, sheet, runId: "sample-B" });
     ctx.label("Refresh synthetic tracer overlay on M-793");
   },

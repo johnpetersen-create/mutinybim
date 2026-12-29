@@ -2,6 +2,7 @@ import { parameterUnit, fromSI, isLegacyParamUnit, isUnitCode, kindsOfUnit, unit
 import { PART_HOSTING_MODES, type PartHostingMode } from "./part-hosting-modes";
 export { PART_HOSTING_MODES, PARTS_HUNG_HOSTING_FEATURE, isHungHosting, knownHostingMode, type PartHostingMode } from "./part-hosting-modes";
 import { rotatePlanVector } from "./geometry";
+import { isLiveElement } from "./store";
 import { z } from "zod";
 import type { ClassId, ParameterDef } from "./registry/types";
 import type { BimElement, Discipline, ParamValue, PartInstance, PartTypeElement, Vec2 } from "./types";
@@ -501,6 +502,12 @@ export const partSourceSchema = z.discriminatedUnion("kind", [
     boundingBoxGeometry: z.boolean(),
   }),
 ]);
+
+/** The type stored for a part, if still active. Missing types and soft deletions supply no defaults or connectors. */
+export function livePartType(elements: Readonly<Record<string, BimElement | undefined>>, part: Pick<PartInstance, "typeId">): PartTypeElement | undefined {
+  const type = elements[part.typeId];
+  return type?.kind === "part_type" && isLiveElement(type) ? type : undefined;
+}
 
 /**
  * A part type that stands for a slab: a slab the import brought in as its exact shape, because no slab or roof record

@@ -156,7 +156,8 @@ function basisOf(s: SubmittalElement, item: SubmittalItem): DesignBasisRef {
   return item.offeredFor ?? s.submittal.offeredFor;
 }
 
-function supersededTargets(s: SubmittalElement): string[] {
+/** The earlier submittals a revision names with a `supersedes` link. */
+export function supersededTargets(s: SubmittalElement): string[] {
   return (s.submittal.links ?? []).filter((l) => l.relation === "supersedes" && l.target.kind === SUBMITTAL_KIND && !l.target.lineageId).map((l) => l.target.id);
 }
 

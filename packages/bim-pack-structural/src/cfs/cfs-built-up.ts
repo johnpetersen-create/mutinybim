@@ -3,7 +3,7 @@ import { z } from "zod";
 import { availableStrength, CheckList, type CfsCheck } from "./cfs-check";
 import { cfsHoleSchema, cfsMemberSchema, shapeOf } from "./cfs-member";
 import { cfsGross, type CfsShape } from "./cfs-section";
-import { axialCompression, CFS_E, CFS_G, effectiveArea, effectiveBending, lateralStress, serviceInertia, strongAxisBending, webCrippling, webShear, type CfsMaterial, type CfsStrength } from "./cfs-strength";
+import { axialCompression, CFS_E, CFS_G, effectiveArea, effectiveBending, lateralStress, serviceInertia, shortColumnCaution, strongAxisBending, webCrippling, webShear, type CfsMaterial, type CfsStrength } from "./cfs-strength";
 
 /**
  * Two C-sections fastened into one member: studs back to back as a column, and
@@ -119,6 +119,10 @@ export function checkBuiltUpColumn(i: z.output<typeof cfsBuiltUpColumnSchema>): 
   const axial = i.axialLb / 1000;
   const twice = (x: Extract<CfsStrength, { ok: true }>, clause: string): CfsStrength => ({ ...x, nominal: 2 * x.nominal, clause: `${clause}, ${x.clause}`, notes: ["the sum of the two studs", ...x.notes] });
   const pa = list.strength("compression", "Axial compression of the pair", "lbf", axial, apart ? twice(one, "S240-15 B1.3.2") : together);
+  // Counted as two studs, each is one of the single sections that were compared. Counted as a pair, it is not.
+  const caution = apart ? shortColumnCaution(s, lengths) : null;
+  const last = list.checks.at(-1);
+  if (caution && last) last.caution = caution;
   const w = i.uniformPlf / 12000;
   const M = (w * L * L) / 8;
   if (M > 0) {

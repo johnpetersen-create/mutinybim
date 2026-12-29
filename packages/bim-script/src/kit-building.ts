@@ -2294,8 +2294,9 @@ export const building = {
   compareMaterialFlowAlternatives,
   /**
    * Checked dimensions, axis slopes, rectangular 3D members and section intersections. No model edit.
-   * Optional `envelopes` outline floors and flat or shed covers by grid-station corners; each section
-   * then lists where it crosses them (`envelopeCuts`). A concave cover or a provisional entry stays reference only.
+   * Optional `envelopes` outline floors and flat, shed or multi-plane covers by grid-station corners; each section
+   * then lists where it crosses them (`envelopeCuts`, one run per plane of a multi-plane cover). A concave cover,
+   * a notched plane, planes that meet at a step, or a provisional entry stays reference only.
    */
   previewAssetBasis(basis: AssetDesignBasis) {
     return generateAssetBasis(basis);
@@ -2306,7 +2307,8 @@ export const building = {
   },
   /**
    * Author fresh native datum lines, specified 3D member candidates, and a native slab or flat or shed roof
-   * for each placeable envelope (heights from model zero, stored as offsets from `level`); no approval of engineering.
+   * for each placeable envelope, one roof per plane of a multi-plane cover such as a gable or hip
+   * (heights from model zero, stored as offsets from `level`); no approval of engineering.
    * Roofs need the Architecture pack. Reference-only envelopes come back in `envelopeReferenceOnly` with the reason.
    * With `previous` (the basis placed earlier), regenerate only the changed members in place under their
    * stable IDs. `locked` IDs, such as a frame or annex, must come through unchanged or nothing is staged.

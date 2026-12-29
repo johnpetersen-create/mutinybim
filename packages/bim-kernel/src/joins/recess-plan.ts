@@ -20,7 +20,7 @@ export interface CutWallPlan {
 }
 
 /**
- * The plan of a wall whose recesses are open at the cut. The wall is read in columns along its length, each with the
+ * The plan of a wall cut through a recess or an opening at a sloping join. The wall is read in columns along its length, each with the
  * stretches that stand across it. A line is drawn wherever one column is solid and the next isn't.
  * Points are x along the wall and y to its left until they are placed.
  */

@@ -307,7 +307,7 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
         excludeSystemIds: [
           "sys-p001-valve-ordinary", "sys-p001-valve-open", "sys-p001-valve-closed",
           "sys-s627-water", "sys-s649-water", "sys-s649-water-b", "sys-s650-flange", "sys-s650-small",
-          "sys-s650-large", "sys-s649-drain", "sys-s649-drain-b",
+          "sys-s650-large", "sys-s649-drain", "sys-s649-drain-b", "imp.showcase-ifc-fittings.showcase-ifc-fittings-sanitary",
           "imp.showcase-ifc-pitched-reducer.showcase-ifc-pitched-reducer-sanitary", "sys-p117-sanitary",
           VENT_OPEN_ENDS_SYSTEM, VENT_OPEN_ENDS_DRAIN_SYSTEM, "sys-p112-cutback",
         ],
@@ -532,7 +532,7 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
     const ventNote = model.elements["note-p102-venting-check"];
     const ventNoteText = ventNote?.kind === "drawing_item" ? JSON.stringify(ventNote) : "";
     expect(ventNoteText).toContain("VENTING CHECK (IPC CHAPTER 9)");
-    expect(ventNoteText).toContain("9 fixtures, 12 venting layout rules, no findings.");
+    expect(ventNoteText).toContain("9 fixtures, 14 venting layout rules, no findings.");
     expect(ventNoteText).toMatch(/Horizontal wet vent \(912\): WC-1, WC-2, WC-3, WC-4/);
     const venting = analyzeVentLayout(model);
     // Only the two vents P-119 draws open below their roof. The P-001 valve detail has none: its drain has a stack vent to the open air (IPC 918.7).

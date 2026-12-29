@@ -152,14 +152,15 @@ function unitOf(mmPerUnit: number, model: ModelState): string {
   return `${stockSizeText(span, units)} per ${power === 0 ? "drawing unit" : count + " drawing units"}`;
 }
 
-interface Drawing {
+/** A linked CAD drawing read for survey heights. */
+export interface Drawing {
   readonly basis: CadRevisionDrawing;
   readonly underlay: DrawingUnderlay & { readonly calibration: NonNullable<DrawingUnderlay["calibration"]>; readonly vectors: NonNullable<DrawingUnderlay["vectors"]> };
   readonly frame: NonNullable<ReturnType<typeof resolveUnderlayFrame>>;
 }
 
 /** A linked CAD drawing whose heights can be read: scaled by the stated unit, lying flat and facing up. Hidden or not. */
-function readDrawing(model: ModelState, underlayId: string, unit: CadUnit): Drawing {
+export function readDrawing(model: ModelState, underlayId: string, unit: CadUnit): Drawing {
   const el = Object.hasOwn(model.elements, underlayId) ? model.elements[underlayId] : undefined;
   if (!isLiveElement(el) || el.kind !== "drawing_underlay") {
     throw new Error(`${underlayId} is not a linked drawing in what the script reads. Include drawing_underlay in reads.kinds.`);
@@ -210,13 +211,66 @@ function layerLines(drawing: Drawing, layer: string): { readonly found: boolean;
   return { found: indices.size > 0, flat, lines };
 }
 
-interface SavedPipe {
+/** A saved straight site pipe with its end inverts, as the review reads it. */
+export interface SavedPipe {
   readonly segment: RunSegment;
   readonly odMm: number;
   readonly invertsMm: Pair;
 }
 
-function reviewLine(
+type EndSample = ReturnType<typeof evaluateRunCoverDepth>["samples"][number];
+
+/** What `readSavedPipe` found: a reason it can't read the pipe, or the pipe with its two end samples. */
+export type SavedPipeRead =
+  | { readonly state: "not_read"; readonly reason: CadRevisionPipeSkip; readonly message: string }
+  | {
+      readonly state: "read";
+      readonly saved: SavedPipe;
+      readonly recorded: boolean;
+      readonly od: NonNullable<ReturnType<typeof sitePipeOuterDiameter>>;
+      readonly lengthMm: number;
+      readonly first: EndSample;
+      readonly last: EndSample;
+    };
+
+/** A saved straight site pipe's end inverts (recorded at both ends, else from its geometry) and cover at its two ends. */
+export function readSavedPipe(model: ModelState, segmentId: string, elevationAt: (x: number, y: number) => number | null): SavedPipeRead {
+  const skip = (reason: CadRevisionPipeSkip): SavedPipeRead => ({ state: "not_read", reason, message: PIPE_MESSAGES[reason] });
+  const get = (key: string) => {
+    const el = Object.hasOwn(model.elements, key) ? model.elements[key] : undefined;
+    return isLiveElement(el) ? el : undefined;
+  };
+  const segment = get(segmentId);
+  if (segment?.kind !== "run_segment") return skip("not_found");
+  if (segment.domain !== "pipe" || segment.size.shape !== "pipe" || segment.flex) return skip("not_a_straight_pipe");
+  const level = get(segment.levelId);
+  if (level?.kind !== "level" || !finite(level.elevationMm)) return skip("no_level");
+  const od = sitePipeOuterDiameter(segment);
+  if (!od) return skip("outer_diameter_unknown");
+  const ends = [segment.start.x, segment.start.y, segment.start.z, segment.end.x, segment.end.y, segment.end.z];
+  const lengthMm = plan(segment.start, segment.end);
+  if (!ends.every(finite) || !(lengthMm > 1e-6)) return skip("no_plan_length");
+  const values = segment.values ?? {};
+  const recorded = Object.hasOwn(values, START_INVERT_KEY) || Object.hasOwn(values, END_INVERT_KEY);
+  if (recorded && !(finite(values[START_INVERT_KEY]) && finite(values[END_INVERT_KEY]))) return skip("half_recorded_inverts");
+  // Two samples, one at each end: the same inverts and cover the cover checks read there.
+  const evaluated = evaluateRunCoverDepth(segment, elevationAt, {
+    sampleStepMm: Number.MAX_VALUE,
+    levelElevationMm: level.elevationMm,
+    outerDiameterMm: od.mm,
+  });
+  const first = evaluated.samples[0];
+  const last = evaluated.samples[evaluated.samples.length - 1];
+  if (!first || !last) return skip("no_plan_length");
+  return {
+    state: "read",
+    saved: { segment, odMm: od.mm, invertsMm: [first.invertElevationMm, last.invertElevationMm] },
+    recorded, od, lengthMm, first, last,
+  };
+}
+
+/** One drawing's line on a layer, matched to the saved pipe's ends. Cover is null where `groundAt` gives none. */
+export function reviewLine(
   drawing: Drawing,
   layer: string,
   height: CadLineHeight,
@@ -253,15 +307,20 @@ function reviewLine(
     endsMm: [{ x: round(ps.x), y: round(ps.y) }, { x: round(pe.x), y: round(pe.y) }],
     invertsMm: inverts,
     slope: roundSlope((inverts[1] - inverts[0]) / lengthMm),
-    planShiftMm: [round(plan(ps, start)), round(plan(pe, end))],
+    planShiftMm: [plan(ps, start), plan(pe, end)],
     invertShiftMm: [round(inverts[0] - saved.invertsMm[0]), round(inverts[1] - saved.invertsMm[1])],
     endCoverMm: [cover(ps, inverts[0]), cover(pe, inverts[1])],
   };
 }
 
-/** Round the two elevations for display only. The change uses the surveyed elevations. */
+/** Round only when reporting. The re-grade checks the surveyed distances and elevations. */
 function reportedLine(line: CadRevisionLine): CadRevisionLine {
-  return line.state === "read" ? { ...line, invertsMm: [round(line.invertsMm[0]), round(line.invertsMm[1])] } : line;
+  if (line.state !== "read") return line;
+  return {
+    ...line,
+    invertsMm: [round(line.invertsMm[0]), round(line.invertsMm[1])],
+    planShiftMm: [round(line.planShiftMm[0]), round(line.planShiftMm[1])],
+  };
 }
 
 /**
@@ -296,29 +355,9 @@ export function reviewCadUtilityRevision(model: ModelState, input: unknown): Cad
 
   const rows = spec.bindings.map(({ segmentId, layer, z: height }): CadRevisionRow => {
     const skip = (reason: CadRevisionPipeSkip): CadRevisionRow => ({ segment: segmentId, layer, z: height, state: "not_read", reason, message: PIPE_MESSAGES[reason] });
-    const segment = get(segmentId);
-    if (segment?.kind !== "run_segment") return skip("not_found");
-    if (segment.domain !== "pipe" || segment.size.shape !== "pipe" || segment.flex) return skip("not_a_straight_pipe");
-    const level = get(segment.levelId);
-    if (level?.kind !== "level" || !finite(level.elevationMm)) return skip("no_level");
-    const od = sitePipeOuterDiameter(segment);
-    if (!od) return skip("outer_diameter_unknown");
-    const ends = [segment.start.x, segment.start.y, segment.start.z, segment.end.x, segment.end.y, segment.end.z];
-    const lengthMm = plan(segment.start, segment.end);
-    if (!ends.every(finite) || !(lengthMm > 1e-6)) return skip("no_plan_length");
-    const values = segment.values ?? {};
-    const recorded = Object.hasOwn(values, START_INVERT_KEY) || Object.hasOwn(values, END_INVERT_KEY);
-    if (recorded && !(finite(values[START_INVERT_KEY]) && finite(values[END_INVERT_KEY]))) return skip("half_recorded_inverts");
-    // Two samples, one at each end: the same inverts and cover the cover checks read there.
-    const evaluated = evaluateRunCoverDepth(segment, ground.elevationAt, {
-      sampleStepMm: Number.MAX_VALUE,
-      levelElevationMm: level.elevationMm,
-      outerDiameterMm: od.mm,
-    });
-    const first = evaluated.samples[0];
-    const last = evaluated.samples[evaluated.samples.length - 1];
-    if (!first || !last) return skip("no_plan_length");
-    const saved: SavedPipe = { segment, odMm: od.mm, invertsMm: [first.invertElevationMm, last.invertElevationMm] };
+    const read = readSavedPipe(model, segmentId, ground.elevationAt);
+    if (read.state === "not_read") return skip(read.reason);
+    const { saved, recorded, first, last, lengthMm, od } = read;
     const groundAt = (x: number, y: number) => ground.elevationAt(x, y);
     const was = reviewLine(before, layer, height, saved, groundAt);
     const now = reviewLine(after, layer, height, saved, groundAt);

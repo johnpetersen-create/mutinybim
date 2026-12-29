@@ -106,7 +106,12 @@ function scaleSymbolPrimitive(s: ResolvedSymbol, k: number): ResolvedSymbol {
     case "polyline":
       return { ...s, points: s.points.map(sc) };
     case "text":
-      return { ...s, at: sc(s.at), heightMm: s.units === "paper" ? s.heightMm : s.heightMm * k };
+      // Keep paper offsets in the same local model space as the anchor. Model
+      // offsets stay literal even when minPaperMm boosts the symbol geometry.
+      return {
+        ...s, at: sc(s.at), heightMm: s.units === "paper" ? s.heightMm : s.heightMm * k,
+        ...(s.units === "paper" && s.uprightOffset ? { uprightOffset: [s.uprightOffset[0] * k, s.uprightOffset[1] * k] as const } : {}),
+      };
   }
 }
 

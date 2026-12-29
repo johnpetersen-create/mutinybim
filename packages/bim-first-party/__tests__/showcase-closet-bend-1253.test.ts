@@ -6,9 +6,9 @@
  * with a closet bend named for the drop-to-level turn; WC-1B shows the 22 in.
  * leg two long sweeps need.
  */
-import { planCommit, storedViewportOverhangs, validateModel, type Command, type ModelState, type RunFitting } from "@permitzip/bim-kernel";
+import { planCommit, resolveGeometry, storedViewportOverhangs, validateModel, type Command, type ModelState, type RunFitting } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
-import { CLOSET_BEND_GROUP, CLOSET_BEND_LEG_IN, CLOSET_BEND_RUN, CLOSET_BEND_RUN_LONG, CLOSET_BEND_SHEET, CLOSET_BEND_SYSTEM, CLOSET_BEND_VIEW, CLOSET_BEND_VIEWPORT, CLOSET_BEND_WC } from "../src/seed/showcase-closet-bend";
+import { CLOSET_BEND_GROUP, CLOSET_BEND_LEG_IN, CLOSET_BEND_RUN, CLOSET_BEND_RUN_LONG, CLOSET_BEND_SHEET, CLOSET_BEND_SYSTEM, CLOSET_BEND_VIEW, CLOSET_BEND_VIEWPORT, CLOSET_BEND_WC, CLOSET_BEND_WC_LONG } from "../src/seed/showcase-closet-bend";
 
 describe("Showcase P-107: a water closet's waste on a closet bend (#1253)", () => {
   let m: ModelState;
@@ -20,6 +20,17 @@ describe("Showcase P-107: a water closet's waste on a closet bend (#1253)", () =
       .filter((el): el is RunFitting => el.kind === "run_fitting" && el.id.startsWith(`${prefix}-f`) && el.fittingType === "elbow")
       .map((f) => f.family ?? "")
       .sort();
+
+  it.each([CLOSET_BEND_WC, CLOSET_BEND_WC_LONG])("uses the bowl lip of %s as its flood-level rim", (id) => {
+    const wc = m.elements[id];
+    if (wc?.kind !== "part") throw new Error("Missing P-107 water closet");
+    const type = m.elements[wc.typeId];
+    if (type?.kind !== "part_type") throw new Error("Missing P-107 water closet type");
+    const bowl = resolveGeometry(type.definition, wc.values).find((piece) => piece.kind === "extrusion");
+    if (!bowl) throw new Error("Missing water closet bowl");
+    expect(bowl.z + bowl.height).toBe(400);
+    expect(type.definition.typeValues.rim_height).toBe(bowl.z + bowl.height);
+  });
 
   it("WC-1A turns down into a closet bend; its level turns keep the long sweep", () => {
     expect(elbowsOf(CLOSET_BEND_RUN)).toEqual(["dwv.closet_bend", "dwv.quarter_bend_long_sweep", "dwv.quarter_bend_long_sweep"]);

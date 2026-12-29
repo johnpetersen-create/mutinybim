@@ -302,17 +302,27 @@ export function accessoryIssue(elements: Elements, f: RunFitting): string | null
   return null;
 }
 
+/** What the packs' pipe checks refuse a straight pipe for, slope included. Lifted pipe in a gravity system answers only to the checks that ask for it. */
+export function pipeSegmentIssues(elements: Elements, seg: RunSegment, issues: RunIssue[] = []): RunIssue[] {
+  const system = systemOf(elements, seg);
+  const skipGravityChecks = system !== null && isGravity(system.systemKind) && isPumpedRunElement(elements, seg);
+  for (const c of activePackSet().items(PIPE_RUN_CHECK_POINT)) {
+    if (c.segment && (!skipGravityChecks || c.checkPumped)) issues.push(...c.segment(elements, seg));
+  }
+  return issues;
+}
+
 /** Pipe-only checks run with the routing checks. */
 export function pipeRoutingIssues(elements: Elements, el: RunSegment | RunFitting, settings: ModelSettings, issues: RunIssue[]): void {
   if (el.domain !== "pipe") return;
-  const checks = activePackSet().items(PIPE_RUN_CHECK_POINT);
-  const system = systemOf(elements, el);
-  const skipGravityChecks = system !== null && isGravity(system.systemKind) && isPumpedRunElement(elements, el);
   if (el.kind === "run_segment") {
-    for (const c of checks) if (c.segment && (!skipGravityChecks || c.checkPumped)) issues.push(...c.segment(elements, el));
+    pipeSegmentIssues(elements, el, issues);
     hostedPipeIssues(elements, el, issues, unitSystemOf(settings));
     return;
   }
+  const checks = activePackSet().items(PIPE_RUN_CHECK_POINT);
+  const system = systemOf(elements, el);
+  const skipGravityChecks = system !== null && isGravity(system.systemKind) && isPumpedRunElement(elements, el);
   const acc = accessoryIssue(elements, el);
   if (acc) issues.push({ code: "unsupported_geometry", message: acc, elementIds: [el.id] });
   for (const c of checks) if (c.fitting && (!skipGravityChecks || c.checkPumped)) issues.push(...c.fitting(elements, el));

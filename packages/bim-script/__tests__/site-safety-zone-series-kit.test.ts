@@ -126,3 +126,33 @@ it("reports no active zones on an unmarked site and refuses impossible dates", a
   expect(output.exports ?? []).toEqual([]);
   await expect(permanentExample("2027-02-30", true)).rejects.toThrow(/YYYY-MM-DD/);
 });
+
+it("gives each zone in a period its own outline when a zone's id looks like a level boundary's", async () => {
+  let m = model();
+  for (const c of [
+    { type: "create_element", elementId: "slab-1", kind: "slab", levelId: "L1", size: { thicknessMm: 200 }, placement: { kind: "area", outline: square(-20_000, -20_000, 60_000) } },
+    { type: "create_zone", zoneId: "level-boundary:L1", name: "Hoist base", purpose: "firm:site_logistics", outline: { levelId: "L1", outline: square(30_000, 0, 2_000) } },
+    { type: "set_element_values", elementIds: ["level-boundary:L1"], values: { "site_safety.zone": "hazard", "site_safety.stage": "st-dig" } },
+    { type: "set_element_values", elementIds: ["slab-1"], values: { "site_safety.zone": "level_boundary" } },
+  ] as Command[]) {
+    const r = withUpgradePolicy(() => true, () => executeCommand(m, c));
+    if (!r.ok) throw new Error(`${c.type}: ${r.error.message}`);
+    m = r.model;
+  }
+  const script = defineScript({ kind: "layout", reads: READS, parameters: {}, run(ctx) {
+    ctx.note({ publicNote: "Zone id clash test." });
+    const dig = civil.safetyZoneSeries(ctx).periods.find((p) => p.from === "2027-01-04")!;
+    const rows = dig.items.map((z) => [z.id, z.name, z.polygons.length, z.polygons[0]!.length, z.sourceIds]);
+    expect(rows).toEqual([
+      ["level-boundary:L1", "Hoist base", 1, 4, ["level-boundary:L1"]],
+      ["level-boundary:L1~2", "Level 1 boundary", 1, 4, ["slab-1"]],
+    ]);
+    // Each keeps its own place on the site, not the other's.
+    expect(dig.items[0]!.site?.centre).not.toEqual(dig.items[1]!.site?.centre);
+    const req = documents.exportModel(ctx, { format: "site-zones-geojson", zones: dig, fileName: "zones-dig.geojson" });
+    expect(req.zones?.map((z) => z.id)).toEqual(["level-boundary:L1", "level-boundary:L1~2"]);
+  } });
+  const features = [...new Set([...Object.values(PROTOCOL_FEATURES), ...gatedRecordFeatures()])];
+  const out = await runScript(script, { slice: sliceModel(m, READS, [], features), values: {}, scriptHash: "sha256:zone-id-clash" });
+  expect(out.kind).toBe("edits");
+});

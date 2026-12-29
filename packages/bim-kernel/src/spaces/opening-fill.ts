@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { hostLineOf, openingSillMm, PLAIN_OPENING_TYPES } from "../hosting/rows";
+import { hostLineOf, openingBore, openingSillMm, PLAIN_OPENING_TYPES } from "../hosting/rows";
 import { hostVoidsOf } from "../hosting/voids";
 import { joinLinesInBox } from "../joins/solve";
 import { wallBaseAtMm, wallBodyProfile } from "../placement/wall-span";
@@ -94,8 +94,17 @@ function partsOfOpening(
 
   const hostZ = elementLevel(elements, host)?.elevationMm ?? 0;
   const baseZ = hostZ + wallBaseAtMm(host, opening.offset);
-  const sill = openingSillMm(opening, elements);
-  const hole: Rect = { a: opening.offset - opening.width / 2, b: opening.offset + opening.width / 2, lo: baseZ + sill, hi: baseZ + sill + opening.height };
+  const bore = openingBore(opening, elements);
+  const halfWidth = bore?.radiusMm ?? opening.width / 2;
+  const sill = bore ? bore.center.y - bore.radiusMm : openingSillMm(opening, elements);
+  const hole: Rect = { a: opening.offset - halfWidth, b: opening.offset + halfWidth, lo: baseZ + sill, hi: baseZ + sill + (bore ? 2 * bore.radiusMm : opening.height) };
+  // A pane touching only a corner of the bounding square does not stand in the bore.
+  const inHole = (r: Rect): boolean => {
+    if (!bore) return true;
+    const x = bore.center.x;
+    const z = baseZ + bore.center.y;
+    return Math.hypot(Math.max(0, r.a - x, x - r.b), Math.max(0, r.lo - z, z - r.hi)) < bore.radiusMm;
+  };
   const jambs = [hole.a, hole.b].map((s): Vec2 => ({ x: line.start.x + u.x * s, y: line.start.y + u.y * s }));
   const box = {
     minX: Math.min(...jambs.map((p) => p.x)) - line.widthMm, maxX: Math.max(...jambs.map((p) => p.x)) + line.widthMm,
@@ -115,7 +124,7 @@ function partsOfOpening(
     let any = false;
     free = free.flatMap((f) => {
       const r = overlapOf(f, rect);
-      if (!r) return [f];
+      if (!r || !inHole(r)) return [f];
       any = true;
       add(element, openingType, role, r, glassWall);
       return without(f, r);
@@ -161,7 +170,7 @@ function partsOfOpening(
     if (stands && !known && glass.a >= -own.widthMm && glass.b <= len + own.widthMm) wallAround.set(wall.id, host);
   }
   if (parts.length === 0) return null;
-  for (const r of free) if (Math.min(r.b - r.a, r.hi - r.lo) > JOINT_MM) add(opening, opening.openingType, "open", r);
+  for (const r of free) if (inHole(r) && Math.min(r.b - r.a, r.hi - r.lo) > JOINT_MM) add(opening, opening.openingType, "open", r);
   return parts;
 }
 

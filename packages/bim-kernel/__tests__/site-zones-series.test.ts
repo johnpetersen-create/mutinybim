@@ -182,4 +182,56 @@ describe("siteZoneSeries", () => {
     expect(features.find((f) => f.id === "z-crane")?.stage?.id).toBe("st-steel");
     expect(siteZoneSeries(removed, features).flatMap((p) => p.stages.map((s) => s.id))).toEqual(["st-steel"]);
   });
+
+  it("never gives a zone and a level boundary the same id, so a period finds each one's own outline", () => {
+    // A real hazard can have the same id as a generated level boundary.
+    const m = site([
+      { type: "create_level", levelId: "L0", name: "Basement", elevationMm: -4000 },
+      { type: "create_zone", zoneId: "level-boundary:L1", name: "Hoist base", purpose: "firm:site_logistics", outline: { levelId: "L1", outline: square(50_000, 0, 3_000) } } as Command,
+      mark(["level-boundary:L1"], "hazard", { [SITE_ZONE_STAGE_KEY]: "st-dig" }),
+    ]);
+    const { features, skipped } = readSiteZones(m);
+    expect(skipped).toEqual([]);
+    const ids = features.map((f) => f.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    const hoist = features.find((f) => f.name === "Hoist base")!;
+    const boundary = features.find((f) => f.kind === "level_boundary")!;
+    expect(hoist.id).toBe("level-boundary:L1");
+    expect(boundary.id).toBe("level-boundary:L1~2");
+    expect(boundary.sourceIds).toEqual(["slab-1"]);
+    // The hoist base follows the excavation; the boundary is in force all the time.
+    const series = siteZoneSeries(m, features);
+    const dig = series.find((p) => p.from === "2027-01-04")!;
+    const byId = new Map(features.map((f) => [f.id, f]));
+    expect(dig.featureIds.map((id) => byId.get(id)?.name)).toEqual(["Excavation edge", "Hoist base", "Muster point", "Level 1 boundary"]);
+    expect(series[0]!.featureIds.map((id) => byId.get(id)?.sourceIds)).toEqual([["z-muster"], ["slab-1"]]);
+    // The file takes both: no repeated id to refuse.
+    const model = run(m, [
+      { type: "set_site_crs", crs: { crsCode: "EPSG:25832", crsLabel: "ETRS89 / UTM zone 32N", horizontalDatum: "ETRS89", verticalDatum: "DHHN2016", linearUnit: "m", gridScaleFactor: 0.9996 } },
+      { type: "set_project_origin", mode: "relocate_project", shared: { eastWest: 500_000_000, northSouth: 5_400_000_000, elevation: 42_000 } },
+    ]);
+    const zones = readSiteZones(model).features.filter((f) => dig.featureIds.includes(f.id));
+    const out = SITE_ZONES_GEOJSON_TARGET.write({ model, project: { id: "z", name: "Z" }, timeStamp: "2027-01-01T00:00:00Z", scope: { kind: "model" }, options: { zones } }) as { bytes: Uint8Array };
+    const back = readSiteZonesGeoJson(new TextDecoder().decode(out.bytes));
+    expect(back.features.map((f) => f.id)).toEqual(["z-pit", "level-boundary:L1", "z-muster", "level-boundary:L1~2"]);
+  });
+
+  it("reserves all authored ids before choosing a suffix, independent of input order", () => {
+    const ids = ["level-boundary:L1", "level-boundary:L1~2"];
+    for (const order of [ids, [...ids].reverse()]) {
+      const m = site([
+        ...order.map((zoneId, i) => ({ type: "create_zone", zoneId, name: zoneId, purpose: "firm:site_logistics",
+          outline: { levelId: "L1", outline: square(50_000 + i * 5_000, 0, 3_000) } } as Command)),
+        mark(ids, "hazard", { [SITE_ZONE_STAGE_KEY]: "st-dig" }),
+      ]);
+      const { features } = readSiteZones(m);
+      expect(features.find((f) => f.kind === "level_boundary")?.id).toBe("level-boundary:L1~3");
+      expect(features.map((f) => f.id)).toEqual(expect.arrayContaining(ids));
+    }
+  });
+
+  it("keeps the ids of the zones that don't clash as they were", () => {
+    const { features } = readSiteZones(site());
+    expect(features.map((f) => f.id)).toEqual(["z-crane", "z-pit", "z-muster", "level-boundary:L1"]);
+  });
 });
