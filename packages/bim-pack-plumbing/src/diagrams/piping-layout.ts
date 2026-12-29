@@ -337,7 +337,7 @@ export function layoutPipingRiser(roots: readonly DiagramNode[], levels: readonl
       const lines: OneLineTextLine[] = out.map((text) => ({ text }));
       const id = `pipe:${owner.id}:label`;
       const vertical = Math.abs(seg.pa.x - seg.pb.x) < 0.01;
-      const w = vertical ? COL - 3 : Math.max(COL - 1, Math.abs(seg.pb.x - seg.pa.x) - 1);
+      const w = vertical ? col - 3 : Math.max(col - 1, Math.abs(seg.pb.x - seg.pa.x) - 1);
       const h = oneLineTextHeight(lines, w);
       if (vertical) {
         const midY = (seg.pa.y + seg.pb.y) / 2;
@@ -379,8 +379,9 @@ export function layoutPipingRiser(roots: readonly DiagramNode[], levels: readonl
       const cx = X(x);
       items.push({ shape: "polyline", points: [round({ x: cx - SYMBOL_W / 2, y: fy }), round({ x: cx + SYMBOL_W / 2, y: fy }), round({ x: cx + SYMBOL_W / 2, y: fy + SYMBOL_H }), round({ x: cx - SYMBOL_W / 2, y: fy + SYMBOL_H })], closed: true, weight: "medium", nodeId: s.id });
       const lines = s.lines.slice(0, 3);
-      const h = oneLineTextHeight(lines, COL - 1);
-      items.push({ shape: "text", at: round({ x: cx - (COL - 1) / 2, y: drain ? fy + SYMBOL_H + 1.2 + h : fy - 1.2 }), widthMm: COL - 1, lines, nodeId: s.id, role: "equipment", align: "center", mask: true });
+      const widthMm = col - 1;
+      const h = oneLineTextHeight(lines, widthMm);
+      items.push({ shape: "text", at: round({ x: cx - widthMm / 2, y: drain ? fy + SYMBOL_H + 1.2 + h : fy - 1.2 }), widthMm, lines, nodeId: s.id, role: "equipment", align: "center", mask: true });
       nodes.push({ id: s.id, kind: s.kind, name: s.name, center: round({ x: cx, y: fy + SYMBOL_H / 2 }), depth: 0 });
     };
 

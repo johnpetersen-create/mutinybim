@@ -76,6 +76,25 @@ describe("bim-script branches kit (#672)", () => {
     expect(check("demo~br-opt-a", "br-opt-b")).toBe(true);
   });
 
+  it.each([
+    [{ form: "Option A" }, /Unknown branches.create option "form".*did you mean "from"/],
+    [{ fromRevison: 2 }, /Unknown branches.create option "fromRevison".*did you mean "fromRevision"/],
+  ] as const)("refuses a misspelled fork point instead of using the current head (%j)", async (options, error) => {
+    const script = defineScript({
+      kind: "layout",
+      reads: {},
+      parameters: {},
+      run(ctx) {
+        branches.create(ctx, { name: "Canopy", ...options });
+      },
+    });
+    await expect(runScript(script, {
+      slice: sliceModel(baseModel(), {}, [], [], {}, { branch: null, branches: KNOWN_BRANCHES }),
+      values: {},
+      scriptHash: "sha256:fork-options",
+    })).rejects.toThrow(error);
+  });
+
   it("emits kind: branch_action for create, checkout, and proposeMerge and passes parse + check", async () => {
     const createScript = defineScript({
       kind: "layout",

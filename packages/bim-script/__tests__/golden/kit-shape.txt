@@ -218,7 +218,7 @@ building.reviewSurveyControl :: reviewSurveyControl(ctx: ScriptContext, spec: Su
 building.roof :: roof(ctx: ScriptContext, spec: Omit<ChainSpec, "closed" | "topLevel" | "topOffset" | "top" | "base"> & { readonly holes?: readonly (readonly PlanPoint[])[]; readonly form?: "flat" | "shed" | "gable" | "hip"; readonly slopeRise?: number; readonly slopeDirectionDeg?: number; readonly baseOffset?: Measure; readonly zones?: readonly { readonly points: readonly PlanPoint[]; readonly slopeRise: number; readonly slopeDirectionDeg: number; readonly above?: Measure }[]; readonly shape?: { form: "gambrel"; directionDeg: number; lowerRise: number; upperRise: number; breakIn: Measure } | { form: "mansard"; lowerRise: number; upperRise: number; breakIn: Measure } | { form: "dutch_hip"; directionDeg: number; rise: number; gabletIn: Measure } | { form: "hip"; rises: (number | null)[] } | { form: "arched"; directionDeg: number; height: Measure; segments: number } }): string
 building.roofOpening :: roofOpening(ctx: ScriptContext, spec: RoofOpeningSpec): string
 building.roofType :: roofType(ctx: ScriptContext, spec: RoofTypeSpec): string
-building.room :: room(ctx: ScriptContext, spec: { level: string; number: string; name: string; outline: readonly PlanPoint[]; id?: string }): string
+building.room :: room(ctx: ScriptContext, spec: { level: string; number: string; name: string; outline: readonly PlanPoint[]; height?: Measure; id?: string }): string
 building.roomAssemblyProvenance :: roomAssemblyProvenance(ctx: ScriptContext, spec: RoomAssemblySpec): RoomAssemblyReport
 building.roomConstraints :: roomConstraints(ctx: ScriptContext, spec: RoomConstraintsSpec): RoomConstraintsResult
 building.roomFinishSchedule :: roomFinishSchedule(ctx: ScriptContext, spec: RoomFinishScheduleSpec): RoomFinishSchedule
@@ -292,6 +292,7 @@ building.wallOpening :: wallOpening(ctx: ScriptContext, spec: WallOpeningSpec): 
 building.wallRecess :: wallRecess(ctx: ScriptContext, spec: WallRecessSpec): string
 building.wallRecesses :: wallRecesses(ctx: ScriptContext, wall: string): WallRecessesRead
 building.wallSupport :: wallSupport(ctx: ScriptContext, wallId: string): SupportStatus
+building.wallType :: wallType(ctx: ScriptContext, spec: WallTypeSpec): string
 building.walls :: walls(ctx: ScriptContext, spec: ChainSpec): ChainHandle
 building.window :: window(ctx: ScriptContext, spec: WindowSpec): string
 building.woodTruss :: woodTruss(ctx: ScriptContext, spec: WoodTrussSpec): WoodTrussInfo
@@ -644,7 +645,7 @@ documents.placePdf :: placePdf(ctx: ScriptContext, sheet: string, spec: SheetPdf
 documents.placeSpecSheet :: placeSpecSheet(ctx: ScriptContext, sheetRef: string, at: { x: Measure; y: Measure }, opts: PlaceSpecSheetOptions): string
 documents.placeStandardNotes :: placeStandardNotes(ctx: ScriptContext, ownerRef: string, setId: string, at: { x: Measure; y: Measure }, opts?: FormatStandardNoteOptions & { id?: string; width?: Measure }): string
 documents.placedDetailState :: placedDetailState(ctx: ScriptContext, viewRef: string): PlacedDetailState
-documents.planLabels :: planLabels(ctx: ScriptContext, viewRef: string): { viewId: string; scale: number; labels: { text: string; at: { xMm: number; yMm: number }; sizeMm: number; anchor: string; box: { minX: number; minY: number; maxX: number; maxY: number } }[]; overlaps: { a: string; b: string; overlapAreaMm2: number }[] }
+documents.planLabels :: planLabels(ctx: ScriptContext, viewRef: string): { viewId: string; scale: number; labels: { text: string; loadPointId?: string; at: { xMm: number; yMm: number }; sizeMm: number; anchor: string; box: { minX: number; minY: number; maxX: number; maxY: number } }[]; overlaps: { a: string; b: string; overlapAreaMm2: number }[] }
 documents.planPicks :: planPicks(ctx: ScriptContext, spec: { view: string; at: PlanPoint; tolerance?: Measure }): readonly { id: string; kind: string }[]
 documents.planView :: planView(ctx: ScriptContext, spec: PlanViewSpec): string
 documents.planVisibility :: planVisibility(ctx: ScriptContext, plan: string): PlanVisibilityReport
@@ -810,6 +811,7 @@ effects.simulate :: simulate(ctx: ScriptContext, steps: readonly EffectStep[]): 
 electrical.applyLibraryDemandProfile :: applyLibraryDemandProfile(ctx: ScriptContext, item: DemandProfileItem, spec?: { edition?: string; description?: string }): string
 electrical.boxFill :: boxFill(ctx: ScriptContext, spec: BoxFillSpec): RunResult
 electrical.comparePowerVariants :: comparePowerVariants(ctx: ScriptContext, input: PowerVariantComparisonSpec): PowerVariantComparison
+electrical.conduitReview :: conduitReview(ctx: ScriptContext, segmentId: string): ConduitReview
 electrical.deviceLoadVa :: deviceLoadVa(ctx: ScriptContext, partId: string): Measure | null
 electrical.enablePhotometricOverlay :: enablePhotometricOverlay(ctx: ScriptContext, viewRef: string, spec: PhotometricOverlaySpec): void
 electrical.exportRadiance :: exportRadiance<T = unknown>(ctx: ScriptContext, spec?: RadianceExportSpec): T

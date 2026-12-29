@@ -1,4 +1,4 @@
-import { hostIdOf, hostVoidsOf, typicalOfGroup, type BimElement } from "@permitzip/bim-kernel";
+import { hostIdOf, hostVoidsOf, isOpenToStructure, roomFloorPlacement, typicalOfGroup, type BimElement } from "@permitzip/bim-kernel";
 import { ExportTargetError, exportRecordEvidenceIds, registerBuiltinExportTarget, registerBuiltinImportSource, type ExportApproximation, type ExportTargetDef, type ExportTargetInput, type ExportTargetOutput, type ImportSourceDef } from "@permitzip/bim-kernel/formats";
 import { IFC4_ARCHITECTURE_SCHEMA, Ifc4ArchitectureRefusal } from "./schema-ifc4-architecture";
 import { IFC_SCHEMA, exportIfc4Architecture, IfcSelectionIdentityError, IfcSelectionShapeError, exportIfc, reportIfc, exportIfcSelection, ifcSelectionIdentityClash, partitionLevels, skippedKinds, type IfcExportReport } from "./export";
@@ -12,7 +12,7 @@ import { BCF_EXPORT_TARGET } from "./bcf";
  * call the existing reader and writer, so a file read or a whole model written
  * through a point is exactly what `readIfcSource` / `exportIfc` give. An
  * `elements` scope writes only the chosen slabs, walls and what is cut in them,
- * parts, run segments and fittings, with their storeys and the site context.
+ * rooms, ceilings, parts, run segments and fittings, with their storeys and the site context.
  */
 
 const STEP_HEADER = /^\uFEFF?\s*ISO-10303-21\s*;/;
@@ -31,7 +31,7 @@ export interface IfcTargetOutput extends ExportTargetOutput {
 }
 
 /** The kinds an `elements` scope can name, for now. A door, window or opening goes with the wall it is cut in. */
-const SELECTABLE_KINDS: ReadonlySet<BimElement["kind"]> = new Set(["slab", "run_segment", "wall", "opening", "part", "run_fitting"]);
+const SELECTABLE_KINDS: ReadonlySet<BimElement["kind"]> = new Set(["slab", "run_segment", "wall", "opening", "room", "ceiling", "part", "run_fitting"]);
 
 const quoted = (ids: readonly string[]) => ids.map((id) => `"${id}"`).join(", ");
 
@@ -42,13 +42,13 @@ const quoted = (ids: readonly string[]) => ids.map((id) => `"${id}"`).join(", ")
  */
 function selectedRecords({ model, scope }: Pick<ExportTargetInput, "model" | "scope">): BimElement[] | undefined {
   if (scope.kind === "model") return undefined;
-  if (scope.kind !== "elements" || scope.ids.length === 0) throw new ExportTargetError("Select one or more slab, wall, part, run segment or fitting ids for IFC. Nothing was written.");
+  if (scope.kind !== "elements" || scope.ids.length === 0) throw new ExportTargetError("Select one or more slab, wall, opening, room, ceiling, part, run segment or fitting ids for IFC. Nothing was written.");
   const records = new Map<string, BimElement>();
   let levelOf: ReturnType<typeof partitionLevels> | undefined;
   for (const id of scope.ids) {
     const el = model.elements[id];
     if (!el || el.id !== id || !SELECTABLE_KINDS.has(el.kind)) {
-      throw new ExportTargetError(`IFC can write chosen slabs, walls and what is cut in them, parts, run segments and fittings only, for now. "${id}" is not one. Nothing was written.`);
+      throw new ExportTargetError(`IFC can write chosen slabs, walls and what is cut in them, rooms, ceilings, parts, run segments and fittings only, for now. "${id}" is not one. Nothing was written.`);
     }
     if (typicalOfGroup(model.elements, el.groupId)) {
       throw new ExportTargetError(`"${id}" is a copy inside a repeated group. Choose the group's own piece, or export the whole model. Nothing was written.`);
@@ -56,9 +56,14 @@ function selectedRecords({ model, scope }: Pick<ExportTargetInput, "model" | "sc
     if (el.kind === "part" && el.planned) {
       throw new ExportTargetError(`"${id}" is planned and not placed yet, so it has no shape to write. Place it, then export again. Nothing was written.`);
     }
+    if (el.kind === "ceiling" && isOpenToStructure(el)) {
+      throw new ExportTargetError(`"${id}" is open to structure and has no ceiling to write. Remove it from the selection. Nothing was written.`);
+    }
     // An explicit but stale placement must still fail, even if the partition names a valid floor.
+    const roomFloor = el.kind === "room" ? roomFloorPlacement(el) : undefined;
     const levelId = el.kind === "slab" && el.placement !== undefined ? el.placement?.levelId
-      : el.kind === "run_segment" || el.kind === "run_fitting" ? el.levelId
+      : roomFloor ? roomFloor.levelId
+      : el.kind === "run_segment" || el.kind === "run_fitting" || el.kind === "ceiling" ? el.levelId
       : (levelOf ??= partitionLevels(model))(el);
     const level = levelId ? model.elements[levelId] : undefined;
     if (level?.kind !== "level" || !Number.isFinite(level.elevationMm)) {

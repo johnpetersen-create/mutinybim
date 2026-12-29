@@ -431,7 +431,7 @@ function storedLabel(key: string): string {
  * field to say so (`opening.cut_above_mm`). A test on the Showcase fails when
  * one is missing: declare the value as a field, or add its namespace here.
  */
-const RECORD_NAMESPACES: readonly string[] = [...RESERVED_PACK_NAMESPACES, ...FIRST_PARTY_PACK_IDS, "analytical", "development", "gravity", "handoff", "host", "opening", "site_safety", "space", "structural"];
+const RECORD_NAMESPACES: readonly string[] = [...RESERVED_PACK_NAMESPACES, ...FIRST_PARTY_PACK_IDS, "analytical", "boundary", "development", "gravity", "handoff", "host", "opening", "site_safety", "space", "structural"];
 
 const namespaceOf = (id: string): string | null => /^([^.:]+)[.:]/.exec(id)?.[1] ?? null;
 

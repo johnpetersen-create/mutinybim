@@ -119,6 +119,7 @@ import {
   type BranchProposalPlanResult,
   validateBranchModelArgs,
   rebaseBranchSession,
+  resolveBranchSource,
   resolveBranchTarget,
   resolveCloseTarget,
   BRANCH_REBASED,
@@ -734,6 +735,7 @@ interface ScriptInput {
   readonly branchesAvailable?: boolean;
   /** The model server previews and lands merges (`branches:merge`): a merge proposal has somewhere to go. */
   readonly mergeAvailable?: boolean;
+  readonly mergeIntoAvailable?: boolean;
   /** The host's recheck of access and the linked registration this run read (a working copy reading its first copy's links). */
   readonly verifyLinks?: () => Promise<boolean>;
   /** The revisions that guarded read saw, in the host's order. The preview is bound to them and the apply checks them again. */
@@ -1351,6 +1353,7 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
       branches: liveBranches,
       branchesAvailable,
       mergeAvailable,
+      mergeIntoAvailable: branchesAvailable && session.mergeIntoAvailable?.() === true,
       ...(verifyLinks ? { verifyLinks } : {}),
       ...(linkedRevisions?.length ? { linkedRevisions } : {}),
       ...(hostLinkedSources !== undefined ? { hostLinkedSources } : {}),
@@ -1555,6 +1558,7 @@ class ScriptToolRefusal extends Error {
 }
 
 interface Checked {
+  readonly createSource?: ReturnType<typeof resolveBranchSource>;
   readonly closeTarget?: ReturnType<typeof resolveCloseTarget>;
   readonly output: ScriptOutput;
   readonly check: OutputCheck;
@@ -1726,6 +1730,14 @@ async function checkRun(
   if (output.kind === "part_types") return { output, check, change: partTypesChange(output), hash: outputHash(output) };
   if (output.kind === "branch_action") {
     const change = branchActionChange(output);
+    if (output.branchAction.action === "create" && output.branchAction.from !== undefined) {
+      const createSource = resolveBranchSource(run.branches ?? [], output.branchAction.from, run.branchRef ?? null, !!run.mergeIntoAvailable);
+      // A closed source's name can be reused between preview and approval.
+      const hash = createSource.ok && createSource.branch
+        ? hashApprovalPreview({ output, createSource: createSource.branch.modelId })
+        : outputHash(output);
+      return { output, check, change, hash, createSource };
+    }
     if (output.branchAction.action !== "close") return { output, check, change, hash: outputHash(output) };
     // A closed branch's name can be reused while the preview is open. Bind the exact
     // model and branch to the preview and keep that identity through the approval prompt.
@@ -1908,7 +1920,7 @@ async function rebaseMarkupWarning(helpers: ScriptToolHelpers, extra: unknown, p
   }
 }
 
-function validateBranchActionLive(action: ScriptBranchAction, run: RunOnModel, closeTarget: Checked["closeTarget"], host: ScriptToolHelpers): string | null {
+function validateBranchActionLive(action: ScriptBranchAction, run: RunOnModel, { closeTarget, createSource }: Checked, host: ScriptToolHelpers): string | null {
   if (host.branchWriteRefusal && action.action !== "checkout") return host.branchWriteRefusal;
   if (action.action === "pull_comment") {
     const pull = run.slice.pullRequests?.find(p => p.id === action.id);
@@ -1927,13 +1939,12 @@ function validateBranchActionLive(action: ScriptBranchAction, run: RunOnModel, c
     if (duplicate) {
       return `A branch named "${duplicate.name}" (${duplicate.branchId}) is already open. Choose another name or check it out with branches.checkout(ctx, { target: "${duplicate.branchId}" }).`;
     }
+    if (createSource) {
+      if (!createSource.ok) return createSource.message;
+      // Only the model server knows another branch's head and available history.
+      if (createSource.branchId !== (run.branchRef?.branchId ?? null)) return null;
+    }
     if (action.fromRevision !== undefined && action.fromRevision > run.slice.revision) {
-      if (action.from !== undefined) {
-        const source = resolveBranchTarget(known, action.from);
-        if (!source.ok) return source.message;
-        // Only the model server knows another branch's head and available history.
-        if (source.branchId !== (run.branchRef?.branchId ?? null)) return null;
-      }
       return `fromRevision (${action.fromRevision}) is newer than the current revision (${run.slice.revision}).`;
     }
     return null;
@@ -4245,7 +4256,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         if (got.output.kind === "branch_action") {
           const liveProblem = !effectiveModelId
             ? "Branch actions require model_id."
-            : validateBranchActionLive(got.output.branchAction, run, got.closeTarget, helpers);
+            : validateBranchActionLive(got.output.branchAction, run, got, helpers);
           // #1339: a branch-to-branch merge previews on the model server: what lands, and what conflicts.
           let mergePreview: Extract<AgentBranchResult, { status: "merge_into" }> | null = null;
           let mergeProblem: string | null = null;
@@ -4293,6 +4304,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             kind: "branch_action" as const,
             label: got.output.label,
             branch_action: got.output.branchAction,
+            ...(got.createSource?.ok && got.createSource.branch ? { create_source: { id: got.createSource.branch.branchId, name: got.createSource.branch.name, model_id: got.createSource.branch.modelId } } : {}),
             ...(got.closeTarget?.ok ? { close_target: { id: got.closeTarget.branch.branchId, name: got.closeTarget.branch.name, model_id: got.closeTarget.branch.modelId } } : {}),
             ...(ownerWarning ? { markup_warning: ownerWarning } : {}),
             ...(mergePreview ? mergeIntoFields(mergePreview.result) : {}),
@@ -4442,6 +4454,8 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               ? "Show the person the proposed model changes and export manifest. Send apply_with.args unchanged. If approved, the files are exported from the revision that was actually saved."
               : previewRule
               ? "Show the person what it does. This branch allows unattended work. Once authorized, call bim_apply_output with apply_with.args unchanged. It may save without another prompt. One Undo removes it."
+              : body.approval_asks === "every_time" && previewRule === null
+              ? "This preview did not request approval or save changes. Show the person what it does. To request their decision, call bim_apply_output with apply_with.args and add ask_first: true. Keep all other arguments unchanged. Check the response before reporting a request or a save."
               : "Show the person what it does. To land it call bim_apply_output with apply_with.args unchanged. The server checks the approval rules when you apply. One Undo removes it.",
             ...(got.output.label === defaultLabel(got.output.steps) ? { label_hint: `The label is the kit's default "${got.output.label}". To name the change, call ctx.label("...") in the script and preview again; don't edit label in apply_with.args.` } : {}),
           });
@@ -4603,11 +4617,13 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         });
         const rebasedFrom = !strictRevision && run.slice.revision > args.base_revision ? args.base_revision : undefined;
         if (got.output.kind === "branch_action") {
-          const liveProblem = validateBranchActionLive(got.output.branchAction, run, got.closeTarget, helpers);
+          const liveProblem = validateBranchActionLive(got.output.branchAction, run, got, helpers);
           // Dispatch by composite id even if the caller supplied a name. A host can
           // await a human decision here, during which that name can change hands.
           const branchAction = got.output.branchAction.action === "close" && got.closeTarget?.ok
             ? { ...got.output.branchAction, target: got.closeTarget.branch.modelId }
+            : got.output.branchAction.action === "create" && got.createSource?.ok && got.createSource.branch
+            ? { ...got.output.branchAction, from: got.createSource.branch.modelId }
             : got.output.branchAction;
           if (liveProblem) {
             return json({ status: "refused", kind: "branch_action", action: branchAction.action, message: liveProblem, nothing_changed: true });

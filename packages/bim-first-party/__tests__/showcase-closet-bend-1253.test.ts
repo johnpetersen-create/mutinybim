@@ -24,6 +24,7 @@ describe("Showcase P-107: a water closet's waste on a closet bend (#1253)", () =
   it("WC-1A turns down into a closet bend; its level turns keep the long sweep", () => {
     expect(elbowsOf(CLOSET_BEND_RUN)).toEqual(["dwv.closet_bend", "dwv.quarter_bend_long_sweep", "dwv.quarter_bend_long_sweep"]);
     const first = Object.values(m.elements).find((el) => el.kind === "run_segment" && el.id === `${CLOSET_BEND_RUN}-s1`);
+    expect(m.elements[CLOSET_BEND_WC]).toMatchObject({ values: { "material.id": "architecture.vitreous_china" } });
     expect(first?.kind === "run_segment" && first.links.start?.elementId).toBe(CLOSET_BEND_WC);
   });
 

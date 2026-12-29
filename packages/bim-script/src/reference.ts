@@ -7703,7 +7703,7 @@ export interface RouteSpec {
   level: string; domain: Extract<EditCommand, { type: "route_run" }>["domain"]; size: RunSize; system: Extract<EditCommand, { type: "route_run" }>["system"];
   insulation?: Extract<EditCommand, { type: "route_run" }>["insulation"] | null;
   height?: Measure; points: { x: Measure; y: Measure; height?: Measure; /** This point's elbow: { family, params? }, or the family id alone. */ fitting?: { family: string; params?: Record<string, number | string> } | string }[]; from?: RouteEnd; to?: RouteEnd;
-  riseStyle?: "vertical" | "45" | "60" | "22.5"; turnAtStart?: boolean; capEnd?: boolean; zone?: string; /** Per slot { family, params? }, or the family id alone as shorthand for { family }. */ fittings?: { [slot in keyof NonNullable<Extract<EditCommand, { type: "route_run" }>["fittings"]>]?: NonNullable<Extract<EditCommand, { type: "route_run" }>["fittings"]>[slot] | string }; slope?: Slope; flow?: "with_points" | "against_points"; pumped?: boolean; id?: string;
+  riseStyle?: "vertical" | "45" | "60" | "22.5" | "vertices"; turnAtStart?: boolean; capEnd?: boolean; zone?: string; /** Per slot { family, params? }, or the family id alone as shorthand for { family }. */ fittings?: { [slot in keyof NonNullable<Extract<EditCommand, { type: "route_run" }>["fittings"]>]?: NonNullable<Extract<EditCommand, { type: "route_run" }>["fittings"]>[slot] | string }; slope?: Slope; flow?: "with_points" | "against_points"; pumped?: boolean; id?: string;
 }
 export interface RouteHandle { readonly prefix: string; segment(n: number): string }
 export interface RiserCollection {
@@ -7833,6 +7833,8 @@ export interface TrimExtendRunsOptions {
   readonly toHeight?: Measure;
   readonly by?: Measure;
   readonly toFitting?: string;
+  /** Named terminal cap beyond an inline part. Requires axis mode, an explicit end and by. */
+  readonly carryToCap?: string;
   readonly closeWith?: "auto" | "elbow" | "cap";
   /** \`axis\` with \`toHeight\` or \`by\`: cap the moved end when it is open. \`by: 0\` caps it where it is. */
   readonly cap?: boolean;
@@ -7871,6 +7873,7 @@ export interface AlignElementsOptions {
 export type TopSurface = "structure above" | "ceiling" | "roof";
 export type WallTop = { level: string; offset?: Measure } | TopSurface | { to: TopSurface; elementId?: string; offset?: Measure };
 export type WallBase = { offset: Measure; endOffset?: Measure } | "slab below" | { to: "slab below"; offset?: Measure };
+export interface WallTypeSpec { readonly id?: string; readonly name: string; readonly thickness?: Measure; readonly values?: Readonly<Record<string, string | number | boolean>> }
 export interface RoofTypeSpec { readonly id?: string; readonly name: string; readonly thickness?: Measure; readonly values?: Readonly<Record<string, string | number | boolean>> }
 export interface ChainSpec { classId?: string; level: string; points: readonly PlanPoint[]; closed?: boolean; typeId?: string; thickness?: Measure; height?: Measure; top?: WallTop; base?: WallBase; topLevel?: string; topOffset?: Measure; material?: string; values?: Record<string, string | number | boolean>; label?: string; id?: string }
 export interface WallSpec { classId?: string; level: string; from: PlanPoint; to: PlanPoint; typeId?: string; thickness?: Measure; height?: Measure; top?: WallTop; base?: WallBase; topLevel?: string; topOffset?: Measure; material?: string; values?: Record<string, string | number | boolean>; label?: string; id?: string }
@@ -8012,6 +8015,7 @@ export type PassageSectionEvidence = { readonly sectionIndex: number; readonly k
   { readonly status: "measured"; readonly modeledWidth: Measure; readonly hostId?: string } | { readonly status: "not_checked"; readonly reason: string });
 export type PassageBottleneckEvidence = { readonly scope: "selected_modeled_widths_only"; readonly level: string; readonly sections: readonly PassageSectionEvidence[] } & (
   { readonly status: "measured"; readonly limitingWidth: Measure; readonly limitingSectionIndexes: readonly number[] } | { readonly status: "not_checked"; readonly reason: string });
+/** equipment.place accepts the primary material alongside the type's instance parameters in values, e.g. { "material.id": "architecture.vitreous_china" }. */
 export interface PlacedPart { readonly id: string; connector(connectorId: string): Extract<RouteEnd, { kind: "part" }> }
 export type SystemLinePattern = "solid" | "dashed" | "dotted" | "dash_dot" | "dash_dot_dot" | "dash_dot_dot_dot" | "long_dash";
 export type SystemLineWeight = "thin" | "medium" | "wide" | "heavy";
@@ -8048,6 +8052,7 @@ export interface PlanViewSpec {
   showReferenceDisciplines?: readonly string[];
   symbolScale?: number;
   hide?: string[];
+  /** A loadPointId from documents.planLabels hides its circle and name in this plan, preserving demand. Supply the whole hidden list. */
   hideElements?: readonly string[];
   showClearanceOutlines?: boolean;
   showClearanceLabels?: boolean;
@@ -8093,6 +8098,7 @@ export interface ViewChanges {
   showReferenceDisciplines?: readonly string[];
   symbolScale?: number;
   hide?: string[];
+  /** A loadPointId from documents.planLabels hides its circle and name in this plan, preserving demand. Supply the whole hidden list. */
   hideElements?: readonly string[];
   /** Replaces the element ids drawn halftone (greyed) in this view only; [] puts them back in ink. A hidden element stays hidden. */
   halftoneElements?: readonly string[];
@@ -9324,7 +9330,7 @@ export interface ClashCheckSpec {
   /** Parameters for this check only, by rule id (checks.rules lists them), e.g. { "architecture.door_clearance": { code_basis: "IBC 1010.1.5" } }. Unknown rules, parameters or bad values are refused. */
   readonly ruleParams?: Readonly<Record<string, Readonly<Record<string, number | string | boolean | readonly string[]>>>>;
 }
-/** checks.doorClearance: screen beams, services and components against door landings and swings. Include beam in reads.kinds for framing. */
+/** checks.doorClearance: screen beams, services and components against door landings, swings and rolling door approaches. Include beam in reads.kinds for framing. */
 export interface DoorClearanceSpec {
   /** Default: the stored rule setting, else the building code and whole-building occupancy the model records, else IBC 1010.1.5, called assumed in each finding. "IRC R311.3" (36 in. landing, exterior doors) or "IBC 1010.1.5" (44 in. under the 2021 code). "IBC 1010.1.5 Exception" (36 in.) is its exception for Groups R-3 and U and within individual R-2 units. "IBC 1010.1.6" (44 in.) is the earlier section number. */
   readonly codeBasis?: "IRC R311.3" | "IBC 1010.1.5" | "IBC 1010.1.5 Exception" | "IBC 1010.1.6";
@@ -11120,7 +11126,7 @@ export interface LayoutPointSet {
   readonly skipped: readonly string[];
 }
 export interface ExportModelSpec {
-  /** Use format "pdf" and scope { sheet: "M-101" } to print one review sheet or { sheets: ["M-101", "A-101"] } for one ordered PDF. Format "ifc" writes the whole model as IFC 4.3, or only chosen slabs, walls with what is cut in them, parts, run segments and fittings with scope { elements: [...] }; the file's metadata.skipped lists what it left out and why. */
+  /** Use format "pdf" and scope { sheet: "M-101" } to print one review sheet or { sheets: ["M-101", "A-101"] } for one ordered PDF. Format "ifc" writes the whole model as IFC 4.3, or only chosen rooms, ceilings, slabs, walls with what is cut in them, parts, run segments and fittings with scope { elements: [...] }; the file's metadata.skipped lists what it left out and why. */
   readonly format?: string;
   readonly scope?: "model" | { readonly level: string } | { readonly elements: readonly string[] } | { readonly view: string } | { readonly sheet: string } | { readonly sheets: readonly string[] };
   readonly label?: string;
@@ -12107,6 +12113,40 @@ export interface LoadScenariosResult {
   readonly reviewedModel: { readonly id: string; readonly revision: number };
 }
 export interface PlaceLoadScenariosOptions { readonly id?: string; readonly title?: string; readonly textSize?: Measure }
+/** Chapter 9 fill is separate from the current-carrying screen. Neither verifies final ampacity. */
+export type ConduitReview = {
+  readonly segmentId: string;
+  readonly linkIds: readonly string[];
+  readonly edition: string | null;
+} & ({
+  readonly status: "unverified";
+  readonly reason: string;
+  readonly adjustment: { readonly status: "unverified"; readonly reason: string };
+} | {
+  readonly status: "within_limit" | "over_limit";
+  readonly conductors: number;
+  readonly areaIn2: number;
+  readonly allowedIn2: number;
+  readonly usedPct: number;
+  readonly adjustment: {
+    readonly cite: { readonly text: string };
+    readonly assumptions: string;
+    readonly review: string;
+  } & ({
+    readonly status: "screen";
+    readonly currentCarrying: number;
+    readonly factor: number;
+  } | {
+    readonly status: "neutral_review";
+    readonly reason: string;
+    readonly currentCarrying: null;
+    readonly factor: null;
+    readonly unresolvedNeutralLinkIds: readonly string[];
+    readonly minimumCount: { readonly currentCarrying: number; readonly factor: number };
+    readonly maximumCount: { readonly currentCarrying: number; readonly factor: number };
+  });
+});
+
 /** Breaker minimum, table ground and the complete manual conductors for electrical.setBranchWire. */
 export interface BranchWireResult {
   readonly edition: string;
@@ -18962,7 +19002,7 @@ export interface IfcImportFileReads { readonly entity?: string | null; readonly 
 /** One check: preserved (kept), changed (another value), unread (the file didn't say it), not_carried (the record carries none). file and landed: an IFC entity, a GlobalId or mm. */
 export interface IfcImportCheck { readonly field: "class" | "storey" | "system" | "slab_bottom" | "slab_thickness"; readonly label: string; readonly status: "preserved" | "changed" | "unread" | "not_carried"; readonly file: string | number | null; readonly landed: string | number | null; readonly sourceField: string }
 export interface IfcImportChecksRead { readonly elementId: string; readonly ifcGlobalId: string; readonly checks: readonly IfcImportCheck[] }
-/** A room's floor offset from its level and its stated height, mm: the body an IFC export sweeps it to. heightMm null: not stated (an export sweeps it to the next storey). */
+/** Floor offset and stated height in mm. building.room can supply the height. When heightMm is null, IFC uses the next storey or reports an assumed height. */
 export interface IfcRoomBodyRead { readonly roomId: string; readonly floorOffsetMm: number; readonly heightMm: number | null }
 /** One IFC import of the model, as ifc.imports reads it. */
 export interface IfcImportRead {

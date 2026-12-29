@@ -431,11 +431,11 @@ describe("refuses in words and writes nothing", () => {
     return (error as Error).message;
   };
 
-  it("an empty list, an unknown id, a level and a room", () => {
-    expect(refused([])).toMatch(/Select one or more slab, wall, part, run segment or fitting ids for IFC\. Nothing was written\./);
+  it("an empty list, an unknown id, a level and an engineering space", () => {
+    expect(refused([])).toMatch(/Select one or more slab, wall, opening, room, ceiling, part, run segment or fitting ids for IFC\. Nothing was written\./);
     const room = Object.values(model.elements).find((e) => e.kind === "space")!;
     for (const bad of ["no-such-id", "L1", room.id]) {
-      expect(refused(["slab-dh-l1", bad])).toBe(`IFC can write chosen slabs, walls and what is cut in them, parts, run segments and fittings only, for now. "${bad}" is not one. Nothing was written.`);
+      expect(refused(["slab-dh-l1", bad])).toBe(`IFC can write chosen slabs, walls and what is cut in them, rooms, ceilings, parts, run segments and fittings only, for now. "${bad}" is not one. Nothing was written.`);
     }
   });
 

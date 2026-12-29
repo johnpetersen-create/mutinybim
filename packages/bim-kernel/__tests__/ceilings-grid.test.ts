@@ -58,6 +58,30 @@ describe("real-scale configurable ceiling tile grid", () => {
     expect(rotPt.y).toBeCloseTo(TILE_4FT_MM / 2, 3);
   });
 
+  it("draws no tile grid on a smooth finish unless a ceiling grid is set", () => {
+    const b = new Building();
+    const W = 3 * TILE_4FT_MM, D = 4 * TILE_2FT_MM;
+    withUpgradePolicy(() => true, () => {
+      b.ok({ type: "create_ceiling", ceilings: [{
+        ceilingId: "board", levelId: "lvl-1", heightMm: 2700,
+        outline: [{ x: 0, y: 0 }, { x: W, y: 0 }, { x: W, y: D }, { x: 0, y: D }],
+      }] });
+      b.ok({ type: "create_view", viewId: "plan", name: "Ceiling plan", viewType: "ceiling_plan",
+        crop: { min: { x: -500, y: -500 }, max: { x: W + 500, y: D + 500 } },
+        props: { level: "Level 1", scale: 48 } });
+      const lines = () => buildViewScene(b.head, "plan").scene.primitives.filter(p => p.kind === "line" && p.pen === "thin" && !p.dash);
+      expect(lines()).toHaveLength(7); // unassigned flat ceiling, 3 by 4 acoustic tiles
+      b.ok({ type: "save_catalog_entry", entry: {
+        type: "material", id: "project.board", name: "Smooth board", category: "finish", color: "#ffffff", displayColorOnly: true,
+      } });
+      b.ok({ type: "set_element_values", elementIds: ["board"], values: { "material.id": "project.board" } });
+      expect(lines()).toHaveLength(0);
+      b.ok({ type: "edit_ceiling", ceilingId: "board",
+        grid: { spacingXMm: TILE_2FT_MM, spacingYMm: TILE_2FT_MM, origin: { x: 0, y: 0 } } });
+      expect(lines()).toHaveLength(10); // explicit 6 by 4 grid overrides the finish
+    });
+  });
+
   it("persists custom grid config via create_ceiling and edit_ceiling and renders real-scale RCP tile lines on flat and cloud ceilings", () => {
     const W = TILE_4FT_MM * 3; // exactly 3 tiles wide (12'-0")
     const D = TILE_2FT_MM * 4; // exactly 4 tiles deep (8'-0")

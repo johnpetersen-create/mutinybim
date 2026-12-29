@@ -101,6 +101,11 @@ The host:
   assistant's own approval box or on the app's approvals page. The host still
   refuses what the person's role doesn't allow.
 
+If the tool server returns HTTP 401, the app refreshes the pass, checks the
+account and retries once. A second HTTP 401 requires reconnection. Other
+transport failures leave the connection intact and do not replay the call,
+even if the response text includes the number 401.
+
 The app sends only the core tools for linked models. Other tool families are
 refused on linked models, in words, pointing at `open_url`.
 

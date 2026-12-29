@@ -1,3 +1,4 @@
+import { carryCappedEnd } from "./trim-capped-end";
 import { moveTrimEnd } from "./trim-end";
 import { finish, refuse, type CommandError, type ExecuteResult } from "../command-core";
 import type { Command } from "../commands";
@@ -25,8 +26,8 @@ import { PIPE_TURN_TOLERANCE_DEG, branchClearance, runLabel } from "./validate";
  * along its own axis. It is the only trim/extend a riser or stack can take,
  * since a vertical run has no plan line to meet a boundary with.
  *
- * - The moved end is open or capped. A cap moves with it. Any other link
- *   (an elbow, a part) refuses: disconnect it first.
+ * - The moved end is open or capped. A cap moves with it. A joined end stays fixed
+ *   unless carryToCapId explicitly identifies a connected inline assembly.
  * - Takeoffs hosted on the run stay where they are. A trim that would cut
  *   through one refuses and names it, except the one named by `toFittingId`.
  * - `toFittingId` trims the run back to a takeoff hosted on it (a
@@ -56,6 +57,7 @@ export interface AxisTrimCommand {
   readonly toHeightMm?: number | undefined;
   readonly byMm?: number | undefined;
   readonly toFittingId?: string | undefined;
+  readonly carryToCapId?: string | undefined;
   readonly closeWith?: "auto" | typeof ELBOW_FITTING | "cap" | undefined;
   /** With `toHeightMm` or `byMm`: cap the moved end when it is open. `byMm: 0` caps it where it is. */
   readonly cap?: boolean | undefined;
@@ -220,7 +222,10 @@ export function executeAxisTrimExtend(model: ModelState, cmd: AxisTrimCommand, e
   const fixed = other(end);
   const state = endState(model.elements, seg, end);
   const endName = endWords(seg, end);
-  if (state.kind === "joined") {
+  if (cmd.carryToCapId !== undefined && (cmd.byMm === undefined || !cmd.end || cmd.cap !== undefined || state.kind !== "joined")) {
+    refuse("invalid_value", "carryToCapId requires an explicit joined end and byMm, without cap", [seg.id]);
+  }
+  if (state.kind === "joined" && cmd.carryToCapId === undefined) {
     const to = anyLabel(model, state.to);
     refuse("already_exists", `The ${endName} of the ${name} joins the ${to}; trim or extend moves an open or capped end. Disconnect it first`, [seg.id, ...(state.to ? [state.to.id] : [])]);
   }
@@ -245,6 +250,7 @@ export function executeAxisTrimExtend(model: ModelState, cmd: AxisTrimCommand, e
   if (!inPlace && keptLength < shortestStraightMm(model.settings, seg.size) - 1e-3) {
     refuse("min_straight_length", `Trimming the ${name} there leaves ${lengthText(keptLength, units)}, less than the shortest straight piece`, [seg.id]);
   }
+  if (inPlace && cmd.carryToCapId !== undefined) refuse("invalid_value", "The requested change is within connection tolerance", [seg.id]);
   if (inPlace && !(cmd.cap && state.kind === "open")) {
     const already = cmd.cap && state.kind === "cap" ? `The ${endName} of the ${name} is already capped` : `The ${name} already ends there`;
     return finish(reader, working, [], [], () => [], { summary: [already] });
@@ -313,6 +319,12 @@ export function executeAxisTrimExtend(model: ModelState, cmd: AxisTrimCommand, e
     if (room) refuse("min_straight_length", `No room on the ${name}: it ${room}`, [seg.id]);
     checkHosted(model, working, seg, next, units);
     checkTakeoffClearance(model, working, seg, next, units);
+    if (cmd.carryToCapId !== undefined) {
+      const authored = carryCappedEnd(reader, working, touched, seg, end, cmd.carryToCapId, round3(sub3(next[end], seg[end])));
+      summary.push(`Moved the inline part and cap ${cmd.carryToCapId} with the ${endName} of the ${name}`);
+      return finish(reader, working, touched, authored,
+        () => authored.map(a => ({ kind: "field_equals" as const, elementId: a.elementId, field: a.field, value: a.value })), { summary });
+    }
     const delta = keptLength - length;
     const capped = state.kind === "cap" ? "; its cap moved with it" : cmd.cap ? ` and capped it (${newCapId})` : "";
     summary.push(`${delta > 0 ? "Extended" : "Trimmed"} the ${endName} of the ${name} ${lengthText(Math.abs(delta), units)}${capped}`);

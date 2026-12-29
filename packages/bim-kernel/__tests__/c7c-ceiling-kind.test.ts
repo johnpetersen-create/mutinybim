@@ -25,6 +25,20 @@ function ceilingOf(m: ModelState, id: string): Ceiling {
 }
 
 describe("c7c ceiling kind", () => {
+  it("explains how to draw a ceiling when only a room outline is available", () => {
+    const model = commit(officeModel(), { type: "add_architecture", levelId: "lvl-1",
+      rooms: [{ roomId: "room-101", number: "101", name: "Office", outline: OFFICE }] });
+    const base = { ceilingId: "c1", levelId: "lvl-1", outline: OFFICE, heightMm: 9 * FT };
+    const create = tryCommit(model, { type: "create_ceiling", ceilings: [{ ...base, spaceId: "room-101" }] });
+    expect(create).toMatchObject({ ok: false, message: expect.stringMatching(/room-101.*room.*space on the same level.*unlinked/i) });
+    const unlinked = commit(model, { type: "create_ceiling", ceilings: [base] });
+    expect(ceilingOf(unlinked, "c1").spaceId).toBeUndefined();
+    const edit = tryCommit(unlinked, { type: "edit_ceiling", ceilingId: "c1", spaceId: "room-101" });
+    expect(edit).toEqual(create);
+    const linked = commit(unlinked, { type: "edit_ceiling", ceilingId: "c1", spaceId: "s101" });
+    expect(ceilingOf(linked, "c1").spaceId).toBe("s101");
+  });
+
   it("creates a flat ceiling hosted in a space, reads it back, and the readers answer from it", () => {
     const m = commit(officeModel(), { type: "create_ceiling", ceilings: [{ ceilingId: "c1", levelId: "lvl-1", spaceId: "s101", outline: OFFICE, heightMm: 8 * FT }] });
     const c = ceilingOf(m, "c1");

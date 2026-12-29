@@ -68,6 +68,9 @@ export function pipeElbowForTurn(kind: SystemKind | undefined, size: PipeSize | 
 /** The slopes (degrees from level) a rise may take when an elbow family is made to any angle. */
 export const RISE_SLOPE_ANGLES: readonly number[] = [22.5, 45, 60];
 
+/** Extra slopes for explicit offset vertices. Include 15°, 22½° and 30° from plumb as well as level. */
+export const OFFSET_SLOPES: readonly number[] = [15, 22.5, 30, 45, 60, 67.5, 75];
+
 /** The slopes before any family says: 45°, the angle every elbow family is made at. */
 const DEFAULT_RISE_SLOPES: readonly number[] = [45];
 

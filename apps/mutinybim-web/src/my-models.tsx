@@ -282,11 +282,11 @@ function NewModel({ templates, start, first }: { templates: readonly ModelRow[];
   );
 }
 
-function SlotsFull({ limit, pending }: { limit: number; pending: boolean }) {
+function SlotsFull({ limit, pending, hasTemplates }: { limit: number; pending: boolean; hasTemplates: boolean }) {
   return (
     <li id="new-model" className={OPENS} data-testid="slots-full">
       <AskSheet actions={<Button asChild variant="outline" size="lg" className="font-normal"><a href="#models">Close</a></Button>}>
-        {limit === 1 ? "Your model slot is in use." : `All ${limit} of your model slots are in use.`} To free one, choose Delete in the ⋯ menu of a model{pending ? " or template, or discard one that isn't finished" : " or template"}.
+        {limit === 1 ? "Your model slot is in use." : `All ${limit} of your model slots are in use.`} To free one, choose Delete in the ⋯ menu of a model{hasTemplates && " or template"}{pending && ", or discard one that isn't finished"}.
       </AskSheet>
     </li>
   );
@@ -518,7 +518,7 @@ export function modelsPage(config: WebConfig, user: UserRow, view: MyModels): st
       <section className="flex flex-col gap-6" data-find-section="">
         <h2 className="sr-only">Models</h2>
         <ul id="models" className={cn(GRID, "scroll-mt-24")} data-testid="models">
-          {atLimit ? <SlotsFull limit={config.modelLimit} pending={pending.length > 0} /> : <NewModel templates={templatesAvailable ? templates : []} start={view.start ?? null} first={first} />}
+          {atLimit ? <SlotsFull limit={config.modelLimit} pending={pending.length > 0} hasTemplates={templates.length > 0} /> : <NewModel templates={templatesAvailable ? templates : []} start={view.start ?? null} first={first} />}
           {inbox.map((offer) => <OwnershipSheet key={offer.id} offer={offer} atLimit={atLimit} />)}
           {invitations.map((invite) => <InvitationSheet key={invite.id} invite={invite} />)}
           {pending.map((request) => <UnfinishedSheet key={request.model_id} request={request} />)}

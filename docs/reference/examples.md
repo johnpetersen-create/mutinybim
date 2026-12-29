@@ -409,6 +409,51 @@ export default defineScript({
 });
 ```
 
+## Read stacked load names in plan
+
+Places two sink loads on separate pipe ends at the same plan position. Reports each load's ID, its printed name and where the name sits on paper.
+
+Run it: `npm run example -- load-point-names`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/load-point-names.ts`](../../packages/bim-script/examples/load-point-names.ts).
+
+```ts
+/** Read two distinct load names at the same plan point on runs at different heights. */
+import { building, defineScript, documents, routes, units } from "@permitzip/bim-script";
+
+const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Show the names and source IDs of two loads at the same plan position." });
+    const level = building.level(ctx, { name: "Stacked load example", elevation: units.mm(30000) });
+    const view = documents.planView(ctx, {
+      level, name: "Stacked loads", scale: 48, discipline: "plumbing",
+      crop: { from: point(0, 0), to: point(6000, 4000) },
+    });
+    const template = building.loadTemplate(ctx, {
+      key: ctx.id("sink"), name: "Example sink", description: "One sink per branch",
+      items: [{ label: "Sink", service: "sanitary", values: { dfu: 2 } }],
+    });
+    for (const [mark, height] of [["SINK-A", 500], ["SINK-B", 850]] as const) {
+      const run = routes.along(ctx, {
+        level, domain: "pipe", size: routes.pipe(units.in(2), "pvc"),
+        system: { id: ctx.id("drain"), kind: "sanitary", name: mark },
+        height: units.mm(height), points: [point(1000, 2000), point(4200, 2000)],
+      });
+      building.placeTemplateLoads(ctx, {
+        template: template.key,
+        instances: [{ anchor: { kind: "run_end", hostId: run.segment(1), port: "end" }, service: "sanitary", mark }],
+      });
+    }
+    const printed = documents.planLabels(ctx, view);
+    ctx.report("Load names", printed.labels.filter(label => label.loadPointId));
+    ctx.report("Overlapping load names", printed.overlaps.filter(pair => pair.a.startsWith("SINK-") && pair.b.startsWith("SINK-")));
+  },
+});
+```
+
 ## Drawing offsets
 
 Check a wall against DWG and PDF backgrounds or review existing Showcase links.
@@ -6357,11 +6402,17 @@ export default defineScript({
     const footing = building.footing(ctx, { level, at: at(6, 0), width: ft(5), depth: ft(5), thickness: inch(12), baseOffset: inch(-8), mark: "DC-F1" });
     const bars = building.rebarMat(ctx, { level, at: at(6, 0), xLength: inch(54), yLength: inch(54), xCount: 4, yCount: 4, spacing: inch(16), diameter: inch(0.625), bottomCenter: inch(-16.6875), clearGap: inch(0), lower: "x", mark: "DC-F1" });
 
+    // A panel stands off the garage wall and overlaps the right edge of the rolling door.
+    const garage = building.wall(ctx, { level, from: at(20, 0), to: at(36, 0), thickness: inch(6), height: ft(12) });
+    building.door(ctx, { wall: garage, along: ft(8), width: ft(9), height: ft(8), mark: "DC-2", operation: "ROLLINGUP", external: true });
+    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-225-mcb@3", at: at(32, -14), height: inch(28), mark: "DC-P1" });
+
     // The check on what this script drew, under the building code the model records, then under a named one.
     const found = checks.clashes(ctx, { types: ["door_clearance"], scope: "touched", maxFindings: 50 });
     // checks.doorClearance runs that rule alone; ruleParams on checks.clashes sets the same parameters by rule id.
     const irc = checks.doorClearance(ctx, { codeBasis: "IRC R311.3", scope: "touched" });
     const deeper = checks.clashes(ctx, { onlyRules: RULES, scope: "touched", ruleParams: Object.fromEntries(RULES.map((id) => [id, { landing_depth_in: 60 }])) });
+    if (!found.some((f) => f.elementIds.includes(panel.id) && f.severity === "warning")) throw new Error("Expected a rolling door approach warning.");
     const stackIds = new Set([stack.segment(1), stack.segment(2)]);
     const onStack = found.filter((f) => f.elementIds.some((id) => stackIds.has(id)));
     if (onStack.length === 0 || !onStack.every((f) => f.elementIds.includes(door) && f.severity === "error")) {
@@ -10084,7 +10135,7 @@ export default defineScript({
     const bends = routes.fittingTypes(ctx, { domain: "pipe", service: "drainage" }).filter((f) => f.fittingTypes.includes("elbow"));
     ctx.report("Drainage bends", bends.map((f) => ({ id: f.id, name: f.name })));
 
-    const wc = equipment.place(ctx, { id: "wc-1a", level, type: "builtin:water-closet-floor@1", at: at(0, 0), mark: "WC-1A" });
+    const wc = equipment.place(ctx, { id: "wc-1a", level, type: "builtin:water-closet-floor@1", at: at(0, 0), mark: "WC-1A", values: { "material.id": "architecture.vitreous_china" } });
     // The waste connector is 150 mm behind the closet's centre: the leg starts straight below it.
     const legStart = at(-150, -Math.round(16 * 25.4));
     const run = routes.along(ctx, {
@@ -10674,6 +10725,40 @@ export default defineScript({
     ctx.report("capped", { openFeetBefore: before, openFeetAfter: after, footMm: { a: footOf(a.piece), b: footOf(b.piece), c: footOf(c.piece) } });
     ctx.note({ publicNote: "Cap three open duct riser feet: one in place, one at its tap's end clearance, one at a chosen height." });
     ctx.label(`Capped ${before - after} open riser feet: A in place, B at its tap's end clearance, C at the height given`);
+  },
+});
+```
+
+## Shorten a drain with a capped inline cleanout
+
+Trims a pitched 4 in. cast iron drain by 2 ft, carrying the inline cleanout, short pieces and named cap without breaking a connection.
+
+Run it: `npm run example -- trim-inline-cleanout`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/trim-inline-cleanout.ts`](../../packages/bim-script/examples/trim-inline-cleanout.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Move a capped end and its inline cleanout two feet along the pipe's grade.
+// The part, clearance and short spools travel together. Verify access to the
+// plug in the building separately. The command preserves connectivity.
+import { building, defineScript, plumbing, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["part", "part_type", "run_segment", "run_fitting", "mep_system", "service_catalog"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const run = routes.along(ctx, {
+      id: "demo-trim", level, domain: "pipe", size: routes.pipe(units.in(4), "cast_iron"),
+      system: { id: "demo-trim-san", name: "Cleanout trim", kind: "sanitary" },
+      height: units.ft(-2), slope: { rise: units.in(0.125), per: units.ft(1) }, flow: "against_points", capEnd: true,
+      points: [{ x: units.ft(1200), y: units.ft(1100) }, { x: units.ft(1216), y: units.ft(1100) }],
+    });
+    const primaryId = run.segment(1);
+    plumbing.placeAccessory(ctx, { segment: primaryId, at: units.ft(14), partTypeId: "builtin:plumbing-cleanout-inline@1", id: "demo-inline" });
+    routes.trimExtend(ctx, { mode: "axis", primaryId, end: "end", by: units.ft(-2), carryToCap: "demo-trim-f1" });
+    ctx.label("Shorten the drain and move its inline cleanout and cap together");
+    ctx.report("Cleanout and cap", ["demo-inline-part", "demo-trim-f1"].map(id => ctx.model.get(id)));
   },
 });
 ```
@@ -23507,6 +23592,37 @@ export default defineScript({
 });
 ```
 
+## Shallow box offset on a vertical EMT riser
+
+Routes a plumb conduit through exact XYZ vertices with two 15 degree bends. Reads back their angles and radii.
+
+Run it: `npm run example -- box-offset`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/box-offset.ts`](../../packages/bim-script/examples/box-offset.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** A measured two-bend offset from a box. Synthetic, open at both ends. */
+import { building, defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  notes: { publicNote: "Draw a 2.5 inch offset using two 15 degree bends on a vertical run." },
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Box offset example", elevation: units.mm(0) });
+    const point = (x: number, z: number) => ({ x: units.mm(x), y: units.mm(0), height: units.mm(z) });
+    const route = routes.along(ctx, {
+      id: "example-box-offset", level, height: units.mm(200), domain: "conduit",
+      size: routes.conduit(units.in(0.75), "emt"), system: { id: "offset-power", kind: "power" },
+      riseStyle: "vertices",
+      points: [point(0, 200), point(0, 650), point(63.5, 886.985), point(63.5, 1750)],
+    });
+    const path = routes.tracePath(ctx, [route.segment(1), route.segment(2), route.segment(3)]);
+    ctx.report("Bends", path.pieces.filter(p => p.turnDeg).map(p => [p.id, p.turnDeg, p.radiusMm]));
+  },
+});
+```
+
 ## Conduit routes round a column, suggested and measured
 
 Draws a 24 in. column in the way of a straight 1 in. EMT run and asks routes.suggestConduit for level routes that stay 3 in. clear. Reports each route's length, bends and total bend angle, and why the straight one fails. Draws no conduit until a person gives the number of the route to draw.
@@ -29922,6 +30038,31 @@ export default defineScript({
 });
 ```
 
+## Check assigned EMT fill and current-carrying conductors
+
+Inspect the HP-1 segment on E-104. Report the assignment, conductor fill and grouping factor or the reason a check is unverified. No edits.
+
+Run it: `npm run example -- raceway-adjustment --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/raceway-adjustment.ts`](../../packages/bim-script/examples/raceway-adjustment.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Inspect the HP-1 span on E-104. Only explicit circuit assignments count. */
+import { defineScript, electrical } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["run_segment", "service_link", "service_catalog", "determination"] },
+  parameters: {
+    segmentId: { type: "text", label: "Conduit segment id", default: "hp1-raceway-s1", maxLength: 200 },
+  },
+  run(ctx, { segmentId }) {
+    const review = electrical.conduitReview(ctx, segmentId);
+    ctx.report("Assigned circuits and fill", { links: review.linkIds, fill: review.status, edition: review.edition });
+    ctx.report("Current-carrying conductors", review.adjustment);
+  },
+});
+```
+
 ## Check metal wireway fill and splice space
 
 Screen a wire trough and a narrower sheet metal auxiliary gutter under NEC 2020. Report the fill percentages, minimum area and current-carrying conductor review flag without changing the model.
@@ -31722,9 +31863,9 @@ export default defineScript({
 });
 ```
 
-## IFC of chosen slabs, walls, parts, run segments and fittings
+## IFC of chosen rooms, ceilings, slabs, walls, parts, run segments and fittings
 
-Checks the three Showcase G-926 samples: one slab and one run segment per campus building, and a studio wall with its window, a worktable and a duct elbow. Set write_files to export each as its own IFC file holding only those pieces, their storey and the site.
+Checks the three Showcase G-926 samples: one slab and one run segment per campus building, and a studio wall with its window, a worktable and a duct elbow. Set interiors_only for a separate sample with the stair room and studio ceiling. Set write_files to export each as its own IFC file holding only those pieces, their storey and the site.
 
 Run it: `npm run example -- campus-ifc --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/campus-ifc.ts`](../../packages/bim-script/examples/campus-ifc.ts).
 
@@ -31733,22 +31874,28 @@ Run it: `npm run example -- campus-ifc --showcase`, or paste it to an assistant 
  * IFC of chosen pieces (Showcase G-926). Each sample gets one file with only its chosen pieces, their storey and the
  * site, and nothing else from the model: one slab and one run segment from each campus building, and a studio fit-out
  * of a wall with the window cut in it, a worktable and a duct elbow. By default the script only checks that every
- * sample is in the model; set write_files to export the three IFC files.
+ * sample is in the model. Set write_files to export the three IFC files, or also set interiors_only for a single
+ * file with the stair room and the studio ceiling. No engineering spaces are included.
  */
 import { defineScript, documents } from "@permitzip/bim-script";
 
 export default defineScript({
   kind: "layout",
-  reads: { kinds: ["slab", "run_segment", "wall", "opening", "part", "run_fitting"] },
-  parameters: { write_files: { type: "boolean", label: "Export the IFC samples", default: false } },
-  run(ctx, { write_files }) {
-    const samples = [
+  reads: { kinds: ["slab", "run_segment", "wall", "opening", "part", "run_fitting", "room", "ceiling"] },
+  parameters: {
+    write_files: { type: "boolean", label: "Export the IFC samples", default: false },
+    interiors_only: { type: "boolean", label: "Only the room and ceiling sample", default: false },
+  },
+  run(ctx, { write_files, interiors_only }) {
+    const samples = interiors_only ? [
+      { name: "interiors", elements: ["rm-stair-1", "clg-l1-studio"] },
+    ] : [
       { name: "studio", elements: ["slab-l1-main", "sa-main-s3"] },
       { name: "data-hall", elements: ["slab-dh-l1", "show-hall-tray-s1"] },
       // A window goes with the wall it is cut in: the wall alone is refused, so it is never written uncut.
       { name: "studio-fit-out", elements: ["w-l1-w", "win-101", "tbl-studio-1", "sa-main-f2"] },
     ];
-    const kinds = ["slab", "run_segment", "wall", "opening", "part", "run_fitting"] as const;
+    const kinds = ["slab", "run_segment", "wall", "opening", "part", "run_fitting", "room", "ceiling"] as const;
     const present = new Set<string>(kinds.flatMap((kind) => ctx.model.ofKind(kind).map((el) => el.id)));
     for (const { name, elements } of samples) {
       const missing = elements.filter((id) => !present.has(id));
@@ -44030,6 +44177,17 @@ export default defineScript({
     ctx.report("Rooms", shell.spaces.map((s) => ({ id: s.id, number: s.number, name: s.name, areaM2: s.areaM2, linked: s.source })));
     if (shell.notClosed.length > 0 || shell.openEnds.length > 0) throw new Error(`The shell did not close: ${JSON.stringify({ notClosed: shell.notClosed, openEnds: shell.openEnds })}`);
 
+    // As on M-307, this example has a raised floor with outdoor air below.
+    // A ventilated crawl space alone does not establish that assumption.
+    ctx.edit({ type: "set_element_values", elementIds: [...shell.floors], values: { "boundary.condition": "exterior" } });
+    const floors = shell.spaces.map(({ id }) => {
+      const bounds = building.spaceBoundaries(ctx, id);
+      const floor = "surfaces" in bounds ? bounds.surfaces.find(s => s.category.startsWith("floor_")) : undefined;
+      return { id, source: floor?.sourceElementId, exposure: floor?.adjacency.kind };
+    });
+    ctx.report("Raised floors", floors);
+    if (floors.some(f => f.exposure !== "outside")) throw new Error("Check the floor exposure of the raised wing.");
+
     // The shell is what loads read: three zones, each bounded on every side.
     const energy = thermal.compileEpJson(ctx);
     ctx.report("Energy model", { valid: energy.summary.valid, counts: energy.summary.counts });
@@ -48962,7 +49120,7 @@ export default defineScript({
     const at = (xFt: number, yFt: number) => ({ x: units.mm(262_000 + Math.round(xFt * 304.8)), y: units.mm(380_000 + Math.round(yFt * 304.8)) });
 
     // A 6 in. partition type: its size is the thickness every wall of the type should have.
-    ctx.edit({ type: "create_element_type", typeId: TYPE, name: "Partition P6", forKinds: ["wall"], size: { thicknessMm: 152.4 } });
+    building.wallType(ctx, { id: TYPE, name: "Partition P6", thickness: inch(6) });
     // This wall takes the type's thickness.
     const matchesId = building.wall(ctx, { level, from: at(0, 6), to: at(6, 6), typeId: TYPE, height: ft(9) });
     // This one is drawn at its own 4 1/2 in.
@@ -52409,6 +52567,34 @@ export default defineScript({
 });
 ```
 
+## Set a room height for IFC export
+
+Draws a 4 m by 3 m office with the same 2.7 m clear height as the mezzanine office on G-916. Reads the height back with ifc.roomBody.
+
+Run it: `npm run example -- room-height`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/room-height.ts`](../../packages/bim-script/examples/room-height.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Run with npm run example -- room-height
+import { building, defineScript, ifc, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Give the new office the same clear height as the mezzanine office on G-916." });
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.m(0) });
+    const at = (x: number, y: number) => ({ x: units.m(-300 + x), y: units.m(328 + y) });
+    const outline = [at(0, 0), at(4, 0), at(4, 3), at(0, 3)];
+    const height = units.m(2.7);
+    const room = building.room(ctx, { level, number: "EX-101", name: "Office", outline, height });
+    ctx.report("Room body for IFC export", ifc.roomBody(ctx, room));
+    ctx.label("Draw a 2.7 m high office");
+  },
+});
+```
+
 ## Read the height and floor offset of rooms brought in from an IFC file
 
 Reads the three imported rooms on Showcase G-916: each room's floor offset from its level (450 mm above, 400 mm below, on it) and its height as its IFC space's body drew it, the body an IFC export writes back. Makes no edits.
@@ -52427,8 +52613,8 @@ Run it: `npm run example -- room-body --showcase`, or paste it to an assistant c
  *
  * `ifc.roomBody` gives each room's floor offset from its level and its
  * height, as its IFC space's body drew them: what an IFC export sweeps the
- * room to. A room drawn here states no height (`heightMm` null), and an
- * export then sweeps it to the next storey. On an empty model the rooms
+ * room to. A room drawn with building.room can state its own height.
+ * Otherwise heightMm is null and export looks for the next storey. On an empty model the rooms
  * aren't there, so the script reports that and stops. Makes no edits.
  */
 import { defineScript, ifc } from "@permitzip/bim-script";

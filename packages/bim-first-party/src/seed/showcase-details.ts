@@ -18,6 +18,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { STUDY_WATER_SYSTEMS } from "./showcase-study-valves";
 import { PIPE_GRADE_SYSTEM } from "./showcase-pipe-grade";
+import { CLEANOUT_TRIM_SYSTEM } from "./showcase-cleanouts";
 
 import { dischargeProjection } from "@permitzip/bim-pack-plumbing";
 import { measure, measureIn } from "@permitzip/bim-units";
@@ -752,7 +753,7 @@ export function appendShowcasePlumbingDetails(model: ModelState): ModelState {
             template: "Legend",
             title: "PLUMBING LEGEND",
             // P-001 valve study and the other isolated studies are outside the building's plumbing network.
-            table: { kind: "legend", discipline: "plumbing", excludeSystemIds: [...STUDY_WATER_SYSTEMS, ...SERVICE_COORDINATION_WATER, ...SERVICE_NETWORKS_WATER, ...SERVICE_NETWORKS_DRAINS, IFC_PITCHED_REDUCER_SYSTEM_ID, PIPE_GRADE_SYSTEM, VENT_OPEN_ENDS_SYSTEM, VENT_OPEN_ENDS_DRAIN_SYSTEM] },
+            table: { kind: "legend", discipline: "plumbing", excludeSystemIds: [...STUDY_WATER_SYSTEMS, ...SERVICE_COORDINATION_WATER, ...SERVICE_NETWORKS_WATER, ...SERVICE_NETWORKS_DRAINS, IFC_PITCHED_REDUCER_SYSTEM_ID, PIPE_GRADE_SYSTEM, VENT_OPEN_ENDS_SYSTEM, VENT_OPEN_ENDS_DRAIN_SYSTEM, CLEANOUT_TRIM_SYSTEM] },
           },
         },
       ]

@@ -8,9 +8,25 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, planCommit, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { building, defineScript, runScript, sliceModel } from "../src";
+import loadNames from "../examples/load-point-names";
 
 beforeAll(() => {
   installFirstPartyAddOns();
+});
+
+it("reports distinct native load IDs and printed boxes for coincident run ends", async () => {
+  let model: ModelState = { modelId: "load-names", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+  const output = await runScript(loadNames, {
+    slice: sliceModel(model, loadNames.manifest.reads), values: {}, scriptHash: "sha256:load-names",
+  });
+  if (output.kind !== "edits") throw new Error("Expected the stacked load example");
+  for (const command of output.batches) model = commit(model, command);
+  const loads = Object.values(model.elements).filter(el => el.kind === "load_point");
+  expect(loads).toHaveLength(2);
+  const labels = output.report?.find(row => row.label === "Load names")?.value;
+  expect(labels).toHaveLength(2);
+  for (const load of loads) expect(labels).toContainEqual(expect.objectContaining({ loadPointId: load.id, text: load.mark }));
+  expect(output.report?.find(row => row.label === "Overlapping load names")?.value).toEqual([]);
 });
 
 let seq = 0;
