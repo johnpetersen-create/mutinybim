@@ -126,8 +126,8 @@ export interface SessionEvents {
   onActivity(message: string): void
   /** An edit of yours left a recess uncut or cut off: `edit.note` says so. Without a listener it goes to `onActivity`. */
   onEditNote?(edit: SentEdit, label: string): void
-  /** An edit that had a note was undone, so its note no longer holds. */
-  onNotedEditUndone?(key: string): void
+  /** An edit that had a note was undone or refused, so its note no longer holds. */
+  onEditNoteOver?(key: string): void
   /** Why live editing isn't connected (null once it is, or while it's still trying inside the timeout). */
   onProblem(problem: ConnectionProblem | null): void
   onSelection(selection: Selection | null): void
@@ -3432,6 +3432,7 @@ export class ModelSession {
     }
     if (outcome.status === 'rejected') {
       if (mine) this.refusedEdits.add(request.idempotencyKey)
+      if (this.noted.delete(request.idempotencyKey)) this.events.onEditNoteOver?.(request.idempotencyKey)
       const notUnderstood = this.notUnderstood.delete(request.idempotencyKey)
       const kernelWords =
         outcome.error.code === 'has_dependents' ||
@@ -3666,7 +3667,7 @@ export class ModelSession {
     }
     stack.pop()
     this.undoing.set(res.request.idempotencyKey, { direction, entry })
-    if (direction === 'undo' && entry.edit !== undefined && this.noted.delete(entry.edit)) this.events.onNotedEditUndone?.(entry.edit)
+    if (direction === 'undo' && entry.edit !== undefined && this.noted.delete(entry.edit)) this.events.onEditNoteOver?.(entry.edit)
     this.persistUndoHistory()
     this.emitUndoState()
     return null

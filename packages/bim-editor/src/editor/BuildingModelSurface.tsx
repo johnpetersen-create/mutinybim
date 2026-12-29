@@ -842,7 +842,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       onPresence: setPeople,
       onActivity: (message) => toast(message),
       onEditNote: (edit, label) => noticeWithUndo(noticeTitle(label), edit, () => sessionRef.current),
-      onNotedEditUndone: (key) => void toast.dismiss(key),
+      onEditNoteOver: (key) => void toast.dismiss(key),
       onProblem: (next) => {
         setProblem(next)
         sessionChromeStore.notify()

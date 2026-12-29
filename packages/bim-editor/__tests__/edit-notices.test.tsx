@@ -639,6 +639,18 @@ describe('an edit that leaves a recess uncut', () => {
     expect(said()).toEqual([expect.stringMatching(/is cut again/)])
   }, 120_000)
 
+  it('takes the warning away when the server refuses the edit', async () => {
+    const p = await open({ also: [RECESS] })
+    p.slow(true)
+    await p.alexUnheard({ type: 'delete_elements', ids: ['w'], policy: 'cascade' })
+    act(() => { expect(submit(thin(90), 'set the wall thickness')).toBeNull() })
+    await settle()
+    expect(recessNotices()).toHaveLength(1)
+    p.slow(false)
+    await p.saved()
+    expect(said().join()).not.toContain('no longer cut')
+  }, 120_000)
+
   it('takes back nothing after a newer edit, and says why', async () => {
     const p = await open({ also: [RECESS] })
     act(() => { expect(submit(thin(90), 'set the wall thickness')).toBeNull() })
