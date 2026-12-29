@@ -1566,9 +1566,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "electrical-plan-symbols",
     title: "Review electrical symbols against the drawing legend",
-    builds: "Checks for boxed disconnect labels and overlapping downlight symbols. Compare the plan and live legend with the reference PDF. Showcase E-101 has both fused and non-fused switches.",
+    builds: "Checks for wall receptacles that look like floor boxes, boxed disconnect labels and overlapping downlight symbols. Check the project GFI mark and preserve protection. Compare wall GFCI-M1 with floor box FB-1 on Showcase E-101. Compare the plan and live legend with the reference PDF. Showcase E-101 has both fused and non-fused switches.",
     fixture: "showcase",
-    topics: ["electrical-plan-symbol-review", "disconnect symbol", "boxed DS", "fixture symbols", "overlapping downlights", "reference legend", "checks.clashReport"],
+    topics: ["electrical-plan-symbol-review", "wall receptacle", "boxed duplex", "floor box symbol", "GFCI symbol", "GFI dot", "square around outlet", "wall outlet symbol", "disconnect symbol", "boxed DS", "fixture symbols", "overlapping downlights", "reference legend", "checks.clashReport"],
   },
   {
     name: "lighting-control-symbols",
@@ -1582,6 +1582,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Electrical outage",
     builds: "A panel MDP feeding HP-1, which feeds a rooftop unit and an office lighting circuit, then opens MDP-1,3,5 with ctx.read(\"electrical.outage\") and reports the panels, loads and rooms that lose power and what stays on (a battery-pack light) and why.",
     topics: ["electrical", "outage", "open breaker", "fed from", "what loses power", "rooms", "mechanical equipment", "electrical.outage", "add-on read"],
+  },
+  {
+    name: "equipment-supply-review",
+    title: "Compare an exhaust fan, its disconnect and a separate receptacle",
+    fixture: "showcase",
+    builds: "Checks EF-1 and its inline switch against a separate convenience outlet on the Showcase power plan and E-201. Reports the proven circuits from LP-1 without inferring equipment identity or changing the model.",
+    topics: ["electrical", "equipment supply", "fan circuit", "outlet", "disconnect", "proxy", "E-201"],
   },
   {
     name: "electrical-supply-path",

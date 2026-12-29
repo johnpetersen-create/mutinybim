@@ -11649,6 +11649,37 @@ export interface TitleBlockDefinitionSpec {
   readonly slots: readonly (TitleBlockGraphicSlotSpec | Record<string, unknown>)[];
 }
 export type TitleBlockDefinitionRef = Record<string, unknown>;
+export interface EquipmentSupplySpec {
+  readonly sourceId: string;
+  readonly equipmentId: string;
+  /** Distinct parts to compare, such as a disconnect, an old provision or a nearby receptacle. */
+  readonly candidateIds: readonly string[];
+}
+type EquipmentSupplyStep =
+  | { readonly kind: "service_link"; readonly linkId: string; readonly fromPartId: string; readonly sourcePort: string; readonly toPartId: string; readonly memberPort: string }
+  | { readonly kind: "host_supply"; readonly hostPartId: string; readonly partId: string; readonly memberPort: string };
+type EquipmentSupplyPath =
+  | { readonly loadId: string; readonly status: "connected"; readonly steps: readonly EquipmentSupplyStep[] }
+  | { readonly loadId: string; readonly status: "not_supplied" | "unassessed"; readonly stoppedAt: string; readonly reason: string };
+export interface EquipmentSupplyReview {
+  readonly modelId: string;
+  readonly sourceId: string;
+  readonly revision: number;
+  readonly scope: "complete" | "incomplete";
+  readonly equipment: EquipmentSupplyPath;
+  readonly candidates: readonly {
+    readonly path: EquipmentSupplyPath;
+    readonly relation: "on_equipment_path" | "separate_path" | "candidate_only" | "no_candidate_path" | "unassessed";
+  }[];
+  readonly circuits: readonly {
+    readonly linkId: string;
+    readonly sourceId: string;
+    readonly positions: readonly number[];
+    readonly description?: string;
+  }[];
+  readonly guidance: string;
+}
+
 /** One declared simultaneous-load scenario on a panel's circuits, for electrical.loadScenarios. The assumptions are yours. */
 export interface LoadScenarioSpec {
   readonly name: string;
@@ -17913,7 +17944,11 @@ export interface IfcExportReportRead {
   readonly coverage: Readonly<Record<string, ExportClassCoverage>>;
   /** The writer's own words, unchanged. */
   readonly warnings: readonly string[]; readonly notes: readonly string[];
+  /** Each thing the writer would do to an element instead of writing it as the model has it, sorted by element id (an element can have two entries): kind "proxy", "predefined_type", "placeholder_body", "no_body" or "mesh"; why is the writer's words (its warning where it gives one). */
+  readonly approximated: readonly IfcExportApproximation[];
 }
+/** One element in ifc.exportReport's approximated: the IFC class it would be written as, what the writer did, and why. */
+export interface IfcExportApproximation { readonly elementId: string; readonly ifcClass: string; readonly kind: string; readonly why: string }
 /** What an IFC file says of one object, for ifc.importChecks: its entity, the storey GlobalId of one explicit containment, the one system GlobalId it is assigned to directly, and a flat slab's bottom and thickness (mm). Leave out what it doesn't say unambiguously. */
 export interface IfcImportFileReads { readonly entity?: string | null; readonly storeyId?: string | null; readonly systemId?: string | null; readonly slabBottomMm?: number | null; readonly slabThicknessMm?: number | null }
 /** One check: preserved (kept), changed (another value), unread (the file didn't say it), not_carried (the record carries none). file and landed: an IFC entity, a GlobalId or mm. */

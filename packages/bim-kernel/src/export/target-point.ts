@@ -70,6 +70,24 @@ export interface ExportTargetOutput {
   readonly skipped?: readonly ExportSkippedKind[];
   /** Optional, writer-derived evidence of named source records in these bytes. */
   readonly recordEvidence?: ExportRecordEvidence;
+  /** Optional: the file's schema or version, when the format has one ("IFC4X3_ADD2"). */
+  readonly schema?: string;
+  /** Optional: plain words about what the writer leaves out by design, which isn't a warning. */
+  readonly notes?: readonly string[];
+  /** Optional: by the file's own class names, products written and how many carry their own property and quantity sets. */
+  readonly coverage?: Readonly<Record<string, ExportClassCoverage>>;
+  /** Optional: elements the file holds other than as the model has them, as the writer decided. */
+  readonly approximated?: readonly ExportApproximation[];
+}
+
+/** One element a writer put in its file other than as the model has it, and why, in its own words. */
+export interface ExportApproximation {
+  readonly elementId: string;
+  /** The file's own class name it is written as ("IfcBuildingElementProxy"). */
+  readonly entity: string;
+  /** What the writer did: "proxy", "predefined_type", "placeholder_body", "no_body", "mesh" (open: a writer may add others). */
+  readonly kind: string;
+  readonly why: string;
 }
 
 /** How many products of one class the file holds, and how many of them carry a property set or a quantity set of their own. */
@@ -95,6 +113,8 @@ export interface ExportTargetReportOutput {
   readonly notes?: readonly string[];
   /** By the file's own class names: products written, and how many carry their own property and quantity sets. */
   readonly coverage?: Readonly<Record<string, ExportClassCoverage>>;
+  /** Elements the file would hold other than as the model has them, as the writer decides. */
+  readonly approximated?: readonly ExportApproximation[];
 }
 
 export interface ExportTargetDef<Out extends ExportTargetOutput = ExportTargetOutput> {
@@ -140,6 +160,14 @@ export interface ExportArtifactRow {
   /** What the writer left out of the file and why, when it says. */
   readonly skipped?: readonly ExportSkippedKind[];
   readonly recordEvidence?: ExportRecordEvidence;
+  /** The file's schema or version, when the writer says. */
+  readonly schema?: string;
+  /** What the writer leaves out by design, when it says. */
+  readonly notes?: readonly string[];
+  /** Products by the file's own class names, and how many carry their own sets, when the writer says. */
+  readonly coverage?: Readonly<Record<string, ExportClassCoverage>>;
+  /** Elements the file holds other than as the model has them, when the writer says: all of them. */
+  readonly approximated?: readonly ExportApproximation[];
 }
 
 // PackSet caches combined rows by the builtin array identity. Lazy imports
@@ -270,6 +298,7 @@ export function exportReportOf(target: string, input: ExportTargetInput, unavail
       ...(out.schema !== undefined ? { schema: out.schema } : {}),
       ...(out.notes ? { notes: out.notes } : {}),
       ...(out.coverage ? { coverage: out.coverage } : {}),
+      ...(out.approximated ? { approximated: out.approximated } : {}),
     };
   });
 }
@@ -300,6 +329,10 @@ export function describeExport(
       ...(out.meshManifest ? { meshManifest: out.meshManifest } : {}),
       ...(out.skipped ? { skipped: out.skipped } : {}),
       ...(out.recordEvidence ? { recordEvidence: out.recordEvidence } : {}),
+      ...(out.schema !== undefined ? { schema: out.schema } : {}),
+      ...(out.notes && out.notes.length > 0 ? { notes: out.notes } : {}),
+      ...(out.coverage ? { coverage: out.coverage } : {}),
+      ...(out.approximated ? { approximated: out.approximated } : {}),
     },
   };
 }

@@ -53,10 +53,10 @@ const controlPlanSymbol: RuleDef = {
 
 const electricalPlanSymbol: RuleDef = {
   id: "electrical-plan-symbol-review",
-  version: 1,
+  version: 2,
   pack: "placement",
   severity: "warning",
-  title: "A boxed disconnect label or a fixture drawn over a downlight",
+  title: "A wall outlet resembling a floor box, a boxed disconnect label or a fixture drawn over a downlight",
   scope: "element",
   kinds: ["part"],
   previewOnPlacement: true,
@@ -70,7 +70,7 @@ const electricalPlanSymbol: RuleDef = {
     ctx.emit({
       rule: "electrical-plan-symbol-review", severity: "warning", elementIds: [el.id], at: atOf(ctx, el.id),
       message: `${clip(el.mark || type.definition.typeName, 34)} ${concern}. Compare the plan with the source legend and schedule.`,
-      fix: { tool: "bim_run_script", hint: "Confirm the project symbol before updating the shared type. For a stock disconnect, scope parts.refreshBuiltins to that type. For a fixture, keep only the intended plan layers." },
+      fix: { tool: "bim_run_script", hint: "For wall receptacles check the legend for a GFI dot or label and keep the specified protection. Confirm the symbol before updating the shared type. For a stock disconnect, scope parts.refreshBuiltins to that type. For a fixture, keep only the intended plan layers." },
     });
   },
 };

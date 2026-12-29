@@ -9,9 +9,11 @@
  * coverage by IFC class (how many elements of each class carry a property set
  * and a quantity set of their own).
  *
- * The script prints the coverage as a table per IFC class, and names the
+ * The script prints the coverage as a table per IFC class, names the
  * walls, slabs, beams, columns and footings that would leave with no quantity
- * set. On Showcase, sheet G-932 shows the same coverage for ten classes. Run
+ * set, and counts the elements the writer approximates (a proxy, an adjusted
+ * predefined type, a placeholder body, no body, triangles) by kind, with the
+ * first few by id and the writer's words. On Showcase, sheet G-932 shows the same coverage for ten classes. Run
  * it: `npm run example -- ifc-export-report --showcase`. Writes no file and
  * makes no edit.
  */
@@ -41,6 +43,11 @@ export default defineScript({
       return c && c.withQuantitySet < c.elements ? [`${name}: ${c.elements - c.withQuantitySet} of ${c.elements} with no quantity set`] : [];
     });
     ctx.report("Building elements with no quantity set", short.length > 0 ? short : "none");
+    const byKind: Record<string, number> = {};
+    for (const a of r.approximated) byKind[a.kind] = (byKind[a.kind] ?? 0) + 1;
+    ctx.report("Approximated by the writer", r.approximated.length > 0
+      ? { byKind, first: r.approximated.slice(0, 5).map((a) => `${a.ifcClass} ${a.why}`) }
+      : "none");
     ctx.report("Left out of the file", r.skipped.slice(0, 5).map((s) => `${s.count} ${s.label}: ${s.reason}`));
   },
 });
