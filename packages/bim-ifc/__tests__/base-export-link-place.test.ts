@@ -218,3 +218,25 @@ describe("what shows the place for sure", () => {
     expect(moved(back(putBack(withRecord(text, SHIFT), text, "D1"), text))).toEqual(["D1"]);
   });
 });
+
+it("does not let a separate half-turn hide three matching translations", () => {
+  const text = file();
+  const base = putBack(imported(text, SHIFT), text, "D1");
+  // D2 would also have the same origin shift, but only after turning the whole link.
+  // Its pose cannot be used in a fit to the untouched D3, D4 and D5.
+  const turned = part(imported(text, { ...SHIFT, rotationDeg: 180 }), text, "D2");
+  const m = patched(base, { ...part(base, text, "D2"), position: turned.position, rotationDeg: turned.rotationDeg });
+  expect(refusal(m, text)).toMatch(/^3 imported objects are moved or turned together .*--base-placement 12,-7,0,0 /);
+  expect(moved(back(m, text, SHIFT))).toEqual(["D1", "D2"]);
+});
+
+it("counts 100 mm between outer objects even when the middle one is first", () => {
+  for (const offsets of [[0, -50, 50], [-50, 0, 50], [50, -50, 0]]) {
+    const text = file([[0, 0], ...offsets.map((x): Spot => [4000 + x, 5000])]);
+    const m = putBack(imported(text, SHIFT), text, "D1");
+    expect(refusal(m, text)).toMatch(/^3 imported objects are moved or turned together .*--base-placement 12,-7,0,0 /);
+    expect(moved(back(m, text, SHIFT))).toEqual(["D1"]);
+  }
+  const close = file([[0, 0], [4000, 5000], [3951, 5000], [4049, 5000]]);
+  expect(said(back(putBack(imported(close, SHIFT), close, "D1"), close))).toContain(ASSUMED);
+});

@@ -390,13 +390,16 @@ function aboveLevel(now: Fields, was: Fields, changed: readonly string[]): numbe
 /** The app shows where the link is now, which is where it was at the import only if nobody moved it since. */
 const EXACT_PLACE = "read the link's exact place in the app (Linked models, Adjust position), if it wasn't moved since the import";
 
+type LinkShift = readonly [x: number, y: number, z: number, turnDeg: number];
+
 /** Which of `shifts` are the most that agree, by index: to 1 mm, on grids half a step apart, so that no group is split by where a step ends. */
-function largestAlike(shifts: ReadonlyArray<readonly [number, number, number]>): readonly number[] {
+function largestAlike(shifts: readonly LinkShift[]): readonly number[] {
   let most: readonly number[] = [];
   for (let grid = 0; grid < 8; grid += 1) {
     const at = new Map<string, number[]>();
-    shifts.forEach((shift, i) => {
-      const step = shift.map((v, axis) => Math.round(v + ((grid >> axis) & 1) / 2)).join();
+    shifts.forEach(([x, y, z, turnDeg], i) => {
+      // Equal origin shifts do not imply the same transform. moveOf already normalized the turn.
+      const step = [x, y, z].map((v, axis) => Math.round(v + ((grid >> axis) & 1) / 2)).join() + "," + turnDeg;
       const alike = at.get(step);
       if (alike) alike.push(i);
       else at.set(step, [i]);
@@ -412,7 +415,8 @@ function betterPlacement(pairs: ReadonlyArray<readonly [was: Vec2, now: Vec2]>, 
   if (!first) return null;
   const far = (p: readonly [Vec2, Vec2]) => Math.hypot(p[0].x - first[0].x, p[0].y - first[0].y);
   const last = pairs.reduce((a, b) => (far(b) > far(a) ? b : a), first);
-  if (far(last) < 100) return null;
+  // The first point may lie between two centres that meet the required separation.
+  if (far(last) < 100 && !hasPointPairAtLeast(pairs.map(([was]) => was), 100)) return null;
   const angle = (i: 0 | 1) => Math.atan2(last[i].y - first[i].y, last[i].x - first[i].x);
   const measured = ((angle(1) - angle(0)) * 180) / Math.PI + (link?.rotationDeg ?? 0);
   // Objects keep their place to a tenth of a millimetre or so, so the roundest numbers that fit are the ones it was given.
@@ -644,7 +648,7 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
   let surelyProved = false;
   let unmarkedInPlace = 0;
   /** Objects that are elsewhere than in the file, each with the move of the whole link that would put it there. */
-  const elsewhere: Array<{ readonly pair: readonly [Vec2, Vec2]; readonly shift: readonly [number, number, number] }> = [];
+  const elsewhere: Array<{ readonly pair: readonly [Vec2, Vec2]; readonly shift: LinkShift }> = [];
   /** The middles of squared-off slabs whose box is where the file has it, and whether another is but for its sides. */
   const boxesFit: Vec2[] = [];
   let nearlyFits = false;
@@ -870,7 +874,7 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
     byId.set(made.id, move);
     if (move && a && b && was.kind !== "opening" && globalIdsOf(was).length > 0) {
       const turned = rotatePlanVector(a, move.turnDeg);
-      elsewhere.push({ pair: [a, b], shift: [b.x - turned.x, b.y - turned.y, move.by.z] });
+      elsewhere.push({ pair: [a, b], shift: [b.x - turned.x, b.y - turned.y, move.by.z, move.turnDeg] });
     }
     for (const id of globalIdsOf(was)) claim(id, move, was);
   }

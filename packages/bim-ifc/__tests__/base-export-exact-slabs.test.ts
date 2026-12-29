@@ -335,6 +335,7 @@ describe.each<[string, number, number]>([["half round", 180, 4000], ["a quarter 
       const r = back(moved(bare(model), text), text, true, turned);
       expect(r.report.moved.map((o) => o.name)).toEqual(["SD-1", "SD-2"]);
       expect(r.report.keptOriginal).toHaveLength(3);
+      expect(r.report.warnings.join("\n")).not.toContain("Nothing certain in the model shows that it was there.");
       expect(refusal(moved(bare(model), text), text, true, none)).not.toBe("it went through");
     }
   });
