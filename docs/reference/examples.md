@@ -3737,6 +3737,47 @@ export default defineScript({
 });
 ```
 
+## Play a supplied velocity sequence
+
+Load synthetic XYZ samples at two heights. Scrub in Thermal Loads and keep M-716 on one frame.
+
+Run it: `npm run example -- sampled-airflow`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/sampled-airflow.ts`](../../packages/bim-script/examples/sampled-airflow.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Run npm run example -- sampled-airflow. Synthetic samples only. */
+import { building, defineScript, documents, thermal, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Added a synthetic airflow sequence to test playback. No solver was run." });
+    const level = building.level(ctx, { name: "Playback test", elevation: units.mm(3000) });
+    const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    const spaceId = building.space(ctx, { level, name: "Test room", number: "DEMO-716",
+      outline: [point(0, 0), point(10000, 0), point(10000, 6000), point(0, 6000)] });
+    const plan = ctx.id("plan");
+    ctx.edit({ type: "create_view", viewId: plan, name: "Airflow playback test", viewType: "floor_plan",
+      props: { level: "Playback test", scale: 50, discipline: "architecture", showReferenceDisciplines: [], hiddenCategories: ["grids", "run_labels", "part_marks", "opening_tags", "space_labels"] },
+      crop: { min: { x: -500, y: -1800 }, max: { x: 10500, y: 6500 } } });
+    const frames = [0, 0.5, 1.5, 3].map(seconds => ({
+      seconds,
+      vectors: Array.from({ length: 120 }, (_, i): [number, number, number] | null =>
+        i % 60 === 22 ? null : [0.12, 0.1 * (seconds - 1), i < 60 ? 0.03 : -0.02]),
+    }));
+    thermal.importVelocityFrames(ctx, plan, { spaceId, solver: "Synthetic", runId: "test-A", ranAt: "2026-01-01T00:00:00Z",
+      unit: "m/s", grid: { x0Mm: 500, y0Mm: 500, dxMm: 1000, dyMm: 1000, nx: 10, ny: 6, zMm: [3900, 4800] },
+      frames, printFrame: 1, printLayer: 0 });
+    const sheet = documents.sheet(ctx, { number: "M-716", name: "Sample airflow only" });
+    documents.place(ctx, sheet, plan, { x: units.mm(230), y: units.mm(200) });
+    ctx.report("Airflow playback", { spaceId, plan, sheet, frames: frames.length });
+    ctx.label("Show synthetic velocity playback");
+  },
+});
+```
+
 ## Fabric duct: outlets, airflow, static pressure and throw
 
 Draws a 20 in. x 40 ft fabric duct as an air terminal and runs a rooftop unit to it. Finds how many 2 in. orifices at 5 and 7 o'clock pass 1,600 CFM at 0.5 in. w.g. with mechanical.fabricDuctOutlets, then solves every outlet, the static pressure along the duct, throw and the air speed at head height with mechanical.fabricDuct, which puts the airflow on the duct run and the static pressure in the unit's external static. Lists the duct on a fabric duct schedule that names the assumed coefficients.
@@ -5090,9 +5131,21 @@ export default defineScript({
       marks: "renumber",
     });
 
+    // Attach a bearer to the north trunk. Its top touches the underside of the duct.
+    ctx.edit({
+      type: "save_part_types",
+      types: [{ typeId: "example.unit-c.bearer", definition: {
+        familyName: "Trunk support", typeName: "Bearer", category: "generic", connectors: [], typeParams: [], typeValues: {}, instanceParams: [],
+        geometry: [{ kind: "box", center: [0, 0, -4 * IN - 20], size: [420, 40, 40] }],
+        symbol: [{ kind: "rect", center: [0, 0], size: [420, 40] }], tagFields: ["mark"], source: { kind: "script" },
+      } }],
+    });
+    const bearer = equipment.place(ctx, { id: "bearer-1c", type: "example.unit-c.bearer", level: l1, at: at(12, 5), height: ft(10), mark: "1C-S" });
+    routes.setSupport(ctx, bearer.id, trunkN.segment(1));
+
     // 6. Lower unit 1C's tree by 250 mm under the bulkhead: name its runs; the tee and the registers, joined only to them,
     //    go along. The riser, joined to 1C-AH (which stays), shrinks at its top.
-    const lowered = routes.changeHeight(ctx, { prefixes: ["sa-1c-"], by: units.mm(-250) });
+    const lowered = routes.changeHeight(ctx, { prefixes: ["sa-1c-"], by: units.mm(-250), carrySupports: true });
 
     ctx.report("lowered", { by: lowered.by, moved: lowered.elementIds.length, parts: lowered.partIds, stretched: lowered.stretchIds });
     ctx.report("copied", { to: copy.copies.map((c) => c.levelName), dzMm: copy.copies.map((c) => c.dzMm), stretched: copy.copies.map((c) => c.stretched), openEnds: copy.openEnds });
@@ -12070,6 +12123,64 @@ export default defineScript({
 });
 ```
 
+## Dry compressed air pressure loss around a ring
+
+Calculates split flows and outlet pressures for two simultaneous loads on the saved P-146 ring. In a blank model it builds the ring and three tees first. All shop inputs are synthetic.
+
+Run it: `npm run example -- compressed-air-loop`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/compressed-air-loop.ts`](../../packages/bim-script/examples/compressed-air-loop.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Run npm run example -- compressed-air-loop. All dimensions, K values and loads are synthetic.
+// Give each span the sum of its fittings' and devices' K values at that span's velocity.
+import { building, defineScript, plumbing, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting", "part", "load_point"] },
+  parameters: {},
+  run(ctx) {
+    const { mm, of } = units;
+    // On Showcase, measure the actual P-146 runs. In a blank model, draw the example.
+    const network = () => {
+      if (ctx.model.find("p146-air")) {
+        const existing = (name: string) => ({ segment: (n: number) => `p146-${name}-s${n}` });
+        return { system: "p146-air", ring: existing("ring"), feed: existing("feed"), west: existing("west"), east: existing("east") };
+      }
+      const level = building.level(ctx, { name: "Air ring", elevation: mm(0) });
+      const system = { id: "demo-ca", kind: "compressed_air", name: "Shop air" } as const;
+      const run = { level, domain: "pipe", size: routes.pipe(units.in(1), "copper"), system, insulation: null } as const;
+      const at = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+      const ring = routes.along(ctx, { ...run, id: "ca-ring", height: mm(2800),
+        points: [at(0, 0), at(10000, 0), at(10000, 8000), at(0, 8000), at(0, 500)] });
+      routes.trimExtend(ctx, { mode: "corner", primaryId: ring.segment(1), targetIds: [ring.segment(4)] });
+      const feed = routes.branch(ctx, { ...run, id: "ca-feed", trunk: ring.segment(1), points: [at(5000, 0), at(5000, -2000)] });
+      const west = routes.branch(ctx, { ...run, id: "ca-west", trunk: ring.segment(3), points: [at(2500, 8000), at(2500, 10000)] });
+      const east = routes.branch(ctx, { ...run, id: "ca-east", trunk: ring.segment(3), points: [at(7500, 8000), at(7500, 10000)] });
+      return { system: system.id, ring, feed, west, east };
+    };
+    const { system, ring, feed, west, east } = network();
+    const pipe = (segment: string, localK: number[]) => ({ segment, bore: mm(25), roughness: mm(0.002), localK });
+    const psi = (n: number) => of("pressure", n, "psi");
+    const load = (segment: string, scfm: number) => ({ segment, end: "end" as const, standardFlow: of("flow_air", scfm, "cfm"), minimumGauge: psi(95) });
+    const report = plumbing.compressedAirLoop(ctx, {
+      system, source: { segment: feed.segment(1), end: "end", pressure: psi(100), reference: "gauge" },
+      temperature: of("temperature", 25, "degC"), atmosphericPressure: of("pressure", 101325, "Pa"),
+      standardTemperature: of("temperature", 20, "degC"), standardPressure: of("pressure", 101325, "Pa"),
+      loads: [load(west.segment(1), 20), load(east.segment(1), 35)],
+      pipes: [pipe(ring.segment(1), [0.4, 0.4]), pipe(ring.segment(2), [1.2]), pipe(ring.segment(3), [0.4, 0.2, 0.4]),
+        pipe(ring.segment(4), [1.2]), pipe(feed.segment(1), [1]), pipe(west.segment(1), [1]), pipe(east.segment(1), [1])],
+    });
+    ctx.report("Total SCFM", units.in_(report.totalStandardFlow, "cfm"));
+    ctx.report("Maximum drop in psi", units.in_(report.maximumDrop, "psi"));
+    ctx.report("Outlet pressures", report.outlets);
+    ctx.report("Pipe spans", report.spans);
+    ctx.report("Basis", report.basis);
+    ctx.report("Warnings", report.warnings);
+  },
+});
+```
+
 ## Check a hot water return and the pipe to each tap
 
 A sample water heater, two lavatories and a hot main. The first review measures the pipe from the heater to each tap. Then a return with a pump and a check valve is added, and the second review measures from the moving water. The result goes on a new sheet as a live block.
@@ -14711,6 +14822,11 @@ export default defineScript({
       clearToMm: forklift.clearBeforeMm, firstContactMm: forklift.firstContactMm, unresolvedCount: forklift.unresolved.length,
     });
 
+    // PLAY-1 is the native round assembly drawn on G-441. It is far from
+    // this drive. Report actual saved-pose coverage, not a contact witness.
+    const parked = parts.find((part) => part.mark === "PLAY-1");
+    const parkedCoverage = parked && forklift.coverage.find((row) => row.id === parked.id);
+
     // The pivot shoe touches the slab. Name that support so the column still stops the swing.
     const door = await checks.move(ctx, { kind: "turn", partId: doorA.id, localAxis: [0, 0, 1], from: angle(0), to: angle(90), restsOn: ["showcase-moves-floor"] });
     ctx.report("DOOR-A swings 90 degrees open", {
@@ -14729,6 +14845,11 @@ export default defineScript({
       state: turn.state, meets: named(hit?.obstacleId), with: hit?.piece ?? null,
       contactFromMm: hit?.clearBeforeMm ?? null, touchingByMm: hit?.touchesByMm ?? null,
       clearToMm: turn.clearBeforeMm, firstContact: turn.firstContact, unresolvedCount: turn.unresolved.length,
+    });
+    if (parked && parkedCoverage) ctx.report("PLAY-1, parked round assembly on G-441", {
+      part: parked.mark, grade: parkedCoverage.grade, reason: parkedCoverage.reason,
+      unresolved: forklift.unresolved.includes(parked.id),
+      contacts: forklift.contacts.filter((contact) => contact.obstacleId === parked.id).length,
     });
   },
 });
@@ -29084,6 +29205,44 @@ export default defineScript({
 });
 ```
 
+## 3 in. drain at its least slope
+
+A 3 in. sanitary drain at 1/8 in. per ft, the least IPC Table 704.1 allows, beside one drawn at the usual 1/4, with the project's code basis and minimum slopes.
+
+Run it: `npm run example -- drain-least-slope`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/drain-least-slope.ts`](../../packages/bim-script/examples/drain-least-slope.ts).
+
+```ts
+/**
+ * A 3 in. sanitary drain at 1/8 in. per ft, the least IPC Table 704.1 allows for 3 to 6 in. pipe.
+ *
+ * The run is refused where the project asks for more: its own `minSlopes`
+ * (`plumbing.configureCodeRules`), a code basis naming the UPC (708.1: 1/4 at 3 in.), or a grease
+ * waste system (IPC 704.1: 1/4 at any size). With no `slope`, a 3 in. drain is drawn at 1/4.
+ */
+import { building, defineScript, plumbing, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["run_segment", "service_catalog"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Two 3 in. drains side by side: one at the 1/8 in. per ft minimum, one at the usual 1/4." });
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const rules = plumbing.getCodeRules(ctx);
+    const drain = (y: number, slope?: { rise: ReturnType<typeof units.in>; per: ReturnType<typeof units.ft> }) =>
+      routes.along(ctx, {
+        level, domain: "pipe", size: routes.pipe(units.in(3), "pvc"),
+        system: { id: "least-slope-demo", kind: "sanitary", name: "Least slope demo" },
+        points: [{ x: units.ft(700), y: units.ft(y) }, { x: units.ft(712), y: units.ft(y) }],
+        height: units.ft(-1), flow: "with_points", ...(slope ? { slope } : {}),
+      });
+    const flat = drain(720, { rise: units.in(0.125), per: units.ft(1) });
+    const usual = drain(724);
+    ctx.report("Drain slopes", { codeBasis: rules.codeBasis, minSlopes: rules.drainage.minSlopes, atMinimum: flat.segment(1), atUsualSlope: usual.segment(1) });
+  },
+});
+```
+
 ## Signed drain fall
 
 One drain with explicit upstream and downstream ends. Compare its fall with a design target and the target with a separate synthetic minimum.
@@ -31249,7 +31408,9 @@ export default defineScript({
       beam_mm: p.beamDistanceMm,
       opening_mm: p.openingDistanceMm,
       flags: p.flags.length ? p.flags : ["clear"],
-    })) : "No support on Level 1 declares the run it carries. Use routes.setSupport first.");
+    })) : anchors.unhosted.length
+      ? "No drill points. See the supports listed under No structure above."
+      : "No support on Level 1 declares the run it carries. Use routes.setSupport first.");
     ctx.report("No structure above", anchors.unhosted.length ? anchors.unhosted.map((u) => `${u.mark || u.supportId}: ${u.reason}`) : "none");
     if (!anchors.siteDefined) ctx.report("Site", "This model has no site, so the site coordinates equal model coordinates.");
     const supports = [...new Set(anchors.points.map((p) => p.supportId))].slice(0, 6);
@@ -42350,6 +42511,88 @@ export default defineScript({
 });
 ```
 
+## Valve and reducer losses on a wet sprinkler branch
+
+Places an open study valve and two opposite transitions, sets explicit body coefficients and prints a static FP-608 study. Tee loss omitted.
+
+Run it: `npm run example -- fp-fitting-loss`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/fp-fitting-loss.ts`](../../packages/bim-script/examples/fp-fitting-loss.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Print incoming-bore fitting losses on a separate synthetic tree. Run once on a scratch copy. */
+import { building, defineScript, parts, plumbing, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { name:"Level 1", elevation:units.mm(0) });
+    const system = {id:"ex-fp608",name:"Synthetic FP-608 tree",kind:"fire_protection_wet"} as const;
+    const pipe = {type:"route_run",levelId,domain:"pipe",system,elevationMm:2500,
+      size:{shape:"pipe",nominalMm:25.4,material:"black_steel",spec:"sch40"}} as const;
+    const x = 321000, y = 269000;
+    ctx.edit({...pipe,idPrefix:"t608-main",points:[{x,y},{x:x+5000,y}]});
+    ctx.edit({...pipe,idPrefix:"t608-arm",points:[{x:x+3000,y},{x:x+3000,y:y+2000}],
+      from:{kind:"run_branch",segmentId:"t608-main-s1"}});
+    ctx.edit({type:"set_system_design",systemId:system.id,design:{pipe:{hazenC:120,frictionMethod:"hazen_williams"}}});
+    for (const arm of [false,true]) {
+      const id = arm ? "T608-B" : "T608-A";
+      const head = parts.part("FP-608 sprinkler",{category:"pipe_accessory",type:id});
+      head.cylinder({diameter:units.mm(40),height:units.mm(50)});
+      head.connectorAt({id:"inlet",label:"Inlet",domain:"pipe",systemKind:system.kind,shape:"round",diameter:units.in(1),
+        at:[units.mm(0),units.mm(0),units.mm(50)],facing:arm ? [0,-1,0] : [-1,0,0],flowDirection:"in",role:"load"});
+      const partType = parts.fpDeviceType(head.build(),"sprinkler",
+        units.of("k_factor",5.6,"gpm/psi^0.5"),units.of("pressure",arm ? 10 : 7,"psi"));
+      ctx.edit({type:"place_part",partId:id,typeId:id+"-type",mark:id,partType,levelId,
+        position:arm ? {x:x+3000,y:y+2000} : {x:x+5000,y},offsetMm:2450,discipline:"fire_protection"});
+      ctx.edit({type:"connect_runs",a:{elementId:arm ? "t608-arm-s1" : "t608-main-s1",port:"end"},b:{elementId:id,port:"inlet"}});
+    }
+    ctx.edit({type:"place_run_accessory",segmentId:"t608-main-s1",accessoryId:"t608-valve",
+      atMm:1000,family:"pipe.valve.study_gate",params:{valve_state:"open"}});
+    ctx.edit({type:"resize_stretch",idPrefix:"t608-size",segmentIds:["t608-arm-s1"],fromMm:500,toMm:1500,
+      size:{shape:"pipe",nominalMm:19.05,material:"black_steel",spec:"sch40"},
+      transition:{family:"pipe.water.reducer",params:{joint:"threaded"}}});
+    for (const [fittingId,c] of [["t608-valve",2],["t608-size-f1",0.4],["t608-size-f2",0.6]] as const) {
+      ctx.edit({type:"set_fitting_coefficient",fittingId,role:"body",c,by:"Synthetic V1",at:"2026-01-01T00:00:00Z"});
+    }
+    const result = plumbing.wetTree(ctx,system.id);
+    const bodies = result.audit.fittings;
+    if (bodies?.length !== 3 || result.audit.junctions[0]?.loss !== "tee loss omitted")
+      throw Error("Expected three body losses and one unmarked tee");
+    ctx.report("Body losses", {bodies,products:result.audit.products,receipt:result.receipt});
+    const sheetId = "sheet-fp608";
+    ctx.edit({type:"create_sheet",sheetId,number:"FP-608",name:"WET FITTING STUDY",
+      discipline:"fire_protection",group:"Fire protection",titleBlock:"ansi_b_mutinybim"});
+    const note = (id:string,y:number,size:number,lines:string[]) => ctx.edit({
+      type:"create_text_note",itemId:"fp608-"+id,ownerId:sheetId,at:{x:25,y},width:300,textSize:size,
+      paragraphs:lines.map(text => ({runs:[{text}]})),
+    });
+    note("title",22,5,["FP-608   /   VALVE AND REDUCER LOSSES"]);
+    note("flow",40,3.5,[
+      result.totalGpm.toFixed(3)+" gpm at "+result.entryPsi.toFixed(3)+" psi entry pressure",
+      "Two synthetic sprinklers   /   C = 120   /   Governing outlet "+result.audit.criticalPaths[0]?.headId,
+    ]);
+    bodies.forEach((b,i) => {
+      const run = result.rows[b.section]?.runId;
+      const product = result.audit.products.find(p=>p.runId===run);
+      if (!product) throw Error("Missing section product");
+      note(b.id,68+i*34,3.2,[
+        b.id+"   /   "+b.family+"   /   "+(b.state ?? "transition")+"   /   "+b.psi.toFixed(4)+" psi loss",
+        "K = "+b.k+"   /   "+b.flowGpm.toFixed(3)+" gpm   /   "+(25.4*b.referenceIn).toFixed(3)+" mm bore   /   "+(0.3048*b.velocityFps).toFixed(3)+" m/s",
+        "Incoming "+run+"   /   "+product.productId+"   /   "+b.coefficient.by+"   /   "+b.coefficient.at,
+      ]);
+    });
+    note("basis",178,2.8,[
+      "Each K uses incoming velocity. Tee loss omitted. Synthetic study only. No supply or compliance assessment.",
+      "Static working result before sheet creation. Rerun plumbing.wetTree on "+system.id+" after edits.",
+      "Result "+result.receipt.resultDigest.slice(0,32)+"...   /   Full tagged digests and fitting evidence in script report.",
+    ]);
+    ctx.note({publicNote:"Synthetic FP-608. Three fitting losses included. Tee loss omitted."});
+  },
+});
+```
+
 ## Connected wet sprinkler tree
 
 Connects two rated sprinklers through a hosted tee and reports synthetic flow, entry pressure and the governing outlet with plumbing.wetTree. See Showcase FP-602. Tee losses omitted.
@@ -46747,6 +46990,62 @@ export default defineScript({
       return;
     }
     documents.exportModel(ctx, { format: "bcf", questions: topics.map((t) => t.questionId), fileName: "questions.bcf", label: "Questions (BCF 3.0)" });
+  },
+});
+```
+
+## Clashes as a BCF 3.0 file
+
+Lists the hard clashes on Level 2 as the BCF 3.0 topics they become (title, type, priority from severity, rule label, elements by IFC GlobalId, linked elements by their own GlobalId, a camera aimed at the clash point) and writes them as a .bcf file for a coordination tool (G-984 on Showcase). The topic GUID comes from the finding id, so sending the clash again updates the same topic.
+
+Run it: `npm run example -- clash-findings-bcf --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/clash-findings-bcf.ts`](../../packages/bim-script/examples/clash-findings-bcf.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Clashes as a BCF 3.0 file for a coordination tool: one topic per finding
+ * from checks.clashes, titled with the finding's message, typed "Clash" (a
+ * clearance finding is typed "Clearance"), its severity as the priority and
+ * its rule as a label. The elements are selected by the IFC GlobalIds the IFC
+ * export gives them; a linked-model element keeps its own file's GlobalId.
+ * The viewpoint looks from the south-east, orthographic, at a 3 m box around
+ * the clash point (or at the elements' box when the check gave no point).
+ * On Showcase, sheet G-984 lists the same topics for the hard clashes on
+ * Level 2, read live each time it prints.
+ *
+ * The topic GUID is made from the finding id, so sending the same clash again
+ * updates the same topic in the other tool. An element the model no longer
+ * has is named in the topic, never dropped. This read-only script writes
+ * the file from the saved model when it runs. If the script also edits
+ * the model, preview lists the file and approval saves the edits first.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- clash-findings-bcf --showcase`.
+ */
+import { checks, defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const findings = checks.clashes(ctx, { onlyRules: ["clash-hard"], level: "Level 2", maxFindings: 5 });
+    if (findings.length === 0) {
+      ctx.report("BCF file", "No hard clash on Level 2, so there is nothing to send.");
+      return;
+    }
+    const topics = documents.bcfFindingTopics(ctx, findings);
+    ctx.report("BCF topics", topics.map((t) => ({
+      topic: t.title,
+      type: t.topicType,
+      priority: t.priority,
+      rule: t.rule,
+      elements: t.elementIds,
+      missing: t.missingElementIds,
+      linked: t.linked.map((l) => `${l.name} (${l.globalId})`),
+      viewpoint: t.viewpoint ? `looks at the ${t.viewpoint.aimedAt}` : t.viewpointProblem ?? "none",
+    })));
+    documents.exportModel(ctx, { format: "bcf", findings, fileName: "level-2-clashes.bcf", label: "Level 2 hard clashes (BCF 3.0)" });
   },
 });
 ```
@@ -51852,6 +52151,54 @@ export default defineScript({
 });
 ```
 
+## Read the classification codes walls brought from their IFC file
+
+Reads the two coded partitions on Showcase G-952 with building.classification: each stored the codes its IFC file gave it, then its type's for every list it doesn't code itself, under lists named from the file (ifc:masterformat_2018, ifc:uniformat_ii), exactly as written and with no title looked up. Makes no edits.
+
+Run it: `npm run example -- ifc-classification-import --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/ifc-classification-import.ts`](../../packages/bim-script/examples/ifc-classification-import.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- ifc-classification-import --showcase
+ *
+ * Reads the classification codes two partitions brought from their IFC file (#2145). Showcase sheet G-952 has them:
+ * the file codes their type 04 22 00 in MasterFormat 2018, gives the second wall its own 04 22 19 in the same list,
+ * and codes both C1010 in Uniformat II. On import each wall stored its own codes, then its type's for every list it
+ * doesn't code itself, under a list named from the file: `ifc:masterformat_2018`, `ifc:uniformat_ii`.
+ *
+ * `building.classification` reads them like any stored code: the list and the code exactly as the file wrote them,
+ * with no title (nothing is looked up). A code the import couldn't store is in its report, with the reason, and stays
+ * in the linked file. On a model without the walls the script reports that and stops. Makes no edits.
+ */
+import { building, defineScript } from "@permitzip/bim-script";
+
+const WALLS = [
+  { tag: "W-CODE-1", id: "imp.showcase-ifc-codes.0cOdEsWaLlOnE0dQX3x8v1" },
+  { tag: "W-CODE-2", id: "imp.showcase-ifc-codes.0cOdEsWaLlTwO0dQX3x8v2" },
+];
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["imp.showcase-ifc-codes.0cOdEsWaLlOnE0dQX3x8v1", "imp.showcase-ifc-codes.0cOdEsWaLlTwO0dQX3x8v2"] },
+  parameters: {},
+  run(ctx) {
+    const here = WALLS.filter((w) => ctx.model.find(w.id));
+    if (here.length === 0) {
+      ctx.report("No imported walls", "This model has no coded partitions W-CODE-1 and W-CODE-2 from an IFC file. Run with --showcase.");
+      return;
+    }
+    for (const wall of here) {
+      const read = building.classification(ctx, wall.id);
+      ctx.report(`${wall.tag} codes`, read.codes.map((c) => ({ list: c.system, code: c.code, title: c.title, status: c.status })));
+    }
+    // Every list the walls' codes came in under, from the file's own names.
+    const lists = new Set(here.flatMap((w) => building.classification(ctx, w.id).codes.map((c) => c.system)));
+    ctx.report("Code lists from the file", [...lists].sort());
+  },
+});
+```
+
 ## Read the height and floor offset of rooms brought in from an IFC file
 
 Reads the three imported rooms on Showcase G-916: each room's floor offset from its level (450 mm above, 400 mm below, on it) and its height as its IFC space's body drew it, the body an IFC export writes back. Makes no edits.
@@ -55088,7 +55435,7 @@ Run it: `npm run example -- lighting-sheet-check`, or paste it to an assistant c
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Check a lighting sheet the way it prints. A sample office on a level of its
- * own gets one troffer, a plan with normal photometrics on, and a
+ * own gets one troffer, a plan with a normal lighting heatmap, and a
  * sheet that places the plan. The photometric-sheet-incomplete check warns
  * that no photometric summary schedule is on the sheet. The script then places
  * one, and the check finds nothing.
@@ -55122,7 +55469,7 @@ export default defineScript({
     electrical.setLuminaireIes(ctx, light, { profile: "troffer_2x4_led" });
 
     const plan = documents.planView(ctx, { level, name: "Sample lighting plan", discipline: "electrical", scale: 48 });
-    electrical.enablePhotometricOverlay(ctx, plan, { mode: "normal", gridSpacing: ft(2) });
+    electrical.enablePhotometricOverlay(ctx, plan, { mode: "normal", showHeatmap: true, gridSpacing: ft(2) });
     const sheet = documents.sheet(ctx, { number: "E-900", name: "SAMPLE LIGHTING" });
     documents.place(ctx, sheet, plan, { x: mm(200), y: mm(250) });
 
@@ -55714,6 +56061,94 @@ export default defineScript({
     ctx.report("Air balance", (review.airBalance?.rows ?? []).map((r) => [r.case, r.supply, r.outdoor, r.exhaust, r.relief, r.short]));
     ctx.report("Tests", { pending: review.tests.filter((t) => t.status === "pending").length, simulated: review.simulation.covered, why: review.simulation.reasons.slice(0, 3) });
     ctx.label(`RTU-1's sequence of operation: ${review.steps.length} live steps on BA-102 and BA-103`);
+  },
+});
+```
+
+## Compare local tracer concentrations on a floor plan
+
+Plot a synthetic masked grid as percentages of one reference concentration. Identify the source and time after release. Refresh the plan on M-793.
+
+Run it: `npm run example -- tracer-slice`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/tracer-slice.ts`](../../packages/bim-script/examples/tracer-slice.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Run npm run example -- tracer-slice. A synthetic test grid only. */
+import { building, defineScript, documents, thermal, units } from "@permitzip/bim-script";
+
+function samples(factor: number) {
+  return Array.from({ length: 32 }, (_, j) => Array.from({ length: 40 }, (_, i) => {
+    if (j >= 22 && i >= 30) return null;
+    const distance = ((i - 9) / 10) ** 2 + ((j - 12) / 8) ** 2;
+    return factor * Math.exp(-distance);
+  }));
+}
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Added synthetic tracer samples to M-793 for testing the import. No solver was run." });
+    const level = building.level(ctx, { name: "Tracer sample", elevation: units.mm(3000) });
+    const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    const spaceId = building.space(ctx, { level, name: "Test space", number: "DEMO-793",
+      outline: [point(0, 0), point(10000, 0), point(10000, 5500), point(7500, 5500), point(7500, 8000), point(0, 8000)] });
+    const plan = ctx.id("plan");
+    ctx.edit({ type: "create_view", viewId: plan, name: "Synthetic tracer example", viewType: "floor_plan",
+      props: { level: "Tracer sample", scale: 50 }, crop: { min: { x: -1200, y: -2200 }, max: { x: 11200, y: 8800 } } });
+    const basis = { spaceId, solver: "Synthetic test", unit: "C/Cref" as const, reference: "Mixed room at steady release", minutesAfterStop: 10, sourceColumn: 9, sourceRow: 12, source: "Sample bench", x0Mm: 125, y0Mm: 125, zMm: 4100, dxMm: 250, dyMm: 250 };
+    thermal.setTracerSlice(ctx, plan, { ...basis, runId: "sample-A", ranAt: "2026-01-01T00:00:00Z", rows: samples(0.9) });
+    const sheet = documents.sheet(ctx, { number: "M-793", name: "Air tracer sample only" });
+    documents.place(ctx, sheet, plan, { x: units.mm(230), y: units.mm(230) });
+    // A later run needs only this update with its own provenance and cell values.
+    thermal.setTracerSlice(ctx, plan, { ...basis, replacesRunId: "sample-A", runId: "sample-B", ranAt: "2026-01-02T00:00:00Z", rows: samples(0.12) });
+    ctx.report("Synthetic tracer field", { spaceId, plan, sheet, runId: "sample-B" });
+    ctx.label("Refresh synthetic tracer overlay on M-793");
+  },
+});
+```
+
+## A velocity heatmap from an external CFD slice
+
+Draw a synthetic 40 by 32 speed grid with null masks and a fixed m/s scale. Replace the run on the same M-792 floor plan.
+
+Run it: `npm run example -- velocity-slice`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/velocity-slice.ts`](../../packages/bim-script/examples/velocity-slice.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Run npm run example -- velocity-slice. A synthetic test grid only. */
+import { building, defineScript, documents, thermal, units } from "@permitzip/bim-script";
+
+function samples(factor: number) {
+  return Array.from({ length: 32 }, (_, j) => Array.from({ length: 40 }, (_, i) => {
+    if (j >= 22 && i >= 30) return null;
+    const distance = ((i - 9) / 10) ** 2 + ((j - 12) / 8) ** 2;
+    return factor * Math.exp(-distance);
+  }));
+}
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Added synthetic speed samples to M-792 for testing the import. No solver was run." });
+    const level = building.level(ctx, { name: "Slice example", elevation: units.mm(3000) });
+    const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    const spaceId = building.space(ctx, { level, name: "Test space", number: "DEMO-792",
+      outline: [point(0, 0), point(10000, 0), point(10000, 5500), point(7500, 5500), point(7500, 8000), point(0, 8000)] });
+    const plan = ctx.id("plan");
+    ctx.edit({ type: "create_view", viewId: plan, name: "Synthetic speed example", viewType: "floor_plan",
+      props: { level: "Slice example", scale: 50 }, crop: { min: { x: -1200, y: -1800 }, max: { x: 11200, y: 8800 } } });
+    const basis = { spaceId, solver: "Synthetic test", unit: "m/s" as const, x0Mm: 125, y0Mm: 125, zMm: 4100, dxMm: 250, dyMm: 250 };
+    thermal.setVelocitySlice(ctx, plan, { ...basis, scale: "room", runId: "sample-A", ranAt: "2026-01-01T00:00:00Z", rows: samples(0.42) });
+    const sheet = documents.sheet(ctx, { number: "M-792", name: "Air speed sample only" });
+    documents.place(ctx, sheet, plan, { x: units.mm(230), y: units.mm(230) });
+    // A later run keeps the room scale. Set scale to "low" to restore the original bands.
+    thermal.setVelocitySlice(ctx, plan, { ...basis, replacesRunId: "sample-A", runId: "sample-B", ranAt: "2026-01-02T00:00:00Z", rows: samples(0.62) });
+    ctx.report("Synthetic velocity field", { spaceId, plan, sheet, runId: "sample-B" });
+    ctx.label("Refresh synthetic speed overlay on M-792");
   },
 });
 ```

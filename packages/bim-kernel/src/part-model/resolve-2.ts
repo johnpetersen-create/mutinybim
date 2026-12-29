@@ -78,6 +78,8 @@ function revolveOutline(outer: Loop, holes: readonly Loop[], a: Uv, b: Uv, d: Uv
     const x = u + r * d.v, y = v - r * d.u;
     return stored(x) === u && stored(y) === v ? [x, y] : null;
   });
+  // Projecting the whole outline would leave a line, with no area to turn.
+  if (projected.every(point => point !== null)) return null;
   const n = outer.length;
   const resolved = outer.map((point, i) =>
     projected[(i + n - 1) % n] || projected[(i + 1) % n] ? projected[i] ?? point : point);

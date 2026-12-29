@@ -55,6 +55,7 @@ import { boxFromEvidence, matchesPartBox } from "./box-evidence";
 import { DEPTH_FIELD_OPTION, OUTLINE_PROPERTY_OPTION, footingBlock, matchesExtrudedPrisms, statedOutlineBlock } from "./footing-block";
 import { LINKED_CURTAIN_WALL, LINKED_HOST, NO_HOST_IN_FILE, NO_WALL_HOLDS_IT, besideWall, openingMeshSpan, placeInWall } from "./host-from-shape";
 import { beamOutline, columnOutline, matchesCatalogueOutline, withNamedSectionChecked } from "./member-outline";
+import { shortHash } from "./short-hash";
 import { capFace } from "./fitting-kinds";
 import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, seatCoordinate, seatPosition, runSweep, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
 import { LYING_FRAMING, prismFromEvidence } from "./prism-evidence";
@@ -2993,13 +2994,6 @@ function portNotes(ports: number, read: PortsRead): string[] {
   }
   out.push(...read.unsure);
   return out;
-}
-
-/** A short, stable id part from a text (FNV-1a, base 36): the same box gives the same id on every import. */
-function shortHash(text: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
-  return (h >>> 0).toString(36);
 }
 
 /** What the file gives a part type to hold: its type parameters with their values, and the instance parameters its parts have values for. */

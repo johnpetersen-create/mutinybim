@@ -889,9 +889,6 @@ export function hvacSystemSchematicGraph(elements: Elements, hints: DiagramHints
 
 // ------------------------------------------------------------------ Layout
 
-const COL_GAP_X = 96;
-const ROW_GAP_Y = 28;
-const BAND_GAP_Y = 40;
 /** Room for a control device's port label beside its box. */
 const CONTROL_LABEL_REACH = 26;
 const STUB_LEN = 3.2;
@@ -1094,6 +1091,11 @@ function measureHvacNode(elements: Elements, node: DiagramNode, showInternalSect
  */
 export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): DiagramGraphLayoutResult {
   const { elements, graph, roots, hints } = input;
+  // Pack the whitespace only. Reserve the full measured boxes, tag rails,
+  // signal lanes and control port labels, and wrap return labels to the gap.
+  const columnGap = hints.compact ? 68 : 96;
+  const rowGap = hints.compact ? 16 : 28;
+  const bandGap = hints.compact ? 32 : 40;
   const showInternalSections = hints.showInternalSections !== false;
   const showControls = hints.showControls !== false && roots[0]?.kind !== "condensate";
 
@@ -1144,7 +1146,7 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
 
   // Control point tags hang under a node: they widen its column and push what stands below it down.
   const shownIds = new Set(Object.values(byBand).flatMap((list) => list.map((n) => n.id)));
-  const rails: ReadonlyMap<string, TagRail> = showControls ? tagRailsOf(elements, shownIds, (id) => measured.get(id)?.probe ?? null) : new Map();
+  const rails: ReadonlyMap<string, TagRail> = showControls ? tagRailsOf(elements, shownIds, (id) => measured.get(id)?.probe ?? null, hints.compact) : new Map();
   const nodeWidth = (n: DiagramNode): number => {
     const [w, rail] = [measured.get(n.id)?.widthMm ?? 30, rails.get(n.id)];
     return rail ? Math.max(w, 2 * rail.leftMm, 2 * rail.rightMm) : w;
@@ -1172,13 +1174,13 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
     const colW = Math.max(...list.map(nodeWidth), 28);
     const cx = r2(airCursorX + colW / 2);
     colBoundsX.set(col, { minX: r2(airCursorX), maxX: r2(airCursorX + colW) });
-    airCursorX += colW + COL_GAP_X;
-    const totalH = list.reduce((s, n) => s + (measured.get(n.id)?.heightMm ?? 14) + roomBelow(n), 0) + ROW_GAP_Y * Math.max(0, list.length - 1);
+    airCursorX += colW + columnGap;
+    const totalH = list.reduce((s, n) => s + (measured.get(n.id)?.heightMm ?? 14) + roomBelow(n), 0) + rowGap * Math.max(0, list.length - 1);
     let topY = totalH / 2;
     for (const node of list) {
       const m = measureOf(node);
       const cy = r2(topY - m.heightMm / 2);
-      topY -= m.heightMm + roomBelow(node) + ROW_GAP_Y;
+      topY -= m.heightMm + roomBelow(node) + rowGap;
       centerById.set(node.id, pt(cx, cy));
       airTopY = Math.max(airTopY, cy + m.heightMm / 2);
       airBotY = Math.min(airBotY, cy - m.heightMm / 2 - roomBelow(node));
@@ -1212,7 +1214,7 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
   // Control point tags hang under a damper, so the one below it starts under them.
   const separated = aligned.every((n, i) => {
     const prior = aligned[i - 1];
-    return n.y !== undefined && (!prior || (prior.y !== undefined && n.y - n.half - n.below >= prior.y + prior.half + ROW_GAP_Y));
+    return n.y !== undefined && (!prior || (prior.y !== undefined && n.y - n.half - n.below >= prior.y + prior.half + rowGap));
   });
   if (separated) {
     for (const n of aligned) {
@@ -1232,21 +1234,21 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
   if (hydroCols.length > 0) {
     const hydroColHeights = hydroCols.map((col) => {
       const list = byBand[col];
-      return list.reduce((s, n) => s + (measured.get(n.id)?.heightMm ?? 14) + roomBelow(n), 0) + ROW_GAP_Y * Math.max(0, list.length - 1);
+      return list.reduce((s, n) => s + (measured.get(n.id)?.heightMm ?? 14) + roomBelow(n), 0) + rowGap * Math.max(0, list.length - 1);
     });
     const maxHydroH = Math.max(...hydroColHeights, 16);
-    const hydroBandTopY = airCols.length > 0 ? r2(airBotY - BAND_GAP_Y) : r2(maxHydroH / 2);
+    const hydroBandTopY = airCols.length > 0 ? r2(airBotY - bandGap) : r2(maxHydroH / 2);
     let hydroCursorX = 0;
     for (const col of hydroCols) {
       const list = byBand[col];
       const colW = Math.max(...list.map(nodeWidth), 28);
       const cx = r2(hydroCursorX + colW / 2);
-      hydroCursorX += colW + COL_GAP_X;
+      hydroCursorX += colW + columnGap;
       let topY = hydroBandTopY;
       for (const node of list) {
         const m = measureOf(node);
         const cy = r2(topY - m.heightMm / 2);
-        topY -= m.heightMm + roomBelow(node) + ROW_GAP_Y;
+        topY -= m.heightMm + roomBelow(node) + rowGap;
         centerById.set(node.id, pt(cx, cy));
         lowestY = Math.min(lowestY, cy - m.heightMm / 2 - roomBelow(node));
       }
@@ -1268,7 +1270,7 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
     if (from?.side !== "right" || to?.side !== "left") continue;
     const y = r2(Math.max(airTopY, returnTop) + LANE_MM);
     upperReturns.set(edge.id, y);
-    returnTop = edgeLabelTopY(y, fitEdgeLabel(edgeWords(edge), COL_GAP_X - 8).length);
+    returnTop = edgeLabelTopY(y, fitEdgeLabel(edgeWords(edge), columnGap - 8).length);
   }
   let highestY = Math.max(airTopY, returnTop);
   // Signal lines run in lanes over the units, above the ducts that turn over a unit's top.
@@ -1290,7 +1292,7 @@ export function layoutHvacSystemSchematic(input: DiagramGraphLayoutInput): Diagr
       const m = measureOf(node);
       const w = nodeWidth(node);
       const cx = r2(ctrlX + w / 2);
-      const ctrlY = railed ? r2(ctrlBotY + m.heightMm / 2) : r2(Math.max(airTopY + BAND_GAP_Y, returnTop + LANE_MM + m.heightMm / 2));
+      const ctrlY = railed ? r2(ctrlBotY + m.heightMm / 2) : r2(Math.max(airTopY + bandGap, returnTop + LANE_MM + m.heightMm / 2));
       centerById.set(node.id, pt(cx, ctrlY));
       ctrlX += w + (railed ? CONTROL_LABEL_REACH : 28);
       highestY = Math.max(highestY, ctrlY + m.heightMm / 2);

@@ -20,6 +20,8 @@ import { LOCAL_SCHEMAS, createBimToolServer, type BimToolHost, type ToolResult }
 import { runExample } from "../src/examples";
 import { createLocalHost, startInMemoryModelServer, type LocalModelServer } from "../src/local";
 import { createApplyLedger, reportLongCallProgress } from "../src/scripts/apply-ledger";
+import { encodePng } from "../src/render/encode";
+import { exportScriptRequests, stillPreviewOf } from "../src/scripts/export-files";
 import { withSuiteRunner } from "../testing/local-runner";
 
 type Body = Record<string, unknown>;
@@ -124,6 +126,30 @@ describe("bim_run_script answers pending while it renders", () => {
     rmSync(exportsDir, { recursive: true, force: true });
   });
 
+  const png = encodePng(new Uint8Array(24 * 16 * 3), 24, 16);
+  const savedStills = (batch: Uint8Array[], previewStill = true) => exportScriptRequests(model,
+    batch.map((_, i) => ({
+      target: "still", scope: { kind: "model" }, label: String(i),
+      render: { kind: "still", width: 24, height: 16, samples: 1, bounces: 1 },
+    })), {
+      previewStill,
+      renderer: async (_, req) => ({ bytes: batch[Number(req.label)]!, extension: ".png", mime: "image/png", summary: "", warnings: [], counts: {}, metadata: {} }),
+      persist: async () => ({ downloadUrl: "https://example.test/view.png" }),
+    });
+
+  it("retains only the first eligible PNG with its saved file, outside the JSON receipt", async () => {
+    const tooLarge = encodePng(new Uint8Array(24 * 16 * 3), 24, 16, { comment: "x".repeat(768 * 1024) });
+    const wrongSize = encodePng(new Uint8Array(16 * 16 * 3), 16, 16);
+    expect(stillPreviewOf(await savedStills([new Uint8Array(10), wrongSize]))).toBeUndefined();
+    expect(stillPreviewOf(await savedStills([tooLarge, png]))).toEqual({ fileIndex: 2, png });
+    const files = await savedStills([png, png]);
+    expect(files).toHaveLength(2);
+    expect(stillPreviewOf(files)).toEqual({ fileIndex: 1, png });
+    expect(stillPreviewOf(files.slice(1))).toBeUndefined();
+    expect(stillPreviewOf(await savedStills([png], false))).toBeUndefined();
+    expect(JSON.stringify(files)).not.toContain('"0":137');
+  });
+
   async function connect(overrides: Partial<BimToolHost> = {}) {
     const base = createLocalHost({ server: models, repoRoot: REPO_ROOT, runner, exportsDir });
     const host: BimToolHost = { ...base, applyAnswerMs: ANSWER_MS, ...overrides };
@@ -133,11 +159,13 @@ describe("bim_run_script answers pending while it renders", () => {
     client = connected;
     await Promise.all([server.connect(b), connected.connect(a)]);
     const progress: Progress[] = [];
+    const images: string[] = [];
     const call = async (args: Body, name = "bim_run_script"): Promise<Body> => {
       const read = await connected.callTool({ name, arguments: args }, undefined, { onprogress: (p) => progress.push(p) });
+      for (const part of read.content as { type: string; data: string }[]) if (part.type === "image") images.push(part.data);
       return JSON.parse((read.content as { text: string }[])[0]!.text) as Body;
     };
-    return { call, progress, check: (args: Body) => call(args, "bim_check_output"), close: () => connected.close() };
+    return { call, progress, images, check: (args: Body) => call(args, "bim_check_output"), close: () => connected.close() };
   }
 
   it("joins an in-flight render across sessions of one grant and rechecks access before returning its receipt", async () => {
@@ -148,7 +176,7 @@ describe("bim_run_script answers pending while it renders", () => {
     const write = jest.fn(async () => {
       reportLongCallProgress({ done: 0.5, message: "Rendering Pavilion" });
       await finish.promise;
-      return [];
+      return savedStills([png]);
     });
     let allowed = true;
     const session = (scopeId: string) => connect({
@@ -175,8 +203,10 @@ describe("bim_run_script answers pending while it renders", () => {
       finish.resolve();
       allowed = false;
       expect(await again.call(args)).toMatchObject({ status: "refused" });
+      expect(again.images).toEqual([]);
       allowed = true;
-      expect(await again.call(args)).toMatchObject({ status: "reported", run_id: pending.run_id });
+      expect(await again.call(args)).toMatchObject({ status: "reported", run_id: pending.run_id, still_preview: { image_index: 1, file_index: 1 } });
+      expect(again.images).toEqual([Buffer.from(png).toString("base64")]);
       expect(write).toHaveBeenCalledTimes(2);
     } finally {
       finish.resolve();
@@ -185,7 +215,7 @@ describe("bim_run_script answers pending while it renders", () => {
   }, 120_000);
 
   it("answers pending, then reads the run's file back by repeating the call, rendered once", async () => {
-    const { call, progress } = await connect();
+    const { call, progress, images } = await connect();
     const args = { model_id: "render-demo", script: { source: RENDER } };
     const first = await call(args);
     expect(first).toMatchObject({ status: "pending", waiting_for: "rendering", model_id: "render-demo" });
@@ -201,6 +231,8 @@ describe("bim_run_script answers pending while it renders", () => {
     expect(read.run_id).toBe(first.run_id);
     const files = read.exported_files as { file_name: string; mime: string; file_path: string; metadata: { render: { width: number; height: number } } }[];
     expect(files).toHaveLength(1);
+    expect(read.still_preview).toEqual({ image_index: 1, file_index: 1 });
+    expect(images).toHaveLength(1);
     expect(files[0]).toMatchObject({ mime: "image/png", metadata: { render: { width: 320, height: 200 } } });
     // One render, however often the call was sent.
     expect(readdirSync(join(exportsDir, "render-demo")).filter((f) => f.endsWith(".png"))).toHaveLength(1);

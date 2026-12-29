@@ -1,4 +1,4 @@
-import { accumulateBelow, connectionSizeIn, elementsOfKind, levelElevationOf, inPerFtLabel, isVerticalLeg, loadAnchorOf, loadPointQuantities, loadTemplateNames, mergePipeDesign, minSlopeFor, nominalInOf, outfallOf, PIPE_DESIGN_DEFAULTS, serviceOf, slopeColumn, slopeInPerFt, slopeMeets, specOfSize, typicalEdgeFactor, type ElementId, type MepSystem, type ModelState, type PartInstance, type RunSegment, type SystemKind } from "@permitzip/bim-kernel";
+import { accumulateBelow, connectionSizeIn, elementsOfKind, levelElevationOf, inPerFtLabel, isVerticalLeg, loadAnchorOf, loadPointQuantities, loadTemplateNames, leastSlopeFor, mergePipeDesign, nominalInOf, outfallOf, PIPE_DESIGN_DEFAULTS, serviceOf, slopeColumn, slopeInPerFt, slopeMeets, specOfSize, typicalEdgeFactor, type ElementId, type MepSystem, type ModelState, type PartInstance, type RunSegment, type SystemKind } from "@permitzip/bim-kernel";
 import { resolvePlumbingCodeRulesFromEntry, sizingInputs } from "../../routing/pipe/plumbing-settings";
 import {
   branchCappedFlow,
@@ -819,16 +819,7 @@ function sizeDrainage(model: ModelState, system: MepSystem, ipc: IpcEdition, mod
   let total = 0;
   let intervalsNoted = false;
   let stricterNoted = false;
-  const design = mergePipeDesign(undefined, system.design?.pipe);
-  const codeRules = resolvePlumbingCodeRulesFromEntry(projectPlumbingSettings(model.elements));
-  const configuredSlopeFor = (nominalIn: number): number => {
-    const bands = [...codeRules.drainage.minSlopes].sort((a, b) => a.maxNominalIn - b.maxNominalIn);
-    return bands.find((b) => nominalIn <= b.maxNominalIn + 1e-9)?.inPerFt ?? minSlope(nominalIn);
-  };
-  const effectiveSystemMinSlope = (nominalIn: number): number => {
-    const fromSys = minSlopeFor(nominalIn, design);
-    return system.design?.pipe?.slopes ? fromSys : Math.max(fromSys, configuredSlopeFor(nominalIn));
-  };
+  const effectiveSystemMinSlope = (nominalIn: number): number => leastSlopeFor(model.elements, system, nominalIn);
   const pieces = walks(model, system, findings);
   // Where the walk warned (a fixture with no drainage fixture units): what drains from there is unknown, not zero.
   const unknownLoadAt = new Set(findings.filter((f) => f.elementId !== null && isUnknownDrainLoad(model, f)).map((f) => f.elementId as string));
@@ -903,7 +894,7 @@ function sizeDrainage(model: ModelState, system: MepSystem, ipc: IpcEdition, mod
       const byCodeAlone = drainSize(role, dfu, drawnSlope, closet, undefined, intervalDfu);
       if (sizeIn !== null && byCodeAlone !== null && sizeIn > byCodeAlone + 1e-9 && !stricterNoted) {
         stricterNoted = true;
-        findings.push({ code: "system_slope_rule", severity: "warning", elementId: system.id, message: `${system.name}'s minimum slopes are steeper than Table 704.1 (the model's built-in ${inPerFtLabel(effectiveSystemMinSlope(byCodeAlone))} for ${nominalLabel(byCodeAlone)}" against the code's ${inPerFtLabel(minSlope(byCodeAlone))}), so some drains are sized a size up to keep their drawn fall. Set the system's slopes from Table 704.1 to size them at the code's minimum.` });
+        findings.push({ code: "system_slope_rule", severity: "warning", elementId: system.id, message: `${system.name}'s minimum slopes are steeper than Table 704.1 (this project's ${inPerFtLabel(effectiveSystemMinSlope(byCodeAlone))} for ${nominalLabel(byCodeAlone)}" against the code's ${inPerFtLabel(minSlope(byCodeAlone))}), so some drains are sized a size up to keep their drawn fall. Set the system's or the project's minimum slopes from Table 704.1 to size them at the code's minimum.` });
       }
       const carries = `${round(dfu, 2)} DFU${slope !== null ? ` at ${round(slope, 3)} in/ft` : ""}`;
       if (unknownBelow.has(n)) {

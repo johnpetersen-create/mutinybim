@@ -1,4 +1,5 @@
 import type { ViewCategory } from "../documents";
+import { replacedInLinks, type ReplacedBySource, type ReplacedLink } from "../import/replaced-links";
 import { linkedCategoryOf } from "../ifc-display-class";
 import { isOverheadReferenceCategory, resolveReferenceDisplay, storedCategoryDisplay } from "../reference-display";
 import type { LinkedSurfaceElement, LinkedSurfaceSource } from "../surfaces/surfaces-at";
@@ -22,7 +23,8 @@ import { BUILDING_ROLE, hull2, type ElementSolid, type Piece } from "./solids";
  * Each linked model follows the view's
  * linked-model display (`view.props.references`): hidden models, hidden
  * IFC categories and elements the view hides one by one (by GlobalId) are
- * skipped.
+ * skipped. So is the linked copy of an element the model has converted
+ * (`import/replaced-links.ts`): ours prints, not both.
  */
 
 /** IFC classes that are never context: volumes, voids and drafting. */
@@ -58,19 +60,31 @@ export function linkedContextOwner(source: LinkedSurfaceSource, el: LinkedSurfac
   return `linked:${source.linkId ?? source.modelId}:${el.globalId}`;
 }
 
+/** What a conversion can name this link by. A host that gives no version uses the model id for it. */
+function linkNames(source: LinkedSurfaceSource): ReplacedLink {
+  const shown = source.versionId ?? source.modelId;
+  return { referenceId: source.linkId ?? source.modelId, versionIds: [...new Set([shown, ...(source.versionIds ?? [])])] };
+}
+
 /**
  * The linked elements a 3D view shows inside `bounds` (world mm, the view's
  * crop box as an axis-aligned box), as solids for `projectSolidInBox`.
+ * `replaced`: what the model has converted among these GlobalIds, left out of
+ * the link it came from. Asked once, with every copy that reaches the picture,
+ * and not at all when none does.
  */
-export function linkedContextSolids(sources: readonly LinkedSurfaceSource[], view: Pick<ViewElement, "props">, bounds: Aabb3): ElementSolid[] {
-  const out: ElementSolid[] = [];
+export function linkedContextSolids(sources: readonly LinkedSurfaceSource[], view: Pick<ViewElement, "props">, bounds: Aabb3, replaced?: (globalIds: ReadonlySet<string>) => ReplacedBySource): ElementSolid[] {
+  const found: { readonly link: ReplacedLink; readonly source: LinkedSurfaceSource; readonly el: LinkedSurfaceElement; readonly ifcClass: string }[] = [];
   const midZ = (bounds.min.z + bounds.max.z) / 2;
   // Legacy model-id settings only identify a placement when the model occurs
   // once and its id is not another placement's key.
   const keys = new Set(sources.map(s => s.linkId ?? s.modelId));
   const counts = new Map<string, number>();
   for (const { modelId } of sources) counts.set(modelId, (counts.get(modelId) ?? 0) + 1);
+  const links: ReplacedLink[] = [];
   for (const source of sources) {
+    const link = linkNames(source);
+    links.push(link);
     const key = source.linkId ?? source.modelId;
     const uniqueAlias = counts.get(source.modelId) === 1 && !keys.has(source.modelId);
     const stored = view.props?.references?.[key] ?? (uniqueAlias ? view.props?.references?.[source.modelId] : undefined);
@@ -78,7 +92,6 @@ export function linkedContextSolids(sources: readonly LinkedSurfaceSource[], vie
     if (!shown.visible) continue;
     const hiddenOnes = shown.hiddenElements.length > 0 ? new Set(shown.hiddenElements) : null;
     for (const el of source.elements) {
-      if (out.length >= MAX_LINKED_CONTEXT_ELEMENTS) return out;
       const rawClass = el.ifcClass.toUpperCase();
       const ifcClass = linkedCategoryOf(rawClass);
       if (NEVER.has(ifcClass)) continue;
@@ -94,8 +107,15 @@ export function linkedContextSolids(sources: readonly LinkedSurfaceSource[], vie
         if (storedCategoryDisplay(stored?.categories, rawClass)?.visible !== true) continue;
       }
       if (z1 - z0 < 1) continue;
-      out.push({ owner: linkedContextOwner(source, el), category: categoryOf(ifcClass), role: BUILDING_ROLE, pieces: [prismPiece(outlineOf(el), z0, z1)] });
+      found.push({ link, source, el, ifcClass });
     }
+  }
+  const converted = replaced && found.length > 0 ? replacedInLinks(replaced(new Set(found.map(({ el }) => el.globalId))), links) : null;
+  const out: ElementSolid[] = [];
+  for (const { link, source, el, ifcClass } of found) {
+    if (out.length >= MAX_LINKED_CONTEXT_ELEMENTS) break;
+    if (converted?.get(link)?.has(el.globalId)) continue;
+    out.push({ owner: linkedContextOwner(source, el), category: categoryOf(ifcClass), role: BUILDING_ROLE, pieces: [prismPiece(outlineOf(el), el.box[2], el.box[5])] });
   }
   return out;
 }

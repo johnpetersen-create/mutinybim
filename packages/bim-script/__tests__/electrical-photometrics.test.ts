@@ -75,7 +75,7 @@ describe("@permitzip/bim-script electrical photometrics & egress kit", () => {
           thickness: units.in(6),
           height: units.ft(10),
         });
-        building.room(ctx, {
+        const room = building.room(ctx, {
           level: "L1",
           number: "100",
           name: "Egress Corridor",
@@ -144,6 +144,10 @@ describe("@permitzip/bim-script electrical photometrics & egress kit", () => {
           gridSpacing: units.ft(2),
         });
 
+        const lighting = documents.planView(ctx, { level: "L1", name: "Normal lighting", scale: 48 });
+        electrical.enablePhotometricOverlay(ctx, lighting, {
+          mode: "normal", showHeatmap: true, contourLevels: [5, 10, 30], spaceIds: [room],
+        });
         ctx.report("normal_ok", normal.ok);
         ctx.report("normal_status", normal.run.values.find((v) => v.key === "status")?.value);
         ctx.report("egress_ok", egress.ok);
@@ -186,6 +190,12 @@ describe("@permitzip/bim-script electrical photometrics & egress kit", () => {
     expect(view?.props?.photometrics?.photometricsMode).toBe("egress");
     expect(view?.props?.photometrics?.showContours).toBe(true);
     expect(view?.props?.photometrics?.showGridValues).toBe(true);
+
+    const lighting = Object.values(after.elements).find((e): e is ViewElement => e.kind === "view" && e.name === "Normal lighting");
+    const room = Object.values(after.elements).find(e => e.kind === "room");
+    expect(lighting?.props?.photometrics).toMatchObject({
+      photometricsMode: "normal", showHeatmap: true, contourLevels: [5, 10, 30], spaceIds: [room?.id],
+    });
 
     const cat = Object.values(after.elements).find((e) => e.kind === "service_catalog" && e.entry.type === "photometric_profile");
     expect(cat).toBeDefined();

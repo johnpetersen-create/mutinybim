@@ -129,6 +129,7 @@ import {
   oneLineCropCommand,
   organizationOf,
   paperLengthText,
+  paperSizeText,
   fineLengthText,
   pickAt,
   planAutoTags,
@@ -139,6 +140,7 @@ import {
   prepareQuestionExchangePacket,
   type BcfImportPlan,
   type BcfTopicPlan,
+  type BcfFindingTopicPlan,
   prepareQuestionExchangeResponse,
   polygonBounds,
   preparePublicationReview,
@@ -391,7 +393,7 @@ import { DESIGN_VALUE_SHEET_ID, designValue, placeDesignValueSpec, type DesignVa
 import { MEASURED_ENERGY_SHEET_ID, placeMeasuredEnergySpec, type PlaceMeasuredEnergySpec } from "./kit-measured-energy";
 import { SITE_SUMMARY_CONTROLS, siteSummary, siteSummaryNoteCommands, type ProFormaInput, type SiteSummary, type SiteSummaryControl, type SiteSummarySource, type SiteSummaryZoningRead } from "@permitzip/bim-pack-development";
 import { cost } from "./kit-cost";
-import { applyBcfImportIn, bcfQuestionsForExport, previewBcfImportIn, readBcfTopics, type BcfImportApplied, type BcfImportScriptOptions } from "./kit-bcf";
+import { applyBcfImportIn, bcfFindingsForExport, bcfQuestionsForExport, previewBcfImportIn, readBcfFindingTopics, readBcfTopics, type BcfImportApplied, type BcfImportScriptOptions } from "./kit-bcf";
 import { pcfLinework, pcfLineworkBlock, type PcfLineworkRead, type PcfLineworkSpec, type PlacePcfLineworkOptions } from "./pcf-reads";
 export type { PcfLineworkRead, PcfLineworkSpec, PlacePcfLineworkOptions } from "./pcf-reads";
 import { safetyZonesForExport, type SafetyZonePeriod, type SafetyZoneSet } from "./kit-site-zones";
@@ -2448,6 +2450,7 @@ const SHEET_CHANGE_OPTIONS = knownOptionKeys<SetSheetSpec>({
 const PLACE_OPTIONS = knownOptionKeys<Exclude<NonNullable<Parameters<typeof documents.place>[5]>, string>>({
   offset: true, ruleLength: true, northArrowOffset: true, title: true,
 });
+const FIT_DIAGRAM_OPTIONS = knownOptionKeys<Parameters<typeof documents.fitDiagram>[2]>({ width: true, height: true });
 const VIEWPORT_TITLE_OPTIONS = knownOptionKeys<Parameters<typeof documents.setViewportTitle>[2]>({ offset: true, ruleLength: true, title: true });
 const NORTH_ARROW_OPTIONS = knownOptionKeys<Parameters<typeof documents.setViewportNorthArrow>[2]>({ show: true, offset: true });
 const TAG_OPTIONS = knownOptionKeys<TagSpec>({
@@ -2688,7 +2691,7 @@ const LINE_OPTIONS = knownOptionKeys<SubmittalLineReviewInput["lines"][number]>(
 
 const EXPORT_MODEL_OPTIONS = knownOptionKeys<ExportModelSpec>({
   format: true, scope: true, label: true, fileName: true, detail: true, centerAtOrigin: true, unit: true,
-  upAxis: true, version: true, mode: true, points: true, columns: true, zip: true, questions: true, metrics: true, recordEvidenceIds: true, schema: true, include4d: true, zones: true,
+  upAxis: true, version: true, mode: true, points: true, columns: true, zip: true, questions: true, findings: true, metrics: true, recordEvidenceIds: true, schema: true, include4d: true, zones: true,
 });
 const BCF_TOPIC_OPTIONS = knownOptionKeys<Pick<ExportModelSpec, "questions">>({ questions: true });
 const BCF_IMPORT_PREVIEW_OPTIONS = knownOptionKeys<Pick<BcfImportScriptOptions, "projectId">>({ projectId: true });
@@ -3175,6 +3178,35 @@ export interface PrintedSize {
   } | null;
 }
 
+function measurePrint(model: ModelState, view: ViewElement, scale?: number) {
+  const ownSize = printsAtOwnSize(view);
+  const vp = viewPlacement(documentIndex(model), view.id);
+  const frame = vp ? frameForViewport(model, vp, view) : null;
+  let placed = null;
+  if (vp && frame) {
+    const sheet = model.elements[vp.sheetId];
+    if (sheet?.kind !== "sheet") {
+      throw new ScriptReadError(`documents.printedSize: viewport "${vp.id}" is placed on sheet "${vp.sheetId}". Include that sheet in reads.ids or add "sheet" to reads.kinds to measure it.`);
+    }
+    const number = sheetViewports(model, sheet).find(row => row.viewport.id === vp.id)?.number ?? 1;
+    placed = { viewportId: vp.id, sheetId: vp.sheetId, boxes: viewportPrintBoxes(model, vp, view, number, frame) };
+  }
+  if (scale !== undefined && !(scale > 0)) throw new ScriptRunError(`documents.printedSize: scale must be a positive number (48 = 1/4" = 1'-0"), got ${String(scale)}.`);
+  const s = ownSize ? 1 : (scale ?? vp?.scale ?? view.props?.scale ?? DEFAULT_PLAN_SCALE);
+  const size = frame && (ownSize || s === vp?.scale) ? frame.size : viewportFrameSize(model, view, s);
+  return { viewId: view.id, size, scale: ownSize ? null : s, placed };
+}
+
+// Rounding belongs to the report. A fit check needs the actual paper bounds.
+function printSizeOf({ viewId, size, scale, placed }: ReturnType<typeof measurePrint>): PrintedSize {
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const frame = { viewId, widthMm: r2(size.x), heightMm: r2(size.y), scale };
+  if (!placed) return { ...frame, placed: null };
+  const { viewportId, sheetId, boxes: [first, ...rest] } = placed;
+  const box = paperBox(first);
+  return { ...frame, placed: { viewportId, sheetId, box, printBoxes: [box, ...rest.map(paperBox)] } };
+}
+
 function paperBox({ min, max }: ReturnType<typeof viewportPrintBoxes>[number]): SheetLayoutItemBox["box"] {
   const round = (n: number) => Math.round(n * 100) / 100;
   return { xMm: round(min.x), yMm: round(min.y), widthMm: round(max.x - min.x), heightMm: round(max.y - min.y) };
@@ -3249,6 +3281,18 @@ export interface ViewSettingsReport {
 /** One standard general-notes set (`documents.listStandardNoteSets`). */
 export type StandardNoteSetSummary = ReturnType<typeof listStandardNoteSets>[number];
 
+/** A check finding as `checks.clashes` gives it: what the `bcf` export reads of one. */
+export interface BcfFindingLike {
+  readonly id: string;
+  readonly rule: string;
+  readonly severity: string;
+  readonly message: string;
+  readonly elementIds: readonly string[];
+  readonly linked?: readonly { readonly modelId: string; readonly globalId: string; readonly name: string; readonly ifcClass: string }[];
+  readonly at?: { readonly level: string; readonly x_ft: number; readonly y_ft: number; readonly z_ft: number; readonly hasPoint?: boolean };
+  readonly fix?: { readonly tool: string; readonly hint: string };
+}
+
 export interface ExportModelSpec {
   /** Registered export format id: `"glb"` (glTF 2.0 binary, default), `"obj"` (Wavefront OBJ), `"stl"` (Binary STL), `"ifc"` (IFC 4.3, the whole model; `metadata.skipped` lists what it left out and why), `"dwg"` (DWG), `"dxf"` (DXF), `"pdf"` (sheet review), or `"<pack>.<name>"`. */
   readonly format?: string;
@@ -3286,6 +3330,8 @@ export interface ExportModelSpec {
   readonly zones?: SafetyZoneSet | SafetyZonePeriod | readonly ScriptSiteZone[];
   /** `bcf` only: the questions to write as BCF 3.0 topics, by id or number. Omitted: every question in the model; an empty list is refused. */
   readonly questions?: readonly string[];
+  /** `bcf` only, instead of questions: check findings to write as BCF 3.0 topics, one each (`checks.clashes`, 1 to 500). */
+  readonly findings?: readonly BcfFindingLike[];
   /** `metrics-json` only (and required there): the metric set the file computes on the saved revision, as `documents.metricsPackage` takes it. */
   readonly metrics?: MetricSet;
 }
@@ -4835,26 +4881,47 @@ export const documents = {
   printedSize(ctx: ScriptContext, viewRef: string, scale?: number): PrintedSize {
     return onWorking(ctx, "documents.printedSize", (model) => {
       const view = viewIn(model, viewRef, "view");
-      const ownSize = printsAtOwnSize(view);
-      const vp = viewPlacement(documentIndex(model), view.id);
-      const r2 = (n: number) => Math.round(n * 100) / 100;
-      const frame = vp ? frameForViewport(model, vp, view) : null;
-      let placed: PrintedSize["placed"] = null;
-      if (vp && frame) {
-        const sheet = model.elements[vp.sheetId];
-        if (sheet?.kind !== "sheet") {
-          throw new ScriptReadError(`documents.printedSize: viewport "${vp.id}" is placed on sheet "${vp.sheetId}". Include that sheet in reads.ids or add "sheet" to reads.kinds to measure it.`);
-        }
-        const number = sheetViewports(model, sheet).find(row => row.viewport.id === vp.id)?.number ?? 1;
-        const [first, ...rest] = viewportPrintBoxes(model, vp, view, number, frame);
-        const box = paperBox(first);
-        placed = { viewportId: vp.id, sheetId: vp.sheetId, box, printBoxes: [box, ...rest.map(paperBox)] };
-      }
-      if (scale !== undefined && !(scale > 0)) throw new ScriptRunError(`documents.printedSize: scale must be a positive number (48 = 1/4" = 1'-0"), got ${String(scale)}.`);
-      const s = ownSize ? 1 : (scale ?? vp?.scale ?? view.props?.scale ?? DEFAULT_PLAN_SCALE);
-      const size = frame && (ownSize || s === vp?.scale) ? frame.size : viewportFrameSize(model, view, s);
-      return { viewId: view.id, widthMm: r2(size.x), heightMm: r2(size.y), scale: ownSize ? null : s, placed };
+      return printSizeOf(measurePrint(model, view, scale));
     });
+  },
+  /**
+   * Check a live diagram against a paper panel at its current top left.
+   * Try tighter spacing only when needed. Check again after model edits.
+   */
+  fitDiagram(ctx: ScriptContext, viewRef: string, panel: { width: Measure; height: Measure }): PrintedSize {
+    assertKnownOptions(panel, FIT_DIAGRAM_OPTIONS, "documents.fitDiagram");
+    if (!sliceOf(ctx)?.complete) throw new ScriptReadError("documents.fitDiagram needs reads: { all: true } to measure every device and the placed view.");
+    const width = mm(panel.width, "Panel width");
+    const height = mm(panel.height, "Panel height");
+    if (!(Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0)) throw new ScriptRunError("Give the panel a positive width and height.");
+    // Measure both layouts before emitting any edit. A failed fit leaves the view alone.
+    const choice = onWorking(ctx, "documents.fitDiagram", model => {
+      const view = viewIn(model, viewRef, "diagram view");
+      const diagram = view.props?.diagram;
+      if (!diagram) throw new ScriptRunError(`Choose a live diagram view. "${view.name}" is not a diagram.`);
+      const current = measurePrint(model, view);
+      // A shrinking diagram can be pulled back onto the page by the renderer.
+      // Keep checking against the original panel, even if that happens.
+      const origin = current.placed?.boxes[0].min;
+      const fits = ({ size, placed }: typeof current) => {
+        const tolerance = 1e-6;
+        if (size.x > width + tolerance || size.y > height + tolerance) return false;
+        if (!placed || !origin) return true;
+        return placed.boxes.every(({ min, max }) => min.x >= origin.x - tolerance && min.y >= origin.y - tolerance &&
+          max.x <= origin.x + width + tolerance && max.y <= origin.y + height + tolerance);
+      };
+      if (fits(current)) return { current, change: false };
+      const hints = { ...diagram.hints, compact: true };
+      const tight = diagram.hints?.compact ? current : measurePrint(model, { ...view, props: { ...view.props, diagram: { ...diagram, hints } } });
+      if (!fits(tight)) {
+        const units = unitSystemOf(model);
+        throw new ScriptRunError(`"${view.name}" does not fit the ${paperSizeText(width, height, units)} panel. The compact frame is ${paperSizeText(tight.size.x, tight.size.y, units)}. Check the title and arrow, allow more space or split the diagram by scope.`);
+      }
+      return { current, change: true };
+    });
+    if (!choice.change) return printSizeOf(choice.current);
+    documents.setDiagram(ctx, choice.current.viewId, { hints: { compact: true } });
+    return documents.printedSize(ctx, choice.current.viewId);
   },
   /**
    * Puts a view (a plan, a schedule, a detail) on a sheet; returns the viewport's id. A live diagram or schedule
@@ -5530,6 +5597,18 @@ export const documents = {
   bcfTopics(ctx: ScriptContext, opts: { readonly questions?: readonly string[] } = {}): readonly BcfTopicPlan[] {
     assertKnownOptions(opts, BCF_TOPIC_OPTIONS, "documents.bcfTopics");
     return readBcfTopics(ctx, opts.questions, "documents.bcfTopics");
+  },
+  /**
+   * What a BCF 3.0 file of these check findings would hold, one topic per finding, without writing it (#2273): title
+   * (the finding's message), type ("Clash", "Clearance" or "Issue"), priority (its severity), the rule as a label,
+   * the elements the model still has (and any it doesn't), linked-model elements by their own GlobalIds, and the
+   * viewpoint: orthographic from the south-east at a 3 m box around the clash point, or at the box around its
+   * elements when the check gave no point. Pass findings from checks.clashes (1 to 500). The topic GUID is made from
+   * the finding id, so sending the same finding again updates the same topic. Write the file with
+   * documents.exportModel(ctx, { format: "bcf", findings }). Reads the whole model.
+   */
+  bcfFindingTopics(ctx: ScriptContext, findings: readonly BcfFindingLike[]): readonly BcfFindingTopicPlan[] {
+    return readBcfFindingTopics(ctx, findings, "documents.bcfFindingTopics");
   },
   /**
    * A metrics package (#2298): the agreed metric set computed on the saved revision this script opened. Each metric
@@ -7678,8 +7757,11 @@ export const documents = {
     const zones = spec.zones === undefined ? undefined : safetyZonesForExport(spec.zones);
     const isBcf = target === "bcf";
     if (!isBcf && spec.questions !== undefined) throw new ScriptRunError('questions is for format "bcf" only.');
-    if (isBcf && spec.scope !== undefined && spec.scope !== "model") throw new ScriptRunError('A BCF file writes questions, not a part of the model: leave scope out and name the questions in questions.');
-    const questions = isBcf ? bcfQuestionsForExport(ctx, spec.questions) : undefined;
+    if (!isBcf && spec.findings !== undefined) throw new ScriptRunError('findings is for format "bcf" only.');
+    if (isBcf && spec.scope !== undefined && spec.scope !== "model") throw new ScriptRunError('A BCF file writes questions or findings, not a part of the model: leave scope out and name them in questions or findings.');
+    if (isBcf && spec.questions !== undefined && spec.findings !== undefined) throw new ScriptRunError("A BCF file carries questions or findings, not both. Export two files.");
+    const findings = isBcf && spec.findings !== undefined ? bcfFindingsForExport(ctx, spec.findings) : undefined;
+    const questions = isBcf && findings === undefined ? bcfQuestionsForExport(ctx, spec.questions) : undefined;
     const isMetrics = target === "metrics-json";
     if (!isMetrics && spec.metrics !== undefined) throw new ScriptRunError('metrics is for format "metrics-json" only.');
     if (isMetrics && spec.scope !== undefined && spec.scope !== "model") throw new ScriptRunError('A metrics package is computed on the whole saved revision: leave scope out.');
@@ -7788,6 +7870,7 @@ export const documents = {
         ...(zones ? { zones } : {}),
         ...(spec.columns !== undefined ? { columns: spec.columns } : {}),
         ...(questions ? { questions } : {}),
+        ...(findings ? { findings } : {}),
         ...(metrics ? { metrics } : {}),
       };
     });

@@ -474,6 +474,7 @@ describe("the drawn tags", () => {
 
   it.each([
     ["as laid out", {}],
+    ["with compact spacing", { compact: true }],
     ["with the units' internals hidden", { showInternalSections: false }],
   ] as [string, DiagramHints][])("%s: overlap no other tag and no cabinet, and no signal line runs through one or along another", (_, hints) => {
     const { items, nodes } = laidOut(plant().head, hints);
@@ -506,6 +507,20 @@ describe("the drawn tags", () => {
         expect(sameLine).toBe(false);
       }
     }
+  });
+
+  it("compact spacing recovers room around the control points without removing a label", () => {
+    const m = plant();
+    m.ok(create({ id: "p-proof", hostId: "ef2", sectionId: "fan", name: "Fan proof", tag: "EF2-P", type: "BI", terminal: "IN-99" }));
+    const full = laidOut(m.head, {});
+    const small = laidOut(m.head, { compact: true });
+    const labels = (d: typeof full) => d.items.flatMap(i => i.shape === "text" ? i.lines.map(l => l.text) : []).sort();
+    expect(labels(small)).toEqual(labels(full));
+    const pair = small.items.flatMap(i => i.shape === "polyline" && i.closed && /^piece:point:p-(proof|ef2)$/.test(i.nodeId) ? [boxOf(i.points)] : []);
+    expect(pair).toHaveLength(2);
+    expect(pair[0]!.y0).toBe(pair[1]!.y0);
+    expect(overlap(pair[0]!, pair[1]!)).toBe(false);
+    expect(small.extent.max.y - small.extent.min.y).toBeLessThan(full.extent.max.y - full.extent.min.y);
   });
 
   it("go with a unit the engineer drags, still joined to their controller", () => {

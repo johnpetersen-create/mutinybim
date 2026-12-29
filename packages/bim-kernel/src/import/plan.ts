@@ -16,6 +16,7 @@ import { kindRowOf } from "../kinds/rows";
 import { elementLevel } from "../surfaces/faces";
 import { GLOBAL_PARTITION } from "../partition";
 import type { BimElement, ElementId, IfcKeptSet, IfcKeptSetEntry, ImportDecision, Level, ModelState, ParamValue, Vec2 } from "../types";
+import { storeImportedClassification } from "./classification-codes";
 import { IFC_SET_KIND, ifcSetRecord, keptSetKey, withKeptSets } from "./kept-sets";
 import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext, type ImportRuleDef, type ImportWrittenValue } from "./rule-point";
 import { reverseClassMap } from "./reverse-map";
@@ -76,6 +77,8 @@ export interface PlanImportOptions {
   readonly chosenPipeMaterialGroups?: readonly string[];
   /** Part disciplines that the destination peers cannot store, with the reason to report. */
   readonly blockedPartDisciplines?: ReadonlyMap<string, string>;
+  /** The destination can't store classification codes yet, in words: the file's codes are all left out with this reason (#2145). */
+  readonly classificationBlocked?: string;
   /**
    * The caller can keep mesh files (`part-model/mesh-file.ts`): a product whose shape is a free-form mesh may then
    * convert, its file handed back in `IfcImportPlan.meshFiles` to store before the records land. Absent: such a
@@ -1055,6 +1058,8 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       },
     } : {}),
   };
+  // Store codes before stamping the records, so a coded wall's kept quantities are current on arrival.
+  const codes = storeImportedClassification({ records, products: source.products, converted, sharedIds, ...(opts.classificationBlocked ? { blocked: opts.classificationBlocked } : {}) });
   // Each converted element keeps every set its own product came with, stamped as it is once the plan has joined it.
   // A set two or more of them carry alike (its type's, or one the file relates to many) is stored once, on an
   // `ifc_set` record, and named from each.
@@ -1096,11 +1101,12 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       records.splice(firstElement === -1 ? records.length : firstElement, 0, ...shared.values());
     }
   }
+  const finalReport: IfcImportReport = codes ? { ...report, notes: [...report.notes, ...codes.notes], classification: codes.report } : report;
   const objectEvidence = source.unreadableObjects && convertedRows && linkedRows
     ? { total: source.products.length + source.unreadable.reduce((total, entry) => total + entry.count, 0), rows: [...convertedRows, ...linkedRows, ...source.unreadableObjects] }
     : undefined;
   const storeyLevels = new Map([...storeyLevel].map(([storey, level]) => [storey, level.id]));
-  return { records, converted, storeyLevels, ...(counted ? { convertedByClass: ordered.map(([key]) => counted.get(key) ?? []) } : {}), ...(linked ? { linked } : {}), ...(meshFiles.size > 0 ? { meshFiles } : {}), report, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
+  return { records, converted, storeyLevels, ...(counted ? { convertedByClass: ordered.map(([key]) => counted.get(key) ?? []) } : {}), ...(linked ? { linked } : {}), ...(meshFiles.size > 0 ? { meshFiles } : {}), report: finalReport, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
 }
 
 /**

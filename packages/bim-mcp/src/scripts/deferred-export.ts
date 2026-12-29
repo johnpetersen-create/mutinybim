@@ -40,7 +40,8 @@ export function scriptExportManifest(
         // A zone file names how many zones it writes, never their outlines.
         ...(r.zones === undefined ? {} : { zones: r.zones.length }),
         // A BCF file names the questions it writes; none named is every question at the saved revision.
-        ...(r.target === "bcf" ? { questions: r.questions ?? "all" } : {}),
+        // A BCF file of findings names how many and which rules, never their element lists.
+        ...(r.target === "bcf" ? (r.findings ? { findings: { count: r.findings.length, rules: [...new Set(r.findings.map((f) => f.rule))].sort().slice(0, 12) } } : { questions: r.questions ?? "all" }) : {}),
         // A metrics package names its set and how many metrics; the values are computed from the saved revision.
         ...(r.metrics === undefined ? {} : { metrics: { set: r.metrics.id, count: r.metrics.metrics.length, set_digest: metricSetDigest(r.metrics) } }),
       },
@@ -79,7 +80,7 @@ export function describeScriptExports(requests: readonly ScriptExportRequest[]):
       : r.scope.kind === "sheet" ? `sheet ${r.scope.sheetId}`
       : `${r.scope.ids.length} named element(s)`;
     const settings = [r.schema === "IFC4" && "bounded IFC4 profile", r.include4d && "construction schedule with planned dates and element assignments", r.zip && "ZIP with embedded pictures and PDF pages, including content outside visual crops", r.version, r.mode, r.detail, r.unit, r.upAxis && `${r.upAxis}-up`, r.centerAtOrigin !== undefined && (r.centerAtOrigin ? "centred" : "not centred"), r.points && `${r.points.length} points`, r.columns?.replace("_", ", "), r.zones && `${r.zones.length} zones`,
-      r.target === "bcf" && (r.questions ? `questions ${r.questions.slice(0, 8).join(", ")}${r.questions.length > 8 ? ` and ${r.questions.length - 8} more` : ""}` : "every question"),
+      r.target === "bcf" && (r.findings ? `${r.findings.length} finding${r.findings.length === 1 ? "" : "s"}` : r.questions ? `questions ${r.questions.slice(0, 8).join(", ")}${r.questions.length > 8 ? ` and ${r.questions.length - 8} more` : ""}` : "every question"),
       r.metrics && `metric set ${r.metrics.id}, ${r.metrics.metrics.length} metrics`].filter(Boolean);
     return `Export ${JSON.stringify(r.label)} as ${r.target} (${[scope, ...settings].join(", ")})${r.fileName ? ` to ${JSON.stringify(r.fileName)}` : ""}.`;
   });

@@ -107,6 +107,22 @@ export function PhotometricsFields({ view, canEdit, disabledHint, set }: Props) 
               <FieldDescription className="text-xs">Smaller spacing increases footcandle point density and contour resolution.</FieldDescription>
             </Field>
 
+            {mode === 'normal' && (
+              <Field orientation="horizontal">
+                <Checkbox
+                  id="vp-photometrics-heatmap"
+                  checked={current.showHeatmap === true}
+                  disabled={!canEdit}
+                  onCheckedChange={(v) => change({ showHeatmap: v === true }, v === true ? 'show lighting heatmap' : 'hide lighting heatmap')}
+                />
+                <FieldContent>
+                  <FieldLabel htmlFor="vp-photometrics-heatmap" className="font-normal">
+                    Show footcandle heatmap and color key
+                  </FieldLabel>
+                </FieldContent>
+              </Field>
+            )}
+
             <Field orientation="horizontal">
               <Checkbox
                 id="vp-photometrics-values"

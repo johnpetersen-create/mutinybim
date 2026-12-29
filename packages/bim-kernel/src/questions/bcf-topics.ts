@@ -5,7 +5,7 @@ import { authorWords } from "../authorship/author";
 import type { AuthorRef } from "../authorship/types";
 import { projectModelForAudience } from "../graph/audience-projection";
 import type { ModelState } from "../types";
-import { cameraFrame, cameraWindow, viewCamera3d, viewCropBox3d } from "../view3d";
+import { cameraFrame, cameraWindow, viewCamera3d, viewCropBox3d, type CropBox3d, type View3dCamera } from "../view3d";
 import { questionAt, questionsIn } from "./element";
 import { questionThread, type QuestionThreadEntry } from "./thread";
 import type { Question } from "./types";
@@ -182,20 +182,28 @@ export function bcfCameraOfView(model: Pick<ModelState, "elements">, viewId: str
   const camera = viewCamera3d(model as ModelState, view);
   const box = viewCropBox3d(model as ModelState, view);
   if (!camera || !box) return { problem: `${view.name} has no saved camera.` };
+  return bcfCameraOf(camera, box, view.props?.projection === "orthographic" ? "orthographic" : "perspective", view.name);
+}
+
+/**
+ * A MutinyBIM 3D camera and the box it looks at, as BCF writes the camera, or
+ * why it can't be written. `name` says whose camera it is in the problem.
+ */
+export function bcfCameraOf(camera: View3dCamera, box: CropBox3d, projection: "orthographic" | "perspective", name: string): { readonly camera: BcfCameraPlan } | { readonly problem: string } {
   const numbers = [camera.eye.x, camera.eye.y, camera.eye.z, camera.target.x, camera.target.y, camera.target.z, camera.up.x, camera.up.y, camera.up.z];
   const length = Math.hypot(camera.target.x - camera.eye.x, camera.target.y - camera.eye.y, camera.target.z - camera.eye.z);
-  if (numbers.some((n) => !Number.isFinite(n)) || !(length > 0)) return { problem: `${view.name}'s saved camera has no usable position or direction. Look at the model again and save the view.` };
+  if (numbers.some((n) => !Number.isFinite(n)) || !(length > 0)) return { problem: `${name}'s saved camera has no usable position or direction. Look at the model again and save the view.` };
   const window = cameraWindow(camera, box);
   const width = window.max.x - window.min.x;
   const height = window.max.y - window.min.y;
-  if (!(width > 0) || !(height > 0) || !Number.isFinite(width / height)) return { problem: `${view.name}'s crop box has no width or height seen from its camera, so its picture has no shape.` };
+  if (!(width > 0) || !(height > 0) || !Number.isFinite(width / height)) return { problem: `${name}'s crop box has no width or height seen from its camera, so its picture has no shape.` };
   const frame = cameraFrame(camera);
   const common = { point: metres(camera.eye), direction: unit({ x: -frame.toViewer.x, y: -frame.toViewer.y, z: -frame.toViewer.z }), up: unit(frame.upward), aspectRatio: round9(width / height) };
-  if (view.props?.projection === "orthographic") {
-    if (!(camera.orthoHeightMm > 0) || !Number.isFinite(camera.orthoHeightMm)) return { problem: `${view.name} is orthographic with no picture height. Save the view again.` };
+  if (projection === "orthographic") {
+    if (!(camera.orthoHeightMm > 0) || !Number.isFinite(camera.orthoHeightMm)) return { problem: `${name} is orthographic with no picture height. Save the view again.` };
     return { camera: { kind: "orthogonal", ...common, viewToWorldScale: round9(camera.orthoHeightMm / 1000) } };
   }
-  if (!(camera.fovDeg > 0 && camera.fovDeg < 180)) return { problem: `${view.name}'s field of view (${camera.fovDeg}°) isn't between 0° and 180°.` };
+  if (!(camera.fovDeg > 0 && camera.fovDeg < 180)) return { problem: `${name}'s field of view (${camera.fovDeg}°) isn't between 0° and 180°.` };
   return { camera: { kind: "perspective", ...common, fieldOfView: round9(camera.fovDeg) } };
 }
 
