@@ -89,7 +89,7 @@ From an add-on.
 | `civil.esc_perimeter_control_missing` | error | 1 | `default`, `issue` | none | Disturbed area (LOD) exceeds threshold with no perimeter sediment control |
 | `civil.landscape_compliance` | warning | 1 | `default`, `issue` | none | Site parking lot landscaping area or peripheral buffer tree count below ordinance minimum |
 | `civil.swept_path_conflict` | error | 2 | `default`, `issue` | none | Vehicle swept-path envelope clips a curb, island, parking bay, building footprint or a solid above the pavement |
-| `civil.swept_path_terrain` | error | 3 | `default`, `issue` | none | Vehicle exceeds a terrain limit or lacks ground coverage |
+| `civil.swept_path_terrain` | error | 4 | `default`, `issue` | none | Vehicle exceeds a terrain limit or lacks ground coverage |
 
 ## clearance
 
