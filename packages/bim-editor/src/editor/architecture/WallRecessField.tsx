@@ -5,7 +5,7 @@ import {
   type ModelState, type RecessProblem, type UnitSystem, type Wall, type WallCut, type WallRecess,
 } from '@permitzip/bim-kernel'
 import { Alert, Button, Field, FieldHint, Input, Label } from '@permitzip/bim-ui'
-import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { localShortcut } from '../escape-step'
 import type { SubmitCommand } from '../views-sheets/types'
@@ -104,10 +104,17 @@ export function WallRecessField({ model, wall, submit, editBlocked, notify }: Pr
   const [form, setForm] = useState<Form | null>(null)
   const [refusal, setRefusal] = useState<Refusal | null>(null)
   /** Why a form closed by itself, shown under the recess it was for. */
-  const [note, setNote] = useState<{ readonly id: string; readonly words: string } | null>(null)
+  const [note, setNote] = useState<{ readonly id: string; readonly gone: boolean; readonly words: string } | null>(null)
   /** The recess whose form the person closed last: the keyboard goes back to its Edit button. */
   const [closed, setClosed] = useState<string | null>(null)
   const list = useRef<HTMLDivElement>(null)
+  /** Whether the keyboard is in the form, its open Face list included. */
+  const inForm = useRef(false)
+  // A form that closed by itself takes the keyboard with it, so that goes to the list, unless the person was elsewhere.
+  useLayoutEffect(() => {
+    if (note && inForm.current) list.current?.focus()
+    inForm.current = false
+  }, [note])
 
   const cuts = storedCuts(wall)
   const count = new Map<string, number>()
@@ -120,14 +127,14 @@ export function WallRecessField({ model, wall, submit, editBlocked, notify }: Pr
     setRefusal(null)
   }
   if (form) {
-    // Sending the form would put back what it opened with, so it goes once its own recess is another one. An edit to the rest of the wall leaves it.
+    // Sending the form would put back what it opened with, so it goes once its own recess is another one. An edit that doesn't move this recess along the wall leaves it.
     const now = cuts.find((c) => c.id === form.from.id)
     if (!now || !isRecess(now) || !single(now.id) || !sameRecess(now, form.from)) {
       setForm(null)
       setRefusal(null)
-      setNote({ id: form.from.id, words: `Recess ${form.from.id} was ${now ? 'changed' : 'removed'} while you were editing it, so the form closed. What you typed wasn't saved.` })
+      setNote({ id: form.from.id, gone: !now, words: `Recess ${form.from.id} was ${now ? 'changed' : 'removed'} while you were editing it, so the form closed. What you typed wasn't saved.` })
     }
-  }
+  } else if (note?.gone && count.has(note.id)) setNote(null) // It is back, by an undo for example.
 
   const problems = wall.cuts === undefined ? [] : recessProblems(model.elements, wall)
   if (cuts.length === 0 && problems.length === 0 && note === null) return null
@@ -187,7 +194,7 @@ export function WallRecessField({ model, wall, submit, editBlocked, notify }: Pr
               ) : null}
               {/* A cut of a kind only a newer version knows is left to that version. */}
               {cut.kind === 'recess' ? (
-                <Button type="button" size="sm" variant="ghost" disabled={blocked !== null} aria-label={`Remove recess ${id}`} onClick={() => remove(id)}>Remove</Button>
+                <Button type="button" size="sm" variant="ghost" disabled={blocked !== null || form !== null} aria-label={`Remove recess ${id}`} onClick={() => remove(id)}>Remove</Button>
               ) : null}
             </span>
           ) : null}
@@ -195,8 +202,8 @@ export function WallRecessField({ model, wall, submit, editBlocked, notify }: Pr
         {known ? <FieldHint>{size}<br />{place}</FieldHint> : null}
         {why ? <FieldHint>{why}</FieldHint> : null}
         {wrong.length > 0 ? <Alert variant="destructive">Recess {id} {wrong.join('; it ')}.</Alert> : null}
-        {editing && form ? <RecessForm form={form} blocked={blocked !== null} wrongBox={refusal?.box ?? null} onChange={(next) => { setForm(next); setRefusal(null) }} onApply={apply} onCancel={close} /> : null}
-        {editing && refusal ? <Alert variant="destructive">{refusal.words}</Alert> : null}
+        {editing && form ? <RecessForm form={form} blocked={blocked !== null} wrongBox={refusal?.box ?? null} onChange={(next) => { setForm(next); setRefusal(null) }} onApply={apply} onCancel={close} onFocusIn={(has) => { inForm.current = has }} /> : null}
+        {editing && refusal ? <Alert id="wall-recess-refusal" variant="destructive">{refusal.words}</Alert> : null}
         {note?.id === id && single(id) ? <Alert>{note.words}</Alert> : null}
       </div>
     )
@@ -221,13 +228,14 @@ export function WallRecessField({ model, wall, submit, editBlocked, notify }: Pr
 }
 
 /** The boxes for one recess. Enter applies them all as one edit, and Esc leaves the recess as it was. */
-function RecessForm({ form, blocked, wrongBox, onChange, onApply, onCancel }: {
+function RecessForm({ form, blocked, wrongBox, onChange, onApply, onCancel, onFocusIn }: {
   readonly form: Form
   readonly blocked: boolean
   readonly wrongBox: LengthKey | null
   readonly onChange: (next: Form) => void
   readonly onApply: () => void
   readonly onCancel: () => void
+  readonly onFocusIn: (has: boolean) => void
 }): ReactNode {
   const onKey = (e: KeyboardEvent<HTMLElement>) => {
     if (e.key === 'Escape' && localShortcut(e)) {
@@ -236,7 +244,7 @@ function RecessForm({ form, blocked, wrongBox, onChange, onApply, onCancel }: {
     }
   }
   return (
-    <div className="flex flex-col gap-2 border-l-2 border-(--mutiny-border) pl-3" onKeyDown={onKey} data-testid="architecture-wall-recess-form">
+    <div className="flex flex-col gap-2 border-l-2 border-(--mutiny-border) pl-3" onKeyDown={onKey} onFocus={() => onFocusIn(true)} onBlur={() => onFocusIn(false)} data-testid="architecture-wall-recess-form">
       <div className="flex items-center gap-2">
         <Label htmlFor="wall-recess-face" className="w-16 shrink-0">Face</Label>
         <Select value={form.face} disabled={blocked} onValueChange={(face) => { if (face === 'left' || face === 'right') onChange({ ...form, face }) }}>
@@ -250,7 +258,7 @@ function RecessForm({ form, blocked, wrongBox, onChange, onApply, onCancel }: {
       {LENGTHS.map(({ key, label, open }) => (
         <div key={key} className="flex items-center gap-2">
           <Label htmlFor={`wall-recess-${key}`} className="w-16 shrink-0">{label}</Label>
-          <Input id={`wall-recess-${key}`} className="h-8 w-32" value={form.texts[key]} disabled={blocked} placeholder={open ?? undefined} aria-invalid={wrongBox === key} aria-describedby="wall-recess-help"
+          <Input id={`wall-recess-${key}`} className="h-8 w-32" value={form.texts[key]} disabled={blocked} placeholder={open ?? undefined} aria-invalid={wrongBox === key} aria-describedby={wrongBox === key ? 'wall-recess-refusal wall-recess-help' : 'wall-recess-help'}
             onChange={(e) => onChange({ ...form, texts: { ...form.texts, [key]: e.target.value } })}
             onKeyDown={(e) => {
               if (e.key !== 'Enter') return

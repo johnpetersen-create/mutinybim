@@ -33,9 +33,11 @@ function open(cuts: unknown, units: 'imperial' | 'metric' = 'imperial') {
   const notify = jest.fn()
   let ids: readonly string[] = ['w']
   let blocked: string | null = null
+  let refusal: string | null = null
   const ui = () => (
     <ArchitectureProperties model={m.head} selectedIds={ids} editBlocked={blocked} notify={notify} submit={(command) => {
       sent.push(command)
+      if (refusal !== null) return refusal
       const res = kernel.withUpgradePolicy(() => true, () => kernel.executeCommand(m.head, command))
       if (!res.ok) return res.error.message
       m.head = res.model
@@ -48,6 +50,8 @@ function open(cuts: unknown, units: 'imperial' | 'metric' = 'imperial') {
     m, sent, notify, store, draw,
     select: (...next: string[]) => { ids = next; draw() },
     block: (why: string | null) => { blocked = why; draw() },
+    /** Every edit is refused with this, as by a server that knows more. Null: no longer. */
+    refuse: (why: string | null) => { refusal = why },
     /** An edit made elsewhere, by a script or someone else. */
     elsewhere: (command: object) => { m.ok({ ...command } as Parameters<typeof m.ok>[0]); draw() },
     stored: (id = 'w') => (element(m.head, id) as Wall).cuts,
@@ -118,6 +122,14 @@ describe('changing one', () => {
     expect(field()).not.toHaveTextContent('while you were editing')
   })
 
+  it('sends a change of face alone', () => {
+    const p = open([CABINET])
+    edit('cabinet')
+    pickFace('Right')
+    fireEvent.click(button('Apply'))
+    expect(p.stored()).toEqual([{ ...CABINET, face: 'right' }])
+  })
+
   it('reads metres and millimetres in a metric model', () => {
     const p = open([CABINET], 'metric')
     edit('cabinet')
@@ -177,7 +189,9 @@ describe('changing one', () => {
     fireEvent.click(button('Apply'))
     expect(field()).toHaveTextContent(`Top: "tall" doesn't read as a length. Type feet and inches`)
     expect(box('Top')).toBeInvalid()
+    expect(box('Top')).toHaveAccessibleDescription(/^Top: "tall" doesn't read as a length/)
     expect(box('Start')).toBeValid()
+    expect(box('Start')).not.toHaveAccessibleDescription(/doesn't read/)
     expect(p.sent).toEqual([])
     type('Top', '30')
     fireEvent.click(button('Apply'))
@@ -201,6 +215,29 @@ describe('removing one', () => {
     p.draw()
     expect(p.stored()).toBeUndefined()
     expect(screen.queryByTestId('architecture-wall-recesses')).toBeNull()
+  })
+
+  it('says why when the model refuses, until the next edit goes through', () => {
+    const p = open([CABINET, SHELVES])
+    p.refuse('The model is busy.')
+    fireEvent.click(button('Remove recess cabinet'))
+    expect(within(field()).getByRole('alert')).toHaveTextContent('The model is busy.')
+    expect(p.notify).toHaveBeenCalledWith('The model is busy.', 'error')
+    expect(p.stored()).toEqual([CABINET, SHELVES])
+    p.refuse(null)
+    fireEvent.click(button('Remove recess shelves'))
+    p.draw()
+    expect(p.stored()).toEqual([CABINET])
+    expect(field()).not.toHaveTextContent('The model is busy.')
+  })
+
+  it('waits while a form is open, on every row', () => {
+    open([CABINET, SHELVES])
+    edit('cabinet')
+    expect(button('Remove recess shelves')).toBeDisabled()
+    expect(button('Edit recess shelves')).toBeDisabled()
+    fireEvent.click(button('Cancel'))
+    expect(button('Remove recess shelves')).toBeEnabled()
   })
 })
 
@@ -246,6 +283,7 @@ describe('while the form is open', () => {
 
   it.each([
     ['changed', { ...CABINET, topMm: mm(6 * FT) }],
+    ['changed', { ...CABINET, face: 'right' as const }],
     ['removed', null],
   ])('closes and says so when that recess was %s elsewhere', (word, next) => {
     const p = typed(open([CABINET]))
@@ -256,6 +294,51 @@ describe('while the form is open', () => {
     if (next) expect(row('cabinet')).toHaveTextContent('while you were editing it')
     expect(p.sent).toEqual([])
     expect(p.stored()).toEqual(next ? [next] : undefined)
+  })
+
+  it.each<[string, unknown[]]>([
+    ['another recess with its name turns up', [CABINET, { ...CABINET, topMm: mm(6 * FT) }]],
+    ['it is now a cut this version doesn\'t know', [{ ...CABINET, kind: 'groove' }]],
+  ])('closes and says so when %s', (_what, cuts) => {
+    const p = typed(open([CABINET]))
+    p.store('w', cuts)
+    p.draw()
+    expect(form()).toBeNull()
+    expect(field()).toHaveTextContent('Recess cabinet was changed while you were editing it')
+  })
+
+  it('closes when the wall\'s start moves, which moves the recess along it', () => {
+    const p = typed(open([CABINET]))
+    p.elsewhere({ type: 'move_line_end', elementId: 'w', end: 'start', to: { x: -FT, y: 0 } })
+    expect(p.stored()).toMatchObject([{ fromMm: mm(9 * FT), toMm: mm(11 * FT) }])
+    expect(form()).toBeNull()
+  })
+
+  it('drops the word that it closed when Edit opens again, or when a removed recess is back', () => {
+    const p = typed(open([CABINET, SHELVES]))
+    const { id: _id, ...cut } = CABINET
+    p.elsewhere({ type: 'set_wall_cut', wallId: 'w', cutId: 'cabinet', cut: { ...cut, depthMm: 100 } })
+    expect(field()).toHaveTextContent('while you were editing it')
+    edit('cabinet')
+    expect(field()).not.toHaveTextContent('while you were editing it')
+    p.elsewhere({ type: 'set_wall_cut', wallId: 'w', cutId: 'cabinet', cut: null })
+    expect(field()).toHaveTextContent('Recess cabinet was removed while you were editing it')
+    p.elsewhere({ type: 'set_wall_cut', wallId: 'w', cutId: 'cabinet', cut })
+    expect(row('cabinet')).toBeInTheDocument()
+    expect(field()).not.toHaveTextContent('while you were editing it')
+  })
+
+  it.each(['in a box', 'in the open Face list', 'elsewhere'])('leaves the keyboard in the list if it was in the form when that closed by itself: %s', (where) => {
+    const p = typed(open([CABINET, SHELVES]))
+    if (where === 'in a box') act(() => box('Depth').focus())
+    else if (where === 'elsewhere') act(() => (document.activeElement as HTMLElement).blur())
+    else {
+      fireEvent.keyDown(box('Face'), { key: 'ArrowDown' })
+      act(() => screen.getByRole('option', { name: 'Right' }).focus())
+    }
+    p.elsewhere({ type: 'set_wall_cut', wallId: 'w', cutId: 'cabinet', cut: null })
+    if (where === 'elsewhere') expect(document.body).toHaveFocus()
+    else expect(field()).toHaveFocus()
   })
 
   it('goes with the wall', () => {
@@ -338,6 +421,11 @@ describe('damaged data', () => {
     expect(row('slot')).toHaveTextContent("this version doesn't know that kind of cut")
     expect(row('north cabinet')).toHaveTextContent("Its name has characters an edit can't use")
     expect(within(field()).queryByRole('button')).toBeNull()
+  })
+
+  it('counts the problems it doesn\'t list', () => {
+    open(Array.from({ length: 8 }, () => null))
+    expect(field()).toHaveTextContent('And 2 more problems. Run the model checks to see them all.')
   })
 
   it.each([['a word', 'cuts'], ['a record', { a: 1 }]])('survives %s in place of the list', (_what, cuts) => {
