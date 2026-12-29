@@ -44,6 +44,7 @@ export function showcaseClosetBendRuns(): readonly Command[] {
   if (!wc) throw new Error("The starter library has no floor-mounted water closet");
   const closet = (partId: string, x: number, mark: string): Command => ({
     type: "place_part", partId, typeId: wc.id, partType: wc.definition, levelId: "L1", position: pt(x, Y0), offsetMm: 0, rotationDeg: 0, mark,
+    values: { "material.id": "architecture.vitreous_china" },
   });
   const waste = (idPrefix: string, partId: string, x: number, legIn: number, extra: Partial<Extract<Command, { type: "route_run" }>> = {}): Command => ({
     type: "route_run",

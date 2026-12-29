@@ -10,6 +10,8 @@ import { Button, buttonVariants, ChoiceChip, cn, Field, FieldHint, Input, Label,
 import { Ellipsis, Search } from "lucide-react";
 import type { OAuthProviderConfig, WebConfig } from "./config";
 import type { LinkedModelRow, ModelCreation, ModelRow, SharedModelRow, UserRow } from "./db";
+import type { Directory } from "./organizations";
+import { NewModelAudience, OrganizationInvites } from "./organization-views";
 import { EarlyAccessInvite, type EarlyAccessProvider } from "./early-access";
 import type { LinkedView } from "./linked-hosts";
 import type { LargeModelFile } from "./model-file-size";
@@ -31,6 +33,7 @@ export interface LinkedModelsView {
 }
 
 export interface MyModels {
+  readonly directory?: Directory;
   readonly models: readonly ModelRow[];
   readonly shared: readonly SharedModelRow[];
   readonly flash?: Flash;
@@ -138,9 +141,9 @@ function DeleteItem({ m, question }: { m: ModelRow; question: string }) {
   );
 }
 
-function OwnModel({ m }: { m: ModelRow }) {
+function OwnModel({ m, organizations }: { m: ModelRow; organizations: string }) {
   return (
-    <Tile name={m.name} href={openHref(m.id)} paper={<Picture id={m.id} />} testid="own-model" actions={<>
+    <Tile name={m.name} find={organizations ? `${m.name} ${organizations}` : m.name} href={openHref(m.id)} paper={<Picture id={m.id} />} testid="own-model" actions={<>
       <Button asChild variant="ghost" className={QUIET}><a href={`/models/${m.id}/share`} aria-label={`Share ${m.name}`}>Share</a></Button>
       <MoreMenu name={m.name}>
         <MenuLink href={`/models/${m.id}/files`}>Files</MenuLink>
@@ -150,7 +153,7 @@ function OwnModel({ m }: { m: ModelRow }) {
         <DeleteItem m={m} question={`Delete “${m.name}”? People editing it are disconnected and lose access, and its printed and issued sets are deleted. This can't be undone from here.`} />
       </MoreMenu>
     </>}>
-      <Day iso={m.updated_at} relative />
+      {organizations && `Shared with ${organizations} · `}<Day iso={m.updated_at} relative />
     </Tile>
   );
 }
@@ -231,7 +234,7 @@ function Cancel() {
 }
 
 /** The blank sheet at the front of the grid. `first`: the person has nothing yet, so it is already open. */
-function NewModel({ templates, start, first }: { templates: readonly ModelRow[]; start: string | null; first: boolean }) {
+function NewModel({ templates, start, first, groups }: { groups: Directory["groups"]; templates: readonly ModelRow[]; start: string | null; first: boolean }) {
   const starters = previewsOfStarters();
   const choices = [
     ...starters.map((starter) => ({ value: starter.kind as string, label: starter.label, picture: null, about: <StarterContents starter={starter} /> })),
@@ -271,6 +274,7 @@ function NewModel({ templates, start, first }: { templates: readonly ModelRow[];
           <div className="text-sm text-(--mutiny-muted) noscript:hidden" aria-live="polite">
             {choices.map(({ value, about }) => <div key={value} hidden={value !== chosen?.value} data-start-for={value}>{about}</div>)}
           </div>
+          <NewModelAudience groups={groups} />
           <Input name="name" required {...NAMED} maxLength={120} placeholder="Name, such as Sample Warehouse" aria-label="Name of the new model" />
           <div className="flex gap-2">
             <Button type="submit" size="lg" className="font-semibold">Create</Button>
@@ -282,11 +286,11 @@ function NewModel({ templates, start, first }: { templates: readonly ModelRow[];
   );
 }
 
-function SlotsFull({ limit, pending }: { limit: number; pending: boolean }) {
+function SlotsFull({ limit, pending, hasTemplates }: { limit: number; pending: boolean; hasTemplates: boolean }) {
   return (
     <li id="new-model" className={OPENS} data-testid="slots-full">
       <AskSheet actions={<Button asChild variant="outline" size="lg" className="font-normal"><a href="#models">Close</a></Button>}>
-        {limit === 1 ? "Your model slot is in use." : `All ${limit} of your model slots are in use.`} To free one, choose Delete in the ⋯ menu of a model{pending ? " or template, or discard one that isn't finished" : " or template"}.
+        {limit === 1 ? "Your model slot is in use." : `All ${limit} of your model slots are in use.`} To free one, choose Delete in the ⋯ menu of a model{hasTemplates && " or template"}{pending && ", or discard one that isn't finished"}.
       </AskSheet>
     </li>
   );
@@ -497,6 +501,12 @@ const newest = (a: ModelRow, b: ModelRow) => Date.parse(b.updated_at) - Date.par
 
 export function modelsPage(config: WebConfig, user: UserRow, view: MyModels): string {
   const { models, shared, linked = { sections: [], keyMissing: [] }, pending = [], inbox = [], invitations = [], large } = view;
+  const byModel = new Map<string, string[]>();
+  for (const { model, name } of view.directory?.owned ?? []) {
+    const names = byModel.get(model) ?? [];
+    names.push(name);
+    byModel.set(model, names);
+  }
   const atLimit = models.length + pending.length >= config.modelLimit;
   const templatesAvailable = view.templatesAvailable !== false;
   const templates = models.filter((m) => m.is_template);
@@ -505,6 +515,7 @@ export function modelsPage(config: WebConfig, user: UserRow, view: MyModels): st
   const listed = [...projects.map((m) => ({ m, own: true as const })), ...shared.map((m) => ({ m, own: false as const }))].sort((a, b) => newest(a.m, b.m));
   const first = !atLimit && listed.length + pending.length + inbox.length + invitations.length === 0;
   const notices: ReactNode[] = [
+    view.directory && <OrganizationInvites key="organizations" inbox={view.directory.inbox} />,
     view.offer && <EarlyAccessInvite key="early" user={user} offer={view.offer} />,
     ...projects.flatMap((m) => {
       const file = large?.get(m.id);
@@ -518,12 +529,18 @@ export function modelsPage(config: WebConfig, user: UserRow, view: MyModels): st
       <section className="flex flex-col gap-6" data-find-section="">
         <h2 className="sr-only">Models</h2>
         <ul id="models" className={cn(GRID, "scroll-mt-24")} data-testid="models">
-          {atLimit ? <SlotsFull limit={config.modelLimit} pending={pending.length > 0} /> : <NewModel templates={templatesAvailable ? templates : []} start={view.start ?? null} first={first} />}
+          {atLimit
+            ? <SlotsFull limit={config.modelLimit} pending={pending.length > 0} hasTemplates={templates.length > 0} />
+            : <NewModel groups={user.email_confirmed_at ? view.directory?.groups ?? [] : []} templates={templatesAvailable ? templates : []} start={view.start ?? null} first={first} />}
           {inbox.map((offer) => <OwnershipSheet key={offer.id} offer={offer} atLimit={atLimit} />)}
           {invitations.map((invite) => <InvitationSheet key={invite.id} invite={invite} />)}
           {pending.map((request) => <UnfinishedSheet key={request.model_id} request={request} />)}
-          {listed.map((row) => row.own ? <OwnModel key={row.m.id} m={row.m} /> : <SharedModel key={row.m.id} m={row.m as SharedModelRow} />)}
+          {listed.map((row) => row.own ? <OwnModel key={row.m.id} m={row.m} organizations={byModel.get(row.m.id)?.join(", ") ?? ""} /> : <SharedModel key={row.m.id} m={row.m as SharedModelRow} />)}
         </ul>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button asChild variant="outline"><a href="/organizations">Organizations</a></Button>
+          <p className="text-sm text-(--mutiny-muted)">Invite people once and share models with everyone.</p>
+        </div>
         <p className="text-sm text-(--mutiny-muted)" data-testid="model-usage">
           {models.length + pending.length} of {config.modelLimit} {config.modelLimit === 1 ? "model" : "models"} on a free account{counted.length > 0 && `, ${counted.join(" and ")} included`}{view.usage && <StorageLink usage={view.usage} />}
         </p>

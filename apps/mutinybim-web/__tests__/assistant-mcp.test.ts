@@ -904,13 +904,27 @@ test("hosted PDF upload stores the checked bytes once, only after explicit appro
     const next = (await call("bim_run_script", { ...target, values: rest })).apply_with.args;
     expect(next.values.digest).toBe(digest);
     // Some clients start a fresh MCP transport for every call. Only the original grant may finish a preview.
-    const other = await connect((await signInAssistant(owner)).access, "/mcp", () => "accept");
+    const unrelated = jest.fn(() => "accept" as const);
+    const other = await connect((await signInAssistant(owner)).access, "/mcp", unrelated);
     try {
       expect(await call(tool, next, other)).toMatchObject({ status: "refused" });
+      expect(unrelated).not.toHaveBeenCalled();
     } finally { await other.close(); }
     const prompts: string[] = [];
-    const resumed = await connect(access, "/mcp", message => { prompts.push(message); return "accept"; });
+    let concurrent: unknown;
+    let savesWhileWaiting = -1;
+    const resumed = await connect(access, "/mcp", async message => {
+      prompts.push(message);
+      // A retry on the first transport while the person is reading the new prompt.
+      concurrent = await call(tool, next);
+      savesWhileWaiting = count;
+      return "accept" as const;
+    });
     const reply = await call(tool, next, resumed).finally(() => resumed.close());
+    expect(concurrent).toMatchObject({ status: "refused", nothing_changed: true, message: expect.stringMatching(/already.*approval/i) });
+    expect(savesWhileWaiting).toBe(0);
+    expect(asked).toHaveLength(1); // The initial decline only.
+    expect(prompts.join(" ")).not.toContain(encoded.slice(0, 80));
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain(digest);
     expect(reply).toMatchObject({ status: "saved", assetRef: reserved, digest });

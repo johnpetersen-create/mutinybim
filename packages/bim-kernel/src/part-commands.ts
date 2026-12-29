@@ -3,6 +3,7 @@ import { withInstallRecord } from "./construction/install-status";
 import { PARTS_SAVED_SLIDER_FEATURE, savedSliderStatus, sliderPlacementAt, straightSliderAttachmentSchema } from "./straight-slider";
 import { discardBranchChanges, type BranchBase } from "./discard-branch-changes";
 import { packParameterByKey } from "./fields/pack-parameters";
+import { MATERIAL_ID_KEY, validateKernelMaterialValue } from "./materials/contract";
 import { canonicalJson } from "./canonical";
 import { IFC_IMPORT_KIND, importIdPrefix } from "./import/import-record";
 import { IFC_SET_KIND, sharedKeptSetIds } from "./import/kept-sets";
@@ -15,7 +16,7 @@ import { networkOf } from "./network";
 import { TranslateWorkingCopy } from "./solver";
 import { checkHostedMotion, movedOpeningOffset } from "./joins/hosted-openings";
 import { carryJoinedEndsOfMove } from "./joins/carry";
-import { hasOpeningCut, openingHoleSpan } from "./hosting/rows";
+import { hasOpeningCut, openingHolesOverlap, openingHoleSpan } from "./hosting/rows";
 import { translatedFlatLine, translatedPlacement } from "./placement/line-face";
 import { draftElements, elementValues, elementsOfKind } from "./store";
 import type { PlannedPlacement } from "./placement/types";
@@ -25,6 +26,7 @@ import {
   connectorDispositionSchema,
   disciplineOfCategory,
   instanceValueIssues,
+  PARTS_PACK_VALUES_FEATURE,
   paramValueSchema,
   partTypeDefinitionSchema,
   partTypeIssues,
@@ -126,7 +128,9 @@ export const partCommandSchemas = [
     offsetMm: z.number().finite().min(-100_000).max(100_000).optional(),
     rotationDeg: z.number().finite().min(-3600).max(3600).optional(),
     mark: z.string().max(MARK_MAX_LENGTH).optional(),
-    values: z.record(z.string().regex(PARAM_NAME), paramValueSchema).optional(),
+    // The primary material is shared by all physical elements. Other dotted
+    // keys still need the class and pack checks in set_element_values.
+    values: z.record(z.union([z.string().regex(PARAM_NAME), z.literal(MATERIAL_ID_KEY)]), paramValueSchema).optional(),
     /** The slab or roof it stands on (spatial.ts); its height is still offsetMm. */
     host: partHostSchema.optional(),
     /** Curb or rail height between the host and its base, mm. */
@@ -514,6 +518,13 @@ function placePart(model: ModelState, command: Extract<PartCommand, { type: "pla
   const type = partTypeFor(reader, working, (id) => touched.push(id), command, "place");
   const level = requireKind(reader.get(asElementId(command.levelId)), "level");
   const values = command.values ?? {};
+  if (Object.hasOwn(values, MATERIAL_ID_KEY)) {
+    const why = validateKernelMaterialValue(MATERIAL_ID_KEY, values[MATERIAL_ID_KEY]);
+    if (why) refuse("invalid_value", why, [partId]);
+    if (!peerReads(PARTS_PACK_VALUES_FEATURE)) {
+      refuse("invalid_value", "This older model server can't store a material on a placed part. Update the server and try again.", [partId]);
+    }
+  }
   const bad = instanceValueIssues(type.definition, values)[0];
   if (bad) refuse("invalid_value", `${type.definition.typeName}: ${bad.message}`, [partId]);
   let position = roundVec(command.position);
@@ -584,7 +595,7 @@ function refuseOverlappingHoles(working: Readonly<Record<string, BimElement>>, m
       const other = working[otherId];
       if (otherId === id || other?.kind !== "opening" || (!hasOpeningCut(el, working) && !hasOpeningCut(other, working))) continue;
       const o = openingHoleSpan(other, working);
-      if (hole.a < o.b && o.a < hole.b && hole.lo < o.hi && o.lo < hole.hi) {
+      if (openingHolesOverlap(hole, o)) {
         refuse("invalid_value", `The hole around ${name(el)} would overlap the one around ${name(other)} in this wall; move them less far, or one at a time`, [el.id, other.id]);
       }
     }

@@ -6,7 +6,7 @@
  * updates. Writes results.json and report.md.
  *
  *   npm run perf:bim                      # 250k, every suite available on this machine
- *   npm run perf:bim:checkpoint           # 1M, every suite (run alone; ~5 GB peak)
+ *   npm run perf:bim -- --tier=1M --checkpoint   # 1M, every suite (run alone; ~5 GB peak)
  *   npm run perf:bim:ci                   # CI: 250k synthetic, part editor, calc, electrical, plumbing, sheets, schedules; enforced
  *   npm run perf:bim -- --self-test       # comparator self-test, no measurement
  *
@@ -154,6 +154,8 @@ const HOST_CHILDREN = [
   { script: "equipment-list.ts", rows: /^schedules\.equipment\./, what: "the equipment list screen" },
 ] as const;
 const childPresent = (script: string): boolean => existsSync(path.join(REPO_ROOT, "scripts/perf/mutinybim", script));
+/** Why a suite whose private script isn't here (the open-source tree) did not run, or null when it can. */
+const absentReason = (script: string): string | null => (childPresent(script) ? null : `this checkout does not have its script, ${script} (private)`);
 
 /** Wall time of each child process, as each finished: where the gate's own time goes (building models and checking, not only what it samples). */
 const childSeconds: Array<{ readonly script: string; readonly seconds: number }> = [];
@@ -386,7 +388,9 @@ async function main(): Promise<void> {
 
   const fixtureHere = existsSync(fixtureDir);
   if (suites.includes("reference")) {
-    if (!fixtureHere || !childPresent("reference-model.ts")) notRun.reference = `reference model fixture not found at ${fixtureDir} (private; pass --fixture-dir)`;
+    const absent = absentReason("reference-model.ts");
+    if (absent) notRun.reference = absent;
+    else if (!fixtureHere) notRun.reference = `reference model fixture not found at ${fixtureDir} (private; pass --fixture-dir)`;
     else
       for (let i = 0; i < referenceRuns; i++) {
         outputs.push(await runChild("reference-model.ts", [`--fixture-dir=${fixtureDir}`], 4096));
@@ -394,8 +398,10 @@ async function main(): Promise<void> {
       }
   }
   if (suites.includes("parameters")) {
-    const paramsFile = args.find((a) => a.startsWith("--params-file=")) ? arg("params-file", "") : newestParametersFile(fixtureDir);
-    if (!paramsFile) notRun.parameters = `no Revit parameters file under ${fixtureDir} (an export from the add-in with parameters/<model>.parameters.json; pass --params-file)`;
+    const absent = absentReason("revit-parameters.ts");
+    const paramsFile = absent ? null : args.find((a) => a.startsWith("--params-file=")) ? arg("params-file", "") : newestParametersFile(fixtureDir);
+    if (absent) notRun.parameters = absent;
+    else if (!paramsFile) notRun.parameters = `no Revit parameters file under ${fixtureDir} (an export from the add-in with parameters/<model>.parameters.json; pass --params-file)`;
     else
       for (let i = 0; i < referenceRuns; i++) {
         outputs.push(await runChild("revit-parameters.ts", [`--params-file=${paramsFile}`], 4096));
@@ -408,7 +414,9 @@ async function main(): Promise<void> {
     if (!shape) throw new Error(`unknown tier ${tier}`);
     // Same edit target as synthetic.ts: the author's zone is the last zone of the top floor.
     const p = `L${String(shape.floors).padStart(2, "0")}-Z${shape.zonesPerFloor}`;
-    try {
+    const absent = absentReason("browser-3d.ts");
+    if (absent) notRun.browser = absent;
+    else try {
       outputs.push(await runChild("browser-3d.ts", [`--frags=${fragDir}`, `--slice=${slicePath}`, `--runs=${browserRuns}`, `--tap=${p}-air-t1-s2-b1-tap`], 4096));
       console.log("[perf] browser done");
     } catch (err) {
@@ -417,7 +425,9 @@ async function main(): Promise<void> {
     }
   }
   if (suites.includes("remote")) {
-    try {
+    const absent = absentReason("remote.ts");
+    if (absent) notRun.remote = absent;
+    else try {
       outputs.push(await runChild("remote.ts", [...(args.find((a) => a.startsWith("--remote-targets=")) ? [`--targets=${arg("remote-targets", "")}`] : [])], 1024));
       console.log("[perf] remote done");
     } catch (err) {

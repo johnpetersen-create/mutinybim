@@ -1,5 +1,8 @@
 // @mutinybim-bare-kernel
 import '@testing-library/jest-dom'
+import * as kernel from '@permitzip/bim-kernel'
+import * as sync from '@permitzip/bim-sync'
+import { ModelSession, type SessionEvents } from '../src/editor/model-session'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import {
   DEFAULT_SETTINGS,
@@ -193,6 +196,108 @@ describe('WS-7 Step 1: Configurable snap grid increment & UI toggle', () => {
 })
 
 describe('WS-7 Step 2: Vertical pipe stretch, horizontal-to-vertical auto-tee, and + vertical-port grip', () => {
+  test('a sloped pipe cap and the pipe end underneath it both stretch the pipe', () => {
+    const m = run(modelWithLevel(), {
+      type: 'route_run', idPrefix: 'drain', levelId: 'lvl-1', domain: 'pipe', capEnd: true,
+      size: { shape: 'pipe', nominalMm: 101.6, material: 'pvc' }, elevationMm: 900,
+      system: { id: 'san', kind: 'sanitary', name: 'Sanitary' }, slopeInPerFt: 0.125,
+      points: [{ x: 0, y: 0 }, { x: 6096, y: 0 }],
+    })
+    const pipe = m.elements['drain-s1']
+    if (pipe?.kind !== 'run_segment' || !pipe.links.end) throw Error('Missing capped pipe')
+    const cap = m.elements[pipe.links.end.elementId]
+    for (const hit of [pipe, cap]) {
+      const grab = grabFor(m.elements, hit, pipe.end)
+      expect(grab).toMatchObject({ id: pipe.id, kind: 'end', grip: 'end' })
+      if (!grab?.grip) throw Error('Expected an end grip')
+      const next = run(m, { type: 'drag_run', elementId: grab.id, grip: grab.grip, delta: { x: 3048, y: 0, z: 0 } })
+      expect(next.elements[pipe.id]).toMatchObject({ start: pipe.start, end: { x: 9144, z: 804.75 } })
+      expect(next.elements[pipe.links.end.elementId]).toMatchObject({ position: { x: 9144, z: 804.75 } })
+    }
+  })
+
+  test('a typed pipe length keeps the grade without rounding the fall to tenths', () => {
+    const m = run(modelWithLevel(), {
+      type: 'route_run', idPrefix: 'drain', levelId: 'lvl-1', domain: 'pipe', capEnd: true,
+      size: { shape: 'pipe', nominalMm: 101.6, material: 'pvc' }, elevationMm: 900,
+      system: { id: 'san', kind: 'sanitary', name: 'Sanitary' }, slopeInPerFt: 0.125,
+      points: [{ x: 0, y: 0 }, { x: 6096, y: 0 }],
+    })
+    const pipe = m.elements['drain-s1']
+    if (pipe?.kind !== 'run_segment' || !pipe.links.end) throw Error('Missing capped pipe')
+    const cap = m.elements[pipe.links.end.elementId]
+    if (cap?.kind !== 'run_fitting' || cap.fittingType !== 'cap') throw Error('Missing end cap')
+    const session = new ModelSession(document.createElement('div'), { id: 'p', name: 'Priya', kind: 'human' }, {} as SessionEvents, async () => null)
+    Object.assign(session, { view: m, kernel, client: { serverProtocolOf: () => ({ features: [kernel.ROUTING_DRAG_GRADE_FEATURE] }) } })
+    expect(session.beginRunDragOn(cap.id, pipe.end)).toMatch(/Dragging/)
+    withPackSet(PLUMBING_SET, () => session.runDragToLength(Math.hypot(6196, 6196 / 96)))
+    const preview = session.runDragPreview()
+    expect(preview?.elements[pipe.id]).toMatchObject({ start: pipe.start, end: { x: 6196, z: 835.458 } })
+    expect(preview?.elements[cap.id]).toMatchObject({ position: { x: 6196, z: 835.458 } })
+  })
+
+  test.each(['changed', 'same', 'refreshed'])('a pipe grip across a new welcome keeps the displayed grade (%s)', (mode) => {
+    const m = run(modelWithLevel(), {
+      type: 'route_run', idPrefix: 'drain', levelId: 'lvl-1', domain: 'pipe',
+      size: { shape: 'pipe', nominalMm: 101.6, material: 'pvc' }, elevationMm: 900,
+      system: { id: 'san', kind: 'sanitary', name: 'Sanitary' }, slopeInPerFt: 0.125,
+      points: [{ x: 0, y: 0 }, { x: 6096, y: 0 }],
+    })
+    const pipe = m.elements['drain-s1']
+    if (pipe?.kind !== 'run_segment') throw Error('Missing pipe')
+    const commands: Command[] = []
+    const socket = {
+      readyState: WebSocket.OPEN, close: () => {},
+      send(data: string) {
+        const message: sync.ClientMessage = JSON.parse(data)
+        if (message.type === 'command') commands.push(message.request.command)
+      },
+    }
+    const events = new Proxy({}, { get: () => () => {} }) as SessionEvents
+    const session = new ModelSession(document.createElement('div'), { id: 'p', name: 'Priya', kind: 'human' }, events, async () => null)
+    const page = Object.assign(session, { kernel, socket, openSocket: async () => {}, askStarterLevel: () => {} }) as unknown as {
+      client: sync.SyncClient
+      connect(module: object, to: { url: string; modelId: string }): void
+    }
+    const welcome = (grade: boolean) => {
+      const current = sync.serverProtocol()
+      const protocol = grade ? current : { ...current, features: current.features.filter(f => f !== kernel.ROUTING_DRAG_GRADE_FEATURE) }
+      page.client.opened()
+      page.client.receive(JSON.stringify({ type: 'welcome', protocol, model: m, canWrite: true }))
+      expect(session.serverFeatures()?.includes(kernel.ROUTING_DRAG_GRADE_FEATURE)).toBe(grade)
+    }
+    try {
+      withPackSet(PLUMBING_SET, () => {
+        page.connect(sync, { url: 'ws://here', modelId: m.modelId })
+        welcome(true)
+        expect(session.beginRunDragOn(pipe.id, pipe.end)).toMatch(/Dragging/)
+        session.previewRunDragBy({ x: -305, y: 0, z: 0 }, true)
+        const shown = session.runDragPreview()?.elements[pipe.id]
+        if (shown?.kind !== 'run_segment') throw Error('Missing preview')
+        expect(shown.end.z).toBeGreaterThan(pipe.end.z + 3)
+        expect(shown.end.z).toBeCloseTo(pipe.start.z - shown.end.x / 96, 2)
+        page.client.closed()
+        welcome(mode === 'same')
+        expect(session.runDragPreview()?.elements[pipe.id]).toEqual(shown)
+        if (mode === 'refreshed') session.previewRunDragBy({ x: -400, y: 0, z: 0 }, true)
+        const last = session.runDragPreview()?.elements[pipe.id]
+        if (last?.kind !== 'run_segment') throw Error('Missing preview on release')
+        const refused = session.endRunDrag(true)
+        expect(session.runDragPreview()).toBeNull()
+        if (mode === 'changed') {
+          expect(page.client.view()?.elements[pipe.id]).toMatchObject({ end: pipe.end })
+          expect(commands).toHaveLength(0)
+          expect(refused).toMatch(/drag.*again/i)
+          expect(page.client.pendingCount()).toBe(0)
+        } else {
+          expect(refused).toBeNull()
+          expect(commands).toMatchObject([{ type: 'drag_run', grip: 'end' }])
+          expect(page.client.view()?.elements[pipe.id]).toMatchObject({ start: pipe.start, end: last.end })
+        }
+      })
+    } finally { session.dispose() }
+  })
+
   test('vertical pipe open end is grabbed as plumb end and stretches along Z in kernel', () => {
     let m = modelWithLevel()
     m = run(m, {

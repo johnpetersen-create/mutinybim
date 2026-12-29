@@ -167,6 +167,19 @@ describe("schematic pro forma: model areas, units and stalls to development cost
     expect(report.table.rows.find((r) => r[0] === "GSF total (SF)")).toEqual(["GSF total (SF)", "30,000", "10,000", "40,000"]);
   });
 
+  it("identifies which counts were dropped when both dwellings and stalls lack uses", () => {
+    const edited = withUpgradePolicy(() => true, () => executeCommand(model, {
+      type: "set_element_values", elementIds: ["b1-untagged"], values: { "development.parking_stalls": -1 },
+    }));
+    if (!edited.ok) throw new Error(edited.error.message);
+    const { warnings } = schematicProForma(edited.model, { ...INPUT, uses: { residential: {} } });
+    expect(warnings.filter((w) => w.code === "unassigned_count")).toEqual(expect.arrayContaining([
+      expect.objectContaining({ quantity: "units", ids: expect.arrayContaining(["unit-0"]) }),
+      expect.objectContaining({ quantity: "stalls", ids: ["b1-garage"] }),
+    ]));
+    expect(warnings.find((w) => w.code === "negative_count")).toMatchObject({ quantity: "stalls", ids: ["b1-untagged"] });
+  });
+
   it("warns about untagged and unmapped floors and counts in conflict with the model", () => {
     const by = (code: string) => report.warnings.filter((w) => w.code === code);
     expect(by("missing_occupancy").map((w) => w.ids)).toEqual([["b1-untagged"]]);

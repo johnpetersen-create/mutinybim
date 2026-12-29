@@ -309,7 +309,7 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
           "sys-s627-water", "sys-s649-water", "sys-s649-water-b", "sys-s650-flange", "sys-s650-small",
           "sys-s650-large", "sys-s649-drain", "sys-s649-drain-b",
           "imp.showcase-ifc-pitched-reducer.showcase-ifc-pitched-reducer-sanitary", "sys-p117-sanitary",
-          VENT_OPEN_ENDS_SYSTEM, VENT_OPEN_ENDS_DRAIN_SYSTEM,
+          VENT_OPEN_ENDS_SYSTEM, VENT_OPEN_ENDS_DRAIN_SYSTEM, "sys-p112-cutback",
         ],
       });
     }
@@ -582,5 +582,6 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
     const legendTexts = legendPrims.filter((p) => p.kind === "text").map((p) => (p.kind === "text" ? p.text : ""));
     expect(legendTexts).toContain("G");
     expect(legendTexts).not.toContain("QTY");
+    expect(legendTexts).not.toContain("Cleanout cutback");
   });
 });

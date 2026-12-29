@@ -16,7 +16,7 @@ import {
   type CommandError,
   type IntentPredicate,
 } from "./commands";
-import { knownConsistent, markKnownIssues, shareNetwork } from "./network";
+import { establishedFacts, knownConsistent, markKnownIssues, shareNetwork } from "./network";
 import { isFullyDerived } from "./derived";
 import { issuesOf } from "./validate";
 import { withModelStatePacks } from "./packs/scope";
@@ -342,7 +342,7 @@ export function planCommit(
   };
   const committed = freezeElements(elements);
   const model: ModelState = { ...head, revision, elements: committed, connections: exec.model.connections, settings: exec.model.settings };
-  // Same content as the validated, fully derived command result apart from versions.
+  // Same content as the validated command result apart from versions.
   const touched = [...changed.map((el) => el.id), ...removedIds];
   if (model.connections === head.connections) shareNetwork(head.elements, committed, touched);
   carryClassIndexes(head.elements, committed, touched);
@@ -360,7 +360,9 @@ export function planCommit(
       markKnownIssues(model, issues, consistent);
     });
   } else {
-    markKnownIssues(model, exec.openIssues ?? []);
+    // Document edits may leave the head's derived values untouched. Keep
+    // that fact so a later engineering edit still refreshes them.
+    markKnownIssues(model, exec.openIssues ?? [], establishedFacts(exec.model)?.consistent);
   }
   return { ok: true, changeset, model };
 }

@@ -357,9 +357,3 @@ export function readRuleRecord(raw: unknown): ReadResult<RuleRecord> {
   const rule = read.value;
   return { ok: true, value: { ...rule, applies: rule.applies ?? {}, produces: [...rule.produces] } };
 }
-
-/** The body a graph record carries, by kind, or null for any other element. */
-export function graphRecordKind(el: BimElement | undefined): "determination" | "rule" | "requirement_state" | "observation" | null {
-  if (!el) return null;
-  return el.kind === "determination" || el.kind === "rule" || el.kind === "requirement_state" || el.kind === "observation" ? el.kind : null;
-}

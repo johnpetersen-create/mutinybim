@@ -27,6 +27,10 @@ export {
 } from "./history";
 export { CHARS_PER_TOKEN, DEFAULT_PROMPT_GROWTH_RATIO, messagesChars, PromptWatch, type AgentPromptSize, type PromptGrowthAlert } from "./prompt-size";
 export { AGENT_RUN_META_KEY, agentRunFrom, agentRunOf, type AgentRun, type AgentRunCost, type AgentRunTokens } from "./provenance";
+export {
+  AGENT_RECORD_FORMAT, cleanForRecord, DEFAULT_RECORD_BYTES, RECORD_MAX_READS, RunRecorder, sha384Of, type AgentRecordEntry, type AgentRecordOptions,
+  type AgentRunRecord, type RecordedPreview, type RecordedScript,
+} from "./run-record";
 export { rehearseOnCopy, type BuildingModel, type CopyRehearsalOptions } from "./rehearsal";
 export { createAgentRunState, type AgentRunState } from "./state";
 export { AGENT_TOOLS, inProcessCoreTools, mcpClientTools, type AgentTools, type ToolAnswer } from "./tools";

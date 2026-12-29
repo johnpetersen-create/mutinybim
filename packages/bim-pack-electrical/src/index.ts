@@ -32,6 +32,7 @@ export * from "./calc/feeder-type";
 export * from "./calc/motor";
 export * from "./calc/nec";
 export * from "./calc/modeled-fill";
+export * from "./calc/raceway-cost";
 export * from "./calc/plugins";
 export * from "./calc/service-size";
 export * from "./calc/size-circuit";

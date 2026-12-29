@@ -2,6 +2,16 @@ import { useEffect, useMemo, useState } from 'react'
 import { z } from 'zod'
 import { readAnswer } from '@permitzip/bim-editor/contracts/read-answer'
 
+// The editor can switch copies without reloading the original review page.
+// Keep view and sheet navigation, but never restore a decision on a plain copy.
+export function onReviewRoute(location: { pathname: string; search: string }, modelId: string, branchId: string, approvalId: string) {
+  const path = '/m/' + encodeURIComponent(modelId)
+  const params = new URLSearchParams(location.search)
+  return (location.pathname === path || location.pathname === path + '/') &&
+    params.getAll('branch').length === 1 && params.get('branch') === branchId &&
+    params.getAll('approval').length === 1 && params.get('approval') === approvalId
+}
+
 const reviewAnswer = z.looseObject({ current: z.boolean() })
 export function useCurrentReview(reviewUrl: string, version?: string) {
   // A prior answer cannot authorize even the first render of a different copy.

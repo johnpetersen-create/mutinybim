@@ -13,6 +13,9 @@ const quantity = (kind: "temperature" | "length" | "pressure" | "flow_air", min:
 // Input envelope for a dry-air screening calculation, not product or code limits.
 const temperature = quantity("temperature", 240, 360);
 const atmosphere = quantity("pressure", 50_000, 125_000);
+const standardFlow = quantity("flow_air", 0, 100).refine(
+  q => q.value === 0 || q.value >= 1e-9, "Enter zero for an idle outlet or at least 1e-9 m³/s.",
+);
 const inputSchema = z.strictObject({
   system: id,
   source: z.strictObject({ ...station, pressure: quantity("pressure", 1, 2_000_000), reference: z.enum(["absolute", "gauge"]) }),
@@ -20,7 +23,7 @@ const inputSchema = z.strictObject({
   temperature,
   standardTemperature: temperature,
   standardPressure: atmosphere,
-  loads: z.array(z.strictObject({ ...station, standardFlow: quantity("flow_air", 1e-9, 100),
+  loads: z.array(z.strictObject({ ...station, standardFlow,
     minimumGauge: quantity("pressure", 0, 2_000_000).optional() })).min(1).max(512),
   pipes: z.array(z.strictObject({ segment: id, bore: quantity("length", 0.001, 2),
     roughness: quantity("length", 0, 0.02), localK: z.array(z.number().min(0).max(1e5)).min(1).max(512) })).min(1).max(512),
@@ -106,7 +109,7 @@ function network(model: ModelState, spec: Input) {
     terminals.delete(node);
     demand.set(node, (demand.get(node) ?? 0) + density * load.standardFlow.value);
   }
-  if (terminals.size) return { refused: `Account for every open or equipment end, including ${[...terminals][0]}. Supply a load, source or cap.` };
+  if (terminals.size) return { refused: `Account for every open or equipment end, including ${[...terminals][0]}. Supply a load (zero for idle), source or cap.` };
   return { source, demand, density, endpoints, spans };
 }
 

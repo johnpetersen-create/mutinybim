@@ -3,6 +3,7 @@ import { lengthText, unitSystemOf } from "../display-units";
 import { finish, guard, refuse, type ExecuteResult } from "../command-core";
 import { roundVec } from "../geometry";
 import { TrackedReader, openingPosition, requireKind } from "../model";
+import { ROOM_HEIGHT_MAX_MM } from "../spaces/room-body";
 import { draftElements } from "../store";
 import { strictCommands } from "../strict-commands";
 import { MARK_MAX_LENGTH, asElementId, type Component, type ElementId, type ModelState, type Opening, type Partition, type Room, type Wall } from "../types";
@@ -63,6 +64,8 @@ export const architectureCommandSchemas = strictCommands([
         z
           .object({
             roomId: idSchema,
+            /** Floor to ceiling. Omit when the height is unknown. */
+            heightMm: z.number().positive().max(ROOM_HEIGHT_MAX_MM).optional(),
             number: z.string().trim().max(40),
             name: z.string().trim().min(1).max(120),
             /** Corners in order (either direction); on wall centrelines or wall faces. */
@@ -137,7 +140,11 @@ export function executeArchitectureCommand(model: ModelState, command: Architect
       const outline = r.outline.map(roundVec);
       const sqmm = area(outline);
       if (sqmm < 1) refuse("invalid_value", `Room ${r.roomId} has no area`);
-      const room: Room = { ...base, id: fresh(r.roomId), kind: "room", number: r.number, name: r.name, outline, areaSqM: Math.round((sqmm / 1e6) * 100) / 100 };
+      const room: Room = {
+        ...base, id: fresh(r.roomId), kind: "room", number: r.number, name: r.name, outline,
+        areaSqM: Math.round((sqmm / 1e6) * 100) / 100,
+        ...(r.heightMm !== undefined ? { heightMm: r.heightMm } : {}),
+      };
       working[room.id] = room;
     }
     for (const c of command.casework) {

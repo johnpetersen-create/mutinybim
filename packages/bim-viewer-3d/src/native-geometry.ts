@@ -81,6 +81,7 @@ import {
   levelOf as kernelLevelOf,
   asCeiling,
   ceilingBody,
+  soffitSkirtBodies,
   hostElevation,
   hostSolidBlocks,
   wallBodyProfile,
@@ -1136,8 +1137,12 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       if (!c || !body) return [];
       const tilt = body.tilt;
       const blocks: PrismBlock[] = [{ outline: body.outline, holes: body.holes, z0: body.z0, z1: body.z1, ...(tilt ? { tilt0: tilt, tilt1: tilt } : {}) }];
-      // Architectural soffit ceiling (`form: "soffit"`): close the drop edge vertically up to the underside of structure above.
-      if (c.form === "soffit") {
+      if (c.form === "soffit" && !tilt) {
+        for (const skirt of soffitSkirtBodies(model, c, body, baseZ + rules.floorToFloorMm)) {
+          blocks.push({ outline: skirt.outline, holes: skirt.holes, z0: skirt.z0, z1: skirt.z1, ...(skirt.topTilt ? { tilt1: skirt.topTilt } : {}) });
+        }
+      } else if (c.form === "soffit") {
+        // A newer file may slope the board itself. Keep following its underside.
         const nextLevelZ = nextLevelAboveMm(model, baseZ) ?? baseZ + rules.floorToFloorMm;
         const cx = c.outline.reduce((s, p) => s + p.x, 0) / c.outline.length;
         const cy = c.outline.reduce((s, p) => s + p.y, 0) / c.outline.length;

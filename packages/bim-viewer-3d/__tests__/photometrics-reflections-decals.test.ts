@@ -492,6 +492,19 @@ describe("surface decals: transforms, preset textures, and cached renderer", () 
     }
   });
 
+  it("loads legacy image formats but never requests an invalid address from an older model", () => {
+    const loads: string[] = [];
+    const renderer = new SurfaceDecalRenderer({ textureLoader: (uri) => { loads.push(uri); } });
+    const images = ["//example.org/image", "/\\example.org/image", "https://?no-host", "https:///image",
+      "data:image/gif;base64,R0lGODlh", "data:image/avif;base64,AAAA", "/files/image.png"];
+    renderer.sync(images.map((imageUri, i) => ({
+      id: String(i), imageUri, positionMm: { x: 10 * i, y: 0, z: 0 }, normal: { x: 0, y: 0, z: 1 },
+      widthMm: 50, heightMm: 50,
+    })));
+    expect(loads).toEqual(images.slice(4));
+    renderer.dispose();
+  });
+
   it("syncs decals, reuses cached textures, upgrades external URIs via loader, and disposes cleanly", () => {
     let needsRenderCount = 0;
     let loadedCallback: ((tex: THREE.Texture) => void) | null = null;

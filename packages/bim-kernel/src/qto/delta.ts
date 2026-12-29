@@ -4,7 +4,7 @@ import type { QuantityDelta } from "../graph/types";
 import type { BimElement } from "../types";
 import { carryHostedIndex, hostIdOf } from "./hosted";
 import { measureClassOf, measureElement } from "./measure";
-import { qtoGroupOf, type QtoGroup } from "./group";
+import { priceScopeOf, qtoGroupOf, type PriceScope, type QtoGroup } from "./group";
 import { carryReaders, elementsToRemeasure } from "./readers";
 import type { MeasureDef } from "./types";
 
@@ -40,6 +40,15 @@ export interface QuantityContributor {
   readonly changedHostedIds: readonly string[];
 }
 
+/** The share of a row's change in one type, stage, system and class. */
+export interface QuantityDeltaPart extends PriceScope {
+  readonly classId: string | null;
+  readonly sizeGroup: string | null;
+  readonly delta: number;
+  /** The row's words for this share, naming its type, stage and system. */
+  readonly label: string;
+}
+
 /** Separate from graph answers and their script declarations, which don't carry contributor details. */
 export interface QuantityDeltaEvidence extends QuantityDelta {
   readonly contributors?: readonly QuantityContributor[];
@@ -50,6 +59,13 @@ export interface QuantityDeltaEvidence extends QuantityDelta {
   readonly alsoMeasured?: readonly string[];
   /** The class every contributor is, or null when they differ or have none. A rate for one class prices only its own rows. */
   readonly classId?: string | null;
+  /**
+   * The row's change split by what a rate can be limited to, for pricing
+   * only. With every measure requested, offsetting parts can have a net
+   * change of zero while their rates differ. Absent
+   * when nothing in the row has a type, stage, system or size.
+   */
+  readonly parts?: readonly QuantityDeltaPart[];
 }
 
 export interface QuantityDeltaOptions {
@@ -138,6 +154,14 @@ export function sizedGroupLabel(sizeGroup: string, groupLabel: string): string {
   return words.some((w) => w !== "" && (size === w || size.endsWith(` ${w}`))) ? sizeGroup : `${sizeGroup} ${groupLabel}`;
 }
 
+interface PartAcc extends PriceScope {
+  readonly classId: string | null;
+  readonly sizeGroup: string | null;
+  /** The type's, stage's and system's names, for the label. */
+  readonly names: readonly string[];
+  delta: number;
+}
+
 interface Acc {
   def: MeasureDef;
   group: QtoGroup;
@@ -147,6 +171,7 @@ interface Acc {
   byElement?: Map<string, { before: number; after: number }>;
   /** The measures each element has in this group and size, shared by the group's rows. */
   measuredBy?: Map<string, Set<string>>;
+  parts?: Map<string, PartAcc>;
 }
 
 function addMeasured(acc: Map<string, Acc>, elements: Elements, el: BimElement, sign: 1 | -1, works: readonly ChangeWork[], opts: QuantityDeltaOptions, measuredByGroup: Map<string, Map<string, Set<string>>>): void {
@@ -157,6 +182,8 @@ function addMeasured(acc: Map<string, Acc>, elements: Elements, el: BimElement, 
   // The review can price one class independently, even when two classes share
   // a code and their counts cancel. Keep the primary rows an order signs intact.
   const pricingClass = opts.all && group.classification ? measureClassOf(elements, el) : undefined;
+  const scope = opts.explain ? { ...priceScopeOf(elements, el), classId: measureClassOf(elements, el), sizeGroup: m.sizeGroup } : undefined;
+  const scopeKey = scope && [scope.typeId, scope.stageId, scope.systemId, scope.systemKind, scope.classId, scope.sizeGroup].map((v) => v ?? "").join("\u0000");
   for (const work of works) {
     const groupKey = `${group.key}\u0000${m.sizeGroup ?? ""}\u0000${pricingClass ?? ""}\u0000${work}`;
     let measuredBy: Map<string, Set<string>> | undefined;
@@ -179,6 +206,7 @@ function addMeasured(acc: Map<string, Acc>, elements: Elements, el: BimElement, 
         if (pricingClass !== undefined) row.pricingClass = pricingClass;
         if (measuredBy) {
           row.byElement = new Map();
+          row.parts = new Map();
           row.measuredBy = measuredBy;
         }
         acc.set(key, row);
@@ -188,8 +216,32 @@ function addMeasured(acc: Map<string, Acc>, elements: Elements, el: BimElement, 
         amounts[sign === -1 ? "before" : "after"] += v;
         row.byElement.set(el.id, amounts);
       }
+      if (row.parts && scope && scopeKey !== undefined) {
+        const part = row.parts.get(scopeKey);
+        if (part) part.delta += sign * v;
+        else row.parts.set(scopeKey, { ...scope, names: scopeNames(elements, scope), delta: sign * v });
+      }
     }
   }
+}
+
+/** The names of a type, a stage and a system, where the element has them. */
+function scopeNames(elements: Elements, { typeId, stageId, systemId }: PriceScope): string[] {
+  return [typeId, stageId, systemId].flatMap((id) => {
+    const record = id === null ? undefined : elements[id];
+    const name: unknown = record && "name" in record ? record.name : undefined;
+    return typeof name === "string" && name.trim() !== "" ? [name.trim()] : id === null ? [] : [id];
+  });
+}
+
+/** A row's parts for pricing, or none when no rate could tell them apart from the whole row. */
+function partsOf(acc: Acc, display: "us" | "metric"): QuantityDeltaPart[] | undefined {
+  const parts = [...(acc.parts?.entries() ?? [])].filter(([, p]) => Math.abs(p.delta) >= 1e-9).sort(([a], [b]) => a.localeCompare(b));
+  if (!parts.some(([, p]) => p.typeId !== null || p.stageId !== null || p.systemId !== null || p.sizeGroup !== null)) return undefined;
+  return parts.map(([, { names, ...p }]) => ({
+    ...p,
+    label: `${quantityDeltaLabel(acc.def, acc.group, p.delta, display, acc.work)}${parts.length > 1 && names.length > 0 ? ` (${names.join(", ")})` : ""}`,
+  }));
 }
 
 /** The measures in every one of `sets`, less `own`. */
@@ -249,10 +301,16 @@ export function quantityDeltasBetween(before: Readonly<Record<string, BimElement
   }
   const display = options.display ?? "us";
   const out: QuantityDeltaEvidence[] = [];
-  for (const { def, group, delta, work, byElement, measuredBy, pricingClass } of acc.values()) {
-    if (Math.abs(delta) < 1e-9) continue;
+  for (const row of acc.values()) {
+    const { def, group, delta, work, byElement, measuredBy, pricingClass } = row;
+    const offset = Math.abs(delta) < 1e-9;
+    // Keep offsetting scopes for pricing a replacement at different rates.
+    // The primary rows an order signs still carry quantity changes alone.
+    if (offset && (!options.all || !row.parts || row.parts.size < 2)) continue;
+    const parts = partsOf(row, display);
+    if (offset && (!parts || parts.length < 2)) continue;
     const contributors = byElement && [...byElement]
-      .filter(([, values]) => values.before !== values.after)
+      .filter(([, values]) => offset || values.before !== values.after)
       .sort(([x], [y]) => x.localeCompare(y))
       .map(([elementId, values]) => ({
         elementId,
@@ -271,11 +329,12 @@ export function quantityDeltasBetween(before: Readonly<Record<string, BimElement
       group: group.key,
       ...(classification ? { classification } : {}),
       ...(work === "new" ? {} : { work }),
-      delta,
+      delta: offset ? 0 : delta,
       unit: def.unit,
-      label: quantityDeltaLabel(def, group, delta, display, work),
+      label: offset && parts ? parts.map((p) => p.label).join(", ") : quantityDeltaLabel(def, group, delta, display, work),
       ...(contributors ? { contributors } : {}),
       ...(alsoMeasured ? { alsoMeasured } : {}),
+      ...(parts ? { parts } : {}),
       ...(pricingClass !== undefined || contributors ? { classId: classes.size === 1 ? ([...classes][0] ?? null) : null } : {}),
     });
   }

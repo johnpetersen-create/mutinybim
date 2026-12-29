@@ -83,7 +83,10 @@ import { ProposeChangesDialog } from './ifc-import/ProposeChangesDialog'
 import type { ProposalObjectFocus } from './ifc-import/proposal-object-focus'
 import { PROPOSE_WORDS } from '../contracts/building-model/ifc-import/contract'
 
+/** How long after an answer the next check starts while something is coming in. */
 const POLL_MS = 4000
+/** How long such a check may go unanswered before another replaces it. */
+const STALLED_MS = 60_000
 
 interface Props {
   projectId: string
@@ -104,6 +107,13 @@ interface Props {
   onInspectProposalObject?: (target: ProposalObjectFocus) => void
   /** Linked version ids the open model has converted elements from (`provenance.source`), so Adjust position can say what moving leaves behind. */
   convertedSources?: ReadonlySet<string>
+}
+
+/** Something is still being exported, imported or converted, so the list is asked for again. */
+function isBusy(data: LinkedModelsResponse): boolean {
+  return (data.autodeskExport !== null && isInProgress(data.autodeskExport.status)) ||
+    data.docsImports.some((j) => isInProgress(j.status)) ||
+    data.references.some((r) => r.versions.some((v) => isInProgress(v.status)))
 }
 
 /** What the 3D view shows: each linked model's current version and its adjustment. */
@@ -146,13 +156,23 @@ export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onVie
   const [freshnessError, setFreshnessError] = useState<string | null>(null)
   const [freshTick, setFreshTick] = useState(0)
 
+  const busy = useMemo(() => data !== null && isBusy(data), [data])
+  const busyRef = useRef(busy)
+  useEffect(() => {
+    busyRef.current = busy
+  }, [busy])
+
   useEffect(() => {
     // No linked-models service here: nothing to load, and the section says so in words instead of failing.
     if (!linked) return
     const controller = new AbortController()
+    // Each request times the next one, counting from its answer: a refresh cancels the request in flight, so a fixed beat would never let a slow server answer.
+    let timer = busyRef.current ? setTimeout(refresh, STALLED_MS) : undefined
     fetchLinkedModelsFrom(linked, projectId, controller.signal)
       .then((next) => {
         if (controller.signal.aborted) return
+        clearTimeout(timer)
+        if (isBusy(next)) timer = setTimeout(refresh, POLL_MS)
         for (const done of finishedUpdates(previousRef.current, next)) {
           if (done.status === 'ready') toast.success(`${done.label} is updated (version ${done.versionNumber}).`)
           else toast.error(`${done.label} didn't update${done.error ? `: ${done.error}` : '.'}`)
@@ -168,28 +188,17 @@ export function LinkedModelsPanel({ projectId, linkOpen, onLinkOpenChange, onVie
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
+        clearTimeout(timer)
         setLoaded(null)
         onCanEditChange(false)
         console.error('[LinkedModelsPanel] load failed', err)
-        setLoadError(err instanceof Error ? err.message : "Couldn't load the linked models.")
+        setLoadError((err instanceof Error && err.message) || "Couldn't load the linked models.")
       })
-    return () => controller.abort()
-  }, [linked, projectId, refreshTick, onViewChange, onCanEditChange])
-
-  const busy = useMemo(
-    () =>
-      data !== null &&
-      ((data.autodeskExport !== null && isInProgress(data.autodeskExport.status)) ||
-        data.docsImports.some((j) => isInProgress(j.status)) ||
-        data.references.some((r) => r.versions.some((v) => isInProgress(v.status)))),
-    [data],
-  )
-
-  useEffect(() => {
-    if (!busy) return
-    const timer = setInterval(refresh, POLL_MS)
-    return () => clearInterval(timer)
-  }, [busy, refresh])
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+    }
+  }, [linked, projectId, refreshTick, refresh, onViewChange, onCanEditChange])
 
   // Asking Autodesk takes a moment, so it loads after the list, and again whenever an update finishes.
   const hasReferences = (data?.references.length ?? 0) > 0

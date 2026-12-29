@@ -24,7 +24,14 @@ const MAX_WHAT = 240;
 // Match the scheme delimiters too, so ordinary words like "skylights" survive.
 const AUTH = /\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]+/gi;
 const SERVICE_KEY = /\b(?:[spr]k-|gh[opsur]_|github_pat_|xox[abprs]-|AKIA|AIza)[-_A-Za-z0-9]{8,}/g;
-const SECRET_FIELD = /\b((?:(?:x[-_])?api[-_]?key|access[-_]?key|(?:access[-_]?|refresh[-_]?|id[-_]?)?token|(?:client[-_]?)?secret|password|passwd|authorization|key)["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;()[\]]+)/gi;
+const SECRET_NAME = /(?:(?:x[-_])?api[-_]?key|access[-_]?key|(?:access[-_]?|refresh[-_]?|id[-_]?)?token|(?:client[-_]?)?secret|password|passwd|authorization|key)/i;
+const SECRET_FIELD = new RegExp(String.raw`\b(${SECRET_NAME.source}["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;()[\]]+)`, "gi");
+const SECRET_PROPERTY = new RegExp(String.raw`(?:^|[^a-z0-9])${SECRET_NAME.source}$`, "i");
+
+/** Apply the same field-name rules when the host has already parsed the key and value. */
+export function isSecretProperty(name: string): boolean {
+  return SECRET_PROPERTY.test(name.trim());
+}
 const USER_INFO = /\b([a-z][a-z0-9+.-]{0,31}:\/\/)[^\s/@]+@/gi;
 const OPAQUE = /\b[A-Za-z0-9+/_-]{32,}={0,2}/g;
 

@@ -1,6 +1,8 @@
 /** @jest-environment jsdom */
-import { act, renderHook } from '@testing-library/react'
-import { useCurrentReview } from '../client/useCurrentReview'
+import { createElement } from 'react'
+import { Decision, ReviewChoices, ReviewProgress, type BranchReview } from '../client/Decision'
+import { act, fireEvent, render, renderHook } from '@testing-library/react'
+import { onReviewRoute, useCurrentReview } from '../client/useCurrentReview'
 
 const original = globalThis.fetch
 const answer = (current: boolean, status = 200) =>
@@ -78,3 +80,83 @@ test.each([['/other', 'issued'], ['/drawing', 'revised']])(
     expect(get).toHaveBeenCalledTimes(3)
   },
 )
+
+test('the editor explains each wait and gives the comparison its space once verified', () => {
+  const progress = (state: 'pending' | 'current' | 'retrying' | 'lost', connecting = false) =>
+    createElement(ReviewProgress, { state, connecting })
+  const view = render(progress('pending', true))
+  expect(view.getByRole('status').textContent).toMatch(/Connecting to the working copy/)
+  expect(view.getByRole('link', { name: 'Back to Approvals' }).getAttribute('href')).toBe('/approvals')
+  view.rerender(progress('pending'))
+  expect(view.getByRole('status').textContent).toMatch(/access and both revisions/)
+  expect(view.queryByRole('button')).toBeNull()
+  view.rerender(progress('current'))
+  expect(view.container.childElementCount).toBe(0)
+  view.rerender(progress('retrying'))
+  expect(view.getByRole('status').textContent).toMatch(/Decisions paused/)
+  view.rerender(progress('lost'))
+  expect(view.getByRole('alert').textContent).toMatch(/checked again/)
+  expect(view.getByRole('link', { name: 'Reopen from Approvals' }).getAttribute('href')).toBe('/approvals')
+  expect(view.queryByRole('button')).toBeNull()
+})
+
+test('only the addressed review follows the user between sheet and model', () => {
+  const matches = (search: string, pathname = '/m/workshop') =>
+    onReviewRoute({ pathname, search }, 'workshop', 'west', 'issued')
+  const review = 'branch=west&approval=issued'
+  expect(matches(review + '&sheet=M101')).toBe(true)
+  expect(matches('?view=3d&' + review, '/m/workshop/')).toBe(true)
+  expect(matches(review, '/m/other')).toBe(false)
+  expect(matches('branch=west')).toBe(false)
+  expect(matches('branch=east&approval=issued')).toBe(false)
+  expect(matches('branch=west&approval=replaced')).toBe(false)
+  expect(matches(review + '&branch=east')).toBe(false)
+  expect(matches(review + '&approval=replaced')).toBe(false)
+})
+
+const detail: BranchReview = {
+  id: 'request', version: 'issued', model: { id: 'school', name: 'West', revision: 4, branchId: 'west' },
+  review: { project: 'Workshop', firm: 'Studio', title: 'Access', reason: 'Service aisle',
+    location: 'Roof', effect: 'Review this copy', status: 'Waiting', mainRevision: 2, groups: [] },
+  actions: [{ key: 'answer', operationId: 'operation', confirmation: 'form', label: 'Submit decision',
+    choices: [{ key: 'yes', label: 'Approve' }, { key: 'no', label: 'Decline' }] }],
+}
+
+function Review({ request = detail }: { request?: BranchReview }) {
+  const state = useCurrentReview('/drawing', request.version)
+  return createElement(ReviewChoices, { detail: state === 'current' || state === 'retrying' ? request : undefined },
+    state === 'current' ? createElement(Decision, { detail: request }) : null)
+}
+
+test('an unsent choice survives a slow recheck only after the same review qualifies again', async () => {
+  globalThis.fetch = jest.fn(slow).mockResolvedValueOnce(answer(true)).mockImplementationOnce(slow)
+    .mockResolvedValue(answer(true)) as never
+  const view = render(createElement(Review))
+  const submitted = jest.fn()
+  view.container.addEventListener('submit', submitted)
+  await advance(0)
+  fireEvent.click(view.getByLabelText('Decline'))
+  await advance(18_000)
+  expect(view.queryByRole('button')).toBeNull()
+  await advance(2000)
+  expect((view.getByLabelText('Decline') as HTMLInputElement).checked).toBe(true)
+  expect((view.getByLabelText('Approve') as HTMLInputElement).checked).toBe(false)
+  expect(submitted).not.toHaveBeenCalled()
+  view.rerender(createElement(Review, { request: { ...detail, version: 'replacement' } }))
+  expect(view.queryByRole('button')).toBeNull()
+  await advance(0)
+  expect(view.queryByRole('radio', { checked: true })).toBeNull()
+})
+
+test('leaving a copy drops an unsent approval even when the same review is reopened', async () => {
+  globalThis.fetch = jest.fn().mockResolvedValue(answer(true))
+  const view = render(createElement(Review))
+  await advance(0)
+  fireEvent.click(view.getByLabelText('Approve'))
+  expect((view.getByLabelText('Approve') as HTMLInputElement).checked).toBe(true)
+  view.rerender(createElement(Review, { request: { ...detail, version: '' } }))
+  expect(view.queryByRole('button')).toBeNull()
+  view.rerender(createElement(Review, { request: detail }))
+  await advance(0)
+  expect(view.queryByRole('radio', { checked: true })).toBeNull()
+})

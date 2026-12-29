@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { SurfaceDecal } from "@permitzip/bim-kernel";
+import { isSurfaceDecalImageUri, type SurfaceDecal } from "@permitzip/bim-kernel";
 import { MM, kernelToScene } from "./coords";
 
 /**
@@ -12,9 +12,6 @@ const DEG_TO_RAD = Math.PI / 180;
 const DECAL_NORMAL_OFFSET_M = 0.003;
 const PRESET_TEXTURE_SIZE = 64;
 const MIN_EXTENT_MM = 1;
-
-const SAFE_DECAL_URI_RE =
-  /^(?:https:\/\/[^\s/][^\s]*|\/(?!\/)[^\s]+|data:image\/(?:png|jpeg|jpg|webp|avif|gif|svg\+xml);base64,[A-Za-z0-9+/=]+)$/;
 
 export interface DecalTransform3D {
   readonly position: THREE.Vector3;
@@ -312,10 +309,6 @@ function parsePresetSlug(uri: string): string | null {
   return slug.length > 0 ? slug : "custom";
 }
 
-function isLoadableDecalUri(uri: string): boolean {
-  if (typeof uri !== "string" || uri.length === 0) return false;
-  return SAFE_DECAL_URI_RE.test(uri);
-}
 
 /**
  * Manages flat 3D surface decal meshes under a dedicated non-pickable
@@ -359,7 +352,7 @@ export class SurfaceDecalRenderer {
       return this.getOrCreatePresetTexture(presetSlug, decal.label);
     }
 
-    if (isLoadableDecalUri(uri)) {
+    if (isSurfaceDecalImageUri(uri, "display")) {
       const cached = this.textureCache.get(uri);
       if (cached) {
         return cached;

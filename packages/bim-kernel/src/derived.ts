@@ -1,4 +1,5 @@
-import { add, distance, round, roundVec } from "./geometry";
+import { changedTagPosition } from "./annotation/tag-position";
+import { distance, round, roundVec } from "./geometry";
 import { anchorOf, openingPosition } from "./model";
 import { deriveNetwork, isNetworkElement, knownConsistent, networkOf, sameTopology, shareNetwork, sortBy, type NetworkIndex } from "./network";
 import { draftElements, elementSlots, elementValues, elementsOfKind, freezeElements } from "./store";
@@ -229,7 +230,7 @@ export function derivedCheck(model: ModelState): DerivedCheck | null {
         }
         case "tag": {
           const target = ref(s, el.targetId, false);
-          if (target && tagMoved(target, el)) derived = false;
+          if (changedTagPosition(target, el)) derived = false;
           break;
         }
         case "dimension": {
@@ -255,13 +256,6 @@ function openingMoved(host: Extract<BimElement, { kind: "wall" }>, el: Opening):
   return position.x !== el.position.x || position.y !== el.position.y;
 }
 
-function tagMoved(target: BimElement, el: Tag): boolean {
-  const anchor = anchorOf(target);
-  if (!anchor) return false;
-  const position = roundVec(add(anchor, el.offset));
-  return position.x !== el.position.x || position.y !== el.position.y;
-}
-
 function dimensionChanged(a: BimElement | undefined, b: BimElement | undefined, el: Dimension): boolean {
   const pa = a ? anchorOf(a) : null;
   const pb = b ? anchorOf(b) : null;
@@ -280,11 +274,8 @@ function rederiveOpening(elements: Readonly<Record<string, BimElement>>, el: Ope
 /** The tag / dimension with derived values recomputed, or null when unchanged / target missing. */
 function rederiveAnnotation(elements: Readonly<Record<string, BimElement>>, el: Tag | Dimension): Tag | Dimension | null {
   if (el.kind === "tag") {
-    const target = elements[el.targetId];
-    const anchor = target ? anchorOf(target) : null;
-    if (!anchor) return null;
-    const position = roundVec(add(anchor, el.offset));
-    return position.x !== el.position.x || position.y !== el.position.y ? { ...el, position } : null;
+    const position = changedTagPosition(elements[el.targetId], el);
+    return position ? { ...el, position } : null;
   }
   const a = elements[el.aId];
   const b = elements[el.bId];

@@ -4,6 +4,7 @@
  * Script-level tests for `building.spaceBoundaries` and `building.envelopeAudit` (#304).
  */
 import { DEFAULT_SETTINGS, executeCommand, asElementId, asRevision, SITE_LOCATION_FEATURE, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { serverProtocol } from "@permitzip/bim-sync";
 import { building, defineScript, runScript, sliceModel, units, type BuildingSpaceBoundariesReport, type EnvelopeAuditReport, type ScriptReport } from "../src";
 
 function buildTestEnvelopeModel(): ModelState {
@@ -77,6 +78,36 @@ function buildTestEnvelopeModel(): ModelState {
 }
 
 describe("building.spaceBoundaries and building.envelopeAudit (#304)", () => {
+  it("reads a clerestory upstairs and reports the absolute elevations of a separate window between stories", async () => {
+    const { mm } = units;
+    const at = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+    const script = defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const ground = building.level(ctx, { name: "Ground", elevation: mm(20_000) });
+        const upper = building.level(ctx, { name: "Upper", elevation: mm(23_000) });
+        const outline = [at(0, 0), at(6000, 0), at(6000, 4000), at(0, 4000)];
+        const wall = building.wall(ctx, { level: ground, from: at(0, 0), to: at(6000, 0), height: mm(6000) });
+        building.space(ctx, { number: "1", name: "Below", level: ground, outline, ceilingHeight: mm(2100) });
+        const above = building.space(ctx, { number: "2", name: "Above", level: upper, outline, ceilingHeight: mm(3000) });
+        building.window(ctx, { id: "high", wall, along: mm(2000), width: mm(1200), height: mm(1000), sill: mm(3900) });
+        building.window(ctx, { id: "between", wall, along: mm(4000), width: mm(1000), height: mm(500), sill: mm(2200) });
+        const room = building.spaceBoundaries(ctx, above);
+        ctx.report("above", "windowAreaM2" in room ? room.windowAreaM2 : null);
+        ctx.report("issues", building.envelopeAudit(ctx).openingGeometryIssues);
+      },
+    });
+    const model: ModelState = { modelId: "clerestory", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const out = await withUpgradePolicy(() => true, () => runScript(script, {
+      slice: sliceModel(model, script.manifest.reads, [], serverProtocol().features), values: {}, scriptHash: "clerestory",
+    }));
+    expect(out.report?.[0]?.value).toBeCloseTo(1.2);
+    expect(out.report?.[1]?.value).toEqual([expect.objectContaining({
+      elementId: "between", withinHostBounds: false,
+      elevations: { sillMm: 22_200, headMm: 22_700, bottomMm: 20_000, topMm: 22_100, separated: true },
+    })]);
+  });
+
   it("extracts watertight 3D boundaries, WWR, reflex corners, and legacy text U-values via script helpers", async () => {
     const model = buildTestEnvelopeModel();
     const script = defineScript({

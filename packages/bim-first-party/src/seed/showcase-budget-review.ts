@@ -111,6 +111,19 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
   const change = priceQuantityDeltas(removal, activePackSet(), campusPriceBook.id, party.id, [campusPriceBook]);
   const credit = change.coverage.status === "complete" && change.lines.length ? fmtUsd(change.total.minor) : "UNPRICED";
 
+  // The book rates cold-water pipe by its system, not by a code. The change says which system it is in, so that rate applies.
+  const mainId = "dcw-main-s4";
+  const withoutMain = { ...model.elements };
+  delete withoutMain[mainId];
+  const mainRemoval = quantityDeltasBetween(model.elements, withoutMain, [mainId], { system: "firm:csi_2018", explain: true });
+  const mainChange = priceQuantityDeltas(mainRemoval, activePackSet(), campusPriceBook.id, party.id, [campusPriceBook]);
+  const mainCredit = mainChange.coverage.status === "complete" && mainChange.lines.length ? fmtUsd(mainChange.total.minor) : "UNPRICED";
+
+  // Hypothetical code only: nothing measures a fitting, so a price names one that carries a cost code.
+  const elbow = active.find((el) => el.kind === "run_fitting" && el.systemId === "sys-dcw");
+  const codedElbow = elbow && { ...elbow, classification: [{ system: "firm:csi_2018", code: "22 30 00" }] };
+  const elbowGap = codedElbow && priceTakeoff({ ...model, elements: { [codedElbow.id]: codedElbow } }, campusPriceBook.id, party.id, { sources: [campusPriceBook] }).unpriced[0];
+
   const budgetWorkbookDigest = payloadDigest(utf8Bytes("campus-approved-budget-xlsx:r2"));
   const estimateWorkbookDigest = payloadDigest(utf8Bytes("campus-live-qto-priced:r5"));
 
@@ -247,6 +260,8 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
           "Approved Budget | Live QTO Estimate | Live Priced Total | Pricing Coverage | Variances | Net Scope Ruling",
           `${report.budget.id} (${report.budget.revision}) | ${report.estimate.id} (${report.estimate.revision}) | ${fmtUsd(livePriced.total.minor)} | ${livePriced.coverage.status.toUpperCase()} (${livePriced.coverage.pricedCount} priced / ${livePriced.coverage.unpricedCount} unpriced) | ${report.overall.materialLines} | ${report.overall.netStatus === "incomplete" ? "INCOMPLETE SCOPE — NET WITHHELD" : statusLabel[report.overall.netStatus]}`,
           `Change order example — Remove chilled-water header (${removal[0]?.label ?? "quantity unavailable"}) · ${credit} · Excluded from the budget above`,
+          `Change order example — Remove cold-water main (${mainRemoval[0]?.label ?? "quantity unavailable"}) · ${mainCredit} at the book's domestic cold water rate · Excluded from the budget above`,
+          `Unmeasured item example — Code one cold-water fitting 22 30 00 · ${elbowGap ? `UNPRICED: ${elbowGap.reason}` : "fitting unavailable"} · Excluded from the budget above`,
           "INFO: Detailed Estimate rows above are priced LIVE from the 3D model's CSI 2018 + native class/system QTO via priceTakeoff() -> pricedTakeoffToCostReport(). Open Schedules -> Campus Quantity Takeoff -> Price with... to inspect Material/Labor/Crew breakdown & Contractor Bid Leveling.",
         ].join("\n"),
       },

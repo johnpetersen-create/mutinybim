@@ -172,10 +172,10 @@ export class WalkLoads {
   }
 
   /** How far the forks can go through this move, and what comes of it once they are there. */
-  work(move: ForkMove): { readonly share: number; readonly then?: () => void; readonly answered?: (piece: number, thing: DrawnTriangle) => boolean } {
+  work(move: ForkMove): { readonly share: number; readonly then?: () => void; readonly answered?: (piece: number, thing: DrawnTriangle) => boolean; readonly forkContact?: { readonly bodyId: string; readonly loadId: string } } {
     const load = this.on(move.driven.id);
-    const { share, then } = load === null ? this.liftUnder(move) : this.moveLoad(move, load);
-    return { share, ...(then ? { then: () => { this.landed = false; then(); } } : {}), ...(load === null ? { answered: this.answered(move) } : {}) };
+    const { share, then, forkContact } = load === null ? this.liftUnder(move) : { ...this.moveLoad(move, load), forkContact: undefined };
+    return { share, ...(forkContact ? { forkContact } : {}), ...(then ? { then: () => { this.landed = false; then(); } } : {}), ...(load === null ? { answered: this.answered(move) } : {}) };
   }
 
   /** The loads that the exact check answers for with these forks. */
@@ -208,7 +208,7 @@ export class WalkLoads {
     return null;
   }
 
-  private liftUnder({ driven, forks, near, people, ...move }: ForkMove): { readonly share: number; readonly then?: () => void } {
+  private liftUnder({ driven, forks, near, people, ...move }: ForkMove): { readonly share: number; readonly then?: () => void; readonly forkContact?: { readonly bodyId: string; readonly loadId: string } } {
     const upMm = driven.levelMm();
     if (upMm === null) {
       const load = this.overForks({ driven, near, ...move }, () => true);
@@ -220,10 +220,14 @@ export class WalkLoads {
       return load === null ? { share: 1 } : { share: 0, then: () => { this.note = this.refusal(load, driven, "unread", null); } };
     }
     const { loadId, share, place, refused, coveredBy } = met;
+    const bodyId = driven.drive.forks?.body;
+    const forkContact = bodyId && forks.reads(loadId) && forks.vouches({ ...move, pose: driven.state, upMm, loads: this.places }, loadId)
+      ? { bodyId, loadId } : undefined;
     const rig = this.host.rig(loadId);
     const covered = place && rig ? this.coveredBy(rig, loadId, near, people) : null;
     return {
       share,
+      ...(forkContact ? { forkContact } : {}),
       then: () => {
         if (!refused && place && covered === null && !rig?.show(this.host.root)) this.note = `${this.host.nameOf(loadId)} isn't drawn in a way that can move`;
         else if (refused || covered !== null || !place || !rig) this.note = this.refusal(loadId, driven, refused ?? "covered", covered ?? coveredBy);

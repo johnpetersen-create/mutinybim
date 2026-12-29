@@ -1005,6 +1005,8 @@ export function hostSupport(model: ModelState, part: PartInstance, host: PartHos
 }
 
 export function hostName(model: ModelState, host: PartHost): string {
+  const units = unitSystemOf(model);
+  const along = (mm: number) => `${units === "metric" ? lengthText(mm, units) : `${Math.round((mm / 304.8) * 100) / 100} ft`} along`;
   if (host.kind === "linked_wall_face") return `linked wall ${host.globalId}`;
   if (host.kind === "linked") return `${host.name} (linked)`;
   if (host.kind === "point_component") {
@@ -1017,14 +1019,12 @@ export function hostName(model: ModelState, host: PartHost): string {
   }
   if (host.kind === "wall_face") {
     const wall = model.elements[host.elementId];
-    const station = `${Math.round((host.stationMm / 304.8) * 100) / 100} ft along`;
     const face = host.side === 1 ? "left face" : "right face";
-    return wall?.kind === "wall" ? `wall ${wall.id} ${face}, ${station}` : `wall ${host.elementId} (deleted)`;
+    return wall?.kind === "wall" ? `wall ${wall.id} ${face}, ${along(host.stationMm)}` : `wall ${host.elementId} (deleted)`;
   }
   if (host.kind === "element") {
     const el = model.elements[host.elementId];
-    const station = `${Math.round((host.stationMm / 304.8) * 100) / 100} ft along it`;
-    return el ? `${el.kind.replace(/_/g, " ")} ${el.id}, ${station}` : `${host.elementId} (deleted)`;
+    return el ? `${el.kind.replace(/_/g, " ")} ${el.id}, ${along(host.stationMm)} it` : `${host.elementId} (deleted)`;
   }
   const slab = model.elements[host.elementId];
   if (!slab) return `slab or roof ${host.elementId} (deleted)`;

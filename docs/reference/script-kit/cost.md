@@ -314,7 +314,7 @@ export default defineScript({
       visibility: { kind: "party_only" as const },
       rates: () => [
         {
-          classification: { system: "firm:csi_2018", code: "26 25 00", label: "Busway" },
+          classification: { system: "firm:csi_2018", code: "26 25 00" },
           unitRate: { minor: 28500, currency: "USD" },
           breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
           measure: "qto.length",
@@ -363,7 +363,7 @@ export default defineScript({
       visibility: { kind: "party_only" as const },
       rates: () => [
         {
-          classification: { system: "firm:csi_2018", code: "26 25 00", label: "Busway" },
+          classification: { system: "firm:csi_2018", code: "26 25 00" },
           unitRate: { minor: 28500, currency: "USD" },
           breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
           measure: "qto.length",
@@ -411,7 +411,7 @@ export default defineScript({
       visibility: { kind: "party_only" as const },
       rates: () => [
         {
-          classification: { system: "firm:csi_2018", code: "26 25 00", label: "Busway" },
+          classification: { system: "firm:csi_2018", code: "26 25 00" },
           unitRate: { minor: 28500, currency: "USD" },
           breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
           measure: "qto.length",
@@ -791,7 +791,7 @@ export default defineScript({
       visibility: { kind: "party_only" as const },
       rates: () => [
         {
-          classification: { system: "firm:csi_2018", code: "26 25 00", label: "Busway" },
+          classification: { system: "firm:csi_2018", code: "26 25 00" },
           unitRate: { minor: 28500, currency: "USD" },
           breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
           measure: "qto.length",
@@ -850,7 +850,7 @@ export default defineScript({
 
 ## cost.price
 
-Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns). Rates can target either `classification` codes OR native model selectors (`classId`, `groupKey`, `typeId`) with optional specificity filters (`sizeGroup`, `systemId`, `systemKind`, `stageId`, `typeId`). Reports `breakdownGaps` whenever a priced rate's breakdown does not sum to its `unitRate` within one minor unit (pricing still uses `unitRate`), and reports `coverage.status: "unpriced"` when measured takeoff groups exist but none match the book. Measured objects with no code in a system the book rates are named in `unpriced` (rooms and spaces are left out when the book has only code rates). Prices work, not what is already there: every phase after Existing at normal rates, and demolished elements at rates marked `work: "demolition"` (named in `noRate` when the book has none, never $0). Existing elements that stay are listed in `existing`, and `phaseId` prices one phase alone. Nothing is ever written to the model.
+Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns). Rates can target either `classification` codes OR native model selectors (`classId`, `groupKey`, `typeId`) with optional specificity filters (`sizeGroup`, `systemId`, `systemKind`, `stageId`, `typeId`). Reports `breakdownGaps` whenever a priced rate's breakdown does not sum to its `unitRate` within one minor unit (pricing still uses `unitRate`), and reports `coverage.status: "unpriced"` when measured takeoff groups exist but none match the book. Measured objects with no code in a system the book rates are named in `unpriced` (rooms and spaces are left out when the book has only code rates). An object with a cost code, or with a class the book rates, that the takeoff has no quantity for (a pipe fitting, or one whose measuring failed) is named in `unpriced` with `unmeasured` and its `elementIds`, so coverage is never complete without it. Prices work, not what is already there: every phase after Existing at normal rates, and demolished elements at rates marked `work: "demolition"` (named in `noRate` when the book has none, never $0). Existing elements that stay are listed in `existing`, and `phaseId` prices one phase alone. Nothing is ever written to the model.
 
 ```ts
 price(ctx: ScriptContext, sourceId: string, reader: ReaderParty, options?: PriceTakeoffOptions): PricedTakeoff
@@ -878,7 +878,7 @@ export default defineScript({
       visibility: { kind: "party_only" as const },
       rates: () => [
         {
-          classification: { system: "firm:csi_2018", code: "26 25 00", label: "Busway" },
+          classification: { system: "firm:csi_2018", code: "26 25 00" },
           unitRate: { minor: 28500, currency: "USD" },
           breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
           measure: "qto.length",
@@ -897,13 +897,13 @@ export default defineScript({
 
 ## cost.priceDelta
 
-Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory. A line the book has no general rate for is listed in noRate, never priced at $0; coverage.status says complete, partial or unpriced. Lines that carry alsoMeasured (every measure, with explain) and are rated only by a measure that didn't change are listed in unchanged. Mark a line work: "demolition" for something to take out: it takes the book's rates marked work: "demolition", or is named in noRate, and never the new-work rate. A line marked work: "existing" (there before the job, and stays) is listed in existing with no price. The change order itself carries quantities only. Supply classification separately from size; without it, only the full group and measure can match.
+Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory. A line the book has no general rate for is listed in noRate, never priced at $0; coverage.status says complete, partial or unpriced. Lines that carry alsoMeasured (every measure, with explain) and are rated only by a measure that didn't change are listed in unchanged. A rate limited to a type, stage, system or size prices a line that carries `parts` (the lines of cost.quantityChange and cost.versionDelta do): the share of its change in each, matched as cost.price matches it. A line without parts can't say, so it stays in noRate. Mark a line work: "demolition" for something to take out: it takes the book's rates marked work: "demolition", or is named in noRate, and never the new-work rate. A line marked work: "existing" (there before the job, and stays) is listed in existing with no price. The change order itself carries quantities only. Supply classification separately from size; without it, only the full group and measure can match.
 
 ```ts
 priceDelta(ctx: ScriptContext, deltas: readonly QuantityDelta[], sourceId: string, reader: ReaderParty, options?: PriceTakeoffOptions): PricedDelta
 ```
 
-Topics: cost, change order, delta, quantity delta, price book, no price, 5d, classification, size, demolition, demolition rate, renovation
+Topics: cost, change order, delta, quantity delta, price book, no price, 5d, classification, size, typeId, systemKind, stageId, demolition, demolition rate, renovation
 
 <details><summary>Example script</summary>
 
@@ -925,7 +925,7 @@ export default defineScript({
       visibility: { kind: "party_only" as const },
       rates: () => [
         {
-          classification: { system: "firm:csi_2018", code: "26 25 00", label: "Busway" },
+          classification: { system: "firm:csi_2018", code: "26 25 00" },
           unitRate: { minor: 28500, currency: "USD" },
           breakdown: { material: { minor: 18500, currency: "USD" }, labor: { hoursPerUnit: 0.45, ratePerHour: { minor: 11500, currency: "USD" }, crew: "Elec-2" } },
           measure: "qto.length",

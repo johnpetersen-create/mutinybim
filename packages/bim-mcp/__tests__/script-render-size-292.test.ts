@@ -46,6 +46,18 @@ describe("script picture size", () => {
     expect(sheet.dpi).toBeLessThan(150);
   });
 
+  it("honors portrait pixel ceilings even when width rounds up before rasterization", async () => {
+    // Fitting this at rounded width 3 instead of height 260 would give 300 px.
+    const narrow = { min: { x: 30, y: 20 }, max: { x: 34, y: 420 } };
+    expect(await draw({ maxPx: 260 }, narrow)).toMatchObject({ h: 260, sizedBy: "max_px" });
+    expect(await draw({ longEdgePx: 800, maxPx: 260 }, narrow)).toMatchObject({ h: 260, sizedBy: "max_px" });
+    // The old width-first path also overshoots the 2400 px hard ceiling at 27 × 90.
+    const tall = { min: { x: 30, y: 20 }, max: { x: 35, y: 470 } };
+    expect(await draw({ dpi: 400, maxPx: 2400 }, tall)).toMatchObject({ h: 2400, sizedBy: "max_px" });
+    const slim = { min: { x: 30, y: 20 }, max: { x: 33, y: 520 } };
+    expect(await draw({}, slim)).toMatchObject({ h: 1800, sizedBy: "max_px" });
+  });
+
   it("longEdgePx sets the longest side, wide or tall, and keeps the region's shape", async () => {
     // 800 px / 2.362 in = 338.7 dpi.
     expect(await draw({ longEdgePx: 800 })).toEqual({ w: 800, h: 400, dpi: 339, sizedBy: "long_edge_px" });

@@ -132,6 +132,13 @@ export function writerReads(feature: string): boolean {
   return activeWriter(feature);
 }
 
+/** Standalone command evaluation has no wire peer. In a session the command
+ * writer is the authority for omitted options that changed interpretation.
+ * Stored record upgrades still require every peer to support the shape. */
+export function commandWriterReads(feature: string): boolean {
+  return activeWriter === UNGATED_ONLY || writerReads(feature);
+}
+
 /**
  * Decide `fn` with no upgrades at all. Undo restores the stored records
  * exactly, so the record it puts back is not upgraded again; the next edit

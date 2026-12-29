@@ -57,7 +57,7 @@ const happening = z.object({
  * The entries there are, by what comes before the first colon:
  * the game is over; an objective (opened, done or -1, late, seconds stayed); a
  * counter, or one person's; an item (who has it, or where it stands and how
- * far it was raised), for one that leans, which way and how steeply, and for
+ * far it was raised), a promised return pass (from, to and when), for one that leans, which way and how steeply, and for
  * one of several in someone's hands, how many they took before it; someone's seat (an NPC's or not, and the watched places
  * they are in); seats given out in a role; an NPC on its way (when and where
  * from, where to and when there) or standing (when, where, which way); how far
@@ -73,6 +73,7 @@ export const WALK_STATE_ENTRIES = {
   objective: z.tuple([seconds, z.number().min(-1).max(WALK_GAME_MAX_SECONDS), flag, seconds]),
   counter: z.number().min(-1e9).max(1e9),
   item: z.union([who, z.tuple([whole, whole, whole, whole])]),
+  reply: z.tuple([who, who, z.number().min(0).max(WALK_GAME_MAX_SECONDS + 4)]),
   leans: z.tuple([z.number().min(-720).max(720), z.number().min(0).max(90)]),
   nth: z.number().int().min(1).max(31),
   seat: z.tuple([flag]).rest(who),
@@ -236,6 +237,7 @@ export function walkStateSize(game: WalkGame): WalkStateSize {
   count("counters everybody shares", "counter", counters(false), amount);
   count("counters and scores each person has (`each`, `scoreEach`)", "counter", counters(true), amount, seats);
   count("items", "item", (game.items ?? []).map((i) => i.part), [far, far, far, far]);
+  count("items", "reply", (game.items ?? []).filter((i) => i.toss?.handling?.replySeconds).map((i) => i.part), [longest(seats), longest(seats), at]);
   count("items", "leans", (game.items ?? []).map((i) => i.part), [-179.9, 75.5]);
   if (game.carries) count("items", "nth", (game.items ?? []).map((i) => i.part), 31);
   count("people and NPCs", "seat", seats, [1, ...places.slice(0, 4)]);

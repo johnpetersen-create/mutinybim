@@ -20,8 +20,8 @@ import type { CalcSheetEvaluation, CalcSheetSpec, GoverningCell } from "./types"
 
 export const CALC_GOVERNING_WORDS = "governing cell";
 
-function num(v: number | null | undefined): string {
-  return v === null || v === undefined ? "—" : v.toLocaleString("en-US", { maximumFractionDigits: 3 });
+function num(v: number | null | undefined, maximumFractionDigits = 3): string {
+  return v === null || v === undefined ? "—" : v.toLocaleString("en-US", { maximumFractionDigits });
 }
 
 function unitText(u: string): string {
@@ -36,10 +36,10 @@ function governingText(g: GoverningCell): string {
 export function renderCalcSheet(spec: CalcSheetSpec, ev: CalcSheetEvaluation, opts: { readonly withTitle?: boolean } = {}): RenderedBlock {
   // A block placed on a sheet draws its own title (bold) above the text, so it asks for none here.
   const lines: string[] = [...(opts.withTitle === false ? [] : [spec.title.toUpperCase()]), ["Line", "Value", "Unit", "How"].join(BLOCK_TABLE_SEPARATOR)];
-  const row = (label: string, key: string, unit: string, how: string) => lines.push([label, num(ev.values[key]), unitText(unit), how].join(BLOCK_TABLE_SEPARATOR));
+  const row = (label: string, key: string, unit: string, how: string, digits?: number) => lines.push([label, num(ev.values[key], digits), unitText(unit), how].join(BLOCK_TABLE_SEPARATOR));
   for (const i of spec.inputs) {
     const fallbackHow = i.bind.from === "typed" ? "typed" : i.bind.from === "field" ? "from the model" : "from another sheet";
-    row(i.label, i.key, i.unit, i.basis?.trim() || fallbackHow);
+    row(i.label, i.key, i.unit, i.basis?.trim() || fallbackHow, i.maximumFractionDigits);
   }
   const byLookup = new Map(ev.governing.map((g) => [g.lookup, g] as const));
   for (const l of spec.lookups) {

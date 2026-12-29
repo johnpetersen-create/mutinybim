@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   asElementId,
+  isLiveElement,
   paramNamed,
   paramValue,
   parameterUnitForKind,
@@ -332,7 +333,7 @@ export function resolveAirTerminalFlow(elements: Elements, elementId: string): A
   if ("deleted" in el && el.deleted === true) return excluded(el.id, "deleted", `Element ${el.id} was deleted.`);
   if (el.kind === "part") {
     const type = elements[el.typeId];
-    if (type?.kind !== "part_type") {
+    if (type?.kind !== "part_type" || !isLiveElement(type)) {
       return result(el.id, "part", [issue("missing_part_type", `Restore part type "${el.typeId}" for ${el.id}.`)]);
     }
     const def = type.definition;

@@ -34,8 +34,8 @@ function liesInRound(hole: Outline, circle: Outline): boolean {
  * `only` reads just these bodies, by id and by the same rules, whatever the others are made of. It says nothing about
  * the others: use it for those bodies, never for what the part as a whole meets.
  */
-export function moveHeldPieces(m: ModelState, part: PartInstance, def: PartTypeDefinition, only?: ReadonlySet<string>): readonly HeldPiece[] | null {
-  const model = savedMechanism(m, part, def);
+export function moveHeldPieces(m: ModelState, part: PartInstance, def: PartTypeDefinition, only?: ReadonlySet<string>, includeFixed = false): readonly HeldPiece[] | null {
+  const model = savedMechanism(m, part, def, includeFixed);
   if (!model) return null;
   const mine = only && new Set(model.bodies.flatMap(b => (only.has(b.id) ? b.features : [])));
   const bodyNames = new Map(model.bodies.flatMap(b => b.features.map(id => [id, b.name] as const)));

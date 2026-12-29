@@ -52,7 +52,7 @@ function metersPerTile(geometry: THREE.BufferGeometry, matrix = new THREE.Matrix
 }
 
 /** The real authored draw of `count` 12 × 9 m floors in one place, without a WebGL context. More than 4,000 are drawn together. */
-function floor(visualStyle: "realistic" | "shaded", count: number, finish?: MaterialDef): number {
+function floor(visualStyle: "realistic" | "shaded", count: number, finish?: MaterialDef, toggle = false): number {
   const m = twoLevels("floor");
   m.ok({
     type: "create_element", elementId: "floor", kind: "slab", levelId: "L1", size: { thicknessMm: 200 }, values: { "material.id": "architecture.terrazzo" },
@@ -62,7 +62,7 @@ function floor(visualStyle: "realistic" | "shaded", count: number, finish?: Mate
   const nativeRoot = new THREE.Group();
   const noop = () => undefined;
   Object.assign(view, {
-    options: {}, nativeRoot, materials: new Map(), authoredDraw: 0, selectedRoot: new THREE.Group(), groupRoot: new THREE.Group(), travelGhostRoot: new THREE.Group(), mode: "3d", visualStyle,
+    options: {}, nativeRoot, walkUvs: new WeakMap(), materials: new Map(), authoredDraw: 0, selectedRoot: new THREE.Group(), groupRoot: new THREE.Group(), travelGhostRoot: new THREE.Group(), mode: "3d", visualStyle,
     nativeEntries: [], nativeEntriesByElement: new Map(), piecesByElement: new Map(), keptDraws: new KeptDraws(), solidsById: new Map(),
     palette: new ViewerPalette(), referencePickRoot: new THREE.Group(), elevations: DEFAULT_ELEVATIONS, hiddenGroups: new Set(), hiddenElements: new Set(), fragments: { update: noop },
     markPlanFootprintsStale: noop, drawHighlight: noop, drawPlanSymbols: noop, drawCadUnderlays: noop, invalidateShadows: noop, refreshOrbitFallback: noop,
@@ -73,9 +73,27 @@ function floor(visualStyle: "realistic" | "shaded", count: number, finish?: Mate
   view.setAuthored({ ...m.head, elements });
   const [drawn] = nativeRoot.children;
   expect(drawn instanceof SolidBatch).toBe(count > 4000);
-  if (drawn instanceof SolidBatch) return metersPerTile(drawn.geometry, drawn.getMatrixAt(0, new THREE.Matrix4()));
-  return metersPerTile((drawn as THREE.Mesh).geometry);
+  const geometry = (drawn as THREE.Mesh).geometry;
+  const scale = () => metersPerTile(geometry, drawn instanceof SolidBatch ? drawn.getMatrixAt(0, new THREE.Matrix4()) : undefined);
+  const original = scale();
+  if (toggle) {
+    const uv = geometry.getAttribute("uv");
+    for (let i = 0; i < 2; i++) {
+      Object.assign(view, { drawsWalk: true, visualStyle: "realistic" });
+      view["drawForWalk"]();
+      expect(scale()).toBeCloseTo(1.5, 2);
+      Object.assign(view, { drawsWalk: false, visualStyle: "shaded" });
+      view["drawForWalk"]();
+      expect(scale()).toBe(original);
+      expect(geometry.getAttribute("uv")).toBe(uv);
+    }
+  }
+  return original;
 }
+
+it.each([1, 4001])("keeps both tile scales on repeated Walk switches without replacing the UV buffer: %s floors", count => {
+  expect(floor("shaded", count, undefined, true)).toBeGreaterThan(10);
+});
 
 it.each([1, 4000, 4001])("has a Realistic floor's finish at its real size, and leaves the Shaded one as it was: %s of them", (count) => {
   expect(floor("realistic", count)).toBeCloseTo(1.5, 2);

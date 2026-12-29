@@ -60,7 +60,7 @@ export function showcaseIfcChosenSheet(): Command[] {
           display: { textSizeMm: 1.6, emptyText: "—" },
           footerNotes: [
             "A door, window or opening goes with the wall it is cut in, and a wall with everything cut in it. Refused in words, with nothing written: a wall without what is cut in it, an id of another kind, a copy inside a repeated group, a planned part, a piece with no valid level, or a piece the writer couldn't write.",
-            "A whole-model IFC export is unchanged.",
+            "For a separate interior sample, set interiors_only and write_files in campus-ifc. The stair room rm-stair-1 exports as IfcSpace and the studio ceiling clg-l1-studio as IfcCovering.",
           ],
         },
       },

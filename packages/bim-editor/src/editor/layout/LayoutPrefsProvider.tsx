@@ -32,6 +32,9 @@ interface LayoutPrefsValue {
   /** Full (every tab and panel) or Focused (`focused-layout.ts`). Saved with the rest of the layout. */
   readonly layout: EditorLayout
   setLayout(layout: EditorLayout): void
+  /** Whether the person dismissed the "under More tabs" hint (`MoreTabsHint`). Saved with the layout; shown once, not once per tab. */
+  readonly moreTabsHintSeen: boolean
+  dismissMoreTabsHint(): void
   retryLoad(): void
 }
 
@@ -42,6 +45,8 @@ interface LayoutPrefsValue {
  */
 export const WORKSPACE_SURFACE = 'workspace'
 export const FOCUSED_LAYOUT_KEY = 'focused'
+/** The `workspace` surface's entry that is true once the person dismissed the More tabs hint. */
+export const MORE_TABS_HINT_KEY = 'more-tabs-hint-seen'
 
 const LayoutPrefsContext = createContext<LayoutPrefsValue | null>(null)
 
@@ -185,6 +190,8 @@ export function LayoutPrefsProviderFrom({ port, children }: { port: EditorDataHo
       setWidth: (surface, px) => update(surface, (prev) => ({ ...prev, widthPx: clampLayoutWidth(px) })),
       layout: surfaces[WORKSPACE_SURFACE]?.collapsed[FOCUSED_LAYOUT_KEY] === true ? 'focused' : 'full',
       setLayout: (layout) => update(WORKSPACE_SURFACE, (prev) => ({ ...prev, collapsed: { ...prev.collapsed, [FOCUSED_LAYOUT_KEY]: layout === 'focused' } })),
+      moreTabsHintSeen: surfaces[WORKSPACE_SURFACE]?.collapsed[MORE_TABS_HINT_KEY] === true,
+      dismissMoreTabsHint: () => update(WORKSPACE_SURFACE, (prev) => ({ ...prev, collapsed: { ...prev.collapsed, [MORE_TABS_HINT_KEY]: true } })),
       retryLoad: () => {
         setStatus('loading')
         setLoadAttempt((n) => n + 1)
@@ -209,6 +216,8 @@ const NO_PREFS: LayoutPrefsValue = {
   setWidth: () => undefined,
   layout: 'full',
   setLayout: () => undefined,
+  moreTabsHintSeen: false,
+  dismissMoreTabsHint: () => undefined,
   retryLoad: () => undefined,
 }
 

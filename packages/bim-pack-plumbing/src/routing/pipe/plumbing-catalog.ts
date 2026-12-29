@@ -41,3 +41,18 @@ export function savedPlumbingSettings(elements: Readonly<Record<string, BimEleme
 export function projectPlumbingSettings(elements: Readonly<Record<string, BimElement>> | PipeSlopeRead): PlumbingSettingsEntry {
   return savedPlumbingSettings(elements) ?? DEFAULT_PLUMBING_SETTINGS_ENTRY;
 }
+
+/** Settings to change: absent keeps the saved value, null removes it. */
+export type PlumbingSettingsPatch = {
+  readonly [K in Exclude<keyof PlumbingSettingsEntry, "type" | "name" | "sizingMode">]?: PlumbingSettingsEntry[K] | null;
+} & { readonly sizingMode?: PlumbingSettingsEntry["sizingMode"] };
+
+/**
+ * The project's plumbing settings with `patch` applied. Saving replaces the whole record, so this starts from
+ * the current one. Listing the fields to keep would lose each one added later.
+ */
+export function patchPlumbingSettings(current: PlumbingSettingsEntry, patch: PlumbingSettingsPatch): PlumbingSettingsEntry {
+  const changes = Object.entries(patch).filter(([, value]) => value !== undefined);
+  const next = { ...current, ...Object.fromEntries(changes) };
+  return Object.fromEntries(Object.entries(next).filter(([, value]) => value !== null)) as PlumbingSettingsEntry;
+}

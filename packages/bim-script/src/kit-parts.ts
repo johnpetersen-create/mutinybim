@@ -141,7 +141,7 @@ import {
 import { ScriptRunError, type ScriptContext } from "./context";
 import { firstIssue, materialFields, MATERIAL_SPEC_OPTIONS, type MaterialSpec } from "./kit-material-spec";
 import { previewParameterDefinitions } from "./kit-part-parameter-review";
-import { partConnectorAt, partConnectorFit, partHostingRead, partPlacement } from "./kit-part-reads";
+import { partConnectorAt, partConnectorFit, partHostingRead, partPlacement, partSolids } from "./kit-part-reads";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { refuseExtraUnit } from "./length-option";
 import { onWorking, onWorkingIfAny, sliceOf } from "./working";
@@ -150,7 +150,7 @@ import { readSkinFiles, skinFileRead } from "./skin-file-read";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 
 export type { PartParameterReview, PartParameterReviewRow, PartParameterReviewSpec, PartParameterSide } from "./kit-part-parameter-review";
-export type { ConnectorFitInput, ConnectorFitRead, ConnectorOnPart, ConnectorPoseRead, PartConnectorRead, PartHostingRead, PartPlacementRead, PlanPointRead } from "./kit-part-reads";
+export type { ConnectorFitInput, ConnectorFitRead, ConnectorOnPart, ConnectorPoseRead, PartConnectorRead, PartHostingRead, PartPlacementRead, PartSolidOverlapRead, PartSolidRead, PartSolidsRead, PartSolidThicknessTotalRead, PlanPointRead } from "./kit-part-reads";
 
 /**
  * `parts`: the kit's part helpers. A script builds one size of a part and
@@ -664,7 +664,7 @@ function unitAxis(vector: ConnectorAxis, field: string): ConnectorAxis {
   const [x, y, z] = vector;
   const length = Math.hypot(x, y, z);
   if (!(length > 0 && Number.isFinite(length))) throw new PartBuildError(`${field} needs a nonzero direction.`);
-  return [x / length, y / length, z / length];
+  return [x / length + 0, y / length + 0, z / length + 0];
 }
 
 /** Match the usual face conventions and keep oblique openings level unless
@@ -1371,6 +1371,14 @@ export interface PartGripSpec {
 
 /** What a person can do with a part while walking (`PartBuilder.interaction`). */
 export interface PartInteractionSpec {
+  /** Draw running water while this numeric control is positive. Part-local XYZ. */
+  readonly waterJet?: {
+    readonly param: string;
+    readonly from: readonly [Length, Length, Length];
+    readonly to: readonly [Length, Length, Length];
+    readonly diameter: Length;
+    readonly flightSeconds: number;
+  };
   readonly id: string;
   /** What the person uses, as the prompt names it: "Panel door". */
   readonly name: string;
@@ -1649,12 +1657,18 @@ export class PartBuilder {
    * positions can be used between them without this; `still` stops that.
    */
   interaction(spec: PartInteractionSpec): this {
-    const { bounce, clear, grip, ...stored } = spec;
+    const { bounce, clear, grip, waterJet, ...stored } = spec;
+    const outlet = ([x, y, z]: readonly [Length, Length, Length]): [number, number, number] =>
+      [fixed(x, "water x"), fixed(y, "water y"), fixed(z, "water z")];
+    const water = waterJet && {
+      param: waterJet.param, fromMm: outlet(waterJet.from), toMm: outlet(waterJet.to),
+      diameterMm: fixed(waterJet.diameter, "water diameter"), flightSeconds: waterJet.flightSeconds,
+    };
     const clearMm = clear === undefined ? undefined : mm(clear, "Clear distance");
     if (clearMm !== undefined && typeof clearMm !== "number") throw new PartBuildError("A clear distance is a fixed length, not a parameter.");
     const bounceMm = bounce === undefined ? undefined : mm(bounce, "Bounce");
     if (bounceMm !== undefined && typeof bounceMm !== "number") throw new PartBuildError("A bounce is a fixed height, not a parameter.");
-    (this.interactions ??= []).push({ ...stored, ...(bounceMm !== undefined ? { bounceMm } : {}), ...(clearMm !== undefined ? { clearMm } : {}), ...(grip ? { grip: gripOf(grip) } : {}) });
+    (this.interactions ??= []).push({ ...stored, ...(water ? { waterJet: water } : {}), ...(bounceMm !== undefined ? { bounceMm } : {}), ...(clearMm !== undefined ? { clearMm } : {}), ...(grip ? { grip: gripOf(grip) } : {}) });
     return this;
   }
 
@@ -3387,6 +3401,8 @@ export const parts = {
   connectorFit: partConnectorFit,
   /** Where a placed part stands: insertion point, `base` height above its level, level elevation and rotation. */
   placement: partPlacement,
+  /** Exact local-frame rectangular join solid dimensions, overlap check and thickness-grouped area totals derived from resolved geometry. */
+  solids: partSolids,
   hosting: partHostingRead,
   /** Start one size of a part: `parts.part("Plenum", { type: "24x12", category: "duct_accessory" })`. */
   part: (name: string, start: PartStart): PartBuilder => new PartBuilder(name, start),

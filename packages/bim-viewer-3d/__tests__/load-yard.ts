@@ -5,7 +5,7 @@
 import * as THREE from "three";
 import { asElementId, DEFAULT_SETTINGS, elementsOfKind, executeCommand, partDefinition, setPartMeshProvider, withUpgradePolicy, type Command, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { MeshCache } from "@permitzip/bim-geometry";
-import { openDrive } from "@permitzip/bim-moves";
+import { openDrive, openJoints } from "@permitzip/bim-moves";
 import { showcaseDrivablePartsSheet } from "../../bim-first-party/src/seed/showcase-drivable-parts";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { GameWalkController } from "../src/game-walk";
@@ -75,7 +75,7 @@ export interface Drawing extends Pick<WalkPlayHost, "hide" | "partIdOf"> {
   drawnNear(x: number, z: number, reach: number): Iterable<string>;
 }
 /** The forklift at the origin facing +y with someone in it, and things placed round it. */
-export function yard(things: Record<string, Thing>, { truck = typeIn("TRUCK-1"), guarded = true, ride = true, floorHalf = 40, slopeDeg = 0, among = false, drawnBy }: { /** What is driven instead of TRUCK-1. */ truck?: PartTypeDefinition; guarded?: boolean; ride?: boolean; floorHalf?: number; slopeDeg?: number; /** Others go on, each with a keyboard of their own. */ among?: boolean; drawnBy?: (walk: GameWalkController) => Drawing } = {}) {
+export function yard(things: Record<string, Thing>, { truck = typeIn("TRUCK-1"), guarded = true, jointGuarded = false, ride = true, floorHalf = 40, slopeDeg = 0, among = false, drawnBy }: { /** What is driven instead of TRUCK-1. */ truck?: PartTypeDefinition; guarded?: boolean; jointGuarded?: boolean; ride?: boolean; floorHalf?: number; slopeDeg?: number; /** Others go on, each with a keyboard of their own. */ among?: boolean; drawnBy?: (walk: GameWalkController) => Drawing } = {}) {
   if (!among) stopAll();
   const keyboard = new EventTarget();
   const focus = () => Object.defineProperty(globalThis, "window", { value: keyboard, configurable: true });
@@ -101,8 +101,10 @@ export function yard(things: Record<string, Thing>, { truck = typeIn("TRUCK-1"),
   draw();
   let checked: { model: ModelState; id: string; check: ReturnType<typeof openDrive> } | null = null;
   let asked = 0;
+  let joints = openJoints(model);
   const people: { id: string; feet: THREE.Vector3 }[] = [];
-  const guard: Pick<WalkPlayHost, "driveCheck" | "drawnNear" | "nameOf"> = {
+  const guard: Pick<WalkPlayHost, "driveCheck" | "drawnNear" | "nameOf" | "jointCheck"> = {
+    ...(jointGuarded ? { jointCheck: () => joints } : {}),
     driveCheck: (id) => { asked++; if (checked?.model !== model || checked.id !== id) checked = { model, id, check: openDrive(model, id) }; return checked.check; },
     drawnNear: drawing?.drawnNear ?? (() => still.children.filter((o) => o.visible).map((o) => String(o.userData.elementId))),
     nameOf: (id) => { const e = model.elements[asElementId(id)]; return e?.kind === "part" ? e.mark : id; },
@@ -142,6 +144,12 @@ export function yard(things: Record<string, Thing>, { truck = typeIn("TRUCK-1"),
     if (!play.driving()) throw new Error("someone should be driving");
     tick(0.6);
   }
+  const tickFrame = (seconds: number, ...keys: Key[]) => {
+    focus();
+    for (const key of keys) press("keydown", key);
+    walk.step(seconds); play.step(seconds, walk, camera);
+    for (const key of keys) press("keyup", key);
+  };
   const pose = () => play.said()?.drive?.pose ?? { xMm: NaN, yMm: NaN, headingDeg: NaN };
   /** The box round a part as it is drawn now, millimetres: along, up and ahead (the building's x, z and y). */
   const drawn = (id: string) => {
@@ -163,14 +171,14 @@ export function yard(things: Record<string, Thing>, { truck = typeIn("TRUCK-1"),
     tick(0.6, "Space");
   };
   return {
-    play, walk, camera, tick, to, pose, drawn, people, asks: () => asked, model: () => model,
+    play, walk, camera, tick, tickFrame, to, pose, drawn, people, asks: () => asked, model: () => model,
     says: () => play.current()?.text ?? null, name: () => play.current()?.name ?? "",
     change: (id: string, to: { x?: number; y?: number } | null) => {
       const part = model.elements[asElementId(id)];
       if (part?.kind !== "part") throw new Error(`${id} should be a part`);
       const { [id]: _, ...rest } = model.elements as Record<string, typeof part>;
       model = { ...model, elements: (to ? { ...rest, [id]: { ...part, position: { ...part.position, ...to } } } : rest) as ModelState["elements"] };
-      draw(); walk.invalidateColliders(); play.redraw(walk);
+      joints = openJoints(model); draw(); walk.invalidateColliders(); play.redraw(walk);
     },
     use: () => { focus(); return play.use(walk, camera); },
     leave: () => { play.stop(); walk.stop(); },

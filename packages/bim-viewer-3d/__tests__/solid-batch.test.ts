@@ -369,3 +369,22 @@ describe("a piece that is drawn in another way for a while", () => {
     expect(drawn(batch, all).ids).not.toContain("p0");
   });
 });
+
+it("indexes a distant square on approach and sees a moved piece on the next walk", () => {
+  const batch = batchOf(row(200));
+  batch.position.z = 100;
+  const index = new ColliderSpatialIndex();
+  const reads = jest.spyOn(batch, "worldOf");
+  index.rebuild([batch]);
+  expect(index.size()).toBe(200);
+  expect(index.query(0, 0, 1)).toHaveLength(0);
+  expect(reads).not.toHaveBeenCalled();
+  expect(index.query(0, 100, 1)).toHaveLength(1);
+  expect(reads).toHaveBeenCalled();
+  expect(index.size()).toBe(200);
+  batch.setMatrixAt(0, new THREE.Matrix4().makeTranslation(-batch.position.x, 0.5, -100));
+  index.rebuild([batch]);
+  const [moved] = index.query(0, 0, 1);
+  expect(moved && colliderSource(moved).piece).toBe(0);
+  expect(index.query(0, 100, 1)).toHaveLength(0);
+});

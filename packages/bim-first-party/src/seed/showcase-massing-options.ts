@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { insetPlanOutline, type Command, type ModelState } from "@permitzip/bim-kernel";
-import { MASSING_FIT_SHEET_ID, SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM, evaluateMassingFit, massingFitSheetOptions, type MassingFitInput } from "@permitzip/bim-pack-civil";
+import { MASSING_COMPARE_SHEET_ID, MASSING_FIT_SHEET_ID, SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM, evaluateMassingComparison, evaluateMassingFit, massingCompareSheetOptions, massingFitSheetOptions, type MassingCompareInput, type MassingFitInput } from "@permitzip/bim-pack-civil";
 
 /**
  * C-121: three massing options on one lot, each a stack of ordinary slabs in a
@@ -133,4 +133,51 @@ export function showcaseMassingOptionsSheet(model: ModelState): readonly Command
   });
   commands.push(note("replay", 45, 560, 760, 3.2, "Made-up zoning figures for the Showcase. Run the massing-bar, massing-l and massing-podium-tower examples to write the same options from a script, each on its own branch."));
   return commands;
+}
+
+/** C-138: the same three options in one live table (`civil.massing_compare`). */
+export const MASSING_COMPARE_SHEET = "sheet-c138";
+
+/** The comparison every row is worked from: the three options, the same controls and target as C-121. */
+export function massingCompareInput(): MassingCompareInput {
+  const { parcelId, display, controls, targetGrossMm2 } = massingFitInput(MASSING_OPTIONS[0]);
+  return { parcelId, groupIds: [...MASSING_OPTIONS], display, ...(controls !== undefined ? { controls } : {}), ...(targetGrossMm2 !== undefined ? { targetGrossMm2 } : {}) };
+}
+
+/** The sheet: one live table comparing the three C-121 options, read again from their slabs every time it draws. */
+export function showcaseMassingComparisonSheet(model: ModelState): readonly Command[] {
+  const cmp = evaluateMassingComparison(model, massingCompareInput(), { complete: true, holdsAll: () => true });
+  if ("refused" in cmp) throw new Error(`Showcase C-138: ${cmp.refused}`);
+  for (const row of cmp.rows) {
+    const id = row.groupId as (typeof MASSING_OPTIONS)[number];
+    if (row.envelope !== EXPECTED[id]) throw new Error(`Showcase C-138 ${id}: expected ${EXPECTED[id]}, read ${row.envelope}.`);
+  }
+  const sheetId = MASSING_COMPARE_SHEET;
+  const note = (id: string, x: number, y: number, width: number, size: number, text: string, bold = false): Command => ({
+    type: "create_text_note", itemId: "c138-" + id, ownerId: sheetId, at: { x, y }, width, textSize: size, paragraphs: [{ runs: [{ text, bold }] }],
+  });
+  return [
+    { type: "create_sheet", sheetId, number: "C-138", name: "MASSING OPTIONS COMPARED", discipline: "civil", group: "Civil", sortOrder: 138 },
+    note("title", 45, 42, 760, 6, "LOT M-1   /   The three massing options of C-121, side by side", true),
+    note("scope", 45, 60, 760, 3.2, "One live table, one row per option, read again from each option's slabs every time the sheet draws or prints (civil.compareMassing in a script). Every row is that option's own massing fit against the same lot, setback zone and controls: gross floor area, storeys, height, lot coverage, pass or fail, and the breach furthest over its limit. Units and cost read not available here, with the reason. Nothing is ranked."),
+    {
+      type: "add_field_block", itemId: "c138-compare", sheetId, at: { x: 45, y: 90 }, textSize: 2,
+      block: { template: "Massing options compared", title: "MASSING OPTIONS COMPARED (LIVE FROM THEIR SLABS)", subjectId: MASSING_LOT, calc: { template: MASSING_COMPARE_SHEET_ID, options: { ...massingCompareSheetOptions(massingCompareInput()).options, display: "model" } } },
+    },
+    // The same three options in 3D beside the table, each in its own view (the groups are hidden everywhere else).
+    ...OPTIONS.flatMap((option, i): Command[] => {
+      const viewId = `view-c138-${i + 1}`;
+      const x = 215 + i * 195;
+      return [
+        {
+          type: "create_view", viewId, name: `${option.name}, 3D (compared)`, viewType: "three_d", crop: { min: P(-10, -10), max: P(210, 130) },
+          props: { scale: 400, discipline: "architecture", groupDisplay: { [option.id]: "show" } },
+        },
+        { type: "set_3d_crop_box", viewId, box: { center: { ...P(100, 60), z: 45 * FT }, halfSize: { x: 105 * FT, y: 65 * FT, z: 50 * FT }, rotationDeg: 0 } },
+        { type: "place_viewport", viewportId: `vp-c138-${i + 1}`, sheetId, viewId, center: { x: x + 90, y: 160 }, scale: 400, title: "none" },
+        note(`label-${i + 1}`, x, 235, 180, 3.5, option.name.toUpperCase(), true),
+      ];
+    }),
+    note("replay", 45, 560, 760, 3.2, "Made-up zoning figures for the Showcase. Each option is drawn in 3D with its own fit on C-121. Run the massing-compare example to read the same table from a script, with units and cost from your own pro forma assumptions."),
+  ];
 }

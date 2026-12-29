@@ -10,7 +10,7 @@ function discussion(ctx: ScriptContext): ScriptPullRequest | null {
   return slice?.pullRequests?.find((p) => p.id === id) ?? null;
 }
 
-function postComment(ctx: ScriptContext, body: string, options: Pick<ScriptPullComment, "anchor" | "threadId" | "purpose"> = {}) {
+function postComment(ctx: ScriptContext, body: string, options: Pick<ScriptPullComment, "anchor" | "threadId" | "purpose" | "image"> = {}) {
   const pull = discussion(ctx);
   if (!pull?.canComment) throw new ScriptBuildError("This pull request is unavailable or read-only.");
   const { anchor, threadId, purpose } = options;
@@ -19,6 +19,7 @@ function postComment(ctx: ScriptContext, body: string, options: Pick<ScriptPullC
   recordBranchAction(ctx, "pullRequests.comment", {
     action: "pull_comment", id: pull.id, version: pull.version, body: body.trim(),
     ...(purpose ? { purpose } : {}),
+    ...(options.image !== undefined ? { image: options.image } : {}),
     // Match the hosted discussion's revision ID before preview, hashing and approval.
     ...(anchor ? { anchor: { kind: anchor.kind, id: anchor.kind === "revision" ? String(anchor.revision) : anchor.id, revision: anchor.revision } } : {}),
     ...(threadId !== undefined ? { threadId } : {}),
@@ -50,16 +51,16 @@ export const pullRequests = {
     const pull = discussion(ctx);
     return pull ? pull.conflicts ?? [] : null;
   },
-  comment(ctx: ScriptContext, spec: { body: string; anchor?: ScriptPullAnchor }): void {
-    postComment(ctx, spec.body, { anchor: spec.anchor });
+  comment(ctx: ScriptContext, spec: { image?: ScriptPullComment["image"]; body: string; anchor?: ScriptPullAnchor }): void {
+    postComment(ctx, spec.body, { anchor: spec.anchor, image: spec.image });
   },
-  reply(ctx: ScriptContext, spec: { threadId: string; body: string }): void {
+  reply(ctx: ScriptContext, spec: { image?: ScriptPullComment["image"]; threadId: string; body: string }): void {
     if (!spec.threadId) throw new ScriptBuildError("Choose a discussion thread to reply to.");
-    postComment(ctx, spec.body, { threadId: spec.threadId });
+    postComment(ctx, spec.body, { threadId: spec.threadId, image: spec.image });
   },
-  finding(ctx: ScriptContext, spec: { anchor: ScriptPullAnchor; body: string }): void {
+  finding(ctx: ScriptContext, spec: { image?: ScriptPullComment["image"]; anchor: ScriptPullAnchor; body: string }): void {
     if (!spec.anchor || !spec.body?.trim()) throw new ScriptBuildError("A finding needs an anchor and an explanation.");
-    postComment(ctx, spec.body, { purpose: "finding", anchor: spec.anchor });
+    postComment(ctx, spec.body, { purpose: "finding", anchor: spec.anchor, image: spec.image });
   },
   requestReview(ctx: ScriptContext, spec: { body: string }): void {
     if (!spec.body?.trim()) throw new ScriptBuildError("Explain what the reviewers should check.");

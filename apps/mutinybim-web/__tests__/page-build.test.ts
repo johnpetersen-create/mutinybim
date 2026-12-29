@@ -58,3 +58,9 @@ it("tells an open tab which editor build the app serves after each deploy, and n
   const after = await fetch(`${await deploy("build-b")}/dist/build.json`, { headers: { "if-none-match": etag } });
   expect(await after.json()).toEqual({ build: "build-b" });
 });
+
+it("lets the 3D view fetch the pictures inside a GLB, which three.js reads from blob addresses", async () => {
+  const page = await fetch(`${await deploy("build-a")}/login`);
+  const connect = (page.headers.get("content-security-policy") ?? "").split(";").map((rule) => rule.trim().split(" ")).find(([name]) => name === "connect-src");
+  expect(connect).toContain("blob:");
+});

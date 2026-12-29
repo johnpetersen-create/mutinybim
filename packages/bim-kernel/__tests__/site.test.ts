@@ -246,3 +246,35 @@ it("distinguishes a changed site reference from a vertical-only relocation", () 
   expect(siteCrsWouldChange(crs, { verticalDatum: "NGVD29" })).toBe(true);
   expect(siteCrsWouldChange(undefined, crs)).toBe(true);
 });
+
+describe("surface decal image addresses", () => {
+  const decal = (id: string, imageUri: string) => ({
+    id, imageUri, positionMm: { x: 0, y: 0, z: 1500 }, normal: { x: 0, y: -1, z: 0 }, widthMm: 1200, heightMm: 600,
+  });
+
+  it("refuses an address the 3D view can't load and keeps the ones it can", () => {
+    const m = new Log(createDemoModel());
+    for (const uri of ["//cdn.example.com/sign.png", "https:///sign.png", "/\\example.org/sign.png", "https://?no-host", "https://example.org:99999/image"]) {
+      const refused = m.submit(AVERY, { type: "set_site_visual_context", decals: [decal("sign", uri)] });
+      expect(!refused.ok && refused.error.message).toMatch(/imageUri must be/);
+    }
+    const good = ["preset:signage", "https://cdn.example.com/a//sign.png", "/files/sign.png", "data:image/png;base64,iVBORw0KGgo="];
+    m.ok(AVERY, { type: "set_site_visual_context", decals: good.map((uri, i) => decal(`d${i}`, uri)) });
+    expect(siteOf(m.head).visualContext?.decals?.map((d) => d.imageUri)).toEqual(good);
+  });
+
+  it("lets a model that already holds such an address change its other decals", () => {
+    const m = new Log(createDemoModel());
+    m.ok(AVERY, { type: "set_site_visual_context", decals: [decal("old", "/sign.png")] });
+    const site = m.head.elements[SITE_ID];
+    if (site?.kind !== "site") throw new Error("no site");
+    const old = decal("old", "//cdn.example.com/sign.png");
+    m.head = { ...m.head, elements: { ...m.head.elements, [SITE_ID]: { ...site, visualContext: { decals: [old] } } } };
+    m.ok(AVERY, { type: "set_site_visual_context", decals: [{ ...old, widthMm: 900 }, decal("new", "preset:signage")] });
+    expect(siteOf(m.head).visualContext?.decals?.map((d) => d.id)).toEqual(["old", "new"]);
+    const copied = m.submit(AVERY, { type: "set_site_visual_context", decals: [old, { ...old, id: "copy" }] });
+    expect(copied.ok).toBe(false);
+    m.ok(AVERY, { type: "set_site_visual_context", decals: [decal("new", "preset:signage")] });
+    expect(siteOf(m.head).visualContext?.decals?.map((d) => d.id)).toEqual(["new"]);
+  });
+});

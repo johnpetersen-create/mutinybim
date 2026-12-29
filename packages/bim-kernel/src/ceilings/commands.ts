@@ -186,6 +186,9 @@ function requireLevel(e: Edit, levelId: string): Level {
 function requireSpaceOn(e: Edit, spaceId: string, levelId: ElementId): ElementId {
   const key = asElementId(spaceId);
   const s = e.working[key] ?? e.reader.find(key);
+  if (s?.kind === "room") {
+    refuse("wrong_kind", `${spaceId} is a room. Choose a space on the same level or leave the ceiling unlinked and use the room outline.`, [key]);
+  }
   if (s?.kind !== "space") refuse(s ? "wrong_kind" : "element_not_found", s ? `${spaceId} is a ${s.kind.replace(/_/g, " ")}, not a space` : `There is no space ${spaceId}`, [key]);
   if (s.levelId !== levelId) refuse("invalid_value", `Space ${s.number || s.id} is on another level; host the ceiling in a space on its own level, or leave the space out`, [key]);
   return s.id;

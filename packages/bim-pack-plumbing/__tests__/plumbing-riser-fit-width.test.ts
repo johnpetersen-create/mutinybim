@@ -9,6 +9,7 @@ import {
   diagramHintsSchema,
   oneLineItemsExtent,
   type DiagramNode,
+  type OneLineItem,
   type RiserLevel,
 } from "@permitzip/bim-kernel";
 import { fitRiserLayoutWidth, layoutPipingRiser } from "../src";
@@ -98,7 +99,43 @@ function buildWideWaterRoot(fixtureCount: number): DiagramNode {
   });
 }
 
+function labelOverlaps(labels: readonly OneLineItem[]): string[] {
+  const boxes = labels.map(item => ({ id: item.nodeId, ...oneLineItemsExtent([item]) }));
+  const overlaps: string[] = [];
+  for (const [i, a] of boxes.entries()) {
+    for (const b of boxes.slice(i + 1)) {
+      if (a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y) {
+        overlaps.push(`${a.id} / ${b.id}`);
+      }
+    }
+  }
+  return overlaps;
+}
+
 describe("plumbing_riser compact and maxWidthMm fit-to-width layout", () => {
+  it.each([false, true])("keeps adjacent fixtures and pipe labels clear on a single sanitary main (compact %s)", (compact) => {
+    const fixtures = Array.from({ length: 5 }, (_, i) =>
+      makeNode(`lav-${i}`, "sanitary", "terminal", `LAV-0${i}`, {
+        feed: { linkId: null, device: "none", label: '2"' },
+      }),
+    );
+    const children = fixtures.map((fixture, i) =>
+      makeNode(`branch-${i}`, "sanitary", "branch", "BRANCH", {
+        feed: { linkId: null, device: "none", label: '2"', load: `${5 - i} DFU`, slope: '1/4"/FT' },
+        children: [fixture],
+      }),
+    );
+    const root = makeNode("outfall", "sanitary", "source", "OUTFALL", { children });
+    const layout = layoutPipingRiser([root], LEVELS_3.slice(-1), { compact });
+    const labels = layout.items.filter(item => item.shape === "text");
+    const values = labels.flatMap(item => item.lines.map(line => line.text));
+    expect(values.filter(text => text.startsWith("LAV-"))).toEqual(fixtures.map(fixture => fixture.name));
+    expect(values.filter(text => text.endsWith(" DFU"))).toEqual(["5 DFU", "4 DFU", "3 DFU", "2 DFU", "1 DFU"]);
+    expect(values.filter(text => text === '2"')).toHaveLength(6); // Main and five drops.
+    expect(values).toContain('1/4"/FT');
+    expect(labelOverlaps(labels)).toEqual([]);
+  });
+
   it.each([false, true])("keeps labels clear across isolated water branches (compact %s)", (compact) => {
     const warning = "NO SOURCE CONNECTED";
     const roots = Array.from({ length: 6 }, (_, i) => {
@@ -119,16 +156,7 @@ describe("plumbing_riser compact and maxWidthMm fit-to-width layout", () => {
     expect(labels.filter(item => item.lines[0]?.text === '½"')).toHaveLength(6);
     expect(labels.filter(item => item.nodeId?.startsWith("legend:"))).toHaveLength(2);
 
-    const boxes = labels.map(item => ({ id: item.nodeId, ...oneLineItemsExtent([item]) }));
-    const overlaps: string[] = [];
-    for (const [i, a] of boxes.entries()) {
-      for (const b of boxes.slice(i + 1)) {
-        if (a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y) {
-          overlaps.push(`${a.id} / ${b.id}`);
-        }
-      }
-    }
-    expect(overlaps).toEqual([]);
+    expect(labelOverlaps(labels)).toEqual([]);
   });
 
   it("accepts maxWidthMm and compact in diagramHintsSchema", () => {

@@ -627,10 +627,25 @@ export function sketchProfile(sketch: Sketch, solution: SketchSolution, radii: R
     }
   }
   if (problems.length > 0) return { loops, problems };
+  const drawnById = new Map<string, Uv>(sketch.points.map((p) => [p.id, { u: p.u, v: p.v }]));
+  const drawnAt = (id: string): Uv => drawnById.get(id) ?? { u: 0, v: 0 };
+  const allFix = sketch.constraints.length > 0 && sketch.constraints.every((c) => c.kind === "fix");
+  const signedLoopArea = (pts: readonly Uv[]): number => {
+    let twice = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      if (a && b) twice += a.u * b.v - b.u * a.v;
+    }
+    return twice / 2;
+  };
   const used = new Set<number>();
   for (let start = 0; start < edges.length; start++) {
     if (used.has(start)) continue;
     const loop: Uv[] = [];
+    const drawnLoop: Uv[] = [];
+    const straightEdges: Array<{ readonly from: string; readonly to: string }> = [];
+    let hasArc = false;
     let edgeIndex = start;
     let vertex = find(edges[start]?.from ?? "");
     for (let guard = 0; guard <= edges.length; guard++) {
@@ -638,14 +653,58 @@ export function sketchProfile(sketch: Sketch, solution: SketchSolution, radii: R
       const e = edges[edgeIndex];
       if (!e) break;
       const forward = find(e.from) === vertex;
-      loop.push(at(forward ? e.from : e.to));
-      loop.push(...(forward ? e.inner : [...e.inner].reverse()));
-      vertex = find(forward ? e.to : e.from);
+      const fromId = forward ? e.from : e.to;
+      const toId = forward ? e.to : e.from;
+      loop.push(at(fromId));
+      drawnLoop.push(drawnAt(fromId));
+      if (e.inner.length > 0) {
+        hasArc = true;
+        loop.push(...(forward ? e.inner : [...e.inner].reverse()));
+      } else {
+        straightEdges.push({ from: fromId, to: toId });
+      }
+      vertex = find(toId);
       const next = (byVertex.get(vertex) ?? []).find((i) => !used.has(i));
       if (next === undefined) break;
       edgeIndex = next;
     }
-    if (loop.length >= 3) loops.push(loop);
+    if (loop.length >= 3) {
+      const solvedArea = signedLoopArea(loop);
+      if (Math.abs(solvedArea) <= 1e-6) {
+        problems.push(`The sketch "${sketch.name}" encloses no area: a dimension collapsed to zero`);
+        continue;
+      }
+      if (!hasArc) {
+        const drawnArea = signedLoopArea(drawnLoop);
+        if (Math.abs(drawnArea) > 1e-6 && drawnArea * solvedArea < -1e-6) {
+          problems.push(`The sketch "${sketch.name}" turned inside out: a dimension became negative`);
+          continue;
+        }
+        if (allFix && Math.abs(drawnArea) > 1e-6) {
+          let badEdge = false;
+          for (const se of straightEdges) {
+            const da = drawnAt(se.from);
+            const db = drawnAt(se.to);
+            const ddu = db.u - da.u;
+            const ddv = db.v - da.v;
+            if (ddu * ddu + ddv * ddv <= 1e-12) continue;
+            const sa = at(se.from);
+            const sb = at(se.to);
+            const sdu = sb.u - sa.u;
+            const sdv = sb.v - sa.v;
+            // Compare lengths at the same tolerance. The dot product's sign
+            // checks reversal, its magnitude depends on both edge lengths.
+            if (sdu * sdu + sdv * sdv <= 1e-12 || ddu * sdu + ddv * sdv <= 0) {
+              problems.push(`The sketch "${sketch.name}" has a collapsed or reversed edge: a dimension must stay positive`);
+              badEdge = true;
+              break;
+            }
+          }
+          if (badEdge) continue;
+        }
+      }
+      loops.push(loop);
+    }
   }
   return { loops, problems };
 }

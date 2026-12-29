@@ -1,8 +1,10 @@
 import * as THREE from "three";
+import { RunningWater } from "./walk-water";
 import type { OBB } from "three/examples/jsm/math/OBB.js";
 import { isLineSegments, isMesh } from "./scene-objects";
 import {
   bounceSpeedMps,
+  mat4Of,
   interactionGrip,
   movedByHand,
   resolveDim,
@@ -54,7 +56,7 @@ import type { WalkRider } from "./walk-mover-point";
 import { findRoom, roomAt, type ClimbedPart } from "./walk-climb";
 import { DrivenPart } from "./walk-drive";
 import { movingBodies, rollingHeightBand, stationaryContact, straightControl, type HeightBand } from "./walk-contact-depth";
-import type { DriveCheck } from "./walk-guard";
+import type { DriveCheck, DriveStop, JointCheck, JointStep } from "./walk-guard";
 import { clearOfPeople, turnedBox } from "./walk-people";
 import { isTyping } from "./walk-keys";
 import { WalkLoads, type LoadPage } from "./walk-load";
@@ -213,6 +215,7 @@ export interface WalkPlayHost {
   settled(): void;
   /** An exact check for a part being driven, in the model as it stands. Absent or null: the walk's own look around is all there is. */
   driveCheck?(id: string): DriveCheck | null;
+  jointCheck?(): JointCheck | null;
   /** The elements drawn within `radiusM` of a place in plan. */
   drawnNear?(x: number, z: number, radiusM: number): Iterable<string>;
   /** What to call an element a driver met, in words they know. */
@@ -305,7 +308,7 @@ class Rig {
 
   /** Put every body where these values place it. False when the part can't stand there. */
   pose(values: PartInstance["values"]): boolean {
-    if (!this.poser) return true;
+    if (!this.poser) { this.values = values; return true; }
     const poses = this.poser(values);
     // A joint at its limit: the part jams where it is.
     if (!poses) return false;
@@ -518,6 +521,31 @@ class Rig {
     return found && frame ? { grip: handGrip(found.grip, this.place, (dim) => resolveDim(this.definition, now, dim)), frame, seconds } : null;
   }
 
+  private readonly water = new Map<string, RunningWater>();
+
+  updateWater(root: THREE.Object3D): boolean {
+    if (!this.placed || !this.restore) return false;
+    for (const use of this.definition.interactions ?? []) {
+      const jet = use.waterJet;
+      if (!jet) continue;
+      const value = this.values[jet.param];
+      if (typeof value === "number" && value > 0) {
+        if (!this.water.has(use.id)) {
+          const mount = new THREE.Matrix4().multiplyMatrices(this.placed, this.place);
+          this.water.set(use.id, new RunningWater(jet, mount, root));
+        }
+      } else {
+        this.water.get(use.id)?.dispose();
+        this.water.delete(use.id);
+      }
+    }
+    return this.water.size > 0;
+  }
+
+  stepWater(seconds: number): void {
+    for (const jet of this.water.values()) jet.step(seconds);
+  }
+
   /** Swap the part's still drawing for this one. False when the part isn't showing. */
   show(root: THREE.Object3D): boolean {
     if (this.restore) return true;
@@ -567,6 +595,8 @@ class Rig {
   dispose(restoreStill: boolean): void {
     if (restoreStill) for (const back of this.restore ?? []) back();
     this.restore = null;
+    for (const jet of this.water.values()) jet.dispose();
+    this.water.clear();
     this.skins?.worn.dispose();
     this.skins?.shapes.dispose();
     dropMeshes(this.meshes);
@@ -591,10 +621,14 @@ export class WalkPlay implements SharedDriving {
   /** What the model's links turn on and off in this walk. */
   private links: EffectRun | null = null;
   private readonly rigs = new Map<string, Rig>();
+  private readonly flowing = new Set<Rig>();
   private readonly ray = new THREE.Raycaster();
   private readonly direction = new THREE.Vector3();
   private sinceAim = Infinity;
   private prompt: WalkPrompt | null = null;
+  private readonly blocked = new Map<string, string>();
+  private paths: JointStep["others"] = [];
+  private jointLimits = new Map<string, number>();
   /** What they look at within reach, while there is nothing to use there. */
   private met: WalkMet | null = null;
   private standable: ReadonlySet<string> | null = null;
@@ -657,7 +691,7 @@ export class WalkPlay implements SharedDriving {
   }
 
   /** How much of its step a used part can make before it meets someone. Whoever moves it by hand is not in its way. */
-  private clearOf(id: string, use: Usable, values: (share: number) => PartInstance["values"], walker: GameWalkController): number {
+  private peopleShare(id: string, use: Usable, values: (share: number) => PartInstance["values"], walker: GameWalkController): number {
     const rig = this.rig(id);
     if (!rig) return 1;
     const hand = this.inHand.get(handKey(id, use.id));
@@ -665,6 +699,38 @@ export class WalkPlay implements SharedDriving {
     const here = hand === null ? null : walker.pose();
     if (here) feet.push(new THREE.Vector3(here.x, here.y, here.z));
     return rig.clearOf(feet, values, true);
+  }
+
+  private clearOf(id: string, use: Usable, values: (share: number) => PartInstance["values"], walker: GameWalkController): number | { stop: number } {
+    if (!this.rig(id)) return 1;
+    const limit = Math.min(this.peopleShare(id, use, values, walker), this.jointLimits.get(id) ?? 1);
+    const hit = this.jointHit(id, values);
+    this.blocked.delete(id);
+    if (!hit || hit.share > limit) return limit;
+    this.blocked.set(id, this.describeHit(hit));
+    this.sinceAim = Infinity;
+    return { stop: hit.share };
+  }
+
+  private describeHit(hit: DriveStop): string {
+    const what = hit.loadId ? this.host.nameOf?.(hit.loadId) ?? "Load" : hit.piece;
+    return `${what} against ${this.host.nameOf?.(hit.obstacleId) ?? "something"}`;
+  }
+
+  private jointHit(id: string, valuesAt: (share: number) => PartInstance["values"], forkContact?: JointStep["forkContact"]): DriveStop | null {
+    const check = this.host.jointCheck?.();
+    if (!check) return null;
+    return check({
+      id, valuesAt, ...this.carriage(id), others: this.paths, ...(forkContact ? { forkContact } : {}),
+      near: (x, y, r) => [...this.host.drawnNear?.(x * MM, -y * MM, r * MM) ?? []].filter(other => !this.driven.has(other) && !this.loads.places.has(other) && this.play.atHome(other)),
+    });
+  }
+
+  private carriage(id: string) {
+    const driven = this.driven.get(id);
+    if (!driven) return {};
+    const scene = new THREE.Matrix4().set(MM, 0, 0, 0, 0, 0, MM, 0, 0, -MM, 0, 0, 0, 0, 0, 1);
+    return { carry: mat4Of(scene.clone().invert().multiply(driven.carry).multiply(scene).elements) };
   }
 
   /** Follow what the model's links turn on and off, until the walk ends. */
@@ -1174,14 +1240,23 @@ export class WalkPlay implements SharedDriving {
         if (forks) this.loads.atEnd({ driven, rig }, { ...values, [control.param]: value }, { ...values, [control.param]: stepDriveControl(control, value, -direction, seconds, limits) });
         continue;
       }
-      const share = rig.clearOf(driven.people, (part) => ({ ...values, ...straight, [control.param]: value + (whole - value) * part }));
-      const free = share === 1 ? whole : value + (whole - value) * share;
-      if (forks && share < 1) this.loads.someone();
-      const met = forks && free !== value ? this.loads.work({
+      const valuesAt = (part: number) => ({ ...values, ...straight, [control.param]: value + (whole - value) * part });
+      const people = rig.clearOf(driven.people, valuesAt);
+      const free = people === 1 ? whole : value + (whole - value) * people;
+      if (forks && people < 1) this.loads.someone();
+      // The exact fork/load reader needs the person-limited request, not
+      // a stroke ending a hair before contact. Its result is still deferred.
+      const planned = forks && free !== value ? this.loads.work({
         driven, rig, forks, near: near(driven.reach()), people: driven.people, nearIds: this.nearIds(driven),
         valuesAt: (part) => ({ ...rig.part.values, ...values, [control.param]: value + (free - value) * part }),
       }) : null;
-      const next = met ? value + (free - value) * met.share : free;
+      const plannedShare = people * (planned?.share ?? 1);
+      const hit = this.jointHit(id, (share) => valuesAt(share * plannedShare), planned?.forkContact);
+      const stopped = hit !== null && hit.share < 1;
+      if (stopped) ride.contactStop = this.describeHit(hit);
+      // If any other solid wins, the deferred load acquisition must not commit.
+      const met = stopped ? null : planned;
+      const next = value + (whole - value) * plannedShare * (hit?.share ?? 1);
       // Something is in its way, or its joints won't go there: it stays.
       const stationary = driven.drive.topSpeedMmPerSec === 0;
       const before = stationary ? rig.meshes.map((mesh) => mesh.matrixWorld.clone()) : [];
@@ -1314,7 +1389,7 @@ export class WalkPlay implements SharedDriving {
   }
 
   /** Advance one frame. True when something drawn changed. */
-  step(seconds: number, walker: GameWalkController, camera: THREE.Camera): boolean {
+  step(seconds: number, walker: GameWalkController, camera: THREE.Camera, elapsed = seconds): boolean {
     // Leaving for somewhere else gets off first.
     if (this.ride && !walker.isRiding()) this.endRide(walker);
     const settles = this.loads.step(seconds);
@@ -1338,7 +1413,51 @@ export class WalkPlay implements SharedDriving {
     const drove = this.ride ? this.drive(this.ride, seconds, walker) : false;
     this.stand(walker);
     const eyes = () => [camera.position, ...(this.host.people?.() ?? []).map(({ feet }) => feet.clone().setY(feet.y + EYE_M))];
-    const { moved, settled } = this.play.step(seconds, (id, mm) => this.host.near?.(id, mm, eyes()) ?? this.near(id, eyes(), mm * MM), (id, use, values) => this.clearOf(id, use, values, walker));
+    const near = (id: string, mm: number) => this.host.near?.(id, mm, eyes()) ?? this.near(id, eyes(), mm * MM);
+    if (this.play.inMotion() && this.host.jointCheck?.()) {
+      const { paths, immediate, stationary } = this.play.preview(seconds, near);
+      for (const id of this.driven.keys()) if (!paths.has(id)) {
+        const values = this.play.valuesOf(id);
+        paths.set(id, () => values);
+        stationary.add(id);
+      }
+      const updatePaths = () => {
+        this.paths = [...paths].map(([id, valuesAt]) => ({ id,
+          valuesAt: share => valuesAt(Math.min(share, this.jointLimits.get(id) ?? 1)), ...(stationary.has(id) ? { stationary: true } : {}), ...this.carriage(id) }));
+      };
+      // Resolve reductions together, not in insertion order. A leader
+      // stopped by a beam (or by a person) must not be predicted to move
+      // away from its follower. Only the immediate single-use subset shares
+      // this frame clock. A bounded nonconvergent plan pauses, not clears.
+      if (immediate.size > 1) {
+        for (const [id, use] of immediate) {
+          const valuesAt = paths.get(id);
+          if (valuesAt) this.jointLimits.set(id, this.peopleShare(id, use, valuesAt, walker));
+        }
+        let stable = false;
+        for (let pass = 0; pass < 8; pass++) {
+          updatePaths();
+          const next = new Map(this.jointLimits);
+          stable = true;
+          for (const id of immediate.keys()) {
+            const valuesAt = paths.get(id);
+            const limit = this.jointLimits.get(id) ?? 1;
+            const hit = valuesAt ? this.jointHit(id, valuesAt) : null;
+            if (hit && hit.share < limit) {
+              next.set(id, hit.share);
+              if (limit - hit.share > 1e-9) stable = false;
+            }
+          }
+          this.jointLimits = next;
+          if (stable) break;
+        }
+        if (!stable) for (const id of immediate.keys()) this.jointLimits.set(id, 0);
+      }
+      updatePaths();
+    }
+    const { moved, settled } = this.play.step(seconds, near, (id, use, values) => this.clearOf(id, use, values, walker), elapsed);
+    this.paths = [];
+    this.jointLimits.clear();
     const drawn = moved.filter((id) => this.draw(id));
     for (const id of drawn) {
       const rig = this.rig(id);
@@ -1356,13 +1475,16 @@ export class WalkPlay implements SharedDriving {
       this.aim(walker, camera);
     }
     const painted = this.paint.follow(this.ride && this.rig(this.ride.driven.id), this.ride?.driven.floorNow());
-    return painted || drove || followed || moved.length > 0;
+    for (const rig of this.flowing) rig.stepWater(seconds);
+    return this.flowing.size > 0 || painted || drove || followed || moved.length > 0;
   }
 
   /** The model was drawn again: put the parts still in use back where play has them. */
   redraw(walker: GameWalkController): void {
+    this.blocked.clear();
     this.paint.drop();
     for (const rig of this.rigs.values()) rig.dispose(false);
+    this.flowing.clear();
     this.rigs.clear();
     this.standable = null;
     this.standingOn = null;
@@ -1414,6 +1536,7 @@ export class WalkPlay implements SharedDriving {
   }
 
   stop(): void {
+    this.blocked.clear();
     this.endRide(null);
     this.paint.drop();
     this.straightening.clear();
@@ -1426,6 +1549,7 @@ export class WalkPlay implements SharedDriving {
     this.approached.clear();
     this.drivable = null;
     for (const rig of this.rigs.values()) rig.dispose(true);
+    this.flowing.clear();
     this.rigs.clear();
     this.standable = null;
     this.followers = null;
@@ -1469,6 +1593,8 @@ export class WalkPlay implements SharedDriving {
     const shown = rig.shown();
     if (rig.show(this.root) && !shown) this.host.settled();
     rig.pose(this.play.valuesOf(id));
+    if (rig.updateWater(this.root)) this.flowing.add(rig);
+    else this.flowing.delete(rig);
     return true;
   }
 
@@ -1532,6 +1658,7 @@ export class WalkPlay implements SharedDriving {
       action: without ?? interactionAction(interaction, this.play.stateIndex(id, interaction)) ?? "Press",
       at: hit.point,
       ...(without ? { idle: true } : {}),
+      ...(this.blocked.has(id) ? { text: `${interaction.name} · ${this.blocked.get(id)}` } : {}),
       ...(interaction.level ? { text: `${interaction.name}: ${this.play.valueOf(id, interaction)}${interaction.level.unit ?? ""} · − / +` } : {}),
       ...(this.host.part(id)?.definition.interactions || this.host.part(id)?.definition.positions ? {} : { contributed: true }),
     };

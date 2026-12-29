@@ -74,6 +74,18 @@ describe("arch wall top and base bound to surfaces", () => {
     expect(m.refused({ type: "create_element", elementId: "w2", kind: "wall", levelId: "L1", placement: far, topSurface: { to: "structure" } })).toMatch(/There is no slab, deck or roof over Wall w2 at its start/);
   });
 
+  it("says where along the wall there is nothing over it, in the model's units", () => {
+    const m = twoLevels("surface-bind-gap");
+    const strip = (x0: number, x1: number) => [{ x: x0, y: 0 }, { x: x1, y: 0 }, { x: x1, y: 8000 }, { x: x0, y: 8000 }];
+    for (const [id, outline] of [["west", strip(0, 3000)], ["east", strip(5000, 10_000)]] as const) {
+      m.ok({ type: "create_element", elementId: id, kind: "slab", levelId: "L2", placement: { kind: "area", outline }, size: { thicknessMm: 200 } });
+    }
+    const w = { type: "create_element", elementId: "w", kind: "wall", levelId: "L1", placement: LINE, topSurface: { to: "structure" } } as const;
+    expect(m.refused(w)).toContain("over Wall w at 9.8 ft along it");
+    m.ok({ type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
+    expect(m.refused(w)).toContain("over Wall w at 3 000 mm along it");
+  });
+
   it("an exterior wall drawn on the floor's edge (and ending on its corner) is under that floor", () => {
     const m = withFloorAbove();
     m.ok({ type: "create_element", elementId: "edge", kind: "wall", levelId: "L1", placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 10_000, y: 0 } }, topSurface: { to: "structure" } });

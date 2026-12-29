@@ -75,7 +75,7 @@ export function useWalk({ viewer, me, view: open, views = NO_VIEWS, ready, showM
   useEffect(() => {
     if (!viewer?.setDriveGuard || !walking) return
     let current = true
-    void import('@permitzip/bim-moves').then(({ openDrive }) => {
+    void import('@permitzip/bim-moves').then(({ openDrive, openJoints }) => {
       if (!current) return
       viewer.setDriveGuard((model, partId) => withModelStatePacks(model, () => {
         const drive = openDrive(model, partId)
@@ -89,7 +89,10 @@ export function useWalk({ viewer, me, view: open, views = NO_VIEWS, ready, showM
             vouches: (scene, loadId) => withModelStatePacks(model, () => forks.vouches(scene, loadId)),
           },
         }
-      }))
+      }), model => {
+        const check = withModelStatePacks(model, () => openJoints(model))
+        return step => withModelStatePacks(model, () => check(step))
+      })
     }).catch(() => undefined)
     return () => {
       current = false

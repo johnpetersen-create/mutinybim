@@ -97,7 +97,7 @@ test("receipts from before templates survive the upgrade, and template copies ar
   old.exec(`CREATE TABLE before_templates (owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, creation_key TEXT NOT NULL,
       model_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, starter TEXT NOT NULL CHECK (starter IN ('blank', 'sample')), starter_hash TEXT NOT NULL,
       state TEXT NOT NULL CHECK (state IN ('reserved', 'ready', 'abandoned')), PRIMARY KEY (owner_id, creation_key));
-    INSERT INTO before_templates SELECT * FROM model_creations;
+    INSERT INTO before_templates SELECT owner_id, creation_key, model_id, name, starter, starter_hash, state FROM model_creations;
     DROP TABLE model_creations;
     ALTER TABLE before_templates RENAME TO model_creations;
     PRAGMA user_version = ${Number(version) - 1};`);

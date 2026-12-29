@@ -10,6 +10,10 @@ const JUMP_M = 4;
 const LOST_S = 5;
 const FRAME_S = 0.1;
 const NEAREST_LAST = 2;
+/** A meeting arrival should stay near the host. Each trial sweeps a body in 10 cm steps. */
+const BESIDE_MM = 4000;
+const PATHS_PER_FRAME = 4;
+const SEARCH_MS = 5;
 
 /** `moved`: they took the view back. `lost`: the other person stopped walking. `over`: something else took its place. */
 export type FollowEnd = "moved" | "lost" | "over";
@@ -27,7 +31,7 @@ interface Following {
  */
 export class WalkCompany {
   private following: Following | null = null;
-  private coming: { readonly id: string; readonly place: number; waited: number } | null = null;
+  private coming: { readonly id: string; readonly place: number; waited: number; search?: Generator<void> } | null = null;
   private landing = false;
 
   /** See what this person sees, until `stop`, a movement key, or they stop walking. */
@@ -58,10 +62,10 @@ export class WalkCompany {
       else {
         const to = together?.poseOf(this.coming.id);
         if (to) {
-          beside(walk, to, this.coming.place);
-          this.coming = null;
+          this.coming.search ??= beside(walk, to, this.coming.place);
+          if (this.coming.search.next().done) this.coming = null;
           return true;
-        }
+        } else if (this.coming.search) this.coming = null;
       }
     }
     if (this.landing) {
@@ -102,27 +106,39 @@ export class WalkCompany {
 }
 
 /** The spots everyone starts a walk on, round this person instead of the middle of a room, and only where a body can walk to from them. */
-function beside(walk: GameWalkController, to: WalkPose, place: number): void {
+function* beside(walk: GameWalkController, to: WalkPose, place: number): Generator<void> {
   const standing = { ...to, stance: undefined, eyeHeight: DEFAULT_GAME_WALK_CONFIG.eyeHeightM };
-  const reach = (p: { readonly x: number; readonly y: number }) => {
-    walk.adopt(standing);
-    return walk.walkTo(p.x / 1000, -p.y / 1000);
-  };
-  const tried = new Map<string, boolean>();
-  const clear = (p: { readonly x: number; readonly y: number }) => {
-    const key = `${p.x} ${p.y}`;
-    const known = tried.get(key) ?? reach(p);
-    tried.set(key, known);
-    return known;
-  };
   const center = { x: to.x * 1000, y: -to.z * 1000 };
-  // The nearest spots are close enough for a head to fill the view, so they go last.
   const wanted = place + NEAREST_LAST;
-  let spots = 0;
-  while (spots < wanted && standAt(center, spots + 1, clear) !== center) spots++;
-  const spot = standAt(center, wanted > spots ? wanted - spots : wanted, clear);
-  if (spot !== center && reach(spot)) walk.face(to.x, to.z);
-  else walk.adopt(standing);
+  const clear: { x: number; y: number }[] = [];
+  let deadline = performance.now() + SEARCH_MS;
+  let paths = 0;
+  for (let n = 1; ; n++) {
+    const spot = standAt(center, n, () => true);
+    if (spot === center || Math.hypot(spot.x - center.x, spot.y - center.y) > BESIDE_MM) break;
+    if (paths >= PATHS_PER_FRAME || (paths > 0 && performance.now() >= deadline)) {
+      // Never show the partial path of a failed sweep. Movement or leaving cancels the search.
+      walk.adopt(standing);
+      yield;
+      deadline = performance.now() + SEARCH_MS;
+      paths = 0;
+    }
+    paths++;
+    walk.adopt(standing);
+    if (!walk.walkTo(spot.x / 1000, -spot.y / 1000)) continue;
+    clear.push(spot);
+    if (clear.length === wanted) return walk.face(to.x, to.z);
+  }
+  // The nearest spots are close enough for a head to fill the view, so they go last.
+  // Recheck the fallback as the building may have changed between frames.
+  const fallback = clear[wanted - clear.length - 1];
+  if (fallback && (paths >= PATHS_PER_FRAME || performance.now() >= deadline)) {
+    walk.adopt(standing);
+    yield;
+  }
+  walk.adopt(standing);
+  if (fallback && walk.walkTo(fallback.x / 1000, -fallback.y / 1000)) walk.face(to.x, to.z);
+  else if (fallback) walk.adopt(standing);
 }
 
 function eased(from: WalkPose, to: WalkPose, dt: number): WalkPose {

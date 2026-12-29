@@ -452,21 +452,35 @@ export function createModelFileStore(options: ModelFileStoreOptions): ModelFileS
         }
         const stored = STORED_SET.exec(file.storage_key);
         if (!stored?.[1] || !stored[2]) continue;
-        bases.add(`${stored[1]}/sets/${stored[2]}`);
-        if (stored[3]) doomed.add(`${stored[1]}/sets/${stored[2]}/issues/${stored[3]}`);
+        const base = `${stored[1]}/sets/${stored[2]}`;
+        bases.add(base);
+        // Main's folder is named after the model, and a print's row names its own, so a failed listing can't hide these.
+        doomed.add(`${base}/sets/${modelId}`);
+        const printFolder = SET_MODEL_FOLDER.exec(file.storage_key.slice(`${stored[1]}/sets/`.length))?.[1];
+        if (printFolder && modelOfFolder(printFolder) === modelId) doomed.add(`${base}/sets/${printFolder}`);
+        if (stored[3]) doomed.add(`${base}/issues/${stored[3]}`);
       }
-      try {
-        // The model's own sets folders (Main's, and one per branch), with its print records and issue summaries.
-        for (const base of bases) {
-          for (const folder of await folders(`${base}/sets`)) {
-            if (modelOfFolder(folder) === modelId) doomed.add(`${base}/sets/${folder}`);
-          }
+      // One folder that fails must not keep the others: the rows that say where they are have already gone.
+      // The model's other sets folders (one per branch), with its print records and issue summaries.
+      for (const base of bases) {
+        try {
+          // Page by page, so a page that fails doesn't lose the folders already found.
+          let cursor: string | undefined;
+          do {
+            const page = valueOrThrow(await store.list(`${base}/sets`, cursor === undefined ? {} : { cursor }));
+            for (const folder of page.folders) if (modelOfFolder(folder) === modelId) doomed.add(`${base}/sets/${folder}`);
+            cursor = page.nextCursor;
+          } while (cursor !== undefined);
+        } catch (err) {
+          console.error("[mutinybim-web] a deleted model's branch set folders couldn't be looked up here, so some may be left; other models' sets are here too", { modelId, folder: `${base}/sets`, err });
         }
-        for (const folder of doomed) {
+      }
+      for (const folder of doomed) {
+        try {
           if (isObjectKey(folder)) valueOrThrow(await store.deletePrefix(folder));
+        } catch (err) {
+          console.error("[mutinybim-web] a deleted model's stored files couldn't all be removed from this folder", { modelId, folder, err });
         }
-      } catch (err) {
-        console.error("[mutinybim-web] a deleted model's stored files couldn't all be removed", { modelId, err });
       }
     },
   };

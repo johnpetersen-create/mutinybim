@@ -152,3 +152,13 @@ describe("editions", () => {
     expect(a.runKey).not.toBe(b.runKey);
   });
 });
+
+it("checks upsized conductors and combined drops against the unrounded limits", () => {
+  const branch = { circuit: "branch", system: "1ph_2w", voltage_v: 120, noncontinuous_load_a: 12, ocpd_a: 20, length_ft: 75, power_factor: 1 };
+  // At 75 ft, #12 drops 3% and #10 drops 1.8%. A tighter limit requires #8.
+  expect(value(run({ ...branch, max_voltage_drop_pct: 1.8 }), "conductor").value).toBe("#10");
+  expect(value(run({ ...branch, max_voltage_drop_pct: 1.8 - 1e-10 }), "conductor").value).toBe("#8");
+  const combinedWarning = (upstream: number) => run({ ...branch, upstream_voltage_drop_pct: upstream }).issues.some(i => i.message.includes("Feeder plus branch"));
+  expect(combinedWarning(2)).toBe(false);
+  expect(combinedWarning(2 + 1e-10)).toBe(true);
+});

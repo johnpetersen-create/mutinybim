@@ -13,7 +13,8 @@ import type { ObjectStore } from "@permitzip/bim-object-store";
 import { openDb, type WebStore } from "../src/db";
 import { createModelFileStore } from "../src/model-file-store";
 import { memoryObjectStore } from "@permitzip/bim-object-store/memory";
-import { ok, valueOrThrow } from "@permitzip/bim-object-store/result";
+import { ObjectStoreUnavailable } from "@permitzip/bim-object-store/errors";
+import { err, ok, valueOrThrow } from "@permitzip/bim-object-store/result";
 import { readAll } from "@permitzip/bim-object-store/streams";
 import { modelFileId, type NewModelFile } from "../src/model-files";
 import { dataDir, base, BUILDING, onDisk, start, stop, post, get, signUp, makeModel, seedExistingModel, rows, userId, connectAssistant, answerOf, sha, pdf, setsDir, storePrint, storeIssue, exists, useModelFilesHost } from "../__fixtures__/model-files";
@@ -165,6 +166,54 @@ describe("the hosted set store", () => {
       expect(await files.open(row)).toEqual(ok(null));
       expect(await objects.list(`alex/sets/${BUILDING}/sets`)).toEqual(ok({ objects: [], folders: [] }));
     } finally { await db.close(); }
+  });
+
+  test.each([
+    { on: "disk", store: () => onDisk(path.join(dataDir, "assistant-files")).store },
+    { on: "object storage", store: () => memoryObjectStore() },
+  ])("removes a deleted model's other folders after one fails, and logs the one left ($on)", async ({ store: open }) => {
+    const db = openDb(path.join(dataDir, "accounts.sqlite"));
+    const logged = jest.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const objects = open();
+      const files = createModelFileStore({ store: objects, files: db.files, origin: "https://app.example.test" });
+      const project = `alex/sets/${BUILDING}`;
+      const rows = [`${project}/issues/issue-1/set.pdf`, `${project}/issues/issue-2/set.pdf`, `${project}/sets/m-plantroom_draft/prints/one.pdf`];
+      const [first] = rows;
+      // No row names these: Main's issue summary, and one for a branch that never printed.
+      const [summary, branchSummary] = [`${project}/sets/m-plantroom/issues/issue-1.json`, `${project}/sets/m-plantroom_other/issues/issue-2.json`];
+      const all = [...rows, summary, branchSummary];
+      const fill = async () => { for (const key of all) valueOrThrow(await objects.put(key, pdf(key), { contentType: "application/pdf" })); };
+      const kept = async () => (await Promise.all(all.map(async (key) => (valueOrThrow(await objects.head(key)) ? [key] : [])))).flat();
+      const remove = () => files.removeStored("m-plantroom", rows.map((storage_key) => ({ storage_key })));
+      const refused = (operation: "deletePrefix" | "list", folder: string) => err(new ObjectStoreUnavailable(operation, folder, "test", "refused"));
+
+      await fill();
+      const { deletePrefix, list } = objects;
+      objects.deletePrefix = async (folder) => folder.endsWith("/issue-1") ? refused("deletePrefix", folder) : deletePrefix(folder);
+      await remove();
+      expect(await kept()).toEqual([first]);
+      expect(logged.mock.calls.map(([, about]) => about)).toEqual([expect.objectContaining({ modelId: "m-plantroom", folder: `${project}/issues/issue-1` })]);
+
+      // Only a branch folder that no row names needs the listing. When that fails, the rest still goes.
+      logged.mockClear();
+      objects.deletePrefix = deletePrefix;
+      await fill();
+      objects.list = async (folder) => refused("list", folder);
+      await remove();
+      expect(await kept()).toEqual([branchSummary]);
+      expect(logged.mock.calls.map(([, about]) => about)).toEqual([expect.objectContaining({ modelId: "m-plantroom", folder: `${project}/sets` })]);
+
+      // A later page that fails doesn't lose the branch folder an earlier page found.
+      logged.mockClear();
+      valueOrThrow(await objects.put(`${project}/sets/z-other/issues/issue-3.json`, pdf("another model's"), { contentType: "application/json" }));
+      objects.list = async (folder, options) => options?.cursor === undefined ? list(folder, { limit: 1 }) : refused("list", folder);
+      await remove();
+      objects.list = list;
+      expect(await kept()).toEqual([]);
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(valueOrThrow(await objects.head(`${project}/sets/z-other/issues/issue-3.json`))).not.toBeNull();
+    } finally { logged.mockRestore(); await db.close(); }
   });
 
   test("the store keeps a row once, without a maker when the account is gone, never for a missing model, and drops it with its model", async () => {

@@ -20,6 +20,7 @@ type PipeSize = Extract<RunSize, { shape: "pipe" }>;
 const pipe = (inches: number): PipeSize => ({ shape: "pipe", nominalMm: inches * 25.4, material: "copper" });
 const HOT = { id: "sys-hot", kind: "domestic_hot_water", name: "Hot" };
 const BACK = { id: "sys-back", kind: "domestic_hot_water_return", name: "Return" };
+const COLD = { id: "sys-cold", kind: "domestic_cold_water", name: "Cold" };
 const DROP_FT = (TOP - 900) / FT;
 const RISE_FT = 1500 / FT;
 
@@ -32,7 +33,7 @@ function type(name: string, connectors: readonly (readonly [string, string, read
     source: { kind: "builtin", libraryVersion: "test" },
   } as unknown as PartTypeDefinition;
 }
-const HEATER = type("Water heater", [["hw", "domestic_hot_water", [0, 0, 1500], [0, 0, 1], "out"], ["hwr", "domestic_hot_water_return", [0, -150, 500], [0, -1, 0], "in"]]);
+const HEATER = type("Water heater", [["hw", "domestic_hot_water", [0, 0, 1500], [0, 0, 1], "out"], ["hwr", "domestic_hot_water_return", [0, -150, 500], [0, -1, 0], "in"], ["cw", COLD.kind, [0, -150, 900], [0, -1, 0], "in"]]);
 const TAP = type("Tap", [["hw", "domestic_hot_water", [0, 0, 900], [0, 0, 1], "in"]]);
 
 class House {
@@ -76,6 +77,7 @@ const lengths = (r: HotWaterLoopReview) => Object.fromEntries(r.outlets.map((o) 
 describe("plumbing.review_hot_water_loop", () => {
   it("measures each outlet from the heater while nothing moves", () => {
     const r = review(new House());
+    expect(r.notChecked).toContain("Balance between return branches and balancing valve settings.");
     expect(r).toMatchObject({ loop: "none", returnBranches: 0, problems: [] });
     expect(r.outlets.map((o) => [o.mark, o.from, o.status])).toEqual([["TAP-2", "heater", "no_limit"], ["TAP-1", "heater", "no_limit"]]);
     expect(lengths(r)["TAP-1"]).toBeCloseTo(RISE_FT + 20 + 6 + DROP_FT, 2);
@@ -146,6 +148,44 @@ describe("plumbing.review_hot_water_loop", () => {
     expect(review(h)).toMatchObject({ loop: "complete", pumps: ["RP-1"], problems: [{ problem: "no_check_valve" }] });
     h.ok({ type: "place_run_accessory", accessoryId: "CV-1", segmentId: "b-s1", atMm: 4 * FT, family: "pipe.valve.check" });
     expect(review(h)).toMatchObject({ checkValves: ["CV-1"], problems: [] });
+  });
+
+  function returnCheck(control?: "reversed" | "mixing" | "disconnected" | "unmarked"): House {
+    const h = new House();
+    const valve = type("Inline device", [
+      ["in", BACK.kind, [150, 0, 0], [1, 0, 0], control === "reversed" ? "out" : "in"],
+      ["out", COLD.kind, [-150, 0, 0], [-1, 0, 0], control === "reversed" ? "in" : "out"],
+    ]);
+    const extra = type("Mixer port", [["mixed", HOT.kind, [0, 0, 900], [0, 0, 1], "out"]]);
+    const device: PartTypeDefinition = { ...valve, category: "pipe_accessory",
+      connectors: control === "mixing" ? [...valve.connectors, ...extra.connectors] : valve.connectors,
+      typeParams: [{ name: "check_valve", label: "Check valve", kind: "boolean" }],
+      typeValues: { check_valve: control !== "unmarked" },
+    };
+    h.ok({ type: "place_part", partId: "CV-1", typeId: "test-cv", partType: device, levelId: "L1", position: { x: 5 * FT, y: -4 * FT }, offsetMm: TOP, mark: "CV-1" });
+    h.ok({ type: "place_part", partId: "RP-1", typeId: "test-rp", partType: builtinPartType("builtin:plumbing-recirc-pump@1")!.definition, levelId: "L1", position: { x: 10 * FT, y: -4 * FT }, offsetMm: TOP, rotationDeg: 180, mark: "RP-1" });
+    const run = { type: "route_run", levelId: "L1", domain: "pipe", size: pipe(0.75), system: BACK, elevationMm: TOP };
+    h.ok({ ...run, idPrefix: "a", from: { kind: "run_branch", segmentId: "main-s2" }, points: [{ x: 35 * FT, y: 0 }, { x: 35 * FT, y: -4 * FT }], to: { kind: "part", partId: "RP-1", connectorId: "in" } });
+    h.ok({ ...run, idPrefix: "b", from: { kind: "part", partId: "RP-1", connectorId: "out" }, points: [], to: { kind: "part", partId: "CV-1", connectorId: "in" } });
+    expect(review(h).loop).toBe("open");
+    return h.ok({ ...run, idPrefix: "tie", system: COLD, from: { kind: "part", partId: "CV-1", connectorId: "out" },
+      points: [{ x: 0, y: -4 * FT, elevationMm: TOP }, { x: 0, y: -4 * FT, elevationMm: 900 }],
+      ...(control === "disconnected" ? {} : { to: { kind: "part", partId: "WH-1", connectorId: "cw" } }),
+    });
+  }
+
+  it("follows a two-port return check into the heater cold feed in the read and printed block", () => {
+    const h = returnCheck();
+    const result = review(h);
+    expect(result).toMatchObject({ loop: "complete", returnBranches: 1, pumps: ["RP-1"], checkValves: ["CV-1"], problems: [] });
+    expect(lengths(result)["TAP-1"]).toBeCloseTo(6 + DROP_FT, 2);
+    const block = hotWaterLoopSpec(h.head, { subjectId: asElementId("WH-1"), options: {} });
+    if ("refused" in block) throw new Error(block.refused);
+    expect(block.reads).toEqual(expect.arrayContaining(["CV-1", "tie-s1", "tie-s3"]));
+  });
+
+  it.each(["reversed", "mixing", "disconnected", "unmarked"] as const)("does not invent a cold feed path (%s)", (control) => {
+    expect(review(returnCheck(control))).toMatchObject({ loop: "open", problems: [{ problem: "return_open" }] });
   });
 
   it("finds a return that stops short, and holds outlets to a limit just under and just over", () => {

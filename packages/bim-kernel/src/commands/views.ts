@@ -12,8 +12,7 @@ import { GRID_HEAD_MAX_LATERAL_MM, gridHeadSettings } from "../annotation/grid-h
 import { sheetMarkupSpecSchema } from "../annotation/markups";
 import { applyKeyedTextPatch, applyTextReplaces, textReplaceOpsSchema } from "../annotation/text-patch";
 import { gridArcOf } from "../datums/grid-curve";
-import { recomputeDerivedAfter } from "../derived";
-import { guard, recordDirectTouched, refuseMissing, type ExecuteOkBody } from "../command-core";
+import { deriveForCommand, guard, recordDirectTouched, refuseMissing, type ExecuteOkBody } from "../command-core";
 import { decidingUndo, peerReads } from "../elements/feature";
 import { peersReadStoredFeature } from "../schema-version/registry";
 import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
@@ -105,6 +104,7 @@ import {
   type BimElement,
   type Discipline,
   type ElementId,
+  type ModelElementBase,
   type ModelSettings,
   type ModelState,
   type Partition,
@@ -119,7 +119,7 @@ import { normalizeWorkingAngleDeg } from "../work-frame";
 import { noteLabel, richTextNoteSchema, type NoteLeader } from "../annotation/rich-text";
 import { detachNoteReferences, leadersOf, noteHasRefs, resolveReference } from "../annotation/anchor-resolution";
 import { NOTE_FIELDS, checkLeaderRouting, executeTextNoteCommand, isTextNoteCommand, noteFieldValue, textNoteCommandSchemas } from "../annotation/text-note-commands";
-import { DOCUMENT_FIELDS, documentFieldValue, propValue } from "../document-fields";
+import { DOCUMENT_FIELDS, documentFieldValue, isDocument, propValue } from "../document-fields";
 import { ANCHORS, angularDimensionProblem, canFollowAnchor, BOX_EDGE_ANCHORS, dimensionPoints, dimensionPointRange, dimSpecNeedsTextPeers, dimSpecSchema, dimTextMovesProblem, tagSpecNeedsMaskLeaderPeers, tagSpecSchema, tagStyleCategoryOf, type AnchorRef, type DimSpec, type TagSpec } from "../annotation/annotations";
 import { DRAFTING_COMPONENT_OPTIONS_FEATURE, componentFormOf, componentOptionProblems } from "../annotation/component-forms";
 import { DRAFTING_CAD_STANDARDS_FEATURE, DRAFTING_CALLOUTS_FEATURE, DRAFTING_LINE_COLOUR_FEATURE, DRAFTING_CATEGORIES, battSpecSchema, componentPlacementSchema, detailComponent, detailPointRange, lineStyleSchema, regionFillNeedsCadStandards, regionFillSchema } from "../annotation/detailing";
@@ -770,6 +770,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     shape: drawingShape,
     points: z.array(vec2).min(1).max(500),
     text: z.string().max(500).optional(),
+    lengthLabel: lengthLabelSchema.optional(),
     textSize: z.number().positive().max(50).optional(),
     note: richTextNoteSchema.optional(),
     dim: dimSpecSchema.optional(),
@@ -792,6 +793,11 @@ const documentRecord = z.discriminatedUnion("kind", [
   }),
 ]);
 type DocumentRecord = z.infer<typeof documentRecord>;
+
+type MissingField = { [K in DocumentRecord["kind"]]: Exclude<keyof Extract<BimElement, { kind: K }>, keyof ModelElementBase | keyof Extract<DocumentRecord, { kind: K }>> }[DocumentRecord["kind"]];
+/** Fails to compile when a document kind gains a field of its own that its record above lacks, so undo can't drop it. */
+const exhaustive: MissingField extends never ? true : MissingField = true;
+void exhaustive;
 
 /** A view, view template, sheet, viewport or drawing item as `restore_document_elements` takes it back (null for any other kind). */
 export function toDocumentRecord(el: BimElement): DocumentRecord | null {
@@ -1147,9 +1153,6 @@ export function matchingPlanCrop(model: Pick<ModelState, "elements" | "connectio
   }
   return found ? { min: found.cropMin, max: found.cropMax } : null;
 }
-
-const isDocument = (el: BimElement | undefined): el is ViewElement | ViewTemplateElement | Sheet | Viewport | DrawingItem =>
-  el !== undefined && (el.kind === "view" || el.kind === "view_template" || el.kind === "sheet" || el.kind === "viewport" || el.kind === "drawing_item");
 
 function withoutId<T extends { readonly id: ElementId }>(list: readonly T[], elementId: string): T[] {
   return list.filter((x) => x.id !== elementId);
@@ -2304,12 +2307,12 @@ function finishDocs(reader: TrackedReader, working: Record<string, BimElement>, 
   const base = reader.model;
   checkStoredDisciplines(base.elements, working, touched);
   checkFollowedNoteWrites(working, touched);
-  const derived = recomputeDerivedAfter(base, working, touched);
+  const derived = deriveForCommand(base, working, touched);
   const changed = [...new Set<ElementId>([...touched, ...derived.changedIds])];
-  const check = checkEdit(base, base, derived.model, changed, touched);
+  const check = checkEdit(base, base, derived.model, changed, touched, derived.derivation);
   const issue = check.refusal;
   if (issue) return { ok: false, error: { code: issue.code, message: issue.message, elementIds: issue.elementIds } };
-  markKnownIssues(derived.model, check.open);
+  markKnownIssues(derived.model, check.open, derived.derivation !== "preserved");
   // A local prediction is drawn straight away (the sheet follows a crop drag); carry every kernel index rather than rebuilding cold.
   sharePartitionIndex(base.elements, derived.model.elements, changed);
   shareDocumentIndex(base.elements, derived.model, changed);

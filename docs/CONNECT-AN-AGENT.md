@@ -344,7 +344,12 @@ above Level 1 with a script."* It does this:
    time the script's text is sent.
 4. `bim_run_script({ model_id: "demo", script: { id: "scr_…" } })`:
    `status: "previewed"`, `changes: { creates: 1, edits: 0, deletes: 0 }`, and
-   `apply_with`. The model has not changed.
+   `apply_with`. The preview leaves the model unchanged and sends no approval request.
+   With `--approve ask`, the next call requests the decision. For an edit
+   preview with `approval_asks: "every_time"`, you can add `ask_first: true`
+   to the returned arguments to require a prompt even if the branch owner
+   enables unattended work between preview and apply. Keep the other arguments
+   unchanged. Check the response before reporting a pending request or a save.
 5. `bim_apply_output(apply_with.args)`: `apply_with.args` names the script by
    its id, not its text. Your assistant shows you *land "…" in model demo as
    one undo step: 1 new, 0 changed, 0 deleted. Approve?* You approve; the

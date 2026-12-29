@@ -227,6 +227,20 @@ describe("placement (bug log #27)", () => {
     expect(fired(m.head, "buried-equipment")[0]).toMatch(/sunk 0'-6" into ROOF \(linked\)/);
   });
 
+  it("buried-equipment skips a standing unit whose type locates it on site", () => {
+    if (!RTU) throw new Error("starter library is missing the RTU");
+    const m = new Model();
+    const partType = {
+      ...RTU.definition,
+      typeParams: [...RTU.definition.typeParams, { name: "location", label: "Location", kind: "text" as const }],
+      typeValues: { ...RTU.definition.typeValues, location: "site" },
+    };
+    withUpgradePolicy(() => true, () => m.ok({
+      type: "place_part", partId: "site-unit", typeId: "unit", partType, levelId: "lvl-roof", position: { x: 40 * FT, y: 20 * FT }, offsetMm: -6 * IN,
+    }));
+    expect(fired(m.head, "buried-equipment")).toEqual([]);
+  });
+
   // Site 7352 after bim_trace_rooms (Rev 149): three rough Level 1 rooms, no roof in our model,
   // RTUs on the Roof level. The lint said "RTU-1 floats 13'-7" above room 101 Dining / Bar".
   const room = (roomId: string, number: string, name: string, x0: number, y0: number, x1: number, y1: number) =>
@@ -399,13 +413,20 @@ describe("systems", () => {
     expect(hits.join("\n")).toMatch(/v-tiny's crop is 0'-6 7\/8" x 0'-6 7\/8"/);
   });
 
-  it("unit-sanity: a live diagram has no crop box, so its stored crop is never measured", () => {
+  it("unit-sanity: a live diagram and a chart have no crop box, so their stored crop is never measured", () => {
     const m = new Model();
     const crop = { cropMin: { x: 0, y: 0 }, cropMax: { x: 175, y: 175 } };
     m.put(view("v-diagram", { ...crop, props: { diagram: { kind: "one_line" } } }));
+    m.put(view("v-chart", { ...crop, viewType: "chart" }));
     expect(fired(m.head, "unit-sanity", [])).toEqual([]);
     m.put(view("v-plan", crop));
     expect(fired(m.head, "unit-sanity", [])).toEqual([expect.stringMatching(/v-plan's crop is/)]);
+    // The edit it names is one the kernel takes, in the unit it says.
+    const [finding] = engineFor(m.head).check({ config: config({ ruleset: "issue" }) }).filter((f) => f.rule === "unit-sanity");
+    expect(finding?.ruleVersion).toBe("2");
+    expect(finding?.fix).toMatchObject({ tool: "bim_preview_views_sheets_edit", hint: "set the crop in mm with a set_view_crop edit" });
+    m.ok({ type: "set_view_crop", viewId: "v-plan", crop: { min: { x: 0, y: 0 }, max: { x: 6000, y: 6000 } } });
+    expect(fired(m.head, "unit-sanity", [])).toEqual([]);
   });
 
   it("unit-sanity: checks a flex duct's stored curve length, not only its straight chord", () => {

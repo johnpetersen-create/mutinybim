@@ -1,3 +1,4 @@
+import { resolveStationMm, runPiece, type RunPieceRef } from "./run-piece";
 import { requiredFixturesOf, type RequiredFixturesSpec, type RequiredFixturesResult } from "@permitzip/bim-calc";
 export type { FixtureTableRow, RequiredFixtureGroup, RequiredFixturesResult, RequiredFixturesSpec } from "@permitzip/bim-calc";
 import {
@@ -10,7 +11,6 @@ import {
   elbowTakeoffMm,
   elementsOfKind,
   executeCommand,
-  fittingFamilies,
   insertPartOnRun,
   len3,
   lengthText,
@@ -40,10 +40,8 @@ import {
   type PipeSizingMode,
   type RunDomain,
   type RunInsulation,
-  type RunSegment,
   type RunSize,
   type SystemKind,
-  type UnitSystem,
 } from "@permitzip/bim-kernel";
 import { planEaveDrain, type EaveDrainResult, type EaveDrainSpec } from "@permitzip/bim-pack-architecture";
 export type { EaveDrainResult, EaveDrainSpec } from "@permitzip/bim-pack-architecture";
@@ -151,29 +149,6 @@ function resolvePart(model: ModelState, ref: string | PlacedPart): PartInstance 
   throw new ScriptRunError(`No placed part "${id}" found in the working model.`);
 }
 
-function resolveStationMm(
-  seg: RunSegment,
-  spec: { readonly at?: Measure | number; readonly fromEnd?: Measure | number; readonly fraction?: number },
-  what: string,
-  units: UnitSystem,
-): number {
-  const totalMm = len3(sub3(seg.end, seg.start));
-  if (spec.at !== undefined) return lengthMm(spec.at, `${what} station (at)`);
-  if (spec.fromEnd !== undefined) {
-    const dist = lengthMm(spec.fromEnd, `${what} offset from end (fromEnd)`);
-    const station = Math.round((totalMm - dist) * 1000) / 1000;
-    if (!(station > 0 && station < totalMm)) {
-      throw new ScriptRunError(`${what} fromEnd (${lengthText(dist, units)}) falls outside segment ${seg.id} (length ${lengthText(totalMm, units)}).`);
-    }
-    return station;
-  }
-  const frac = spec.fraction ?? 0.5;
-  if (!(Number.isFinite(frac) && frac > 0 && frac < 1)) {
-    throw new ScriptRunError(`${what} fraction must be strictly between 0 and 1 (got ${frac}).`);
-  }
-  return Math.round(totalMm * frac * 1000) / 1000;
-}
-
 /**
  * The code edition a kit call names, for the calc it runs. A calc's refusal
  * asks for `plumbing_edition` / `fuel_gas_edition` (the calc tools' field
@@ -207,17 +182,30 @@ export interface WaterFlowTestSpec {
   readonly location?: string;
 }
 
-/** Domestic hot water recirculation loop design criteria (aligned with WS-1 `design.pipe.dhwr`). */
+/** Project plumbing settings, keyed by return system id in dhwrBySystem. */
 export interface DhwrDesignSpec {
   readonly deltaTF?: number;
-  readonly heatLossBtuPerHrFt?: number;
+  /** Explicit flow overrides flow derived from heat loss and temperature drop. */
+  readonly designFlowGpm?: number;
+  readonly heatLossBtuh?: number;
+  readonly heatLossBtuhPerFt?: number;
+  readonly supplyLoopLengthFt?: number;
+  readonly ambientTempF?: number;
+  readonly fittingAllowancePct?: number;
   readonly maxVelocityFps?: number;
+  readonly maxFrictionPsiPer100Ft?: number;
+  readonly bufferTankGal?: number;
+  readonly bufferTankLossBtuh?: number;
+  readonly externalPump?: boolean;
+  /** Legacy alias for heatLossBtuhPerFt. */
+  readonly heatLossBtuPerHrFt?: number;
+  /** Legacy alias for designFlowGpm. */
+  readonly pumpGpm?: number;
+  /** Legacy inputs. The script reports values the catalog cannot store. */
   readonly minVelocityFps?: number;
   readonly supplyTempF?: number;
   readonly returnTempF?: number;
-  readonly pumpGpm?: number;
   readonly pumpHeadFt?: number;
-  readonly bufferTankGal?: number;
   readonly aquastatLowF?: number;
   readonly aquastatHighF?: number;
 }
@@ -288,7 +276,7 @@ export interface PlumbingSystemDesignSpec {
   /** Municipal hydrant flow test data (WS-1 `design.pipe.flowTest`). */
   readonly flowTest?: WaterFlowTestSpec;
   // ---- DHWR ----
-  /** Domestic hot water recirculation loop settings (WS-1 `design.pipe.dhwr`). */
+  /** Return loop overrides. Read service_catalog to preserve other settings. */
   readonly dhwr?: DhwrDesignSpec;
   // ---- Storm ----
   /** Design rainfall intensity in inches per hour (e.g. `4` in/hr). */
@@ -550,8 +538,8 @@ export interface GasRegulatorParams {
 }
 
 export interface PlacePlumbingAccessorySpec {
-  /** Straight pipe segment id. */
-  readonly segment: string;
+  /** The straight pipe piece: its segment id (`route.segment(n)`), or the route's handle or id when the run has one straight piece. Runs drawn earlier in the script count. */
+  readonly segment: RunPieceRef;
   /** Friendly accessory kind (maps to fitting family or inline part type). */
   readonly kind?: PlumbingAccessoryKind;
   /** Explicit pipe fitting family id (overrides `kind`, e.g. `"pipe.gas.regulator"`). */
@@ -762,7 +750,7 @@ export interface CompressedAirLoopSpec {
   /** Define standard flow explicitly. Pressure here is absolute. */
   readonly standardTemperature: Measure;
   readonly standardPressure: Measure;
-  /** Simultaneous dry standard flows (units.of("flow_air", scfm, "cfm")). */
+  /** Simultaneous dry standard flows (units.of("flow_air", scfm, "cfm")). Declare idle outlets with zero flow. */
   readonly loads: readonly {
     readonly segment: string; readonly end: "start" | "end"; readonly standardFlow: Measure; readonly minimumGauge?: Measure;
   }[];
@@ -819,6 +807,30 @@ export interface HotWaterLoopReview {
   readonly problems: readonly {
     readonly problem: "not_connected" | "no_return" | "return_open" | "no_pump" | "no_check_valve" | "too_far";
     readonly elementIds: readonly string[]; readonly message: string;
+  }[];
+  readonly notChecked: readonly string[];
+}
+
+export interface TrapArmSpec {
+  /** Placed fixtures' ids. Leave out to read every plumbing fixture. */
+  readonly fixtures?: readonly string[];
+}
+export interface TrapArmReview {
+  /** The code basis and table the limits come from. */
+  readonly limitSource: string;
+  /** Length, fall and vertical drop problems come first, followed by unknown results. */
+  readonly fixtures: readonly {
+    readonly id: string; readonly mark: string; readonly trapSize: Measure | null;
+    readonly ventedBy: "own" | "dry" | "wet" | "stack" | null;
+    /** Trap to vent, along the pipe drawn. Null when it can't be measured, and why says so. */
+    readonly length: Measure | null;
+    /** vent_pipe: only the level vent pipe after the fixture's own vent connector, so the status is never within. */
+    readonly measuredFrom: "drain_pipe" | "vent_pipe" | null;
+    readonly fall: Measure | null; readonly limit: Measure | null;
+    readonly status: "within" | "too_long" | "excessive_fall" | "drops_before_vent" | "no_limit" | "not_known";
+    readonly why: string | null;
+    readonly pipeIds: readonly string[];
+    readonly problems: readonly { readonly rule: string; readonly severity: "error" | "warning"; readonly message: string; readonly fix: string }[];
   }[];
   readonly notChecked: readonly string[];
 }
@@ -921,6 +933,7 @@ const AIR_LOOP_OPTIONS = knownOptionKeys<CompressedAirLoopSpec>({
   standardPressure: true, loads: true, pipes: true,
 });
 const HOT_WATER_LOOP_OPTIONS = knownOptionKeys<HotWaterLoopSpec>({ heater: true, maxLength: true, maxVolume: true, source: true });
+const TRAP_ARM_OPTIONS = knownOptionKeys<TrapArmSpec>({ fixtures: true });
 const ROOF_DRAINAGE_OPTIONS = knownOptionKeys<RoofDrainageSpec>({ roof: true, drains: true, scuppers: true, excludeOpenings: true, addedArea: true, rainfallInPerHr: true });
 
 export type ManageStackSpec =
@@ -1118,6 +1131,7 @@ const ACCESSORY_FAMILY_MAP: Readonly<Record<string, string>> = {
   shutoff_valve: "pipe.valve.ball",
   gate_valve: "pipe.valve.gate",
   check_valve: "pipe.valve.check",
+  balancing_valve: "pipe.valve.balancing",
   prv: "pipe.valve.prv",
   pressure_reducing_valve: "pipe.valve.prv",
   cleanout: "dwv.cleanout_wye",
@@ -1272,6 +1286,28 @@ function projectCodeSettings(ctx: ScriptContext, helper: string): Record<string,
     throw new ScriptReadError(`${helper} needs the project's plumbing settings. Include "service_catalog" in reads.kinds and run the script again.`);
   }
   return entry;
+}
+
+function saveDhwrSettings(ctx: ScriptContext, systemId: string, spec: DhwrDesignSpec): void {
+  const { heatLossBtuPerHrFt, pumpGpm, pumpHeadFt, supplyTempF, returnTempF, minVelocityFps, aquastatLowF, aquastatHighF, ...settings } = spec;
+  const legacy = { pumpHeadFt, supplyTempF, returnTempF, minVelocityFps, aquastatLowF, aquastatHighF };
+  const fields = Object.entries(legacy).filter(([, value]) => value !== undefined).map(([key]) => key);
+  if (fields.length) {
+    ctx.report("DHWR inputs not stored", { systemId, fields, reason: "These fields are outside the loop catalog. Set waterTempF on each pipe system and use the pump's performance data for head." });
+  }
+  const patch = Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined));
+  if (heatLossBtuPerHrFt !== undefined) patch.heatLossBtuhPerFt ??= heatLossBtuPerHrFt;
+  if (pumpGpm !== undefined) patch.designFlowGpm ??= pumpGpm;
+  if (!Object.keys(patch).length) return;
+
+  const existing = projectCodeSettings(ctx, "plumbing.setSystemDesign");
+  const bySystem = asRecord(existing?.dhwrBySystem);
+  const entry: Record<string, unknown> = {
+    type: "plumbing_settings", name: "Project", sizingMode: "check",
+    ...existing,
+    dhwrBySystem: { ...bySystem, [systemId]: { ...asRecord(bySystem?.[systemId]), ...patch } },
+  };
+  ctx.edit({ type: "save_catalog_entry", entry: entry as Extract<Command, { type: "save_catalog_entry" }>["entry"] });
 }
 
 function resolveCodeRulesFromSettings(entry: Record<string, unknown> | null): PlumbingCodeRulesResolved {
@@ -1828,6 +1864,15 @@ export const plumbing = {
   },
 
   /**
+   * Compare each fixture's trap arm length and fall with the project's limits for its trap size.
+   * What can't be measured says why and is never within. It changes and approves nothing.
+   */
+  reviewTrapArms(ctx: ScriptContext, spec: TrapArmSpec = {}): TrapArmReview {
+    assertKnownOptions(spec, TRAP_ARM_OPTIONS, "plumbing.reviewTrapArms");
+    return ctx.read<TrapArmReview>("plumbing.review_trap_arms", spec);
+  },
+
+  /**
    * Compare one roof's drains with the roof: the areas entered on them against its plan area, an overflow on its own
    * system that opens above the primary drain, and drains above the low point. It sizes and approves nothing.
    */
@@ -1856,6 +1901,13 @@ export const plumbing = {
    */
   setSystemDesign(ctx: ScriptContext, systemRef: string, spec: PlumbingSystemDesignSpec): { readonly systemId: string } {
     const systemId = onWorking(ctx, "plumbing.setSystemDesign", (m) => {
+      if (spec.dhwr !== undefined) {
+        const system = resolvePipeSystem(m, systemRef);
+        if (system.systemKind !== "domestic_hot_water_return") {
+          throw new ScriptRunError("plumbing.setSystemDesign: apply dhwr only to a domestic hot water return.");
+        }
+        return system.id;
+      }
       const existing = m.elements[systemRef];
       if (existing?.kind === "mep_system" && existing.domain === "pipe") return existing.id;
       const low = systemRef.trim().toLowerCase();
@@ -1920,9 +1972,9 @@ export const plumbing = {
     if (spec.fixtureTable !== undefined) pipe.fixtureTable = [...spec.fixtureTable];
     if (spec.flowTest !== undefined) pipe.flowTest = { ...spec.flowTest };
 
-    // DHWR (WS-1 schema)
+    // The kernel accepts scalar pipe defaults. The plumbing pack reads loop overrides from the catalog.
     if (spec.dhwr !== undefined) {
-      pipe.dhwr = { ...spec.dhwr };
+      saveDhwrSettings(ctx, systemId, spec.dhwr);
       if (spec.dhwr.maxVelocityFps !== undefined && pipe.maxVelocityFps === undefined) {
         pipe.maxVelocityFps = spec.dhwr.maxVelocityFps;
       }
@@ -1954,6 +2006,7 @@ export const plumbing = {
             };
 
     const hasDesign = Object.keys(pipe).length > 0 || insulation !== undefined;
+    if (spec.dhwr && !hasDesign && !spec.name && !spec.fittingDefaults) return { systemId };
     ctx.edit({
       type: "set_system_design",
       systemId,
@@ -2224,10 +2277,7 @@ export const plumbing = {
    */
   placeAccessory(ctx: ScriptContext, spec: PlacePlumbingAccessorySpec): PlacePlumbingAccessoryResult {
     const resolved = onWorking(ctx, "plumbing.placeAccessory", (m) => {
-      const seg = m.elements[spec.segment];
-      if (seg?.kind !== "run_segment" || seg.domain !== "pipe") {
-        throw new ScriptRunError(`"${spec.segment}" is not a straight pipe segment in the working model.`);
-      }
+      const seg = runPiece(ctx, m, spec.segment, "plumbing.placeAccessory", "pipe");
       const atMm = resolveStationMm(seg, spec, "plumbing.placeAccessory", unitSystemOf(m));
 
       // Inline part mode: explicit partTypeId OR inline device kind (RPZ/DCVA/PVB/water_meter)
@@ -2278,13 +2328,7 @@ export const plumbing = {
       }
 
       // Fitting-family accessory mode (`place_run_accessory`)
-      let familyId = spec.family;
-      if (!familyId && spec.kind === "balancing_valve") {
-        const families = fittingFamilies();
-        familyId = families.some((f) => f.id === "pipe.valve.balancing") ? "pipe.valve.balancing" : "pipe.valve.ball";
-      } else if (!familyId && spec.kind) {
-        familyId = ACCESSORY_FAMILY_MAP[spec.kind];
-      }
+      const familyId = spec.family || (spec.kind && ACCESSORY_FAMILY_MAP[spec.kind]);
       if (!familyId) {
         throw new ScriptRunError('plumbing.placeAccessory requires `kind`, `family`, or `partTypeId` (e.g. kind: "gas_regulator", "ball_valve", "drip_leg", "cleanout_wye", "rpz").');
       }

@@ -299,7 +299,7 @@ const SUITE_OF: ReadonlyArray<readonly [RegExp, string]> = [
   [/^3d\.reference\.(convert|tessellate)/, "reference"],
   [/^(3d\.|memory\.browser|markup\.draw\.frame$)/, "browser"],
   [/^(markup\.|editAffected\.add_sheet_markup$)/, "sheets"],
-  [/^remote\./, "remote"],
+  [/^remote\.(?!visible\.)/, "remote"],
   [/^revit\.parameters\./, "parameters"],
   [/^(part\.|geometry\.|(partSolve|partRegen|boolean)Mismatches$)/, "parts"],
   [/^(calc\.|calcMismatches$)/, "calc"],

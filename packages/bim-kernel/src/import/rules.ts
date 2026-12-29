@@ -1850,8 +1850,8 @@ const runSegment: ImportRuleDef = {
       domain,
       systemId: system.id,
       levelId: level.id,
-      start: importedRunPoint(start, z, size),
-      end: importedRunPoint(end, z, size),
+      start: importedRunPoint(start, z),
+      end: importedRunPoint(end, z),
       size,
       links: {},
       branches: [],
@@ -1862,13 +1862,12 @@ const runSegment: ImportRuleDef = {
   },
 };
 
-/** A run end relative to its level. Keep short pipes' slopes when importing or extending them at a fitting. */
-export function importedRunPoint(p: ImportPoint, floor: number, size: RunSize): RunPoint {
-  const coordinate = size.shape === "pipe" ? unitPart : round;
-  return { x: coordinate(p.x), y: coordinate(p.y), z: coordinate(p.z - floor) };
+/** A run end relative to its level. Rounding to tenths of a millimetre can change a short offset's slope. */
+export function importedRunPoint(p: ImportPoint, floor: number): RunPoint {
+  return { x: unitPart(p.x), y: unitPart(p.y), z: unitPart(p.z - floor) };
 }
 
-/** How near two points the file states must be to count as one, mm (records are rounded to 0.1 mm on the way in). */
+/** How near two points the file states must be to count as one, mm. */
 const MEET_MM = 1;
 
 // The fitting shapes by their place in `FITTING_TYPES`, so this file spells none of them out.
@@ -1928,7 +1927,7 @@ function endAt(m: RunMeeting, floorMm: number): JoinedEnd | null {
   if (gap(from) > MEET_MM) return null;
   const inner = m.segment.flex ? (end === "start" ? m.segment.flex.path[0] : m.segment.flex.path.at(-1)) : undefined;
   const away = inner && m.facing ? { x: -m.facing.x, y: -m.facing.y, z: -m.facing.z } : dir3(sub3(inner ?? to, from));
-  return { product: m.product, segment: m.segment, end, at: { x: from.x, y: from.y, z: round(from.z + m.floor - floorMm) }, away };
+  return { product: m.product, segment: m.segment, end, at: importedRunPoint(from, floorMm - m.floor), away };
 }
 
 /** Half the size of a piece's section, corner to corner: how far off its centre line a point on its faces can be. */
@@ -2151,7 +2150,7 @@ function pointFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level, sh
     const out = { x: -a.away.x, y: -a.away.y, z: -a.away.z };
     const joint = { ...a.at, z: a.at.z + level.elevationMm };
     const face = sweep && typeof sweep !== "string" && capFace(p, run.product, joint, out, sweep);
-    if (face) position = importedRunPoint(face, level.elevationMm, runSize);
+    if (face) position = importedRunPoint(face, level.elevationMm);
   }
   const record: RunFitting = {
     ...fittingBase(ctx, p, level, run.segment, system),

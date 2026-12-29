@@ -239,7 +239,9 @@ describe("how steep a roof or ceiling is", () => {
     [0.1666, "2 in 12", "16.66%"],
     // Choose percent or degrees from the actual rise before rounding for display.
     [0.16666, "2 in 12", "16.67%"],
-    [0.25 / 12, "0.3 in 12", "2.08%"],
+    [0.25 / 12, "0.25 in 12", "2.08%"],
+    [0.375 / 12, "0.375 in 12", "3.13%"],
+    [0.0625 / 12, "0.0625 in 12", "0.52%"],
     [0.02, "0.2 in 12", "2%"],
     [0, "0 in 12", "0%"],
   ])("prints a rise of %d as %s, and as %s in a metric model", (rise, imperial, metricText) => {

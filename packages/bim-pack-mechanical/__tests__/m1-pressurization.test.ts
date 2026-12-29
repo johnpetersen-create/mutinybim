@@ -11,7 +11,7 @@
 import type { Space } from "@permitzip/bim-kernel";
 import { spaceUseCatalog, spaceUsePressureTarget } from "@permitzip/bim-library";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
-import { makeupAirHeatCalc, pressurizationCalc } from "../src";
+import { makeupAirHeatCalc, netCfm, pressurizationCalc, pressurizationOf } from "../src";
 import { KITCHEN_EXHAUST_FAN, PressurizationBuilding, sampleGrill, withTargets } from "../../bim-kernel/__tests__/m1-fixtures";
 
 const catalog = spaceUseCatalog().catalog;
@@ -41,6 +41,17 @@ describe("mech.makeup_air_heat", () => {
 });
 
 describe("mech.pressurization", () => {
+  it("drops an exhaust fan from the balance while its type is soft-deleted", () => {
+    const b = new PressurizationBuilding();
+    b.place("fan", "fan-type", KITCHEN_EXHAUST_FAN, "KEF-1", { exhaust_cfm: 200 });
+    const elements = b.head.elements;
+    const type = b.el("fan-type");
+    const deleted = { ...type, deleted: true };
+    expect(netCfm(pressurizationOf(elements).building)).toBeCloseTo(-200);
+    expect(netCfm(pressurizationOf({ ...elements, "fan-type": deleted }).building)).toBe(0);
+    expect(netCfm(pressurizationOf({ ...elements, "fan-type": type }).building)).toBeCloseTo(-200);
+  });
+
   it("does not report a model-wide empty warning for the selected empty zone", () => {
     const b = new PressurizationBuilding();
     b.ok({ type: "create_zone", zoneId: "dining", name: "Dining", purpose: "thermal" });

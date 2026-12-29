@@ -138,6 +138,8 @@ export interface ProFormaSource {
 
 export interface ProFormaWarning {
   readonly code: "missing_occupancy" | "unmapped_occupancy" | "zero_area" | "count_conflict" | "missing_count" | "unassigned_count" | "demolished" | "unknown_column" | "no_target_profit" | "negative_count" | "no_opex" | "no_vacancy" | "no_soft_cost";
+  /** The count left out by an unassigned_count or negative_count warning. */
+  readonly quantity?: "units" | "stalls";
   readonly message: string;
   readonly ids?: readonly string[];
 }
@@ -495,9 +497,9 @@ export function schematicProForma(model: ModelState, input: ProFormaInput): ProF
       else add(stallCounts, `${columnOf(el)}\u0000${use}`, el.id, Math.round(stalls));
     }
   }
-  if (unassignedUnits.length) warnings.push({ code: "unassigned_count", message: `${unassignedUnits.length} dwelling unit${unassignedUnits.length === 1 ? "" : "s"} could not be given a use: tag ${unassignedUnits.length === 1 ? "it" : "them"} with ${occKey}, or price exactly one use per "unit".`, ids: capIds(unassignedUnits) });
-  if (unassignedStalls.length) warnings.push({ code: "unassigned_count", message: `${unassignedStalls.length} element${unassignedStalls.length === 1 ? "" : "s"} with a stall count could not be given a use: tag ${unassignedStalls.length === 1 ? "it" : "them"} with ${occKey}, or price exactly one use per "stall".`, ids: capIds(unassignedStalls) });
-  if (negativeStalls.length) warnings.push({ code: "negative_count", message: `${negativeStalls.length} stall count${negativeStalls.length === 1 ? " is" : "s are"} below zero and left out.`, ids: capIds(negativeStalls) });
+  if (unassignedUnits.length) warnings.push({ code: "unassigned_count", quantity: "units", message: `${unassignedUnits.length} dwelling unit${unassignedUnits.length === 1 ? "" : "s"} could not be given a use: tag ${unassignedUnits.length === 1 ? "it" : "them"} with ${occKey}, or price exactly one use per "unit".`, ids: capIds(unassignedUnits) });
+  if (unassignedStalls.length) warnings.push({ code: "unassigned_count", quantity: "stalls", message: `${unassignedStalls.length} element${unassignedStalls.length === 1 ? "" : "s"} with a stall count could not be given a use: tag ${unassignedStalls.length === 1 ? "it" : "them"} with ${occKey}, or price exactly one use per "stall".`, ids: capIds(unassignedStalls) });
+  if (negativeStalls.length) warnings.push({ code: "negative_count", quantity: "stalls", message: `${negativeStalls.length} stall count${negativeStalls.length === 1 ? " is" : "s are"} below zero and left out.`, ids: capIds(negativeStalls) });
 
   // 3. The columns: every key the model or an input names, in phase or stage order, then by name.
   const keys = new Set<string>();

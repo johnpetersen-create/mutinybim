@@ -49,7 +49,7 @@ function* indexSteps(head: ModelState): Steps<LintEngine> {
 }
 
 function subject(el: Elements[string] | undefined): boolean {
-  return el?.kind === "part" || el?.kind === "slab" || (el?.kind === "run_segment" && el.domain === "pipe");
+  return el?.kind === "part" || el?.kind === "slab" || el?.kind === "wall" || (el?.kind === "run_segment" && el.domain === "pipe");
 }
 
 function reviews(after: ModelState, touched: readonly string[]): boolean {

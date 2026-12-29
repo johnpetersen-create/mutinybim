@@ -1,4 +1,4 @@
-import { branchModelId, type Interest } from "@permitzip/bim-kernel";
+import { branchModelId, parseBranchModelId, type Interest } from "@permitzip/bim-kernel";
 import { AgentSession, PROTOCOL_FEATURES, agentActor } from "@permitzip/bim-sync";
 import { editResultBody, explain, failure, text } from "../answers";
 import { editIdempotencyKey, savedApplyKey, type ResolveBimCaller } from "../caller";
@@ -8,7 +8,7 @@ import {
   BRANCH_REBASED,
   branchIdNamed,
   callerBranchKey,
-  normalizeBranchModelArgs,
+  validateBranchModelArgs,
   sessionBranchStart,
   type ActiveBranchStore,
 } from "../branches";
@@ -67,9 +67,14 @@ export function localModelAccess(options: LocalModelAccessOptions): ModelAccess 
     }
   };
   const resolveSessionModelId = async (extra: unknown, args: ModelArgs): Promise<{ readonly baseModelId: string; readonly sessionModelId: string }> => {
-    const norm = normalizeBranchModelArgs(args);
-    const baseModelId = norm.model_id;
+    const norm = validateBranchModelArgs(args);
+    const copy = parseBranchModelId(norm.model_id);
+    const baseModelId = copy?.baseModelId ?? norm.model_id;
     options.server.assertModel?.(baseModelId);
+    // The shared router already resolved a named target. Opening Main again
+    // costs a second handshake and could reinterpret a missing ID as a name.
+    // Sync checks the exact copy on admission and again in the welcome.
+    if (copy) return { baseModelId, sessionModelId: norm.model_id };
     if (norm.branch !== undefined) {
       if (norm.branch.trim().toLowerCase() === "main") {
         return { baseModelId, sessionModelId: baseModelId };
@@ -96,7 +101,7 @@ export function localModelAccess(options: LocalModelAccessOptions): ModelAccess 
     withArea: (extra, args, work) => withAreaSessionVia((interest, w) => session(extra, args, interest, w), args, work),
     async edit(tool, extra, args, editArgs, build, afterSave) {
       try {
-        const norm = normalizeBranchModelArgs(args);
+        const norm = validateBranchModelArgs(args);
         if (options.readOnly) return { ...text({ status: "refused", code: "read_only", message: READ_ONLY_REFUSAL, element_ids: [], model_id: norm.model_id }), isError: true };
         return await withAreaSessionVia(
           (interest, w) => session(extra, norm, interest, w),

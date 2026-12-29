@@ -61,7 +61,10 @@ shows only what this model uses:
 - In the Project hub, sections with nothing in them fold under **More**.
 - **Show** and **Linked models** start folded. Open one and it stays open.
 
-**Find a tool** (`/`) still searches every tool on every tab. `F9` still
+**Find a tool** (`/`) still searches every tool on every tab. The first time
+it opens a tool from a tab under **More tabs**, a short note under the ribbon
+says where that tab lives. **Show every tab** switches to Full; **Got it**
+closes the note, and it doesn't come back. `F9` still
 hides the panels and tools in either layout. Your choice is saved with the
 rest of your layout. Showcase sheet **G-946** shows which disciplines the model
 uses and how to reveal a hidden tab. A script can read the current counts with
@@ -134,6 +137,15 @@ box** to see the full members again. The crop only changes the view.
   <source media="(prefers-color-scheme: dark)" srcset="images/crop-box-timber-dark.png">
   <img alt="Three solid timber members cut by a 3D crop box" src="images/crop-box-timber-light.png" width="420">
 </picture>
+
+### Check a soffit under a pitched roof
+
+In **Views and sheets**, open Showcase sheet **A-203**. Zoom in on the
+second bay in the top section. The bottom of the soffit stays level.
+The two ends rise different distances to meet the underside of the roof.
+Open **Shell Crossings, 3D** to check the joint from another angle.
+
+[Section in light mode](images/soffit-section-light.png) · [Dark mode](images/soffit-section-dark.png) · [3D view](images/soffit-roof-3d.png)
 
 ## Opening doors in Walk
 
@@ -275,6 +287,15 @@ The **Spaces** panel in the sidebar has **Draw space**, **Add drawing** (an
 architect's PDF or picture to trace over; set its scale first),
 **Make from rooms** and a **Rooms from walls** menu. Spaces are drawn on the
 level of the open floor plan.
+
+## Ceiling finishes in plan
+
+Open **A-104** in Showcase and compare the restroom at the upper left
+with the studio on the right. The gypsum board is plain. The acoustic
+tiles show a grid. If you set a grid on the ceiling itself, the plan uses
+that spacing and direction even on a plain finish.
+
+[Ceiling plan in light mode](images/ceiling-plan-light.png) · [Dark mode](images/ceiling-plan-dark.png)
 
 ## Glazed swing doors
 
