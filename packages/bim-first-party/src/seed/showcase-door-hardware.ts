@@ -126,7 +126,7 @@ export function showcaseDoorHardwareSheet(): readonly Command[] {
       ...HARDWARE_LIST.map(({ item, count, moves }) => `${item} | ${count} | ${moves}`),
     ]),
     {
-      type: "create_text_note", itemId: "note-g455-door-hardware", ownerId: sheetId, at: { x: 24, y: 227 }, width: 312, textSize: 2.8,
+      type: "create_text_note", itemId: "note-g455-door-hardware", ownerId: sheetId, at: { x: 24, y: 227 }, width: 312, textSize: 2.55,
       paragraphs: [
         { runs: [{ text: "TRY IT", bold: true }] },
         { runs: [{ text: "Open the 3D view Try the door hardware. Face a lever, the thumbturn or the key and press E. The closer shuts the door behind you. Throw the bolt with the key and try the outside lever: the latch draws, and the door stays shut. From inside, one turn of the lever draws both. Throw the bolt with the door open, and the leaf rests on it, ajar." }] },

@@ -1,5 +1,5 @@
 import { BASELINE_KIND_FACETS, EQUIPMENT_DEFAULT_COLUMNS } from '@permitzip/bim-library'
-import { BUILTIN_FACET_REGISTRY, builtinRegistry, groupParametersByFacet, partParameters, recognizes, withPackParameters, type FacetRegistry, type FieldDef, type ModelState, type ParamDef, type ParameterDef, type ParamValue, type PartInstance, type PartTypeDefinition } from '@permitzip/bim-kernel'
+import { BUILTIN_FACET_REGISTRY, builtinRegistry, FormulaError, groupParametersByFacet, paramValue, partParameters, recognizes, withPackParameters, type FacetRegistry, type FieldDef, type ModelState, type ParamDef, type ParameterDef, type ParamValue, type PartInstance, type PartTypeDefinition } from '@permitzip/bim-kernel'
 import { convert, displayUnit, type DisplayProfile, type Kind, type UnitCode } from '@permitzip/bim-units'
 import { NODE_DEMAND_AREA_KEY, NODE_DEMAND_FACTS_KEY, NODE_DEMAND_PROFILE_KEY, NODE_DEMAND_REASON_KEY, NODE_DEMAND_ZONE_KEY, distributionOf } from '@permitzip/bim-pack-electrical'
 import { parseParameterText, type EquipmentParameter, type ParameterSource } from '../equipment-list/parameters'
@@ -196,6 +196,15 @@ export function inspectorSections(
 
 /** The editable value: explicit instance input for opt-in fields, effective value otherwise. */
 export function storedValue(type: PartTypeDefinition, part: PartInstance, p: InspectorParameter): ParamValue | undefined {
+  if (p.def?.formula) {
+    try {
+      return paramValue(type, part.values, p.name)
+    } catch (error) {
+      // A missing input can leave a stored part's formula unresolved. Don't invent a value for it.
+      if (error instanceof FormulaError) return undefined
+      throw error
+    }
+  }
   if (p.scope === 'type') return type.typeValues[p.name] ?? p.def?.default
   if (p.def?.showDefaultAsBlank) return part.values[p.name]
   return part.values[p.name] ?? type.typeValues[p.name] ?? p.def?.default
@@ -214,6 +223,7 @@ export function displayText(p: InspectorParameter, value: ParamValue | undefined
       return String(value)
     }
   }
+  if (p.def?.formula && typeof value === 'number') return String(round(value))
   if (typeof value === 'boolean') return value ? 'true' : 'false'
   return String(value)
 }

@@ -24,6 +24,7 @@ import { LinkedCopiesReview } from './LinkedCopiesReview'
 import { CodeZonesList } from './CodeZonesList'
 import { UnderlaySourceCheck } from './UnderlaySourceCheck'
 import { OccupancyDialog } from './OccupancyDialog'
+import { SavedValueInput } from '../SavedValueInput'
 import { OpenRoomsAlert } from './OpenRoomsAlert'
 import { ProposedRoomsReview } from './ProposedRoomsReview'
 import { FireAreasReview } from './FireAreasReview'
@@ -521,10 +522,10 @@ export function SpacesPanel(props: Props) {
                     />
                   </TableCell>
                   <TableCell>
-                    <Input className="h-7 w-16" defaultValue={r.number} disabled={editReason !== null} aria-label="Space number" onBlur={(e) => e.target.value.trim() !== r.number && send({ type: 'edit_space', spaceId: r.id, number: e.target.value.trim() }, 'Renumber space')} />
+                    <SavedValueInput className="h-7 w-16" value={r.number} disabled={editReason !== null} aria-label="Space number" onSave={(typed) => typed !== r.number && send({ type: 'edit_space', spaceId: r.id, number: typed }, 'Renumber space')} />
                   </TableCell>
                   <TableCell>
-                    <Input className="h-7 w-32" defaultValue={r.name} disabled={editReason !== null} aria-label="Space name" data-testid="spaces-name" onBlur={(e) => e.target.value.trim() !== r.name && send({ type: 'edit_space', spaceId: r.id, name: e.target.value.trim() }, 'Rename space')} />
+                    <SavedValueInput className="h-7 w-32" value={r.name} disabled={editReason !== null} aria-label="Space name" data-testid="spaces-name" onSave={(typed) => typed !== r.name && send({ type: 'edit_space', spaceId: r.id, name: typed }, 'Rename space')} />
                   </TableCell>
                   <TableCell className="text-xs">{r.levelName ?? 'Not on a level'}</TableCell>
                   <TableCell>

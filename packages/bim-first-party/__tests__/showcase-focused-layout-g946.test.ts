@@ -11,10 +11,10 @@ it("prints the Focused layout guide and a snapshot of the model's real trade cou
   for (const command of showcaseFocusedLayout(model.head)) model.ok({ ...command });
   const options = { projectName: "Showcase" };
   const svg = sceneToSvg(buildSheetSceneFor(model.head, FOCUSED_LAYOUT_SHEET, options)).replace(/\u00a0/g, " ");
-  expect(svg).toContain("Architecture");
-  expect(svg).toContain("More tabs");
-  expect(svg).toContain("Try Dark");
-  expect(svg).toContain("Connect it to your models");
-  expect(svg).toContain("checks.disciplinesInUse(ctx)");
+  expect(svg).toContain("ARCHITECTURE");
+  expect(svg).toContain("MORE TABS");
+  expect(svg).toContain("TRY DARK");
+  expect(svg).toContain("CONNECT IT TO YOUR MODELS");
+  expect(svg).toContain("CHECKS.DISCIPLINESINUSE(CTX)");
   expect(sheetProof(model.head, FOCUSED_LAYOUT_SHEET, options).counts).toMatchObject({ collision: 0, unit_leak: 0, viewport_overhang: 0 });
 });

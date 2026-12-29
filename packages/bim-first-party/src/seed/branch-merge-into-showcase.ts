@@ -56,7 +56,7 @@ export function branchMergeIntoShowcaseCommands(): readonly Command[] {
       ownerId: sheetId,
       at: { x: 28, y: 26 },
       width: 300,
-      textSize: 3.8,
+      textSize: 3.45,
       paragraphs: [
         paragraph("SCRIPT BRANCH TO BRANCH MERGE  /  SYNTHETIC AND NOT ISSUED", true),
         paragraph(""),

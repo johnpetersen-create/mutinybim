@@ -331,6 +331,8 @@ export class SyncClient implements SyncAdapter {
   private pending: CommandRequest[] = [];
   /** Requests awaiting an outcome, independent of whether their changeset already arrived. */
   private readonly submitted = new Map<string, CommandRequest>();
+  /** The kernel also needs opt-out support for a batch that rewrites an existing choice. */
+  private readonly letteringSaves = new Set<string>();
   /** After losing write access, earlier edits can only ask for their own receipt, even on a later promotion. */
   private readonly receiptOnly = new Set<string>();
   private heartbeat: ReturnType<typeof setInterval> | null = null;
@@ -835,6 +837,7 @@ export class SyncClient implements SyncAdapter {
         if (outcome.status === "committed" && peerHas(this.serverProtocol, PROTOCOL_FEATURES.savedSnapshotReceipts) && (msg.type !== "outcome" || !msg.savedSnapshot)) return;
         const recovering = this.receiptOnly.delete(msg.idempotencyKey);
         this.submitted.delete(msg.idempotencyKey);
+        this.letteringSaves.delete(msg.idempotencyKey);
         this.stopRetry(msg.idempotencyKey);
         const firstSent = this.sentAt.get(msg.idempotencyKey);
         this.sentAt.delete(msg.idempotencyKey);
@@ -1059,14 +1062,17 @@ export class SyncClient implements SyncAdapter {
    * never upgrades, so neither does the prediction. The server also waits for
    * every other connected peer, so a prediction can still be answered without it.
    */
-  private predict(model: ModelState, command: Command) {
+  private predict(model: ModelState, command: Command, needsLettering?: () => void) {
     const server = this.serverProtocol;
     if (command.type === "batch_edits" && command.exactCopy !== undefined &&
         (!peerHas(server, PROTOCOL_FEATURES.exactBatchCopyGeneration) || !this.copyGeneration ||
          command.exactCopy.generation !== this.copyGeneration || command.expectedRevision === undefined)) {
       return { ok: false as const, error: { code: "conflict" as const, message: "This edit was previewed on another copy or its copy identity is missing. Preview it again before applying.", elementIds: [] } };
     }
-    return decideWithUpgrades(command, (feature) => peerHas(server, feature), () => executeCommand(model, command, this.commandContext()));
+    return decideWithUpgrades(command, (feature) => {
+      if (feature === PROTOCOL_FEATURES.documentsPrintCapitalsOptOut) needsLettering?.();
+      return peerHas(server, feature);
+    }, () => executeCommand(model, command, this.commandContext()));
   }
 
   /** From the same welcome as the confirmed model. Ordinary changesets retain this copy identity. */
@@ -1089,12 +1095,14 @@ export class SyncClient implements SyncAdapter {
     // A downgrade cannot safely resend a strong exact-copy request: the old peer might drop its new field.
     const blockedCopy = (!peerHas(this.serverProtocol, PROTOCOL_FEATURES.exactBatchCopyGeneration) || !this.copyGeneration)
       && [...this.submitted.values()].some(req => req.command.type === "batch_edits" && req.command.exactCopy !== undefined);
-    const pending = explicitReceipts || blockedCopy ? Math.max(this.pendingCount(), this.submitted.size) : this.pendingCount();
+    const blockedLettering = this.letteringSaves.size > 0 && !peerHas(this.serverProtocol, PROTOCOL_FEATURES.documentsPrintCapitalsOptOut);
+    const pending = explicitReceipts || blockedCopy || blockedLettering ? Math.max(this.pendingCount(), this.submitted.size) : this.pendingCount();
     const offline = this.status === "offline" && pending > 0 && explicitReceipts;
     const message = offline ? "Connection lost. Your save is unconfirmed. Keep this tab open."
+      : blockedLettering ? "A drawing lettering save is unconfirmed. Reconnect to an updated model server."
       : blockedCopy ? "An exact-copy save is unconfirmed. Reconnect to a model server that supports it."
       : this.receiptOnly.size > 0 ? "Checking your earlier save. Keep this tab open." : waiting ? this.storageMessage : null;
-    return { pending, retrying: this.retrying.size, message, ...(offline || blockedCopy || this.receiptOnly.size ? { unconfirmed: true } : {}) };
+    return { pending, retrying: this.retrying.size, message, ...(offline || blockedCopy || blockedLettering || this.receiptOnly.size ? { unconfirmed: true } : {}) };
   }
 
   submit(command: Command, opts: SubmitOptions = {}): { ok: true; request: CommandRequest } | { ok: false; error: CommandError } {
@@ -1107,7 +1115,8 @@ export class SyncClient implements SyncAdapter {
       console.error("[bim-sync] refused an edit the server would not read", { type: command.type, refused });
       return { ok: false, error: { code: "invalid_value", message: refused, elementIds: [] } };
     }
-    const predicted = this.predict(view, command);
+    let needsLettering = false;
+    const predicted = this.predict(view, command, () => { needsLettering = true; });
     if (!predicted.ok) return { ok: false, error: predicted.error };
     const startedAt = now();
     const request: CommandRequest = {
@@ -1117,6 +1126,7 @@ export class SyncClient implements SyncAdapter {
       command,
       clientSessionId: this.clientSessionId,
     };
+    if (needsLettering) this.letteringSaves.add(request.idempotencyKey);
     this.pending.push(request);
     // Reuse the prediction we just computed on `view` so the immediate view()
     // read (emitView / preview solids) doesn't execute the command twice.
@@ -1208,6 +1218,7 @@ export class SyncClient implements SyncAdapter {
     const req = this.submitted.get(key);
     if (!req || this.receiptOnly.has(key) || peerHas(this.serverProtocol, PROTOCOL_FEATURES.savedSnapshotReceipts)) return;
     this.submitted.delete(key);
+    this.letteringSaves.delete(key);
     this.stopRetry(key);
     if (this.retrying.size === 0) this.storageMessage = null;
     const firstSent = this.sentAt.get(key);
@@ -1281,6 +1292,7 @@ export class SyncClient implements SyncAdapter {
     this.retrying.clear();
     this.pendingArea = null;
     this.submitted.clear();
+    this.letteringSaves.clear();
     this.receiptOnly.clear();
     this.sentAt.clear();
   }
@@ -1305,6 +1317,10 @@ export class SyncClient implements SyncAdapter {
   }
 
   private send(msg: ClientMessage): void {
+    // Retry paths bypass prediction. Wait for this connection's own welcome
+    // before trusting the server to preserve an explicit lettering opt-out.
+    if (msg.type === "command" && this.letteringSaves.has(msg.request.idempotencyKey) &&
+        (this.status === "offline" || this.helloAt !== null || !peerHas(this.serverProtocol, PROTOCOL_FEATURES.documentsPrintCapitalsOptOut))) return;
     // In particular, don't let an old authority silently strip an unknown exactCopy field on resend.
     if (msg.type === "command" && msg.request.command.type === "batch_edits" && msg.request.command.exactCopy !== undefined &&
         (!peerHas(this.serverProtocol, PROTOCOL_FEATURES.exactBatchCopyGeneration) || !this.copyGeneration)) return;

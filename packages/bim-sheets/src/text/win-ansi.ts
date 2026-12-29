@@ -1,4 +1,4 @@
-import { fractionFallback } from "@permitzip/bim-kernel";
+import { numericGlyphFallback } from "@permitzip/bim-kernel";
 import type { PDFFont } from "pdf-lib";
 
 /**
@@ -44,9 +44,9 @@ export function winAnsiText(text: string, supported: ReadonlySet<number>): strin
     const code = ch.codePointAt(0) ?? 0;
     if (supported.has(code)) out += ch;
     else {
-      // The same plain digits the note font prints a missing fraction as (the kernel's one table).
-      const fraction = fractionFallback(ch, prev);
-      if (fraction !== undefined) out += fraction;
+      // The same plain digits as the note layout for unsupported numeric glyphs.
+      const digits = numericGlyphFallback(ch, prev);
+      if (digits !== undefined) out += digits;
       else {
         const sub = STAND_INS[ch] ?? (code < 0x20 ? " " : "?");
         // A stand-in is itself plain ASCII except Ø and µ (Latin-1); a font without it gets "?".

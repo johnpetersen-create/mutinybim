@@ -331,6 +331,7 @@ export * from "./graph";
 export * from "./graph/sensitivity";
 export * from "./ceilings/types";
 export * from "./ceilings";
+export { soffitSkirtBodies } from "./drawing/soffit-skirt";
 export { ceilingBody, slabEdgeBodies } from "./drawing/layer-bodies";
 export * from "./commands/copy-to-levels";
 export * from "./qto/types";

@@ -119,7 +119,7 @@ describe("Showcase M-217: an air schematic fitted to its sheet", () => {
     const scene = buildSheetSceneFor(m, AIR_SCHEMATIC_FIT_SHEET, { projectName: "Sample Building" });
     const svg = sceneToSvg(scene, { monochrome: true });
     expect(svg).toContain("M-217");
-    expect(svg).not.toMatch(/(fill|stroke)="#(?!000000|ffffff|000\b|fff\b)[0-9a-fA-F]{3,6}"/);
+    expect(svg).not.toMatch(/(fill|stroke)="#(?!000000|ffffff|000\b|fff\b)[0-9a-fA-F]{3,6}"/i);
     const sheet = m.elements[AIR_SCHEMATIC_FIT_SHEET];
     if (sheet?.kind !== "sheet") throw new Error("no M-217");
     expect(documentIndex(m).viewportsBySheet.get(sheet.id)?.length).toBe(3);

@@ -267,7 +267,7 @@ const SEVERITY_RANK: Readonly<Record<Severity, number>> = { error: 0, warning: 1
 export interface ClashCheckSpec {
   /** "coordination" (default: hard and soft clashes, clearances), "default", "documents" or "issue". */
   readonly ruleset?: Ruleset;
-  /** Filter findings to specific clash categories ("hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure": member against member, precast bearing and beam ends on nothing; "door_clearance": Beams, MEP and components in a door's swing or landing; "drawings": walls and columns off a linked CAD or vector PDF drawing; "duplicates": slabs or same-category parts on one footprint and same-service pipes run twice; "nearby_family": same-level parts of one family under 1 m apart). */
+  /** Filter findings to specific clash categories ("hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure": member against member, precast bearing and beam ends on nothing; "door_clearance": Beams, MEP and components in a door's swing or landing; "drawings": walls and columns off a linked CAD or vector PDF drawing; "duplicates": slabs, same-category parts or matching straight walls on one footprint and same-service pipes run twice; "nearby_family": same-level parts of one family under 1 m apart). */
   readonly types?: readonly ClashType[];
   /** Minimum severity to include ("error", "warning", or "info"). */
   readonly minSeverity?: Severity;
@@ -327,7 +327,7 @@ export interface ClashCheckSpec {
   readonly ruleParams?: Readonly<Record<string, Readonly<Record<string, RuleParamValue>>>>;
 }
 
-/** `checks.doorClearance`: which doors' clear floor to check, and how deep the landing is. */
+/** `checks.doorClearance`: which doors to check, and the depth of each landing or rolling door approach. */
 export interface DoorClearanceSpec {
   /** Where the landing depth comes from: "IRC R311.3" (36 in., exterior doors) or "IBC 1010.1.5" (44 in. under the 2021 code); "IBC 1010.1.5 Exception" (36 in.) for Groups R-3 and U and within individual R-2 units. "IBC 1010.1.6" (44 in.) is the earlier section number. Default: the stored rule setting, else the building code and whole-building occupancy the model records, else IBC 1010.1.5, which each finding calls assumed. */
   readonly codeBasis?: DoorLandingBasis;

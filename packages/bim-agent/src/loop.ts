@@ -31,6 +31,7 @@ import {
   DEFAULT_HISTORY_BYTES, DEFAULT_MAX_HISTORY_SEARCHES, HISTORY_INSTRUCTION, HISTORY_SEARCHES_USED_UP, historySearchesIn, mayBeHistorySearch, TrimmedHistory,
 } from "./history";
 import { DEFAULT_PROMPT_GROWTH_RATIO, PromptWatch, type AgentPromptSize, type PromptGrowthAlert } from "./prompt-size";
+import { RunRecorder, type AgentRecordOptions, type AgentRunRecord } from "./run-record";
 
 /** The task classes a run routes by; give the router a route for each, or a "default". */
 export const AGENT_TASK_CLASSES = Object.freeze({ plan: "plan", script: "script", review: "review" } as const);
@@ -105,6 +106,8 @@ export interface AgentResult {
   readonly promptSizes: readonly AgentPromptSize[];
   /** Prompt growth warnings: at most one a run, empty when the prompt stayed under the threshold or the alert is off. */
   readonly promptWarnings: readonly string[];
+  /** The run's record (run-record.ts), only when the options asked for one. */
+  readonly record?: AgentRunRecord;
 }
 
 export interface AgentOptions {
@@ -146,6 +149,11 @@ export interface AgentOptions {
    * a "prompt" event, and one note to the LLM to keep its requests short. false: off.
    */
   readonly promptGrowthAlert?: PromptGrowthAlert | false;
+  /**
+   * Keep a record of the run (run-record.ts): the plan, each tool call with its script and preview, what it read, the
+   * applies and the outcome, cleaned of keys, tokens and local paths. `onEntry` sees each entry as it is made. Off by default.
+   */
+  readonly record?: AgentRecordOptions | true;
   readonly signal?: AbortSignal;
   /** Live answer text only. Tool arguments and reasoning stay out of progress output. */
   readonly onText?: (delta: string) => void;
@@ -381,19 +389,26 @@ function toolLine(name: string, answer: ToolAnswer): string {
  */
 export async function runAgent(options: AgentOptions): Promise<AgentResult> {
   const offered = new Set<string>();
-  const result = await runLoop(options, offered);
-  if (!result.applies.some((a) => a.landed)) return { ...result, outcome: { applied: [], verified: [], unverified: [], readBack: null } };
+  const recorder = options.record ? new RunRecorder(
+    { runId: options.state.runId, agentName: options.state.agentName, task: options.task, modelId: options.modelId },
+    options.record === true ? {} : options.record,
+  ) : null;
+  const result = await runLoop(options, offered, recorder);
+  const withRecord = (r: Omit<AgentResult, "record">): AgentResult => recorder
+    ? { ...r, record: recorder.finish({ ...r, outcome: r.outcome.readBack ? r.outcome : null }) }
+    : r;
+  if (!result.applies.some((a) => a.landed)) return withRecord({ ...result, outcome: { applied: [], verified: [], unverified: [], readBack: null } });
   const outcome = await readBackOutcome(result.applies, options.tools, {
     offered, ...(options.readBackMs !== undefined ? { timeoutMs: options.readBackMs } : {}), ...(options.signal ? { signal: options.signal } : {}),
   });
   const line = outcomeLine(outcome);
   if (line) options.onEvent?.({ type: "verify", step: result.steps, line });
-  return { ...result, outcome, message: line ? `${result.message}\n\n${line}` : result.message };
+  return withRecord({ ...result, outcome, message: line ? `${result.message}\n\n${line}` : result.message });
 }
 
-type LoopResult = Omit<AgentResult, "outcome">;
+type LoopResult = Omit<AgentResult, "outcome" | "record">;
 
-async function runLoop(options: AgentOptions, offered: Set<string>): Promise<LoopResult> {
+async function runLoop(options: AgentOptions, offered: Set<string>, recorder: RunRecorder | null): Promise<LoopResult> {
   const { ai, tools, state, modelId } = options;
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
   const resultChars = options.resultChars ?? DEFAULT_RESULT_CHARS;
@@ -456,6 +471,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
     if (!Number.isSafeInteger(maxReplans) || maxReplans < 0) return end("failed", "error", "maxReplans must be a non-negative whole number.");
     if (!Number.isSafeInteger(maxReads) || maxReads < 0) return end("failed", "error", "maxReads must be a non-negative whole number.");
     if (!Number.isSafeInteger(keepBytes) || keepBytes < 0) return end("failed", "error", "keepBytes must be a non-negative whole number.");
+    if (recorder?.invalid) return end("failed", "error", "record maxBytes must be a non-negative whole number.");
     if (!Number.isSafeInteger(historyBytes) || historyBytes < 0) return end("failed", "error", "historyBytes must be a non-negative whole number.");
     if (!Number.isSafeInteger(maxHistorySearches) || maxHistorySearches < 0) return end("failed", "error", "maxHistorySearches must be a non-negative whole number.");
     if (alert && (!(Number.isFinite(alert.ratio) && alert.ratio > 1) || (alert.chars !== undefined && !(Number.isSafeInteger(alert.chars) && alert.chars > 0)))) {
@@ -569,6 +585,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
     if ("status" in reply) return reply;
     const plan = forLoop(reply.text) ? "" : reply.text;
     if (plan) emit({ type: "text", step: steps, line: plan });
+    recorder?.notePlan(steps, plan);
     messages.push(user(PLAN_INSTRUCTION), { role: "assistant", parts: [{ type: "text", text: plan || "(no plan)" }] }, user("Go ahead."));
     pinned = messages.length;
   }
@@ -598,6 +615,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
     if (reply.toolCalls.length && reply.finish === "length") {
       for (const tc of reply.toolCalls) {
         toolCalls.push({ step: steps, name: tc.name, ok: false, status: "cut_off" });
+        recorder?.noteSkipped(steps, tc.name, "cut_off");
         emit({ type: "tool", step: steps, tool: tc.name, line: `${tc.name}: not run, the reply was cut off at the output limit` });
       }
       if (++cutOff > MAX_CUT_OFF) {
@@ -697,6 +715,8 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
       if (tc.name === AGENT_TOOLS.run) preview = undefined;
       let answer: ToolAnswer;
       let dispatched = false;
+      // The script this call sent, for the run's record: a check's or preview's script, or the previewed one an apply lands.
+      let sentScript: AgentScript | null = null;
       if (!offered.has(tc.name)) {
         answer = { body: { message: `There is no tool ${tc.name} here. Use one of: ${[...offered].join(", ")}.` }, text: "", isError: true };
       } else if (!args) {
@@ -708,9 +728,12 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
       } else {
         let meta: Record<string, unknown> | undefined;
         if (tc.name === AGENT_TOOLS.apply) {
-          state.setPendingScript(preview?.script ?? null);
+          sentScript = preview?.script ?? null;
+          state.setPendingScript(sentScript);
           preview = undefined;
           meta = { [AGENT_RUN_META_KEY]: state.agentRun() };
+          // Kept before the call is sent: a run stopped during the apply still shows what it asked to land.
+          await recorder?.noteApplySent(steps, sentScript, args);
         }
         try {
           dispatched = true;
@@ -728,6 +751,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
         }
         if (tc.name === AGENT_TOOLS.run || tc.name === AGENT_TOOLS.check) {
           const script = state.scriptFor(args.script, valuesOf(args));
+          sentScript = script;
           if (script && typeof answer.body.script_id === "string") state.rememberScript(answer.body.script_id, script);
           if (tc.name === AGENT_TOOLS.run) {
             const next = answer.body.apply_with;
@@ -747,6 +771,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
         if (tc.name === AGENT_TOOLS.apply) {
           const apply = recordApply(steps, args, answer, meta?.[AGENT_RUN_META_KEY] as AgentRun);
           applies.push(apply);
+          recorder?.noteApply(apply);
           afterApply = true;
           emit({ type: "apply", step: steps, tool: tc.name, line: applyLine(apply) });
         }
@@ -761,6 +786,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
         (tc.name === AGENT_TOOLS.run && status === "previewed")
       ));
       toolCalls.push({ step: steps, name: tc.name, ok: !answer.isError, status: status && redactSecrets(status) });
+      await recorder?.noteCall(steps, tc.name, args, answer, tc.name === AGENT_TOOLS.apply ? null : sentScript);
       if (tc.name !== AGENT_TOOLS.apply) emit({ type: "tool", step: steps, tool: tc.name, line: redactSecrets(toolLine(tc.name, answer)) });
       // A local refusal leaves the previous streak intact but cannot trigger its stop.
       if (dispatched && repeat && repeat.count >= SAME_ERROR_LIMIT) {
@@ -794,6 +820,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
         // Every call needs an answer to keep the conversation valid; these were never sent to a tool.
         for (const skipped of reply.toolCalls.slice(index + 1)) {
           toolCalls.push({ step: steps, name: skipped.name, ok: false, status: "not_run" });
+          recorder?.noteSkipped(steps, skipped.name, "not_run");
           emit({ type: "tool", step: steps, tool: skipped.name, line: `${toolLabel(skipped.name)}: not run, an earlier call in the reply kept failing` });
           results.push({ type: "tool-result", callId: skipped.id, output: NOT_RUN_AFTER_REPEAT, isError: true });
         }

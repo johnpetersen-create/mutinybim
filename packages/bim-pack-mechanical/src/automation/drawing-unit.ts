@@ -147,12 +147,25 @@ export function drawUnitPicture(p: Drawing, input: UnitPictureInput): UnitPictur
 
 /**
  * The airflow notes, over the return duct where no tag stands: at its right
- * end, else its left, else under it at the right.
+ * end, else its left, else on more lines in the wider of the two, else under
+ * it at the right.
  */
 export function drawAirflowWords(p: Drawing, words: UnitPicture["words"], over: readonly (readonly [number, number])[]): void {
   const size = 4;
   const w = Math.min(380, Math.max(...words.map((q) => p.measure(q.text, size, q.bold)))) + 6;
   const clear = (from: number, to: number) => !over.some(([a, b]) => b > from && a < to);
+  if (!clear(FRAME.right - w, FRAME.right) && !clear(FRAME.left, FRAME.left + w)) {
+    const left = Math.min(...over.map(([a]) => a)) - FRAME.left;
+    const right = FRAME.right - Math.max(...over.map(([, b]) => b));
+    const room = Math.max(left, right) - 6;
+    const lines = words.flatMap((q) => p.wrap(q.text, size, room, q.bold).map((text) => ({ text, bold: q.bold })));
+    // Four lines fit between the heading and the duct.
+    if (lines.length <= 4 && lines.every((q) => p.measure(q.text, size, q.bold) <= room)) {
+      const atRight = right >= left;
+      lines.forEach((q, i) => p.text(atRight ? FRAME.right : FRAME.left, 46 + i * 8.5, q.text, size, atRight ? "right" : "left", room + 1, q.bold));
+      return;
+    }
+  }
   const [x, y, align, pitch] = clear(FRAME.right - w, FRAME.right) ? [FRAME.right, 46, "right", 8.5] as const
     : clear(FRAME.left, FRAME.left + w) ? [FRAME.left, 46, "left", 8.5] as const : [FRAME.right, 117.5, "right", 6.5] as const;
   words.forEach((q, i) => p.text(x, y + i * pitch, q.text, size, align, 380, q.bold));

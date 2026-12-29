@@ -242,6 +242,23 @@ describe("sheetProof", () => {
     expect(sheetProof(m, "s-1", { labelsOnly: true }).counts.collision).toBe(1);
   });
 
+  it("keeps wrapped table prose distinct from a measurement cell when lettering changes", () => {
+    const model = run(sheetWithPlan(), { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
+    const table = run(model, {
+      type: "create_text_note", itemId: "limits", ownerId: "s-1", at: { x: 40, y: 30 }, width: 135, textSize: 3,
+      paragraphs: [
+        "FLOOR | BASIS",
+        "A | Refer to the field installation handbook for guidance on openings wider than 35 ft",
+        "B | 42 ft",
+      ].map(text => ({ runs: [{ text }] })),
+    });
+    const printed = buildSheetSceneFor(table, "s-1", { projectName: "Proof" }).primitives.filter(p => p.kind === "text" && p.noteId === "limits");
+    expect(printed.length).toBeGreaterThan(6);
+    const leaks = kinds(table, "unit_leak");
+    expect(leaks.find(f => f.message.includes("35 ft"))?.source).toBe("typed");
+    expect(leaks.find(f => f.message.includes("42 ft"))?.source).toBe("generated");
+  });
+
   it("on a metric model, reads the words inside notes: feet and inches a person typed into a sheet note or a view note are typed leaks, never generated ones", () => {
     let m = sheetWithPlan();
     m = run(m, { type: "add_drawing_item", itemId: "note-sheet", ownerId: "s-1", shape: "text", points: [{ x: 60, y: 60 }], text: "Length 10 ft", textSize: 2.5 });

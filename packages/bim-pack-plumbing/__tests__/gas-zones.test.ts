@@ -174,7 +174,7 @@ describe("gas pressure zones (7492 Sample Market)", () => {
     const order = (n: NonNullable<typeof root>): string[] => [...(n.role === "device" || n.role === "terminal" ? [n.name] : []), ...n.children.flatMap(order)];
     expect(root && order(root)).toEqual(["Appliance regulator AR-DOAS", "DOAS-1", "Appliance regulator AR-GWH", "GWH", "Line regulator LR-1", "K07", "K08", "K09", "K09"]);
     const lr = diagramNodes(graph).find((n) => n.id === "LR-1");
-    expect(lr?.lines.map((l) => l.text)).toEqual(["LINE REGULATOR LR-1", "11 IN. W.C., 550 MBH"]);
+    expect(lr?.lines.map((l) => l.text)).toEqual(["LINE REGULATOR LR-1", "11 in. w.c., 550 MBH"]);
     expect(diagramNodes(graph).find((n) => n.id === "k07")?.lines.map((l) => l.text)).toEqual(["K07", "90 MBH"]);
     expect(diagramNodes(graph).find((n) => n.id === "k08")?.feed?.label).toBe('¾"');
     expect(graph.reads).toEqual(expect.arrayContaining(["LR-1", "main-s3", "k08"]));

@@ -7,7 +7,7 @@
  * print their words on the sheet, and Showcase S-525 holds a slab-linked
  * and a manual composite-deck symbol, a bare deck and a two-leader note.
  */
-import { buildSheetSceneFor, canonicalJson, captureDetailAssembly, detailAssemblyCommands, detailAssemblyDefProblems, detailAssemblyPreview, detailComponent, shapedComponent, sceneToSvg, sheetProof, type DrawingItem, type ModelState } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, canonicalJson, captureDetailAssembly, detailAssemblyCommands, detailAssemblyDefProblems, detailAssemblyPreview, detailComponent, shapedComponent, sceneToSvg, sheetProof, type DrawingItem, type ModelState } from "@permitzip/bim-kernel";
 import { REBAR_MARK_LENGTH, DECK_BARE_SYMBOL, DECK_COMPOSITE_SYMBOL, NEGATIVE_MOMENT_SYMBOL, planNoteOf, planSymbolLinkState } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 import { PLAN_SYMBOLS_SHEET, PLAN_SYMBOL_IDS, PLAN_SYMBOL_SLABS } from "../src/seed/showcase-plan-symbols";
@@ -158,6 +158,6 @@ describe("Showcase S-525", () => {
   it("prints the notes, and the TOSC and reference words, on the sheet", () => {
     const svg = sceneToSvg(buildSheetSceneFor(model, PLAN_SYMBOLS_SHEET, { projectName: "Showcase" }));
     const words = svg.replace(/<[^>]+>/g, "|").replace(/&#39;|&apos;/g, "'").replace(/&quot;|&#34;/g, '"').replace(/\u00a0/g, " ");
-    for (const text of ["DECK AND REINFORCEMENT PLAN SYMBOLS", `TOSC EL = 12'-0"`, "1.5WR 22 GA TYPE", "6x6 W2.9xW2.9 WWF", "EXCEPT WHERE LONGER", "FROM TOSC OVER EVERY"]) expect(words).toContain(text);
+    for (const text of ["DECK AND REINFORCEMENT PLAN SYMBOLS", `TOSC EL = 12'-0"`, "1.5WR 22 GA TYPE", "6x6 W2.9xW2.9 WWF", "EXCEPT WHERE LONGER", "FROM TOSC OVER EVERY"]) expect(words).toContain(drawingCaps(text));
   });
 });

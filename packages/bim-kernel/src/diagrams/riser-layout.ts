@@ -1,3 +1,4 @@
+import { drawingCaps } from "../annotation/drawing-caps";
 import { measureOneLineText, ONE_LINE_TEXT_MM, oneLineItemsExtent, oneLineTextHeight, type OneLineItem, type OneLineLayout, type OneLineTextLine } from "../layout/one-line";
 import { elementsOfKind } from "../store";
 import type { BimElement, Vec2 } from "../types";
@@ -105,7 +106,7 @@ interface LevelBand {
 }
 
 const feedMarkWidth = (mark: string) => Math.max(12, mark.length * ONE_LINE_TEXT_MM * 0.8 + 5);
-const fromWords = (source: DiagramNode) => measureOneLineText([{ text: `FROM ${source.name.toUpperCase()}` }], LEFT - 4);
+const fromWords = (source: DiagramNode) => measureOneLineText([{ text: `FROM ${drawingCaps(source.name)}` }], LEFT - 4);
 
 /** Lay out a riser; the same graph, levels and options give the same items. */
 export function layoutRiser(roots: readonly DiagramNode[], levels: readonly RiserLevel[], opts: RiserLayoutOptions = {}): OneLineLayout {
@@ -130,17 +131,17 @@ export function layoutRiser(roots: readonly DiagramNode[], levels: readonly Rise
     const markW = n.feed?.typeMark ? feedMarkWidth(n.feed.typeMark) : 0;
     const dropX = x + Math.min(box - GAP, Math.max(box - DROP_X, RISE_X + markW + GAP * 2));
     const fromAbove = parent !== null && parent.band === band && level > parent.level;
-    const name = measureOneLineText(n.lines.length > 0 ? n.lines.slice(0, 1) : [{ text: n.name.toUpperCase(), bold: true }], box - 2);
+    const name = measureOneLineText(n.lines.length > 0 ? n.lines.slice(0, 1) : [{ text: drawingCaps(n.name), bold: true }], box - 2);
     const moreX = fromAbove ? x + RISE_X + GAP : x;
     const moreW = x + column - 4 - moreX;
     const more = measureOneLineText(n.lines.slice(1), moreW);
     const labelW = (feeds && !fromAbove ? dropX - GAP : x + column - 2) - (x + RISE_X + GAP);
-    const details: OneLineTextLine[] = [n.feed?.deviceLabel, n.feed?.label].flatMap((t) => (t ? [{ text: t.toUpperCase() }] : []));
+    const details: OneLineTextLine[] = [n.feed?.deviceLabel, n.feed?.label].flatMap((t) => (t ? [{ text: drawingCaps(t) }] : []));
     if (n.feed?.load) details.push({ text: n.feed.load });
     const label = parent ? measureOneLineText(details, labelW) : [];
     // A wide identifier cannot fit in a single-line oval. Keep the mark's own
     // drag key, wrap it at full size and reserve the extra rows above the line.
-    const wrappedMark = n.feed?.typeMark && markW > labelW ? measureOneLineText([{ text: n.feed.typeMark.toUpperCase(), bold: true }], labelW) : null;
+    const wrappedMark = n.feed?.typeMark && markW > labelW ? measureOneLineText([{ text: drawingCaps(n.feed.typeMark), bold: true }], labelW) : null;
     const markH = wrappedMark ? oneLineTextHeight(wrappedMark, labelW) : FEED_MARK_H;
     const textH = oneLineTextHeight(label, labelW);
     const p: Placed = {
@@ -248,7 +249,7 @@ export function layoutRiser(roots: readonly DiagramNode[], levels: readonly Rise
       items.push({ shape: "text", at: round({ x: cx + GAP, y: labelTop - p.label.textH }), widthMm: p.label.width, lines: p.label.wrappedMark, nodeId: feedId, role: "mark" });
     } else if (n.feed?.typeMark) {
       const w = p.label.markWidth;
-      items.push({ shape: "oval", center: round({ x: cx + GAP + w / 2, y: labelTop - p.label.textH - FEED_MARK_H / 2 }), text: n.feed.typeMark.toUpperCase(), widthMm: w, heightMm: FEED_MARK_H, nodeId: feedId });
+      items.push({ shape: "oval", center: round({ x: cx + GAP + w / 2, y: labelTop - p.label.textH - FEED_MARK_H / 2 }), text: drawingCaps(n.feed.typeMark), widthMm: w, heightMm: FEED_MARK_H, nodeId: feedId });
     }
   };
 

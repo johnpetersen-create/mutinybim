@@ -5,7 +5,7 @@
  * 2,472 cfm IMC 403.3 asks for, tested by contaminant balance with a cleaner
  * that has test data and with an ionizer that has none.
  */
-import { buildSheetSceneFor, commandSchema, executeCommand, sceneToSvg, sheetProof, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, commandSchema, executeCommand, sceneToSvg, sheetProof, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 import { SCHOOL_AIR_QUALITY as S, schoolAirQualityStudy } from "../src/seed/showcase-indoor-air-quality";
 import { SCHOOL_VENTILATION } from "../src/seed/showcase-school-ventilation";
@@ -23,24 +23,24 @@ describe("Showcase M-314 indoor air quality by contaminant balance", () => {
   const { tested, untested } = schoolAirQualityStudy(model, run);
 
   it("reads the rooms, airflows and 403.3 rate from the model", () => {
-    expect(sheet).toContain("School · Gym 35 5,000 5,000 0 1");
-    expect(sheet).toContain("School · Art room 20 1,000 1,500 900 1");
+    expect(sheet).toContain("SCHOOL · GYM 35 5,000 5,000 0 1");
+    expect(sheet).toContain("SCHOOL · ART ROOM 20 1,000 1,500 900 1");
     expect(tested.equivalence.codeOutdoorAirCfm).toBeCloseTo(2472.3, 0);
   });
 
   it("passes with the tested bed, and formaldehyde sets the least outdoor air", () => {
     expect(tested.equivalence).toMatchObject({ outcome: "passes", contaminant: "Formaldehyde" });
     expect(tested.iaqProcedure?.outcome).toBe("passes");
-    expect(sheet).toContain(`Sorbent bed: Passes the test with these inputs. ${tested.equivalence.leastText}`);
+    expect(sheet).toContain(drawingCaps(`SORBENT BED: PASSES THE TEST WITH THESE INPUTS. ${tested.equivalence.leastText}`));
     expect(tested.equivalence.leastText).toMatch(/^Least outdoor air that passes: 1,\d{3} cfm, set by Formaldehyde in School · (Gym|Classroom)\.$/);
   });
 
   it("gives the ionizer nothing for its claim, and prints that CO2 rises", () => {
     expect(untested.equivalence.outcome).toBe("fails");
-    expect(sheet).toContain("it claims 90% but gives no test, so it gets no credit. Does not pass: 10 contaminants rise.");
-    expect(sheet).toMatch(/Carbon dioxide rises from \d+ to \d+ ppm at the proposed outdoor air/);
-    expect(sheet).toContain("The code official has to accept an engineered ventilation design");
-    expect(sheet).toContain("Not verified against the standard itself.");
+    expect(sheet).toContain("IT CLAIMS 90% BUT GIVES NO TEST, SO IT GETS NO CREDIT. DOES NOT PASS: 10 CONTAMINANTS RISE.");
+    expect(sheet).toMatch(/Carbon dioxide rises from \d+ to \d+ ppm at the proposed outdoor air/i);
+    expect(sheet).toContain("THE CODE OFFICIAL HAS TO ACCEPT AN ENGINEERED VENTILATION DESIGN");
+    expect(sheet).toContain("NOT VERIFIED AGAINST THE STANDARD ITSELF.");
     expect(sheet).not.toMatch(/\bcompl(y|ies|iant|iance)\b/i);
   });
 

@@ -471,13 +471,13 @@ export function showcaseDiggerSheet(): readonly Command[] {
       "Arm | After driving",
       ...drives.map(({ name, stopsMm }) => `${sentence(name)} | ${whole(stopsMm)} mm`),
     ]),
-    showcaseTable(sheetId, "note-g453-stress", 2.6, 194, 210, 150, "ARM STRESS, HELD STILL. NOT A RATING", stressRows(digger)),
+    showcaseTable(sheetId, "note-g453-stress", 2.45, 194, 210, 150, "ARM STRESS, HELD STILL. NOT A RATING", stressRows(digger)),
     {
-      type: "create_text_note", itemId: "note-g453-stress-limits", ownerId: sheetId, at: { x: 194, y: 246 }, width: 150, textSize: 2.4,
+      type: "create_text_note", itemId: "note-g453-stress-limits", ownerId: sheetId, at: { x: 194, y: 246 }, width: 150, textSize: 2.25,
       paragraphs: [{ runs: [{ text: `Drive it and the boom and stick take the color of their stress, 0 to ${arm().fullColorMpa} MPa. Yield is ${arm().yieldMpa} MPa, declared for this made-up machine. Rams push (+) or pull (-). ${ARM_STRESS_CAVEAT}` }] }],
     },
     {
-      type: "create_text_note", itemId: "note-g453-digger", ownerId: sheetId, at: { x: 194, y: 166 }, width: 150, textSize: 2.8,
+      type: "create_text_note", itemId: "note-g453-digger", ownerId: sheetId, at: { x: 194, y: 166 }, width: 150, textSize: 2.6,
       paragraphs: [
         { runs: [{ text: "TRY IT", bold: true }] },
         { runs: [{ text: `Open the 3D view ${walkName}, start a walk, walk up to DIGGER-1 and press E. W A S D drives its tracks and Space brakes. The cab turns with the house, and you with it. Drive at the barrier and the screen says what met what.` }] },

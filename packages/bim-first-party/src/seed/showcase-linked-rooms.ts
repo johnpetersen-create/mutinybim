@@ -154,7 +154,7 @@ export function showcaseLinkedRoomDataSheet(): Command[] {
         { runs: [{ text: "Rooms keep their number and name and are measured on their own outline: 101 and 103 are L-shaped, so their boxes count the small room in the notch a second time. Walls, windows and doors keep their name, type and what the file states about the envelope. A script reads the same with ctx.model.linkedSpaces, linkedWalls and linkedOpenings." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g913-linked-rooms", sheetId: SHEET, viewId: ROOMS, center: { x: 140, y: 75 }, title: "none" },
-    { type: "place_viewport", viewportId: "vp-g913-linked-envelope", sheetId: SHEET, viewId: ENVELOPE, center: { x: 155, y: 150 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g913-linked-rooms", sheetId: SHEET, viewId: ROOMS, center: { x: 142, y: 75 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g913-linked-envelope", sheetId: SHEET, viewId: ENVELOPE, center: { x: 181, y: 150 }, title: "none" },
   ];
 }

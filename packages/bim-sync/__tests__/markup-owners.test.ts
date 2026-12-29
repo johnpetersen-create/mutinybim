@@ -54,7 +54,7 @@ it("keeps branch callouts and explains why one disappears from review prints aft
   const before = client.confirmedModel()!;
   expect(orphanedMarkups(before, "whole-model")).toEqual([]);
   const print = (model: ModelState, id: string) => sceneToSvg(buildSheetSceneFor(model, id, { projectName: "Review", includeMarkups: true }));
-  expect(print(before, "M-801")).toContain("Review M-801");
+  expect(print(before, "M-801")).toContain("REVIEW M-801");
   main.submit({ type: "delete_sheet", sheetId: "M-801" });
   await settle();
   const result = expectAnswer(await client.request({ type: "branch_rebase" }), "branch_rebase_result");
@@ -62,12 +62,12 @@ it("keeps branch callouts and explains why one disappears from review prints aft
   expect(result.message).toContain("mk-M-801");
   await settle();
   const after = client.confirmedModel()!;
-  expect(print(after, "A-801")).toContain("Review A-801");
-  expect(print(after, "A-801")).not.toContain("Review M-801");
+  expect(print(after, "A-801")).toContain("REVIEW A-801");
+  expect(print(after, "A-801")).not.toContain("REVIEW M-801");
   expect(after.elements["mk-M-801"]).toMatchObject({ markup: { note: "Review M-801", status: "open" } });
   expect(validationIssues(after).issues).toContainEqual(expect.objectContaining({ code: "orphaned_markup", elementIds: ["mk-M-801", "M-801"] }));
   const restored = { ...after, elements: { ...after.elements, "M-801": before.elements["M-801"]! } };
   expect(orphanedMarkups(restored, "whole-model")).toEqual([]);
-  expect(print(restored, "M-801")).toContain("Review M-801");
+  expect(print(restored, "M-801")).toContain("REVIEW M-801");
   expect(main.confirmedModel()!.elements["mk-M-801"]).toBeUndefined();
 });

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { partLabelOf, type BimElement, type ComposedPartSchematic, type OneLineItem, type PartInstance, type PartTypeDefinition, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
+import { emForCapHeight, ONE_LINE_TEXT_MM, textWidth, partLabelOf, type BimElement, type ComposedPartSchematic, type OneLineItem, type PartInstance, type PartTypeDefinition, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
 import { unitStatePoints } from "@permitzip/bim-pack-thermal";
 import { convert } from "@permitzip/bim-units";
 import { selectionFromUnit } from "../calc/psychrometrics/unit-selection-plugin";
@@ -117,7 +117,7 @@ export function statePointNumbers(def: PartTypeDefinition): (point: SelectionSta
   return (point) => points[at[point]]?.number.toString() ?? null;
 }
 
-const noteRows = (notes: readonly string[]): string[] => notes.flatMap((n) => wrap(n, Math.floor(AIR_STATE_TABLE_MM / 1.7)));
+const noteRows = (notes: readonly string[]): string[] => notes.flatMap((n) => wrap(n, AIR_STATE_TABLE_MM - 1));
 
 /** Height of the block printed under the unit, paper mm. */
 export function airStateTableHeight(states: UnitAirStates): number {
@@ -205,11 +205,12 @@ export function airStateMarkItems(states: UnitAirStates, composed: ComposedPartS
   return items;
 }
 
-function wrap(value: string, max: number): string[] {
+/** The words on lines no wider than `widthMm` as they print. */
+function wrap(value: string, widthMm: number): string[] {
   const out: string[] = [];
   let line = "";
   for (const word of value.split(" ")) {
-    if (line && line.length + 1 + word.length > max) {
+    if (line && textWidth("regular", `${line} ${word}`, emForCapHeight(ONE_LINE_TEXT_MM)) > widthMm) {
       out.push(line);
       line = word;
     } else line = line ? `${line} ${word}` : word;

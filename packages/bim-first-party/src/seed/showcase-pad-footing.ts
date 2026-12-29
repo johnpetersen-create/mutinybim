@@ -152,7 +152,7 @@ function studySheet(model: ModelState, st: PadStudy): readonly Command[] {
       itemId: `calc-s${st.n}-pad`,
       sheetId: st.sheet,
       at: { x: 360, y: 24 },
-      textSize: 1.6,
+      textSize: 1.5,
       // No input option: the block reads the footing's stored calc record (struct.pad_calc_record) and rechecks the model as it is.
       block: { template: "Pad Footing Assembly (ACI 318-19 / AISC 360-22)", subjectId: st.footing, title: `PAD FOOTING F${st.n} — FOOTING, BASE PLATE AND ANCHOR RODS`, calc: { template: PAD_ASSEMBLY_SHEET_ID, options: {} } },
     },

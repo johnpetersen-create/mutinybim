@@ -66,7 +66,7 @@ interface Run {
   readonly exception: readonly Brief[];
   readonly involvingSink: readonly Brief[];
   readonly kit48: readonly Brief[];
-  readonly rules: readonly CheckRuleInfo[];
+  readonly rules: readonly Pick<CheckRuleInfo, "id" | "pack" | "source" | "rulesets" | "severity" | "parameters">[];
   readonly refusals: readonly string[];
 }
 
@@ -101,11 +101,6 @@ async function run(linked: readonly LinkedSurfaceSource[] = []): Promise<Run> {
 
       // 7. A switch on the wall face beside the exterior door, 48 in. up: an allowed protruding object, not flagged.
       const wallSwitch = equipment.place(ctx, { id: "switch", level, type: "builtin:switch-single-pole@1", at: { x: mm(7.6 * FT), y: mm(3.5 * IN) }, height: units.in(48), mark: "S-1" });
-      // 8. An overhead rolling door 60 ft away with a sink in front of it: no landing to check.
-      const garage = building.wall(ctx, { level, from: { x: mm(60 * FT), y: mm(0) }, to: { x: mm(76 * FT), y: mm(0) }, thickness: units.in(6), height: units.ft(12) });
-      building.door(ctx, { wall: garage, along: units.ft(8), width: units.ft(9), height: units.ft(8), mark: "G-1", operation: "ROLLINGUP" });
-      const rolling = equipment.place(ctx, { id: "rolling", level, type: "builtin:plumbing-mop-sink@1", at: { x: mm(68 * FT), y: mm(24 * IN) }, mark: "MS-4" });
-
       const found = checks.clashes(ctx, { types: ["door_clearance"], scope: "all", maxFindings: 100 });
       const hard = checks.clashes(ctx, { types: ["hard"], scope: "all", maxFindings: 100 });
       const ibc = checks.clashes(ctx, { onlyRules: RULES, scope: "all", maxFindings: 100, ruleParams: { [RULE]: { code_basis: "IBC 1010.1.5" }, [EXT]: { code_basis: "IBC 1010.1.5" } } });
@@ -127,10 +122,10 @@ async function run(linked: readonly LinkedSurfaceSource[] = []): Promise<Run> {
       }
       ctx.report("out", {
         door, interior,
-        ids: { high: high.segment(1), switch: wallSwitch.id, rolling: rolling.id, stack1: stack.segment(1), overhead: overhead.segment(1), beside: beside.id, deep: deep.id, swing: swing.id, linkedPart: linkedPart.id },
+        ids: { high: high.segment(1), switch: wallSwitch.id, stack1: stack.segment(1), overhead: overhead.segment(1), beside: beside.id, deep: deep.id, swing: swing.id, linkedPart: linkedPart.id },
         // A report has a size limit: these lists only need their ids and messages.
         found, hard: brief(hard), ibc: brief(ibc), kit: brief(kit), irc: brief(irc), legacy: brief(legacy), exception: brief(exception), involvingSink: brief(involvingSink), kit48: brief(kit48),
-        rules: checks.rules(ctx, { ids: RULES }), refusals,
+        rules: checks.rules(ctx, { ids: RULES }).map(({ id, pack, source, rulesets, severity, parameters }) => ({ id, pack, source, rulesets, severity, parameters })), refusals,
       });
     },
   });
@@ -295,10 +290,38 @@ describe("door clearance: MEP and components in a door's swing or landing", () =
     expect(on(r.found, r.ids.beside!)).toHaveLength(0);
   });
 
-  it("leaves an allowed protruding object on the wall and the front of an overhead rolling door alone", async () => {
+  it("leaves an allowed protruding object on the wall alone", async () => {
     const r = await run();
     expect(on(r.found, r.ids.switch!)).toHaveLength(0);
-    expect(on(r.found, r.ids.rolling!)).toHaveLength(0);
+  });
+
+  it("warns on either rolling door approach without citing a pedestrian landing", async () => {
+    const script = defineScript({
+      kind: "layout", reads: READS, parameters: {},
+      run(ctx) {
+        const level = "L1";
+        const garage = building.wall(ctx, { level, from: { x: mm(60 * FT), y: mm(0) }, to: { x: mm(76 * FT), y: mm(0) }, thickness: units.in(6), height: units.ft(12) });
+        const overheadDoor = building.door(ctx, { wall: garage, along: units.ft(8), width: units.ft(9), height: units.ft(8), mark: "G-1", external: true, operation: "ROLLINGUP" });
+        const panel = equipment.place(ctx, { id: "garage-panel", level, type: "builtin:panelboard-225-mcb@3", at: { x: mm(72 * FT), y: mm(-14 * IN) }, height: units.in(28), mark: "P-X" });
+        const clear = equipment.place(ctx, { id: "clear-panel", level, type: "builtin:panelboard-225-mcb@3", at: { x: mm(74 * FT), y: mm(-14 * IN) }, height: units.in(28), mark: "P-Y" });
+        const rolling = equipment.place(ctx, { id: "rolling", level, type: "builtin:plumbing-mop-sink@1", at: { x: mm(68 * FT), y: mm(24 * IN) }, mark: "MS-4" });
+        const hard = checks.clashes(ctx, { types: ["hard"] });
+        expect(on(hard, panel.id).filter((f) => f.elementIds.includes(overheadDoor))).toHaveLength(0);
+        for (const found of [checks.clashes(ctx, { types: ["door_clearance"] }), checks.doorClearance(ctx)]) {
+          expect(on(found, clear.id)).toHaveLength(0);
+          for (const id of [panel.id, rolling.id]) {
+            const hits = on(found, id);
+            expect(hits).toHaveLength(1);
+            expect(hits[0]).toMatchObject({ rule: RULE, severity: "warning", elementIds: expect.arrayContaining([overheadDoor, id]) });
+            expect(hits[0]!.message).toMatch(/rolling door approach/);
+            expect(hits[0]!.message).not.toMatch(/IBC|IRC|landing/);
+          }
+        }
+      },
+    });
+    const slice = modelSliceSchema.parse(sliceModel(baseModel(), READS, [], SERVER_FEATURES));
+    const output = await runScript(script, { slice, values: {}, scriptHash: "rolling-approach" });
+    if (output.kind !== "edits") throw new Error(JSON.stringify(output));
   });
 
   it("reports the interior door's leaf swing as a warning", async () => {

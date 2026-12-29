@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Command } from "@permitzip/bim-kernel";
+import type { ComponentFootprints } from "@permitzip/bim-pack-architecture";
 
 /**
  * A-1104: furniture and casework footprints in floor plans. One synthetic break room on three plans:
  *
  * - Left: a new architectural plan. Every piece draws, the upper cabinets dashed because they are above the cut plane.
- * - Middle: a plumbing plan that asks for casework only. It prints halftone, like the walls.
+ * - Middle: a plumbing plan that asks for casework only, so its furniture switch stays unset. It prints halftone, like the walls.
  * - Right: the same architectural plan with both switched off, as a plan made before the setting prints.
  *
  * Synthetic, in its own group, shown only on A-1104.
@@ -32,7 +33,7 @@ const piece = (elementId: string, category: "furniture" | "casework", label: str
   size: { widthMm: Math.round(size.w * IN), depthMm: Math.round(size.d * IN), heightMm: Math.round(size.h * IN) },
 });
 
-const view = (viewId: string, name: string, discipline: string, componentFootprints?: { furniture: boolean; casework: boolean }): Command => ({
+const view = (viewId: string, name: string, discipline: string, componentFootprints?: ComponentFootprints): Command => ({
   type: "create_view", viewId, name, viewType: "floor_plan", crop: { min: at(-1.5, -1.5), max: at(17.5, 13.5) },
   props: { level: "Level 1", scale: 32, discipline, groupDisplay: { [FURNITURE_PLANS_GROUP]: "show" }, ...(componentFootprints ? { componentFootprints } : {}) },
 });
@@ -52,7 +53,7 @@ export function showcaseFurniturePlans(): readonly Command[] {
     { type: "create_group", groupId: FURNITURE_PLANS_GROUP, name: "A-1104 Furniture in plans", description: "Synthetic break room shown only on A-1104.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", ids: Object.values(FURNITURE_PLANS_IDS).flat(), groupId: FURNITURE_PLANS_GROUP },
     view(FURNITURE_PLANS_VIEWS.architecture, "Furniture plan", "architecture"),
-    view(FURNITURE_PLANS_VIEWS.plumbing, "Plumbing plan, casework shown", "plumbing", { furniture: false, casework: true }),
+    view(FURNITURE_PLANS_VIEWS.plumbing, "Plumbing plan, casework shown", "plumbing", { casework: true }),
     view(FURNITURE_PLANS_VIEWS.off, "Furniture and casework off", "architecture", { furniture: false, casework: false }),
     { type: "create_sheet", sheetId: FURNITURE_PLANS_SHEET, number: "A-1104", name: "FURNITURE AND CASEWORK IN PLANS", discipline: "architecture", group: "Architectural", sortOrder: 1104 },
     place("vp-a1104-architecture", FURNITURE_PLANS_VIEWS.architecture, 170),
@@ -63,7 +64,7 @@ export function showcaseFurniturePlans(): readonly Command[] {
       paragraphs: [
         { runs: [{ text: "FURNITURE AND CASEWORK IN PLANS", bold: true }] },
         { runs: [{ text: "1. LEFT: A NEW ARCHITECTURAL PLAN DRAWS EVERY PIECE. THE UPPER CABINETS ARE DASHED BECAUSE THEY ARE ABOVE THE CUT PLANE." }] },
-        { runs: [{ text: "2. MIDDLE: A PLUMBING PLAN DRAWS NONE UNTIL ASKED. THIS ONE ASKS FOR CASEWORK ONLY AND PRINTS IT HALFTONE." }] },
+        { runs: [{ text: "2. MIDDLE: A PLUMBING PLAN DRAWS NONE UNTIL ASKED. THIS ONE ASKS FOR CASEWORK ONLY AND PRINTS IT HALFTONE. ITS FURNITURE SWITCH STAYS UNSET." }] },
         { runs: [{ text: "3. RIGHT: BOTH SWITCHED OFF. A PLAN MADE BEFORE THIS SETTING PRINTS THE SAME WAY. SYNTHETIC DEMONSTRATION ROOM." }] },
       ],
     },

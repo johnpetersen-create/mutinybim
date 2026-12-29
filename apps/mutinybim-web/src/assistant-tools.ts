@@ -163,6 +163,26 @@ function linkedChangeSummary(tool: string, args: Record<string, unknown>): strin
   return `Apply “${label}”${steps}`;
 }
 
+/** Name the destination wherever the person can decide, including the list and the assistant's box. */
+function linkedEditContext(label: string, host: string, modelId: string, args: Record<string, unknown>) {
+  const branch = parseBranchModelId(modelId);
+  const copy = branch ? `working copy ${branch.branchId}` : "Main";
+  const revision = typeof args.base_revision === "number" ? ` · preview revision ${args.base_revision}` : "";
+  const modelName = `${label} · ${host} · ${copy}${revision}`;
+  let scope = "The assistant did not provide change counts.";
+  const counts = args.changes;
+  if (counts && typeof counts === "object" && "creates" in counts && "edits" in counts && "deletes" in counts &&
+      typeof counts.creates === "number" && typeof counts.edits === "number" && typeof counts.deletes === "number") {
+    const proposed = [
+      counts.creates && `${counts.creates} addition${counts.creates === 1 ? "" : "s"}`,
+      counts.edits && `${counts.edits} edit${counts.edits === 1 ? "" : "s"}`,
+      counts.deletes && `${counts.deletes} deletion${counts.deletes === 1 ? "" : "s"}`,
+    ].filter(Boolean);
+    scope = proposed.length ? `Assistant proposal · ${proposed.join(" · ")}` : "The assistant reports no changes.";
+  }
+  return { modelName, scope, instruction: `Approve to apply this change to ${copy}. Decline to leave it unchanged.` };
+}
+
 function linkedChangeDetails(args: Record<string, unknown>): string[] {
   const shown = Object.fromEntries(Object.entries(args).filter(([k]) => k !== "script" && k !== "output"));
   const text = canonicalJson(shown);
@@ -1287,7 +1307,13 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         if (LINKED_FORWARDED.has(name)) return name === "bim_run_script" || name === "bim_check_output" ? inTurn(person.id, forward) : forward();
         if (!row.can_edit) return refusedLinked("forbidden", `You can only view “${row.label}” in ${hostName}, so nothing was changed. Ask a project lead there for edit access.`, modelId);
         const landing: ForwardLanding = { grantId: grant.grantId, forward: { alias: row.alias_id, tool: name, args: given } };
-        const asked = await askPerson(server(), extra, person, grant.clientName, { modelId, modelName: row.label, summary: linkedChangeSummary(name, given), details: linkedChangeDetails(given), kind: "edit", key: null, landing });
+        const edit = name === "bim_apply_output" ? linkedEditContext(row.label, hostName, modelId, given) : null;
+        const details = linkedChangeDetails(given);
+        const asked = await askPerson(server(), extra, person, grant.clientName, {
+          modelId, modelName: edit?.modelName ?? row.label, summary: linkedChangeSummary(name, given),
+          details: edit ? [edit.scope, edit.instruction, ...details] : details,
+          elicitationDetails: edit ? [edit.scope, edit.instruction] : [], kind: "edit", key: null, landing,
+        });
         if (asked.answer === "declined") return refusedLinked("not_approved", `${person.display_name} declined it. Nothing changed.`, modelId);
         if (asked.answer === "waiting") {
           return refusedLinked("awaiting_approval", `Waiting for ${person.display_name} to approve it at ${origin}/approvals/${asked.item.id}. Tell them to open that link: it lands the moment they press Approve (within 30 minutes), so don't send it again. Nothing changed yet.`, modelId);

@@ -1,7 +1,7 @@
-import { faceHoldsUp, forEachRingEdge, inspectPlanRings, planHostHoles, pointInOutline, portInfo, surfaceFaceRow, type PortRef, lineLikeOf, linkedCopyLine, wallRecessOf, pipeRow, tradeSizeEnvelope, wallBodyProfile, wallSpan, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, openingWrapOf, partFootprint, partIsSlab, partToWorld, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, SEATED_TOLERANCE_MM, type BimElement, type ModelState, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
+import { assignedMaterialId, faceHoldsUp, forEachRingEdge, inspectPlanRings, planHostHoles, pointInOutline, portInfo, surfaceFaceRow, type PortRef, lineLikeOf, linkedCopyLine, wallRecessOf, pipeRow, tradeSizeEnvelope, wallBodyProfile, wallSpan, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, openingWrapOf, partFootprint, partIsSlab, partToWorld, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, SEATED_TOLERANCE_MM, type BimElement, type ModelState, type UnitSystem, type Vec2, type Wall } from "@permitzip/bim-kernel";
 import { facetDepthMm, growAabb, pointsInBand, sharedCentre, type Aabb, type Convex, type ConvexCorners, type P3, type PairMeasure } from "../../geometry/convex";
 import { linkedFaceCrossing } from "../../geometry/linked-faces";
-import { footprintArea, sharedFootprintArea, type Footprint } from "../../geometry/footprint-overlap";
+import { extrusionFootprint, footprintArea, sharedFootprintArea, type Footprint } from "../../geometry/footprint-overlap";
 import { slabOpeningPieces, standsInOpening } from "../../geometry/slab-overlap";
 import { middleBase, voidBase, voidBox } from "../../geometry/wall-cuts";
 import { boxGap, depthText, enoughDepthMm, leastNeighborGapMm, measureNeighborPair, moveOutText } from "../../measure-bodies";
@@ -988,10 +988,18 @@ function hardOrSelf(ctx: RuleContext, el: BimElement, rule: "clash-hard" | "clas
 /** Review pairs exceeding this fraction of the smaller footprint. Containment alone does not establish a duplicate. */
 const DUPLICATE_SHARE = 0.9;
 
-/** What a duplicate is compared by: slabs with slabs, parts with parts of the same category. Null: not checked. */
+/** What a duplicate is compared by. Null: not checked. */
 function duplicateGroup(ctx: RuleContext, el: BimElement | undefined): string | null {
   if (isAnalyticalStandIn(el)) return null;
   if (el?.kind === "slab") return "slab";
+  if (el?.kind === "wall") {
+    // A path's chord or an attached wall's bounding box need not be occupied.
+    const p = el.placement;
+    if (el.bodyProfile || el.endAttachments || el.cuts?.length ||
+        (p && (p.kind !== "line" || p.topLevelId || p.topSurface || p.baseSurface || p.startOffsetMm ||
+          p.endOffsetMm || p.rollDeg || p.lateral !== "center" || p.vertical !== "bottom"))) return null;
+    return "wall";
+  }
   if (el?.kind !== "part" || el.planned !== undefined) return null;
   const type = ctx.model.elements[el.typeId];
   if (type?.kind !== "part_type") return null;
@@ -1001,11 +1009,37 @@ function duplicateGroup(ctx: RuleContext, el: BimElement | undefined): string | 
   return category === "generic" ? `generic:${familyName}` : `part:${category}`;
 }
 
+/** Equal thickness on a common axis makes the footprint share the length share.
+ * Project from the same wall on full and scoped checks, including reversed runs. */
+function duplicateWallShare(ctx: RuleContext, a: Wall, b: Wall): number {
+  if (a.placement?.levelId !== b.placement?.levelId || a.partition?.level !== b.partition?.level ||
+      a.height !== b.height || a.thickness !== b.thickness || a.wallType !== b.wallType || a.typeId !== b.typeId ||
+      a.constructionStageId !== b.constructionStageId || a.classId !== b.classId) return 0;
+  const dx = a.end.x - a.start.x;
+  const dy = a.end.y - a.start.y;
+  const length = Math.hypot(dx, dy);
+  if (!(length > 0)) return 0;
+  const onLine = (p: Vec2) => Math.abs(dx * (p.y - a.start.y) - dy * (p.x - a.start.x)) <= 1e-6 * length;
+  if (!onLine(b.start) || !onLine(b.end)) return 0;
+  const along = (p: Vec2) => (dx * (p.x - a.start.x) + dy * (p.y - a.start.y)) / length;
+  const start = along(b.start);
+  const end = along(b.end);
+  const overlap = Math.min(length, Math.max(start, end)) - Math.max(0, Math.min(start, end));
+  if (!(overlap > 0)) return 0;
+  const share = overlap / Math.min(length, Math.abs(end - start));
+  if (share <= DUPLICATE_SHARE) return 0;
+  // A second wall may fill an opening. Consult the host index only for plausible pairs.
+  const { elements } = ctx.model;
+  if (assignedMaterialId(elements, a) !== assignedMaterialId(elements, b) ||
+      hostVoidsOf(elements, a.id).length || hostVoidsOf(elements, b.id).length) return 0;
+  return share;
+}
+
 /** A slab's drawn outline and openings; a part's footprint turned with it, so a part turned 45° doesn't claim its whole plan box. */
 function footprintOf(ctx: RuleContext, el: BimElement, box: BodyRecord["box"]): Footprint {
   if (el.kind === "slab") return inspectPlanRings(el) ?? { outline: [] };
   const type = el.kind === "part" ? ctx.model.elements[el.typeId] : undefined;
-  if (el.kind === "part" && type?.kind === "part_type") return { outline: partFootprint(type, el) };
+  if (el.kind === "part" && type?.kind === "part_type") return extrusionFootprint(type, el) ?? { outline: partFootprint(type, el) };
   return { outline: [{ x: box.min.x, y: box.min.y }, { x: box.max.x, y: box.min.y }, { x: box.max.x, y: box.max.y }, { x: box.min.x, y: box.max.y }] };
 }
 
@@ -1015,9 +1049,9 @@ function duplicateFootprints(ctx: RuleContext, el: BimElement): void {
   const group = duplicateGroup(ctx, el);
   const body = ctx.body(el.id);
   if (group === null || !body) return;
-  const mine = footprintOf(ctx, el, body.box);
-  const myArea = footprintArea(mine);
-  if (myArea <= 0) return;
+  const mine = el.kind === "wall" ? null : footprintOf(ctx, el, body.box);
+  const myArea = mine && footprintArea(mine);
+  if (myArea !== null && myArea <= 0) return;
   for (const other of ctx.bodiesNear(body.box)) {
     if (other.elementId === null || other.elementId === el.id) continue;
     const them = ctx.model.elements[other.elementId];
@@ -1025,18 +1059,24 @@ function duplicateFootprints(ctx: RuleContext, el: BimElement): void {
     if (!ctx.coexists(el.id, them.id)) continue;
     // Stacked, not coincident: a pad on a floor slab, a unit on another's top.
     if (Math.min(body.box.max.z, other.box.max.z) - Math.max(body.box.min.z, other.box.min.z) <= 0) continue;
-    const theirs = footprintOf(ctx, them, other.box);
-    const smaller = Math.min(myArea, footprintArea(theirs));
-    if (smaller <= 0) continue;
     // A scoped edit may visit only the second member. Use the same clipping
     // order and reference level as a full scan, which visits ids in order.
     const mineFirst = el.id < them.id;
-    const share = (mineFirst ? sharedFootprintArea(mine, theirs) : sharedFootprintArea(theirs, mine)) / smaller;
+    const first = mineFirst ? el : them;
+    const second = mineFirst ? them : el;
+    let share: number;
+    if (first.kind === "wall" && second.kind === "wall") {
+      share = duplicateWallShare(ctx, first, second);
+    } else {
+      if (!mine || !myArea) continue;
+      const theirs = footprintOf(ctx, them, other.box);
+      const smaller = Math.min(myArea, footprintArea(theirs));
+      if (smaller <= 0) continue;
+      share = (mineFirst ? sharedFootprintArea(mine, theirs) : sharedFootprintArea(theirs, mine)) / smaller;
+    }
     // Ignore only floating-point noise from conversion, clipping and area
     // division at the exact threshold. The share is unitless and at most 1.
     if (share - DUPLICATE_SHARE <= 8 * Number.EPSILON) continue;
-    const first = mineFirst ? el : them;
-    const second = mineFirst ? them : el;
     const c = sharedCentre(body.box, other.box);
     ctx.emit({
       rule: "duplicate-footprint",
@@ -1366,12 +1406,12 @@ export const coordinationRules: readonly RuleDef[] = [
   {
     // When several agents build one model, one thing gets built twice: a device on its symbol and again on its label, two steps' bollards.
     id: "duplicate-footprint",
-    version: 1,
+    version: 2,
     pack: "coordination",
     severity: "warning",
-    title: "Two slabs or same-category parts overlap more than 90% of the smaller footprint (generic parts must share a family)",
+    title: "Two slabs, matching straight walls on one line or same-category parts overlap more than 90% of the smaller footprint (generic parts must share a family)",
     scope: "element",
-    kinds: ["part", "slab"],
+    kinds: ["part", "slab", "wall"],
     run: (ctx, el) => duplicateFootprints(ctx, el),
   },
   // Against linked discipline drawings (DWG, DXF, vector PDF) rather than solids.

@@ -95,6 +95,18 @@ it.each([{ sourceColumn: 2 }, { sourceRow: 0, sourceColumn: 1 }, { source: "" },
   expect(() => tracerSliceCommand(model, "plan", { ...trial, ...bad })).toThrow(/Check|grid/);
 });
 
+it("keeps the room legend title, absolute elevation and mask key at the minimum plan width", () => {
+  const slice = velocitySliceCommand(model, "plan", { ...spec, scale: "room" }).props.velocitySlice;
+  for (const width of [170, 210]) {
+    const { text } = draw(slice, model, width);
+    expect(text).toContain("EXTERNAL CFD");
+    expect(text).toContain("Room air speed (m/s)");
+    expect(text).toContain(`Z = ${fineLengthText(spec.zMm, unitSystemOf(model))} absolute`);
+    expect(text).toContain("Blank = masked");
+  }
+  expect(draw(slice, model, 169).cells).toHaveLength(0);
+});
+
 it("distinguishes room speeds with the same fixed bands on cells and legend", () => {
   const rows = [[0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 0.8]];
   const low = velocitySliceCommand(model, "plan", { ...spec, rows });

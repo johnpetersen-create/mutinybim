@@ -135,6 +135,15 @@ box** to see the full members again. The crop only changes the view.
   <img alt="Three solid timber members cut by a 3D crop box" src="images/crop-box-timber-light.png" width="420">
 </picture>
 
+### Check a soffit under a pitched roof
+
+In **Views and sheets**, open Showcase sheet **A-203**. Zoom in on the
+second bay in the top section. The bottom of the soffit stays level.
+The two ends rise different distances to meet the underside of the roof.
+Open **Shell Crossings, 3D** to check the joint from another angle.
+
+[Section in light mode](images/soffit-section-light.png) · [Dark mode](images/soffit-section-dark.png) · [3D view](images/soffit-roof-3d.png)
+
 ## Opening doors in Walk
 
 In first-person **Walk**, face a door within 2.4 m and press **E** when
@@ -275,6 +284,15 @@ The **Spaces** panel in the sidebar has **Draw space**, **Add drawing** (an
 architect's PDF or picture to trace over; set its scale first),
 **Make from rooms** and a **Rooms from walls** menu. Spaces are drawn on the
 level of the open floor plan.
+
+## Ceiling finishes in plan
+
+Open **A-104** in Showcase and compare the restroom at the upper left
+with the studio on the right. The gypsum board is plain. The acoustic
+tiles show a grid. If you set a grid on the ceiling itself, the plan uses
+that spacing and direction even on a plain finish.
+
+[Ceiling plan in light mode](images/ceiling-plan-light.png) · [Dark mode](images/ceiling-plan-dark.png)
 
 ## Glazed swing doors
 

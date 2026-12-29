@@ -7,7 +7,7 @@
  * (same rows, same order); an edit that clears a clash changes the print, and
  * undo restores the identical print.
  */
-import { buildSheetSceneFor, elementsOfKind, planCommit, sceneToSvg, sheetDependsOn, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, elementsOfKind, planCommit, sceneToSvg, sheetDependsOn, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { evaluateGroupedLint } from "@permitzip/bim-lint";
 import { GROUPED_FINDINGS_SHEET_ID, groupedFindingsSheetSpec } from "@permitzip/bim-pack-architecture";
@@ -78,7 +78,7 @@ describe("Showcase G-957: grouped findings, one rule a page at a time", () => {
     const text = textOf(print(model));
     expect(text).toContain(`FINDINGS 1 TO ${limit} OF ${page.total}`);
     expect(text).toContain("NEXT PAGE");
-    expect(text).toContain(page.findings[0]!.elements[0]!);
+    expect(text).toContain(drawingCaps(page.findings[0]!.elements[0]!));
     expect(text).not.toMatch(/NaN|undefined/);
   });
 

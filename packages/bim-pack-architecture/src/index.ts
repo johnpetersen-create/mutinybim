@@ -73,7 +73,7 @@ export { ARCHITECTURE_PARAMETER_SET, BOTTOM_RAIL_KEY, GLAZED_LEAF_KEY, GLAZING_D
 export { sectionalDoorCommands } from "./sectional-placement";
 export { SECTIONAL_TRACK, newCasedOpeningValues } from "./opening-dimensions";
 export { POCKET_OPERATIONS, ARCHITECTURE_PLAN_GRAPHICS, CASED_OPENING_PLAN_GRAPHICS, DOOR_PLAN_GRAPHICS, WINDOW_PLAN_GRAPHICS, DOOR_OPERATION_KEY, doorLeafSweeps, type DoorLeafSweep, flipDoorOperation, hasGlazedLeaf, isPocketDoor, resolveDoorHanding, resolveDoorOperation, resolveDoorSide } from "./graphics";
-export { COMPONENT_FOOTPRINTS_KEY, COMPONENT_FOOTPRINT_PLAN_GRAPHICS, COMPONENT_FOOTPRINT_VIEW_ROW, componentFootprintsOf, type ComponentFootprints } from "./component-footprints";
+export { COMPONENT_FOOTPRINTS_KEY, COMPONENT_FOOTPRINT_PLAN_GRAPHICS, COMPONENT_FOOTPRINT_VIEW_ROW, changedComponentFootprints, componentFootprintsOf, type ComponentFootprints } from "./component-footprints";
 export { assetCoverSpec } from "./asset-cover";
 export { ROOF_KIND, STAIR_KIND, ROOF_KIND_ROW, STAIR_KIND_ROW, STAIR_TREAD_KEY, STAIR_TREAD_FROM_RUN_KEY, stairLandingDepth, MAX_RISER_MM, asRoof, asStair, stairGeometry, stairLayout, roofBlocks, roofHolesCommand, roofPlane, roofFacets, roofFaceAt, ROOF_SURFACE_FACE_ROW, type RoofRecord, type StairRecord, type StairForm, type StairTurn, type StairGeometry, type StairLayout, type StairFlightLayout, type StairLandingLayout, type RoofSlope, type RoofFacet } from "./kinds";
 export { roofEdgeTakeoff, type RoofEdge, type RoofEdgeKind, type RoofEdgeSet, type RoofEdgeTakeoff, type RoofEdgeUnclassifiedReason, type RoofNotMeasuredReason } from "./roof-edges";
@@ -104,6 +104,7 @@ export { ARCHITECTURE_STARTER_TYPES } from "./starter-types";
 export { ARCHITECTURE_MATERIALS } from "./materials";
 export { ARCHITECTURE_LAYER_SETS } from "./layer-sets";
 export { AVATAR_PART_TYPE_ID, AVATAR_PART_TYPE_ROWS } from "./avatars";
+export { OPEN_SHELF_CABINET_PART_TYPE_ROW, OPEN_SHELF_CABINET_TYPE_ID } from "./open-shelf-cabinet";
 export { playBack, type RecordedOutline, type RecordedPart, type RecordedSolid } from "./recorded-part";
 export { acousticPanel, TREATMENT_GROUP, treatmentTakeoff, type AcousticPanelSpec, type AcousticReport } from "./acoustic-treatment";
 export { TREATMENT_SCHEDULE } from "./schedules";

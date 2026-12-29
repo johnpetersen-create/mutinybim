@@ -7,8 +7,9 @@ import type { ClassId, ParameterDef } from "./registry/types";
 import type { BimElement, Discipline, ParamValue, PartInstance, PartTypeElement, Vec2 } from "./types";
 import { dimSchema, PARAM_NAME, type Dim } from "./part-dim";
 import { evaluateFormula, FormulaError, formulaNames, parseFormula, PARTS_FORMULA_INVERSE_TRIG_FEATURE, usesInverseTrig } from "./part-model/formula";
-import { featureBoxes, modelDims, resolvePartModel } from "./part-model/resolve";
-import { apply, boxCorners, modelDims2 } from "./part-model/resolve-2";
+import type { Mat4Tuple, SolidStep, Vec3Tuple } from "@permitzip/bim-geometry";
+import { featureBoxes, featureMaterials, inFrame, modelDims, resolvePartModel } from "./part-model/resolve";
+import { apply, boxCorners, modelDims2, mul } from "./part-model/resolve-2";
 import { GEOMETRY_PART_SKIN_1_FEATURE, GEOMETRY_PART_SKIN_2_FEATURE } from "./part-model/schema-2";
 import { posePreparedPartModel3, preparePartModel3, resolvePartModel3 } from "./part-model/resolve-3";
 import type { DetailLevel } from "./part-model/schema";
@@ -1318,12 +1319,81 @@ export function partTravelIssue(def: PartTypeDefinition, values: Readonly<Record
   return null;
 }
 
-/** Validate the standing pose and travels at the values being written. */
+function primitiveGeometryIssue(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>>, units?: UnitSystem): string | null {
+  const num = (d: Dim, label: string): number | string => {
+    try {
+      const v = resolveDim(def, values, d);
+      return Number.isFinite(v) ? v : `${label} is not finite`;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  };
+  for (const [i, p] of def.geometry.entries()) {
+    const tag = `solid ${i + 1}`;
+    if (p.kind === "box") {
+      for (const [axis, dim] of [["length", p.size[0]], ["width", p.size[1]], ["height", p.size[2]]] as const) {
+        const v = num(dim, `${tag} ${axis}`);
+        if (typeof v === "string") return v;
+        if (!(v > 0)) return `${tag} ${axis} must be positive (got ${lengthText(v, units)})`;
+      }
+      for (const dim of p.center) {
+        const v = num(dim, `${tag} center`);
+        if (typeof v === "string") return v;
+      }
+    } else if (p.kind === "cylinder") {
+      const r = num(p.radius, `${tag} radius`);
+      if (typeof r === "string") return r;
+      if (!(r > 0)) return `${tag} radius must be positive (got ${lengthText(r, units)})`;
+      const h = num(p.height, `${tag} height`);
+      if (typeof h === "string") return h;
+      if (!(h > 0)) return `${tag} height must be positive (got ${lengthText(h, units)})`;
+      for (const dim of p.center) {
+        const v = num(dim, `${tag} center`);
+        if (typeof v === "string") return v;
+      }
+    } else {
+      const h = num(p.height, `${tag} height`);
+      if (typeof h === "string") return h;
+      if (!(h > 0)) return `${tag} height must be positive (got ${lengthText(h, units)})`;
+      const z = num(p.z, `${tag} base`);
+      if (typeof z === "string") return z;
+      for (const [u, v] of p.profile) {
+        const ru = num(u, `${tag} profile`);
+        if (typeof ru === "string") return ru;
+        const rv = num(v, `${tag} profile`);
+        if (typeof rv === "string") return rv;
+      }
+    }
+  }
+  return null;
+}
+
+/** Validate parametric geometry, standing pose and travels at the values being written. */
 export function partValuesIssue(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>>, units?: UnitSystem): string | null {
+  // A formula can express a clearance between features whose individual solids are still valid.
+  // Its declared bounds apply to the computed value, never to a caller-supplied override.
+  for (const param of def.instanceParams) {
+    if (!param.formula || (param.min === undefined && param.max === undefined)) continue;
+    try {
+      const value = paramValue(def, values, param.name);
+      if (value === undefined) return `${param.label} has no value`;
+      const why = checkParamValue(param, value);
+      if (why) return why;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+  }
   const model = def.model;
-  if (model && isPartModel3(model)) {
+  if (model) {
     const first = resolvePartModel(model, (d) => resolveDim(def, values, d), { units }).issues[0];
-    if (first) return `with these values it can't stand as they say: ${first.message}`;
+    if (first) {
+      return isPartModel3(model)
+        ? `with these values it can't stand as they say: ${first.message}`
+        : `with these values its geometry is invalid: ${first.message}`;
+    }
+  } else if (def.geometry.length > 0) {
+    const geom = primitiveGeometryIssue(def, values, units);
+    if (geom) return `with these values its geometry is invalid: ${geom}`;
   }
   return partTravelIssue(def, values, units);
 }
@@ -1726,6 +1796,356 @@ export function resolvedModelPrisms(def: PartTypeDefinition, values: Readonly<Re
       size: [Math.abs(x1-x0), Math.abs(y1-y0), op.end-op.start] });
   }
   return prisms;
+}
+
+/** One resolved solid feature of a part in its own local frame, independently derived from actual solid geometry. */
+export interface ResolvedPartSolid {
+  readonly id: string;
+  readonly name: string;
+  readonly material?: string;
+  /** True only when the solid is an exact uncut rectangular prism derived directly from resolved vertices/primitives. */
+  readonly assessed: boolean;
+  /** Plain reason why exact rectangular dimensions were not assessed (never substitutes conservative bounds). */
+  readonly reason?: string;
+  /** Local-frame center [x, y, z] in mm (when assessed). */
+  readonly centerMm?: Vec3;
+  /** Local-frame axis extents [dx, dy, dz] in mm when axis-aligned in the part's local frame. */
+  readonly sizeMm?: Vec3;
+  /** Exact sorted cut dimensions [lengthMm, widthMm, thicknessMm] descending (when assessed). */
+  readonly dimensionsMm?: readonly [number, number, number];
+  /** Major face area (length × width) in m² (when assessed). */
+  readonly faceAreaM2?: number;
+  /** Volume (length × width × thickness) in m³ (when assessed). */
+  readonly volumeM3?: number;
+}
+
+/** Pairwise interior overlap between two assessed axis-aligned solids in the same part's local frame. */
+export interface PartSolidOverlap {
+  readonly a: string;
+  readonly b: string;
+  readonly overlapMm: Vec3;
+}
+
+/** Grouped area and volume totals across assessed rectangular solids sharing one thickness. */
+export interface PartSolidThicknessTotal {
+  readonly thicknessMm: number;
+  readonly count: number;
+  readonly areaM2: number;
+  readonly volumeM3: number;
+}
+
+/** Geometry-backed solid breakdown of one part in its local frame, invariant under world placement rotation. */
+export interface ResolvedPartSolids {
+  readonly solids: readonly ResolvedPartSolid[];
+  readonly unassessed: readonly ResolvedPartSolid[];
+  readonly overlaps: readonly PartSolidOverlap[];
+  readonly byThickness: readonly PartSolidThicknessTotal[];
+  /** Null unless every contributing solid has exact local axis extents. */
+  readonly envelopeMm: { readonly min: Vec3; readonly max: Vec3; readonly size: Vec3 } | null;
+}
+
+const round6 = (v: number): number => Math.round(v * 1e6) / 1e6 + 0;
+const round9 = (v: number): number => Math.round(v * 1e9) / 1e9 + 0;
+
+function vecSub(a: Vec3Tuple, b: Vec3Tuple): Vec3Tuple {
+  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+}
+
+function vecDot(a: Vec3Tuple, b: Vec3Tuple): number {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+function vecLen(a: Vec3Tuple): number {
+  return Math.hypot(a[0], a[1], a[2]);
+}
+
+function isRigidOrthogonal(m: Mat4Tuple | undefined): boolean {
+  if (!m) return true;
+  const x: Vec3Tuple = [m[0], m[1], m[2]];
+  const y: Vec3Tuple = [m[4], m[5], m[6]];
+  const z: Vec3Tuple = [m[8], m[9], m[10]];
+  return (
+    Math.abs(vecLen(x) - 1) < 1e-6 &&
+    Math.abs(vecLen(y) - 1) < 1e-6 &&
+    Math.abs(vecLen(z) - 1) < 1e-6 &&
+    Math.abs(vecDot(x, y)) < 1e-6 &&
+    Math.abs(vecDot(y, z)) < 1e-6 &&
+    Math.abs(vecDot(z, x)) < 1e-6
+  );
+}
+
+function isAxisAlignedEdge(v: Vec3Tuple): number {
+  const l = vecLen(v);
+  if (l <= 1e-6) return -1;
+  const ax = Math.abs(v[0]) / l;
+  const ay = Math.abs(v[1]) / l;
+  const az = Math.abs(v[2]) / l;
+  if (ax > 1 - 1e-6 && ay < 1e-6 && az < 1e-6) return 0;
+  if (ay > 1 - 1e-6 && ax < 1e-6 && az < 1e-6) return 1;
+  if (az > 1 - 1e-6 && ax < 1e-6 && ay < 1e-6) return 2;
+  return -1;
+}
+
+interface AssessedBoxBounds {
+  readonly id: string;
+  readonly min: Vec3;
+  readonly max: Vec3;
+}
+
+function buildAssessedSolid(
+  id: string,
+  name: string,
+  material: string | undefined,
+  centerMm: Vec3,
+  edgeLengths: readonly [number, number, number],
+  axisSizeMm?: Vec3,
+): { readonly solid: ResolvedPartSolid; readonly box?: AssessedBoxBounds } {
+  const sorted = [...edgeLengths].sort((a, b) => b - a);
+  const L = round6(sorted[0] ?? 0);
+  const W = round6(sorted[1] ?? 0);
+  const T = round6(sorted[2] ?? 0);
+  const faceAreaM2 = round6((L * W) / 1e6);
+  const volumeM3 = round9((L * W * T) / 1e9);
+  const solid: ResolvedPartSolid = {
+    id,
+    name,
+    ...(material ? { material } : {}),
+    assessed: true,
+    centerMm: [round6(centerMm[0]), round6(centerMm[1]), round6(centerMm[2])],
+    ...(axisSizeMm ? { sizeMm: [round6(axisSizeMm[0]), round6(axisSizeMm[1]), round6(axisSizeMm[2])] } : {}),
+    dimensionsMm: [L, W, T],
+    faceAreaM2,
+    volumeM3,
+  };
+  if (!axisSizeMm) return { solid };
+  const half: Vec3 = [axisSizeMm[0] / 2, axisSizeMm[1] / 2, axisSizeMm[2] / 2];
+  return {
+    solid,
+    box: {
+      id,
+      min: [centerMm[0] - half[0], centerMm[1] - half[1], centerMm[2] - half[2]],
+      max: [centerMm[0] + half[0], centerMm[1] + half[1], centerMm[2] + half[2]],
+    },
+  };
+}
+
+function summarizeResolvedSolids(solids: readonly ResolvedPartSolid[], boxes: readonly AssessedBoxBounds[]): ResolvedPartSolids {
+  const assessed = solids.filter((s) => s.assessed);
+  const unassessed = solids.filter((s) => !s.assessed);
+  const overlaps: PartSolidOverlap[] = [];
+  for (let i = 0; i < boxes.length; i++) {
+    const a = boxes[i];
+    if (!a) continue;
+    for (let j = i + 1; j < boxes.length; j++) {
+      const b = boxes[j];
+      if (!b) continue;
+      const ox = Math.min(a.max[0], b.max[0]) - Math.max(a.min[0], b.min[0]);
+      const oy = Math.min(a.max[1], b.max[1]) - Math.max(a.min[1], b.min[1]);
+      const oz = Math.min(a.max[2], b.max[2]) - Math.max(a.min[2], b.min[2]);
+      if (ox > 1e-4 && oy > 1e-4 && oz > 1e-4) {
+        overlaps.push({ a: a.id, b: b.id, overlapMm: [round6(ox), round6(oy), round6(oz)] });
+      }
+    }
+  }
+  const groups = new Map<number, { count: number; areaM2: number; volumeM3: number }>();
+  for (const s of assessed) {
+    const t = s.dimensionsMm?.[2];
+    if (t === undefined) continue;
+    const key = t;
+    const cur = groups.get(key) ?? { count: 0, areaM2: 0, volumeM3: 0 };
+    cur.count += 1;
+    cur.areaM2 += s.faceAreaM2 ?? 0;
+    cur.volumeM3 += s.volumeM3 ?? 0;
+    groups.set(key, cur);
+  }
+  const byThickness: PartSolidThicknessTotal[] = [...groups.entries()]
+    .sort((a, b) => b[0] - a[0])
+    .map(([thicknessMm, g]) => ({
+      thicknessMm,
+      count: g.count,
+      areaM2: round6(g.areaM2),
+      volumeM3: round9(g.volumeM3),
+    }));
+  let envelopeMm: ResolvedPartSolids["envelopeMm"] = null;
+  if (boxes.length > 0 && boxes.length === solids.length) {
+    const min: [number, number, number] = [Infinity, Infinity, Infinity];
+    const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+    for (const b of boxes) {
+      for (const k of [0, 1, 2] as const) {
+        min[k] = Math.min(min[k], b.min[k]);
+        max[k] = Math.max(max[k], b.max[k]);
+      }
+    }
+    envelopeMm = {
+      min: [round6(min[0]), round6(min[1]), round6(min[2])],
+      max: [round6(max[0]), round6(max[1]), round6(max[2])],
+      size: [round6(max[0] - min[0]), round6(max[1] - min[1]), round6(max[2] - min[2])],
+    };
+  }
+  return { solids: assessed, unassessed, overlaps, byThickness, envelopeMm };
+}
+
+/**
+ * Derive exact local-frame solid dimensions directly from resolved rectangular
+ * join solids (never from copied stored parameter fields or conservative bounds).
+ * Any non-rectangular, holed, curved, cut/intersected or unloaded feature stays
+ * unassessed with its reason. Works identically across trades and stays invariant
+ * under world-space part rotation.
+ */
+export function resolvedPartSolids(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>> = {}): ResolvedPartSolids {
+  const solids: ResolvedPartSolid[] = [];
+  const boxes: AssessedBoxBounds[] = [];
+  if (def.model) {
+    const model = def.model;
+    const resolved = resolvePartModel(model, (d) => resolveDim(def, values, d), { detail: "fine" });
+    const names = new Map(model.features.map((f) => [f.id, f.name]));
+    const materials = featureMaterials(model);
+    const stepList: readonly SolidStep[] = resolved.bodies
+      ? resolved.bodies.flatMap((b) => b.program.steps.map((s) => ({ ...s, transform: s.transform ? mul(b.transform, s.transform) : b.transform })))
+      : resolved.program.steps;
+    const hasModifier = stepList.some((s) => s.operation !== "join") || model.features.some((f) => "operation" in f && f.operation !== "join");
+    const straightLineProfiles = new Map<string, boolean>();
+    if (isPartModel2(model) || isPartModel3(model)) {
+      const sketches = new Map(model.sketches.map((sk) => [sk.id, sk]));
+      const profiles = new Map(model.profiles.map((pr) => [pr.id, pr]));
+      for (const f of model.features) {
+        if (f.kind !== "extrude") continue;
+        const pr = profiles.get(f.profile);
+        const sk = pr ? sketches.get(pr.sketch) : undefined;
+        const ok = Boolean(
+          pr &&
+            sk &&
+            !(pr.holes && pr.holes.length > 0) &&
+            pr.outer.edges.length === 4 &&
+            pr.outer.edges.every((eid) => sk.entities.find((e) => e.id === eid)?.kind === "line"),
+        );
+        straightLineProfiles.set(f.id, ok);
+      }
+    }
+    if (resolved.issues.length > 0 || (resolved.unloaded && resolved.unloaded.length > 0)) {
+      const reason = resolved.issues[0]?.message ?? resolved.unloaded?.[0]?.message ?? "Unresolved part model";
+      for (const f of model.features) {
+        if ("operation" in f && f.operation === "join") {
+          const material = materials.forId(f.id);
+          solids.push({ id: f.id, name: f.name, ...(material ? { material } : {}), assessed: false, reason });
+        }
+      }
+      return summarizeResolvedSolids(solids, boxes);
+    }
+    for (const step of stepList) {
+      if (step.operation !== "join") continue;
+      const baseId = step.id.split("~", 1)[0] ?? step.id;
+      const name = names.get(baseId) ?? step.id;
+      const material = materials.forId(step.id);
+      const unassessed = (reason: string) => {
+        solids.push({ id: step.id, name, ...(material ? { material } : {}), assessed: false, reason });
+      };
+      if (hasModifier) {
+        unassessed("Part contains cut or intersect operations; uncut solid bounds cannot be treated as exact cut dimensions");
+        continue;
+      }
+      const op = step.op;
+      if (op.kind !== "extrude") {
+        unassessed(`Feature kind "${op.kind}" is not a rectangular extrusion`);
+        continue;
+      }
+      if (!isRigidOrthogonal(step.transform)) {
+        unassessed("Feature transform is not rigid orthogonal");
+        continue;
+      }
+      if (op.loops.length !== 1) {
+        unassessed("Profile has holes or multiple loops");
+        continue;
+      }
+      if (straightLineProfiles.size > 0 && straightLineProfiles.get(baseId) === false) {
+        unassessed("Profile is not a 4-line rectangle");
+        continue;
+      }
+      const loop = op.loops[0];
+      if (!loop || loop.length !== 4) {
+        unassessed("Profile outline does not have 4 corners");
+        continue;
+      }
+      const depth = op.end - op.start;
+      if (!(depth > 1e-6)) {
+        unassessed("Extrusion depth is not positive");
+        continue;
+      }
+      const toLocal = (u: number, v: number, w: number): Vec3Tuple => {
+        const pt = inFrame(op.frame, u, v, w);
+        return step.transform ? apply(step.transform, pt) : pt;
+      };
+      const basePts = loop.map(([u, v]) => toLocal(u, v, op.start));
+      const topPts = loop.map(([u, v]) => toLocal(u, v, op.end));
+      const [p0, p1, p2, p3] = basePts;
+      const [t0, , t2] = topPts;
+      if (!p0 || !p1 || !p2 || !p3 || !t0 || !t2) {
+        unassessed("Profile outline does not have 4 corners");
+        continue;
+      }
+      const e01 = vecSub(p1, p0);
+      const e12 = vecSub(p2, p1);
+      const e23 = vecSub(p3, p2);
+      const e30 = vecSub(p0, p3);
+      const eUp = vecSub(t0, p0);
+      const l01 = vecLen(e01);
+      const l12 = vecLen(e12);
+      const l23 = vecLen(e23);
+      const l30 = vecLen(e30);
+      const lUp = vecLen(eUp);
+      const ortho =
+        l01 > 1e-6 &&
+        l12 > 1e-6 &&
+        lUp > 1e-6 &&
+        Math.abs(l01 - l23) < 1e-4 &&
+        Math.abs(l12 - l30) < 1e-4 &&
+        Math.abs(vecDot(e01, e12)) / (l01 * l12) < 1e-5 &&
+        Math.abs(vecDot(e12, e23)) / (l12 * l23) < 1e-5 &&
+        Math.abs(vecDot(e01, eUp)) / (l01 * lUp) < 1e-5 &&
+        Math.abs(vecDot(e12, eUp)) / (l12 * lUp) < 1e-5;
+      if (!ortho) {
+        unassessed("Resolved 4-corner loop is not an orthogonal rectangle");
+        continue;
+      }
+      const center: Vec3 = [
+        (p0[0] + p2[0] + t0[0] + t2[0]) / 4,
+        (p0[1] + p2[1] + t0[1] + t2[1]) / 4,
+        (p0[2] + p2[2] + t0[2] + t2[2]) / 4,
+      ];
+      const a0 = isAxisAlignedEdge(e01);
+      const a1 = isAxisAlignedEdge(e12);
+      const a2 = isAxisAlignedEdge(eUp);
+      let axisSize: Vec3 | undefined;
+      if (a0 >= 0 && a1 >= 0 && a2 >= 0 && a0 !== a1 && a1 !== a2 && a0 !== a2) {
+        const sz: [number, number, number] = [0, 0, 0];
+        sz[a0] = l01;
+        sz[a1] = l12;
+        sz[a2] = lUp;
+        axisSize = sz;
+      }
+      const built = buildAssessedSolid(step.id, name, material, center, [l01, l12, lUp], axisSize);
+      solids.push(built.solid);
+      if (built.box) boxes.push(built.box);
+    }
+    return summarizeResolvedSolids(solids, boxes);
+  }
+  const prims = resolveGeometry(def, values);
+  prims.forEach((p, idx) => {
+    const id = `g${idx + 1}`;
+    if (p.kind !== "box") {
+      solids.push({ id, name: id, ...(p.material ? { material: p.material } : {}), assessed: false, reason: `Primitive kind "${p.kind}" is not a rectangular box` });
+      return;
+    }
+    const [dx, dy, dz] = p.size;
+    if (!(dx > 1e-6 && dy > 1e-6 && dz > 1e-6)) {
+      solids.push({ id, name: id, ...(p.material ? { material: p.material } : {}), assessed: false, reason: "Box has nonpositive dimensions" });
+      return;
+    }
+    const built = buildAssessedSolid(id, id, p.material, p.center, [dx, dy, dz], [dx, dy, dz]);
+    solids.push(built.solid);
+    if (built.box) boxes.push(built.box);
+  });
+  return summarizeResolvedSolids(solids, boxes);
 }
 
 export interface ResolvedConnector {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
-import { asElementId, buildSheetSceneFor, sceneToSvg, sheetDependsOn, sheetProof, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { drawingCaps, asElementId, buildSheetSceneFor, sceneToSvg, sheetDependsOn, sheetProof, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { roomFinishesSheetSpec } from "@permitzip/bim-pack-architecture";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 import { FINISH_SCHEDULE_SHOWCASE_OPTIONS as OPTIONS, FINISH_SCHEDULE_SHOWCASE_SHEET as SHEET } from "../src/seed/showcase-finish-schedule";
@@ -23,7 +23,7 @@ describe("Showcase A-1137 room finish schedule", () => {
 
   it.each(["imperial", "metric"] as const)("prints in %s with nothing overlapping", (units) => {
     const switched = showcaseInUnits(model, units);
-    expect(sceneToSvg(buildSheetSceneFor(switched, SHEET, { projectName: "Showcase" }))).toContain("Terrazzo");
+    expect(sceneToSvg(buildSheetSceneFor(switched, SHEET, { projectName: "Showcase" }))).toContain(drawingCaps("Terrazzo"));
     expect(sheetProof(switched, SHEET).findings).toEqual([]);
   });
 

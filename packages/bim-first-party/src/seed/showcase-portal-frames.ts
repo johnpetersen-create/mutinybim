@@ -112,8 +112,8 @@ export function showcasePortalFrames(): readonly Command[] {
     { type: "place_viewport", viewportId: "vp-s622-plan", sheetId, viewId: ids.plan, center: { x: 205, y: 190 } },
     { type: "place_viewport", viewportId: "vp-s622-front", sheetId, viewId: ids.elevation, center: { x: 205, y: 460 } },
     { type: "place_viewport", viewportId: "vp-s622-section", sheetId, viewId: ids.section, center: { x: 645, y: 135 } },
-    { type: "add_field_block", itemId: "calc-s622-bracing", sheetId, at: { x: 390, y: 24 }, textSize: 1.8, block: { template: "Braced wall lines (IRC 2021 R602.10)", subjectId: ids.bracing, title: "GARAGE BRACING (SYNTHETIC LENGTHS AND FORCES)", calc: { template: WALL_BRACING_SHEET_ID, options: { methods: "ABW" } } } } as Command,
-    { type: "add_field_block", itemId: "calc-s622-portal", sheetId, at: { x: 565, y: 215 }, textSize: 1.8, block: { template: "Braced wall lines (IRC 2021 R602.10)", subjectId: ids.bracing, title: "PORTAL FRAME, ITEM BY ITEM (SYNTHETIC)", calc: { template: WALL_BRACING_SHEET_ID, options: { part: "construction", methods: "PFH" } } } } as Command,
+    { type: "add_field_block", itemId: "calc-s622-bracing", sheetId, at: { x: 390, y: 24 }, textSize: 1.5, block: { template: "Braced wall lines (IRC 2021 R602.10)", subjectId: ids.bracing, title: "GARAGE BRACING (SYNTHETIC LENGTHS AND FORCES)", calc: { template: WALL_BRACING_SHEET_ID, options: { methods: "ABW" } } } } as Command,
+    { type: "add_field_block", itemId: "calc-s622-portal", sheetId, at: { x: 565, y: 215 }, textSize: 1.58, block: { template: "Braced wall lines (IRC 2021 R602.10)", subjectId: ids.bracing, title: "PORTAL FRAME, ITEM BY ITEM (SYNTHETIC)", calc: { template: WALL_BRACING_SHEET_ID, options: { part: "construction", methods: "PFH" } } } } as Command,
     {
       type: "create_text_note", itemId: "note-s622-basis", ownerId: sheetId, at: { x: 565, y: 24 }, width: 200, textSize: 2.1,
       paragraphs: [{ runs: [{ text: "WHAT THE NARROW PIERS NEED", bold: true }] }, ...[

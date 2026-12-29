@@ -3,6 +3,21 @@ import { Button } from '@permitzip/bim-ui'
 type ReviewDetail = import('../src/hosted-approvals').HostedApprovalDetail
 export type BranchReview = { readonly version: string } & Required<Pick<ReviewDetail, 'id' | 'model' | 'actions' | 'review'>>
 
+export function ReviewProgress({ connecting, state }: {
+  readonly connecting: boolean
+  readonly state: ReturnType<typeof import('./useCurrentReview').useCurrentReview>
+}) {
+  if (state === 'current') return null
+  const lost = state === 'lost'
+  const message = lost ? 'This review needs to be checked again.'
+    : state === 'retrying' ? 'Decisions paused. Checking the drawing revision and your access again…'
+      : connecting ? 'Connecting to the working copy…' : 'Checking your access and both revisions…'
+  return <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-border bg-muted px-4 py-2 text-sm text-foreground">
+    <p role={lost ? 'alert' : 'status'}>{message}</p>
+    <a className="underline underline-offset-4" href="/approvals">{lost ? 'Reopen from Approvals' : 'Back to Approvals'}</a>
+  </div>
+}
+
 export function Decision({ detail }: { detail: BranchReview }) {
   return <div data-testid="review-decision" className="grid gap-3 border-t border-border py-4 text-sm leading-5">
     <div className="grid gap-1">

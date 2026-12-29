@@ -195,11 +195,11 @@ export function showcaseMasonrySheet(): readonly Command[] {
     { type: "place_viewport", viewportId: "vp-s632-lintels", sheetId: MASONRY_SHEET, viewId: ids.lintels, center: { x: 580, y: 520 } },
     {
       type: "add_field_block", itemId: "calc-s632-south", sheetId: MASONRY_SHEET, at: { x: 320, y: 24 }, textSize: 1.4,
-      block: { template: "Masonry wall schedule and checks", subjectId: ids.masonry[0], title: "SOUTH WALL MASONRY (SYNTHETIC)", calc: { template: MASONRY_SHEET_ID } },
+      block: { graphics: { cellPaddingMm: 1.1 }, template: "Masonry wall schedule and checks", subjectId: ids.masonry[0], title: "SOUTH WALL MASONRY (SYNTHETIC)", calc: { template: MASONRY_SHEET_ID } },
     } as Command,
     {
       type: "add_field_block", itemId: "calc-s632-north", sheetId: MASONRY_SHEET, at: { x: 482, y: 84 }, textSize: 1.4,
-      block: { template: "Masonry wall schedule and checks", subjectId: ids.masonry[1], title: "NORTH WALL MASONRY (SYNTHETIC)", calc: { template: MASONRY_SHEET_ID } },
+      block: { graphics: { cellPaddingMm: 1.1 }, template: "Masonry wall schedule and checks", subjectId: ids.masonry[1], title: "NORTH WALL MASONRY (SYNTHETIC)", calc: { template: MASONRY_SHEET_ID } },
     } as Command,
     {
       type: "create_text_note", itemId: "note-s632-basis", ownerId: MASONRY_SHEET, at: { x: 482, y: 24 }, width: 190, textSize: 2.1,

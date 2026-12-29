@@ -180,6 +180,67 @@ describe("branch to branch through the core MCP tools (#1339)", () => {
     expect((ns.functions as { name: string }[]).map((f) => f.name)).toEqual(expect.arrayContaining(["branches.mergeInto", "branches.rebase", "branches.rebaseFromMain"]));
   });
 
+  it("offers no apply for an unavailable or closed source, even without a revision", async () => {
+    const parent = await apply(script('branches.create(ctx, { name: "Study source" });'), { branch: "main" });
+    const id = (parent.branch as { id: string }).id;
+    const copy = (from: string, revision?: number) => call("bim_run_script", {
+      model_id, branch: "main",
+      script: { source: script(`branches.create(ctx, ${JSON.stringify({ name: "Study copy", from, fromRevision: revision })});`) },
+    });
+    expect(await copy("Study source")).toMatchObject({ status: "previewed", apply_with: expect.anything() });
+    await apply(script(`branches.close(ctx, { target: "${id}", reason: "Study finished" });`), { branch: "main" });
+    const before = prompts.length;
+    for (const [from, revision, reason] of [
+      ["Unknown design", undefined, /No hosted branch/],
+      ["other~unavailable", 0, /isn't available/],
+      ["Study source", undefined, /closed/],
+      [id, 0, /closed/],
+    ] as const) {
+      const preview = await copy(from, revision);
+      expect(preview).toMatchObject({ status: "has_issues", nothing_changed: true, message: expect.stringMatching(reason) });
+      expect(preview.apply_with).toBeUndefined();
+    }
+    expect(prompts).toHaveLength(before);
+  }, 120_000);
+
+  it("does not offer to fork Main from a nested branch", async () => {
+    const parent = await apply(script('branches.create(ctx, { name: "Parent line" });'), { branch: "main" });
+    const child = await apply(script('branches.create(ctx, { name: "Nested line", from: "Parent line" });'), { branch: "main" });
+    const fork = (branch: string) => call("bim_run_script", {
+      model_id, branch, script: { source: script('branches.create(ctx, { name: "From Main", from: "main" });') },
+    });
+    expect(await fork((parent.branch as { id: string }).id)).toMatchObject({ status: "previewed" });
+    const blocked = await fork((child.branch as { id: string }).id);
+    expect(blocked).toMatchObject({ status: "has_issues", nothing_changed: true, message: expect.stringContaining("Open Main") });
+    expect(blocked.apply_with).toBeUndefined();
+  }, 120_000);
+
+  it("does not copy a replacement branch that took the source name after preview", async () => {
+    const other = await AgentSession.open({
+      url: models.url, modelId: model_id, token: "local", socketFactory: models.socketFactory,
+      actor: agentActor("another", "branch-owner", "Other caller"),
+    });
+    try {
+      const create = () => other.request({ type: "branch_create", name: "Reused source" });
+      const first = await create();
+      if (first.type !== "branch_saved") throw new Error(JSON.stringify(first));
+      const preview = await call("bim_run_script", {
+        model_id, branch: "main", script: { source: script('branches.create(ctx, { name: "Study snapshot", from: "Reused source" });') },
+      });
+      expect(preview).toMatchObject({ status: "previewed" });
+      expect(await other.request({ type: "branch_close", branchId: first.branch.branchId })).toMatchObject({ type: "branch_saved" });
+      expect(await create()).toMatchObject({ type: "branch_saved" });
+      const before = prompts.length;
+      expect(await call("bim_apply_output", (preview.apply_with as { args: Body }).args)).toMatchObject({ status: "stale_preview", nothing_changed: true });
+      expect(prompts).toHaveLength(before);
+      const after = await other.request({ type: "branch_list" });
+      if (after.type !== "branches") throw new Error(JSON.stringify(after));
+      expect(after.branches.some(b => b.name === "Study snapshot")).toBe(false);
+    } finally {
+      other.close();
+    }
+  }, 120_000);
+
   it("checks fromRevision against the source branch even when Main is behind", async () => {
     const main = await models.head(model_id);
     const parent = await apply(script('branches.create(ctx, { name: "Issued plans" });'), { branch: "main" });

@@ -43,7 +43,7 @@ export function showcaseTurningSpace(model: ModelState): Command[] {
     }] : []),
     { type: "place_viewport", viewportId: "vp-a1099-turning-space", sheetId: SHEET, viewId: TURNING_SPACE_PLAN, center: { x: 270, y: 200 } },
     {
-      type: "create_text_note", itemId: TURNING_SPACE_NOTE, ownerId: SHEET, at: { x: 240, y: 136 }, width: 108, textSize: 2.2,
+      type: "create_text_note", itemId: TURNING_SPACE_NOTE, ownerId: SHEET, at: { x: 240, y: 125 }, width: 108, textSize: 2.05,
       paragraphs: [
         { runs: [{ text: "TURNING SPACE: LEVEL 2", bold: true }] },
         { runs: [{ text: `Sample input: ${SAMPLE.diameterMm} mm circle, clear from ${SAMPLE.band.bottomMm} mm to 2 m above the floor. Layout check only.` }] },

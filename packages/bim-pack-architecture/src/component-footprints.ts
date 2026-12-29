@@ -33,6 +33,22 @@ export function componentFootprintsOf(props: { readonly componentFootprints?: Co
   return { furniture: stored?.furniture === true, casework: stored?.casework === true };
 }
 
+/**
+ * The record to store when some switches change: the plan's own, plus the change. A switch nobody has set stays
+ * unset, since storing it as off would say someone chose that. Anything in a damaged record that isn't a switch
+ * set on or off is dropped.
+ */
+export function changedComponentFootprints(props: { readonly componentFootprints?: ComponentFootprints } | undefined, change: ComponentFootprints): ComponentFootprints {
+  const { furniture, casework } = props?.componentFootprints ?? {};
+  const { furniture: nextFurniture, casework: nextCasework } = change;
+  return {
+    ...(typeof furniture === "boolean" ? { furniture } : {}),
+    ...(typeof casework === "boolean" ? { casework } : {}),
+    ...(nextFurniture === undefined ? {} : { furniture: nextFurniture }),
+    ...(nextCasework === undefined ? {} : { casework: nextCasework }),
+  };
+}
+
 const draws = (el: BimElement, props: { readonly componentFootprints?: ComponentFootprints } | undefined): boolean => {
   if (el.kind !== "component") return false;
   const shown = componentFootprintsOf(props);

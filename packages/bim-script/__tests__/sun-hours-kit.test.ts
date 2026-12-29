@@ -40,8 +40,8 @@ describe("building.sunHours", () => {
     const sheet = Object.values(log.head.elements).find(el => el.kind === "sheet" && el.number === "A-1161");
     if (!sheet) throw Error("Missing terrace sheet");
     const svg = sceneToSvg(buildSheetSceneFor(log.head, sheet.id, { projectName: "Terrace" }));
-    expect(svg).toContain("Bench");
-    expect(svg).toContain("Terrace");
+    expect(svg).toContain("BENCH");
+    expect(svg).toContain("TERRACE");
     expect(sheetProof(log.head, sheet.id).findings).toEqual([]);
   });
 

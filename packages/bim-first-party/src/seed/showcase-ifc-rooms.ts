@@ -135,7 +135,7 @@ export function showcaseIfcRoomsSheet(model: ModelState, notes: readonly string[
           filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
           presentation: { kind: "list" },
           display: { textSizeMm: 2.2, emptyText: "—" },
-          footerNotes: ["Read from the rooms (ifc.roomBody in a script). An IFC export sweeps each room from its floor to its height."],
+          footerNotes: ["The room-height example draws a new office at floor level with the same 2.7 m height as R-IFC-1. It sets height in building.room and reads it back with ifc.roomBody before export."],
         },
       },
     },

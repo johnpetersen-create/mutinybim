@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
-import { buildSheetSceneFor, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
 import { reviewClearVision } from "@permitzip/bim-pack-civil";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 import { SHOWCASE_CLEAR_VISION } from "../src/seed/showcase-clear-vision";
@@ -17,9 +17,9 @@ describe("Showcase C-104 clear-vision triangle", () => {
       const current = showcaseInUnits(model, units);
       const page = sceneToSvg(buildSheetSceneFor(current, "sheet-c104", options))
         .replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/\u00a0/g, " ");
-      expect(page).toContain("Sample values, not a rule.");
-      expect(page).toContain(units === "imperial" ? `QR-6 may intrude, 2'-6" to 8'-0" above grade.` : "QR-6 may intrude, 762 mm to 2 438 mm above grade.");
-      expect(page).toContain(units === "imperial" ? `two 40'-0" legs` : "two 12 192 mm legs");
+      expect(page).toContain("SAMPLE VALUES, NOT A RULE.");
+      expect(page).toContain(drawingCaps(units === "imperial" ? `QR-6 may intrude, 2'-6" to 8'-0" above grade.` : "QR-6 may intrude, 762 mm to 2 438 mm above grade."));
+      expect(page).toContain(drawingCaps(units === "imperial" ? `two 40'-0" legs` : "two 12 192 mm legs"));
       expect(sheetProof(current, "sheet-c104", options).findings).toEqual([]);
     }
   });

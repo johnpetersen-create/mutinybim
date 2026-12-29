@@ -5,7 +5,7 @@
  * M-317: a rooftop unit's capacity tables as a maker prints them, drawn live
  * with every cell that isn't the maker's own marked.
  */
-import { buildSheetSceneFor, elementsOfKind, sceneToSvg, sheetProof, type ModelState } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, elementsOfKind, sceneToSvg, sheetProof, type ModelState } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "../src";
 import { createShowcaseDemoModel } from "../src/seed";
 import { CAPACITY_TABLE_SHEET, CAPACITY_TABLE_TYPE, CAPACITY_TABLE_UNIT } from "../src/seed/showcase-capacity-table";
@@ -25,9 +25,9 @@ describe("Showcase M-317 cooling capacity tables", () => {
       "23.4 / 14.1 C",
       "Whole table: 26 published, 52 corrected, 3 estimated", "99 published, 9 can't happen",
       "3 cells of 81 are estimates", "not a manufacturer's data",
-    ]) expect(text).toContain(words);
+    ]) expect(text).toContain(drawingCaps(words));
     // Stage 1 runs at 1,080 cfm, and its tables start at 1,100.
-    for (const table of ["Cooling stage 1", "Cooling stage 1, subcooling reheat", "Cooling stage 1, hot gas reheat"]) expect(text).toContain(`${table}: it runs at 1,080 cfm, 1.8% under the lowest airflow in its table.`);
+    for (const table of ["Cooling stage 1", "Cooling stage 1, subcooling reheat", "Cooling stage 1, hot gas reheat"]) expect(text).toContain(`${drawingCaps(table)}: IT RUNS AT 1,080 cfm, 1.8% UNDER THE LOWEST AIRFLOW IN ITS TABLE.`);
     expect(text.match(/ E /g)?.length).toBeGreaterThanOrEqual(3);
     expect(sheetProof(model, CAPACITY_TABLE_SHEET, { projectName: "Showcase" }).findings).toEqual([]);
   });
@@ -40,6 +40,6 @@ describe("Showcase M-317 cooling capacity tables", () => {
     const curves = Object.fromEntries(Object.entries(type.definition.curves ?? {}).filter(([key]) => key !== "hot_gas_reheat_extrapolated_cells_stage_2"));
     expect(Object.keys(curves)).toHaveLength(Object.keys(type.definition.curves ?? {}).length - 1);
     const text = textOf({ ...model, elements: { ...model.elements, [type.id]: { ...type, definition: { ...type.definition, curves } } } });
-    expect(text).not.toContain("are estimates");
+    expect(text).not.toContain("ARE ESTIMATES");
   });
 });

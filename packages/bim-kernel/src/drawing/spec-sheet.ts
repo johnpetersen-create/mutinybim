@@ -1,3 +1,4 @@
+import { drawingCaps } from "../annotation/drawing-caps";
 import { emForCapHeight, textWidth } from "../annotation/text-layout";
 import type { SpecSheetTableSpec } from "../blocks/table-spec";
 import type { RenderedBlock } from "../blocks/types";
@@ -214,7 +215,7 @@ export function layoutSpecSheet(spec: SpecSheetTableSpec, opts: SpecSheetLayoutO
   // Step 1: wrap every section heading and paragraph into deterministic vertical flow atoms.
   const atoms: FlowAtom[] = [];
   for (const [sIdx, section] of spec.sections.entries()) {
-    const headerLabel = section.code ? `${section.code.trim()} — ${section.heading.trim().toUpperCase()}` : section.heading.trim().toUpperCase();
+    const headerLabel = section.code ? `${section.code.trim()} — ${drawingCaps(section.heading.trim())}` : drawingCaps(section.heading.trim());
     const headerLines = wrapLines(headerLabel, columnWidthMm, headingSizeMm, true);
     const wrappedParagraphs = section.paragraphs.map((p) => wrapLines(p, columnWidthMm, textSizeMm, false));
     const firstParaLineH = wrappedParagraphs[0]?.length ? lineLeadMm : 0;
@@ -357,7 +358,7 @@ export function layoutSpecSheet(spec: SpecSheetTableSpec, opts: SpecSheetLayoutO
   }));
 
   return {
-    title: spec.title.trim().toUpperCase(),
+    title: drawingCaps(spec.title.trim()),
     columns,
     widthMm: Math.round(widthMm * 100) / 100,
     heightMm: Math.round(heightMm * 100) / 100,
@@ -501,7 +502,7 @@ export function renderSpecSheetItems(
 
 /** Deterministic text snapshot for `RenderedBlock` hashing and freeze-at-issue snapshots. */
 export function renderSpecSheetBlock(spec: SpecSheetTableSpec): RenderedBlock {
-  const out: string[] = [spec.title.trim().toUpperCase()];
+  const out: string[] = [drawingCaps(spec.title.trim())];
   for (const section of spec.sections) {
     const heading = section.code ? `${section.code.trim()} — ${section.heading.trim()}` : section.heading.trim();
     out.push("", heading);

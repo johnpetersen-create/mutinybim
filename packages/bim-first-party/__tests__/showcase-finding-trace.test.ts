@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { buildSheetSceneFor, planCommit, sheetsShowingElements, renderFieldBlock, sceneToSvg, sheetFieldBlocks, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, planCommit, sheetsShowingElements, renderFieldBlock, sceneToSvg, sheetFieldBlocks, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { decisionReach, findingTrace, lintFindingRef } from "@permitzip/bim-kernel/findings";
 import { evaluateClashes } from "@permitzip/bim-script";
 import { createShowcaseDemoModel } from "../src/seed";
@@ -49,7 +49,7 @@ describe("G-962 feedback log", () => {
     ].join("\n"));
     expect(blockText(model, FEEDBACK_LOG_BLOCKS.decision)).toMatch(/^clash-hard, duct D-1 in beam B-1: Accepted 2026-11-04 by Campus EOR\nKnown clash: .*RFI G962-RFI-1\./);
     const svg = print(model);
-    for (const words of ["Accepted 2026-11-04", `${FEEDBACK_LOG_RFI_NUMBER}: Answered`, "Answered 2026-11-03", "Recorded 2026-11-03"]) expect(svg).toContain(words);
+    for (const words of ["Accepted 2026-11-04", `${FEEDBACK_LOG_RFI_NUMBER}: Answered`, "Answered 2026-11-03", "Recorded 2026-11-03"]) expect(svg).toContain(drawingCaps(words));
   });
 
   it("reads the clash as accepted, citing the RFI, with the determination that answers it", () => {
@@ -97,7 +97,7 @@ describe("G-962 feedback log", () => {
     expect(blockText(taken, FEEDBACK_LOG_BLOCKS.decision)).toBe("clash-hard, duct D-1 in beam B-1: Taken back 2026-12-27 by Campus EOR\nThe duct was installed in the beam after all; review it again.");
     const after = print(taken);
     expect(after).not.toBe(before);
-    expect(after).toContain("Taken back 2026-12-27");
+    expect(after).toContain("TAKEN BACK 2026-12-27");
     const reopened = findingTrace(taken, { elementIds: ids, findings: clashes(taken), givenSources: ["lint_rule"] }).entries.find((e) => e.findingId === FEEDBACK_LOG_FINDING);
     expect(reopened).toMatchObject({ standing: "open", standingWords: "Open: the decision was taken back", decision: null, retracted: { by: "Campus EOR", at: "2026-12-27T12:00:00.000Z" } });
     const { model: restored } = commit(taken, { type: "undo", revision: changeset.revision } as Command, [changeset]);

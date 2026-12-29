@@ -83,6 +83,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/tabs'
 import { SiteOrientationControl } from '../site/SiteOrientationControl'
 import { loadRunSchema, solved } from './load-run-answer'
 import { ventilationEngine } from './pack'
+import { VelocityPlaybackPanel } from './VelocityPlaybackPanel'
 
 const LazyScenarioComparePanel = lazy(() =>
   import('./ScenarioComparePanel').then((m) => ({ default: m.ScenarioComparePanel })),
@@ -1566,6 +1567,7 @@ export function ThermalLoadsPanel({
         </p>
       ) : null}
 
+      <VelocityPlaybackPanel model={model} />
       <Tabs defaultValue="loads" className="flex flex-col gap-3">
         <TabsList className="w-full" aria-label="Thermal analysis views">
           <TabsTrigger value="loads" className="text-xs" data-testid="thermal-tab-loads">

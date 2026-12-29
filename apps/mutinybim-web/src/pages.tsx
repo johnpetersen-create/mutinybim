@@ -21,6 +21,7 @@ import { ConsequencesCard } from "./consequences-card";
 import { CONSEQUENCES_HEADING, readConsequenceLines } from "@permitzip/bim-script";
 import type { ActiveSessionRow, AgentKeyRow, AssistantGrantRow, ModelAccess, ModelRow, ShareRow, UserRow } from "./db";
 import type { LinkedProvider } from "./linked-hosts";
+import { isLinkedAlias } from "./linked-alias";
 import type { PrivateCopySharing } from "./models";
 import type { ModelSummary } from "./model-summary";
 import { fileGroups, fileKindHint, fileKindLabel, formatBytes, laterIssues, type ModelFile, type ModelFileDetail } from "./model-files";
@@ -1518,6 +1519,25 @@ function ApprovalButtons({ item, stale = false }: { item: PendingApproval; stale
   );
 }
 
+// Older linked requests and library saves only have the technical request.
+function linkedProposal(item: PendingApproval) {
+  if (!isLinkedAlias(item.modelId) || item.kind !== "edit" || item.details.length < 3) return null;
+  const [scope, instruction, ...request] = item.details;
+  return { scope, instruction, request };
+}
+
+function LinkedScope({ item }: { item: PendingApproval }) {
+  const edit = linkedProposal(item);
+  if (!edit) return null;
+  return (
+    <div className="grid gap-1 text-sm/relaxed break-words">
+      <p className="font-semibold">{item.modelName}</p>
+      <p>{edit.scope}</p>
+      {item.state === "waiting" ? <p>{edit.instruction}</p> : null}
+    </div>
+  );
+}
+
 /** A request with a plan is approved on its own page; one the model has moved past can only be dismissed. */
 function ApprovalListActions({ item, outdated }: { item: PendingApproval; outdated: string | undefined }) {
   if (item.kind !== "retry" || !approvalPlanEvidence(item.landing)) return <ApprovalButtons item={item} />;
@@ -1535,13 +1555,21 @@ function ApprovalListActions({ item, outdated }: { item: PendingApproval; outdat
   );
 }
 
-export function approvalsPage(config: WebConfig, user: UserRow, items: readonly PendingApproval[], hosted: readonly HostedApprovalCard[] = [], unavailable = false): string {
+export function approvalsPage(config: WebConfig, user: UserRow, items: readonly PendingApproval[], hosted: readonly HostedApprovalCard[] = [],
+  unavailable = false, navigation?: { back: boolean; next: string | undefined }): string {
+  const more = navigation?.next && <Button asChild variant="outline"><a href={`/approvals?after=${navigation.next}`}>More requests</a></Button>;
   const outdated = new Map(waitingApprovalsOf(user.id).map((w) => [w.id, w.outdated]));
   return page(
     <>
       <PageTitle lede="Review a request and its exact scope before choosing what happens next.">Approvals</PageTitle>
       {unavailable && <p role="alert">Project checkpoints are unavailable. <a href="/approvals">Reload approvals</a></p>}
-      {items.length === 0 && hosted.length === 0 && !unavailable ? (
+      {(more || navigation?.back) && <nav aria-label="Project requests" className="flex flex-wrap items-center gap-3">
+        {navigation?.back && <Button asChild variant="outline"><a href="/approvals">Back to first requests</a></Button>}
+        {more && <span>{hosted.length} project {hosted.length === 1 ? "request" : "requests"} on this page. More available.</span>}
+        {more}
+      </nav>}
+      {navigation?.back && !hosted.length && !more && <p>No more project requests on this page.</p>}
+      {!items.length && !hosted.length && !unavailable && !navigation?.back && !more ? (
         <Empty>
           <EmptyHeader>
             <EmptyTitle>Nothing waiting</EmptyTitle>
@@ -1558,7 +1586,7 @@ export function approvalsPage(config: WebConfig, user: UserRow, items: readonly 
                 <CardHeader>
                   <CardTitle className="flex flex-wrap items-center gap-2 text-base">
                     <a href={`/approvals/${item.id}`} className="min-w-0 break-words">
-                      {approvalTitle(item)}
+                      {linkedProposal(item) ? item.summary : approvalTitle(item)}
                     </a>{" "}
                     <ApprovalBadge item={item} outdated={outdated.get(item.id) !== undefined} />
                   </CardTitle>
@@ -1566,6 +1594,7 @@ export function approvalsPage(config: WebConfig, user: UserRow, items: readonly 
                     {item.clientName} · {formatWhen(new Date(item.createdAt).toISOString())}
                   </CardDescription>
                 </CardHeader>
+                <LinkedScope item={item} />
                 {item.outcome ? <CardDescription>{item.outcome}</CardDescription> : null}
                 <ApprovalListActions item={item} outdated={outdated.get(item.id)} />
               </Card>
@@ -1574,6 +1603,7 @@ export function approvalsPage(config: WebConfig, user: UserRow, items: readonly 
         </ul>
       )}
       {hosted.length ? <ul className="flex flex-col gap-3" aria-label="Project checkpoints">{hosted.map(item => <li key={item.id}><Card><CardHeader><CardTitle>{item.title}</CardTitle><CardDescription>{item.summary}</CardDescription></CardHeader><CardFooter><Button asChild variant="outline"><a href={`/approvals/${item.id}`}>Review request</a></Button></CardFooter></Card></li>)}</ul> : null}
+      {hosted.length > 1 && more}
     </>,
     { title: "Approvals", user: frameUser(user), quote: config.quote, current: "approvals" },
   );
@@ -1625,11 +1655,14 @@ function ApprovalWords({ lines, label }: { readonly lines: readonly string[]; re
 }
 
 export function approvalPage(config: WebConfig, user: UserRow, item: PendingApproval, mode: ApprovalPlanMode = "overlay", standing?: ApprovalStanding): string {
-  const title = approvalTitle(item);
+  const proposal = linkedProposal(item);
+  const title = proposal ? item.summary : approvalTitle(item);
   const outdated = item.state === "waiting" && standing ? outdatedWords(standing) : undefined;
   const saved = savedByNewer(item.landing);
   const review = item.kind === "retry" ? approvalPlanEvidence(item.landing) : undefined;
   const canReturn = !outdated && item.state === "waiting" && Boolean(requestedPlanReview(item.landing));
+  // A linked alias only opens through the host's listing. The local editor cannot resolve it.
+  const linked = isLinkedAlias(item.modelId);
   const [baseId, copyId] = item.modelId.split("~");
   const modelHref = baseId ? `/m/${encodeURIComponent(baseId)}${copyId ? `?branch=${encodeURIComponent(copyId)}` : ""}` : null;
   // The request word for word, as the assistant sent it, under the plain title.
@@ -1647,12 +1680,24 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
           <span className="min-w-0 break-words">{title}</span> <ApprovalBadge item={item} outdated={outdated !== undefined} />
         </CardTitle>
         <CardDescription>
-          {item.clientName} wants to make this change in {modelHref ? <a href={modelHref}>“{item.modelName}”</a> : item.modelName}, asked {formatWhen(new Date(item.createdAt).toISOString())}.
+          {linked ? (
+            <>{item.clientName} asked {formatWhen(new Date(item.createdAt).toISOString())}. <a href="/models">Find the linked project in My models</a></>
+          ) : (
+            <>{item.clientName} wants to make this change in {modelHref ? <a href={modelHref}>“{item.modelName}”</a> : item.modelName}, asked {formatWhen(new Date(item.createdAt).toISOString())}.</>
+          )}
         </CardDescription>
       </CardHeader>
       {outdated ? <Alert variant="destructive" role="status" data-testid={standing?.state === "conflict" ? "approval-conflict" : "approval-stale"}>{outdated}</Alert> : null}
       {saved ? <Alert role="status" data-testid="approval-already-saved">{item.outcome}</Alert> : null}
-      {read.before.length > 0 ? <ApprovalWords lines={read.before} label={read.block ? "What the assistant sent" : "Exactly what changes"} /> : null}
+      {proposal ? (
+        <CardContent className="grid gap-3">
+          <LinkedScope item={item} />
+          <details className="min-w-0 text-sm text-(--mutiny-muted)">
+            <summary className="cursor-pointer py-2">Technical request</summary>
+            <ApprovalWords lines={proposal.request} label="Technical request" />
+          </details>
+        </CardContent>
+      ) : read.before.length > 0 ? <ApprovalWords lines={read.before} label={read.block ? "What the assistant sent" : "Exactly what changes"} /> : null}
       {read.block ? <ConsequencesCard block={read.block} /> : null}
       {read.after.length > 0 ? <ApprovalWords lines={read.after} label="Also" /> : null}
       {review ? <ApprovalPlanView id={item.id} review={review} mode={mode} canReturn={canReturn} /> : null}

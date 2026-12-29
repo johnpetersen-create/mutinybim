@@ -62,6 +62,6 @@ describe("Showcase E-106: tags and reference labels on discipline plans", () => 
     expect(scene.primitives.filter((p) => "color" in p && p.color !== undefined)).toEqual([]);
     const svg = sceneToSvg(scene);
     expect(svg).toContain("E-106");
-    expect([...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).filter((t) => t?.startsWith("W16x26"))).toHaveLength(2);
+    expect([...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).filter((t) => t?.startsWith("W16X26"))).toHaveLength(2);
   });
 });

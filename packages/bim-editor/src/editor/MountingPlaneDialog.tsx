@@ -10,6 +10,8 @@ import { Input } from '../ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 import { MM_PER_FT } from './placement'
 
+/** Feet as typed. A blank is not a number, where Number('') is 0. */
+const typedFeet = (text: string): number => (text.trim() === '' ? NaN : Number(text))
 const ftText = (mm: number) => String(Math.round((mm / MM_PER_FT) * 100) / 100)
 
 interface LevelChoice {
@@ -50,7 +52,7 @@ export function MountingPlaneDialog({
   }
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
-    const nums = [height, corners.x1, corners.y1, corners.x2, corners.y2].map(Number)
+    const nums = [height, corners.x1, corners.y1, corners.x2, corners.y2].map(typedFeet)
     if (!levelId) return setError('Add a level first: a mounting plane sits on a level.')
     if (name.trim() === '') return setError('Give the plane a name, for example "Open office 9\'-0"".')
     if (nums.some((n) => !Number.isFinite(n))) return setError('Height and corners are numbers of feet.')
@@ -153,7 +155,7 @@ export function MountingPlaneProperties({
   const dirty = name !== plane.name || height !== ftText(plane.heightMm)
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
-    const ft = Number(height)
+    const ft = typedFeet(height)
     if (!Number.isFinite(ft)) return setError('Height is a number of feet.')
     const change = { ...(name !== plane.name ? { name: name.trim() } : {}), ...(height !== ftText(plane.heightMm) ? { heightMm: ft * MM_PER_FT } : {}) }
     setError(onSave(change))
@@ -173,7 +175,7 @@ export function MountingPlaneProperties({
         </Field>
         <Field>
           <FieldLabel htmlFor="bm-plane-edit-height">Height above {levelName} (ft)</FieldLabel>
-          <Input id="bm-plane-edit-height" inputMode="decimal" value={height} onChange={(e) => setHeight(e.target.value)} disabled={!canEdit} data-testid="mounting-plane-edit-height" />
+          <Input id="bm-plane-edit-height" inputMode="decimal" value={height} onChange={(e) => { setHeight(e.target.value); setError(null) }} disabled={!canEdit} data-testid="mounting-plane-edit-height" />
           {partsOnIt > 0 && <FieldDescription>Changing the height moves the {partsOnIt === 1 ? 'part' : 'parts'} on it; connected duct follows.</FieldDescription>}
         </Field>
       </FieldGroup>

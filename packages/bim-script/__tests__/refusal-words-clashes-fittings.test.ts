@@ -100,11 +100,11 @@ describe("clash options: the values each takes, and the nearest one meant", () =
   });
 });
 
-describe("Showcase P-109: minSeverity keeps the door clearance error and drops the warning", () => {
+describe("Showcase P-109: minSeverity keeps the door clearance error and drops both warnings", () => {
   it("does what the sheet's note says, and refuses \"hard\" as a severity", async () => {
     const showcase = createShowcaseDemoModel("refusal-words-p109");
     const words = JSON.stringify(showcase.elements["note-p109-door-clearance"]);
-    expect(words).toContain('minSeverity: \\"error\\" }) keeps P109-1 and drops the P109-2 warning');
+    expect(words).toContain('minSeverity: \\"error\\" }) keeps P109-1 and drops the P109-2 warning and the P109-3 warning');
     expect(words).toContain('\\"hard\\" is a clash type, not a severity');
     const script = defineScript({
       kind: "layout",
@@ -121,7 +121,7 @@ describe("Showcase P-109: minSeverity keeps the door clearance error and drops t
     const { output } = await exec(showcase, script);
     expect(output.report?.find((r) => r.label === "p109")?.value).toEqual({
       error: ["error p109-entry-door|p109-stack-co", "error p109-entry-door|p109-stack-s1"],
-      warning: ["error p109-entry-door|p109-stack-co", "error p109-entry-door|p109-stack-s1", "warning p109-interior-door|p109-sink-swing"],
+      warning: ["error p109-entry-door|p109-stack-co", "error p109-entry-door|p109-stack-s1", "warning p109-cabinet-approach|p109-shutter", "warning p109-interior-door|p109-sink-swing"],
       refused: expect.stringMatching(/"hard" is a clash type, not a severity\. Did you mean minSeverity: "error", or types: \["hard"\]\?/),
     });
   });

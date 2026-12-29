@@ -488,6 +488,40 @@ function scenarioInput(spec: readonly LoadScenarioSpec[]): readonly Record<strin
   });
 }
 
+/** Chapter 9 fill is separate from the current-carrying screen. Neither verifies final ampacity. */
+export type ConduitReview = {
+  readonly segmentId: string;
+  readonly linkIds: readonly string[];
+  readonly edition: string | null;
+} & ({
+  readonly status: "unverified";
+  readonly reason: string;
+  readonly adjustment: { readonly status: "unverified"; readonly reason: string };
+} | {
+  readonly status: "within_limit" | "over_limit";
+  readonly conductors: number;
+  readonly areaIn2: number;
+  readonly allowedIn2: number;
+  readonly usedPct: number;
+  readonly adjustment: {
+    readonly cite: { readonly text: string };
+    readonly assumptions: string;
+    readonly review: string;
+  } & ({
+    readonly status: "screen";
+    readonly currentCarrying: number;
+    readonly factor: number;
+  } | {
+    readonly status: "neutral_review";
+    readonly reason: string;
+    readonly currentCarrying: null;
+    readonly factor: null;
+    readonly unresolvedNeutralLinkIds: readonly string[];
+    readonly minimumCount: { readonly currentCarrying: number; readonly factor: number };
+    readonly maximumCount: { readonly currentCarrying: number; readonly factor: number };
+  });
+});
+
 export interface BranchWireResult {
   readonly edition: string;
   readonly minimum: string;
@@ -521,6 +555,11 @@ export const electrical = {
     const { linkId, ...result } = ctx.read<BranchWireResult & { linkId: string }>("electrical.branch_wire", spec);
     ctx.edit({ type: "edit_service_link", linkId, electrical: { conductors: result.conductors } });
     return result;
+  },
+
+  /** Read the modeled span and its assigned circuit inventory together. */
+  conduitReview(ctx: ScriptContext, segmentId: string): ConduitReview {
+    return ctx.read<ConduitReview>("electrical.conduit_fill", { segmentId });
   },
 
   /** Screen one metal wireway or sheet metal auxiliary gutter section from a declared inventory. */

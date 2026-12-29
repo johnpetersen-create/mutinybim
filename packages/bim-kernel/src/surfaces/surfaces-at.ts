@@ -503,6 +503,7 @@ export interface StructureAbove {
  * Filter candidate faces before choosing the lowest, so an excluded surface
  * cannot hide another one over the same point. A caller measuring an interval
  * can also observe the planes skipped at openings, to check either side.
+ * Exact joins use the face itself without the allowance for a seated part.
  */
 export function structureAboveAt(
   model: Pick<ModelState, "elements">,
@@ -510,11 +511,12 @@ export function structureAboveAt(
   probeMm: number,
   include?: (element: BimElement) => boolean,
   onOpening?: (element: BimElement, undersideMm: number) => void,
+  contact: "standing" | "exact" = "standing",
 ): StructureAbove | null {
   let best: StructureAbove | null = null;
   for (const { f, face, opening } of nativeFacesAt(model, point, !!onOpening)) {
     if (include && !include(f.el)) continue;
-    if (faceHoldsUp(f.row.role, face, probeMm, STAND_TOLERANCE_MM)) continue;
+    if (faceHoldsUp(f.row.role, face, probeMm, contact === "exact" ? 0 : STAND_TOLERANCE_MM)) continue;
     if (opening) {
       onOpening?.(f.el, face.underside);
       continue;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
-import { buildSheetSceneFor, layoutPointProblems, readLayoutPoints, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, layoutPointProblems, readLayoutPoints, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 import { DRYER_EXHAUST_NOTE, DRYER_EXHAUST_SHEET, showcaseDryerExhaustResults } from "../src/seed/showcase-dryer-exhaust";
 
@@ -30,7 +30,7 @@ describe("Showcase M-409 dryer exhaust", () => {
     const options = { projectName: "Showcase" };
     const metric = showcaseInUnits(model, "metric");
     const page = sceneToSvg(buildSheetSceneFor(metric, DRYER_EXHAUST_SHEET, options)).replace(/\u00a0/g, " ");
-    expect(page).toContain("6 477 mm, 6 096 mm ALLOWED. OVER THE LIMIT.");
+    expect(page).toContain(drawingCaps("6 477 mm, 6 096 mm ALLOWED. OVER THE LIMIT."));
     const imperial = sceneToSvg(buildSheetSceneFor(model, DRYER_EXHAUST_SHEET, options)).replace(/\u00a0/g, " ");
     expect(imperial).toContain("21'-3&quot;, 20'-0&quot; ALLOWED. OVER THE LIMIT.");
     expect(sheetProof(metric, DRYER_EXHAUST_SHEET, options).findings).toEqual([]);

@@ -27,9 +27,9 @@ function print(model: ModelState) {
 it("prints the calibrated page scale in project units without rounding to a drawing increment", () => {
   const model = showcase();
   const imperial = print(showcaseInUnits(model, "imperial")).replaceAll("&quot;", '"');
-  expect(imperial).toContain('1 page unit = 3.937"');
-  expect(imperial).not.toContain("1 page unit = 100 mm");
-  expect(print(showcaseInUnits(model, "metric"))).toContain("1 page unit = 100 mm");
+  expect(imperial).toContain('1 PAGE UNIT = 3.937"');
+  expect(imperial).not.toContain("1 PAGE UNIT = 100 mm");
+  expect(print(showcaseInUnits(model, "metric"))).toContain("1 PAGE UNIT = 100 mm");
 });
 
 it("G-929's table is the handoff row of two wings less the shaft, accepted against the page's digest", () => {
@@ -51,7 +51,7 @@ it("G-929's table is the handoff row of two wings less the shaft, accepted again
   });
   const svg = print(model);
   expect(quantityHandoff(model).pdfMeasurements.find((r) => r.id === REFERENCE_AREA_MEASUREMENT)?.status).toBe("unverified");
-  for (const text of ["REFERENCE AREA FROM THE PAGE", "200.00 m²", "6.00 m²", "194.00 m²", "SHAFT", "unverified", "saved review accepted", "Wings and shaft checked"]) {
+  for (const text of ["REFERENCE AREA FROM THE PAGE", "200.00 m²", "6.00 m²", "194.00 m²", "SHAFT", "UNVERIFIED", "SAVED REVIEW ACCEPTED", "WINGS AND SHAFT CHECKED"]) {
     expect(svg).toContain(text);
   }
 });
@@ -65,10 +65,10 @@ it("reprints the current review on G-929 without re-seeding the page", () => {
   if (!omitted.ok) throw new Error(omitted.error.message);
   expect(omitted.model.elements[REFERENCE_AREA_TABLE]).toEqual(model.elements[REFERENCE_AREA_TABLE]);
   const svg = print(omitted.model);
-  expect(svg).toContain("omitted");
-  expect(svg).toContain("Shaft under review.");
-  expect(svg).not.toContain("accepted");
-  expect(svg).not.toContain("Wings and shaft checked");
+  expect(svg).toContain("OMITTED");
+  expect(svg).toContain("SHAFT UNDER REVIEW.");
+  expect(svg).not.toContain("ACCEPTED");
+  expect(svg).not.toContain("WINGS AND SHAFT CHECKED");
 });
 
 it("the example records the same area as one pending measurement", async () => {
@@ -93,8 +93,8 @@ it("marks the accepted row stale when the page is rescaled", () => {
     .pdfMeasurements.find((r) => r.id === REFERENCE_AREA_MEASUREMENT);
   expect(handed?.status).toBe("stale");
   const svg = print(rescaled.model);
-  expect(svg).toContain("stale");
-  expect(svg).not.toContain("accepted");
+  expect(svg).toContain("STALE");
+  expect(svg).not.toContain("ACCEPTED");
 });
 
 it("keeps a script's changes to returned measures out of the working model", async () => {

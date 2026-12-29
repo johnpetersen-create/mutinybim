@@ -88,12 +88,14 @@ export function ManageGroupsDialog({ model, canEdit, blockedReason, submit, onCl
             return (
               <Item key={g.id} variant="outline" size="sm" data-testid={`manage-group-${g.id}`}>
                 <Input
+                  key={g.entry.color}
                   type="color"
                   aria-label={`${g.entry.name} colour`}
                   className="h-8 w-10 shrink-0 p-1"
                   defaultValue={g.entry.color}
                   disabled={!canEdit}
-                  onBlur={(e) => e.target.value !== g.entry.color && run(submit({ type: 'update_group', groupId: g.id, color: e.target.value }, `recolour ${g.entry.name}`))}
+                  // The browser gives the color in lowercase however it was saved.
+                  onBlur={(e) => e.target.value !== g.entry.color.toLowerCase() && run(submit({ type: 'update_group', groupId: g.id, color: e.target.value }, `recolour ${g.entry.name}`))}
                 />
                 <ItemContent className="min-w-0">
                   <Input

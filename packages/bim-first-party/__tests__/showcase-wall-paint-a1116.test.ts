@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
-import { buildSheetSceneFor, roomWallFinishes, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, roomWallFinishes, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
 import { measureIn } from "@permitzip/bim-units";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 import { showcaseWallPaint, WALL_PAINT_ROOMS, WALL_PAINT_SHEET } from "../src/seed/showcase-wall-paint";
@@ -24,7 +24,7 @@ describe("Showcase A-1116 wall paint", () => {
     const switched = showcaseInUnits(model, units);
     const note = sceneToSvg(buildSheetSceneFor(switched, WALL_PAINT_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
     const unit = units === "imperial" ? "gal" : "L";
-    for (const p of t.products) expect(note).toContain(`REQUIRED ${measureIn(p.requiredVolume!, unit).toFixed(2)} ${unit}`);
+    for (const p of t.products) expect(note).toContain(drawingCaps(`REQUIRED ${measureIn(p.requiredVolume!, unit).toFixed(2)} ${unit}`));
     expect(note).toContain("NOT PRODUCT DATA");
     expect(sheetProof(switched, WALL_PAINT_SHEET).findings).toEqual([]);
   });

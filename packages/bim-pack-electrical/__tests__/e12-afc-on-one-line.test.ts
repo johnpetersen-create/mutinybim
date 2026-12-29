@@ -67,7 +67,7 @@ describe("e12: available fault current on the one-line", () => {
     const node = faultCurrentAt(model.elements, "mdp");
     if (!node) throw new Error("missing fault current");
     expect(node.passes).toBe(false);
-    expect(linesOf(electricalDiagramGraph(model.elements, { faultCurrent: true }), "mdp").join(" ")).toContain("21.999 KAIC");
+    expect(linesOf(electricalDiagramGraph(model.elements, { faultCurrent: true }), "mdp").join(" ")).toContain("21.999 kAIC");
     expect(faultCurrentSummary(node)).toContain("21.999 kAIC");
     const ratings = oneLineSpecFromModel(model).spec?.roots.flatMap((root) => root.ratings ?? []);
     expect(ratings).toEqual(expect.arrayContaining([expect.stringContaining("21.999 kAIC")]));

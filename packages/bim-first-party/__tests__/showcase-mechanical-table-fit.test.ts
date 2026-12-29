@@ -56,7 +56,8 @@ describe("Showcase mechanical schedules fit on the printed sheets", () => {
       const envelope = scene.itemBounds?.["blk-m303-envelope"];
       const assumptions = scene.itemBounds?.["blk-m303-assumptions"];
       if (!envelope || !assumptions) throw new Error("Missing M-303 schedule bounds");
-      expect(envelope.y + envelope.h).toBeLessThan(assumptions.y);
+      // Above it, or beside it where the capitals leave the room.
+      expect(Math.min(envelope.y + envelope.h - assumptions.y, envelope.x + envelope.w - assumptions.x)).toBeLessThan(0);
       // Inside the sheet border, 12.7 mm from the paper's edge.
       expect(assumptions.y + assumptions.h).toBeLessThan(scene.paper.y - 12.7);
       const text = scene.primitives.flatMap((p) => p.kind === "text" ? [p.text] : []).join(" ");

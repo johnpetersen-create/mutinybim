@@ -47,15 +47,62 @@ describe("furniture and casework footprints in the script kit", () => {
     expect(outlines(await room())).toBe(2);
   });
 
-  it("turns casework on for a plumbing plan, then furniture, keeping the switch left out", async () => {
+  it("turns casework on for a plumbing plan, then furniture, leaving the switch nobody asked for unset", async () => {
     const start = await room("plumbing");
     expect(outlines(start)).toBe(0);
     const casework = await run((ctx) => documents.componentFootprints(ctx, planOf(start).id, { casework: true }), start);
-    expect(planOf(casework).props?.componentFootprints).toEqual({ furniture: false, casework: true });
+    expect(planOf(casework).props?.componentFootprints).toStrictEqual({ casework: true });
     expect(outlines(casework)).toBe(1);
     const both = await run((ctx) => documents.componentFootprints(ctx, planOf(start).id, { furniture: true }), casework);
     expect(planOf(both).props?.componentFootprints).toEqual({ furniture: true, casework: true });
     expect(outlines(both)).toBe(2);
+  });
+
+  it("stores an off that is asked for, and keeps one the plan already has", async () => {
+    const start = await room("plumbing");
+    const off = await run((ctx) => documents.componentFootprints(ctx, planOf(start).id, { furniture: false }), start);
+    expect(planOf(off).props?.componentFootprints).toStrictEqual({ furniture: false });
+    const casework = await run((ctx) => documents.componentFootprints(ctx, planOf(start).id, { casework: true }), off);
+    expect(planOf(casework).props?.componentFootprints).toStrictEqual({ furniture: false, casework: true });
+  });
+
+  it.each([
+    [{ furniture: "yes", casework: false }, { casework: true }],
+    [{ furniture: true, other: 1 }, { furniture: true, casework: true }],
+    ["on", { casework: true }],
+    [[true], { casework: true }],
+    [null, { casework: true }],
+  ])("cleans the damaged setting %j when a switch is set", async (stored, next) => {
+    const start = await room("plumbing");
+    const view = planOf(start);
+    const damaged: ModelState = { ...start, elements: { ...start.elements, [view.id]: { ...view, props: { ...view.props, componentFootprints: stored } } as unknown as ViewElement } };
+    const fixed = await run((ctx) => documents.componentFootprints(ctx, view.id, { casework: true }), damaged);
+    expect(planOf(fixed).props?.componentFootprints).toStrictEqual(next);
+  });
+
+  it("keeps both switches of a new plan when one script sets them one at a time", async () => {
+    const start = await room("plumbing");
+    const both = await run((ctx) => {
+      documents.componentFootprints(ctx, planOf(start).id, { casework: true });
+      documents.componentFootprints(ctx, planOf(start).id, { furniture: true });
+    }, start);
+    expect(planOf(both).props?.componentFootprints).toStrictEqual({ furniture: true, casework: true });
+  });
+
+  it("reads a switch once and stores the choice it validated", async () => {
+    const start = await room("plumbing");
+    let reads = 0;
+    const changed = await run((ctx) => documents.componentFootprints(ctx, planOf(start).id, {
+      get casework() { return ++reads === 1; },
+    }), start);
+    expect(planOf(changed).props?.componentFootprints).toStrictEqual({ casework: true });
+    expect(reads).toBe(1);
+  });
+
+  it("refuses a misspelled second switch rather than applying only part of the request", async () => {
+    const start = await room("plumbing");
+    const options = { furniture: true, casewrk: false };
+    await expect(run((ctx) => documents.componentFootprints(ctx, planOf(start).id, options), start)).rejects.toThrow(/casewrk.*casework/);
   });
 
   it("refuses a view that isn't one, a ceiling plan and an empty request", async () => {

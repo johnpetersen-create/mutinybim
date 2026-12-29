@@ -51,7 +51,7 @@ it("leaves a written system intact and respects a symbol override", () => {
   const b = board("Switchgear", { voltage_system: "4.16 kV 3PH 3W", one_line_kind: "equipment" });
   const root = electricalDiagramGraph(b.head.elements).roots[0]!;
   expect(root.kind).toBe("equipment");
-  expect(root.lines.map((line) => line.text)).toContain("4.16 KV 3PH 3W");
+  expect(root.lines.map((line) => line.text)).toContain("4.16 kV 3PH 3W");
 });
 
 it("does not invent missing wire counts or classify unrelated equipment by voltage", () => {

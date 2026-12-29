@@ -72,7 +72,7 @@ export function showcaseSightlines(model: ModelState): Command[] {
     { type: "place_viewport", viewportId: "vp-a1090-vp2-section", sheetId: SHEET, viewId: "view-a1090-vp2-section", center: { x: 122, y: 165 } },
     { type: "place_viewport", viewportId: "vp-a1090-vp1-eye", sheetId: SHEET, viewId: "view-a1090-vp1-eye", center: { x: 286, y: 88 }, scale: 192 },
     { type: "place_viewport", viewportId: "vp-a1090-vp2-eye", sheetId: SHEET, viewId: "view-a1090-vp2-eye", center: { x: 286, y: 180 }, scale: 192 },
-    { type: "place_viewport", viewportId: "vp-a1090-table", sheetId: SHEET, viewId: TABLE, center: { x: 115, y: 228 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-a1090-table", sheetId: SHEET, viewId: TABLE, center: { x: 117, y: 228 }, title: "none" },
   );
   return cmds;
 }

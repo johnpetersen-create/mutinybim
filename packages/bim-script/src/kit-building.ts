@@ -41,6 +41,7 @@ import {
   BOUNDING_ELEMENT_POINT,
   quantityValues,
   ELEMENT_BOUNDARY_CONDITION_KEY,
+  unpairedFloorCategory,
   ELEMENT_TYPES_FEATURE,
   ELEMENTS_CREATE_LONG_VALUES_FEATURE,
   ELEMENTS_CREATE_POLYLINE_FEATURE,
@@ -459,6 +460,15 @@ function mm(m: Measure, what: string): number {
   return Math.round(measureIn(m, "mm") * 1000) / 1000;
 }
 
+/** A vertical snap plane defined by two points on one level. */
+export interface ReferencePlaneSpec {
+  readonly level: string;
+  readonly from: PlanPoint;
+  readonly to: PlanPoint;
+  readonly name?: string;
+  readonly id?: string;
+}
+
 /** The circular arc a ring grid line is drawn on: degrees counter-clockwise from east (+x). */
 export interface GridArcSpec {
   readonly center: PlanPoint;
@@ -690,6 +700,14 @@ export type WallTop = { readonly level: string; readonly offset?: Measure } | To
 
 /** Where a wall's base is: on its level raised by an offset, or on the top of the slab under it ("slab below"), optionally offset. */
 export type WallBase = { readonly offset: Measure; /** The end's own offset, for a base that slopes along the wall (a dormer's cheek). `building.setWallBase` only. */ readonly endOffset?: Measure } | "slab below" | { readonly to: "slab below"; readonly offset?: Measure };
+
+/** A reusable wall type. Its thickness applies when the wall has no size override. */
+export interface WallTypeSpec {
+  readonly id?: string;
+  readonly name: string;
+  readonly thickness?: Measure;
+  readonly values?: Readonly<Record<string, string | number | boolean>>;
+}
 
 /** A shared roof assembly (`building.roofType`): its name, the thickness a roof of it is drawn at, and values its roofs inherit. */
 export interface RoofTypeSpec {
@@ -1757,6 +1775,8 @@ export interface RoomSpec {
   readonly level: string;
   readonly number: string;
   readonly name: string;
+  /** Floor to ceiling. If omitted, IFC uses the next storey or reports an assumed height. */
+  readonly height?: Measure;
   /** Corners in order (either direction), on wall centrelines or faces. */
   readonly outline: readonly PlanPoint[];
   readonly id?: string;
@@ -1811,6 +1831,7 @@ const CHAIN_OPTIONS = knownOptionKeys<ChainSpec>({ level: true, points: true, cl
 const SPACE_EDIT_OPTIONS = knownOptionKeys<SpaceEditSpec>({ retrace: true, number: true, name: true, level: true, outline: true, use: true, occupants: true, occupantsBasis: true, ceilingHeight: true, slabToSlab: true, note: true });
 const WALL_OPTIONS = knownOptionKeys<WallSpec>({ level: true, from: true, to: true, typeId: true, thickness: true, height: true, top: true, base: true, topLevel: true, topOffset: true, material: true, classId: true, values: true, label: true, id: true });
 const STRUCTURAL_WALL_OPTIONS = knownOptionKeys<StructuralWallSpec>({ level: true, from: true, to: true, typeId: true, thickness: true, height: true, top: true, base: true, topLevel: true, topOffset: true, material: true, values: true, label: true, id: true, kind: true, mark: true, fc: true, reinforcementNotes: true });
+const REFERENCE_PLANE_OPTIONS = knownOptionKeys<ReferencePlaneSpec>({ level: true, from: true, to: true, name: true, id: true });
 const GRID_OPTIONS = knownOptionKeys<Parameters<typeof building.grid>[1]>({ level: true, from: true, to: true, label: true, id: true, arc: true });
 const GRID_ARC_OPTIONS = knownOptionKeys<GridArcSpec>({ center: true, radius: true, startDeg: true, sweepDeg: true });
 const STAIR_OPTIONS = knownOptionKeys<Parameters<typeof building.stair>[1]>({
@@ -1818,8 +1839,9 @@ const STAIR_OPTIONS = knownOptionKeys<Parameters<typeof building.stair>[1]>({
   flightRisers: true, flight1Risers: true, form: true, turn: true,
   tread: true, landingDepth: true, wellGap: true, material: true, id: true,
 });
+const WALL_TYPE_OPTIONS = knownOptionKeys<WallTypeSpec>({ id: true, name: true, thickness: true, values: true });
 const ROOF_TYPE_OPTIONS = knownOptionKeys<RoofTypeSpec>({ id: true, name: true, thickness: true, values: true });
-const ROOM_OPTIONS = knownOptionKeys<RoomSpec>({ level: true, number: true, name: true, outline: true, id: true });
+const ROOM_OPTIONS = knownOptionKeys<RoomSpec>({ level: true, height: true, number: true, name: true, outline: true, id: true });
 /** building.floorRoomCoverage's fourth argument as an object. Later reads (an area budget) add their own keys here. */
 export interface FloorRoomCoverageOptions { readonly mode?: FloorRoomCoverageMode }
 const FLOOR_ROOM_COVERAGE_OPTIONS = knownOptionKeys<FloorRoomCoverageOptions>({ mode: true });
@@ -2387,7 +2409,14 @@ export const building = {
   room(ctx: ScriptContext, spec: RoomSpec): string {
     assertKnownOptions(spec, ROOM_OPTIONS, "room");
     const roomId = spec.id ?? ctx.id("room");
-    ctx.edit({ type: "add_architecture", levelId: levelOf(ctx, spec.level), walls: [], openings: [], casework: [], rooms: [{ roomId, number: spec.number, name: spec.name, outline: spec.outline.map((p, i) => planMm(p, `Room corner ${i + 1}`)) }] });
+    ctx.edit({
+      type: "add_architecture", levelId: levelOf(ctx, spec.level), walls: [], openings: [], casework: [],
+      rooms: [{
+        roomId, number: spec.number, name: spec.name,
+        outline: spec.outline.map((p, i) => planMm(p, `Room corner ${i + 1}`)),
+        ...(spec.height !== undefined ? { heightMm: mm(spec.height, "Room height") } : {}),
+      }],
+    });
     return roomId;
   },
   /**
@@ -2931,6 +2960,20 @@ export const building = {
     ctx.edit(command);
     return command.elementId;
   },
+  /** A reusable type for building.wall, building.walls and building.setType. */
+  wallType(ctx: ScriptContext, spec: WallTypeSpec): string {
+    assertKnownOptions(spec, WALL_TYPE_OPTIONS, "wallType");
+    const typeId = spec.id ?? ctx.id("wall-type");
+    ctx.edit({
+      type: "create_element_type",
+      typeId,
+      name: spec.name,
+      forKinds: ["wall"],
+      ...(spec.thickness !== undefined ? { size: { thicknessMm: mm(spec.thickness, "Wall type thickness") } } : {}),
+      ...(spec.values ? { values: { ...spec.values } } : {}),
+    });
+    return typeId;
+  },
   /** A shared roof assembly for building.roof and building.setType; returns its type id. */
   roofType(ctx: ScriptContext, spec: RoofTypeSpec): string {
     assertKnownOptions(spec, ROOF_TYPE_OPTIONS, "roofType");
@@ -3079,8 +3122,13 @@ export const building = {
     const treadMm = spec.tread !== undefined ? mm(spec.tread, "Stair tread") : undefined;
     let totalRisers = spec.risers;
     let flight1Risers = spec.flight1Risers;
-    if (spec.flightRisers !== undefined) {
-      const [r1, r2] = spec.flightRisers;
+    const pair = spec.flightRisers;
+    if (pair !== undefined) {
+      if (!Array.isArray(pair) || pair.length !== 2) {
+        throw new Error("Stair flightRisers needs exactly two counts, one for each flight (e.g. [14, 9])");
+      }
+      const r1 = pair[0];
+      const r2 = pair[1];
       if (!Number.isInteger(r1) || !Number.isInteger(r2) || r1 < 2 || r2 < 2) {
         throw new Error("Stair flightRisers must be two whole numbers of at least 2 (e.g. [14, 9])");
       }
@@ -3333,6 +3381,17 @@ export const building = {
     // Keep the placement instructions with the sweep so the check can compare them with the wall later.
     ctx.edit({ type: "set_element_values", elementIds: [id], values: { [SWEEP_WALL_BINDING_KEY]: encoded } });
     return id;
+  },
+  /** A level-local snap line for a face or offset. The returned id can also host a linked drawing. */
+  referencePlane(ctx: ScriptContext, spec: ReferencePlaneSpec): string {
+    assertKnownOptions(spec, REFERENCE_PLANE_OPTIONS, "building.referencePlane");
+    const elementId = spec.id ?? ctx.id("plane");
+    ctx.edit({
+      type: "create_element", kind: "reference_plane", elementId, levelId: levelOf(ctx, spec.level),
+      placement: { kind: "line", start: planMm(spec.from, "Reference plane start"), end: planMm(spec.to, "Reference plane end") },
+      ...(spec.name !== undefined ? { label: spec.name } : {}),
+    });
+    return elementId;
   },
   /**
    * A structural column grid line (`grid`, e.g. `1`, `A`) shown as a vertical 3D datum across every plan, RCP, and building section; returns its id.
@@ -4398,8 +4457,12 @@ export const building = {
       const matDef = materialId ? (materialIn(model.elements, materialId) ?? undefined) : undefined;
       const layerSetPick = pickVal(MATERIAL_LAYER_SET_KEY);
       const materialLayerSetId = typeof layerSetPick.value === "string" ? layerSetPick.value : undefined;
-      const boundaryPick = pickVal(ELEMENT_BOUNDARY_CONDITION_KEY);
-      const boundaryCondition = typeof boundaryPick.value === "string" ? boundaryPick.value : undefined;
+      // Use the same slab value as space boundaries. An empty string is
+      // stored on the instance. Only removing it restores the type value.
+      const condition = el.kind === "slab"
+        ? elementTypeValue(model.elements, el, ELEMENT_BOUNDARY_CONDITION_KEY)
+        : pickVal(ELEMENT_BOUNDARY_CONDITION_KEY).value;
+      const boundaryCondition = typeof condition === "string" ? condition : undefined;
 
       const thicknessCandidate =
         ("thickness" in el && typeof el.thickness === "number" ? el.thickness : undefined) ??
@@ -4450,7 +4513,7 @@ export const building = {
         const forKind = el.kind === "element_type" ? (el.forKinds?.[0] ?? "wall") : el.kind;
         const classId = "classId" in el && typeof el.classId === "string" ? el.classId : "";
         const category: AnalyticalSurface["category"] =
-          forKind === "wall" ? "exterior_wall" : forKind === "ceiling" ? "ceiling" : forKind === "slab" && !classId.includes("roof") ? "floor_ground" : "roof";
+          forKind === "wall" ? "exterior_wall" : forKind === "ceiling" ? "ceiling" : forKind === "slab" && !classId.includes("roof") ? unpairedFloorCategory(true, boundaryCondition) : "roof";
         const probe: AssemblySurface = {
           id: `inspect:${el.id}`,
           category,
@@ -6041,6 +6104,7 @@ export interface PlaceSpec {
   readonly rotationDeg?: number;
   readonly mark?: string;
   readonly mount?: PlacePart["mount"];
+  /** Declared instance parameters and an optional primary material ("material.id", the material's text id). */
   readonly values?: NonNullable<PlacePart["values"]>;
   /**
    * Stands on a slab or roof (its id). On a roof the base is seated on the roof's top, plus any `curb`, where the

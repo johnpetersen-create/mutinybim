@@ -7,7 +7,7 @@
  * is computed from the model by the kernel's sightline test, so it reads the
  * same as `sightlines.study` would from a script.
  */
-import { buildSheetSceneFor, commandSchema, executeCommand, sceneToSvg, sheetProof, sightlineVisibility, SIGHTLINE_EYE_HEIGHT_MM, storedViewportOverhangs } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, commandSchema, executeCommand, sceneToSvg, sheetProof, sightlineVisibility, SIGHTLINE_EYE_HEIGHT_MM, storedViewportOverhangs } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 
 const FT = 304.8;
@@ -52,9 +52,9 @@ describe("Showcase A-1090: line-of-sight study", () => {
     if (!changed.ok) throw new Error(changed.error.message);
     expect(sheetProof(changed.model, sheetId).findings).toEqual([]);
     const svg = sceneToSvg(buildSheetSceneFor(changed.model, sheetId, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
-    expect(svg).toContain("Wall, 4 572 mm");
-    expect(svg).toContain("screened 247 mm");
-    expect(svg).toContain("exposed 552 mm");
+    expect(svg).toContain(drawingCaps("WALL, 4 572 mm"));
+    expect(svg).toContain("SCREENED 247 mm");
+    expect(svg).toContain("EXPOSED 552 mm");
     expect(svg).toContain("EYE 1 676 mm ABOVE GRADE");
     expect(svg).toContain("TOP OF WALL 4 572 mm ABOVE GRADE");
     expect(svg).toContain("TOP 552 mm ABOVE THE SIGHTLINE");

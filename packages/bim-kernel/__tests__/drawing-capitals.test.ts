@@ -1,7 +1,7 @@
 /** @jest-environment node */
 /** Every word a drawing prints is in capitals. The model, and the scene checks read, keep the words as they were typed. */
-import { withDrawingCapitals, DOCUMENTS_PRINT_CAPITALS_FEATURE, organizationOf, buildSheetDiffScenes, buildSheetSceneFor, drawingCaps, estimateTextWidthMm, fitTextToWidth, layoutNote, markupToPrimitives, layoutMarkupLabels, noteContentFingerprint, pieceWords, printSceneHash, sceneToSvg, sheetProof, textWidth, wrapTextToWidth, type DrawingItem, type Primitive, type SheetScene } from "../src";
-import { element, twoLevels } from "./a13a-fixtures";
+import { withDrawingCapitals, DOCUMENTS_PRINT_CAPITALS_FEATURE, DOCUMENTS_PRINT_CAPITALS_OPT_OUT_FEATURE, ORGANIZATION_SETTINGS_ID, organizationOf, buildSheetDiffScenes, buildSheetSceneFor, drawingCaps, estimateTextWidthMm, fitTextToWidth, layoutNote, markupToPrimitives, layoutMarkupLabels, noteContentFingerprint, pieceWords, printSceneHash, sceneToSvg, sheetProof, textWidth, wrapTextToWidth, type DrawingItem, type Primitive, type SheetScene } from "../src";
+import { element, Log, twoLevels } from "./a13a-fixtures";
 
 /** The words of each text in an SVG. */
 const words = (svg: string) => [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => (m[1] ?? "").replace(/\u00a0/g, " ").trim()).filter(Boolean);
@@ -22,8 +22,59 @@ function sheet() {
 }
 
 describe("capitals on drawings", () => {
-  it("preserves existing projects, isolates measured scenes and refuses unsupported peers", () => {
+  it("recognizes unit starts after padded cells and long numeric fields", () => {
+    const digits = "7".repeat(4096);
+    const padding = " ".repeat(4096);
+    for (const [input, expected] of [
+      [digits + "m", digits + "m"],
+      [padding + "in.", padding + "in."],
+      ["Width," + digits + ",sec,", "WIDTH," + digits + ",sec,"],
+      ["Reading " + digits + " in the room", "READING " + digits + " IN THE ROOM"],
+      ["Time (min), area 25 ha, 3+ fc", "TIME (min), AREA 25 ha, 3+ fc"],
+    ] as const) {
+      expect(drawingCaps(input)).toBe(expected);
+      expect(drawingCaps(expected)).toBe(expected);
+    }
+  });
+
+  it("keeps case-sensitive IFC GlobalIds intact alongside ordinary drawing labels and units", () => {
+    const id = "2O2Fr$t4X7Zf8NOew3FLOH";
+    const text = `wall-1 (${id}), 25 mm`;
+    const printed = `WALL-1 (${id}), 25 mm`;
+    expect(drawingCaps(text)).toBe(printed);
+    expect(words(sceneToSvg(sceneOf(text)))).toEqual([printed]);
+    expect(drawingCaps(`${id}x`)).toBe(`${id}x`.toUpperCase());
+  });
+
+  it("prints capitals unless the project turns them off", () => {
     const m = sheet();
+    const read = () => words(sceneToSvg(buildSheetSceneFor(m.head, "s", { projectName: "Riverside clinic" }))).join(" ");
+    expect(organizationOf(m.head).printCapitals).toBe(true);
+    expect(read()).toContain("SEAL ALL SUPPLY JOINTS");
+    m.ok({ type: "set_print_capitals", capitals: false });
+    expect(read()).toContain("Seal all supply joints");
+    // Another setting changes, and the choice stays off.
+    m.ok({ type: "set_print_black_only", blackOnly: true });
+    expect(organizationOf(m.head).printCapitals).toBe(false);
+    m.ok({ type: "set_print_capitals", capitals: true });
+    expect(read()).toContain("SEAL ALL SUPPLY JOINTS");
+  });
+
+  it("keeps an older model's explicit capitals on a black-only edit", () => {
+    const m = twoLevels();
+    const older = (feature: string) => feature !== DOCUMENTS_PRINT_CAPITALS_OPT_OUT_FEATURE;
+    m.ok({ type: "set_print_black_only", blackOnly: true }, older);
+    const settings = element(m.head, ORGANIZATION_SETTINGS_ID);
+    if (settings.kind !== "organization" || settings.entry.type !== "settings") throw new Error("no settings");
+    const legacy = { ...settings, entry: { ...settings.entry, printCapitals: true } };
+    const opened = new Log({ ...m.head, elements: { ...m.head.elements, [legacy.id]: legacy } });
+    opened.ok({ type: "set_print_black_only", blackOnly: false }, older);
+    expect(element(opened.head, legacy.id)).toMatchObject({ entry: { printCapitals: true } });
+  });
+
+  it("isolates measured scenes and refuses unsupported peers", () => {
+    const m = sheet();
+    m.ok({ type: "set_print_capitals", capitals: false });
     const read = () => buildSheetSceneFor(m.head, "s", { projectName: "Riverside clinic" });
     const initial = read();
     const original = sceneToSvg(initial);
@@ -44,7 +95,7 @@ describe("capitals on drawings", () => {
     expect(sceneToSvg(initial)).toBe(original);
   });
 
-  it("restores the caller's lettering after a failed nested layout", () => {
+  it("restores the caller's lettering after a failed nested layout", () => withDrawingCapitals(false, () => {
     const width = () => textWidth("regular", "iiii", 3);
     const before = width();
     withDrawingCapitals(true, () => {
@@ -54,7 +105,7 @@ describe("capitals on drawings", () => {
       expect(width()).toBe(upper);
     });
     expect(width()).toBe(before);
-  });
+  }));
 
   it("prints the title block, view titles, grids, notes and list letters in capitals", () => {
     const m = sheet();
@@ -81,7 +132,7 @@ describe("capitals on drawings", () => {
     expect(drawingCaps("10 µm, 3 μm, η 0.9, Δp 5 kPa, 4 Ω, é")).toBe("10 µm, 3 μm, η 0.9, ΔP 5 kPa, 4 Ω, É");
   });
 
-  it("keeps the case of a unit symbol where it is part of the quantity, and capitals everywhere else", () => {
+  it("keeps every unit as typed, and prints capitals everywhere else", () => {
     // Pairs that capitals would make one.
     for (const [small, large] of [["Trip 30 mA", "Trip 30 MA"], ["5 mW", "5 MW"], ["2 mV", "2 MV"], ["10 mΩ", "10 MΩ"], ["1 mPa", "1 MPa"], ["3 mHz", "3 MHz"], ["4 mL", "4 ML"]] as const) {
       expect(drawingCaps(small)).not.toBe(drawingCaps(large));
@@ -91,13 +142,64 @@ describe("capitals on drawings", () => {
     const printed: Readonly<Record<string, string>> = {
       "Trip 30 mA": "TRIP 30 mA", "Trip 30 MA": "TRIP 30 MA", "Load 2 kvar": "LOAD 2 kvar", "Load (kVA)": "LOAD (kVA)", "22kAIC rated": "22kAIC RATED", "75 dBA max": "75 dBA MAX", "480 V, 60 Hz": "480 V, 60 Hz",
       "U 0.3 W/(m²·K) max": "U 0.3 W/(m²·K) MAX", "12 kN·m moment": "12 kN·m MOMENT", "40 N·m torque": "40 N·m TORQUE", "35 µg/m³ limit": "35 µg/m³ LIMIT", "pH 7": "pH 7",
-      // Words, names and marks, and units with no capital in them.
-      "We verify all": "WE VERIFY ALL", "McAdams Hall": "MCADAMS HALL", "Paint per Hazen": "PAINT PER HAZEN", "Mark Wa-1": "MARK WA-1", "25 mm, 3 ft, 5 lb": "25 MM, 3 FT, 5 LB", "Main panel mAin": "MAIN PANEL MAIN", "var. sizes": "VAR. SIZES", "See A/c unit": "SEE A/C UNIT",
+      // Units with no capital in them, imperial and metric.
+      "25 mm, 3 ft, 5 lb": "25 mm, 3 ft, 5 lb", "Supply 400 cfm at 0.5 in. w.g.": "SUPPLY 400 cfm AT 0.5 in. w.g.", "Area 120 sq ft": "AREA 120 sq ft", "Moment 12 kip-ft": "MOMENT 12 kip-ft", "5 ft-6 in clear": "5 ft-6 in CLEAR",
+      "R 20 h·ft²·°F/Btu": "R 20 h·ft²·°F/Btu", "Width (in)": "WIDTH (in)", "in": "in", "in2": "in2", "Area 592 in2, I 62,936 in4": "AREA 592 in2, I 62,936 in4", "Supply (cfm)": "SUPPLY (cfm)", "20 ga stud, 10d nails": "20 ga STUD, 10d NAILS", "24x12 in duct": "24X12 in DUCT", "5 kWh/yr, 3 W/sf": "5 kWh/yr, 3 W/sf",
+      // The same letters as words and marks, and units spelled out.
+      "D102 in the schedule": "D102 IN THE SCHEDULE", "2 in the room": "2 IN THE ROOM", "slope 1 in 12": "SLOPE 1 IN 12", "door(s), item S-6 m": "DOOR(S), ITEM S-6 M", "m-101": "M-101", "3 feet": "3 FEET",
+      // Words, names and marks.
+      "We verify all": "WE VERIFY ALL", "McAdams Hall": "MCADAMS HALL", "Paint per Hazen": "PAINT PER HAZEN", "Mark Wa-1": "MARK WA-1", "Main panel mAin": "MAIN PANEL MAIN", "var. sizes": "VAR. SIZES", "See A/c unit": "SEE A/C UNIT",
     };
     for (const [typed, shown] of Object.entries(printed)) {
       expect(drawingCaps(typed)).toBe(shown);
       expect(drawingCaps(shown)).toBe(shown);
     }
+  });
+
+  it.each([
+    ["m/s", "m/s"],
+    ["Velocity (m/s)", "VELOCITY (m/s)"],
+    ["5 m/s", "5 m/s"],
+    ["4 in scope", "4 IN SCOPE"],
+    ["4 in pipe", "4 in PIPE"],
+    ["elevation 80 ftUS", "ELEVATION 80 ftUS"],
+    ["flow 300 acfm", "FLOW 300 acfm"],
+    ["m-101", "M-101"],
+    ["a-1,2.5,m,checked", "A-1,2.5,m,CHECKED"],
+    ["a-2,96,in,ordered", "A-2,96,in,ORDERED"],
+  ] as const)("measures and exports %s with the same lettering", (typed, printed) => {
+    const width = (text: string) => textWidth("regular", text, 3);
+    expect(width(typed)).toBe(withDrawingCapitals(false, () => width(printed)));
+    const layout = layoutNote([{ runs: [{ text: typed }] }], { width: 80, height: null });
+    expect(layout.lines.flatMap(line => line.pieces.map(pieceWords)).join("")).toBe(printed);
+    expect(words(sceneToSvg(sceneOf(typed)))).toEqual([printed]);
+  });
+
+  it("retains gauge case and uses a plain digit on a font without the subscript", () => {
+    const typed = "pressure 25 mmH₂O";
+    expect(drawingCaps(typed)).toBe("PRESSURE 25 mmH₂O");
+    expect(words(sceneToSvg(sceneOf(typed)))).toEqual(["PRESSURE 25 mmH₂O"]);
+    const layout = layoutNote([{ runs: [{ text: typed }] }], { width: 80, height: null });
+    expect(layout.lines.flatMap(line => line.pieces.map(pieceWords)).join("")).toBe("PRESSURE 25 mmH2O");
+    expect(textWidth("regular", typed, 3)).toBe(textWidth("regular", "PRESSURE 25 mmH2O", 3));
+  });
+
+  it("measures and prints pressure units with or without a separator before the fluid", () => {
+    const typed = "Pressure 760 mmHg or 29.92 inHg";
+    const printed = "PRESSURE 760 mmHg OR 29.92 inHg";
+    expect(drawingCaps(typed)).toBe(printed);
+    expect(words(sceneToSvg(sceneOf(typed)))).toEqual([printed]);
+    // Compare against measuring the literal printed string with transformation off.
+    const width = (text: string) => textWidth("regular", text, 3);
+    expect(withDrawingCapitals(true, () => width(typed))).toEqual(withDrawingCapitals(false, () => width(printed)));
+    // The table estimator reserves extra space for lowercase m in capitals mode.
+    expect(estimateTextWidthMm(typed, 3)).toBe(estimateTextWidthMm(printed, 3));
+    expect(estimateTextWidthMm(typed, 3)).toBeLessThan(estimateTextWidthMm(typed.toUpperCase(), 3));
+    const split = layoutNote([{ runs: [{ text: "Pressure 760 mm", bold: true }, { text: "Hg or 29.92 inHg" }] }], { width: 100, height: null });
+    expect(split.lines.flatMap(l => l.pieces.map(pieceWords)).join("")).toBe(printed);
+    expect(drawingCaps("Gauge 760 mm Hg, 29.92 in.Hg, 2 ft w.c., 12 inH2O, 1 ftH2O, 2 inwc")).toBe("GAUGE 760 mm Hg, 29.92 in.Hg, 2 ft w.c., 12 inH2O, 1 ftH2O, 2 inwc");
+    expect(drawingCaps("Joint 3 kNm, 2 N·m/rad, 1 Ω/kft, 5 ftUS, 1 cmil, 2 lpm")).toBe("JOINT 3 kNm, 2 N·m/rad, 1 Ω/kft, 5 ftUS, 1 cmil, 2 lpm");
+    expect(drawingCaps("in which, mmHgauge, beginHg")).toBe("IN WHICH, MMHGAUGE, BEGINHG");
   });
 
   it.each(["Trip", "Straße"])("keeps the case of a split unit after %s on revision overlays", (label) => {

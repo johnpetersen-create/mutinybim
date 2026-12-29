@@ -57,7 +57,7 @@ describe("Showcase C-112: feature lines in an IFC file", () => {
     expect(text).not.toContain("No curve");
     const svg = page(model);
     expect(svg).toContain("C-101 GRADING LINES AS 3D CURVES (LIVE FROM THE MODEL)");
-    expect(svg).toContain(">South Drainage Swale<");
+    expect(svg.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")).toContain("SOUTH DRAINAGE SWALE");
   });
 
   it("names a deleted line with no curve, and an undo restores the identical print", () => {

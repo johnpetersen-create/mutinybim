@@ -39,7 +39,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Form schedules | 11 |
 | Lamps | 1 |
 | Link-type catalogs | 1 |
-| Lint rules | 21 |
+| Lint rules | 23 |
 | Load sections | 1 |
 | Materials | 9 |
 | Measure rules | 1 |
@@ -171,7 +171,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Tag style presets | 5 |
 | Things people use while walking | 1 |
 | Unit settings from a sequence of operation | 1 |
-| View graphics | 3 |
+| View graphics | 4 |
 | What follows what | 1 |
 
 ### Fire protection
@@ -200,14 +200,14 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Add-on library rows | 5 |
 | Assembly rating kinds | 3 |
 | Bodies by class | 6 |
-| Built-in part types | 3 |
+| Built-in part types | 4 |
 | Calculation sheets | 19 |
 | Commands | 1 |
 | Derived-zone rules | 1 |
 | Element classes | 20 |
 | Element kinds | 9 |
 | Field providers | 1 |
-| Form schedules | 8 |
+| Form schedules | 9 |
 | IFC import rules | 3 |
 | IFC relationships | 3 |
 | Linked model categories in plans | 5 |

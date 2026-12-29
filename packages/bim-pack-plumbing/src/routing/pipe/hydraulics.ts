@@ -680,7 +680,21 @@ export function isNonConsumingPlumbingAccessory(elements: Elements, part: PartIn
 
 /** Pick the root source node of a domestic water or DHWR walk without mistaking a coupler's cold inlet or inline accessory for the source. */
 function waterSourceNode(elements: Elements, nodes: readonly RunGraphNode[], system: MepSystem): RunGraphNode | undefined {
-  const partNodes = nodes.filter((n) => n.includes("#"));
+  const partNodes = nodes.filter((n) => {
+    const hash = n.indexOf("#");
+    if (hash < 0) return false;
+    if (system.systemKind !== "domestic_cold_water") return true;
+    // Only the discharge of a return check appears in the cold component. It
+    // feeds back into the service, so neither outlet nor source inference applies.
+    const part = elements[n.slice(0, hash)];
+    const type = part?.kind === "part" ? elements[part.typeId] : undefined;
+    if (type?.kind !== "part_type") return true;
+    const connectors = type.definition.connectors;
+    if (!connectors.some((c) => c.domain === "pipe" && c.systemKind === "domestic_hot_water_return" && c.flowDirection === "in")) return true;
+    const pipes = connectors.filter((c) => c.domain === "pipe");
+    const portId = n.slice(hash + 1);
+    return pipes.length !== 2 || !pipes.some((c) => c.id === portId && c.systemKind === system.systemKind && c.flowDirection === "out");
+  });
   const preferOutOn = (predicate: (p: PartInstance) => boolean): RunGraphNode | undefined => {
     const matches = partNodes.filter((n) => {
       const p = elements[idOf(n)];
@@ -1156,6 +1170,11 @@ function pressureWalk(
   const exitLoad = (k: RunGraphNode, p: RunGraphNode): number => {
     const factor = typicalEdgeFactor(elements, k, p);
     const raw = (load.get(k) ?? 0) * factor;
+    if (isDhwr && raw === 0) {
+      // A hosted inline accessory adds loss to the through flow but draws no loop flow of its own.
+      const child = elements[idOf(k)];
+      if (child?.kind === "run_fitting" && child.fittingType === "accessory" && child.host?.segmentId === idOf(p)) return 0;
+    }
     return isDhwr && dhwrLoopGpm > 0 ? Math.max(raw, dhwrLoopGpm) : raw;
   };
 

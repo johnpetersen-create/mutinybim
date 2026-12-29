@@ -247,7 +247,7 @@ export function showcaseHouseSheets(m: ModelState): readonly Command[] {
   } as Command);
   const port = (sheetId: string, viewId: string, x: number, y: number): Command => ({ type: "place_viewport", viewportId: `vp-${viewId.slice(5)}`, sheetId, viewId, center: { x, y } } as Command);
   const block = (key: string, sheetId: string, x: number, y: number, template: string, subjectId: string, title: string, calc: string, options?: Readonly<Record<string, unknown>>): Command =>
-    ({ type: "add_field_block", itemId: `calc-s615-${key}`, sheetId, at: { x, y }, textSize: sheetId === lists && key !== "checks" && key !== "details" ? 2 : 1.4, block: { template, subjectId, title, calc: { template: calc, ...(options ? { options } : {}) } } } as Command);
+    ({ type: "add_field_block", itemId: `calc-s615-${key}`, sheetId, at: { x, y }, textSize: sheetId === lists && key !== "checks" && key !== "details" ? 1.9 : 1.4, block: { template, subjectId, title, calc: { template: calc, ...(options ? { options } : {}) } } } as Command);
   const note = (key: string, ownerId: string, x: number, y: number, width: number, title: string, lines: readonly string[]): Command => ({
     type: "create_text_note", itemId: `note-s615-${key}`, ownerId, at: { x, y }, width, textSize: 2.1, paragraphs: [{ runs: [{ text: title, bold: true }] }, ...lines.map((text) => ({ runs: [{ text }] }))],
   } as Command);

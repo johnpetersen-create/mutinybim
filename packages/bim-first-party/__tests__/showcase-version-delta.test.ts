@@ -94,9 +94,9 @@ describe("Showcase G-935: quantity change between issues", () => {
     expect(text).toContain("Section: Elements changed by kind\nElement kind | Added | Modified | Removed\npart | 4 | 0 | 0\nrun segment | 3 | 0 | 0\nTotal | 7 | 0 | 0");
     const svg = page(model);
     expect(svg).toContain("QUANTITY CHANGE SUMMARY (LIVE FROM THE MODEL)");
-    expect(svg).toContain("+2 storm inlet");
-    expect(svg).toContain("reinforced concrete pipe");
-    expect(svg).not.toContain("pipe pipe");
+    expect(svg).toContain("+2 STORM INLET");
+    expect(svg).toMatch(/REINFORCED CONCRETE\s*(<[^>]+>\s*)*PIPE/);
+    expect(svg).not.toContain("PIPE PIPE");
     expect(svg).not.toMatch(/\$|USD/);
     expect(JSON.stringify(model.elements["note-g935-version-change"])).toContain("cost.versionDelta");
   });
@@ -131,13 +131,13 @@ describe("Showcase G-935: quantity change between issues", () => {
 
   it("prints new lines after a storm pipe is deleted, and the same page again after the undo", () => {
     const before = page(model);
-    expect(before).toContain('+18 ft of 18" reinforced concrete pipe');
+    expect(before.replace(/<[^>]+>/g, " ").replace(/&quot;/g, '"').replace(/\s+/g, " ")).toContain('+18 ft OF 18" REINFORCED CONCRETE PIPE');
     const { model: edited, changeset } = commit(model, { type: "delete_elements", ids: ["st-103-s1"], policy: "disconnect" } as Command);
     expect(edited.elements["st-103-s1"]).toBeUndefined();
     expect(showcaseVersionDelta(edited).map((l) => l.label)).toEqual(["+1 manhole", "+1 outfall", "+2 storm inlet", '+106 ft of 15" reinforced concrete pipe']);
     const after = page(edited);
     expect(after).not.toBe(before);
-    expect(after).not.toContain('+18 ft of 18" reinforced concrete pipe');
+    expect(after).not.toContain('+18 ft OF 18" REINFORCED CONCRETE PIPE');
     expect(block(edited)).toContain("no longer in the model: st-103-s1");
     expect(block(edited)).toContain("run segment | 2 | 0 | 0\nTotal | 6 | 0 | 0");
 
