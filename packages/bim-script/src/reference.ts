@@ -12401,8 +12401,10 @@ export interface ConnectCombustionVentSpec {
 export interface ConnectCombustionVentResult { readonly equipmentId: string; readonly exhaust: RouteHandle; readonly intake?: RouteHandle }
 export interface MechanicalSystemDesignSpec {
   readonly name?: string; readonly altitude?: Measure | number; readonly temperatureF?: number; readonly temperatureC?: number;
-  readonly material?: "galvanized" | "aluminum" | "stainless" | "flex" | "fiberglass";
+  readonly material?: "galvanized" | "aluminum" | "stainless" | "pvc_coated" | "fiberglass_board" | "lined" | "flexible";
   readonly frictionMethod?: "colebrook" | "altshul_tsal";
+  /** Per duct slot, a fitting family and its params, or null for the library default. */
+  readonly fittingDefaults?: Partial<Record<"elbow_rect" | "elbow_round" | "elbow_oval" | "transition" | "transition_shape_change" | "branch_rect" | "branch_round" | "cap" | "offset", { readonly family: string; readonly params?: Readonly<Record<string, number | string>> } | null>>;
   /** On the system's ducts already drawn and on new runs (null: none). */
   readonly insulation?: { readonly kind: "wrap" | "liner"; readonly thickness: Measure | number; readonly material?: string; readonly rValue?: number; readonly surface?: "faced" | "spray_coated" } | null;
   /** "keep": the ducts already drawn keep their insulation; only new runs get the insulation. */
@@ -12863,9 +12865,11 @@ export interface SurfaceSample {
   readonly elevationMm: number; readonly surfaceId: string;
   readonly slope?: { readonly dx: number; readonly dy: number; readonly grade: number; readonly aspectDeg: number };
 }
+/** Dry bulb and exactly one of the others. Plain numbers are °C, kg/kg and kJ/kg; enthalpyBtuLb is Btu/lb. */
 export interface PsychrometricAirInput {
-  readonly dryBulb?: Measure | number;
-  readonly relativeHumidity?: number;
+  readonly dryBulb: Measure | number;
+  /** Percent, 0 to 100. */
+  readonly relativeHumidityPct?: number;
   readonly wetBulb?: Measure | number;
   readonly dewPoint?: Measure | number;
   readonly humidityRatio?: Measure | number;

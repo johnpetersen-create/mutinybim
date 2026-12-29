@@ -10,6 +10,7 @@ export const hostedEditorInputs = {
     fileURLToPath(new URL("../client/entry.tsx", import.meta.url)),
     fileURLToPath(new URL("../client/AskAi.tsx", import.meta.url)),
     fileURLToPath(new URL("../client/GuestWalk.tsx", import.meta.url)),
+    fileURLToPath(new URL("../client/Decision.tsx", import.meta.url)),
     fileURLToPath(new URL("../client/ApprovalNotices.tsx", import.meta.url)),
     fileURLToPath(new URL("../client/Reviews.tsx", import.meta.url)),
     fileURLToPath(new URL("../client/SharedSheet.tsx", import.meta.url)),

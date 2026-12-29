@@ -27,6 +27,9 @@ export function branchIdFromHref(href: string | null | undefined): string | null
 /** The same address with the branch set (null: Main, the parameter removed). Keeps a relative address relative. */
 export function withBranch(href: string, branchId: string | null): string {
   const url = new URL(href, PLACEHOLDER_ORIGIN)
+  if (url.searchParams.get(BRANCH_PARAM) !== branchId && /^[a-f0-9-]{36}$/i.test(url.searchParams.get('approval') ?? '')) {
+    url.searchParams.delete('approval')
+  }
   if (branchId) url.searchParams.set(BRANCH_PARAM, branchId)
   else url.searchParams.delete(BRANCH_PARAM)
   const relative = `${url.pathname}${url.search}${url.hash}`

@@ -215,12 +215,28 @@ describe('imported shapes across a branch switch', () => {
       show(branch)
       expect(fetchMesh).toHaveBeenCalledTimes(2)
       await load.mock.results[1]?.value
-      expect(kernel.meshFileBodies.has(branch, info.digest)).toBe(true)
-      finish(answer)
-      expect(await load.mock.results[0]?.value).toMatchObject({ loaded: 0 })
+      const live = kernel.meshFileBodies.exactMesh(branch, info.digest)
+      expect(live).not.toBeNull()
+      const readLateBody = jest.fn(answer.arrayBuffer)
+      finish({ ...answer, arrayBuffer: readLateBody })
+      expect(await load.mock.results[0]?.value).toMatchObject({ loaded: 0, missing: [] })
+      expect(readLateBody).not.toHaveBeenCalled()
+      expect(kernel.meshFileBodies.exactMesh(branch, info.digest)).toBe(live)
     } finally {
       session.dispose()
     }
+    expect(kernel.meshFileBodies.has(main, info.digest)).toBe(false)
+  })
+
+  it('does not read or retain an outstanding mesh after the last session closes', async () => {
+    let finish!: (result: typeof answer) => void
+    const pending = new Promise<typeof answer>((resolve) => { finish = resolve })
+    const { session, load } = await openMesh(() => pending)
+    session.dispose()
+    const readLateBody = jest.fn(answer.arrayBuffer)
+    finish({ ...answer, arrayBuffer: readLateBody })
+    expect(await load.mock.results[0]?.value).toMatchObject({ loaded: 0, missing: [] })
+    expect(readLateBody).not.toHaveBeenCalled()
     expect(kernel.meshFileBodies.has(main, info.digest)).toBe(false)
   })
 })

@@ -1901,7 +1901,8 @@ export class ModelSession {
         // Retry a missing file only on a new branch or a new session.
         if (!current() || !port || !asking.has(digest)) return null
         const answer = await port({ digest })
-        const bytes = answer.ok ? new Uint8Array(await answer.arrayBuffer()) : null
+        if (!current() || !answer.ok) return null
+        const bytes = new Uint8Array(await answer.arrayBuffer())
         // The page may have switched away and back while this file was on its way.
         return current() ? bytes : null
       },

@@ -9,7 +9,24 @@ export interface HostedApprovalSubmission {
   readonly confirmation?: string;
   readonly selection?: string;
 }
+/** Optional visual summary. Only an admitted editor receives element references. They never authorize form inputs. */
+export interface HostedReview {
+  readonly title: string;
+  readonly reason: string;
+  readonly location: string;
+  readonly project: string;
+  readonly firm: string;
+  readonly effect: string;
+  readonly status: string;
+  readonly request?: { readonly note: string; readonly revision: string };
+  readonly mainRevision: number;
+  readonly sheet?: { readonly id: string; readonly number: string; readonly name: string };
+  readonly groups: readonly { readonly label: string; readonly state?: string; readonly items: readonly {
+    readonly id: string; readonly kind: "change" | "note"; readonly title: string; readonly reason?: string;
+  }[] }[];
+}
 export interface HostedApprovalDetail extends HostedApprovalCard {
+  readonly review?: HostedReview;
   readonly model?: { readonly id: string; readonly name: string; readonly branchId?: string; readonly revision: number };
   readonly facts: readonly { readonly label: string; readonly value: string }[];
   readonly actions: readonly {
@@ -68,6 +85,32 @@ function requireDistinctLabels(items: readonly { label: string }[]): void {
     labels.add(label);
   }
 }
+function parseReview(value: unknown): HostedReview {
+  const r = object(value);
+  const request = r.request === undefined ? undefined : object(r.request);
+  const sheet = r.sheet === undefined ? undefined : object(r.sheet);
+  const groups = array(r.groups, 8).map(value => {
+    const group = object(value);
+    const items = array(group.items, 64).map(value => {
+      const item = object(value);
+      const kind = item.kind;
+      if (kind !== "note" && kind !== "change") throw Error("Invalid review item");
+      return { id: text(item.id, 160), kind, title: text(item.title, 2000),
+        ...(item.reason === undefined ? {} : { reason: text(item.reason, 2000) }) } as const;
+    });
+    if (!items.length) throw Error("Empty review group");
+    return { label: text(group.label, 160), items, ...(group.state === undefined ? {} : { state: text(group.state, 160) }) };
+  });
+  const count = groups.reduce((n, group) => n + group.items.length, 0);
+  if (!count || count > 64 || !Number.isSafeInteger(r.mainRevision) || (r.mainRevision as number) < 0) throw Error("Invalid review scope");
+  return {
+    title: text(r.title, 2000), reason: text(r.reason, 2000), location: text(r.location, 4100),
+    project: text(r.project, 2000), firm: text(r.firm, 2000),
+    effect: text(r.effect, 2000), status: text(r.status, 160), mainRevision: r.mainRevision as number, groups,
+    ...(request ? { request: { note: text(request.note, 2000), revision: text(request.revision, 2000) } } : {}),
+    ...(sheet ? { sheet: { id: text(sheet.id, 160), number: text(sheet.number, 2000), name: text(sheet.name, 2000) } } : {}),
+  };
+}
 export function parseHostedApprovalDetail(value: unknown, expectedId: string): HostedApprovalDetail {
   const item = object(value), base = card(item);
   if (base.id !== expectedId) throw new Error("Checkpoint changed");
@@ -94,7 +137,8 @@ export function parseHostedApprovalDetail(value: unknown, expectedId: string): H
     if (!Number.isSafeInteger(source.revision) || (source.revision as number) < 0) throw new Error("Invalid checkpoint revision");
     model = { id: identifier(source.id), name: text(source.name, 160), revision: source.revision as number, ...(source.branchId === undefined ? {} : { branchId: identifier(source.branchId) }) };
   }
-  return { ...base, facts, actions, ...(model ? { model } : {}), ...(item.outcome === undefined ? {} : { outcome: text(item.outcome, 2000) }) };
+  if (item.review !== undefined && !model?.branchId) throw Error("Missing working copy");
+  return { ...base, facts, actions, ...(item.review === undefined ? {} : { review: parseReview(item.review) }), ...(model ? { model } : {}), ...(item.outcome === undefined ? {} : { outcome: text(item.outcome, 2000) }) };
 }
 export function parseHostedApprovalSubmission(form: URLSearchParams): HostedApprovalSubmission {
   const allowed = new Set(["action", "operationId", "confirmation", "selection"]);
