@@ -552,6 +552,23 @@ function bendCut(me: Frame, stem: Arm, a: Arm, b: Arm, reach: number,
   return own;
 }
 
+/**
+ * Two lines that each run into the other's body, at or near its far side, make a corner: each only sees the other's
+ * side, so both would stop at the near one and leave the corner empty. Only where the two meet nothing else, or a
+ * third line would be drawn over. This is about the shape: `lineMeetingsOf` still says each ends on the other's side.
+ */
+function crossedCorner(ctx: Ctx, me: Frame, p: Vec2, only: Meeting): Meeting {
+  const o = only.frame;
+  if (only.end !== null || inLine(me, o)) return only;
+  const end: End = dist(o.line.start, p) <= dist(o.line.end, p) ? "start" : "end";
+  const q = o.line[end];
+  const apart = dist(q, p);
+  // Both have to pick the same two ends.
+  if (apart > 2 * (me.half + o.half) || apart > Math.min(dist(q, me.line.start), dist(q, me.line.end)) || instanceTrue(ctx.elements[o.line.id], DISALLOW_JOIN_KEYS[end])) return only;
+  const theirs = meetingsAt(ctx, o, q);
+  return theirs.length === 1 && theirs[0]?.frame.line.id === me.line.id && theirs[0].end === null ? { frame: o, end } : only;
+}
+
 function solveEnd(ctx: Ctx, me: Frame, end: End, checkOpposite = true): EndSolve {
   const at = end === "start" ? 0 : me.length;
   const free: EndSolve = { style: "free", with: [], left: at, right: at };
@@ -591,7 +608,7 @@ function solveEnd(ctx: Ctx, me: Frame, end: End, checkOpposite = true): EndSolve
 
   const through = meets.filter((m) => m.end === null);
   if (meets.length === 1) {
-    const only = meets[0] as Meeting;
+    const only = crossedCorner(ctx, me, p, meets[0] as Meeting);
     const o = only.frame;
     // Against a face: stop on the face toward this body.
     if (only.end === null) return result("tee", stopAt(o, faceToward(o, d)));
