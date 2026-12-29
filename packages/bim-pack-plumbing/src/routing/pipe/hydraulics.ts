@@ -1717,7 +1717,7 @@ function pressureWalk(
             ? `Demand from fixture units via ${effectiveCurveLabel}`
             : `Demand from fixture units by a Hunter-curve-style fit (Q = 1.47 FU^0.735 gpm), ${VERIFY}`,
     ...(flowTestResult
-      ? [`Supply pressure ${flowTestResult.availableAtDesignPsi} psi at ${r(peak, 1)} gpm from hydrant/service flow test (${flowTestResult.staticPsi} psi static, ${flowTestResult.residualPsi} psi @ ${flowTestResult.testGpm} gpm, N^1.85 curve${flowTestResult.elevationAdjustPsi !== 0 ? `, ${flowTestResult.elevationAdjustPsi > 0 ? "+" : ""}${flowTestResult.elevationAdjustPsi} psi elevation adj` : ""})`]
+      ? [`Supply pressure ${r(flowTestResult.availableAtDesignPsi, 3)} psi at ${r(peak, 1)} gpm from hydrant/service flow test (${flowTestResult.staticPsi} psi static, ${flowTestResult.residualPsi} psi @ ${flowTestResult.testGpm} gpm, N^1.85 curve${flowTestResult.elevationAdjustPsi !== 0 ? `, ${flowTestResult.elevationAdjustPsi > 0 ? "+" : ""}${flowTestResult.elevationAdjustPsi} psi elevation adj` : ""})`]
       : []),
     ...(branchCapped > 0
       ? [`${branchCapped} small branch${branchCapped === 1 ? "" : "es"} carry what their fixtures draw at once (IPC Table 604.3 flow by fixture, else 1.47 FU^0.735 gpm, ${VERIFY}), not the curve's building-level reading, as Pipe sizing sizes them`]

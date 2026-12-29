@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { paramValue, EXHAUST_CFM_PARAMS, type BimElement, type PartInstance, type PartSection } from "@permitzip/bim-kernel";
+import { livePartType, paramValue, EXHAUST_CFM_PARAMS, type BimElement, type PartInstance, type PartSection } from "@permitzip/bim-kernel";
 import type { EconomizerHighLimit } from "@permitzip/bim-pack-thermal";
 import { controlName, controlsIndexOf, type ResolvedControlPoint } from "../controls/resolve";
 import { unitDescription, type UnitAirflow } from "../units/unit-description";
@@ -36,8 +36,8 @@ export interface UnitFacts {
 }
 
 function numberOf(elements: Elements, part: PartInstance, names: readonly string[]): number | null {
-  const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return null;
+  const type = livePartType(elements, part);
+  if (!type) return null;
   for (const n of names) {
     const v = paramValue(type.definition, part.values, n);
     if (typeof v === "number" && Number.isFinite(v)) return v;

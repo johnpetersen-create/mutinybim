@@ -94,3 +94,45 @@ it('stops on removal of the active plan and waits for a choice before showing an
   expect(screen.queryByLabelText('Tracer frame')).toBeNull()
   expect(screen.getByRole('status').textContent).toMatch(/no longer available/)
 })
+
+it('shows the solved cells, isolates the exhaust and clears the overlay on stale data', () => {
+  const volume = { runId: 'A', nx: 2, ny: 2, nz: 2, x0Mm: 500, y0Mm: 500, z0Mm: 3900,
+    dxMm: 1000, dyMm: 500, dzMm: 200, sourceCell: 2, outletCells: [7], mask: 'IAAAIF',
+    frames: ['AG', 'AAgAwAAAIAYA4A', 'ABYAAD'] }
+  const props = tracerSliceCommand(model, 'plan', { ...spec, playback: { ...spec.playback!, volume } }).props
+  const live = { ...saved, elements: { ...saved.elements, plan: { ...plan, props: { ...plan.props, ...props } } } } as ModelState
+  const viewer = { setScalarField: jest.fn(), frameScalarField: jest.fn() }
+  const { rerender } = render(<TracerPlaybackPanel model={live} scalarViewer={viewer} />)
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  click('Tracer playback')
+  click('Show tracer in 3D')
+  fireEvent.change(screen.getByLabelText('Tracer frame'), { target: { value: '1' } })
+  expect(viewer.setScalarField).toHaveBeenLastCalledWith(expect.objectContaining({
+    bands: new Uint8Array([0, 0, 4, 6, 0, 1, 3, 7]),
+    markers: [expect.objectContaining({ cell: 7, strength: 1 }), expect.objectContaining({ cell: 2, strength: 0 })],
+  }))
+  click('Frame volume')
+  expect(viewer.frameScalarField).toHaveBeenCalled()
+  click('EF-1')
+  expect(viewer.setScalarField).toHaveBeenLastCalledWith(expect.objectContaining({ markers: [expect.objectContaining({ cell: 7 })] }))
+  rerender(<TracerPlaybackPanel model={model} scalarViewer={viewer} />)
+  expect(viewer.setScalarField).toHaveBeenLastCalledWith(null)
+})
+
+it('shows a separate downstream station and watches changed route inputs', () => {
+  const volume = { runId: 'A', nx: 2, ny: 2, nz: 2, x0Mm: 500, y0Mm: 500, z0Mm: 3900,
+    dxMm: 1000, dyMm: 500, dzMm: 200, sourceCell: 2, outletCells: [7], mask: 'IAAAIF',
+    frames: ['AG', 'AAgAwAAAIAYA4A', 'ABYAAD'], downstream: { method: 'Test transfer', watchedIds: ['fan'],
+      stations: [{ label: 'Inlet', pointMm: [5000, 300, 4100] as [number, number, number], upstream: [0], passedFractions: [0, .4, .89] }] } }
+  const props = tracerSliceCommand(model, 'plan', { ...spec, watchedIds: [], playback: { ...spec.playback!, volume } }).props
+  expect(props.velocitySlice.watchedIds).toContain('fan')
+  const live = { ...saved, elements: { ...saved.elements, plan: { ...plan, props: { ...plan.props, ...props } } } } as ModelState
+  const viewer = { setScalarField: jest.fn(), frameScalarField: jest.fn() }
+  render(<TracerPlaybackPanel model={live} scalarViewer={viewer} />)
+  for (const name of ['Tracer playback', 'Show tracer in 3D', 'Inlet']) fireEvent.click(screen.getByRole('button', { name }))
+  fireEvent.change(screen.getByLabelText('Tracer frame'), { target: { value: '1' } })
+  expect(screen.getByText('40.00%')).toBeTruthy()
+  expect(viewer.setScalarField).toHaveBeenLastCalledWith(expect.objectContaining({ markers: [
+    expect.objectContaining({ pointMm: [5000, 300, 4100], strength: .4 / .55 }),
+  ] }))
+})

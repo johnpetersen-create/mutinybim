@@ -185,7 +185,7 @@ Fire protection and its two disciplines, fire alarm and fire suppression, each w
 | Disciplines | 3 |
 | Form schedules | 1 |
 | Linked model categories in plans | 1 |
-| Pack reads | 3 |
+| Pack reads | 4 |
 | Service inline codes | 2 |
 | Services | 2 |
 

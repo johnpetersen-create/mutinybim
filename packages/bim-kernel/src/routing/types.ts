@@ -261,6 +261,12 @@ export interface RunFitting extends RunElementBase {
   readonly params?: Readonly<Record<string, number | string>>;
   /** Measured distance from the trunk face to the straight branch for a tap without a named family. */
   readonly tapDepthMm?: number;
+  /**
+   * Set when a delete took this takeoff's branch off and kept the takeoff
+   * (`takeoffs: "keep"`), so its empty port is an open end to route from and
+   * not a leftover. Dropped as soon as something joins it.
+   */
+  readonly branchKept?: true;
   /** Authored: an engineer's own loss coefficient, which wins over every source. */
   readonly coefficientOverride?: CoefficientOverride;
   /** Authored, duct and pipe: set with the segments it joins (routing and insulation edits write both). */

@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 460" width="880" height="460" role="img" aria-labelledby="title desc">
+  <title id="title">Synthetic 10 m by 10 m cross-section: topsoil stripping plus subgrade excavation without double-counting</title>
+  <desc id="desc">Cross-section showing ExistingGround at EL 100.00 m, StrippedSurface at EL 99.80 m (0.20 m topsoil strip = 20 bank m^3), and SubgradeDesign at EL 99.30 m (0.50 m subgrade excavation = 50 bank m^3), totaling 70 bank m^3 rather than 90 bank m^3.</desc>
+  <defs>
+    <marker id="arrow-brown" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#92400e"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8"/>
+    </marker>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f172a"/>
+    </marker>
+    <pattern id="topsoil-pat" width="14" height="10" patternUnits="userSpaceOnUse">
+      <circle cx="3" cy="3" r="1.1" fill="#92400e" opacity="0.45"/>
+      <circle cx="10" cy="7" r="1.1" fill="#78350f" opacity="0.45"/>
+    </pattern>
+    <pattern id="subgrade-pat" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <line x1="0" y1="0" x2="0" y2="12" stroke="#1d4ed8" stroke-width="1" opacity="0.35"/>
+    </pattern>
+  </defs>
+
+  <style>
+    .bg { fill: #ffffff; }
+    .heading { font: 700 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0f172a; }
+    .sub { font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #475569; }
+    .label { font: 600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0f172a; }
+    .label-muted { font: 400 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #334155; }
+    .label-brown { font: 700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #92400e; }
+    .label-blue { font: 700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #1d4ed8; }
+    .label-red { font: 700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #b91c1c; }
+    .mono { font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #334155; }
+  </style>
+
+  <rect class="bg" x="0" y="0" width="880" height="460"/>
+
+  <!-- Header -->
+  <text class="heading" x="28" y="30">Synthetic 10 m × 10 m Earthwork Cross-Section: Topsoil Strip + Subgrade Excavation</text>
+  <text class="sub" x="28" y="49">Plan area A = 10 m × 10 m = 100 m² · All volumes are bank m³ (in-place, undisturbed ground — not loose or compacted)</text>
+
+  <!-- Plan width dimension along top -->
+  <line x1="150" y1="80" x2="540" y2="80" stroke="#0f172a" stroke-width="1.5" marker-start="url(#arrow-slate)" marker-end="url(#arrow-slate)"/>
+  <text class="label" x="345" y="73" text-anchor="middle">Plan footprint: 10.00 m × 10.00 m = 100.00 m² overlap</text>
+
+  <!-- Layer 1: Topsoil Strip (0.20 m = 56 px scaled vertically for clarity) -->
+  <rect x="150" y="104" width="390" height="56" fill="#fef3c7" stroke="#92400e" stroke-width="1.8"/>
+  <rect x="150" y="104" width="390" height="56" fill="url(#topsoil-pat)"/>
+  <text class="label-brown" x="345" y="128" text-anchor="middle">Stage 1: Topsoil Strip (0.20 m)</text>
+  <text class="label-muted" x="345" y="145" text-anchor="middle">100 m² × 0.20 m = 20 bank m³</text>
+
+  <!-- Layer 2: Subgrade Excavation (0.50 m = 140 px scaled proportionally 2.5x Layer 1) -->
+  <rect x="150" y="160" width="390" height="140" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.8"/>
+  <rect x="150" y="160" width="390" height="140" fill="url(#subgrade-pat)"/>
+  <text class="label-blue" x="345" y="224" text-anchor="middle">Stage 2: Subgrade Excavation (0.50 m)</text>
+  <text class="label-muted" x="345" y="242" text-anchor="middle">100 m² × 0.50 m = 50 bank m³</text>
+  <text class="label-muted" x="345" y="259" text-anchor="middle">(measured below StrippedSurface, NOT ExistingGround)</text>
+
+  <!-- Undisturbed Native Subsoil below Subgrade -->
+  <rect x="150" y="300" width="390" height="42" fill="#f1f5f9" stroke="#64748b" stroke-width="1.4" stroke-dasharray="6 4"/>
+  <text class="label-muted" x="345" y="325" text-anchor="middle">Remaining undisturbed native soil below subgrade</text>
+
+  <!-- Left vertical depth dimensions -->
+  <!-- Stage 1: 0.20 m -->
+  <line x1="126" y1="106" x2="126" y2="158" stroke="#92400e" stroke-width="1.8" marker-start="url(#arrow-brown)" marker-end="url(#arrow-brown)"/>
+  <text class="label-brown" x="118" y="136" text-anchor="end">0.20 m</text>
+
+  <!-- Stage 2: 0.50 m -->
+  <line x1="126" y1="162" x2="126" y2="298" stroke="#1d4ed8" stroke-width="1.8" marker-start="url(#arrow-blue)" marker-end="url(#arrow-blue)"/>
+  <text class="label-blue" x="118" y="234" text-anchor="end">0.50 m</text>
+
+  <!-- Total depth: 0.70 m -->
+  <line x1="60" y1="106" x2="60" y2="298" stroke="#0f172a" stroke-width="2" marker-start="url(#arrow-slate)" marker-end="url(#arrow-slate)"/>
+  <text class="label" x="52" y="198" text-anchor="end">Total</text>
+  <text class="label" x="52" y="214" text-anchor="end">0.70 m</text>
+
+  <!-- Right-hand Surface / Datum Callouts -->
+  <!-- ExistingGround -->
+  <line x1="540" y1="104" x2="574" y2="104" stroke="#0f172a" stroke-width="1.5"/>
+  <circle cx="540" cy="104" r="3.2" fill="#0f172a"/>
+  <text class="label" x="582" y="101">Existing ground — EL 100.00 m</text>
+  <text class="mono" x="582" y="116">id: gs-existingground</text>
+
+  <!-- StrippedSurface -->
+  <line x1="540" y1="160" x2="574" y2="160" stroke="#92400e" stroke-width="1.5"/>
+  <circle cx="540" cy="160" r="3.2" fill="#92400e"/>
+  <text class="label-brown" x="582" y="157">Stripped surface — EL 99.80 m</text>
+  <text class="mono" x="582" y="172">id: gs-strippedsurface</text>
+
+  <!-- SubgradeDesign -->
+  <line x1="540" y1="300" x2="574" y2="300" stroke="#1d4ed8" stroke-width="1.5"/>
+  <circle cx="540" cy="300" r="3.2" fill="#1d4ed8"/>
+  <text class="label-blue" x="582" y="297">Subgrade design — EL 99.30 m</text>
+  <text class="mono" x="582" y="312">id: gs-subgradedesign</text>
+
+  <!-- Bottom summary callout box -->
+  <rect x="28" y="366" width="824" height="72" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" rx="6"/>
+  <text class="label" x="44" y="390">Total cut = 20 + 50 = 70 bank m³. The direct check gives the same result (100 m² × 0.70 m).</text>
+  <text class="label-red" x="44" y="410">The 70 m³ already includes the 20 m³ strip. Adding it again gives an incorrect 90 m³.</text>
+  <text class="sub" x="44" y="428">Check for 100 m² of overlap at each stage. Any uncovered ground is missing from the total.</text>
+</svg>

@@ -101,7 +101,8 @@ function outerPrisms(blocks: readonly MovePrism[]): readonly Convex[] | null {
  * A hole that isn't a rectangle (a pipe's sleeve) stays plugged over its bounds: the viewer can draw a skin inside one.
  * Null, for the uncut envelope, when nothing cuts it or the hole isn't certain in every view:
  * - its class draws another body (a storefront's bars and glass), or a hole only goes part way through;
- * - a plugged hole reaches a joined end, where the kernel's sloped blocks can run past the wall;
+ * - a plugged hole reaches a joined end: the kernel's blocks follow the joint there, and only a very short wall
+ *   between two sharp corners can still have one that runs past it;
  * - it has a plugged hole and two holes that meet: the viewer then draws every hole's own edges, across the way through;
  * - the viewer may draw a wall under 300 mm taller than it is, or the wall's top dips below its base;
  * - the opening or a joined wall belongs to another phase, or isn't copied with the wall's typical: there the wall

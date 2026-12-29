@@ -1,4 +1,4 @@
-import { paramValue, resolveConnectors, serviceLabel, systemKindsWithAdapter, type BimElement, type MemberCandidate, type PartInstance, type SourceInfo, type TradeAdapter } from "@permitzip/bim-kernel";
+import { livePartType, paramValue, resolveConnectors, serviceLabel, systemKindsWithAdapter, type BimElement, type MemberCandidate, type PartInstance, type SourceInfo, type TradeAdapter } from "@permitzip/bim-kernel";
 import { isHydronicSystemKind } from "./couplings";
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -26,11 +26,6 @@ function airServices(): ReadonlySet<string> {
   return new Set(systemKindsWithAdapter("mechanical"));
 }
 
-function typeOf(elements: Elements, part: PartInstance) {
-  const type = elements[part.typeId];
-  return type?.kind === "part_type" ? type.definition : null;
-}
-
 interface AirConnector {
   readonly id: string;
   readonly systemKind: string;
@@ -39,7 +34,7 @@ interface AirConnector {
 }
 
 function airConnectors(elements: Elements, part: PartInstance): AirConnector[] {
-  const def = typeOf(elements, part);
+  const def = livePartType(elements, part)?.definition;
   if (!def) return [];
   const air = airServices();
   return resolveConnectors(def, part.values)
@@ -53,7 +48,7 @@ function isRole(v: unknown): v is AirSourceRole {
 
 /** The part's air source role, or null when it serves no air. Explicit `air_source` first, then mechanical equipment with an air duct connection. */
 export function airSourceRole(elements: Elements, part: PartInstance): AirSourceRole | "equipment" | null {
-  const def = typeOf(elements, part);
+  const def = livePartType(elements, part)?.definition;
   if (!def) return null;
   const explicit = paramValue(def, part.values, "air_source");
   if (isRole(explicit)) return explicit;
@@ -80,7 +75,7 @@ export const mechanicalAdapter: TradeAdapter = {
   },
 
   sourcePort(elements, source, port, design) {
-    const def = typeOf(elements, source);
+    const def = livePartType(elements, source)?.definition;
     const outlet = def && resolveConnectors(def, source.values, port)[0];
     if (outlet?.domain !== "pipe" || (!isHydronicSystemKind(outlet.systemKind) && outlet.systemKind !== "condensate")) return null;
     const service = outlet.systemKind;
@@ -94,7 +89,7 @@ export const mechanicalAdapter: TradeAdapter = {
       service,
       ...(refusal ? { refusal } : {}),
       connectors(member) {
-        const type = typeOf(elements, member);
+        const type = livePartType(elements, member)?.definition;
         return type ? resolveConnectors(type, member.values)
           .filter((c) => c.domain === "pipe" && c.systemKind === service && c.flowDirection !== "out")
           .map((c) => c.id) : [];

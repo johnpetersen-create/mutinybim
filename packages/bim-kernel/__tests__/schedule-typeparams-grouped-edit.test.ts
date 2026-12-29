@@ -13,7 +13,9 @@ import {
   DEFAULT_SETTINGS,
   evaluateScheduleV2,
   freezeElements,
+  livePartType,
   planCommit,
+  resolveField,
   withUpgradePolicy,
   type Changeset,
   type Command,
@@ -207,6 +209,22 @@ function sameRowSetSummary(a: RowSet, b: RowSet) {
     if (va && vb) expect(Array.from(va.values as ArrayLike<unknown>)).toEqual(Array.from(vb.values as ArrayLike<unknown>));
   }
 }
+
+it("resolves a lighting fixture's watts only from a live part type", () => {
+  const { elements } = seedHarness().head;
+  const lamp = elements["lt-1"];
+  if (lamp?.kind !== "part") throw new Error("Expected a placed fixture");
+  const type = elements[lamp.typeId];
+  if (type?.kind !== "part_type") throw new Error("Expected a lighting type");
+  const deleted = { ...type, deleted: true };
+  expect(livePartType(elements, lamp)).toBe(type);
+  expect(resolveField(elements, lamp.id, "param.watts").value).toBe(36);
+  for (const unavailable of [deleted, lamp]) {
+    const changed = { ...elements, [lamp.typeId]: unavailable };
+    expect(livePartType(changed, lamp)).toBeUndefined();
+    expect(resolveField(changed, lamp.id, "param.watts").value).toBeNull();
+  }
+});
 
 describe("part_type typeParams inline editing and set_parameters(scope: 'type')", () => {
   it("resolves declared, param.*, and custom undeclared typeParams with scope: 'type' writers and updates all instances", () => {

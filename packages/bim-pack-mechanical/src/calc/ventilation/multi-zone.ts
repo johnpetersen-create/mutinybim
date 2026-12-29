@@ -7,6 +7,8 @@ import {
 import {
   orderedPartSections,
   elementsOfKind,
+  isLiveElement,
+  livePartType,
   paramValue,
   resolveConnectors,
   resolveField,
@@ -1084,8 +1086,8 @@ function readUnitNumber(elements: Elements, unit: BimElement, paramNames: readon
 /** Both the printed coil scenario and the ventilation calculation use the
  * same scheduled flows. Leave absent values null for the caller to flag. */
 export function scheduledUnitAirflows(elements: Elements, unit: BimElement) {
-  const type = unit.kind === "part" ? elements[unit.typeId] : undefined;
-  const heating = unit.kind === "part" && type?.kind === "part_type" ? readHeatingOutdoorAirflow({ def: type.definition, values: unit.values, sections: orderedPartSections(type.definition.sections) }) : undefined;
+  const type = unit.kind === "part" ? livePartType(elements, unit) : undefined;
+  const heating = unit.kind === "part" && type ? readHeatingOutdoorAirflow({ def: type.definition, values: unit.values, sections: orderedPartSections(type.definition.sections) }) : undefined;
   return {
     /** Null: the unit states none of its own for heating. */
     heatingOutdoorCfm: heating ? cfmOfM3PerS(heating.value) : null,
@@ -1163,6 +1165,8 @@ function supplyTerminalsOf(elements: Elements): readonly SupplyTerminal[] {
   if (!found) {
     found = elementsOfKind(elements, "part").flatMap((part): SupplyTerminal[] => {
       const typeEl = elements[part.typeId];
+      // Only a genuinely absent type gets the legacy fallback based on the instance.
+      if (typeEl?.kind === "part_type" && !isLiveElement(typeEl)) return [];
       const def = typeEl?.kind === "part_type" ? typeEl.definition : null;
       if (!isSupplyAirTerminal(def, part)) return [];
       return [{ part, def, spaceId: spaceOf(elements, part.id)?.id ?? null, cfm: readUnitNumber(elements, part, TERMINAL_SUPPLY_AIRFLOW_PARAMS) }];
