@@ -5,13 +5,14 @@
  * import keeps its ends finer than that, so one that rises 0.02 mm over its whole length was refused as sloped. Up to
  * 0.1 mm of rise, both ends go to their middle height. A run the check takes already keeps its ends exactly, one that
  * rises more is still refused, and pipe is never touched. One note says how many, and the most an end moved. Where
- * setting a run level would break a joint at a fitting, it is left as drawn, so what it joins is never lost with it.
+ * setting a run level would break a joint at a takeoff, it is left as drawn, so what it joins is never lost with it.
  *
  * Fails before the fix: the runs that rise 0.01 to 0.1 mm stay on the linked model.
  */
 import { DEFAULT_SETTINGS, asRevision, landImport, planIfcImport, validateModel, withUpgradePolicy, type BimElement, type ImportSource, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { exportIfc, readIfcSource } from "../src";
 import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
+import { levelNearRun } from "../../bim-kernel/src/import/level-runs";
 import { hostModel } from "./i9-fixtures";
 import { READ, join, material, plan, segment, start, type P3 } from "./revit-mep-fixtures";
 
@@ -34,8 +35,10 @@ function ducts(pieces: readonly (readonly [P3, P3])[]) {
 }
 
 type Text = ReturnType<typeof start>;
-const duct = (t: Text, name: string, a: P3, b: P3) => segment(t, "IFCDUCTSEGMENT", name, a, b, DUCT);
-const bends = (model: ModelState) => Object.values(model.elements).filter((e): e is RunFitting => e.kind === "run_fitting");
+const SMALL = { r: 75 };
+const TINY = { r: 50 };
+const duct = (t: Text, name: string, a: P3, b: P3, section: Parameters<typeof segment>[5] = DUCT) => segment(t, "IFCDUCTSEGMENT", name, a, b, section);
+const fittings = (model: ModelState) => Object.values(model.elements).filter((e): e is RunFitting => e.kind === "run_fitting");
 
 /** An elbow with two openings that say no place, as Revit's IFC2X3 export writes them, joined to two ducts' ends. */
 function elbow(t: Text, at: P3, one: number, two: number): number {
@@ -45,6 +48,19 @@ function elbow(t: Text, at: P3, one: number, two: number): number {
     t.add("IFCRELCONNECTSPORTTOELEMENT", `${t.guid()},$,$,$,#${own},#${id}`);
     join(t, end, own);
   }
+  return id;
+}
+
+/** A takeoff from the side or the top of `host` to the end `branch`, a box `h` high standing on `at`, with openings that say no place. */
+function takeoff(t: Text, at: P3, host: number, branch: number, h = 50): number {
+  const id = t.product("Level 1", "IFCDUCTFITTING", "Takeoff", [0, 0, 0], t.body([t.extrude(h === 50 ? t.rect(150, 150) : t.rect(150, 50), h, t.axis3(at))]), "$");
+  const port = (owner: number) => {
+    const own = t.add("IFCDISTRIBUTIONPORT", `${t.guid()},$,'Port',$,$,$,$,.SOURCEANDSINK.`);
+    t.add("IFCRELCONNECTSPORTTOELEMENT", `${t.guid()},$,$,$,#${own},#${owner}`);
+    return own;
+  };
+  join(t, port(host), port(id));
+  join(t, branch, port(id));
   return id;
 }
 
@@ -102,35 +118,47 @@ describe("runs drawn a hair off level", () => {
     const west = at("West");
     expect(west).toMatchObject({ end: { x: expect.closeTo(1000, 3) } });
     expect(west?.start.z).toBe(west?.end.z);
-    expect(bends(landed.model)).toHaveLength(1);
+    expect(fittings(landed.model)).toHaveLength(1);
     expect(notes(p)).toHaveLength(1);
   });
 
-  it.each([[0.5, true], [0.02, false]])("with a join tolerance of %d mm, a duct beyond the bend is never lost with the one that is set level", (tolerance, joined) => {
+  it.each([
+    // The takeoff sits near the high end, where setting the trunk level lowers it 0.036.
+    { tolerance: 0.04, joined: true },
+    { tolerance: 0.03, joined: false },
+  ])("keeps the riser on a takeoff whose joint only just meets, with a join tolerance of $tolerance mm", ({ tolerance, joined }) => {
     const t = start();
-    const a = duct(t, "West", [0, 0, 3000], [700, 0, 3000.09]);
-    const b = duct(t, "North", [1000, 300, 3000.1286], [1000, 3000, 3000.1286]);
-    const e = elbow(t, [850, 150, 2900], a.ports[1]!, b.ports[0]!);
-    const { p, at } = landWith(t, [a.id, b.id, e], tolerance);
-    expect(at("North")).toMatchObject({ start: { z: expect.closeTo(3000.1286, 5) }, end: { z: expect.closeTo(3000.1286, 5) } });
-    expect(at("West") !== undefined).toBe(joined);
+    const trunk = duct(t, "Trunk", [0, 0, 3000], [5000, 0, 3000.09]);
+    const riser = duct(t, "Riser", [4500, 0, 3150.081], [4500, 0, 4500], SMALL);
+    const tap = takeoff(t, [4500, 0, 3100.081], trunk.id, riser.ports[0]!);
+    const { p, at, landed } = landWith(t, [trunk.id, riser.id, tap], tolerance);
+    expect(at("Riser")).toBeDefined();
+    expect(at("Trunk") !== undefined).toBe(joined);
+    expect(at("Riser")?.links.start?.elementId).toBe(joined ? fittings(landed.model)[0]!.id : undefined);
     expect(notes(p)).toEqual([expect.stringMatching(joined ? /set level/ : /^1 run the file draws a hair off level was left as drawn/)]);
   });
 
-  it("checks two level ducts at one bend together, and again when the next one has to be left as drawn", () => {
-    for (const tight of [false, true]) {
-      const t = start();
-      // West and North both rise a hair. East meets North's far end; when tight, 0.05 above where North is once level.
-      const a = duct(t, "West", [0, 0, 3000], [700, 0, 3000.02]);
-      const b = duct(t, "North", [1000, 300, 3000], [1000, 2700, 3000.02]);
-      const z = tight ? 3000.06 : 3000.01;
-      const c = duct(t, "East", [1300, 3000, z], [4000, 3000, z]);
-      const e = elbow(t, [850, 150, 2900], a.ports[1]!, b.ports[0]!), f = elbow(t, [1150, 2850, 2900], b.ports[1]!, c.ports[0]!);
-      const { p, at } = landWith(t, [a.id, b.id, c.id, e, f], 0.03);
-      expect(at("East")).toMatchObject({ start: { z: expect.closeTo(z, 5) } });
-      expect(at("North") !== undefined).toBe(!tight);
-      expect(notes(p).some((n) => n.includes("left as drawn"))).toBe(tight);
-      if (!tight) expect(at("West")?.start.z).toBe(at("West")?.end.z);
+  it.each([false, true])("checks two levelled ducts at one takeoff together, and the trunk again when its branch has to be left as drawn (%s)", (tight) => {
+    const t = start();
+    // Level, the trunk and its branch meet. As drawn, the branch starts 0.036 above the level trunk.
+    const trunk = duct(t, "Trunk", [0, 0, 3000], [5000, 0, 3000.09]);
+    const branch = duct(t, "Branch", [4500, 250, 3000.081], [4500, 5000, 3000.009], SMALL);
+    const members = [trunk.id, branch.id, takeoff(t, [4500, 225, 2925], trunk.id, branch.ports[0]!, 150)];
+    if (tight) {
+      // A riser near the branch's low end, which setting the branch level would lift 0.028 into.
+      const riser = duct(t, "Riser", [4500, 4500, 3125.0166], [4500, 4500, 4500], TINY);
+      members.push(riser.id, takeoff(t, [4500, 4500, 3075.0166], branch.id, riser.ports[0]!));
+    }
+    const { p, at } = landWith(t, members, 0.025);
+    if (tight) {
+      // As if neither had been touched: both are refused for their slope, and the riser comes in.
+      expect(at("Riser")).toBeDefined();
+      expect([at("Trunk"), at("Branch")]).toEqual([undefined, undefined]);
+      expect(notes(p)).toEqual([expect.stringMatching(/^2 runs the file draws a hair off level were left as drawn/)]);
+    } else {
+      expect(at("Trunk")?.branches).toHaveLength(1);
+      expect(at("Branch")?.links.start?.elementId).toBe(at("Trunk")?.branches[0]);
+      for (const name of ["Trunk", "Branch"]) expect(at(name)?.start.z).toBe(at(name)?.end.z);
     }
   });
 
@@ -194,4 +222,14 @@ it.each([[0.05, true], [0.2, false]])("sets a conduit that rises %d mm level: %s
   expect(runs).toHaveLength(comesIn ? 1 : 0);
   for (const r of runs) expect(r.start.z).toBe(r.end.z);
   expect(notes(p)).toEqual(comesIn ? [expect.stringMatching(/^1 conduit the file draws/)] : []);
+});
+
+it("leaves a cable tray or busway as drawn: its import matches exact faces", () => {
+  const t = start();
+  const { id } = duct(t, "Duct", [0, 0, 3000], [4000, 0, 3000]);
+  t.pset("Mechanical", [id], SUPPLY);
+  const [run] = plan(t).records.filter((r): r is RunSegment => r.kind === "run_segment");
+  const raised = { ...run!, end: { ...run!.end, z: run!.end.z + 0.05 } };
+  expect(levelNearRun(raised)).not.toBeNull();
+  expect(levelNearRun({ ...raised, domain: "profile" })).toBeNull();
 });

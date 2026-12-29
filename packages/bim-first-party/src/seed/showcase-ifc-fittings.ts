@@ -200,7 +200,7 @@ export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
       ],
     },
     { type: "place_viewport", viewportId: "vp-g937-ifc-fittings-plan", sheetId: SHEET, viewId: PLAN, center: { x: 250, y: 164 }, scale: 50, title: "none" },
-    { type: "place_viewport", viewportId: "vp-g937-ifc-fittings-elev", sheetId: SHEET, viewId: ELEVATION, center: { x: 100, y: 74 }, scale: 50, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g937-ifc-fittings-elev", sheetId: SHEET, viewId: ELEVATION, center: { x: 100, y: 82 }, scale: 50, title: "none" },
     {
       type: "create_text_note", itemId: "note-g937-ifc-fittings-drain", ownerId: SHEET, at: { x: 19, y: 184 }, width: 118, textSize: 2.6,
       paragraphs: [

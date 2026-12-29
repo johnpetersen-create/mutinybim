@@ -28,7 +28,8 @@ const NEAR_LEVEL_DEG = 1;
 /** The most an end may be kept off the point its fitting meets it at, mm: how near two points count as one there. */
 const MEET_MM = 1;
 
-const settles = (r: RunSegment): boolean => r.domain !== "pipe" && !r.flex;
+/** Duct and conduit. Pipe may be pitched, and a profile (tray, busway) is matched face to face by `route-profile.ts`. */
+const settles = (r: RunSegment): boolean => r.domain !== "pipe" && r.domain !== "profile" && !r.flex;
 
 /** The run with both ends at their middle height, or null when it is level already or not meant to be. */
 export function levelNearRun(r: RunSegment): RunSegment | null {
