@@ -5,7 +5,7 @@
  * millimetre, finer than the grid a drawn run is stored on, and the slope check allows for rounding only on that grid:
  * so about half of such drains were refused as under their least slope. The import now puts the two end heights of a
  * drain the check would refuse on that grid, when the same check then takes it (`import/drain-slopes.ts`). A drain
- * really under its least slope is refused as before, and nothing else moves.
+ * short of it by more than about 0.002 mm of fall is refused as before, and nothing else moves.
  */
 import {
   landImport, planIfcImport, slopeInPerFt, validateModel,
@@ -171,13 +171,16 @@ describe("a drain at exactly its least slope", () => {
     const d = new Drains();
     const dir = along(0, QUARTER);
     const high: P3 = [0.123457, 0.333333, 2_000.777778];
-    const small = d.pipe("Small", high, add(high, dir, 1_900.3), 2);
-    const large = d.pipe("Large", add(high, dir, 2_000.3), add(high, dir, 3_337.77), 4);
-    const reducer = d.fitting("Reducer", add(high, dir, 1_950.3), [add(high, dir, 1_900.3), add(high, dir, 2_000.3)], 4);
+    const small = d.pipe("Small", high, add(high, dir, 1_900.37), 2);
+    const large = d.pipe("Large", add(high, dir, 2_000.37), add(high, dir, 3_337.77), 4);
+    const reducer = d.fitting("Reducer", add(high, dir, 1_950.37), [add(high, dir, 1_900.37), add(high, dir, 2_000.37)], 4);
     join(d.t, small.ports[1]!, reducer.ports[0]!);
     join(d.t, large.ports[0]!, reducer.ports[1]!);
     const r = land(readText(d.text()));
     expect([r.linked, r.landed.dropped]).toEqual([[], []]);
+    // The smaller drain is refused as read: it came in because its heights went on the grid.
+    expect(onGrid(high[2])).toBe(false);
+    expect([r.run("Small")!.start.z, r.run("Small")!.end.z].every(onGrid)).toBe(true);
     expect(r.fitting("Reducer")!.fittingType).toBe("transition");
     expect(r.fitting("Reducer")!.ports.map((p) => p.link?.elementId).sort()).toEqual([r.run("Small")!.id, r.run("Large")!.id].sort());
   });

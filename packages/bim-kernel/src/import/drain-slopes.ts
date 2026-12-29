@@ -12,6 +12,8 @@ import type { BimElement } from "../types";
  *
  * Once runs are joined and square, a sloped drain the pipe checks refuse has its two end heights put on that grid, as
  * a drawn drain's are, when the same checks then take it. No end moves more than half a grid step, and none in plan.
+ * Rounding adds at most one grid step of fall, and the check forgives another, so a drain up to about 0.002 mm of fall
+ * short of its least slope can come in too.
  * Every other run, and a drain still refused, stays exactly as read.
  */
 
