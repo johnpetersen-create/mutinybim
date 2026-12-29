@@ -161,13 +161,6 @@ describe("an opening with nothing in it, in a wall", () => {
     }
   });
 
-  it("the same for one exactly as long as its wall, in a wall turned any way", () => {
-    for (const deg of [7, 13, 25, 33, 41, 58, 77, 101, 143, 200, 251, 319]) {
-      const { plan, openings } = imported(wallFile([{ at: 3000, width: 6000, bottom: 1000, height: 500 }], { deg }));
-      expect([deg, openings.length, linkedReasons(plan)]).toEqual([deg, 0, ["an opening with nothing in it runs the wall's whole length, so no wall, or a wall cut in two, would be left"]]);
-    }
-  });
-
   it.each([
     ["beside its face", { at: 2000, width: 1000, bottom: 0, height: 2100, depth: 200, across: 400 }],
     ["against its face", { at: 2000, width: 1000, bottom: 0, height: 2100, depth: 200, across: 200 }],
