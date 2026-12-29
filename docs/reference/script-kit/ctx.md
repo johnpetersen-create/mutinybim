@@ -837,13 +837,13 @@ export default defineScript({
 
 ## ctx.calcs
 
-The engineering calculations a script can run: code calcs (NEC, plumbing, fuel gas), duct friction and system pressure, pipe system reports, service size, steel beams, prestressed precast members, concrete spread and wall footings and tied columns (ACI 318-19), wood beams (NDS 2018). Each has an id, a title and whether it reads the model.
+The engineering calculations a script can run: code calcs (NEC, plumbing, fuel gas), duct friction and system pressure, pipe system reports, service size, steel beams, prestressed precast members, concrete spread and wall footings and tied columns (ACI 318-19), wood beams (NDS 2018). Each has an id, a title, whether it reads the model, and `references`: how many reference cases check it against a value worked out some other way, by kind (`published` worked example, `hand` calculation, `other_tool`), or `{ count: 0, kinds: {} }` when none yet. Tell the person which it is. A reference case shows agreement on one input, not that the calc is right everywhere. Example `calc-reference-cases`.
 
 ```ts
-calcs(): readonly { id: string; title: string; domain: string; summary: string; readsModel: boolean }[]
+calcs(): readonly { id: string; title: string; domain: string; summary: string; readsModel: boolean; references: { count: number; kinds: { published?: number; hand?: number; other_tool?: number } } }[]
 ```
 
-Topics: calculation, calcs, list calculations, engineering calc, code calc
+Topics: calculation, calcs, list calculations, engineering calc, code calc, reference case, checked against, hand check, worked example, verified calc, calc references
 
 <details><summary>Example script</summary>
 
@@ -856,7 +856,7 @@ export default defineScript({
   run(ctx) {
     const duct = ctx.calcs().find((c) => c.id === "mech.duct_friction");
     if (!duct) throw new Error("No duct friction calc here.");
-    ctx.label(duct.title);
+    ctx.label(duct.references.count > 0 ? `${duct.title}: ${duct.references.count} reference cases` : `${duct.title}: no reference case yet`);
     building.level(ctx, { name: "Roof", elevation: units.ft(30) });
   },
 });

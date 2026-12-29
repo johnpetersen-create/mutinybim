@@ -2,13 +2,13 @@
  * @jest-environment node
  *
  * Showcase sheet M-730 (#2288): RTU-1's install sheet. Three steps a person
- * wrote, stored on a live block; one isometric per step with later steps
- * hidden. The block reads the model each time: an edit changes the print and
+ * wrote, stored on a live block; one isometric per step with earlier steps
+ * greyed and later steps hidden. The block reads the model each time: an edit changes the print and
  * undo restores it exactly.
  */
 import {
-  buildSheetSceneFor, planCommit, sceneToSvg, sheetProof, withUpgradePolicy,
-  type Changeset, type Command, type ModelState,
+  buildSheetSceneFor, buildViewScene, planCommit, sceneToSvg, sheetProof, withUpgradePolicy,
+  type Changeset, type Command, type ModelState, type ViewElement,
 } from "@permitzip/bim-kernel";
 import { installSequenceOf } from "@permitzip/bim-kernel/calc-sheets";
 import { createShowcaseDemoModel } from "../src/seed";
@@ -66,6 +66,36 @@ describe("Showcase M-730: install sheet for RTU-1", () => {
     expect([...hidden(1)].sort()).toEqual(["disc-rtu-1", "ra-curb-f1", "ra-curb-s1", "sa-main-f1", "sa-main-s1"]);
     expect(hidden(2)).toEqual(["disc-rtu-1"]);
     expect(hidden(3)).toEqual([]);
+  });
+
+  it("greys what earlier steps put in: step 1 greys nothing, step 3 greys the unit and its ducts", () => {
+    const greyed = (n: number) => [...((model.elements[`${INSTALL_SHEET_VIEW_PREFIX}${n}`] as { props?: { halftoneElementIds?: string[] } }).props?.halftoneElementIds ?? [])].sort();
+    expect(greyed(1)).toEqual([]);
+    expect(greyed(2)).toEqual(["rtu-1"]);
+    expect(greyed(3)).toEqual(["ra-curb-f1", "ra-curb-s1", "rtu-1", "sa-main-f1", "sa-main-s1"]);
+  });
+
+  it("prints step 2's unit halftone and the duct work beside it in ink; without the greyed list the unit prints in ink", () => {
+    const view = `${INSTALL_SHEET_VIEW_PREFIX}2`;
+    /** Each element's tones, from its lines only or from every primitive that draws it. */
+    const tones = (m: ModelState, linesOnly = true) => {
+      const out = new Map<string, Set<string>>();
+      for (const prim of buildViewScene(m, view, [], { traceSources: true }).scene.primitives) {
+        const id = prim.source?.elementId;
+        if (!id || (linesOnly && prim.kind !== "line")) continue;
+        out.set(id, (out.get(id) ?? new Set<string>()).add((prim as { readonly tone?: string }).tone ?? "ink"));
+      }
+      return out;
+    };
+    const drawn = tones(model);
+    expect([...(drawn.get("rtu-1") ?? [])]).toEqual(["halftone"]);
+    // Only the greyed id turns halftone: duct work beside it in the crop stays in ink.
+    const all = tones(model, false);
+    expect([...all].filter(([id, t]) => id !== "rtu-1" && t.has("ink")).length).toBeGreaterThan(0);
+    const el = model.elements[view] as ViewElement;
+    const { halftoneElementIds: _greyed, ...props } = el.props ?? {};
+    const ungreyed: ModelState = { ...model, elements: { ...model.elements, [view]: { ...el, props } } };
+    expect(tones(ungreyed).get("rtu-1")?.has("ink")).toBe(true);
   });
 
   it("prints each step, its instruction, parts and the CHECK row", () => {

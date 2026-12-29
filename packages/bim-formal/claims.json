@@ -340,7 +340,88 @@
             {
               "kind": "tap",
               "path": "report-tests.tap",
-              "test": "includes evidence hashes and reports all eleven items without inventing evidence"
+              "test": "includes evidence hashes and reports all twelve items without inventing evidence"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 12,
+      "id": "screen-session-protocol",
+      "name": "Screen session stop and input order",
+      "method": "model-checked",
+      "owner": "Computer use",
+      "scope": "Bounded intended contract for one screen session: stop latches, no input after stop, no silent resume, fresh views, limits, confirmed delivery and clean stop. No driver code is checked.",
+      "boundary": [
+        "packages/bim-formal/protocol/models/ScreenSession.tla"
+      ],
+      "assertions": [
+        {
+          "id": "screen-session-model",
+          "witnesses": [
+            {
+              "kind": "tlc",
+              "path": "ScreenSession-WitnessConfirmedInput/tlc.log",
+              "predicate": "WitnessConfirmedInput",
+              "models": [
+                "ScreenSession-model/ScreenSession.tla",
+                "ScreenSession-WitnessConfirmedInput/ScreenSession.tla"
+              ]
+            },
+            {
+              "kind": "tlc",
+              "path": "ScreenSession-WitnessUnverifiedRepaint/tlc.log",
+              "predicate": "WitnessUnverifiedRepaint",
+              "models": [
+                "ScreenSession-model/ScreenSession.tla",
+                "ScreenSession-WitnessUnverifiedRepaint/ScreenSession.tla"
+              ]
+            },
+            {
+              "kind": "tlc",
+              "path": "ScreenSession-WitnessStopAfterInput/tlc.log",
+              "predicate": "WitnessStopAfterInput",
+              "models": [
+                "ScreenSession-model/ScreenSession.tla",
+                "ScreenSession-WitnessStopAfterInput/ScreenSession.tla"
+              ]
+            },
+            {
+              "kind": "tlc",
+              "path": "ScreenSession-WitnessStopAfterResult/tlc.log",
+              "predicate": "WitnessStopAfterResult",
+              "models": [
+                "ScreenSession-model/ScreenSession.tla",
+                "ScreenSession-WitnessStopAfterResult/ScreenSession.tla"
+              ]
+            },
+            {
+              "kind": "tlc",
+              "path": "ScreenSession-WitnessFreshBatchAfterInterrupt/tlc.log",
+              "predicate": "WitnessFreshBatchAfterInterrupt",
+              "models": [
+                "ScreenSession-model/ScreenSession.tla",
+                "ScreenSession-WitnessFreshBatchAfterInterrupt/ScreenSession.tla"
+              ]
+            },
+            {
+              "kind": "tlc",
+              "path": "ScreenSession-WitnessRestart/tlc.log",
+              "predicate": "WitnessRestart",
+              "models": [
+                "ScreenSession-model/ScreenSession.tla",
+                "ScreenSession-WitnessRestart/ScreenSession.tla"
+              ]
+            },
+            {
+              "kind": "tlc",
+              "path": "ScreenSession-WitnessIdleExpiry/tlc.log",
+              "predicate": "WitnessIdleExpiry",
+              "models": [
+                "ScreenSession-model/ScreenSession.tla",
+                "ScreenSession-WitnessIdleExpiry/ScreenSession.tla"
+              ]
             }
           ]
         }

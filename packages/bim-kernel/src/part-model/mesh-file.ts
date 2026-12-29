@@ -10,6 +10,7 @@ import { modelInForce } from "../packs/scope";
 import type { PartTypeDefinition } from "../parts";
 import { PART_MODEL_SCHEMA_2, type ImportedBodyRef, type PartModel2, type SkinSurfaceRef } from "./schema-2";
 import { isSkinFile, readSkinFile, SKIN_FILE_FORMAT, skinFileInfoSchema, skinPictureDigests, type SkinFile, type SkinFileInfo } from "./skin-file";
+import { elementValues, isFrozenElements, recordsOfKinds } from "../store";
 import { storedField } from "../stored-record";
 import { VISUAL_FILE_FORMAT, visualFileIn, visualFileInfoSchema, type VisualFileInfo } from "./visual-file";
 
@@ -838,7 +839,8 @@ export function memoryMeshFileStore(): MeshFileStore & { readonly files: Readonl
  */
 export function meshFileDigestsOf(elements: Readonly<Record<string, BimElement>>): readonly string[] {
   const out = new Set<string>();
-  for (const el of Object.values(elements)) {
+  const candidates = isFrozenElements(elements) ? recordsOfKinds(elements, [MESH_FILE_KIND, "part_type"]) : elementValues(elements);
+  for (const el of candidates) {
     const info = storedFileInfoOf(el);
     if (info) { if (info.format !== VISUAL_FILE_FORMAT) out.add(info.digest); }
     else if (el.kind === "part_type") for (const digest of shapeFileDigestsIn(el.definition)) out.add(digest);
@@ -863,25 +865,40 @@ export interface MeshFilesLoaded {
 /**
  * Load every mesh file a model names that this host hasn't yet for that model, from `store`, checked against its digest. A file
  * the store hasn't got, or that doesn't match, is reported missing; the parts it shapes then say their file isn't
- * loaded, and draw nothing rather than a wrong shape.
+ * loaded, and draw nothing rather than a wrong shape. A host can abort a pending load when it closes
+ * the model. An explicit abort rejects with the signal reason. A session that switches models can
+ * instead stop accepting files via `wanted` and get the count already loaded.
  */
-export async function loadMeshFiles(model: Pick<ModelState, "modelId" | "elements">, store: Pick<MeshFileStore, "get">, bodies: MeshFileBodies = meshFileBodies): Promise<MeshFilesLoaded> {
+export async function loadMeshFiles(
+  model: Pick<ModelState, "modelId" | "elements">,
+  store: Pick<MeshFileStore, "get">,
+  bodies: MeshFileBodies = meshFileBodies,
+  { signal, wanted = () => true }: { readonly signal?: AbortSignal; readonly wanted?: () => boolean } = {},
+): Promise<MeshFilesLoaded> {
+  const current = () => {
+    signal?.throwIfAborted();
+    return wanted();
+  };
   let loaded = 0;
   const missing: { digest: string; why: string }[] = [];
   for (const digest of meshFileDigestsOf(model.elements)) {
+    if (!current()) break;
     if (bodies.has(model.modelId, digest)) continue;
     let bytes: Uint8Array | null;
     try {
       bytes = await store.get(digest);
     } catch (err) {
+      if (!current()) break;
       missing.push({ digest, why: `it couldn't be read (${err instanceof Error ? err.message : String(err)})` });
       continue;
     }
+    if (!current()) break;
     if (!bytes) {
       missing.push({ digest, why: "the store has no file with this digest" });
       continue;
     }
-    const why = await bodies.addInSlices(model.modelId, digest, bytes, { turn: () => new Promise((resolve) => setTimeout(resolve, 0)), wanted: () => true });
+    const why = await bodies.addInSlices(model.modelId, digest, bytes, { turn: () => new Promise((resolve) => setTimeout(resolve, 0)), wanted: current });
+    if (!current()) break;
     if (why) missing.push({ digest, why });
     else loaded++;
   }

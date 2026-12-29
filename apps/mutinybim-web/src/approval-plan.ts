@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { drawRunFitting, drawRunSegment, graphicSegments, levelOf, partPlanOutline, planGraphicsContext, planGraphicsOf, type BimElement, type ModelState, type RunFitting, type RunSegment, type Vec2 } from "@permitzip/bim-kernel";
+import { drawRunFitting, drawRunSegment, graphicSegments, levelOf, partPlanOutline, planGraphicsContext, planGraphicsOf, wallCutsOf, type BimElement, type ModelState, type RunFitting, type RunSegment, type Vec2 } from "@permitzip/bim-kernel";
 import { MAX_TOUCHED_IDS, type ScriptApprovalPlan } from "@permitzip/bim-mcp";
 
 const MAX_RECORDS = 24;
@@ -90,10 +90,14 @@ function serializePanels(panels: Panels, before: ModelState, after: ModelState):
   });
 }
 
+/** What is cut out of a wall, to compare. A plan shows only the recesses at the height it is cut at. */
+const recessesIn = (model: ModelState, el: BimElement | undefined): string => el?.kind === "wall" ? JSON.stringify(wallCutsOf(model.elements, el).recesses) : "";
+
 /** Linework only, from the checked base and result. No model, image or file is saved. */
 export function buildScriptApprovalPlan(before: ModelState, after: ModelState, changedIds: readonly string[]): ScriptApprovalPlan | undefined {
   const panels = new Map<string, Strokes>();
   let omitted = Math.max(0, changedIds.length - MAX_RECORDS);
+  const recessedWallIds: string[] = [];
   let remaining = MAX_SEGMENTS;
   function layer(s: Shape, k: keyof Strokes): void {
     const p = panels.get(s.level) ?? { before: [], after: [], unchanged: [] };
@@ -110,13 +114,16 @@ export function buildScriptApprovalPlan(before: ModelState, after: ModelState, c
     const newLevels = new Set([a?.level, b?.level].filter((level) => level !== undefined && !panels.has(level)));
     if (size > remaining || panels.size + newLevels.size > MAX_LEVELS) { omitted++; continue; }
     remaining -= size;
-    if (same) layer(a, "unchanged");
+    if (same) {
+      layer(a, "unchanged");
+      if (recessesIn(before, old) !== recessesIn(after, next)) recessedWallIds.push(id);
+    }
     else {
       if (a) layer(a, "before");
       if (b) layer(b, "after");
     }
   }
-  return panels.size ? { omitted, panels: serializePanels(panels, before, after) } : undefined;
+  return panels.size ? { omitted, panels: serializePanels(panels, before, after), ...(recessedWallIds.length > 0 ? { recessedWallIds } : {}) } : undefined;
 }
 
 export interface ApprovalPlanEvidence {
@@ -142,7 +149,8 @@ function boundedList<T extends z.ZodType>(item: T, max: number) {
 }
 const evidence: z.ZodType<ApprovalPlanEvidence> = z.looseObject({
   format: z.literal("script-plan/v1"), baseRevision: z.int(),
-  plan: z.looseObject({ omitted: z.int().nonnegative(), panels: boundedList(panel, MAX_LEVELS).refine(rows => rows.length > 0) }),
+  plan: z.looseObject({ omitted: z.int().nonnegative(), panels: boundedList(panel, MAX_LEVELS).refine(rows => rows.length > 0),
+    recessedWallIds: boundedList(z.string().min(1).max(200), MAX_RECORDS).optional() }),
   touchedIds: boundedList(z.string().min(1).max(200), MAX_PLAN_TOUCHED_IDS).optional(),
 });
 

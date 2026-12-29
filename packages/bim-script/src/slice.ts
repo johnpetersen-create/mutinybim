@@ -1,3 +1,4 @@
+import { organizationLocksForWrite, organizationOf } from "@permitzip/bim-kernel";
 import { isUntouchedModelFoundationType } from "@permitzip/bim-pack-structural";
 import { asStair, STAIR_KIND } from "@permitzip/bim-pack-architecture";
 import { scriptAddOnsSchema } from "./script-add-ons";
@@ -106,6 +107,8 @@ export type SliceCompareToBase = CompareToBaseReview;
 
 /** Hosted branch metadata carried on a script slice when the model server supports branches. */
 export interface SliceBranchInfo {
+  /** Started by the viewer or their assistant. Absent when the host cannot say. */
+  readonly mine?: boolean;
   readonly id: string;
   readonly name: string;
   readonly state: string;
@@ -154,6 +157,8 @@ export interface ModelSlice {
   /** The person's selection when the run started (`reads.ids: "selection"`). */
   readonly selection: readonly string[];
   readonly elements: Readonly<Record<string, BimElement>>;
+  /** Lock status of disclosed records only. Never copy a private group or its name. */
+  readonly scheduleLockedIds?: readonly string[];
   /** Connections with both ends in the slice. */
   readonly connections: readonly Connection[];
   readonly settings: ModelSettings;
@@ -410,6 +415,7 @@ export function modelAddOns(model: ModelState): ScriptAddOn[] {
 }
 
 const sliceBranchInfoSchema = z.object({
+  mine: z.boolean().optional(),
   id: z.string().min(1).max(64),
   name: z.string().min(1).max(80),
   state: z.string().min(1).max(40),
@@ -565,6 +571,7 @@ export const modelSliceSchema = z.object({
   exportMeshLimit: z.literal(true).optional(),
   exportUnavailableSurfaces: z.array(z.string().refine((digest) => !!parseContentDigest(digest))).optional(),
   areaOnly: z.literal(true).optional(),
+  scheduleLockedIds: z.array(z.string()).optional(),
   arrivalReads: z.object({ missingSlabs: z.array(z.string()), stories: z.boolean() }).optional(),
   includePrivateNotes: z.boolean().optional(),
   audienceWithheld: z.object({
@@ -1135,7 +1142,16 @@ function sliceNow(
     if (Object.keys(partLibrary).length >= MAX_SLICE_LIBRARY_PARTS) break;
     partLibrary[typeId] = definition;
   }
+  // Partial reads may lack the organization records that hold the rows.
+  let scheduleLockedIds: string[] = [];
+  if (!whole && (reads.kinds?.includes("view") || ids.size > 0)) {
+    const org = organizationOf(model);
+    if (org.lockedElementIds.size || org.lockedCategories.size || org.groups.some((g) => g.entry.locked)) {
+      scheduleLockedIds = organizationLocksForWrite(model.elements, Object.values(elements).map((el) => el.id)).map((lock) => lock.elementId);
+    }
+  }
   return {
+    ...(scheduleLockedIds.length ? { scheduleLockedIds } : {}),
     format: SLICE_FORMAT,
     version: 1,
     modelId: model.modelId,

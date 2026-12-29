@@ -592,6 +592,13 @@ export function freezeElements(record: Readonly<Elements>): Readonly<Elements> {
   return storeOfRecord.has(record) ? record : recordForStore(storeOf(record));
 }
 
+/** Snapshot an input boundary once. Unlike freezeElements, never reuse a
+ * plain record's old identity index: its owner may have changed it in place. */
+export function snapshotElements(record: Readonly<Elements>): Readonly<Elements> {
+  if (storeOfRecord.has(record) || draftOfRecord.has(record)) return freezeElements(record);
+  return recordForStore(storeFromRecord(record));
+}
+
 /** True for records produced by `freezeElements` (writes throw). */
 export function isFrozenElements(record: Readonly<Elements>): boolean {
   return storeOfRecord.has(record);

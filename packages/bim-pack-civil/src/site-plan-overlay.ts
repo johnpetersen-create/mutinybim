@@ -2,7 +2,7 @@ import { z } from "zod";
 import { convert } from "@permitzip/bim-units";
 import { readSurfacePonding } from "./ponding-model";
 import { civilStationText } from "./stationing";
-import {
+import { drawingCaps,
   categoryLook,
   clipSegmentToPolygon,
   displayContextOf,
@@ -28,11 +28,11 @@ import {
   type ViewGraphicsRow,
   type Zone,
 } from "@permitzip/bim-kernel";
-import { buildingSlabs, hasCoordinates } from "./building-floors";
+import { buildingSlabs, isWholeOutline } from "./building-floors";
 import { readFeatureLines, resolveFeatureLinePoints } from "./feature-lines";
 import { CIVIL_CLASS } from "./ids";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM, standardPlantCategory } from "./site-layout";
-import { evaluateSiteStatistics, isZoneOfCivilClass } from "./site-zoning";
+import { evaluateSiteStatistics, floorAreaIsPartial, isZoneOfCivilClass } from "./site-zoning";
 import { evaluateSweptPath, evaluateTerrainLine } from "./swept-path";
 import { evaluateEscPlan } from "./esc";
 import { plantSizeText, siteAreaText, siteDistanceText, siteElevationText } from "./units-text";
@@ -488,12 +488,12 @@ function drawBuildingFootprintMask(prims: Primitive[], ctx: ViewGraphicsContext,
   const levels = viewLevelNames(ctx.model, ctx.view.props?.level, ctx.view.props?.levelElevationMm);
   const floors = new Set(buildingSlabs(ctx.model).floors.map((s) => s.id));
   const bldgSlabs = slabs.filter((s) => {
-    if (!display(s).visible) return false;
+    if (!isLiveElement(s) || !display(s).visible) return false;
     if (s.id !== ffe?.slabId && !floors.has(s.id)) return false;
     const lvl = s.partition?.level ?? "";
     if (levels ? !levels.has(lvl) : lvl && lvl !== "L1" && !lvl.toLowerCase().includes("level 1") && !lvl.toLowerCase().includes("ground")) return false;
     // One with a damaged corner has no true shape to draw. The label says the area is incomplete.
-    return Array.isArray(s.outline) && s.outline.length >= 3 && s.outline.every(hasCoordinates);
+    return isWholeOutline(s.outline);
   });
 
   let largestSlab: Slab | null = null;
@@ -886,7 +886,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
         prims.push({
           kind: "text",
           at: { x: c.x, y: c.y + 0.5 },
-          text: z.name.toUpperCase(),
+          text: drawingCaps(z.name),
           size: 1.45,
           anchor: "middle",
           bold: true,
@@ -1010,7 +1010,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
     if (maskBuilding) {
       const units = unitSystemOf(ctx.model);
       // A floor that can't be measured is missing from this area, so the sheet must not show it as the whole.
-      const partial = stats?.unmeasured?.some((o) => o.kind === "slab" || o.kind === "space" || o.kind === "room") ? " (INCOMPLETE)" : "";
+      const partial = stats && floorAreaIsPartial(stats) ? " (INCOMPLETE)" : "";
       const gfa = stats ? `${siteAreaText(stats.totalGfaSqFt, units)} GFA${partial}` : "COMMERCIAL BUILDING";
       drawBuildingFootprintMask(prims, ctx, gfa, { frame: elevationFrame, slabId: hints.finishedFloorSlabId, separator: "  |  " });
     }
@@ -1201,7 +1201,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
       const org = organizationOf(ctx.model);
       const pid = viewPhaseId(org, displayContextOf(ctx.view));
       const pName = org.phases.find((ph) => ph.id === pid)?.entry.name ?? "E&SC";
-      drawBuildingFootprintMask(prims, ctx, `BUILDING PAD — ${pName.toUpperCase()}`);
+      drawBuildingFootprintMask(prims, ctx, `BUILDING PAD — ${drawingCaps(pName)}`);
     }
 
     // 6. E&SC Symbol & Line Legend
@@ -1241,7 +1241,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
           const paper = outline.map((p) => ctx.toPaper(p));
           const bounds = polyBounds(paper);
           const tag: SiteTag = {
-            kind: "text", at: c, text: z.name.toUpperCase(), size: 1.35, anchor: "middle",
+            kind: "text", at: c, text: drawingCaps(z.name), size: 1.35, anchor: "middle",
             bold: true, color: zoneInk(ctx.view, z, hints).colour ?? "#14532d", mask: true,
           };
           beds.push({ tag, outline: paper, top: bounds.minY, bottom: bounds.maxY });

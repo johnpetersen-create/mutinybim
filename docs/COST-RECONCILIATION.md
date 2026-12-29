@@ -18,7 +18,7 @@ Before you pin a report from someone else, run `cost.checkReport(report, { round
 - `possible_subtotal`: a warning. The line equals the sum of two or more other lines in its category, which it names. This can happen by chance.
 - `subtotal_mismatch`: a printed subtotal you pass in `subtotals` (a category's, or the whole report's when `category` is left out) differs from the sum of its lines. Keep printed subtotals out of `lines`; a source row used as both is refused.
 
-It never changes, approves or fixes the report, and `cost.reconcile` still trusts the report's own sums. Run the check first when you want it.
+It never changes, approves or fixes the report. `cost.reconcile` compares the amounts as given; to see the same check beside its standings, pass `checkReport: true`, or `checkReport: { budgetSubtotals, estimateSubtotals }` with each report's printed subtotals. The result then carries `reportChecks: { status, budget, estimate }`, each checked with the reconciliation's tolerance against the pinned copy. The standings are the same either way. Try `npm run example -- reconcile-check-report`; G-906 shows it under the findings.
 
 Retain the digest of each structured source when you make the copy. `cost.reportDigest(report)` returns SHA-256 over the canonical structured content. It does not prove a PDF or spreadsheet was approved, and doesn't authenticate a signer. The caller must be allowed to read both sources and supply the approved copy. When comparing later, give `cost.reconcile` the structured inputs and their separately retained digests. A different amount, source reference, or revision does not match the pin.
 

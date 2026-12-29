@@ -10,7 +10,7 @@ import {
   type RatedZoneProposal,
 } from '@permitzip/bim-kernel'
 import { activePackSet, modelPackSet, withModelPacks, type PackSet } from '@permitzip/bim-kernel/packs'
-import { formatRating, RATING_KIND_POINT, type RatingKindRow } from '@permitzip/bim-kernel/rated-routes'
+import { formatRating, isDurationRating, RATING_KIND_POINT, type RatingKindRow } from '@permitzip/bim-kernel/rated-routes'
 import { newElementId } from '../placement'
 
 /**
@@ -35,12 +35,9 @@ export function packSetOf(model: ModelState): PackSet {
   return modelPackSet(model.modelId) ?? activePackSet()
 }
 
-/** A rating counted in time (hours or minutes), as fire resistance is; a sound class (STC) is an amount too, but closes no fire area. */
-const DURATION_UNIT = /^(h|hr|hrs|hours?|min|mins|minutes?)$/i
-
 /** The rating kinds that are a duration ("1-hour"), not a yes / no or a sound class: the ones a fire area can be closed by. */
 export function areaRatingKinds(set: PackSet = activePackSet()): readonly RatingKindRow[] {
-  return set.items(RATING_KIND_POINT).filter((r: RatingKindRow) => DURATION_UNIT.test(r.unit.trim()))
+  return set.items(RATING_KIND_POINT).filter(isDurationRating)
 }
 
 /** The rating a person most likely means: one in hours, at one hour (else its lowest level). Null with no kind. */

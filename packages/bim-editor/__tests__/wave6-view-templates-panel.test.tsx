@@ -212,6 +212,8 @@ describe('View Templates direct property editing & non-destructive Detach (#1057
     // Also expand annotations and toggle hideDeviceMarks off
     fireEvent.click(screen.getByTestId('vt-prop-group-toggle-annotations'))
     fireEvent.click(screen.getByTestId('vt-prop-hide-device-marks'))
+    fireEvent.click(screen.getByTestId('vt-prop-clearance-outlines'))
+    expect(screen.getByTestId('vt-prop-clearance-labels')).toBeDisabled()
 
     // Also expand discipline and update Project Browser group
     fireEvent.click(screen.getByTestId('vt-prop-group-toggle-discipline'))
@@ -232,6 +234,7 @@ describe('View Templates direct property editing & non-destructive Detach (#1057
       expect(updateCmd.props?.detailLevel).toBe('fine')
       expect(updateCmd.props?.showHiddenLines).toBe(true)
       expect(updateCmd.props?.hideDeviceMarks).toBe(false)
+      expect(updateCmd.props?.showClearanceOutlines).toBe(false)
       expect(updateCmd.props?.browserGroup).toBe('Mechanical Plans')
     }
 

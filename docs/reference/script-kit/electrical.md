@@ -10,6 +10,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`electrical.powerScenario`](#electricalpowerscenario): Review declared PV, inverter, storage, generator, transfer, grid and load interfaces with saved source pins.
 - [`electrical.schoolLightingMinimum2020`](#electricalschoollightingminimum2020): Check the NEC 2020 Table 220.12 general lighting minimum for a school or university.
 - [`electrical.luminaireSourceEvidence`](#electricalluminairesourceevidence): Review saved native fixture IDs, effective LM-63 distribution hashes, representative fallback, ratings, and aiming without emitting IES text.
+- [`electrical.reviewEquipmentSupply`](#electricalreviewequipmentsupply): Compare a named source's modeled supply to one equipment part and 1–99 distinct candidate parts by ID.
 - [`electrical.deviceLoadVa`](#electricaldeviceloadva): Read a device's effective circuit load as a power_apparent Measure, including its connection type.
 - [`electrical.loadScenarios`](#electricalloadscenarios): Totals declared simultaneous-load scenarios on one panel's circuits: what if these circuits run together?
 - [`electrical.placeLoadScenarios`](#electricalplaceloadscenarios): Places the same declared scenarios on a sheet as a live calculation block (electrical.load_scenarios), for one panel: the scenarios are stored on the block and the totals are worked out from the circuits each time the sheet draws, so a load edit reprints them and an undo prints them as before.
@@ -162,6 +163,39 @@ export default defineScript({
   run(ctx) {
     const evidence = electrical.luminaireSourceEvidence(ctx, { fixtureIds: ["placed-fixture-id"] });
     ctx.report("Luminaire evidence", evidence);
+  },
+});
+```
+
+</details>
+
+## electrical.reviewEquipmentSupply
+
+Compare a named source's modeled supply to one equipment part and 1–99 distinct candidate parts by ID. A nearby outlet, old connection point or same-mark proxy cannot prove a fan is fed. Shows inline disconnects, separate or candidate-only paths, circuit positions and unassessed cases. Uses electrical.supply_path with reads: { all: true }. Verifies radial connectivity only, never ratings, energized state or equipment identity.
+
+```ts
+reviewEquipmentSupply(ctx: ScriptContext, spec: EquipmentSupplySpec): EquipmentSupplyReview
+```
+
+Topics: equipment supply, fan circuit, exhaust fan, circuit proxy, equipment connection, power provision, disconnect path, dedicated outlet, receptacle or fan, compare circuits, electrical.supply_path
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, electrical } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    // Compare actual part IDs. A circuit number by itself cannot tell us which load it serves.
+    ctx.report("Fan and candidate connections", electrical.reviewEquipmentSupply(ctx, {
+      sourceId: "lp-1",
+      equipmentId: "ef-1",
+      candidateIds: ["disc-ef-1", "rec-105"],
+    }));
   },
 });
 ```

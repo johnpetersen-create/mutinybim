@@ -91,6 +91,7 @@ import { PLAN_READ_GROUP } from "./showcase-plan-read";
 import { DOOR_CLEARANCE_GROUP } from "./showcase-door-clearance";
 import { EXCLUDE_TAG_AUDIT } from "./showcase-tag-audit";
 import { GATE_COMPARE_GROUP } from "./showcase-gate-compare";
+import { TIMED_VEHICLE_PAIR_GROUP } from "./showcase-timed-vehicle-pair";
 
 export const SEAM_REVIEW_GROUP = "group-a103-seam";
 export const WALL_DEVICE_TRIAL_GROUP = "group-g058-trial";
@@ -194,6 +195,7 @@ export const SHOWCASE_STUDY_GROUPS = [
   VEHICLE_STEER_SHOWCASE.groupId,
   YARD_GROUP,
   CARRY_GROUP,
+  TIMED_VEHICLE_PAIR_GROUP,
   DIGGER_GROUP,
   SERVICE_GROUP,
   LADDER_GROUP,

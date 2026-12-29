@@ -44,6 +44,16 @@ it("passes when every entry matches", () => {
   expect(check()).toMatchObject({ status: 0, stderr: "" });
 });
 
+it("catches an exact workspace peer left behind by a root upgrade even when both manifests match the lockfile", () => {
+  const locked = files["package-lock.json"].packages;
+  for (const cli of [files["packages/cli/package.json"], locked["packages/cli"]]) cli.peerDependencies.jest = "29.7.0";
+  const { status, stderr } = check();
+  expect(status).toBe(1);
+  expect(stderr).toContain("packages/cli/package.json requires peer jest@29.7.0 but the root pins 30.0.0");
+  for (const cli of [files["packages/cli/package.json"], locked["packages/cli"]]) cli.peerDependencies.jest = "30.0.0";
+  expect(check().status).toBe(0);
+});
+
 it("reports a changed, an added and a removed dependency, and CI shows each with the command", () => {
   files["packages/cli/package.json"] = {
     version: "1.0.0", dependencies: { fflate: "0.8.5", added: "1.0.0" }, peerDependencies: { zod: "^4.0.0" },

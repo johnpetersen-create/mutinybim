@@ -61,6 +61,7 @@ import {
   VIEW_GRID_HEADS_FEATURE,
   VIEW_MARKER_LEVEL_FEATURE,
   VIEW_HIDDEN_ELEMENTS_FEATURE,
+  VIEW_HALFTONE_ELEMENTS_FEATURE,
   VIEW_PROFILE_FEATURE,
   PROFILE_BAND_ELEVATION_FEATURE,
   VIEW_PLACEMENTS_FEATURE,
@@ -458,8 +459,11 @@ const viewPropsPatchObject = z
     discipline: disciplineSchema.nullable(),
     hiddenCategories: z.array(z.enum(VIEW_CATEGORIES)).max(VIEW_CATEGORIES.length),
     hiddenElementIds: viewVisibilityFields.hiddenElementIds,
+    /** Elements drawn halftone in this view only; [] clears the list. */
+    halftoneElementIds: viewVisibilityFields.halftoneElementIds,
     /** null: forget where a placed detail came from. */
     detailSource: detailSourceSchema.nullable(),
+    showClearanceOutlines: z.boolean(),
     showClearanceLabels: z.boolean(),
     hideDeviceMarks: z.boolean(),
     /** Grid head jogging and hand-placed heads; `null` returns to automatic jogging. Offsets are paper mm from the grid line. */
@@ -612,6 +616,11 @@ export function documentRestoreRefusal(restored: BimElement, current: BimElement
   }
   if ((restored.kind !== "view" && restored.kind !== "view_template") || restored.deleted) return null;
   const existing = current?.kind === restored.kind && !current.deleted ? current.props : undefined;
+  const greyed = (restored.props as ViewProps | undefined)?.halftoneElementIds;
+  if (greyed?.length && !peersReadStoredFeature(VIEW_HALFTONE_ELEMENTS_FEATURE)) {
+    const previous = (existing as ViewProps | undefined)?.halftoneElementIds;
+    if (canonicalJson(greyed) !== canonicalJson(previous ?? [])) return HALFTONE_IDS_UNREAD;
+  }
   // The stored write also covers duplication and undo. An older peer may
   // keep measured cells in place but cannot receive a new or changed one.
   const bands = (restored.props as ViewProps | undefined)?.profile?.bands;
@@ -1330,7 +1339,7 @@ function replacedScheduleKinds(current: ViewProps | undefined, patch: z.infer<ty
 
 /** Patch fields replace; `discipline: null` clears the discipline (everything prints in ink). `diagramHints` merges into `diagram.hints`. */
 function mergeProps(current: ViewProps | undefined, patch: z.infer<typeof viewPropsPatch>): ViewProps {
-  const { level, markerLevelId, gridHeads, discipline, workingAngleDeg, viewBottomMm, viewTopMm, viewTopRef, viewTemplateId, browserGroup, sortOrder, graphicStyleSetId, categoryOverrides, cropPolygon, hiddenElementIds, detailSource, linkedElementIds, linkedSystemIds, lastReviewedRevision, atmosphere, flythrough, walkGame, diagramHints, hiddenDrafting, hideDrafting, siteImagery, ...rest } = patch;
+  const { level, markerLevelId, gridHeads, discipline, workingAngleDeg, viewBottomMm, viewTopMm, viewTopRef, viewTemplateId, browserGroup, sortOrder, graphicStyleSetId, categoryOverrides, cropPolygon, hiddenElementIds, halftoneElementIds, detailSource, linkedElementIds, linkedSystemIds, lastReviewedRevision, atmosphere, flythrough, walkGame, diagramHints, hiddenDrafting, hideDrafting, siteImagery, ...rest } = patch;
   let merged: ViewProps = { ...current, ...rest };
   if (level !== undefined) {
     const { level: _old, ...without } = merged;
@@ -1423,6 +1432,11 @@ function mergeProps(current: ViewProps | undefined, patch: z.infer<typeof viewPr
     const { hiddenElementIds: _oldHidden, ...withoutHidden } = merged;
     const deduped = [...new Set(hiddenElementIds)];
     merged = deduped.length === 0 ? withoutHidden : { ...withoutHidden, hiddenElementIds: deduped };
+  }
+  if (halftoneElementIds !== undefined) {
+    const { halftoneElementIds: _oldHalftone, ...withoutHalftone } = merged;
+    const deduped = [...new Set(halftoneElementIds)];
+    merged = deduped.length === 0 ? withoutHalftone : { ...withoutHalftone, halftoneElementIds: deduped };
   }
   if (linkedElementIds !== undefined) {
     const { linkedElementIds: _oldLinked, ...withoutLinked } = merged;
@@ -1688,6 +1702,7 @@ function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId:
   if (props.detailSource !== undefined && viewType !== "detail") fail("Only a detail view can record a library detail source.", [viewId]);
   if (props.detailSource !== undefined && !peerReads(DETAIL_SOURCE_FEATURE)) fail("Where a placed detail came from can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
   if (props.hiddenElementIds && props.hiddenElementIds.length > 0 && !peerReads(VIEW_HIDDEN_ELEMENTS_FEATURE)) fail("Hiding individual elements in a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
+  if (props.halftoneElementIds && props.halftoneElementIds.length > 0 && !peerReads(VIEW_HALFTONE_ELEMENTS_FEATURE)) fail(HALFTONE_IDS_UNREAD, [viewId]);
   if (hidesLinkedElements(props.references) && !peerReads(VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE)) fail(LINKED_HIDDEN_ELEMENTS_UNREAD, [viewId]);
   if ((props.viewTopRef !== undefined || props.browserGroup !== undefined || props.sortOrder !== undefined) && !peerReads(VIEW_RANGE_AND_BROWSER_FEATURE)) {
     fail("Level-relative view range and browser view organization can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
@@ -3400,3 +3415,5 @@ function documentIssue(base: ModelState, after: ModelState, touched: readonly El
 function refusal(message: string, ids: readonly ElementId[], code: "invalid_value" | "in_use" = "invalid_value"): ExecuteResult {
   return { ok: false, error: { code, message, elementIds: ids } };
 }
+
+const HALFTONE_IDS_UNREAD = "Greying individual elements in a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.";

@@ -46,7 +46,7 @@ import { parseHostedApprovalDetail, parseHostedApprovalList, parseHostedApproval
 import { ApprovalBook, approvalTitle, needsReviewAccess } from "./assistant-approvals";
 import { approveAuthorize, checkAuthorize, errorRedirect, verifyAccessToken, type AssistantAuthOptions } from "./assistant-auth";
 import { createAssistantTools, type AttachModel, type ModelEndpoint } from "./assistant-tools";
-import type { OAuthProviderConfig, WebConfig } from "./config";
+import { localScriptHost, type OAuthProviderConfig, type WebConfig } from "./config";
 import { DEFAULT_RUNNER_DIR, localScripts, ScriptSandbox, scriptMachineIssue, scriptMachineScripts, scriptsOff, sealedScripts, type HostedScripts } from "./script-sandbox";
 import { isColorScheme, isMainReviewMarker, openDb, type Db, type ModelAccess, type ModelRow, type ShareRole, type UserRow } from "./db";
 import { withoutInternalNotesOnWire } from "./internal-note-wire";
@@ -445,6 +445,8 @@ class Throttle {
 export function createApp(config: WebConfig, options?: AppOptions): App;
 export function createApp<Models extends WebModels>(config: WebConfig, options: AppOptions<Models> & { readonly storage: WebStorageFactory<Models> }): App<Models>;
 export function createApp(config: WebConfig, options: AppOptions<WebModels> = {}): App<WebModels> {
+  // Embedders can supply a WebConfig directly without going through readConfig.
+  if (config.scripts?.mode === "local") config = { ...config, host: localScriptHost(config.host, config.origin) };
   installFirstPartyAddOns();
   const db: Db = options.records !== undefined ? options.records(config) : config.supabase?.secretKey
     ? openSupabaseStore({ url: config.supabase.url, secretKey: config.supabase.secretKey, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) })
@@ -781,7 +783,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     const found = file && reader.reaches(file.model_id) ? await db.accessTo(person.id, file.model_id) : null;
     if (!file || !found) throw new Refusal(404, NO_FILE);
     const manifest = Boolean(fileRoute[2]);
-    if (manifest && (!fileStore.remoteDownloads || file.kind !== "issued_set" || !/\/issues\/[^/]+\/[^/]+\.pdf$/.test(file.storage_key))) {
+    if (manifest && (file.kind !== "issued_set" || !/\/issues\/[^/]+\/[^/]+\.pdf$/.test(file.storage_key))) {
       throw new Refusal(404, NO_FILE);
     }
     const key = manifest ? file.storage_key.replace(/[^/]+$/, "manifest.json") : file.storage_key;
@@ -1833,6 +1835,15 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     // Stored files answer a signed-in browser or an assistant's bearer token.
     if (await serveStoredFile(req, res, pathname, user)) return;
 
+    // A review refresh must never mistake a login redirect or an ordinary
+    // editor page for confirmation of an existing decision.
+    const editorPage = pathname.match(/^\/m\/([a-z0-9-]+)\/?$/);
+    const expectedVersion = editorPage && method === "GET" ? req.headers["x-approval-version"] : undefined;
+    if (expectedVersion !== undefined) {
+      if (!user) return json(res, 401, { current: false });
+      if (!sameOrigin(req) || !options.approvalProvider || !url.searchParams.get("approval") ||
+        typeof expectedVersion !== "string" || !/^[a-f0-9]{64}$/.test(expectedVersion)) return json(res, 409, { current: false });
+    }
     // Everything below needs a signed-in person.
     if (!user) {
       if (pathname.startsWith("/api/")) return json(res, 401, { error: "You are signed out. Log in again." });
@@ -2558,7 +2569,14 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
               : await options.approvalProvider.read(login.target, id);
             if (!detail) return html(res, 404, messagePage(config, user, "Request unavailable", "This request is unavailable in your current sign-in.", { href: "/approvals", label: "Approvals" }), headers);
             const checked = parseHostedApprovalDetail(detail, id);
+            const { model, review } = checked;
             await login.recheck();
+            if (review && model?.branchId) {
+              if (!submission) return redirect(res, `/m/${encodeURIComponent(model.id)}?branch=${encodeURIComponent(model.branchId)}&view=3d&approval=${id}`);
+              // The result is a receipt. Any further decision starts at a fresh comparison.
+              return html(res, 200, messagePage(config, user, checked.title, checked.outcome ?? checked.summary,
+                { href: "/approvals/" + id, label: "Review in model" }), headers);
+            }
             return html(res, 200, hostedApprovalPage(config, user, checked), headers);
           } catch {
             // A transport failure after a decision does not prove that decision rolled back.
@@ -2978,7 +2996,6 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       return json(res, 405, { error: "Method not allowed." });
     }
 
-    const editorPage = pathname.match(/^\/m\/([a-z0-9-]+)\/?$/);
     if (user && method === "GET" && editorPage?.[1]) {
       const { model, access } = await reachableModel(user, editorPage[1]);
       const branch = url.searchParams.get("branch");
@@ -2987,8 +3004,34 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       if (!editor) return html(res, 503, messagePage(config, user, "The editor is off", "This server was started without the editor."));
       const owner = access === "owner" ? null : ((await db.userById(model.owner_id))?.display_name ?? "its owner");
       const pageAccess = copy ? (copy.canWrite ? (access === "owner" ? "owner" : "edit") : "view") : access;
-      const pageData = JSON.stringify({ modelId: model.id, modelName: model.name, userId: user.id, displayName: user.display_name, uploads: !!uploads, ifc: !!ifc, quoteLabel: config.quote?.label ?? null, access: pageAccess, mergeReviews: access !== "view", owner, colorScheme: user.color_scheme, ...(reviews && { reviewsEnabled: true }) }).replace(/</g, "\\u003c");
-      return html(res, 200, editorHtml(model.name, pageData, user.color_scheme), {}, uploads?.origin);
+      let branchReview;
+      const approvalId = url.searchParams.get("approval");
+      if (approvalId && options.approvalProvider) {
+        const unavailable = () => expectedVersion !== undefined ? json(res, 409, { current: false }) : html(res, 409, messagePage(config, user, "Reopen this review",
+          "Check your access and the latest revisions before deciding.", { href: "/approvals", label: "All approvals" }), { "cache-control": "no-store" });
+        if (!branch || !/^[a-f0-9-]{36}$/i.test(approvalId)) return unavailable();
+        try {
+          const login = await checkpointSession();
+          const detail = parseHostedApprovalDetail(await options.approvalProvider.read(login.target, approvalId), approvalId);
+          const { model: target, review } = detail;
+          if (!review || target?.id !== model.id || target.branchId !== branch) return unavailable();
+          const main = await reviewRevision(user, model.id, null);
+          const working = await reviewRevision(user, model.id, branch);
+          if (main !== review.mainRevision || working !== target.revision) return unavailable();
+          await login.recheck();
+          // Operation IDs, confirmations and opaque choice keys are minted
+          // per read. Compare the ordered, unambiguous choices a person sees.
+          const actions = detail.actions.map(({ key, label, choices }) => ({ key, label, choices: choices?.map(choice => choice.label) }));
+          const version = digest(JSON.stringify([login.target, detail.id, target, review, actions]));
+          if (expectedVersion !== undefined) {
+            if (expectedVersion !== version) return unavailable();
+            return json(res, 200, { current: true });
+          }
+          branchReview = { version, id: detail.id, review, model: target, actions: detail.actions };
+        } catch { return unavailable(); }
+      }
+      const pageData = JSON.stringify({ ...(branchReview && { branchReview }), modelId: model.id, modelName: model.name, userId: user.id, displayName: user.display_name, uploads: !!uploads, ifc: !!ifc, quoteLabel: config.quote?.label ?? null, access: pageAccess, mergeReviews: access !== "view", owner, colorScheme: user.color_scheme, ...(reviews && { reviewsEnabled: true }) }).replace(/</g, "\\u003c");
+      return html(res, 200, editorHtml(model.name, pageData, user.color_scheme), branchReview ? { "cache-control": "no-store" } : {}, uploads?.origin);
     }
 
     if (editor && (pathname.startsWith("/dist/") || pathname.startsWith("/assets/") || (pathname.startsWith("/mutinybim/") && !/^\/mutinybim\/[^/]+\/?$/.test(pathname)) || pathname.startsWith("/pdfjs/") || pathname.startsWith("/api/") || /\.(wasm|mjs)$/.test(pathname))) {
@@ -3276,14 +3319,15 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
   ): ReturnType<AttachModel> {
     let entry: LiveModelConnection | null = null;
     const seesPrivateNotes = () => entry?.access === "owner";
+    // A view or edit grant does not include internal notes. Apply the same
+    // rule to a complete welcome before the hub slices it into opaque text.
+    const readable = (data: string) => timedWork("hold back private notes", undefined, () => withoutInternalNotesOnWire(data, seesPrivateNotes()));
     let conn: HubConnection = {
       id: randomUUID(),
+      filterBeforeSplit: readable,
       send(data: string) {
         if (entry?.active === false) return;
-        // Existing view and edit grants do not distinguish internal staff from
-        // outside reviewers. Until a grant explicitly names an internal team,
-        // only the model owner receives private note fields on this transport.
-        endpoint.send(timedWork("hold back private notes", undefined, () => withoutInternalNotesOnWire(data, seesPrivateNotes())));
+        endpoint.send(readable(data));
       },
       waitingBytes: () => endpoint.waitingBytes?.() ?? 0,
       yieldAfterWalkJoin: endpoint.yieldAfterWalkJoin,

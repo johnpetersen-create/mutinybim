@@ -6,7 +6,7 @@
  * our own elements win picks over a receded linked model.
  */
 import * as THREE from "three";
-import { referencePresetDisplay, resolveReferenceDisplay } from "@permitzip/bim-kernel";
+import { referencePresetDisplay, resolveReferenceDisplay, type ReferenceDisplay } from "@permitzip/bim-kernel";
 import { NORMAL_REFERENCE_TONE, PICK_HIGHLIGHT_ID, referenceMayWinPick, referenceTone, sameReferenceTone, setReferencePlanFaces, toneMaterial } from "../src/reference-tone";
 import { ModelViewer3D } from "../src/viewer";
 import { ViewerPalette } from "../src/viewer-colors";
@@ -112,7 +112,10 @@ describe("reference tone from the view's display", () => {
     const t = referenceTone(resolveReferenceDisplay({ visible: true, halftone: true, categories: { IFCDOOR: { visible: false }, IFCWALL: { halftone: false } } }, "3d", "architecture"));
     expect(t.overrides).toEqual([
       { category: "IFCDOOR", visible: false, overlay: "halftone" },
+      { category: "IFCDOORSTANDARDCASE", visible: false, overlay: "halftone" },
       { category: "IFCWALL", visible: true, overlay: "original" },
+      { category: "IFCWALLSTANDARDCASE", visible: true, overlay: "original" },
+      { category: "IFCWALLELEMENTEDCASE", visible: true, overlay: "original" },
     ]);
   });
 
@@ -332,6 +335,16 @@ describe("the viewer applies the tone to the linked model", () => {
     const viewer = viewerWith({ arch: model });
     await viewer.setReferenceTone("arch", referenceTone(resolveReferenceDisplay({ visible: true, halftone: true, categories: { IFCDOOR: { visible: false } } }, "3d", "architecture")));
     expect(calls).toContainEqual(["setVisible", [3, 4], false]);
+  });
+
+  it("Walls hidden switches off standard-case walls too, whatever tone they carry, and leaves curtain walls", async () => {
+    const settings: ReferenceDisplay["categories"][] = [{ IFCWALL: { visible: false } }, { IFCWALL: { visible: false }, IFCWALLSTANDARDCASE: { halftone: false } }];
+    for (const categories of settings) {
+      const { model, calls } = fakeModel({ IFCWALL: [3], IFCWALLSTANDARDCASE: [4, 5], IFCCURTAINWALL: [6] });
+      await viewerWith({ arch: model }).setReferenceTone("arch", referenceTone(resolveReferenceDisplay({ visible: true, halftone: true, categories }, "3d", "architecture")));
+      const off = calls.flatMap((c) => (c[0] === "setVisible" && c[2] === false ? (c[1] as number[]) : []));
+      expect([...off].sort()).toEqual([3, 4, 5]);
+    }
   });
 
   it("an element hidden by GlobalId is switched off; the rest of its category stays", async () => {

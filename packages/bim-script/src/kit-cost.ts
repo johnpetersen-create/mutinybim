@@ -19,7 +19,7 @@ import {
   reopenCurrencyEvidence,
   priceQuantityDeltas,
   priceTakeoff,
-  reconcileCostReports,
+  reconcileCheckedCostReports,
   procurementPlanDigest,
   reviewProcurementLedger,
   reviewProcurementScopeSet,
@@ -94,6 +94,7 @@ import { roofEdgeTakeoff, type RoofEdgeTakeoff } from "@permitzip/bim-pack-archi
 import { schematicProForma, type ProFormaInput, type ProFormaReport } from "@permitzip/bim-pack-development";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { readCatalogMatch, type CatalogComponentReport, type CatalogMatchSpec } from "./kit-catalog-match";
 import { onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf, workingSlice } from "./working";
 import type { ScriptVersionDelta, ScriptVersionElementCounts } from "./slice";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -363,7 +364,8 @@ export interface VersionDelta {
   readonly changedCount: number;
   /**
    * Those elements counted as `added`, `modified` and `removed`, in all and per kind (`byKind`), from the model
-   * diff of the same records. An element edited and then put back as it was counts in `changedCount` only.
+   * diff of the same records. An element edited and then put back as it was, and the record an IFC import leaves,
+   * count in `changedCount` only.
    */
   readonly elements: ScriptVersionElementCounts;
   /** One line per measure and group: `measure`, `group`, `delta`, `unit`, `label` and the `contributors` behind it. */
@@ -707,6 +709,13 @@ export const cost = {
     });
   },
   /**
+   * Which record of the catalogs you supply was picked for each material in the model's layers, with the record's number,
+   * revision and source kept. It never picks for you and has no prices. Reads only.
+   */
+  catalogMatch(ctx: ScriptContext, spec: CatalogMatchSpec): CatalogComponentReport {
+    return readCatalogMatch(ctx, spec);
+  },
+  /**
    * Whole boards, boxes or rolls for the material layers of walls, slabs and roofs: the net area of each layer, your
    * waste, and the count, rounded up once for the lot. Areas are m². Layers no product covers are in `unordered`.
    * Reads only, no prices. Needs the complete model, so a missing door can't inflate an area.
@@ -1031,8 +1040,12 @@ export const cost = {
   fromPricedTakeoff: pricedTakeoffToCostReport,
   /** Canonical SHA-256 digest for pinning a structured `CostReport`. */
   reportDigest: costReportDigest,
-  /** Reconcile an approved budget against a detailed estimate with exact line/category rollups. */
-  reconcile: reconcileCostReports,
+  /**
+   * Reconcile an approved budget against a detailed estimate with exact line/category rollups. With `checkReport`,
+   * also check each report's own arithmetic (as `cost.checkReport` does, with the same tolerance) and carry the
+   * findings in `reportChecks` beside the standings. The standings are the same either way.
+   */
+  reconcile: reconcileCheckedCostReports,
   /**
    * Check a supplied report's own arithmetic before it is pinned: quantity × unit rate against the amount,
    * units, unmarked negative rows, rows that look like subtotals, and the sheet's printed subtotals. Reports only.

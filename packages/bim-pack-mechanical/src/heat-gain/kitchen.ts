@@ -106,14 +106,16 @@ export interface KitchenHeatRow {
 
 /** A kitchen heat table's rows as read: appliance, hood (null: the row doesn't say) and heat, rows without a number left out. */
 export function kitchenHeatRows(table: LookupTable): KitchenHeatRow[] {
-  const at = (key: string, fallback: number) => {
-    const i = table.columns.findIndex((c) => c.key === key);
-    return i >= 0 ? i : fallback;
-  };
-  const a = at("appliance", 0);
-  const h = at("hooded", 1);
-  const s = at("sensible_btuh", 2);
-  const l = at("latent_btuh", 3);
+  const keys = ["appliance", "hooded", "sensible_btuh", "latent_btuh"];
+  // Legacy tables use four positions. Once the table names any of these
+  // fields, an unrelated column in a vacant position can be a quantity or
+  // mark, so only the named fields can supply values.
+  const legacy = !table.columns.some(c => keys.includes(c.key));
+  const at = (key: string) => table.columns.findIndex((column, index) => legacy ? keys[index] === key : column.key === key);
+  const a = at("appliance");
+  const h = at("hooded");
+  const s = at("sensible_btuh");
+  const l = at("latent_btuh");
   const out: KitchenHeatRow[] = [];
   for (const row of table.rows) {
     const name = row[a];
@@ -158,8 +160,9 @@ export function kitchenHeatOfSpace(elements: Elements, spaceId: ElementId, locat
   }
   const citation = [table.citation.source, table.citation.section, table.citation.edition].filter((p): p is string => typeof p === "string" && p.length > 0).join(", ");
   const rowWords = lines.map((l) => l.row).join("; ");
-  const message = lines.length > 0 ? `Kitchen equipment: ${btuh(sensible)} Btu/h sensible, ${btuh(latent)} latent (firm table '${table.name}', row ${rowWords})` : `Kitchen equipment: no heat added; '${table.name}' has no rows for the appliances here`;
-  return { kind: "heat", spaceId, sensible: qty("thermal_power", sensible, "Btu/h"), latent: qty("thermal_power", latent, "Btu/h"), lines, missing, table: { id: table.id, name: table.name, citation, scope: kitchenHeatTableScope(table, sources) }, message };
+  const scope = kitchenHeatTableScope(table, sources);
+  const message = lines.length > 0 ? `Kitchen equipment: ${btuh(sensible)} Btu/h sensible, ${btuh(latent)} latent (${scope} table '${table.name}', row ${rowWords})` : `Kitchen equipment: no heat added; '${table.name}' has no rows for the appliances here`;
+  return { kind: "heat", spaceId, sensible: qty("thermal_power", sensible, "Btu/h"), latent: qty("thermal_power", latent, "Btu/h"), lines, missing, table: { id: table.id, name: table.name, citation, scope }, message };
 }
 
 export function kitchenHeatTableScope(table: LookupTable, sources: KitchenHeatSources): "project" | "firm" {

@@ -276,10 +276,10 @@ export class InMemoryBranchHost {
           return host.registry.close(source.modelId);
         });
       },
-      land: async ({ target, source, actor, plan, sourceRevision, targetHead, label, recheck }) => {
+      land: async ({ target, source, actor, managerRequired, plan, sourceRevision, targetHead, label, recheck }) => {
         const opened = await hostOf().open(target.modelId);
         if (!opened) return { ok: false, message: `Branch "${target.name}" can't be opened right now. Try again.` };
-        return sequencerLander({ sequencer: opened.sequencer, actor, branchModelId: source.modelId, sourceFork: source, recheck }).land({
+        return sequencerLander({ sequencer: opened.sequencer, actor, managerRequired, branchModelId: source.modelId, sourceFork: source, recheck }).land({
           writes: plan.writes,
           add: plan.addConnections,
           remove: plan.removeConnections,
@@ -305,10 +305,10 @@ export class InMemoryBranchHost {
       line: (id) => hostOf().line(id),
       ...(opts.acts ? { acts: opts.acts } : {}),
       upgradePolicy: async (targetLineageId) => (await hostOf().servedLineage(targetLineageId)).sequencer.upgradePolicy(),
-      lander: async (targetLineageId, actor, fromLineageId) => {
+      lander: async (targetLineageId, actor, fromLineageId, managerRequired) => {
         const host = hostOf();
         const target = await host.servedLineage(targetLineageId);
-        return sequencerLander({ sequencer: target.sequencer, actor, branchModelId: await host.modelIdOf(fromLineageId) });
+        return sequencerLander({ sequencer: target.sequencer, actor, managerRequired, branchModelId: await host.modelIdOf(fromLineageId) });
       },
     });
   }
@@ -637,7 +637,7 @@ export class InMemoryBranchHost {
           sides,
           // In process, the admitted actor is the person and the host reads its records without a token. A merge lands on the target: edit there, never edit here, decides.
           who: (_connectionId, principal, actor) => ({ userId: principal.actorId === "*" && actor ? actor.id : principal.actorId, token: "", canEdit: principal.lineage ? (principal.lineage.rights.get(where().target.lineage.id)?.has("edit") ?? false) : principal.canWrite }),
-          lander: (actor) => sequencerLander({ sequencer: targetSequencer(), actor, branchModelId: modelId }),
+          lander: (actor, managerRequired) => sequencerLander({ sequencer: targetSequencer(), actor, managerRequired, branchModelId: modelId }),
           onAnswered: async (_msg, reply) => {
             if (reply.type === "merge_apply_result" && reply.allLanded) await this.registry.markMerged(modelId);
           },

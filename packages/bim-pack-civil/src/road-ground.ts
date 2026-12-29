@@ -2,7 +2,8 @@
 import { asElementId, isLiveElement, type ElementId, type ModelState, type Vec2, unitSystemOf } from "@permitzip/bim-kernel";
 import { z } from "zod";
 import { offsetPoint, roadStationAt, roadStations, type RoadPath, type RoadStation } from "./road-geometry";
-import { pathOfStrip, roadStrips, stripProblem, stripSection } from "./roads";
+import { pathOfStrip, roadStrips, stripProblem, stripSection } from "./road-strips";
+import { gradingJunctionReads, stripCuts } from "./road-junction-solve";
 import { civilStationText } from "./stationing";
 import { decodeGradingRecord, GRADING_SURFACE_KIND, gradingSurfaceQuery, type TinFace } from "./surfaces";
 
@@ -56,6 +57,8 @@ export interface GradedRoad {
   readonly road: RoadPath;
   readonly everyMm: number;
   readonly sections: readonly GradedSection[];
+  /** A junction ends this road early: its mouth and corners aren't in these sections. */
+  readonly endsAtJunction: boolean;
   /** Elements the answer was read from. */
   readonly reads: readonly ElementId[];
 }
@@ -165,8 +168,17 @@ export function gradeRoad(model: ModelState, ask: RoadGroundAsk): GradedRoad | {
   const toUnderside = ask.at !== "finish";
   const bare = toUnderside ? strips.filter((s) => s.depthMm === undefined) : [];
   if (bare.length > 0) return { refused: `Give ${listed(bare.map((s) => s.name))} a depth, or grade to the finished top.` };
-  const road = pathOfStrip(elements, first);
-  if (!road || "problem" in road) return { refused: `${first.roadName}'s centreline can't be read.` };
+  const whole = pathOfStrip(elements, first);
+  if (!whole || "problem" in whole) return { refused: `${first.roadName}'s centreline can't be read.` };
+  // A junction takes a side road's lanes over the last stretch. The through road's ground is there, so it isn't counted again.
+  let fromMm = whole.fromMm, toMm = whole.toMm;
+  for (const cut of strips.filter((s) => s.innerMm === 0).flatMap((s) => stripCuts(elements, s))) {
+    if (cut.toMm >= whole.toMm - 1) toMm = Math.min(toMm, cut.fromMm);
+    if (cut.fromMm <= whole.fromMm + 1) fromMm = Math.max(fromMm, cut.toMm);
+  }
+  const endsAtJunction = fromMm > whole.fromMm || toMm < whole.toMm;
+  const road = endsAtJunction ? pathOfStrip(elements, { alignmentId: first.alignmentId, fromStationMm: fromMm, toStationMm: toMm }) : whole;
+  if (!road || "problem" in road) return { refused: `${first.roadName} has nothing left to grade outside its junctions.` };
 
   // Right to left, each strip's two edges at the height the ground is graded to.
   const across = strips.map((s) => {
@@ -214,8 +226,8 @@ export function gradeRoad(model: ModelState, ask: RoadGroundAsk): GradedRoad | {
   });
   const level = road.path.levelId;
   return {
-    roadId: ask.roadId, name: first.roadName, alignmentId: first.alignmentId, road, everyMm, sections,
-    reads: [asElementId(first.alignmentId), ...(level ? [level] : []), ...strips.map((s) => asElementId(s.id)), asElementId(ask.groundId)],
+    roadId: ask.roadId, name: first.roadName, alignmentId: first.alignmentId, road, everyMm, sections, endsAtJunction,
+    reads: [...new Set([asElementId(first.alignmentId), ...(level ? [level] : []), ...strips.map((s) => asElementId(s.id)), asElementId(ask.groundId), ...gradingJunctionReads(elements, ask.roadId)])],
   };
 }
 

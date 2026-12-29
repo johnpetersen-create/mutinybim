@@ -1,4 +1,5 @@
-import { linkedGlobalIdSchema, MAX_REFERENCE_HIDDEN_ELEMENTS } from '@permitzip/bim-kernel'
+import { classesCoveredBy, linkedCategoryOf, linkedGlobalIdSchema, MAX_REFERENCE_HIDDEN_ELEMENTS } from '@permitzip/bim-kernel'
+import { linkedCategoryNoun } from './linked-category-names'
 import type { LinkedDisplay } from './use-linked-display'
 
 /**
@@ -6,7 +7,8 @@ import type { LinkedDisplay } from './use-linked-display'
  * architect's IFC): the view hides that one element by its IFC GlobalId, and
  * the rest of its category still draws (an old rooftop unit proxy goes; the
  * trees, trim and gutters modelled as proxies stay). Hide category hides its
- * IFC class for that link, as the linked model panel does. Both save through
+ * whole category for that link, as the linked model panel does: every wall,
+ * however the file writes it, and the menu says so first. Both save through
  * the view's linked model display, so drawings and prints follow. Pure, so the
  * menu is tested without a canvas.
  */
@@ -36,6 +38,9 @@ export function linkedPickVisibility(
   const id = pick.referenceId
   const globalId = linkedGlobalIdSchema.safeParse(pick.globalId).success ? pick.globalId : null
   const ifcClass = pick.properties?.ifcClass?.toUpperCase() ?? null
+  const category = ifcClass ? linkedCategoryOf(ifcClass) : null
+  // The category covers other classes: say that they go too, whichever of them was picked.
+  const categoryLabel = category && classesCoveredBy(category).length > 0 ? `${category}: all ${linkedCategoryNoun(category)}` : category
   const entry = id ? display.entry(id) : null
   const already = entry && globalId ? entry.resolved.hiddenElements.includes(globalId) : false
   const elementBlocked = !id || !pick.properties ? NOT_READ
@@ -44,7 +49,7 @@ export function linkedPickVisibility(
     : entry && entry.resolved.hiddenElements.length >= MAX_REFERENCE_HIDDEN_ELEMENTS
       ? `This view already hides ${MAX_REFERENCE_HIDDEN_ELEMENTS} elements of this linked model. Show some before hiding more.`
       : null
-  const categoryBlocked = !id || !ifcClass ? NOT_READ : entry?.resolved.categories[ifcClass]?.visible === false ? `${ifcClass} is already hidden in ${display.targetLabel}.` : null
+  const categoryBlocked = !id || !ifcClass ? NOT_READ : entry?.resolved.categories[ifcClass]?.visible === false ? `${category} is already hidden in ${display.targetLabel}.` : null
   return {
     hideElement: {
       label: 'Hide in this view',
@@ -59,15 +64,15 @@ export function linkedPickVisibility(
       },
     },
     hideCategory: {
-      label: ifcClass ? `Hide category (${ifcClass}) in this view` : 'Hide category in this view',
+      label: categoryLabel ? `Hide category (${categoryLabel}) in this view` : 'Hide category in this view',
       blocked: categoryBlocked,
       run: () => {
-        if (!id || !ifcClass || categoryBlocked) return
-        const result = display.setCategory(id, pick.referenceLabel, ifcClass, { ...(entry?.stored?.categories?.[ifcClass] ?? {}), visible: false })
+        if (!id || !category || categoryBlocked) return
+        const result = display.setCategory(id, pick.referenceLabel, category, { ...(entry?.stored?.categories?.[category] ?? {}), visible: false })
         if (result === 'refused') return
         clearSelection()
         if (result === 'local') return
-        notify(`Hidden ${ifcClass} of ${pick.referenceLabel} in ${display.targetLabel}.`)
+        notify(`Hidden ${category} of ${pick.referenceLabel} in ${display.targetLabel}.`)
       },
     },
   }

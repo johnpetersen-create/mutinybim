@@ -9,6 +9,7 @@ import { demoPointCloudLinks, localPointClouds, type LocalPointCloudLink } from 
 import { MemoryScriptLibrary } from "./library";
 import { createDefaultThermalAnalysisRunner, resolveThermalWorkerEnv, type EnergyPlusAnalysisHandlerConfig } from "../scripts/analysis-runner";
 import { MemoryScriptPreviewStore } from "../scripts/previews";
+import type { LocalMeshFiles } from "./mesh-files";
 import { localExportProjectId, localScriptFileExporter } from "./export-files";
 import type { PresentationRenderer } from "../render/job";
 import { renderViewsApart } from "../render/views";
@@ -49,6 +50,7 @@ export interface LocalHostOptions {
   readonly includePrivateNotes?: boolean;
   /** Optional directory where local script exports (`ctx.export` / `documents.exportModel`) are written. Defaults to `<tmpdir>/mutinybim-exports`. */
   readonly exportsDir?: string;
+  readonly meshFiles?: LocalMeshFiles;
   /** Who makes presentation renders (a render machine's client, `--render-url`); absent: a render job on this computer. */
   readonly renderer?: PresentationRenderer;
   /** Optional hosted branch actions override (default: `sessionBranchActions` backed by an in-memory per-session branch bookmark map). */
@@ -102,8 +104,9 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
     unwatchServer?.();
     unwatchServer = undefined;
     ownedRunner?.dispose();
+    options.meshFiles?.dispose();
   };
-  if (ownedRunner) unwatchServer = options.server.onClose?.(dispose);
+  if (ownedRunner || options.meshFiles) unwatchServer = options.server.onClose?.(dispose);
   const scriptsOff = options.scripts === false;
   const allowPrivateNotes = options.includePrivateNotes === true;
   const runnerHost: ScriptRunnerHost = {
@@ -137,7 +140,7 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
       ...(context?.onNote ? { onNote: context.onNote } : {}),
       ...(context?.signal ? { signal: context.signal } : {}),
     }),
-    exportFiles: localScriptFileExporter(options.exportsDir, undefined, options.renderer),
+    exportFiles: localScriptFileExporter(options.exportsDir, undefined, options.renderer, options.meshFiles?.load),
     exportProjectId: localExportProjectId,
     runAnalyses:
       options.runAnalyses ??

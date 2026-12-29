@@ -4,6 +4,7 @@ import { PARTS_SAVED_SLIDER_FEATURE, savedSliderStatus, sliderPlacementAt, strai
 import { discardBranchChanges, type BranchBase } from "./discard-branch-changes";
 import { packParameterByKey } from "./fields/pack-parameters";
 import { canonicalJson } from "./canonical";
+import { IFC_IMPORT_KIND, importIdPrefix } from "./import/import-record";
 import { IFC_SET_KIND, sharedKeptSetIds } from "./import/kept-sets";
 import { fileRecordsStillNamed } from "./part-model/brought-files";
 import { MESH_FILE_KIND, meshFileIdsOf, type StoredFileInfo } from "./part-model/mesh-file";
@@ -1095,6 +1096,20 @@ function refuseNamedMeshFiles(model: ModelState, removed: ReadonlySet<ElementId>
   refuse("has_dependents", `Nothing deleted: ${plural(naming.length, "part type")} (${names.join(", ")}${naming.length > 5 ? ", …" : ""}) still ${naming.length === 1 ? "takes its" : "take their"} shape from ${files.length === 1 ? "this mesh file" : "these mesh files"}. Delete ${naming.length === 1 ? "that type" : "those types"} first; once none names it, a mesh file may go.`, [...naming.map((el) => el.id), ...files]);
 }
 
+/**
+ * The record of an IFC import (`ifc_import`) goes only once nothing that import made stays: it is what knows which
+ * file, and which place, those came from.
+ */
+function refuseNamedImports(model: ModelState, removed: ReadonlySet<ElementId>): void {
+  const records = [...removed].filter((id) => String(model.elements[id]?.kind) === IFC_IMPORT_KIND);
+  if (records.length === 0) return;
+  // One whose id doesn't say which import it is of holds nothing back.
+  const going = new Set<string | null>(records.flatMap((id) => importIdPrefix(id) ?? []));
+  const left = elementValues(model.elements).filter((el) => !removed.has(el.id) && !("deleted" in el && el.deleted) && String(el.kind) !== IFC_IMPORT_KIND && going.has(importIdPrefix(el.id)));
+  if (left.length === 0) return;
+  refuse("has_dependents", `Nothing deleted: ${plural(left.length, "record")} of this IFC import ${left.length === 1 ? "is" : "are"} still in the model, and this one says which file ${left.length === 1 ? "it" : "they"} came from. Delete ${left.length === 1 ? "that" : "those"} first; then it may go.`, [...left.slice(0, 50).map((el) => el.id), ...records]);
+}
+
 function deleteElements(model: ModelState, command: Extract<PartCommand, { type: "delete_elements" }>): ExecuteResult {
   const reader = new TrackedReader(model);
   const ids = uniqueIds(command.ids, "delete");
@@ -1111,6 +1126,7 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
   refuseLostMarkerLevel(model, plan.removed);
   refuseNamedKeptSets(model, plan.removed);
   refuseNamedMeshFiles(model, plan.removed);
+  refuseNamedImports(model, plan.removed);
   let runPlan = planRunDelete(reader, plan.removed);
   const servicePlan = planServiceDelete(reader, plan.removed);
   const cutsOutside = [
@@ -1215,15 +1231,17 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
   }
   // A view that stays no longer hides a deleted element, so a new element given the same id is drawn there.
   const viewsUnhidden: ElementId[] = [];
+  // The same for a view that greys it by id (`halftoneElementIds`).
+  const removedFrom = (ids: readonly string[] | undefined) => ids?.some((id) => plan.removed.has(id as ElementId)) === true;
   for (const view of elementsOfKind(model.elements, "view")) {
-    const hidden = view.props?.hiddenElementIds;
-    if (plan.removed.has(view.id) || !hidden?.some((id) => plan.removed.has(id as ElementId))) continue;
+    if (plan.removed.has(view.id) || (!removedFrom(view.props?.hiddenElementIds) && !removedFrom(view.props?.halftoneElementIds))) continue;
     const current = working[view.id];
     if (current?.kind !== "view") continue;
     reader.get(view.id);
-    const { hiddenElementIds: _old, ...props } = current.props ?? {};
-    const kept = hidden.filter((id) => !plan.removed.has(id as ElementId));
-    working[view.id] = { ...current, props: kept.length === 0 ? props : { ...props, hiddenElementIds: kept } };
+    const { hiddenElementIds: hidden, halftoneElementIds: greyed, ...props } = current.props ?? {};
+    const keptHidden = (hidden ?? []).filter((id) => !plan.removed.has(id as ElementId));
+    const keptGreyed = (greyed ?? []).filter((id) => !plan.removed.has(id as ElementId));
+    working[view.id] = { ...current, props: { ...props, ...(keptHidden.length > 0 ? { hiddenElementIds: keptHidden } : {}), ...(keptGreyed.length > 0 ? { halftoneElementIds: keptGreyed } : {}) } };
     viewsUnhidden.push(view.id);
   }
   // Runs: cut links to what stays; cascade caps the run ends it leaves open. Trunks stay whole when a branch goes.

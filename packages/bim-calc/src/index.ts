@@ -8,6 +8,7 @@ export * from "./loads/required-fixtures";
 export * from "./part-inventory";
 export { fixtureSymbolsFromLinework, type FixtureSymbol } from "./fixture-symbols";
 export * from "./registry";
+export * from "./reference-cases";
 export * from "./packs/nec/pack";
 export * from "./packs/structural/editions";
 export * from "./packs/nec/sizes";

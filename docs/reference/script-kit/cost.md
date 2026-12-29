@@ -24,6 +24,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.priceDelta`](#costpricedelta): Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory.
 - [`cost.caseworkRuns`](#costcaseworkruns): Total length of casework (cabinet) runs, in mm: pieces that stand end to end on one line with the same depth, height and base become one run, with their element ids in order.
 - [`cost.layerTakeoff`](#costlayertakeoff): Measure each material layer of the walls, slabs and roofs: areaM2 and volumes in m³ by material, layer function, thickness and element kind, with the source elementIds.
+- [`cost.catalogMatch`](#costcatalogmatch): Match the materials in the model's walls, slabs and roofs, and any other component ids you give (such as a paint recipe's products), to records of product catalogs you supply.
 - [`cost.layerPackages`](#costlayerpackages): Count the whole boards, boxes or rolls the material layers of walls, slabs and roofs take: gypsum board, sheathing, insulation board, or floor tile where the tile is a layer of the slab.
 - [`cost.tileLayout`](#costtilelayout): Lay a tile pattern over one slab, room or floor finish and count it: whole tiles, cut tiles by size, the smallest cut, and the tiles and boxes to order.
 - [`cost.versionDelta`](#costversiondelta): The quantity change between two saved versions of this model (what changed between issue 1 and issue 2 of a set).
@@ -978,6 +979,76 @@ export default defineScript({
     ctx.report("No layers named", problems.notMeasured);
     ctx.label("Measure the material layers of a small room");
     ctx.note({ publicNote: "Net quantities with no waste. These lines overlap the ordinary takeoff, so do not add the two." });
+  },
+});
+```
+
+</details>
+
+## cost.catalogMatch
+
+Match the materials in the model's walls, slabs and roofs, and any other component ids you give (such as a paint recipe's products), to records of product catalogs you supply. Each catalog has an id, a revision, its source and records; each record has its product number and fits, the ids it can be. A person picks: give picks with the component, catalog, record and the revision it was picked from. Status: chosen, revision_changed (the catalog has moved on since), doesnt_fit (the record doesn't list that component), not_found (that catalog or record wasn't given), to_choose (nothing picked; candidates lists what fits, even when it is only one) or missing (nothing fits). record.citation has the catalog's id, revision, digest and record number, in the form cost.reviewProcurement takes as a source. Nothing is downloaded, priced or checked with a supplier. For whole boards and boxes use cost.layerPackages. For a live sheet: documents.placeCalcBlock(ctx, sheet, "architecture.catalog_match", at, { subjectId: wallId, options: { catalog: "list | 2026-A | from the supplier", records: "GB-16 | Board 16 mm | architecture.gypsum_partition", picks: "architecture.gypsum_partition = GB-16", pickedFrom: "2026-A" } }). Set reads: { all: true }. Edits nothing.
+
+```ts
+catalogMatch(ctx: ScriptContext, spec: CatalogMatchSpec): CatalogComponentReport
+```
+
+Topics: product catalog, material catalog, map materials to products, product number, SKU, manufacturer product, which product, catalog revision, submittal product, missing product, ambiguous product, A-1152
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- catalog-match
+ * Matches a sample wall's materials to a product list. The list and its numbers are made up. Use the one your supplier gave you.
+ */
+import { building, cost, defineScript, documents, rendering, units, type CatalogPick, type ProductCatalog } from "@permitzip/bim-script";
+
+const BOARD = "architecture.gypsum_partition";
+const WOOL = "project.sample_catalog_wool";
+const LIST: ProductCatalog = {
+  id: "sample-list", revision: "2026-A", source: "a made-up list for this example",
+  records: [
+    { id: "GB-16", name: "Sample board 16 mm", fits: [BOARD] },
+    { id: "GB-16X", name: "Sample board 16 mm, dense", fits: [BOARD] },
+  ],
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "A-1153", maxLength: 20 } },
+  run(ctx, params) {
+    const { mm, m } = units;
+    ctx.note({ publicNote: "Build a sample wall and match its materials to a made-up product list." });
+    rendering.defineMaterial(ctx, { id: WOOL, name: "Sample catalog wool", category: "insulation", color: "#d8cfae" });
+    rendering.defineLayerSet(ctx, {
+      id: "project.sample_catalog_wall", name: "Sample catalog wall",
+      layers: [{ material: BOARD, thickness: mm(16), function: "finish" }, { material: WOOL, thickness: mm(100), function: "insulation" }, { material: BOARD, thickness: mm(16), function: "finish" }],
+    });
+    const level = building.level(ctx, { name: "Catalog sample level", elevation: m(130) });
+    const wall = building.wall(ctx, { level, from: { x: m(0), y: m(0) }, to: { x: m(5), y: m(0) }, thickness: mm(132), height: m(3), values: { "material.layer_set": "project.sample_catalog_wall" } });
+
+    const tell = (title: string, catalog: ProductCatalog, picks: readonly CatalogPick[]) => {
+      const read = cost.catalogMatch(ctx, { elementIds: [wall], catalogs: [catalog], picks });
+      ctx.report(title, read.matches.map((x) => ({ material: x.name, areaM2: x.areaM2, status: x.status, record: x.record?.citation.sourceLine ?? null, candidates: x.candidates.map((c) => c.record) })));
+    };
+    tell("Nothing picked", LIST, []);
+    const pick: CatalogPick = { component: BOARD, catalog: LIST.id, record: "GB-16", revision: LIST.revision };
+    tell("Board picked", LIST, [pick]);
+    // The supplier sends a new list. The old pick is kept, and marked for another look.
+    tell("Against a newer list", { ...LIST, revision: "2026-B" }, [pick]);
+
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "PRODUCTS FROM A CATALOG" });
+    documents.placeCalcBlock(ctx, sheet, "architecture.catalog_match", { x: mm(20), y: mm(20) }, {
+      subjectId: wall, title: "SAMPLE WALL: PRODUCTS",
+      options: {
+        catalog: [LIST.id, LIST.revision, LIST.source].join(" | "), records: LIST.records.map((r) => [r.id, r.name, r.fits.join(", ")].join(" | ")).join("; "),
+        picks: `${BOARD} = GB-16`, pickedFrom: LIST.revision,
+      },
+    });
+    ctx.label("Match a wall to a product list");
   },
 });
 ```
@@ -2237,13 +2308,13 @@ export default defineScript({
 
 ## cost.reconcile
 
-Compare exact approved budget and detailed estimate snapshots with the same scope and currency. Report missing lines, explicit rounding tolerance, material differences and exact source rows (plus optional verified document evidence anchors). No edits or rates.
+Compare exact approved budget and detailed estimate snapshots with the same scope and currency. Report missing lines, explicit rounding tolerance, material differences and exact source rows (plus optional verified document evidence anchors). With checkReport: true (or { budgetSubtotals, estimateSubtotals }), also check each report's own arithmetic as cost.checkReport does, with the same tolerance, and return it in reportChecks beside the standings; the standings are the same either way. No edits or rates.
 
 ```ts
-reconcile(budget: PinnedCostReport, estimate: PinnedCostReport, options: { readonly roundingTolerance: MoneyAmount }): CostReconciliation
+reconcile(budget: PinnedCostReport, estimate: PinnedCostReport, options: CostReconcileOptions): CostReconciliation | CheckedCostReconciliation
 ```
 
-Topics: budget, estimate, cost reconciliation, rollup, rounding, pin
+Topics: budget, estimate, cost reconciliation, rollup, rounding, pin, check estimate, arithmetic, checkReport, printed subtotal
 
 <details><summary>Example script</summary>
 
@@ -2285,7 +2356,7 @@ export default defineScript({
 
 ## cost.checkReport
 
-Check a supplied budget or estimate's own arithmetic before it is pinned. Lines may carry optional quantity, unit (a bim-units code) and unitRate, and deduction: true. Findings cite each source row: amount_mismatch (quantity × rate against the amount, beyond the tolerance), unit_missing, negative_not_deduction, possible_subtotal (a warning naming the rows it equals) and subtotal_mismatch (printed subtotals passed apart from the lines). Never changes, approves or fixes the report; cost.reconcile is unchanged.
+Check a supplied budget or estimate's own arithmetic before it is pinned. Lines may carry optional quantity, unit (a bim-units code) and unitRate, and deduction: true. Findings cite each source row: amount_mismatch (quantity × rate against the amount, beyond the tolerance), unit_missing, negative_not_deduction, possible_subtotal (a warning naming the rows it equals) and subtotal_mismatch (printed subtotals passed apart from the lines). Never changes, approves or fixes the report. To carry the same findings in a reconciliation, pass checkReport to cost.reconcile.
 
 ```ts
 checkReport(report: CostReport, options: { readonly roundingTolerance: MoneyAmount; readonly subtotals?: readonly PrintedCostSubtotal[] }): CostReportCheck

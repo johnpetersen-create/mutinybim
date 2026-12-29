@@ -10,9 +10,9 @@
  * its own `privateNotes`. `"*"` is the explicit single-organization host
  * override and keeps everything.
  */
-import { elementValues } from "../store";
+import { draftElements, elementValues, freezeElements, isFrozenElements, recordsOfKinds } from "../store";
 import { asRevision, DEFAULT_BRANCH_APPROVALS, type BimElement, type ModelState } from "../types";
-import { filterPrivateNotesFor, type PartyPrivateNote } from "./record-bedrock";
+import { filterPrivateNotesFor, KNOWN_RECORD_KINDS, type PartyPrivateNote } from "./record-bedrock";
 
 /** Who will read the projected model. Omit (or pass null) for an outside audience. */
 export interface AudienceReader {
@@ -44,6 +44,16 @@ function noteCount(el: BimElement): number {
  */
 export function projectModelForAudience(model: ModelState, reader: AudienceReader = {}): ModelState {
   if (reader.readerPartyId?.trim() === "*") return model;
+  // Only committed stores have an immutable kind index. Read the governed
+  // records (including tombstones) and share unchanged chunks across readers.
+  if (isFrozenElements(model.elements)) {
+    let draft: ReturnType<typeof draftElements> | undefined;
+    for (const element of recordsOfKinds(model.elements, KNOWN_RECORD_KINDS)) {
+      const shared = filterPrivateNotesFor(element, reader.readerPartyId);
+      if (shared !== element) (draft ??= draftElements(model.elements))[element.id] = shared;
+    }
+    return draft ? { ...model, elements: freezeElements(draft) } : model;
+  }
   let replacements: Record<string, BimElement> | undefined;
   for (const element of elementValues(model.elements)) {
     const shared = filterPrivateNotesFor(element, reader.readerPartyId);
@@ -56,7 +66,10 @@ export function projectModelForAudience(model: ModelState, reader: AudienceReade
 export function audienceWithheld(model: ModelState, reader: AudienceReader = {}): AudienceWithheld {
   let records = 0;
   let notes = 0;
-  for (const element of elementValues(model.elements)) {
+  const recordsToCheck = isFrozenElements(model.elements)
+    ? recordsOfKinds(model.elements, KNOWN_RECORD_KINDS)
+    : elementValues(model.elements);
+  for (const element of recordsToCheck) {
     const shared = filterPrivateNotesFor(element, reader.readerPartyId);
     if (shared === element) continue;
     const removed = noteCount(element) - noteCount(shared);
@@ -83,6 +96,14 @@ export function independentFork(source: ModelState, modelId: string): ModelState
   return { modelId, revision: asRevision(0), elements, connections: source.connections, settings };
 }
 
+// A comparison names a changed field in "key", a merge conflict in "path".
+// The values on either side need the same protection as the note itself.
+function namesPrivateNote(field: unknown): boolean {
+  return typeof field === "string" && field.split(/[.[\]]/).some(part => part === "privateNote" || part === "privateNotes");
+}
+
+const NOTE_SIDES = new Set(["base", "ours", "theirs", "before", "after"]);
+
 /**
  * A `JSON.stringify`/`JSON.parse` replacer for data already serialized away
  * from `ModelState` (wire frames, changesets, history rows). Same rule as
@@ -93,6 +114,10 @@ export function privateNoteFieldReplacer(reader: AudienceReader = {}): (key: str
   return (key, value) => {
     if (party === "*") return value;
     if (key === "privateNote") return undefined;
+    if (value && typeof value === "object" &&
+        (("key" in value && namesPrivateNote(value.key)) || ("path" in value && namesPrivateNote(value.path)))) {
+      return Object.fromEntries(Object.entries(value).filter(([name]) => !NOTE_SIDES.has(name)));
+    }
     if (key !== "privateNotes" || !Array.isArray(value)) return value;
     if (!party) return undefined;
     const kept = (value as readonly PartyPrivateNote[]).filter((n) => n && typeof n.partyId === "string" && n.partyId === party);

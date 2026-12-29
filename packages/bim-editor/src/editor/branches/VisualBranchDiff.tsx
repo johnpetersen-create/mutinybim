@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
   asRevision,
@@ -61,7 +61,23 @@ const SIDES = [
   { side: 'after', label: 'Target' },
 ] as const
 
+/** An admitted host may open the normal comparison at a fixed review scope.
+ * This is display context only. The host rechecks every decision on submit. */
+export interface BranchReview {
+  readonly branchId: string
+  readonly mainRevision: number
+  readonly copyRevision: number
+  readonly title: string
+  readonly context: string
+  readonly reason: string
+  readonly sheetId?: string
+  readonly items: readonly { id: string; title: string; group: string; state?: string; reason?: string }[]
+  readonly controls: ReactNode
+}
+
 export interface VisualBranchDiffProps {
+  readonly waitingForSave?: boolean
+  readonly review?: BranchReview
   readonly channel: BranchChannel | null
   readonly connected: boolean
   readonly model: ModelState | null
@@ -88,6 +104,7 @@ export interface VisualBranchDiffProps {
 
 export function VisualBranchDiff(props: VisualBranchDiffProps) {
   const { pinned, connected, channel, model, currentBranch, branches } = props
+  if (props.open && props.review && pinned) return <p role="status">Close the pull request before opening this review.</p>
   if (!pinned || !props.open) return <Comparison {...props} />
   if (!connected || !onComparedSource(pinned, model, currentBranch, branches, channel)) {
     return (
@@ -104,6 +121,8 @@ export function VisualBranchDiff(props: VisualBranchDiffProps) {
 const RECORDS_PER_PAGE = 100
 
 function Comparison({
+  review,
+  waitingForSave,
   channel,
   connected,
   model,
@@ -123,6 +142,10 @@ function Comparison({
   onComment,
 }: VisualBranchDiffProps) {
   const allTargets = useMemo<readonly { readonly value: string; readonly target: CompareTarget }[]>(() => {
+    if (review) return currentBranch?.branchId === review.branchId ? [
+      { value: MAIN_VALUE, target: { kind: 'main', label: 'Main' } },
+      { value: review.branchId, target: { kind: 'branch', branchId: review.branchId, label: currentBranch.name } },
+    ] : []
     const list: { value: string; target: CompareTarget }[] = [{ value: MAIN_VALUE, target: { kind: 'main', label: 'Main' } }]
     const openBranches = branches.filter((b) => b.state === 'open')
     // Put branches with actual edits (headRevision > baseRevision) first so opening Compare shows a real diff immediately.
@@ -138,7 +161,7 @@ function Comparison({
       list.push({ value: b.branchId, target: { kind: 'branch', branchId: b.branchId, label: b.name } })
     }
     return list
-  }, [branches])
+  }, [branches, review, currentBranch])
 
   const defaultBaseValue = MAIN_VALUE
   const defaultCompareValue = useMemo(() => {
@@ -177,8 +200,11 @@ function Comparison({
     [allTargets, activeBase],
   )
   const [side, setSide] = useState<(typeof SIDES)[number]['side']>('both')
-  const [sheetMode, setSheetMode] = useState<SheetDiffMode>('overlay')
-  const [isolate, setIsolate] = useState(true)
+  const [sheetMode, setSheetMode] = useState<SheetDiffMode>(review ? 'side-by-side' : 'overlay')
+  // A selected row can temporarily need one revision. A different sheet
+  // should use the reviewer's chosen comparison, not the last row's side.
+  const [rowMode, setRowMode] = useState<SheetDiffMode | null>(null)
+  const [isolate, setIsolate] = useState(!review)
   const [nonce, setNonce] = useState(0)
   const [liveLoad, setLoad] = useState<CompareLoadState>({ status: 'idle' })
   const [saved, setSaved] = useState<{ channel: BranchChannel; nonce: number; result: CompareLoadState } | null>(null)
@@ -253,9 +279,17 @@ function Comparison({
     const fromMsg = toEndpoint(activeBase.target)
     const toMsg = isCurrentSession(activeOption.target) ? ('head' as const) : toEndpoint(activeOption.target)
 
-    ask(channel, { type: 'changed_between', from: fromMsg, to: toMsg }, 'changed_between_result')
+    // In a review, compare only the requested records against Main. Retain
+    // the surrounding working copy as context, even on a very large branch.
+    const read = review
+      ? Promise.resolve({ ids: [...new Set(review.items.map(item => item.id))] })
+      : ask(channel, { type: 'changed_between', from: fromMsg, to: toMsg }, 'changed_between_result')
+    read
       .then(async (changed) => {
         if (!live) return
+        if (review && (!changed.ids.length || changed.ids.length > STATE_AT_MAX_IDS || model.revision !== review.copyRevision)) {
+          throw new Error('The working copy no longer matches this review. Reopen the request from Approvals.')
+        }
         const ids = changed.ids.slice(0, STATE_AT_MAX_IDS)
         const truncated = changed.ids.length > STATE_AT_MAX_IDS
         if (ids.length === 0) {
@@ -298,6 +332,10 @@ function Comparison({
         const [leftSnap, rightSnap] = await Promise.all([readSide(activeBase.target), readSide(activeOption.target)])
         if (!live) return
         const diff = compareModelSnapshots(leftSnap.elements, rightSnap.elements, ids)
+        if (review && (leftSnap.revision !== review.mainRevision || rightSnap.revision !== review.copyRevision ||
+            diff.changedIds.length !== ids.length)) {
+          throw new Error('These changes no longer match the review. Reopen it from Approvals to check the latest revisions.')
+        }
         setLoad({
           status: 'ready',
           targetRevision: rightSnap.revision,
@@ -314,7 +352,7 @@ function Comparison({
     return () => {
       live = false
     }
-  }, [open, connected, channel, model, activeBase, activeOption, currentBranch, nonce, options, pinned])
+  }, [open, connected, channel, model, activeBase, activeOption, currentBranch, nonce, options, pinned, review])
 
   // For multi-batch reviews, list the union immediately. Projecting thousands of
   // changes onto every viewport can otherwise block even opening the sheet list.
@@ -339,6 +377,24 @@ function Comparison({
       impactedSheets: pinned ? comparisonSheets(before, after, impacted) : impacted,
     }
   }, [open, model, load, pinned, currentBranch, onDemand])
+
+  const opened = useRef<BranchReview | null>(null)
+  useEffect(() => {
+    if (!review || opened.current === review || load.status !== 'ready') return
+    // Small screens start with the request. Opening a drawing uses the full width.
+    if (window.matchMedia('(max-width: 767px)').matches) {
+      opened.current = review
+      return
+    }
+    const sheet = impactedSheets.find(s => s.sheetId === review.sheetId) ?? impactedSheets.find(s => s.highlights.length)
+    if (sheet) {
+      setActiveSheetId(sheet.sheetId)
+      setFocusRequest(null)
+    } else if (viewer) {
+      void viewer.frameElements(load.diff.changedIds, true)
+    } else return
+    opened.current = review
+  }, [review, load, impactedSheets, viewer])
 
   const activeSheet = useMemo(() => {
     const sheet = activeSheetId ? impactedSheets.find(s => s.sheetId === activeSheetId) : null
@@ -413,18 +469,25 @@ function Comparison({
   const pages = pinned ? Math.ceil(allRows.length / RECORDS_PER_PAGE) : 1
   const page = Math.min(recordPage, Math.max(0, pages - 1))
   const visibleRows = pages > 1 ? allRows.slice(page * RECORDS_PER_PAGE, (page + 1) * RECORDS_PER_PAGE) : allRows
+  const Records = review ? 'details' : 'div'
+  const scope = new Map(review?.items.map(item => [item.id, item]))
 
   const currentSheet = activeSheet && afterModel?.elements[activeSheet.sheetId]
+  const focusedItem = review && (scope.get(focusRequest?.elementId ?? '') ??
+    review.items.find(item => item.reason && (!activeSheet || activeSheet.changedElementIds.includes(item.id))) ??
+    review.items.find(item => !activeSheet || activeSheet.changedElementIds.includes(item.id)))
   const sheetOverlay =
     activeSheet && beforeModel && afterModel ? (
       <SheetDiffViewer
+        review={!!review}
         sheet={activeSheet}
         beforeModel={beforeModel}
         afterModel={afterModel}
         baseLabel={baseLabel}
         targetLabel={targetLabel}
-        mode={sheetMode}
+        mode={review && focusRequest && rowMode ? rowMode : sheetMode}
         onModeChange={(m) => {
+          setRowMode(null)
           setSheetMode(m)
           if (m === 'overlay') setSide('both')
           else if (m === 'before') setSide('before')
@@ -432,7 +495,7 @@ function Comparison({
         }}
         focusRequest={focusRequest}
         rightInsetPx={pinned ? 0 : docked ? rightInsetPx : 408}
-        closeLabel={onCompare ? 'Back to changes' : 'Back to model'}
+        closeLabel={review ? 'Back to review' : onCompare ? 'Back to changes' : 'Back to model'}
         onClose={() => {
           setActiveSheetId(null)
           setFocusRequest(null)
@@ -471,7 +534,7 @@ function Comparison({
         {!onCompare && <div className={docked ? 'flex items-center justify-between gap-2 border-b border-border pb-2' : 'flex items-center justify-between gap-2 border-b border-border px-3 py-2'}>
           <div className="flex items-center gap-1.5 text-sm font-medium">
             <GitCompare className="size-4 text-muted-foreground" aria-hidden />
-            <span>{pinned ? 'Pull request comparison' : 'Compare branches'}</span>
+            <span className={review ? 'text-base font-semibold leading-snug [overflow-wrap:anywhere]' : undefined}>{review?.title ?? (pinned ? 'Pull request comparison' : 'Compare branches')}</span>
           </div>
           <Button type="button" size="sm" variant="ghost" onClick={() => onOpenChange(false)} aria-label="Close branch comparison">
             <X className="size-4" />
@@ -516,6 +579,14 @@ function Comparison({
             <p className="text-muted-foreground">No other open working copies to compare yet. Create a branch to compare changes.</p>
           ) : (
             <>
+              {review ? <div className="grid min-w-0 gap-3 py-1 [overflow-wrap:anywhere]">
+                <p className="font-medium text-muted-foreground">{review.context}</p>
+                <p className="text-sm leading-relaxed">{review.reason}</p>
+                <div className="grid gap-1">
+                  <p className="font-medium">Main {review.mainRevision} → {targetLabel} {review.copyRevision}</p>
+                  <p className="text-muted-foreground">Comparing requested changes only. Unchanged context comes from the working copy.</p>
+                </div>
+              </div> : <>
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center gap-1.5">
                   <span className="w-14 shrink-0 text-[11px] text-muted-foreground">Base</span>
@@ -566,6 +637,8 @@ function Comparison({
                 </span>
                 {load.status === 'ready' ? <span>Rev {load.targetRevision}</span> : null}
               </div>
+              </>}
+              {(!review || (!activeSheet && allRows.some(row => row.kind !== 'drawing_item'))) && <>
               <div className="flex flex-wrap items-center justify-between gap-1">
                 <div className="flex items-center gap-1" role="group" aria-label="Comparison outlines">
                   {SIDES.map(({ side: value, label }) => (
@@ -630,6 +703,7 @@ function Comparison({
                 </span>
                 <span className="ml-auto text-[10px]">3D overlays · Click a sheet below for sheet diff</span>
               </div>
+              </>}
             </>
           )}
         </div>
@@ -660,14 +734,14 @@ function Comparison({
               </Empty>
             ) : load.status === 'ready' ? (
               <>
-                <div className="flex flex-wrap items-center gap-1.5" data-testid="visual-branch-diff-counts">
+                {!review && <div className="flex flex-wrap items-center gap-1.5" data-testid="visual-branch-diff-counts">
                   <Badge variant="secondary">+{load.diff.counts.added} added</Badge>
                   <Badge variant="outline">~{load.diff.counts.modified} modified</Badge>
                   <Badge variant="destructive">-{load.diff.counts.removed} removed</Badge>
-                </div>
+                </div>}
 
                 {/* Impacted Sheets — engineering legal documents affected by this diff */}
-                <div className="flex flex-col gap-1.5" data-testid="visual-branch-diff-impacted-sheets">
+                {(!review || (impactedSheets.length > 0 && (!activeSheet || impactedSheets.length > 1))) && <div className="flex flex-col gap-1.5" data-testid="visual-branch-diff-impacted-sheets">
                   <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
                     <span className="inline-flex items-center gap-1">
                       <FileText className="size-3.5" aria-hidden />
@@ -687,6 +761,10 @@ function Comparison({
                     <div className="flex flex-col gap-1">
                       {impactedSheets.map((s) => {
                         const isOpenSheet = activeSheetId === s.sheetId
+                        const affected = review ? s.changedElementIds.map(id => scope.get(id)?.title).filter(Boolean) : []
+                        const description = review
+                          ? affected.length > 1 ? `${affected.length} reviewed changes` : affected[0] ?? 'Related drawing'
+                          : onDemand ? 'Open to compare revisions' : s.reasons[0] ?? (s.changedElementIds.length ? `${s.changedElementIds.length} changed element(s)` : 'No changes identified')
                         return (
                           <div key={s.sheetId} className="flex min-w-0 items-center gap-1">
                             <Button
@@ -705,11 +783,11 @@ function Comparison({
                                   <span className="font-mono">{s.number}</span> · {s.name}
                                 </span>
                                 <Badge variant={isOpenSheet ? 'default' : 'secondary'} className="shrink-0 text-[10px]">
-                                  {isOpenSheet ? 'Viewing diff' : 'Sheet diff'}
+                                  {review ? (isOpenSheet ? 'Viewing' : 'Compare') : isOpenSheet ? 'Viewing diff' : 'Sheet diff'}
                                 </Badge>
                               </div>
                               <span className="w-full truncate text-[11px] font-normal text-muted-foreground">
-                                {onDemand ? 'Open to compare revisions' : s.reasons[0] ?? (s.changedElementIds.length ? `${s.changedElementIds.length} changed element(s)` : 'No changes identified')}
+                                {description}
                               </span>
                             </Button>
                             {onComment && <Button size="sm" variant="ghost" onClick={() => onComment('sheet', s.sheetId, s.number)}>Comment</Button>}
@@ -718,16 +796,28 @@ function Comparison({
                       })}
                     </div>
                   )}
-                </div>
+                </div>}
 
                 {load.truncated ? (
                   <p className="text-[11px] text-muted-foreground">Showing the first {STATE_AT_MAX_IDS.toLocaleString('en-US')} changed records.</p>
                 ) : null}
 
-                <div className="flex flex-col gap-1.5">
-                  <div className="text-[11px] font-medium text-muted-foreground">
-                    Changed records ({allRows.length})
+                {review && focusedItem && (focusedItem.reason || focusedItem.title !== review.title) && (
+                  <div className="min-w-0 [overflow-wrap:anywhere]">
+                    <p className="text-muted-foreground">{focusedItem.group} · {allRows.length === 1 ? '1 change' : allRows.length + ' changes'}</p>
+                    <p className="mt-1 font-medium">{focusedItem.title}</p>
+                    {focusedItem.reason && <p className="mt-1">{focusedItem.reason}</p>}
                   </div>
+                )}
+                <Records className="flex min-w-0 flex-col gap-1.5">
+                  {review ? <>
+                    <summary className="cursor-pointer py-1 font-medium">Inspect individual changes ({allRows.length})</summary>
+                    <p className="py-2 text-muted-foreground">{load.diff.counts.added} added · {load.diff.counts.modified} modified · {load.diff.counts.removed} removed</p>
+                  </> : (
+                    <div className="text-[11px] font-medium text-muted-foreground">
+                      Changed records ({allRows.length})
+                    </div>
+                  )}
                   {pages > 1 && (
                     <NativeSelect aria-label="Changed record range" value={page} onChange={event => setRecordPage(Number(event.target.value))}>
                       {Array.from({ length: pages }, (_, index) => (
@@ -739,6 +829,7 @@ function Comparison({
                   )}
                   {visibleRows.map((row) => (
                     <div key={row.id} className="rounded-md border border-border p-2" data-testid="visual-branch-diff-row">
+                      {review && <p className="px-1 text-muted-foreground">{[scope.get(row.id)?.group, scope.get(row.id)?.state].filter(Boolean).join(' · ')}</p>}
                       <div className="flex items-center justify-between gap-2">
                         <Button
                           type="button"
@@ -746,31 +837,36 @@ function Comparison({
                           size="sm"
                           className="h-auto min-w-0 flex-1 justify-start px-1 py-0.5 text-left text-xs font-medium"
                           onClick={() => {
+                            const sheet = review && !activeSheet?.highlights.some(h => h.elementId === row.id)
+                              ? impactedSheets.find(s => s.highlights.some(h => h.elementId === row.id)) : null
                             if (pinned && row.kind === 'sheet') {
                               setActiveSheetId(row.id)
                               setFocusRequest(null)
-                            } else if (activeSheetId) {
+                            } else if (sheet || (activeSheetId && (!review || activeSheet?.highlights.some(h => h.elementId === row.id)))) {
+                              if (sheet) setActiveSheetId(sheet.sheetId)
+                              if (review) setRowMode(row.status === 'removed' ? 'before' : row.status === 'added' ? 'after' : 'swipe')
                               setFocusRequest((prev) => ({ elementId: row.id, nonce: (prev?.nonce ?? 0) + 1 }))
                             } else if (onCompare && pinned) {
                               onCompare({ ...pinned, focusIds: [row.id] })
                             } else {
+                              if (review) setActiveSheetId(null)
                               onShowInModel([row.id], `${row.label} (${row.status})`)
                             }
                           }}
                         >
-                          <span className="truncate">{row.label}</span>
+                          {review ? <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{scope.get(row.id)?.title ?? row.label}</span> : <span className="truncate">{row.label}</span>}
                         </Button>
                         {onComment && <Button size="sm" variant="ghost" onClick={() => onComment(row.kind === 'sheet' ? 'sheet' : 'element', row.id, row.label)}>Comment</Button>}
                         <Badge variant={row.status === 'removed' ? 'destructive' : row.status === 'added' ? 'secondary' : 'outline'}>
                           {row.status}
                         </Badge>
                       </div>
-                      <div className="px-1 text-[11px] text-muted-foreground">
-                        {row.kind}{!pinned && <> · <code>{row.id}</code></>}
-                      </div>
-                      {row.fields.length > 0 ? (
+                      {review ? <p className="px-1 break-words text-muted-foreground">{scope.get(row.id)?.reason}</p> :
+                        <div className="px-1 text-[11px] text-muted-foreground">{row.kind}{!pinned && <> · <code>{row.id}</code></>}</div>}
+                      {row.fields.length > 0 && (!review || row.kind !== 'drawing_item') ? (
                         <ul className="mt-1.5 space-y-1 border-t border-border pt-1.5 px-1 text-[11px]">
-                          {(pinned ? reviewFields(row.fields, unitSystemOf(model)) : row.fields).slice(0, 5).map((f) => (
+                          {(review ? row.fields.filter(f => ![f.before, f.after].some(value => value.startsWith('{') || value.startsWith('['))) :
+                            (pinned ? reviewFields(row.fields, unitSystemOf(model)) : row.fields).slice(0, 5)).map((f) => (
                             <li key={f.path} className="break-words first-letter:uppercase">
                               <span className="font-medium text-foreground">{f.path}</span>:{' '}
                               <span className="text-muted-foreground line-through">{f.before}</span> →{' '}
@@ -781,7 +877,9 @@ function Comparison({
                       ) : null}
                     </div>
                   ))}
-                </div>
+                </Records>
+                {review && model?.revision === review.copyRevision && currentBranch?.branchId === review.branchId && connected &&
+                  (waitingForSave ? <p role="status">Waiting for saved changes before you can decide.</p> : review.controls)}
               </>
             ) : null}
           </div>

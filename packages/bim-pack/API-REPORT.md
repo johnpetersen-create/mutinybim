@@ -206,6 +206,7 @@ Contract version: **1.45.0**
 - `type CalcLookupMatch`
 - `type CalcOutput`
 - `type CalcPlugin`
+- `type CalcReferenceCase`
 - `type CalcSheetBuildRequest`
 - `type CalcSheetCheck`
 - `type CalcSheetCitation`

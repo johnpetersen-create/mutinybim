@@ -10,7 +10,7 @@ import { partTypeFor, retypeParts } from "../part-retype";
 import { chooseFitting, roomForFittings } from "./commands";
 import { refitForSize } from "./fitting-follow";
 import { familyMismatch, fittingFamily, paramIssue, resolveParams } from "./fittings/library";
-import { fittingBody, segmentCutback, straightPiece, takeoffRimSpan } from "./fittings/geometry";
+import { fittingBody, hostedBranchFitTarget, segmentCutback, straightPiece, takeoffRimSpan } from "./fittings/geometry";
 import { isBranchTakeoff } from "./topology";
 import { add3, angleBetween, connectorRunFit, dot3, len3, partConnector, p3, round3, scale3, segmentAxis, sub3, withLink } from "./geometry";
 import { shortestStraightMm } from "./pipe/geometry";
@@ -297,9 +297,10 @@ const TAP_FITTING_TYPE = "tap" as const;
 const TAKEOFFS: ReadonlySet<RunFitting["fittingType"]> = new Set([TAP_FITTING_TYPE, "tee", "wye"]);
 
 /** The branch rule: delegated to the shared kernel face-fit contract. */
-function branchTooBig(system: MepSystem, branch: RunSize, trunk: RunSize, face?: string, offsetMm?: number): string | null {
+function branchTooBig(ctx: Ctx, system: MepSystem, branch: RunSize, host: RunSegment, on: RunFitting["host"]): string | null {
   const rules = systemRules(system.systemKind);
-  return branchFitMessage(branch, trunk, face, rules.branchMayEqualTrunk, "its", offsetMm);
+  const { trunk, face } = hostedBranchFitTarget(ctx.working, host, on);
+  return branchFitMessage(branch, trunk, face, rules.branchMayEqualTrunk, "its", on?.t);
 }
 
 /** Point where a segment end sits, and the direction out of the segment there. */
@@ -506,7 +507,7 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
       if (TAKEOFFS.has(other.fittingType) && other.host) {
         const host = current(ctx, other.host.segmentId);
         if (host.kind === "run_segment") {
-          const issue = branchTooBig(systemOf(ctx, seg), size, host.size, other.host.face, other.host.t);
+          const issue = branchTooBig(ctx, systemOf(ctx, seg), size, host, other.host);
           if (issue) refuse("profile_incompatible", `The ${runLabel(ctx.working, seg)} can't be ${sizeLabel(size)}: ${issue}; make the branch smaller or the trunk bigger`, [seg.id, host.id]);
         }
         put(ctx, follow({ ...other, ports: other.ports.map((p) => (p.id === link.port ? { ...p, size } : p)) }, host.kind === "run_segment" ? host.size : undefined));
@@ -584,9 +585,12 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
       for (const bid of seg.branches) {
         const b = current(ctx, bid);
         if (b.kind !== "run_fitting") continue;
-        const branchSize = b.ports[0]?.size;
-        if (!branchSize) continue;
-        const issue = branchTooBig(systemOf(ctx, seg), branchSize, size, b.host?.face, b.host?.t);
+        const branch = b.ports[0];
+        if (!branch) continue;
+        // A selected branch checks and refits its own port against the resized
+        // host above. Its old port size can still be here in host-first order.
+        if (TAKEOFFS.has(b.fittingType) && b.host && inStretch(branch.link?.elementId)) continue;
+        const issue = branchTooBig(ctx, systemOf(ctx, seg), branch.size, seg, b.host);
         if (issue) refuse("profile_incompatible", `The ${runLabel(ctx.working, seg)} can't be ${sizeLabel(size)}: ${issue} (the ${runLabel(ctx.working, b)})`, [seg.id, b.id]);
         const refit = follow(b, size);
         if (refit !== b) put(ctx, refit);

@@ -9,9 +9,66 @@ function points(over: Partial<FillPointsSpec> = {}): readonly FillPoint[] {
   return r.points;
 }
 const closest = (ps: readonly FillPoint[]): number =>
-  Math.min(...ps.flatMap((p, i) => ps.slice(i + 1).map((q) => Math.hypot(p.at.x - q.at.x, p.at.y - q.at.y))));
+  ps.reduce((least, p, i) => ps.slice(i + 1).reduce((d, q) => Math.min(d, Math.hypot(p.at.x - q.at.x, p.at.y - q.at.y)), least), Infinity);
 
 describe("fillPoints", () => {
+  describe("scatter", () => {
+    const scatter = { distanceMm: 200, seed: 7 };
+
+    it("matches a direct scan across cell edges and preserves the first equally near neighbour", () => {
+      const local = [{ id: "first", at: { x: -10, y: 500 } }, { id: "next", at: { x: 1010, y: 500 } }];
+      const standing = [...local, ...Array.from({ length: 1000 }, (_, x) => ({ id: String(x), at: { x, y: -5000 } }))];
+      const outline = rect(0, 0, 6000, 6000);
+      expect(points({ outline, standing })[0]?.takenBy).toBe("first");
+      expect(points({ outline, standing, scatter })).toEqual(points({ outline, standing: local, scatter }));
+    });
+
+    it("gives the same places for one seed and others for another", () => {
+      expect(points({ scatter })).toEqual(points({ scatter }));
+      expect(points({ scatter: { ...scatter, seed: 8 } })).not.toEqual(points({ scatter }));
+    });
+
+    it("keeps the same places, each moved at most the distance and never past the setback", () => {
+      const plain = points(), ps = points({ scatter });
+      expect(ps.map((p) => [p.row, p.column])).toEqual(plain.map((p) => [p.row, p.column]));
+      ps.forEach((p, i) => {
+        const grid = plain[i]!.at;
+        expect(Math.hypot(p.at.x - grid.x, p.at.y - grid.y)).toBeLessThanOrEqual(200.001);
+        // Every place in this bed is on or inside the setback line, so none may move outside it.
+        expect(p.at.x).toBeGreaterThanOrEqual(499.999);
+        expect(p.at.x).toBeLessThanOrEqual(3500.001);
+        expect(p.at.y).toBeGreaterThanOrEqual(499.999);
+        expect(p.at.y).toBeLessThanOrEqual(2500.001);
+      });
+      expect(ps.filter((p, i) => p.at.x !== plain[i]!.at.x || p.at.y !== plain[i]!.at.y).length).toBeGreaterThan(6);
+    });
+
+    it("keeps the setback and the least distance over a large bed", () => {
+      const outline = rect(0, 0, 30_000, 20_000);
+      const hole = rect(10_000, 8_000, 14_000, 12_000);
+      const ps = points({ outline, exclusions: [hole], scatter: { distanceMm: 250, seed: 3 }, maxPoints: 2000 });
+      expect(closest(ps)).toBeGreaterThanOrEqual(500);
+      for (const p of ps) {
+        expect(distanceToOutline(p.at, outline)).toBeGreaterThanOrEqual(499.999);
+        expect(pointInOutline(p.at, hole)).toBe(false);
+        expect(distanceToOutline(p.at, hole)).toBeGreaterThanOrEqual(499.999);
+      }
+    });
+
+    it("counts a place as taken only by a thing closer than the spacing less twice the distance", () => {
+      const at = points({ scatter })[0]!.at;
+      expect(points({ scatter, standing: [{ id: "near", at: { x: at.x + 590, y: at.y } }] })[0]?.takenBy).toBe("near");
+      expect(points({ scatter, standing: [{ id: "far", at: { x: at.x + 610, y: at.y } }] })[0]?.takenBy).toBeUndefined();
+    });
+
+    it("refuses a distance over a quarter of the spacing, or a seed that isn't a whole number", () => {
+      expect(fillPoints({ ...base, scatter: { distanceMm: 251, seed: 1 } })).toMatchObject({ ok: false, reason: "bad_input" });
+      expect(fillPoints({ ...base, scatter: { distanceMm: 0, seed: 1 } })).toMatchObject({ ok: false, reason: "bad_input" });
+      expect(fillPoints({ ...base, scatter: { distanceMm: 100, seed: 1.5 } })).toMatchObject({ ok: false, reason: "bad_input" });
+      expect(fillPoints({ ...base, scatter: { distanceMm: 100, seed: -1 } })).toMatchObject({ ok: false, reason: "bad_input" });
+    });
+  });
+
   it("starts on the setback line and steps by the spacing: 4 x 3 in a 4000 x 3000 bed", () => {
     const ps = points();
     expect(ps).toHaveLength(12);

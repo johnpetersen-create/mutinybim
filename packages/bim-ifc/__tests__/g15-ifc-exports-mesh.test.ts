@@ -8,6 +8,7 @@
 import { MeshCache } from "@permitzip/bim-geometry";
 import { DEFAULT_SETTINGS, executeCommand, exampleFoldingLeaves, exampleRooftopUnit, partBodyMeshes, partMesh, setPartMeshProvider, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
+import { exportIfc } from "../src";
 import { exported, ofType, ref, refs, text } from "./a13a-ifc-support";
 
 function model(): ModelState {
@@ -24,6 +25,18 @@ function model(): ModelState {
 
 describe("g15-ifc-exports-mesh", () => {
   afterEach(() => setPartMeshProvider(null));
+
+  it("reports an empty boolean result without claiming it emitted triangles", () => {
+    setPartMeshProvider({
+      get: () => ({ positions: new Float32Array(), indices: new Uint32Array(), triangleCount: 0, bounds: { min: [0, 0, 0], max: [0, 0, 0] } }),
+      pieces: () => { throw new Error("unexpected clash read"); },
+    });
+    const result = exportIfc({ model: model(), project: { id: "empty-result", name: "Empty result" }, timeStamp: "2026-11-04T00:00:00" });
+    expect(result.text).not.toContain("IFCTRIANGULATEDFACESET(");
+    const rows = result.report.approximated.filter((a) => a.elementId === "rtu-1");
+    expect(rows.some((a) => a.kind === "no_body")).toBe(true);
+    expect(rows.some((a) => a.kind === "mesh")).toBe(false);
+  });
 
   it("a modeled part's body is its triangulated solid, every triangle of the mesh", async () => {
     setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));

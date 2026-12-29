@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { addMoney, isUnitCode, money, multiplyMoney, zeroMoney, type MoneyAmount } from "@permitzip/bim-units";
 import { z } from "zod";
-import { readCostReport, type CostReport, type CostReportLine } from "./reconciliation";
+import { readCostReport, readCostTolerance, reconcileReportPair, type CostReconciliation, type CostReport, type CostReportLine, type PinnedCostReport } from "./reconciliation";
 
 /** A total the supplied sheet printed for one category, or for the whole report when `category` is omitted. Never a leaf row. */
 export interface PrintedCostSubtotal {
@@ -73,13 +73,12 @@ const rowOf = ({ sourceLine, category, line }: CostReportLine): FindingRow => ({
  * approves or fixes the report, and it reads no model, rate or price book.
  */
 export function checkCostReport(input: CostReport, options: CostReportCheckOptions): CostReportCheck {
-  const report = readCostReport(input);
+  return checkReadReport(readCostReport(input), options);
+}
+
+function checkReadReport(report: CostReport, options: CostReportCheckOptions): CostReportCheck {
   const currency = report.scope.currency;
-  const tolerance = options?.roundingTolerance;
-  if (!tolerance || tolerance.currency !== currency || !Number.isSafeInteger(tolerance.minor) || tolerance.minor < 0) {
-    throw new Error("Choose an explicit non-negative tolerance in whole minor units of the report's currency. Use zero for exact comparison.");
-  }
-  const roundingTolerance = money(tolerance.minor, currency);
+  const roundingTolerance = readCostTolerance(options?.roundingTolerance, currency, "report");
   const findings: CostReportFinding[] = [];
   const totals = new Map<string, bigint>();
   const byCategory = new Map<string, CostReportLine[]>();
@@ -184,4 +183,67 @@ export function checkCostReport(input: CostReport, options: CostReportCheckOptio
     status: findings.length ? "findings" : "clean", findings, subtotals, counts, subtotalSources,
     checked: { lines: report.lines.length, withQuantity, withRateAndQuantity },
   };
+}
+
+/** What `checkReport` on a reconciliation reads: each report's own printed subtotals, kept apart from its lines. */
+export interface CostReconcileReportCheck {
+  readonly budgetSubtotals?: readonly PrintedCostSubtotal[];
+  readonly estimateSubtotals?: readonly PrintedCostSubtotal[];
+}
+
+export interface CostReconcileOptions {
+  readonly roundingTolerance: MoneyAmount;
+  /** Also check each report's own arithmetic, as `checkCostReport` does, and carry the findings beside the standings. */
+  readonly checkReport?: true | CostReconcileReportCheck;
+}
+
+/** A reconciliation that also carries each report's arithmetic check. Its standings are the same as without it. */
+export interface CheckedCostReconciliation extends CostReconciliation {
+  readonly reportChecks: {
+    /** "findings" when either report has one. A finding never changes a standing: the amounts are compared as given. */
+    readonly status: "clean" | "findings";
+    readonly budget: CostReportCheck;
+    readonly estimate: CostReportCheck;
+  };
+}
+
+// Validate each list in checkReadReport so a bad row still names its report.
+const printedList = z.custom<readonly PrintedCostSubtotal[]>(Array.isArray).optional();
+const reportCheckOptionSchema = z.union([z.literal(true), z.strictObject({ budgetSubtotals: printedList, estimateSubtotals: printedList })]);
+
+/**
+ * Reconcile two pinned reports, and with `checkReport` also check each one's own arithmetic with the same tolerance.
+ * The reconciliation is the one `reconcileCostReports` gives; the checks only report. Nothing is changed or approved.
+ */
+export function reconcileCheckedCostReports(budget: PinnedCostReport, estimate: PinnedCostReport, options: CostReconcileOptions & { readonly checkReport: true | CostReconcileReportCheck }): CheckedCostReconciliation;
+export function reconcileCheckedCostReports(budget: PinnedCostReport, estimate: PinnedCostReport, options: Omit<CostReconcileOptions, "checkReport">): CostReconciliation;
+export function reconcileCheckedCostReports(budget: PinnedCostReport, estimate: PinnedCostReport, options: CostReconcileOptions): CostReconciliation | CheckedCostReconciliation;
+export function reconcileCheckedCostReports(budget: PinnedCostReport, estimate: PinnedCostReport, options: CostReconcileOptions): CostReconciliation | CheckedCostReconciliation {
+  // A misspelled opt-in would otherwise make an unchecked result look intentional.
+  for (const key of Object.keys(options ?? {})) {
+    if (key !== "roundingTolerance" && key !== "checkReport") {
+      throw new Error(`Unknown cost.reconcile option "${key}". Use roundingTolerance and, for arithmetic checks, checkReport.`);
+    }
+  }
+  const pair = reconcileReportPair(budget, estimate, options);
+  const { reconciliation } = pair;
+  const { checkReport } = options;
+  if (checkReport === undefined) return reconciliation;
+  const parsed = reportCheckOptionSchema.safeParse(checkReport);
+  if (!parsed.success) {
+    throw new Error("Give checkReport as true, or as { budgetSubtotals, estimateSubtotals } with each report's printed subtotals.");
+  }
+  const sides = parsed.data === true ? {} : parsed.data;
+  // Both reports were read and pinned by the reconciliation above, so each check reads the exact pinned copy.
+  const check = (report: CostReport, subtotals: readonly PrintedCostSubtotal[] | undefined, which: string) => {
+    try {
+      return checkReadReport(report, { roundingTolerance: reconciliation.roundingTolerance, ...(subtotals ? { subtotals } : {}) });
+    } catch (err) {
+      throw new Error(`Checking the ${which}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+  const budgetCheck = check(pair.budget, sides.budgetSubtotals, "approved budget");
+  const estimateCheck = check(pair.estimate, sides.estimateSubtotals, "detailed estimate");
+  const status = budgetCheck.status === "clean" && estimateCheck.status === "clean" ? "clean" : "findings";
+  return { ...reconciliation, reportChecks: { status, budget: budgetCheck, estimate: estimateCheck } };
 }

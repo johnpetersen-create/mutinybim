@@ -17,7 +17,7 @@ export interface Attached {
 }
 
 /** A client on an in-memory link to a hub, admitted as `actor` (as the authority does after sign-in). */
-export function attach(hub: SyncHub, actor: Actor, id: string, opts: { canWrite?: boolean; modelId?: string } = {}): Attached {
+export function attach(hub: SyncHub, actor: Actor, id: string, opts: { local?: boolean; canWrite?: boolean; modelId?: string } = {}): Attached {
   const outcomes: CommitOutcome[] = [];
   const denied: string[] = [];
   const conn = { id, send: (data: string) => client.receive(data) };
@@ -28,7 +28,7 @@ export function attach(hub: SyncHub, actor: Actor, id: string, opts: { canWrite?
     60_000,
     { clientSessionId: `${id}-session`, meter: null, ...(opts.modelId ? { modelId: opts.modelId } : {}) },
   );
-  hub.join(conn, { actorId: actor.id, canWrite: opts.canWrite ?? true });
+  hub.join(conn, opts.local ? undefined : { actorId: actor.id, canWrite: opts.canWrite ?? true });
   client.opened();
   return { client, outcomes, denied };
 }

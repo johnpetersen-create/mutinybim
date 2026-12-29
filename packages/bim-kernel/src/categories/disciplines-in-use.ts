@@ -1,4 +1,5 @@
 import { listDisciplines } from "../disciplines/registry";
+import { IFC_IMPORT_KIND } from "../import/import-record";
 import type { BimElement, ModelState } from "../types";
 import { elementClass } from "./element";
 import { activeCategoryRegistry, type CategoryRegistry } from "./registry";
@@ -46,13 +47,13 @@ export function elementDiscipline(elements: Elements, el: BimElement, categories
   return categories.classes.getClass(cls)?.discipline ?? null;
 }
 
-/** Every discipline with at least one element in `elements`, counted once per element; removed records (`deleted`) are left out. */
+/** Every discipline with at least one element in `elements`, counted once per element; removed records (`deleted`) and the records of IFC imports are left out. */
 export function disciplinesInUse(elements: Elements, categories: CategoryRegistry = activeCategoryRegistry()): DisciplinesInUse {
   const counts = new Map<string, number>();
   const unclassified = new Map<string, number>();
   let none = 0;
   for (const el of Object.values(elements)) {
-    if (removed(el)) continue;
+    if (removed(el) || String(el.kind) === IFC_IMPORT_KIND) continue; // The record is a note about an import.
     const discipline = elementDiscipline(elements, el, categories);
     if (discipline === null) {
       none += 1;

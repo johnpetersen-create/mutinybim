@@ -85,7 +85,8 @@ function finite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-function outerDiameter(segment: RunSegment): { mm: number; basis: "recorded_outer_diameter" | "pipe_table" } | null {
+/** A pipe's outside diameter: recorded, else listed in the pipe table for its named product. Null when neither is known. */
+export function sitePipeOuterDiameter(segment: RunSegment): { mm: number; basis: "recorded_outer_diameter" | "pipe_table" } | null {
   const values = segment.values ?? {};
   if (Object.hasOwn(values, OUTER_DIAMETER_KEY)) {
     const recorded = values[OUTER_DIAMETER_KEY];
@@ -129,7 +130,7 @@ export function utilityGroundProfile(model: ModelState, input: unknown): Utility
     if (segment.domain !== "pipe" || segment.size.shape !== "pipe" || segment.flex) return skip("not_a_straight_pipe");
     const level = get(segment.levelId);
     if (level?.kind !== "level" || !finite(level.elevationMm)) return skip("no_level");
-    const od = outerDiameter(segment);
+    const od = sitePipeOuterDiameter(segment);
     if (!od) return skip("outer_diameter_unknown");
     const ends = [segment.start.x, segment.start.y, segment.start.z, segment.end.x, segment.end.y, segment.end.z];
     const lengthMm = Math.hypot(segment.end.x - segment.start.x, segment.end.y - segment.start.y);

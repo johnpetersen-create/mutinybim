@@ -29,6 +29,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.stormNetwork`](#civilstormnetwork): Reads per-pipe upstream and downstream inverts (mm), sump and orifice dimensions, chamber storage, storm runoff, Manning full-flow pipe capacity and upstream/downstream structure trace (`civil.storm_network`).
 - [`civil.siteDiagnostics`](#civilsitediagnostics): Reads storm pipe cover depths against grading surfaces and 3D utility crossing clearances (`civil.site_diagnostics`).
 - [`civil.utilityGroundProfile`](#civilutilitygroundprofile): Samples one grading surface above 1 to 16 straight pipes (`civil.utility_ground_profile`): at even stations, at most `spacing` apart with both ends included, it gives ground (null where the surface has no face), crown, invert and cover, plus how many stations had ground.
+- [`civil.reviewCadUtilityRevision`](#civilreviewcadutilityrevision): Compares saved straight site pipes with a revised CAD utility survey (`civil.cad_utility_revision`).
 - [`civil.placeInletChart`](#civilplaceinletchart): Places a live printable FHWA HEC-22 Inlet Capacity Curve chart (`civil.inlet_capacity_curve`) onto a sheet.
 - [`civil.fireFlow`](#civilfireflow): ISO/IFC Appendix B fire flow, duration & storage (`civil.fire_flow`).
 - [`civil.utilityDemand`](#civilutilitydemand): Potable water & Harmon sanitary GPD/GPM demand (`civil.utility_demand`).
@@ -40,7 +41,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.exportLandXml`](#civilexportlandxml): Exports civil pipe networks, surfaces & alignments to LandXML 1.2 (`civil.export_landxml`).
 - [`civil.plant`](#civilplant): Places a built-in planting part: royal, sabal (cabbage), foxtail or Medjool date palm (trunkHeight, frondLength), clipped hedge (length, width, plantHeight), clumping ornamental grass or tropical broadleaf shrub (plantHeight).
 - [`civil.plantList`](#civilplantlist): Counts the plants placed in the model by key, botanical and common name, size and container, with the ids of the plants behind each count and the beds they stand in.
-- [`civil.plantingLayout`](#civilplantinglayout): Fills one planting bed (a zone whose purpose is civil.landscape_bed, or a slab such as civil.groundcover) with one plant, or a mix of several, at the spacing, edge setback and square or triangular pattern you give, clear of the bed's holes and any exclusions.
+- [`civil.plantingLayout`](#civilplantinglayout): Fills one planting bed (a zone whose purpose is civil.landscape_bed, or a slab such as civil.groundcover) with one plant, or a mix of several, at the spacing, edge setback and square or triangular pattern you give, clear of the bed's holes and any exclusions. scatter: { distance, seed } moves each plant off the grid by up to that distance (at most a quarter of the spacing), the same way every time for one seed, with the same places and setback; neighbours are then at least the spacing less twice the distance apart.
 - [`civil.groundcover`](#civilgroundcover): A groundcover planting as an area fill: a civil.site_surface of civil.groundcover, depth thick (default 6 in.) on the level.
 - [`civil.amenity`](#civilamenity): Places a built-in amenity: sling chaise lounge, 9 ft market umbrella (open: false furls it), 10 ft freestanding cabana, or round fire pit in a curved bench (its fire glows at dusk).
 - [`civil.scaleFigure`](#civilscalefigure): Places a scale figure: standing adult 1750 mm tall, or seated with hips on an 18 in. seat (on a bench or chair).
@@ -58,6 +59,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.roadReport`](#civilroadreport): A road's strips from far left to far right, each with its length along its own middle, plan area and volume (null with no depth), and the height of every edge at the stations you ask for. problems lists strips that aren't drawn, gaps, overlaps, a profile that stops short, and materials or depths nobody gave.
 - [`civil.roadGround`](#civilroadground): A road against a grading surface: at each station the road's finished height, the ground, the cut and fill areas and how far each side slope runs, and the cut and fill volumes in all.
 - [`civil.gradeRoad`](#civilgraderoad): Make a proposed grading surface from a road: the underside of its layers, or its finished top, with side slopes out to the ground you name.
+- [`civil.junction`](#civiljunction): Join a side road to a through road (a T-junction) with a radius at each corner.
+- [`civil.junctionReport`](#civiljunctionreport): One junction: where the centrelines meet, the angle, the station where the side road's lanes stop, the grade across the mouth, each corner's radius and stations, and the area and volume of the mouth and each corner strip. problems says when its roads no longer fit it.
+- [`civil.roadNetwork`](#civilroadnetwork): Every road as edges between nodes.
 - [`civil.reviewCadastralParcel`](#civilreviewcadastralparcel): Reads one parcel boundary from a GeoJSON or WKT file (one polygon, one ring, no holes) in the saved site's projected CRS and places it in the model through the site frame: base point, true north, linear unit and grid scale.
 - [`civil.yieldStudy`](#civilyieldstudy): Site yield study: the most gross floor area, net area, units and parking stalls a parcel's zoning envelope allows, step by step with each figure's source.
 - [`civil.placeYieldStudy`](#civilplaceyieldstudy): Places a parcel's site yield study on a sheet as a live calculation block: the controls with their sources, every step, the binding control and the result, as civil.yieldStudy works them.
@@ -783,6 +787,39 @@ export default defineScript({
 
 </details>
 
+## civil.reviewCadUtilityRevision
+
+Compares saved straight site pipes with a revised CAD utility survey (`civil.cad_utility_revision`). Each binding names one pipe, one layer that holds exactly one 3D line for it in each of two linked DWG/DXF drawings, and what the line's height marks (`invert`, `centerline` or `crown`, read down to the invert with the pipe's outside diameter). For each pipe it returns the saved end inverts and slope, and for each revision the line's end inverts matched to the pipe's start and end (a line drawn the other way is turned round), the plan and invert shift from the saved pipe at each end, the signed slope, and cover at the two ends only. `revisionInvertShiftMm` is after minus before. Heights are read where the drawing is placed: link it in the stated `unit` on a level, flat and facing up. A hidden drawing or layer is still read. It refuses in words a layer with no line or several, a 2D line, a line whose ends it can't match, a pipe it can't read, and a unit that isn't stated or doesn't match the drawing. A read: nothing is changed and no connection is inferred. See the cad-utility-revision example.
+
+```ts
+reviewCadUtilityRevision(ctx: ScriptContext, spec: CivilCadUtilityRevisionSpec): CivilCadUtilityRevision
+```
+
+Topics: civil, utility, survey, cad, dxf, revision, underlay, pipe, invert, slope, cover, sewer
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "civil.grading_surface", "drawing_underlay"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Survey datum", elevation: units.m(0) });
+    civil.importLandXml(ctx, { level, landXml: '<LandXML version="1.2"><Units><Metric linearUnit="meter"/></Units><Surfaces><Surface name="Survey Ground"><Definition surfType="TIN"><Pnts><P id="1">0 0 5</P><P id="2">3 0 5</P><P id="3">3 12 5.3</P><P id="4">0 12 5.3</P></Pnts><Faces><F>1 2 3</F><F>1 3 4</F></Faces></Definition></Surface></Surfaces></LandXML>' });
+    const run = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(units.in(8), "pvc"), system: { id: "san-1", kind: "sanitary", name: "Sanitary" }, height: units.m(3.5), slope: { rise: units.m(0.02), per: units.m(1) }, flow: "with_points", points: [{ x: units.m(1), y: units.m(1) }, { x: units.m(11), y: units.m(1) }] });
+    const rev = (z: number) => ({ cadUnit: "m" as const, layers: [{ name: "SAN-1" }], segments: [], segments3d: [[1, 1, 3.39, 11, 1, z, 0] as const], bounds: { minX: 1, minY: 1, maxX: 11, maxY: 1 } });
+    const before = documents.linkCad(ctx, { name: "survey-rev-a.dxf", format: "dxf", cadUnit: "m", host: { kind: "level", level }, vectors: rev(3.19) });
+    const after = documents.linkCad(ctx, { name: "survey-rev-b.dxf", format: "dxf", cadUnit: "m", host: { kind: "level", level }, vectors: rev(3.15) });
+    const r = civil.reviewCadUtilityRevision(ctx, { before, after, surface: "gs-survey-ground", unit: "m", bindings: [{ segment: run.segment(1), layer: "SAN-1", z: "invert" }] });
+    ctx.report("SAN-1 survey revision", r.rows[0]);
+  },
+});
+```
+
+</details>
+
 ## civil.placeInletChart
 
 Places a live printable FHWA HEC-22 Inlet Capacity Curve chart (`civil.inlet_capacity_curve`) onto a sheet.
@@ -1128,13 +1165,13 @@ export default defineScript({
 
 ## civil.plantingLayout
 
-Fills one planting bed (a zone whose purpose is civil.landscape_bed, or a slab such as civil.groundcover) with one plant, or a mix of several, at the spacing, edge setback and square or triangular pattern you give, clear of the bed's holes and any exclusions. For a mix, give each plant a weight in place of plant: each gets the whole number of places nearest its share, and groupSize keeps that many of a kind together. A mix with too few places for every plant, or for its atLeast, is refused (example planting-mix). Previews by default and returns every place; create: true places them with civil.plant and writes the plant schedule's values. A second run places nothing twice: a place with a plant closer than one spacing is reported as taken, with that plant's id. A plant from an earlier run that has moved, in plan or to another level, is listed in outOfPlace and create is refused. More than maxPlants (default 250) refuses the layout. Needs reads: { all: true }. It knows no planting rule, and doesn't follow terrain.
+Fills one planting bed (a zone whose purpose is civil.landscape_bed, or a slab such as civil.groundcover) with one plant, or a mix of several, at the spacing, edge setback and square or triangular pattern you give, clear of the bed's holes and any exclusions. scatter: { distance, seed } moves each plant off the grid by up to that distance (at most a quarter of the spacing), the same way every time for one seed, with the same places and setback; neighbours are then at least the spacing less twice the distance apart. For a mix, give each plant a weight in place of plant: each gets the whole number of places nearest its share, and groupSize keeps that many of a kind together. A mix with too few places for every plant, or for its atLeast, is refused (example planting-mix). Previews by default and returns every place; create: true places them with civil.plant and writes the plant schedule's values. A second run places nothing twice: a place with a plant closer than one spacing minus twice the scatter distance (zero by default) is reported as taken, with that plant's id. A plant from an earlier run that has moved, in plan or to another level, is listed in outOfPlace and create is refused. More than maxPlants (default 250) refuses the layout. Needs reads: { all: true }. It knows no planting rule, and doesn't follow terrain.
 
 ```ts
 plantingLayout(ctx: ScriptContext, spec: CivilPlantingLayoutSpec): CivilPlantingLayout
 ```
 
-Topics: civil, landscape, planting layout, planting, plant spacing, on center, fill bed, planting bed, shrub, triangular spacing, square spacing, plant grid, mass planting, plant schedule, planting mix, mixed planting, species mix, plant palette, drifts, percent of each plant
+Topics: civil, landscape, planting layout, planting, plant spacing, on center, fill bed, planting bed, shrub, triangular spacing, square spacing, plant grid, mass planting, random seed, scatter, natural planting, plant schedule, planting mix, mixed planting, species mix, plant palette, drifts, percent of each plant
 
 <details><summary>Example script</summary>
 
@@ -1415,7 +1452,7 @@ export default defineScript({
 
 ## civil.sweptPath
 
-Check a preset or custom vehicle swept path in plan or on terrain. Use a preset id or supply geometry in feet and degrees (3–80° steering lock) for this read. vehicle.trackWidthFt and vehicle.trailer.trackWidthFt set each wheel spacing independently. Omit either to assume 0.88 of that body width. terrain.surfaceId selects the only ground checked against supplied limits; missing ground cannot pass. In plan the vehicle body is compared with curb_top lines, planting beds, parking bays, building footprints and any solid more than 2 in above the pavement (a curb drawn with building.sweep, a site wall, a walk's edge). The values and issues count what was compared: read them with a PASS. Put civil.swept_path in reads.calc so the whole model is read (example civil-swept-solids).
+Check a preset or custom vehicle swept path in plan or on terrain. Use a preset id or supply geometry in feet and degrees (3–80° steering lock) for this read. vehicle.trackWidthFt and vehicle.trailer.trackWidthFt set each wheel spacing independently. Omit either to assume 0.88 of that body width. terrain.surfaceId selects the only ground checked against supplied limits; missing ground cannot pass. Civil TIN sampled support uses exact decoded face incidence, not tolerance-expanded neighbours; equal incident heights agree, differing heights or exhausted support budget are not evaluated. This neither expands the sample spacing guarantee nor certifies continuous coverage. In plan the vehicle body is compared with curb_top lines, planting beds, parking bays, building footprints and any solid more than 2 in above the pavement (a curb drawn with building.sweep, a site wall, a walk's edge). The values and issues count what was compared: read them with a PASS. Put civil.swept_path in reads.calc so the whole model is read (example civil-swept-solids).
 
 ```ts
 sweptPath(ctx: ScriptContext, spec?: CivilSweptPathSpec): RunResult
@@ -1503,6 +1540,24 @@ export default defineScript({
       ctx.report("C-108 shoulder · measured wheel spacing", {
         assumed: compare(vehicle),
         measured: compare({ ...vehicle, trackWidthFt: 1800 / 304.8 }),
+      });
+    }
+
+    // Identical path, measured wheel centres and four-face decoded geometry.
+    // Alternate stored surfaces differ only in face order or the seam control.
+    if (ctx.model.find("fl-c108-seam")) {
+      const vehicle = { id:"seam-carrier",name:"Synthetic seam carrier",widthFt:2500/304.8,trackWidthFt:2200/304.8,
+        wheelbaseFt:4000/304.8,frontOverhangFt:800/304.8,rearOverhangFt:900/304.8,maxSteerAngleDeg:32 };
+      const compare = (suffix: string) => {
+        const surfaceId = "gs-c108-seam-" + suffix;
+        const result = civil.sweptPath(ctx,{vehicle,featureLineId:"fl-c108-seam",terrain:{surfaceId,maxCrossSlopePct:2}});
+        if (!result.ok) throw new Error(result.reason);
+        const value = (key: string) => result.run.values.find(row=>row.key===key)?.value??null;
+        return {surfaceId,status:value("status"),firstConflictMm:value("terrain_first_conflict_mm"),
+          findings:result.run.issues.filter(issue=>issue.severity==="error").map(issue=>issue.message)};
+      };
+      ctx.report("C-108 sampled seam · same face geometry in reversed order",{
+        lowFirst:compare("low"),highFirst:compare("high"),exactStep:compare("exact"),equalHeight:compare("flat"),
       });
     }
 
@@ -1685,7 +1740,7 @@ export default defineScript({
 
 ## civil.road
 
-Lay a road along a centreline from strips listed outward on each side: lane, shoulder, parking, cycle_lane, median, gutter, curb, sidewalk or verge. The sides can differ. Each strip has a width, and optionally a fall (% down away from the centreline), a step up at its near edge, a depth and a material, and becomes its own element. Its shape is worked out from the centreline each time, so it follows a moved centreline. replace: true changes an existing road's strips and keeps their ids. Refuses a strip that would fold on a tight curve, a corner with no curve, a station past the end and a road that runs over itself. No road standard is checked, and junctions aren't made. Returns the road's id.
+Lay a road along a centreline from strips listed outward on each side: lane, shoulder, parking, cycle_lane, median, gutter, curb, sidewalk or verge. The sides can differ. Each strip has a width, and optionally a fall (% down away from the centreline), a step up at its near edge, a depth and a material, and becomes its own element. Its shape is worked out from the centreline each time, so it follows a moved centreline. replace: true changes an existing road's strips and keeps their ids. Refuses a strip that would fold on a tight curve, a corner with no curve, a station past the end and a road that runs over itself. No road standard is checked. civil.junction joins two roads. Returns the road's id.
 
 ```ts
 road(ctx: ScriptContext, spec: RoadSpec): string
@@ -1957,6 +2012,204 @@ export default defineScript({
     documents.place(ctx, sheet, plan, { x: mm(97), y: mm(60) });
     // Live: moving the street or changing the ground redraws the table.
     documents.placeCalcBlock(ctx, sheet, "civil.road_ground", { x: mm(182), y: mm(20) }, { subjectId: alignment, title: "BANK LANE CUT AND FILL", options: { ground, cutRun: slopes.cut, fillRun: slopes.fill, maxDistance: 20_000 } });
+  },
+});
+```
+
+</details>
+
+## civil.junction
+
+Join a side road to a through road (a T-junction) with a radius at each corner. You give the radii: none is assumed. The through road's lanes run on. Its curb, sidewalk or verge opens and turns each corner as its own elements, the side road's strips stop at the mouth, and the mouth is paved between them, so nothing is counted twice. It is worked out from both roads each time, so it follows them. Run the side road's centreline to the through road's. Both must be straight there, and the strips outside the lanes must match in order, width and height. Two side roads facing each other make a crossroads. Refuses, in words, a curved approach, an angle under 15 degrees, corners that don't fit and edges that differ. replace: true changes a junction and keeps its ids. No road standard is checked. Returns the junction's id.
+
+```ts
+junction(ctx: ScriptContext, spec: JunctionSpec): string
+```
+
+Topics: road, junction, intersection, t-junction, tee, side road, curb return, corner radius, C-135
+
+Search phrases: join two roads, road intersection, curb returns at a side street, crossroads
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- road-junction
+ * Lays two streets, finds that they meet with no junction, joins them, and puts the plan and live quantities on a sheet.
+ * The widths, falls and radii are made up: use your own road standard's.
+ */
+import { building, civil, defineScript, documents, units, type RoadStripSpec } from "@permitzip/bim-script";
+
+const { m, mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", default: "C-130", label: "New sheet number" } },
+  run(ctx, params) {
+    ctx.note({ publicNote: "Lay two streets, join them with a T-junction, and list the junction's paving and corners on a new sheet." });
+    const level = building.level(ctx, { name: "Junction study", elevation: m(160) });
+    const high = civil.alignment(ctx, { name: "High Street", level, points: [{ x: m(0), y: m(0) }, { x: m(90), y: m(0) }], profile: [{ station: m(0), elevation: m(0) }, { station: m(90), elevation: m(0.9) }] });
+    // The side street's centreline runs to the through street's.
+    const well = civil.alignment(ctx, { name: "Well Lane", level, points: [{ x: m(45), y: m(-45) }, { x: m(45), y: m(0) }], profile: [{ station: m(0), elevation: m(0.9) }, { station: m(45), elevation: m(0.45) }] });
+
+    const asphalt = "civil.asphalt_paving", concrete = "civil.concrete_sidewalk";
+    const lane = (width: number): RoadStripSpec => ({ use: "lane", width: m(width), fall: 2, depth: mm(200), material: asphalt });
+    // The strips outside the lanes are the same on both streets, so they can turn the corner.
+    const edge: RoadStripSpec[] = [
+      { use: "curb", width: mm(150), step: mm(125), depth: mm(400), material: concrete },
+      { use: "sidewalk", width: m(2), fall: -2, depth: mm(100), material: concrete },
+    ];
+    const through = civil.road(ctx, { alignment: high, name: "High Street", both: [lane(3.5), ...edge] });
+    const side = civil.road(ctx, { alignment: well, name: "Well Lane", both: [lane(3), ...edge] });
+    ctx.report("Before", { unjoined: civil.roadNetwork(ctx).unjoined.map((u) => u.message) });
+
+    const junction = civil.junction(ctx, { name: "High Street at Well Lane", through, side, radius: { left: m(6), right: m(8) } });
+    const read = civil.junctionReport(ctx, junction), network = civil.roadNetwork(ctx);
+    ctx.report("After", {
+      stationM: (read.throughStationMm ?? NaN) / 1000, lanesStopAtM: (read.mouthStationMm ?? NaN) / 1000, gradePct: read.mouthGradePct?.toFixed(2),
+      parts: read.parts.map((p) => `${p.name}: ${p.areaM2?.toFixed(2)} m²`),
+      stretches: network.edges.map((e) => `${e.name}, ${e.lengthM.toFixed(1)} m`), unjoined: network.unjoined.length, problems: read.problems,
+    });
+
+    const plan = documents.planView(ctx, { level, name: "High Street at Well Lane plan", scale: 300, discipline: "civil", crop: { from: { x: m(25), y: m(-24) }, to: { x: m(67), y: m(9) } } });
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "HIGH STREET AT WELL LANE", discipline: "civil", titleBlock: "ansi_b_mutinybim" });
+    documents.place(ctx, sheet, plan, { x: mm(97), y: mm(80) });
+    // Live: moving either street, or changing a strip, redraws the table.
+    documents.placeCalcBlock(ctx, sheet, "civil.road_junction", { x: mm(182), y: mm(20) }, { subjectId: junction, title: "HIGH STREET AT WELL LANE" });
+  },
+});
+```
+
+</details>
+
+## civil.junctionReport
+
+One junction: where the centrelines meet, the angle, the station where the side road's lanes stop, the grade across the mouth, each corner's radius and stations, and the area and volume of the mouth and each corner strip. problems says when its roads no longer fit it. Edits nothing. The live sheet block civil.road_junction prints it on a junction.
+
+```ts
+junctionReport(ctx: ScriptContext, junction: string): RoadJunctionReport
+```
+
+Topics: road, junction, intersection, t-junction, tee, side road, curb return, corner radius, C-135, junction quantities
+
+Search phrases: junction paving area, curb return quantities, grade across a junction
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- road-junction
+ * Lays two streets, finds that they meet with no junction, joins them, and puts the plan and live quantities on a sheet.
+ * The widths, falls and radii are made up: use your own road standard's.
+ */
+import { building, civil, defineScript, documents, units, type RoadStripSpec } from "@permitzip/bim-script";
+
+const { m, mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", default: "C-130", label: "New sheet number" } },
+  run(ctx, params) {
+    ctx.note({ publicNote: "Lay two streets, join them with a T-junction, and list the junction's paving and corners on a new sheet." });
+    const level = building.level(ctx, { name: "Junction study", elevation: m(160) });
+    const high = civil.alignment(ctx, { name: "High Street", level, points: [{ x: m(0), y: m(0) }, { x: m(90), y: m(0) }], profile: [{ station: m(0), elevation: m(0) }, { station: m(90), elevation: m(0.9) }] });
+    // The side street's centreline runs to the through street's.
+    const well = civil.alignment(ctx, { name: "Well Lane", level, points: [{ x: m(45), y: m(-45) }, { x: m(45), y: m(0) }], profile: [{ station: m(0), elevation: m(0.9) }, { station: m(45), elevation: m(0.45) }] });
+
+    const asphalt = "civil.asphalt_paving", concrete = "civil.concrete_sidewalk";
+    const lane = (width: number): RoadStripSpec => ({ use: "lane", width: m(width), fall: 2, depth: mm(200), material: asphalt });
+    // The strips outside the lanes are the same on both streets, so they can turn the corner.
+    const edge: RoadStripSpec[] = [
+      { use: "curb", width: mm(150), step: mm(125), depth: mm(400), material: concrete },
+      { use: "sidewalk", width: m(2), fall: -2, depth: mm(100), material: concrete },
+    ];
+    const through = civil.road(ctx, { alignment: high, name: "High Street", both: [lane(3.5), ...edge] });
+    const side = civil.road(ctx, { alignment: well, name: "Well Lane", both: [lane(3), ...edge] });
+    ctx.report("Before", { unjoined: civil.roadNetwork(ctx).unjoined.map((u) => u.message) });
+
+    const junction = civil.junction(ctx, { name: "High Street at Well Lane", through, side, radius: { left: m(6), right: m(8) } });
+    const read = civil.junctionReport(ctx, junction), network = civil.roadNetwork(ctx);
+    ctx.report("After", {
+      stationM: (read.throughStationMm ?? NaN) / 1000, lanesStopAtM: (read.mouthStationMm ?? NaN) / 1000, gradePct: read.mouthGradePct?.toFixed(2),
+      parts: read.parts.map((p) => `${p.name}: ${p.areaM2?.toFixed(2)} m²`),
+      stretches: network.edges.map((e) => `${e.name}, ${e.lengthM.toFixed(1)} m`), unjoined: network.unjoined.length, problems: read.problems,
+    });
+
+    const plan = documents.planView(ctx, { level, name: "High Street at Well Lane plan", scale: 300, discipline: "civil", crop: { from: { x: m(25), y: m(-24) }, to: { x: m(67), y: m(9) } } });
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "HIGH STREET AT WELL LANE", discipline: "civil", titleBlock: "ansi_b_mutinybim" });
+    documents.place(ctx, sheet, plan, { x: mm(97), y: mm(80) });
+    // Live: moving either street, or changing a strip, redraws the table.
+    documents.placeCalcBlock(ctx, sheet, "civil.road_junction", { x: mm(182), y: mm(20) }, { subjectId: junction, title: "HIGH STREET AT WELL LANE" });
+  },
+});
+```
+
+</details>
+
+## civil.roadNetwork
+
+Every road as edges between nodes. A node is a junction or a road's loose end, and each edge is one road's stretch between two nodes, with stable ids and stations. unjoined lists roads that touch or cross in plan with no junction, so their areas may count the same ground twice. Edits nothing.
+
+```ts
+roadNetwork(ctx: ScriptContext): RoadNetwork
+```
+
+Topics: road, junction, intersection, t-junction, tee, side road, curb return, corner radius, C-135, road network, graph, nodes and edges
+
+Search phrases: how do the roads connect, roads that cross with no junction, street network
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- road-junction
+ * Lays two streets, finds that they meet with no junction, joins them, and puts the plan and live quantities on a sheet.
+ * The widths, falls and radii are made up: use your own road standard's.
+ */
+import { building, civil, defineScript, documents, units, type RoadStripSpec } from "@permitzip/bim-script";
+
+const { m, mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", default: "C-130", label: "New sheet number" } },
+  run(ctx, params) {
+    ctx.note({ publicNote: "Lay two streets, join them with a T-junction, and list the junction's paving and corners on a new sheet." });
+    const level = building.level(ctx, { name: "Junction study", elevation: m(160) });
+    const high = civil.alignment(ctx, { name: "High Street", level, points: [{ x: m(0), y: m(0) }, { x: m(90), y: m(0) }], profile: [{ station: m(0), elevation: m(0) }, { station: m(90), elevation: m(0.9) }] });
+    // The side street's centreline runs to the through street's.
+    const well = civil.alignment(ctx, { name: "Well Lane", level, points: [{ x: m(45), y: m(-45) }, { x: m(45), y: m(0) }], profile: [{ station: m(0), elevation: m(0.9) }, { station: m(45), elevation: m(0.45) }] });
+
+    const asphalt = "civil.asphalt_paving", concrete = "civil.concrete_sidewalk";
+    const lane = (width: number): RoadStripSpec => ({ use: "lane", width: m(width), fall: 2, depth: mm(200), material: asphalt });
+    // The strips outside the lanes are the same on both streets, so they can turn the corner.
+    const edge: RoadStripSpec[] = [
+      { use: "curb", width: mm(150), step: mm(125), depth: mm(400), material: concrete },
+      { use: "sidewalk", width: m(2), fall: -2, depth: mm(100), material: concrete },
+    ];
+    const through = civil.road(ctx, { alignment: high, name: "High Street", both: [lane(3.5), ...edge] });
+    const side = civil.road(ctx, { alignment: well, name: "Well Lane", both: [lane(3), ...edge] });
+    ctx.report("Before", { unjoined: civil.roadNetwork(ctx).unjoined.map((u) => u.message) });
+
+    const junction = civil.junction(ctx, { name: "High Street at Well Lane", through, side, radius: { left: m(6), right: m(8) } });
+    const read = civil.junctionReport(ctx, junction), network = civil.roadNetwork(ctx);
+    ctx.report("After", {
+      stationM: (read.throughStationMm ?? NaN) / 1000, lanesStopAtM: (read.mouthStationMm ?? NaN) / 1000, gradePct: read.mouthGradePct?.toFixed(2),
+      parts: read.parts.map((p) => `${p.name}: ${p.areaM2?.toFixed(2)} m²`),
+      stretches: network.edges.map((e) => `${e.name}, ${e.lengthM.toFixed(1)} m`), unjoined: network.unjoined.length, problems: read.problems,
+    });
+
+    const plan = documents.planView(ctx, { level, name: "High Street at Well Lane plan", scale: 300, discipline: "civil", crop: { from: { x: m(25), y: m(-24) }, to: { x: m(67), y: m(9) } } });
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "HIGH STREET AT WELL LANE", discipline: "civil", titleBlock: "ansi_b_mutinybim" });
+    documents.place(ctx, sheet, plan, { x: mm(97), y: mm(80) });
+    // Live: moving either street, or changing a strip, redraws the table.
+    documents.placeCalcBlock(ctx, sheet, "civil.road_junction", { x: mm(182), y: mm(20) }, { subjectId: junction, title: "HIGH STREET AT WELL LANE" });
   },
 });
 ```

@@ -76,6 +76,24 @@ export default defineScript({
       });
     }
 
+    // Identical path, measured wheel centres and four-face decoded geometry.
+    // Alternate stored surfaces differ only in face order or the seam control.
+    if (ctx.model.find("fl-c108-seam")) {
+      const vehicle = { id:"seam-carrier",name:"Synthetic seam carrier",widthFt:2500/304.8,trackWidthFt:2200/304.8,
+        wheelbaseFt:4000/304.8,frontOverhangFt:800/304.8,rearOverhangFt:900/304.8,maxSteerAngleDeg:32 };
+      const compare = (suffix: string) => {
+        const surfaceId = "gs-c108-seam-" + suffix;
+        const result = civil.sweptPath(ctx,{vehicle,featureLineId:"fl-c108-seam",terrain:{surfaceId,maxCrossSlopePct:2}});
+        if (!result.ok) throw new Error(result.reason);
+        const value = (key: string) => result.run.values.find(row=>row.key===key)?.value??null;
+        return {surfaceId,status:value("status"),firstConflictMm:value("terrain_first_conflict_mm"),
+          findings:result.run.issues.filter(issue=>issue.severity==="error").map(issue=>issue.message)};
+      };
+      ctx.report("C-108 sampled seam · same face geometry in reversed order",{
+        lowFirst:compare("low"),highFirst:compare("high"),exactStep:compare("exact"),equalHeight:compare("flat"),
+      });
+    }
+
     // The 880 mm trench lies between the 10 ft and 15 ft stations.
     const featureLineId = "fl-c108-trench";
     if (ctx.model.find(featureLineId)) {

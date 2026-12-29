@@ -422,9 +422,9 @@ export interface WallRecess {
   readonly kind: "recess";
   /** Looking from the wall's start to its end. */
   readonly face: "left" | "right";
-  /** Along the wall from its start, mm. */
-  readonly fromMm: number;
-  readonly toMm: number;
+  /** Along the wall from its start, mm. Left out: it runs to that end of the wall, wherever that end goes. */
+  readonly fromMm?: number;
+  readonly toMm?: number;
   /** Above the wall's foot at the middle of the recess, as a door's sill is, mm. */
   readonly bottomMm: number;
   readonly topMm: number;

@@ -5,6 +5,7 @@ import {
   elementLevel,
   elementsOfKind,
   isFloorAreaSlab,
+  isLiveElement,
   outlineAreaMm2,
   pointInOutline,
   previewRoomFromWalls,
@@ -52,6 +53,14 @@ function isBuildingSlab(elements: Elements, slab: Slab): boolean {
 export function hasCoordinates(corner: unknown): corner is Vec2 {
   return typeof corner === "object" && corner !== null && "x" in corner && "y" in corner
     && Number.isFinite(corner.x) && Number.isFinite(corner.y);
+}
+
+/** True for a list of three corners or more, all with coordinates. */
+export function isWholeOutline(stored: readonly Vec2[]): boolean {
+  if (!Array.isArray(stored) || stored.length < 3) return false;
+  // Not every(), which skips an empty slot.
+  for (const corner of stored) if (!hasCoordinates(corner)) return false;
+  return true;
 }
 
 interface Shape {
@@ -169,7 +178,7 @@ export function buildingSlabs(model: Pick<ModelState, "elements">): BuildingSlab
   if (held) return held;
   const slabs: Floor[] = [];
   for (const slab of elementsOfKind(elements, "slab")) {
-    if (!isBuildingSlab(elements, slab)) continue;
+    if (!isLiveElement(slab) || !isBuildingSlab(elements, slab)) continue;
     const shape = shapeOf(slab.outline);
     const top = slabTopRange({ ...slab, outline: shape.outline });
     const raisedMm = (top.lowMm + top.highMm) / 2;
@@ -210,7 +219,7 @@ export function buildingSlabs(model: Pick<ModelState, "elements">): BuildingSlab
       continue;
     }
     const under = slabs.filter((o) => o.topMm < s.topMm - FLOOR_STEP_MM && overlaps(s, o));
-    if (!s.damaged && under.length > 0 && (s.raisedMm > FLOOR_STEP_MM || (under.some((o) => used.has(o)) && structureAboveAt(model, middleOf(s), s.topMm) === null))) continue;
+    if (!s.damaged && under.length > 0 && (s.raisedMm > FLOOR_STEP_MM || (under.some((o) => used.has(o)) && structureAboveAt(model, middleOf(s), s.topMm, isLiveElement) === null))) continue;
     if ([...used].some((o) => near(o.topMm, s.topMm) && s.areaMm2 <= o.areaMm2 * PAD_SHARE && beside(s.outline, o.outline))) pads.push(s.slab);
     else floors.push(s.slab);
   }

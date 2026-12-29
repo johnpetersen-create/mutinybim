@@ -55,6 +55,7 @@ const ADDED_CIVIL = [
   "civil.water_trapped",
   "civil.road_not_drawn",
   "civil.road_surface_out_of_date",
+  "civil.road_junction_broken",
   "civil.terrain_wall_contact",
   "civil.terrain_wall_grade",
   "civil.hgl_surcharge",
@@ -105,8 +106,8 @@ const ADDED_ENVELOPE = [
 /** Coordination against linked CAD / vector PDF drawings: runs last in the coordination group. */
 const ADDED_DRAWINGS = ["off-linked-drawing"];
 
-/** Named wall surface bindings (#416, #561), unbound wall tops short of the structure over them, wall end attachments (#715) and ceilings through a roof run immediately after the envelope rules, and what passes through a ceiling runs after the last of the group. */
-const ADDED_JUNCTIONS = ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance", "wall-top-slab-clearance", "wall-top-structure-gap", "wall-end-junction", "ceiling-through-roof", "architecture.stair_arrival", "architecture.wall_rating_metadata", "architecture.continuous_surface_split", "ceiling-no-opening", "ceiling-riser-opening"];
+/** Named wall surface bindings (#416, #561), unbound wall tops short of the structure over them, wall end attachments (#715), wall recesses (#2365) and ceilings through a roof run immediately after the envelope rules, and what passes through a ceiling runs after the last of the group. */
+const ADDED_JUNCTIONS = ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance", "wall-top-slab-clearance", "wall-top-structure-gap", "wall-end-junction", "wall-recess-fit", "ceiling-through-roof", "architecture.stair_arrival", "architecture.wall_rating_metadata", "architecture.continuous_surface_split", "ceiling-no-opening", "ceiling-riser-opening"];
 
 /** The Architecture add-on's door clearance check (MEP and components in a door's swing or landing), in the coordination group after the stair arrival. */
 // A typed wall checked against its type's thickness: after the door clearance rules, before the 1300 add-on group.
@@ -115,6 +116,9 @@ const ADDED_DOOR_CLEARANCE = ["architecture.door_clearance", "architecture.exter
 
 /** The Architecture add-on's check that a hollow metal frame was worked for the wall it stands in, after the door clearance rules. */
 const HOLLOW_METAL_WALL = "architecture.hollow_metal_wall";
+
+/** The Architecture add-on's check for a door or window rated below its wall (#2324), with the wall type thickness rule before the 1300 group. */
+const OPENING_RATING = "architecture.opening_rating_below_wall";
 
 /** IBC 2021 stair, guard and parking garage geometry rules (#1227), Architecture's add-on rules, run together in this order. */
 const ADDED_BUILDING_CODE = [
@@ -200,7 +204,7 @@ describe("c6x-lint-order", () => {
       .filter((r) => !ADDED_AFTER_5C.includes(r.id) && !ADDED_LEADER_REFS.includes(r.id) && !ADDED_ROUND_14.includes(r.id) && !ADDED_DRAWINGS.includes(r.id) && !ADDED_OPPOSED_TAKEOFFS.includes(r.id) && !ADDED_STRUCTURE_1226.includes(r.id) && !ADDED_ANCHOR_ASSEMBLY.includes(r.id) && !ADDED_WALL_FRAMING.includes(r.id) && !ADDED_PLUMBING_WS2.includes(r.id) && !ADDED_PLUMBING_DWV_VENTS.includes(r.id) && !ADDED_PLUMBING_VENT_LAYOUT.includes(r.id) && !ADDED_PHOTOMETRICS.includes(r.id) && r.id !== "electrical.demand_area_review" && r.id !== "electrical.load_evidence" && !ADDED_CIVIL.includes(r.id) && !ADDED_WS6.includes(r.id) && !ADDED_PRINT_PROOF.includes(r.id) && r.id !== OPEN_RUN_END && r.id !== OPEN_PART_CONNECTOR && r.id !== ORPHANED_FITTING && r.id !== PENETRATION && !ADDED_ENVELOPE.includes(r.id) && !ADDED_JUNCTIONS.includes(r.id) && !ADDED_BUILDING_CODE.includes(r.id))
       .filter((r) => r.id !== "client-layout-drift")
       .filter((r) => r.id !== DUPLICATE_FOOTPRINT && r.id !== CLASH_OUTLINE)
-      .filter((r) => !ADDED_DOOR_CLEARANCE.includes(r.id) && r.id !== HOLLOW_METAL_WALL)
+      .filter((r) => !ADDED_DOOR_CLEARANCE.includes(r.id) && r.id !== HOLLOW_METAL_WALL && r.id !== OPENING_RATING)
       .filter((r) => !ADDED_TYPE_SIZES.includes(r.id))
       .filter((r) => !ADDED_BARRIERS.includes(r.id))
       .map((r): Row => [r.id, r.severity, r.pack, r.version, r.reads, r.title]);
@@ -258,7 +262,8 @@ describe("c6x-lint-order", () => {
     ];
     const planSymbol: Row = ["lighting-control-plan-symbol", "warning", "placement", 1, undefined, "A lighting control with no plan symbol at any detail level"];
     const slabOpening: Row = [SLAB_OPENING_INVALID, "warning", "placement", 1, undefined, "A slab opening outside the slab, duplicated, overlapping another or crossing itself"];
-    const ranked = [...expected.slice(0, firstLoad), planSymbol, ...conduit, ...expected.slice(firstLoad)];
+    const symbolReview: Row = ["electrical-plan-symbol-review", "warning", "placement", 2, undefined, "A wall outlet resembling a floor box, a boxed disconnect label or a fixture drawn over a downlight"];
+    const ranked = [...expected.slice(0, firstLoad), planSymbol, symbolReview, ...conduit, ...expected.slice(firstLoad)];
     expect(now).toEqual(ranked.flatMap((row) => row[0] === "makeup-air-tempering-unknown" ? [row, ...controls] : row[0] === "no-host" ? [row, slabOpening] : [row]));
     expect(activeLintRules().filter((r) => conduit.some(([id]) => r.id === id)).map(lintRuleRank)).toEqual([650, 650, 650]);
   });
@@ -332,6 +337,14 @@ describe("c6x-lint-order", () => {
       ["wall-thickness-differs-from-type", "warning", "coordination", 1, 1297],
     ]);
     expect(rules.findIndex((r) => r.id === "architecture.exterior_door_landing")).toBeLessThan(at);
+  });
+
+  it("runs the opening rating check after the door clearance rules", () => {
+    const rules = activeLintRules();
+    expect(rules.filter((r) => r.id === OPENING_RATING).map((r) => [r.id, r.severity, r.pack, r.version, lintRuleRank(r)])).toEqual([
+      [OPENING_RATING, "warning", "architecture", 1, 1297],
+    ]);
+    expect(rules.findIndex((r) => r.id === "architecture.door_landing_side")).toBeLessThan(rules.findIndex((r) => r.id === OPENING_RATING));
   });
 
   it("runs the door clearance rules together, ranked after the stair arrival", () => {

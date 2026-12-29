@@ -1,9 +1,11 @@
 # IFC witnesses
 
 Opt-in, synthetic proofs that IFC data survives MutinyBIM's import and export,
-each read back by an independent IfcOpenShell checker. Nothing here runs in CI,
-gates a release, adds an MCP tool or adds a product dependency. None of it is a
-general IFC schema or model equivalence check.
+each read back by an independent IfcOpenShell checker. The checkers don't run
+in CI. One Jest test does: it builds the four plumbing examples and fails when
+the pipe, inline accessory and covering counts `verify_services.py` pins no
+longer match them. Nothing here gates a release, adds an MCP tool or adds a
+product dependency. None of it is a general IFC schema or model equivalence check.
 
 | Folder | What it does | What it needs |
 |---|---|---|

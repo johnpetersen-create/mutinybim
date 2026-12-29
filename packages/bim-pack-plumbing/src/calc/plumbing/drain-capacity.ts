@@ -9,19 +9,34 @@ export type DrainRole = { readonly kind: "building_drain" } | { readonly kind: "
 const BRANCH_INTERVAL_MM = 8 * 304.8;
 
 export function branchIntervals(branchHeightsMm: readonly number[]): number {
-  let intervals = 0;
-  let from: number | null = null;
-  for (const z of [...branchHeightsMm].sort((a, b) => b - a)) {
-    if (from !== null && from - z < BRANCH_INTERVAL_MM - 1e-6) continue;
-    if (from !== null) intervals += 1;
-    from = z;
+  return Math.max(0, branchIntervalLoads(branchHeightsMm.map((heightMm) => ({ heightMm, dfu: 0 }))).length - 1);
+}
+
+/** The fixture units entering each branch interval of a stack, from its highest connection down. */
+export function branchIntervalLoads(connections: ReadonlyArray<{ readonly heightMm: number; readonly dfu: number }>): number[] {
+  const loads: number[] = [];
+  let from = Infinity;
+  for (const c of [...connections].sort((a, b) => b.heightMm - a.heightMm)) {
+    if (from - c.heightMm < BRANCH_INTERVAL_MM - 1e-6) loads[loads.length - 1] = (loads[loads.length - 1] ?? 0) + c.dfu;
+    else {
+      loads.push(c.dfu);
+      from = c.heightMm;
+    }
   }
-  return intervals;
+  return loads;
 }
 
 /** IPC Table 710.1(2) stack total. Sizing and the drawing must select the same column. */
 export function stackCapacityDfu(row: (typeof ipcTables.TABLE_710_1_2)[number], intervals: number): number | null {
   return intervals > 3 ? row.stackOver3 : row.stackUpTo3;
+}
+
+/** The smallest stack in IPC Table 710.1(2) for its total and, when given, the most fixture units entering one branch interval. */
+export function stackRowFor(dfu: number, intervals: number, maxIntervalDfu?: number): (typeof ipcTables.TABLE_710_1_2)[number] | undefined {
+  return ipcTables.TABLE_710_1_2.find((r) => {
+    const total = stackCapacityDfu(r, intervals);
+    return total !== null && total >= dfu && (maxIntervalDfu === undefined || (r.oneInterval !== null && r.oneInterval >= maxIntervalDfu));
+  });
 }
 
 /**

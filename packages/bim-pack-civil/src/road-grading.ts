@@ -7,7 +7,8 @@ import { z } from "zod";
 import { CIVIL_PACK_ID } from "./ids";
 import { duplicateTinFootprint, overlappingTinFaces } from "./tin-face-footprints";
 import { cutFillAlong, gradedMesh, gradeRoad, ROAD_GROUND_HEIGHTS, roadStationSpacing, type GradedRoad, type GradedSection, type GradedSide } from "./road-ground";
-import { alignmentPath, ROAD_STRIP_KIND, roadStrips } from "./roads";
+import { gradingJunctionReads, ROAD_JUNCTION_KIND } from "./road-junction-solve";
+import { alignmentPath, ROAD_STRIP_KIND, roadStrips } from "./road-strips";
 import { civilStationText } from "./stationing";
 import { decodeGradingRecord, GRADING_SURFACE_KIND, gradingSurfaceRecord, type GradingSurface } from "./surfaces";
 
@@ -130,7 +131,7 @@ export function roadGroundReport(model: ModelState, input: z.output<typeof askIn
       const why = whyStale(model, s.element, s.from);
       return { surfaceId: s.element.id, name: nameOf(model.elements, s.element.id), fits: why === null, message: why ?? "Fits the road and ground as they are now." };
     }),
-    notChecked: ROAD_GROUND_NOT_CHECKED,
+    notChecked: graded.endsAtJunction ? [...ROAD_GROUND_NOT_CHECKED, "A junction's mouth and corners. Cut and fill stop where this road's lanes do."] : ROAD_GROUND_NOT_CHECKED,
   };
 }
 
@@ -222,7 +223,7 @@ export const ROAD_GRADING_LINT_RULES: readonly RuleDef[] = [{
   title: "Graded road surface that no longer fits its road or ground",
   scope: "element",
   kinds: [GRADING_SURFACE_KIND],
-  reads: [GRADING_SURFACE_KIND, ROAD_STRIP_KIND, "component", "level"],
+  reads: [GRADING_SURFACE_KIND, ROAD_STRIP_KIND, ROAD_JUNCTION_KIND, "component", "level"],
   run(ctx, el) {
     const from = builtFrom.safeParse((el as { fromRoad?: unknown }).fromRoad);
     if (!from.success) return;
@@ -287,7 +288,7 @@ export function roadGroundSheetSpec(model: ModelState, request: CalcSheetBuildRe
       ...(toSort.length > 0 ? [{ title: "To sort out", headers: ["No.", "What"], rows: toSort.map((t, i) => [String(i + 1), t]) }] : []),
     ],
     result: { key: "problems", label: "To sort out" },
-    reads: [...new Set<ElementId>([asElementId(request.subjectId), ...(line ? [line] : []), asElementId(o.ground), ...roadStrips(model.elements, roadId).map((s) => asElementId(s.id)), ...report.surfaces.map((s) => asElementId(s.surfaceId))])],
+    reads: [...new Set<ElementId>([asElementId(request.subjectId), ...(line ? [line] : []), asElementId(o.ground), ...gradingJunctionReads(model.elements, roadId), ...roadStrips(model.elements, roadId).map((s) => asElementId(s.id)), ...report.surfaces.map((s) => asElementId(s.surfaceId))])],
   };
 }
 
@@ -297,8 +298,8 @@ export const ROAD_GROUND_SHEET: CalcSheetTemplateRow = {
   discipline: "civil",
   subjectKinds: ["component"],
   build: (model, request) => roadGroundSheetSpec(model, request),
-  // A strip or graded surface made later has no id to watch yet.
-  additionalReads: (_model, request) => (el: BimElement) => (el as { alignmentId?: unknown }).alignmentId === request.subjectId || "fromRoad" in el,
+  // A strip, junction or graded surface made later has no id to watch yet.
+  additionalReads: (_model, request) => (el: BimElement) => (el as { alignmentId?: unknown }).alignmentId === request.subjectId || "fromRoad" in el || String(el.kind) === ROAD_JUNCTION_KIND,
 };
 
 export const CIVIL_ROAD_GROUND_READ = {
@@ -307,7 +308,7 @@ export const CIVIL_ROAD_GROUND_READ = {
   run(model: ModelState, input: unknown, scope?: PackReadScope): RoadGroundReport | { readonly refused: string } {
     const parsed = askInput.safeParse(input);
     if (!parsed.success) return { refused: `${ROAD_GROUND_READ_ID} takes a road's id, a ground surface's id, and slopes and a spacing in range: ${parsed.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}.` };
-    const missing = scope?.complete ? [] : [ROAD_STRIP_KIND, GRADING_SURFACE_KIND, "component", "level"].filter((kind) => !scope?.holdsAll(kind));
+    const missing = scope?.complete ? [] : [ROAD_STRIP_KIND, GRADING_SURFACE_KIND, ROAD_JUNCTION_KIND, "component", "level"].filter((kind) => !scope?.holdsAll(kind));
     if (missing.length > 0) return { refused: `Cut and fill needs every ${missing.join(", ")} in the script's reads. Add them to reads.kinds, or use reads: { all: true }.` };
     return roadGroundReport(model, parsed.data);
   },

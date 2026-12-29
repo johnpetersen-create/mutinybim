@@ -354,6 +354,7 @@ interface Props {
   sidebarShortcuts?: { readonly left?: string | null; readonly right?: string | null }
   /** Called after "Open in new window" launches standalone MutinyBIM so an embedded host can suspend its inline copy. */
   onOpenedNewWindow?: () => void
+  branchReview?: import('./branches/VisualBranchDiff').BranchReview
   /** Host-owned watched publication; cleared immediately on access/context loss. */
   publishedReview?: PublishedModelReview | null
   onClosePublishedReview?: () => void
@@ -431,7 +432,7 @@ function ModelToolDock({ store, ...props }: Omit<ComponentProps<typeof ToolDock>
   return <ToolDock {...props} focus={focus} />
 }
 
-export function BuildingModelSurface({ projectId, projectName, projectNumber, userName, userId, initialView, initialSheetNumber, initialHubSection, workspaceActions, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow, onBranchChange, compareMergeItems, publishedReview, onClosePublishedReview, onPublishedReviewDetails, publishedReviewDetailsLabel }: Props) {
+export function BuildingModelSurface({ projectId, projectName, projectNumber, userName, userId, initialView, initialSheetNumber, initialHubSection, workspaceActions, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow, onBranchChange, branchReview, compareMergeItems, publishedReview, onClosePublishedReview, onPublishedReviewDetails, publishedReviewDetailsLabel }: Props) {
   const host = useEditorHost()
   const { openConfig: openModelConfig, getAccessToken } = host.session
   const referencesPort = host.data.references
@@ -1075,7 +1076,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   /** A 3D camera (the free model, a 3D view or a section's live model) fills the canvas. */
   const live3dOpen = open.kind !== 'hub' && !showDrawing && !planOpen && !(open.kind === 'model' && open.mode === 'plan')
   const authorityModelId = config?.authority?.modelId ?? null
-  const [reviewDrawer, setReviewDrawer] = useState<'none' | 'branch_diff' | 'proposals'>('none')
+  const [reviewDrawer, setReviewDrawer] = useState<'none' | 'branch_diff' | 'approval' | 'proposals'>('none')
   const [reviewRailExpandNonce, setReviewRailExpandNonce] = useState(0)
   const [sheetDiffHost, setSheetDiffHost] = useState<HTMLDivElement | null>(null)
   const [knownBranches, setKnownBranches] = useState<readonly BranchRef[]>([])
@@ -1101,7 +1102,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     }
     lastAnnouncedApprovalCountRef.current = pendingMergeApprovals.count
   }, [pendingMergeApprovals.count])
-  const reviewRailActive = !!publishedReview || !redlineReview && (reviewDrawer === 'branch_diff' || (reviewDrawer === 'proposals' && proposalQueue.available))
+  const reviewRailActive = !!publishedReview || !redlineReview && (reviewDrawer === 'approval' || reviewDrawer === 'branch_diff' || (reviewDrawer === 'proposals' && proposalQueue.available))
   const canShowRunMeasure = live3dOpen && !scheduleGridOpen
   const gameWalking = useWalking(viewer)
   const propertiesOpen = !gameWalking && (reviewRailActive || selection !== null || (!showDrawing && openView !== null) || (canShowRunMeasure && runEndPins !== null))
@@ -1465,6 +1466,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const mergeTarget = branchParent(onBranch, knownBranches)
   const connectedBranch = socketLive && onBranch?.branchId === pageBranch && !loadError && !problem ? onBranch : null
   const connectedId = connectedBranch?.branchId
+  const activeReview = reviewDrawer === 'approval' && connectedId === branchReview?.branchId ? branchReview : undefined
   const connectedName = connectedBranch?.name
   useLayoutEffect(() => {
     if (!onBranchChange || !connectedId || !connectedName) return
@@ -1675,6 +1677,23 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     writeOpenTabs(scope, session.tabs)
     openItem(session.active)
   }, [index, openViewId, initialView, initialSheetNumber, initialHubSection, projectId, authorityModelId, userId, openItem])
+
+  const openedReview = useRef<string | null>(null)
+  useEffect(() => {
+    if (!branchReview || connectedId !== branchReview.branchId || !socketLive) {
+      if (openedReview.current) {
+        openedReview.current = null
+        setReviewDrawer(cur => cur === 'approval' ? 'none' : cur)
+      }
+      return
+    }
+    if (!index || openedReview.current === connectedId) return
+    openedReview.current = connectedId
+    openItem({ kind: 'model', mode: '3d' })
+    setPinnedComparison(null)
+    setReviewDrawer('approval')
+    setReviewRailExpandNonce(n => n + 1)
+  }, [branchReview, connectedId, index, openItem, socketLive])
 
   const closeTab = useCallback(
     (item: OpenItem) => {
@@ -4542,6 +4561,16 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       )}
       <CodeStudyModelLinkHost projectId={projectId} modelId={model?.modelId ?? null} session={live} />
       <StaleAnswerNoticesHost store={modelStore} me={questionMe} projectId={projectId} modelId={authorityModelId} />
+      {branchReview && connectedId === branchReview.branchId && socketLive && !activeReview && !redlineReview && !publishedReview && (
+        <div className="flex shrink-0 items-center gap-3 border-b px-3 py-1">
+          <Button size="sm" onClick={() => {
+            setPinnedComparison(null)
+            setReviewDrawer('approval')
+            setReviewRailExpandNonce(n => n + 1)
+          }}>Return to review</Button>
+          <span className="truncate text-sm">{branchReview.title}</span>
+        </div>
+      )}
       <WorkspaceBand>
         {studio ? (
           <ProjectBar status={hosted ? null : <><OpenTitle className="sr-only" data-testid="open-title">{openTitle}</OpenTitle>{headerStatus}</>} actions={workspaceActions}>
@@ -5546,21 +5575,23 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           {/* Paint docked sheet comparisons above OrientationControls, Walk overlays and
               X-Ray Focus (orientation options use a separate z-70 portal outside this host),
               while keeping the docked ResizableSideRail (z-30, later in DOM order) above the
-              comparison. */}
+              comparison. Only a full-width approval on a narrow screen covers the rail. */}
           <div
             ref={setSheetDiffHost}
             data-testid="sheet-diff-host"
-            className="pointer-events-none absolute inset-0 z-30"
+            className={`pointer-events-none absolute inset-0 z-30 ${activeReview ? 'max-md:z-50' : ''}`}
           />
           {propertiesOpen && (
             // Opaque over a drawing, schedule pane, or docked review drawer: what sits underneath must not show through.
             <ResizableSideRail
+              key={activeReview ? 'approval' : 'inspector'}
+              initiallyExpanded={!!activeReview}
               ref={propertiesRef}
               side="right"
               surface={PROPERTIES_SURFACE}
               title={
-                publishedReview ? (publishedReview.publicationPreview ? 'Publication preview' : 'Published comparison') : !redlineReview && reviewDrawer === 'branch_diff'
-                  ? 'Compare branches'
+                publishedReview ? (publishedReview.publicationPreview ? 'Publication preview' : 'Published comparison') : !redlineReview && (activeReview || reviewDrawer === 'branch_diff')
+                  ? activeReview ? 'Review changes' : 'Compare branches'
                   : !redlineReview && reviewDrawer === 'proposals' && proposalQueue.available
                     ? 'Agent review queue'
                     : 'Properties'
@@ -5603,16 +5634,18 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     }}
                   />}
                 </ModelFromStore>
-              ) : !redlineReview && reviewDrawer === 'branch_diff' ? (
-                <ModelFromStore store={modelStore}>
+              ) : !redlineReview && (activeReview || reviewDrawer === 'branch_diff') ? (
+                <ModelFromStore store={activeReview ? measureStore : modelStore}>
                   {(shown) => (
                     <>
-                      {pinnedComparison && <Button variant="outline" size="sm" onClick={() => {
+                      {!activeReview && pinnedComparison && <Button variant="outline" size="sm" onClick={() => {
                         openPullRequest(pinnedComparison.id)
                       }}>Back to pull request</Button>}
                       <VisualBranchDiff
-                        key={pinnedComparison?.id ?? 'manual'}
-                        pinned={pinnedComparison}
+                        key={activeReview ? 'review' : pinnedComparison?.id ?? 'manual'}
+                        review={activeReview}
+                        waitingForSave={!!activeReview && (connection !== 'live' || save.pending > 0)}
+                        pinned={activeReview ? null : pinnedComparison}
                         docked
                         overlayHost={sheetDiffHost}
                         rightInsetPx={besidePropertiesRight(propertiesOpen, propertiesWidth)}
@@ -5621,7 +5654,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                         model={shown}
                         currentBranch={onBranch}
                         branches={knownBranches}
-                        initialCompareBranchId={compareBranchSeed}
+                        initialCompareBranchId={activeReview?.branchId ?? compareBranchSeed}
                         viewer={viewer}
                         open
                         onOpenChange={(isOpen) => {

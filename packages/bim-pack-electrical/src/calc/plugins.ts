@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isNecEdition, necCite, type NecEdition, CONDUCTOR_SIZES, parseConductorSize, sizeLabel, type ConductorSize, CONDUIT_TABLE9_RACEWAY, defineCalc, type CalcContext, type CalcIssue, type CalcValue, q, round } from "@permitzip/bim-calc";
 import { boxFillInput, boxFillOutput } from "./box-fill";
+import { BOX_FILL_REFERENCES } from "./box-fill-references";
 import { demandInput, demandLoad } from "./demand";
 import { conductorAmpacity, conduitFill, conduitLabel, effectiveImpedance, equipmentGround, voltageDrop } from "./nec";
 import { motorCircuit, motorCircuitInput } from "./motor";
@@ -246,6 +247,7 @@ export const boxFillCalc = defineCalc({
     equipment_grounds: [{ size: "12", count: 2 }],
     terminal_blocks: [],
   },
+  references: BOX_FILL_REFERENCES,
   run: (input, ctx) => boxFillOutput(nec(ctx), input),
 });
 

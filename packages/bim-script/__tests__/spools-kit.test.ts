@@ -7,7 +7,7 @@
  * `documents.spoolSheets` draws one live sheet per spool. Unknown option
  * keys, a partial or area-only read and bad input are refused in words.
  */
-import { DEFAULT_SETTINGS, executeCommand, resolveField, sizeLabel, withUpgradePolicy, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, executeCommand, resolveField, sizeLabel, view3dShownElements, withUpgradePolicy, type BimElement, type ModelState, type Revision, type ViewElement } from "@permitzip/bim-kernel";
 import { storedScheduleFields } from "@permitzip/bim-kernel/schedules";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { defineScript, documents, kitDeclarations, routes, runScript, searchReference, sliceModel, units, type ScriptOutput, type SpoolProposal, type SpoolTakeoff } from "../src";
@@ -62,7 +62,7 @@ describe("prefab spools in the kit (#2293)", () => {
       expect(routes.spoolNumbers(ctx, { system: "nope" })).toEqual([]);
       takeoff = routes.spoolTakeoff(ctx, "SP-102");
       sheets = documents.spoolSheets(ctx, { spools: ["SP-102", "SP-101"], firstSheet: "M-601", scheduleSheet: "M-600" });
-      expect(documents.spoolSheets(ctx, { spools: [], firstSheet: "M-701" })).toEqual({ sheets: {}, scheduleSheetId: null });
+      expect(documents.spoolSheets(ctx, { spools: [], firstSheet: "M-701" })).toEqual({ sheets: {}, scheduleSheetId: null, isometricViews: {} });
     });
     const model: ModelState | undefined = applyOutput(baseModel(), out);
     expect(proposal!.spools.map((s) => [s.number, s.segmentIds])).toEqual([["SP-101", ["b-s1"]], ["SP-102", ["h-s1", "h-s2"]]]);
@@ -77,6 +77,48 @@ describe("prefab spools in the kit (#2293)", () => {
     expect(JSON.stringify(blocks)).toContain("{spool_sheet.SP_102}");
     expect(JSON.stringify(blocks)).toContain("{spool_schedule}");
     expect(resolveField(model!.elements, SYSTEM.id, "spool_sheet.SP_102").text).toContain("SPOOL SP-102 · CHWS · 3 pieces");
+  });
+
+  it("puts an isometric of the spool alone on each sheet: a 3D view cropped round it, the rest of its box hidden", async () => {
+    let sheets: ReturnType<typeof documents.spoolSheets> | undefined;
+    const out = await run((ctx) => {
+      const ids = route(ctx);
+      routes.makeSpools(ctx, routes.proposeSpools(ctx, ids, { maxLength: units.ft(32) }).spools);
+      sheets = documents.spoolSheets(ctx, { spools: ["SP-101", "SP-102"], firstSheet: "M-601" });
+    });
+    const model = applyOutput(baseModel(), out);
+    const view = (n: string) => model.elements[sheets!.isometricViews[n]!] as ViewElement;
+    expect(view("SP-102")).toMatchObject({ kind: "view", viewType: "three_d", name: "Spool SP-102 isometric (M-602)" });
+    expect(view("SP-102").props).toMatchObject({ detailLevel: "fine" });
+    // SP-102 is the header with its tee and elbow; the branch (SP-101) starts at the tee, inside its box, so it is hidden.
+    expect(view("SP-102").props?.hiddenElementIds).toEqual(["b-s1"]);
+    expect(view3dShownElements(model, view("SP-102")).map((e) => e.id).sort()).toEqual(expect.arrayContaining(["h-s1", "h-s2", "h-f1"]));
+    expect(view3dShownElements(model, view("SP-102")).map((e) => e.id)).not.toContain("b-s1");
+    expect(view3dShownElements(model, view("SP-101")).map((e) => e.id)).toEqual(["b-s1"]);
+    // Each view is on its own spool's sheet.
+    for (const n of ["SP-101", "SP-102"]) {
+      const ports = Object.values(model.elements).filter((e) => e.kind === "viewport" && Reflect.get(e, "viewId") === sheets!.isometricViews[n]);
+      expect(ports.map((p) => Reflect.get(p, "sheetId"))).toEqual([sheets!.sheets[n]]);
+    }
+  });
+
+  it("leaves the isometric out when asked, and refuses it without the whole model", async () => {
+    const out = await run((ctx) => {
+      routes.makeSpools(ctx, routes.proposeSpools(ctx, route(ctx)).spools);
+      expect(documents.spoolSheets(ctx, { spools: ["SP-101"], firstSheet: "M-601", isometric: false }).isometricViews).toEqual({});
+      expect(() => documents.spoolSheets(ctx, { spools: ["SP-101"], firstSheet: "M-701", isometric: "yes" as never })).toThrow(/isometric is true or false/);
+    });
+    const model = applyOutput(baseModel(), out);
+    expect(Object.values(model.elements).filter((e) => e.kind === "view" || e.kind === "viewport")).toEqual([]);
+    // A wall the script doesn't read: the slice is partial, so what else is in a spool's box can't be known.
+    const walled = withUpgradePolicy(() => true, () => executeCommand(baseModel(), { type: "create_element", elementId: "w", kind: "wall", levelId: "L1", placement: { kind: "line", start: { x: 0, y: -1000 }, end: { x: 3000, y: -1000 } } }));
+    if (!walled.ok) throw new Error(walled.error.message);
+    const reads: Parameters<typeof defineScript>[0]["reads"] = { levels: true, kinds: ["level", "run_segment", "run_fitting", "mep_system", "sheet"] };
+    const partial = defineScript({ kind: "layout", reads, parameters: {}, run: (ctx) => {
+      routes.makeSpools(ctx, routes.proposeSpools(ctx, route(ctx)).spools);
+      documents.spoolSheets(ctx, { spools: ["SP-101"], firstSheet: "M-601" });
+    } });
+    await expect(runScript(partial, { slice: sliceModel(walled.model, reads, [], FEATURES), values: {}, scriptHash: "sha256:spools-kit" })).rejects.toThrow(/needs the whole model\. Set reads: \{ all: true \}, or pass isometric: false/);
   });
 
   it.each(["metric", "imperial"] as const)("uses %s sizes on the sheet and takeoff, preserving long sheet numbers", async (unitSystem) => {

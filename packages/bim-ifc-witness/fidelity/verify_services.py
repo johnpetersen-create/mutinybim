@@ -17,11 +17,18 @@ from verify import require
 
 # Pin the coverage separately from the capture. A missing run must not reduce
 # the denominator silently, even when it disappeared before the export.
+# Each count is what the example builds: pipe runs, inline accessories hosted on a
+# run, and insulated elements (one IfcCovering each). When an example changes on
+# purpose, update its counts here. A Jest test in this package runs the four
+# examples and fails if these numbers no longer match them.
+# domestic-water-recirc-pressure-loss: 43 pipes and 42 coverings (was 41 and 37)
+# since #2377 teed the hot water return off the supply with a drop and two turns.
+COUNTS = ("pipes", "inline accessories", "coverings")
 CASES = {
-    "plumbing-riser": (43, 0, 0),
-    "commercial-kitchen-dwv-grease": (43, 0, 0),
-    "domestic-water-recirc-pressure-loss": (41, 3, 37),
-    "fuel-gas-hybrid-pressure": (14, 3, 0),
+    "plumbing-riser": {"pipes": 43, "inline accessories": 0, "coverings": 0},
+    "commercial-kitchen-dwv-grease": {"pipes": 43, "inline accessories": 0, "coverings": 0},
+    "domestic-water-recirc-pressure-loss": {"pipes": 43, "inline accessories": 3, "coverings": 42},
+    "fuel-gas-hybrid-pressure": {"pipes": 14, "inline accessories": 3, "coverings": 0},
 }
 
 
@@ -147,9 +154,12 @@ def verify_services(directory):
         evidence = json.loads((directory / (name + ".json")).read_text(encoding="utf-8"))
         path = directory / (name + ".ifc")
         require(hashlib.sha256(path.read_bytes()).hexdigest() == evidence["sha256"], f"{name} changed IFC")
-        result = check(ifcopenshell.open(str(path)), evidence)
-        require(result == expected, f"{name} expected {expected}, found {result}")
-        print(name, *result, "pipes / inline accessories / coverings")
+        found = dict(zip(COUNTS, check(ifcopenshell.open(str(path)), evidence)))
+        wrong = [f"{found[count]} {count} where CASES expects {expected[count]}" for count in COUNTS
+                 if found[count] != expected[count]]
+        require(not wrong, f"{name}: " + "; ".join(wrong)
+                + ". If the example changed on purpose, update CASES in verify_services.py.")
+        print(name, ", ".join(f"{found[count]} {count}" for count in COUNTS))
 
 
 if __name__ == "__main__":

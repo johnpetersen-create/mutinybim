@@ -231,6 +231,31 @@ export function hiddenById(props: ViewProps | undefined, id: string): boolean {
   return set.has(id);
 }
 
+const halftoneElementSets = new WeakMap<ViewProps, ReadonlySet<string>>();
+const halftonedLooks = new WeakMap<CategoryLook, CategoryLook>();
+
+/** An element the view draws halftone by its own id (`halftoneElementIds`), whatever its category says. */
+export function halftoneById(props: ViewProps | undefined, id: string): boolean {
+  if (!props?.halftoneElementIds?.length) return false;
+  let set = halftoneElementSets.get(props);
+  if (!set) {
+    set = new Set(props.halftoneElementIds);
+    halftoneElementSets.set(props, set);
+  }
+  return set.has(id);
+}
+
+/** The same look in halftone; one shared record per look, so tone caches keyed by look still hit. */
+function halftoned(look: CategoryLook): CategoryLook {
+  if (look.halftone === true || !look.visible) return look;
+  let out = halftonedLooks.get(look);
+  if (!out) {
+    out = Object.freeze({ ...look, halftone: true });
+    halftonedLooks.set(look, out);
+  }
+  return out;
+}
+
 type Nested<T> = Map<string, Map<string, Map<string, T>>>;
 /** Per view props, per registry: looks by (class, service, view category). No strings are built per element on a hit. */
 const elementLooks = new WeakMap<ViewProps, WeakMap<CategoryRegistry, Nested<CategoryLook>>>();
@@ -243,10 +268,17 @@ const viewLooks = new WeakMap<ViewProps, Map<string, CategoryLook>>();
  * one with overrides resolves the element's whole category line. Both are
  * cached per view props, so a redraw after an edit resolves only what the
  * edit changed (a replaced record is recognized again; its look is a hit).
+ * An element the view hides by id is hidden; one it greys by id
+ * (`halftoneElementIds`) keeps its look in halftone.
  */
 export function elementLook(model: Pick<ModelState, "elements">, view: Pick<ViewElement, "props">, el: BimElement, categories: CategoryRegistry = activeCategoryRegistry()): CategoryLook {
   const props = view.props ?? NO_PROPS;
   if (hiddenById(props, el.id)) return HIDDEN_ELEMENT_LOOK;
+  const look = categoryElementLook(model, view, props, el, categories);
+  return halftoneById(props, el.id) ? halftoned(look) : look;
+}
+
+function categoryElementLook(model: Pick<ModelState, "elements">, view: Pick<ViewElement, "props">, props: ViewProps, el: BimElement, categories: CategoryRegistry): CategoryLook {
   const view0 = elementViewCategory(model.elements, el);
   if (!hasCategoryOverrides(view) && !categories.classesPlaceElements) {
     let byView = viewLooks.get(props);

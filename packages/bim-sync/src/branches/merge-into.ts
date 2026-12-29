@@ -56,6 +56,7 @@ export interface BranchMergeIntoHost {
     readonly target: BranchRef;
     readonly source: BranchRef;
     readonly actor: Actor;
+    readonly managerRequired: boolean;
     readonly plan: BranchMergeIntoPlan;
     /** Partial landings leave the whole-branch merge base at its previous revision. */
     readonly sourceRevision?: number;

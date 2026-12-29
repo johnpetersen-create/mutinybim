@@ -4,7 +4,7 @@
  * Sheets already list by number, so the convention lives in the numbers:
  *
  *   S-0xx  general notes, then the overall 3D view of the structure
- *   S-1xx  plans: foundation, then each framed level going up to the roof
+ *   S-1xx  plans, ten numbers to a level: foundation S-100, next level S-110, and so on up past the roof
  *   S-2xx  frame elevations
  *   S-3xx  foundations (footings, piers, grade beams) and concrete
  *   S-4xx  masonry (CMU), then cold-formed steel
@@ -28,18 +28,18 @@ export interface StructuralSheetPlanEntry {
 }
 
 export interface StructuralSheetSetInput {
-  /** Every level of the building, in any order. The lowest is the foundation level. */
+  /** The levels that carry structure, in any order. The lowest is the foundation level. */
   readonly levels: readonly { readonly id: string; readonly name: string; readonly elevationMm: number }[];
-  /** Which detail series the building needs. */
-  readonly materials: readonly StructuralSheetMaterial[];
   /** Plan segments, such as ["AREA A", "AREA B"]: each plan is repeated per segment. */
   readonly areas?: readonly string[];
+  /** Which detail series the building needs. */
+  readonly materials: readonly StructuralSheetMaterial[];
   /** How many general notes sheets (notes, symbols, legends, loads, loading and deflection diagrams). */
   readonly generalNotesSheets?: number;
 }
 
 /** The most of each that keeps every series inside its hundred numbers. */
-export const STRUCTURAL_SHEET_LIMITS = { generalNotesSheets: 9, plans: 99, framedLevels: 70 } as const;
+export const STRUCTURAL_SHEET_LIMITS = { generalNotesSheets: 9, levelsByTens: 10, plans: 99, framedLevels: 70 } as const;
 
 const sheetNumber = (series: number, index: number): string => `S-${String(series + index).padStart(3, "0")}`;
 
@@ -51,7 +51,7 @@ export function planStructuralSheetSet(input: StructuralSheetSetInput): readonly
     if (!STRUCTURAL_SHEET_MATERIALS.includes(m)) throw new Error(`Use these material series: ${STRUCTURAL_SHEET_MATERIALS.join(", ")}.`);
   }
   const levels = [...input.levels].sort((a, b) => a.elevationMm - b.elevationMm || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-  if (levels.length === 0) throw new Error("A structural sheet set needs at least one level.");
+  if (levels.length === 0) throw new Error("A structural sheet set needs at least one level with structure on it.");
   const [foundation, ...framed] = levels;
   const requested = input.areas === undefined ? [] : input.areas;
   if (!isReadonlyArray(requested)) throw new Error("Give areas as a list of plan segments.");
@@ -75,11 +75,12 @@ export function planStructuralSheetSet(input: StructuralSheetSetInput): readonly
   for (let i = 0; i < notes; i++) add(sheetNumber(1, i), "GENERAL NOTES", "general_notes");
   add(sheetNumber(1, notes), "OVERALL 3D VIEW", "overall_3d");
 
-  let plan = 0;
-  for (const level of levels) {
+  // Ten numbers to a level (its areas take S-1x0, S-1x1 and so on) while they fit before the S-2xx elevations; otherwise one after another.
+  const byTens = levels.length <= STRUCTURAL_SHEET_LIMITS.levelsByTens && areas.length <= 10;
+  levels.forEach((level, i) => areas.forEach((area, j) => {
     const title = level === foundation ? "FOUNDATION PLAN" : `${level.name.trim().toUpperCase()} FRAMING PLAN`;
-    for (const area of areas) add(sheetNumber(101, plan++), `${title}${area}`, "plan", level.id);
-  }
+    add(sheetNumber(100, byTens ? i * 10 + j : i * areas.length + j), `${title}${area}`, "plan", level.id);
+  }));
 
   add("S-201", "FRAME ELEVATIONS", "elevations");
 

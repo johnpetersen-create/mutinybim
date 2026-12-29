@@ -7,7 +7,7 @@
  */
 import { PDFDict, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from "pdf-lib";
 import type { SheetScene } from "@permitzip/bim-kernel";
-import { renderSheetPdfWith } from "../src";
+import { renderSheetPdf, renderSheetPdfWith } from "../src";
 import { dataUriBytes, sniffPictureType } from "../src/pdf-core";
 
 const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -86,6 +86,29 @@ describe("site imagery prints", () => {
     const clipAt = text.search(/\bW\s+n\b/);
     expect(text.slice(clipAt, text.indexOf(" Do", clipAt))).not.toMatch(/\bh\s+f\b/);
     expect(extGStates).not.toContain("/Saturation");
+  });
+
+  it("never fetches a model image by default, even for a relative path", async () => {
+    const request = jest.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected image request"));
+    try {
+      for (const uri of ["https://example.test/aerial.png", "/aerial.png"]) {
+        const { bytes } = await renderSheetPdfWith(scene(uri), META, null);
+        const { images, text } = await pageContent(bytes);
+        expect(images).toBe(0);
+        expect(text).toMatch(/\bh\s+S\b/);
+      }
+      expect(request).not.toHaveBeenCalled();
+    } finally { request.mockRestore(); }
+  });
+
+  it("uses an explicitly supplied image loader for linked images only, including in the Node writer", async () => {
+    const fetchImage = jest.fn(async (_uri: string) => dataUriBytes(PNG)!);
+    const url = "https://example.test/aerial.png";
+    for (const uri of [url, PNG]) {
+      const { bytes } = await renderSheetPdf(scene(uri), META, undefined, null, { fetchImage });
+      expect((await pageContent(bytes)).images).toBe(1);
+    }
+    expect(fetchImage.mock.calls).toEqual([[url]]);
   });
 
   it("prints the outline and the reason when the picture can't be read", async () => {

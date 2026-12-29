@@ -1,5 +1,5 @@
 import { typicalOfGroup, type BimElement } from "@permitzip/bim-kernel";
-import { ExportTargetError, exportRecordEvidenceIds, registerBuiltinExportTarget, registerBuiltinImportSource, type ExportTargetDef, type ExportTargetInput, type ExportTargetOutput, type ImportSourceDef } from "@permitzip/bim-kernel/formats";
+import { ExportTargetError, exportRecordEvidenceIds, registerBuiltinExportTarget, registerBuiltinImportSource, type ExportApproximation, type ExportTargetDef, type ExportTargetInput, type ExportTargetOutput, type ImportSourceDef } from "@permitzip/bim-kernel/formats";
 import { IFC4_ARCHITECTURE_SCHEMA, Ifc4ArchitectureRefusal } from "./schema-ifc4-architecture";
 import { IFC_SCHEMA, exportIfc4Architecture, IfcSelectionIdentityError, IfcSelectionShapeError, exportIfc, reportIfc, exportIfcSelection, ifcSelectionIdentityClash, legacySlabLevels, skippedKinds, type IfcExportReport } from "./export";
 import type { IfcWorkScheduleReport } from "./work-schedule";
@@ -147,6 +147,10 @@ export const IFC_EXPORT_TARGET: ExportTargetDef<IfcTargetOutput> = {
       counts,
       byEntity: { ...result.report.byEntity },
       skipped,
+      schema: result.report.schema,
+      ...(result.report.notes ? { notes: result.report.notes } : {}),
+      coverage: result.report.coverage,
+      approximated: exportApproximations(result.report),
       report: result.report,
       ...(result.report.recordEvidence ? { recordEvidence: result.report.recordEvidence } : {}),
     };
@@ -164,9 +168,15 @@ export const IFC_EXPORT_TARGET: ExportTargetDef<IfcTargetOutput> = {
       schema: r.schema,
       notes: r.notes ?? [],
       coverage: r.coverage,
+      approximated: exportApproximations(r),
     };
   },
 };
+
+/** The writer's approximations in the kernel's words: the IFC class is the file's own class name. */
+function exportApproximations(report: IfcExportReport<string>): ExportApproximation[] {
+  return report.approximated.map((a) => ({ elementId: a.elementId, entity: a.ifcClass, kind: a.kind, why: a.why }));
+}
 
 /** The work schedule in a sentence, and each stage or link it could not write in full as a thing to look at. */
 function workScheduleWords(ws: IfcWorkScheduleReport): { readonly summary: string; readonly warnings: readonly string[] } {
