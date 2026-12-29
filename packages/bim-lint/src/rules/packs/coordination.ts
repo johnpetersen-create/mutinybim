@@ -64,7 +64,9 @@ import { CLASH_OUTLINE, framingThroughShell, crossesRoofFace } from "./shell-cro
  * building fabric: an obstacle too, held to the same clearance. A rafter on
  * its beam or a mullion against its wall is no clash. It starts nothing of
  * ours. A linked duct or pipe can't start a pair, so a member starts that one;
- * a slab doesn't, as linked pipes pass through floors by design.
+ * a slab doesn't, as linked pipes pass through floors by design. Another
+ * generic part (a panel in its mullions) keeps the clearance and tolerance
+ * between parts there: near its member is where it belongs.
  * Structure against structure belongs to the structural add-on
  * (`struct.member_clash`), which reads members with an axis and ends.
  *
@@ -657,6 +659,17 @@ function threadsShell(model: ModelState, run: BimElement | undefined, pieces: re
   });
 }
 
+/** A member brought in from IFC: the only part that is architecture and no slab. */
+function isMemberPart(ctx: RuleContext, el: BimElement | undefined, body: BodyRecord | null): boolean {
+  return body?.kind === "architecture" && el?.kind === "part" && !partIsSlab(ctx.model.elements, el);
+}
+
+/** A part no trade's category claims: a panel, a plate, a covering. */
+function isGenericPart(ctx: RuleContext, el: BimElement): boolean {
+  const type = el.kind === "part" ? ctx.model.elements[el.typeId] : undefined;
+  return type?.kind === "part_type" && type.definition.category === "generic";
+}
+
 /** Every body `el` comes within clearance of, measured once per element per run. */
 export function pairsOf(ctx: RuleContext, el: BimElement): PairResult[] {
   return finish(pairSteps(ctx, el));
@@ -681,8 +694,8 @@ function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
   const checkDeck = el.kind === "component" || el.kind === "slab";
   if (checkDeck && ctx.linked.length === 0) return out;
   const body = ctx.body(el.id);
-  // A member brought in from IFC (the only part that is architecture and no slab) speaks for the linked services through it.
-  const isMember = body?.kind === "architecture" && el.kind === "part" && !partIsSlab(ctx.model.elements, el);
+  // A member speaks for the linked services through it.
+  const isMember = isMemberPart(ctx, el, body);
   if (!body || (checkDeck ? body.kind !== "structure" : isMember ? ctx.linked.length === 0 : !INITIATORS.has(body.kind))) return out;
   const soft = ctx.config.soft_clearance_in * MM_PER_IN;
   const structure = ctx.config.structure_clearance_in * MM_PER_IN;
@@ -718,7 +731,7 @@ function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
     // The native penetration rule can only pick up a native slab. A linked
     // deck has no native void record. Never discard a riser just for being plumb.
     if (surface && plumb && other.elementId && (floor?.kind !== "slab" || floor.placement?.kind !== "area" || !floor.placement.holes?.length)) continue;
-    const isStructure = isMember || other.kind === "roof" || other.kind === "architecture" || other.kind === "structure" || (other.kind === "linked_obstacle" && other.linkedKind !== "mep");
+    const isStructure = isMember || other.kind === "roof" || (other.kind === "architecture" && !(isGenericPart(ctx, el) && isMemberPart(ctx, obstacle, other))) || other.kind === "structure" || (other.kind === "linked_obstacle" && other.linkedKind !== "mep");
     const clearanceMm = isStructure ? structure : soft;
     // Boxes farther apart than the clearance can't hold solids closer than it (overlapping boxes have gap 0 and must still be tested when clearance is 0).
     const gap = boxGap(body.box, other.box);

@@ -107,6 +107,28 @@ describe("a member brought in from IFC as a part is building fabric in coordinat
     expect(beside(null)).toEqual([]);
   });
 
+  it("a panel, plate or covering beside a member keeps the clearance and tolerance between parts; equipment gets the structure's", () => {
+    /** A 100 mm deep piece whose near face is `gapMm` from the post's, or that far into it when negative. */
+    const near = (other: PartTypeDefinition, gapMm: number, post: string | null = MEMBER) => {
+      const m = walled();
+      place(m, "post", piece(post, [100, 100, 2800]), 5000, 3000);
+      place(m, "other", other, 5000, 3000 + 50 + gapMm + 50);
+      return findings(m.head);
+    };
+    const size: Size = [600, 100, 1500];
+    for (const panel of [piece("IfcPlate", size), piece("IfcCovering", size), piece(null, size)]) {
+      for (const gap of [1.5 * IN, 0.5 * IN, -6]) expect(near(panel, gap)).toEqual(near(panel, gap, null));
+      expect(near(panel, 1.5 * IN)).toEqual([]);
+      expect(near(panel, 0.5 * IN)).toEqual(["clash-soft: other + post"]);
+      // 6 mm deep, inside the 1/2 in. a service may stand into structure.
+      expect(near(panel, -6)).toEqual(["clash-hard: other + post"]);
+    }
+    for (const category of ["mechanical_equipment", "electrical_device", "pipe_accessory"] as const) {
+      expect(near(piece(null, size, category), 1.5 * IN)).toEqual(["clash-soft: other + post"]);
+      expect(near(piece(null, size, category), -6)).toEqual(["clash-soft: other + post"]);
+    }
+  });
+
   it("a part someone classed as structure stays structure, and one whose class isn't kept stays a service", () => {
     const m = walled();
     place(m, "kept", piece(MEMBER, [100, 100, 2800]), 2000, 3000);
