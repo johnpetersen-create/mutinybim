@@ -8,24 +8,15 @@
  * Wet systems can list minimum demand at each declared outlet from saved
  * type data and reciprocal links. This does not solve system hydraulics.
  */
-import { FORM_SCHEDULE_POINT, DISCIPLINE_POINT, LINKED_PLAN_DISPLAY_POINT, SERVICES_REGISTRY_FEATURE, SERVICE_LINE_CODE_POINT, SERVICE_POINT, wholeClasses, type DisciplineDef, type DisciplineGroup, type ImportedClass, type LinkedPlanDisplayRow, type ServiceLineCodeDef, type ServiceRow } from "@permitzip/bim-kernel";
+import { FORM_SCHEDULE_POINT, DISCIPLINE_POINT, LINKED_PLAN_DISPLAY_POINT, SERVICES_REGISTRY_FEATURE, SERVICE_LINE_CODE_POINT, SERVICE_POINT, type DisciplineDef, type DisciplineGroup, type LinkedPlanDisplayRow, type ServiceLineCodeDef, type ServiceRow } from "@permitzip/bim-kernel";
 import { FP_MINIMUM } from "./fp-minimum";
 import { FP_PIN, FP_PREPARE_TEE, FP_SCHEDULE } from "./fp-schedule";
 import { FIRE_PROTECTION_MANIFEST, PACK_READ_POINT, contribute, definePack, type Pack } from "@permitzip/bim-kernel/packs";
 
 const MEP: DisciplineGroup = { id: "mep", label: "MEP" };
 
-const FIRE_PROTECTION_CLASSES: readonly ImportedClass[] = [
-  ...wholeClasses("IfcFireSuppressionTerminal IfcAlarm"),
-  { entity: "IfcLiquidTerminal", except: ["LOADINGARM"] },
-  { entity: "IfcSensor", only: ["FIRESENSOR", "SMOKESENSOR", "HEATSENSOR"] },
-  { entity: "IfcUnitaryControlElement", only: ["ALARMPANEL", "GASDETECTIONPANEL"] },
-  // What a file names only in general terms: any service it can be.
-  ...wholeClasses("IfcFlowSegment IfcFlowFitting IfcFlowTerminal IfcFlowController IfcDistributionElement IfcDistributionFlowElement"),
-];
-
 export const FIRE_PROTECTION_DISCIPLINES: readonly DisciplineDef[] = [
-  { id: "fire_protection", label: "Fire protection", group: MEP, display: { colour: "#dc2626" }, defaultResponsibleRole: "Fire protection engineer of record", ifc: { systemType: "FIREPROTECTION" }, sheetPrefixes: ["FP"], importedClasses: FIRE_PROTECTION_CLASSES },
+  { id: "fire_protection", label: "Fire protection", group: MEP, display: { colour: "#dc2626" }, defaultResponsibleRole: "Fire protection engineer of record", ifc: { systemType: "FIREPROTECTION" }, sheetPrefixes: ["FP"] },
   { id: "fire_alarm", label: "Fire alarm", parent: "fire_protection", group: MEP, display: { colour: "#ea580c" }, defaultResponsibleRole: "Fire alarm engineer of record", ifc: { systemType: "FIREPROTECTION", name: "Fire alarm" } },
   { id: "fire_sprinkler", label: "Fire sprinkler", parent: "fire_protection", group: MEP, display: { colour: "#b91c1c" }, defaultResponsibleRole: "Fire sprinkler engineer of record", ifc: { systemType: "FIREPROTECTION", name: "Fire sprinkler" } },
 ];

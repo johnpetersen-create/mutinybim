@@ -48,7 +48,8 @@ export const NO_SUBTYPE = "";
  * An IFC class a discipline's drawings show as their own work. Several
  * disciplines may name one class: insulation is on the drawings of all who
  * wrap something in it. A subtype is the class's IFC predefined type; an object
- * that states none, `NOTDEFINED` or `USERDEFINED` has none.
+ * that states none, `NOTDEFINED` or `USERDEFINED` has none. Upper and lower
+ * case are the same.
  */
 export interface ImportedClass {
   /** The class as IFC spells it (`IfcRailing`). */
@@ -97,48 +98,31 @@ export interface DisciplineDef {
   readonly importedClasses?: readonly ImportedClass[];
 }
 
-/** Rules for whole classes, whatever the subtype, from their names with spaces between. */
-export const wholeClasses = (names: string): readonly ImportedClass[] => names.split(" ").map((entity) => ({ entity }));
-
 const FRAMING_MEMBERS = ["BRACE", "CHORD", "COLLAR", "PURLIN", "RAFTER", "STRUT", "STUD", "POST", "TIEBAR"];
 const STEEL_PLATES = ["BASE_PLATE", "COVER_PLATE", "FLANGE_PLATE", "GUSSET_PLATE", "SPLICE_PLATE", "STIFFENER_PLATE", "WEB_PLATE"];
-const FRAMED_ASSEMBLIES = ["TRUSS", "GIRDER", "BRACED_FRAME", "RIGID_FRAME", "REINFORCEMENT_UNIT"];
 
 /** Drawn by the architect and the structural engineer alike, whatever the subtype. */
-const BUILDING_FABRIC = wholeClasses("IfcSlab IfcBuildingElementPart IfcDiscreteAccessory");
+const BUILDING_FABRIC: readonly ImportedClass[] = [{ entity: "IfcSlab" }, { entity: "IfcBuildingElementPart" }, { entity: "IfcDiscreteAccessory" }];
 
 const ARCHITECTURE_CLASSES: readonly ImportedClass[] = [
-  ...wholeClasses("IfcWall IfcCurtainWall IfcDoor IfcWindow IfcRoof IfcStair IfcStairFlight IfcRamp IfcRampFlight IfcRailing IfcCovering"),
-  ...wholeClasses("IfcFurniture IfcFurnishingElement IfcSystemFurnitureElement IfcShadingDevice IfcChimney IfcTransportElement"),
-  ...wholeClasses("IfcImpactProtectionDevice IfcSign IfcVehicle IfcTransportationDevice"),
+  { entity: "IfcRailing" },
+  { entity: "IfcStairFlight" },
+  { entity: "IfcRampFlight" },
+  { entity: "IfcCovering" },
   ...BUILDING_FABRIC,
   { entity: "IfcMember", except: FRAMING_MEMBERS },
   { entity: "IfcPlate", except: STEEL_PLATES },
-  { entity: "IfcElementAssembly", except: FRAMED_ASSEMBLIES },
 ];
 
 const STRUCTURE_CLASSES: readonly ImportedClass[] = [
-  ...wholeClasses("IfcBeam IfcColumn IfcFooting IfcPile IfcCaissonFoundation IfcDeepFoundation IfcBearing IfcVibrationDamper IfcVibrationIsolator"),
-  ...wholeClasses("IfcReinforcingBar IfcReinforcingMesh IfcReinforcingElement IfcTendon IfcTendonAnchor IfcFastener"),
-  ...wholeClasses("IfcElementAssembly"),
+  { entity: "IfcBeam" },
   ...BUILDING_FABRIC,
   { entity: "IfcMember", except: ["MULLION"] },
   // Spelled out rather than "all but glazing": the plate subtypes are a closed list, and the one left out is a curtain wall's.
   { entity: "IfcPlate", only: [NO_SUBTYPE, "SHEET", ...STEEL_PLATES] },
 ];
 
-const CIVIL_CLASSES: readonly ImportedClass[] = [
-  ...wholeClasses("IfcSite IfcCivilElement IfcGeographicElement IfcKerb IfcPavement IfcCourse IfcRail IfcTrackElement IfcNavigationElement IfcMooringDevice"),
-  ...wholeClasses("IfcEarthworksCut IfcEarthworksElement IfcEarthworksFill IfcReinforcedSoil IfcBorehole IfcGeomodel IfcGeoslice"),
-  ...wholeClasses("IfcGeotechnicalAssembly IfcGeotechnicalElement IfcGeotechnicalStratum IfcAlignment IfcLinearElement"),
-  ...wholeClasses("IfcImpactProtectionDevice IfcSign IfcSignal IfcVehicle IfcTransportationDevice"),
-  { entity: "IfcDistributionChamberElement", except: ["SUMP"] },
-  { entity: "IfcPipeSegment", only: ["CULVERT"] },
-  { entity: "IfcFireSuppressionTerminal", only: ["FIREHYDRANT", "BREECHINGINLET"] },
-];
-
-/** Classes that only say "an object": nothing tells whose it is, so every discipline draws it as its own. */
-export const UNIDENTIFIED_CLASSES: readonly string[] = Object.freeze(["IfcBuildingElementProxy", "IfcBuildingElement", "IfcBuiltElement", "IfcBuildingElementComponent", "IfcElement", "IfcElementComponent"]);
+const CIVIL_CLASSES: readonly ImportedClass[] = [{ entity: "IfcCourse" }, { entity: "IfcTrackElement" }];
 
 /** The kernel's shared rows. Trade rows come from the add-ons that own them. */
 const SHARED_DISCIPLINES: readonly DisciplineDef[] = Object.freeze([
