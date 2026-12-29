@@ -34,6 +34,7 @@ import {
 } from "./db";
 import type { Fetch } from "./oauth";
 import { withinLimit } from "./answer-limit";
+import { hostedOrganizations } from "./organizations";
 import { invitationAnswer, invitationCard, invitationRow, normalizeInviteEmail } from "./model-invitations";
 import { modelFileId, modelFileRow, recordedFile } from "./model-files";
 import { transferResult, transferRow } from "./model-transfers";
@@ -152,6 +153,7 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
   const userById = async (id: string) => toUser(await selectOne("users", { select: "*", id: eq(id) }));
 
   return {
+    organizations: hostedOrganizations(rpc),
     transfers: {
       async forRecipient(id, person) {
         const row = await selectOne("model_transfers", { select: "*", id: eq(id), recipient_id: eq(person) });
@@ -413,9 +415,14 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
       return (await selectRows("model_creations", { select: "*", owner_id: eq(ownerId), state: eq("reserved"), order: "model_id" })).map(toModelCreation);
     },
     async reserveCreation(input, limit) {
-      const result = await rpc("web_reserve_model_creation", { p_owner: input.owner_id, p_key: input.creation_key,
+      const result = await rpc(input.audience ? "web_reserve_shared_model" : "web_reserve_model_creation", {
+        ...(input.audience ? { p_team: input.audience.organization_id, p_role: input.audience.organization_role } : {}),
+        p_owner: input.owner_id, p_key: input.creation_key,
         p_model: input.model_id, p_name: input.name, p_starter: input.starter, p_hash: input.starter_hash, p_limit: limit });
-      return result === "quota" || result === "conflict" || result === "id_used" ? result : toModelCreation(result);
+      if (result === "quota" || result === "conflict" || result === "id_used") return result;
+      const saved = toModelCreation(result);
+      return saved.audience?.organization_id === input.audience?.organization_id &&
+        saved.audience?.organization_role === input.audience?.organization_role ? saved : "conflict";
     },
     async finishCreation(ownerId, key, state) {
       return toModelCreation(await rpc("web_finish_model_creation", { p_owner: ownerId, p_key: key, p_state: state }));

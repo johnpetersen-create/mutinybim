@@ -311,7 +311,7 @@ import {
 } from "@permitzip/bim-library";
 export type { DeliverableArtifact, DeliverableEvidence, DeliverableKind, DeliverableMatrix, DeliverableReceipt, DeliverableRequirement,
   DeliverableReview, DeliverableRow, DeliverableScope, DeliverableStatus, DeliverableTarget, DeliverableTemplate, IssuedDeliverableSheetManifest } from "@permitzip/bim-kernel";
-export type { ReviewArrival, ReviewAssignment, ReviewAssignmentEvidence, ReviewAssignmentRow, ReviewAssignmentsReport, ReviewAssignmentState,
+export type { ConfirmedReviewDelegation, ReviewArrival, ReviewAssignment, ReviewAssignmentEvidence, ReviewAssignmentRow, ReviewAssignmentsReport, ReviewAssignmentState,
   ReviewChoice, ReviewHistoryEntry, ReviewHistoryReason, ReviewResponse } from "@permitzip/bim-kernel";
 import {
   mapConstructionActivities as reviewStageLinks,
@@ -946,7 +946,10 @@ export interface DimensionInViewSpec extends DimensionTextSpec {
   readonly to: { readonly x: Measure; readonly y: Measure };
   /** Elements the ends follow when they move (each end: an element and where on it), or null for a free end. */
   readonly refs?: DimOf["refs"];
-  /** How far the dimension line sits from the measured points (on paper). */
+  /**
+   * Paper distance. Positive linear offsets go down for horizontal dimensions and left for vertical ones.
+   * Aligned dimensions (the default) follow the order of the two ends. Negative offsets reverse the side.
+   */
   readonly offset?: Measure;
   readonly kind?: "linear" | "aligned";
   /** Linear only: measure along the page's horizontal or vertical, whichever the line runs (a grid line to a footing's centre or edge, across the grid). Default: horizontal. */
@@ -3295,7 +3298,7 @@ export interface BcfFindingLike {
 }
 
 export interface ExportModelSpec {
-  /** Registered export format id: `"glb"` (glTF 2.0 binary, default), `"obj"` (Wavefront OBJ), `"stl"` (Binary STL), `"ifc"` (IFC 4.3, the whole model; `metadata.skipped` lists what it left out and why), `"dwg"` (DWG), `"dxf"` (DXF), `"pdf"` (sheet review), or `"<pack>.<name>"`. */
+  /** Registered export format id: `"glb"` (glTF 2.0 binary, default), `"obj"` (Wavefront OBJ), `"stl"` (Binary STL), `"ifc"` (IFC 4.3, the whole model or selected elements; `metadata.skipped` lists what it left out and why), `"dwg"` (DWG), `"dxf"` (DXF), `"pdf"` (sheet review), or `"<pack>.<name>"`. */
   readonly format?: string;
   /** What to export: `"model"` (default), `{ level: "<id or name>" }`, `{ elements: ["<id, type, or mark>", ...] }`, `{ view: "<id or name>" }` (DWG/DXF at full size in model space), or `{ sheet: "<id or number>" }` (DWG/DXF as a layout with a viewport to scale for each view, or a review PDF), or an ordered list of sheet ids or numbers in `{ sheets }` (one review PDF). */
   readonly scope?: "model" | { readonly level: string } | { readonly elements: readonly string[] } | { readonly view: string } | { readonly sheet: string } | { readonly sheets: readonly string[] };
@@ -4011,7 +4014,7 @@ export const documents = {
     ));
   },
 
-  /** Who reviews each deliverable, when each revision reached them and what they answered. Sends nothing and checks no delegate. */
+  /** Who reviews each deliverable, when each revision reached them and what they answered. Sends nothing. Only a host can confirm a delegate. */
   reviewAssignments(ctx: ScriptContext, args: { readonly template: DeliverableTemplate; readonly assignments: readonly ReviewAssignment[];
     readonly deliveries?: DeliverableEvidence; readonly evidence?: ReviewAssignmentEvidence }): ReviewAssignmentsReport {
     return onWorking(ctx, "documents.reviewAssignments", (model) => buildReviewAssignments(
@@ -4610,7 +4613,8 @@ export const documents = {
       ...(sectionUpdate ? { section: sectionUpdate } : {}),
     });
   },
-  /** Changes a view's detail level, visual style, inline service codes, scale, discipline, view template, polygonal crop, or per-category/service graphics overrides; `locked: true` locks a saved 3D view so it can take notes, tags and dimensions. */
+  /** Single-line service codes move along a run to clear fittings, crossings, labels and pinned leader dots. A span too crowded for a code stays continuous.
+   * Changes a view's detail level, visual style, inline service codes, scale, discipline, view template, polygonal crop, or per-category/service graphics overrides; `locked: true` locks a saved 3D view so it can take notes, tags and dimensions. */
   setView(ctx: ScriptContext, viewId: string, changes: ViewChanges): void {
     if (typeof changes !== "object" || changes === null || Array.isArray(changes)) throw new ScriptRunError("documents.setView: give the changes as an object, e.g. { scale: 48 }.");
     assertKnownOptions(changes, VIEW_CHANGE_OPTIONS, "documents.setView");
@@ -5755,7 +5759,7 @@ export const documents = {
       }
     });
   },
-  /** Stamp a reusable Firm Decision Library template (`DecisionTemplateItem`) into this project's Storybook, pinning `libraryTemplateRef` and keeping firm-private QA checklists scoped to `firmPartyId`. */
+  /** Stamp a reusable Firm Decision Library template (`DecisionTemplateItem`) into this project's Storybook, pinning `libraryTemplateRef` and keeping firm-private QA checklists scoped to `firmPartyId`. A template about a space, zone or element needs `subject`: what it is about, or `{ kind: "model" }`. */
   applyDecisionTemplate(
     ctx: ScriptContext,
     template: DecisionTemplateItem,
@@ -5772,7 +5776,11 @@ export const documents = {
     },
   ): string {
     const determinationId = spec.id ?? ctx.id("det");
-    const subject = spec.subject ?? { kind: template.subjectKind === "model" ? "model" : "model" };
+    const subject = spec.subject ?? { kind: template.subjectKind ?? "model" };
+    // An unknown kind is refused by the command, which lists the ones there are.
+    if (["space", "zone", "element"].includes(subject.kind) && (typeof subject.id !== "string" || !subject.id.trim())) {
+      throw new ScriptRunError(`documents.applyDecisionTemplate: subject with kind "${subject.kind}" requires a non-empty string id. Pass subject: { kind: "${subject.kind}", id: "..." }, or { kind: "model" } to record it for the whole model.`);
+    }
     const privateNotes: PartyPrivateNote[] =
       template.firmPrivateNote && spec.firmPartyId
         ? [{ partyId: spec.firmPartyId, text: template.firmPrivateNote, updatedBy: spec.decidedBy, updatedAt: spec.decidedAt }]
@@ -6889,13 +6897,15 @@ export const documents = {
   /**
    * Every text label rendered on a plan view (paper mm, including rotated tags
    * and laid-out text blocks) plus any colliding pairs, so a script can verify
-   * legibility and move overlapping tags.
+   * legibility and move overlapping tags. A printed load designator carries
+   * its loadPointId even when several loads share a plan position.
    */
   planLabels(ctx: ScriptContext, viewRef: string): {
     readonly viewId: string;
     readonly scale: number;
     readonly labels: readonly {
       readonly text: string;
+      readonly loadPointId?: string;
       readonly at: { readonly xMm: number; readonly yMm: number };
       readonly sizeMm: number;
       readonly anchor: "start" | "middle" | "end";
@@ -6905,7 +6915,7 @@ export const documents = {
   } {
     return onWorking(ctx, "documents.planLabels", (m) => {
       const v = viewIn(m, viewRef, "planLabels");
-      const { scene, frame } = buildViewScene(m, v.id);
+      const { scene, frame } = buildViewScene(m, v.id, [], { traceSources: true });
       const r2 = (n: number) => Math.round(n * 100) / 100;
       const rotatedBounds = (
         origin: { readonly x: number; readonly y: number },
@@ -6943,6 +6953,7 @@ export const documents = {
       };
       const labels: {
         readonly text: string;
+        readonly loadPointId?: string;
         readonly at: { readonly xMm: number; readonly yMm: number };
         readonly sizeMm: number;
         readonly anchor: "start" | "middle" | "end";
@@ -6955,8 +6966,10 @@ export const documents = {
           const y0 = p.at.y - p.size;
           const x1 = x0 + w;
           const y1 = p.at.y + p.size * 0.25;
+          const id = p.source?.elementId;
           return {
             text: p.text,
+            ...(id && m.elements[id]?.kind === "load_point" ? { loadPointId: id } : {}),
             at: { xMm: r2(p.at.x), yMm: r2(p.at.y) },
             sizeMm: p.size,
             anchor: p.anchor,
@@ -7738,7 +7751,7 @@ export const documents = {
    * Queues a 3D mesh, BIM, CAD or sheet export (`glb`, `obj`, `stl`, `ifc`, `dwg`,
    * `dxf`, `pdf`, or an add-on export target) to be written by the host and returned
    * with a download URL or file path in `bim_run_script`'s answer.
-   * IFC writes the whole model, or only chosen slabs, walls (with the doors, windows and openings cut in them), parts,
+   * IFC writes the whole model, or only chosen rooms, ceilings, slabs, walls (with the doors, windows and openings cut in them), parts,
    * run segments and fittings with `scope: { elements }`.
    */
   exportModel(ctx: ScriptContext, spec: ExportModelSpec = {}): ScriptExportRequest {

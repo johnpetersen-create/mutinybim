@@ -142,6 +142,7 @@ export function showcaseWalkGameSheet(): readonly Command[] {
       type: "create_text_note", itemId: "note-g443-walk-game", ownerId: sheetId, at: { x: 22, y: 20 }, width: 330, textSize: 3.2,
       paragraphs: [
         { runs: [{ text: "SYNTHETIC DINNER SERVICE", bold: true }] },
+        { runs: [{ text: "For throwing practice, run the walk-throw example. Pick up with E, aim at the ring and press E again. Only a downward pass scores." }] },
         { runs: [{ text: "Open the 3D view, start a walk and pick a role. The chef roasts a turkey and rings the bell. The server sets table 2 and serves it. An NPC plays whichever role nobody takes, and a host makes the rounds. The wine cabinet and the back door open only while you carry the key. The kitchen is loud: in a meeting where voices fade with distance, come close to be heard there. The summary shows how far each one walked and how long they waited. Playing never edits the model. Script your own with games.save: rules say what happens when. Time a layout with games.simulate, or play the game in another project with games.reuse." }] },
       ],
     },

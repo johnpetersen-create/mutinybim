@@ -291,7 +291,7 @@ export function stageFitting(product: ImportProduct, reading: Reading, ctx: Impo
     // A branch's station is measured from its host's start. Do not move that start after seating a branch.
     if (!meeting.end || run?.kind !== "run_segment" || !level || (meeting.end === "start" && hosts.has(run.id))) return null;
     origins.push({ segmentId: run.id, end: meeting.end, point: run[meeting.end] });
-    runs.set(meeting.far.sourceId, { ...run, [meeting.end]: importedRunPoint(to, level.elevationMm, run.size) });
+    runs.set(meeting.far.sourceId, { ...run, [meeting.end]: importedRunPoint(to, level.elevationMm) });
   }
   const position = (port: ImportPort): ImportPort => ({ ...port, position: reading.points.get(port.id) ?? port.position });
   const staged: ImportRuleContext = {

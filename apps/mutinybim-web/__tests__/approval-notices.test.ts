@@ -39,6 +39,15 @@ test("a missing Approve button is always explained", async () => {
   expect(within(plan!).getByRole("button", { name: "Decline" })).toBeVisible();
 });
 
+test("a picture can only be approved after opening the full review", async () => {
+  serve(() => ({ waiting: [{ ...request, id: "crop", href: "/approvals/crop", hasPicture: true }] }));
+  show();
+  const notice = within(await screen.findByTestId("approval-notice"));
+  expect(notice.queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(notice.getByRole("link", { name: "Review picture" })).toHaveAttribute("href", "/approvals/crop");
+  expect(notice.getByRole("button", { name: "Decline" })).toBeVisible();
+});
+
 test("a request the model has moved past says why, and can only be dismissed", async () => {
   let left: unknown[] = [{ ...request, id: "old", href: "/approvals/old", hasPlan: true, outdated: OUTDATED }];
   const posted = serve(() => ({ waiting: left }));

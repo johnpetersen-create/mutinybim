@@ -144,7 +144,7 @@ function Standings({ people, counters }: { readonly people: ReturnType<typeof st
   )
 }
 
-function Playing({ view, softer, leave, onPlay, onEnd }: { readonly view: WalkGameView; readonly leave: ReactNode; /** Their own choice of a gentle game, where one can startle. */ readonly softer: ReactNode; readonly onPlay: (() => void) | null; readonly onEnd: () => void }) {
+function Playing({ game, view, softer, leave, onPlay, onEnd }: { readonly game: WalkGame; readonly view: WalkGameView; readonly leave: ReactNode; /** Their own choice of a gentle game, where one can startle. */ readonly softer: ReactNode; readonly onPlay: (() => void) | null; readonly onEnd: () => void }) {
   const { status, role, seat, lastPenalty, said, others, waits } = view
   // What this person has of their own, in a game that keeps people's apart.
   const own = seat === null ? undefined : status.each?.[seat]
@@ -153,6 +153,7 @@ function Playing({ view, softer, leave, onPlay, onEnd }: { readonly view: WalkGa
   const later = mine.filter((o) => o.state === 'waiting').length
   const nameOf = (id: string) => status.roles.find((r) => r.id === id)?.name ?? id
   const carrying = seat === null ? undefined : status.carrying[seat]
+  const handles = carrying && game.items?.some(item => item.name === carrying && item.toss?.handling)
   const counters = status.counters.filter((c) => c.label)
   // Whoever plays needs to see where they are going: with nothing new, only the clock and what to do now stay.
   const news = [open.map((o) => o.id).join(), counters.map((c) => c.value).join(), carrying, lastPenalty?.label, said.length].join('|')
@@ -193,7 +194,7 @@ function Playing({ view, softer, leave, onPlay, onEnd }: { readonly view: WalkGa
         </ul>
         {open.length === 0 && mine.length > 0 && <p>{later > 0 ? 'Waiting for someone else to finish.' : 'All yours are done. Waiting for the others.'}</p>}
         {!quiet && later > 0 && open.length > 0 && <p className="text-xs text-(--mutiny-muted)">{later} more after that</p>}
-        {!quiet && carrying && <p className="text-xs text-(--mutiny-muted)">Carrying: {carrying}. Look down and press E to set down.</p>}
+        {!quiet && carrying && <p className="text-xs text-(--mutiny-muted)">Carrying {carrying}. {handles ? 'Press E while aiming up to shoot, level to pass, down to dribble or at your feet to set down.' : 'Look down and press E to set down.'}</p>}
         {/* Always there, so a screen reader hears what is added to it. */}
         <div role="log" aria-label="What people say" className="flex flex-col gap-1">
           {said.map(({ key, text, from }) => <p key={key} className="break-words">{from !== null && <span className="text-(--mutiny-muted)">{from}: </span>}{text}</p>)}
@@ -312,7 +313,7 @@ export function WalkGameHud({ viewer, game, viewId, units, onRound, onLeave = nu
       </Card>
     )
   } else if (view.status.phase === 'playing') {
-    body = <Playing view={view} softer={softer} leave={leave} onPlay={playable[0] ? () => begin(playable[0]?.id ?? null) : null} onEnd={end} />
+    body = <Playing game={game} view={view} softer={softer} leave={leave} onPlay={playable[0] ? () => begin(playable[0]?.id ?? null) : null} onEnd={end} />
   } else {
     const { status } = view
     const late = status.objectives.filter((o) => o.late).length

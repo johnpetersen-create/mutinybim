@@ -172,7 +172,7 @@ describe("x11 scripting kit", () => {
   it("x11-no-server-only-commands: a script can't produce a merge, an import or a nested batch; 501 steps become two batches", async () => {
     const m = model();
     const forger = defineScript({ kind: "layout", reads: {}, parameters: {}, run: (ctx) => ctx.edit({ type: "merge_branch_part", branchId: "b", partId: "p" }) });
-    await expect(runScript(forger, { slice: sliceModel(m, {}), values: {}, scriptHash: "h" })).rejects.toThrow(new ScriptRunError('Step 1: "merge_branch_part" is a command only the model server makes (a merge or an import); a script can\'t produce it.'));
+    await expect(runScript(forger, { slice: sliceModel(m, {}), values: {}, scriptHash: "h" })).rejects.toThrow(new ScriptRunError('Step 1: "merge_branch_part" is a command only the model server makes (a merge, an import or publishing a private note); a script can\'t produce it.'));
     const nester = defineScript({ kind: "layout", reads: {}, parameters: {}, run: (ctx) => ctx.edit({ type: "batch_edits", commands: [] }) });
     await expect(runScript(nester, { slice: sliceModel(m, {}), values: {}, scriptHash: "h" })).rejects.toThrow(/is a batch; a script's steps are single edits/);
     // A runner's output forging one is refused on parse, by name.

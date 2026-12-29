@@ -491,6 +491,18 @@ describe("WS-2 Part 4: Real-world plumbing code lint rules", () => {
     expect(hits[0]?.severity).toBe("error");
     expect(hits[0]?.message).toContain("IPC 903.5");
 
+    expect(hits[0]?.fix?.tool).toBe("bim_move_elements");
+    expect(hits[0]?.ruleVersion).toBe("2");
+    // Planned parts at the placeholder origin neither trigger a finding nor hide the placed pair there.
+    near.ok({ type: "plan_part", partId: "rtu-2", typeId: "type-rtu", levelHint: "lvl-1" });
+    near.ok({ type: "plan_part", partId: "vtr-2", typeId: vtr.id, levelHint: "lvl-1" });
+    const pairs = () => runRules(near.head, plumbingRules).filter((f) => f.rule === "vtr-air-intake-clearance").map((f) => f.elementIds);
+    expect(pairs()).toEqual([["rtu-1", "vtr-1"]]);
+    near.ok({ type: "unplace_part", partId: "rtu-1" });
+    expect(pairs()).toEqual([]);
+    near.ok({ type: "place_planned_part", partId: "rtu-2", levelId: "lvl-1", position: { x: 0, y: 0 } });
+    expect(pairs()).toEqual([["rtu-2", "vtr-1"]]);
+
     // 2. VTR 6 ft away, raised so its top is >= 3 ft above the OA intake (offsetMm = 8 ft -> top = 9 ft vs intake top ~3.8 ft) -> CLEAN.
     const high = new Ws2Building();
     high.ok({ type: "place_part", partId: "rtu-1", typeId: "type-rtu", partType: RTU_WITH_OA, levelId: "lvl-1", position: { x: 0, y: 0 }, mark: "RTU-1" });

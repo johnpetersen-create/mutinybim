@@ -334,3 +334,32 @@ describe("elbow_to_tee ('+' extend on elbows) succeeds on short pipe & duct legs
     expect(validateModel(m)).toEqual([]);
   });
 });
+
+describe("explicit riser vertices", () => {
+  const points = [
+    { x: 0, y: 0, elevationMm: 200 }, { x: 0, y: 0, elevationMm: 650 },
+    { x: 63.5, y: 0, elevationMm: 886.985 }, { x: 63.5, y: 0, elevationMm: 1750 },
+  ];
+  const path = {
+    type: "route_run", idPrefix: "shallow", levelId: "lvl-1", domain: "conduit",
+    size: { shape: "conduit", tradeSizeMm: 19.05, conduitType: "emt" },
+    system: { id: "riser", kind: "power" }, elevationMm: 200, riseStyle: "vertices", points,
+  } as const;
+  it("makes two 15 degree bends on a plumb run instead of a short horizontal leg", () => {
+    const m = commit(emptyModel(), path);
+    const mid = m.elements["shallow-s2"] as RunSegment;
+    expect(mid.start).toEqual({ x: 0, y: 0, z: 650 });
+    expect(mid.end).toEqual({ x: 63.5, y: 0, z: 886.985 });
+    for (const id of ["shallow-f1", "shallow-f2"]) expect(m.elements[id]).toMatchObject({ family: "conduit.bend", angleDeg: 15 });
+    expect(m.elements["shallow-s4"]).toBeUndefined();
+  });
+  it("supports round duct and leaves the default, shortest straight and discrete fittings alone", () => {
+    const m = commit(emptyModel(), { ...path, domain: "duct", system: SA, size: DUCT8R });
+    expect(m.elements["shallow-f1"]).toMatchObject({ angleDeg: 15 });
+    expect(() => commit(emptyModel(), { ...path, riseStyle: "vertical" })).toThrow(/shortest straight/);
+    expect(() => commit(emptyModel(), { ...path, points: [...points.slice(0, 2), { x: 25, y: 0, elevationMm: 675 }] })).toThrow(/shortest straight/);
+    expect(() => commit(emptyModel(), { ...path, domain: "pipe", size: PIPE2, system: CW })).toThrow(/any.angle/);
+    expect(() => commit(emptyModel(), { ...path, points: [...points, { x: 100, y: 0 }] })).toThrow(/height/);
+    expect(() => commit(emptyModel(), { ...path, points: [...points.slice(0, 2), { x: 400, y: 0, elevationMm: 250 }] })).toThrow(/at most/);
+  });
+});

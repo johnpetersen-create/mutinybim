@@ -9,8 +9,8 @@
  *
  * `ifc.roomBody` gives each room's floor offset from its level and its
  * height, as its IFC space's body drew them: what an IFC export sweeps the
- * room to. A room drawn here states no height (`heightMm` null), and an
- * export then sweeps it to the next storey. On an empty model the rooms
+ * room to. A room drawn with building.room can state its own height.
+ * Otherwise heightMm is null and export looks for the next storey. On an empty model the rooms
  * aren't there, so the script reports that and stops. Makes no edits.
  */
 import { defineScript, ifc } from "@permitzip/bim-script";

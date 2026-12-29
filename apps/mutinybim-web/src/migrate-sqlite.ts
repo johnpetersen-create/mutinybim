@@ -330,6 +330,12 @@ export async function migrateSqliteToSupabase(options: MigrateOptions): Promise<
           ...r, user_id: remap(userIdMap, r.user_id), added_by: remap(userIdMap, r.added_by),
         })),
     );
+    counts.organization_invitations = await upsertBatch(
+      "organization_invitations", "team_id,email",
+      readTable(sqlite, "organization_invitations")
+        .filter((r) => !skippedTeamIds.has(String(r.team_id)) && !isSkippedUser(r.invited_by))
+        .map((r) => ({ ...r, invited_by: remap(userIdMap, r.invited_by) })),
+    );
     counts.team_shares = await upsertBatch(
       "team_shares",
       "model_id,team_id",

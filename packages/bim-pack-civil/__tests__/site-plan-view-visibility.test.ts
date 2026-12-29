@@ -70,6 +70,11 @@ describe("civil overlay view visibility", () => {
     expect(hidden).toEqual(draw(modelOf(setback), "site_plan"));
   });
 
+  it("labels a setback line without distances", () => {
+    const words = texts(draw(modelOf(zone("yard", SITE_LAYOUT_CLASS.setback, 0)), "site_plan", {}, { showLegend: false }));
+    expect(words).toEqual(["BUILDING SETBACK LINE"]);
+  });
+
   it("prints a shown parcel's bearings, not a hidden parcel's", () => {
     const first = zone("first", SITE_LAYOUT_CLASS.parcel, 0, 10_000);
     const second = zone("second", SITE_LAYOUT_CLASS.parcel, 30_000, 40_000);

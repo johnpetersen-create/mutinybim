@@ -132,6 +132,9 @@
   "packages/bim-lint/__tests__/electrical-plan-symbol.test.ts": [
     "electrical-plan-symbol-review"
   ],
+  "packages/bim-lint/__tests__/wall-receptacle-host.test.ts": [
+    "wall-receptacle-host"
+  ],
   "packages/bim-lint/__tests__/lighting-control-plan-symbol.test.ts": [
     "lighting-control-plan-symbol"
   ],
@@ -308,7 +311,8 @@
     "equipment-missing-disconnect"
   ],
   "packages/bim-pack-electrical/__tests__/modeled-fill.test.ts": [
-    "conduit-fill"
+    "conduit-fill",
+    "conduit-ampacity-adjustment"
   ],
   "packages/bim-pack-electrical/__tests__/photometric-sheet.test.ts": [
     "photometric-sheet-incomplete"

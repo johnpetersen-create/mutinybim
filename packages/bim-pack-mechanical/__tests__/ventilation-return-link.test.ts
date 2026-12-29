@@ -76,6 +76,18 @@ const system = (m: ModelState, unitId: string) => evaluateMultiZoneSystemFromMod
 const noteOf = (m: ModelState, zoneId: string): string => registeredVentilationReader()?.zone(m.elements, asElementId(zoneId))?.systemNote ?? "";
 
 describe("a return grille on a link from a unit's supply port", () => {
+  it.each([
+    { id: "t-faced", expected: ["sd-1", "sd-2"] },
+    { id: "t-unit", expected: [] },
+  ])("omits supply through soft-deleted $id and watches for restoration", ({ id, expected }) => {
+    const { elements } = model(part("sd-9", "t-faced", 24, { airflow: 400 }), link("lk-9", "rtu-1", [["sd-9", "neck"]]));
+    const deleted = { ...elements[id]!, deleted: true };
+    const { outlets, reads } = supplyOutletsOf({ ...elements, [id]: deleted }, "rtu-1");
+    expect(outlets.map(o => o.id)).toEqual(expected);
+    expect(reads.has(asElementId(id))).toBe(true);
+    expect(supplyOutletsOf(elements, "rtu-1").outlets.find(o => o.id === "sd-9")?.cfm).toBeCloseTo(400);
+  });
+
   it("leaves the split of a shared room, and both units' Ev and Vot, as the ducted diffusers say", () => {
     const m = model(...RETURNS);
     const [first, second] = [system(m, "rtu-1"), system(m, "rtu-2")];

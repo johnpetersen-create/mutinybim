@@ -1,7 +1,7 @@
 import { layoutBrief } from "../layout-review";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { buildClassIndex, builtinRegistry, storybookIndex, summarizeLinkedModels, type Discipline, type LinkedSurfaceSource, type ModelState, type Registry } from "@permitzip/bim-kernel";
+import { branchModelId, buildClassIndex, builtinRegistry, storybookIndex, summarizeLinkedModels, type BranchRef, type Discipline, type LinkedSurfaceSource, type ModelState, type Registry } from "@permitzip/bim-kernel";
 import { draftQuestionsEmail } from "@permitzip/bim-editor/contracts/bim/questions/draft-email";
 import { elementKindRefusal, inspectNetwork, queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { explain, failure, text } from "../answers";
@@ -76,6 +76,23 @@ function summarizeLinkedModelsForSummary(
   }));
 }
 
+/** A base revision is local to the parent. A welcome alone cannot identify that parent. */
+export function summaryBranches(current: BranchRef | null, listed?: readonly BranchRef[]) {
+  const visible = new Set(listed?.map(b => b.modelId));
+  const row = (b: BranchRef, known?: BranchRef) => {
+    const parent = known?.parentBranchId;
+    return {
+      id: b.branchId, name: b.name, state: b.state, base_revision: b.baseRevision,
+      ...(known && (!parent || visible.has(branchModelId(b.baseModelId, parent))) ? { parent_id: parent ?? null } : {}),
+    };
+  };
+  const own = current ? listed?.find(b => b.modelId === current.modelId && b.baseRevision === current.baseRevision) : undefined;
+  return {
+    current_branch: current ? row(current, own) : null,
+    ...(listed ? { branches: listed.map(b => row(b, b)) } : {}),
+  };
+}
+
 /** The summary and the element query: the reads every job starts with. */
 export function registerBimSummaryReadTools(server: McpServer, rawHost: ReadToolHost, options: { readonly schemas?: CoreSchemas } = {}): void {
   const host = withBranchRouting(rawHost);
@@ -108,20 +125,12 @@ export function registerBimSummaryReadTools(server: McpServer, rawHost: ReadTool
           let branchBlock: Record<string, unknown> = {};
           if (typeof s.branchesAvailable === "function" && s.branchesAvailable()) {
             const cur = s.branch();
-            const current_branch = cur
-              ? { id: cur.branchId, name: cur.name, state: cur.state, base_revision: cur.baseRevision }
-              : null;
             let elsewhere: ReturnType<typeof otherBranchQuestions> | undefined;
-            let branches: Array<{ id: string; name: string; state: string; base_revision: number }> | undefined;
+            let branches: readonly BranchRef[] | undefined;
             try {
               const ans = await s.request({ type: "branch_list" });
               if (ans.type === "branches") {
-                branches = ans.branches.map((b) => ({
-                  id: b.branchId,
-                  name: b.name,
-                  state: b.state,
-                  base_revision: b.baseRevision,
-                }));
+                branches = ans.branches;
                 if (host.withModel) {
                   const asked = await readBranchQuestions({ withModel: host.withModel }, extra, args, s, ans.branches, true, SUMMARY_BRANCH_QUESTION_LIMITS, ask ?? undefined);
                   if (asked?.ok && (asked.read.total > 0 || asked.read.notRead)) elsewhere = otherBranchQuestions(asked.read);
@@ -131,8 +140,7 @@ export function registerBimSummaryReadTools(server: McpServer, rawHost: ReadTool
               // Listing branches is advisory on summary; never fail summary if offline/unsupported.
             }
             branchBlock = {
-              current_branch,
-              ...(branches ? { branches } : {}),
+              ...summaryBranches(cur, branches),
               ...(elsewhere ? { questions_on_other_branches: elsewhere } : {}),
             };
           }

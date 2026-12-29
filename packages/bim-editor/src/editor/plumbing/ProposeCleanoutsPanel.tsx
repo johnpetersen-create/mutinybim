@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { Check, CheckCheck, CircleAlert, CircleCheck, Crosshair, X } from 'lucide-react'
-import type { ModelState } from '@permitzip/bim-kernel'
+import { withUpgradePolicy, type ModelState } from '@permitzip/bim-kernel'
 import { acceptCleanoutsCommand, CLEANOUT_PROPOSAL_WORDS as W, proposeCleanouts, type CleanoutGhost } from '@permitzip/bim-pack-plumbing'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Button } from '../../ui/button'
@@ -20,10 +20,17 @@ interface Props {
   readonly editBlocked: string | null
   /** Null when the model server takes a part put in a pipe; otherwise why Approve is off. */
   readonly insertBlocked: string | null
+  readonly serverFeatures?: readonly string[]
   readonly submit: SubmitCommand
   readonly select: (ids: readonly string[]) => void
   readonly previewParts: (ghosts: readonly ProposalGhost[] | null) => void
   readonly onClose: () => void
+}
+
+// The splice planner emits commands for the server that will apply them.
+// An older server already interprets a zero-height connector pull literally.
+function planForServer<T>(features: readonly string[] | undefined, plan: () => T): T {
+  return features ? withUpgradePolicy((key) => features.includes(key), plan) : plan()
 }
 
 const toPreview = (g: CleanoutGhost): ProposalGhost => ({ typeId: g.typeId, definition: g.partType, levelId: g.levelId ?? '', position: g.position, offsetMm: g.heightMm, rotationDeg: g.rotationDeg })
@@ -34,12 +41,12 @@ const toPreview = (g: CleanoutGhost): ProposalGhost => ({ typeId: g.typeId, defi
  * every kept one in the pipe as one undo step. Esc or Close clears the ghosts
  * and places nothing.
  */
-export function ProposeCleanoutsPanel({ model, drainIds, editBlocked, insertBlocked, submit, select, previewParts, onClose }: Props) {
+export function ProposeCleanoutsPanel({ model, drainIds, editBlocked, insertBlocked, serverFeatures, submit, select, previewParts, onClose }: Props) {
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set())
   const [error, setError] = useState<string | null>(null)
   const [placed, setPlaced] = useState(0)
 
-  const answer = useMemo(() => proposeCleanouts(model, { roomIds: drainIds }), [model, drainIds])
+  const answer = useMemo(() => planForServer(serverFeatures, () => proposeCleanouts(model, { roomIds: drainIds })), [model, drainIds, serverFeatures])
   const refused = 'refused' in answer ? answer.refused : null
   const kept = useMemo(() => ('refused' in answer ? [] : answer.ghosts.filter((g) => !dismissed.has(`${g.segmentId}@${Math.round(g.atMm)}`))), [answer, dismissed])
 
@@ -61,7 +68,7 @@ export function ProposeCleanoutsPanel({ model, drainIds, editBlocked, insertBloc
   const approveBlocked = editBlocked ?? insertBlocked
   const approve = (ghosts: readonly CleanoutGhost[]) => {
     setError(null)
-    const command = acceptCleanoutsCommand(model, ghosts)
+    const command = planForServer(serverFeatures, () => acceptCleanoutsCommand(model, ghosts))
     if (typeof command === 'string') return setError(command)
     const refusal = submit(command, W.undo)
     if (refusal) return setError(refusal)

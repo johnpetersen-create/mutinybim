@@ -1,6 +1,6 @@
 import { gridArcLineCrossings, gridArcOf } from "../datums/grid-curve";
 import { elementViewCategory } from "../categories/element";
-import { ceilingForm, storedCeilingThicknessMm } from "../ceilings/read";
+import { storedCeilingThicknessMm } from "../ceilings/read";
 import type { Ceiling } from "../ceilings/types";
 import { seenCut, type CutLine } from "../section-cut";
 import { add, distance, perp, scale, segmentSpansInOutline, sub, tiltedZ, unit } from "../geometry";
@@ -9,13 +9,11 @@ import { unitSystemOf } from "../display-units";
 import { activeClassRegistry } from "../registry";
 import { classGraphicsRowOf } from "../registry/class-plan-graphics-point";
 import type { SectionGraphicsContext } from "../registry/kind-row-faces";
-import { modelLevels } from "../levels";
 import { readSlabEdgeThickenings } from "../placement/slab-edge-thickening";
 import { slabTop } from "../placement/slab-top";
-import { nextStoryLevel } from "../routing/levels-across";
-import { structureAboveAt } from "../surfaces/surfaces-at";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
-import { ceilingBody, SOFFIT_SKIRT_MM, soffitSkirtBody, type LayerBody } from "./layer-bodies";
+import { ceilingBody, SOFFIT_SKIRT_MM } from "./layer-bodies";
+import { soffitSkirtBodies } from "./soffit-skirt";
 import { atDrawingScale, projectSolid, sectionProjector, type ProjectedSolid } from "./projection";
 import { layerSolid } from "./solids";
 
@@ -95,21 +93,13 @@ export function ceilingInSection(model: ModelState, view: Pick<ViewElement, "vie
   if (!body) return { lines: [], bodies: [] };
   const category = elementViewCategory(model.elements, el);
   const bodies: ProjectedSolid[] = [];
-  for (const part of [body, soffitSkirt(model, el, body)]) {
-    const solid = part && layerSolid(el.id, part);
+  for (const part of [body, ...soffitSkirtBodies(model, el, body)]) {
+    const solid = layerSolid(el.id, part);
     if (!solid) continue;
     const seen = projectSolid({ ...solid, category }, projector);
     if (seen.faces.length > 0 || seen.edges.length > 0 || seen.cuts.length > 0 || seen.cutFills.length > 0) bodies.push(seen);
   }
   return { lines: [], bodies };
-}
-
-function soffitSkirt(model: ModelState, el: Ceiling, body: LayerBody): LayerBody | null {
-  if (ceilingForm(el) !== "soffit") return null;
-  const n = el.outline.length;
-  const middle = el.outline.reduce((s, q) => ({ x: s.x + q.x / n, y: s.y + q.y / n }), { x: 0, y: 0 });
-  const top = structureAboveAt(model, middle, body.z0)?.elevationMm ?? nextStoryLevel(modelLevels(model), body.z0)?.elevationMm;
-  return top === undefined ? null : soffitSkirtBody(el, body, top);
 }
 
 /** Section fills of the floor and its thickened edges, in the cut's distance/elevation frame. */

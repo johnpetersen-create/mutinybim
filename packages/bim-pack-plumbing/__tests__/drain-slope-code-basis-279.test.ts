@@ -121,3 +121,41 @@ describe("rules stricter than the table hold", () => {
     expect(slopeInPerFt(segment(b.ok({ type: "set_slope", segmentId: "d-s1", inPerFt: 0.0625 })))).toBeCloseTo(0.0625, 4);
   });
 });
+
+describe("dragging a short 3-inch drain under the adopted slope rule", () => {
+  const key = catalogElementId("plumbing_settings", "Project");
+  const extend = (b: Building, span: number, y = 0) => {
+    const result = executeCommand(b.head, { type: "drag_run", elementId: "d-s1", grip: "end", delta: { x: 3 * span, y, z: 0 } });
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.readSet["sys-san"]).toBe(b.head.elements["sys-san"]!.version);
+    const pipe = segment(result.model);
+    expect(pipe.start).toEqual({ ...segment(b.head).start, y });
+    expect(pipe.end.y).toBe(y);
+    return { fall: pipe.start.z - pipe.end.z, projectVersion: result.readSet[key] };
+  };
+
+  it.each([
+    { codeBasis: "IPC 2021", span: 2005, slope: 0.125, expected: 83.542, sideways: 0 },
+    { codeBasis: "IPC 2021", span: 2002, slope: undefined, expected: 166.833, sideways: 0 },
+    { codeBasis: "UPC 2021", span: 2002, slope: 0.25, expected: 166.833, sideways: 50 },
+  ])("recovers $codeBasis grade over $span mm before extending fourfold", ({ codeBasis, span, slope, expected, sideways }) => {
+    const b = project({ codeBasis });
+    b.ok({ ...run(3, slope), points: [{ x: 0, y: 0 }, { x: span, y: 0 }] });
+    const result = extend(b, span, sideways);
+    expect(result.fall).toBeCloseTo(expected, 5);
+    expect(result.projectVersion).toBe(b.head.elements[key]!.version);
+  });
+
+  it("leaves a different, deliberately steeper grade alone", () => {
+    const b = project({ codeBasis: "IPC 2021" });
+    b.ok({ ...run(3, 0.1875), points: [{ x: 0, y: 0 }, { x: 2048, y: 0 }] });
+    expect(extend(b, 2048).fall).toBeCloseTo(128, 5);
+  });
+
+  it("ignores the project rule when the system has its own slopes", () => {
+    const b = project({ codeBasis: "IPC 2021" });
+    b.ok({ ...run(3, 0.125), points: [{ x: 0, y: 0 }, { x: 2005, y: 0 }] });
+    b.ok({ type: "set_system_design", systemId: "sys-san", design: { pipe: { slopes: [{ maxNominalIn: 1000, inPerFt: 0.125 }] } } });
+    expect(extend(b, 2005).projectVersion).toBeUndefined();
+  });
+});

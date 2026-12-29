@@ -6,9 +6,9 @@ import type { Convex } from "@permitzip/bim-lint";
 import { partPieces } from "@permitzip/bim-lint";
 
 /** The model of a part with bodies and joints, when nothing about how it is placed or what hangs on it goes unread. */
-export function savedMechanism(m: ModelState, part: PartInstance, def: PartTypeDefinition): PartModel3 | null {
+export function savedMechanism(m: ModelState, part: PartInstance, def: PartTypeDefinition, includeFixed = false): PartModel3 | null {
   const model=def.model;
-  if (!model || !isPartModel3(model) || !model.features.length || !model.bodies.length ||
+  if (!model || !isPartModel3(model) || !model.features.length || (!includeFixed && !model.bodies.length) ||
     def.geometry.length || part.host!==undefined || part.planned!==undefined || part.planeId!==undefined ||
     part.mount!==undefined && !PART_MOUNTS.includes(part.mount) ||
     part.intakes || def.connectors.some(c=>c.intake) || part.curbMm!==undefined && part.curbMm!==0) return null;

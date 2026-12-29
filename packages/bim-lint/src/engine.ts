@@ -1,6 +1,7 @@
 import { bodyJoint, coexist } from "./body-pairs";
 import { documentIndex, elementCount, elementValues, evaluateDiagram, lengthText, levelElevationOf, loadPointPosition, recordsOfKinds, timedSteps, timedWork, unitSystemOf, type BimElement, type ModelState, partGeometryEpoch } from "@permitzip/bim-kernel";
 import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
+import { scheduleRowsOf, scheduleV1ToV2 } from "@permitzip/bim-kernel/schedules";
 import { REACH_ZONE_RULES } from "./clearance-reach";
 import { aabbOverlap, growAabb, p3, unionAabb, type Aabb } from "./geometry/convex";
 import { IndexState, pointInPolygon, surfaceHoldsUp, type BodyRecord, type Surface } from "./index-state";
@@ -423,7 +424,7 @@ export class LintEngine {
     const subjects = new Set<string>();
     const settling = rules.filter((r) => r.settles && r.scope === "element");
     const settlers = (obstacle: BimElement) => !subjects.has(obstacle.id) ? [] : settling.filter((r) => (!r.kinds || r.kinds.some((k) => k === obstacle.kind)) && (!r.pairsOnly || !scope.pairsFrom || scope.pairsFrom.includes(obstacle.id)));
-    const ctx: RuleContext = this.context(model, state, opts, settlers, found, new Set(scope.all ? [] : scope.changed), scope.pairsFrom ? new Set(scope.pairsFrom) : null, scope.changedKinds);
+    const ctx: RuleContext = this.context(model, state, opts, rules, settlers, found, new Set(scope.all ? [] : scope.changed), scope.pairsFrom ? new Set(scope.pairsFrom) : null, scope.changedKinds);
     const tick = () => {
       if (opts.deadline !== undefined && performance.now() > opts.deadline) throw new LintDeadline();
     };
@@ -561,7 +562,7 @@ export class LintEngine {
     // Documents the edit touched, and the ones related to them.
     const docRules = rules.filter((r) => r.scope === "document");
     if (docRules.length > 0) {
-      for (const id of this.documentTargets(model, scope)) {
+      for (const id of this.documentTargets(model, scope, opts.previous)) {
         const el = model.elements[id];
         if (!el) continue;
         for (const r of docRules) {
@@ -753,7 +754,7 @@ export class LintEngine {
     return el.partition?.level ?? "";
   }
 
-  private documentTargets(model: ModelState, scope: LintScope): string[] {
+  private documentTargets(model: ModelState, scope: LintScope, previous?: ModelState | null): string[] {
     const targets = new Set<string>();
     if (scope.all) {
       for (const el of elementValues(model.elements)) if ((el.kind === "view" || el.kind === "sheet") && !el.deleted) targets.add(el.id);
@@ -772,6 +773,30 @@ export class LintEngine {
       if (el.kind === "sheet") {
         index ??= documentIndex(model);
         for (const vp of index.viewportsBySheet.get(el.id) ?? []) targets.add(vp.viewId);
+      }
+    }
+    // A model edit can resize an untouched schedule. Use the row engine's
+    // dependencies and cached paper rows, including the kinds a deletion read.
+    // A check limited to ids has no precomputed edit kinds. Use the same fallback as other readers.
+    const changedKinds = scope.changedKinds ?? kindsChangedIn(scope.changed, model, previous);
+    if (changedKinds === null || changedKinds.size > 0) {
+      index ??= documentIndex(model);
+      for (const [viewId, placements] of index.placementsByView) {
+        const view = model.elements[viewId];
+        if (view?.kind !== "view" || view.deleted || view.viewType !== "schedule") continue;
+        const props = view.props;
+        if (!targets.has(viewId)) {
+          try {
+            const def = props?.scheduleV2 ?? (props?.schedule && scheduleV1ToV2(props.schedule));
+            if (!def || def.presentation.kind !== "list" || def.source.kind === "static") continue;
+            const reads = scheduleRowsOf(model, def, props).reads;
+            if (changedKinds && reads && !reads.whole && !reads.connections && !reads.kinds.some(k => changedKinds.has(k))) continue;
+          } catch (err) {
+            // not skipped: all placements below stay in scope and the sheet rule reports any measurement failure.
+            console.error("[bim-lint] a schedule could not be evaluated for scope", { viewId, err });
+          }
+        }
+        for (const vp of placements) targets.add(vp.sheetId);
       }
     }
     // Diagrams that read a changed element redraw with it.
@@ -796,7 +821,7 @@ export class LintEngine {
     return [...targets].sort();
   }
 
-  private context(model: ModelState, state: IndexState, opts: LintRunOptions, settlers: (obstacle: BimElement) => readonly RuleDef[], found: Map<string, Finding>, changed: ReadonlySet<string>, pairsFrom: ReadonlySet<string> | null, changedKinds?: ReadonlySet<string>): RuleContext {
+  private context(model: ModelState, state: IndexState, opts: LintRunOptions, rules: readonly RuleDef[], settlers: (obstacle: BimElement) => readonly RuleDef[], found: Map<string, Finding>, changed: ReadonlySet<string>, pairsFrom: ReadonlySet<string> | null, changedKinds?: ReadonlySet<string>): RuleContext {
     const elements = model.elements;
     // The index doesn't change during a run, so each body's record is built once per run.
     const records = new Map<number, BodyRecord | undefined>();
@@ -817,6 +842,9 @@ export class LintEngine {
     const bodiesNear = (box: Aabb): BodyRecord[] => recordsAt(state.grid.query(box));
     // Whole-model reads a rule asks for by name: made once per run, shared by every rule call in it.
     const onceValues = new Map<string, unknown>();
+    // Resolve the emitted rule, including add-on rules, once per run. Version 1
+    // keeps its legacy representation. An explicit finding version still wins.
+    let versions: Map<string, string> | undefined;
     const ctx: RuleContext = {
       model,
       config: opts.config,
@@ -872,9 +900,14 @@ export class LintEngine {
         const subject = said?.trim();
         const keys = group ? groupFindingKeys(f.rule, group, linked, subject) : { id: findingId(f.rule, elementIds, linked ?? [], subject) };
         const { id } = keys;
-        const key = linked?.length ? clashComparisonKey({ id, linked, ruleVersion: f.ruleVersion }) : id;
+        if (!versions) {
+          versions = new Map();
+          for (const rule of rules) if (rule.version !== 1) versions.set(rule.id, String(rule.version));
+        }
+        const ruleVersion = f.ruleVersion ?? versions.get(f.rule);
+        const key = linked?.length ? clashComparisonKey({ id, linked, ruleVersion }) : id;
         if (found.has(key)) return;
-        found.set(key, { ...rest, ...keys, elementIds, ...(linked ? { linked } : {}), ...(subject ? { subject } : {}) });
+        found.set(key, { ...rest, ...keys, elementIds, ...(ruleVersion ? { ruleVersion } : {}), ...(linked ? { linked } : {}), ...(subject ? { subject } : {}) });
       },
     };
     return ctx;

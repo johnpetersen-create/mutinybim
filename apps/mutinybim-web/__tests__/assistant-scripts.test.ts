@@ -3265,6 +3265,16 @@ test("a branch sheet draws the same linked plan underlay as Main, and a copy tha
     const pdf = 'documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } });';
     expect(answer(await run(pdf, { branch }))).toMatchObject({ exported_files: [{ metadata: { counts: { linkedPlans: 1 } } }] });
 
+    // One file drawn and one left out: the picture keeps the first and names the second. No PDF is made without it.
+    plans.mockImplementation(async (...args) => ({ ...await cuts(...args), skipped: [{ referenceId: "services", label: "Services", reason: "The file could not be read." }] }));
+    const without = await run(proof, { branch });
+    expect(answer(without).render_note).toMatch(/"Mechanical plan".*"Services": The file could not be read\./);
+    expect(picture(without)).toBe(picture(onMain));
+    const stopped = answer(await run(pdf, { branch }));
+    expect(stopped.exported_files).toBeUndefined();
+    expect(stopped.export_note).toMatch(/"Services": The file could not be read\..*hide it in the view/);
+    plans.mockImplementation(cuts);
+
     // A private copy may not read Main's links. Its picture says what it leaves out, and its PDF is withheld.
     const principal = (await app.db.userByEmail("owner@example.com"))!;
     const session = await openMain(owner, main, principal);
@@ -3458,7 +3468,8 @@ test("a proposal and a proposal of a proposal read Main's linked IFC for edits, 
   } finally { await client.close(); }
 }, 180000);
 
-test("model pull request scripts read a review and publish only an approved agent comment at that version", async () => {
+test.each([false, true])("model pull request scripts read a review and publish only an approved agent comment at that version (picture %s)", async withPicture => {
+  const image = { alt: "Upper floor detail", dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=" };
   const email = "review-owner@example.test";
   const owner = await signUp(email, "Robin");
   const projectId = await makeModel(owner, "Workshop");
@@ -3491,19 +3502,34 @@ test("model pull request scripts read a review and publish only an approved agen
   try {
     const list = await call(client, "bim_run_script", { ...target, script: { source: KIT_EXAMPLE_SOURCES["model-pull-requests"] } });
     expect(list).toMatchObject({ status: "reported", report: [{ value: [{ id: pull.id, version: pull.version }] }] });
-    const note = 'pullRequests.comment(ctx, { body: "Confirm the 4200 mm elevation." });';
+    const comment = { body: "Confirm the 4200 mm elevation.", ...(withPicture ? { image } : {}) };
+    const note = `pullRequests.comment(ctx, ${JSON.stringify(comment)});`;
     const checked = await call(client, "bim_check_output", { script: { source: source(note) } });
     expect(checked.status).toBe("ok");
     const preview = await run(client, note);
     expect(preview).toMatchObject({
       status: "previewed", nothing_changed: true, approval: "ask_every_time",
-      branch_action: { action: "pull_comment", id: pull.id, version: pull.version, body: "Confirm the 4200 mm elevation." },
+      branch_action: { action: "pull_comment", id: pull.id, version: pull.version, ...comment },
     });
     const args = (preview.apply_with as { args: Body }).args;
     expect(await read()).toEqual(pull);
     expect(await call(client, "bim_apply_output", args)).toMatchObject({ status: "not_approved" });
     expect(await read()).toEqual(pull);
-    await approveOnPage(owner, await waitingApproval(owner));
+    const id = await waitingApproval(owner);
+    if (withPicture) {
+      const get = async (path: string) => (await fetch(base + path, { headers: { cookie: owner } })).text();
+      const notices = await get("/api/hosted/approvals/waiting");
+      expect(JSON.parse(notices)).toMatchObject({ waiting: [{ id, hasPicture: true }] });
+      expect(notices).not.toContain(image.dataUrl);
+      const card = new JSDOM(await get("/approvals/" + id));
+      try {
+        expect(card.window.document.querySelector("figure img")?.getAttribute("src")).toBe(image.dataUrl);
+        expect(card.window.document.querySelector("figcaption")?.textContent).toBe(image.alt);
+      } finally { card.window.close(); }
+      expect((await post("/approvals/" + id, { decision: "approve" }, owner)).status).toBe(409);
+      expect(await read()).toEqual(pull);
+    }
+    await approveOnPage(owner, id);
     expect(await call(client, "bim_apply_output", args)).toMatchObject({ status: "saved", pull_id: pull.id, version: pull.version + 1 });
     expect(await call(client, "bim_apply_output", args)).not.toMatchObject({ status: "saved" });
   } finally { await client.close(); }
@@ -3511,10 +3537,12 @@ test("model pull request scripts read a review and publish only an approved agen
   const fresh = await connect(await signInAssistant(owner));
   try {
     const saved = await read();
+    if (withPicture) expect(saved).toMatchObject({ threads: [{ comments: [{ image }] }] });
     const report = await run(fresh, 'ctx.report("Threads", pullRequests.get(ctx)?.threads);');
     expect(report).toMatchObject({ status: "reported", report: [{ value: [{ comments: [{
       author: { id: principal.id }, agent: { name: "Test Assistant" }, body: "Confirm the 4200 mm elevation.",
     }] }] }] });
+    expect(JSON.stringify(report)).not.toContain(image.dataUrl);
     const threadId = saved.threads[0]!.id;
     const reply = await run(fresh, `pullRequests.reply(ctx, { threadId: "${threadId}", body: "Could you confirm?" });`);
     expect(reply).toMatchObject({ status: "previewed", branch_action: { threadId, version: saved.version } });

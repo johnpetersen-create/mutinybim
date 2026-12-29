@@ -289,6 +289,34 @@ describe("a turn on a named floor", () => {
     expect(checkTurnMove(scene({ deck: [floor, rail(720)] }), onFloor, []).state).toBe("blocked");
   });
 
+  it("excuses rails at two heights, each below only what rolls over it, and still finds a post", () => {
+    // A stand turning about its insertion point: one foot down at 0 about 2 m out, the other at 350 about 5 m out.
+    const feet = [box([2000, 0, 500], [200, 200, 1000]), box([5000, 0, 675], [200, 200, 650])], deck = box([3500, 0, 1050], [3400, 400, 100]);
+    const low = box([1700, 700, -50], [1400, 2600, 100]), high = (top: number, x = 4000, y = 2600) => box([x, y, top - 50], [2000, 1500, 100]);
+    const spin = (outer: unknown, more: Record<string, unknown[]> = {}, restsOn = ["low", "high"], localAxis: TurnMove["localAxis"] = [0, 0, 1]) =>
+      checkTurnMove(scene({ low: [low], high: [outer], ...more }, [...feet, deck]), { ...turn, toDeg: 60, restsOn, localAxis }, []);
+    const said = (a: TurnMoveAnswer) => a.coverage.find(c => c.id === "high")?.reason;
+    for (const z of [1, -1]) expect(spin(high(350), {}, undefined, [0, 0, z])).toMatchObject({ state: "clear", unresolved: [] });
+    expect(said(spin(high(350)))).toMatch(/; stood-on-and-excused$/);
+    // A rail a hair too high, one that reaches in under the lower foot, or a tilted axis is never excused.
+    for (const answer of [spin(high(350.01)), spin(high(350, 1500, 2400)), spin(high(350), {}, undefined, [0, 0.0001, 1])]) {
+      expect(answer.state).not.toBe("clear");
+      expect(said(answer)).toMatch(/; named-as-stood-on-but-not-excused$/);
+    }
+    expect(spin(high(350), {}, ["low"]).state).not.toBe("clear");
+    // Moving the assembly 100 km across the site must not excuse a 15 nm penetration.
+    for (const x of [100, 99_990_000]) {
+      const model = scene({ low: [low], high: [high(350.000015)] }, [...feet, deck], { position: { x, y: 200 } });
+      expect(checkTurnMove(model, { ...turn, toDeg: 60, restsOn: ["low", "high"] }, [])).toMatchObject({
+        state: "blocked", contacts: [{ obstacleId: "high" }],
+      });
+    }
+    const post = spin(high(350), { post: [box([0, 5000, 700], [100, 100, 500])] });
+    expect(post.state).toBe("clear");
+    const met = spin(high(350), { post: [box([2500, 4330, 700], [100, 100, 500])] });
+    expect(met).toMatchObject({ state: "blocked", contacts: [{ obstacleId: "post" }] });
+  });
+
   const slide = { partId: "leaf", kind: "slide", localAxis: [1, 0, 0], fromMm: 0, toMm: 100 } as const;
   it("never certifies one path under the receipt for another", () => {
     const vertical = { ...slide, localAxis: [0, 0, 1] as const, restsOn: ["deck"] };

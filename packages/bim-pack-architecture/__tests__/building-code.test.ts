@@ -145,6 +145,23 @@ describe("IBC 2021 1011 stairs", () => {
     expect(review(narrow, [STAIR_WIDTH_RULE], { [STAIR_WIDTH_RULE]: { occupant_load: 30 } })[0]).toMatchObject({ status: "pass", required: 36 });
   });
 
+  it("checks the nosing line up to a floor or beam edge between treads", () => {
+    // 6.6 in rise per 11 in tread. At 55 in the clearance is 84.4 in.
+    // The underside at 124 in extends to 64 in, where the line reaches 45 in.
+    const flight = (overhead: Command) => build([
+      level("L1", 0), level("L2", 11), overhead, stair("st", "L1", "L2", 20, "straight", 19),
+    ]);
+    const floor = (endIn: number) => flight(slab("edge", "L2", rect(-6, -2, 20, 14), 8, undefined, [rect(endIn / 12, 1, 19, 7)]));
+    const girder = flight(beam("edge", "L2", [52 / 12, 0], [52 / 12, 8], 8));
+    for (const model of [floor(64), girder]) {
+      expect(review(model, [STAIR_HEADROOM_RULE])).toMatchObject([{
+        status: "fail", measured: 79, required: 80, elementIds: ["st", "edge"], at: { x_ft: 5.33 },
+      }]);
+      expect(check(model, STAIR_HEADROOM_RULE)).toContainEqual(expect.objectContaining({ elementIds: ["edge", "st"] }));
+    }
+    expect(review(floor(60), [STAIR_HEADROOM_RULE])).toMatchObject([{ status: "pass", measured: 81.4 }]);
+  });
+
   it("measures headroom under a floor left over the flight", () => {
     const open = review(tower(22, 22 * 6.6, "u_shape"), [STAIR_HEADROOM_RULE]);
     expect(open.every((i) => i.status === "pass")).toBe(true);

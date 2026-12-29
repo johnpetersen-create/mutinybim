@@ -51,107 +51,6 @@ function rebuildVarying(
   return next.size > 0 ? next : undefined;
 }
 
-/** Rows stay where they are (no order, no removes, every upsert already present): copy each column and write the upserted cells. */
-function patchInPlace(rows: RowSet, patch: RowPatch): RowSet | null {
-  if (patch.order || patch.removes.length > 0) return null;
-  const at: number[] = [];
-  const index = patch.upserts.length > 32 ? new Map(rows.rowKeys.map((k, i) => [k, i])) : null;
-  for (const u of patch.upserts) {
-    const i = index ? (index.get(u.rowKey) ?? -1) : rows.rowKeys.indexOf(u.rowKey);
-    if (i < 0) return null;
-    at.push(i);
-  }
-  const values = new Map<ColumnId, ColumnValues>();
-  for (const [id, col] of rows.values) {
-    if (col.type === "quantity") {
-      const v = col.values.slice();
-      patch.upserts.forEach((u, k) => {
-        if (Object.prototype.hasOwnProperty.call(u.values, id)) {
-          const c = u.values[id];
-          v[at[k] ?? 0] = typeof c === "number" ? c : Number.NaN;
-        }
-      });
-      values.set(id, { type: "quantity", kind: col.kind, values: v });
-    } else if (col.type === "boolean") {
-      const v = col.values.slice();
-      patch.upserts.forEach((u, k) => {
-        if (Object.prototype.hasOwnProperty.call(u.values, id)) {
-          const c = u.values[id];
-          v[at[k] ?? 0] = c === true ? 1 : c === false ? 0 : -1;
-        }
-      });
-      values.set(id, { type: "boolean", values: v });
-    } else {
-      const v = col.values.slice();
-      patch.upserts.forEach((u, k) => {
-        if (Object.prototype.hasOwnProperty.call(u.values, id)) {
-          const c = u.values[id];
-          v[at[k] ?? 0] = c === null || c === undefined ? null : String(c);
-        }
-      });
-      values.set(id, { type: "text", values: v });
-    }
-  }
-  let children = rows.children;
-  const expandIds = rows.columns.filter((c) => c.kind === "expand").map((c) => c.id);
-  if (expandIds.length > 0) {
-    const next = new Map<ColumnId, Map<RowKey, RowSet>>();
-    for (const col of expandIds) {
-      const m = new Map(rows.children.get(col) ?? []);
-      for (const u of patch.upserts) {
-        const set = u.children?.[col];
-        if (set && !m.has(u.rowKey)) return null;
-        if (set) m.set(u.rowKey, set);
-        else m.delete(u.rowKey);
-      }
-      next.set(col, m);
-    }
-    children = next;
-  }
-  let highlights = rows.highlights;
-  const touched = new Set<ColumnId>(patch.upserts.flatMap((u) => Object.keys(u.highlights ?? {})));
-  if (touched.size > 0) {
-    const next = new Map<ColumnId, Map<RowKey, RowHighlight>>();
-    for (const [col, m] of rows.highlights ?? []) next.set(col, new Map(m));
-    for (const u of patch.upserts) {
-      for (const [col, h] of Object.entries(u.highlights ?? {})) {
-        let m = next.get(col);
-        if (!m) next.set(col, (m = new Map<RowKey, RowHighlight>()));
-        if (h && !m.has(u.rowKey)) return null;
-        if (h) m.set(u.rowKey, h);
-        else m.delete(u.rowKey);
-      }
-    }
-    for (const [col, m] of next) if (m.size === 0) next.delete(col);
-    highlights = next.size > 0 ? next : undefined;
-  }
-  const elementIds = rows.elementIds.slice();
-  const rowElementIds = rows.rowElementIds ? rows.rowElementIds.slice() : undefined;
-  patch.upserts.forEach((u, k) => {
-    const i = at[k] ?? 0;
-    elementIds[i] = u.elementId;
-    if (rowElementIds) rowElementIds[i] = u.elementIds ?? [u.rowKey];
-  });
-  const totals = patch.totals ? new Map<ColumnId, Measure | null>(Object.entries(patch.totals)) : rows.totals;
-  const groups = patch.groups ?? rows.groups;
-  const varying = patchVaryingInPlace(rows.varying, patch.upserts);
-  return {
-    viewId: rows.viewId,
-    revision: patch.toRevision,
-    columns: rows.columns,
-    rowCount: rows.rowCount,
-    rowKeys: rows.rowKeys,
-    elementIds,
-    values,
-    children,
-    ...(highlights ? { highlights } : {}),
-    ...(totals ? { totals } : {}),
-    ...(groups ? { groups } : {}),
-    ...(rowElementIds ? { rowElementIds } : {}),
-    ...(varying ? { varying } : {}),
-  };
-}
-
 function writeCell(col: ColumnValues, i: number, v: CellValue): void {
   if (col.type === "quantity") col.values[i] = typeof v === "number" ? v : Number.NaN;
   else if (col.type === "boolean") col.values[i] = v === true ? 1 : v === false ? 0 : -1;
@@ -238,8 +137,6 @@ export function applyRowPatch(rows: RowSet, patch: RowPatch): RowSet {
     const same = applyInPlace(rows, patch);
     if (same) return same;
   }
-  const fast = patchInPlace(rows, patch);
-  if (fast) return fast;
   const indexOf = new Map<RowKey, number>();
   rows.rowKeys.forEach((k, i) => indexOf.set(k, i));
   const upserts = new Map(patch.upserts.map((u) => [u.rowKey, u]));

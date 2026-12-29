@@ -98,6 +98,27 @@ describe("multi-column spec_sheet primitive (#835.3)", () => {
     }
   });
 
+  it.each([
+    ["A.\nB.", ["A.", "B."]],
+    ["A.\r\n\r\nB.\r\n", ["A.", "", "B."]],
+    ["A.\n", ["A."]],
+    ["A.  B.\nC.", ["A.  B.", "C."]],
+  ])("prints the short paragraph %j on the lines its author typed", (paragraph, expected) => {
+    const layout = (paragraphs: string[]) => layoutSpecSheet(makeSpec({ maxHeightMm: 200, sections: [{ heading: "Notes", paragraphs }] }));
+    const typed = layout([paragraph]);
+    const lines = typed.lines.filter((l) => l.kind === "paragraph");
+    expect(lines.map((l) => l.text)).toEqual(expected);
+    // Each line takes a row of its own, and the block grows to hold it.
+    const rowMm = typed.textSizeMm * 1.45;
+    lines.forEach((l, i) => expect(l.baselineMm - lines[0]!.baselineMm).toBeCloseTo(i * rowMm, 6));
+    expect(typed.heightMm - layout(["A."]).heightMm).toBeCloseTo((expected.length - 1) * rowMm, 1);
+  });
+
+  it("keeps a short heading on one row, so it can't split across columns", () => {
+    const { lines } = layoutSpecSheet(makeSpec({ sections: [{ heading: "A.\nB.", paragraphs: ["C."] }] }));
+    expect(lines.filter((l) => l.kind === "heading")).toHaveLength(1);
+  });
+
   it.each([6, 40])("fits all four columns inside a narrow frame with a requested %i mm gap", (columnGapMm) => {
     const spec = makeSpec({ columns: 4, columnGapMm, widthMm: 80 });
     expect(specSheetTableInputSchema.safeParse(spec).success).toBe(true);

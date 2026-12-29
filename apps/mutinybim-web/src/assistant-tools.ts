@@ -41,7 +41,7 @@ import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { ElicitResultSchema, isInitializeRequest, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { canonicalJson, parseBranchModelId, type Command, type ViewBackgrounds, type ViewElement } from "@permitzip/bim-kernel";
+import { canonicalJson, parseBranchModelId, type Command, type ReviewPicture, type ViewBackgrounds, type ViewElement } from "@permitzip/bim-kernel";
 import { approvalIoFromRequest, proposalLines, branchRuleApplies, createActiveBranchStore, createApplyLedger, createBimToolServer, exportScriptRequests, familySlug, listSessionBranches, LOCAL_SCHEMAS, MERGE_REVIEWS_UNAVAILABLE_MESSAGE, PACK_CONTROL_TOOL, parseKeptScript, printPdfsApart, readKeptScript, renderViewsApart, sessionBranchActions, type ApprovalDecision, type BranchActions, type BranchProposalInfo, type ApprovalGate, type ApprovalIo, type CoreSchemas, type BimToolHost, type PinnedSheetAccess, type ResolveBimCaller, type ScriptAnalysisRunner, type ScriptPreviewStore, type ScriptRunnerHost, type ToolCallWrapper, type PresentationRenderer } from "@permitzip/bim-mcp";
 import { localCaller, localModelAccess, MemoryScriptLibrary, type LocalModelServer } from "@permitzip/bim-mcp/local";
 import { localToolPacks } from "@permitzip/bim-mcp-packs";
@@ -62,6 +62,7 @@ import { permitsTool } from "./cli-grant";
 import { bearerChallenge, exchangeToken, protectedResourceMetadata, authorizationServerMetadata, registerClient, toolPathOf, verifyAccessToken, type AssistantGrant, type AssistantAuthOptions } from "./assistant-auth";
 import type { AssistantSessionRow, Db, ModelAccess, ModelRow, UserRow } from "./db";
 import { isLinkedAlias, linkedRefusal, type LinkedHosts } from "./linked-hosts";
+import { linkedScriptCheck } from "./linked-script-check";
 import { startToolCall } from "./loop-delay";
 import { callsIn, SessionWork } from "./session-work";
 import { isBearerExport, laterIssues, modelExportKind } from "./model-files";
@@ -161,6 +162,26 @@ function linkedChangeSummary(tool: string, args: Record<string, unknown>): strin
   const label = typeof args.label === "string" ? args.label.slice(0, 120) : "the script's result";
   const steps = typeof args.steps === "number" ? ` (${args.steps} step${args.steps === 1 ? "" : "s"})` : "";
   return `Apply “${label}”${steps}`;
+}
+
+/** Name the destination wherever the person can decide, including the list and the assistant's box. */
+function linkedEditContext(label: string, host: string, modelId: string, args: Record<string, unknown>) {
+  const branch = parseBranchModelId(modelId);
+  const copy = branch ? `working copy ${branch.branchId}` : "Main";
+  const revision = typeof args.base_revision === "number" ? ` · preview revision ${args.base_revision}` : "";
+  const modelName = `${label} · ${host} · ${copy}${revision}`;
+  let scope = "The assistant did not provide change counts.";
+  const counts = args.changes;
+  if (counts && typeof counts === "object" && "creates" in counts && "edits" in counts && "deletes" in counts &&
+      typeof counts.creates === "number" && typeof counts.edits === "number" && typeof counts.deletes === "number") {
+    const proposed = [
+      counts.creates && `${counts.creates} addition${counts.creates === 1 ? "" : "s"}`,
+      counts.edits && `${counts.edits} edit${counts.edits === 1 ? "" : "s"}`,
+      counts.deletes && `${counts.deletes} deletion${counts.deletes === 1 ? "" : "s"}`,
+    ].filter(Boolean);
+    scope = proposed.length ? `Assistant proposal · ${proposed.join(" · ")}` : "The assistant reports no changes.";
+  }
+  return { modelName, scope, instruction: `Approve to apply this change to ${copy}. Decline to leave it unchanged.` };
 }
 
 function linkedChangeDetails(args: Record<string, unknown>): string[] {
@@ -570,7 +591,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
    * otherwise the approvals page (shown by the assistant as a link when it
    * can open links), waiting a little under a minute.
    */
-  async function askPerson(server: McpServer, extraValue: unknown, person: UserRow, clientName: string, spec: { readonly modelId: string; readonly modelName: string; readonly summary: string; readonly details: readonly string[]; readonly elicitationDetails?: readonly string[]; readonly kind: PendingApproval["kind"]; readonly key: string | null; readonly landing?: Landing | ForwardLanding; readonly plan?: RequestedPlanReview; readonly includeDetailsInPrompt?: boolean; readonly browserOnly?: boolean; readonly waiting?: ApprovalIo["waiting"]; readonly answeredPending?: ApprovalIo["answeredPending"] }): Promise<{ readonly answer: "approved"; readonly item?: PendingApproval } | { readonly answer: "declined" } | { readonly answer: "waiting"; readonly item: PendingApproval; readonly outdated?: true; readonly saved?: true }> {
+  async function askPerson(server: McpServer, extraValue: unknown, person: UserRow, clientName: string, spec: { readonly modelId: string; readonly modelName: string; readonly summary: string; readonly details: readonly string[]; readonly elicitationDetails?: readonly string[]; readonly kind: PendingApproval["kind"]; readonly key: string | null; readonly landing?: Landing | ForwardLanding | { format: "pull-picture/v1"; image: ReviewPicture }; readonly plan?: RequestedPlanReview; readonly includeDetailsInPrompt?: boolean; readonly browserOnly?: boolean; readonly waiting?: ApprovalIo["waiting"]; readonly answeredPending?: ApprovalIo["answeredPending"] }): Promise<{ readonly answer: "approved"; readonly item?: PendingApproval } | { readonly answer: "declined" } | { readonly answer: "waiting"; readonly item: PendingApproval; readonly outdated?: true; readonly saved?: true }> {
     const extra = asExtra(extraValue);
     const elicitation = server.server.getClientCapabilities()?.elicitation;
     const canForm = Boolean(elicitation) && (Boolean(elicitation?.form) || !elicitation?.url);
@@ -845,6 +866,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
             ...(proposal.verifiedScriptRun ? { work: proposal.outputEvidence.previewHash } : {}),
             ...(proposal.touchedIds ? { touchedIds: proposal.touchedIds } : {}),
           } } : {}),
+          ...(proposal.pullComment && proposal.pullPicture ? { landing: { format: "pull-picture/v1" as const, image: proposal.pullPicture } } : {}),
           includeDetailsInPrompt: Boolean(proposal.previewBinding), browserOnly: !!cli || proposal.pullComment,
           ...(io.waiting ? { waiting: io.waiting } : {}),
           ...(io.answeredPending ? { answeredPending: io.answeredPending } : {}),
@@ -1087,8 +1109,8 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           if (selection !== true && !visible.length) throw new Error(NOT_YOURS);
           return visible.map(p => scriptPullRequestSchema.parse(p));
         },
-        async comment(modelId, { id, version, body, threadId, anchor, purpose }) {
-          const result = await review(modelId, { action: "pullComment", id, version, body, threadId, anchor, purpose }, true);
+        async comment(modelId, { id, version, body, threadId, anchor, purpose, image }) {
+          const result = await review(modelId, { action: "pullComment", id, version, body, threadId, anchor, purpose, ...(image ? { image } : {}) }, true);
           if (!result.pull || result.pull.id !== id || result.pull.version <= version) throw new Error("Unconfirmed comment");
           return { id, version: result.pull.version };
         },
@@ -1107,7 +1129,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         const loadBackgrounds = async (views: readonly ViewElement[], signal?: AbortSignal): Promise<ViewBackgrounds> => {
           const refuse: HostedPlans = async () => { throw new PlanCutFailure("connection"); };
           try {
-            const drawn = await scriptPlans(model, views, plans?.read ?? refuse, async () => !signal?.aborted && await allowed());
+            const drawn = await scriptPlans(model, views, plans?.read ?? refuse, async () => !signal?.aborted && await allowed(), context?.onNote);
             if (Object.values(drawn).some(cuts => cuts.length)) showsMain = true;
             return drawn;
           } catch (err) {
@@ -1284,10 +1306,19 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         }
         const who = { agentName: grant.clientName, runId };
         const forward = () => linked.call(person, row, name, given, who).catch((err: unknown) => linkedRefusal(err, modelId));
-        if (LINKED_FORWARDED.has(name)) return name === "bim_run_script" || name === "bim_check_output" ? inTurn(person.id, forward) : forward();
+        if (LINKED_FORWARDED.has(name)) {
+          if (name === "bim_check_output") return linkedScriptCheck(await inTurn(person.id, forward));
+          return name === "bim_run_script" ? inTurn(person.id, forward) : forward();
+        }
         if (!row.can_edit) return refusedLinked("forbidden", `You can only view “${row.label}” in ${hostName}, so nothing was changed. Ask a project lead there for edit access.`, modelId);
         const landing: ForwardLanding = { grantId: grant.grantId, forward: { alias: row.alias_id, tool: name, args: given } };
-        const asked = await askPerson(server(), extra, person, grant.clientName, { modelId, modelName: row.label, summary: linkedChangeSummary(name, given), details: linkedChangeDetails(given), kind: "edit", key: null, landing });
+        const edit = name === "bim_apply_output" ? linkedEditContext(row.label, hostName, modelId, given) : null;
+        const details = linkedChangeDetails(given);
+        const asked = await askPerson(server(), extra, person, grant.clientName, {
+          modelId, modelName: edit?.modelName ?? row.label, summary: linkedChangeSummary(name, given),
+          details: edit ? [edit.scope, edit.instruction, ...details] : details,
+          elicitationDetails: edit ? [edit.scope, edit.instruction] : [], kind: "edit", key: null, landing,
+        });
         if (asked.answer === "declined") return refusedLinked("not_approved", `${person.display_name} declined it. Nothing changed.`, modelId);
         if (asked.answer === "waiting") {
           return refusedLinked("awaiting_approval", `Waiting for ${person.display_name} to approve it at ${origin}/approvals/${asked.item.id}. Tell them to open that link: it lands the moment they press Approve (within 30 minutes), so don't send it again. Nothing changed yet.`, modelId);

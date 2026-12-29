@@ -1,9 +1,9 @@
 import { CALC_CODE_OF_RECORD_DISCIPLINES, supportedCodeOfRecordEditions } from "@permitzip/bim-calc";
 import { COMMAND_POINT, MARKUP_KINDS, LEGACY_PART_GEOMETRY_LIMIT, PART_GEOMETRY_LIMIT, PARTS_EXTENDED_GEOMETRY_FEATURE, LOCKABLE_CATEGORIES, MAX_MERGE_INTO_CHOICES, MAX_MERGE_RESOLUTIONS, commandSchema } from "@permitzip/bim-kernel";
-import { scriptParameterSchema } from "@permitzip/bim-library";
+import { MAX_SCRIPT_SOURCE_CHARS, scriptParameterSchema } from "@permitzip/bim-library";
 import { z } from "zod";
 import type { Json, ReferenceSource } from "./lookup-catalog";
-import { stepRefusal } from "./output";
+import { notOffered } from "./output";
 
 /**
  * The one place the reference reads the kernel's commands, bim-calc and the
@@ -32,11 +32,12 @@ export const REFERENCE_SOURCE: ReferenceSource = {
   partGeometry: { standard: LEGACY_PART_GEOMETRY_LIMIT, extended: PART_GEOMETRY_LIMIT, feature: PARTS_EXTENDED_GEOMETRY_FEATURE },
   // From bim-calc's own lists: "electrical: NFPA 70 (NEC) 2020 or NFPA 70 (NEC) 2023; …".
   calcCodeEditions: CALC_CODE_OF_RECORD_DISCIPLINES.map((d) => `${d}: ${supportedCodeOfRecordEditions(d).map((o) => o.label).join(" or ")}`).join("; "),
+  maxScriptSourceChars: MAX_SCRIPT_SOURCE_CHARS,
   scriptParameterSchema: jsonSchemaOf(scriptParameterSchema),
   commandPoint: COMMAND_POINT,
   kernelCommands: () => commandSchema.options.flatMap((option) => {
     const type = typeOf(option);
-    return type && stepRefusal({ type }) === null ? [{ type, schema: option }] : [];
+    return type && notOffered({ type }) === null ? [{ type, schema: option }] : [];
   }),
   jsonSchemaOf,
 };

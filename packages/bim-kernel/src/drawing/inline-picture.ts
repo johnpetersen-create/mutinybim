@@ -1,3 +1,4 @@
+import { z } from "zod";
 /**
  * Pictures a sheet carries inside the model: a logo on a cover sheet, a
  * picture in a title block graphic slot. They are `data:` URIs (base64 PNG or JPEG),
@@ -86,3 +87,17 @@ export function readInlinePicture(uri: string, maxChars: number = SHEET_IMAGE_MA
   }
   return { problem: `The picture's bytes are not a ${declared === "image/png" ? "PNG" : "JPEG"} file a sheet can print; encode the file again.` };
 }
+
+// Small, self-contained review evidence. Never fetch or embed a caller's URL.
+// The byte budget is separate from the comment text and its 4000 character cap.
+export const REVIEW_PICTURE_LIMIT = 160_000;
+export const reviewPictureSchema = z.object({
+  alt: z.string().trim().min(1).max(240),
+  dataUrl: z.string().max(REVIEW_PICTURE_LIMIT).refine(uri => {
+    if (!/^data:image\/(?:png|jpeg);base64,/.test(uri)) return false;
+    const size = readInlinePicture(uri, REVIEW_PICTURE_LIMIT);
+    return !("problem" in size) && size.widthPx > 0 && size.heightPx > 0 &&
+      size.widthPx <= 4096 && size.heightPx <= 4096 && size.widthPx * size.heightPx <= 4_000_000;
+  }, "Choose a smaller PNG or JPEG crop, up to 4 megapixels and 120 KB."),
+}).strict();
+export type ReviewPicture = z.infer<typeof reviewPictureSchema>;

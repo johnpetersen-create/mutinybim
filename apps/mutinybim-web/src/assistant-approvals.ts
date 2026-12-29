@@ -19,6 +19,7 @@
  * Nothing here can be approved by the assistant: only the signed-in person
  * on the page, or the person in the assistant's own approval box.
  */
+import { reviewPictureSchema } from "@permitzip/bim-kernel";
 import { randomUUID } from "node:crypto";
 import type { ScriptReviewFeedback } from "@permitzip/bim-mcp";
 import { requestedPlanReview, returnedPlanReview, type ReturnedPlanReview } from "./approval-feedback";
@@ -75,6 +76,7 @@ export interface WaitingApproval {
   readonly href: string;
   /** Approved only on its own page, after seeing the before and after. */
   readonly hasPlan?: true;
+  readonly hasPicture?: true;
   /** Why it can't be approved any more, in words the person reads. Only a new preview can replace it. */
   readonly outdated?: string;
 }
@@ -90,8 +92,20 @@ export function approvalTitle(item: Pick<PendingApproval, "summary" | "modelId" 
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
+/** Never include the bytes in notices. Validate only on the detail page. */
+export function hasPullPicture(item: Pick<PendingApproval, "kind" | "landing">) {
+  const value = item.landing;
+  return item.kind === "retry" && !!value && typeof value === "object" && "format" in value && value.format === "pull-picture/v1";
+}
+
+export function approvalPicture(item: PendingApproval) {
+  const value = item.landing;
+  if (!hasPullPicture(item) || !value || typeof value !== "object" || !("image" in value)) return undefined;
+  return reviewPictureSchema.safeParse(value.image).data;
+}
+
 export function toWaiting(item: PendingApproval, outdated?: string): WaitingApproval {
-  return { id: item.id, assistant: item.clientName, modelId: item.modelId, modelName: item.modelName, title: approvalTitle(item), askedAt: item.createdAt, href: `/approvals/${item.id}`, ...(item.kind === "retry" && approvalPlanEvidence(item.landing) ? { hasPlan: true } : {}), ...(outdated ? { outdated } : {}) };
+  return { id: item.id, assistant: item.clientName, modelId: item.modelId, modelName: item.modelName, title: approvalTitle(item), askedAt: item.createdAt, href: `/approvals/${item.id}`, ...(item.kind === "retry" && approvalPlanEvidence(item.landing) ? { hasPlan: true } : {}), ...(hasPullPicture(item) ? { hasPicture: true } : {}), ...(outdated ? { outdated } : {}) };
 }
 
 /** How an approved change ended: whether it is in the model now, and the words the person reads. */
@@ -145,7 +159,7 @@ function toRow(item: PendingApproval): AssistantApprovalRow {
 
 /** A request about a model's plan shows only to someone who can still change that model, also once it closed. */
 export function needsReviewAccess(item: Pick<PendingApproval, "kind" | "landing">): boolean {
-  return item.kind === "retry" && Boolean(approvalPlanEvidence(item.landing) ?? returnedPlanReview(item.landing) ?? savedByNewer(item.landing));
+  return hasPullPicture(item) || (item.kind === "retry" && Boolean(approvalPlanEvidence(item.landing) ?? returnedPlanReview(item.landing) ?? savedByNewer(item.landing)));
 }
 
 export class ApprovalBook {

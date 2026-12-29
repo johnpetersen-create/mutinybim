@@ -10,6 +10,7 @@ import { FieldDescription } from '../../ui/field'
 import { Input } from '../../ui/input'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '../../ui/item'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
+import { SavedValueInput } from '../SavedValueInput'
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '../../ui/table'
 
 /** The pipe systems an insulation schedule usually covers; any pipe kind can have a row. */
@@ -79,7 +80,7 @@ export function PipeInsulationSchedule({ model, settings, systems, canEdit, send
                 <span className="ml-1 text-xs text-muted-foreground">{sizeWord(r.belowNominalIn)}</span>
               </TableCell>
               <TableCell>
-                <Input aria-label="Insulation thickness (in.)" inputMode="decimal" className="h-8 w-20" defaultValue={String(r.thicknessIn)} disabled={!canEdit} onBlur={(e) => Number(e.target.value) >= 0 && Number(e.target.value) !== r.thicknessIn && edit(i, { thicknessIn: Number(e.target.value) })} data-testid="pipe-insulation-thickness" />
+                <SavedValueInput aria-label="Insulation thickness (in.)" inputMode="decimal" className="h-8 w-20" value={String(r.thicknessIn)} disabled={!canEdit} onSave={(typed) => typed !== '' && Number(typed) >= 0 && Number(typed) !== r.thicknessIn && edit(i, { thicknessIn: Number(typed) })} data-testid="pipe-insulation-thickness" />
               </TableCell>
               <TableCell className="text-xs">{r.material ?? '—'}</TableCell>
               <TableCell>

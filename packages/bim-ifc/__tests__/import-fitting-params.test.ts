@@ -8,7 +8,7 @@
  * Now the file carries both in `MutinyBIM_Fitting`, each number as the measure it is, and the import reads them back
  * for every fitting that lands. A make the add-ons in force don't have, or one that doesn't fit, is left out as before.
  */
-import { DEFAULT_SETTINGS, asRevision, gatedRecordFeatures, planIfcImport, type BimElement, type ModelState, type RunFitting } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, gatedRecordFeatures, landImport, planIfcImport, validateModel, withUpgradePolicy, type BimElement, type ModelState, type RunFitting } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { runScript, sliceModel, type ScriptDefinition } from "@permitzip/bim-script";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
@@ -61,6 +61,28 @@ const MODELS: ReadonlyArray<readonly [string, () => Promise<ModelState> | ModelS
 ];
 
 describe("importIfc: a fitting's make and settings come back (#258)", () => {
+  it.each(["conduit", "duct"] as const)("keeps the short 75° leg and both bend centres of a %s offset", (domain) => {
+    const m = new Log(empty());
+    m.ok({ type: "create_level", levelId: "lvl", name: "Level", elevationMm: 3000 });
+    m.ok({
+      type: "route_run", idPrefix: "offset", levelId: "lvl", domain, elevationMm: 200, riseStyle: "vertices",
+      size: domain === "conduit" ? { shape: "conduit", tradeSizeMm: 19.05, conduitType: "emt" } : { shape: "round", diameter: 203.2 },
+      system: { id: "service", kind: domain === "conduit" ? "power" : "supply_air" },
+      points: [
+        { x: 0, y: 0, elevationMm: 200 }, { x: 0, y: 0, elevationMm: 650 },
+        { x: 63.5, y: 0, elevationMm: 886.985 }, { x: 63.5, y: 0, elevationMm: 1750 },
+      ],
+    });
+    const { plan, twin } = roundTrip(m.head);
+    const landed = withUpgradePolicy(() => true, () => landImport(empty(), plan.records));
+    expect(landed.dropped).toEqual([]);
+    expect(validateModel(landed.model)).toEqual([]);
+    for (const item of Object.values(m.head.elements)) {
+      if (item.kind === "run_segment") expect(twin(item.id)).toMatchObject({ kind: "run_segment", start: item.start, end: item.end });
+      if (item.kind === "run_fitting") expect(twin(item.id)).toMatchObject({ kind: "run_fitting", position: item.position, angleDeg: 15 });
+    }
+  });
+
   it("brings conduit bends back at the intersection of their axes and recovers the end cap", () => {
     const m = new Log(empty());
     m.ok({ type: "create_level", levelId: "lvl", name: "Level", elevationMm: 3000 });

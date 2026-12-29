@@ -119,3 +119,19 @@ describe("d16b copies kept in step with the link (kernel)", () => {
     expect(linkedCopyStamp(m.elements["copy-w"])).toBeNull();
   });
 });
+
+it.each(["horizontal", "vertical"] as const)("puts positive %s offsets down or left on paper", (direction) => {
+  const horizontal = direction === "horizontal";
+  const position = (offsetMm: number) => {
+    const base = run(createDemoModel(), { type: "create_view", viewId: "offset", name: "Offset", viewType: "floor_plan", props: { level: "Level 1", scale: 48 } });
+    const model = run(base, { type: "add_drawing_item", itemId: "probe", ownerId: "offset", shape: "dimension",
+      points: [{ x: 6100, y: 3000 }, horizontal ? { x: 9000, y: 3000 } : { x: 6100, y: 5900 }], dim: { kind: "linear", direction, offsetMm } });
+    const along = horizontal ? "x" : "y";
+    const across = horizontal ? "y" : "x";
+    const positions = buildViewScene(model, "offset").scene.primitives.flatMap((p) =>
+      p.kind === "line" && Math.abs(Math.abs(p.b[along] - p.a[along]) - 2900 / 48) < 0.001 && p.a[across] === p.b[across] ? [p.a[across]] : []);
+    expect(positions).toHaveLength(1);
+    return positions[0]!;
+  };
+  expect(position(8) - position(-8)).toBeCloseTo(horizontal ? 16 : -16, 3);
+});

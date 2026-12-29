@@ -3,7 +3,7 @@ import type { PackSet } from "../packs/set";
 import { registerRevisionCarry } from "../revision-carry";
 import { elementValues } from "../store";
 import type { BimElement } from "../types";
-import { constructionStageIdOf, qtoGroupOf, type QtoGroup } from "./group";
+import { priceScopeOf, qtoGroupOf, type QtoGroup } from "./group";
 import { carryHostedIndex } from "./hosted";
 import { measureClassOf, measureElement } from "./measure";
 import { carryReaders, elementsToRemeasure, warmReaders } from "./readers";
@@ -77,26 +77,6 @@ function fold(layer: Layer): Layer {
   return { parent: null, own, depth: 0 };
 }
 
-function typeIdOf(el: BimElement): string | null {
-  if (!("typeId" in el)) return null;
-  const t: unknown = el.typeId;
-  return typeof t === "string" && t !== "" ? t : null;
-}
-
-function systemIdOf(el: BimElement): string | null {
-  if (!("systemId" in el)) return null;
-  const s: unknown = el.systemId;
-  return typeof s === "string" && s !== "" ? s : null;
-}
-
-function systemKindOf(elements: Elements, systemId: string | null): string | null {
-  if (systemId === null) return null;
-  const sys = elements[systemId];
-  if (!sys || !("systemKind" in sys)) return null;
-  const k: unknown = sys.systemKind;
-  return typeof k === "string" && k !== "" ? k : null;
-}
-
 function hasSystemKind(el: BimElement | undefined): boolean {
   return el !== undefined && "systemKind" in el;
 }
@@ -106,10 +86,7 @@ function contribute(elements: Elements, el: BimElement, set: PackSet, system: st
   if (!m) return null;
   const group = qtoGroupOf(elements, el, system);
   const classId = measureClassOf(elements, el);
-  const stageId = constructionStageIdOf(el);
-  const typeId = typeIdOf(el);
-  const systemId = systemIdOf(el);
-  const systemKind = systemKindOf(elements, systemId);
+  const { stageId, typeId, systemId, systemKind } = priceScopeOf(elements, el);
   const lineKeys: string[] = [];
   const lines: Omit<TakeoffTotal, "elementCount">[] = [];
   for (const ruleDef of m.rule.measures) {
@@ -166,8 +143,8 @@ export function affectedTakeoffIds(from: Elements, to: Elements, changedIds: rea
   for (const id of changedIds) {
     if (hasSystemKind(from[id]) || hasSystemKind(to[id])) {
       // A system record edit reaches every element assigned to that system.
-      for (const el of elementValues(to)) if (systemIdOf(el) === id) dirty.add(el.id);
-      for (const el of elementValues(from)) if (systemIdOf(el) === id) dirty.add(el.id);
+      for (const el of elementValues(to)) if ("systemId" in el && el.systemId === id) dirty.add(el.id);
+      for (const el of elementValues(from)) if ("systemId" in el && el.systemId === id) dirty.add(el.id);
     }
   }
   return dirty;
