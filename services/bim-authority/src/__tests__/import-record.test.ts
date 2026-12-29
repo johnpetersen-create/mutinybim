@@ -131,7 +131,11 @@ describe("landing it", () => {
     try {
       const from = source();
       if (!from.file) throw new Error("the reader names no file");
-      const done = await land(await InMemoryBranchHost.start(main()), { source: { ...from, file: { ...from.file, schema: "X".repeat(IFC_IMPORT_MAX_BYTES) } } });
+      const tooBig = { ...from, file: { ...from.file, schema: "X".repeat(IFC_IMPORT_MAX_BYTES) } };
+      // A preview keeps nothing, so it doesn't warn.
+      expect((await previewImport({ main: main(), source: tooBig, referenceId: "ref-arch", sourceKey: "v1", actor: avery, meshFiles: false })).status).toBe("done");
+      expect(warn).not.toHaveBeenCalled();
+      const done = await land(await InMemoryBranchHost.start(main()), { source: tooBig });
       expect(recordsIn(done.head)).toEqual([]);
       expect(imported(done.head)).toHaveLength(done.result.landed);
       expect(done.result.report.objectEvidence?.landing?.revision).toBe(done.head.revision);

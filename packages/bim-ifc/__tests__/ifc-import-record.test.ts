@@ -431,12 +431,12 @@ describe("the model's own materials and layer sets in it", () => {
   const paint = (id: string) => entry("material", id, { color: "#336699" });
   const layers = (id: string, ...of: string[]) => entry("material_layer_set", id, { layers: of.map((materialId) => ({ materialId, thicknessMm: 100 })) });
   const host = () => run(hostModel(), paint("project.mine"), paint("project.core"), paint("project.same"), layers("project.lined", "project.core", "project.mine"), layers("project.same", "project.core"));
-  /** The materials and layer sets in the record of an import whose wall has `fields`. */
-  const metBy = (fields: { readonly mark?: string; readonly values?: Readonly<Record<string, string>> }): string[] => {
+  /** The materials and layer sets in the record of an import whose first wall, or that as another kind, has `fields`. */
+  const metBy = (fields: { readonly material?: string; readonly mark?: string; readonly values?: Readonly<Record<string, string>> }, kind = "wall"): string[] => {
     const { source, plan, landed } = importInto(host(), scene());
     const wall = plan.records.find((r) => r.kind === "wall");
     if (!wall) throw new Error("the import made no wall");
-    const elements = { ...landed.elements, [wall.id]: { ...wall, ...fields } as BimElement };
+    const elements = { ...landed.elements, [wall.id]: { ...wall, kind, ...fields } as BimElement };
     const record = all(() => ifcImportRecord({ main: host(), landed: { ...landed, elements }, source, referenceId: "ref", sourceKey: "v1", planned: plan.records }));
     return (ifcImportOf(record ?? undefined)?.met ?? []).filter((el) => el.kind === "service_catalog").map((el) => el.id).sort();
   };
@@ -450,6 +450,22 @@ describe("the model's own materials and layer sets in it", () => {
     expect(metBy({ values: { "material.id": "project.mine" } })).toEqual(["etype:material:PROJECT.MINE"]);
     expect(metBy({ values: { "material.interior_id": "project.core" } })).toEqual(["etype:material:PROJECT.CORE"]);
     expect(metBy({ values: { "material.layer_set": "project.lined" } })).toEqual(["etype:layer_set:PROJECT.LINED", "etype:material:PROJECT.CORE", "etype:material:PROJECT.MINE"]);
+  });
+
+  it("a column shows the material its own text names, so that one is in it; a name, a mark, or that text on another object isn't", () => {
+    const mine = { material: " Project.MINE " };
+    const posts = scene("mm", (t) => {
+      const post = t.product("Level 1", "IFCCOLUMN", "Post", [6000, 1000, 0], t.body([t.extrude(t.rect(300, 300), 3000)]), ".COLUMN.");
+      t.add("IFCRELASSOCIATESMATERIAL", `${t.guid()},$,$,$,(#${post}),#${t.add("IFCMATERIAL", "'project.mine',$,$")}`);
+    });
+    const { read, landed } = importInto(host(), posts);
+    expect(Object.values(landed.elements).find((el) => el.kind === "column")).toMatchObject({ material: "project.mine" });
+    expect((read.met ?? []).map((el) => el.id)).toContain("etype:material:PROJECT.MINE");
+    expect(metBy(mine, "column")).toEqual(["etype:material:PROJECT.MINE"]);
+    expect(metBy({ material: "Concrete" }, "column")).toEqual([]);
+    expect(metBy({ material: "The material project.mine", mark: "project.mine" }, "column")).toEqual([]);
+    expect(metBy({ material: "project.lined" }, "column")).toEqual([]);
+    expect(metBy(mine)).toEqual([]);
   });
 
   it("a material and a layer set with one id are both in it when both are used, and only the one that is used otherwise", () => {
