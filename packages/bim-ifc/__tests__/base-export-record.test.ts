@@ -647,7 +647,7 @@ describe("a record that can't be relied on", () => {
 
     it("the file imported twice, at two places: stops, so that the others aren't written as moved", () => {
       const once = importInto(hostModel(), ten).model;
-      const cleared = run(once, { type: "delete_elements", ids: names_.map((n) => byName(once, ten, n).id) });
+      const cleared = run(once, cmd({ type: "delete_elements", ids: names_.map((n) => byName(once, ten, n).id) }));
       const { model: again } = importInto(cleared, ten, "v1", at);
       const m = move(again, byName(again, ten, "One"), -500, 0);
       stops(m, "0,0,0,0 or 0.5,0,0,0");
