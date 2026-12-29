@@ -11,6 +11,13 @@ import { createHash } from "node:crypto";
 import { CanonicalJsonError, canonicalize, parseDigest, payloadDigest, sha256HexOf, utf8Bytes } from "../src";
 
 describe("a8b-canonical-digest", () => {
+  it.each([65535, 65536, 1000001])("hashes only the supplied %i bytes of a larger buffer", (length) => {
+    const buffer = Uint8Array.from({ length: length + 37 }, (_, i) => i % 251);
+    const view = buffer.subarray(13, 13 + length);
+    expect(payloadDigest(view)).toBe(`sha256:${createHash("sha256").update(view).digest("hex")}`);
+    expect(payloadDigest(view)).toBe(`sha256:${sha256HexOf(view)}`);
+  });
+
   it("sorts members by UTF-16 code units and writes no whitespace", () => {
     // RFC 8785 §3.2.3: "\r" < "1" < "\u0080" < "\u00f6" < "\u20ac" < "\ud83d\ude00" < "\ufb33".
     const value = { "\u20ac": "Euro Sign", "\r": "Carriage Return", "\ufb33": "Hebrew Letter Dalet With Dagesh", "1": "One", "\ud83d\ude00": "Emoji: Grinning Face", "\u0080": "Control", "\u00f6": "Latin Small Letter O With Diaeresis" };

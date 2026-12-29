@@ -7,6 +7,7 @@ import { unitSystemOf, type BimElement, type Command } from "@permitzip/bim-kern
 import { onWorkingIfAny } from "./working";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import type { PlanPoint } from "./kit-building";
 
 /**
@@ -161,7 +162,10 @@ export function stemWallRun(ctx: ScriptContext, spec: StemWallRunSpec): readonly
   return plan.walls.map((w) => w.wallId);
 }
 
+const WALL_SUPPORT_OPTIONS = knownOptionKeys<SetWallSupportSpec>({ wall: true, footing: true, associative: true });
+
 export function setWallSupport(ctx: ScriptContext, spec: SetWallSupportSpec): SupportStatus {
+  assertKnownOptions(spec, WALL_SUPPORT_OPTIONS, "setWallSupport");
   const fail = (m: string): never => {
     throw new ScriptRunError(`building.setWallSupport: ${m}`);
   };
@@ -191,11 +195,14 @@ export interface AlignWallSpec {
   readonly offset?: Measure;
 }
 
+const ALIGN_WALL_OPTIONS = knownOptionKeys<AlignWallSpec>({ wall: true, align: true, offset: true });
+
 /**
  * Move an existing structural wall across its footing to center, to an edge or to any offset that keeps it over the footing. Its
  * length along the footing and its base are kept. Neighbouring walls are not moved, so a corner moved this way is no longer one shared point.
  */
 export function alignWall(ctx: ScriptContext, spec: AlignWallSpec): SupportStatus {
+  assertKnownOptions(spec, ALIGN_WALL_OPTIONS, "alignWall");
   const fail = (m: string): never => {
     throw new ScriptRunError(`building.alignWall: ${m}`);
   };

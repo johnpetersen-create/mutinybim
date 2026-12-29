@@ -285,6 +285,10 @@ describe("oss-local-end-to-end: an MCP client runs a script through the open too
       const invalid = await call("bim_run_script", { script: { source: source.replace('{ kind: "elements", ids: ["example.export-box"] }', '{ kind: "model" }'), reads: {} } });
       expect(invalid).toMatchObject({ export_manifest: { status: "not_ready" } });
       expect(invalid.apply_with).toBeUndefined();
+      const mixed = await call("bim_run_script", { script: { source: source.replace('ids: ["example.export-box"]', 'ids: ["example.export-box", "unrelated"]'), reads: {} } });
+      expect(mixed).toMatchObject({ status: "has_issues", message: expect.stringContaining("only select the part-type IDs saved by this script"), export_manifest: { status: "not_ready" } });
+      expect(mixed.apply_with).toBeUndefined();
+      expect(await readdir(exportsDir)).toEqual([]);
       const preview = await call("bim_run_script", { script: { source, reads: {} } });
       expect(preview).toMatchObject({ status: "previewed", export_manifest: { source: "saved_part_types", status: "pending_approval" } });
       expect(preview.exported_files).toBeUndefined();

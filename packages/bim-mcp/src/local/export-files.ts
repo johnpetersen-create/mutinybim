@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ModelState } from "@permitzip/bim-kernel";
+import type { LocalMeshFiles } from "./mesh-files";
 import type { ScriptFileExporter } from "../host";
 import type { PresentationRenderer } from "../render/job";
 import { printPdfsApart } from "../render/views";
@@ -27,11 +28,13 @@ export function localExportProjectId(args: { readonly project_id: string; readon
  * @param outDir - Folder the files are written under. Defaults to `<tmpdir>/mutinybim-exports`.
  * @param now - The clock that stamps each file name. Defaults to the system clock.
  * @param renderer - Who makes presentation renders (a render machine's client). Defaults to a render job on this computer.
+ * @param loadMeshes - Load file-backed shapes for a local dev server before a mesh export.
  * @returns The host's `exportFiles` hook.
  */
-export function localScriptFileExporter(outDir: string = path.join(/*turbopackIgnore: true*/ tmpdir(), "mutinybim-exports"), now: () => Date = () => new Date(), renderer?: PresentationRenderer): ScriptFileExporter {
+export function localScriptFileExporter(outDir: string = path.join(/*turbopackIgnore: true*/ tmpdir(), "mutinybim-exports"), now: () => Date = () => new Date(), renderer?: PresentationRenderer, loadMeshes?: LocalMeshFiles["load"]): ScriptFileExporter {
   const root = path.resolve(/*turbopackIgnore: true*/ outDir);
   return async (_extra, args, model, requests, context) => {
+    if (loadMeshes) await loadMeshes(model, requests, context?.signal);
     const safeModel = safeModelOf(args, model);
     const dir = path.join(/*turbopackIgnore: true*/ root, safeModel);
     await mkdir(/*turbopackIgnore: true*/ dir, { recursive: true });
