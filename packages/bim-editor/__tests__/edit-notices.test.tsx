@@ -550,7 +550,7 @@ it('leaves a view edit on the undo list when it was refused at first, then redon
   act(() => { expect(p.session.submitCommand({ type: 'rename_view', viewId: 'v', name: 'Plan B' }, 'rename the view')).toBeNull() })
   const rename = p.session.sentEdit()
   if (!rename) throw new Error('no edit')
-  const refused: sync.CommitOutcome = { status: 'rejected', error: { code: 'conflict', message: 'Not now.', elementIds: ['v'] } }
+  const refused: sync.CommitOutcome = { status: 'rejected', error: { code: 'conflict', message: 'Not now.', elementIds: [kernel.asElementId('v')] } }
   act(() => p.tellSam({ type: 'outcome', idempotencyKey: rename.key, outcome: refused }))
   await p.saved()
   p.deaf(false)
