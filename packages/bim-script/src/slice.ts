@@ -18,6 +18,10 @@ import {
   elementLevel,
   elementsOfKind,
   recordsOfKinds,
+  disciplineCovers,
+  isRegisteredDiscipline,
+  linkedObjectDisciplines,
+  listDisciplines,
   extractLinkedOpenings,
   extractLinkedSpaces,
   extractLinkedWalls,
@@ -477,6 +481,9 @@ const linkedSurfaceElementSchema = z.object({
   // What the linked file states, as the host read it. Absent from indexes built before a host read them.
   number: z.string().max(200).optional(),
   typeName: z.string().max(400).optional(),
+  typeClass: z.string().min(1).max(120).optional(),
+  predefinedType: z.string().min(1).max(120).optional(),
+  systems: z.array(z.string().min(1).max(200)).max(16).optional(),
   isExternal: z.boolean().optional(),
   uValueWPerM2K: z.number().finite().positive().optional(),
   shgc: z.number().min(0).max(1).optional(),
@@ -1258,6 +1265,11 @@ export function sliceAsModel(slice: ModelSlice): ModelState {
 
 /** One raw element from a linked architectural/IFC model, enriched with its linked model id and label. */
 export interface LinkedModelElement extends LinkedSurfaceElement {
+  /**
+   * The disciplines it belongs to, by its class, its type's class, its subtype and its systems; `["all"]` when the file
+   * doesn't tell. An object may be several disciplines' (a floor is the architect's and the engineer's).
+   */
+  readonly disciplines: readonly string[];
   readonly linkedModelId: string;
   /** Stable placement identifier when it differs from the source model id. */
   readonly linkedPlacementId?: string;
@@ -1291,6 +1303,8 @@ export interface LinkedSpacesFilter {
 
 export interface LinkedElementsFilter {
   readonly ifcClass?: string;
+  /** Only objects that belong to this discipline, or to one under it (`fire_protection` takes in `fire_alarm`). An object the file doesn't tell of belongs to every one. */
+  readonly discipline?: string;
   readonly kind?: string;
   readonly levelId?: string;
   readonly elevationMm?: number;
@@ -1472,6 +1486,10 @@ export function sliceReader(slice: ModelSlice, current: () => ModelState): Slice
         filter.elevationMm === undefined && elevationMm !== undefined
           ? resolveLinkedStoreyUpperMm(elements, elevationMm)
           : undefined;
+      // Thousands of pipes say the same few things: each is worked out once a read.
+      const found = new Map<string, readonly string[]>();
+      const wanted = filter.discipline?.trim();
+      if (wanted !== undefined && !isRegisteredDiscipline(wanted)) throw new ScriptReadError(`linkedElements was asked for the discipline "${wanted}", which this project doesn't have. Use one of: ${listDisciplines().map((d) => d.id).join(", ")}.`);
       const clsFilter = filter.ifcClass?.trim().toUpperCase();
       const kindFilter = filter.kind?.trim().toLowerCase();
       const out: LinkedModelElement[] = [];
@@ -1498,11 +1516,16 @@ export function sliceReader(slice: ModelSlice, current: () => ModelState): Slice
               }
             }
           }
+          const said = `${el.ifcClass}|${el.typeClass ?? ""}|${el.predefinedType ?? ""}|${(el.systems ?? []).join("|")}`;
+          const disciplines = found.get(said) ?? linkedObjectDisciplines(el);
+          found.set(said, disciplines);
+          if (wanted !== undefined && !disciplines.some((own) => own === "all" || disciplineCovers(wanted, own))) continue;
           out.push({
             linkedModelId: source.modelId,
             ...(source.linkId && source.linkId !== source.modelId ? { linkedPlacementId: source.linkId } : {}),
             linkedModelLabel: source.label,
             ...el,
+            disciplines,
           });
         }
       }

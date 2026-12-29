@@ -13,7 +13,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ctx.model.linkedWalls`](#ctxmodellinkedwalls): Lists wall centerlines, thicknesses, and local room-facing normals extracted from linked IFC/architectural models attached to the run.
 - [`ctx.model.linkedOpenings`](#ctxmodellinkedopenings): Lists doors, windows, and wall openings extracted from linked IFC/architectural models attached to the run.
 - [`ctx.model.linkedSpaces`](#ctxmodellinkedspaces): Lists linked rooms: `number` (IfcSpace Name), `name` (LongName, else Name), `storey`, stated `occupancyType` and `occupants`, and plan geometry. `footprintSource` identifies the basis of `polygon`, `holes` and `areaM2` (m²): `mesh` is the room's own outline, read from its body (an L-shaped room is its six corners), simplified to 64 corners a ring; `hull` and `bounding_box` are fallbacks that can overstate room area, so check `footprintSource` before using an area for loads.
-- [`ctx.model.linkedElements`](#ctxmodellinkedelements): Lists raw elements from linked IFC/architectural models attached to the run, optionally filtered by `ifcClass`, `kind`, `levelId`, `elevationMm`, `toleranceMm`, or `modelId`. `name` is the element's name in the file (its IFC class when it has none). `kind` is what it is read as: `roof` is an IfcRoof, a slab the file types ROOF, or any slab of an IfcRoof that has no body of its own, each with its own `ifcClass`.
+- [`ctx.model.linkedElements`](#ctxmodellinkedelements): Lists raw elements from linked IFC/architectural models attached to the run, optionally filtered by `ifcClass`, `discipline`, `kind`, `levelId`, `elevationMm`, `toleranceMm`, or `modelId`. `name` is the element's name in the file (its IFC class when it has none). `kind` is what it is read as: `roof` is an IfcRoof, a slab the file types ROOF, or any slab of an IfcRoof that has no body of its own, each with its own `ifcClass`.
 - [`ctx.model.snapToLinkedWall`](#ctxmodelsnaptolinkedwall): Snaps a plan point (mm) to the nearest finish face of a linked architectural wall, returning `{ wall, host, pointOnFace, normal, rotationDeg, distanceMm, stationMm, side }`.
 - [`ctx.id`](#ctxid): A new id, the same on every run with the same script, values and model revision.
 - [`ctx.random`](#ctxrandom): Seeded randomness in [0, 1): use it, never Math.random, so every run gives the same result.
@@ -238,13 +238,13 @@ export default defineScript({
 
 ## ctx.model.linkedElements
 
-Lists raw elements from linked IFC/architectural models attached to the run, optionally filtered by `ifcClass`, `kind`, `levelId`, `elevationMm`, `toleranceMm`, or `modelId`. `name` is the element's name in the file (its IFC class when it has none). `kind` is what it is read as: `roof` is an IfcRoof, a slab the file types ROOF, or any slab of an IfcRoof that has no body of its own, each with its own `ifcClass`. Walls, curtain walls, doors, windows, slabs, roofs and rooms also carry what the file states where the host read it: `typeName`, `storey`, `isExternal`, `uValueWPerM2K`, `shgc`, `hostGlobalId`.
+Lists raw elements from linked IFC/architectural models attached to the run, optionally filtered by `ifcClass`, `discipline`, `kind`, `levelId`, `elevationMm`, `toleranceMm`, or `modelId`. `name` is the element's name in the file (its IFC class when it has none). `kind` is what it is read as: `roof` is an IfcRoof, a slab the file types ROOF, or any slab of an IfcRoof that has no body of its own, each with its own `ifcClass`. Walls, curtain walls, doors, windows, slabs, roofs and rooms also carry what the file states where the host read it: `typeName`, `storey`, `isExternal`, `uValueWPerM2K`, `shgc`, `hostGlobalId`. `disciplines` lists whose work each one is, from its class, its type's class (`typeClass`), its subtype (`predefinedType`) and the systems it is in (`systems`): a floor is `architecture` and `structure`, a sprinkler head `fire_protection`, and an object the file doesn't tell of `["all"]`. `discipline` keeps those that belong to one, with the ones nobody can place.
 
 ```ts
 model.linkedElements(filter?: LinkedElementsFilter): readonly LinkedModelElement[]
 ```
 
-Topics: linked, linked elements, linked roof, IfcRoof, roof slab, ifc, ifcClass, architecture, linkedElements
+Topics: linked, linked elements, linked roof, IfcRoof, roof slab, ifc, ifcClass, architecture, linkedElements, discipline, trade, whose work, IfcDistributionSystem, predefined type
 
 <details><summary>Example script</summary>
 
