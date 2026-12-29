@@ -1,4 +1,5 @@
 import { tracePath, type PathTrace } from "./kit-trace-path";
+import { setSystemProduct } from "./kit-bill-of-materials";
 export type { PathTrace, PathPiece } from "./kit-trace-path";
 export type { AnchorFlag, AnchorPoint, AnchorPointSet, UnhostedAnchor } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
@@ -90,7 +91,7 @@ export interface RouteSpec {
   readonly level: string;
   readonly domain: RouteRun["domain"];
   readonly size: RunSize;
-  /** The run's system; created with this kind and name when the model doesn't have it. */
+  /** The run's system; created with this kind and name when absent. New pipe systems may opt into planHeadings: "any"; fitting turns stay unchanged. */
   readonly system: RouteRun["system"];
   /** Explicit outside wrap or inside liner. Pass null to model bare duct/pipe with no system-default insulation. */
   readonly insulation?: RouteRun["insulation"] | null;
@@ -616,6 +617,12 @@ function serviceLink(ctx: ScriptContext, linkId: string) {
 }
 
 export const routes = {
+  /**
+   * Store the product a system's runs are bought as (busway, cable tray, duct, pipe): manufacturer, model,
+   * cut sheet and a lead time with its source. A field left out keeps what is stored; null clears it. The bill
+   * of materials by length (`schedule.billOfMaterials` with `runs`, `documents.runBillOfMaterialsSchedule`) reads it.
+   */
+  setSystemProduct,
   /** Divide pipe segments into prefab spools for review (split at branches and before maxLength). Writes nothing. */
   proposeSpools,
   /** Store spool numbers on their segments; refuses to move a segment out of another spool. */

@@ -8,6 +8,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`electrical.comparePowerVariants`](#electricalcomparepowervariants): Compare two declared port graphs on one saved revision.
 - [`electrical.powerScenario`](#electricalpowerscenario): Review declared PV, inverter, storage, generator, transfer, grid and load interfaces with saved source pins.
+- [`electrical.loadBasis`](#electricalloadbasis): An electrical load basis for an engineering handoff, one row per listed consumer: a part and its electrical connector in the model, a source that declares its facts, or both.
 - [`electrical.schoolLightingMinimum2020`](#electricalschoollightingminimum2020): Check the NEC 2020 Table 220.12 general lighting minimum for a school or university.
 - [`electrical.luminaireSourceEvidence`](#electricalluminairesourceevidence): Review saved native fixture IDs, effective LM-63 distribution hashes, representative fallback, ratings, and aiming without emitting IES text.
 - [`electrical.reviewEquipmentSupply`](#electricalreviewequipmentsupply): Compare a named source's modeled supply to one equipment part and 1–99 distinct candidate parts by ID.
@@ -110,6 +111,51 @@ export default defineScript({
     const source = { underlayId: "scenario-page", digest: "sha256:" + "1".repeat(64), locator: "Draft single line" };
     const report = electrical.powerScenario(ctx, { devices: [{ id: "PV", role: "pv_string", ports: [{ id: "dc", side: "dc", direction: "output" }], source }], connections: [] });
     ctx.report("On-site power assumptions", report);
+  },
+});
+```
+
+</details>
+
+## electrical.loadBasis
+
+An electrical load basis for an engineering handoff, one row per listed consumer: a part and its electrical connector in the model, a source that declares its facts, or both. Keeps real power (W), apparent power (VA), frequency (Hz), coincidence (a ratio) and inrush (A) as separate typed values and never derives one from another. A connector gives its apparent power and voltage; a part's nameplate value counts only when the part has one electrical connector. Declared values count only while their pin matches the digest saved on a drawing underlay (sha256, sha384 or sha512); a disagreement between the source and the model is listed, not resolved. The connected subtotals say how many rows fed them. Phase comes only from a pinned source. Runs on a saved revision and edits nothing. A row with anything missing stays unverified and lists it; the result is not a demand, a service size or a utility answer. Include the parts, their part types and the source underlays in reads.
+
+```ts
+loadBasis(ctx: ScriptContext, spec: LoadBasisSpec): LoadBasisReport
+```
+
+Topics: load basis, electrical load list, consumer list, connected load, real power, apparent power, VA, watts, coincidence, inrush, engineering handoff, source pin, missing inputs
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * An electrical load basis for a handoff to an electrical engineer (Showcase sheet G-942, second table). Read-only:
+ * nothing is edited, so there is nothing to approve. Each row keeps apart what the part says in the model, what a
+ * pinned source declares and what is still missing. The subtotals say how many rows fed them. Not a demand or a
+ * service size.
+ */
+import { defineScript, electrical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["rec-110", "underlay-g942-consumer-schedule"] },
+  parameters: {},
+  run(ctx) {
+    // The pump's schedule page isn't linked in the Showcase, so its pin reads as missing and its values aren't counted.
+    const schedule = { underlayId: "underlay-g942-consumer-schedule", digest: "sha256:" + "7d3a".repeat(16), locator: "Consumer schedule, row P-01" };
+    const report = electrical.loadBasis(ctx, { consumers: [
+      { id: "R-04", label: "Wall receptacle, Level 1 east wall", native: { partId: "rec-110", connectorId: "power" } },
+      { id: "P-01", label: "Booster pump (schedule only)", declared: { source: schedule, facts: {
+        connectedW: units.of("power_real", 2, "kW"), connectedVa: units.of("power_apparent", 2.5, "kVA"), frequency: units.of("frequency", 60, "Hz"),
+        coincidence: units.of("ratio", 0.8, "1"), inrush: units.of("current", 18, "A"), phase: "three_phase",
+      } } },
+      { id: "FUT-1", label: "Future process line", exclusion: "Outside this handoff; a later phase" },
+    ] });
+    ctx.report("Load basis by consumer", report.rows.map((r) => ({ id: r.id, state: r.state, counted: r.counted, missing: r.missing })));
+    ctx.report("Connected subtotals", report.connectedSubtotals);
+    ctx.report("Full load basis report", report);
   },
 });
 ```

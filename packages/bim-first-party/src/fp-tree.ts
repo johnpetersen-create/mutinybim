@@ -13,7 +13,14 @@ function lossPsi(q: number, length: number, bore: number, c: number) {
 
 export interface Terminal { id: string; k: number; min: number }
 export interface Pipe { id: string; lengthFt: number; insideIn: number; c: number; riseFt: number }
-export interface Edge extends Pipe { fromMm?: number; toMm?: number; parent: number; children: number[]; head?: Terminal }
+export interface TeePath {
+  id: string;
+  markerId: string;
+  role: "main" | "branch";
+  k: number;
+  source: string;
+}
+export interface Edge extends Pipe { tee?: TeePath; fromMm?: number; toMm?: number; parent: number; children: number[]; head?: Terminal }
 
 // All solver and audit arrays share the edge index.
 export function wetSection<T>(items: readonly T[], index: number): T {
@@ -22,10 +29,25 @@ export function wetSection<T>(items: readonly T[], index: number): T {
   return value;
 }
 
+function pressureLoss(q: number, f: { k: number; referenceIn: number }) {
+    // Refuse gradual underflow in intermediate factors, not only the returned psi.
+    const normal = (v: number) => {
+      if (!Number.isFinite(v) || v < 2 ** -1022) throw Error("Invalid minor loss");
+      return v;
+    };
+    if (!Number.isFinite(f.k) || f.k < 0 || !Number.isFinite(f.referenceIn) || f.referenceIn <= 0)
+      throw Error("Invalid minor loss");
+    const velocity = normal(normal(0.4085 * q) / normal(f.referenceIn ** 2));
+    const psi = f.k === 0 ? 0 : normal(normal(normal(0.433 * f.k) * normal(velocity ** 2)) / (2 * 32.174));
+    return psi;
+}
+
 function losses(e: Edge, q: number) {
   const frictionPsi = lossPsi(q, e.lengthFt, e.insideIn, e.c);
   const staticPsi = 0.433 * e.riseFt;
-  return { frictionPsi, staticPsi };
+  const tee = e.tee;
+  const teeLoss = tee && { ...tee, referenceIn:e.insideIn, psi:pressureLoss(q,{ k:tee.k, referenceIn:e.insideIn }) };
+  return { frictionPsi, staticPsi, ...(teeLoss ? { teeLoss, minorPsi:teeLoss.psi } : {}) };
 }
 
 // Linearize inlet pressure as a + bQ, combine parallel children by conductance,
@@ -55,12 +77,12 @@ export function solveWet(edges: Edge[]) {
         b = 1 / conductance;
         a = offset * b;
       }
-      const { frictionPsi, staticPsi } = losses(e, x.q);
-      const slope = (1.852 * frictionPsi) / x.q;
+      const { frictionPsi, staticPsi, minorPsi = 0 } = losses(e, x.q);
+      const slope = (1.852 * frictionPsi + 2 * minorPsi) / x.q;
       x.downstreamA = a;
       x.downstreamB = b;
       x.b = b + slope;
-      x.a = a + frictionPsi + staticPsi - slope * x.q;
+      x.a = a + frictionPsi + minorPsi + staticPsi - slope * x.q;
       x.floor = x.a + x.b * ((floor - a) / b);
     }
     let residual = 0;
@@ -76,7 +98,7 @@ export function solveWet(edges: Edge[]) {
       x.allocation = x.downstreamA + x.downstreamB * x.q;
       if (!Number.isFinite(x.q) || x.q <= 0) throw Error("Nonphysical branch flow");
       const detail = losses(e, x.q);
-      x.outlet = x.inlet - detail.frictionPsi - detail.staticPsi;
+      x.outlet = x.inlet - detail.frictionPsi - (detail.minorPsi ?? 0) - detail.staticPsi;
       if (e.head) {
         const rated = (x.q / e.head.k) ** 2;
         const headError = Math.abs(x.outlet - rated);

@@ -73,6 +73,7 @@ export type { MeasurePathOfTravelBlock, MeasurePathOfTravelResult, MeasurePathOf
 export type { DaylightGridPoint, DaylightRoom, DaylightRoomReason, DaylightSky, DaylightStudy, DaylightStudySpec } from "./kit-daylight";
 export type { RoomConstraintsDoor, RoomConstraintsDoorLeaf, RoomConstraintsKeepOut, RoomConstraintsObstruction, RoomConstraintsResult, RoomConstraintsSpec, RoomConstraintsWindow } from "./kit-room-constraints";
 export type { TurningSpace, TurningSpaceLimit, TurningSpaceSpec } from "./kit-turning-space";
+export type { SurveyControlFrame, SurveyControlPoint, SurveyControlReview, SurveyControlSpec, SurveyControlStatus } from "./kit-survey-control";
 export type { MaterialFlowZone, MaterialFlowRoute, MaterialFlowEquipment, MaterialFlowFootprints, MaterialFlowSpec, MaterialFlowReport } from "./kit-material-flow";
 export type { FloorRoomCoverage, FloorRoomCoverageAreas, FloorRoomCoverageExclusion, FloorRoomCoverageMode, FloorRoomCoverageRegion, ConnectorDisposition, ConnectorDispositionStatus, ConnectorRole, OpenEnd, OpenEndDisposition, OpenEndKind } from "@permitzip/bim-kernel";
 export type { ZoneAssemblyComparison, ZoneAssemblyFact, ZoneAssemblySource, ZoneCeilingAssemblyReport, ZoneCeilingAssemblyRoom, ZoneCeilingAssemblySpec } from "./zone-ceiling-assembly";
@@ -110,6 +111,8 @@ export type { AirCleanerRemoval, AirCleanerSpec, AreaEmissionUnit, Concentration
 export type { ScheduledFlowSource, UnitFlowLoadPoint, UnitFlowRow, UnitFlowTerminal, UnitFlowsOptions, UnitFlowsReport } from "./kit-unit-flow";
 export type { WhichChangedGroup, WhichChangedReport, WhichChangedSpec } from "./which-changed";
 export * from "./kit-cost";
+export type { CatalogComponentMatch, CatalogComponentReport, CatalogMatchSpec } from "./kit-catalog-match";
+export type { CatalogCitation, CatalogMatch, CatalogMatchStatus, CatalogPick, ProductRecord, ProductCatalog } from "@permitzip/bim-kernel";
 export type { CountertopCutoutSpec, CountertopReportSpec, CountertopSpec } from "./kit-countertop";
 export type { CountertopCutout, CountertopReport } from "@permitzip/bim-pack-architecture";
 export type { CompartmentReportSpec, CompartmentSpec } from "./kit-compartments";
@@ -123,7 +126,7 @@ export type { DesignValueSpec, PlaceDesignValueSpec, DesignValueColumn, DesignVa
 export type { CompareMeasuredSpec, PlaceMeasuredEnergySpec, MeasuredEnergyAnnual, MeasuredEnergyComparison, MeasuredEnergyFuel, MeasuredEnergyMeter, MeasuredEnergyMonth, MeasuredEnergySkipped, MeasuredEnergySource, MeasuredEnergyUnit, MeasuredEnergyWithheld, MeasuredReading, MeasuredSeries, PredictedFuelSeries, PredictedRun, ReadingSource } from "./kit-measured-energy";
 export * from "./kit-schedule";
 export type { ProposeSpoolsOptions, ProposedSpool, SpoolCutRule, SpoolFitting, SpoolJoint, SpoolPiece, SpoolProblem, SpoolProposal, SpoolSheets, SpoolSheetsSpec, SpoolTakeoff, SpoolTakeoffOptions } from "./kit-spools";
-export type { BillBasis, BillLeadTime, BillOfMaterials, BillOfMaterialsProblem, BillOfMaterialsReadOptions, BillOfMaterialsRow, BillSubmittal, LeadTimeInput, LongLeadTimeline, LongLeadTimelineReadOptions, LongLeadTimelineRow, LongLeadUndated } from "./kit-bill-of-materials";
+export type { BillBasis, BillLeadTime, BillOfMaterials, BillOfMaterialsProblem, BillOfMaterialsReadOptions, BillOfMaterialsRow, BillOfMaterialsRunRow, BillRunSize, BillRunSubmittal, BillSubmittal, LeadTimeInput, RunBillOfMaterialsScheduleOptions, RunProductInput, LongLeadTimeline, LongLeadTimelineReadOptions, LongLeadTimelineRow, LongLeadUndated } from "./kit-bill-of-materials";
 export type { DesignMetrics, DesignMetricsChange, DesignMetricsCost, DesignMetricsCostInput, DesignMetricsCostUseLine, DesignMetricsLevelLine, DesignMetricsListed, DesignMetricsRates, DesignMetricsRead, DesignMetricsReadOptions, DesignMetricsUnpriced, DesignMetricsUseLine } from "./kit-design-metrics";
 export type { RecordSetCheck, RecordSetCheckInput, RecordSetManifest, RecordSetPlan, RecordSetPlanOptions, RecordSetVerifyInput } from "./kit-record-set";
 export type { AssetBasis, AssetCareInput, AssetRegister, AssetRegisterField, AssetRegisterProblem, AssetRegisterReadOptions, AssetRegisterRow, AssetFeedStep, AssetSpace, AssetSystem, AssetValue, MaintenanceTask } from "./kit-asset-register";
@@ -179,6 +182,7 @@ export * from "./kit-thermal";
 export * from "./kit-use";
 export * from "./kit-civil";
 export type { CivilPlantList, CivilPlantListSpec } from "./civil-plant-list";
+export type { CivilEdgeRole, CivilSetbackControl, CivilZoningEnvelope, CivilZoningEnvelopeSpec } from "./civil-zoning-envelope";
 export type { CivilCadastralParcel, CivilCadastralParcelSpec } from "./civil-parcel-file";
 export type { MassingBandSpec, MassingEnvelopeSpec, MassingFit, MassingFitBreachRead, MassingFitSpec, StackFloorsSpec, StackedOption } from "./kit-massing";
 export type { AlignmentSpec, GradeRoadSpec, RoadGroundReport, RoadGroundSide, RoadGroundSpec, RoadReport, RoadReportSpec, RoadSectionPoint, RoadSpec, RoadStripQuantity, RoadStripSpec, RoadStripUse, JunctionSpec, RoadJunctionPart, RoadJunctionReport, RoadNetwork } from "./kit-roads";

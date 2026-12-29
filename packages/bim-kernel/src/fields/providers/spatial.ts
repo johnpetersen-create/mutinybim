@@ -1,3 +1,8 @@
+import { PARAM_UNIT_BINDINGS } from "@permitzip/bim-units";
+import { productValues } from "../../qto/product-values";
+import { activePackSet } from "../../packs/scope";
+import { packSetReadsRecorded, type PackSet } from "../../packs/set";
+import { systemRunLength } from "../../qto/run-bill-of-materials";
 import { SPOOL_VALUE_KEY, spoolOfSegment } from "../../qto/spools";
 import { partDisplayName } from "../../part-display-name";
 import { locatingSheets as shownOnSheets } from "../../drawing/sheet-lookup";
@@ -416,6 +421,81 @@ const PIPE_CLASS: readonly ClassId[] = ["mep.pipe"];
 const RUN_CLASSES: readonly ClassId[] = BUILTIN_CLASSES.filter((c) => c.recognize?.elementKinds?.includes("run_segment")).map((c) => c.id);
 const SYSTEM_CLASS: readonly ClassId[] = ["mep.system"];
 
+// A run's product is stored on its system (#2285): the bill of materials by length reads it through these fields.
+const systemProductField = {
+  classes: SYSTEM_CLASS,
+  group: "Identity",
+  writer: locked("Set the product on the system (routes.setSystemProduct)."),
+} as const;
+
+const systemProduct = (el: BimElement) => (el.kind === "mep_system" ? productValues(el.values ?? {}) : null);
+
+// The system's runs, measured: re-read when any run changes.
+// The filter, quantity and size columns share the same measurement. Keep
+// only scalar values here so a schedule does not retain a second list of ids.
+type RunFields = { length: number; sizes: string } | null;
+const runFieldsByModel = new WeakMap<Elements, { set: PackSet; values: Map<string, RunFields> }>();
+function runFields(elements: Elements, id: string): RunFields {
+  let index;
+  if (isFrozenElements(elements) && !packSetReadsRecorded()) {
+    const set = activePackSet();
+    index = runFieldsByModel.get(elements);
+    if (!index || index.set !== set) {
+      index = { set, values: new Map<string, RunFields>() };
+      runFieldsByModel.set(elements, index);
+    }
+    const cached = index.values.get(id);
+    if (cached !== undefined) return cached;
+  }
+  const runs = systemRunLength(elements, id);
+  const result = runs ? { length: runs.quantity, sizes: runs.sizes.map((s) => s.size).join(", ") } : null;
+  index?.values.set(id, result);
+  return result;
+}
+
+const systemRunsField = {
+  classes: SYSTEM_CLASS,
+  group: "Quantities",
+  deps: { elementKinds: ["run_segment"] },
+  writer: locked("Measured from the system's runs."),
+} as const;
+
+const SYSTEM_PRODUCT_FIELDS: ProviderField[] = [
+  { ...systemProductField, path: "system_product_manufacturer", label: "Product manufacturer", valueType: "text", read: (el) => systemProduct(el)?.manufacturer ?? null },
+  {
+    ...systemProductField, path: "system_product_model", label: "Selected product model", valueType: "text",
+    read: (el) => {
+      const product = systemProduct(el);
+      return product?.manufacturer ? product.model : null;
+    },
+  },
+  {
+    ...systemProductField, path: "system_cut_sheet", label: "Cut sheet", valueType: "text",
+    read: (el) => {
+      const v = el.kind === "mep_system" ? el.values?.cut_sheet : undefined;
+      return typeof v === "string" ? textOrNull(v.trim()) : null;
+    },
+  },
+  { ...systemProductField, path: "system_lead_weeks", label: "Sourced lead time (weeks)", valueType: "quantity", ...PARAM_UNIT_BINDINGS.none, read: (el) => systemProduct(el)?.weeks ?? null },
+  {
+    ...systemProductField, path: "system_lead_source", label: "Lead time source", valueType: "text",
+    read: (el) => {
+      const product = systemProduct(el);
+      return product && product.weeks !== null ? product.source : null;
+    },
+  },
+  {
+    ...systemRunsField, path: "system_run_length", label: "Run length", valueType: "quantity", kind: "length", unit: "m", aggregation: "sum",
+    description: "Centreline length of the system's runs, slope included.",
+    read: (el, ctx) => (el.kind === "mep_system" ? runFields(ctx.elements, el.id)?.length ?? null : null),
+  },
+  {
+    ...systemRunsField, path: "system_run_sizes", label: "Run sizes", valueType: "text",
+    description: "The sizes of the system's runs, longest first.",
+    read: (el, ctx) => (el.kind === "mep_system" ? textOrNull(runFields(ctx.elements, el.id)?.sizes ?? null) : null),
+  },
+];
+
 const runBaseFields: ProviderField[] = [
   {
     path: "system",
@@ -509,6 +589,7 @@ const runBaseFields: ProviderField[] = [
 ];
 
 const systemBaseFields: ProviderField[] = [
+  ...SYSTEM_PRODUCT_FIELDS,
   {
     path: "name",
     label: "System name",

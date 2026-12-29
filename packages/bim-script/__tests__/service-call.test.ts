@@ -3,7 +3,7 @@
 import { bindWalkGame, DEFAULT_SETTINGS, ELEMENT_KIND_POINT, executeCommand, simulateWalkGame, WalkGamePlay, withUpgradePolicy, type BimElement, type ElementKindItem, type ModelState, type WalkGame } from "@permitzip/bim-kernel";
 import { contribute, definePack, PACK_CONTRACT_VERSION, PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
-import { building, defineScript, equipment, games, parts, runScript, searchReference, sliceModel, units, type ScriptContext, type ScriptOutput, type ServiceCall, type ServiceCallSpec } from "../src";
+import { building, checks, defineScript, equipment, games, parts, runScript, searchReference, sliceModel, units, type ScriptContext, type ScriptOutput, type ServiceCall, type ServiceCallSpec } from "../src";
 import example from "../examples/service-call";
 
 const empty: ModelState = { modelId: "yard", revision: 1 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
@@ -143,7 +143,37 @@ it.each([["the blocked way first", false], ["the clear way first", true]])("know
   expect(played.ways?.find(({ label }) => label === "In the open")?.state).toBe("done");
 });
 
-it("measures the design, not what a game left standing in it", async () => {
+it("does not remove an authored obstruction because an unrelated game binds its view-prefixed id", async () => {
+  const { model } = await built();
+  const screen = partOf(model, "the screen"), unit = partOf(model, "RTU-2");
+  const split = screen.lastIndexOf("-");
+  expect(split).toBeGreaterThan(0);
+  const viewId = screen.slice(0, split), alias = "made-" + screen.slice(split + 1);
+  expect(model.elements[viewId]).toBeUndefined();
+  const original = gameOf(model, "game-service-rtu-1");
+  const unrelated: WalkGame = { ...original, title: "Unrelated game", bindings: {
+    ...original.bindings, parts: { ...original.bindings.parts, "reference-screen": screen },
+  } };
+  const neutral = await edited(model, ctx => { ctx.edit({ type: "create_view", viewId, name: "Unrelated game", viewType: "three_d", props: { walkGame: unrelated } }); });
+  const rebound = await edited(neutral, ctx => { ctx.edit({ type: "set_view_properties", viewId, props: { walkGame: {
+    ...unrelated, bindings: { ...unrelated.bindings, parts: { ...unrelated.bindings.parts, [alias]: screen } },
+  } } }); });
+  expect(neutral.elements[screen]).toEqual(rebound.elements[screen]);
+  const spec = { id: "native-binding-control", ways: [{ label: "Roof", steps: [{ label: "Open RTU-2", open: unit, use: "panel" }] }] };
+  for (const candidate of [neutral, rebound]) {
+    let direct: Awaited<ReturnType<typeof checks.uses>> | undefined;
+    const script = defineScript({ kind: "layout", parameters: {}, reads: { all: true }, async run(ctx) { direct = await checks.uses(ctx, [{ part: unit, use: "panel" }]); ctx.report("Direct native use", direct); } });
+    await runScript(script, { slice: slice(candidate), values: {}, scriptHash: "sha256:direct-screen" });
+    expect(direct?.[0]?.state).toBe("blocked");
+    expect(direct?.[0]?.inTheWay).toEqual(expect.arrayContaining([expect.objectContaining({ obstacleId: screen, sure: true })]));
+    const result = await call(candidate, spec);
+    expect(result.answer?.ways[0]?.possible).toBe(false);
+    expect(result.answer?.stops).toEqual(expect.arrayContaining([expect.objectContaining({ elementIds: expect.arrayContaining([screen]) })]));
+    expect(result.model.elements[screen]).toEqual(candidate.elements[screen]);
+  }
+});
+
+it("keeps saved game props in actual engineering evidence, and refreshes after their cleanup", async () => {
   const { model } = await built();
   const spot = { x: units.in(80), y: units.mm(100_000 + 60 * 25.4) }, there = { ...spot, level: "Service roof" };
   const open = [{ label: "In the open", steps: [{ label: "Open RTU-1", open: partOf(model, "RTU-1"), stand: spot }] }];
@@ -151,12 +181,24 @@ it("measures the design, not what a game left standing in it", async () => {
   const things = [{ name: "Ladder", ladder: units.ft(6), at: there }];
   const first = await call(model, { id: "job", ways: [roof], things }), second = await call(first.model, { id: "other", name: "Other", ways: [roof], things });
   const once = await call(second.model, { id: "job", ways: open }), twice = await call(once.model, { id: "job", ways: open });
-  expect(once.answer?.stops).toEqual([]);
-  expect(twice.answer).toEqual(once.answer);
-  expect(gameOf(twice.model, "job")).toEqual(gameOf(once.model, "job"));
-  // Someone else's part there is in the way, both times.
+  const blockedBy = (answer: ServiceCall | undefined) => answer?.stops.flatMap(s => s.elementIds) ?? [];
+  // The first measurement sees both existing physical ladders; its cleanup
+  // removes only its saved own ladder. A new measurement sees the remaining
+  // other-game ladder, not an unearned clear.
+  expect(once.answer?.ways[0]?.possible).toBe(false);
+  expect(blockedBy(once.answer)).toEqual(expect.arrayContaining(["job-thing-1", "other-thing-1"]));
+  expect(once.model.elements["job-thing-1"]).toBeUndefined();
+  expect(once.model.elements["other-thing-1"]).toBeDefined();
+  expect(twice.answer?.ways[0]?.possible).toBe(false);
+  expect(blockedBy(twice.answer)).toContain("other-thing-1");
+  expect(blockedBy(twice.answer)).not.toContain("job-thing-1");
+  expect(twice.model.elements["other-thing-1"]).toEqual(once.model.elements["other-thing-1"]);
+  // Removing the remaining physical obstruction makes this the clear control.
+  const cleared = await edited(twice.model, ctx => { ctx.edit({ type: "delete_elements", ids: ["other-thing-1"], policy: "disconnect" }); });
+  expect((await call(cleared, { id: "job", ways: open })).answer?.ways[0]?.possible).toBe(true);
+  // Someone else's authored part there is still in the way, both times.
   const crate = await edited(second.model, (ctx) => { equipment.place(ctx, { id: "job-thing-crate", type: "games.ladder-1829", mount: "on_side", height: units.mm(225), at: spot, level: "Service roof", mark: "the crate" }); });
-  for (const from of [crate, (await call(crate, { id: "job", ways: open })).model]) expect((await call(from, { id: "job", ways: open })).answer?.stops).toMatchObject([{ elementIds: ["job-thing-crate"] }]);
+  for (const from of [crate, (await call(crate, { id: "job", ways: open })).model]) expect(blockedBy((await call(from, { id: "job", ways: open })).answer)).toContain("job-thing-crate");
 });
 
 it("says what is too heavy, too short, or has nobody's room to stand", async () => {

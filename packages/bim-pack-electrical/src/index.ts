@@ -101,3 +101,5 @@ export * from "./circuiting/continue";
 export * from "./photometrics";
 export { ELECTRICAL_MATERIAL, ELECTRICAL_MATERIALS } from "./materials";
 export { ELECTRICAL_EFFECTS } from "./connections/effects";
+// #2348: a read-only electrical load basis for a handoff (what the parts say, what a pinned source says, what is missing).
+export * from "./load-basis";

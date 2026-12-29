@@ -1,6 +1,6 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
-import { asElementId, asRevision, DEFAULT_SETTINGS, exampleFoldingLeaves, isPartModel3, partBodyPoses, partClearances, setPartMeshProvider, technicalRoomFitSchedule, type ModelState, type PartInstance, type PartTypeDefinition, type PartTypeElement, type Space } from "../src";
+import { ImportedBodyStore, setImportedBodySource, asElementId, asRevision, DEFAULT_SETTINGS, exampleFoldingLeaves, isPartModel3, partBodyPoses, partClearances, setPartMeshProvider, technicalRoomFitSchedule, type ModelState, type PartInstance, type PartTypeDefinition, type PartTypeElement, type Space } from "../src";
 import { applyMat4 } from "../src/part-model/mat4";
 import { boxCorners } from "../src/part-model/resolve-2";
 
@@ -161,5 +161,129 @@ describe("room fit for a travel whose sweep is uncertified", () => {
       setPartMeshProvider(null);
     }
     expect(partClearances(placed, placedPart).find((zone) => zone.id === "travel.swept")?.reach).toBeDefined();
+  });
+});
+
+describe("the way out for the equipment", () => {
+  // The part is turned 90°: its footprint is x 1600–2400, y 1000–3000, so its narrow side is 800 mm. Its service clearance is y 3000–3500.
+  const wall = (key: string, start: {x:number;y:number}, end: {x:number;y:number}) => ({ ...meta(key), kind: "wall" as const, levelId: id("L1"),
+    start, end, thickness: 200, height: 3000, wallType: "basic" });
+  const door = (key: string, hostId: string, offset: number, width: number, openingType = "door") => ({ ...meta(key), kind: "opening" as const,
+    openingType, mark: key, hostId: id(hostId), offset, width, height: 2100, position: pt(0, 0) });
+  const pumpType: PartTypeElement = { ...meta("pump-type"), kind: "part_type", definition: { ...type.definition, clearances: [], connectors: [],
+    geometry: [{ kind: "box", center: [0, 0, 150], size: [300, 300, 300] }], symbol: [{ kind: "rect", center: [0, 0], size: [300, 300] }] } };
+  const pump = (key: string, at: {x:number;y:number}): PartInstance => ({ ...part, ...meta(key), typeId: id("pump-type"), position: at, rotationDeg: 0, mark: key });
+  // The back wall's lower face is the top of "roomy" (y = 4500). Door D1 is 1000 mm wide at x 1500–2500; D2 is 700 mm wide.
+  // A side wall at x = 3000 holds door D3 at y 2550–3450, its faces at x 2900 and 3100.
+  const withDoors: ModelState = { ...model, elements: { ...model.elements, "pump-type": pumpType,
+    back: wall("back", pt(0, 4600), pt(4400, 4600)), side: wall("side", pt(3000, 0), pt(3000, 4400)),
+    d1: door("d1", "back", 2000, 1000), d2: door("d2", "back", 2000, 700), d3: door("d3", "side", 3000, 900), w1: door("w1", "back", 3800, 600, "window"),
+    far: pump("far", pt(3600, 3500)) } };
+  const straight = { doorId: "d1", path: [pt(2000, 2000), pt(2000, 4500)], hinge: "start" as const, swingsTo: "left" as const };
+  const fit = (state: ModelState, removal: object, reads?: { partsRead?: boolean }) => technicalRoomFitSchedule(state, { ...selection,
+    variants: [{ name: "Wide", regionId: "roomy", removal }, { name: "Notched", regionId: "notched", removal }] } as never, reads);
+
+  it("passes a clear path to a wide enough door, and keeps the drawing basis and its id", () => {
+    const report = fit(withDoors, straight);
+    expect(report.variants[0]?.removal).toMatchObject({ status: "clear", startsAtEquipment: true, pathInRegion: true, reachesDoor: true,
+      doorWideEnough: true, equipmentWidthMm: 800, doorWidthMm: 1000, blockedBy: [], doorFace: [pt(1500, 4500), pt(2500, 4500)] });
+    expect(report.variants[0]?.removal?.notChecked).toEqual(expect.arrayContaining(["door height", "turning space at corners", "floor capacity", "lifting points"]));
+    expect(report.basisId).toBe(technicalRoomFitSchedule(withDoors, { ...selection, variants: [{ name: "Wide", regionId: "roomy" }, { name: "Notched", regionId: "notched" }] }).basisId);
+    expect(report.notChecked).not.toContain("access and removal path");
+    expect(technicalRoomFitSchedule(model, selection).variants[0]?.removal).toBeNull();
+  });
+
+  it("blocks a path that leaves the region or misses the door", () => {
+    const removal = fit(withDoors, straight).variants[1]?.removal;
+    // The notch cuts across x = 2000, and the door's face lies in the notch, off the region's outline.
+    expect(removal).toMatchObject({ status: "blocked", pathInRegion: false, reachesDoor: false, doorFace: null });
+    expect(removal?.reasons.join(" ")).toMatch(/Neither face of the door/);
+    expect(fit(withDoors, { ...straight, path: [pt(2000, 2000), pt(2000, 4400)] }).variants[0]?.removal)
+      .toMatchObject({ status: "blocked", pathInRegion: true, reachesDoor: false });
+    expect(fit(withDoors, { ...straight, path: [pt(500, 500), pt(2000, 4500)] }).variants[0]?.removal)
+      .toMatchObject({ status: "blocked", startsAtEquipment: false });
+  });
+
+  it("blocks a door narrower than the equipment's narrow side", () => {
+    expect(fit(withDoors, { ...straight, doorId: "d2" }).variants[0]?.removal)
+      .toMatchObject({ status: "blocked", doorWideEnough: false, doorWidthMm: 700, equipmentWidthMm: 800 });
+  });
+
+  it("names a part that stands in the aisle, the equipment's own width wide", () => {
+    const state = { ...withDoors, elements: { ...withDoors.elements, near: pump("near", pt(2300, 3500)) } };
+    // "near" is 150 mm from the path's line (x 2150–2450): inside the 400 mm half-width. "far" is 1450 mm away.
+    expect(fit(state, straight).variants[0]?.removal).toMatchObject({ status: "blocked", blockedBy: ["near"] });
+  });
+
+  it("ignores an unplaced pump's placeholder, then finds its footprint in the aisle and swing once placed there", () => {
+    const located = pump("near", pt(0, 0));
+    const way = { ...straight, doorId: "origin", path: [pt(2000, 2000), pt(0, 0)] };
+    const check = (near: PartInstance) => fit({ ...withDoors, elements: { ...withDoors.elements, near,
+      roomy: space("roomy", [pt(-2000, 0), pt(4400, 0), pt(4400, 4500), pt(-2000, 4500)]),
+      front: wall("front", pt(-2000, -100), pt(4400, -100)),
+      origin: door("origin", "front", 2000, 1000),
+    } }, way).variants[0]?.removal;
+    expect(check({ ...located, planned: { levelHint: id("L1") } })).toMatchObject({
+      status: "clear", blockedBy: [], swingSweeps: { parts: [] },
+    });
+    expect(check(located)).toMatchObject({ status: "blocked", blockedBy: ["near"], swingSweeps: { parts: ["near"] } });
+  });
+
+  it("withholds the aisle and swing checks when a placed part has no readable type", () => {
+    const near = { ...pump("near", pt(2000, 3500)), typeId: id("missing") };
+    const state = { ...withDoors, elements: { ...withDoors.elements, near } };
+    expect(fit(state, straight).variants[0]?.removal).toMatchObject({
+      status: "not_checked", blockedBy: "not_checked", swingSweeps: { parts: "not_checked" },
+    });
+  });
+
+  it("withholds the verdict until an imported pump body loads, then measures that same instance", () => {
+    const store = new ImportedBodyStore();
+    setImportedBodySource(store);
+    try {
+      const body = { fileId: "file-1", format: "gltf" as const, contentHash: "sha256:pump", mmPerUnit: 1 };
+      const imported: PartTypeElement = { ...pumpType, definition: { ...pumpType.definition, geometry: [], model: {
+        schema: 3, id: "pump", referencePlanes: [], symbols: [], planDisplay: "model", types: [], sketches: [], profiles: [], joints: [], closures: [],
+        bodies: [{ id: "block", name: "Pump", features: ["housing"] }],
+        features: [{ kind: "imported", id: "housing", name: "Housing", operation: "join", body, at: { x: 0, y: 0, z: 0 } }],
+      } } };
+      const state: ModelState = { ...withDoors, elements: { ...withDoors.elements,
+        "pump-type": imported, near: pump("near", pt(1400, 3500)),
+      } };
+      expect(fit(state, straight).variants[0]?.removal).toMatchObject({
+        status: "not_checked", blockedBy: "not_checked", swingSweeps: { parts: "not_checked" },
+      });
+      const positions = new Float32Array([0, 0, 0, 300, 0, 0, 0, 300, 0, 0, 0, 300]);
+      store.put(body.contentHash, { fine: { positions, indices: new Uint32Array([0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3]),
+        triangleCount: 4, bounds: { min: [0, 0, 0], max: [300, 300, 300] } } });
+      expect(fit(state, straight).variants[0]?.removal).toMatchObject({ status: "blocked", blockedBy: ["near"] });
+    } finally {
+      setImportedBodySource(null);
+    }
+  });
+
+  it("reports what the declared leaf sweeps", () => {
+    const toSide = { doorId: "d3", path: [pt(2000, 2800), pt(2900, 2800)], hinge: "start" as const };
+    // Opening to the left of the side wall (toward -x), hinged at y = 2550: over the service clearance and the equipment.
+    expect(fit(withDoors, { ...toSide, swingsTo: "left" }).variants[0]?.removal).toMatchObject({
+      status: "clear", doorFace: [pt(2900, 2550), pt(2900, 3450)], swingSweeps: { clearances: ["service"], parts: ["part"] },
+    });
+    // Opening the other way, it misses the clearance but sweeps the pump beyond the wall.
+    expect(fit(withDoors, { ...toSide, swingsTo: "right" }).variants[0]?.removal).toMatchObject({ swingSweeps: { clearances: [], parts: ["far"] } });
+  });
+
+  it("says not checked, never clear, when not every part was read", () => {
+    const state = { ...withDoors, elements: { ...withDoors.elements, near: pump("near", pt(2300, 3500)) } };
+    const removal = fit(state, straight, { partsRead: false }).variants[0]?.removal;
+    expect(removal).toMatchObject({ status: "not_checked", blockedBy: "not_checked", swingSweeps: { parts: "not_checked" } });
+    expect(removal?.reasons.join(" ")).toMatch(/Not every part was read/);
+  });
+
+  it("refuses a malformed way out", () => {
+    expect(() => fit(withDoors, { ...straight, doorId: "w1" })).toThrow(/live door/);
+    expect(() => fit(withDoors, { ...straight, doorId: "absent" })).toThrow(/live door/);
+    expect(() => fit(withDoors, { ...straight, path: [pt(2000, 2000)] })).toThrow(/2 to 64 plan points/);
+    expect(() => fit(withDoors, { ...straight, hinge: "middle" })).toThrow(/hinges/);
+    expect(() => fit(withDoors, { ...straight, swingsTo: "up" })).toThrow(/leaf opens/);
   });
 });

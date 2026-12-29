@@ -6,7 +6,7 @@ import { cleanPolygon, clipPolygonToConvex, uncoveredPolygonPieces } from "../dr
 import { readFirstValue } from "../elements/suffix-value";
 import { elementTypeValue } from "../elements/types";
 import { ceilingsOnLevel } from "../ceilings/ceiling-index";
-import { isOpenToStructure } from "../ceilings/read";
+import { ceilingForm, ceilingSlope, isOpenToStructure } from "../ceilings/read";
 import type { Ceiling } from "../ceilings/types";
 import { distanceToOutline } from "../geometry";
 import { hostLineOf, OPENING_SILL_KEY } from "../hosting/rows";
@@ -1518,6 +1518,7 @@ interface EdgeSpec {
 }
 
 interface WallFace {
+  readonly ceilingCapMm: number;
   readonly edge: EdgeSpec;
   readonly surface: AnalyticalSurface;
   readonly stations: readonly { x: number; y: number; zBot: number; zTop: number }[];
@@ -1677,6 +1678,17 @@ function horizontalOverlapAreaM2(outlineA: readonly Vec2[], outlinesB: ReadonlyA
     sumMm2 += polygonOverlapAreaMm2(outlineA, oB);
   }
   return sumMm2 / MM2_PER_M2;
+}
+
+/** Only a continuous flat ceiling can cap the full room under a gable. */
+function flatCeilingCapMm(ceiling: BimElement | undefined, bounds: SpaceVerticalBounds, outline: readonly Vec2[]): number {
+  if (ceiling?.kind !== "ceiling" || isOpenToStructure(ceiling) || ceilingForm(ceiling) !== "flat" || ceilingSlope(ceiling) ||
+      Math.abs(ceiling.heightMm - bounds.heightMm) > LEN_EPS_MM) return Infinity;
+  const area = outlineAreaMm2(outline);
+  const tolerance = LEN_EPS_MM * Math.sqrt(area);
+  if (area - polygonOverlapAreaMm2(outline, ceiling.outline) > tolerance ||
+      ceiling.holes?.some(hole => polygonOverlapAreaMm2(outline, hole) > tolerance)) return Infinity;
+  return bounds.topElevationMm;
 }
 
 function wallSourceProps(elements: Elements, host: BimElement | undefined, opts?: AnalyticalBoundaryOptions) {
@@ -2034,6 +2046,7 @@ function extractOutlineSurfaces(
   // Determine whether any bounding wall carries a non-flat bodyProfile.
   const edgeHasProfile = edges.map((e) => hasVaryingBodyProfile(e.host));
   const anyProfiledWall = edgeHasProfile.some(Boolean);
+  const ceilingCapMm = anyProfiledWall ? flatCeilingCapMm(topSurfaceEl, verticalBounds, outline2) : Infinity;
 
   // Compute top elevation at each outline vertex.
   const vertexTopZ: number[] = new Array<number>(n).fill(verticalBounds.topElevationMm);
@@ -2082,7 +2095,7 @@ function extractOutlineSurfaces(
       baseCount[j] = (baseCount[j] ?? 0) + 1;
     }
     for (let i = 0; i < n; i++) {
-      if ((topCount[i] ?? 0) > 0) vertexTopZ[i] = (topSum[i] as number) / (topCount[i] as number);
+      if ((topCount[i] ?? 0) > 0) vertexTopZ[i] = Math.min(ceilingCapMm, (topSum[i] as number) / (topCount[i] as number));
       if ((baseCount[i] ?? 0) > 0) vertexBaseZ[i] = (baseSum[i] as number) / (baseCount[i] as number);
     }
   }
@@ -2141,7 +2154,7 @@ function extractOutlineSurfaces(
           x: px,
           y: py,
           zBot: wLevelZ + prof.baseMm,
-          zTop: faceZ !== undefined && faceZ > baseZ + LEN_EPS_MM ? faceZ : wLevelZ + prof.topMm,
+          zTop: faceZ !== undefined && faceZ > baseZ + LEN_EPS_MM ? faceZ : Math.min(ceilingCapMm, wLevelZ + prof.topMm),
           sWall: s,
         });
       }
@@ -2175,7 +2188,7 @@ function extractOutlineSurfaces(
       return (vertexBaseZ[i] as number) + ((vertexBaseZ[j] as number) - (vertexBaseZ[i] as number)) * t;
     };
     const wallTopAt = (sWall: number): number => {
-      if (host && edgeHasProfile[i]) return wLevelZ + sampleWallProfileMm(host, sWall, verticalBounds.heightMm).topMm;
+      if (host && edgeHasProfile[i]) return Math.min(ceilingCapMm, wLevelZ + sampleWallProfileMm(host, sWall, verticalBounds.heightMm).topMm);
       if (Math.abs(sB - sA) < LEN_EPS_MM) return vertexTopZ[i] as number;
       const t = Math.max(0, Math.min(1, (sWall - sA) / (sB - sA)));
       return (vertexTopZ[i] as number) + ((vertexTopZ[j] as number) - (vertexTopZ[i] as number)) * t;
@@ -2206,7 +2219,7 @@ function extractOutlineSurfaces(
       subSurfaces,
     };
     surfaces.push(surface);
-    wallFaces?.push({ edge, surface, stations });
+    wallFaces?.push({ edge, surface, stations, ceilingCapMm });
   }
 
   // Floor surface: reversed bottom perimeter (CW in XY -> outward normal points -Z down).
@@ -2590,7 +2603,7 @@ function subdivideWallRun(
     const profiled = legacyHosts.includes(host) && hasVaryingBodyProfile(host) ? host : undefined;
     const z = wallLevelElevationMm(elements, host, bounds.baseElevationMm);
     const baseAt = (s: number) => profiled ? z + sampleWallProfileMm(profiled, s, bounds.heightMm).baseMm : sample(bottom, along(s))[2];
-    const topAt = (s: number) => profiled ? z + sampleWallProfileMm(profiled, s, bounds.heightMm).topMm : sample(top, along(s))[2];
+    const topAt = (s: number) => profiled ? Math.min(head.ceilingCapMm, z + sampleWallProfileMm(profiled, s, bounds.heightMm).topMm) : sample(top, along(s))[2];
     const wux = (line.end.x - line.start.x) / wallLen;
     const wuy = (line.end.y - line.start.y) / wallLen;
     const checkStations = profiled

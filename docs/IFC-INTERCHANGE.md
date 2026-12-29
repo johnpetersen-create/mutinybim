@@ -8,7 +8,7 @@ The bounded export refuses project names, project numbers, combined building nam
 
 ## Services on a surveyed site
 
-For a small coordination file the IFC4 profile also accepts straight round or rectangular supply ducts, heating water supply pipes and storm pipes, with two-port elbows. Each joint must point back to its mate on the same storey and system. Each system must have exactly its authored members. The straight pieces are swept solids and the elbows are open tessellated surfaces. Insulation, branches, flex, equipment and other services remain outside this profile.
+For a small coordination file the IFC4 profile also accepts straight round or rectangular supply ducts, heating water supply pipes and storm pipes, with two-port elbows. Each joint must point back to its mate on the same storey and system. Each system must have exactly its authored members. The straight pieces are swept solids and the elbows are open tessellated surfaces. Insulation, branches, flex and other services remain outside this profile.
 
 A named metre CRS may include horizontal and vertical datums and a grid scale of 1. IFC4 applies one scale to all three axes. The project grid factor acts horizontally, so any other factor is refused before writing a file to preserve elevations. Scripts request this profile with `documents.exportModel(ctx, { format: "ifc", schema: "IFC4" })`. The writer emits one closed prism for each terrain triangle. Use the example from Showcase G-938 in a separate blank model. The full Showcase contains unsupported products.
 
@@ -20,6 +20,15 @@ python packages/bim-ifc-witness/interchange/review_services_site_ifc.py services
 ```
 
 The optional IfcOpenShell check compares the six joints, 18 ports, service bodies, survey frame and two terrain prisms to the example inputs. It also removes a joint and expects verification to fail. The two schemas differ in their coordinate-list layout and the default writer retains its original site transform.
+
+## Equipment on a supply duct
+
+The profile also writes air terminals and mechanical equipment joined to supply ducts. Each one is written with its own type, its duct ports nested in it, a port joint at each duct end, and membership in the duct's system. The type needs one plain box body and fixed supply air duct openings, with no parameters, positions, clearances, sections, performance curves or operating schedule. Custom materials, schematics, datum frames and interactive behaviors are outside the profile. The placed part must stand on its storey without mounting, hosts, values or served links. A joint between two parts, an unused type, or any other connector stops the export with the reason. Showcase G-943 describes the example.
+
+```sh
+node packages/bim-cli/bin/mutiny.mjs new equipment.model.json --example ifc-interchange-equipment
+node packages/bim-cli/bin/mutiny.mjs export ifc equipment.model.json --schema IFC4 --out equipment.ifc
+```
 
 ## Text and remote models
 

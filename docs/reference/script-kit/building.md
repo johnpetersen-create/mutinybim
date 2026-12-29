@@ -148,6 +148,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.removeSlabEdge`](#buildingremoveslabedge): Remove one turned-down edge (by its id) from a slab, including one left unbound because its edge was cut away.
 - [`building.slabEdges`](#buildingslabedges): Read only.
 - [`building.wallOpening`](#buildingwallopening): A plain opening in a wall that nothing fills (a sleeve or framed hole for a pipe or duct), its centre `along` the wall from its start and its bottom `sill` above the wall's floor; a straight duct, pipe or conduit whose whole section passes through it, or ends inside it at a louver or wall cap, is listed as a `penetration`, not a `clash-hard`, and a part seated in it (a packaged unit's wall plenum in a louver opening, a wall cap's or intake hood's sleeve, a sidewall register's boot) meets no wall, whatever stands outside the wall's faces (a cap's hood, a register's face) being left out; a run or part that clips its rim is still a `clash-hard` that says the opening is too small or off-centre (example `duct-through-wall-opening`).
+- [`building.wallRecess`](#buildingwallrecess): A recess: a box cut part way into one face of a wall, for a cabinet, a panel or a thinner stretch of wall (`building.wallOpening` is a hole right through). `face` is `"left"` or `"right"` looking from the wall's start to its end, `from` and `to` are along the wall from its start, `bottom` and `top` above its foot and `depth` in from the face. **To run a recess to the end of the wall, leave out `to` (or `from` for its start)**: it follows that end when the wall gets longer or shorter. **Give an `id` when the script may run again**: without one, every run adds another recess.
+- [`building.removeWallRecess`](#buildingremovewallrecess): Remove one recess from a wall by its id: the wall is whole there again.
+- [`building.wallRecesses`](#buildingwallrecesses): Read only.
 - [`building.window`](#buildingwindow): A window in a wall, its centre `along` the wall from its start, its bottom `sill` above the wall's floor (stored as `opening.sill_mm`, the one sill every reader takes; the type's sill, else 900 mm, when left out; the kernel refuses a sill that puts the head above the wall; a `values` key such as `architecture.sill_height` is refused, and `building.setOpeningSill` changes it later); supports `partitioning` (`SINGLE_PANEL`, `DOUBLE_PANEL_VERTICAL`, `DOUBLE_PANEL_HORIZONTAL`/`"double_hung"`, `TRIPLE_PANEL_VERTICAL`, etc.), `frameDepth`, and `external`; `material` is the frame, and `glazingMaterial` the glass (category `glazing`; left out, its type's, then its storefront's, else the usual glass); returns its id.
 - [`building.matchSchedule`](#buildingmatchschedule): Joins schedule rows (a finish or door schedule read from a specification, one object per row) to rooms or spaces by number, or openings by mark, and reconciles the counts both ways: rows that name nothing in the model, rows with no mark, rooms, spaces or openings no row names, and marks repeated on rows or on elements.
 - [`building.spaceUses`](#buildingspaceuses): Lists the built-in and add-on space uses with what each sets: occupant density per 1,000 ft², outdoor air per person and per ft², exhaust per ft², a recirculation limit where the room must be exhausted, and `ventilationCite`, the table row to cite.
@@ -187,6 +190,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.setUnitSystem`](#buildingsetunitsystem): Sets the model display unit system (`"imperial"` or `"metric"`) via `set_model_unit_system`, reading the current unit system automatically and acting as a no-op when already set.
 - [`building.setSiteCrs`](#buildingsetsitecrs): Sets projected CRS (`crsCode`, `crsLabel`), horizontal/vertical datum (`NAD83`/`NAVD88`), linear unit (`m`/`ft`/`ftUS`), combined grid-to-ground scale factor, and survey benchmarks on the project site. `projectBaseElevation` ties project zero to the vertical datum (`units.ft(15)`: model z = 0 reads 15.00' NAVD88), for datum views.
 - [`building.siteCrs`](#buildingsitecrs): Reads the project site's projected CRS, horizontal/vertical datum, grid scale factor, and benchmarks (`null` when unset).
+- [`building.reviewSurveyControl`](#buildingreviewsurveycontrol): Checks a received survey control list (CSV text, header `id,easting,northing,elevation`, optionally `,unit` per row) against the site's saved benchmarks, by id.
+- [`building.addSurveyBenchmark`](#buildingaddsurveybenchmark): Stages one site benchmark from a `new_point` row of `building.reviewSurveyControl`, through the normal preview and approval.
 - [`building.surfaceElevation`](#buildingsurfaceelevation): Samples elevation and slope at plan coordinates `(x, y)` on registered terrain/grading surfaces (`null` outside coverage).
 - [`building.room`](#buildingroom): A room (number, name, outline) on a level: what receptacle spacing, room schedules and room circuit templates read.
 - [`building.surfacesAt`](#buildingsurfacesat): The floor or roof under an element or point, the ceiling and roof over it, and the structure above, each with its elevation and height above the floor (mm).
@@ -2688,7 +2693,7 @@ export default defineScript({
 
 ## building.footing
 
-A concrete pad footing (`struct.footing_pad`) centered at `at` below `level` with `width`, `depth`, `thickness`, and `mark`; `classId: "struct.pile_cap"` makes it a pile cap (IfcFooting PILE_CAP) to stand on `building.pile` piles, and needs a `thickness` (only a pad has a default, 18 in.). The pad, continuous footing and pile cap schedules list types. For loads on individual supports use the Footing and Pile Cap Schedule (`struct:schedule_template:footing_schedule`). Its loads stay blank until a modeled column bears on the footing. Check bearing before using the reactions. `outline` (instead of width and depth) is a simple polygon footprint, concave allowed (an L, a notch): 3 or more corners relative to `at` in the footing's frame; crossing, repeated or zero-area outlines are refused in words. Area and volume use the exact polygon. Returns its id.
+A concrete pad footing (`struct.footing_pad`) centered at `at` below `level` with `width`, `depth`, `thickness`, and `mark`; `classId: "struct.pile_cap"` makes it a pile cap (IfcFooting PILE_CAP) to stand on `building.pile` piles, and needs a `thickness` (only a pad has a default, 18 in.). The pad, continuous footing and pile cap schedules list types. Set `struct.fnd_mark` in `values` to choose a matching schedule design including its bars. A missing, ambiguous or incompatible mark falls back to matching the stated design without adding reinforcement. For loads on individual supports use the Footing and Pile Cap Schedule (`struct:schedule_template:footing_schedule`). Its loads stay blank until a modeled column bears on the footing. Check bearing before using the reactions. `outline` (instead of width and depth) is a simple polygon footprint, concave allowed (an L, a notch): 3 or more corners relative to `at` in the footing's frame; crossing, repeated or zero-area outlines are refused in words. Area and volume use the exact polygon. Returns its id.
 
 ```ts
 footing(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanPoint; readonly width?: Measure; readonly depth?: Measure; readonly outline?: readonly PlanPoint[]; readonly thickness?: Measure; readonly rotationDeg?: number; readonly baseOffset?: Measure; readonly mark?: string; readonly label?: string; readonly typeId?: string; readonly classId?: string; readonly material?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string
@@ -2714,7 +2719,7 @@ export default defineScript({
 
 ## building.foundationType
 
-Creates a foundation construction type (`family`: pad, continuous, pile_cap, pedestal, or pier for piers and piles) with its `mark`, size and reinforcement exactly as typed, and returns `{ id, mark }`. A schedule row is one type however many footings name it. Leave `mark` out for the compact default (`F5.0` for a square pad, `CF5.0-2.5` for a strip, the next `PC#`, `PD#` or `P#`, the next free alternate such as `F5.0A` when taken); a mark another type already has is refused. `width` is a pad's length, a strip's width, a pedestal's width or a pier's diameter; `thickness` is a footing's depth; `height` and `penetration` are for pedestals and piers. Include element_type in reads.kinds to check marks. Omit undecided values. A footing, pile cap, pedestal, pier or pile drawn with no `typeId` takes the type its size and mark already have, or adds one in the same edit, so every one prints a mark and has a schedule row; reinforcement stays blank until typed. Filter a type schedule by `fnd.groups` to limit it to one building or group.
+Creates a foundation construction type (`family`: pad, continuous, pile_cap, pedestal, or pier for piers and piles) with its `mark`, size and reinforcement exactly as typed, and returns `{ id, mark }`. A schedule row is one type however many footings name it. Leave `mark` out for the compact default (`F5.0` for a square pad, `CF5.0-2.5` for a strip, the next `PC#`, `PD#` or `P#`, the next free alternate such as `F5.0A` when taken); a mark another type already has is refused. `width` is a pad's length, a strip's width, a pedestal's width or a pier's diameter; `thickness` is a footing's depth; `height` and `penetration` are for pedestals and piers. Include element_type in reads.kinds to check marks. Omit undecided values. A footing, pile cap, pedestal, pier or pile drawn with no `typeId` reuses a matching type or adds one in the same edit. Size alone never selects reinforcement. Use `values` with `struct.fnd_mark` to opt into a unique schedule mark of matching family and size. An ordinary instance `mark` does not select a design. A different stated bar design gets a separate schedule row that retains those bars. Filter a type schedule by `fnd.groups` to limit it to one building or group.
 
 ```ts
 foundationType(ctx: ScriptContext, spec: FoundationTypeSpec): { readonly id: string; readonly mark: string }
@@ -6134,6 +6139,93 @@ export default defineScript({
 
 </details>
 
+## building.wallRecess
+
+A recess: a box cut part way into one face of a wall, for a cabinet, a panel or a thinner stretch of wall (`building.wallOpening` is a hole right through). `face` is `"left"` or `"right"` looking from the wall's start to its end, `from` and `to` are along the wall from its start, `bottom` and `top` above its foot and `depth` in from the face. **To run a recess to the end of the wall, leave out `to` (or `from` for its start)**: it follows that end when the wall gets longer or shorter. **Give an `id` when the script may run again**: without one, every run adds another recess. An `id` the wall already has replaces that recess, so give all its numbers again. Plans, sections, elevations, 3D and the wall's `qto.volume` all read it; the wall's face area, line, thickness and rooms don't change. It stays beside the wall's doors when an end is dragged. Refused, with what to do: past the edge of the wall (under a sloped top or over a sloping foot, any part outside the wall there: the answer gives the height it can reach or has to start at), less than 5 mm deep or with less than 5 mm of wall left behind it, over a door, a window or another recess on the same face, where another wall meets that face, and in a curved or glazed wall. A later edit that stops it fitting is not refused: the answer says so, the recess is kept uncut, and `building.wallRecesses` and the `wall-recess-fit` check report it. The clash checks still take the wall as whole, so a cabinet standing in its recess is reported. The IFC export writes the wall whole and warns. Read `wall`, `opening` and `element_type`. Returns its id. Worked example `wall-cuts`.
+
+```ts
+wallRecess(ctx: ScriptContext, spec: WallRecessSpec): string
+```
+
+Topics: recess, wall recess, niche, alcove, notch, pocket, cut into wall, part way through wall, recessed cabinet, cabinet in wall, recessed panel, recessed panelboard, hose cabinet, fire extinguisher cabinet, medicine cabinet, thinner wall, furred wall, runs to the end of the wall, set_wall_cut, architecture
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
+    // The first wall runs east, so its left face is the north one: inside.
+    building.wallRecess(ctx, { wall: walls.element(1), face: "left", from: units.ft(8), to: units.ft(10), bottom: units.ft(3), top: units.ft(5.5), depth: units.in(5.5) });
+    // No `to`: it runs to the wall's end, wherever that goes.
+    building.wallRecess(ctx, { wall: walls.element(1), id: "shelves", face: "left", from: units.ft(26), bottom: units.ft(0), top: units.ft(7), depth: units.in(2) });
+  },
+});
+```
+
+</details>
+
+## building.removeWallRecess
+
+Remove one recess from a wall by its id: the wall is whole there again. One that is kept but not cut can be removed too. Refused when the wall has none by that id; the message lists the ids it has.
+
+```ts
+removeWallRecess(ctx: ScriptContext, wall: string, id: string): void
+```
+
+Topics: remove recess, delete recess, fill recess, close niche, wall recess, architecture
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
+    const id = building.wallRecess(ctx, { wall: walls.element(1), face: "left", from: units.ft(8), to: units.ft(10), bottom: units.ft(3), top: units.ft(5), depth: units.in(4) });
+    building.removeWallRecess(ctx, walls.element(1), id);
+  },
+});
+```
+
+</details>
+
+## building.wallRecesses
+
+Read only. A wall's recesses as stored (`from` or `to` absent: it runs to that end), whether each is `cut` now, and `problems` in words: not cut and why (one with damaged numbers is only named there), cut off by the wall's edge, over a door, a window or another recess on the same face, or where another wall meets it. Also the wall's length, thickness and `volume` (its `qto.volume`, with openings and recesses out). Read `wall`, `opening` and `element_type`.
+
+```ts
+wallRecesses(ctx: ScriptContext, wall: string): WallRecessesRead
+```
+
+Topics: list recesses, read recess, recess not cut, why isn't the recess cut, wall volume, qto.volume, wall recess, niche, architecture
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
+    building.wallRecess(ctx, { wall: walls.element(1), id: "cabinet", face: "left", from: units.ft(8), to: units.ft(10), bottom: units.ft(3), top: units.ft(5), depth: units.in(4) });
+    const read = building.wallRecesses(ctx, walls.element(1));
+    ctx.report("Recesses", { ids: read.recesses.map((r) => r.id), problems: read.problems, wallCuFt: units.in_(read.volume, "ft3") });
+  },
+});
+```
+
+</details>
+
 ## building.window
 
 A window in a wall, its centre `along` the wall from its start, its bottom `sill` above the wall's floor (stored as `opening.sill_mm`, the one sill every reader takes; the type's sill, else 900 mm, when left out; the kernel refuses a sill that puts the head above the wall; a `values` key such as `architecture.sill_height` is refused, and `building.setOpeningSill` changes it later); supports `partitioning` (`SINGLE_PANEL`, `DOUBLE_PANEL_VERTICAL`, `DOUBLE_PANEL_HORIZONTAL`/`"double_hung"`, `TRIPLE_PANEL_VERTICAL`, etc.), `frameDepth`, and `external`; `material` is the frame, and `glazingMaterial` the glass (category `glazing`; left out, its type's, then its storefront's, else the usual glass); returns its id.
@@ -7715,13 +7807,13 @@ export default defineScript({
 
 ## building.copyToLevels
 
-Copies placed parts, run segments, run fittings (taps hosted on copied trunks included) and ceilings or soffits from one level to one or more others as one edit: typical floors (Revit's Paste Aligned to Selected Levels). Name them by `ids`, or by id `prefixes` (`["sa-1b-", "sd-1b-"]`: every part, run, fitting and ceiling read or made this run whose id starts so). Heights stay level-relative (a part's offset, a run's z and a ceiling's height are measured from the new level). Links among the copied elements are rewired to the copies; a link to anything left out becomes an open end in `openEnds`, unless it is rejoined to equipment already on the target level: a target's `linkTo` maps the source-level element to the one on that level (`{ level: l2, token: "2b", linkTo: { [ah1b.id]: ah2b.id } }`; the copy's port joins its same-named connector, refused in words when not at the same place, facing another way or incompatible in domain, system or size), or `rejoin: "coincident"` joins each open port to the one compatible, unjoined part connector at the same place on its level (none or several leaves it open with a `note`). Include `part` in `reads.kinds` for coincident matching so the search sees every candidate. Named targets take priority. Rejoined links are listed in `rejoined`. New ids replace the level token (`fromToken: "1b"` turns `sa-1b-main` into `sa-2b-main` on Level 2; a level's token defaults to `fromToken` with the source level's number swapped for the target's) or come from a target's `idMap`. Marks are cleared, or renumbered by the token with `marks: "renumber"` (`1B-SD-1` → `2B-SD-1`). Refused in words: an id that already exists, the source level as a target, a tap without its host, and a run piece that leaves its storey (a riser) on the source or a target level. See the copy-to-typical-floors example. A target's `dzMm` (mm or a length) sets that floor's copy higher or lower than the source (#1377): the copied runs, fittings, taps and parts move together as `routes.changeHeight` moves them, and a copied plumb piece joined to something that stays (a riser rejoined to that floor's air handler) stretches; the result lists it in `stretched`. Ceilings keep their height. Walls (#2325): a straight wall of one height copies with the doors and windows named beside it in `ids`; the copy keeps its plan line, type and height above its own level, each opening keeps its station along the wall and its sill (listed per level in `openings`), and `leftBehind` lists what stays with the source and why: openings not chosen, parts mounted on the wall, drawing tags and groups. Refused in words: a wall that isn't straight or has a sloped or attached top or base, a wall or opening with a phase or construction stage, a linked copy, a door or window without its wall, and a wall already on the same line on a target level. Read `wall`, `opening`, `part` and `drawing_item` so the report sees everything. See the copy-wall-to-typical-floor example.
+Copies placed parts, run segments, run fittings (taps hosted on copied trunks included) and ceilings or soffits from one level to one or more others as one edit: typical floors (Revit's Paste Aligned to Selected Levels). Name them by `ids`, or by id `prefixes` (`["sa-1b-", "sd-1b-"]`: every part, run, fitting and ceiling read or made this run whose id starts so). Heights stay level-relative (a part's offset, a run's z and a ceiling's height are measured from the new level). Links among the copied elements are rewired to the copies; a link to anything left out becomes an open end in `openEnds`, unless it is rejoined to equipment already on the target level: a target's `linkTo` maps the source-level element to the one on that level (`{ level: l2, token: "2b", linkTo: { [ah1b.id]: ah2b.id } }`; the copy's port joins its same-named connector, refused in words when not at the same place, facing another way or incompatible in domain, system or size), or `rejoin: "coincident"` joins each open port to the one compatible, unjoined part connector at the same place on its level (none or several leaves it open with a `note`). Include `part` in `reads.kinds` for coincident matching so the search sees every candidate. Named targets take priority. Rejoined links are listed in `rejoined`. New ids replace the level token (`fromToken: "1b"` turns `sa-1b-main` into `sa-2b-main` on Level 2; a level's token defaults to `fromToken` with the source level's number swapped for the target's) or come from a target's `idMap`. Marks are cleared, or renumbered by the token with `marks: "renumber"` (`1B-SD-1` → `2B-SD-1`). Refused in words: an id that already exists, the source level as a target, a tap without its host, and a run piece that leaves its storey (a riser) on the source or a target level. See the copy-to-typical-floors example. A target's `dzMm` (mm or a length) sets that floor's copy higher or lower than the source (#1377): the copied runs, fittings, taps and parts move together as `routes.changeHeight` moves them, and a copied plumb piece joined to something that stays (a riser rejoined to that floor's air handler) stretches; the result lists it in `stretched`. Ceilings keep their height. Walls (#2325): a straight wall of one height copies with the doors and windows named beside it in `ids`; the copy keeps its plan line, type and height above its own level, each opening keeps its station along the wall and its sill (listed per level in `openings`), and `leftBehind` lists what stays with the source and why: openings not chosen, parts mounted on the wall, drawing tags, groups and walls joined to a copied wall that aren't copied. Several walls copy in one edit: the corners and tees among them join again on each target, and an end attachment to a wall in the set points at its copy. Each level's `wallEnds` lists every copied wall end that meets another wall there or at the source: its join `style` and the source's `sourceStyle`, the copies it meets in place of the source's partners (`rewired`), partners that weren't copied (`lost`) and walls already on that level it now meets (`met`). See the copy-joined-walls-to-typical-floor example. Refused in words: a wall that isn't straight or has a sloped or attached top or base, a wall or opening with a phase or construction stage, a linked copy, a door or window without its wall, and a wall already on the same line on a target level. Read `wall`, `opening`, `part` and `drawing_item` so the report sees everything. See the copy-wall-to-typical-floor example.
 
 ```ts
 copyToLevels(ctx: ScriptContext, spec: CopyToLevelsSpec): CopyToLevelsResult
 ```
 
-Topics: copy to levels, typical floor, typical floors, paste aligned, paste aligned to selected levels, copy to level, repeat floor, copy ductwork, copy runs, copy parts, copy soffits, copy ceilings, duplicate level, multi-story, open ends, level token, rejoin, link to, linkTo, reconnect copy, connect copy to equipment, per-floor equipment, air handler per floor, coincident connector, rejoin coincident, height offset, dzMm, lower floor, copy lower, copy higher, riser stretches, copy wall to level, copy walls, copy wall with doors, copy wall with windows, copy doors and windows, wall to another level, left behind
+Topics: copy to levels, typical floor, typical floors, paste aligned, paste aligned to selected levels, copy to level, repeat floor, copy ductwork, copy runs, copy parts, copy soffits, copy ceilings, duplicate level, multi-story, open ends, level token, rejoin, link to, linkTo, reconnect copy, connect copy to equipment, per-floor equipment, air handler per floor, coincident connector, rejoin coincident, height offset, dzMm, lower floor, copy lower, copy higher, riser stretches, copy wall to level, copy walls, copy wall with doors, copy wall with windows, copy doors and windows, wall to another level, left behind, copy joined walls, copy several walls, copy room walls, wall joins, wall corners, rewire joins, wall ends
 
 <details><summary>Example script</summary>
 
@@ -8038,6 +8130,68 @@ export default defineScript({
   run(ctx) {
     building.setSiteCrs(ctx, { crsCode: "EPSG:2283", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS" });
     ctx.report("Site CRS", building.siteCrs(ctx));
+  },
+});
+```
+
+</details>
+
+## building.reviewSurveyControl
+
+Checks a received survey control list (CSV text, header `id,easting,northing,elevation`, optionally `,unit` per row) against the site's saved benchmarks, by id. Each point is `matches` (with received-minus-saved `deltaMm` per axis), `differs` (outside the horizontal plan-distance or vertical tolerance), `new_point` (no saved benchmark has that id) or `not_comparable` (the list's CRS, horizontal datum, vertical datum or unit differs from the site's; the reason names it). Nothing is converted and no transform is fitted: US survey feet are not international feet. Also lists saved benchmarks the list does not mention. Read only; pass a `new_point` row to `building.addSurveyBenchmark`. See the survey-control example.
+
+```ts
+reviewSurveyControl(ctx: ScriptContext, spec: SurveyControlSpec): SurveyControlReview
+```
+
+Topics: survey control, control points, benchmark, benchmarks, control list, survey, crs, datum, nad83, navd88, ftus, us survey feet, international feet, tolerance, set out, setting out, owner survey, civil, reviewSurveyControl
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["site"] },
+  parameters: {},
+  run(ctx) {
+    building.setSiteCrs(ctx, { crsCode: "EPSG:2263", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS", benchmarks: [{ id: "BM-2", name: "BM-2", easting: units.ftUS(1500), northing: units.ftUS(400), elevation: units.ftUS(98.25) }] });
+    const review = building.reviewSurveyControl(ctx, {
+      source: { id: "owner-control", revision: "02" }, crs: "EPSG:2263", horizontalDatum: "NAD83", verticalDatum: "NAVD88", units: "ftUS",
+      csv: "id,easting,northing,elevation\nBM-2,1500.000,400.000,98.250\nCP-9,1620.000,455.000,97.400",
+      tolerance: { horizontal: units.mm(10), vertical: units.mm(5) },
+    });
+    ctx.report("Control review", review.points.map((p) => ({ id: p.id, status: p.status, deltaMm: p.deltaMm, reason: p.reason })));
+  },
+});
+```
+
+</details>
+
+## building.addSurveyBenchmark
+
+Stages one site benchmark from a `new_point` row of `building.reviewSurveyControl`, through the normal preview and approval. Keeps the site's CRS, datums, unit, grid factor and other benchmarks, and notes the source id, revision and CSV line on the benchmark (not the file). Refuses a row that is not new, is in another unit, or whose id the site already has. Returns the benchmark id.
+
+```ts
+addSurveyBenchmark(ctx: ScriptContext, point: SurveyControlPoint): string
+```
+
+Topics: survey control, add benchmark, benchmark, new control point, site benchmark, survey, civil, addSurveyBenchmark
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["site"] },
+  parameters: {},
+  run(ctx) {
+    building.setSiteCrs(ctx, { crsCode: "EPSG:2263", horizontalDatum: "NAD83", verticalDatum: "NAVD88", linearUnit: "ftUS" });
+    const review = building.reviewSurveyControl(ctx, { source: { id: "owner-control", revision: "02" }, crs: "EPSG:2263", horizontalDatum: "NAD83", verticalDatum: "NAVD88", units: "ftUS",
+      csv: "id,easting,northing,elevation\nCP-9,1620.000,455.000,97.400", tolerance: { horizontal: units.mm(10), vertical: units.mm(5) } });
+    const fresh = review.points.find((p) => p.status === "new_point");
+    if (fresh) building.addSurveyBenchmark(ctx, fresh);
   },
 });
 ```

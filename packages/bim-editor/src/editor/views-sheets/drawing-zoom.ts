@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
-import { FlatViewNavigator, KEY_ZOOM_STEP } from '../input/flat-view-nav'
+import { FlatViewNavigator, KEY_ZOOM_STEP, type FlatNavOptions } from '../input/flat-view-nav'
 
 /**
  * Zoom and pan for sheets and drawings (drafting and detail views, plan /
@@ -170,7 +170,7 @@ function sameView(a: PaperView, b: PaperView): boolean {
  * pauses for PREVIEW_SETTLE_MS the paper is laid out at the new size and the
  * transform drops, in the same frame.
  */
-export function useDrawingZoom(viewportRef: RefObject<HTMLDivElement | null>, paperRef: RefObject<HTMLDivElement | null>, paper: PaperMm, resizeAnchor?: PaperMm) {
+export function useDrawingZoom(viewportRef: RefObject<HTMLDivElement | null>, paperRef: RefObject<HTMLDivElement | null>, paper: PaperMm, resizeAnchor?: PaperMm, keyboard: FlatNavOptions['keyboard'] = true) {
   /** What the paper is laid out at (React state; drives layout, `zoom` and `percent`). */
   const [state, setState] = useState<State>({ zoom: 1, x: 0, y: 0, fitted: true })
   const [size, setSize] = useState<Size>({ w: 0, h: 0 })
@@ -293,13 +293,13 @@ export function useDrawingZoom(viewportRef: RefObject<HTMLDivElement | null>, pa
         show({ ...keepOnScreen(moved, sz, paperPx(moved, sz, p)), fitted: false }, false)
       },
       fit,
-    })
+    }, { keyboard })
     setNavigator(nav)
     return () => {
       nav.dispose()
       setNavigator(null)
     }
-  }, [viewportRef, zoomBy, fit, show])
+  }, [viewportRef, zoomBy, fit, show, keyboard])
 
   const setZoom = useCallback(
     (next: number, at?: { clientX: number; clientY: number }) => {

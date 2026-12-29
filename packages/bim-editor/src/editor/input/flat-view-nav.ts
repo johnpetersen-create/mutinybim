@@ -47,8 +47,8 @@ export interface FlatNavTarget {
 }
 
 export interface FlatNavOptions {
-  /** Listen for + / − / 0 / F on the window (one flat view on screen at a time). Default true. */
-  readonly keyboard?: boolean
+  /** Listen on the window by default. Use 'element' inside a keyboard-isolated panel. */
+  readonly keyboard?: boolean | 'element'
 }
 
 export type WheelIntent = { readonly kind: 'zoom'; readonly factor: number } | { readonly kind: 'pan'; readonly dx: number; readonly dy: number }
@@ -156,7 +156,8 @@ export class FlatViewNavigator implements PointerCamera {
       this.detachers.push(() => element.removeEventListener(type, fn))
     }
     if (options.keyboard !== false) {
-      window.addEventListener('keydown', this.onKeyDown)
+      if (options.keyboard === 'element') on('keydown', this.onKeyDown)
+      else window.addEventListener('keydown', this.onKeyDown)
       window.addEventListener('keyup', this.onKeyUp)
       window.addEventListener('blur', this.onBlur)
       this.detachers.push(() => {

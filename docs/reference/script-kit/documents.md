@@ -17,6 +17,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.installSequence`](#documentsinstallsequence): Read an assembly's install sequence against the model.
 - [`documents.installSheet`](#documentsinstallsheet): One new sheet per assembly (Showcase M-730): the install sequence as a live block (each step's title, instruction and parts list with quantities, then CHECK rows for unknown, unassigned, repeated, missing and unreadable elements) and, unless pictures: false, one isometric per step showing the assembly once that step is done: what earlier steps put in is greyed (halftone), the step's own elements are in ink and later steps are hidden.
 - [`documents.billOfMaterialsSchedule`](#documentsbillofmaterialsschedule): Create a live bill of materials schedule view: one row per part type (family and type) with its count, product or "Generic, not selected", model, a linked cut sheet column, the stored lead time and its source, and LONG LEAD over longLeadOver.
+- [`documents.runBillOfMaterialsSchedule`](#documentsrunbillofmaterialsschedule): Create a live bill of materials by length: one row per system with runs (busway, cable tray, duct, pipe), with its sizes, product or "Generic, not selected", model, a linked cut sheet column, the stored lead time and its source, LONG LEAD over longLeadOver, and the centreline LENGTH. systemKinds keeps only those kinds.
 - [`documents.longLeadTimelineSchedule`](#documentslongleadtimelineschedule): Create a live long-lead timeline schedule view: one row per long-lead type and 4D stage with the lead time and its source, the stage, NEED BY (the stage's planned start) and ORDER BY (that date less the lead time), earliest order-by first.
 - [`documents.spoolSheets`](#documentsspoolsheets): Draw one shop sheet per prefab pipe spool, numbered up from firstSheet ("M-601", "M-602", ...), each with a live block printing the spool's cut list, fittings, joints and checks (the {spool_sheet.SP_101} field, its system as subject); optionally a spool schedule sheet (the {spool_schedule} field) listing every spool on the first spool's system.
 - [`documents.componentCatalogDigest`](#documentscomponentcatalogdigest): Pin one retained component catalog.
@@ -158,6 +159,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.pageRevisionSet`](#documentspagerevisionset): Compare a reviewed batch of sheet proofs with a previous register.
 - [`documents.proofSheet`](#documentsproofsheet): Print Proof: check one sheet against the model that printed it.
 - [`documents.tagAudit`](#documentstagaudit): Tag audit across the set: reads each row of a schedule (or several) against the marks that print on floor and ceiling plans placed on sheets.
+- [`documents.proofSet`](#documentsproofset): Print Proof across the set: documents.proofSheet's checks on every sheet, or the sheets named, plus callout_unresolved, which only this set mode adds: a callout whose head prints that the view it points at is on no sheet ("NOT ON A SHEET") or gone ("VIEW REMOVED"), or, with its label hidden, prints "—" for the sheet.
+- [`documents.indexCheck`](#documentsindexcheck): The drawing index against the set.
 - [`documents.siteSummarySheet`](#documentssitesummarysheet): A one-page site summary on a new sheet, for an owner or lender deciding whether to pursue a site: zoning fit, yield, cost and carbon, each figure with its source and state.
 - [`documents.sealProjectTemplate`](#documentssealprojecttemplate): Make an exact pinned reference of reusable phase IDs, folders, deliverable slots and review policy.
 - [`documents.previewProjectTemplate`](#documentspreviewprojecttemplate): Plan a new value-free workspace from a sealed reference.
@@ -1410,6 +1413,77 @@ export default defineScript({
 
 </details>
 
+## documents.runBillOfMaterialsSchedule
+
+Create a live bill of materials by length: one row per system with runs (busway, cable tray, duct, pipe), with its sizes, product or "Generic, not selected", model, a linked cut sheet column, the stored lead time and its source, LONG LEAD over longLeadOver, and the centreline LENGTH. systemKinds keeps only those kinds. Prints the same rows as schedule.billOfMaterials runs. Returns the view id.
+
+```ts
+runBillOfMaterialsSchedule(ctx: ScriptContext, input?: RunBillOfMaterialsScheduleOptions): string
+```
+
+Topics: bill of materials, busway, cable tray, by length, run length, schedule, cut sheet, long lead, procurement
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Busway and cable tray in the bill of materials, by length. They are runs,
+ * not part types, so their product is stored on their system: a person
+ * enters the busway's manufacturer, model, cut sheet reference and lead time
+ * with where the figure came from (here a synthetic quote). The read lists
+ * each system once with its centreline length by size, and flags the busway
+ * long-lead because its lead time is over the 12 weeks the script gives. The
+ * tray has no product yet and reads "Generic, not selected"; no lead time is
+ * guessed. A live schedule prints the same rows with a linked cut sheet.
+ */
+import { building, defineScript, documents, routes, schedule, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "submittal", "run_segment", "mep_system"] },
+  parameters: {},
+  notes: { publicNote: "Worked example: busway and cable tray in the bill of materials by length, with a long-lead flag from a lead time stored on the busway's system." },
+  run(ctx) {
+    const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+
+    ctx.edit({
+      type: "route_run", idPrefix: "example-busway", levelId, domain: "profile", elevationMm: 3150,
+      system: { id: "example-busway-a", kind: "electrical.busway_path", name: "Busway A" },
+      size: { shape: "rect", width: 203.2, height: 127 },
+      points: [{ x: 0, y: 0 }, { x: 12_000, y: 0 }, { x: 12_000, y: 6_000 }],
+    });
+    ctx.edit({
+      type: "route_run", idPrefix: "example-tray", levelId, domain: "profile", elevationMm: 2900,
+      system: { id: "example-tray", kind: "electrical.data_tray", name: "Data cable tray" },
+      size: { shape: "rect", width: 457.2, height: 101.6, openWallMm: 2 },
+      points: [{ x: 0, y: 2_000 }, { x: 9_000, y: 2_000 }],
+    });
+
+    // Entered by a person, with its source. No source: refused.
+    routes.setSystemProduct(ctx, "example-busway-a", {
+      manufacturer: "Example Busway Co",
+      model: "XB-4000",
+      cutSheet: "cut-sheet:example-xb-4000",
+      leadTime: { weeks: 30, source: "Synthetic quote Q-400 (example)", basis: "selected" },
+    });
+
+    // Only busway and tray: runs: {} would list every duct and pipe system too.
+    const kinds = ["electrical.busway_path", "electrical.data_tray"];
+    const bom = schedule.billOfMaterials(ctx, { longLeadOver: { weeks: 12 }, runs: { systemKinds: kinds } });
+    ctx.report(
+      "Runs by length",
+      bom.runs.map((r) => ({ system: r.label, lengthM: r.quantity, sizes: r.sizes.map((s) => s.size), product: r.product, cutSheet: r.cutSheet, leadTimeWeeks: r.leadTime?.weeks ?? null, longLead: r.longLead })),
+    );
+
+    const view = documents.runBillOfMaterialsSchedule(ctx, { name: "Bill of materials by length", longLeadOver: { weeks: 12 }, systemKinds: kinds });
+    ctx.report("Schedule", view);
+  },
+});
+```
+
+</details>
+
 ## documents.longLeadTimelineSchedule
 
 Create a live long-lead timeline schedule view: one row per long-lead type and 4D stage with the lead time and its source, the stage, NEED BY (the stage's planned start) and ORDER BY (that date less the lead time), earliest order-by first. Parts with no stage date print first with those cells empty. Prints the same dates as schedule.longLeadTimeline. Returns the view id.
@@ -1483,13 +1557,13 @@ export default defineScript({
 
 ## documents.spoolSheets
 
-Draw one shop sheet per prefab pipe spool, numbered up from firstSheet ("M-601", "M-602", ...), each with a live block printing the spool's cut list, fittings, joints and checks (the {spool_sheet.SP_101} field, its system as subject); optionally a spool schedule sheet (the {spool_schedule} field) listing every spool on the first spool's system. Nothing is typed in: move a segment or change a fitting and the sheet follows at the next print. Refuses a spool no segment carries and a sheet number already used.
+Draw one shop sheet per prefab pipe spool, numbered up from firstSheet ("M-601", "M-602", ...), each with a live block printing the spool's cut list, fittings, joints and checks (the {spool_sheet.SP_101} field, its system as subject); optionally a spool schedule sheet (the {spool_schedule} field) listing every spool on the first spool's system. Beside each block, an isometric of the spool alone: a saved 3D view (south-west, orthographic, fine detail) cropped round its pipe and fittings, with everything else in that box hidden in the view; it needs reads: { all: true }, and isometric: false leaves the block alone. Nothing is typed in: move a segment or change a fitting and the sheet follows at the next print. Refuses a spool no segment carries and a sheet number already used.
 
 ```ts
 spoolSheets(ctx: ScriptContext, spec: SpoolSheetsSpec): SpoolSheets
 ```
 
-Topics: spool, spools, prefab, prefabrication, shop drawing, spool sheet, cut length, cut list, pipe fabrication, take-out, field joint, shop weld, spool schedule, live sheet, field block
+Topics: spool, spools, prefab, prefabrication, shop drawing, spool sheet, cut length, cut list, pipe fabrication, take-out, field joint, shop weld, spool schedule, live sheet, field block, spool isometric, isometric, iso, 3D view
 
 <details><summary>Example script</summary>
 
@@ -1505,8 +1579,14 @@ Topics: spool, spools, prefab, prefabrication, shop drawing, spool sheet, cut le
  * stores them, reads each spool's cut list (centre to centre, less each
  * fitting's take-out), and draws a sheet per spool plus a spool schedule.
  *
+ * Each spool sheet also gets an isometric of the spool alone: a saved 3D view
+ * cropped round the spool's pipe and fittings, with the other spool and
+ * anything else in that box hidden in the view. Hiding needs the whole model,
+ * so the script reads all of it; `isometric: false` leaves the block alone.
+ *
  * Nothing on the sheets is typed in: each block reads the model at every
- * print, so stretching a leg or swapping a fitting changes the cut list.
+ * print, so stretching a leg or swapping a fitting changes the cut list, and
+ * the isometric draws the spool's pipe from the model too.
  *
  * Outside the building in the Showcase demo, on a separate synthetic system.
  *
@@ -1517,7 +1597,7 @@ import { building, defineScript, documents, routes, units } from "@permitzip/bim
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["level", "run_segment", "run_fitting", "mep_system", "sheet"] },
+  reads: { all: true },
   parameters: {},
   notes: { publicNote: "Worked example: prefab pipe spools with live cut lists, one sheet per spool." },
   run(ctx) {
@@ -2554,13 +2634,13 @@ export default defineScript({
 
 ## documents.technicalRoomFit
 
-Compares two named native plan regions against the same placed equipment, orientation, named inlets, service clearance geometry and pinned drawing basis. Measures plan containment only and explicitly reports what cannot be checked.
+Compares two named native plan regions against the same placed equipment, orientation, named inlets, service clearance geometry and pinned drawing basis. Measures plan containment only and explicitly reports what cannot be checked. A variant may declare one way out (`removal`: a door, a plan path to its face, the hinge jamb and the side the leaf opens to): the report says whether the path stays in the region and reaches the door, whether the door is as wide as the equipment's narrow side, which parts stand in an aisle that wide, and what the leaf sweeps. Without every part read (`reads.kinds` with `part`), the aisle says `not_checked`. Door height, turning space, floor capacity and lifting points are not checked.
 
 ```ts
 technicalRoomFit(ctx: ScriptContext, input: TechnicalRoomFitSpec): TechnicalRoomFitReport
 ```
 
-Topics: technical room, equipment fit, space, service clearance, inlet, plan variants
+Topics: technical room, equipment fit, space, service clearance, inlet, plan variants, equipment removal, door width, door swing
 
 <details><summary>Example script</summary>
 
@@ -2570,7 +2650,8 @@ import { building, defineScript, documents, equipment, parts, units } from "@per
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true },
+  // Every part is read, so a part standing in the way out is found, never assumed absent.
+  reads: { levels: true, kinds: ["part"] },
   parameters: {},
   run(ctx) {
     const level = building.level(ctx, {name:"Technical room sample",elevation:units.mm(0)});
@@ -2579,17 +2660,32 @@ export default defineScript({
     type.box({length:units.mm(1000),width:units.mm(700),height:units.mm(850)});
     type.connector("front", {id:"in",label:"Inlet",shape:"rect",width:units.mm(300),height:units.mm(200),domain:"duct",systemKind:"return_air"});
     type.clearance({id:"service",name:"Sample service access",purpose:"service_access",face:"front",depth:units.mm(800)});
+    const skid = parts.part("Sample pump skid", {type:"Plan-fit training",category:"mechanical_equipment"});
+    skid.box({length:units.mm(1950),width:units.mm(400),height:units.mm(600)});
     const typeId = ctx.id("technical-unit");
-    ctx.edit({type:"save_part_types",label:"Sample service cabinet",types:[{typeId,definition:type.build()}]});
+    const skidTypeId = ctx.id("pump-skid");
+    ctx.edit({type:"save_part_types",label:"Sample service cabinet and pump skid",
+      types:[{typeId,definition:type.build()},{typeId:skidTypeId,definition:skid.build()}]});
     const unit = equipment.place(ctx, {level,type:typeId,mark:"TF-SAMPLE-01",at:pt(1500,1000),height:units.mm(0),rotationDeg:0});
-    const generous = building.space(ctx,{level,number:"TF-A",name:"Wide alcove",outline:[pt(0,-500),pt(3200,-500),pt(3200,2400),pt(0,2400)]});
-    const tight = building.space(ctx,{level,number:"TF-B",name:"Tight alcove",outline:[pt(0,-500),pt(2450,-500),pt(2450,2400),pt(0,2400)]});
+    // The skid spans x 300–2250 between the cabinet and the door: only the wide alcove has room to go round it.
+    equipment.place(ctx, {level,type:skidTypeId,mark:"P-SAMPLE-01",at:pt(1275,1650),height:units.mm(0),rotationDeg:0});
+    const generous = building.space(ctx,{level,number:"TF-A",name:"Wide alcove",outline:[pt(0,-500),pt(3200,-500),pt(3200,3000),pt(0,3000)]});
+    const tight = building.space(ctx,{level,number:"TF-B",name:"Tight alcove",outline:[pt(0,-500),pt(2450,-500),pt(2450,3000),pt(0,3000)]});
+    // The back wall's face toward the alcoves is y = 3000. Its 1000 mm door is at x 1000–2000.
+    const wall = building.wall(ctx,{level,from:pt(-200,3100),to:pt(3400,3100),thickness:units.mm(200),height:units.mm(3000)});
+    const doorId = building.door(ctx,{wall,along:units.mm(1700),width:units.mm(1000),height:units.mm(2100),mark:"D-SAMPLE"});
+    // Hinged at its west jamb (toward the wall's start), the leaf opens to the wall's right: into the alcoves.
+    const leaf = {doorId,hinge:"start" as const,swingsTo:"right" as const};
     const sheet = documents.sheet(ctx,{number:"Q-992",name:"Sample technical room fit",titleBlock:"ansi_b_mutinybim"});
     const review = documents.technicalRoomFit(ctx,{equipmentId:unit.id,drawingBasisIds:[sheet],inletIds:["in"],clearanceIds:["service","headroom"],
-      variants:[{name:"Wide option",regionId:generous},{name:"Tight option",regionId:tight}]});
+      variants:[
+        {name:"Wide option",regionId:generous,removal:{...leaf,path:[pt(1500,1000),pt(2800,1000),pt(2800,2500),pt(1500,2500),pt(1500,3000)]}},
+        {name:"Tight option",regionId:tight,removal:{...leaf,path:[pt(1500,1000),pt(1500,3000)]}},
+      ]});
     ctx.report("Technical room fit, plan evidence only",review);
-    ctx.note({publicNote:"Created one synthetic equipment instance and two plan alternatives. This is not a fit approval."});
-    ctx.label("Compare one fixed cabinet across two actual plan regions");
+    ctx.report("Way out per option",review.variants.map((v) => ({option:v.name,status:v.removal?.status,blockedBy:v.removal?.blockedBy})));
+    ctx.note({publicNote:"Created one synthetic cabinet, a pump skid, a back wall with one door and two plan alternatives. This is not a fit approval."});
+    ctx.label("Compare one fixed cabinet and its way out across two actual plan regions");
   },
 });
 ```
@@ -5406,7 +5502,7 @@ export default defineScript({
 
 ## documents.exportModel
 
-Print a review sheet as a vector PDF with documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } }). For one combined PDF in list order use `scope: { sheets: ["M-201", "M-101"] }` with unique saved sheet IDs or numbers. Print up to 32 PDF sheets per run at their own paper sizes. See export-sheet-set-pdf. Format `bcf` writes the questions as a BCF 3.0 file (`questions`: ids or numbers, omitted for every question; see documents.bcfTopics and questions-bcf). Format `metrics-json` writes a metrics package computed on the saved revision (`metrics`: the metric set; see documents.metricsPackage and metrics-package). Also queues a 3D mesh, BIM, or CAD file export (`glb`, `obj`, `stl`, `ifc`, `dwg` binary R2000–R2018, `dxf`, or any add-on export target) for the whole model, a single level, specific elements/parts, a 2D view (`{ view }`), or a sheet (`{ sheet }`). In DWG and DXF a sheet opens as a layout ready to plot, with one viewport to scale per view over full-size views in model space (an `AC1015` DWG and any schedule or diagram are drawn on the sheet at printed size instead); views and sheets keep dimensions that measure, notes that wrap, hatches, dashes, lineweights and a layer per kind of element. For embedded PNGs, JPEGs and placed PDF pages add `zip: true` (R2018 by default). Extract the ZIP together before opening. Crops are visual, not redaction. Workspace-only pictures and external URLs are omitted with a warning. See export-sheet-dwg. An editing preview reports export settings and files are written only after approval and save; export-only scripts export a saved revision directly. A scope the format can't write is named and refused at the preview, before any edit is saved: IFC writes the whole model or chosen slabs and run segments (`scope: { elements: [...] }`, see campus-ifc), not one level. An IFC 4.3 file (`format: "ifc"`) lists each kind of record it left out (views, sheets, types...) with count and reason in `metadata.skipped`. See export-ifc. For a full or selected IFC export, `recordEvidenceIds` lists 1–32 exact native record IDs; `metadata.record_evidence` gives each one's GlobalId in the file (`checked`) or why it has none (`not_checked`, `not_found`, `not_read`, `unsupported`). It does not check the IFC schema, geometry, properties or links. Public records outside the selection are `not_checked`. See ifc-record-evidence. With `include4d: true` a whole-model IFC4X3_ADD2 export also writes the construction stages as a work schedule: one IfcWorkSchedule, an IfcTask per stage (milestones too) with its planned dates, the stage links as IfcRelSequence with their lag in calendar days, and the elements built in each stage through IfcRelAssignsToProcess; `metadata.counts` adds `tasks`, `milestones`, `taskSequences` and `taskAssignments`, and `warnings` names a stage written with no task time. See ifc-work-schedule. A run's PDFs share 2 minutes and 2 GB on the host; past that no file is written, and export_note says why: print fewer sheets in one run, or give the 3D views on them a tighter crop box.
+Print a review sheet as a vector PDF with documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } }). For one combined PDF in list order use `scope: { sheets: ["M-201", "M-101"] }` with unique saved sheet IDs or numbers. Print up to 32 PDF sheets per run at their own paper sizes. See export-sheet-set-pdf. Format `bcf` writes the questions as a BCF 3.0 file (`questions`: ids or numbers, omitted for every question; see documents.bcfTopics and questions-bcf). Format `metrics-json` writes a metrics package computed on the saved revision (`metrics`: the metric set; see documents.metricsPackage and metrics-package). Also queues a 3D mesh, BIM, or CAD file export (`glb`, `obj`, `stl`, `ifc`, `dwg` binary R2000–R2018, `dxf`, or any add-on export target) for the whole model, a single level, specific elements/parts, a 2D view (`{ view }`), or a sheet (`{ sheet }`). In DWG and DXF a sheet opens as a layout ready to plot, with one viewport to scale per view over full-size views in model space (an `AC1015` DWG and any schedule or diagram are drawn on the sheet at printed size instead); views and sheets keep dimensions that measure, notes that wrap, hatches, dashes, lineweights and a layer per kind of element. For embedded PNGs, JPEGs and placed PDF pages add `zip: true` (R2018 by default). Extract the ZIP together before opening. Crops are visual, not redaction. Workspace-only pictures and external URLs are omitted with a warning. See export-sheet-dwg. An editing preview reports export settings and files are written only after approval and save; export-only scripts export a saved revision directly. A scope the format can't write is named and refused at the preview, before any edit is saved: IFC writes the whole model or chosen slabs and run segments (`scope: { elements: [...] }`, see campus-ifc), not one level. An IFC 4.3 file (`format: "ifc"`) lists each kind of record it left out (views, sheets, types...) with count and reason in `metadata.skipped`. See export-ifc. For an IFC handoff of air handlers and diffusers connected to supply ducts, use `format: "ifc", schema: "IFC4"` on a supported whole model. See ifc-interchange-equipment. For a full or selected IFC export, `recordEvidenceIds` lists 1–32 exact native record IDs; `metadata.record_evidence` gives each one's GlobalId in the file (`checked`) or why it has none (`not_checked`, `not_found`, `not_read`, `unsupported`). It does not check the IFC schema, geometry, properties or links. Public records outside the selection are `not_checked`. See ifc-record-evidence. With `include4d: true` a whole-model IFC4X3_ADD2 export also writes the construction stages as a work schedule: one IfcWorkSchedule, an IfcTask per stage (milestones too) with its planned dates, the stage links as IfcRelSequence with their lag in calendar days, and the elements built in each stage through IfcRelAssignsToProcess; `metadata.counts` adds `tasks`, `milestones`, `taskSequences` and `taskAssignments`, and `warnings` names a stage written with no task time. See ifc-work-schedule. A run's PDFs share 2 minutes and 2 GB on the host; past that no file is written, and export_note says why: print fewer sheets in one run, or give the 3D views on them a tighter crop box.
 
 ```ts
 exportModel(ctx: ScriptContext, spec?: ExportModelSpec): ScriptExportRequest
@@ -5414,7 +5510,7 @@ exportModel(ctx: ScriptContext, spec?: ExportModelSpec): ScriptExportRequest
 
 Topics: export, pdf, print pdf, sheet set PDF, combined PDF, multiple sheets, multipage PDF, merge sheets, print set, vector PDF, one PDF, print sheet, sheet pdf, export pdf, export 3d, glb, gltf, obj, stl, ifc, dwg, dxf, DWG sheet, DXF sheet, CAD export, CAD ZIP, paper space, editable dimensions, DWG viewport, DXF layout, sketchup, blender, rhino, cad, mesh, part, download, pdf time limit, export_note, export ifc, ifc 4.3, skipped, left out, bcf, bcf 3.0, questions, metrics-json, metrics package, record evidence, globalid, recordEvidenceIds, ifc-record-evidence, include4d, 4d export, IFC work schedule, IfcTask, ifc-work-schedule, IFC manhole, storm structures, ifc-storm-parts
 
-Search phrases: export a GLB, export equipment by mark, export object by mark, DWG with images, DXF with images, DWG with PDF, DXF with PDF, CAD with attachments, export CAD layers, drawing zip, package a drawing, send a DXF, sheet with pictures, DWG references
+Search phrases: export a GLB, export equipment by mark, export object by mark, DWG with images, DXF with images, DWG with PDF, DXF with PDF, CAD with attachments, export CAD layers, drawing zip, package a drawing, send a DXF, sheet with pictures, DWG references, IFC handoff, save an air handler to IFC
 
 <details><summary>Example script</summary>
 
@@ -6610,6 +6706,158 @@ export default defineScript({
     ctx.report(
       `${audit.counts.tagged} of ${audit.counts.rows} scheduled doors tagged; ${audit.counts.scheduledNotTagged} not found on a placed plan, ${audit.counts.taggedNotScheduled} tag(s) with no row, ${audit.counts.duplicateMarks} duplicate mark(s)`,
       audit,
+    );
+  },
+});
+```
+
+</details>
+
+## documents.proofSet
+
+Print Proof across the set: documents.proofSheet's checks on every sheet, or the sheets named, plus callout_unresolved, which only this set mode adds: a callout whose head prints that the view it points at is on no sheet ("NOT ON A SHEET") or gone ("VIEW REMOVED"), or, with its label hidden, prints "—" for the sheet. A callout in a view on no sheet prints nowhere and is not reported. counts totals each kind over the set; sheets gives each sheet's counts in set order; each finding names its sheet. Use kinds to select details before maxFindings (default 200) limits the list; counts and totalFindings stay complete. labelsOnly runs only the label checks and no callout check. Each sheet is drawn once, so a large set takes a while. Reports only. Needs reads: { all: true }. Read-only.
+
+```ts
+proofSet(ctx: ScriptContext, spec?: { sheets?: readonly string[]; projectName?: string; labelsOnly?: boolean; kinds?: readonly SetProofKind[]; maxFindings?: number }): ProofSetReport
+```
+
+Topics: print proof, set proof, whole set, sheet set, callouts, callout not on a sheet, view removed, unresolved callout, dangling reference, QA before issue, checks
+
+Search phrases: proof every sheet, print proof the whole set, callouts to views not on a sheet, find callouts that say view removed
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Proof the whole set, and its drawing index, before it goes out.
+ * A plan on A-958 has three callouts: one to an enlarged plan placed on A-959, one to a stair plan on no sheet, and
+ * one to a view that was then removed. `documents.proofSet` runs Print Proof on each sheet and reports the two
+ * callouts whose head prints "NOT ON A SHEET" or "VIEW REMOVED" (callout_unresolved).
+ * `documents.indexCheck` then reads the index issued last time against the sheets: A-958 was renamed and revised
+ * since, A-959 was typed as "A959", and A-960 is no longer in the set. It reports and fixes nothing.
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+// Clear of the Showcase building and of the other examples.
+const pt = (x: number, y: number) => ({ x: units.ft(2400 + x), y: units.ft(1600 + y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Proof the set and check its drawing index");
+    ctx.note({ publicNote: "Report callouts that print an unresolved head, and compare the issued drawing index with the sheets and their title blocks." });
+    const level = building.level(ctx, { name: "Set Proof Level", elevation: units.ft(0) });
+    const crop = { from: pt(0, 0), to: pt(60, 30) };
+    const plan = documents.planView(ctx, { level, name: "Sample set proof plan", scale: 96, crop });
+    const enlarged = documents.planView(ctx, { level, name: "Sample enlarged toilets", scale: 48, crop });
+    const stair = documents.planView(ctx, { level, name: "Sample stair plan", scale: 48, crop });
+    const old = documents.planView(ctx, { level, name: "Sample old detail", scale: 48, crop });
+    const callout = (target: string, x: number) => documents.callout(ctx, { view: plan, target, from: pt(x, 5), to: pt(x + 8, 12), head: pt(x, 18) });
+    callout(enlarged, 4);
+    callout(stair, 22);
+    callout(old, 40);
+    // The view goes; its callout stays and prints "VIEW REMOVED".
+    ctx.edit({ type: "delete_view", viewId: old });
+    const planSheet = documents.sheet(ctx, { number: "A-958", name: "FIRST FLOOR PLAN", discipline: "architecture" });
+    documents.setSheet(ctx, planSheet, { revisions: [{ number: "1", date: "2026-11-02", description: "Permit" }, { number: "2", date: "2026-12-14", description: "Bid" }] });
+    documents.place(ctx, planSheet, plan, { x: units.mm(300), y: units.mm(220) });
+    const enlargedSheet = documents.sheet(ctx, { number: "A-959", name: "ENLARGED PLANS", discipline: "architecture" });
+    documents.place(ctx, enlargedSheet, enlarged, { x: units.mm(300), y: units.mm(220) });
+    const sheets = [planSheet, enlargedSheet];
+
+    // Leave `sheets` out to proof every sheet in the model.
+    const proof = documents.proofSet(ctx, { sheets, kinds: ["callout_unresolved"] });
+    // The index as issued at revision 1, before the plan sheet was renamed.
+    const index = documents.indexCheck(ctx, {
+      sheets,
+      entries: [
+        { number: "A-958", title: "GROUND FLOOR PLAN", revision: "1" },
+        { number: "A959", title: "ENLARGED PLANS" },
+        { number: "A-960", title: "STAIR PLANS" },
+      ],
+    });
+    ctx.report(
+      `${proof.counts.callout_unresolved} unresolved callout(s) over ${proof.sheets.length} sheets; index: ${index.counts.title_differs} title, ${index.counts.revision_differs} revision, ${index.counts.number_format} number format, ${index.counts.not_in_set} not in the set, ${index.counts.not_in_index} not in the index`,
+      { proof, index },
+    );
+  },
+});
+```
+
+</details>
+
+## documents.indexCheck
+
+The drawing index against the set. Reads an index, either entries from an issued or received set ({ number, title?, revision? } per line) or a sheet list schedule (schedule, else every sheet list placed on a sheet), and matches each line to a sheet by number. Reports not_in_set (a line no sheet has), not_in_index (a sheet the index leaves out), title_differs and revision_differs (against the sheet's title block: its title in capitals, and its latest revision), and number_format, a note for a number that matches only once case, spaces, dashes, dots and leading zeros are set aside ("A101" for "A-101"). A line with no title or revision is not compared on it. A sheet list prints each sheet's own values, so read from the model only sheets its filters leave out can differ. sheets limits the set compared. Reports only. Needs reads: { all: true }. Read-only.
+
+```ts
+indexCheck(ctx: ScriptContext, spec?: { entries?: readonly SheetIndexEntry[]; schedule?: string | readonly string[]; sheets?: readonly string[] }): IndexCheckReport
+```
+
+Topics: drawing index, sheet index, sheet list, issued set, title block, sheet title, revision, sheet number format, sheet set, QA before issue, checks
+
+Search phrases: does the drawing index match the sheets, check the sheet index against title blocks, sheets missing from the drawing index, index lists a sheet that does not exist
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Proof the whole set, and its drawing index, before it goes out.
+ * A plan on A-958 has three callouts: one to an enlarged plan placed on A-959, one to a stair plan on no sheet, and
+ * one to a view that was then removed. `documents.proofSet` runs Print Proof on each sheet and reports the two
+ * callouts whose head prints "NOT ON A SHEET" or "VIEW REMOVED" (callout_unresolved).
+ * `documents.indexCheck` then reads the index issued last time against the sheets: A-958 was renamed and revised
+ * since, A-959 was typed as "A959", and A-960 is no longer in the set. It reports and fixes nothing.
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+// Clear of the Showcase building and of the other examples.
+const pt = (x: number, y: number) => ({ x: units.ft(2400 + x), y: units.ft(1600 + y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Proof the set and check its drawing index");
+    ctx.note({ publicNote: "Report callouts that print an unresolved head, and compare the issued drawing index with the sheets and their title blocks." });
+    const level = building.level(ctx, { name: "Set Proof Level", elevation: units.ft(0) });
+    const crop = { from: pt(0, 0), to: pt(60, 30) };
+    const plan = documents.planView(ctx, { level, name: "Sample set proof plan", scale: 96, crop });
+    const enlarged = documents.planView(ctx, { level, name: "Sample enlarged toilets", scale: 48, crop });
+    const stair = documents.planView(ctx, { level, name: "Sample stair plan", scale: 48, crop });
+    const old = documents.planView(ctx, { level, name: "Sample old detail", scale: 48, crop });
+    const callout = (target: string, x: number) => documents.callout(ctx, { view: plan, target, from: pt(x, 5), to: pt(x + 8, 12), head: pt(x, 18) });
+    callout(enlarged, 4);
+    callout(stair, 22);
+    callout(old, 40);
+    // The view goes; its callout stays and prints "VIEW REMOVED".
+    ctx.edit({ type: "delete_view", viewId: old });
+    const planSheet = documents.sheet(ctx, { number: "A-958", name: "FIRST FLOOR PLAN", discipline: "architecture" });
+    documents.setSheet(ctx, planSheet, { revisions: [{ number: "1", date: "2026-11-02", description: "Permit" }, { number: "2", date: "2026-12-14", description: "Bid" }] });
+    documents.place(ctx, planSheet, plan, { x: units.mm(300), y: units.mm(220) });
+    const enlargedSheet = documents.sheet(ctx, { number: "A-959", name: "ENLARGED PLANS", discipline: "architecture" });
+    documents.place(ctx, enlargedSheet, enlarged, { x: units.mm(300), y: units.mm(220) });
+    const sheets = [planSheet, enlargedSheet];
+
+    // Leave `sheets` out to proof every sheet in the model.
+    const proof = documents.proofSet(ctx, { sheets, kinds: ["callout_unresolved"] });
+    // The index as issued at revision 1, before the plan sheet was renamed.
+    const index = documents.indexCheck(ctx, {
+      sheets,
+      entries: [
+        { number: "A-958", title: "GROUND FLOOR PLAN", revision: "1" },
+        { number: "A959", title: "ENLARGED PLANS" },
+        { number: "A-960", title: "STAIR PLANS" },
+      ],
+    });
+    ctx.report(
+      `${proof.counts.callout_unresolved} unresolved callout(s) over ${proof.sheets.length} sheets; index: ${index.counts.title_differs} title, ${index.counts.revision_differs} revision, ${index.counts.number_format} number format, ${index.counts.not_in_set} not in the set, ${index.counts.not_in_index} not in the index`,
+      { proof, index },
     );
   },
 });

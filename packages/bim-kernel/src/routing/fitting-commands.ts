@@ -1,3 +1,5 @@
+import { arbitraryPipeHeadings } from "./route-angles";
+import { peerReads } from "../elements/feature";
 import { z } from "zod";
 import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { finish, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
@@ -18,7 +20,7 @@ import { pipeDesignSchema, serviceOf } from "./pipe/design";
 import { jointIssue, pipeFittingLabel, pipeParams } from "./pipe/families";
 import { shortestStraightMm } from "./pipe/geometry";
 import { runInsulationSchema, runSizingCriteriaSchema } from "./run-insulation";
-import { DUCT_MATERIALS, FITTING_SLOTS, type CoefficientTable, type FittingChoice, type FittingSlot, type MepSystem, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize, type SystemDesign } from "./types";
+import { DUCT_MATERIALS, FITTING_SLOTS, ROUTING_PIPE_HEADINGS_FEATURE, type CoefficientTable, type FittingChoice, type FittingSlot, type MepSystem, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize, type SystemDesign } from "./types";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
@@ -320,6 +322,7 @@ function setSystemDesign(model: ModelState, cmd: Extract<FittingCommand, { type:
     }
     table = cmd.coefficientTable;
   }
+  if (cmd.design?.pipe?.planHeadings !== undefined && !peerReads(ROUTING_PIPE_HEADINGS_FEATURE)) refuse("unsupported_geometry", "This model server does not store pipe plan headings yet", [system.id]);
   const { insulation: newInsulation, sizing: newSizing, ...rest } = cmd.design ?? {};
   if (newSizing && system.domain !== "duct") refuse("invalid_value", `${system.name} is ${system.domain}; duct sizing defaults go on duct systems`, [system.id]);
   if (newInsulation && system.domain !== "duct" && system.domain !== "pipe") refuse("invalid_value", `${system.name} is ${system.domain}; insulation defaults go on duct and pipe systems`, [system.id]);
@@ -410,9 +413,11 @@ function jog(ctx: JogContext, seg: RunSegment, s: number, d: RunPoint, style: Of
   if (Math.abs(dot3(dh, u)) > 1e-6) refuse("unsupported_geometry", `An offset moves ${name} sideways, up or down, square to it; this one runs along it`, [seg.id]);
   const level = Math.abs(u.z) < 1e-6;
   const workDeg = workingAngleOf(model);
-  const pure = level ? Math.abs(dh.z) < 1e-6 || Math.hypot(dh.x, dh.y) < 1e-6 : Math.abs(dh.z) < 1e-6 && planOk(dh, workDeg);
-  if (!pure) refuse("unsupported_geometry", level ? `Offset ${name} either sideways or up / down, one at a time` : `A riser offsets level, east-west, north-south or at 45°`, [seg.id]);
   const system = systemOf(working, seg);
+  if (system.design?.pipe?.planHeadings === "any" && !peerReads(ROUTING_PIPE_HEADINGS_FEATURE)) refuse("unsupported_geometry", "This model server does not store pipe plan headings yet", [system.id]);
+  const freeHeading = arbitraryPipeHeadings(seg.domain, system.systemKind, system.design?.pipe?.planHeadings);
+  const pure = level ? Math.abs(dh.z) < 1e-6 || Math.hypot(dh.x, dh.y) < 1e-6 : Math.abs(dh.z) < 1e-6 && (freeHeading || planOk(dh, workDeg));
+  if (!pure) refuse("unsupported_geometry", level ? `Offset ${name} either sideways or up / down, one at a time` : `A riser offsets level, east-west, north-south or at 45°`, [seg.id]);
   const offsetChoice = style === "ogee" ? chooseFitting(system, "offset", seg.domain, [seg.size, seg.size], undefined, undefined) : null;
   const bend = typeof offsetChoice?.fields.params?.bend_angle_deg === "number" ? offsetChoice.fields.params.bend_angle_deg : 45;
   const along = style === "90" ? 0 : style === "45" ? dl : Math.round(ogeeLength(dl, bend) * 1000) / 1000;

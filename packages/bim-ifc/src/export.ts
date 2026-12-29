@@ -18,6 +18,7 @@ import {
   elementsOfKind,
   storedClassification,
   elementValues,
+  isLiveElement,
   tradeSizeEnvelope,
   fieldProviderRegistry,
   hostLineOf,
@@ -133,6 +134,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { activePackSet, withModelInForce } from "@permitzip/bim-kernel/packs";
 import { SYSTEM_SLOPE_BANDS } from "./system-slope-evidence";
+import { SYSTEM_PIPE_PLAN_HEADINGS } from "./system-heading-evidence";
 import { beamDepthIsSquare, beamDepthScale, beamDimensions, beamSectionFromTop, beamSizeComponents, catalogueSectionOf, elementTypeOf, elementTypeValue, hasSectionCatalogue, memberSectionHoleOutline, memberSectionOutline, sectionOutlineBox, sectionProperties } from "@permitzip/bim-kernel/elements";
 import { LEGACY_QUANTITY_KEYS, QUANTITY_BINDINGS, fromSI, isUnitCode, toSI, unitAllowed, type LegacyQuantityKey, type UnitCode } from "@permitzip/bim-units";
 import { exportRecordEvidenceIds, type ExportRecordEvidence, type ExportRecordEvidenceRow } from "@permitzip/bim-kernel/formats";
@@ -1122,7 +1124,9 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   const g = new StepGraph();
   const units = new UnitSet();
   const index = buildClassIndex(registry, model);
-  const elements: BimElement[] = (pass ? [...pass.records] : Object.values(model.elements)).sort(byId);
+  // deriveRuns can update a plain record after its store was indexed. Read the latest
+  // properties directly so the exported fixture units and flow match the derived run.
+  const elements: BimElement[] = (pass ? pass.records : Object.values(model.elements)).filter(isLiveElement).sort(byId);
   // Resolve required dimensions before the per-product writer can downgrade an error to a warning.
   const pileLengths = new Map<string, number>();
   /** Footings trimmed where they butt to others: the outline each is drawn with, in its own frame. */
@@ -3386,6 +3390,10 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     if (typeof sys.classId === "string" && sys.classId !== "") bag.set("MutinyBIM_System", { kind: "text", name: "Class", value: sys.classId });
     if (sys.design?.pipe?.slopes?.length) {
       bag.set("MutinyBIM_System", { kind: "text", name: SYSTEM_SLOPE_BANDS, value: JSON.stringify(sys.design.pipe.slopes) });
+    }
+    const planHeadings = sys.design?.pipe?.planHeadings;
+    if (sys.domain === "pipe" && (planHeadings === "any" || planHeadings === null)) {
+      bag.set("MutinyBIM_System", { kind: "text", name: SYSTEM_PIPE_PLAN_HEADINGS, value: planHeadings === "any" ? "any" : "standard" });
     }
     attachSets(ref, guid, sys.id, bag);
     const runs = runsBySystem.get(sys.id) ?? [];

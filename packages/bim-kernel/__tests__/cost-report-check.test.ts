@@ -1,6 +1,6 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
-import { checkCostReport, costReportDigest, reconcileCostReports, type CostReport, type CostReportLine } from "../src";
+import { checkCostReport, costReportDigest, reconcileCheckedCostReports, reconcileCostReports, type CostReport, type CostReportLine } from "../src";
 
 const usd = (minor: number) => ({ minor, currency: "USD" });
 const scope = { projectId: "sample-warehouse", scopeId: "phase-1", basis: "direct-before-tax", currency: "USD" };
@@ -127,4 +127,74 @@ it("keeps complete subtotal evidence linear even when all 10,000 zero rows match
   expect(result.findings[0]).toMatchObject({ matches: { categoryIndex: 0, exclude: "r0" } });
   expect(result.findings.at(-1)).toMatchObject({ matches: { categoryIndex: 0, exclude: "r9999" } });
   expect(JSON.stringify(result).length).toBeLessThan(3_000_000);
+});
+
+describe("checkReport on a reconciliation (#2302)", () => {
+  const budgetReport: CostReport = { id: "budget", revision: "R2", kind: "approved_budget", scope, lines: [
+    row("Budget!B12", "slab", 7_700_000), row("Budget!B13", "rebar", 1_500_000),
+  ] };
+  // The estimate's slab amount has two digits transposed, and its rebar credit is not marked as one.
+  const estimateReport = estimate([
+    row("BOQ!A12", "slab", 7_262_000, { quantity: 412, unit: "m3", unitRate: usd(18_500) }),
+    row("BOQ!A13", "rebar", 1_650_000), row("BOQ!A14", "rebar", -150_000),
+  ]);
+  const pin = (report: CostReport) => ({ report, digest: costReportDigest(report) });
+  const tolerance = usd(100);
+
+  it("carries each report's arithmetic beside standings that are the same as without it", () => {
+    const misspelled = { roundingTolerance: tolerance, checkReports: true };
+    expect(() => reconcileCheckedCostReports(pin(budgetReport), pin(estimateReport), misspelled)).toThrow(/checkReports.*checkReport/);
+    const plain = reconcileCostReports(pin(budgetReport), pin(estimateReport), { roundingTolerance: tolerance });
+    const checked = reconcileCheckedCostReports(pin(budgetReport), pin(estimateReport), { roundingTolerance: tolerance, checkReport: true });
+    const { reportChecks, ...standings } = checked;
+    expect(standings).toEqual(plain);
+    expect(reportChecks.status).toBe("findings");
+    expect(reportChecks.budget).toEqual(checkCostReport(budgetReport, { roundingTolerance: tolerance }));
+    expect(reportChecks.estimate).toEqual(checkCostReport(estimateReport, { roundingTolerance: tolerance }));
+    expect(reportChecks.estimate.findings.map((f) => [f.kind, f.sourceLine])).toEqual([["amount_mismatch", "BOQ!A12"], ["negative_not_deduction", "BOQ!A14"]]);
+    expect(reportChecks.budget.status).toBe("clean");
+  });
+
+  it("returns the plain reconciliation without the option, and checks each report's printed subtotals with it", () => {
+    expect(reconcileCheckedCostReports(pin(budgetReport), pin(estimateReport), { roundingTolerance: tolerance })).not.toHaveProperty("reportChecks");
+    const { reportChecks } = reconcileCheckedCostReports(pin(budgetReport), pin(estimateReport), { roundingTolerance: tolerance, checkReport: {
+      budgetSubtotals: [{ sourceLine: "Budget!B20", amount: usd(9_200_000) }],
+      estimateSubtotals: [{ category: "03", sourceLine: "BOQ!F20", amount: usd(9_000_000) }],
+    } });
+    expect(reportChecks.budget.subtotals).toEqual([expect.objectContaining({ sourceLine: "Budget!B20", status: "match" })]);
+    expect(reportChecks.estimate.findings.at(-1)).toMatchObject({ kind: "subtotal_mismatch", sourceLine: "BOQ!F20", difference: usd(238_000) });
+    const clean = reconcileCheckedCostReports(pin(budgetReport), pin(estimate(budgetReport.lines)), { roundingTolerance: tolerance, checkReport: true });
+    expect(clean.reportChecks.status).toBe("clean");
+  });
+
+  it("reads a caller's pinned report, digest and subtotal list only once", () => {
+    let reports = 0, pins = 0, lists = 0, amounts = 0;
+    const digest = costReportDigest(estimateReport);
+    const result = reconcileCheckedCostReports(pin(budgetReport), {
+      get report() { return ++reports === 1 ? estimateReport : estimate(budgetReport.lines); },
+      get digest() { return ++pins <= 2 ? digest : costReportDigest(budgetReport); },
+    }, { roundingTolerance: { currency: "USD", get minor() { return ++amounts === 1 ? 100 : 1_000_000; } }, checkReport: {
+      get estimateSubtotals() { return ++lists === 1 ? [{ sourceLine: "BOQ!F20", amount: usd(9_000_000) }] : []; },
+    } });
+    expect(result.reportChecks.estimate.findings.map((f) => f.kind)).toEqual(["amount_mismatch", "negative_not_deduction", "subtotal_mismatch"]);
+    expect(result.estimate.digest).toBe(digest);
+    expect(result.roundingTolerance).toEqual(tolerance);
+    expect([reports, pins, lists, amounts]).toEqual([1, 1, 1, 1]);
+  });
+
+  it("refuses an unclear option, and says which report a check refused", () => {
+    // JavaScript callers can omit the options object entirely.
+    for (const options of [undefined, null]) {
+      expect(() => reconcileCheckedCostReports(pin(budgetReport), pin(estimateReport), options as unknown as Parameters<typeof reconcileCheckedCostReports>[2]))
+        .toThrow(/explicit non-negative tolerance/);
+    }
+    const bad = { roundingTolerance: tolerance, checkReport: "yes" } as unknown as Parameters<typeof reconcileCheckedCostReports>[2];
+    expect(() => reconcileCheckedCostReports(pin(budgetReport), pin(estimateReport), bad)).toThrow(/Give checkReport as true/);
+    expect(() => reconcileCheckedCostReports(pin(budgetReport), pin(estimateReport), { roundingTolerance: tolerance, checkReport: {
+      estimateSubtotals: [{ sourceLine: "BOQ!A13", amount: usd(1) }],
+    } })).toThrow(/^Checking the detailed estimate: BOQ!A13 is cited as a leaf row and as a printed subtotal/);
+    // A report that no longer matches its pin is refused by the reconciliation before any check.
+    expect(() => reconcileCheckedCostReports(pin(budgetReport), { report: estimateReport, digest: costReportDigest(budgetReport) }, { roundingTolerance: tolerance, checkReport: true }))
+      .toThrow(/no longer matches its pinned report/);
+  });
 });

@@ -28,6 +28,8 @@ export const AIR_RUN_DOMAIN = "duct";
 export const RUN_DOMAINS = [AIR_RUN_DOMAIN, "pipe", "conduit", "profile"] as const;
 export type RunDomain = (typeof RUN_DOMAINS)[number];
 export const ROUTING_PROFILE_FEATURE = "routing:profile_paths";
+/** Peers can store a pipe system’s explicit plan-heading policy. */
+export const ROUTING_PIPE_HEADINGS_FEATURE = "routing:pipe_plan_headings";
 
 export const PIPE_MATERIALS = ["copper", "pex", "cpvc", "cast_iron", "pvc", "abs", "steel", "black_steel", "galvanized", "pp_r", "csst", "pe"] as const;
 export type PipeMaterial = (typeof PIPE_MATERIALS)[number];

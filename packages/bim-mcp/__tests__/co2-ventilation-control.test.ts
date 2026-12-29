@@ -282,6 +282,44 @@ describe("CO2 and outdoor airflow control", () => {
     });
   });
 
+  it("refuses conflicting IAQ setpoints for one room and accepts matching ones", () => {
+    const shared = withSecondUnit(model, 550);
+    const co2 = { control: "iaq_co2", setpointPpm: 900 } as const;
+    const both = compile({ units: { [UNIT]: co2, "RTU-G2": co2 } }, shared);
+    expect(Object.keys((both.epJson as Doc)["ZoneControl:ContaminantController"] ?? {})).toHaveLength(2);
+    const conflict = refusal({ units: { [UNIT]: co2, "RTU-G2": { ...co2, setpointPpm: 800 } } }, shared);
+    expect(conflict).toContain("G101 Gym");
+    expect(conflict).toContain("RTU-G1");
+    expect(conflict).toContain("900 ppm");
+    expect(conflict).toContain("RTU-G2");
+    expect(conflict).toContain("800 ppm");
+  });
+
+  it("keeps both kinds of IAQ control in a shared room whichever unit is first", () => {
+    const shared = withSecondUnit(model, 550);
+    const gym = elementsOfKind(shared.elements, "space").find((s) => s.number === "G101");
+    if (!gym) throw new Error("the shared gym isn't there");
+    const contaminant = { name: "Tracer", outdoorPpm: 0, rooms: [{ spaceId: gym.id, generationM3PerS: 1e-8 }] };
+    const co2 = { control: "iaq_co2", setpointPpm: 900 } as const;
+    const other = { control: "iaq_contaminant", contaminantSetpointPpm: 0.15 } as const;
+    for (const units of [{ [UNIT]: co2, "RTU-G2": other }, { [UNIT]: other, "RTU-G2": co2 }]) {
+      const run = compile({ contaminant, units }, shared);
+      expect(validateEpJsonDocument(run.epJson).errors).toEqual([]);
+      const doc = run.epJson as Doc;
+      const controller = Object.values(doc["ZoneControl:ContaminantController"] ?? {}).find((c) => String(c.zone_name).includes("G101"));
+      expect(controller).toMatchObject({ carbon_dioxide_control_availability_schedule_name: "AlwaysOn", generic_contaminant_control_availability_schedule_name: "AlwaysOn" });
+      const value = (key: string) => doc["Schedule:Constant"]?.[String(controller?.[key])]?.hourly_value;
+      expect(value("carbon_dioxide_setpoint_schedule_name")).toBe(900);
+      expect(value("generic_contaminant_setpoint_schedule_name")).toBe(0.15);
+      // Only G1 serves the office. The unused controller there must be disabled.
+      const office = Object.values(doc["ZoneControl:ContaminantController"] ?? {}).find((c) => String(c.zone_name).includes("G102"));
+      const unused = units[UNIT]?.control === "iaq_co2" ? "generic_contaminant" : "carbon_dioxide";
+      expect(doc["Schedule:Constant"]?.[String(office?.[`${unused}_control_availability_schedule_name`])]?.hourly_value).toBe(0);
+      expect(doc["Schedule:Constant"]?.[String(office?.[`${unused}_setpoint_schedule_name`])]).toBeDefined();
+    }
+    expect(refusal({ contaminant, units: { [UNIT]: other, "RTU-G2": { ...other, contaminantSetpointPpm: 0.2 } } }, shared)).toMatch(/G101 Gym.*Tracer/);
+  });
+
   it("counts a room two units supply once, by the supply air each brings", () => {
     // RTU-G1's gym diffusers are 3 × 550 = 1,650 cfm. RTU-G2 brings 550 more: 75% and 25% of the gym's 20 × 10 + 308 = 508 cfm.
     const shared = steady(withSecondUnit(model, 550), 480);

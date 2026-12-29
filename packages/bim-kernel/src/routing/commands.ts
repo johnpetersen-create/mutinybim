@@ -48,7 +48,7 @@ import { pipeBranchForAngle } from "./pipe/families";
 import { branchOrientation, isPitchedOrLevel, isPumpedEndpoint, isPumpedSegment, slopeMeets, turnOrientation } from "./pipe/gravity";
 import { resolveSegmentFlowSign } from "./flow-direction";
 import { shortestStraightMm } from "./pipe/geometry";
-import { FITTING_SLOTS, ROUTING_PROFILE_FEATURE, RUN_DOMAINS, runSizeSchema, type FittingSlot, type MepSystem, type PortRef, type RunDomain, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize } from "./types";
+import { FITTING_SLOTS, ROUTING_PIPE_HEADINGS_FEATURE, ROUTING_PROFILE_FEATURE, RUN_DOMAINS, runSizeSchema, type FittingSlot, type MepSystem, type PortRef, type RunDomain, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize } from "./types";
 import { runInsulationSchema, insulationIssue, type RunInsulation } from "./run-insulation";
 import { branchStation, straightVerticalJoin } from "./route-alignment";
 import { allowsTurnAtStart, heightIfLeftOut, withRouteHeight } from "./route-height";
@@ -110,7 +110,7 @@ export const routingCommandSchemas = [
     elevationMm: z.number().finite().min(-30_000).max(30_000).optional(),
     /** The run's system. Created (with this kind and name) when the model doesn't have it yet. */
     /** `kind`: any registry-shaped system kind; a kind new to the model must be a row of the service registry in force (services/write-gate.ts), so a pack's (`civil.storm`) routes too. */
-    system: z.object({ id: idSchema, kind: systemKindSchema, name: z.string().trim().min(1).max(80).optional() }),
+    system: z.object({ id: idSchema, kind: systemKindSchema, name: z.string().trim().min(1).max(80).optional(), planHeadings: z.literal("any").optional() }),
     /**
      * Plan points in order. The connector at either end supplies its own point when it is a part or a run end.
      * A point with `elevationMm` changes the run's height there (a rise or drop), as `riseStyle` says.
@@ -222,17 +222,21 @@ class RouteBuilder {
     const { system, domain } = this.cmd;
     const rules = systemRules(system.kind);
     if (rules.domain !== domain) refuse("invalid_value", `${rules.label} is carried in ${domainWord(rules.domain)}, not ${domainWord(domain)}`);
+    if (system.planHeadings !== undefined && !peerReads(ROUTING_PIPE_HEADINGS_FEATURE)) refuse("unsupported_geometry", "This model server does not store pipe plan headings yet");
+    if (system.planHeadings && domain !== "pipe") refuse("invalid_value", `Plan headings go on pipe systems; ${rules.label} is ${domainWord(domain)}`);
     const id = asElementId(system.id);
     const existing = this.reader.find(id);
     if (existing) {
       const s = requireKind(existing, "mep_system");
+      if (s.design?.pipe?.planHeadings === "any" && !peerReads(ROUTING_PIPE_HEADINGS_FEATURE)) refuse("unsupported_geometry", "This model server does not store pipe plan headings yet", [s.id]);
+      if (system.planHeadings && s.design?.pipe?.planHeadings !== system.planHeadings) refuse("invalid_value", `${s.name} already exists; change its plan headings in the system's design first`, [id]);
       if (s.systemKind !== system.kind) refuse("invalid_value", `${s.name} is ${systemKindLabel(s).toLowerCase()}, not ${rules.label.toLowerCase()}`, [id]);
       return s;
     }
     const inherited = domain === "duct" ? inheritedDuctDesign(this.model, { systemKind: system.kind }) : {};
     // A new system's first route sets its default insulation; otherwise it starts like its siblings.
     const insulation = this.cmd.insulation === undefined ? inherited.insulation : (this.cmd.insulation ?? undefined);
-    const seeded = { ...(insulation ? { insulation } : {}), ...(inherited.sizing ? { sizing: inherited.sizing } : {}) };
+    const seeded = { ...(insulation ? { insulation } : {}), ...(inherited.sizing ? { sizing: inherited.sizing } : {}), ...(system.planHeadings ? { pipe: { planHeadings: system.planHeadings } } : {}) };
     const created: MepSystem = {
       id,
       kind: "mep_system",
@@ -435,6 +439,17 @@ function turnDepthMm(system: MepSystem, size: RunSize, domain: RouteRun["domain"
 }
 
 /** Nodes of the route in 3D, anchors included, before fittings are chosen. */
+/** A tilted straight reach is already prescribed by two facing, fixed part ports.
+ * Leave level runs, plumb joins and every required approach leg to routeNodes. */
+function fixedPartSlopeReach(start: Anchor, end: Anchor, elevationMm: number, tol: number): boolean {
+  if (start.kind !== "part" || end.kind !== "part" || isVertical(start.outward) || isVertical(end.outward) ||
+      Math.abs(start.position.z - end.position.z) <= tol || Math.abs(start.position.z - elevationMm) > tol) return false;
+  const direction = dir3(sub3(end.position, start.position));
+  // Match the existing part-end alignment gate below; no new tolerance or
+  // connector angle is invented and the normal leg/fitting checks still run.
+  return dot3(direction, start.outward) >= 0.999 && dot3(direction, end.outward) <= -0.999;
+}
+
 function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, source: Map<RunPoint, number>, turnDepth: (a: Anchor) => number, slopeAngles: readonly number[], heightGiven: boolean, graded: boolean): RunPoint[] {
   const { cmd } = b;
   const tol = b.model.settings.connectorToleranceMm;
@@ -647,7 +662,7 @@ function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pip
   }
   if (!plumb && !arbitraryHeading) {
     const planWhy = ductLegPlanIssue(i, v, pipe, pipeAngles, workFrameDeg, units, minStraight, joinedDeg);
-    if (planWhy) return geometry(planWhy);
+    if (planWhy) return geometry(`${planWhy}. For a deliberately skewed pipe system, enable Any plan heading in its system design; fitting turn angles still apply`);
   }
   const length = len3(v);
   if (length < minStraight - 1e-3) {
@@ -733,7 +748,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   // A rise can expand one point into two turns at different XY positions.
   // Keep the source index separate from persisted coordinates, including when a route doubles back.
   const source = new Map<RunPoint, number>();
-  const freeHeading = arbitraryPipeHeadings(cmd.domain, system.systemKind);
+  const freeHeading = arbitraryPipeHeadings(cmd.domain, system.systemKind, system.design?.pipe?.planHeadings);
   const minStraight = model.settings.minStraightMm;
   const pipe = cmd.domain === "pipe";
   const autoPumped =
@@ -758,8 +773,10 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   }
   const graded = gravity || (onRequest && cmd.slopeInPerFt !== undefined);
 
-  // Two fixed ports determine the pitch and bearing of a straight reach.
-  let nodes = freeHeading && start && end && cmd.from?.kind === "part" && cmd.to?.kind === "part" && cmd.points.length === 0
+  // Only a mutually facing tilted reach determines both pitch and bearing.
+  // An arbitrary plan heading alone never waives the normal connector approaches.
+  let nodes = freeHeading && start && end && cmd.points.length === 0 &&
+      fixedPartSlopeReach(start, end, cmd.elevationMm, model.settings.connectorToleranceMm)
     ? [start.position, end.position]
     : routeNodes(b, start, end, source, turnDepth, riseSlopes, given.elevationMm !== undefined, graded);
   const ownAt = (point: RunPoint | undefined) => {

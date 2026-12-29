@@ -847,6 +847,48 @@ describe("analytical-boundaries (permitzip/mutinybim#304)", () => {
       expect(roof.normal[2]).toBeGreaterThan(0);
     });
 
+    describe("a flat office ceiling under a gable", () => {
+      const level = makeLevel("L1", "Ground", 0);
+      const at = (x: number, y: number): Vec2 => ({ x, y });
+      const box = (y: number, width = 6000) => [at(0, y), at(width, y), at(width, y + 4000), at(0, y + 4000)];
+      const height = 2438.4; // 8 ft
+      const office = makeOutlineSpace("office", "1", "Office", level.id, box(0), { ceilingHeightMm: height });
+      const bay = makeOutlineSpace("bay", "2", "Bay", level.id, box(4000));
+      const gable = (y: number) => makeWall("wall-" + y, level.id, level.name, at(0, y), at(6000, y), {
+        height: 8315.2,
+        bodyProfile: [
+          { atMm: 0, baseMm: 0, topMm: 7315.2 }, // 24 ft
+          { atMm: 3000, baseMm: 0, topMm: 8315.2 },
+          { atMm: 6000, baseMm: 0, topMm: 7315.2 },
+        ],
+      });
+      const ceiling: Ceiling = {
+        id: asElementId("ceiling"), kind: "ceiling", version: 1, authoredRev: {},
+        levelId: level.id, outline: box(0), form: "flat", heightMm: height,
+      };
+      const front = gable(0);
+      const window = makeOpening("high", front, "window", 3000, 1000, 1200, { sillMm: 2000 });
+      const room = (space: Space, ...ceilings: Ceiling[]) => extractSpaceAnalyticalBoundaries(
+        makeModel([level, front, gable(4000), gable(8000), window, office, bay, ...ceilings]), space.id)!;
+
+      it("keeps the office under the ceiling and the next bay open to the ridge", () => {
+        const result = room(office, ceiling);
+        expect(result.watertight).toBe(true);
+        expect(result.volumeM3).toBeCloseTo(6 * 4 * height / 1000, 5);
+        expect(Math.max(...result.surfaces.flatMap(s => s.verticesMm.map(p => p[2])))).toBeCloseTo(height);
+        expect(result.surfaces.flatMap(s => s.subSurfaces).find(s => s.elementId === window.id)?.withinHostBounds).toBe(false);
+        expect(room(bay, ceiling).volumeM3).toBeCloseTo(6 * 4 * (7.3152 + 1 / 2), 5);
+      });
+
+      it("does not infer a closed ceiling from a partial panel, opening or exposed area", () => {
+        const open = room(office).volumeM3;
+        expect(open).toBeCloseTo(6 * 4 * (7.3152 + 1 / 2), 5);
+        expect(room(office, { ...ceiling, outline: box(0, 5400) }).volumeM3).toBe(open);
+        expect(room(office, { ...ceiling, holes: [[at(100, 100), at(400, 100), at(400, 400), at(100, 400)]] }).volumeM3).toBe(open);
+        expect(room(office, { ...ceiling, form: "open_to_structure" }).volumeM3).toBe(open);
+      });
+    });
+
     it("builds watertight gable walls and faceted pitched roof from Wall.bodyProfile without a ceiling record", () => {
       const l1 = makeLevel("L1", "Level 1", 0);
       const p0: Vec2 = { x: 0, y: 0 };

@@ -1,7 +1,7 @@
 import { elementsOfKind, type BimElement, type Command, type ElementCompletion, type ElementCompletionContext, type ElementCompletionRow, type ParamValue } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { footingThicknessMm, pileLengthMm, statedFootingThicknessMm } from "./bodies";
-import { FND_HEIGHT_KEY, FND_KEYS, FND_SHAPE_KEY, FND_THICKNESS_KEY, FOUNDATION_TYPE_CLASS, foundationMarkBase, foundationMarkOf, isFoundationType, isUntouchedModelFoundationType, nextFoundationMark, suggestFoundationFamily, type FoundationFamily } from "./foundation-types";
+import { FND_BARS, FND_HEIGHT_KEY, FND_KEYS, FND_SHAPE_KEY, FND_THICKNESS_KEY, FOUNDATION_TYPE_CLASS, foundationFamilyOf, foundationMarkBase, foundationMarkNamespace, foundationMarkOf, isFoundationType, isUntouchedModelFoundationType, nextFoundationMark, suggestFoundationFamily, type FoundationFamily } from "./foundation-types";
 import { footingPlanSize } from "./footing-outline";
 
 /**
@@ -9,8 +9,8 @@ import { footingPlanSize } from "./footing-outline";
  * it exists. Nothing below grade is modeled with "no type": a footing, a pile cap, a pedestal, a pier or a pile that
  * the drawing gives no type takes the type its family and size already have, or a new one in the same edit.
  *
- * Foundations are numbered by size, never one by one: twenty pads 5'-0" x 5'-0" x 2'-0" are all F5.0, whatever mark
- * each was drawn with. A type keeps the mark an engineer gives it. A size or thickness the element carries is the type's, so naming the type changes
+ * Foundations are numbered by design, never one by one: twenty pads 5'-0" x 5'-0" x 2'-0" with the same bars share a mark.
+ * A type keeps the mark an engineer gives it. A size or thickness the element carries is the type's, so naming the type changes
  * nothing about the geometry. Reinforcement is never invented: it stays blank until the engineer types it.
  */
 
@@ -50,15 +50,32 @@ export function foundationShapeOf(els: Elements, el: BimElement): FoundationShap
   return { family, widthMm, depthMm, stateMm, isPile };
 }
 
+const sameMm = (a: number | null, b: number | null): boolean => (a === null || b === null ? a === b : Math.abs(a - b) < 1);
+const stateKey = (shape: FoundationShape): string => (shape.isPile ? FND_KEYS.penetrationMm : shape.family === "pedestal" || shape.family === "pier" ? FND_HEIGHT_KEY : FND_THICKNESS_KEY);
+const REINFORCEMENT_KEYS: readonly string[] = [FND_KEYS.topReinf, FND_KEYS.bottomReinf, FND_KEYS.vertReinf, FND_KEYS.ties, ...Object.values(FND_BARS).flatMap((bars) => Object.values(bars))];
+
+const BAR_SPACINGS: ReadonlySet<string> = new Set(Object.values(FND_BARS).map((bars) => bars.spacing));
+
+/** Keep the bars the instance states so the schedule and future matches read the same design. */
+function barDesign(el: BimElement): Record<string, ParamValue> {
+  const bars: Record<string, ParamValue> = {};
+  if (el.kind !== "component") return bars;
+  for (const key of REINFORCEMENT_KEYS) {
+    const value = el.values?.[key];
+    if (BAR_SPACINGS.has(key)) {
+      if (typeof value === "number" && num(value) !== null) bars[key] = value;
+    } else if (typeof value === "string" && value.trim()) bars[key] = value;
+  }
+  return bars;
+}
+
 /** The values a type states for this shape: exactly what the element draws, so naming the type changes nothing. */
 function typeValues(shape: FoundationShape, mark: string, el: BimElement, els: Elements): Record<string, ParamValue> {
-  const values: Record<string, ParamValue> = { [FND_KEYS.family]: shape.family, [FND_KEYS.mark]: mark, [FND_KEYS.widthMm]: shape.widthMm, [FND_KEYS.source]: "model" };
+  const values: Record<string, ParamValue> = { [FND_KEYS.family]: shape.family, [FND_KEYS.mark]: mark, [FND_KEYS.widthMm]: shape.widthMm, [FND_KEYS.source]: "model", ...barDesign(el) };
   if (shape.depthMm !== null) values[FND_KEYS.depthMm] = shape.depthMm;
   if (shape.stateMm !== null) {
-    if (shape.isPile) {
-      values[FND_KEYS.penetrationMm] = shape.stateMm;
-      values["struct.pile_length_mm"] = shape.stateMm;
-    } else values[shape.family === "pedestal" || shape.family === "pier" ? FND_HEIGHT_KEY : FND_THICKNESS_KEY] = shape.stateMm;
+    values[stateKey(shape)] = shape.stateMm;
+    if (shape.isPile) values["struct.pile_length_mm"] = shape.stateMm;
   }
   if (shape.family === "pier" && !shape.isPile) {
     const round = elementTypeValue(els, el, FND_SHAPE_KEY);
@@ -67,18 +84,43 @@ function typeValues(shape: FoundationShape, mark: string, el: BimElement, els: E
   return values;
 }
 
-/** Reuse only the shape the drawing would create. Two equally sized foundations
- * can have different bars, loads or notes. Those require an explicit type choice. */
+/** A schedule mark selects a named design. A generic instance mark does not.
+ * Without a selection, require the same stated reinforcement, never an extra
+ * layer of bars, notes or loads supplied by an unrelated schedule entry. */
 function matchingType(types: readonly BimElement[], shape: FoundationShape, el: BimElement, elements: Elements): string | null {
+  const roundness = shape.family === "pier" && !shape.isPile ? elementTypeValue(elements, el, FND_SHAPE_KEY) : undefined;
+  const bars = barDesign(el);
+  const hasBars = Object.keys(bars).length !== 0;
+  const selection = foundationMarkOf(el)?.toUpperCase();
+  const namespace = foundationMarkNamespace(shape.family);
+  const named = selection ? types.filter(t => foundationMarkNamespace(foundationFamilyOf(t)) === namespace && foundationMarkOf(t)?.toUpperCase() === selection) : [];
+  const chosen = named.length === 1 ? named[0] : undefined;
   const expected = typeValues(shape, "", el, elements);
-  const keys = Object.keys(expected);
-  for (const t of types) {
-    if (!isFoundationType(t) || !isUntouchedModelFoundationType(t) || !foundationMarkOf(t)) continue;
-    if (t.forKinds && !t.forKinds.includes(el.kind)) continue;
-    if (Object.keys(t.values ?? {}).length !== keys.length) continue;
-    if (keys.every((key) => key === FND_KEYS.mark || own(t, key) === expected[key])) return t.id;
-  }
-  return null;
+  const invalidBars = REINFORCEMENT_KEYS.some(key => {
+    const v = own(el, key);
+    return v != null && !(typeof v === "string" && !v.trim()) && !(key in bars);
+  });
+  const base = foundationMarkBase(shape.family, { widthMm: shape.widthMm, depthMm: shape.depthMm, thicknessMm: shape.stateMm });
+  const fits = types.flatMap((t) => {
+    const mark = foundationMarkOf(t);
+    if (!isFoundationType(t) || !mark || foundationFamilyOf(t) !== shape.family) return [];
+    if (t.forKinds && !t.forKinds.includes(el.kind)) return [];
+    const stated = (key: string): number | null => num(own(t, key));
+    if (!sameMm(stated(FND_KEYS.widthMm), shape.widthMm) || !sameMm(stated(FND_KEYS.depthMm), shape.depthMm) || !sameMm(stated(stateKey(shape)), shape.stateMm)) return [];
+    if (shape.family === "pier" && !shape.isPile && own(t, FND_SHAPE_KEY) !== roundness) return [];
+    // An explicit design must be complete. In particular, a stale literal on
+    // the type would otherwise take precedence over new structured bars.
+    if (invalidBars || (hasBars && REINFORCEMENT_KEYS.some(key => own(t, key) !== bars[key]))) return [];
+    if (t !== chosen) {
+      if (!hasBars && !isUntouchedModelFoundationType(t)) return [];
+      if (t.size || t.classification?.length || Object.keys(t.values ?? {}).some(key => !(key in expected))) return [];
+    }
+    return [{ id: t.id, mark }];
+  });
+  fits.sort((a, b) => Number(b.id === chosen?.id) - Number(a.id === chosen?.id) ||
+    Number(b.mark.toUpperCase() === base) - Number(a.mark.toUpperCase() === base) ||
+    a.mark.length - b.mark.length || a.mark.localeCompare(b.mark, "en", { numeric: true }) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return fits[0]?.id ?? null;
 }
 
 const familyOfPrefix: Readonly<Record<"pad" | "continuous", string>> = { pad: "F", continuous: "CF" };

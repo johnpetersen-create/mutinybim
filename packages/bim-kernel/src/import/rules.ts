@@ -1563,6 +1563,7 @@ function systemOfNeighbours(ctx: ImportRuleContext, p: ImportProduct, domain: Ru
   if (only) {
     const system = systemFor(ctx, only[1], domain);
     if (typeof system !== "string") {
+      if (system.design?.pipe?.planHeadings === "any") return "its system membership is unstated; arbitrary pipe headings need an explicit file system";
       ctx.note(`Runs the file puts in no system came in in "${system.name}", the one system of what they join; check them`);
       return system;
     }
@@ -1599,7 +1600,10 @@ function systemOfName(ctx: ImportRuleContext, name: string, near: ReadonlyMap<st
   const theirs = ctx.group(id)?.name?.trim();
   if (theirs !== name) return `${unsaid}, and what it joins is in ${theirs ? `"${theirs.slice(0, 120)}"` : "a system with no name"}`;
   const system = systemFor(ctx, product, domain);
-  if (typeof system !== "string") ctx.note(`Runs the file names "${system.name}" as the system of, without its kind, came in in the system of that name they join; check them`);
+  if (typeof system !== "string") {
+    if (system.design?.pipe?.planHeadings === "any") return "its system membership is unstated; arbitrary pipe headings need an explicit file system";
+    ctx.note(`Runs the file names "${system.name}" as the system of, without its kind, came in in the system of that name they join; check them`);
+  }
   return system;
 }
 
@@ -1619,6 +1623,10 @@ function systemFor(ctx: ImportRuleContext, p: ImportProduct, domain: RunDomain, 
     const slopes = domain === "pipe" && best.id === group.stated?.systemKind && isGravity(best.id)
       ? pipeDesignSchema.shape.slopes.safeParse(group.stated.pipeSlopeBands)
       : undefined;
+    const policy = group.stated?.pipePlanHeadings;
+    const planHeadings = domain === "pipe" && best.id === group.stated?.systemKind && !group.madeFrom && (policy === "any" || policy === null)
+      ? policy : undefined;
+    const pipeDesign = { ...(slopes?.success && slopes.data ? { slopes: slopes.data } : {}), ...(planHeadings !== undefined ? { planHeadings } : {}) };
     const record: MepSystem = {
       id: ctx.idFor(groupId),
       kind: "mep_system",
@@ -1631,7 +1639,7 @@ function systemFor(ctx: ImportRuleContext, p: ImportProduct, domain: RunDomain, 
       provenance: { ...ctx.provenance(p), ifcGlobalId: groupId },
       ...(stated ? { classId: stated.classId } : {}),
       ...(stated && Object.keys(stated.values).length > 0 ? { values: stated.values } : {}),
-      ...(slopes?.success && slopes.data ? { design: { pipe: { slopes: slopes.data } } } : {}),
+      ...(Object.keys(pipeDesign).length > 0 ? { design: { pipe: pipeDesign } } : {}),
     };
     return record;
   });

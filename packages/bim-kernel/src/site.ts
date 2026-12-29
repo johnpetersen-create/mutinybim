@@ -42,6 +42,10 @@ export const SITE_CRS_FEATURE = "site:crs";
 export const SITE_LINEAR_UNITS = ["m", "ft", "ftUS"] as const;
 export type SiteLinearUnit = (typeof SITE_LINEAR_UNITS)[number];
 
+/** Shared by site edits and reviews of coordinates to be saved on the site. */
+export const MAX_SITE_COORD_MM = 1e11;
+export const SITE_BENCHMARK_LIMIT = 200;
+
 /** A surveyed elevation or horizontal reference benchmark tied to the site datum. */
 export interface SiteBenchmark {
   readonly id: string;

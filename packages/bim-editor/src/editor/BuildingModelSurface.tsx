@@ -210,6 +210,8 @@ import { isElementPinnedInModel, resolve3dPinCommands } from './views-sheets/pin
 import { ANGLE_SNAP_OPTIONS, angleSnapLabel, setAngleSnap, setSnapGridMm, useAngleSnap, useSnapGridMm } from './snap-grid'
 import { getSelectionLocks, setSelectionLocks } from './selection-locks'
 import { readLastOpenItem, readOpenTabs, writeLastOpenItem, writeOpenTabs } from './views-sheets/last-open-view'
+import { matchesGuide } from './proposals/review-guide-context'
+import { ReviewGuideTab, type ReviewGuide } from './proposals/ReviewGuide'
 import type { PublishedModelReview } from './proposals/published-comparison'
 import type { RedlineReviewRequest } from './views-sheets/redline-review'
 import { routeSlope, slopeChoiceOf } from './route-slope'
@@ -354,6 +356,8 @@ interface Props {
   sidebarShortcuts?: { readonly left?: string | null; readonly right?: string | null }
   /** Called after "Open in new window" launches standalone MutinyBIM so an embedded host can suspend its inline copy. */
   onOpenedNewWindow?: () => void
+  /** Withdraw the guide on grant loss, sign-out or a change of acting organization. */
+  reviewGuide?: ReviewGuide | null
   branchReview?: import('./branches/VisualBranchDiff').BranchReview
   /** Host-owned watched publication; cleared immediately on access/context loss. */
   publishedReview?: PublishedModelReview | null
@@ -432,7 +436,7 @@ function ModelToolDock({ store, ...props }: Omit<ComponentProps<typeof ToolDock>
   return <ToolDock {...props} focus={focus} />
 }
 
-export function BuildingModelSurface({ projectId, projectName, projectNumber, userName, userId, initialView, initialSheetNumber, initialHubSection, workspaceActions, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow, onBranchChange, branchReview, compareMergeItems, publishedReview, onClosePublishedReview, onPublishedReviewDetails, publishedReviewDetailsLabel }: Props) {
+export function BuildingModelSurface({ projectId, projectName, projectNumber, userName, userId, initialView, initialSheetNumber, initialHubSection, workspaceActions, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow, onBranchChange, reviewGuide, branchReview, compareMergeItems, publishedReview, onClosePublishedReview, onPublishedReviewDetails, publishedReviewDetailsLabel }: Props) {
   const host = useEditorHost()
   const { openConfig: openModelConfig, getAccessToken } = host.session
   const referencesPort = host.data.references
@@ -4579,7 +4583,17 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         ) : documents}
       </WorkspaceBand>
 
-      <Workspace className="relative flex min-h-0 flex-1">
+      {reviewGuide && !publishedReview && !redlineReview && (
+        <ModelFromStore store={modelStore}>
+          {(shown) => matchesGuide(reviewGuide, userId, pageBranch ?? parseBranchModelId(projectId)?.branchId ?? null, shown,
+            connection === 'live' && !loadError && !problem && save.pending === 0 && shown === sessionRef.current?.confirmedModel()) ?
+            <ReviewGuideTab key={reviewGuide.id} guide={reviewGuide} canLocate={item => {
+              const record = shown?.elements[item.id]
+              return record?.kind === item.kind && !('deleted' in record && record.deleted)
+            }} onLocate={item => openItem(item)} /> : null}
+        </ModelFromStore>
+      )}
+      <Workspace className="relative flex min-h-0 flex-1" data-guide-return="">
         <NewVersionNotice port={host.data.pageBuild} connected={socketLive || status === 'read_only'} sendPaused={() => sessionRef.current?.flushNudge()} waitReason={reloadWait} />
         {studio && <ModelToolDock store={modelStore} libraryOpen={libraryOpen} openLibrary={() => libraryOpen ? setLibraryOpen(false) : browseLibrary('parts')} tabs={ribbonTabs} value={ribbonTab} onValueChange={id => { setLibraryOpen(false); onRibbonTab(id) }} quick={ribbonQuick} />}
         {libraryOpen && (

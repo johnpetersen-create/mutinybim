@@ -97,6 +97,62 @@ describe("mechanical.setSystemDesign insulates the system's ducts (ED-13)", () =
     expect(said).toContain("not insulated");
   });
 
+  it.each([
+    ["exisitng", "keep", /exisitng.*did you mean "existing"/],
+    ["existing", "kepe", /existing.*"apply".*"keep"/],
+  ] as const)("refuses %s = %s instead of stripping insulation from existing ducts", async (key, value, message) => {
+    const wrapped = (await run(await ed13(), wrap("apply"))).model;
+    const script = defineScript({
+      kind: "route",
+      reads: { kinds: ["mep_system", "run_segment", "run_fitting"] },
+      parameters: {},
+      run(ctx) {
+        mechanical.setSystemDesign(ctx, "sa-1", { insulation: null, [key]: value });
+      },
+    });
+    await expect(run(wrapped, script)).rejects.toThrow(message);
+  });
+
+  it("can clear the default and keep the wrap on existing ducts and fittings", async () => {
+    const wrapped = (await run(await ed13(), wrap("apply"))).model;
+    const script = defineScript({
+      kind: "route",
+      reads: { kinds: ["mep_system", "run_segment", "run_fitting"] },
+      parameters: {},
+      run(ctx) {
+        mechanical.setSystemDesign(ctx, "sa-1", { insulation: null, existing: "keep" });
+      },
+    });
+    const { model } = await run(wrapped, script);
+    const system = model.elements["sa-1"];
+    expect(system?.kind === "mep_system" && system.design?.insulation).toBeUndefined();
+    expect(pieces(model, "sa-1")).toEqual(pieces(wrapped, "sa-1"));
+  });
+
+  it.each(["kinds", "all"])("protects existing wrap when a level or zone limits reads.%s", async (reads) => {
+    const wrapped = (await run(await ed13(), wrap())).model;
+    const clear = (existing: "apply" | "keep") => {
+      const script = defineScript({
+        kind: "route",
+        reads: reads === "all" ? { all: true } : { kinds: ["mep_system", "run_segment", "run_fitting"] },
+        parameters: {},
+        run(ctx) {
+          mechanical.setSystemDesign(ctx, "sa-1", { insulation: null, existing });
+        },
+      });
+      // The host sent everything in its loaded area, not necessarily the whole system.
+      const slice = sliceModel(wrapped, script.manifest.reads, [], SERVER_FEATURES, {}, { areaOnly: true });
+      return runScript(script, { slice, values: {}, scriptHash: "sha256:ed-13" });
+    };
+    await expect(clear("apply")).rejects.toThrow(/level or zone.*existing: "keep"/);
+    const output = await clear("keep");
+    const kept = apply(wrapped, output);
+    const system = kept.elements["sa-1"];
+    expect(system?.kind === "mep_system" && system.design?.insulation).toBeUndefined();
+    expect(pieces(kept, "sa-1")).toEqual(pieces(wrapped, "sa-1"));
+    expect(output.report?.find((r) => r.label === "mechanical.setSystemDesign")?.value).toMatch(/without a level or zone/);
+  });
+
   it("running it again changes nothing and is not refused", async () => {
     const once = (await run(await ed13(), wrap())).model;
     const twice = await run(once, wrap());

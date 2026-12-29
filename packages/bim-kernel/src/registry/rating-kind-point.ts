@@ -1,3 +1,6 @@
+import { elementClass } from "../categories/element";
+import { activeCategoryRegistry } from "../categories/registry";
+import { packParameterByKey } from "../fields/pack-parameters";
 import { defineExtensionPoint } from "../packs/contract";
 import { draftElements } from "../store";
 import { activePackSet } from "../packs/scope";
@@ -58,6 +61,24 @@ const tableOf = (set: PackSet): ReadonlyMap<string, RatingKindRow> => new Map(se
 
 export function ratingKindRow(id: string): RatingKindRow | null {
   return activePackSet().memo("kernel.rating_kind#table", tableOf).get(id) ?? null;
+}
+
+/** A rating measured in hours or minutes, as fire resistance is. */
+export function isDurationRating(row: RatingKindRow): boolean {
+  return /^(h|hr|hrs|hours?|min|mins|minutes?)$/i.test(row.unit.trim());
+}
+
+/** Only exclude a class when all listed parameters exclude it. Derived ratings need not list any parameters. */
+export function ratingMayApply(elements: Elements, el: BimElement, row: RatingKindRow): boolean {
+  if (!row.parameterKeys.length) return true;
+  const categories = activeCategoryRegistry();
+  const cls = elementClass(elements, el, categories);
+  if (!cls) return true;
+  const params = packParameterByKey();
+  return row.parameterKeys.some((key) => {
+    const param = params.get(key);
+    return !param || param.classes.some((c) => categories.classes.isA(cls, c));
+  });
 }
 
 /** One element's rating of a kind in the set in force; null when the kind isn't registered or the element isn't rated. */

@@ -6,7 +6,7 @@
  * so the React surface stays a thin shell; created only after the surface's
  * chunk loads (three.js and That Open never reach first load).
  */
-import { gridArcOf, isReadonlyArray, branchApprovalsOf, parseBranchModelId, type BranchApprovals, FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, collectHeightChange, elementEntries, elementsOfKind, hostName, hostTopMm, legalRunAngles, openEndsNear, planOrthogonalLRoute, standsOnRow, standsOnWord, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
+import { gridArcOf, isReadonlyArray, branchApprovalsOf, parseBranchModelId, type BranchApprovals, FLEX_DOMAIN, ROUTING_PLUS_EVERY_RUN_FEATURE, branchClosedMessage, collectHeightChange, elementEntries, elementsOfKind, hostName, hostTopMm, openEndsNear, planOrthogonalLRoute, standsOnRow, standsOnWord, type BranchRef, type LegalRunAngles, type PartHost } from '@permitzip/bim-kernel'
 import type { Actor, BimElement, Command, CommandRequest, Connection, DisplayContext, DuctInsulation, ElementId, FittingChoice, FittingSlot, IntakeChoice, Level, ModelState, ParamDef, ParamValue, PartInstance, PartMount, PartTypeDefinition, PartTypeElement, RouteEndpoint, RouteJoin, RunFitting, RunPoint, RunSegment, RunSize, SelectionScopeKind, SystemKind, Vec2, WorkFrame, ReferenceSnapCandidates } from '@permitzip/bim-kernel'
 import type { DesignLimitSources } from '@permitzip/bim-kernel/policy'
 import type { AskChange, AskPlace } from '@permitzip/bim-sync/meetings'
@@ -27,6 +27,7 @@ import { linkedSnapNear } from './linked-reference/linked-reference-store'
 import { projectFamilyTable, projectPartTypesToSave } from '../contracts/bim/firm-part-versions'
 import { isStarterLevelRace, starterLevelCommand } from './levels/starter-level'
 import { axisBadge, resolveRoutePoint, snapDrag, type AxisLock, type RouteAxis } from './route-axis'
+import { effectiveRouteSystem, routeSystemAngles } from './route-system-angles'
 import { hostForPlacement, placementOnSurface, routeStartOnSurface, type RouteStart } from './surface-point'
 import { toast } from 'sonner'
 import { isStructuralMember, leftBehindNotice, snapMemberMove } from './architecture/member-move'
@@ -4529,12 +4530,8 @@ export class ModelSession {
   }
 
   /** Legal angle constraints for the active route spec, derived from the kernel's fitting families. */
-  private legalAnglesFor(spec: RouteSpec): LegalRunAngles {
-    return legalRunAngles({
-      domain: spec.domain,
-      systemKind: spec.system.kind,
-      size: spec.size,
-    })
+  private legalAnglesFor(spec: RouteSpec, to: RouteTarget | null = null): LegalRunAngles {
+    return routeSystemAngles(this.view, spec, this.serverFeatures(), this.routing?.from?.systemId, to?.systemId)
   }
 
   /** Horizontal outward unit direction of a `run_end` port, or null for vertical / missing ports. */
@@ -4765,9 +4762,7 @@ export class ModelSession {
     }
     const points = [...(from?.endpoint.kind === 'run_branch' ? [from.point] : []), ...effectiveDrawn]
     if (to?.endpoint.kind === 'run_branch') points.push(to.point)
-    const continued = from?.systemId ?? to?.systemId ?? null
-    const continuedSystem = continued ? this.view?.elements[continued] : undefined
-    const system = continuedSystem?.kind === 'mep_system' ? { id: continuedSystem.id, kind: continuedSystem.systemKind } : spec.system
+    const system = effectiveRouteSystem(this.view, spec, from?.systemId, to?.systemId)
     if (!from && !to && points.length < 2) return null
     const turnAtStart = opts?.turnAtStart ?? (from?.endpoint.kind === 'run_end' && everyRun && !verticalZExtension)
     const run = {
@@ -4946,7 +4941,7 @@ export class ModelSession {
           ...(this.workFrame ? { workFrameDeg: this.workFrame.angleDeg } : {}),
           gridMm: this.effectiveSnapMm(),
           minLegMm: this.minStraight(),
-          legal: this.legalAnglesFor(spec),
+          legal: this.legalAnglesFor(spec, target),
         })
         if (lpts && lpts.length >= 2) {
           const midPts = lpts.slice(0, -1)

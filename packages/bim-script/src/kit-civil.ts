@@ -4,6 +4,7 @@ import { type RunResult } from "@permitzip/bim-calc";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { building, equipment, type PlacedPart, type PlanPoint, type WallMountSpec } from "./kit-building";
+import { zoningEnvelope, type CivilZoningEnvelope, type CivilZoningEnvelopeSpec } from "./civil-zoning-envelope";
 import { PLANT_LIST_OPTIONS, type CivilPlantList, type CivilPlantListSpec } from "./civil-plant-list";
 import { SLOPE_TIE_IN_OPTIONS, type CivilSlopeTieIn, type CivilSlopeTieInSpec, type SlopeTieIn } from "./civil-slope-tie-in";
 import { plantingLayout, type CivilPlantingLayout, type CivilPlantingLayoutSpec } from "./civil-planting";
@@ -1873,6 +1874,18 @@ export const civil = {
       ...(options.id !== undefined ? { id: options.id } : {}),
       ...(options.textSize !== undefined ? { textSize: options.textSize } : {}),
     });
+  },
+
+  /**
+   * Zoning envelope: the buildable footprint a parcel's setbacks leave, derived from the parcel outline. Give each
+   * parcel edge a role (front, side or rear, in outline order) and each role a setback with its source, or take the feet
+   * value stored on the parcel. A convex parcel's footprint is exact; a concave one's is flagged approximate. A drawn
+   * setback zone in the parcel is checked against it, so one left behind by a changed lot or setback is caught. A
+   * missing role or setback gives `not_checked` with no footprint; an unverified one gives the footprint, still
+   * `not_checked`. Nothing is assumed. Writes nothing.
+   */
+  zoningEnvelope(ctx: ScriptContext, parcelId: string, spec: CivilZoningEnvelopeSpec): CivilZoningEnvelope {
+    return zoningEnvelope(ctx, parcelId, spec);
   },
 
   /**

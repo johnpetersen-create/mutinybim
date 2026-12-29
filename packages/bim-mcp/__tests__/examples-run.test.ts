@@ -881,6 +881,34 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(result.report?.[0]).toMatchObject({ label: "Cadastral parcel", value: { vertices: 4, perimeterM: 97.536, proposedZone: "parcel-syn-0001" } });
   }, 120_000);
 
+  // #2342: a received control list checked against the saved benchmarks; the new point is staged as a benchmark.
+  it("survey-control finds one match, one 30 mm off, one new point and one in the wrong unit, and adds only the new point", async () => {
+    const result = await run("survey-control");
+    expect(result.report?.[0]).toMatchObject({ label: "Survey control review", value: {
+      counts: { matches: 1, differs: 1, new_point: 1, not_comparable: 1 },
+      points: [
+        { id: "BM-2", status: "matches", benchmarkId: "BM-2" },
+        { id: "BM-3", status: "differs", deltaMm: { horizontal: expect.closeTo(30, 0) } },
+        { id: "CP-10", status: "new_point" },
+        { id: "BM-4", status: "not_comparable", reason: expect.stringContaining("international feet") },
+      ],
+    } });
+    const site = Object.values(result.model.elements).find((el) => el.kind === "site");
+    const benchmarks = (site as { crs?: { benchmarks?: readonly { id: string; description?: string }[] } } | undefined)?.crs?.benchmarks ?? [];
+    expect(benchmarks.map((b) => b.id)).toEqual(["BM-2", "BM-3", "BM-4", "CP-10"]);
+    expect(benchmarks[3]?.description).toBe("From owner-control rev 02, line 4.");
+  }, 120_000);
+
+  it("survey-control on the Showcase reads C-134's list against the saved benchmarks and stages only CP-10", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["survey-control"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(result.steps).toBe(2); // the benchmark edit and the run's public note
+    expect(result.report?.[0]).toMatchObject({ label: "Survey control review", value: { counts: { matches: 1, differs: 1, new_point: 1, not_comparable: 1 }, notInList: ["bm-1"] } });
+    expect(result.model.elements["sheet-c134"]).toMatchObject({ kind: "sheet", number: "C-134" });
+    const site = result.model.elements["site"] as { crs?: { crsCode?: string; gridScaleFactor?: number; benchmarks?: readonly { id: string }[] } } | undefined;
+    expect(site?.crs).toMatchObject({ crsCode: "EPSG:2283", gridScaleFactor: 0.99995 });
+    expect(site?.crs?.benchmarks?.map((b) => b.id)).toEqual(["bm-1", "BM-2", "BM-3", "BM-4", "CP-10"]);
+  }, 120_000);
+
   it("site-yield-study works Parcel B-1's yield from stated controls without an edit, and stops on a missing input", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["site-yield-study"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),
@@ -892,6 +920,18 @@ describe("examples: every showcase script runs through the core tools", () => {
         bindingMessage: "FAR limits this site to 27,300 sf, below the 126,000 sf the height and lot coverage allow.",
       } },
       { label: "Without a coverage limit", value: { state: "not_checked", missing: [expect.stringContaining("controls.maxCoverage")], grossArea: null } },
+    ]);
+  }, 120_000);
+
+  it("zoning-envelope derives Parcel B-1's footprint from its setbacks and catches a stale drawn zone", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["zoning-envelope"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(result.steps).toBe(0);
+    expect(result.report).toMatchObject([
+      { label: "Parcel B-1 envelope", value: {
+        state: "not_checked", geometry: "exact", parcelSf: 42_000, footprintSf: 31_640,
+        drawn: expect.stringContaining("matches the derived footprint"),
+      } },
+      { label: "With a 25 ft front setback", value: { footprintSf: 28_840, drawn: "outside", message: expect.stringContaining("the front setback on edge 0 by 10 ft") } },
     ]);
   }, 120_000);
 
@@ -1430,6 +1470,35 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(q["qto.volume"]).toBeCloseTo(637.77 * 0.0283168466, 2);
   }, 120_000);
 
+  it("wall-cuts recesses a wall for a cabinet and to its end, and is refused over the door and over that recess", async () => {
+    const result = await run("wall-cuts");
+    expect(result.report).toMatchObject([{ label: "Wall recesses", value: {
+      // 20 x 10 ft less a 3 x 7 ft door, 8 in. thick; then less 2 x 2.5 ft x 5 1/2 in.; then less 4 x 7 ft x 2 in.
+      before: { wallCuFt: 119.33 },
+      withCabinet: { wallCuFt: 117.04 },
+      withBoth: { wallCuFt: 112.37 },
+      recesses: [{ id: "cabinet", runsToEnd: false, cut: true }, { id: "shelves", runsToEnd: true, cut: true }],
+      problems: [],
+      refused: [expect.stringMatching(/Recess over-door in Wall .* and door D1 would overlap/), expect.stringMatching(/Recess over-cabinet in Wall .* and recess cabinet would overlap on the same face/)],
+    } }]);
+    expect(ofKind(result.model, "wall")[0]).toMatchObject({ cuts: [{ id: "cabinet" }, { id: "shelves" }] });
+  }, 120_000);
+
+  it("a script that leaves out a saved wall's doors is told what to read, and a recess can be removed", async () => {
+    const source = (reads: string, body: string) => `import { building, defineScript, units } from "@permitzip/bim-script";
+      export default defineScript({ kind: "layout", reads: { kinds: ${reads} }, parameters: {}, run(ctx) { const wall = ctx.model.ofKind("wall")[0]!.id; ${body} } });`;
+    const saved = (await run("wall-cuts")).model;
+    const unread = await runScriptThroughCoreTools(saved, source('["wall"]', "building.wallRecesses(ctx, wall);"), { repoRoot: REPO_ROOT, apply: false });
+    expect(JSON.stringify(unread.preview)).toContain('Include \\"opening\\", \\"element_type\\" in reads.kinds');
+    // Damaged numbers in one don't keep the other from being read.
+    const cut = ofKind(saved, "wall")[0]!;
+    const damaged = { ...saved, elements: { ...saved.elements, [cut.id]: { ...cut, cuts: (field<readonly { id: string }[]>(cut, "cuts") ?? []).map((c) => (c.id === "cabinet" ? { ...c, depthMm: null } : c)) } as unknown as typeof cut } };
+    const readable = await runScriptThroughCoreTools(damaged, source('["wall", "opening", "element_type"]', 'const read = building.wallRecesses(ctx, wall); ctx.report("read", { ids: read.recesses.map((r) => r.id), problems: read.problems });'), { repoRoot: REPO_ROOT, apply: false });
+    expect(readable.preview?.report).toMatchObject([{ value: { ids: ["shelves"], problems: ["Recess cabinet isn't cut, because it can't be read"] } }]);
+    const cleared = await runScriptThroughCoreTools(saved, source('["wall", "opening", "element_type"]', 'building.removeWallRecess(ctx, wall, "cabinet");'), { repoRoot: REPO_ROOT, apply: true });
+    expect(ofKind(cleared.model, "wall")[0]).toMatchObject({ cuts: [{ id: "shelves" }] });
+  }, 120_000);
+
   it("closed-railing-deck runs one closed railing round the deck and one round its light well", async () => {
     const result = await run("closed-railing-deck");
     expect(result.report).toMatchObject([{ label: "Deck railings", value: {
@@ -1620,6 +1689,17 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(audit.duplicateMarks.map((d) => [d.mark, d.elementIds.length])).toEqual([["TA-2", 2]]);
     expect(audit.taggedNotScheduled.map((t) => t.mark)).toEqual(["TA-9"]);
     // Report only: the model gains the sample, nothing more.
+    expect(ofKind(result.model, "drawing_item")).toHaveLength(3);
+  });
+
+  it("set-proof reports the callouts that print an unresolved head and reads the issued index against the sheets", async () => {
+    const result = await run("set-proof");
+    const { proof, index } = result.report?.[0]?.value as { proof: { counts: Record<string, number>; sheets: { sheetNumber: string }[]; findings: { kind: string; message: string }[] }; index: { counts: Record<string, number> } };
+    expect(proof.sheets.map((s) => s.sheetNumber)).toEqual(["A-958", "A-959"]);
+    expect(proof.counts.callout_unresolved).toBe(2);
+    expect(proof.findings.map((f) => f.message.match(/prints "([^"]+)"/)?.[1])).toEqual(["SAMPLE STAIR PLAN (NOT ON A SHEET)", "VIEW REMOVED"]);
+    expect(index.counts).toEqual({ not_in_set: 1, not_in_index: 0, title_differs: 1, revision_differs: 1, number_format: 1 });
+    // Reports only: the model gains the sample, nothing more.
     expect(ofKind(result.model, "drawing_item")).toHaveLength(3);
   });
 
@@ -2572,6 +2652,27 @@ export default defineScript({
         { category: "03 Concrete", sourceLine: "BOQ!F16", status: "material_difference" },
         { category: "05 Metals", sourceLine: "BOQ!F24", status: "material_difference" },
       ],
+    } }]);
+  }, 120_000);
+
+  it("reconcile-check-report carries each report's arithmetic beside the line standings without applying anything", async () => {
+    const result = await run("reconcile-check-report");
+    expect(result.steps).toBe(0);
+    expect(result.model.revision).toBe(0);
+    expect(result.model.elements).toEqual({});
+    expect(result.report).toEqual([{ label: "Reconciled, with each report's arithmetic", value: {
+      overall: "incomplete",
+      lines: [
+        { line: "03 Concrete / credit-rebar", status: "match", findings: [] },
+        { line: "03 Concrete / footings", status: "match", findings: [] },
+        { line: "03 Concrete / formwork", status: "material_difference", findings: ["negative_not_deduction"] },
+        { line: "03 Concrete / slab-on-grade", status: "material_difference", findings: ["amount_mismatch"] },
+        { line: "05 Metals / columns", status: "match", findings: [] },
+        { line: "05 Metals / girders", status: "match", findings: [] },
+        { line: "05 Metals / metals-total", status: "missing_budget", findings: ["possible_subtotal"] },
+      ],
+      arithmetic: { status: "findings", budget: "clean",
+        estimate: { amount_mismatch: 1, unit_missing: 0, negative_not_deduction: 1, possible_subtotal: 1, subtotal_mismatch: 2 } },
     } }]);
   }, 120_000);
 
