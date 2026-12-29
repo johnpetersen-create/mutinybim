@@ -9,7 +9,9 @@
  * Fails before the fix: the rule read the stored export class (the file's PredefinedTypes, such as ROOF) as the class
  * name, so no imported plate matched and each was checked as a service.
  */
-import { landImport, meshFileBodies, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { MeshCache } from "@permitzip/bim-geometry";
+import { landImport, meshFileBodies, setPartMeshProvider, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "../../bim-lint/src";
 import { exportIfc, importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
@@ -54,13 +56,22 @@ function clashes(model: ModelState): string[] {
   return engine.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "coordination" } }).filter((f) => /^clash-|clearance/.test(f.rule)).map((f) => f.rule);
 }
 
-afterEach(() => meshFileBodies.clear());
+afterEach(() => {
+  meshFileBodies.clear();
+  setPartMeshProvider(null);
+});
 
 describe("a slab imported as a generic model is building fabric in clash checks", () => {
-  it("control: the same plates from another class are checked as services and clash", () => {
+  it("control: the same plates from another class are checked as services and clash", async () => {
+    // Before the geometry engine loads, each plate is its file's plan hull, an outline: an overlap is a place to look.
     const got = land(file("IFCMEMBER", ".MULLION."));
     expect(got.parts).toBe(2);
+    expect(clashes(got.model)).toContain("clash-outline");
+    expect(clashes(got.model)).not.toContain("clash-hard");
+    // Read on the engine's pieces, they clash for real.
+    setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
     expect(clashes(got.model)).toContain("clash-hard");
+    expect(clashes(got.model)).not.toContain("clash-outline");
   });
 
   it("plates from IfcSlab, resting in a wall and touching each other, start no clash", () => {
