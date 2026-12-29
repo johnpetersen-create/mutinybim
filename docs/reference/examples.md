@@ -52835,14 +52835,16 @@ Run it: `npm run example -- ifc-member-clash --showcase`, or paste it to an assi
  * the clash check. Such a member comes in as a generic part of its exact
  * shape, with the file's class (IfcMember) kept on its type. The check reads
  * that class: the part is an obstacle, as a wall or a slab is, and nobody has
- * to class it first.
+ * to class it first. A duct or pipe through it is reported whether it is drawn
+ * in this model or in a linked one.
  *
  * On Showcase sheet S-604, rafter RA-1 is let into the two side walls, and
  * supply duct SA-HIGH runs through it. The walls are clear and the duct is a
  * hard clash. The script lists what is reported on the rafter.
  *
- * Not reported: two members, or a member and a wall, that truly overlap. A
- * part has no axis or ends to tell a joint from a mistake. To have a member
+ * Not reported: a member that truly overlaps another member, a wall, a beam or
+ * a column, or that runs out through a roof or an exterior wall. A part has no
+ * axis or ends to tell a joint from a mistake, and rafter tails run out by design. To have a member
  * drawn and listed under Structure, class it with `equipment.setClass`
  * (example structural-frame-parts).
  *
