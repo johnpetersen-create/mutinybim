@@ -19,7 +19,7 @@ import { savedDeckStatus } from "./cfs-deck-parts";
 import { studTrackMisfit, type CfsShape } from "./cfs-section";
 import { holeLimit } from "./cfs-strength";
 import { cautionFinding } from "./cfs-check";
-import { cfsCodes, editionMarks, type CfsEditions } from "./cfs-edition";
+import { cfsCodes, editionMarks, framingEdition, type CfsEditions } from "./cfs-edition";
 
 /**
  * A steel floor or roof framing set read against its model. The outline,
@@ -83,7 +83,7 @@ function designOf(el: BimElement, laid: Laid, settings: CfsDeckSettings, codeRea
   const marks = editionMarks(editions).join();
   const hit = designs.get(el);
   if (hit && hit.signature === laid.signature && hit.codeReason === codeReason && hit.marks === marks) return hit.design;
-  const design = designCfsDeck(settings, laid.members, laid.area, codeReason);
+  const design = designCfsDeck(settings, laid.members, laid.area, codeReason, framingEdition(editions));
   designs.set(el, { signature: laid.signature, codeReason, marks, design });
   return design;
 }

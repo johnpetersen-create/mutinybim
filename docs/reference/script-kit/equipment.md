@@ -11,11 +11,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`equipment.reviewSubsystemAssembly`](#equipmentreviewsubsystemassembly): Review named service boundaries between separately defined native subsystem groups.
 - [`equipment.reviewSubsystem`](#equipmentreviewsubsystem): Reviews exact type, zone, mount, world connector pose and opening profile.
 - [`equipment.place`](#equipmentplace): Set the primary material at placement with `values: { "material.id": "architecture.vitreous_china" }` alongside declared instance parameters.
+- [`equipment.castIn`](#equipmentcastin): Says which one element parts are cast into: a reinforcing cage in its pier, an embedded plate in its wall.
 - [`equipment.hostOnWall`](#equipmenthostonwall): Re-hosts existing placed parts flush onto a wall finish face (`wall_face` host), moving and orienting each part onto the finish face (`"nearest"` snaps each part to its closest wall) so wall-anchored symbols clear the wall thickness and follow future wall edits.
 - [`equipment.hostOnLinkedWall`](#equipmenthostonlinkedwall): Snap existing parts to the nearest wall face in a specific linked IFC instance.
 - [`equipment.changeType`](#equipmentchangetype): Points placed equipment at another type.
 - [`equipment.setHost`](#equipmentsethost): Stands placed parts on a slab or roof (`onSlab`), or takes them off it (`null`), with an optional curb or stand height (`curb`; `null` removes it, absent keeps it).
 - [`equipment.setClass`](#equipmentsetclass): Gives placed parts a class, or clears it with `classId: null` (`set_element_class`): the `parts` named, and every part placed so far of a part `type`.
+- [`equipment.setDiscipline`](#equipmentsetdiscipline): Says which trade placed parts belong to (`set_part_discipline`), so a view of that trade prints them in full and others print them grey: a booster made as mechanical equipment, on its plumbing sheet.
 - [`equipment.changeLevel`](#equipmentchangelevel): Moves placed parts (equipment, fans, heat pumps, terminals, fixtures, devices) to another level in one edit (`set_part_level`).
 - [`equipment.controlZone`](#equipmentcontrolzone): Binds switches (single-pole, 3-way/4-way travelers), scene keypads, 0-10V dimmers, occupancy or daylight sensors to the lighting fixtures or controlled receptacles they govern under one lowercase switch-leg letter (`"a"`, `"b"`), control wiring protocol (`"line_voltage"`, `"0-10v"`, `"dali"`, `"low_voltage"`, `"wireless"`), and optional emergency lighting mode (`"none"`, `"unswitched"`, `"switched"` UL 924).
 
@@ -488,6 +490,76 @@ export default defineScript({
 
 </details>
 
+## equipment.castIn
+
+Says which one element parts are cast into: a reinforcing cage in its pier, an embedded plate in its wall. Clash checks leave out the overlap with that element only, and only while the part stands inside its solid. A part that comes out by more than the clash tolerance is a `cast-in-host` error that says how far, one wholly outside says so, and clashes with anything else stay. Nothing moves: a cage doesn't follow its pier. A part with service connectors is refused. Null takes the statement off. Reinforcing set by the Concrete add-on (`rc.rebar_set`) already names its host. See example cast-in-cage.
+
+```ts
+castIn(ctx: ScriptContext, partIds: string | readonly string[], host: string | null): void
+```
+
+Topics: cast in, castIn, set_cast_in, embedded, embedded reinforcement, rebar cage, rebar clash, reinforcing in concrete, cage in pier, embed plate, cast-in-host, intended overlap
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A reinforcing cage cast into its pier.
+ *
+ * The bars overlap the concrete by design, and a clash check can't know that
+ * until the cage names its pier: `equipment.castIn`. Then the check leaves out
+ * that one overlap, as far as the cage stays inside. Here the first cage fits
+ * its pier. The second is 9 in. too long and is still reported, with how far
+ * it comes out. A sleeve through the first pier still hits its cage.
+ *
+ * Run it: `npm run example -- cast-in-cage`.
+ */
+import { building, checks, defineScript, equipment, parts, routes, units } from "@permitzip/bim-script";
+
+const { ft, in: inch } = units;
+/** Far from anything else in the model. */
+const at = (xFt: number, yFt: number) => ({ x: ft(3600 + xFt), y: ft(1600 + yFt) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  notes: { publicNote: "Name the pier a reinforcing cage is cast into, and see what the clash check still reports." },
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    const pier = parts.part("Concrete pier", { type: "24 x 24 x 48", category: "generic" });
+    pier.box({ length: inch(24), width: inch(24), height: inch(48) });
+    const pierType = pier.build();
+    const cageOf = (barLengthIn: number) => {
+      const cage = parts.part("Column cage", { type: `18 x 18 x ${barLengthIn}`, category: "generic" });
+      for (const x of [-8.5, 8.5]) for (const y of [-8.5, 8.5]) cage.cylinder({ diameter: inch(1), length: inch(barLengthIn) }, { x: inch(x), y: inch(y) });
+      return cage.build();
+    };
+
+    const place = (n: number, barLengthIn: number) => {
+      const pierId = equipment.place(ctx, { level, type: ctx.id("pier"), definition: pierType, at: at(n * 8, 0), mark: `P-${n + 1}` }).id;
+      const cageId = equipment.place(ctx, { level, type: ctx.id(`cage-${barLengthIn}`), definition: cageOf(barLengthIn), at: at(n * 8, 0), height: inch(3), mark: `CAGE-${n + 1}` }).id;
+      return { pierId, cageId };
+    };
+    const fits = place(0, 42);
+    const long = place(1, 54);
+    routes.along(ctx, { id: "cast-in-pipe", level, domain: "pipe", size: routes.pipe(inch(2), "copper"), height: inch(24), system: { id: "cast-in-water", kind: "domestic_cold_water", name: "Cold water (cast-in demo)" }, points: [at(-4, 8.5 / 12), at(4, 8.5 / 12)] });
+
+    const ids = [fits.pierId, fits.cageId, long.pierId, long.cageId];
+    const check = () => checks.clashReport(ctx, { ids, involving: true, types: ["hard"], detail: "full" }).findings?.map((f) => f.message);
+    ctx.report("Before", check());
+    equipment.castIn(ctx, fits.cageId, fits.pierId);
+    equipment.castIn(ctx, long.cageId, long.pierId);
+    ctx.report("After the cages name their piers", check());
+    ctx.label("Two piers with their cages cast in");
+  },
+});
+```
+
+</details>
+
 ## equipment.hostOnWall
 
 Re-hosts existing placed parts flush onto a wall finish face (`wall_face` host), moving and orienting each part onto the finish face (`"nearest"` snaps each part to its closest wall) so wall-anchored symbols clear the wall thickness and follow future wall edits. A flush back box needs a wall_face type with positive length type parameters wall_recess_width, wall_recess_height and wall_recess_depth. Optional signed length wall_recess_offset shifts the recess centre vertically from the insertion point (default 0, positive up). The pocket must fit on one face, below a sloped or stepped wall top and clear of openings. A box set more than 1/16 in. in from the face is a hard clash that says how far it stands past its pocket, unless it still fits between the wall's studs. Host it again to seat it on the face. See example wall-recess.
@@ -801,6 +873,71 @@ export default defineScript({
       clear: [...frame, high, low].map(name).filter((m) => !asStructure.some((c) => c.between.includes(m))).sort(),
     });
     ctx.label(`Frame of ${frame.length} parts classed as structure: ${asGeneric.length} hard clashes before, ${asStructure.length} after`);
+  },
+});
+```
+
+</details>
+
+## equipment.setDiscipline
+
+Says which trade placed parts belong to (`set_part_discipline`), so a view of that trade prints them in full and others print them grey: a booster made as mechanical equipment, on its plumbing sheet. Each part keeps its id, place, values and connections, and its type and every other part of that category stay as they are. `null` goes back to the category's own discipline. Refused: a discipline the model doesn't know, one that what the part connects to rules out, or no change. To change one view and leave the part alone, use `documents.setView(ctx, view, { categoryOverrides: { "mep.pipe_accessory": { halftone: false } } })`.
+
+```ts
+setDiscipline(ctx: ScriptContext, spec: { parts: string | PlacedPart | readonly (string | PlacedPart)[]; discipline: string | null }): readonly string[]
+```
+
+Topics: discipline, trade, halftone, grey, gray, reference tone, wrong discipline, classification, booster pump, plumbing plan, set_part_discipline
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- water-service-and-return
+ * A 4 in. cold water service through a backflow preventer, and a hot water return with its balancing valve,
+ * drawn first as part of the supply and then put on a system of its own. The plan prints CW, HW and HWR.
+ */
+import { building, defineScript, documents, drafting, equipment, plumbing, routes, units } from "@permitzip/bim-script";
+
+const { ft, mm } = units;
+const inch = units.in;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "P-947", maxLength: 20 } },
+  run(ctx, params) {
+    ctx.note({ publicNote: "Draw a 4 in. water service with an RPZ, a hot water main and its return, and print them on a sheet." });
+    const level = building.level(ctx, { name: "Water service study", elevation: ft(420), buildingStory: false });
+    const p = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+    // The 4 in. assembly goes on a 4 in. pipe. A 2 in. one is refused there, never put in at another size.
+    const cold = { id: "study-cw", kind: "domestic_cold_water", name: "Cold water (study)" } as const;
+    const service = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(inch(4), "copper"), system: cold, height: ft(3), points: [p(0, 0), p(40, 0)] });
+    const rpz = plumbing.placeAccessory(ctx, { segment: service.segment(1), kind: "rpz", at: ft(12), mark: "BFP-S1" });
+
+    // A booster made as mechanical equipment is grey on a plumbing plan until it is told which trade it belongs to.
+    const booster = equipment.place(ctx, { level, type: "builtin:plumbing-booster-pump@1", at: p(32, 14), mark: "BP-S1", discipline: "mechanical" });
+    equipment.setDiscipline(ctx, { parts: booster, discipline: "plumbing" });
+
+    const hot = { id: "study-hw", kind: "domestic_hot_water", name: "Hot water (study)" } as const;
+    const main = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(inch(1.5), "copper"), system: hot, height: ft(9), points: [p(0, 4), p(40, 4)] });
+    // Drawn on the supply's own system, this would print HW from end to end.
+    const back = routes.branch(ctx, { trunk: main.segment(1), level, domain: "pipe", size: routes.pipe(inch(0.75), "copper"), system: hot, height: ft(9), points: [p(26, 4), p(26, 9), p(0, 9)] });
+    const own = routes.setBranchSystem(ctx, { takeoff: back, system: { id: "study-hwr", kind: "domestic_hot_water_return", name: "Hot water return (study)" } });
+    const valve = plumbing.placeAccessory(ctx, { segment: back.segment(2), kind: "balancing_valve", at: ft(20) });
+
+    const plan = documents.planView(ctx, { level, name: "Water service study", scale: 48, discipline: "plumbing" });
+    documents.setCrop(ctx, plan, { from: p(-4, -6), to: p(44, 20) });
+    // The first CW code moves 6 mm along its pipe, on this plan only. documents.resetRunLabel puts it back.
+    documents.moveRunLabel(ctx, { view: plan, run: service.segment(1), code: mm(6), which: 1 });
+    drafting.note(ctx, { view: plan, at: p(1, 17), text: "RPZ: SET THE RELIEF OPENING OVER A DRAIN", width: mm(70) });
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "WATER SERVICE STUDY" });
+    documents.place(ctx, sheet, plan, { x: mm(220), y: mm(170) });
+
+    ctx.report("Water service", { rpz: rpz.partTypeId, valve: valve.family, returnPieces: own.elementIds.length, plan });
+    ctx.label("4 in. water service and hot water return");
   },
 });
 ```

@@ -615,6 +615,12 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
       expect(Math.min(wall.start.x, wall.end.x) - wall.thickness / 2).toBeGreaterThan(extents.max.x + searchRadiusMm);
       offCampus.push(wall.id);
     }
+    // A-1173's wall stands north of A-1171's, in the same group; only its Level 1 wall is in range.
+    const mountedCopy = showcase.elements["a1173-w-1k-north"];
+    if (mountedCopy?.kind !== "wall" || mountedCopy.groupId !== "group-a1170-wall-copy") throw new Error("Missing A-1173 source wall");
+    expect(levelOf(showcase.elements, mountedCopy)?.id).toBe("L1");
+    expect(Math.min(mountedCopy.start.x, mountedCopy.end.x) - mountedCopy.thickness / 2).toBeGreaterThan(extents.max.x + searchRadiusMm);
+    offCampus.push(mountedCopy.id);
     // The G-035 door-tag study stands 1,020 m north of the origin.
     // G-443's walk game and G-448's chase are each played in a shell north of the plan, and G-447's powered room and G-460’s door frame and G-461’s three walk study walls stand further north.
     // A-1260's walls read from a vector PDF stand at (-240 m, 600 m), north and west of the plan.
@@ -698,6 +704,11 @@ describe("@permitzip/bim-cad: DWG/DXF export, 3D plane CAD/PDF linking, and alig
     if (girtWall?.kind !== "wall") throw new Error("Missing S-602 wall W-1");
     expect(Math.min(girtWall.start.x, girtWall.end.x) - girtWall.thickness / 2).toBeGreaterThan(extents.max.x + searchRadiusMm);
     offCampus.push(girtWall.id);
+    // The roof overflow example on P-147 stands on a separate parapet east of the survey.
+    const parapet = showcase.elements["p147-parapet-1"];
+    if (parapet?.kind !== "wall" || parapet.groupId !== "group-p147") throw new Error("Missing P-147 parapet");
+    expect(Math.min(parapet.start.x, parapet.end.x) - parapet.thickness / 2).toBeGreaterThan(extents.max.x + searchRadiusMm);
+    offCampus.push(parapet.id);
     const wallIds = Object.values(showcase.elements)
       .filter((el) => el.kind === "wall" && !("deleted" in el && el.deleted))
       .map((el) => asElementId(el.id));

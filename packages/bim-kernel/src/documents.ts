@@ -324,6 +324,9 @@ export const VIEW_TYPE_MARK_FALLBACK_FEATURE = "views:type_mark_fallback";
 /** Peers that store and draw what runs on past a section's cut inside the bodies it cuts (`ViewProps.embeddedBeyond`). */
 export const VIEW_EMBEDDED_BEYOND_FEATURE = "views:embedded_beyond";
 
+/** Peers that store and draw a run's own labels where a person moved them in one view (`ViewProps.runLabelMoves`). */
+export const VIEW_RUN_LABEL_MOVES_FEATURE = "views:run_label_moves";
+
 /** Peers whose plans store and draw furniture and casework footprints (`ViewProps.componentFootprints`, an add-on's record). */
 export const VIEW_COMPONENT_FOOTPRINTS_FEATURE = "views:component_footprints";
 
@@ -409,6 +412,18 @@ export interface ViewTemplateElement extends ModelElementBase {
   readonly deleted?: boolean;
 }
 
+/** One run's labels moved in one view, paper mm. Each follows its run when the run, scale or crop changes. */
+export interface RunLabelMove {
+  /**
+   * The system code printed in the line ("CW"), along the line toward the run's end. By its place counted from the
+   * run's start ("0" is the first), or "all". It stays in the line, so it goes no further than the end of the
+   * straight piece it is in.
+   */
+  readonly code?: Readonly<Record<string, number>>;
+  /** The size label, right and up on the page from the middle of the run's side where it prints first. */
+  readonly size?: Vec2;
+}
+
 /** Resolved effective view properties after overlaying any bound `view_template`. */
 export interface ResolvedViewProps {
   readonly props: ViewProps;
@@ -436,6 +451,7 @@ const KERNEL_VIEW_KEYS = [
   "hiddenCategories",
   "hiddenElementIds",
   "halftoneElementIds",
+  "hatchedElementIds",
   "detailSource",
   "showClearanceOutlines",
   "showClearanceLabels",
@@ -455,6 +471,7 @@ const KERNEL_VIEW_KEYS = [
   "stackedRunCallout",
   "showReferenceDisciplines",
   "gridHeadOffsetsMm",
+  "runLabelMoves",
   "symbolScale",
   "visualStyle",
   "showHiddenLines",
@@ -723,6 +740,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly hiddenElementIds?: readonly string[];
   /** Individual element ids drawn halftone (greyed) in this view only, whatever their category or discipline says; a hidden one stays hidden. Stored only when peers advertise `views:halftone_elements`. */
   readonly halftoneElementIds?: readonly string[];
+  /** Individual element ids whose seen faces this view hatches (diagonal lines, as drafting regions draw them) in 3D views, sections and elevations, so they read in black and white print; a hidden one stays hidden. Stored only when peers advertise `views:hatched_elements`. */
+  readonly hatchedElementIds?: readonly string[];
   /** Detail views: the library item and revision this drawing was placed from (`annotation/detail-source`). */
   readonly detailSource?: DetailSource;
   /** Plans and sections: show part clearance outlines. Off also hides their labels. Clearance checks are independent. Absent: on. */
@@ -770,6 +789,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly showReferenceDisciplines?: readonly string[];
   /** Per-plan paper offsets keyed by grid ID. Positive is right looking from start to end. */
   readonly gridHeadOffsetsMm?: Readonly<Record<string, number>>;
+  /** Plans: where a run's own labels print in this view when not where the drawing puts them, by run ID. The run stays put. */
+  readonly runLabelMoves?: Readonly<Record<string, RunLabelMove>>;
   /** Plans: multiplier for annotative paper-space symbols and `minPaperMm` floors in this view (0.5–3.0). Absent: 1. */
   readonly symbolScale?: number;
   /** Absent: hidden line. */
@@ -924,6 +945,8 @@ export const VIEW_HIDDEN_ELEMENTS_FEATURE = "views:hidden_elements";
 export const MAX_VIEW_HIDDEN_ELEMENTS = 5000;
 /** Peers that store per-view halftone element lists (`ViewProps.halftoneElementIds`). */
 export const VIEW_HALFTONE_ELEMENTS_FEATURE = "views:halftone_elements";
+/** Peers that store per-view hatched element lists (`ViewProps.hatchedElementIds`). */
+export const VIEW_HATCHED_ELEMENTS_FEATURE = "views:hatched_elements";
 
 /** A callout: a box or custom closed polygon around part of a plan, bound to the view that shows it enlarged; its head reads that view's number and sheet, live. */
 export interface CalloutSpec {

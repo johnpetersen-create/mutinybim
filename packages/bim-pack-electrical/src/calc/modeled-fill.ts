@@ -110,7 +110,7 @@ export function conduitFillReader(model: Pick<ModelState, "elements">) {
     const { conduitType, tradeSizeMm } = segment.size;
     if (conduitProduct(conduitType)?.isCable) return unknown("Cable assemblies require their own dimensions and rules.");
     if (conduitType === "pvc") return unknown("The modeled PVC segment has no recorded schedule (40 or 80).");
-    if (conduitType !== "emt") return unknown(`No installed Table 4 data for ${conduitType.toUpperCase()}.`);
+    if (conduitType !== "emt" && conduitType !== "fmc") return unknown(`No installed Table 4 data for ${conduitType.toUpperCase()}.`);
     const trade = conduitTradeSize(tradeSizeMm);
     if (!trade) return unknown("Unlisted trade size.");
     if (!links.length) return unknown("No circuits or feeders assigned to this segment.");

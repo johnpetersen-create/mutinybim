@@ -26,7 +26,33 @@ Create a local JSON request with the audience (`owner` or `submission`), a nonem
 }
 ```
 
-Replace the example digest before running.
+Replace the example digest before running. Compute the SHA-256 of your local file first (nothing is uploaded or shared):
+
+- **macOS:**
+
+  ```sh
+  shasum -a 256 synthetic-drawing.pdf
+  ```
+
+- **Linux:**
+
+  ```sh
+  sha256sum synthetic-drawing.pdf
+  ```
+
+Both commands print a 64-character lowercase hexadecimal digest followed by spaces and the filename. This example uses a synthetic PDF. Use the result for your own file.
+
+```text
+8e99cb4a36f85aa6b2658d7899038379e49f2b743c59f896250a2f95992efd1f  synthetic-drawing.pdf
+```
+
+Copy **only the 64-character hex digest** (omit the spaces and filename) and paste it immediately after `sha256:` in the matching file entry in `request.json`. The updated field looks like this.
+
+```text
+"sha256": "sha256:8e99cb4a36f85aa6b2658d7899038379e49f2b743c59f896250a2f95992efd1f"
+```
+
+Then run the local preflight check (and, once reviewed, optional local staging):
 
 ```sh
 mutiny audience-preflight request.json

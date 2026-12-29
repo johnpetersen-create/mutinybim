@@ -60,7 +60,8 @@ export function cleanOutline(outline: readonly Vec2[]): Vec2[] {
   return out;
 }
 
-function segmentsCross(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
+/** Strict crossing for segments with overlapping bounds. Endpoint contact and collinear overlap are excluded. */
+export function segmentsProperlyCross(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
   const o = (p: Vec2, q: Vec2, r: Vec2): number => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x));
   return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;
 }
@@ -79,7 +80,7 @@ function selfIntersectsDirectly(outline: readonly Vec2[]): boolean {
       // Rounding can flip orientation signs for nearly collinear edges with disjoint bounds.
       if (Math.min(c.x, d.x) > maxX || Math.max(c.x, d.x) < minX) continue;
       if (Math.min(c.y, d.y) > maxY || Math.max(c.y, d.y) < minY) continue;
-      if (segmentsCross(a, b, c, d)) return true;
+      if (segmentsProperlyCross(a, b, c, d)) return true;
     }
   }
   return false;
@@ -105,7 +106,7 @@ export function selfIntersects(outline: readonly Vec2[]): boolean {
       if (second.minY > first.maxY || first.minY > second.maxY) continue;
       const separation = Math.abs(first.index - second.index);
       if (separation === 1 || separation === n - 1) continue;
-      if (segmentsCross(first.a, first.b, second.a, second.b)) return true;
+      if (segmentsProperlyCross(first.a, first.b, second.a, second.b)) return true;
     }
   }
   return false;

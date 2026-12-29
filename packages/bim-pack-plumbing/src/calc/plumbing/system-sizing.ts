@@ -1,4 +1,5 @@
-import { accumulateBelow, connectionSizeIn, elementsOfKind, levelElevationOf, inPerFtLabel, isVerticalLeg, loadAnchorOf, loadPointQuantities, loadTemplateNames, leastSlopeFor, mergePipeDesign, nominalInOf, outfallOf, PIPE_DESIGN_DEFAULTS, serviceOf, slopeColumn, slopeInPerFt, slopeMeets, specOfSize, typicalEdgeFactor, type ElementId, type MepSystem, type ModelState, type PartInstance, type RunSegment, type SystemKind } from "@permitzip/bim-kernel";
+import { pipeRootElevationMm, pipeStationMm } from "../../routing/pipe/pressure-path";
+import { segmentAxis, accumulateBelow, connectionSizeIn, elementsOfKind, levelElevationOf, inPerFtLabel, isVerticalLeg, loadAnchorOf, loadPointQuantities, loadTemplateNames, leastSlopeFor, mergePipeDesign, nominalInOf, outfallOf, PIPE_DESIGN_DEFAULTS, serviceOf, slopeColumn, slopeInPerFt, slopeMeets, specOfSize, typicalEdgeFactor, type ElementId, type MepSystem, type ModelState, type PartInstance, type RunSegment, type SystemKind } from "@permitzip/bim-kernel";
 import { resolvePlumbingCodeRulesFromEntry, sizingInputs } from "../../routing/pipe/plumbing-settings";
 import {
   branchCappedFlow,
@@ -49,10 +50,9 @@ const { BUILDING_DRAIN_MIN_WITH_WC_IN, DRAIN_MIN_WITH_WC_IN, findFixtureRow, TAB
  *   system carries them) become gpm on the system's demand curve (ASHRAE
  *   modified A–D by building type, or the firm's IPC Appendix E import).
  *   The pressure left for friction is the supply pressure less the fixed
- *   losses, the static head to the highest fixture (0.433 psi/ft) and the
- *   pressure the critical fixture needs (Table 604.3); over the longest
- *   developed length plus a fitting allowance, that is the allowable loss
- *   per 100 ft. Each pipe is the smallest size of its own product whose
+ *   losses, the static head to the fixture (0.433 psi/ft) and the pressure
+ *   it needs (Table 604.3). Each connected tree uses its most restrictive
+ *   fixture path, with its own developed length and fitting allowance. Each pipe is the smallest size of its own product whose
  *   Hazen–Williams loss stays within it and whose velocity stays within the
  *   limit (8 ft/s cold, 5 ft/s hot unless the system says), and no smaller
  *   than Table 604.5 for the fixture it serves.
@@ -166,7 +166,6 @@ export interface PipeSystemSizing {
   readonly findings: readonly PipeSizingFinding[];
 }
 
-const PSI_PER_FT = 0.433;
 /** Fittings and valves as a share of the developed length when the friction is allowed for (PermitZIP design default, verify for permit work). */
 export const WATER_FITTING_ALLOWANCE_PCT = 30;
 /** Table 604.3's least flow pressure for a fixture: used only when the system says nothing, and said so. */
@@ -327,92 +326,102 @@ function sizeWater(model: ModelState, system: MepSystem, ipc: IpcEdition, settin
   cites.push(curve.cite);
   steps.push({ label: "Demand curve", detail: `${curve.label}${"from" in resolved ? ` (${resolved.from === "building_type" ? "from the building type" : `the ${resolved.from}'s choice`})` : ""}`, cite: [curve.cite] });
   const proposals: PipeSizeProposal[] = [];
-  let developed = 0;
-  let rise = 0;
   let total = 0;
-  let rootElevationFt = 0;
-  let inlineDeviceLossPsi = 0;
-  const pieces = walks(model, system, findings);
-  // First pass: the longest developed length, highest fixture over the source, and inline device losses.
-  const dist = new Map<string, number>();
-  for (const lw of pieces) {
-    const rootSeg = lw.walk.order.map((n) => segOf(model, n)).find((s): s is RunSegment => s !== null);
-    const rootParent = rootSeg ? lw.walk.parent.get(rootSeg.id) : null;
-    const rootZ = rootSeg ? absZ(model, rootSeg, rootSeg.links.end?.elementId === (rootParent ? pipeNodeId(rootParent) : "") ? rootSeg.end.z : rootSeg.start.z) : 0;
-    rootElevationFt = rootZ / MM_PER_FT;
-    const seenDevices = new Set<string>();
-    for (const n of lw.walk.order) {
-      const p = lw.walk.parent.get(n);
-      const seg = segOf(model, n);
-      const d = (p ? (dist.get(p) ?? 0) : 0) + (seg ? lengthFt(seg) : 0);
-      dist.set(n, d);
-      developed = Math.max(developed, d);
-      if (seg) rise = Math.max(rise, absZ(model, seg, seg.start.z) - rootZ, absZ(model, seg, seg.end.z) - rootZ);
-      if (n.includes("#")) {
-        const partId = pipeNodeId(n);
-        const part = model.elements[partId];
-        const kids = lw.walk.children.get(n) ?? [];
-        const isInline = n === lw.root || kids.some((k) => k.includes("#") && pipeNodeId(k) === partId);
-        if (part?.kind === "part" && isInline && !seenDevices.has(part.id)) {
-          seenDevices.add(part.id);
-          const partWsfu = lw.load.get(n) ?? 0;
-          const partGpm = readCurve(curve, partWsfu).gpm;
-          const devDrop = evaluateDevicePressureDrop(model.elements, part, partGpm);
-          if (devDrop) inlineDeviceLossPsi += devDrop.lossPsi;
-        }
-      }
-    }
-    total = Math.max(total, lw.load.get(lw.root) ?? 0, ...lw.walk.order.map((n) => lw.load.get(n) ?? 0));
-  }
-  const designPoint = total > 0 ? { wsfu: round(total, 2), gpm: round(readCurve(curve, total).gpm, 1) } : null;
   const waterFlowTest = resolveWaterFlowTest(model.elements, system, design);
-  const flowTestResult = waterFlowTest ? flowTestSupplyPsi(waterFlowTest, designPoint?.gpm ?? 0, rootElevationFt) : undefined;
-  const supply = flowTestResult ? flowTestResult.availableAtDesignPsi : design.supplyPressurePsi;
-  const fixedTotalPsi = round((design.fixedLossesPsi ?? 0) + inlineDeviceLossPsi, 2);
-  const staticPsi = round((rise / MM_PER_FT) * PSI_PER_FT, 2);
-  let fixturePsi = design.minFixturePressurePsi;
-  if (fixturePsi === undefined && supply !== undefined) {
-    fixturePsi = LEAST_FIXTURE_PSI;
+  const hasSupply = waterFlowTest !== null || design.supplyPressurePsi !== undefined;
+  const fixturePsi = design.minFixturePressurePsi ?? LEAST_FIXTURE_PSI;
+  if (design.minFixturePressurePsi === undefined && hasSupply) {
     findings.push({ code: "critical_fixture_pressure_assumed", severity: "warning", elementId: system.id, message: `${system.name} doesn't say what pressure its critical fixture needs; ${LEAST_FIXTURE_PSI} psi (the least Table 604.3 lists) is used. Flushometer valves need 25–45 psi: set it on the system.` });
   }
-  let available: number | null = null;
-  let allowable: number | null = null;
-  const equivalent = developed * (1 + WATER_FITTING_ALLOWANCE_PCT / 100);
+  // Each connected tree gets its own equal-friction limit. Combine length,
+  // lift and device losses only along the path to an actual outlet.
+  const pieces = walks(model, system, findings).map(lw => {
+    const most = fixtureFlowCeilings(model.elements, lw);
+    const flowAt = (node: string) => branchCappedFlow(readCurve(curve, lw.load.get(node) ?? 0).gpm, most.get(node) ?? Number.POSITIVE_INFINITY);
+    const rootZ = pipeRootElevationMm(model.elements, lw.walk);
+    const flowTestGpm = flowAt(lw.root);
+    const flowTestResult = waterFlowTest ? flowTestSupplyPsi(waterFlowTest, flowTestGpm, rootZ / MM_PER_FT) : undefined;
+    const supply = flowTestResult?.availableAtDesignPsi ?? design.supplyPressurePsi;
+    const origin = { developed: 0, elevation: rootZ, inlineDeviceLossPsi: 0 };
+    const paths = new Map<string, typeof origin>();
+    function budget(path: typeof origin, outlet: string | null) {
+      const rise = Math.max(0, path.elevation - rootZ);
+      const staticPsi = rise * WATER_STATIC_PSI_PER_FT / MM_PER_FT;
+      const fixedTotalPsi = (design.fixedLossesPsi ?? 0) + path.inlineDeviceLossPsi;
+      const available = supply === undefined ? null : supply - fixedTotalPsi - staticPsi - fixturePsi;
+      const equivalent = path.developed * (1 + WATER_FITTING_ALLOWANCE_PCT / 100);
+      const allowable = available !== null && available > 0 && equivalent > 0 ? available * 100 / equivalent : null;
+      // A disconnected, unloaded pipe cannot govern a loaded path.
+      const rank = outlet === null ? Number.POSITIVE_INFINITY : available === null ? -path.developed : available <= 0 ? available : allowable ?? Number.POSITIVE_INFINITY;
+      return { ...path, outlet, rise, staticPsi, fixedTotalPsi, available, equivalent, allowable, rank };
+    }
+    let limit: ReturnType<typeof budget> | undefined;
+    for (const n of lw.walk.order) {
+      const parent = lw.walk.parent.get(n);
+      const path = { ...((parent ? paths.get(parent) : undefined) ?? origin) };
+      const seg = parent ? segOf(model, parent) : null;
+      if (seg && parent) {
+        const length = lengthFt(seg) * MM_PER_FT;
+        const start = pipeStationMm(model.elements, seg, lw.walk.parent.get(parent) ?? null, length);
+        const end = pipeStationMm(model.elements, seg, n, length);
+        path.developed += Math.abs(end - start) / MM_PER_FT;
+        path.elevation = absZ(model, seg, seg.start.z + segmentAxis(seg).z * end);
+      }
+      const part = model.elements[pipeNodeId(n)];
+      const kids = lw.walk.children.get(n) ?? [];
+      if (part?.kind === "part" && (n === lw.root || kids.some(k => pipeNodeId(k) === part.id))) {
+        path.inlineDeviceLossPsi += evaluateDevicePressureDrop(model.elements, part, flowAt(n))?.lossPsi ?? 0;
+      }
+      paths.set(n, path);
+      total = Math.max(total, lw.load.get(n) ?? 0);
+      if ((lw.own.get(n) ?? 0) <= 0) continue;
+      const candidate = budget(path, n);
+      if (!limit || candidate.rank < limit.rank) limit = candidate;
+    }
+    return { lw, most, supply, flowTestResult, flowTestGpm, limit: limit ?? budget(origin, null) };
+  });
+  const controlling = pieces.reduce((a, b) => b.limit.rank < a.limit.rank ? b : a);
+  const { flowTestResult, flowTestGpm, supply } = controlling;
+  if (pieces.length > 1 && controlling.limit.outlet !== null) {
+    steps.push({ label: "Separate water paths", detail: `Each connected tree uses its own friction limit. The limiting path shown runs from ${controlling.lw.root} to ${controlling.limit.outlet}.`, cite: [hazenCite] });
+  }
+  const { developed, rise, inlineDeviceLossPsi, fixedTotalPsi, staticPsi, equivalent, allowable } = controlling.limit;
+  const available = controlling.limit.available === null ? null : round(controlling.limit.available, 2);
+  const designPoint = total > 0 ? { wsfu: round(total, 2), gpm: round(readCurve(curve, total).gpm, 1) } : null;
   if (flowTestResult) {
     const ftCite = methodCite("Hydrant / service flow test", "P(Q) = P_static − (P_static − P_residual) × (Q / Q_test)^1.85");
     cites.push(ftCite);
     steps.push({
       label: "Flow-test supply",
-      detail: `${flowTestResult.staticPsi} psi static, ${flowTestResult.residualPsi} psi @ ${flowTestResult.testGpm} gpm → ${flowTestResult.availableAtDesignPsi} psi at ${designPoint?.gpm ?? 0} gpm${flowTestResult.elevationAdjustPsi !== 0 ? ` (includes ${flowTestResult.elevationAdjustPsi > 0 ? "+" : ""}${flowTestResult.elevationAdjustPsi} psi elevation adjustment)` : ""}`,
+      detail: `${flowTestResult.staticPsi} psi static, ${flowTestResult.residualPsi} psi @ ${flowTestResult.testGpm} gpm → ${round(flowTestResult.availableAtDesignPsi, 3)} psi at ${round(flowTestGpm, 3)} gpm${flowTestResult.elevationAdjustPsi !== 0 ? ` (includes ${flowTestResult.elevationAdjustPsi > 0 ? "+" : ""}${flowTestResult.elevationAdjustPsi} psi elevation adjustment)` : ""}`,
       cite: [ftCite],
     });
-    if (flowTestResult.extrapolated) {
-      findings.push({ code: "walk", severity: "warning", elementId: system.id, message: `Design flow (${designPoint?.gpm ?? 0} gpm) exceeds flow-test rate (${flowTestResult.testGpm} gpm); supply pressure is extrapolated on the N^1.85 curve.` });
+  }
+  for (const piece of pieces) {
+    if (piece.flowTestResult?.extrapolated) {
+      findings.push({ code: "walk", severity: "warning", elementId: system.id, message: `Design flow (${round(piece.flowTestGpm, 3)} gpm) at ${piece.lw.root} exceeds flow-test rate (${piece.flowTestResult.testGpm} gpm). Supply pressure is extrapolated on the N^1.85 curve.` });
     }
   }
   if (supply === undefined) {
     findings.push({ code: "no_supply_pressure", severity: "warning", elementId: system.id, message: `${system.name} has no supply pressure, so pipes are sized on velocity alone. Set the supply (flow test or design minimum) and fixed losses (meter, backflow preventer) on the system to size by friction.` });
   } else {
-    available = round(supply - fixedTotalPsi - staticPsi - (fixturePsi ?? 0), 2);
     const lossCite = [methodCite("Pressure available for friction", "supply − fixed & device losses − static head (0.433 psi/ft) − critical fixture pressure"), ipcCite(ipc, "fixture_flow_pressure")];
     cites.push(...lossCite);
-    steps.push({ label: "Available for friction", detail: `${supply} psi − ${fixedTotalPsi} fixed${inlineDeviceLossPsi > 0 ? ` (includes ${round(inlineDeviceLossPsi, 2)} psi inline devices)` : ""} − ${staticPsi} static (${round(rise / MM_PER_FT, 1)} ft) − ${fixturePsi} at the critical fixture = ${available} psi`, cite: lossCite });
-    if (available <= 0) findings.push({ code: "no_pressure_left", severity: "error", elementId: system.id, message: `Nothing is left for pipe friction on ${system.name} (${available} psi): raise the supply (a booster) or cut a loss. Sized on velocity alone meanwhile.` });
-    else if (equivalent > 0) {
-      allowable = round((available / equivalent) * 100, 3);
+    steps.push({ label: "Available for friction", detail: `${flowTestResult ? round(supply, 3) : supply} psi − ${round(fixedTotalPsi, 2)} fixed${inlineDeviceLossPsi > 0 ? ` (includes ${round(inlineDeviceLossPsi, 2)} psi inline devices)` : ""} − ${round(staticPsi, 2)} static (${round(rise / MM_PER_FT, 1)} ft) − ${fixturePsi} at the critical fixture = ${available} psi`, cite: lossCite });
+    if (controlling.limit.available !== null && controlling.limit.available <= 0) findings.push({ code: "no_pressure_left", severity: "error", elementId: system.id, message: `Nothing is left for pipe friction on ${system.name} (${available} psi): raise the supply (a booster) or cut a loss. Sized on velocity alone meanwhile.` });
+    else if (allowable !== null) {
       const allowCite = methodCite("Allowable friction", `available / (developed length + ${WATER_FITTING_ALLOWANCE_PCT}% fittings) x 100`, "fitting allowance: PermitZIP design default (verify for permit work)");
       cites.push(allowCite);
-      steps.push({ label: "Allowable friction", detail: `${available} psi over ${round(developed, 1)} ft developed + ${WATER_FITTING_ALLOWANCE_PCT}% fittings (${round(equivalent, 0)} ft): ${allowable} psi per 100 ft`, cite: [allowCite] });
+      steps.push({ label: "Allowable friction", detail: `${available} psi over ${round(developed, 1)} ft developed + ${WATER_FITTING_ALLOWANCE_PCT}% fittings (${round(equivalent, 0)} ft): ${round(allowable, 3)} psi per 100 ft`, cite: [allowCite] });
     }
   }
   let beyond = false;
   let capped = false;
   let branchCappedCount = 0;
   let mainCurveCount = 0;
-  for (const lw of pieces) {
+  for (const { lw, most, limit: { allowable } } of pieces) {
     // The most a pipe can carry is every fixture it serves running at once: each fixture's Table 604.3 flow, or its own units on the Hunter fit.
     // plumbing.pipe_system checks velocity on the same flows (fixtureFlowCeilings / branchCappedFlow), so the two agree.
-    const most = fixtureFlowCeilings(model.elements, lw);
     const sole = soleFixtureOf(lw);
     for (const n of lw.walk.order) {
       const seg = segOf(model, n);
@@ -459,7 +468,7 @@ function sizeWater(model: ModelState, system: MepSystem, ipc: IpcEdition, settin
       const chosen = sizes.find((s) => (!minRow || s.nominalIn >= minRow.minIn - 1e-9) && fits(s).ok);
       const carries = `${round(wsfu, 2)} WSFU, ${round(gpm, 1)} gpm${byFixtures ? " (all its fixtures at once)" : ""}`;
       if (!chosen) {
-        findings.push({ code: "no_size_fits", severity: "error", elementId: seg.id, message: `No ${spec.name} size carries ${round(gpm, 1)} gpm on the ${label} within ${allowable === null ? "" : `${allowable} psi/100 ft and `}${vmax} ft/s` });
+        findings.push({ code: "no_size_fits", severity: "error", elementId: seg.id, message: `No ${spec.name} size carries ${round(gpm, 1)} gpm on the ${label} within ${allowable === null ? "" : `${round(allowable, 3)} psi/100 ft and `}${vmax} ft/s` });
         continue;
       }
       const at = fits(chosen);
@@ -470,7 +479,7 @@ function sizeWater(model: ModelState, system: MepSystem, ipc: IpcEdition, settin
           ? `Table 604.5 minimum (${minRow.fixture})`
           : allowable === null || (byFriction && byFriction.nominalIn < chosen.nominalIn - 1e-9)
             ? `velocity ${vmax} ft/s`
-            : `friction ${allowable} psi/100 ft`;
+            : `friction ${round(allowable, 3)} psi/100 ft`;
       const demandBasis = byFixtures ? ("fixture_sum_branch" as const) : ("hunter_main" as const);
       const demandNote = byFixtures
         ? `Branch-level demand: connected fixture sum (${round(gpm, 1)} gpm) caps building-level ${curve.label} reading (${round(reading.gpm, 1)} gpm for ${round(wsfu, 2)} WSFU)`
@@ -498,7 +507,7 @@ function sizeWater(model: ModelState, system: MepSystem, ipc: IpcEdition, settin
       curve: { id: curve.id, label: curve.label },
       designPoint,
       availablePsi: available,
-      allowablePsiPer100Ft: allowable,
+      allowablePsiPer100Ft: allowable === null ? null : round(allowable, 3),
       developedLengthFt: developed > 0 ? round(developed, 1) : null,
       totalLoad: round(total, 2),
       ...(flowTestResult ? { flowTest: flowTestResult } : {}),

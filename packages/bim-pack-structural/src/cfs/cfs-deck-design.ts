@@ -2,6 +2,7 @@
 import type { Vec2 } from "@permitzip/bim-kernel";
 import { insidePolygon } from "../wood-floor/floor-framing-members";
 import { selectedProduct } from "./cfs-catalog";
+import { underEdition, type CfsFramingEdition } from "./cfs-edition";
 import { checkCfsMember, type CfsCheck } from "./cfs-member";
 import { checkPairTies, checkStep } from "./cfs-deck-extras";
 import { checkCfsConnector } from "./cfs-connector";
@@ -167,7 +168,7 @@ const plus = (a: Five, b: Five): Five => [a[0] + b[0], a[1] + b[1], a[2] + b[2],
 const by = (a: Five, f: number): Five => [a[0] * f, a[1] * f, a[2] * f, a[3] * f, a[4] * f];
 const round = (v: number): number => Math.round(v * 1e4) / 1e4;
 
-export function designCfsDeck(s: CfsDeckSettings, members: readonly CfsDeckMember[], area: DeckArea | null, codeReason: string | null): CfsDeckDesignRead {
+export function designCfsDeck(s: CfsDeckSettings, members: readonly CfsDeckMember[], area: DeckArea | null, codeReason: string | null, s240: CfsFramingEdition = "2015"): CfsDeckDesignRead {
   const d = s.design;
   const beams = beamsOf(members);
   const items = itemsOf(s, d, members);
@@ -441,7 +442,7 @@ export function designCfsDeck(s: CfsDeckSettings, members: readonly CfsDeckMembe
       if (codeReason || lb <= 0) { single.push({ ...base, checks: [], status: "not_checked", why: codeReason ?? "No load lands on it.", idle: !codeReason }); continue; }
       const long = b.first.lengthMm / IN;
       const stated = d.connections.post_ends;
-      // A pair is worth its two halves, each braced by nothing: S240-15 B1.3.2.
+      // A pair is worth its two halves, each braced by nothing: S240 B1.3.2, both editions.
       const r = checkCfsMember({ ...strength(b.first.designation), count: b.plies.length === 2 ? 2 : 1, method: d.method, lengthFt: long / 12, lyIn: long, ltIn: long, bracingSource: "none counted: the whole height", flangeBraced: false, axialLb: lb, uniformPlf: 0, momentLbFt: 0, combination: d.combination, loadSource: "taken down from the members on it", end: { kind: "connector", source: (stated && "product" in stated ? stated.product.document : stated?.source) ?? "stated apart" } });
       if ("refused" in r) { single.push({ ...base, checks: [], status: "not_checked", why: r.refused }); continue; }
       // Its ends are a connection of their own, below.
@@ -471,7 +472,7 @@ export function designCfsDeck(s: CfsDeckSettings, members: readonly CfsDeckMembe
   });
   const supportLoads = [...below].map(([id, w]) => ({ id, mostLb: w.most, upliftLb: w.up, places: w.places, steadyLb: w.steady })).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
   const engineering = rows.some((r) => r.status === "over") ? "over" : !rows.length || rows.some((r) => r.status !== "ok") || items.some((i) => i.status === "open") ? "open" : "complete";
-  return { rows, items, coverage, engineering, orphans, supportLoads };
+  return { rows: s240 === "2015" ? rows : rows.map((r) => ({ ...r, checks: underEdition(r.checks, s240) })), items, coverage, engineering, orphans, supportLoads };
 }
 
 type Single = CfsDeckRow & { readonly idle?: boolean };

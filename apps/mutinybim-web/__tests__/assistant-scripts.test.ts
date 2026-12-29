@@ -1859,15 +1859,17 @@ test("a reconnected assistant can discover and follow namespace pages or open th
     expect(schema?.required ?? []).not.toContain("offset");
     const next = await call(fresh, tool, { ...args, offset: page.next_offset });
     expect(next).toMatchObject({ namespace: args.namespace, search: args.search });
-    const names = (next.recipes as { name: string }[]).map(r => r.name);
+    const functions = (next.functions as { name: string }[]).map(f => f.name);
+    const names = [...functions, ...(next.recipes as { name: string }[]).map(r => r.name)];
+    expect(names).toContain("routes.setBranchSystem");
     expect(names).toContain("Grade a vent header back to its stack");
 
-    // A cached schema still exposes topic, so both clients can reach the same recipes.
+    // A cached schema still exposes topic, so both clients can reach the same functions and recipes.
     expect(page.remaining_topics).toEqual(names);
     expect(page.read_more).toContain("topic");
     for (const topic of names) {
       expect(await call(fresh, tool, { topic, target_add_ons: args.target_add_ons })).toMatchObject({
-        name: topic, kind: "recipe", example: expect.any(String),
+        name: topic, kind: functions.includes(topic) ? "function" : "recipe", example: expect.any(String),
       });
     }
   } finally { await fresh.close(); }

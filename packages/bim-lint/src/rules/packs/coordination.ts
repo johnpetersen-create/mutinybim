@@ -1,4 +1,5 @@
 import { assignedMaterialId, faceHoldsUp, forEachRingEdge, inspectPlanRings, planHostHoles, pointInOutline, portInfo, surfaceFaceRow, type PortRef, lineLikeOf, linkedCopyLine, wallRecessOf, pipeRow, tradeSizeEnvelope, wallBodyProfile, wallSpan, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, openingWrapOf, partFootprint, partIsSlab, partToWorld, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, SEATED_TOLERANCE_MM, type BimElement, type ModelState, type UnitSystem, type Vec2, type Wall } from "@permitzip/bim-kernel";
+import { castInHost, isCastInPair, pastHost } from "../../cast-in";
 import { facetDepthMm, growAabb, pointsInBand, sharedCentre, type Aabb, type Convex, type ConvexCorners, type P3, type PairMeasure } from "../../geometry/convex";
 import { linkedFaceCrossing } from "../../geometry/linked-faces";
 import { extrusionFootprint, footprintArea, sharedFootprintArea, type Footprint } from "../../geometry/footprint-overlap";
@@ -82,6 +83,10 @@ import { CLASH_OUTLINE, framingThroughShell, crossesRoofFace } from "./shell-cro
  * An add-on's rule can read a pair closer than two solids can (a pipe in a
  * hole its joist's code allows). While that rule runs, the pair is its own to
  * report and none of these rules list it (`RuleDef.settles`).
+ *
+ * A part cast into another element (`castInId`: a reinforcing cage in its
+ * pier) meets that one element by design, as far as it stands inside it.
+ * What comes out is `cast-in-host`'s to report (`cast-in-host.ts`).
  *
  * What stands wholly in the studs of a wall that states its layers (a riser, a
  * device box) meets no wall either, nor does a pipe that comes square through
@@ -716,6 +721,9 @@ function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
     const gap = boxGap(body.box, other.box);
     if (gap > 0 && (gap >= clearanceMm || linkedContact(el, other))) continue;
     yield;
+    // Reinforcing in the pier it says it is cast into: only what comes out of the pier is a clash.
+    const cast = obstacle && isCastInPair(el, obstacle) ? (castInHost(el) === obstacle.id ? { part: el, host: obstacle } : { part: obstacle, host: el }) : null;
+    if (cast && !pastHost((cast.part === el ? body : other).pieces(), (cast.part === el ? other : body).pieces(), ctx.config.tolerance_in * MM_PER_IN)) continue;
     const ownFacet = facetDepthMm(body.pieces());
     yield;
     // A round or oval section is measured on corners that sit on its curve, so the real solids can be nearer by
@@ -787,6 +795,7 @@ function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
     if (floor?.kind === "slab" && (measure.kind !== "overlap" || !inHostOpening(ctx, body, other, floor))) continue;
     // An add-on's rule that reads this pair closer than two solids (a pipe in a joist's hole) speaks for it.
     if (obstacle && ctx.settled(obstacle, el, measure)) continue;
+    if (cast && ctx.settled(cast.part, cast.host, measure)) continue;
     out.push({
       other, measure, clearanceMm, isStructure,
       ...(leastMm !== undefined ? { leastMm } : {}),

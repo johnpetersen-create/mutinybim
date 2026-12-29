@@ -19,8 +19,11 @@ export { showcaseVehicleType } from "./showcase-site-vehicles";
 export { SHOWCASE_BIG_MOVERS } from "./showcase-big-movers";
 export { SHOWCASE_PLUG_CHECK } from "./showcase-plug-check";
 export { SHOWCASE_OUTLINE } from "./showcase-outline";
-export { HIDDEN_SERVICES_REGION, HIDDEN_SERVICES_SHEET, HIDDEN_SERVICES_WALL, type HiddenServiceRow } from "./showcase-hidden-services";
-export { RECORDED_HIDDEN_SERVICES, RECORDED_HIDDEN_SERVICES_NOT_CHECKED } from "./showcase-hidden-services.recorded";
+export {
+  FLOOR_CEILING_SERVICES_CEILING, FLOOR_CEILING_SERVICES_FLOOR, FLOOR_CEILING_SERVICES_OPENING_AT, FLOOR_CEILING_SERVICES_REGION, FLOOR_CEILING_SERVICES_SHEET,
+  HIDDEN_SERVICES_REGION, HIDDEN_SERVICES_SHEET, HIDDEN_SERVICES_WALL, type FloorCeilingServiceRow, type HiddenServiceRow,
+} from "./showcase-hidden-services";
+export { RECORDED_FLOOR_CEILING_NOT_CHECKED, RECORDED_FLOOR_CEILING_SERVICES, RECORDED_HIDDEN_SERVICES, RECORDED_HIDDEN_SERVICES_NOT_CHECKED } from "./showcase-hidden-services.recorded";
 export { starterOutlineOf, type StarterOutline } from "./starter-outline";
 export { RISER_TAKEOFF_SYSTEM } from "./showcase-duct-riser-takeoffs";
 export { RISK_REPORT_LEVEL, RISK_REPORT_MODEL_PLAN, RISK_REPORT_PLAN, RISK_REPORT_PLANT_DUCT, RISK_REPORT_QUESTIONS, RISK_REPORT_ROOMS, RISK_REPORT_SHADING, RISK_REPORT_SHEET } from "./showcase-risk-report";
@@ -37,6 +40,7 @@ export { FIRE_EVIDENCE_DIGEST, FIRE_EVIDENCE_EARLIER_DIGEST, FIRE_EVIDENCE_PLAN,
 export { REFERENCE_AREA_DEDUCTIONS, REFERENCE_AREA_DIGEST, REFERENCE_AREA_MEASUREMENT, REFERENCE_AREA_OUTLINES, REFERENCE_AREA_PLAN, REFERENCE_AREA_SHEET, REFERENCE_AREA_TABLE, REFERENCE_AREA_UNDERLAY } from "./showcase-reference-area";
 export { FIXTURE_SYMBOLS_LAYER, FIXTURE_SYMBOLS_SHEET, FIXTURE_SYMBOLS_TABLE, FIXTURE_SYMBOLS_UNDERLAY, showcaseFixtureSymbolRows } from "./showcase-fixture-symbols";
 export { VECTOR_MARKS_ALL, VECTOR_MARKS_SHEET, VECTOR_MARKS_TABLE, VECTOR_MARKS_UNDERLAY, VECTOR_MARK_SEGMENTS, showcaseVectorMarkRows } from "./showcase-vector-marks";
+export { VECTOR_SEARCHES, VECTOR_SEARCH_AT, VECTOR_SEARCH_COPIES, VECTOR_SEARCH_EXEMPLAR, VECTOR_SEARCH_MARKS, VECTOR_SEARCH_ROOM_102, VECTOR_SEARCH_SHEET, VECTOR_SEARCH_SUMMARY, VECTOR_SEARCH_UNDERLAY, showcaseVectorSearchCopies, showcaseVectorSearchSummary } from "./showcase-vector-mark-search";
 export { SCAN_SHOWCASE_CUT, SCAN_SHOWCASE_FILE, SCAN_SHOWCASE_LINK, SCAN_SHOWCASE_SHEET, showcaseScanCloud, syntheticScanLas, syntheticScanPoints } from "./showcase-scan";
 export { FIXTURE_TAGS_PLAN, FIXTURE_TAGS_SCHEDULE, FIXTURE_TAGS_SHEET, FIXTURE_TAGS_TABLE, showcaseFixtureScheduleRows, showcaseFixtureTagRows } from "./showcase-fixture-tags";
 export { PIPE_GRADE_IN_PER_FT, PIPE_GRADE_PIECES, PIPE_GRADE_SHEET, pipeGradeInverts } from "./showcase-pipe-grade";

@@ -60,7 +60,7 @@ export {
 export { memberFrame, stationRange, frameBox, framePoint, frameStations, engagedInterval, engagedEdge, deepestOverlap, piecesBetween, type MemberFrame, type Ranges as MemberRanges, type Axis as MemberAxis } from "./geometry/member";
 export { wallHeightsAt } from "./shapes";
 export { UniformGrid } from "./spatial/grid";
-export { aabbOfPoints, aabbOverlap, visitConvexEdges, clearanceGap, facetDepthMm, type ClearanceGap } from "./geometry/convex";
+export { aabbOfPoints, aabbOverlap, visitConvexEdges, visitClippedEdges, clearanceGap, facetDepthMm, type ClearanceGap } from "./geometry/convex";
 export { p3 } from "./geometry/convex";
 export { classSolidConvexes, measuredOnOutline, partPieces, partPrimitives, placedFloor } from "./shapes";
 export { elementShape, elementName, linkedStraightSolid, convexHull2, isTangentJoint, partApproximation, coarsePieces } from "./shapes";

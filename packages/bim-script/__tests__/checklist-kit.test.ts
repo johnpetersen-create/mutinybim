@@ -6,11 +6,12 @@
  * same elements live, a box per check, NO ROOM / NO SHEET where the model has
  * none. Templates the model can't read are refused in words.
  */
-import { DEFAULT_SETTINGS, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, gatedRecordFeatures, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
-import { building, defineScript, documents, equipment, kitDeclarations, parts, runScript, searchReference, sliceModel, units, type Checklist, type ChecklistTemplate } from "../src";
+import { building, defineScript, documents, equipment, kitDeclarations, parts, runScript, schedule, searchReference, sliceModel, units, type Checklist, type ChecklistTemplate } from "../src";
 
-const FEATURES = Object.values(PROTOCOL_FEATURES);
+// Construction stages are a gated record kind: the test server stores them.
+const FEATURES = [...new Set([...Object.values(PROTOCOL_FEATURES), ...gatedRecordFeatures()])];
 
 function baseModel(extra: Record<string, BimElement> = {}): ModelState {
   const level = { id: "L1", version: 1, authoredRev: {}, kind: "level", name: "Level 1", elevationMm: 0 } as unknown as BimElement;
@@ -92,6 +93,41 @@ describe("checklists in the kit (#2286)", () => {
     // A room the slice leaves out would read as "no room".
     const room = { id: "r-1", version: 1, authoredRev: {}, kind: "room", number: "1", name: "Room", levelId: "L1", outline: [], areaSqM: 0 } as unknown as BimElement;
     await expect(run((ctx) => { documents.checklist(ctx, TEMPLATE); }, { kinds: ["part", "part_type", "level"] }, { "r-1": room })).rejects.toThrow(/set reads: \{ all: true \}/);
+  });
+
+  it("narrows to a construction stage and a grid location, and the schedule prints the same with a GRID column", async () => {
+    let list: Checklist | undefined;
+    let printed: readonly Readonly<Record<string, unknown>>[] = [];
+    await run((ctx) => {
+      place(ctx);
+      building.grid(ctx, { level: "L1", label: "1", from: at(1000, -2000), to: at(1000, 8000) });
+      building.grid(ctx, { level: "L1", label: "2", from: at(5000, -2000), to: at(5000, 8000) });
+      building.grid(ctx, { level: "L1", label: "A", from: at(-2000, 1500), to: at(8000, 1500) });
+      const stage = schedule.addStage(ctx, { id: "st-rough", name: "Rough-in", plannedStart: "2027-02-01", plannedFinish: "2027-02-20" });
+      // Level 1's dampers go in the stage.
+      schedule.assignElements(ctx, stage, documents.checklist(ctx, TEMPLATE).elements.map((e) => e.elementId));
+      const template: ChecklistTemplate = { ...TEMPLATE, filter: { classes: ["mep.duct_accessory"], levels: ["Level 1"], stages: ["rough-in"], grids: ["A/1"] } };
+      list = documents.checklist(ctx, template);
+      printed = documents.scheduleRows(ctx, documents.checklistSchedule(ctx, { ...template, id: "walk" })).rows.map((r) => r.display);
+    });
+    // FD-1 and FD-2 stand nearer 1/A than 2/A; FD-9 is past every line's end, so it has no grid location.
+    expect(list!.elements.map((e) => [e.tag, e.stage?.name, e.grid])).toEqual([["FD-1", "Rough-in", "1/A"], ["FD-2", "Rough-in", "1/A"]]);
+    expect(list!.problems).toEqual([]);
+    expect(printed.map((d) => [d.tag, d.grid])).toEqual([["FD-1", "1/A"], ["FD-2", "1/A"]]);
+  });
+
+  it("finds the stages and grid lines the schedule names only when the slice holds them", async () => {
+    const reads = { kinds: ["part", "part_type", "level"] };
+    // The model holds a stage and two grid lines the slice leaves out.
+    const extra = {
+      "st-rough": { id: "st-rough", version: 1, authoredRev: {}, kind: "construction_stage", stage: { name: "Rough-in", order: 1 } },
+      g1: { id: "g1", version: 1, authoredRev: {}, kind: "grid", levelId: "L1", label: "1", start: { x: 0, y: -1000 }, end: { x: 0, y: 5000 } },
+      ga: { id: "ga", version: 1, authoredRev: {}, kind: "grid", levelId: "L1", label: "A", start: { x: -1000, y: 0 }, end: { x: 5000, y: 0 } },
+    } as unknown as Record<string, BimElement>;
+    await expect(run((ctx) => { documents.checklistSchedule(ctx, { ...TEMPLATE, filter: { classes: ["mep.duct_accessory"], stages: ["Rough-in"] } }); }, reads, extra))
+      .rejects.toThrow(/finds the construction stages the template names: add "construction_stage" to reads\.kinds/);
+    await expect(run((ctx) => { documents.checklistSchedule(ctx, { ...TEMPLATE, filter: { classes: ["mep.duct_accessory"], grids: ["1/A"] } }); }, reads, extra))
+      .rejects.toThrow(/finds the grid lines the template names: add "grid" to reads\.kinds/);
   });
 
   it("is in the reference and the declarations", () => {

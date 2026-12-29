@@ -61,7 +61,7 @@ describe("install sheets in the kit (#2288)", () => {
     expect(read!.unassigned).toEqual([ids!.trap]);
     expect(sheet!.viewIds).toHaveLength(2);
     expect(sheet!.unassigned).toEqual([ids!.trap]);
-    const cmds = (out.kind === "edits" ? out.batches.flatMap((b) => b.commands) : []) as unknown as { type: string; viewId?: string; number?: string; name?: string; props?: { hiddenElementIds?: string[]; halftoneElementIds?: string[] }; block?: { calc?: { template: string; options: Record<string, unknown> } } }[];
+    const cmds = (out.kind === "edits" ? out.batches.flatMap((b) => b.commands) : []) as unknown as { type: string; viewId?: string; number?: string; name?: string; props?: { hiddenElementIds?: string[]; halftoneElementIds?: string[]; hatchedElementIds?: string[] }; block?: { calc?: { template: string; options: Record<string, unknown> } } }[];
     expect(cmds.find((c) => c.type === "create_sheet")).toMatchObject({ number: "M-900", name: "INSTALL SEQUENCE: RTU-1" });
     const block = cmds.find((c) => c.type === "add_field_block")!.block!.calc!;
     expect(block.template).toBe("kernel.install_sequence");
@@ -71,6 +71,9 @@ describe("install sheets in the kit (#2288)", () => {
     // Step 2 greys the curb step 1 put in; its own unit stays in ink.
     const greyed = cmds.filter((c) => c.type === "set_view_properties").map((c) => c.props?.halftoneElementIds ?? []);
     expect(greyed).toEqual([[], [ids!.curb]]);
+    // Each picture hatches its own step's elements, so the step reads on a black and white print.
+    const hatched = cmds.filter((c) => c.type === "set_view_properties").map((c) => c.props?.hatchedElementIds ?? []);
+    expect(hatched).toEqual([[ids!.curb], [ids!.unit]]);
     expect(cmds.filter((c) => c.type === "place_viewport")).toHaveLength(2);
   });
 

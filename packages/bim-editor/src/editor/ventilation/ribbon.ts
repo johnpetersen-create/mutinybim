@@ -30,7 +30,7 @@ export function thermalLoadsPanelCommand(open: (() => void) | null, blocked: str
     label: 'Thermal & loads',
     icon: Thermometer,
     description: 'Play imported airflow in plan or 3D. Check HVAC loads, psychrometrics, design days, envelope geometry and ASHRAE 62.1 ventilation.',
-    keywords: ['thermal', 'hvac loads', 'cooling', 'heating', 'energyplus', 'psychrometrics', 'design day', 'wwr', 'envelope', 'convex', 'airflow playback', 'openfoam', 'cfd', '3d airflow'],
+    keywords: ['thermal', 'hvac loads', 'cooling', 'heating', 'energyplus', 'psychrometrics', 'design day', 'wwr', 'envelope', 'convex', 'airflow playback', 'openfoam', 'cfd', '3d airflow', 'tracer playback', '3d tracer', 'contaminant volume', 'exhaust removal'],
     disabledReason: open ? blocked : 'The model is still loading.',
     ...(open ? { run: open } : {}),
     testId: 'ribbon-model-thermal-loads',
