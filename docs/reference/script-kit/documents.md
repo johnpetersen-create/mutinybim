@@ -67,8 +67,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.ceilingView`](#documentsceilingview): A reflected ceiling plan of one level; returns the view's id.
 - [`documents.sectionView`](#documentssectionview): The mark appears on all eligible plans by default.
 - [`documents.elevationView`](#documentselevationview): The mark appears on all eligible plans by default.
-- [`documents.view3d`](#documentsview3d): A saved 3D view with its 3D crop box, live projection (`perspective` or `orthographic`), and camera (`lookFrom` corner/side preset or explicit `eye`/`target`, vertical lens angle `fovDeg` in 5–120°, and `orthoHeight`). `fitElements` (or `fitRegion`) fits the crop box to those elements, grown to the levels and grid lines around them, and the camera aims at that box; give an explicit `cropBox` instead to set it exactly.
+- [`documents.view3d`](#documentsview3d): A saved 3D view with its 3D crop box, live projection (`perspective` or `orthographic`), and camera (`lookFrom` corner/side preset or explicit `eye`/`target`, vertical lens angle `fovDeg` in 5–120°, and `orthoHeight`). `fitElements` (or `fitRegion`) fits the crop box to those elements, grown to the levels and grid lines around them, and the camera aims at that box; give an explicit `cropBox` instead to set it exactly in model coordinates, as corners `{ min, max }` or `{ center, halfSize, rotationDeg }`; change it later with `documents.setCrop3d`.
 - [`documents.setCamera3d`](#documentssetcamera3d): Updates a saved 3D view's camera (`fovDeg` 5–120°, `lookFrom`, `eye`/`target`, `orthoHeight`, or `projection`), preserving any unspecified fields from its current camera.
+- [`documents.setCrop3d`](#documentssetcrop3d): Changes a saved 3D view's crop box in model coordinates. `cropBox` sets it exactly, as opposite corners `{ min, max }` or `{ center, halfSize, rotationDeg }`; heights are from the project's zero. `fitElements` or `fitRegion` fits it, grown out to nearby levels and grid lines; `fitModel: true` sets it back to the whole model. `cropView` and `showCropBox` turn the crop and its outline on or off.
 - [`documents.enlargedPlan`](#documentsenlargedplan): A Revit-style enlarged plan in one step: creates a cropped plan view on the same level at enlarged scale (default 1/4" or 1/2" = 1'-0") with either a rectangular box (`from`..`to`) OR a custom closed L-shape / P-line `polygon` crop, AND places a live parametric callout bubble on the parent plan whose detail#/sheet# head auto-updates when the enlarged plan moves sheets.
 - [`documents.callout`](#documentscallout): Places a live parametric callout box or custom L-shape / P-line `polygon` + split head bubble on a view referencing any existing enlarged plan, 2D detail, section, or elevation view.
 - [`documents.setCalloutBoundary`](#documentssetcalloutboundary): Reshapes an existing enlarged callout's extents — either to a new rectangle (`from`/`to`) or to a custom closed L-shape / P-line `polygon` (>= 3 corners) — and atomically syncs the referenced enlarged plan view's crop box and polygonal `cropPolygon` in lockstep (Revit behavior).
@@ -3597,7 +3598,7 @@ export default defineScript({
 
 ## documents.view3d
 
-A saved 3D view with its 3D crop box, live projection (`perspective` or `orthographic`), and camera (`lookFrom` corner/side preset or explicit `eye`/`target`, vertical lens angle `fovDeg` in 5–120°, and `orthoHeight`). `fitElements` (or `fitRegion`) fits the crop box to those elements, grown to the levels and grid lines around them, and the camera aims at that box; give an explicit `cropBox` instead to set it exactly. With neither, the box is the whole model: its plan extent, from a foot under its deepest body (a basin, pit, sump or footing set below the lowest level; otherwise a foot under the lowest level) up to a storey above its top level (or a foot past anything higher). Printed and rendered, it clips to the box, draws floor slabs (with their holes and slopes), roofs and ceilings as solids whose edges print and which hide what is behind them, hides a part's far side behind its own near faces, prints each wall face as one (an opening's outline and real corners only), and shows linked models as halftone context. In a filled style (`documents.setView(ctx, v, { visualStyle: "shaded_edges" })`) what is nearer always covers what is farther, whatever the sizes of the faces, and two that pass through each other each show on their own side; faces in one plane print the smaller over the larger. Surfaces print in the colors the 3D editor shows, lit from one side, with see-through glass; `surfaceColors: "gray"` on the same call prints each as light or dark as its color instead, as a black and white print does. A pattern or a picture painted on a material prints as its plain color. DXF and DWG files fill the surfaces in the same colors and keep glass see-through; an R2000 (`AC1015`) DWG draws only the outline of glass. To include a linked ceiling above the crop midpoint, set `references` by link or model ID, e.g. `{ arch: { visible: true, halftone: true, categories: { IFCCOVERING: { visible: true } } } }`. The same override works for IFCSLAB, IFCROOF and IFCPLATE. The printed context uses approximate outlines. Returns the view's id. Worked examples: `pipe-iso-in-context`, `printed-3d-floors`, `shaded-3d-order`, `surface-colors`. Lock it (`documents.setView(ctx, v, { locked: true })`) to annotate it: `drafting.note`, `documents.tag` / `documents.autoTag` and `documents.dimension` then take its id, and the annotation prints with the view wherever it is placed (annotated-3d-detail example).
+A saved 3D view with its 3D crop box, live projection (`perspective` or `orthographic`), and camera (`lookFrom` corner/side preset or explicit `eye`/`target`, vertical lens angle `fovDeg` in 5–120°, and `orthoHeight`). `fitElements` (or `fitRegion`) fits the crop box to those elements, grown to the levels and grid lines around them, and the camera aims at that box; give an explicit `cropBox` instead to set it exactly in model coordinates, as corners `{ min, max }` or `{ center, halfSize, rotationDeg }`; change it later with `documents.setCrop3d`. With neither, the box is the whole model: its plan extent, from a foot under its deepest body (a basin, pit, sump or footing set below the lowest level; otherwise a foot under the lowest level) up to a storey above its top level (or a foot past anything higher). Printed and rendered, it clips to the box, draws floor slabs (with their holes and slopes), roofs and ceilings as solids whose edges print and which hide what is behind them, hides a part's far side behind its own near faces, prints each wall face as one (an opening's outline and real corners only), and shows linked models as halftone context. In a filled style (`documents.setView(ctx, v, { visualStyle: "shaded_edges" })`) what is nearer always covers what is farther, whatever the sizes of the faces, and two that pass through each other each show on their own side; faces in one plane print the smaller over the larger. Surfaces print in the colors the 3D editor shows, lit from one side, with see-through glass; `surfaceColors: "gray"` on the same call prints each as light or dark as its color instead, as a black and white print does. A pattern or a picture painted on a material prints as its plain color. DXF and DWG files fill the surfaces in the same colors and keep glass see-through; an R2000 (`AC1015`) DWG draws only the outline of glass. To include a linked ceiling above the crop midpoint, set `references` by link or model ID, e.g. `{ arch: { visible: true, halftone: true, categories: { IFCCOVERING: { visible: true } } } }`. The same override works for IFCSLAB, IFCROOF and IFCPLATE. The printed context uses approximate outlines. Returns the view's id. Worked examples: `pipe-iso-in-context`, `printed-3d-floors`, `shaded-3d-order`, `surface-colors`. Lock it (`documents.setView(ctx, v, { locked: true })`) to annotate it: `drafting.note`, `documents.tag` / `documents.autoTag` and `documents.dimension` then take its id, and the annotation prints with the view wherever it is placed (annotated-3d-detail example).
 
 ```ts
 view3d(ctx: ScriptContext, spec: View3dSpec): string
@@ -3646,6 +3647,49 @@ export default defineScript({
     const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
     const v = documents.view3d(ctx, { name: "Entry 3D", lookFrom: "south_west", projection: "perspective" });
     documents.setCamera3d(ctx, v, { fovDeg: 65 });
+  },
+});
+```
+
+</details>
+
+## documents.setCrop3d
+
+Changes a saved 3D view's crop box in model coordinates. `cropBox` sets it exactly, as opposite corners `{ min, max }` or `{ center, halfSize, rotationDeg }`; heights are from the project's zero. `fitElements` or `fitRegion` fits it, grown out to nearby levels and grid lines; `fitModel: true` sets it back to the whole model. `cropView` and `showCropBox` turn the crop and its outline on or off. The camera stays put: follow with `documents.setCamera3d(ctx, view, { lookFrom })` to aim at the new box. A locked view is refused. On a plan, section or detail use `documents.setCrop`.
+
+```ts
+setCrop3d(ctx: ScriptContext, view: string, spec: Crop3dSpec): void
+```
+
+Topics: 3d crop box, crop 3d view, section box, model coordinates, crop to region, crop height, clip 3d view, fit elements, reset crop, set_3d_crop_box, 3d view
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Crop a saved 3D view in model coordinates.
+ *
+ * `cropBox: { min, max }` is exact: millimetres or feet from the project's zero, heights included.
+ * `fitElements` and `fitRegion` grow the box out to the nearby levels and grid lines instead.
+ * The crop leaves the camera alone, so aim it at the new box afterwards.
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "A room, and a 3D view of it cropped to the bottom 1.2 m of its south-west corner." });
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.m(0) });
+    const at = (x: number, y: number) => ({ x: units.m(x), y: units.m(y) });
+    building.walls(ctx, { level, points: [at(200, 200), at(210, 200), at(210, 206), at(200, 206)], closed: true, thickness: units.mm(200), height: units.m(3) });
+    const view = documents.view3d(ctx, { name: "Room corner", lookFrom: "south_west" });
+    documents.setCrop3d(ctx, view, {
+      cropBox: { min: { ...at(199.5, 199.5), z: units.m(0) }, max: { ...at(204, 203), z: units.m(1.2) } },
+    });
+    documents.setCamera3d(ctx, view, { lookFrom: "south_west" });
+    ctx.report("Cropped view", { view });
   },
 });
 ```

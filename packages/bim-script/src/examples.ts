@@ -1593,6 +1593,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["routing", "measure", "run ends", "pipe ends", "gap", "offset", "height difference", "angle", "angular dimension", "plan dimension", "plumbing"],
   },
   {
+    name: "crop-3d-view",
+    title: "Crop a saved 3D view",
+    builds: "A room in 3D cropped to one corner, 1.2 m high, by two model-coordinate corners, then the camera aimed at the new box.",
+    topics: ["3d view", "3d crop box", "section box", "model coordinates", "camera"],
+  },
+  {
     name: "signed-drain-fall",
     title: "Signed drain fall",
     builds: "One drain with explicit upstream and downstream ends. Compare its fall with a design target and the target with a separate synthetic minimum.",

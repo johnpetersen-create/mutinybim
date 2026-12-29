@@ -54,6 +54,7 @@ import {
   anchorInView,
   boxAroundAabb,
   boxForRegion,
+  boxFromAabb,
   buildDeliverableMatrix,
   buildReviewAssignments,
   buildPhaseReadiness,
@@ -1155,6 +1156,27 @@ export interface ProfileViewInputSpec {
   readonly id?: string;
 }
 
+/** A 3D crop box in model coordinates: two opposite corners, or a centre with half sizes and a turn about its middle. Both are stored as the one box the 3D editor shows. */
+export type CropBox3dSpec =
+  | { readonly min: Point3Spec; readonly max: Point3Spec }
+  | { readonly center: Point3Spec; readonly halfSize: Point3Spec; readonly rotationDeg?: number };
+
+/** What `documents.setCrop3d` changes on a saved 3D view. */
+export interface Crop3dSpec {
+  /** The exact box. */
+  readonly cropBox?: CropBox3dSpec;
+  /** Fit the box to these element ids, grown out to nearby levels and grid lines. */
+  readonly fitElements?: readonly string[];
+  /** Fit the box to this region, grown out to nearby levels and grid lines. */
+  readonly fitRegion?: { readonly min: Point3Spec; readonly max: Point3Spec };
+  /** Set the box back to the whole model. */
+  readonly fitModel?: true;
+  /** Crop on/off. */
+  readonly cropView?: boolean;
+  /** Show the box while editing. */
+  readonly showCropBox?: boolean;
+}
+
 /** A saved 3D view with optional camera (`fovDeg`, `lookFrom`, `eye`/`target`), projection, and 3D crop box. */
 export interface View3dSpec extends Camera3dSpec {
   /** Per-link display keyed by link or model ID. Explicit category visibility includes that category overhead in printed 3D views. */
@@ -1162,10 +1184,10 @@ export interface View3dSpec extends Camera3dSpec {
   readonly name: string;
   /** Fit the 3D crop box to these element ids (a slab counts down its thickness), grown out to nearby levels and grid lines. The camera (`lookFrom`, default south-west) aims at the fitted box. With no `fitElements`, `fitRegion` or `cropBox`, the box is the whole model, from a foot under its deepest body (or under its lowest level) to a storey above its top level. */
   readonly fitElements?: readonly string[];
-  /** Fit the 3D crop box to this typed 3D region. */
+  /** Fit the 3D crop box to this typed 3D region, grown out to nearby levels and grid lines. For exact corners give `cropBox: { min, max }`. */
   readonly fitRegion?: { readonly min: Point3Spec; readonly max: Point3Spec };
-  /** Explicit oriented 3D crop box. */
-  readonly cropBox?: { readonly center: Point3Spec; readonly halfSize: Point3Spec; readonly rotationDeg?: number };
+  /** The exact 3D crop box, in model coordinates. */
+  readonly cropBox?: CropBox3dSpec;
   /** Crop on/off (default on). */
   readonly cropView?: boolean;
   /** Show the 3D crop box while editing (default on). */
@@ -1193,18 +1215,28 @@ function regionAabb(region: { readonly min: Point3Spec; readonly max: Point3Spec
   };
 }
 
-function cropBoxForCreate(model: ModelState, spec: View3dSpec): { readonly box: CropBox3d; readonly cropBox?: CropBox3d; readonly fit?: { readonly elementIds?: readonly string[]; readonly region?: Aabb3 } } {
+function cropBox3dMm(given: CropBox3dSpec, what: string): CropBox3d {
+  if ("min" in given || "max" in given) {
+    assertKnownOptions(given as CropBox3dCorners, CROP_BOX_3D_CORNER_OPTIONS, what);
+    const { min, max } = given as CropBox3dCorners;
+    if (!min || !max) throw new ScriptRunError(`${what} needs both corners, { min, max }.`);
+    return boxFromAabb(regionAabb({ min, max }));
+  }
+  assertKnownOptions(given, CROP_BOX_3D_OPTIONS, what);
+  return normalizeBox({
+    center: point3Mm(given.center, "3D crop box center"),
+    halfSize: point3Mm(given.halfSize, "3D crop box half-size"),
+    rotationDeg: given.rotationDeg ?? 0,
+  });
+}
+
+function cropBoxForCreate(model: ModelState, spec: Pick<View3dSpec, "cropBox" | "fitElements" | "fitRegion">): { readonly box: CropBox3d; readonly cropBox?: CropBox3d; readonly fit?: { readonly elementIds?: readonly string[]; readonly region?: Aabb3 } } {
   const fitElements = spec.fitElements && spec.fitElements.length > 0 ? [...spec.fitElements] : undefined;
   const fitRegion = spec.fitRegion ? regionAabb(spec.fitRegion) : undefined;
   const given = spec.cropBox;
   if (given && (fitElements || fitRegion)) throw new ScriptRunError("Give either cropBox or fitElements/fitRegion, not both.");
   if (given) {
-    assertKnownOptions(given, CROP_BOX_3D_OPTIONS, "documents.view3d.cropBox");
-    const cropBox = normalizeBox({
-      center: point3Mm(given.center, "3D crop box center"),
-      halfSize: point3Mm(given.halfSize, "3D crop box half-size"),
-      rotationDeg: given.rotationDeg ?? 0,
-    });
+    const cropBox = cropBox3dMm(given, "documents.view3d.cropBox");
     return { box: cropBox, cropBox };
   }
   if (fitElements || fitRegion) {
@@ -2381,7 +2413,10 @@ const CAMERA_OPTIONS = knownOptionKeys<Camera3dSpec>(CAMERA_KEYS);
 const VIEW_3D_OPTIONS = knownOptionKeys<View3dSpec>({
   ...CAMERA_KEYS, references: true, name: true, fitElements: true, fitRegion: true, cropBox: true, cropView: true, showCropBox: true, id: true,
 });
-const CROP_BOX_3D_OPTIONS = knownOptionKeys<NonNullable<View3dSpec["cropBox"]>>({ center: true, halfSize: true, rotationDeg: true });
+type CropBox3dCorners = Extract<CropBox3dSpec, { readonly min: Point3Spec }>;
+const CROP_BOX_3D_CORNER_OPTIONS = knownOptionKeys<CropBox3dCorners>({ min: true, max: true });
+const CROP_3D_OPTIONS = knownOptionKeys<Crop3dSpec>({ cropBox: true, fitElements: true, fitRegion: true, fitModel: true, cropView: true, showCropBox: true });
+const CROP_BOX_3D_OPTIONS = knownOptionKeys<Extract<CropBox3dSpec, { readonly center: Point3Spec }>>({ center: true, halfSize: true, rotationDeg: true });
 const ENLARGED_PLAN_OPTIONS = knownOptionKeys<EnlargedPlanSpec>({
   parent: true, name: true, from: true, to: true, polygon: true, scale: true, label: true, showLabel: true, head: true, discipline: true,
   cutHeight: true, id: true, calloutId: true,
@@ -4342,6 +4377,33 @@ export const documents = {
       viewId,
       camera,
       ...(spec.projection ? { projection: spec.projection } : {}),
+    });
+  },
+  /**
+   * Changes a saved 3D view's crop box in model coordinates: an exact `cropBox`, a fit to elements, a region or the
+   * whole model, and crop or its outline on or off. The camera stays where it is; to frame the new box, follow with
+   * `documents.setCamera3d(ctx, view, { lookFrom: "south_east" })`. A locked view is refused.
+   */
+  setCrop3d(ctx: ScriptContext, viewRef: string, spec: Crop3dSpec): void {
+    assertKnownOptions(spec, CROP_3D_OPTIONS, "documents.setCrop3d");
+    const fits = Boolean(spec.fitElements || spec.fitRegion);
+    if (Number(Boolean(spec.cropBox)) + Number(fits) + Number(Boolean(spec.fitModel)) > 1) throw new ScriptRunError("documents.setCrop3d takes one of cropBox, fitElements/fitRegion or fitModel.");
+    if (spec.fitElements?.length === 0 && !spec.fitRegion) throw new ScriptRunError("documents.setCrop3d: fitElements is empty. Give the elements to fit to, or fitModel: true for the whole model.");
+    if (!spec.cropBox && !fits && !spec.fitModel && spec.cropView === undefined && spec.showCropBox === undefined) throw new ScriptRunError("documents.setCrop3d: give a cropBox, fitElements, fitRegion, fitModel, cropView or showCropBox.");
+    const { viewId, box, fit } = onWorking(ctx, "documents.setCrop3d", (model) => {
+      const v = viewIn(model, viewRef, "3D view");
+      if (v.viewType !== "three_d") throw new ScriptRunError(`View "${v.name}" is not a 3D view. Use documents.setCrop for its crop rectangle.`);
+      const resolved = spec.cropBox || fits ? cropBoxForCreate(model, spec) : null;
+      return { viewId: v.id, box: resolved?.cropBox, fit: resolved?.fit };
+    });
+    ctx.edit({
+      type: "set_3d_crop_box",
+      viewId,
+      ...(box ? { box } : {}),
+      ...(fit ? { fit: "selection" as const, ...(fit.elementIds ? { elementIds: [...fit.elementIds] } : {}), ...(fit.region ? { region: fit.region } : {}) } : {}),
+      ...(spec.fitModel ? { fit: "model" as const } : {}),
+      ...(spec.cropView !== undefined ? { enabled: spec.cropView } : {}),
+      ...(spec.showCropBox !== undefined ? { show: spec.showCropBox } : {}),
     });
   },
   /**

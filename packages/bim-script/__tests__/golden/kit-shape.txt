@@ -705,6 +705,7 @@ documents.setCalloutBoundary :: setCalloutBoundary(ctx: ScriptContext, calloutId
 documents.setCamera3d :: setCamera3d(ctx: ScriptContext, view: string, camera: Camera3dSpec): void
 documents.setCircuitGraphics :: setCircuitGraphics(ctx: ScriptContext, viewRef: string, settings: CircuitGraphicsSettingsSpec): void
 documents.setCrop :: setCrop(ctx: ScriptContext, view: string, spec: CropBoxSpec): void
+documents.setCrop3d :: setCrop3d(ctx: ScriptContext, view: string, spec: Crop3dSpec): void
 documents.setDiagram :: setDiagram(ctx: ScriptContext, viewRef: string, spec: SetDiagramSpec): SetDiagramResult
 documents.setDiagramLabel :: setDiagramLabel(ctx: ScriptContext, viewRef: string, textKey: string, spec: null | { dx?: number; dy?: number; leader?: boolean; elbow?: { x: number; y: number } | null; anchor?: { x: number; y: number } | null }): void
 documents.setHomeRun :: setHomeRun(ctx: ScriptContext, viewRef: string, linkId: string, spec: HomeRunSpec | null): void

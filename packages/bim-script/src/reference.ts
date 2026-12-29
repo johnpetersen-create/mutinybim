@@ -8192,8 +8192,14 @@ export interface Camera3dSpec {
 }
 export interface View3dSpec extends Camera3dSpec {
   name: string; fitElements?: readonly string[]; fitRegion?: { min: Point3Spec; max: Point3Spec };
-  cropBox?: { center: Point3Spec; halfSize: Point3Spec; rotationDeg?: number };
-  cropView?: boolean; showCropBox?: boolean; id?: string;
+  cropBox?: CropBox3dSpec; cropView?: boolean; showCropBox?: boolean; id?: string;
+}
+/** Model coordinates: opposite corners, or a centre with half sizes. */
+export type CropBox3dSpec = { min: Point3Spec; max: Point3Spec } | { center: Point3Spec; halfSize: Point3Spec; rotationDeg?: number };
+/** One of cropBox (exact), fitElements/fitRegion (grown out to levels and grid lines) or fitModel. */
+export interface Crop3dSpec {
+  cropBox?: CropBox3dSpec; fitElements?: readonly string[]; fitRegion?: { min: Point3Spec; max: Point3Spec };
+  fitModel?: true; cropView?: boolean; showCropBox?: boolean;
 }
 export type LuminaireEmergencyMode = "none" | "battery_pack" | "generator_circuit" | "inverter";
 export type LuminaireEmergencyRole = "luminaire" | "emergency_heads" | "exit_sign";
