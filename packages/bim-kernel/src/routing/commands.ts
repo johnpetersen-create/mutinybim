@@ -1,7 +1,7 @@
 import { canonicalJson } from "../canonical";
 import { z } from "zod";
 import { DEFAULT_UNIT_SYSTEM, fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "../display-units";
-import { finish, refuse, registerEditHook, type AuthoredWrite, type ExecuteResult, type IntentPredicate } from "../command-core";
+import { finish, guard, refuse, registerEditHook, type AuthoredWrite, type ExecuteResult, type IntentPredicate } from "../command-core";
 import { KernelError, TrackedReader, requireKind } from "../model";
 import { systemKindSchema, type SystemKind } from "../parts";
 import { DISCIPLINES_REGISTRY_FEATURE } from "../disciplines/types";
@@ -815,7 +815,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     };
     const fixedStub = fixed === "first" && !end && cmd.points.at(-1)?.elevationMm !== undefined && endsPlumb();
     const other = fixedStub ? "rigid" : fixed === downEnd ? kindOf(up) : kindOf(down);
-    const pitched = pitchNodes(nodes, { flowWithPoints, inPerFt: slope, fixed, other, tol: model.settings.connectorToleranceMm, minStraightMm: minStraight, units: unitSystemOf(model) });
+    const pitched = pitchNodes(nodes, { flowWithPoints, inPerFt: slope, fixed, other, tol: model.settings.connectorToleranceMm, minStraightMm: minStraight, shortestMm: shortestStraightMm(model.settings, cmd.size), units: unitSystemOf(model) });
     if ("refusal" in pitched) refuse("unsupported_geometry", pitched.refusal);
     pitched.nodes.forEach((point, i) => {
       const original = nodes[i];
@@ -1234,7 +1234,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     const s = b.working[made.id];
     if (s?.kind !== "run_segment") return;
     const short = legTooShort(b.working, s, legOf[i] ?? i, unitSystemOf(b.model), shorter);
-    if (short) refuse("min_straight_length", short, [s.id]);
+    if (short) refuse("min_straight_length", `${short}${slopedDropHint(model, given, s, riseSlopes)}`, [s.id]);
   });
   if (turnOn && start) {
     const piece = b.working[turnOn.elementId];
@@ -1486,6 +1486,12 @@ function shorterTurnFinder(fitSystem: MepSystem, domain: RunSegment["domain"], s
     // A last resort only when nothing else leaves room.
     return search((o) => !o.lastResort) ?? search(() => true);
   };
+}
+
+/** For a pipe's plumb rise or drop too short for its square elbows: that the same route fits on a 45° slope, once trying it shows that it does. */
+function slopedDropHint(model: ModelState, given: Extract<RoutingCommand, { type: "route_run" }>, leg: RunSegment, riseSlopes: readonly number[]): string {
+  if (given.domain !== "pipe" || (given.riseStyle ?? "vertical") !== "vertical" || !isPlumbLeg(sub3(leg.end, leg.start)) || !riseSlopes.includes(45)) return "";
+  return guard(() => routeRun(model, { ...given, riseStyle: "45" })).ok ? ` Or give riseStyle: "45": this height change fits on a 45° slope.` : "";
 }
 
 /**

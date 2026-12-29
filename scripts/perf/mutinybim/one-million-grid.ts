@@ -1,6 +1,6 @@
 /**
  * The rest of the 1M column of the perf grid, in one run (round 16 "catch up
- * the 1M-element grid"). The 1M checkpoint (`npm run perf:bim:checkpoint`)
+ * the 1M-element grid"). The 1M checkpoint (`npm run perf:bim -- --tier=1M --checkpoint`)
  * measures the runner's own suites. The rows below come from standalone
  * scripts and opt-in perf tests that each lane measured at 250k and left
  * "1M not run (swap)": nothing ran them at 1M, so they stayed pending.

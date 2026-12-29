@@ -96,6 +96,17 @@ describe("reference-finds-options", () => {
     expect(summaryOf(exact.find((h) => h.name === "route_run"))).toContain("takes capEnd");
   });
 
+  it("finds a new run by a plain end cap search and keeps guidance for graded drops", () => {
+    const hits = searchReference("end cap");
+    const first = hits.find((hit) => hit.kind === "function");
+    expect(first?.name).toBe("routes.along");
+    expect(optionsOf(hits, "routes.along")).toContain("capEnd");
+    expect(summaryOf(first)).toMatch(/capEnd: true.*end cap/);
+    expect(summaryOf(first)).toContain("condensate-short-drop");
+    expect(summaryOf(first)).toContain("preserve grade");
+    expect(names(searchReference("capEnd")).filter((name) => name !== CAP_RECIPE)[0]).toBe("routes.capEnd");
+  });
+
   it('"end cap" puts routes.along first after the cap recipe; "capEnd" puts routes.capEnd first, then routes.along', () => {
     expect(names(searchReference("end cap")).filter((n) => n !== CAP_RECIPE)[0]).toBe("routes.along");
     expect(names(searchReference("capEnd")).filter((n) => n !== CAP_RECIPE).slice(0, 2)).toEqual(["routes.capEnd", "routes.along"]);
