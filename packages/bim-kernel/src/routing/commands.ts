@@ -43,7 +43,8 @@ import { RunPropagator, settleTransitionShifts, settledShiftWords } from "./prop
 import { branchFitMessage, branchFitsTrunk, systemRules, connectorDomainOf, domainWord, fittingLabel, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
 import { PIPE_TURN_TOLERANCE_DEG, partLabelOf, routingIssues, runLabel, type RunIssue } from "./validate";
 import { pitchNodes } from "./pipe/commands";
-import { gradeRule, inPerFtLabel, isGravity, MAX_PITCH_IN_PER_FT, minSlopeFor } from "./pipe/design";
+import { gradeRule, inPerFtLabel, isGravity, MAX_PITCH_IN_PER_FT } from "./pipe/design";
+import { pipeSlopeRule } from "./pipe/run-checks";
 import { pipeBranchForAngle } from "./pipe/families";
 import { branchOrientation, isPitchedOrLevel, isPumpedEndpoint, isPumpedSegment, slopeMeets, turnOrientation } from "./pipe/gravity";
 import { resolveSegmentFlowSign } from "./flow-direction";
@@ -130,7 +131,7 @@ export const routingCommandSchemas = [
     capEnd: z.boolean().optional(),
     /** Fittings this route places, per slot, over the system's defaults (the elbow or takeoff chosen while drawing). */
     fittings: z.partialRecord(z.enum(FITTING_SLOTS), fittingChoiceSchema).optional(),
-    /** Gravity pipe: inches of fall per foot on level legs (up to MAX_PITCH_IN_PER_FT). Absent: the system's minimum for gravity liquid; level for a system graded only when given one (`gradeRule`). Refused on pressure pipe, a pumped run and every run that isn't pipe. */
+    /** Gravity pipe: inches of fall per foot on level legs (up to MAX_PITCH_IN_PER_FT). Absent: the usual slope for gravity liquid (`usualSlopeFor`); level for a system graded only when given one (`gradeRule`). Refused on pressure pipe, a pumped run and every run that isn't pipe. */
     slopeInPerFt: z.number().finite().min(0).max(MAX_PITCH_IN_PER_FT).optional(),
     /** Gravity pipe: which way it falls. Absent: into the trunk for a branch, else from the first point to the last. A system graded only when given a slope needs `slopeInPerFt` with it. */
     flow: z.enum(["with_points", "against_points"]).optional(),
@@ -792,8 +793,8 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   if (graded && cmd.size.shape === "pipe") {
     const inches = Math.round((cmd.size.nominalMm / 25.4) * 1000) / 1000;
     // Graded on request: no minimum fall of its own, the slope given is the grade.
-    const need = gravity ? minSlopeFor(inches, system.design?.pipe) : 0;
-    const slope = cmd.slopeInPerFt ?? need;
+    const { least: need, usual } = gravity ? pipeSlopeRule(id => b.reader.find(id), system, inches) : { least: 0, usual: 0 };
+    const slope = cmd.slopeInPerFt ?? usual;
     if (!slopeMeets(slope, need)) refuse("invalid_value", `${inPerFtLabel(slope, unitSystemOf(model))} is flatter than the ${inPerFtLabel(need, unitSystemOf(model), true)} ${system.name} needs for ${inches}" pipe; change the system's slope rule to go flatter`);
     const flowWithPoints = cmd.flow ? cmd.flow === "with_points" : start?.kind !== "run_branch";
     // An explicit height on the stack itself fixes the tee. A height upstream still lets the tee follow the fall.

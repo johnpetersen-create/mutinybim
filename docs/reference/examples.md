@@ -3737,6 +3737,47 @@ export default defineScript({
 });
 ```
 
+## Play a supplied velocity sequence
+
+Load synthetic XYZ samples at two heights. Scrub in Thermal Loads and keep M-716 on one frame.
+
+Run it: `npm run example -- sampled-airflow`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/sampled-airflow.ts`](../../packages/bim-script/examples/sampled-airflow.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Run npm run example -- sampled-airflow. Synthetic samples only. */
+import { building, defineScript, documents, thermal, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Added a synthetic airflow sequence to test playback. No solver was run." });
+    const level = building.level(ctx, { name: "Playback test", elevation: units.mm(3000) });
+    const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    const spaceId = building.space(ctx, { level, name: "Test room", number: "DEMO-716",
+      outline: [point(0, 0), point(10000, 0), point(10000, 6000), point(0, 6000)] });
+    const plan = ctx.id("plan");
+    ctx.edit({ type: "create_view", viewId: plan, name: "Airflow playback test", viewType: "floor_plan",
+      props: { level: "Playback test", scale: 50, discipline: "architecture", showReferenceDisciplines: [], hiddenCategories: ["grids", "run_labels", "part_marks", "opening_tags", "space_labels"] },
+      crop: { min: { x: -500, y: -1800 }, max: { x: 10500, y: 6500 } } });
+    const frames = [0, 0.5, 1.5, 3].map(seconds => ({
+      seconds,
+      vectors: Array.from({ length: 120 }, (_, i): [number, number, number] | null =>
+        i % 60 === 22 ? null : [0.12, 0.1 * (seconds - 1), i < 60 ? 0.03 : -0.02]),
+    }));
+    thermal.importVelocityFrames(ctx, plan, { spaceId, solver: "Synthetic", runId: "test-A", ranAt: "2026-01-01T00:00:00Z",
+      unit: "m/s", grid: { x0Mm: 500, y0Mm: 500, dxMm: 1000, dyMm: 1000, nx: 10, ny: 6, zMm: [3900, 4800] },
+      frames, printFrame: 1, printLayer: 0 });
+    const sheet = documents.sheet(ctx, { number: "M-716", name: "Sample airflow only" });
+    documents.place(ctx, sheet, plan, { x: units.mm(230), y: units.mm(200) });
+    ctx.report("Airflow playback", { spaceId, plan, sheet, frames: frames.length });
+    ctx.label("Show synthetic velocity playback");
+  },
+});
+```
+
 ## Fabric duct: outlets, airflow, static pressure and throw
 
 Draws a 20 in. x 40 ft fabric duct as an air terminal and runs a rooftop unit to it. Finds how many 2 in. orifices at 5 and 7 o'clock pass 1,600 CFM at 0.5 in. w.g. with mechanical.fabricDuctOutlets, then solves every outlet, the static pressure along the duct, throw and the air speed at head height with mechanical.fabricDuct, which puts the airflow on the duct run and the static pressure in the unit's external static. Lists the duct on a fabric duct schedule that names the assumed coefficients.
@@ -29160,6 +29201,44 @@ export default defineScript({
     });
     documents.setCamera3d(ctx, view, { lookFrom: "south_west" });
     ctx.report("Cropped view", { view });
+  },
+});
+```
+
+## 3 in. drain at its least slope
+
+A 3 in. sanitary drain at 1/8 in. per ft, the least IPC Table 704.1 allows, beside one drawn at the usual 1/4, with the project's code basis and minimum slopes.
+
+Run it: `npm run example -- drain-least-slope`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/drain-least-slope.ts`](../../packages/bim-script/examples/drain-least-slope.ts).
+
+```ts
+/**
+ * A 3 in. sanitary drain at 1/8 in. per ft, the least IPC Table 704.1 allows for 3 to 6 in. pipe.
+ *
+ * The run is refused where the project asks for more: its own `minSlopes`
+ * (`plumbing.configureCodeRules`), a code basis naming the UPC (708.1: 1/4 at 3 in.), or a grease
+ * waste system (IPC 704.1: 1/4 at any size). With no `slope`, a 3 in. drain is drawn at 1/4.
+ */
+import { building, defineScript, plumbing, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["run_segment", "service_catalog"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Two 3 in. drains side by side: one at the 1/8 in. per ft minimum, one at the usual 1/4." });
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const rules = plumbing.getCodeRules(ctx);
+    const drain = (y: number, slope?: { rise: ReturnType<typeof units.in>; per: ReturnType<typeof units.ft> }) =>
+      routes.along(ctx, {
+        level, domain: "pipe", size: routes.pipe(units.in(3), "pvc"),
+        system: { id: "least-slope-demo", kind: "sanitary", name: "Least slope demo" },
+        points: [{ x: units.ft(700), y: units.ft(y) }, { x: units.ft(712), y: units.ft(y) }],
+        height: units.ft(-1), flow: "with_points", ...(slope ? { slope } : {}),
+      });
+    const flat = drain(720, { rise: units.in(0.125), per: units.ft(1) });
+    const usual = drain(724);
+    ctx.report("Drain slopes", { codeBasis: rules.codeBasis, minSlopes: rules.drainage.minSlopes, atMinimum: flat.segment(1), atUsualSlope: usual.segment(1) });
   },
 });
 ```

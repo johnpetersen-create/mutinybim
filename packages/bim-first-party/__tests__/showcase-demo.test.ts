@@ -1978,6 +1978,7 @@ describe("createShowcaseDemoModel", () => {
       "M-622",
       "M-701",
       "M-710",
+      "M-715",
       "M-720",
       "M-730",
       "M-794",
@@ -2699,6 +2700,11 @@ describe("createShowcaseDemoModel", () => {
         expect(text).toContain("AREA OF ITS OUTLINE (M2)");
         expect(text).toContain("Classroom");
         expect(text).toContain("WALL FROM");
+      } else if (sh.number === "M-715") {
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        expect(printed).toContain("Velocity at 0 s");
+        expect(printed).toContain("71 of 71 visible");
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "M-720") {
         // A plan and an elevation of the imported duct and its flex, plus the note.
         expect(scene.primitives.length).toBeGreaterThan(30);

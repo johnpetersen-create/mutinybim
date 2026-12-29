@@ -125,7 +125,7 @@ export interface RouteSpec {
   readonly fittings?: RouteFittingsSpec;
   /**
    * Gravity drains and vents: the fall of level legs (`{ rise: units.in(0.25), per: units.ft(1) }` is 1/4 in per foot).
-   * Absent: a drain takes the system's minimum for the size (the kernel's slope rule); a vent stays level, and so does
+   * Absent: a drain takes the usual slope for the size (1/4 in. per ft up to 3 in., 1/8 above, or the adopted minimum when steeper); a vent stays level, and so does
    * a site drain (`civil.storm`, `civil.sanitary`) or another add-on's own gravity pipe.
    * Given one, they fall as a drain does: into the trunk for a branch, else as `flow` says (a vent: IPC 905.2).
    * Refused on water, gas, duct and conduit, which run as drawn, and on a pumped run.

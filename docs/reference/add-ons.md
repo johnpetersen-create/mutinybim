@@ -171,7 +171,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Tag style presets | 5 |
 | Things people use while walking | 1 |
 | Unit settings from a sequence of operation | 1 |
-| View graphics | 3 |
+| View graphics | 4 |
 | What follows what | 1 |
 
 ### Fire protection

@@ -296,7 +296,7 @@ function drainage(): ModelState {
 describe("routing drainage: slope, flow direction and the fitting each change of direction takes", () => {
   const m = drainage();
 
-  it("level legs fall at the system's minimum: 1/8\" per ft for 4\", 1/4\" per ft for 3\" and smaller, towards the flow", () => {
+  it("level legs fall at the usual slope: 1/8\" per ft for 4\", 1/4\" per ft for 3\" and smaller, towards the flow", () => {
     expect(slopeInPerFt(seg(m, "main-s1"))).toBeCloseTo(0.125, 4);
     expect(seg(m, "main-s1").start.z).toBeGreaterThan(seg(m, "main-s1").end.z);
     expect(slopeInPerFt(seg(m, "arm-s1"))).toBeCloseTo(0.25, 4);
@@ -332,8 +332,8 @@ describe("routing drainage: slope, flow direction and the fitting each change of
   });
 
   it("slope is enforced: flatter than the minimum is refused, set_slope re-pitches and what is connected follows", () => {
-    expect(refusal(m, { type: "route_run", idPrefix: "flat", levelId: "lvl-1", domain: "pipe", size: pvc(3), elevationMm: -3 * FT, system: SAN, points: [{ x: 0, y: -10 * FT }, { x: 10 * FT, y: -10 * FT }], slopeInPerFt: 0.125 })).toBe(
-      "1/8\" per ft is flatter than the 1/4\" per ft Sanitary needs for 3\" pipe; change the system's slope rule to go flatter",
+    expect(refusal(m, { type: "route_run", idPrefix: "flat", levelId: "lvl-1", domain: "pipe", size: pvc(3), elevationMm: -3 * FT, system: SAN, points: [{ x: 0, y: -10 * FT }, { x: 10 * FT, y: -10 * FT }], slopeInPerFt: 0.0625 })).toBe(
+      "1/16\" per ft is flatter than the 1/8\" per ft Sanitary needs for 3\" pipe; change the system's slope rule to go flatter",
     );
     expect(refusal(m, { type: "set_slope", segmentId: "main-s1", inPerFt: 0.0625 })).toMatch(/1\/16" per ft is flatter than the 1\/8" per ft Sanitary needs for 4" pipe/);
     const before = seg(m, "main-s1");
@@ -396,14 +396,14 @@ describe("routing drainage: slope, flow direction and the fitting each change of
   it("a level drain is a validation issue in words, not a silent number", () => {
     let flat = emptyModel();
     flat = commit(flat, { type: "route_run", idPrefix: "x", levelId: "lvl-1", domain: "pipe", size: pvc(3), elevationMm: 0, system: SAN, points: [{ x: 0, y: 0 }, { x: 10 * FT, y: 0 }] });
-    // The project allows level drains, so a level run is routed; then the rule goes back to 1/4" per ft.
+    // The project allows level drains, so a level run is routed; then the rule goes back to 1/8" per ft.
     flat = commit(flat, { type: "set_system_design", systemId: "sys-san", design: { pipe: { slopes: [{ maxNominalIn: 1000, inPerFt: 0 }] } } });
     flat = commit(flat, { type: "route_run", idPrefix: "y", levelId: "lvl-1", domain: "pipe", size: pvc(3), elevationMm: 0, system: SAN, points: [{ x: 0, y: 5 * FT }, { x: 10 * FT, y: 5 * FT }] });
     expect(slopeInPerFt(seg(flat, "y-s1"))).toBe(0);
     const sys = flat.elements["sys-san"];
     if (sys?.kind !== "mep_system") throw new Error("system");
     const back: ModelState = { ...flat, elements: { ...flat.elements, "sys-san": { ...sys, design: { pipe: {} } } } };
-    expect(validateModel(back).map((i) => i.message)).toContain("The 3\" PVC sanitary pipe is level; 3\" Sanitary drains need at least 1/4\" per ft. Slope it (set_slope), or change the system's slope rule");
+    expect(validateModel(back).map((i) => i.message)).toContain("The 3\" PVC sanitary pipe is level; 3\" Sanitary drains need at least 1/8\" per ft. Slope it (set_slope), or change the system's slope rule");
   });
 
   it("a leg too short for its real fittings is refused, creating nothing", () => {

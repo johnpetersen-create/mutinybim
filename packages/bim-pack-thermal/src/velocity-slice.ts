@@ -73,6 +73,7 @@ function sliceCommand(model: ModelState, viewId: string, parsed: z.ZodSafeParseR
   const { replacesRunId, ...request } = parsed.data;
   const view = model.elements[viewId];
   if (view?.kind !== "view" || !isLiveElement(view) || view.viewType !== "floor_plan") throw Error("Choose a floor plan for the CFD slice.");
+  if (view.props?.velocityPlayback) throw Error("Use a separate plan for velocity playback.");
   const level = roomLevel(model, view, request.spaceId);
   const room = model.elements[request.spaceId];
   if (!level || room?.kind !== "space" || request.zMm < level.elevationMm ||

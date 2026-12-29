@@ -93,7 +93,12 @@ describe("p10-old-models-open-identically", () => {
     const now = pipeReadings(fx.head);
     expect(Object.keys(now.elements)).toEqual(Object.keys(fx.expected.elements));
     for (const [id, want] of Object.entries(fx.expected.elements)) expect({ id, ...now.elements[id] }).toEqual({ id, ...want });
-    expect(now.issues).toEqual(fx.expected.issues);
+    // The 28 level 3-inch ABS drains still fail, but IPC Table 704.1
+    // corrected the stated minimum. Keep the historical recordings intact.
+    const old = '3" abs dwv_sch40 drains need at least 1/4" per ft';
+    const expected = fx.expected.issues.map(issue => issue.replace(old, '3" abs dwv_sch40 drains need at least 1/8" per ft'));
+    expect(expected.filter((issue, i) => issue !== fx.expected.issues[i])).toHaveLength(fx.scenario === "pipe-every-product" ? 28 : 0);
+    expect(now.issues).toEqual(expected);
   });
 
   it.each(FIXTURES.filter((f) => f.changesets.length > 1).map((f) => [f.scenario, f] as const))("%s: replaying the stored changesets gives the stored head", (_name, fx) => {

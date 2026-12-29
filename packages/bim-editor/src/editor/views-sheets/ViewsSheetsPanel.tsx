@@ -98,16 +98,16 @@ export function NewViewOrSheetMenu({ onRequest, canEdit, blockedReason }: { onRe
   )
 }
 
-const GROUPS: ReadonlyArray<{ type: ViewElement['viewType']; title: string }> = [
-  { type: 'floor_plan', title: 'Floor plans' },
-  { type: 'ceiling_plan', title: 'Ceiling plans' },
-  { type: 'section', title: 'Sections' },
-  { type: 'elevation', title: 'Elevations' },
-  { type: 'profile', title: 'Profiles' },
-  { type: 'three_d', title: '3D views' },
-  { type: 'detail', title: 'Detail views' },
-  { type: 'schedule', title: 'Schedules' },
-  { type: 'chart', title: 'Charts' },
+const GROUPS: ReadonlyArray<{ type: ViewElement['viewType']; title: string; disciplineOrder: number }> = [
+  { type: 'floor_plan', title: 'Floor plans', disciplineOrder: 10 },
+  { type: 'ceiling_plan', title: 'Ceiling plans', disciplineOrder: 20 },
+  { type: 'section', title: 'Sections', disciplineOrder: 30 },
+  { type: 'elevation', title: 'Elevations', disciplineOrder: 40 },
+  { type: 'profile', title: 'Profiles', disciplineOrder: 45 },
+  { type: 'three_d', title: '3D views', disciplineOrder: 80 },
+  { type: 'detail', title: 'Detail views', disciplineOrder: 50 },
+  { type: 'schedule', title: 'Schedules', disciplineOrder: 70 },
+  { type: 'chart', title: 'Charts', disciplineOrder: 75 },
 ]
 
 /** The New menu, shared by the toolbar and the list's header. */
@@ -218,15 +218,10 @@ function viewCategoryHeading(v: ViewElement): string {
   return GROUPS.find((g) => g.type === v.viewType)?.title ?? 'Views'
 }
 
+// A heading rename must not silently change the default discipline order.
 const VIEW_CATEGORY_ORDER: Readonly<Record<string, number>> = {
-  'Floor plans': 10,
-  'Ceiling plans': 20,
-  Sections: 30,
-  Elevations: 40,
-  Details: 50,
+  ...Object.fromEntries(GROUPS.map(({ title, disciplineOrder }) => [title, disciplineOrder])),
   Diagrams: 60,
-  Schedules: 70,
-  '3D views': 80,
 }
 
 export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, onRequest, onRenameView, userId, headerless = false }: Props) {

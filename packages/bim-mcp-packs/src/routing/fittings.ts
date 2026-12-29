@@ -107,7 +107,7 @@ export const FITTING_EDIT_ARGS = {
   }),
   bim_set_slope: z.object({
     segment_id: id,
-    in_per_ft: z.number().min(0).max(1).optional().describe("Fall in inches per foot of run. Leave out for the system's minimum for the pipe's size (1/4\" per ft up to 3\", 1/8\" per ft larger, unless the project changed it)."),
+    in_per_ft: z.number().min(0).max(1).optional().describe("Fall in inches per foot of run. Leave out for the usual slope for the pipe's size (1/4\" per ft up to 3\" and in grease waste, 1/8\" per ft larger, unless the project changed it). A 3\" drain may go as flat as 1/8\" per ft."),
     flow: z.enum(["toward_start", "toward_end"]).optional().describe("Which end it drains to. Leave out to keep the way it already slopes (or into the run it branches into)."),
     keep: z.enum(["upstream", "downstream"]).optional().describe("Which end stays where it is. Leave out to keep the end that meets a trunk or fixture."),
   }),

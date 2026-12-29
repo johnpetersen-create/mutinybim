@@ -93,7 +93,7 @@ export const ROUTE_EDIT_ARGS = {
     system_kind: z.enum(SYSTEM_KINDS).optional().describe("For a new system: what it carries (supply_air, return_air, exhaust_air, domestic_cold_water, sanitary, …)."),
     system_name: z.string().min(1).max(80).optional(),
     cap_end: z.boolean().optional().describe("Cap a free end."),
-    slope_in_per_ft: z.number().min(0).max(1).optional().describe("Drains: fall in inches per foot on level legs. Leave out for the system's minimum for the size."),
+    slope_in_per_ft: z.number().min(0).max(1).optional().describe("Drains: fall in inches per foot on level legs. Leave out for the usual slope for the size."),
     drain_flow: z.enum(["with_points", "against_points"]).optional().describe("Drains: which way the water runs. Leave out: into the trunk for branch_from, else from the first point to the last."),
     insulation: insulationArg.optional().describe("Duct: wrap or liner on every piece routed (kind none for bare duct). Leave out for the system's default; a new system keeps this as its default."),
     airflow_cfm: z.number().positive().max(200_000).optional().describe("Duct with no size: sized from this airflow at the system's friction rate and velocity limit (as bim_suggest_duct_size); with height_in alone, the width at that depth."),
