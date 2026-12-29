@@ -1,0 +1,197 @@
+/**
+ * @jest-environment node
+ *
+ * A duct or conduit the file draws a hair off level comes in level. Routing takes a run as level within 0.01 mm; an
+ * import keeps its ends finer than that, so one that rises 0.02 mm over its whole length was refused as sloped. Up to
+ * 0.1 mm of rise, both ends go to their middle height. A run the check takes already keeps its ends exactly, one that
+ * rises more is still refused, and pipe is never touched. One note says how many, and the most an end moved. Where
+ * setting a run level would break a joint at a fitting, it is left as drawn, so what it joins is never lost with it.
+ *
+ * Fails before the fix: the runs that rise 0.01 to 0.1 mm stay on the linked model.
+ */
+import { DEFAULT_SETTINGS, asRevision, landImport, planIfcImport, validateModel, withUpgradePolicy, type BimElement, type ImportSource, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { exportIfc, readIfcSource } from "../src";
+import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
+import { hostModel } from "./i9-fixtures";
+import { READ, join, material, plan, segment, start, type P3 } from "./revit-mep-fixtures";
+
+const SUPPLY = { "System Classification": "Supply Air", "System Name": "Mechanical Supply Air 1" };
+const DRAIN = { "System Classification": "Sanitary", "System Name": "Sanitary 1" };
+const DUCT = { w: 400, h: 200 };
+const HAIR = /a hair off level/;
+const empty = (): ModelState => ({ modelId: "level", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+const land = (records: readonly BimElement[], into: ModelState = hostModel()) => withUpgradePolicy(() => true, () => landImport(into, records));
+const segments = (model: ModelState) => Object.values(model.elements).filter((e): e is RunSegment => e.kind === "run_segment");
+const notes = (p: { report: { notes: readonly string[] } }) => p.report.notes.filter((n) => HAIR.test(n));
+
+function ducts(pieces: readonly (readonly [P3, P3])[]) {
+  const t = start();
+  const made = pieces.map(([a, b], i) => segment(t, "IFCDUCTSEGMENT", `Duct ${i}`, a, b, DUCT));
+  t.pset("Mechanical", made.map((m) => m.id), SUPPLY);
+  const p = plan(t);
+  const landed = land(p.records);
+  return { p, landed, runs: segments(landed.model), planned: p.records.filter((r): r is RunSegment => r.kind === "run_segment") };
+}
+
+type Text = ReturnType<typeof start>;
+const duct = (t: Text, name: string, a: P3, b: P3) => segment(t, "IFCDUCTSEGMENT", name, a, b, DUCT);
+const bends = (model: ModelState) => Object.values(model.elements).filter((e): e is RunFitting => e.kind === "run_fitting");
+
+/** An elbow with two openings that say no place, as Revit's IFC2X3 export writes them, joined to two ducts' ends. */
+function elbow(t: Text, at: P3, one: number, two: number): number {
+  const id = t.product("Level 1", "IFCDUCTFITTING", "Elbow", [0, 0, 0], t.body([t.extrude(t.rect(320, 320), 200, t.axis3(at))]), "$");
+  for (const [i, end] of [one, two].entries()) {
+    const own = t.add("IFCDISTRIBUTIONPORT", `${t.guid()},$,'Port ${i}',$,$,$,$,.SOURCEANDSINK.`);
+    t.add("IFCRELCONNECTSPORTTOELEMENT", `${t.guid()},$,$,$,#${own},#${id}`);
+    join(t, end, own);
+  }
+  return id;
+}
+
+/** The file landed in a project with this join tolerance; `at`: the run it draws under a name, when it came in. */
+function landWith(t: Text, members: readonly number[], connectorToleranceMm: number) {
+  t.pset("Mechanical", members, SUPPLY);
+  const base = hostModel();
+  const host = { ...base, settings: { ...base.settings, connectorToleranceMm } };
+  const source = readIfcSource(t.text(), READ);
+  const p = planIfcImport(source, { model: host, ...READ });
+  const landed = land(p.records, host);
+  expect(validateModel(landed.model)).toEqual([]);
+  const at = (name: string) => segments(landed.model).find((r) => r.id === p.converted.get(source.products.find((x) => x.name === name)!.sourceId));
+  return { p, landed, at };
+}
+
+describe("runs drawn a hair off level", () => {
+  it.each([0.0101, 0.02, 0.05, 0.0999])("brings in a duct that rises %d mm level, at its middle height", (rise) => {
+    const { p, landed, runs } = ducts([[[0, 0, 3000], [3000, 0, 3000 + rise]]]);
+    expect(landed.dropped).toEqual([]);
+    expect(runs).toHaveLength(1);
+    const [r] = runs as [RunSegment];
+    expect(r.start.z).toBe(r.end.z);
+    expect(r.start.z).toBeCloseTo(3000 + rise / 2, 5);
+    expect([r.start.x, r.end.x]).toEqual([expect.closeTo(0, 5), expect.closeTo(3000, 5)]);
+    expect(validateModel(landed.model)).toEqual([]);
+    expect(notes(p)).toHaveLength(1);
+  });
+
+  it("keeps the ends of a duct the level check takes already exactly as read, and says nothing", () => {
+    const { p, runs } = ducts([[[0, 0, 3000], [3000, 0, 3000.005]], [[0, 5000, 3000], [3000, 5000, 3000]]]);
+    expect(runs.map((r) => [r.start.z, r.end.z])).toEqual([[3000, expect.closeTo(3000.005, 6)], [3000, 3000]]);
+    expect(notes(p)).toEqual([]);
+  });
+
+  it("still refuses a duct that slopes: more than 0.1 mm of rise, or a very short one that leans a degree", () => {
+    const { p, landed, planned } = ducts([[[0, 0, 3000], [3000, 0, 3000.11]], [[0, 5000, 3000], [3000, 5000, 3030]]]);
+    expect(planned.map((r) => r.end.z - r.start.z)).toEqual([expect.closeTo(0.11, 5), expect.closeTo(30, 5)]);
+    expect(segments(landed.model)).toEqual([]);
+    expect(landed.dropped.map((d) => d.reason)).toEqual([expect.stringMatching(/isn't level/), expect.stringMatching(/isn't level/)]);
+    expect(notes(p)).toEqual([]);
+    const short = ducts([[[0, 0, 3000], [5, 0, 3000.0999]]]);
+    expect(short.planned.every((r) => r.start.z !== r.end.z)).toBe(true);
+  });
+
+  it("levels a duct before a bend draws it on, so the bend's reach doesn't turn 0.09 mm of rise into 0.13", () => {
+    const t = start();
+    // The first rises 0.09 over 700 and stops 300 short of the corner, so its line is 0.13 up there: more than the
+    // limit for a duct as read.
+    const a = duct(t, "West", [0, 0, 3000], [700, 0, 3000.09]);
+    const b = duct(t, "North", [1000, 300, 3000.1], [1000, 3000, 3000.1]);
+    const e = elbow(t, [850, 150, 2900], a.ports[1]!, b.ports[0]!);
+    const { p, landed, at } = landWith(t, [a.id, b.id, e], 0.5);
+    expect(landed.dropped).toEqual([]);
+    const west = at("West");
+    expect(west).toMatchObject({ end: { x: expect.closeTo(1000, 3) } });
+    expect(west?.start.z).toBe(west?.end.z);
+    expect(bends(landed.model)).toHaveLength(1);
+    expect(notes(p)).toHaveLength(1);
+  });
+
+  it.each([[0.5, true], [0.02, false]])("with a join tolerance of %d mm, a duct beyond the bend is never lost with the one that is set level", (tolerance, joined) => {
+    const t = start();
+    const a = duct(t, "West", [0, 0, 3000], [700, 0, 3000.09]);
+    const b = duct(t, "North", [1000, 300, 3000.1286], [1000, 3000, 3000.1286]);
+    const e = elbow(t, [850, 150, 2900], a.ports[1]!, b.ports[0]!);
+    const { p, at } = landWith(t, [a.id, b.id, e], tolerance);
+    expect(at("North")).toMatchObject({ start: { z: expect.closeTo(3000.1286, 5) }, end: { z: expect.closeTo(3000.1286, 5) } });
+    expect(at("West") !== undefined).toBe(joined);
+    expect(notes(p)).toEqual([expect.stringMatching(joined ? /set level/ : /^1 run the file draws a hair off level was left as drawn/)]);
+  });
+
+  it("checks two level ducts at one bend together, and again when the next one has to be left as drawn", () => {
+    for (const tight of [false, true]) {
+      const t = start();
+      // West and North both rise a hair. East meets North's far end; when tight, 0.05 above where North is once level.
+      const a = duct(t, "West", [0, 0, 3000], [700, 0, 3000.02]);
+      const b = duct(t, "North", [1000, 300, 3000], [1000, 2700, 3000.02]);
+      const z = tight ? 3000.06 : 3000.01;
+      const c = duct(t, "East", [1300, 3000, z], [4000, 3000, z]);
+      const e = elbow(t, [850, 150, 2900], a.ports[1]!, b.ports[0]!), f = elbow(t, [1150, 2850, 2900], b.ports[1]!, c.ports[0]!);
+      const { p, at } = landWith(t, [a.id, b.id, c.id, e, f], 0.03);
+      expect(at("East")).toMatchObject({ start: { z: expect.closeTo(z, 5) } });
+      expect(at("North") !== undefined).toBe(!tight);
+      expect(notes(p).some((n) => n.includes("left as drawn"))).toBe(tight);
+      if (!tight) expect(at("West")?.start.z).toBe(at("West")?.end.z);
+    }
+  });
+
+  it("keeps both of two ducts end to end when levelling one takes their joint past the join tolerance: the joint is left open", () => {
+    const t = start();
+    const a = duct(t, "First", [0, 0, 3000], [3000, 0, 3000.09]);
+    // 0.02 above the first one's end as drawn, 0.065 above it once level.
+    const b = duct(t, "Second", [3000, 0, 3000.11], [6000, 0, 3000.11]);
+    join(t, a.ports[1]!, b.ports[0]!);
+    const { p, landed, at } = landWith(t, [a.id, b.id], 0.05);
+    expect(landed.dropped).toEqual([]);
+    expect([at("First")?.links.end, at("Second")?.links.start]).toEqual([undefined, undefined]);
+    expect(p.report.notes.join()).toContain("their ends don't meet where the file joins them");
+  });
+
+  it("never touches pipe: a drain and a supply that rise 0.05 mm keep their ends", () => {
+    for (const [system, name] of [[DRAIN, "PVC"], [{ "System Classification": "Domestic Cold Water", "System Name": "Cold 1" }, "Copper"]] as const) {
+      const t = start();
+      const made = segment(t, "IFCPIPESEGMENT", "Pipe", [0, 0, 3000], [3000, 0, 3000.05], { r: 22.225 / 2 });
+      t.pset("Mechanical", [made.id], system);
+      material(t, name, [made.id]);
+      const p = plan(t);
+      for (const r of p.records) if (r.kind === "run_segment") expect(r.end.z - r.start.z).toBeCloseTo(0.05, 5);
+      expect(notes(p)).toEqual([]);
+    }
+  });
+});
+
+describe("what the import says of them", () => {
+  it("counts one, or several, in one line with the most an end moved, and only those that came in", () => {
+    expect(notes(ducts([[[0, 0, 3000], [3000, 0, 3000.02]]]).p)).toEqual(['1 duct the file draws a hair off level was set level; no end moved more than 0.01"']);
+    const t = start();
+    const made = [0.02, 0.09, 0].map((rise, i) => segment(t, "IFCDUCTSEGMENT", `Duct ${i}`, [0, i * 2000, 3000], [3000, i * 2000, 3000 + rise], DUCT));
+    // No system, so it stays on the linked model and isn't counted.
+    segment(t, "IFCDUCTSEGMENT", "No system", [0, 9000, 3000], [3000, 9000, 3000.05], DUCT);
+    t.pset("Mechanical", made.map((m) => m.id), SUPPLY);
+    expect(notes(plan(t))).toEqual(['2 ducts the file draws a hair off level were set level; no end moved more than 0.01"']);
+  });
+});
+
+/** The file as read, with the far end of every piece of a run that lies along x `rise` higher. */
+function tilt(source: ImportSource, rise: number): ImportSource {
+  return {
+    ...source,
+    products: source.products.map((p) => {
+      if (!p.geometry.extrusions.length || !p.entity.endsWith("Segment")) return p;
+      return { ...p, geometry: { ...p.geometry, extrusions: p.geometry.extrusions.map((e) => ({ ...e, along: { ...e.along, z: e.along.z + (e.along.x < 0 ? -rise : rise) } })) } };
+    }),
+  };
+}
+
+it.each([[0.05, true], [0.2, false]])("sets a conduit that rises %d mm level: %s, as its check refuses the same slopes", (rise, comesIn) => {
+  const m = new Log(empty());
+  m.ok({ type: "create_level", levelId: "lvl", name: "Level", elevationMm: 0 });
+  m.ok({ type: "route_run", idPrefix: "c", levelId: "lvl", domain: "conduit", size: { shape: "conduit", tradeSizeMm: 25.4, conduitType: "emt" }, elevationMm: 2100, system: { id: "s", kind: "power", name: "Power" }, points: [{ x: 0, y: 0 }, { x: 2000, y: 0 }] });
+  const out = exportIfc({ model: m.head, project: { id: "5e1f0c2a-7b44-4d0e-9a63-2c8b1d7e4f10", name: "Synthetic" }, timeStamp: "2026-12-02T00:00:00" });
+  const source = readIfcSource(out.text, { sourceId: "rt", label: "Round trip", disciplines: ["electrical"] });
+  const p = planIfcImport(tilt(source, rise), { model: empty(), referenceId: "ref", sourceKey: "rt" });
+  const landed = land(p.records, empty());
+  const runs = segments(landed.model);
+  expect(runs).toHaveLength(comesIn ? 1 : 0);
+  for (const r of runs) expect(r.start.z).toBe(r.end.z);
+  expect(notes(p)).toEqual(comesIn ? [expect.stringMatching(/^1 conduit the file draws/)] : []);
+});

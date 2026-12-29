@@ -28,6 +28,7 @@ import { meetAtFittings, settleRank, stageFitting } from "./fitting-meets";
 import { settleBoxRuns } from "./box-run-line";
 import { runSweep } from "./shape";
 import { type FileJoins, SQUARE_DEG, squareNearRuns } from "./square-runs";
+import { keptDrawnNote, levelledNote, levelNearRun, levelsThatBreakJoints, recordLevelled, type LevelledRuns } from "./level-runs";
 import { closeLinks } from "./links";
 import { floorOffsetNote, LEVEL_OFFSET_NOTE_MM, type FloorsBefore } from "./floor-offset";
 import { hostFinder } from "./host-from-shape";
@@ -198,7 +199,8 @@ export function planIfcImport(source: ImportSource, opts: PlanImportOptions): If
   return withModelStatePacks(opts.model, () => planInScope(source, opts));
 }
 
-function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPlan {
+/** `asDrawn`: runs not to set level, since an earlier round found that doing so breaks a joint (`level-runs.ts`). */
+function planInScope(given: ImportSource, opts: PlanImportOptions, asDrawn: ReadonlySet<ElementId> = new Set(), round = 1): IfcImportPlan {
   const source = settleBoxRuns(given);
   const registry = opts.registry ?? activeClassRegistry();
   const rules = opts.rules ?? activePackSet().items(IFC_IMPORT_RULE_POINT);
@@ -269,6 +271,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
   // Where each planned record is, worked out on the first replacement (a file with no joins never builds it).
   let placeOf: Map<string, number> | null = null;
   const changedBodies = new Set<ElementId>();
+  const levelled: LevelledRuns = new Map();
   /** A revised record, in the place of the one with its id. */
   const replace = (r: BimElement) => {
     placeOf ??= new Map(records.map((have, i) => [have.id, i]));
@@ -778,7 +781,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     let result;
     let convertedClass = cls.id;
     try {
-      staged = proposal ? stageFitting(product, proposal, ctx, hosts) : null;
+      staged = proposal ? stageFitting(product, proposal, ctx, hosts, asDrawn) : null;
       result = choice.rule.convert(staged?.product ?? product, staged?.ctx ?? ctx);
     } catch (err) {
       console.error("[bim-kernel/import] an import rule threw; the product stays linked", { rule: choice.rule.id, entity: product.entity, sourceId: product.sourceId, err });
@@ -835,8 +838,15 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     }
     // Its build-up, on its own record (the last); the layer set and materials it names are planned ahead of it.
     const layered = layerPlanner.attach(product, named.records[named.records.length - 1]);
-    const made = layered === named.records[named.records.length - 1] || !layered ? named : { ...named, records: [...named.records.slice(0, -1), layered] };
+    let made = layered === named.records[named.records.length - 1] || !layered ? named : { ...named, records: [...named.records.slice(0, -1), layered] };
     for (const part of result.madeOf ?? []) cameWith.set(part, product.sourceId);
+    // A run drawn a hair off level comes in level (`level-runs.ts`), before anything is joined to it.
+    const drawn = made.records[made.records.length - 1];
+    const flat = drawn?.kind === "run_segment" && !asDrawn.has(drawn.id) ? levelNearRun(drawn) : null;
+    if (flat && drawn?.kind === "run_segment") {
+      made = { ...made, records: [...made.records.slice(0, -1), flat] };
+      recordLevelled(levelled, flat.id, Math.max(Math.abs(flat.start.z - drawn.start.z), Math.abs(flat.end.z - drawn.end.z)));
+    }
     const own = made.records[made.records.length - 1];
     // A run that came in only by the person's choice says so, next to what the file said.
     const choices = own?.kind === "run_segment" ? [...(materialChoice ? [materialChoice.choice] : []), ...(sizeChoice ? [sizeChoice] : [])] : [];
@@ -865,6 +875,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       if (own.host) hosts.add(own.host.segmentId);
       if (staged && proposal) {
         for (const run of staged.runs.values()) replace(run);
+        for (const { id, movedMm } of staged.levelled) recordLevelled(levelled, id, movedMm);
         for (const [id, point] of proposal.points) acceptedPoints.set(id, point);
         if (staged.origins.length > 0) {
           // A run extended into a fitting no longer has its source quantities.
@@ -915,6 +926,13 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
   const fileJoins = runEndsJoinedInFile(source.products, converted, acceptedPoints);
   const square = squareNearRuns(records, replace, opts.model.settings.connectorToleranceMm, fileJoins);
   if (square.count > 0) note(`${square.count === 1 ? "1 run the file draws" : `${square.count} runs the file draws`} within ${SQUARE_DEG}° of straight up and down, or of a 45° heading in plan, ${square.count === 1 ? "was" : "were"} set square, no end moved more than the model's connector tolerance`);
+  const breaks = levelsThatBreakJoints(records, levelled, opts.model);
+  // Each round leaves more runs as drawn; from the fourth, all of them, so a file can't ask for many.
+  if (breaks.length > 0) return planInScope(given, opts, new Set([...asDrawn, ...(round < 4 ? breaks : levelled.keys())]), round + 1);
+  const kept = keptDrawnNote(asDrawn.size);
+  if (kept) note(kept);
+  const level = levelled.size > 0 ? levelledNote(records.filter((r) => r.kind === "run_segment"), levelled, units) : null;
+  if (level) note(level);
 
   // A wall's end cut at an angle isn't kept on the wall: the model draws it again where the wall meets its neighbour.
   // Once every wall is planned, say so for each such wall that won't be drawn as the file has it.
