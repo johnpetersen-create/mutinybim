@@ -237,8 +237,8 @@ const FROM_IFC = { ifcGlobalId: "0kd$vKB9H0uxz3mVLK5E0R", source: "made-up.ifc" 
 const elementsOf = (...records: readonly object[]) => Object.fromEntries(records.map((r) => [Reflect.get(r, "id"), r])) as unknown as ModelState["elements"];
 /** A part as an import leaves it: its type keeps the class the file gave it. */
 function imported(entity: string, stored: string, predefinedType?: string): readonly [ModelState["elements"], BimElement] {
-  const el = { id: "p", kind: "part", typeId: "t", values: {}, partition: partition(stored) } as unknown as BimElement;
-  return [elementsOf(el, { id: "t", kind: "part_type", definition: { familyName: "x", typeName: "x", category: "generic", connectors: [], typeParams: [], instanceParams: [], geometry: [], source: { kind: "ifc", entity, typeName: "x", ...(predefinedType ? { predefinedType } : {}) } } }), el];
+  const el = { id: "p", kind: "part", typeId: "t", params: {}, values: {}, partition: partition(stored) } as unknown as BimElement;
+  return [elementsOf(el, { id: "t", kind: "part_type", definition: { familyName: "x", typeName: "x", category: "generic", connectors: [], typeParams: [], instanceParams: [], geometry: [], typeValues: {}, source: { kind: "ifc", entity, typeName: "x", ...(predefinedType ? { predefinedType } : {}) } } }), el];
 }
 /** One of ours, or an import's when it carries a record. */
 const shown = (el: object, ...rest: readonly object[]) => sorted(shownDisciplinesOf(elementsOf(el, ...rest), el as BimElement));
