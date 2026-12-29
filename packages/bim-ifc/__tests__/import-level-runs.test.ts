@@ -12,31 +12,11 @@
 import { DEFAULT_SETTINGS, asRevision, landImport, planIfcImport, validateModel, withUpgradePolicy, type BimElement, type ImportSource, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { exportIfc, readIfcSource } from "../src";
 import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
-import { levelNearRun } from "../../bim-kernel/src/import/level-runs";
+import { ALL_AS_DRAWN, levelNearRun, levelWithoutLoss, type AsDrawn } from "../../bim-kernel/src/import/level-runs";
+import { planInScope } from "../../bim-kernel/src/import/plan";
 import { hostModel } from "./i9-fixtures";
 import { levelRunNetwork, lostBetween, movedUntouched } from "./level-run-networks";
 import { READ, join, material, plan, port, segment, start, type P3 } from "./revit-mep-fixtures";
-
-/** With `mockAsDrawn` set, a file is planned as if no run were ever set level: what came in before this rule. */
-let mockAsDrawn = false;
-/** How often the last file was planned. */
-let mockRounds = 0;
-/** The runs its plan set level. */
-let mockLevelled: ReadonlySet<string> = new Set();
-jest.mock("../../bim-kernel/src/import/level-runs", () => {
-  const actual = jest.requireActual<typeof import("../../bim-kernel/src/import/level-runs")>("../../bim-kernel/src/import/level-runs");
-  const levelWithoutLoss: typeof actual.levelWithoutLoss = (model, plan) => {
-    mockRounds = 0;
-    const counted: typeof plan = (asDrawn) => {
-      mockRounds++;
-      return plan(asDrawn);
-    };
-    const made = mockAsDrawn ? counted(actual.ALL_AS_DRAWN) : actual.levelWithoutLoss(model, counted);
-    mockLevelled = new Set(made.levelled.keys());
-    return made;
-  };
-  return { ...actual, levelWithoutLoss };
-});
 
 const SUPPLY = { "System Classification": "Supply Air", "System Name": "Mechanical Supply Air 1" };
 const DRAIN = { "System Classification": "Sanitary", "System Name": "Sanitary 1" };
@@ -173,10 +153,12 @@ describe("runs drawn a hair off level", () => {
     }
     const { p, at } = landWith(t, members, 0.025);
     if (tight) {
-      // As if neither had been touched: both are refused for their slope, and the riser comes in.
+      // The riser comes in, as it does when nothing is set level. Its branch is refused for its slope.
       expect(at("Riser")).toBeDefined();
-      expect([at("Trunk"), at("Branch")]).toEqual([undefined, undefined]);
-      expect(notes(p)).toEqual([expect.stringMatching(/^2 runs the file draws a hair off level were left as drawn/)]);
+      expect(at("Branch")).toBeUndefined();
+      // The trunk loses nothing by being level.
+      expect(at("Trunk")?.start.z).toBe(at("Trunk")?.end.z);
+      expect(notes(p)).toEqual([expect.stringMatching(/^1 run the file draws a hair off level was left as drawn/), expect.stringMatching(/^1 duct the file draws a hair off level was set level/)]);
     } else {
       expect(at("Trunk")?.branches).toHaveLength(1);
       expect(at("Branch")?.links.start?.elementId).toBe(at("Trunk")?.branches[0]);
@@ -246,11 +228,23 @@ it.each([[0.05, true], [0.2, false]])("sets a conduit that rises %d mm level: %s
   expect(notes(p)).toEqual(comesIn ? [expect.stringMatching(/^1 conduit the file draws/)] : []);
 });
 
+/** A file planned as `planIfcImport` does, with how often that took. */
+function planned(source: ImportSource, model: ModelState) {
+  let rounds = 0;
+  const round = (asDrawn: AsDrawn) => {
+    rounds++;
+    return planInScope(source, { model, ...READ }, asDrawn);
+  };
+  const made = levelWithoutLoss(model, round);
+  return { ...made, rounds };
+}
+
 it("plans a file once with no such run, and twice when nothing is lost", () => {
-  ducts([[[0, 0, 3000], [4000, 0, 3000]]]);
-  expect(mockRounds).toBe(1);
-  ducts([[[0, 0, 3000], [4000, 0, 3000.05]]]);
-  expect(mockRounds).toBe(2);
+  for (const [rise, rounds] of [[0, 1], [0.05, 2]] as const) {
+    const t = start();
+    t.pset("Mechanical", [duct(t, "Duct", [0, 0, 3000], [4000, 0, 3000 + rise]).id], SUPPLY);
+    expect(planned(readIfcSource(t.text(), READ), hostModel()).rounds).toBe(rounds);
+  }
 });
 
 it("keeps a bend its duct would be levelled away from", () => {
@@ -268,14 +262,14 @@ it("keeps a bend its duct would be levelled away from", () => {
 it("doesn't blame levelling for a joint that is broken as the file draws it", () => {
   const t = start();
   const trunk = duct(t, "Trunk", [0, 0, 3000], [5000, 0, 3000.05]);
-  // Level as read, and drawn on to the trunk by its takeoff: further along its own line it would rise 0.0113.
-  const branch = duct(t, "Branch", [2500, 350, 3000.025], [2500, 1350, 3000.0348], SMALL);
+  // Level as read, and drawn on to the trunk by its takeoff: further along its own line it would rise 0.0123.
+  const branch = duct(t, "Branch", [2500, 250, 3000.025], [2500, 1250, 3000.0348], SMALL);
   const side = takeoff(t, [2500, 225, 2925], trunk.id, branch.ports[0]!, 150);
   // A tap whose riser starts 0.8 off its opening, past the 0.5 tolerance.
-  const riser = duct(t, "Riser", [2500, 900, 3105.8299], [2500, 900, 4500], TINY);
-  const tap = t.product("Level 1", "IFCDUCTFITTING", "Tap", [0, 0, 0], t.body([t.extrude(t.rect(100, 100), 0.8, t.axis3([2500, 900, 3075.0299]))]), ".JUNCTION.");
-  join(t, port(t, branch.id, "Side", [2500, 900, 3075.0299], [0, 0, 1]), port(t, tap, "In", [2500, 900, 3075.0299], [0, 0, -1]));
-  join(t, riser.ports[0]!, port(t, tap, "Out", [2500, 900, 3105.8299], [0, 0, 1]));
+  const riser = duct(t, "Riser", [2500, 900, 3075.8314], [2500, 900, 4500], TINY);
+  const tap = t.product("Level 1", "IFCDUCTFITTING", "Tap", [0, 0, 0], t.body([t.extrude(t.rect(100, 100), 0.8, t.axis3([2500, 900, 3075.0314]))]), ".JUNCTION.");
+  join(t, port(t, branch.id, "Side", [2500, 900, 3075.0314], [0, 0, 1]), port(t, tap, "In", [2500, 900, 3075.0314], [0, 0, -1]));
+  join(t, riser.ports[0]!, port(t, tap, "Out", [2500, 900, 3075.8314], [0, 0, 1]));
   const { p, at } = landWith(t, [trunk.id, branch.id, riser.id, side, tap], 0.5);
   expect(at("Trunk")?.branches).toHaveLength(1);
   expect(at("Branch")?.links.start?.elementId).toBe(at("Trunk")?.branches[0]);
@@ -289,21 +283,17 @@ it("loses, opens and moves nothing that comes in with every run as drawn, in mad
     const { text, toleranceMm } = levelRunNetwork(seed);
     const model = { ...base, settings: { ...base.settings, connectorToleranceMm: toleranceMm } };
     const source = readIfcSource(text, READ);
-    const bringIn = (asDrawn: boolean) => {
-      mockAsDrawn = asDrawn;
-      try {
-        const p = planIfcImport(source, { model, ...READ });
-        return { p, elements: land(p.records, model).model.elements };
-      } finally {
-        mockAsDrawn = false;
-      }
-    };
-    const [had, now] = [bringIn(true), bringIn(false)];
-    expect({ seed, lost: lostBetween(had.elements, now.elements, Math.min(toleranceMm, 1)) }).toEqual({ seed, lost: [] });
-    most = Math.max(most, mockRounds);
-    expect({ seed, moved: movedUntouched(had.elements, now.elements, mockLevelled) }).toEqual({ seed, moved: [] });
-    if (Object.keys(now.elements).length > Object.keys(had.elements).length) more++;
-    if (notes(now.p).some((n) => /left as drawn/.test(n))) leftDrawn++;
+    // With every run as drawn: what came in before runs were set level.
+    const had = land(planInScope(source, { model, ...READ }, ALL_AS_DRAWN).records, model).model.elements;
+    const { plan, levelled, rounds } = planned(source, model);
+    const now = land(plan.records, model).model.elements;
+    expect({ seed, lost: lostBetween(had, now, Math.min(toleranceMm, 1)) }).toEqual({ seed, lost: [] });
+    most = Math.max(most, rounds);
+    expect({ seed, moved: movedUntouched(had, now, new Set(levelled.keys())) }).toEqual({ seed, moved: [] });
+    if (Object.keys(now).length > Object.keys(had).length) more++;
+    if (notes(plan).some((n) => /left as drawn/.test(n))) leftDrawn++;
+    // It is what the import itself plans.
+    if (seed < 5) expect(planIfcImport(source, { model, ...READ }).records).toEqual(plan.records);
   }
   // The networks do put both rules to work.
   expect(more).toBeGreaterThan(30);

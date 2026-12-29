@@ -197,14 +197,18 @@ function clashReason(id: string): string {
 }
 
 export function planIfcImport(source: ImportSource, opts: PlanImportOptions): IfcImportPlan {
-  return withModelStatePacks(opts.model, () => levelWithoutLoss(opts.model, (asDrawn) => {
-    const { plan, levelled } = planInScope(source, opts, asDrawn);
-    return { plan, levelled, records: plan.records };
-  }).plan);
+  return withModelStatePacks(opts.model, () => levelWithoutLoss(opts.model, (asDrawn) => planInScope(source, opts, asDrawn)).plan);
 }
 
-/** The file planned once, and the runs it set level. `asDrawn`: runs not to set level (`level-runs.ts`). */
-function planInScope(given: ImportSource, opts: PlanImportOptions, asDrawn: AsDrawn): { readonly plan: IfcImportPlan; readonly levelled: LevelledRuns } {
+/** One planning of a file: its plan, the plan's records, and the runs it set level. */
+export interface ImportRound {
+  readonly plan: IfcImportPlan;
+  readonly records: IfcImportPlan["records"];
+  readonly levelled: LevelledRuns;
+}
+
+/** The file planned once, with the model's packs in force. `asDrawn`: runs not to set level (`level-runs.ts`). `planIfcImport` picks among such rounds. */
+export function planInScope(given: ImportSource, opts: PlanImportOptions, asDrawn: AsDrawn): ImportRound {
   const source = settleBoxRuns(given);
   const registry = opts.registry ?? activeClassRegistry();
   const rules = opts.rules ?? activePackSet().items(IFC_IMPORT_RULE_POINT);
@@ -1131,7 +1135,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions, asDrawn: AsDr
     : undefined;
   const storeyLevels = new Map([...storeyLevel].map(([storey, level]) => [storey, level.id]));
   const plan: IfcImportPlan = { records, converted, storeyLevels, ...(counted ? { convertedByClass: ordered.map(([key]) => counted.get(key) ?? []) } : {}), ...(linked ? { linked } : {}), ...(meshFiles.size > 0 ? { meshFiles } : {}), report: finalReport, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
-  return { plan, levelled };
+  return { plan, records, levelled };
 }
 
 /**
