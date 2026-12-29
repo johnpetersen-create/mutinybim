@@ -1,6 +1,6 @@
 import { DEFAULT_SETTINGS, GLOBAL_PARTITION, MESH_FILE_KIND, canonicalJson, hostedCuts, importedAssetRefs, keptSetsCurrent, keptSetsFingerprint, keptSetsOf, landImport, meshFileBodies, meshFileDigestsOf, planIfcImport, withUpgradePolicy, withoutGroupPhasesAndStage, withoutIfcImports, type BimElement, type Connection, type ImportSource, type ImportStorey, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { IfcBaseRefusal, moveInFile, objectWords, type BaseMove, type BaseObject, type BasePlacement } from "./base-moves";
-import { RecordContradicted, placeText, rememberedImport, samePlace, type ImportThen, type Remembered } from "./base-record";
+import { RecordContradicted, chosenPlace, placeText, rememberedImport, samePlace, type ImportThen, type Remembered } from "./base-record";
 import { exportIfc } from "./export";
 import { isProductClass, readIfcStepSource, schemaEntity, type IfcReadOptions } from "./import/read-products";
 import { readStep, rootedEntities, type StepFile } from "./read";
@@ -429,10 +429,9 @@ function byRecord(input: IfcBaseExportInput, drawnAs: string): IfcBaseExportResu
   if (said === "damaged") return noting("The model's record of this import is damaged, or of another version of the linked model, so the export went on as if there were none.", () => ontoBase(input, drawnAs));
   const { then, places } = said;
   const { placement: asked, ...rest } = input;
-  const [at] = places;
-  const agreed = places.every((p) => samePlace(p, at));
   const kept = keptPlaces(places);
-  if (asked && !places.some((p) => samePlace(asked, p))) throw new IfcBaseRefusal(`The import kept where the link sat: ${kept} (x, y, z in metres, then degrees). --base-placement says ${placeText(asked)}. Leave it out. No file was written.`);
+  const at = asked ? chosenPlace(places, asked, kept) : places[0];
+  const agreed = places.every((p) => samePlace(p, at));
   let why = typeof then === "string" ? then : "";
   if (typeof then !== "string") {
     try {
@@ -443,9 +442,9 @@ function byRecord(input: IfcBaseExportInput, drawnAs: string): IfcBaseExportResu
     }
   }
   // A record the model contradicts may be wrong about the link too. Otherwise its place is tried, and checked as one that is given.
-  const placement = typeof then === "string" && agreed ? at : asked;
+  const placement = asked || (typeof then === "string" && agreed) ? at : undefined;
   // One object that happens to lie right for the file's own place would be enough to take that, and move all others.
-  if (!placement && !places.every((p) => samePlace(p))) throw new IfcBaseRefusal(`This is the file that was imported, but the import's record can't be gone by for where the link sat: ${why}. It has the link at ${kept} (x, y, z in metres, then degrees). Give the place it sat at with --base-placement${places.length > 1 ? "; no other than these is taken" : ""}. No file was written.`);
+  if (!asked && !placement && !places.every((p) => samePlace(p))) throw new IfcBaseRefusal(`This is the file that was imported, but the import's record can't be gone by for where the link sat: ${why}. It has the link at ${kept} (x, y, z in metres, then degrees). Give the place it sat at with --base-placement${places.length > 1 ? "; no other than these is taken" : ""}. No file was written.`);
   return noting(`This is the file that was imported, but the rest of the import's record can't be gone by, so the export went on without it: ${why}. It has the link at ${kept}, and no other --base-placement is taken.`, () => ontoBase({ ...rest, ...(placement ? { placement } : {}) }, drawnAs, undefined, places));
 }
 

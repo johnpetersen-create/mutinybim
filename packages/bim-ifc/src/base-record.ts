@@ -27,13 +27,27 @@ export interface Remembered {
 const gone = (el: BimElement | undefined): boolean => !el || ("deleted" in el && el.deleted === true);
 const isLevel = (el: BimElement | undefined): el is Level => el?.kind === "level" && !gone(el);
 
-/** Two places the link can't be told apart at: numbers read off a screen and typed in again are rounded. */
-const PLACE_MM = 0.5;
-const PLACE_DEG = 1e-4;
 const NOWHERE_ELSE: BasePlacement = { dx: 0, dy: 0, dz: 0, rotationDeg: 0 };
+
+/** Stored places are not rounded for display. Even a small difference can change which objects move. */
 export function samePlace(a: BasePlacement = NOWHERE_ELSE, b: BasePlacement = NOWHERE_ELSE): boolean {
+  return a.dx === b.dx && a.dy === b.dy && a.dz === b.dz && (a.rotationDeg - b.rotationDeg) % 360 === 0;
+}
+
+/** Only a place typed back in from a screen may be rounded. */
+function nearPlace(a: BasePlacement, b: BasePlacement = NOWHERE_ELSE): boolean {
   const turn = Math.abs((((a.rotationDeg - b.rotationDeg) % 360) + 540) % 360 - 180);
-  return Math.max(Math.abs(a.dx - b.dx), Math.abs(a.dy - b.dy), Math.abs(a.dz - b.dz)) <= PLACE_MM && turn <= PLACE_DEG;
+  return Math.max(Math.abs(a.dx - b.dx), Math.abs(a.dy - b.dy), Math.abs(a.dz - b.dz)) <= 0.5 && turn <= 1e-4;
+}
+
+/** Resolve the typed choice to one stored place, never to an in-between transform. */
+export function chosenPlace(places: Remembered["places"], asked: BasePlacement, kept: string): BasePlacement | undefined {
+  const exact = places.filter((p) => samePlace(asked, p));
+  const matches = exact.length ? exact : places.filter((p) => nearPlace(asked, p));
+  const [place] = matches;
+  if (!matches.length) throw new IfcBaseRefusal(`The import kept where the link sat: ${kept} (x, y, z in metres, then degrees). --base-placement says ${placeText(asked)}. Leave it out. No file was written.`);
+  if (!matches.every((p) => samePlace(place, p))) throw new IfcBaseRefusal(`--base-placement matches more than one recorded place. Give one exactly: ${kept} (x, y, z in metres, then degrees). No file was written.`);
+  return place;
 }
 
 /** A place as `--base-placement` takes it: metres, then degrees. */

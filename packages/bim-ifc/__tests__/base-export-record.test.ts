@@ -664,6 +664,35 @@ describe("a record that can't be relied on", () => {
       for (const keep of [false, true]) expect(refusal(m, ten, { keep })).toContain(`It has the link at ${places} (x, y, z in metres, then degrees). Give the place it sat at with --base-placement`);
     };
 
+    const near = { ...ZERO, dx: 0.4 };
+    const twiceNear = () => {
+      const once = importInto(hostModel(), ten).model;
+      const cleared = run(once, cmd({ type: "delete_elements", ids: names_.map((n) => byName(once, ten, n).id) }));
+      const { model: again } = importInto(cleared, ten, "v1", near);
+      return move(again, byName(again, ten, "One"), -near.dx, 0);
+    };
+
+    it("distinct recorded places within typing tolerance still require a choice", () => {
+      const m = twiceNear();
+      stops(m, "0,0,0,0 or 0.0004,0,0,0");
+      expect(refusal(m, ten, { placement: { ...ZERO, dx: 0.2 }, keep: true })).toContain("--base-placement");
+    });
+
+    it("an exact choice between nearby records moves only the edited object", () => {
+      const m = twiceNear();
+      for (const elements of [m.elements, Object.fromEntries(Object.entries(m.elements).reverse())]) {
+        const out = back({ ...m, elements }, ten, { placement: near });
+        expect(went(ten, textFrom(out))).toEqual({ One: [-0.4, 0, 0, 0, 0] });
+      }
+    });
+
+    it("a contradicted nonzero place within typing tolerance cannot default to zero", () => {
+      const { model: linked, stored: its } = importInto(hostModel(), ten, "v1", near);
+      const m = patched(move(linked, byName(linked, ten, "One"), -near.dx, 0), its.id, { storeys: { other: "L1" } });
+      stops(m, "0.0004,0,0,0");
+      expect(went(ten, textFrom(back(m, ten, { placement: near })))).toEqual({ One: [-0.4, 0, 0, 0, 0] });
+    });
+
     it("the file imported twice, at two places: stops, so that the others aren't written as moved", () => {
       const once = importInto(hostModel(), ten).model;
       const cleared = run(once, cmd({ type: "delete_elements", ids: names_.map((n) => byName(once, ten, n).id) }));
