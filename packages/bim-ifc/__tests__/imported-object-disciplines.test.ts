@@ -10,7 +10,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DISCIPLINE_POINT, base64UrlEncode, buildSheetSceneFor, buildViewScene, canonicalJson, collectLegendData, contentDigestOfSync, drawnDisciplinesOf, executeCommand, explainPlanVisibility, findImpactedSheets, generateMlDsa87Key, importSourceOf, importedClassDisciplines, landImport, listDisciplines, partitionOf, recordSetChanges, recordSetManifest, recordSetPlan, sheetsShowingElements, shownOnSheets, signRecordSet, verifyRecordSet, withUpgradePolicy, type BimElement, type ModelState, type PartInstance, type PartTypeElement, type ViewElement } from "@permitzip/bim-kernel";
+import { DISCIPLINE_POINT, base64UrlEncode, buildSheetSceneFor, buildViewScene, canonicalJson, collectLegendData, contentDigestOfSync, disciplineDraws, drawnDisciplinesOf, executeCommand, explainPlanVisibility, findImpactedSheets, generateMlDsa87Key, importSourceOf, importedClassDisciplines, landImport, listDisciplines, partitionOf, recordSetChanges, recordSetManifest, recordSetPlan, sheetsShowingElements, shownOnSheets, signRecordSet, verifyRecordSet, withUpgradePolicy, type BimElement, type ModelState, type PartInstance, type PartTypeElement, type ViewElement } from "@permitzip/bim-kernel";
 import { openScheduleWithFallback, scheduleCellAt } from "@permitzip/bim-kernel/schedules";
 import { PackSet, contribute, definePack, withPackSet } from "@permitzip/bim-kernel/packs";
 import { partTypeItemSchema } from "@permitzip/bim-library";
@@ -443,15 +443,22 @@ describe("what keeps its stored discipline", () => {
     ["a class that is null", { kind: "ifc", entity: null, typeName: "x" }],
     ["a class that is a number", { kind: "ifc", entity: 7, typeName: "x" }],
     ["no source", undefined],
-    ["no definition", "none"],
   ])("a part whose stored type is damaged: %s", (_what, source) => {
     const p = part("railing");
     const type = typeOf(model, p);
-    const damaged: ModelState = { ...model, elements: { ...model.elements, [type.id]: { ...type, definition: (source === "none" ? undefined : { ...type.definition, source }) as unknown as PartTypeElement["definition"] } } };
+    const damaged: ModelState = { ...model, elements: { ...model.elements, [type.id]: { ...type, definition: { ...type.definition, source } as unknown as PartTypeElement["definition"] } } };
     only(damaged.elements, p);
     // Plan, section, printed 3D and live 3D all still draw, with this part grey and the rest as before.
     expect(drawnFor(damaged, p.id, "plan")).toEqual([]);
     expect(drawnFor(damaged, el("mullion").id, "plan")).toEqual([A]);
+  });
+
+  // No view can draw such a type yet (its category is read first), so this asks the rule itself.
+  it("a part whose stored type has no definition", () => {
+    const p = part("railing");
+    const type = typeOf(model, p);
+    const elements = { ...model.elements, [type.id]: { ...type, definition: undefined as unknown as PartTypeElement["definition"] } };
+    expect([disciplineDraws(A, model.elements, p), disciplineDraws(A, elements, p)]).toEqual([true, false]);
   });
 });
 
