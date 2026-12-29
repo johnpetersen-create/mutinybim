@@ -63,6 +63,11 @@ export interface CalcSheetStep {
    */
   readonly formula: string;
   readonly unit: string;
+  /**
+   * Why the template can't stand behind this line (an input it relies on is known to be incomplete), in words that say
+   * what to do. The line is left empty and the sheet lists the reason with what it needs.
+   */
+  readonly withheld?: string;
 }
 
 export interface CalcSheetCheck {

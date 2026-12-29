@@ -1,5 +1,5 @@
 import { pipeSegmentOf, type BimElement, type FieldPathInfo, type FieldScalar, type MepSystem } from "@permitzip/bim-kernel";
-import { pipeSystemReportOf, type WaterReport } from "../routing/pipe/hydraulics";
+import { pipeSystemReportOf, type WaterReport, type WaterRunSummary } from "../routing/pipe/hydraulics";
 
 /**
  * Field paths on a domestic water system (or any of its pipes): the numbers
@@ -34,7 +34,7 @@ function systemOf(elements: Elements, elementId: string): MepSystem | null {
   return sys?.kind === "mep_system" ? sys : null;
 }
 
-/** The water report of a system, once per model state; null for a system that isn't water. */
+/** The water report of a system (its governing run, when it is drawn in several), once per model state; null for a system that isn't water. */
 export function waterReportOf(elements: Elements, systemId: string): WaterReport | null {
   let bySystem = reports.get(elements);
   if (!bySystem) {
@@ -50,18 +50,31 @@ export function waterReportOf(elements: Elements, systemId: string): WaterReport
 
 const psi = (v: number | null): { value: FieldScalar; text: string } => (v === null || !Number.isFinite(v) ? { value: null, text: "" } : { value: Math.round(v * 100) / 100, text: `${Math.round(v * 10) / 10} psi` });
 
+/** Where the supply pressure goes on the way to the critical fixture, psi: the terms the pressure sheet adds up. */
+export function waterPressureParts(system: MepSystem, report: WaterReport): { readonly fixed: number; readonly deviceLoss: number; readonly elevation: number | null; readonly friction: number | null } {
+  const deviceLoss = report.criticalDeviceLossPsi ?? 0;
+  const fixed = (system.design?.pipe?.fixedLossesPsi ?? 0) + deviceLoss;
+  const critical = report.critical;
+  const elevation = critical ? (critical.elevationFt - report.rootElevationFt) * WATER_PSI_PER_FT : null;
+  const friction = report.supplyPsi !== null && critical && elevation !== null ? report.supplyPsi - fixed - critical.pressure - elevation : null;
+  return { fixed, deviceLoss, elevation, friction };
+}
+
+/** The fastest pipe of the system, across every run it is drawn in. */
+export function fastestWaterPipe(report: WaterReport): WaterRunSummary["fastest"] {
+  const all = [...report.segments, ...(report.otherRuns ?? []).flatMap((run) => (run.fastest ? [run.fastest] : []))];
+  const [first] = all;
+  return first ? all.reduce((best, cur) => (cur.velocityFps > best.velocityFps ? cur : best), first) : null;
+}
+
 /** A `water.*` path; null when the path isn't one (the next resolver answers). */
 export function resolveWaterField(elements: Elements, elementId: string, path: string): { value: FieldScalar; text: string } | null {
   if (!path.startsWith("water.")) return null;
   const system = systemOf(elements, elementId);
   const report = system ? waterReportOf(elements, system.id) : null;
   if (!system || !report) return { value: null, text: "" };
-  const baseFixed = system.design?.pipe?.fixedLossesPsi ?? 0;
-  const deviceLoss = report.criticalDeviceLossPsi ?? 0;
-  const fixed = baseFixed + deviceLoss;
+  const { fixed, deviceLoss, elevation, friction } = waterPressureParts(system, report);
   const critical = report.critical;
-  const elevation = critical ? (critical.elevationFt - report.rootElevationFt) * WATER_PSI_PER_FT : null;
-  const pathLoss = report.supplyPsi !== null && critical ? report.supplyPsi - fixed - critical.pressure : null;
   switch (path.slice("water.".length)) {
     case "supply_psi":
       return psi(report.supplyPsi);
@@ -76,14 +89,15 @@ export function resolveWaterField(elements: Elements, elementId: string, path: s
     case "elevation_psi":
       return psi(elevation);
     case "friction_psi":
-      return psi(pathLoss !== null && elevation !== null ? pathLoss - elevation : null);
+      return psi(friction);
     case "residual_psi":
       return psi(report.supplyPsi !== null && critical ? critical.pressure : null);
     case "min_fixture_psi":
       return psi(report.minFixturePsi);
     case "max_velocity_fps": {
-      if (report.segments.length === 0) return { value: null, text: "" };
-      const v = Math.max(...report.segments.map((s) => s.velocityFps));
+      const fastest = fastestWaterPipe(report);
+      if (!fastest) return { value: null, text: "" };
+      const v = fastest.velocityFps;
       return { value: Math.round(v * 100) / 100, text: `${Math.round(v * 10) / 10} ft/s` };
     }
     case "total_wsfu": {
