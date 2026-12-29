@@ -20,12 +20,14 @@ import type { Column, Probe } from "./elevations";
 type Index = { elements: LinkedSurfaceElement[]; skipped: number; columns?: Column[] };
 /** Reads one version. `signal` ends when the run's time is up, and the read must then give back what it holds. */
 export type Read = (id: string, bytes: number, adjustment: IfcReference["adjustment"], points?: readonly Probe[], signal?: AbortSignal) => Promise<Index>;
-type WorkerElement = Omit<LinkedSurfaceElement, "name" | "kind"> & { name?: string; roof?: 1 };
-const named = (v: unknown): boolean => typeof v === "object" && v !== null && "globalId" in v && typeof v.globalId === "string" && "ifcClass" in v && typeof v.ifcClass === "string" && (!("roof" in v) || v.roof === 1);
+type WorkerElement = Omit<LinkedSurfaceElement, "name" | "kind"> & { name?: string; roof?: 1; owner?: number };
+const named = (v: unknown): boolean => typeof v === "object" && v !== null && "globalId" in v && typeof v.globalId === "string" && "ifcClass" in v && typeof v.ifcClass === "string" && (!("roof" in v) || v.roof === 1) && (!("owner" in v) || typeof v.owner === "number");
 /** What the worker prints. A slice's own schema checks each element's geometry before a script reads it. */
 const workerAnswerSchema = z.object({
   elements: z.array(z.custom<WorkerElement>(named)),
   skipped: z.number(),
+  /** What the elements' `owner` numbers stand for, each said once. */
+  owners: z.array(z.object({ typeClass: z.string().optional(), predefinedType: z.string().optional(), systems: z.array(z.string()).optional() })).optional(),
   columns: z.array(z.custom<Column>((v) => typeof v === "object" && v !== null && "hits" in v && Array.isArray(v.hits))).optional(),
 });
 /** A registered link whose geometry isn't in `sources`. Its revision keeps a recheck of the registration whole. */
@@ -107,8 +109,8 @@ export function fragmentReader(files: FragmentFiles): Read {
         return {
           skipped: raw.skipped, ...(raw.columns ? { columns: raw.columns } : {}),
           // A file that names an occurrence keeps that name. The class stands in only where it gives none.
-          elements: raw.elements.map(({ roof, ...el }) => ({
-            ...el, name: el.name || el.ifcClass, kind: ifcOccurrenceKind({ ifcClass: el.ifcClass, predefinedType: roof ? "ROOF" : null }),
+          elements: raw.elements.map(({ roof, owner, ...el }) => ({
+            ...el, ...(owner === undefined ? {} : raw.owners?.[owner]), name: el.name || el.ifcClass, kind: ifcOccurrenceKind({ ifcClass: el.ifcClass, predefinedType: roof ? "ROOF" : null }),
           })),
         };
       } finally { await rm(folder, { recursive: true, force: true }); }
