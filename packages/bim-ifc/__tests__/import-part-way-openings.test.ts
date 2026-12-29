@@ -8,7 +8,7 @@
  * Made-up files only.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { executeCommand, landImport, landImportChunk, importRefusals, measureElement, planIfcImport, validateModel, wallCutsOf, withUpgradePolicy, WALLS_CUTS_FEATURE, type ModelState, type Wall } from "@permitzip/bim-kernel";
+import { executeCommand, hostSolidBlocks, landImport, landImportChunk, importRefusals, measureElement, planIfcImport, pointInPolygon, validateModel, wallBodyProfile, wallCutsOf, withUpgradePolicy, WALLS_CUTS_FEATURE, type ModelState, type Wall } from "@permitzip/bim-kernel";
 import { readIfcSource } from "../src";
 import { IfcText, hostModel } from "./i9-fixtures";
 
@@ -463,6 +463,41 @@ describe("a flat cut in the foot of the wall's own shape, at one face", () => {
     expect(shapes(at(4000, 5900).wall)).toEqual([{ ...LEFT_SHAPE, fromMm: 4000, toMm: 5900 }]);
     expect(shapes(at(4000, 6300).wall)).toEqual([{ face: "left", fromMm: 4000, bottomMm: 0, topMm: 2400, depthMm: 57 }]);
     for (const [from, to] of [[4000, 6100], [6080, 6300]] as const) expect(at(from, to).linked).toEqual([expect.stringContaining("angled or stepped end")]);
+  });
+
+  it.each([0, 37])("meets a wall that came in earlier at a full corner, beside that wall's window, turned %i degrees", (deg) => {
+    const a = (deg * Math.PI) / 180;
+    // `x` along the new wall and `y` across it, in the file.
+    const at = (x: number, y: number) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)] as const;
+    // The two walls run to each other's far side. The other one's window starts 10 mm from the corner.
+    const text = file([LEFT, RIGHT], [], { deg, more: (t) => {
+      const b = t.wall("Level 1", "B", at(5900, -100), 4000, T, H, 90 + deg);
+      const middle = [...at(5900, 510), 900] as const, axis = [-Math.sin(a), Math.cos(a), 0] as const;
+      const hole = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Opening',$,$,#${t.place(t.storeyPlacements.get("Level 1") ?? null, t.axis3(middle, undefined, axis))},#${t.body([t.extrude(t.rect(800, 400), 1200)])},$,.OPENING.`);
+      t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${b},#${hole}`);
+      const w = t.product("Level 1", "IFCWINDOW", "Window", middle, t.body([t.extrude(t.rect(800, 60), 1200)]), "1200.,800.,.WINDOW.,.SINGLE_PANEL.,$", { tag: "W1", axis });
+      t.add("IFCRELFILLSELEMENT", `${t.guid()},$,$,$,#${hole},#${w}`);
+    } });
+    const before = imported(text, { wallCutsBlocked: "the server can't store it" });
+    expect(before.walls).toHaveLength(1);
+    const now = imported(text, { model: before.model });
+    expect(now.walls.map((w) => w.cuts?.length ?? 0).sort()).toEqual([0, 2]);
+    // What was there keeps every stored field.
+    const kept = Object.values(before.model.elements).filter((e) => e.kind === "wall" || e.kind === "opening");
+    expect(kept).toHaveLength(2);
+    expect(kept.map((e) => now.model.elements[e.id])).toEqual(kept);
+    /** How many of the two walls are solid at a point of the file, `z` above the floor. */
+    const solid = (x: number, y: number, z: number) => {
+      const [px, py] = at(x, y);
+      return now.walls.filter((w) => (hostSolidBlocks(now.model.elements, w, w.height, wallBodyProfile(w)) ?? [])
+        .some((b) => z > b.z0 && z < b.z1 && pointInPolygon({ x: px, y: py }, b.outline, 0))).length;
+    };
+    // The corner, each side of its diagonal: filled once, at the window's height too.
+    for (const z of [100, 1500, 2700]) for (const [x, y] of [[5850, -30], [5950, 30], [5980, -70], [5820, 70]] as const) expect([x, y, z, solid(x, y, z)]).toEqual([x, y, z, 1]);
+    // The window's hole beside it, and the wall under and over that.
+    expect([solid(5900, 130, 1500), solid(5900, 130, 500), solid(5900, 130, 2500)]).toEqual([0, 1, 1]);
+    // The recess in each face, and the wall between them.
+    expect([solid(3000, 80, 1000), solid(3000, 0, 1000), solid(3000, -80, 1000), solid(3000, 80, 2600)]).toEqual([0, 1, 0, 1]);
   });
 
   it("a small opening that can't be held is still left out with a note, never the foot cut", () => {
