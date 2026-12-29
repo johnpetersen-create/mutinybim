@@ -179,6 +179,8 @@ const notices = () => [...document.querySelectorAll<HTMLElement>('[data-sonner-t
 const said = () => notices().map((el) => el.textContent)
 /** Undo in the notice of the height edit. Undefined once that notice is closed or offers none. */
 const undoHeight = () => notices().find((el) => el.textContent?.startsWith('Set the wall height'))?.querySelector('button[data-action]') ?? undefined
+/** A mouse over the notices stops their time, so a slow machine doesn't close one before the test presses it. */
+const hold = () => fireEvent.mouseEnter(document.querySelector('[data-sonner-toaster]') ?? document.body)
 /** Press it if it is still there: a notice may close, but it must never take back another edit. */
 async function pressUndoHeight() {
   const button = undoHeight()
@@ -265,6 +267,7 @@ describe('its Undo never takes back another edit', () => {
     const p = await open()
     p.height(NINE_FT)
     await p.saved()
+    hold()
     p.slow(true)
     p.drag()
     await pressUndoHeight()
@@ -282,6 +285,7 @@ describe('its Undo never takes back another edit', () => {
     const p = await open()
     p.height(NINE_FT)
     await p.saved()
+    hold()
     await p.goTo(OTHER)
     // The newest edit there, made in the other branch.
     p.drag()
@@ -342,6 +346,7 @@ describe('its Undo never takes back another edit', () => {
     const p = await open()
     p.height(NINE_FT)
     await p.saved()
+    hold()
     const client = p.session.syncChannel() as unknown as { events: { onModelReset(info: object): void } }
     act(() => client.events.onModelReset({ fromRevision: 9, toRevision: 8, droppedEdits: 0 }))
     await pressUndoHeight()
@@ -559,6 +564,7 @@ describe('after an edit by someone else', () => {
     const p = await open()
     p.height(NINE_FT)
     await p.saved()
+    hold()
     await p.alex({ type: 'move_elements', ids: ['x'], delta: { x: 0, y: 500 } })
     expect(undoHeight()).toBeDefined()
     await pressUndoHeight()
@@ -571,6 +577,7 @@ describe('after an edit by someone else', () => {
     const p = await open()
     p.height(NINE_FT)
     await p.saved()
+    hold()
     await p.alex({ type: 'set_element_thickness', elementIds: ['w'], thicknessMm: 300 })
     await pressUndoHeight()
     await p.saved()
@@ -584,7 +591,8 @@ describe('after an edit by someone else', () => {
 
 /** The same notice as `undoHeight`, whole. */
 const recessNotices = () => notices().filter((el) => el.textContent?.includes('Recess r in Wall w'))
-const RECESS: kernel.Command = { type: 'set_wall_cut', wallId: 'w', cutId: 'r', cut: { kind: 'recess', face: 'left', fromMm: 1000, toMm: 1800, bottomMm: 500, topMm: 1500, depthMm: 100 } }
+const recessIn = (wallId: string, cutId: string): kernel.Command => ({ type: 'set_wall_cut', wallId, cutId, cut: { kind: 'recess', face: 'left', fromMm: 1000, toMm: 1800, bottomMm: 500, topMm: 1500, depthMm: 100 } })
+const RECESS = recessIn('w', 'r')
 const thin = (thicknessMm: number): kernel.Command => ({ type: 'set_element_thickness', elementIds: ['w'], thicknessMm })
 
 describe('an edit that leaves a recess uncut', () => {
@@ -653,15 +661,15 @@ describe('an edit that leaves a recess uncut', () => {
 
   it('names the one that is lost before those that are cut again', async () => {
     const second = ['x1', 'x2'].map((cutId, i): kernel.Command => ({ type: 'set_wall_cut', wallId: 'x', cutId, cut: { kind: 'recess', face: 'left', fromMm: 1000 + i * 1000, toMm: 1800 + i * 1000, bottomMm: 500, topMm: 1500, depthMm: 100 } }))
-    const p = await open({ also: [...second, { ...thin(90), elementIds: ['x'] } as kernel.Command, RECESS] })
-    act(() => { expect(submit({ type: 'batch_edits', label: 'Two walls', commands: [{ ...thin(200), elementIds: ['x'] } as kernel.Command, thin(90)] }, 'two walls')).toBeNull() })
+    const p = await open({ also: [...second, { type: 'set_element_thickness', elementIds: ['x'], thicknessMm: 90 }, RECESS] })
+    act(() => { expect(submit({ type: 'batch_edits', label: 'Two walls', commands: [{ type: 'set_element_thickness', elementIds: ['x'], thicknessMm: 200 }, { type: 'set_element_thickness', elementIds: ['w'], thicknessMm: 90 }] }, 'two walls')).toBeNull() })
     await p.saved()
     expect(said()).toEqual([expect.stringMatching(/^Two wallsRecess r in Wall w is no longer cut, .*Recess x1 in Wall x is cut again\. More recesses changed/)])
   }, 120_000)
 
   it('takes the warning away when the model is reloaded without the edit, and keeps that of a saved one', async () => {
-    const p = await open({ also: [RECESS, { ...RECESS, wallId: 'x', cutId: 'q' } as kernel.Command] })
-    act(() => { expect(submit({ ...thin(90), elementIds: ['x'] } as kernel.Command, 'set the other wall')).toBeNull() })
+    const p = await open({ also: [RECESS, recessIn('x', 'q')] })
+    act(() => { expect(submit({ type: 'set_element_thickness', elementIds: ['x'], thicknessMm: 90 }, 'set the other wall')).toBeNull() })
     await p.saved()
     p.deaf(true)
     act(() => { expect(submit(thin(90), 'set the wall thickness')).toBeNull() })
