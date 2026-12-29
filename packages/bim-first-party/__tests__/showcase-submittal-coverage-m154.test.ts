@@ -44,7 +44,7 @@ describe("Showcase M-154: mechanical submittal coverage", () => {
     const printed = sceneToSvg(buildSheetSceneFor(m, SUBMITTAL_COVERAGE_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
     const lines = submittalCoverageLines(cov);
     expect(lines.totals).toBe("4 in scope · 3 submitted · 2 approved · 1 open · 1 not submitted");
-    for (const text of ["4 in scope", "NOT SUBMITTED", "Dropped on resubmittal: CRAH-3 alternate coil", "submittal-coverage"]) expect(printed).toContain(text);
+    for (const text of ["4 IN SCOPE", "NOT SUBMITTED", "DROPPED ON RESUBMITTAL: CRAH-3 ALTERNATE COIL", "SUBMITTAL-COVERAGE"]) expect(printed).toContain(text);
     // The note fits the sheet: nothing off the paper or over the title block.
     expect(sheetProof(m, SUBMITTAL_COVERAGE_SHEET, { projectName: "Showcase" }).findings).toEqual([]);
   });

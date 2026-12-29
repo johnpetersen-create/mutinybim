@@ -94,7 +94,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.updateTag`](#documentsupdatetag): Reconfigures or reassigns an existing tag in place: swap its `styleId` (`null` clears), change `template`/`fields`, retarget `element`, move `at`/`elbow`/`anchorT`/`anchorPoint`, or toggle `leader`, `mask`, and `showDetailRef` (`SEE DETAIL`).
 - [`documents.assignTagStyle`](#documentsassigntagstyle): Batch-assigns (or clears with `null`) a named Tag Style across one or many existing tags in a single script.
 - [`documents.moveTag`](#documentsmovetag): Move a tag and optionally toggle its leader.
-- [`documents.planLabels`](#documentsplanlabels): Returns every rendered text label on a plan view (paper mm coordinates and bounding boxes) plus any overlapping pairs, so scripts can verify legibility and move colliding tags.
+- [`documents.planLabels`](#documentsplanlabels): Returns printed plan labels, boxes in paper mm and overlapping pairs.
 - [`documents.spotElevation`](#documentsspotelevation): Measure height above project zero.
 - [`documents.dimension`](#documentsdimension): A dimension between two points in a view, tied to elements with refs so it follows them; returns its id.
 - [`documents.updateDimensionText`](#documentsupdatedimensiontext): Moves an existing dimension's text or gives it an opaque background, keeping what it measures. `textMove` is on paper: `along` the dimension line (right, or up for a vertical one) and `off` away from it, or a list with one move per measurement of a chain, in the order they read; it replaces the moves the dimension stores, and `null` puts its text back. `mask: true` hides the grid lines and other linework behind the text, on screen, in the PDF and in CAD. `documents.dimension` and `drafting.dimension` take the same `textMove` and `mask`; `documents.autoDimension` takes `mask`.
@@ -1844,7 +1844,7 @@ export default defineScript({
 
 ## documents.componentFootprints
 
-Shows or hides the outlines of furniture and casework (`building.furniture`) in one floor plan. A new plan with no discipline, or for architecture, starts with both on. A plan made before this setting, or for another discipline, draws none until you ask; there they print halftone, like the rest of the building. A piece whose base is at or above the plan's cut plane (an upper cabinet) draws dashed. Each piece follows the plan's phase (demolished in it: dashed), view range, hidden elements and the Components category (`arch.component`). A switch left out keeps what the plan has. Bring `view` in `reads.kinds` for a saved plan.
+Shows or hides the outlines of furniture and casework (`building.furniture`) in one floor plan. A new plan with no discipline, or for architecture, starts with both on. A plan made before this setting, or for another discipline, draws none until you ask; there they print halftone, like the rest of the building. A piece whose base is at or above the plan's cut plane (an upper cabinet) draws dashed. Each piece follows the plan's phase (demolished in it: dashed), view range, hidden elements and the Components category (`arch.component`). A switch left out stays as the plan has it: one nobody has set stays unset, not off. Bring `view` in `reads.kinds` for a saved plan.
 
 ```ts
 componentFootprints(ctx: ScriptContext, viewId: string, spec: ComponentFootprintsSpec): void
@@ -3184,6 +3184,8 @@ planView(ctx: ScriptContext, spec: PlanViewSpec): string
 
 Topics: view, plan, floor plan, view range, blank plan, grid lines cut off, under-slab, underslab, below slab, viewBottom, viewDepth, viewDepthMm, level above, browser group, browserGroup, view folders, view subfolder, discipline folders, nested views, group views, sort order, detail level, symbolScale, annotative, single line, double line, line code, stacked runs, offsetStackedRuns, stackedRunSpacingMm, stackedRunCallout, wall chase, chase tag, schematic offset, section references, reference disciplines, beam sizes on mechanical plan, overhead framing, show beams on electrical plan, structural labels, member labels, tags, callouts, hide drafting, run_labels, pipe_labels, run_insulation, part_marks, space_labels, room_labels, explicit_tags, hide pipe labels, hide room labels, hide insulation
 
+Search phrases: documents.plan, create a floor plan
+
 <details><summary>Example script</summary>
 
 ```ts
@@ -3193,6 +3195,7 @@ export default defineScript({
   reads: { levels: true },
   parameters: {},
   run(ctx) {
+    ctx.note({ publicNote: "Show the plumbing runs below Level 1 in a dedicated plan." });
     documents.planView(ctx, { level: "L1", name: "Level 1 - Plumbing", discipline: "plumbing", scale: 48, viewTopRef: "level_above", viewBottom: units.ft(-4), viewDepth: units.ft(0), browserGroup: "Plumbing / Domestic Water", sortOrder: 300, detailLevel: "medium", offsetStackedRuns: true, stackedRunSpacingMm: 1.8, stackedRunCallout: true });
   },
 });
@@ -3873,6 +3876,8 @@ place(ctx: ScriptContext, sheetId: string, viewId: string, at: SheetPoint, scale
 
 Topics: viewport, place, sheet, layout, view title, north arrow, no title, sheet coordinates, paper coordinates, top-left, origin
 
+Search phrases: documents.viewport, create a viewport, place a view on a sheet
+
 <details><summary>Example script</summary>
 
 ```ts
@@ -3882,8 +3887,9 @@ export default defineScript({
   reads: { levels: true },
   parameters: {},
   run(ctx) {
-    const s = documents.sheet(ctx, { number: "M-101", name: "Mechanical plan" });
-    const v = documents.planView(ctx, { level: "L1", name: "L1 Mechanical" });
+    ctx.note({ publicNote: "Place the Level 1 mechanical plan on a sample sheet for layout review." });
+    const s = documents.sheet(ctx, { number: "M-EX1", name: "Mechanical plan" });
+    const v = documents.planView(ctx, { level: "L1", name: "L1 Mechanical Example", scale: 240 });
     documents.place(ctx, s, v, { x: units.mm(420), y: units.mm(300) });
   },
 });
@@ -4476,13 +4482,13 @@ export default defineScript({
 
 ## documents.planLabels
 
-Returns every rendered text label on a plan view (paper mm coordinates and bounding boxes) plus any overlapping pairs, so scripts can verify legibility and move colliding tags.
+Returns printed plan labels, boxes in paper mm and overlapping pairs. Load point names carry loadPointId. Where names overlap, the plan uses nearby free rows without moving their loads.
 
 ```ts
-planLabels(ctx: ScriptContext, viewRef: string): { viewId: string; scale: number; labels: { text: string; at: { xMm: number; yMm: number }; sizeMm: number; anchor: string; box: { minX: number; minY: number; maxX: number; maxY: number } }[]; overlaps: { a: string; b: string; overlapAreaMm2: number }[] }
+planLabels(ctx: ScriptContext, viewRef: string): { viewId: string; scale: number; labels: { text: string; loadPointId?: string; at: { xMm: number; yMm: number }; sizeMm: number; anchor: string; box: { minX: number; minY: number; maxX: number; maxY: number } }[]; overlaps: { a: string; b: string; overlapAreaMm2: number }[] }
 ```
 
-Topics: plan labels, overlaps, legibility, tags, inspect, qa
+Topics: plan labels, overlaps, legibility, tags, inspect, qa, load point, loadPointId, load-point-names
 
 <details><summary>Example script</summary>
 
@@ -4762,7 +4768,7 @@ export default defineScript({
 
 ## documents.setPrintCapitals
 
-Chooses project-wide capital lettering for drawings in the editor, PDF, SVG and CAD. The default preserves existing lettering. Capitals retain symbols such as mA and kPa. The original text stays in the model. Check wrapping and fit before issue.
+Chooses project-wide capital lettering for drawings in the editor, PDF, SVG and CAD. Drawings print in capitals unless this is set to false. Units keep the case they were typed in (mA, kPa, mm, ft, in., cfm), and so do Greek letters. The original text stays in the model.
 
 ```ts
 setPrintCapitals(ctx: ScriptContext, capitals: boolean): void
@@ -4779,7 +4785,7 @@ export default defineScript({
   reads: {},
   parameters: {},
   run(ctx) {
-    documents.setPrintCapitals(ctx, true);
+    documents.setPrintCapitals(ctx, false);
   },
 });
 ```
@@ -5010,13 +5016,13 @@ export default defineScript({
 
 ## documents.setWirePath
 
-Pins one or more spline/orthogonal control vertices on a circuit or switch-leg wire span (`hintKey` is the link id or `"switch:<leg>"`). 1 point draws a smooth arc, 2+ points draw a Catmull-Rom spline, and `null` resets to automatic routing.
+Pins one or more spline/orthogonal control vertices on a circuit or switch-leg wire span (`hintKey` is the link id or `"switch:<leg>"`). 1 point draws a smooth arc, 2+ points draw a Catmull-Rom spline, and `null` resets to automatic routing. For an electrical feeder, pin its source and load to show the path when both are visible and circuit lines are on. Reset hides the feeder.
 
 ```ts
 setWirePath(ctx: ScriptContext, viewRef: string, hintKey: string, fromElementId: string, toElementId: string, waypoints: readonly PlanPoint[] | null): void
 ```
 
-Topics: spline wire, wire vertices, wire path, bend circuit, arc wire
+Topics: spline wire, wire vertices, wire path, bend circuit, arc wire, draw feeder, feeder path
 
 <details><summary>Example script</summary>
 
@@ -5652,7 +5658,7 @@ export default defineScript({
 
 ## documents.exportModel
 
-Print a review sheet as a vector PDF with documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } }). For one combined PDF in list order use `scope: { sheets: ["M-201", "M-101"] }` with unique saved sheet IDs or numbers. Print up to 32 PDF sheets per run at their own paper sizes. See export-sheet-set-pdf. Format `bcf` writes the questions as a BCF 3.0 file (`questions`: ids or numbers, omitted for every question; see documents.bcfTopics and questions-bcf), or check findings instead (`findings`: from checks.clashes, one topic each; see documents.bcfFindingTopics and clash-findings-bcf). Format `metrics-json` writes a metrics package computed on the saved revision (`metrics`: the metric set; see documents.metricsPackage and metrics-package). Also queues a 3D mesh, BIM, or CAD file export (`glb`, `obj`, `stl`, `ifc`, `dwg` binary R2000–R2018, `dxf`, or any add-on export target) for the whole model, a single level, specific elements/parts, a 2D view (`{ view }`), or a sheet (`{ sheet }`). In DWG and DXF a sheet opens as a layout ready to plot, with one viewport to scale per view over full-size views in model space (an `AC1015` DWG and any schedule or diagram are drawn on the sheet at printed size instead); views and sheets keep dimensions that measure, notes that wrap, hatches, dashes, lineweights and a layer per kind of element. For embedded PNGs, JPEGs and placed PDF pages add `zip: true` (R2018 by default). Extract the ZIP together before opening. Crops are visual, not redaction. Workspace-only pictures and external URLs are omitted with a warning. See export-sheet-dwg. An editing preview reports export settings and files are written only after approval and save; export-only scripts export a saved revision directly. A scope the format can't write is named and refused at the preview, before any edit is saved: IFC writes the whole model or chosen slabs and run segments (`scope: { elements: [...] }`, see campus-ifc), not one level. An IFC 4.3 file (`format: "ifc"`) lists each kind of record it left out (views, sheets, types...) with count and reason in `metadata.skipped`. See export-ifc. For an IFC handoff of air handlers and diffusers connected to supply ducts, use `format: "ifc", schema: "IFC4"` on a supported whole model. See ifc-interchange-equipment. For a full or selected IFC export, `recordEvidenceIds` lists 1–32 exact native record IDs; `metadata.record_evidence` gives each one's GlobalId in the file (`checked`) or why it has none (`not_checked`, `not_found`, `not_read`, `unsupported`). It does not check the IFC schema, geometry, properties or links. Public records outside the selection are `not_checked`. See ifc-record-evidence. With `include4d: true` a whole-model IFC4X3_ADD2 export also writes the construction stages as a work schedule: one IfcWorkSchedule, an IfcTask per stage (milestones too) with its planned dates, the stage links as IfcRelSequence with their lag in calendar days, and the elements built in each stage through IfcRelAssignsToProcess; `metadata.counts` adds `tasks`, `milestones`, `taskSequences` and `taskAssignments`, and `warnings` names a stage written with no task time. See ifc-work-schedule. A run's PDFs share 2 minutes and 2 GB on the host; past that no file is written, and export_note says why: print fewer sheets in one run, or give the 3D views on them a tighter crop box.
+Print a review sheet as a vector PDF with documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } }). For one combined PDF in list order use `scope: { sheets: ["M-201", "M-101"] }` with unique saved sheet IDs or numbers. Print up to 32 PDF sheets per run at their own paper sizes. See export-sheet-set-pdf. Format `bcf` writes the questions as a BCF 3.0 file (`questions`: ids or numbers, omitted for every question; see documents.bcfTopics and questions-bcf), or check findings instead (`findings`: from checks.clashes, one topic each; see documents.bcfFindingTopics and clash-findings-bcf). Format `metrics-json` writes a metrics package computed on the saved revision (`metrics`: the metric set; see documents.metricsPackage and metrics-package). Also queues a 3D mesh, BIM, or CAD file export (`glb`, `obj`, `stl`, `ifc`, `dwg` binary R2000–R2018, `dxf`, or any add-on export target) for the whole model, a single level, specific elements/parts, a 2D view (`{ view }`), or a sheet (`{ sheet }`). In DWG and DXF a sheet opens as a layout ready to plot, with one viewport to scale per view over full-size views in model space (an `AC1015` DWG and any schedule or diagram are drawn on the sheet at printed size instead); views and sheets keep dimensions that measure, notes that wrap, hatches, dashes, lineweights and a layer per kind of element. For embedded PNGs, JPEGs and placed PDF pages add `zip: true` (R2018 by default). Extract the ZIP together before opening. Crops are visual, not redaction. Workspace-only pictures and external URLs are omitted with a warning. See export-sheet-dwg. An editing preview reports export settings and files are written only after approval and save; export-only scripts export a saved revision directly. A scope the format can't write is named and refused at the preview, before any edit is saved: IFC writes the whole model or chosen rooms, ceilings, slabs, walls with their openings, parts, run segments and fittings (`scope: { elements: [...] }`, see campus-ifc), not one level. An IFC 4.3 file (`format: "ifc"`) lists each kind of record it left out (views, sheets, types...) with count and reason in `metadata.skipped`. See export-ifc. For an IFC handoff of air handlers and diffusers connected to supply ducts, use `format: "ifc", schema: "IFC4"` on a supported whole model. See ifc-interchange-equipment. For a full or selected IFC export, `recordEvidenceIds` lists 1–32 exact native record IDs; `metadata.record_evidence` gives each one's GlobalId in the file (`checked`) or why it has none (`not_checked`, `not_found`, `not_read`, `unsupported`). It does not check the IFC schema, geometry, properties or links. Public records outside the selection are `not_checked`. See ifc-record-evidence. With `include4d: true` a whole-model IFC4X3_ADD2 export also writes the construction stages as a work schedule: one IfcWorkSchedule, an IfcTask per stage (milestones too) with its planned dates, the stage links as IfcRelSequence with their lag in calendar days, and the elements built in each stage through IfcRelAssignsToProcess; `metadata.counts` adds `tasks`, `milestones`, `taskSequences` and `taskAssignments`, and `warnings` names a stage written with no task time. See ifc-work-schedule. A run's PDFs share 2 minutes and 2 GB on the host; past that no file is written, and export_note says why: print fewer sheets in one run, or give the 3D views on them a tighter crop box.
 
 ```ts
 exportModel(ctx: ScriptContext, spec?: ExportModelSpec): ScriptExportRequest
@@ -9196,7 +9202,7 @@ export default defineScript({
 
 ## documents.applyDecisionTemplate
 
-Stamp a reusable Firm Decision Library template (`DecisionTemplateItem`) into this project's Storybook, pinning `libraryTemplateRef` and keeping firm-private QA checklists scoped to `firmPartyId`.
+Stamp a reusable Firm Decision Library template (`DecisionTemplateItem`) into this project's Storybook, pinning `libraryTemplateRef` and keeping firm-private QA checklists scoped to `firmPartyId`. A template about a space, zone or element is refused when `subject` is left out: pass what the decision is about, such as `{ kind: "space", id }`, or `{ kind: "model" }` to record it for the whole model.
 
 ```ts
 applyDecisionTemplate(ctx: ScriptContext, template: DecisionTemplateItem, spec: { readonly id?: string; readonly subject?: { readonly kind: "model" | "space" | "zone" | "element"; readonly id?: string }; readonly value?: string | number | boolean; readonly decidedBy: string; readonly decidedAt?: string; readonly firmPartyId?: string; readonly publicNote?: string; readonly links?: readonly RecordLink[]; readonly evidence?: readonly DocumentEvidenceAnchor[] }): string

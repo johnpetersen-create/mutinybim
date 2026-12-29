@@ -9,7 +9,7 @@
  * reported. The sheet prints the section, the plan and the result.
  */
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import { buildSheetSceneFor, lengthText, sceneToSvg, sheetProof, wallHeadStations, type Wall } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, lengthText, sceneToSvg, sheetProof, wallHeadStations, type Wall } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 import { STEEL_DECKS, STEEL_DECK_SETTINGS } from "../src/seed/showcase-steel-decks";
@@ -82,7 +82,7 @@ describe("Showcase A-202: partition heads under the structure above", () => {
     const switched = showcaseInUnits(model, units);
     const svg = sceneToSvg(buildSheetSceneFor(switched, WALL_HEAD_GAP_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ").replace(/&quot;/g, '"');
     expect(svg).toContain("PARTITION HEADS UNDER THE STRUCTURE ABOVE");
-    expect(svg).toContain(`${lengthText(51, units)} SHORT OF SLAB S-1`);
+    expect(svg).toContain(drawingCaps(`${lengthText(51, units)} SHORT OF SLAB S-1`));
     expect(svg).toContain(`${lengthText(254, units)} SHORT OF ROOF R-1`);
     expect(svg).toContain(`${lengthText(1067, units)} HIGH`);
     expect(svg).toContain("UNDER THE TEE'S FLANGE");

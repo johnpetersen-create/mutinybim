@@ -298,7 +298,7 @@ export function showcaseMediterraneanFacadeSheet(): readonly Command[] {
     { type: "place_viewport", viewportId: "vp-a1110-eave", sheetId: MEDITERRANEAN_SHEET, viewId: MEDITERRANEAN_VIEWS.eave, center: { x: 290, y: 140 }, scale: 32 },
     {
       type: "create_text_note", itemId: "note-a1110-mediterranean", ownerId: MEDITERRANEAN_SHEET, at: { x: 19, y: 20 },
-      width: 150, textSize: 2.5,
+      width: 150, textSize: 2.3,
       paragraphs: [
         { runs: [{ text: "SHOWCASE: FACADE TRIM AND A BARREL TILE ROOF", bold: true }] },
         { runs: [{ text: "CR-1 follows the exterior faces with mitred corners. SC-1 is the sloped sill below the south windows, bound to its wall. After moving the wall, check architecture.sweep_wall_alignment. RC-1 is the half-round ridge cap. BF-1 and BR-1 follow all 40 corners of the fountain as a swept curb and a closed rail. BF-2 is a bead at the inside foot, with a circular section of 128 corners. The north eave section cuts CR-1 and the roof." }] },

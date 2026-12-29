@@ -92,7 +92,7 @@ export function showcaseAcoustics(): Command[] {
     { type: "create_sheet", sheetId, number: "A-107", name: "ACOUSTIC TREATMENT", discipline: "architecture",
       group: "Architectural", sortOrder: 107, titleBlock: "ansi_b_mutinybim" },
     { type: "place_viewport", viewportId: "vp-ac-plan", viewId: plan, sheetId, center: { x: 82, y: 135 }, scale: 50, title: "none", northArrowOffsetMm: { x: -24, y: 0 } },
-    { type: "place_viewport", viewportId: "vp-ac-list", viewId: schedule, sheetId, center: { x: 246, y: 98 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-ac-list", viewId: schedule, sheetId, center: { x: 242, y: 98 }, title: "none" },
     { type: "create_text_note", itemId: "note-ac-header", ownerId: sheetId, at: { x: 20, y: 18 }, width: 320, textSize: 4,
       paragraphs: [{ runs: [{ text: "CONFERENCE 201    /    WALL PANELS AND CEILING CLOUDS", bold: true }] }] },
     { type: "create_text_note", itemId: "note-ac-legend", ownerId: sheetId, at: { x: 158, y: 151 }, width: 166, textSize: 3,

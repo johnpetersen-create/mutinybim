@@ -64,8 +64,8 @@ describe("Showcase S-605: secondary beam reactions into a girder", () => {
     // One plan tag per beam; the schedule prints the section as W16×26.
     expect(svg.match(/>W16X26<\/text>/g)).toHaveLength(4);
     expect(svg).toContain(">INPUT STATUS</text>");
-    expect(svg).toContain(">Live incomplete</text>");
-    expect(svg).toContain(">Modeled</text>");
+    expect(svg).toMatch(/LIVE\s+INCOMPLETE/);
+    expect(svg).toContain(">MODELED</text>");
     expect(svg).toContain("SECONDARY BEAMS FRAME INTO G1");
     expect(svg).toContain("CROSSING ALONE DOES NOT MAKE A SUPPORT.");
     expect(svg).toContain("NO LRFD/ASD COMBINATIONS");

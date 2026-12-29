@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { STRUCTURAL_VISUAL_PIECES, structuralPartTypeId } from "@permitzip/bim-pack-structural";
-import { AVATAR_PART_TYPE_ID } from "@permitzip/bim-pack-architecture";
+import { AVATAR_PART_TYPE_ID, OPEN_SHELF_CABINET_TYPE_ID } from "@permitzip/bim-pack-architecture";
 import {
   DEFAULT_SETTINGS, PARTS_CONNECTOR_VALUES_FEATURE, SERVICES_REGISTRY_FEATURE, builtinPartType, builtinPartTypes, executeCommand, materialOf,
   partTypeDefinitionSchema, partTypeImportReport, partTypeIssues, resolveConnectors,
@@ -166,12 +166,15 @@ const AVATARS = new Set<string>(Object.values(AVATAR_PART_TYPE_ID));
 
 /** Generic structural pieces: sawn wood is bought by size and grade, and none of these stands for a maker's product. */
 const STRUCTURAL = new Set<string>(STRUCTURAL_VISUAL_PIECES.map((piece) => structuralPartTypeId(piece.slug)));
+/** Parametric custom joinery built from sheet stock to instance dimensions: no manufacturer cut sheet or connectors. */
+const MILLWORK = new Set<string>([OPEN_SHELF_CABINET_TYPE_ID]);
 
 test("every starter has a documented product choice and explicit connector flow", () => {
   const covered = new Set(products.map(row => row.definition.typeValues.reference_type));
   const starters = entries.filter(row => !row.definition.typeValues.reference_type);
-  expect(starters.filter(row => !covered.has(row.id) && !AWAITING_PRODUCT.has(row.id) && !LANDSCAPE.has(row.id) && !AVATARS.has(row.id) && !STRUCTURAL.has(row.id)).map(row => row.id)).toEqual([]);
+  expect(starters.filter(row => !covered.has(row.id) && !AWAITING_PRODUCT.has(row.id) && !LANDSCAPE.has(row.id) && !AVATARS.has(row.id) && !STRUCTURAL.has(row.id) && !MILLWORK.has(row.id)).map(row => row.id)).toEqual([]);
   expect(starters.filter(row => STRUCTURAL.has(row.id) && !covered.has(row.id) && row.definition.connectors.length === 0)).toHaveLength(STRUCTURAL.size);
+  expect(starters.filter(row => MILLWORK.has(row.id) && !covered.has(row.id) && row.definition.connectors.length === 0)).toHaveLength(MILLWORK.size);
   expect(starters.filter(row => AVATARS.has(row.id)).map(row => row.definition.connectors.length)).toEqual([0, 0, 0]);
   // A landscape type has no product option and no connector; each plant names its species.
   const landscape = starters.filter(row => LANDSCAPE.has(row.id));

@@ -208,6 +208,7 @@ building.readCampusDisciplineHandoff :: readCampusDisciplineHandoff(ctx: ScriptC
 building.readCampusFootprints :: readCampusFootprints(ctx: ScriptContext, input: CampusFootprintReview): CampusFootprintReviewResult
 building.rebarMat :: rebarMat(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanPoint; readonly xLength: Measure; readonly yLength: Measure; readonly xCount: number; readonly yCount: number; readonly spacing: Measure; readonly diameter: Measure; readonly lower: 'x' | 'y'; readonly bottomCenter: Measure; readonly clearGap: Measure; readonly mark: string }): string[]
 building.redrawSpaceRegion :: redrawSpaceRegion(ctx: ScriptContext, input: SpaceRegionRedraw): SpaceRegionReview
+building.referencePlane :: referencePlane(ctx: ScriptContext, spec: ReferencePlaneSpec): string
 building.removeOpening :: removeOpening(ctx: ScriptContext, spec: RemoveOpeningSpec): string
 building.removeSlabEdge :: removeSlabEdge(ctx: ScriptContext, slabId: string, id: string): void
 building.removeWallRecess :: removeWallRecess(ctx: ScriptContext, wall: string, id: string): void
@@ -218,7 +219,7 @@ building.reviewSurveyControl :: reviewSurveyControl(ctx: ScriptContext, spec: Su
 building.roof :: roof(ctx: ScriptContext, spec: Omit<ChainSpec, "closed" | "topLevel" | "topOffset" | "top" | "base"> & { readonly holes?: readonly (readonly PlanPoint[])[]; readonly form?: "flat" | "shed" | "gable" | "hip"; readonly slopeRise?: number; readonly slopeDirectionDeg?: number; readonly baseOffset?: Measure; readonly zones?: readonly { readonly points: readonly PlanPoint[]; readonly slopeRise: number; readonly slopeDirectionDeg: number; readonly above?: Measure }[]; readonly shape?: { form: "gambrel"; directionDeg: number; lowerRise: number; upperRise: number; breakIn: Measure } | { form: "mansard"; lowerRise: number; upperRise: number; breakIn: Measure } | { form: "dutch_hip"; directionDeg: number; rise: number; gabletIn: Measure } | { form: "hip"; rises: (number | null)[] } | { form: "arched"; directionDeg: number; height: Measure; segments: number } }): string
 building.roofOpening :: roofOpening(ctx: ScriptContext, spec: RoofOpeningSpec): string
 building.roofType :: roofType(ctx: ScriptContext, spec: RoofTypeSpec): string
-building.room :: room(ctx: ScriptContext, spec: { level: string; number: string; name: string; outline: readonly PlanPoint[]; id?: string }): string
+building.room :: room(ctx: ScriptContext, spec: { level: string; number: string; name: string; outline: readonly PlanPoint[]; height?: Measure; id?: string }): string
 building.roomAssemblyProvenance :: roomAssemblyProvenance(ctx: ScriptContext, spec: RoomAssemblySpec): RoomAssemblyReport
 building.roomConstraints :: roomConstraints(ctx: ScriptContext, spec: RoomConstraintsSpec): RoomConstraintsResult
 building.roomFinishSchedule :: roomFinishSchedule(ctx: ScriptContext, spec: RoomFinishScheduleSpec): RoomFinishSchedule
@@ -292,6 +293,7 @@ building.wallOpening :: wallOpening(ctx: ScriptContext, spec: WallOpeningSpec): 
 building.wallRecess :: wallRecess(ctx: ScriptContext, spec: WallRecessSpec): string
 building.wallRecesses :: wallRecesses(ctx: ScriptContext, wall: string): WallRecessesRead
 building.wallSupport :: wallSupport(ctx: ScriptContext, wallId: string): SupportStatus
+building.wallType :: wallType(ctx: ScriptContext, spec: WallTypeSpec): string
 building.walls :: walls(ctx: ScriptContext, spec: ChainSpec): ChainHandle
 building.window :: window(ctx: ScriptContext, spec: WindowSpec): string
 building.woodTruss :: woodTruss(ctx: ScriptContext, spec: WoodTrussSpec): WoodTrussInfo
@@ -644,7 +646,7 @@ documents.placePdf :: placePdf(ctx: ScriptContext, sheet: string, spec: SheetPdf
 documents.placeSpecSheet :: placeSpecSheet(ctx: ScriptContext, sheetRef: string, at: { x: Measure; y: Measure }, opts: PlaceSpecSheetOptions): string
 documents.placeStandardNotes :: placeStandardNotes(ctx: ScriptContext, ownerRef: string, setId: string, at: { x: Measure; y: Measure }, opts?: FormatStandardNoteOptions & { id?: string; width?: Measure }): string
 documents.placedDetailState :: placedDetailState(ctx: ScriptContext, viewRef: string): PlacedDetailState
-documents.planLabels :: planLabels(ctx: ScriptContext, viewRef: string): { viewId: string; scale: number; labels: { text: string; at: { xMm: number; yMm: number }; sizeMm: number; anchor: string; box: { minX: number; minY: number; maxX: number; maxY: number } }[]; overlaps: { a: string; b: string; overlapAreaMm2: number }[] }
+documents.planLabels :: planLabels(ctx: ScriptContext, viewRef: string): { viewId: string; scale: number; labels: { text: string; loadPointId?: string; at: { xMm: number; yMm: number }; sizeMm: number; anchor: string; box: { minX: number; minY: number; maxX: number; maxY: number } }[]; overlaps: { a: string; b: string; overlapAreaMm2: number }[] }
 documents.planPicks :: planPicks(ctx: ScriptContext, spec: { view: string; at: PlanPoint; tolerance?: Measure }): readonly { id: string; kind: string }[]
 documents.planView :: planView(ctx: ScriptContext, spec: PlanViewSpec): string
 documents.planVisibility :: planVisibility(ctx: ScriptContext, plan: string): PlanVisibilityReport
@@ -810,6 +812,8 @@ effects.simulate :: simulate(ctx: ScriptContext, steps: readonly EffectStep[]): 
 electrical.applyLibraryDemandProfile :: applyLibraryDemandProfile(ctx: ScriptContext, item: DemandProfileItem, spec?: { edition?: string; description?: string }): string
 electrical.boxFill :: boxFill(ctx: ScriptContext, spec: BoxFillSpec): RunResult
 electrical.comparePowerVariants :: comparePowerVariants(ctx: ScriptContext, input: PowerVariantComparisonSpec): PowerVariantComparison
+electrical.compareRacewayCosts :: compareRacewayCosts(ctx: ScriptContext, spec: RacewayCostSpec): RacewayCostComparison
+electrical.conduitReview :: conduitReview(ctx: ScriptContext, segmentId: string): ConduitReview
 electrical.deviceLoadVa :: deviceLoadVa(ctx: ScriptContext, partId: string): Measure | null
 electrical.enablePhotometricOverlay :: enablePhotometricOverlay(ctx: ScriptContext, viewRef: string, spec: PhotometricOverlaySpec): void
 electrical.exportRadiance :: exportRadiance<T = unknown>(ctx: ScriptContext, spec?: RadianceExportSpec): T
@@ -958,6 +962,7 @@ parts.setPlanSymbol :: setPlanSymbol(ctx: ScriptContext, partTypeRef: string, pr
 parts.setWarrantyStart :: setWarrantyStart(ctx: ScriptContext, partRef: string, date: string | null): { readonly partId: string }
 parts.skinFiles :: skinFiles(ctx: ScriptContext): readonly SkinFileRead[]
 parts.skinRing :: skinRing(outline: readonly (readonly [Length, Length])[], place: { at: readonly [Length, Length, Length]; facing?: readonly [x: number, y: number, z: number]; toward?: readonly [x: number, y: number, z: number]; follow?: string | Record<string, number | readonly number[]>; sharp?: boolean }): PartSkinRing
+parts.solids :: solids(ctx: ScriptContext, partId: string): PartSolidsRead
 parts.starterTypes :: starterTypes(ctx: ScriptContext, words?: string): readonly StarterType[]
 parts.systemKinds :: systemKinds(domain?: string): readonly RegisteredSystemKind[]
 parts.typeChangeImpact :: typeChangeImpact(ctx: ScriptContext, spec: TypeChangeImpactSpec): TypeChangeImpact

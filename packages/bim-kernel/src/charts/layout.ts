@@ -21,7 +21,7 @@ const GAP = 3;
 /** From the axis line to its numbers, so the corner's two zeros stay apart. */
 const OFF_AXIS = 2.4;
 /** A bar no thicker than this, however few there are. */
-const BAR = 24;
+const BAR = 25;
 const LINE = 1.5;
 const SYMBOL_R = 1.1;
 /** The part of a symbol no name may cover; its own name starts just past it. */

@@ -680,7 +680,21 @@ export function isNonConsumingPlumbingAccessory(elements: Elements, part: PartIn
 
 /** Pick the root source node of a domestic water or DHWR walk without mistaking a coupler's cold inlet or inline accessory for the source. */
 function waterSourceNode(elements: Elements, nodes: readonly RunGraphNode[], system: MepSystem): RunGraphNode | undefined {
-  const partNodes = nodes.filter((n) => n.includes("#"));
+  const partNodes = nodes.filter((n) => {
+    const hash = n.indexOf("#");
+    if (hash < 0) return false;
+    if (system.systemKind !== "domestic_cold_water") return true;
+    // Only the discharge of a return check appears in the cold component. It
+    // feeds back into the service, so neither outlet nor source inference applies.
+    const part = elements[n.slice(0, hash)];
+    const type = part?.kind === "part" ? elements[part.typeId] : undefined;
+    if (type?.kind !== "part_type") return true;
+    const connectors = type.definition.connectors;
+    if (!connectors.some((c) => c.domain === "pipe" && c.systemKind === "domestic_hot_water_return" && c.flowDirection === "in")) return true;
+    const pipes = connectors.filter((c) => c.domain === "pipe");
+    const portId = n.slice(hash + 1);
+    return pipes.length !== 2 || !pipes.some((c) => c.id === portId && c.systemKind === system.systemKind && c.flowDirection === "out");
+  });
   const preferOutOn = (predicate: (p: PartInstance) => boolean): RunGraphNode | undefined => {
     const matches = partNodes.filter((n) => {
       const p = elements[idOf(n)];
@@ -940,6 +954,26 @@ interface Context {
   readonly gasEq: "spitzglass" | "mueller";
 }
 
+function lossContext(design: PipeDesign, service: Context["service"], hot: boolean, tempF: number, toFlow: Context["toFlow"], sources: Context["sources"]): Context {
+  const gasProps = gasProperties(design);
+  const gasHv = gasProps.heatingValueBtuPerCf;
+  return {
+    design,
+    service,
+    sources,
+    hot,
+    tempF,
+    rho: waterDensity(tempF),
+    friction: design.frictionMethod ?? PIPE_DESIGN_DEFAULTS.frictionMethod,
+    fittings: design.fittingMethod ?? PIPE_DESIGN_DEFAULTS.fittingMethod,
+    toFlow: service === "gas" ? (l) => (l * 1000) / gasHv : toFlow,
+    gas: gasProps.gas,
+    gasS: gasProps.specificGravity,
+    gasHv,
+    gasEq: design.gasEquation ?? PIPE_DESIGN_DEFAULTS.gasEquation,
+  };
+}
+
 function boreOf(size: RunSize): { idMm: number; roughnessMm: number; c: number } {
   if (size.shape !== "pipe") return { idMm: 0, roughnessMm: 0.05, c: 130 };
   const spec = specOfSize(size);
@@ -1003,6 +1037,16 @@ function coefficient(ctx: Context, system: MepSystem, rf: ResolvedFitting, f: Ru
   return resolveCoefficient(q, sources, f.coefficientOverride);
 }
 
+/** DHWR sizing covers ordinary fittings by allowance. Evaluate setting-dependent
+ * accessories separately at the proposed bore, using the pressure walk's method. */
+export function requiredAccessoryLossPsi(system: MepSystem, fit: RunFitting, size: RunSize, flowGpm: number, design: PipeDesign, tempF: number): number | null {
+  const rf = resolveFitting(system, fit);
+  if (rf?.family.loss !== "coefficient_required") return 0;
+  const ctx = lossContext(design, "water", true, tempF, (flow) => flow, []);
+  const value = coefficient(ctx, system, rf, fit, "body", size);
+  return value ? fittingLoss(ctx, value.c, size, flowGpm).loss : null;
+}
+
 /** Direct-flow designs carry gallons per minute on their edges and fixture labels. */
 export function directWaterFlow(system: MepSystem, design = system.design?.pipe): boolean {
   return design?.demandMethod === "flow_is_gpm" || system.systemKind === "domestic_hot_water_return" || primaryQuantity(system.systemKind) === "gpm_fixed";
@@ -1043,23 +1087,7 @@ function pressureWalk(
   const tempF = design.waterTempF ?? (hot ? PIPE_DESIGN_DEFAULTS.hotWaterTempF : PIPE_DESIGN_DEFAULTS.waterTempF);
   const { demandMethod, table, selectedCurveId, curveTable, effectiveCurveLabel, toFlow } = waterDemandBasis(elements, system, design);
   if (demandMethod === "table" && table.length === 0 && !curveTable) warnings.push({ elementId: null, message: `${system.name} is set to use the demand table, but it is empty; the Hunter-curve-style fit is used instead (${VERIFY})` });
-  const gasProps = gasProperties(design);
-  const gasHv = gasProps.heatingValueBtuPerCf;
-  const ctx: Context = {
-    design,
-    service,
-    sources: options.sources ?? [],
-    hot,
-    tempF,
-    rho: waterDensity(tempF),
-    friction: design.frictionMethod ?? PIPE_DESIGN_DEFAULTS.frictionMethod,
-    fittings: design.fittingMethod ?? PIPE_DESIGN_DEFAULTS.fittingMethod,
-    toFlow: service === "gas" ? (l) => (l * 1000) / gasHv : toFlow,
-    gas: gasProps.gas,
-    gasS: gasProps.specificGravity,
-    gasHv,
-    gasEq: design.gasEquation ?? PIPE_DESIGN_DEFAULTS.gasEquation,
-  };
+  const ctx = lossContext(design, service, hot, tempF, toFlow, options.sources ?? []);
   // A small branch carries what its fixtures can draw at once when the curve reads more, as plumbing.size_system sizes it.
   const capFlows = service === "water" && !isDhwr && demandMethod !== "flow_is_gpm" && ceilings !== null;
   let branchCapped = 0;
@@ -1156,6 +1184,11 @@ function pressureWalk(
   const exitLoad = (k: RunGraphNode, p: RunGraphNode): number => {
     const factor = typicalEdgeFactor(elements, k, p);
     const raw = (load.get(k) ?? 0) * factor;
+    if (isDhwr && raw === 0) {
+      // A hosted inline accessory adds loss to the through flow but draws no loop flow of its own.
+      const child = elements[idOf(k)];
+      if (child?.kind === "run_fitting" && child.fittingType === "accessory" && child.host?.segmentId === idOf(p)) return 0;
+    }
     return isDhwr && dhwrLoopGpm > 0 ? Math.max(raw, dhwrLoopGpm) : raw;
   };
 
@@ -1182,7 +1215,7 @@ function pressureWalk(
   const segs: WaterSegmentResult[] = [];
   const gasSegs: Array<Omit<GasSegmentResult, "designDropInWc" | "ok">> = [];
   const fits: FittingLossResult[] = [];
-  let missingBendLoss = false;
+  let missingFittingLoss = false;
   const deviceLosses: DeviceLossResult[] = [];
   const endDeviceLoss = new Map<string, number>();
   const ends: FixtureEnd[] = [];
@@ -1341,6 +1374,9 @@ function pressureWalk(
               p -= fl.loss;
               len += fl.equivalentLengthFt;
               fits.push({ elementId: hosted.id, label: runLabel(elements, hosted), family: rf.family.name, paths: [{ role: "body", k: r(v.c, 4), equivalentLengthFt: r(fl.equivalentLengthFt, 2), loss: r(fl.loss, 5), source: v.sourceLabel, verify: v.verify }] });
+            } else if (rf.family.loss === "coefficient_required") {
+              missingFittingLoss = true;
+              warnings.push({ elementId: hosted.id, message: rf.family.name + " loss is omitted. Supply a verified coefficient for the selected setting before relying on the pressure check." });
             }
             remaining = Math.max(0, remaining - e.q);
             continue;
@@ -1434,7 +1470,7 @@ function pressureWalk(
             p -= fl.loss;
             len += fl.equivalentLengthFt;
           } else if (rf.family.loss === "coefficient_required") {
-            missingBendLoss = true;
+            missingFittingLoss = true;
             warnings.push({ elementId: f.id, message: rf.family.name + " loss is omitted. Supply a verified bend coefficient before relying on the pressure check." });
           }
         }
@@ -1500,7 +1536,7 @@ function pressureWalk(
     const totalMbh = load.get(walk.root) ?? 0;
     const eqWord = highPressure ? "IFGC 402.4 high-pressure (Equation 4-2)" : ctx.gasEq === "mueller" ? "Mueller" : "Spitzglass low-pressure";
     const basis = [
-      `${eqWord} equation, gas specific gravity ${ctx.gasS}, ${gasHv} Btu/cf, ${VERIFY}`,
+      `${eqWord} equation, gas specific gravity ${ctx.gasS}, ${ctx.gasHv} Btu/cf, ${VERIFY}`,
       `Fittings by equivalent length (typical L/D), ${VERIFY}`,
       sizing === "longest_run"
         ? `Each pipe checked at its own flow over the longest run's developed length (${r(longest, 1)} ft)`
@@ -1517,7 +1553,7 @@ function pressureWalk(
       ...b(basis),
       equation: highPressure ? "ifgc_high_pressure" : ctx.gasEq,
       specificGravity: ctx.gasS,
-      heatingValueBtuPerCf: gasHv,
+      heatingValueBtuPerCf: ctx.gasHv,
       inletInWc: inlet,
       allowableDropInWc: allowable,
       sizing,
@@ -1547,7 +1583,7 @@ function pressureWalk(
     const totalHeadPsi = loopFrictionPsi + devLossPsi;
     const totalHeadFt = totalHeadPsi / WATER_STATIC_PSI_PER_FT;
     const maxV = dhwrDesign.maxVelocityFps ?? design.maxVelocityFps ?? DHWR_DEFAULT_MAX_VELOCITY_FPS;
-    const pump = buildDhwrPumpMetadata(elements, dhwrPumpPart, dhwrLoopGpm, totalHeadFt, dhwrDesign);
+    const pump = buildDhwrPumpMetadata(elements, dhwrPumpPart, dhwrLoopGpm, totalHeadFt, dhwrDesign, missingFittingLoss);
     if (pump && pump.meetsDuty === false) {
       warnings.push({ elementId: pump.elementId, message: `${pump.label} delivers ${pump.availableHeadAtDutyFt ?? pump.ratedHeadFt ?? 0} ft at ${r(dhwrLoopGpm, 2)} gpm, less than the ${r(totalHeadFt, 2)} ft DHWR loop head required` });
     }
@@ -1618,7 +1654,7 @@ function pressureWalk(
     ends: ends.map(rounded),
     critical: critical ? rounded(critical) : null,
     minFixturePsi: minPsi,
-    pass: missingBendLoss && pressurePass ? null : pressurePass,
+    pass: missingFittingLoss && pressurePass ? null : pressurePass,
     totalFixtureUnits: r(effectiveLoad(walk.root), 2),
     peakGpm: r(peak, 3),
     ...(flowTestResult ? { flowTest: flowTestResult } : {}),

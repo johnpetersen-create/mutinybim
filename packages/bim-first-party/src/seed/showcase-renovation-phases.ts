@@ -86,7 +86,7 @@ export function showcaseRenovationPhases(): readonly Command[] {
     },
     {
       type: "create_text_note", itemId: "note-a1103-phases", ownerId: sheetId, at: { x: 22, y: 20 },
-      width: 310, textSize: 3.2,
+      width: 228, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "WALLS JOIN BY WHAT STANDS IN EACH VIEW'S PHASE", bold: true }] },
         { runs: [{ text: "Existing: no gaps, open corners or door holes where new work will go." }] },

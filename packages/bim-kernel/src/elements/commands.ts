@@ -50,7 +50,7 @@ import { voidAboveWallTop } from "../hosting/voids";
 import { DRIVE_USE_ID } from "../part-model/drive";
 import { isTieSetting, settableUse, USE_SETTING_PREFIX, useSettingsProblem } from "../use/settings";
 import { usablesOf } from "../use/usable";
-import { OPENING_CUT_KEYS, OPENING_SHAPE_KEY, OPENING_SILL_KEY, OPENING_VOID_ROW, hasOpeningCut, hostLineOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingWallFit, roundOpening } from "../hosting/rows";
+import { OPENING_CUT_KEYS, OPENING_SHAPE_KEY, OPENING_SILL_KEY, OPENING_VOID_ROW, hasOpeningCut, hostLineOf, openingCutValuesProblem, openingHoleProblem, openingHolesOverlap, openingHoleSpan, openingSillMm, openingWallFit, roundOpening } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { asElementId, KNOWN_LOCK_STATES, type BimElement, type Component, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type SlabEdgeThickening, type Vec2 } from "../types";
 import { GRIDS_ARC_FEATURE } from "./create-feature";
@@ -741,9 +741,7 @@ function checkOpeningHole(opening: Opening, working: Readonly<Record<string, Bim
       if (other.typeId) resize.find(other.typeId);
     }
     const o = openingHoleSpan(other, working);
-    const horizOverlap = hole.a < o.b && o.a < hole.b;
-    const vertOverlap = hole.lo < o.hi && o.lo < hole.hi;
-    if (horizOverlap && vertOverlap) {
+    if (openingHolesOverlap(hole, o)) {
       if (resize && !own && !hasOpeningCut(other, working)) {
         // A pre-existing overlap between ordinary openings remains a model check.
         const was = model.elements[opening.id];
@@ -751,7 +749,7 @@ function checkOpeningHole(opening: Opening, working: Readonly<Record<string, Bim
         if (was?.kind === "opening" && otherWas?.kind === "opening") {
           const a = openingHoleSpan(was, model.elements);
           const b = openingHoleSpan(otherWas, model.elements);
-          if (a.a < b.b && b.a < a.b && a.lo < b.hi && b.lo < a.hi) continue;
+          if (openingHolesOverlap(a, b)) continue;
         }
         refuse("invalid_value", `At ${lengthText(opening.width, units)} wide the ${what}${opening.mark ? ` ${opening.mark}` : ""} would overlap the ${other.openingType.replace(/_/g, " ")}${other.mark ? ` ${other.mark}` : ""} beside it; move one along the wall first or make it narrower`, [opening.id, other.id]);
       }

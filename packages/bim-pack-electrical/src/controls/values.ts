@@ -76,6 +76,16 @@ export function readControlProtocol(part: PartInstance, type?: PartTypeElement |
   return typeof raw === "string" && raw.trim() ? raw.trim().toLowerCase() : "";
 }
 
+/** A legacy control_type can describe a device instead of its wiring.
+ * Prefer the first recognized non-line protocol across the leg, then
+ * custom text, keeping line voltage as the existing default. */
+export function preferZoneProtocol(current: string, candidate: string): string {
+  if (!candidate || candidate === "line_voltage") return current;
+  if (!current) return candidate;
+  if (CONTROL_ZONE_PROTOCOLS.some(p => p === current)) return current;
+  return CONTROL_ZONE_PROTOCOLS.some(p => p === candidate) ? candidate : current;
+}
+
 /** Control-zone emergency mode from pack parameter, legacy instance parameter, or type default. */
 export function readControlEmergencyMode(part: PartInstance, type?: PartTypeElement | null): ControlEmergencyMode {
   const m =

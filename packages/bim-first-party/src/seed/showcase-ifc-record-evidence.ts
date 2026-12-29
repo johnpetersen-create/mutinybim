@@ -76,6 +76,6 @@ export function showcaseIfcRecordEvidenceSheet(): Command[] {
         { runs: [{ text: "The bytes of the file are the same with or without it. It does not check the IFC schema, geometry, properties or links." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g930-ifc-record-evidence", sheetId: SHEET, viewId: TABLE, center: { x: 160, y: 130 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g930-ifc-record-evidence", sheetId: SHEET, viewId: TABLE, center: { x: 166, y: 130 }, title: "none" },
   ];
 }

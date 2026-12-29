@@ -39,12 +39,12 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Form schedules | 11 |
 | Lamps | 1 |
 | Link-type catalogs | 1 |
-| Lint rules | 21 |
+| Lint rules | 23 |
 | Load sections | 1 |
 | Materials | 9 |
 | Measure rules | 1 |
 | Network adapters | 1 |
-| Pack reads | 28 |
+| Pack reads | 29 |
 | Parameter sets | 7 |
 | Position policies | 1 |
 | Preview calculations | 1 |
@@ -84,7 +84,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Drawn-source checks | 1 |
 | Field providers | 2 |
 | Field resolvers | 4 |
-| Fitting families | 65 |
+| Fitting families | 66 |
 | Form schedules | 3 |
 | Gravity outfalls | 1 |
 | Linked model categories in plans | 2 |
@@ -200,14 +200,14 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Add-on library rows | 5 |
 | Assembly rating kinds | 3 |
 | Bodies by class | 6 |
-| Built-in part types | 3 |
+| Built-in part types | 4 |
 | Calculation sheets | 19 |
 | Commands | 1 |
 | Derived-zone rules | 1 |
 | Element classes | 20 |
 | Element kinds | 9 |
 | Field providers | 1 |
-| Form schedules | 8 |
+| Form schedules | 9 |
 | IFC import rules | 3 |
 | IFC relationships | 3 |
 | Linked model categories in plans | 5 |

@@ -4,6 +4,8 @@ import { BUILTIN_LIBRARY_VERSION, OPENING_ACCESSORY_PARAM, type Command, type Mo
 const pt = (x: number, y: number) => ({ x, y });
 const FT = 304.8;
 const IN = 25.4;
+// Keep both approaches clear of G-458 call stands on the same floor.
+const SHUTTER_STATION_FT = 2.5;
 // Far outside the campus, east of the P-104 moved stacks.
 const X0 = 300_000;
 const Y0 = 262_000;
@@ -23,6 +25,8 @@ export const DOOR_CLEARANCE_IDS = {
   overhead: "p109-overhead-s1",
   sinkBeside: "p109-sink-beside",
   sinkInSwing: "p109-sink-swing",
+  shutter: "p109-shutter",
+  cabinetInApproach: "p109-cabinet-approach",
   /** The entry door's own frame and levers, a separate part mounted at the door: clear. */
   hardware: "p109-entry-hardware",
   /** A steel channel along the wall that stops 2 in. outside the entry door's width: a note, not an error. */
@@ -151,12 +155,17 @@ export function showcaseDoorClearance(model: ModelState): readonly Command[] {
       size: { heightMm: Math.round(9 * FT), thicknessMm: Math.round(4.5 * IN) } },
     { type: "create_hosted", elementId: DOOR_CLEARANCE_INTERIOR, kind: "opening", openingType: "door", hostId: interiorWall, s: Math.round(7 * FT), side: 1,
       mark: "P109-2", size: { widthMm: Math.round(36 * IN), heightMm: Math.round(80 * IN) }, values: { "architecture.door_operation": "SINGLE_SWING_LEFT" } },
-    // Two laundry sink cabinets: one 4 ft along the wall from the entry door's edge (outside both landings, clear), one
+    // A rolling service opening and a cabinet clear of the wall, blocking its approach.
+    { type: "create_hosted", elementId: DOOR_CLEARANCE_IDS.shutter, kind: "opening", openingType: "door", hostId: interiorWall, s: Math.round(SHUTTER_STATION_FT * FT), side: 1,
+      mark: "P109-3", size: { widthMm: Math.round(4 * FT), heightMm: Math.round(7 * FT) }, values: { "architecture.door_operation": "ROLLINGUP" } },
+    // The first two laundry sink cabinets: one 4 ft along the wall from the entry door's edge (outside both landings, clear), one
     // in the interior door's leaf swing, its label beyond the arc.
     { type: "place_part", partId: DOOR_CLEARANCE_IDS.sinkBeside, typeId: DOOR_CLEARANCE_CABINET_TYPE, ...(model.elements[DOOR_CLEARANCE_CABINET_TYPE] ? {} : { partType: CABINET }),
       levelId: "L1", position: at(12.5, 1.5), mark: "P109-C1", discipline: "architecture" },
     { type: "place_part", partId: DOOR_CLEARANCE_IDS.sinkInSwing, typeId: DOOR_CLEARANCE_CABINET_TYPE, levelId: "L1",
       position: pt(at(6.25, 12).x, at(0, 12).y + Math.round(25 * IN)), mark: "P109-C2", discipline: "architecture" },
+    { type: "place_part", partId: DOOR_CLEARANCE_IDS.cabinetInApproach, typeId: DOOR_CLEARANCE_CABINET_TYPE, levelId: "L1",
+      position: at(SHUTTER_STATION_FT, 10), mark: "P109-C3", discipline: "architecture" },
   ];
 }
 
@@ -177,6 +186,7 @@ export function showcaseDoorClearanceSheet(model: ModelState): readonly Command[
     ...[
       { target: DOOR_CLEARANCE_IDS.sinkBeside, point: at(12.5, 4.5) },
       { target: DOOR_CLEARANCE_IDS.sinkInSwing, point: at(6.25, 16) },
+      { target: DOOR_CLEARANCE_IDS.cabinetInApproach, point: at(SHUTTER_STATION_FT, 7.5) },
     ].map(({ target, point }): Command => ({
       type: "add_drawing_item", itemId: "tag-" + target, ownerId: DOOR_CLEARANCE_VIEW, shape: "tag", points: [point],
       tag: { elementId: target, template: "fixture", leader: true },
@@ -199,8 +209,8 @@ export function showcaseDoorClearanceSheet(model: ModelState): readonly Command[
         { runs: [{ text: "4. P109-H1 is P109-1's own frame and levers, drawn as a separate part. Its type is declared an opening accessory and it is mounted on the wall at the door, so it is not reported. A solid of it over 4\" proud of the wall, or in the clear width below 34\", would be." }] },
         { runs: [{ text: "5. Footing P109-F1 and its four bars are under P109-1, below the floor: not reported. A bar or pedestal that stood up through the floor would be, by its mark." }] },
         { runs: [{ text: "6. P109-S1, a steel channel along the wall, stops 2\" outside the door's width: a NOTE (beside its landing). It would be an ERROR if it ran into the 36\" doorway." }] },
-        { runs: [{ text: "Run it: checks.doorClearance(ctx), or checks.clashes(ctx, { types: [\"door_clearance\"] }); preview the door-clearance-mep script to check a low beam across the opposite landing too. The Coordination panel lists the findings." }] },
-        { runs: [{ text: "Errors alone: checks.clashes(ctx, { types: [\"door_clearance\"], minSeverity: \"error\" }) keeps P109-1 and drops the P109-2 warning. minSeverity (min_severity in bim_run_script's clashes option) is \"error\", \"warning\" or \"info\". \"hard\" is a clash type, not a severity: it is refused with the values minSeverity takes." }] },
+        { runs: [{ text: "P109-C3 blocks the approach to rolling door P109-3 (warning). Run it: checks.doorClearance(ctx), or checks.clashes(ctx, { types: [\"door_clearance\"] }); preview the door-clearance-mep script to check a low beam across the opposite landing too. The Coordination panel lists the findings." }] },
+        { runs: [{ text: "Errors alone: checks.clashes(ctx, { types: [\"door_clearance\"], minSeverity: \"error\" }) keeps P109-1 and drops the P109-2 warning and the P109-3 warning. minSeverity (min_severity in bim_run_script's clashes option) is \"error\", \"warning\" or \"info\". \"hard\" is a clash type, not a severity: it is refused with the values minSeverity takes." }] },
       ],
     },
   ];

@@ -15,6 +15,7 @@ const guards = [
   "packages/bim-devserver/__tests__/demo-scripts-cross-platform.test.ts",
   "packages/bim-devserver/__tests__/start-bundle-paths.test.ts",
   "packages/bim-editor/__tests__/one-walk.test.ts",
+  "packages/bim-editor/__tests__/shared-ui-variable-classes.test.ts",
   "packages/bim-editor/__tests__/sheet-diff-host-stacking.test.ts",
   "packages/bim-kernel/__tests__/a13-kernel-names-no-building-discipline.test.ts",
   "packages/bim-kernel/__tests__/a9-trade-terms-drop.test.ts",

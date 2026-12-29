@@ -24,7 +24,7 @@ export default defineScript({
   kind: "layout",
   parameters: {},
   // plumbing.sizeSystem and plumbing.waterReport run calcs that read the model: naming them here brings all they need.
-  reads: { levels: true, kinds: ["sheet", "view", "part_type"], calc: ["plumbing.size_system", "plumbing.pipe_system"] },
+  reads: { levels: true, kinds: ["sheet", "view", "part_type", "service_catalog"], calc: ["plumbing.size_system", "plumbing.pipe_system"] },
   notes: { publicNote: "Laid out domestic cold/hot water & DHWR recirculation loop with RPZ, IPC sizing, pressure loss calc, and riser sheet." },
   run(ctx) {
     const L1 = ctx.model.levels()[0]?.id ?? building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
@@ -197,14 +197,11 @@ export default defineScript({
     plumbing.setSystemDesign(ctx, "dhwr-1", {
       maxVelocityFps: 4,
       waterTempF: 130,
+      // Let the loop calculation determine flow from heat loss and the temperature drop.
       dhwr: {
         deltaTF: 10,
-        heatLossBtuPerHrFt: 12,
+        heatLossBtuhPerFt: 12,
         maxVelocityFps: 4,
-        supplyTempF: 140,
-        returnTempF: 130,
-        pumpGpm: 6,
-        pumpHeadFt: 12,
       },
     });
 

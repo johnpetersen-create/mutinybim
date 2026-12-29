@@ -85,6 +85,7 @@
       "bim-pack-door-detailer": ["./bim-pack-door-detailer/src/index.ts"],
       "@permitzip/bim-first-party": ["./bim-first-party/src/index.ts"],
       "@permitzip/bim-first-party/seed": ["./bim-first-party/src/seed/index.ts"],
+      "@permitzip/bim-first-party/add-on-preview": ["./bim-first-party/src/seed/add-on-preview.ts"],
       "@permitzip/bim-calc": ["./bim-calc/src/index.ts"],
       "@permitzip/bim-library": ["./bim-library/src/index.ts"],
       "@permitzip/bim-library/ifc-authoring-tools": ["./bim-library/src/builtin/ifc-authoring-tools.ts"],

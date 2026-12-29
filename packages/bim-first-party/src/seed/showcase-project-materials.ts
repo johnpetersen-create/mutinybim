@@ -229,7 +229,7 @@ function layerThicknessNote(model: ModelState): Command {
     return [`${name}: layers ${Math.round(fit.layersMm)} mm, body ${Math.round(fit.bodyMm)} mm, ${Math.round(Math.abs(fit.differenceMm))} mm too ${fit.differenceMm > 0 ? "much" : "little"}.`];
   });
   return {
-    type: "create_text_note", itemId: "note-a501-layer-thickness", ownerId: SHEET, at: { x: 19, y: 128 }, width: 165, textSize: 2.5,
+    type: "create_text_note", itemId: "note-a501-layer-thickness", ownerId: SHEET, at: { x: 19, y: 128 }, width: 165, textSize: 2.35,
     paragraphs: [
       { runs: [{ text: "LAYERS AGAINST THICKNESS, FROM THE MODEL", bold: true }] },
       { runs: [{ text: `Pavilion: ${pavilion.length} of ${WALLS.length + 2} layered elements add up, within 10 mm or 2 %. Flagged elsewhere on the campus:` }] },
@@ -286,7 +286,7 @@ export function showcaseProjectMaterialsSheet(model: ModelState): readonly Comma
       group: "Architectural", sortOrder: 501, titleBlock: "ansi_b_mutinybim",
     },
     {
-      type: "create_text_note", itemId: "note-a501-project-materials", ownerId: SHEET, at: { x: 19, y: 20 }, width: 165, textSize: 2.5,
+      type: "create_text_note", itemId: "note-a501-project-materials", ownerId: SHEET, at: { x: 19, y: 20 }, width: 165, textSize: 2.35,
       paragraphs: [
         { runs: [{ text: "PROJECT MATERIALS AND ENVELOPE ASSEMBLIES", bold: true }] },
         { runs: [{ text: `Saved in this model, not in an add-on: ${finishes}, plus the insulation, membranes and air barrier below. Each has a render look (colour, roughness, pattern at a real tile size) and thermal data (conductivity, density, specific heat; solar reflectance and emittance on exterior finishes).` }] },

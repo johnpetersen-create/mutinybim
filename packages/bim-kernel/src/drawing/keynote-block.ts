@@ -1,3 +1,4 @@
+import { drawingCaps } from "../annotation/drawing-caps";
 import { keynoteListRows, type KeynotesTableSpec } from "../annotation/keynotes";
 import type { DrawingItem } from "../documents";
 import type { ModelState } from "../types";
@@ -124,7 +125,7 @@ function collectKeynoteEntries(
     const row = byKey.get(key);
     if (showGroups && row?.group && row.group !== activeGroup) {
       activeGroup = row.group;
-      entries.push({ kind: "group", text: row.group.toUpperCase() });
+      entries.push({ kind: "group", text: drawingCaps(row.group) });
     }
     entries.push({ kind: "item", key, text: row ? row.text : `(not in ${spec.table.name})` });
   }
@@ -165,7 +166,7 @@ export function renderKeynotesBlockPrimitives(
   const widthMm = Math.round(Math.min(requestedWidth, maxAllowed) * 100) / 100;
 
   const { entries, emptyMessage } = collectKeynoteEntries(model, spec, showGroups, opts.frozenText);
-  const titleText = (item.block?.title?.trim() || spec.table.name || "PLAN REFERENCE NOTES").toUpperCase();
+  const titleText = drawingCaps(item.block?.title?.trim() || spec.table.name || "PLAN REFERENCE NOTES");
   const owner = { noteId: item.id };
   const prims: Primitive[] = [];
 

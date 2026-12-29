@@ -1,4 +1,5 @@
 import {
+  drawingCaps,
   formScheduleSupport,
   unitSystemOf,
   type EvaluatedForm,
@@ -231,7 +232,7 @@ export function evaluateExteriorLuminaireSchedule(
     }),
   };
   if (!height) return form;
-  const symbol = UNITS[height.unit].symbol.toUpperCase();
+  const symbol = drawingCaps(UNITS[height.unit].symbol);
   const headings = def.template.body.columns.map((col) =>
     col.value.includes("{mh_ft}") ? col.heading.replace("(FT)", `(${symbol})`) : col.heading,
   );

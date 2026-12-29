@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { Check, CircleAlert, Plus, Stamp, Trash2 } from 'lucide-react'
-import type { SurfaceDecal, SurfaceDecalKind } from '@permitzip/bim-kernel'
+import { isSurfaceDecalUri, type SurfaceDecal, type SurfaceDecalKind } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
@@ -85,9 +85,6 @@ const ORIENTATION_PRESETS: Readonly<Record<DecalOrientationPreset, OrientationPr
   wall_west: { label: 'West Wall (-1, 0, 0)', normal: { x: -1, y: 0, z: 0 } },
   floor_up: { label: 'Floor Up (0, 0, 1)', normal: { x: 0, y: 0, z: 1 } },
 }
-
-const SAFE_DECAL_URI_RE =
-  /^(?:preset:[a-z0-9][a-z0-9._-]{0,63}|https:\/\/[^\s]+|\/[^\s]+|data:image\/(?:png|jpeg|jpg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+)$/
 
 const DEFAULT_URI = 'preset:signage'
 const DEFAULT_POS_X = '0'
@@ -193,7 +190,7 @@ export function DecalPlacementDialog({
     }
 
     const trimmedUri = uriInput.trim()
-    if (!SAFE_DECAL_URI_RE.test(trimmedUri)) {
+    if (!isSurfaceDecalUri(trimmedUri)) {
       setFormError(
         'Image URI must be preset:<slug>, https://, /-relative, or a base64 image data URI.',
       )

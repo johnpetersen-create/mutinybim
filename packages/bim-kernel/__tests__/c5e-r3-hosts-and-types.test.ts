@@ -8,7 +8,7 @@
  * `element_type` kind existed (a section was a value on every beam), and a
  * class the upgrade filled stayed `arch.door` after the opening became a window.
  */
-import { asElementId, ELEMENT_KINDS, hostState, PARTS_LINE_HOST_FEATURE, type BimElement, type ModelState } from "../src";
+import { asElementId, ELEMENT_KINDS, hostName, hostState, PARTS_LINE_HOST_FEATURE, type BimElement, type ModelState } from "../src";
 import { ELEMENT_TYPES_FEATURE, elementTypeValue, readClassifiedElement } from "../src/elements";
 import { bindModelPacks, unbindModelPacks } from "../src/packs";
 import { CIVTEST_SET, STRUCTURE, commit, emptyModel, tryCommit } from "./c5e-r3-fixtures";
@@ -40,6 +40,16 @@ describe("a part standing on a beam", () => {
     const rtu = m.elements["rtu"];
     if (rtu?.kind !== "part") throw new Error("a part");
     expect(hostState(m, rtu)).toMatchObject({ status: "seated", topMm: 13_300, label: "Stands on beam b1, 9.84 ft along it" });
+  });
+
+  it("says how far along a beam or wall it is in a metric model's millimetres", () => {
+    const m = commit(frame(), onBeam);
+    const rtu = m.elements["rtu"];
+    if (rtu?.kind !== "part") throw new Error("a part");
+    const metric: ModelState = { ...m, settings: { ...m.settings, unitSystem: "metric" } };
+    expect(hostState(metric, rtu).label).toBe("Stands on beam b1, 3 000 mm along it");
+    const onWall = { kind: "wall_face", elementId: asElementId("w1"), stationMm: 1500, side: 1, heightMm: 1200 } as const;
+    expect([m, metric].map((model) => hostName(model, onWall))).toEqual(["wall w1 left face, 4.92 ft along", "wall w1 left face, 1 500 mm along"]);
   });
 
   it("refuses an element with no line, and an older peer", () => {

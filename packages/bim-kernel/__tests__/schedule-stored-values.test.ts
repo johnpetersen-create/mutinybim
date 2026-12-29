@@ -119,6 +119,22 @@ describe("schedule columns for values elements store that nothing declares", () 
     expect(storedScheduleFields(m.head)(["struct.beam"]).map((f) => f.path)).toEqual(["demo.checked", "demo.crew_size", "demo.source"]);
   });
 
+  it("reads a wall's boundary condition by name without offering it as an editable script value", () => {
+    const m = twoLevels("wall-boundary");
+    m.ok({
+      type: "create_element", elementId: "w1", kind: "wall", levelId: "L1",
+      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 4000, y: 0 } },
+      values: { "boundary.condition": "exterior", "demo.side": "South" },
+    });
+    const classes = ["arch.wall"];
+    const path = "boundary.condition";
+    const session = open(m.head, schedule([path], { source: { kind: "classes", classes, includeSubclasses: true } }));
+    expect(session.rows().values.get(path)?.values).toEqual(["exterior"]);
+    expect(session.rows().columns[0]).toMatchObject({ writer: null, lockedReason: expect.stringContaining("kept by MutinyBIM or an add-on") });
+    expect(session.planEdit({ rowKey: "w1", columnId: path, value: "adiabatic" })).toMatchObject({ ok: false });
+    expect(storedScheduleFields(m.head)(classes).map((f) => [f.path, f.editable])).toEqual([["demo.side", true]]);
+  });
+
   it("follows edits like a rebuild, and asks to be opened again when a column's type no longer fits", () => {
     const m = three();
     const def = schedule(["demo.source", "demo.crew_size"], { sort: [{ path: "demo.crew_size", direction: "desc" }] });

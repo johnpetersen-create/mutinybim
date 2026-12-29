@@ -1,6 +1,6 @@
 import { drawingText, layoutCharacters } from "./drawing-caps";
 import { NOTE_FONT_CODEPOINTS, NOTE_FONT_FACES } from "./font-metrics.generated";
-import { fractionFallback } from "./glyph-fallback";
+import { numericGlyphFallback } from "./glyph-fallback";
 import { DEFAULT_NOTE_SIZE_MM, LINE_BREAK, sameStyle, type NoteAlign, type NoteParagraph, type NoteRun } from "./rich-text";
 
 /**
@@ -72,12 +72,12 @@ export function faceOf(run: Pick<NoteRun, "bold" | "italic">): NoteFace {
 }
 
 /**
- * What a character prints as: itself; a fraction the note font has no glyph for as plain digits (`7/8`, or `-7/8`
+ * What a character prints as: itself; a fraction or subscript the note font lacks as plain digits (`7/8`, or `-7/8`
  * after the digit `previous`); anything else it lacks as "?".
  */
 export function printable(ch: string, previous = ""): string {
   if (INDEX.has(ch.codePointAt(0) ?? -1)) return ch;
-  return fractionFallback(ch, previous) ?? "?";
+  return numericGlyphFallback(ch, previous) ?? "?";
 }
 
 /**
@@ -85,7 +85,7 @@ export function printable(ch: string, previous = ""): string {
  * puts there: its capital (`ß` is two), or itself in a symbol whose case matters (`layoutCharacters`).
  */
 export function advance(face: NoteFace, ch: string, em: number, previous = "", printed = drawingText(ch)): number {
-  const words = INDEX.has(ch.codePointAt(0) ?? -1) ? printed : fractionFallback(ch, previous) ?? "?";
+  const words = INDEX.has(ch.codePointAt(0) ?? -1) ? printed : numericGlyphFallback(ch, previous) ?? "?";
   return widthOf(face, words) * em;
 }
 
@@ -215,7 +215,7 @@ function tokenize(text: { run: number; text: string }[], styles: readonly Styled
         previous = "";
         continue;
       }
-      // A character prints as itself, a fraction the font lacks as plain digits (`15-7/8`), anything else as "?".
+      // A character prints as itself, a missing fraction or subscript as plain digits (`15-7/8`), anything else as "?".
       for (const ch of printable(raw === "\t" ? " " : raw, previous)) {
         const kind = ch === " " ? "space" : "word";
         if (!current || current.kind !== kind) {

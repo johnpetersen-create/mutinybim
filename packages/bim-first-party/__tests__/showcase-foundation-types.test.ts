@@ -5,7 +5,7 @@
  * type marks, the quantity summary adds every placed instance, and the sheet prints it all in the
  * engineer's own words (reinforcement as typed, pier notes line for line).
  */
-import { buildSheetSceneFor, evaluateScheduleV2, executeCommand, fieldProviderRegistry, measureElement, sceneToSvg, sheetProof, type ModelState, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, evaluateScheduleV2, executeCommand, fieldProviderRegistry, measureElement, sceneToSvg, sheetProof, type ModelState, type ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
 import { buildRowSet } from "@permitzip/bim-kernel/schedules";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { CONCRETE_QUANTITY_SUMMARY, PAD_FOOTING_SCHEDULE, PIER_SCHEDULE, foundationDisplayMark } from "@permitzip/bim-pack-structural";
@@ -63,7 +63,7 @@ describe("Showcase S-527", () => {
     const metric = executeCommand(model, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
     if (!metric.ok) throw new Error(metric.error.message);
     const svg = sceneToSvg(buildSheetSceneFor(metric.model, FOUNDATION_TYPES_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
-    expect(svg).toContain("mm");
+    expect(svg).toContain(drawingCaps("mm"));
     for (const row of ["#6 @ 304.8 mm OC EW", "#7 @ 304.8 mm OC EW", "#6 @ 304.8 mm T&amp;B EW", "#3 AT 304.8 mm OC"]) expect(svg).toContain(row);
     expect(sheetProof(metric.model, FOUNDATION_TYPES_SHEET, { projectName: "Showcase" }).findings).toEqual([]);
   });

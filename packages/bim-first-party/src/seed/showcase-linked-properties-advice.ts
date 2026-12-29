@@ -36,10 +36,10 @@ const CASES: readonly Case[] = [
 /** Paper widths, mm: 295 in all, inside the ANSI B drawing area (about 324 mm), long cells wrap. */
 const COLUMNS = [
   { key: "file", label: "LINKED FILE", widthMm: 50 },
-  { key: "states", label: "WHAT THE FILE STATES", widthMm: 70 },
-  { key: "program", label: "PROGRAM NAMED", widthMm: 28 },
+  { key: "states", label: "WHAT THE FILE STATES", widthMm: 82 },
+  { key: "program", label: "PROGRAM NAMED", widthMm: 32 },
   { key: "title", label: "PANEL TITLE", widthMm: 42 },
-  { key: "advice", label: "WHAT THE PANEL SAYS", widthMm: 105 },
+  { key: "advice", label: "WHAT THE PANEL SAYS", widthMm: 101 },
 ];
 
 /** The table's rows: one made-up file each, with the panel's own words for it. */

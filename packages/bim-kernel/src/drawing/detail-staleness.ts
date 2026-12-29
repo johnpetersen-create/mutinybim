@@ -1,3 +1,4 @@
+import { drawingCaps } from "../annotation/drawing-caps";
 import type { ViewType } from "../documents";
 import { elementValues, elementsOfKind } from "../store";
 import { asElementId, type BimElement, type ElementId, type ModelState, type ViewElement } from "../types";
@@ -204,7 +205,7 @@ function detailSheetPlacement(elements: Elements, viewId: ElementId): { readonly
 /** Format a tag's optional detail callout suffix: "SEE DETAIL 1/P-501" (or view name when unplaced). */
 export function formatSeeDetailRef(ref: Pick<LinkedDetailRef, "detailNumber" | "sheetNumber" | "viewName">): string {
   if (ref.detailNumber && ref.sheetNumber) return `SEE DETAIL ${ref.detailNumber}/${ref.sheetNumber}`;
-  return `SEE DETAIL ${ref.viewName.toUpperCase()}`;
+  return `SEE DETAIL ${drawingCaps(ref.viewName)}`;
 }
 
 /** Build a `LinkedDetailRef` for a single detail view id; null when missing or deleted. */

@@ -66,7 +66,7 @@ describe("Showcase G-995: construction stage of selected elements", () => {
     expect(text).toContain("not a saved revision");
     const svg = page(model);
     expect(svg).toContain("CONSTRUCTION STAGE (LIVE FROM THE MODEL)");
-    expect(svg).toContain("E&SC Stage 1 — Initial");
+    expect(svg.replace(/\u00a0/g, " ")).toContain("E&SC STAGE 1");
     expect(JSON.stringify(model.elements["note-g995-stage-membership"])).toContain("schedule.stageAt");
   });
 

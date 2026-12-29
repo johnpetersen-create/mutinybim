@@ -9,7 +9,7 @@
 import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
 import { RISER_CAP_SYSTEM } from "../src/seed/showcase-duct-riser-cap";
 import { AIRFLOW_GRILLES, AIRFLOW_SCHEDULE_VIEW } from "../src/seed/showcase-air-terminal-airflow";
-import { buildSheetSceneFor, executeCommand, sceneToSvg, scheduleV2Paper, sheetProof, validateModel, type BimElement, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, executeCommand, sceneToSvg, scheduleV2Paper, sheetProof, validateModel, type BimElement, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 import {
   NECK_SWAP_BRANCHES,
@@ -105,7 +105,7 @@ describe("Showcase M-402 terminal neck size swap (#1327)", () => {
     for (const words of ["EK-1", "EK-2", "4x4 inlet, 25 CFM", "6x4 inlet, 50 CFM"]) expect(text).toContain(words);
     expect(text).not.toContain("GRAND TOTAL");
     const svg = sceneToSvg(buildSheetSceneFor(model, NECK_SWAP_SHEET, { projectName: "Showcase" }));
-    for (const words of ["TERMINAL NECK SIZE SWAP", "KITCHEN EXHAUST GRILLES", "retypeEnd"]) expect(svg).toContain(words);
+    for (const words of ["TERMINAL NECK SIZE SWAP", "KITCHEN EXHAUST GRILLES", "retypeEnd"]) expect(svg).toContain(drawingCaps(words));
     const findings = sheetProof(model, NECK_SWAP_SHEET, { projectName: "Showcase" }).findings;
     expect(findings.filter((f) => f.kind === "collision")).toEqual([]);
   });

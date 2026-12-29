@@ -6,7 +6,7 @@
  * the sheet prints what the data says (feet-inches, per-slab TOSC) and never
  * a reinforcement nobody entered.
  */
-import { buildSheetSceneFor, evaluateScheduleV2, executeCommand, fieldProviderRegistry, sceneToSvg, sheetProof, tagLines, type ModelState, type TagSpec } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, evaluateScheduleV2, executeCommand, fieldProviderRegistry, sceneToSvg, sheetProof, tagLines, type ModelState, type TagSpec } from "@permitzip/bim-kernel";
 import { buildRowSet } from "@permitzip/bim-kernel/schedules";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { slabLegendSchedule } from "@permitzip/bim-pack-structural";
@@ -62,7 +62,7 @@ describe("Showcase S-524", () => {
     const metric = executeCommand(model, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
     if (!metric.ok) throw new Error(metric.error.message);
     const svg = sceneToSvg(buildSheetSceneFor(metric.model, SLAB_TYPES_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
-    expect(svg).toContain("127 mm CONC SLAB");
+    expect(svg).toContain(drawingCaps("127 mm CONC SLAB"));
     expect(sheetProof(metric.model, SLAB_TYPES_SHEET, { projectName: "Showcase" }).findings).toEqual([]);
   });
 

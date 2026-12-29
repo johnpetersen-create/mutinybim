@@ -9,7 +9,7 @@
  * circle of 128 corners, sent whole as one value longer than 400 characters. The trim schedule reads each sweep's length and section; the 3D
  * body is the kernel's mitred sweep.
  */
-import { asElementId, buildSheetSceneFor, buildViewPickIndex, buildViewScene, evaluateScheduleV2, fieldProviderRegistry, sceneToSvg, pickAt, sheetProof, storedViewportOverhangs, visibleViewLevelElements, type ViewElement } from "@permitzip/bim-kernel";
+import { drawingCaps, asElementId, buildSheetSceneFor, buildViewPickIndex, buildViewScene, evaluateScheduleV2, fieldProviderRegistry, sceneToSvg, pickAt, sheetProof, storedViewportOverhangs, visibleViewLevelElements, type ViewElement } from "@permitzip/bim-kernel";
 import { buildRowSet, validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
 import { SWEEP_KIND_ROW, SWEEP_SECTION_MAX_LENGTH, asRailing, asSweep, encodeRailingPath, encodeSweepPoints, railingClassParts, railingSpec, sweepLengthMm, sweepSectionSize, sweepWallBindingOf, sweepWallFrame, sweepPath } from "@permitzip/bim-pack-architecture";
 import { SWEEP_SECTION_MAX_CORNERS } from "@permitzip/bim-kernel";
@@ -57,7 +57,7 @@ it("leaves the roof out of the floor plan cut under it, and draws it in the roof
     // Its south eave, clear of the walls and the basin.
     const eave = { x: 440_000 + 4 * FT, y: -440_000 - 1.5 * FT };
     expect(pickAt(buildViewPickIndex(model, view), eave, 30).includes(roofId)).toBe(printed);
-    expect(Buffer.from(exportDxf(model, { kind: "view", viewId }).bytes).toString("utf8").includes("4 in 12")).toBe(printed);
+    expect(Buffer.from(exportDxf(model, { kind: "view", viewId }).bytes).toString("utf8").includes("4 IN 12")).toBe(printed);
     expect(exportDwg(model, { kind: "view", viewId }).counts?.lines).toBe(exportDxf(model, { kind: "view", viewId }).counts?.lines);
     return printed;
   };
@@ -170,7 +170,7 @@ it("schedules each sweep's length and section, in both unit systems", () => {
     expect(sheetProof(m, MEDITERRANEAN_SHEET, { projectName: "Showcase" }).counts).toMatchObject({ unit_leak: 0, viewport_overlap: 0, viewport_overhang: 0 });
     const page = sceneToSvg(buildSheetSceneFor(m, MEDITERRANEAN_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
     for (const text of ["A-1110 FACADE TRIM", "CR-1", "SC-1", "RC-1", "BF-1", "BF-2"]) expect(page).toContain(text);
-    for (const length of m === model ? ["82'-8", "24'-8", "27'-0", "9'-5"] : ["25 197 mm", "8 230 mm", "2 870 mm"]) expect(page).toContain(length);
+    for (const length of m === model ? ["82'-8", "24'-8", "27'-0", "9'-5"] : ["25 197 mm", "8 230 mm", "2 870 mm"]) expect(page).toContain(drawingCaps(length));
   }
 });
 

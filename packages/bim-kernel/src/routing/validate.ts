@@ -10,9 +10,9 @@ import { domainHasFamilies, familyMismatch, fittingFamily, missingFittingFamilyO
 import { sizeWidth, sizeHeight, branchFitMessage, systemRules, connectorDomainOf, domainWord, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
 import { isFaceConnection, isBranchTakeoff, orphanedFittingReason } from "./topology";
 import { onItsSide } from "./orientation";
-import { arbitraryPipeHeadings, joinedFramesDeg, planHeadingDeg, planHeadingOk } from "./route-angles";
+import { anyAngleTurnLimit, arbitraryPipeHeadings, joinedFramesDeg, planHeadingDeg, planHeadingOk } from "./route-angles";
 import { workingAngleOf } from "../work-frame";
-import { isSlopeAt, planStepsFor, pipeTurnAngles, runSlopeAngles, turnAnglesWords } from "./pipe/turn-angles";
+import { OFFSET_SLOPES, isSlopeAt, planStepsFor, pipeTurnAngles, runSlopeAngles, turnAnglesWords } from "./pipe/turn-angles";
 import { isPitchedOrLevel } from "./pipe/gravity";
 import { MAX_PITCH_IN_PER_FT } from "./pipe/design";
 import { pipeRoutingIssues } from "./pipe/run-checks";
@@ -240,7 +240,7 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
   const plumb = isPlumbLeg(d);
   // A pipe turns, slopes and heads at the angles its elbows are made for (45° / 90° unless a family in force makes others).
   const pipeAngles = el.domain === "pipe" && el.size.shape === "pipe" ? pipeTurnAngles(system.systemKind, el.size) : undefined;
-  const slopeAngles = runSlopeAngles(el.domain, system.systemKind, el.size);
+  const slopeAngles = anyAngleTurnLimit(el.domain) !== null ? OFFSET_SLOPES : runSlopeAngles(el.domain, system.systemKind, el.size);
   const sloped = !flat && !plumb && (Math.abs(Math.abs(d.z) - Math.hypot(d.x, d.y)) < 0.01 * Math.max(1, Math.hypot(d.x, d.y) / 1000) || isSlopeAt(d, slopeAngles));
   // Pipe may also be pitched a little off level (a drain at 1/4" per ft), up to the pitch limit.
   const pitched = el.domain === "pipe" && !flat && !plumb && isPitchedOrLevel(el);

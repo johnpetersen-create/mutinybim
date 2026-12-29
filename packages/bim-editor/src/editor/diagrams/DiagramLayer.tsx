@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { diagramSelectionIndex, evaluateDiagram, unitSystemOf, type DiagramNodeBox, type DiagramTextBox, type ModelState, type Vec2, type ViewElement } from '@permitzip/bim-kernel'
 import { withModelStatePacks } from '@permitzip/bim-kernel/packs'
 import { Button } from '../../ui/button'
+import { usePortalContainer } from '../../ui/overlay-boundary'
 import type { SubmitCommand } from '../views-sheets/types'
 import { pinCommand, resetTextCommand, textLeaderCommand, textOffsetCommand } from './diagram-commands'
 import { snapDiagramDrag, type DiagramAlignmentGuide, type DiagramRect } from './diagram-snap'
@@ -236,6 +237,7 @@ function DiagramInteractions({ model, view, toPaper, toDrawing, paperOf, selecte
   const [drag, setDrag] = useState<Drag | null>(null)
   const [hover, setHover] = useState<number | null>(null)
   const [hoverText, setHoverText] = useState<string | null>(null)
+  const portalContainer = usePortalContainer()
   const [labelMenu, setLabelMenu] = useState<{
     readonly clientX: number
     readonly clientY: number
@@ -774,7 +776,7 @@ function DiagramInteractions({ model, view, toPaper, toDrawing, paperOf, selecte
               </Button>
             )}
           </div>,
-          document.body,
+          portalContainer ?? document.body,
         )}
     </g>
   )

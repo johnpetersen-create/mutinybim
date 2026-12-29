@@ -1,3 +1,4 @@
+import { lengthText, unitSystemOf } from "../display-units";
 import { lineJoinRow } from "../joins/contract";
 import { bindingFaceRow } from "../surfaces/faces";
 import { surfacesAt, type SurfaceAt, type SurfaceOrigin } from "../surfaces/surfaces-at";
@@ -166,7 +167,8 @@ export function resolveBoundBody(model: ModelState, el: BimElement): BoundBody |
   const topLevel = p.topLevelId !== undefined ? elements[p.topLevelId] : undefined;
   if (p.topLevelId !== undefined && topLevel?.kind !== "level") return { ok: false, reason: `${name}'s top level ${p.topLevelId} isn't a level in this model` };
   const pointAt = (s: number): Vec2 => ({ x: lerp(line.start.x, line.end.x, s / length), y: lerp(line.start.y, line.end.y, s / length) });
-  const where = (s: number) => (s <= 0 ? "its start" : s >= length ? "its end" : `${(s / 304.8).toFixed(1)} ft along it`);
+  const units = unitSystemOf(model);
+  const where = (s: number) => (s <= 0 ? "its start" : s >= length ? "its end" : `${units === "metric" ? lengthText(s, units) : `${(s / 304.8).toFixed(1)} ft`} along it`);
   // A wall on a slab's edge (its centreline or its end on the outline) is under that slab: the centreline first, then
   // just inside its end, then across its thickness, so a surface over any part of the wall's body counts.
   const u = { x: (line.end.x - line.start.x) / length, y: (line.end.y - line.start.y) / length };

@@ -139,7 +139,7 @@ export function showcaseControlPointViews(): readonly Command[] {
   return [
     // Drawn from the relay panel out: its fans, both units and their sensors.
     { type: "create_view", viewId: CONTROL_POINTS_VIEWS.schematic, name: "Controls Schematic", viewType: "detail", props: { discipline: "mechanical", diagram: { kind: "hvac_system_schematic", hints: { systemScope: id("rp-1"), compact: true } } } },
-    { type: "create_view", viewId: CONTROL_POINTS_VIEWS.list, name: "Control Points List", viewType: "schedule", props: { discipline: "mechanical", scheduleV2: { ...CONTROL_POINTS_LIST, columns: CONTROL_POINTS_LIST.columns.filter((c) => !OMITTED.has(c.heading ?? "")), filters: [{ path: "control.system_id", op: "contains", value: id("") }] } } },
+    { type: "create_view", viewId: CONTROL_POINTS_VIEWS.list, name: "Control Points List", viewType: "schedule", props: { discipline: "mechanical", scheduleV2: { ...CONTROL_POINTS_LIST, display: { ...CONTROL_POINTS_LIST.display, textSizeMm: 2 }, columns: CONTROL_POINTS_LIST.columns.filter((c) => !OMITTED.has(c.heading ?? "")), filters: [{ path: "control.system_id", op: "contains", value: id("") }] } } },
   ];
 }
 

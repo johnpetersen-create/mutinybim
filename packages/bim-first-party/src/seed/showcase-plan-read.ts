@@ -140,7 +140,7 @@ export function showcasePlanReadSheet(model: ModelState, tryRun: (m: ModelState,
       group: "Architectural", sortOrder: 1260, titleBlock: "ansi_b_mutinybim",
     },
     {
-      type: "create_text_note", itemId: "note-a1260-plan-read", ownerId: SHEET_ID, at: { x: 22, y: 20 }, width: 380, textSize: 3,
+      type: "create_text_note", itemId: "note-a1260-plan-read", ownerId: SHEET_ID, at: { x: 22, y: 20 }, width: 322, textSize: 2.6,
       paragraphs: [
         { runs: [{ text: "WALLS AND ROOMS READ FROM A LINKED VECTOR PDF PLAN  /  SYNTHETIC", bold: true }] },
         { runs: [{ text: "The read places nothing. Each wall says why it was read and which drawing segments it came from." }] },
@@ -150,6 +150,6 @@ export function showcasePlanReadSheet(model: ModelState, tryRun: (m: ModelState,
       ],
     },
     { type: "place_viewport", viewportId: "vp-a1260-plan-read", sheetId: SHEET_ID, viewId: PLAN_VIEW, center: { x: 85, y: 165 }, scale: 96, title: "none" },
-    { type: "place_viewport", viewportId: "vp-a1260-plan-read-report", sheetId: SHEET_ID, viewId: TABLE_VIEW, center: { x: 240, y: 160 } },
+    { type: "place_viewport", viewportId: "vp-a1260-plan-read-report", sheetId: SHEET_ID, viewId: TABLE_VIEW, center: { x: 242, y: 158 } },
   ];
 }

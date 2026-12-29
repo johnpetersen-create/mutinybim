@@ -8,10 +8,15 @@
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { REPO_ROOT, loadBudgets, roundFailure, runShape } from "../lib";
+import { REPO_ROOT, loadBudgets, percentile, roundFailure, runShape } from "../lib";
 
 const budgets = loadBudgets();
 const pullRequest = { ci: true, relative: true, quick: true };
+
+it("reads a percentile as a fraction, and refuses 50 for the median", () => {
+  expect(percentile([9, 1, 2], 0.5)).toBe(2);
+  expect(() => percentile([9, 1, 2], 50)).toThrow("from 0 to 1");
+});
 
 describe("a quick run of the perf gate", () => {
   it("takes each suite once, three at a time, and every round of the suites that measure sizes", () => {

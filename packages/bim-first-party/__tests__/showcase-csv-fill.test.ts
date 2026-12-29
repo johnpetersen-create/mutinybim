@@ -44,7 +44,7 @@ describe("Showcase G-467 schedule cells from a pasted CSV", () => {
 
   it("prints the CSV and every line's status on G-467", () => {
     const svg = sceneToSvg(buildSheetSceneFor(model, CSV_FILL_SHEET, { projectName: "MutinyBIM Showcase" })).replace(/\u00a0/g, " ").replace(/&#39;|&apos;/g, "'");
-    for (const text of ["CSV SCHEDULE EDITS", "SCHEDULE CELLS FROM A PASTED CSV", "EQUIPMENT FROM THE SUPPLIER'S CSV", "CSV-9,1,m,No such mark", "Line 4, CSV-3: APPLIED (inches converted to millimetres).", "Line 5, CSV-9: NO ROW WITH THIS MARK.", "Line 7, CSV-4: MARK ON TWO LINES, NOT WRITTEN.", "Line 3, CSV-2: APPLIED (blank length left as it was)."]) {
+    for (const text of ["CSV SCHEDULE EDITS", "SCHEDULE CELLS FROM A PASTED CSV", "EQUIPMENT FROM THE SUPPLIER'S CSV", "CSV-9,1,m,NO SUCH MARK", "LINE 4, CSV-3: APPLIED (INCHES CONVERTED TO MILLIMETRES).", "LINE 5, CSV-9: NO ROW WITH THIS MARK.", "LINE 7, CSV-4: MARK ON TWO LINES, NOT WRITTEN.", "LINE 3, CSV-2: APPLIED (BLANK LENGTH LEFT AS IT WAS)."]) {
       expect(svg).toContain(text);
     }
   });

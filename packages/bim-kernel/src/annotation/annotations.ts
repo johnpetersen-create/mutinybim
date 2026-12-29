@@ -1,3 +1,4 @@
+import { drawingCaps, withDrawingCapitals } from "./drawing-caps";
 import type { StackedRunLayout } from "../drawing/stacked-runs";
 import { viewSpotElevationOffsetMm } from "../layout/view-graphics-point";
 import { elementsOfKind } from "../store";
@@ -5,6 +6,7 @@ import { segmentSpansInOutline } from "../geometry";
 import { modelLevels, viewModelLevel } from "../levels";
 import { z } from "zod";
 import { paperTextWidth, readableAngleDeg } from "./text-layout";
+import { inlineCenters, inlineCount, inlineGapMm, type InlineCenters } from "./inline-codes";
 export { paperTextWidth, readableAngleDeg } from "./text-layout";
 import { sizeLabel } from "../routing/rules";
 import { segmentAxisLengthMm, segmentAxisMidpoint } from "../routing/geometry";
@@ -831,6 +833,7 @@ export interface AnnotationBox {
 export interface AnnotationDrawContext {
   /** Plan-only displacement of the ink. Model anchors and dimensions stay in place. */
   readonly runLayout?: StackedRunLayout;
+  readonly codeCenters?: InlineCenters;
   /** Settings are optional: dimensions and tags whose style names no units print in `settings.unitSystem`. */
   readonly model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> };
   /** The view the item is drawn in (null: a sheet). */
@@ -1990,13 +1993,16 @@ function tagHeadLayout(model: Pick<ModelState, "elements">, spec: TagSpec) {
   const isSpaceTag = host?.kind === "room" || host?.kind === "space";
   const textLook = resolveTextStyle(model, isSpaceTag ? "space_label" : "tag", tagStyle?.textStyleId);
   const size = tagTextSizeMm(model, spec);
-  const words = (values: string[]) => textLook?.uppercase || isSpaceTag ? values.map((s) => s.toUpperCase()) : values;
+  const words = (values: string[]) => textLook?.uppercase || isSpaceTag ? values.map((s) => drawingCaps(s)) : values;
   const rawColumns = tagColumns(model, spec);
   const columns = rawColumns ? words(rawColumns) : null;
   const lines = columns ? [] : words(tagLines(model, spec) ?? ["?"]);
-  const colLayout = columns ? tagColumnLayout(columns, size) : null;
-  const { w, h } = colLayout ?? tagHeadSize(lines, size);
-  return { tagStyle, isSpaceTag, textLook, size, columns, lines, colLayout, w, h };
+  // Grip snapping and placement also measure tags outside a sheet draw.
+  return withDrawingCapitals(organizationOf({ elements: model.elements, connections: [] }).printCapitals, () => {
+    const colLayout = columns ? tagColumnLayout(columns, size) : null;
+    const { w, h } = colLayout ?? tagHeadSize(lines, size);
+    return { tagStyle, isSpaceTag, textLook, size, columns, lines, colLayout, w, h };
+  });
 }
 
 /** A tag's paper box as drawn in a view: its words, style, shape and turn. Null without a head. */
@@ -2064,23 +2070,24 @@ export function inlineCodeGapsOnSegment(
   view: ViewElement | null,
   seg: Extract<BimElement, { kind: "run_segment" }>,
   padPaperMm = 2.0,
+  printed?: Pick<AnnotationDrawContext, "codeCenters" | "scale">,
 ): Array<readonly [number, number]> {
   if (seg.flex || view?.props?.showLineCodes === false) return [];
   const lineCode = systemLineCode(model.elements, seg.systemId);
   if (!lineCode) return [];
-  const scale = view?.props?.scale ?? 48;
+  const scale = printed?.scale ?? view?.props?.scale ?? 48;
   const segLen = Math.hypot(seg.end.x - seg.start.x, seg.end.y - seg.start.y);
   if (segLen < 1) return [];
-  const paperLen = segLen / scale;
-  const textSize = 1.8;
-  const gapPaper = lineCode.length * textSize * 1.0 + 2.8;
-  if (paperLen < gapPaper + 12) return [];
-  const pitchPaper = Math.max(55, gapPaper + 24);
-  const count = Math.max(1, Math.floor((paperLen - 12) / pitchPaper));
-  const halfT = ((gapPaper / 2 + padPaperMm) * scale) / segLen;
+  const gapPaper = inlineGapMm(lineCode);
+  const layout = printed?.codeCenters ?? inlineCenters(model, view);
+  const centers = layout?.get(seg.id);
+  // A bare element collection has no plan layout. Only then use the unshifted pitch.
+  const count = layout ? centers?.length ?? 0 : inlineCount(segLen / scale, gapPaper);
   const gaps: Array<readonly [number, number]> = [];
   for (let i = 0; i < count; i++) {
-    const centerT = (i + 0.5) / count;
+    const placed = centers?.[i];
+    const centerT = placed?.t ?? (i + 0.5) / count;
+    const halfT = (((placed?.gapMm ?? gapPaper) / 2 + padPaperMm) * scale) / segLen;
     gaps.push([Math.max(0, centerT - halfT), Math.min(1, centerT + halfT)]);
   }
   return gaps;
@@ -2170,7 +2177,7 @@ function openingEdgeInSection(model: Pick<ModelState, "elements">, view: ViewEle
  *   so a cabinet's leader meets the cabinet rather than the floor under it.
  * - For a wall, roof, railing or other body there: the nearest place that shows (`tagTarget`).
  */
-export function tagLeaderTarget(model: Pick<ModelState, "elements">, view: ViewElement | null, spec: TagSpec, towardModel?: Vec2, offset?: Vec2 | null): Vec2 | null {
+export function tagLeaderTarget(model: Pick<ModelState, "elements">, view: ViewElement | null, spec: TagSpec, towardModel?: Vec2, offset?: Vec2 | null, printed?: Pick<AnnotationDrawContext, "codeCenters" | "scale">): Vec2 | null {
   const origin = tagTarget(model, view, spec, towardModel);
   if (!origin) return null;
   const base = offset ? add(origin, offset) : origin;
@@ -2197,7 +2204,7 @@ export function tagLeaderTarget(model: Pick<ModelState, "elements">, view: ViewE
         const rawProj = towardModel ? ((towardModel.x - a.x) * dx + (towardModel.y - a.y) * dy) / len2 : 0.5;
         // Start from projected tag position along the segment interior when within span, else midpoint.
         const initialT = towardModel && rawProj >= 0.08 && rawProj <= 0.92 ? rawProj : 0.5;
-        const gaps = inlineCodeGapsOnSegment(model, view, el);
+        const gaps = inlineCodeGapsOnSegment(model, view, el, 2, printed);
         const clearT = avoidInlineCodeT(initialT, gaps, rawProj);
         return { x: a.x + dx * clearT, y: a.y + dy * clearT };
       }
@@ -2337,7 +2344,7 @@ export function drawTag(ctx: AnnotationDrawContext, item: DrawingItem): Annotati
   if (leader) {
     const toward = spec.elbow !== undefined && spec.elbow !== "auto" ? spec.elbow : head;
     const offset = ctx.runLayout?.offsets.get(spec.elementId) ?? ctx.runLayout?.fittingOffsets.get(spec.elementId);
-    const target = tagLeaderTarget(ctx.model, ctx.view, spec, toward, offset);
+    const target = tagLeaderTarget(ctx.model, ctx.view, spec, toward, offset, ctx);
     if (target) {
       const to = ctx.toPaper(target);
       if (spec.elbow !== undefined) {

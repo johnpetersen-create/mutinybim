@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  drawingCaps,
   appendDiagramTitleAndNotes,
   resolveField, type BimElement, type PartInstance,
   detailComponent,
@@ -237,7 +238,7 @@ function feederTag(f: OneLineFeeder | undefined): OneLineTextLine[] {
 /** A rating line starting "! " is a warning about the equipment: it prints bold. */
 function labelLines(node: ElectricalOneLineNode, width: number): OneLineTextLine[] {
   const lines = [
-    { text: node.name.toUpperCase(), bold: true },
+    { text: drawingCaps(node.name), bold: true },
     ...(node.ratings ?? []).map((r) => ({ text: r.toUpperCase(), ...(r.startsWith("! ") ? { bold: true } : {}) })),
   ];
   return node.kind === "transformer" ? measureOneLineText(lines, width) : lines;
@@ -512,7 +513,7 @@ function drawContinuationStub(b: Builder, stub: ElectricalOneLineNode, side: "le
     stub.id,
     "medium",
   );
-  const lines: readonly OneLineTextLine[] = [{ text: stub.name.toUpperCase(), bold: true }];
+  const lines: readonly OneLineTextLine[] = [{ text: drawingCaps(stub.name), bold: true }];
   const labelH = textHeight(lines, labelW);
   const labelX = side === "left" ? Math.min(tipX, busEdgeX - labelW) : busEdgeX + 2;
   b.label({ x: labelX, y: busY + labelH + 1.5 }, lines, stub.id, labelW, "note", tipX);
@@ -527,7 +528,7 @@ function drawFeed(b: Builder, node: ElectricalOneLineNode, x: number, y: number,
   if (dev !== "none") {
     b.line({ x, y }, { x, y: y - m.gap }, node.id);
     const t = b.component(DEVICE_SYMBOL[dev], "line", { x, y: y - m.gap }, node.id);
-    if (node.feeder?.device_label) b.label({ x: x + 4, y: y - m.gap }, [{ text: node.feeder.device_label.toUpperCase() }], node.id, m.labelWidth, "device", x);
+    if (node.feeder?.device_label) b.label({ x: x + 4, y: y - m.gap }, [{ text: drawingCaps(node.feeder.device_label) }], node.id, m.labelWidth, "device", x);
     const load = t.load ?? t.bottom;
     if (load) b.line(load, { x, y: y - devZone }, node.id);
   } else if (devZone > 0) {
@@ -613,7 +614,7 @@ function placeBody(b: Builder, m: Measured, left: number, entry: Vec2, parentIsB
     if (node.main && node.main.device !== "none") {
       b.line({ x, y }, { x, y: y - metrics.gap }, node.id);
       const t = b.component(DEVICE_SYMBOL[node.main.device], "line", { x, y: y - metrics.gap }, node.id);
-      if (node.main.label) b.label({ x: x - 4 - mainLabelW, y: y - metrics.gap }, [{ text: node.main.label.toUpperCase() }], node.id, mainLabelW, "device", x);
+      if (node.main.label) b.label({ x: x - 4 - mainLabelW, y: y - metrics.gap }, [{ text: drawingCaps(node.main.label) }], node.id, mainLabelW, "device", x);
       yy = (t.load ?? t.bottom ?? { x, y: y - metrics.gap }).y;
     }
     const busY = y - body;

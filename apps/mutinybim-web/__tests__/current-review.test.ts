@@ -1,6 +1,8 @@
 /** @jest-environment jsdom */
-import { act, renderHook } from '@testing-library/react'
-import { useCurrentReview } from '../client/useCurrentReview'
+import { createElement } from 'react'
+import { ReviewProgress } from '../client/Decision'
+import { act, render, renderHook } from '@testing-library/react'
+import { onReviewRoute, useCurrentReview } from '../client/useCurrentReview'
 
 const original = globalThis.fetch
 const answer = (current: boolean, status = 200) =>
@@ -78,3 +80,36 @@ test.each([['/other', 'issued'], ['/drawing', 'revised']])(
     expect(get).toHaveBeenCalledTimes(3)
   },
 )
+
+test('the editor explains each wait and gives the comparison its space once verified', () => {
+  const progress = (state: 'pending' | 'current' | 'retrying' | 'lost', connecting = false) =>
+    createElement(ReviewProgress, { state, connecting })
+  const view = render(progress('pending', true))
+  expect(view.getByRole('status').textContent).toMatch(/Connecting to the working copy/)
+  expect(view.getByRole('link', { name: 'Back to Approvals' }).getAttribute('href')).toBe('/approvals')
+  view.rerender(progress('pending'))
+  expect(view.getByRole('status').textContent).toMatch(/access and both revisions/)
+  expect(view.queryByRole('button')).toBeNull()
+  view.rerender(progress('current'))
+  expect(view.container.childElementCount).toBe(0)
+  view.rerender(progress('retrying'))
+  expect(view.getByRole('status').textContent).toMatch(/Decisions paused/)
+  view.rerender(progress('lost'))
+  expect(view.getByRole('alert').textContent).toMatch(/checked again/)
+  expect(view.getByRole('link', { name: 'Reopen from Approvals' }).getAttribute('href')).toBe('/approvals')
+  expect(view.queryByRole('button')).toBeNull()
+})
+
+test('only the addressed review follows the user between sheet and model', () => {
+  const matches = (search: string, pathname = '/m/workshop') =>
+    onReviewRoute({ pathname, search }, 'workshop', 'west', 'issued')
+  const review = 'branch=west&approval=issued'
+  expect(matches(review + '&sheet=M101')).toBe(true)
+  expect(matches('?view=3d&' + review, '/m/workshop/')).toBe(true)
+  expect(matches(review, '/m/other')).toBe(false)
+  expect(matches('branch=west')).toBe(false)
+  expect(matches('branch=east&approval=issued')).toBe(false)
+  expect(matches('branch=west&approval=replaced')).toBe(false)
+  expect(matches(review + '&branch=east')).toBe(false)
+  expect(matches(review + '&approval=replaced')).toBe(false)
+})

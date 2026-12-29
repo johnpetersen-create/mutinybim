@@ -9,6 +9,7 @@ import { DEFAULT_SETTINGS, elementsFromRows, ELEMENTS_CORE_FEATURE, ELEMENTS_CRE
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { padAssemblySheetSpec, padCalcRecordFor, readAnchorAssembly } from "@permitzip/bim-pack-structural";
 import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
+import hssExample from "../examples/pad-footing-hss";
 import { building, defineScript, runScript, sliceModel, structural, units, type PadFootingAssemblyInputSpec, type ScriptContext } from "../src";
 
 const ft = units.ft;
@@ -17,7 +18,9 @@ const reopen = (head: ModelState): ModelState => ({ ...head, elements: elementsF
 const empty = (): ModelState => ({ modelId: "script-pad", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS });
 
 async function record(log: Log, body: (ctx: ScriptContext) => void, levelsOnly = false): Promise<{ readonly commands: readonly Command[]; readonly reports: unknown } | { readonly refused: string }> {
-  const script = defineScript({ kind: "layout", reads: { ...(levelsOnly ? { levels: true } : { all: true }), calc: ["struct.pad_footing_assembly"] }, parameters: {}, run: body });
+  return play(log, defineScript({ kind: "layout", reads: { ...(levelsOnly ? { levels: true } : { all: true }), calc: ["struct.pad_footing_assembly"] }, parameters: {}, run: body }));
+}
+async function play(log: Log, script: Parameters<typeof runScript>[0]): ReturnType<typeof record> {
   try {
     const out = await runScript(script, { slice: sliceModel(log.head, script.manifest.reads, [], [ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, ELEMENT_TYPES_FEATURE, ELEMENTS_CREATE_LONG_VALUES_FEATURE, KINDS_ADDON_OWNED_FEATURE, PLACEMENT_ANCHORS_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE]), values: {}, scriptHash: "sha256:pad-test" });
     if (out.kind === "edits") return { commands: out.batches as readonly Command[], reports: (out as { reports?: unknown }).reports };
@@ -26,8 +29,8 @@ async function record(log: Log, body: (ctx: ScriptContext) => void, levelsOnly =
     return { refused: err instanceof Error ? err.message : String(err) };
   }
 }
-async function apply(log: Log, body: (ctx: ScriptContext) => void): Promise<void> {
-  const r = await record(log, body);
+async function apply(log: Log, body: ((ctx: ScriptContext) => void) | Parameters<typeof runScript>[0]): Promise<void> {
+  const r = await (typeof body === "function" ? record(log, body) : play(log, body));
   if ("refused" in r) throw new Error(r.refused);
   for (const c of r.commands) log.ok(JSON.parse(JSON.stringify(c)) as never);
 }
@@ -123,6 +126,15 @@ describe("structural.padFootingAssembly through the kit", () => {
     expect(after.title).toContain("STALE");
     const statusRows = after.sections?.[0]?.rows ?? [];
     expect(statusRows.some((row) => row[0] === "STALE" && /footing thickness/.test(row[1] ?? ""))).toBe(true);
+  });
+
+  it("the HSS example draws a hollow steel tube under the designation it designs for", async () => {
+    const log = new Log(empty());
+    await apply(log, hssExample);
+    const column = log.head.elements["pad-c8"] as { classId?: string; values?: Record<string, unknown> };
+    // The model draws the tube hollow only for this class.
+    expect(column.classId).toBe("struct.column_steel");
+    expect(column.values?.["struct.section"]).toBe("HSS8X8X1/2");
   });
 
   it("can design and place a new pad without listing unrelated types", async () => {

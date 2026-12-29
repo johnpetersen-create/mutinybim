@@ -639,10 +639,10 @@ export function layerSolid(owner: string, body: LayerBody): ElementSolid | null 
   if (outline.length < 3 || !(body.z1 > body.z0)) return null;
   const holes = body.holes.map((h) => cleanRing2(h)).filter((h) => h.length >= 3);
   const base = { owner, category: "structure" as const, role: BUILDING_ROLE };
-  if (holes.length === 0 && isConvexRing(outline)) return { ...base, pieces: [prism(outline, body.z0, body.z1, body.tilt, body.tilt)] };
+  if (holes.length === 0 && isConvexRing(outline)) return { ...base, pieces: [prism(outline, body.z0, body.z1, body.tilt, body.topTilt ?? body.tilt)] };
   const mesh = layerMesh(outline, holes, body);
   if (mesh) return { ...base, pieces: [], mesh: { ...mesh, closed: true, edges: meshEdges(mesh.positions, mesh.indices) } };
-  return { ...base, pieces: areaConvexPieces(outline, holes).map((piece) => prism(piece, body.z0, body.z1, body.tilt, body.tilt)) };
+  return { ...base, pieces: areaConvexPieces(outline, holes).map((piece) => prism(piece, body.z0, body.z1, body.tilt, body.topTilt ?? body.tilt)) };
 }
 
 /** A layer body as a closed mesh (one vertex per corner and face height), or null when its caps can't be triangulated exactly. */
@@ -682,7 +682,7 @@ function layerMesh(outlineRaw: readonly Vec2[], holesRaw: readonly (readonly Vec
   const positions = new Float64Array(n * 6);
   corners.forEach((q, i) => {
     positions.set([q.x, q.y, tiltedZ(body.z0, body.tilt, q)], i * 3);
-    positions.set([q.x, q.y, tiltedZ(body.z1, body.tilt, q)], (n + i) * 3);
+    positions.set([q.x, q.y, tiltedZ(body.z1, body.topTilt ?? body.tilt, q)], (n + i) * 3);
   });
   const indices: number[] = [];
   // Top counter-clockwise seen from above, the underside the other way round.

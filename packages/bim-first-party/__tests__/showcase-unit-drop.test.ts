@@ -67,6 +67,6 @@ describe("Showcase M-218: rectangular drop straight out of a unit", () => {
     expect(svg).toContain("RECTANGULAR DROP OUT OF A UNIT");
     expect(svg).toContain("SECTION LOOKING NORTH THROUGH THE DROPS");
     for (const d of UNIT_DROPS) expect(svg).toContain(d.unit);
-    expect(svg).toContain("unit-drop-to-fitting");
+    expect(svg).toContain("UNIT-DROP-TO-FITTING");
   });
 });

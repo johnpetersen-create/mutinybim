@@ -62,6 +62,8 @@ export const guideStyles = `
 .rg-nav{border:0;border-top:1px solid var(--rg-rule);padding:14px}
 .rg-root .rg-nav button{min-height:38px}
 .rg-root .rg-nav .rg-next{flex:1;color:hsl(var(--primary-foreground,81 56% 8%));background:var(--rg-key);font-weight:650}
+.rg-root .rg-nav .rg-next:has(span){min-width:0}
+.rg-root .rg-nav .rg-next span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .rg-root .rg-nav .rg-next:hover{filter:brightness(.96)}
 @media (max-width:740px),(max-height:540px){
 .rg-root{position:fixed;inset:0;z-index:50}

@@ -19,7 +19,7 @@ import { IFC_MESH_PART_IDS } from "../../bim-first-party/src/seed/showcase-ifc-m
 import { cutTo, withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { parseCadFile } from "@permitzip/bim-cad";
 import { danglingReferences, entityCounts, exportIfc, importIfc, readStep, readStoredZip, type StepToken } from "@permitzip/bim-ifc";
-import { buildSheetSceneFor, buildViewScene, builtinPartType, dimensionLabels, elementsAabb, executeCommand, fieldText, gridArcOf, landImport, lengthText, measureElement, meshFileBodyOf, partConnector, ringPoint, runNeighbours, sceneToSvg, segmentRings, sheetDrawingArea, withUpgradePolicy, type BimElement, type DrawingItem, type ModelState } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, buildViewScene, builtinPartType, dimensionLabels, elementsAabb, executeCommand, fieldText, gridArcOf, landImport, lengthText, measureElement, meshFileBodyOf, partConnector, ringPoint, runNeighbours, sceneToSvg, segmentRings, sheetDrawingArea, withUpgradePolicy, type BimElement, type DrawingItem, type ModelState } from "@permitzip/bim-kernel";
 import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
 import { renderLoadReportTable } from "@permitzip/bim-pack-mechanical";
 import { structuralLoadPath } from "../../bim-pack-structural/src/load-path";
@@ -1467,6 +1467,20 @@ describe("examples: every showcase script runs through the core tools", () => {
     const counts = report.find((r) => r.label === "Constructability: counts")?.value as { byCategory: Record<string, number>; byLevel: [string, number][] };
     expect(counts.byCategory["gap at structure"]).toBeGreaterThanOrEqual(3);
     expect(counts.byLevel.map(([level]) => level)).toEqual(["Level 1"]);
+  }, 120_000);
+
+  it("raceway-cost agrees with E-104 after the electrical code is recorded", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["raceway-cost"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report?.[0]?.value).toMatchObject({ winner: "split", edition: "2023" });
+    expect(result.report?.[1]?.value).toMatchObject([
+      { id: "bundled", total: null },
+      { id: "upsized", total: { minor: 4390, currency: "USD" } },
+      { id: "split", total: { minor: 3764, currency: "USD" } },
+    ]);
+    expect(JSON.stringify(result.model.elements["note-hp1-contact"])).toContain("split wins");
   }, 120_000);
 
   it("service-runs distinguishes an assigned span from an unassigned feeder without claiming coverage", async () => {
@@ -2927,7 +2941,7 @@ export default defineScript({
     expect(field<{ calc?: { template: string; options: Record<string, unknown> } }>(block, "block")?.calc).toMatchObject({ template: "struct.asce7_seismic_base_shear", options: { r: 8, r_source: "ASCE 7-22 Table 12.2-1, steel special moment frame (example value)", hn_ft: 100 } });
     const svg = sceneToSvg(buildSheetSceneFor(result.model, sheet!.id, { projectName: "Example" })).replace(/\u00a0/g, " ");
     expect(svg).toContain("403.696");
-    expect(svg).toContain("SETS Cs");
+    expect(svg).toContain("SETS CS");
   }, 120_000);
 
   it("inverse trig part formulas resolve both atan2 quadrants and known values on the model", async () => {
@@ -4513,8 +4527,18 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(out.findings?.length).toBeGreaterThan(0);
     const notes = out.findings?.filter(f => f.severity === "info");
     expect(notes).toEqual([expect.objectContaining({ message: expect.stringContaining("beside its landing"), elements: expect.arrayContaining([door?.id]) })]);
+    const rolling = ofKind(r.model, "opening").find((o) => field<string>(o, "mark") === "DC-2");
+    const panel = ofKind(r.model, "part").find((p) => field<string>(p, "mark") === "DC-P1");
+    expect(rolling).toBeDefined();
+    expect(panel).toBeDefined();
+    const warnings = out.findings?.filter(f => f.severity === "warning");
+    expect(warnings).toEqual([{
+      severity: "warning",
+      elements: [rolling?.id, panel?.id],
+      message: expect.stringMatching(/Door DC-2.*rolling door approach.*coordination check/),
+    }]);
     for (const f of out.findings ?? []) {
-      if (f === notes?.[0]) continue;
+      if (f === notes?.[0] || f === warnings?.[0]) continue;
       expect(f).toMatchObject({ severity: "error" });
       expect(f.elements).toContain(door?.id);
       expect(f.message).toMatch(/Door DC-1 \(exterior\).*landing.*assumed 2021 IBC 1010\.1\.5\/VCC 44 in\.; set code_basis/);
@@ -4749,7 +4773,7 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(flat).toContain("SUPPLY AIR SCHEMATICNOTES:1. BALANCE EVERY VOLUME DAMPER TO THE AIRFLOW SHOWN AT ITS DIFFUSER.2. A CAPPED END CARRIES NO AIR.");
     for (let k = 1; k <= 6; k++) expect(text.split(`\u0001VD-F${k}\u0001`).length - 1).toBe(1);
     expect(text.split("\u0001Y-F\u0001").length - 1).toBe(1);
-    expect(flat).toContain("13-7/8&quot;x10&quot;");
+    expect(flat).toContain("13-7/8&quot;X10&quot;");
     expect(text).not.toMatch(/\u00010 CFM\u0001/);
     expect(flat).not.toContain("?");
     expect(els[sheet.id]).toBeDefined();
@@ -4962,7 +4986,7 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(value("LP-1 under an edition asked for")).toEqual({ rules: "NEC 2023 Article 220", note: "NEC 2023 was asked for. This project's electrical code is CSA C22.1:24, not the NEC." });
     expect(label).toBe(`LP-1: 540 VA connected. Connected loads only. ${says}`);
     const sheet = ofKind(m, "sheet").find((s) => field<string>(s, "number") === "E-601");
-    expect(sceneToSvg(buildSheetSceneFor(m, sheet?.id ?? "", { projectName: "Example" })).replace(/<[^>]+>/g, " ").replace(/&apos;|&#39;/g, "'").replace(/\s+/g, " ")).toContain("MutinyBIM has no tables for it.");
+    expect(sceneToSvg(buildSheetSceneFor(m, sheet?.id ?? "", { projectName: "Example" })).replace(/<[^>]+>/g, " ").replace(/&apos;|&#39;/g, "'").replace(/\s+/g, " ")).toContain(drawingCaps("MutinyBIM has no tables for it."));
   }, 120_000);
 
   it("dual-rated-voltage: a 208/230 V air handler is circuited from a 120/208 V panel and loads at 208 V", async () => {

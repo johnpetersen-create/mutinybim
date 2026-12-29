@@ -11,12 +11,12 @@ export const EXCLUDE_FINDING_GAME = { path: "group_id", op: "not_equals", value:
 const groupId = EXCLUDE_FINDING_GAME.value;
 const FLOOR = "showcase-finding-floor";
 const PLAIN = "showcase-finding-cabinet";
-// P-109's sample: two doors with something in the way, on purpose.
+// The game uses two of the doors on P-109.
 const P109 = "group-p109-door-clearance";
 const FT = 304.8;
 const at = (xFt: number, yFt: number) => ({ x: Math.round(300_000 + xFt * FT), y: Math.round(262_000 + yFt * FT) });
 
-/** A floor to walk on at P-109's two doors, and a cabinet in nobody's way. Run after that sheet. */
+/** A floor to walk on at P-109's doors, and a cabinet in nobody's way. Run after that sheet. */
 export const findingGameGround: readonly Command[] = [
   {
     type: "create_element", elementId: FLOOR, levelId: "L1", kind: "slab",
@@ -47,7 +47,7 @@ export function showcaseFindingGameSheet(): readonly Command[] {
       type: "create_text_note", itemId: "note-g458-finding-game", ownerId: sheetId, at: { x: 22, y: 20 }, width: 312, textSize: 3.2,
       paragraphs: [
         { runs: [{ text: "A GAME MADE FROM THE MODEL'S OWN FINDINGS", bold: true }] },
-        { runs: [{ text: "The checks report two things in the way of the doors on P-109. games.fromFindings put a stand by each, one by a mistake its author saw and no check looks for (a cabinet in full view of the entry), and one by a thing no finding names. Open the 3D view, start a walk and call the stands that are by something wrong: a right call says what the matter is, a wrong one costs points. The stands cause no finding, and leave the way past open. Made again after a fix, that stand goes and the others keep their numbers. The find-the-mistakes script makes one on any level, or builds a small plant room to try it in. The find-the-mistakes-questions script turns the numbers people called into questions." }] },
+        { runs: [{ text: "This game uses two of the obstructions on P-109. games.fromFindings put a stand by each, one by a mistake its author saw and no check looks for (a cabinet in full view of the entry), and one by a thing no finding names. Open the 3D view, start a walk and call the stands that are by something wrong: a right call says what the matter is, a wrong one costs points. The stands cause no finding, and leave the way past open. Made again after a fix, that stand goes and the others keep their numbers. The find-the-mistakes script makes one on any level, or builds a small plant room to try it in. The find-the-mistakes-questions script turns the numbers people called into questions." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g458-walk", sheetId, viewId: FINDING_GAME_VIEW, center: { x: 104, y: 150 }, scale: 76 },

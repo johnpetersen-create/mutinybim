@@ -6,7 +6,7 @@
  * photometric overlay each time it is drawn. Cropping the E-203 plan away
  * from the rooms changes the print, and undo restores the identical print.
  */
-import { buildSheetSceneFor, elementsOfKind, planCommit, sceneToSvg, sheetDependsOn, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, elementsOfKind, planCommit, sceneToSvg, sheetDependsOn, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { LintEngine, readLintConfig } from "@permitzip/bim-lint";
 import { LIGHTING_SHEET_CHECK_ID, PHOTOMETRIC_SHEET_RULE_ID } from "@permitzip/bim-pack-electrical";
 import { LIGHTING_SHEET_CHECK_BLOCK, LIGHTING_SHEET_CHECK_SHEET } from "../src/seed/showcase-lighting-sheet-check";
@@ -44,10 +44,10 @@ describe("Showcase E-209: lighting sheet check", () => {
     const model = freshShowcase("showcase-e209-print");
     expect(findings(model)).toEqual([]);
     const text = textOf(print(model));
-    expect(text).toContain("Findings 0 photometric-sheet-incomplete");
-    expect(text).toContain("E-203 Level 1 - Lighting Photometrics Plan drawn");
-    expect(text).toMatch(/E-203 Photometric Summary Schedule [1-9]\d*/);
-    expect(text).toContain("FINDINGS SHEET FINDING (none)");
+    expect(text).toContain(drawingCaps("Findings 0 photometric-sheet-incomplete"));
+    expect(text).toContain(drawingCaps("E-203 Level 1 - Lighting Photometrics Plan drawn"));
+    expect(text).toMatch(/E-203 Photometric Summary Schedule [1-9]\d*/i);
+    expect(text).toContain("FINDINGS SHEET FINDING (NONE)");
     expect(text).not.toMatch(/NaN|undefined/);
   });
 
@@ -63,8 +63,8 @@ describe("Showcase E-209: lighting sheet check", () => {
     const { model: edited, changeset } = commit(model, { type: "set_view_crop", viewId: "view-elec-photometrics", crop: away, keepViewportCenter: true } as Command);
     const after = print(edited);
     expect(after).not.toBe(before);
-    expect(textOf(after)).toContain("Findings 1 photometric-sheet-incomplete");
-    expect(textOf(after)).toContain("E-203 Level 1 - Lighting Photometrics Plan nothing drawn");
+    expect(textOf(after)).toContain(drawingCaps("Findings 1 photometric-sheet-incomplete"));
+    expect(textOf(after)).toContain(drawingCaps("E-203 Level 1 - Lighting Photometrics Plan nothing drawn"));
     expect(findings(edited).map((f) => f.message)).toEqual(["Sheet E-203: Level 1 — Lighting Photometrics Plan has normal photometrics on, but its overlay draws nothing on the sheet"]);
     const { model: restored } = commit(edited, { type: "undo", revision: changeset.revision } as Command, [changeset]);
     expect(print(restored)).toBe(before);

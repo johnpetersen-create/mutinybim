@@ -182,11 +182,13 @@ export function renderLiveText(model: BlockTableModel, spec: LiveTextSpec, opts:
 
 function renderTokens(model: BlockTableModel, spec: Pick<FieldBlockSpec, "template" | "subjectId">, opts: BlockRenderOptions, refs: LiveTextSpec["refs"]): RenderedBlock {
   const elements = model.elements;
+  const unitSystem = unitSystemOf(model);
   const fieldContext: Omit<FieldReadContext, "elements"> = {
+    unitSystem,
     ...(typeof model.settings?.connectorToleranceMm === "number" ? { connectorToleranceMm: model.settings.connectorToleranceMm } : {}),
   };
   const registry = opts.registry ?? fieldProviderRegistry();
-  const fieldOpts: FieldOptions = { unitSystem: unitSystemOf(model), ...(opts.rules === undefined ? {} : { rules: opts.rules }) };
+  const fieldOpts: FieldOptions = { unitSystem, ...(opts.rules === undefined ? {} : { rules: opts.rules }) };
   const deps = new Set<ElementId>();
   const unresolved: string[] = [];
   const hopTargets = new Map<string, ElementId | null>();

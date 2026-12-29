@@ -122,6 +122,35 @@ describe("assembly thermal reads never make up an R-value", () => {
     expect(stucco?.rImperial).toBeLessThan(24);
   });
 
+  it("uses a slab's own boundary value until it is removed, in the inspector, room and EnergyPlus input", async () => {
+    const rows = await runReads(model([]), (ctx) => {
+      const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+      const outline = [point(0, 0), point(4000, 0), point(4000, 3000), point(0, 3000)];
+      ctx.edit({ type: "create_element_type", typeId: "raised", name: "Raised floor", forKinds: ["slab"], values: { "boundary.condition": "exterior" } });
+      const deck = building.floor(ctx, { typeId: "raised", level: "L1", points: outline, thickness: units.mm(180) });
+      const room = building.space(ctx, { level: "L1", number: "1", name: "Studio", outline, ceilingHeight: units.mm(3000) });
+      const read = () => {
+        const assembly = building.inspectAssembly(ctx, deck);
+        const bounds = building.spaceBoundaries(ctx, room);
+        if (!("surfaces" in bounds)) throw new Error("Expected one room");
+        const face = bounds.surfaces.find((s) => s.sourceElementId === deck && s.category.startsWith("floor_"));
+        const compiled = thermal.compileEpJson(ctx, { includeEpJson: true });
+        const surfaces = compiled.epJson?.["BuildingSurface:Detailed"] as Record<string, Record<string, unknown>>;
+        const floors = Object.values(surfaces).filter((s) => s.surface_type === "Floor");
+        expect(floors).toHaveLength(1);
+        expect(floors[0]?.construction_name).toBe(assembly.effective?.constructionName);
+        return [assembly.boundaryCondition, face?.category, face?.adjacency.kind, floors[0]?.outside_boundary_condition];
+      };
+      const inherited = read();
+      ctx.edit({ type: "set_element_values", elementIds: [deck], values: { "boundary.condition": "" } });
+      const blank = read();
+      ctx.edit({ type: "set_element_values", elementIds: [deck], values: { "boundary.condition": null } });
+      return [inherited, blank, read()];
+    });
+    const exposed = ["exterior", "floor_exterior", "outside", "Outdoors"];
+    expect(rows).toEqual([exposed, [undefined, "floor_ground", "ground", "Ground"], exposed]);
+  });
+
   it("building.inspectAssembly gives the effective U from the layer set, and lists what is missing on a bare wall", async () => {
     const m = model([wall("w-stucco", 0, 0, 10_000, 0, { "material.layer_set": STUCCO }), wall("w-bare", 10_000, 0, 10_000, 6_000)]);
     const [layered, bare] = await runReads(m, (ctx) => [building.inspectAssembly(ctx, "w-stucco"), building.inspectAssembly(ctx, "w-bare")]) as AssemblyThermalInspection[];

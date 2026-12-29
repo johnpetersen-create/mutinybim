@@ -218,7 +218,7 @@ export function showcaseIfcMeshSheet(model: ModelState): Command[] {
         { runs: [{ text: "SP-1 is an L-shaped plate on a slope: its plan keeps the L's inside corner open." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g921-ifc-mesh", sheetId: SHEET, viewId: TABLE, center: { x: 100, y: 130 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g921-ifc-mesh", sheetId: SHEET, viewId: TABLE, center: { x: 108, y: 130 }, title: "none" },
     // Its crop reaches 4 m further west, for SP-1 clear of the section mark: moved west by half of that on paper, its east edge stays where it was.
     { type: "place_viewport", viewportId: "vp-g921-plan", sheetId: SHEET, viewId: PLAN, center: { x: 208.8, y: 185 } },
     { type: "place_viewport", viewportId: "vp-g921-section", sheetId: SHEET, viewId: SECTION, center: { x: 240, y: 75 } },

@@ -19,7 +19,7 @@ import {
   type SystemLinePattern,
   type SystemLineWeight,
 } from '@permitzip/bim-kernel'
-import { BUILDING_TYPE_LABEL, DEMAND_CURVE_LABEL, PLUMBING_BUILDING_TYPES, PLUMBING_DEMAND_CURVES, type PlumbingBuildingType, type PlumbingDemandCurve, type PipeInsulationRow, type PlumbingSettingsEntry, GAS_FUEL_LABEL, gasFuelOf, projectPlumbingSettings } from '@permitzip/bim-pack-plumbing'
+import { BUILDING_TYPE_LABEL, DEMAND_CURVE_LABEL, PLUMBING_BUILDING_TYPES, PLUMBING_DEMAND_CURVES, type PlumbingBuildingType, type PlumbingDemandCurve, type PlumbingSettingsEntry, type PlumbingSettingsPatch, GAS_FUEL_LABEL, gasFuelOf, patchPlumbingSettings, projectPlumbingSettings } from '@permitzip/bim-pack-plumbing'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Button } from '../../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../ui/dialog'
@@ -56,26 +56,9 @@ export function pipeSystems(model: Pick<ModelState, 'elements'>): readonly MepSy
 }
 
 /** The command that saves the project's plumbing settings with `patch` applied. */
-export function projectSettingsCommand(
-  current: PlumbingSettingsEntry,
-  patch: { readonly sizingMode?: PipeSizingMode; readonly buildingType?: PlumbingBuildingType | null; readonly demandCurve?: PlumbingDemandCurve | null; readonly pipeInsulation?: readonly PipeInsulationRow[] | null; readonly pipeInsulationSource?: string | null },
-): Command {
-  const buildingType = patch.buildingType === undefined ? current.buildingType : (patch.buildingType ?? undefined)
-  const demandCurve = patch.demandCurve === undefined ? current.demandCurve : (patch.demandCurve ?? undefined)
-  const pipeInsulation = patch.pipeInsulation === undefined ? current.pipeInsulation : (patch.pipeInsulation ?? undefined)
-  const pipeInsulationSource = patch.pipeInsulationSource === undefined ? current.pipeInsulationSource : (patch.pipeInsulationSource ?? undefined)
-  return {
-    type: 'save_catalog_entry',
-    entry: {
-      type: 'plumbing_settings',
-      name: 'Project',
-      sizingMode: patch.sizingMode ?? current.sizingMode,
-      ...(buildingType ? { buildingType } : {}),
-      ...(demandCurve ? { demandCurve } : {}),
-      ...(pipeInsulation && pipeInsulation.length > 0 ? { pipeInsulation: [...pipeInsulation] } : {}),
-      ...(pipeInsulationSource ? { pipeInsulationSource } : {}),
-    },
-  }
+export function projectSettingsCommand(current: PlumbingSettingsEntry, patch: PlumbingSettingsPatch): Command {
+  const pipeInsulation = patch.pipeInsulation?.length === 0 ? null : patch.pipeInsulation
+  return { type: 'save_catalog_entry', entry: patchPlumbingSettings(current, { ...patch, pipeInsulation }) }
 }
 
 /** Plumbing › Systems: each pipe system's look and sizing, and the project's auto-sizing and demand curve. */
@@ -197,7 +180,7 @@ export function PlumbingSystemsDialog({ open, onOpenChange, tab, model, editBloc
               systems={systems}
               canEdit={canEdit}
               send={send}
-              saveSchedule={(rows, label, source) => send(projectSettingsCommand(settings, { pipeInsulation: rows, ...(source !== undefined ? { pipeInsulationSource: source } : {}) }), label)}
+              saveSchedule={(rows, label, source) => send(projectSettingsCommand(settings, { pipeInsulation: [...rows], ...(source !== undefined ? { pipeInsulationSource: source } : {}) }), label)}
             />
           </TabsContent>
         </Tabs>

@@ -93,6 +93,68 @@ test("foreign or missing Origin, bearer fallback, unexpected identity and duplic
   expect(anonymous.status).toBe(303); expect(anonymous.headers.get("location")).toContain("/login");
 });
 
+test("a full first page links to more current requests without losing any existing decisions", async () => {
+  const cards = Array.from({ length: 24 }, (_, i) => ({ id: randomUUID(), title: `Drawing ${i + 1}`, summary: "Check the sheet revision." }));
+  const get = (suffix = "") => fetch(origin + "/approvals" + suffix, { headers: { cookie } });
+  const more = "?after=next_2";
+  const legacy = await (await get(more)).text();
+  expect(legacy).toContain(detail.title);
+  expect(legacy).not.toContain("More requests");
+  const reads: unknown[] = [];
+  let withdrawn = false;
+  provider.listPage = async (target, after) => {
+    reads.push({ target, after });
+    return after ? { items: withdrawn ? [] : [detail] } : { items: cards, next: "next_2" };
+  };
+  try {
+    const first = await (await get()).text();
+    for (const card of cards) expect(first).toContain(`href="/approvals/${card.id}"`);
+    expect(first).not.toContain(detail.title);
+    const link = 'href="/approvals' + more + '"';
+    expect(first.indexOf(link)).toBeGreaterThan(0);
+    expect(first.indexOf(link)).toBeLessThan(first.indexOf(cards[0]!.title));
+    expect(first.lastIndexOf(link)).toBeGreaterThan(first.indexOf(cards[23]!.title));
+    const response = await get(more);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const second = await response.text();
+    expect(second).toContain(detail.title);
+    expect(second).toContain(`href="/approvals/${requestId}"`);
+    expect(second).toContain("Back to first requests");
+    expect(second).not.toContain(cards[0]!.title);
+    const target = { userId: "native-person", sessionId };
+    expect(reads).toEqual([{ target, after: undefined }, { target, after: "next_2" }]);
+    withdrawn = true;
+    const empty = await (await get(more)).text();
+    expect(empty).toContain("No more project requests on this page");
+    expect(empty).toContain("Back to first requests");
+    expect(empty).not.toMatch(/Nothing waiting|Review the cooling proposal/);
+  } finally { delete provider.listPage; }
+});
+
+test("paging rejects invalid or repeated positions and rechecks the signed-in reader after loading", async () => {
+  let calls = 0;
+  provider.listPage = async () => { calls++; return { items: [detail], next: "same" }; };
+  const get = (query: string, login = cookie) => fetch(origin + "/approvals?after=" + query, { headers: { cookie: login } });
+  try {
+    for (const invalid of ["", "%2F", "abc&after=other", "x".repeat(161)]) expect((await get(invalid)).status).toBe(400);
+    expect(calls).toBe(0);
+    expect((await get("same")).status).toBe(503);
+    provider.listPage = async () => ({ items: [detail], next: "bad/position" });
+    expect((await get("same")).status).toBe(503);
+    provider.listPage = async () => ({ items: Array.from({ length: 25 }, () => ({ ...detail, id: randomUUID() })) });
+    expect((await get("same")).status).toBe(503);
+    const shortLogin = randomToken();
+    await app.db.createSession(digest(shortLogin), "native-person", new Date(Date.now() + 600_000), "fixture");
+    provider.listPage = async () => {
+      await app.db.deleteSession(digest(shortLogin));
+      return { items: [detail] };
+    };
+    const ended = await get("same", `mutinybim_session=${shortLogin}`);
+    expect(ended.status).toBe(503);
+    expect(await ended.text()).not.toContain(detail.title);
+  } finally { delete provider.listPage; }
+});
+
 test("an offline checkpoint list cannot imply that all approvals are clear", async () => {
   unavailable = true;
   try {
@@ -143,7 +205,18 @@ test("a review opens in its admitted working copy and refreshes only for the sam
     const page = await fetch(origin + path, { headers: { cookie: login } });
     expect(page.status).toBe(200);
     expect(page.headers.get("cache-control")).toBe("no-store");
-    const data = JSON.parse((await page.text()).match(/id="mutinybim-page">([^<]+)/)![1]!);
+    const html = await page.text();
+    const loading = html.split('<div id="app">')[1]!.split('<script type="module"')[0]!;
+    expect(loading).toContain('role="status"');
+    expect(loading).toContain("Cooling access");
+    expect(loading).toContain("Main " + mainRevision + " → Copy " + head.revision);
+    expect(loading).toContain('href="/approvals"');
+    expect(loading).not.toMatch(/<form|<button|operationId|confirmation|Keep the aisle clear/);
+    const plain = await fetch(origin + "/m/" + id, { headers: { cookie: login } });
+    const ordinary = await plain.text();
+    expect(ordinary).toContain("Opening MutinyBIM…");
+    expect(ordinary).not.toMatch(/Cooling access|Back to Approvals/);
+    const data = JSON.parse(html.match(/id="mutinybim-page">([^<]+)/)![1]!);
     expect(data.branchReview).toMatchObject({ id: requestId, model, review, version: expect.stringMatching(/^[a-f0-9]{64}$/) });
     const refresh = (cookie = login, route = path) => fetch(origin + route, {
       headers: { cookie, "x-approval-version": data.branchReview.version }, redirect: "manual",
@@ -158,6 +231,8 @@ test("a review opens in its admitted working copy and refreshes only for the sam
       expect(await response.json()).toEqual({ current: false });
     };
     await denied(await refresh(await signIn()));
+    await denied(await refresh(login, path + "&approval=" + requestId));
+    await denied(await refresh(login, path + "&branch=" + copy.branchId));
     await denied(await refresh(login, `/m/${id}?approval=${requestId}`));
     for (const changed of [
       { ...original, model: { ...model, revision: model.revision + 1 } },

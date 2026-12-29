@@ -67,11 +67,11 @@ describe("Showcase G-466 grouped row edit with a locked item", () => {
     const plan = s.planEdit({ rowKey: s.rows().rowKeys[0]!, columnId: "zone_note", value: "West" });
     if (!plan.ok) throw new Error(plan.reason);
     const before = print(model);
-    expect(before).not.toContain("West");
+    expect(before).not.toContain("WEST");
     const command: Command = plan.commands.length === 1 ? plan.commands[0]! : commandSchema.parse({ type: "batch_edits", label: "Edit zone", commands: plan.commands });
     const { model: edited, changeset } = commit(model, command);
     expect(zones(edited)).toEqual(["West", "South", "West"]);
-    expect(print(edited)).toContain("West");
+    expect(print(edited)).toContain("WEST");
     const { model: restored } = commit(edited, { type: "undo", revision: changeset.revision }, [changeset]);
     expect(zones(restored)).toEqual(["North", "South", "East"]);
     expect(print(restored)).toBe(before);

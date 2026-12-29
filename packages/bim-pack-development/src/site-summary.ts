@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { layoutNote, NOTE_LIMITS, noteContentProblem, sheetDrawingArea, type Command } from "@permitzip/bim-kernel";
+import { drawingCaps, layoutNote, NOTE_LIMITS, noteContentProblem, sheetDrawingArea, type Command } from "@permitzip/bim-kernel";
 import { formatMoney } from "@permitzip/bim-units";
 import type { ProFormaReport } from "./schematic-pro-forma";
 
@@ -325,7 +325,7 @@ export function siteSummaryBlockLines(block: SiteSummaryBlock, index: number): r
     ? [r.label, r.limit ?? "no limit set", r.value, r.result ? RESULT_WORD[r.result] : "no result", r.source, STATE_WORD[r.state]].join("   /   ")
     : [r.label, r.value, r.source, STATE_WORD[r.state]].join("   /   ");
   return [
-    { text: `${index + 1}   ${block.title.toUpperCase()}   [${STATE_WORD[block.state]}]`, bold: true },
+    { text: `${index + 1}   ${drawingCaps(block.title)}   [${STATE_WORD[block.state]}]`, bold: true },
     ...(block.rows.length ? [{ text: header, bold: true }, ...block.rows.map((r) => ({ text: rowText(r), bold: false }))] : []),
     ...block.notes.map((n) => ({ text: n, bold: false })),
   ];
@@ -361,7 +361,7 @@ export function siteSummaryNoteCommands(summary: SiteSummary, sheetId: string, i
     });
     y += height + GAP;
   }
-  const parcel = summary.parcel ? `${summary.parcel.name.toUpperCase()}   /   SITE SUMMARY` : "SITE SUMMARY";
+  const parcel = summary.parcel ? `${drawingCaps(summary.parcel.name)}   /   SITE SUMMARY` : "SITE SUMMARY";
   note("title", 6, [{ text: parcel, bold: true }]);
   note("scope", BODY, [{ text: "Zoning fit, yield, cost and carbon on one page, each figure with its source and state. A block with missing, unverified or withheld inputs says so in words, not with a number.", bold: false }]);
   summary.blocks.forEach((block, i) => note(block.name, BODY, siteSummaryBlockLines(block, i)));

@@ -1010,7 +1010,7 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
 
   const composedById = new Map<string, ComposedPartSchematic>();
   const centerById = new Map<string, Vec2>();
-  const returnBounds = new Map<string, ComposedPartSchematic["bounds"]>();
+  const equipmentBounds = new Map<string, ComposedPartSchematic["bounds"]>();
   let highestTopY = 0;
   let lowestBotY = 0;
 
@@ -1080,7 +1080,7 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
       items.push(...composed.items);
       nodes.push({ id: node.id, name: node.name, center, depth: TIER_ORDER[tier], kind: String(node.kind) });
       ranges[node.id] = [startIdx, items.length];
-      if (composed.ports.size) returnBounds.set(node.id, oneLineItemsExtent(items.slice(startIdx)));
+      if (composed.ports.size) equipmentBounds.set(node.id, oneLineItemsExtent(items.slice(startIdx)));
     }
   }
 
@@ -1089,7 +1089,7 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
   const returnObstacles: ObstacleBox[] = [];
   for (const [id, comp] of composedById.entries()) {
     obstacles.push({ id, minX: comp.bounds.min.x, maxX: comp.bounds.max.x, minY: comp.bounds.min.y, maxY: comp.bounds.max.y });
-    const { min, max } = returnBounds.get(id) ?? comp.bounds;
+    const { min, max } = equipmentBounds.get(id) ?? comp.bounds;
     returnObstacles.push({ id, minX: min.x, maxX: max.x, minY: min.y, maxY: max.y });
   }
   let supplyLane = 0;
@@ -1146,7 +1146,7 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
       // even when that means heading away from the other end before turning down.
       const legX = (id: string, portId: string | undefined, tip: Vec2, fallback: 1 | -1): number => {
         const side = portId ? composedById.get(id)?.ports.get(portId)?.side : undefined;
-        const bounds = returnBounds.get(id);
+        const bounds = equipmentBounds.get(id);
         const dir = side === "left" ? -1 : side === "right" ? 1 : fallback;
         const x = side === "left" ? bounds?.min.x : side === "right" ? bounds?.max.x : tip.x;
         const preferred = r2((x ?? tip.x) + dir * legOffset);
@@ -1218,6 +1218,12 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
 
     const edgeText = [edge.label, edge.load].filter((s): s is string => typeof s === "string" && s.length > 0).join(" · ");
     if (edgeText) {
+      // A supply label shares its band with the inlet name. The printed
+      // equipment can extend beyond the stub, especially with capital lettering.
+      if (kind === "flow" && !bothShared && labelRoomMm !== null) {
+        const right = equipmentBounds.get(leftToRight ? edge.toNodeId : edge.fromNodeId);
+        if (right && right.min.x > labelX) labelRoomMm = Math.min(labelRoomMm, right.min.x - labelX - 1);
+      }
       const lines = labelRoomMm === null ? [edgeText] : fitEdgeLabel(edgeText, labelRoomMm);
       items.push({
         shape: "text",

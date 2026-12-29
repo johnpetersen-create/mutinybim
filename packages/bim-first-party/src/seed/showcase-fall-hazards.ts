@@ -100,11 +100,11 @@ export function showcaseFallHazardSheet(model: ModelState): readonly Command[] {
     },
     {
       type: "create_text_note", itemId: "note-a1081-fall-hazards", ownerId: SHEET, at: { x: 19, y: 20 },
-      width: 137, textSize: 2.3,
+      width: 137, textSize: 2.1,
       paragraphs: [
         { runs: [{ text: "FALL-HAZARD DESIGN REVIEW: LEVEL 2 AND EAST ROOF", bold: true }] },
-        { runs: [{ text: `Supplied numbers: a guard ${dimension(r.basis.guardHeightMm)} high where the drop is over ${dimension(r.basis.minDropMm)}; parts listed within ${dimension(r.basis.nearMm ?? 0)}. Read with checks.fallHazards, which walks each edge with the guard rule's scan.` }] },
-        { runs: [{ text: `PERMANENT: open in the finished model (dashed). CONSTRUCTION ONLY: guarded in the finished model, but by a piece from a later construction stage than the surface's own (dotted). The surfaces are in "${STAGE_NAMES.frame}", the terrace's glass guard in "${STAGE_NAMES.guards}".` }] },
+        { runs: [{ text: `checks.fallHazards: guard ${dimension(r.basis.guardHeightMm)} for drops over ${dimension(r.basis.minDropMm)}. Parts within ${dimension(r.basis.nearMm ?? 0)}.` }] },
+        { runs: [{ text: `PERMANENT (dashed): still open at completion. CONSTRUCTION ONLY (dotted): the guard follows the surface in a later stage.` }] },
         { runs: [{ text: "UNGUARDED EDGES", bold: true }] },
         ...(edgeRows.length ? edgeRows : ["None."]).map((text) => ({ runs: [{ text }] })),
         { runs: [{ text: "OPENINGS", bold: true }] },

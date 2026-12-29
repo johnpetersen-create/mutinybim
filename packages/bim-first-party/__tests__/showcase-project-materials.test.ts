@@ -6,6 +6,7 @@
  * add-on), a sample pavilion uses them, and the sheet prints each
  * assembly's R and U worked out from the records.
  */
+import { drawingCaps } from "@permitzip/bim-kernel";
 import {
   assemblyThermalSummary,
   buildSheetSceneFor,
@@ -53,7 +54,7 @@ describe("Showcase A-501: project materials and envelope assemblies", () => {
     const switched = executeCommand(model, commandSchema.parse({ type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" }));
     if (!switched.ok) throw new Error(switched.error.message);
     const metric = print(switched.model);
-    for (const measurement of ["1219 mm", "16 mm", "140 mm"]) expect(metric).toContain(measurement);
+    for (const measurement of ["1219 mm", "16 mm", "140 mm"]) expect(metric).toContain(drawingCaps(measurement));
     expect(sheetProof(switched.model, sheet).findings).toEqual([]);
   });
 

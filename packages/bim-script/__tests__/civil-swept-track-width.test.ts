@@ -38,13 +38,13 @@ test("actual C-107/C-108 seed and runnable script expose measured spacing, not j
     }) }),
   ]));
   const svg = sceneToSvg(buildSheetSceneFor(model, "sheet-c108", { projectName: "Showcase" })).replace(/\u00a0/g, " ");
-  expect(svg).toContain("1800 mm measured spacing both wheels stay level");
+  expect(svg).toContain("1800 mm MEASURED SPACING BOTH WHEELS STAY LEVEL");
   expect(svg).toContain("CROSS SLOPE EXCEEDED");
-  expect(svg).toContain("face-order seam study");
-  expect(svg).toContain("SU-30  /  Low first  /  TERRAIN CONFLICT");
-  expect(svg).toContain("SU-30  /  High first  /  TERRAIN CONFLICT");
-  expect(svg).toContain("SU-30  /  Exact step  /  TERRAIN NOT EVALUATED");
-  expect(svg).toContain("SU-30  /  Equal heights  /  TERRAIN PASS");
+  expect(svg).toContain("FACE-ORDER SEAM STUDY");
+  expect(svg).toContain("SU-30  /  LOW FIRST  /  TERRAIN CONFLICT");
+  expect(svg).toContain("SU-30  /  HIGH FIRST  /  TERRAIN CONFLICT");
+  expect(svg).toContain("SU-30  /  EXACT STEP  /  TERRAIN NOT EVALUATED");
+  expect(svg).toContain("SU-30  /  EQUAL HEIGHTS  /  TERRAIN PASS");
   for (const project of [model, trialRoute(true)]) {
     for (const id of ["sheet-c107", "sheet-c108"]) expect(sheetProof(project, id).findings).toEqual([]);
   }

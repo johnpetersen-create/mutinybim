@@ -43,7 +43,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `electrical.catalog` | Connection types, feeder types and room templates |
 | `electrical.check` | The electrical design check |
 | `electrical.circuit_template_plan` | A room template's circuits for the units given |
-| `electrical.conduit_fill` | Check conductor fill of a modeled conduit by segmentId (NEC Chapter 9) |
+| `electrical.conduit_fill` | Check modeled conduit fill and current-carrying conductor adjustment by segmentId (NEC Chapter 9 and 310.15) |
 | `electrical.conduit_products` | Conduit types, trade sizes, outside diameters, internal areas and bend radii |
 | `electrical.daylight_study` | Daylight factor and illuminance per room under an overcast or sunny sky, with the rooms not checked and why |
 | `electrical.device_load` | Apparent power on the first device connector |
@@ -57,6 +57,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `electrical.luminaire_source_evidence` | The distribution and aiming used by selected native luminaires |
 | `electrical.outage` | What loses power when a breaker opens: equipment, loads and the rooms they serve, and what stays on and why |
 | `electrical.planned_row_facts` | A planned part's circuit |
+| `electrical.raceway_cost` | Compare installed raceway costs with conduit takeoff, conductor adjustment and voltage drop |
 | `electrical.raceway_product` | Build a conduit body or sweep part definition from a drawing |
 | `electrical.rebalance_plan` | Phase moves that balance a panel |
 | `electrical.standby` | Standby sources (generator, transfer switch, UPS, inverter), what one backs up, and emergency loads no standby source reaches |

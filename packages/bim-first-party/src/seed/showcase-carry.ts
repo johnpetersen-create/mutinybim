@@ -102,7 +102,7 @@ export function showcaseCarrySheet(): Command[] {
       `Back out from there with CRATE-1 on its forks | CRATE-1 meets LOWBEAM-2 | ${mm(stopsMm)} mm | ${mm(GATE.y)} + ${GATE.deep} - ${FACE}. The crate is ${mm(LONG.long)} long`,
     ]),
     {
-      type: "create_text_note", itemId: "note-g456-carry", ownerId: sheetId, at: { x: 22, y: 211 }, width: 318, textSize: 2.8,
+      type: "create_text_note", itemId: "note-g456-carry", ownerId: sheetId, at: { x: 22, y: 216 }, width: 318, textSize: 2.6,
       paragraphs: [
         { runs: [{ text: "TRY IT", bold: true }] },
         { runs: [{ text: "Open the 3D view Pick up a load and start a walk. Face FORKLIFT-3, press E and hold W until it stops at CRATE-1. Hold R for a moment: the forks lift it. Now hold S. The truck came in through that gate, but with the crate on it can't go out, and the screen says what met what. Hold F to set the crate down, and the empty truck backs out." }] },

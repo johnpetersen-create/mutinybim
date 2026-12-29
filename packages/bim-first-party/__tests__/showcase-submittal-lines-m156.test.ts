@@ -35,7 +35,7 @@ describe("Showcase M-156: submittal lines against the selection and ratings", ()
     const printed = sceneToSvg(buildSheetSceneFor(m, SUBMITTAL_LINES_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
     const lines = submittalLineReviewLines(review);
     expect(lines.rows).toHaveLength(3);
-    for (const text of ["3 lines", "MATCHES SELECTION", "OUTSIDE TESTED RANGE", "NOT IN SELECTION", "Cover and bill disagree on line 2", "supplier-submittal"]) expect(printed).toContain(text);
+    for (const text of ["3 LINES", "MATCHES SELECTION", "OUTSIDE TESTED RANGE", "NOT IN SELECTION", "COVER AND BILL DISAGREE ON LINE 2", "SUPPLIER-SUBMITTAL"]) expect(printed).toContain(text);
     expect(buildSheetSceneFor(m, SUBMITTAL_LINES_SHEET, { projectName: "Showcase" }).textBlocks?.some((b) => b.itemId === SUBMITTAL_LINES_NOTE)).toBe(true);
     // The note fits the sheet: nothing off the paper or over the title block.
     expect(sheetProof(m, SUBMITTAL_LINES_SHEET, { projectName: "Showcase" }).findings).toEqual([]);

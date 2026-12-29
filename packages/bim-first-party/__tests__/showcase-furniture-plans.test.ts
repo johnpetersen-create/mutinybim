@@ -3,7 +3,7 @@
  *
  * A-1104: one synthetic room on a new architectural plan, a plumbing plan asking for casework, and a plan with both off.
  */
-import { buildViewScene, sheetProof, type ModelState, type Primitive } from "@permitzip/bim-kernel";
+import { buildViewScene, sheetProof, type ModelState, type Primitive, type ViewElement } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import { FURNITURE_PLANS_SHEET, FURNITURE_PLANS_VIEWS } from "../src/seed/showcase-furniture-plans";
 
@@ -30,6 +30,7 @@ describe("A-1104 furniture and casework in plans", () => {
     const drawn = added(FURNITURE_PLANS_VIEWS.plumbing);
     expect(drawn).toHaveLength(2 * 4);
     expect(drawn.every((l) => l.tone === "halftone")).toBe(true);
+    expect((model.elements[FURNITURE_PLANS_VIEWS.plumbing] as ViewElement).props?.componentFootprints).toStrictEqual({ casework: true });
   });
   it("passes the sheet proof", () => {
     expect(sheetProof(model, FURNITURE_PLANS_SHEET, { projectName: "Showcase" }).findings).toEqual([]);

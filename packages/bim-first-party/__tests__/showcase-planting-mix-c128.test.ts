@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** @jest-environment node */
-import { asElementId, buildSheetSceneFor, draftElements, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
+import { drawingCaps, asElementId, buildSheetSceneFor, draftElements, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 import { PLANTING_MIX_BED, PLANTING_MIX_SHEET as SHEET } from "../src/seed/showcase-planting-mix";
 
@@ -23,7 +23,7 @@ describe("Showcase C-128 mixed planting bed", () => {
       if (plant.id === "plant-tr-1") elements[plant.id] = { ...plant, mark: "MX-99" };
     }
     const page = sceneToSvg(buildSheetSceneFor({ ...model, elements }, SHEET, { projectName: "Showcase" }));
-    expect(page).toContain(">10 ea<");
+    expect(page).toContain(drawingCaps(">10 ea<"));
     expect(page).not.toContain("MX-99");
   });
 
@@ -48,7 +48,7 @@ describe("Showcase C-128 mixed planting bed", () => {
 
   it("prints with the schedule's counts and nothing overlapping", () => {
     const text = sceneToSvg(buildSheetSceneFor(model, SHEET, { projectName: "Showcase" }));
-    for (const count of ["10", "6", "4"]) expect(text).toContain(`>${count} ea<`);
+    for (const count of ["10", "6", "4"]) expect(text).toContain(drawingCaps(`>${count} ea<`));
     expect(sheetProof(model, SHEET).findings).toEqual([]);
   });
 });

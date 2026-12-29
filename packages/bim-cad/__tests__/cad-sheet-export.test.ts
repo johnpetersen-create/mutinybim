@@ -133,7 +133,7 @@ describe.each(FORMATS)("a view in %s", (format) => {
     const { value, height, rectangleWidth } = note;
     expect(value).toContain("b1|i0;GENERAL}\\P");
     // Braces and backslashes are typed words here, not CAD codes.
-    expect(value).toContain("Slope \\Lall\\l drains \\{1/4\"\\} per foot; see 1\\\\M-501, and keep every Ø2 run clear of the wall.");
+    expect(value).toContain("SLOPE \\LALL\\l DRAINS \\{1/4\"\\} PER FOOT; SEE 1\\\\M-501, AND KEEP EVERY Ø2 RUN CLEAR OF THE WALL.");
     expect(rectangleWidth).toBeCloseTo((60.2 * 48) / INCH, 1);
     // By font size, so its lines are as long as the print's.
     const block = buildViewScene(model, "v-plan").scene.textBlocks?.find((b) => b.itemId === "note");
@@ -175,7 +175,7 @@ describe.each(FORMATS)("a view in %s", (format) => {
     const back = parseCadFile(write(model, format, "view", { unit: "mm" }).bytes, { fileName: `plan.${format}` });
     const words = (back.vectors.texts ?? []).map((t) => t.text);
     expect(words).toEqual(expect.arrayContaining(["20'-0\"", "12'-0\"", "10'-0\" CLEAR"]));
-    expect(words.some((w) => w.startsWith("GENERAL Slope all drains {1/4\"} per foot; see 1\\M-501, and keep every Ø2 run clear"))).toBe(true);
+    expect(words.some((w) => w.startsWith("GENERAL SLOPE ALL DRAINS {1/4\"} PER FOOT; SEE 1\\M-501, AND KEEP EVERY Ø2 RUN CLEAR"))).toBe(true);
     // The walls' shading, which has no lines of its own in the file.
     const shaded = back.vectors.layers.findIndex((l) => l.name === "A-WALL-PATT");
     expect(back.vectors.segments.some((s) => s.at(-1) === shaded)).toBe(true);
@@ -347,8 +347,8 @@ it("keeps every word and break of a note, at each word's own size", () => {
   if (!long) throw new Error("Missing wrapped word");
   expect(long.split("\\P").length).toBeGreaterThan(1);
   expect(long.replaceAll("\\P", "")).toBe("SUPERCALIFRAGILISTICEXPIALIDOCIOUS");
-  expect(words).toContain("One\\Ptwo that is long enough to wrap onto one more line of the note");
-  expect(words.some((w) => /^Normal then \{\\H0\.\d+x;tiny\}$/.test(w))).toBe(true);
+  expect(words).toContain("ONE\\PTWO THAT IS LONG ENOUGH TO WRAP ONTO ONE MORE LINE OF THE NOTE");
+  expect(words.some((w) => /^NORMAL THEN \{\\H0\.\d+x;TINY\}$/.test(w))).toBe(true);
 });
 
 it("reserves room for a plan that runs off the sheet, so no other view shows it", () => {
