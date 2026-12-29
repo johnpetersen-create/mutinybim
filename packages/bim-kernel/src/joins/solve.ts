@@ -41,6 +41,8 @@ type Elements = Readonly<Record<string, BimElement>>;
 
 /** Ends always meet this close (and up to the thinner one's half width); an end this close to another's face tees into it. */
 export const JOIN_TOLERANCE_MM = 5;
+/** Ends drawn exactly half a wall apart are common. A turned import rounds each to 0.1 mm, so they can land this side or that of the reach. */
+const END_ROUNDING_MM = 0.5;
 const CELL_MM = 4000;
 /** A join that would stretch an end further than this many widths is drawn as a butt instead (a very sharp angle). */
 const MAX_REACH_WIDTHS = 4;
@@ -427,11 +429,13 @@ function canJoin(table: Table, a: string, b: string): boolean {
   return a === b || (table.get(a)?.joinsWith?.includes(b) ?? false) || (table.get(b)?.joinsWith?.includes(a) ?? false);
 }
 
+/** How far apart two ends still meet: up to the thinner one's half width (a wall nudged 10 mm off its corner). */
+const endReach = (half: number, otherHalf: number): number => Math.max(JOIN_TOLERANCE_MM, Math.min(half, otherHalf) + END_ROUNDING_MM);
+
 /** Which part of the other line this end meets, using the same reach and disallow settings as the join solve. */
 function meetingWith(half: number, p: Vec2, other: JoinLine, el: BimElement | undefined): Meeting | null {
   const f = frameOf(other);
-  // Ends a little apart still meet (a wall nudged 10 mm off its corner): up to the thinner one's half width.
-  const reach = Math.max(JOIN_TOLERANCE_MM, Math.min(half, f.half));
+  const reach = endReach(half, f.half);
   const toStart = dist(other.start, p);
   const toEnd = dist(other.end, p);
   if (toStart <= reach && toStart <= toEnd) return instanceTrue(el, DISALLOW_JOIN_KEYS.start) ? null : { frame: f, end: "start" };
@@ -784,7 +788,7 @@ export function lineMeetingsOf(elements: Elements, id: string, set: PackSet = ac
       const other = lookupLine(layer, otherId);
       if (!other || other.levelId !== line.levelId || !canJoin(table, line.kind, other.kind) || !standsWith(ctx, id, otherId)) continue;
       const f = frameOf(other);
-      const reach = Math.max(JOIN_TOLERANCE_MM, Math.min(me.half, f.half));
+      const reach = endReach(me.half, f.half);
       for (const end of ["start", "end"] as const) {
         if (instanceTrue(elements[otherId], DISALLOW_JOIN_KEYS[end])) continue;
         const p = end === "start" ? other.start : other.end;
