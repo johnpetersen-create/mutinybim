@@ -72,7 +72,7 @@ export async function isCutOff(path: string): Promise<boolean> {
       return buffer.subarray(0, bytesRead);
     };
     const { size } = await file.stat();
-    if (!/^\uFEFF?\s*(\/\*[\s\S]*?\*\/\s*)*ISO-10303-21\s*;/i.test((await read(0, 4096)).toString("utf8"))) return false;
+    if (!/^\uFEFF?\s*(?:\/\*(?:[^*]|\*(?!\/))*\*\/\s*)*ISO-10303-21\s*;/i.test((await read(0, 4096)).toString("utf8"))) return false;
     let end = size;
     // Blank space at the end can be any length.
     for (let kept = 0; end > 0 && kept === 0;) {

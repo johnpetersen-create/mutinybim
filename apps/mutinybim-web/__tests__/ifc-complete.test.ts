@@ -70,6 +70,13 @@ it("is cut off anywhere in the header, just after it, or in an empty data sectio
   expect(await cutOff(`${HEADER}DATA;\n${END}`)).toBe(false);
 });
 
+it("judges a file with comments or blank lines before its first word", async () => {
+  for (const before of ["\n\n", "/* a * b */\n/**/ ", "\uFEFF"]) {
+    expect(await cutOff(before + body(3) + END)).toBe(false);
+    expect(await cutOff(before + body(3))).toBe(true);
+  }
+});
+
 it("doesn't judge a file that isn't IFC text", async () => {
   for (const text of ["", "not an IFC file", "PK\u0003\u0004 zipped", "<?xml version='1.0'?><ifcXML/>"]) expect(await cutOff(text)).toBe(false);
 });
@@ -77,5 +84,6 @@ it("doesn't judge a file that isn't IFC text", async () => {
 it("reads the two ends of a file, however odd, without slowing down", async () => {
   const started = performance.now();
   for (const odd of ["\n", " ", ";", "'", "#1", "/*", "\n#", "ENDSEC;", "; "]) await cutOff(body(3) + odd.repeat(1_000_000 / odd.length));
+  await cutOff(`${"/**/ ".repeat(800)}x`);
   expect(performance.now() - started).toBeLessThan(2000);
 });
