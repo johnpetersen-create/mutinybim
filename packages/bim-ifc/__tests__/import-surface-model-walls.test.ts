@@ -7,8 +7,9 @@
  * that isn't closed says nothing honest about a solid, so it stays linked as a mesh. Synthetic STEP only.
  *
  * A wall whose foot steps up over part of its length (over a lower roof: the Clinic's panels and partitions) converts
- * with its foot kept in the body profile too, from a surface model or a brep alike; a foot stepped under part of its
- * thickness, or stepped up over a door in it (the door's opening cut out of the body), stays linked and says why.
+ * with its foot kept in the body profile too, from a surface model or a brep alike; a flat step
+ * at one face is a recess in it; a groove inside its thickness, or a foot stepped up over a door in it (the door's
+ * opening cut out of the body), stays linked and says why.
  *
  * Fails on main: a surface-model wall was only read when it was a plain prism, and a brep wall only when its bottom
  * was flat; such walls stayed linked as "its shape is a mesh".
@@ -179,7 +180,7 @@ describe("a wall whose foot steps up over part of its length", () => {
     expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 0, linked: [{ reason: "its foot isn't the same across its thickness (sloped across it, or cut under part of it)", count: 1 }] });
   });
 
-  it("a foot stepped under only part of its thickness stays linked and says why", () => {
+  it("a flat step under only part of its thickness, along one face, is a recess in that face", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
     // A furring wall 54 thick with a 42 x 57 rebate along its foot on one side (the Clinic's furring 396777).
@@ -197,8 +198,8 @@ describe("a wall whose foot steps up over part of its length", () => {
     ];
     surfaceWall(f, "Furring", faces);
     const plan = importIfc(f.text(), opts);
-    expect(wallsOf(plan)).toEqual([]);
-    expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 0, linked: [{ reason: "its foot isn't the same across its thickness (sloped across it, or cut under part of it)", count: 1 }] });
+    expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 1, linked: [] });
+    expect(wallsOf(plan)).toEqual([expect.objectContaining({ thickness: 54, height: 1816, cuts: [expect.objectContaining({ face: "right", bottomMm: 0, topMm: 57, depthMm: 42 })] })]);
   });
 
   it("a door beside the raised stretch, not under it, leaves the wall converting", () => {

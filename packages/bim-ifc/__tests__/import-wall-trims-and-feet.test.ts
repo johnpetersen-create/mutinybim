@@ -180,11 +180,14 @@ describe("a wall whose foot is cut", () => {
         bound: inPlan([[0, y0], [4000, y0], [4000, y1], [0, y1]]),
       });
       const { plan, wall } = one([strip(-120, -10), strip(10, 120)]);
-      expect(wall).toBeUndefined();
-      const reason = side < 0
-        ? "its foot isn't the same across its thickness (sloped across it, or cut under part of it)"
-        : "its top isn't the same across its thickness (sloped across it, or cut over part of it)";
-      expect(wallClass(plan)?.linked).toEqual([expect.objectContaining({ reason })]);
+      if (side < 0) {
+        // At the foot, a recess in each face with the 20 mm rib between them.
+        expect(wall?.bodyProfile).toBeUndefined();
+        expect(wall?.cuts).toEqual(["left", "right"].map((face) => expect.objectContaining({ face, bottomMm: 0, topMm: 500, depthMm: 90 })));
+      } else {
+        expect(wall).toBeUndefined();
+        expect(wallClass(plan)?.linked).toEqual([expect.objectContaining({ reason: "its top isn't the same across its thickness (sloped across it, or cut over part of it)" })]);
+      }
       expect(one([strip(-120, 0), strip(0, 120)]).wall).toBeDefined();
     }
   });

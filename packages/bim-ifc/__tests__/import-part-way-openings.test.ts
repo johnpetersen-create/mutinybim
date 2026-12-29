@@ -4,7 +4,8 @@
  * An opening that stops part way through its wall (a niche, a recessed cabinet, a pocket), or one the file calls a
  * recess, comes in as a recess in that face of the wall when it is a box square to it. When a cut can't be held as the
  * file has it, a small one is left out with a note, as before, and a larger one keeps the whole wall linked with the
- * reason, never drawn without it. Made-up files only.
+ * reason, never drawn without it. A flat cut in the foot of the wall's own shape, at one face, is a recess as well.
+ * Made-up files only.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { executeCommand, landImport, landImportChunk, importRefusals, measureElement, planIfcImport, validateModel, wallCutsOf, withUpgradePolicy, WALLS_CUTS_FEATURE, type ModelState, type Wall } from "@permitzip/bim-kernel";
@@ -102,7 +103,7 @@ describe("a part-way opening comes in as a recess", () => {
     const { wall, notes } = imported(wallFile([{ from: 2000, to: 2150, bottom: 2400, top: 2550, y0: -50, y1: 100 }]));
     expect(shapes(wall)).toEqual([{ face: "left", fromMm: 2000, toMm: 2150, bottomMm: 2400, topMm: 2550, depthMm: 150 }]);
     expect(notes.filter((n) => n.includes("came in without"))).toEqual([]);
-    expect(notes).toContain("1 opening that stops part way through a wall came in as a recess");
+    expect(notes).toContain("1 cut that stops part way through a wall came in as a recess");
   });
 
   it("clipped to the wall, and running to an end of it wherever that end goes", () => {
@@ -111,7 +112,7 @@ describe("a part-way opening comes in as a recess", () => {
       { from: 5500, to: 6400, bottom: 2000, top: 3500, y0: 40, y1: 300 },
       { from: 0.8, to: 5999.4, bottom: 0.6, top: 2799.2, y0: -100, y1: -60 },
     ]));
-    expect(notes).toContain("3 openings that stop part way through a wall came in as recesses, in 1 wall");
+    expect(notes).toContain("3 cuts that stop part way through a wall came in as recesses, in 1 wall");
     expect(shapes(wall)).toEqual([
       { face: "left", toMm: 500, bottomMm: 0, topMm: 900, depthMm: 60 },
       { face: "left", fromMm: 5500, bottomMm: 2000, topMm: 2800, depthMm: 60 },
@@ -241,7 +242,7 @@ describe("the whole wall stays linked, with the reason, when a cut can't be held
     const body = (t: IfcText) => t.body([t.extrude(t.polygon(outline.map(([x, y]) => [x, y])), H)]);
     for (const [from, to] of [out, within]) {
       const big = imported(wallFile([{ from, to, bottom: 0, top: 2500, y0: 40, y1: 100 }], { body }));
-      expect(big.linked).toEqual([expect.stringContaining("(it only cuts the wall's angled or stepped end)")]);
+      expect(big.linked).toEqual([expect.stringContaining("(it starts or stops inside the wall's angled or stepped end)")]);
       const small = imported(wallFile([{ from, to, bottom: 1000, top: 1200, y0: 40, y1: 100 }], { body }));
       expect([small.linked, small.wall?.cuts]).toEqual([[], undefined]);
       expect(small.notes.filter((n) => n.includes("came in without the file's 1 opening"))).toHaveLength(1);
@@ -349,4 +350,126 @@ it("a wall that comes in now changes no stored field of the wall it meets, or of
   const others = (m: ModelState) => Object.values(m.elements).filter((e) => e.kind === "opening" || (e.kind === "wall" && !e.cuts));
   expect(others(before.model)).toHaveLength(2);
   expect(others(now.model)).toEqual(others(before.model));
+});
+
+describe("a flat cut in the foot of the wall's own shape, at one face", () => {
+  type P2 = readonly [number, number];
+  /** A strip `from`..`to` along the wall and `y0`..`y1` across it, taken off its foot up to `top`. */
+  interface Strip { readonly from: number; readonly to: number; readonly y0: number; readonly y1: number; readonly top: number; readonly slope?: number }
+  const LEFT: Strip = { from: 1500, to: 4200, y0: 43, y1: 100, top: 2400 };
+  const RIGHT: Strip = { from: 1600, to: 4300, y0: -100, y1: -43, top: 2400 };
+  const GUID = "2O2Fr$t4X7Zf8NOew3FLa1";
+  const PLAIN: readonly P2[] = [[0, -T / 2], [L, -T / 2], [L, T / 2], [0, T / 2]];
+  /** The wall's body with those strips clipped off it, as Revit writes them. */
+  const clipped = (strips: readonly Strip[], outline = PLAIN, topSlope = 0) => (t: IfcText) => {
+    let solid = t.extrude(t.polygon(outline.map(([x, y]) => [x, y])), H);
+    const cut = (at: readonly number[], n: readonly number[], poly: readonly P2[]) => {
+      const plane = t.add("IFCPLANE", `#${t.axis3(at as [number, number, number], n as [number, number, number])}`);
+      const ring = t.add("IFCPOLYLINE", `(${[...poly, poly[0] as P2].map(([x, y]) => `#${t.pt(x, y)}`).join(",")})`);
+      solid = t.add("IFCBOOLEANCLIPPINGRESULT", `.DIFFERENCE.,#${solid},#${t.add("IFCPOLYGONALBOUNDEDHALFSPACE", `#${plane},.F.,#${t.axis3([0, 0, 0])},#${ring}`)}`);
+    };
+    for (const s of strips) cut([s.from, 0, s.top], [s.slope ?? 0, 0, -1], [[s.from, s.y0], [s.to, s.y0], [s.to, s.y1], [s.from, s.y1]]);
+    if (topSlope) cut([0, 0, H - 10], [topSlope, 0, 1], [[-500, -500], [L + 500, -500], [L + 500, 500], [-500, 500]]);
+    return t.body([solid], "Body", "Clipping");
+  };
+  const file = (strips: readonly Strip[], cuts: readonly Cut[] = [], extra: Extra = {}) => wallFile(cuts, { body: clipped(strips), ...extra });
+  const NOT_SAME = "its foot isn't the same across its thickness (sloped across it, or cut under part of it)";
+  const LEFT_SHAPE = { face: "left", fromMm: 1500, toMm: 4200, bottomMm: 0, topMm: 2400, depthMm: 57 };
+  const RIGHT_SHAPE = { face: "right", fromMm: 1600, toMm: 4300, bottomMm: 0, topMm: 2400, depthMm: 57 };
+
+  it.each(["IFC4", "IFC2X3"] as const)("comes in as a recess in that face, one in each face too (%s)", (schema) => {
+    for (const deg of [0, 25, 180]) {
+      const { linked, wall, model, notes } = imported(file([LEFT, RIGHT], [], { schema, deg }));
+      expect(linked).toEqual([]);
+      expect(shapes(wall)).toEqual([LEFT_SHAPE, RIGHT_SHAPE]);
+      expect(wall?.bodyProfile).toBeUndefined();
+      expect(volume(model, wall!) / 1e6).toBeCloseTo((L * T * H - 2 * 2700 * 57 * 2400) / 1e6, 0);
+      expect(notes).toContain("2 cuts that stop part way through a wall came in as recesses, in 1 wall");
+      expect(validateModel(model)).toEqual([]);
+    }
+    expect(shapes(imported(file([RIGHT], [], { schema })).wall)).toEqual([RIGHT_SHAPE]);
+  });
+
+  it("has an id made of the wall's, the face and where it is: the same every time and in any order, and one a person can use", () => {
+    const text = (strips: readonly Strip[]) => file(strips).replace(/(=IFCWALL\()'[^']*'/, `$1'${GUID}'`);
+    const first = imported(text([LEFT, RIGHT])), turned = imported(text([RIGHT, LEFT]));
+    expect(first.wall?.cuts?.map((c) => c.id)).toEqual(["2O2Fr-t4X7Zf8NOew3FLa1.L1500.0", "2O2Fr-t4X7Zf8NOew3FLa1.R1600.0"]);
+    expect(turned.wall).toEqual(first.wall);
+    const gone = all(() => executeCommand(first.model, { type: "set_wall_cut", wallId: first.wall!.id, cutId: "2O2Fr-t4X7Zf8NOew3FLa1.L1500.0", cut: null }));
+    if (!gone.ok) throw new Error(gone.error.message);
+    expect(shapes(gone.model.elements[first.wall!.id] as Wall)).toEqual([RIGHT_SHAPE]);
+  });
+
+  it("along the whole foot, and past an end, runs to the end wherever that goes", () => {
+    expect(shapes(imported(file([{ ...LEFT, from: 0, to: L, top: 60 }])).wall)).toEqual([{ face: "left", bottomMm: 0, topMm: 60, depthMm: 57 }]);
+    expect(shapes(imported(file([{ ...LEFT, to: L + 300 }])).wall)).toEqual([{ face: "left", fromMm: 1500, bottomMm: 0, topMm: 2400, depthMm: 57 }]);
+  });
+
+  it("beside a niche the file cuts with an opening, and a door clear of both", () => {
+    const { linked, wall, model } = imported(file([{ ...LEFT, to: 2500 }], [{ ...NICHE, from: 3000, to: 3500 }], { door: { at: 5000, width: 900 } }));
+    expect(linked).toEqual([]);
+    expect(shapes(wall)).toEqual(expect.arrayContaining([{ ...LEFT_SHAPE, toMm: 2500 }, expect.objectContaining({ fromMm: 3000, depthMm: 80 })]));
+    expect(wall?.cuts).toHaveLength(2);
+    expect(Object.values(model.elements).filter((e) => e.kind === "opening")).toHaveLength(1);
+  });
+
+  it.each<[string, readonly Strip[], readonly Cut[], Extra, string]>([
+    ["a groove that reaches neither face", [{ ...LEFT, y0: 20, y1: 70 }], [], {}, NOT_SAME],
+    ["a stepped one, its back higher than its front", [{ ...LEFT, top: 500 }, { ...LEFT, y0: 0, y1: 43, top: 300 }], [], {}, NOT_SAME],
+    ["one with a sloped top", [{ ...LEFT, slope: 0.1 }], [], {}, NOT_SAME],
+    ["one under the whole thickness beside one at a face", [LEFT, { from: 4800, to: 5200, y0: -100, y1: 100, top: 500 }], [], {}, NOT_SAME],
+    ["one under 5 mm deep", [{ ...LEFT, y0: 95.5 }], [], {}, "it goes under 0.197\" into the wall"],
+    ["one with under 5 mm behind it", [{ ...LEFT, y0: -95.5 }], [], {}, "it leaves under 0.197\" of wall behind it"],
+    ["two back to back with 4 mm between", [{ ...LEFT, y0: 2 }, { ...RIGHT, y1: -2 }], [], {}, "it leaves almost no wall between it and a recess in the other face"],
+    ["one over a door", [LEFT], [], { door: { at: 4300, width: 900 } }, "it overlaps a door, a window or another opening, and a wall here keeps them apart"],
+    ["one over a niche, though the niche is small", [LEFT], [{ from: 1600, to: 1660, bottom: 1000, top: 1060, y0: 30, y1: 150 }], {}, "it overlaps another recess on the same face, and a wall here keeps them apart"],
+    ["one in a wall with a sloped top", [LEFT], [], { body: clipped([LEFT], PLAIN, 0.05) }, "its wall's top or foot isn't level"],
+  ])("keeps the wall linked: %s", (_what, strips, cuts, extra, why) => {
+    const reason = why === NOT_SAME ? why : `its foot is cut under part of its thickness, and that isn't a recess a wall here can hold: ${why}`;
+    for (const list of [strips, [...strips].reverse()]) {
+      const { linked, walls } = imported(file(list, cuts, extra));
+      expect(walls).toEqual([]);
+      expect(linked).toContainEqual(reason);
+    }
+  });
+
+  it("gives every reason, in the same words whichever the file lists first", () => {
+    const pair = [{ ...LEFT, y0: 95.5 }, { ...RIGHT, y1: 95.5, to: 1400, from: 500 }];
+    const both = [pair, [...pair].reverse()].map((s) => imported(file(s)).linked);
+    expect(both[0]).toEqual([expect.stringMatching(/hold: it goes under .+ into the wall; it leaves under .+ of wall behind it$/)]);
+    expect(both[1]).toEqual(both[0]);
+  });
+
+  it.each([
+    ["mitred", [[0, -100], [6000, -100], [6200, 100], [0, 100]]],
+    ["stepped", [[0, -100], [6000, -100], [6000, 0], [6200, 0], [6200, 100], [0, 100]]],
+  ] as const)("at a %s end has to run past the whole end or stop clear of it", (_what, outline) => {
+    const at = (from: number, to: number) => imported(wallFile([], { body: clipped([{ ...LEFT, from, to }], outline) }));
+    expect(shapes(at(4000, 5900).wall)).toEqual([{ ...LEFT_SHAPE, fromMm: 4000, toMm: 5900 }]);
+    expect(shapes(at(4000, 6300).wall)).toEqual([{ face: "left", fromMm: 4000, bottomMm: 0, topMm: 2400, depthMm: 57 }]);
+    for (const [from, to] of [[4000, 6100], [6080, 6300]] as const) expect(at(from, to).linked).toEqual([expect.stringContaining("angled or stepped end")]);
+  });
+
+  it("a small opening that can't be held is still left out with a note, never the foot cut", () => {
+    const { linked, wall, notes } = imported(file([LEFT], [{ from: 5000, to: 5060, bottom: 1000, top: 1060, y0: -50, y1: 50 }]));
+    expect(linked).toEqual([]);
+    expect(shapes(wall)).toEqual([LEFT_SHAPE]);
+    expect(notes).toContainEqual(expect.stringContaining("came in without the file's 1 opening"));
+  });
+
+  it("measures that allowance against the wall as the cuts leave it", () => {
+    // The nine holes are 2.3% of what stands, but under 1% of the box the wall was cut from.
+    const slab: Strip = { from: 0, to: 6000, y0: -20, y1: 100, top: 2700 };
+    const holes = Array.from({ length: 9 }, (_, i) => ({ from: 200 + i * 600, to: 500 + i * 600, bottom: 1000, top: 1300, y0: -70, y1: -30 }));
+    expect(imported(file([slab], holes)).linked).toEqual([expect.stringContaining("reaches neither face")]);
+    expect(imported(file([slab], holes.slice(0, 6))).linked).toEqual([]);
+  });
+
+  it("a server that can't store recesses gets no such wall, whatever the cut's size", () => {
+    const blocked = "the server can't store recesses in walls yet";
+    for (const s of [LEFT, { ...LEFT, to: 1550, top: 50 }]) {
+      const { linked, walls } = imported(file([s]), { wallCutsBlocked: blocked });
+      expect([walls, linked]).toEqual([[], [blocked]]);
+    }
+  });
 });
