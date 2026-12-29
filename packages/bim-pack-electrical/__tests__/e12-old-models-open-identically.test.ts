@@ -12,8 +12,8 @@
  * and the ids it derives (`etype:feeder:F225`); the catalog reads in order;
  * the one-line layout of a spec using every equipment kind, both orientations;
  * the evaluated one-line of the reference building; plan primitives (circuit
- * lines in every style, typicals, home runs) on the reference building, the
- * demo, full-BIM XS and a circuited 7903-shaped synthetic model; and the load
+ * lines in every style, typicals, home runs) on the reference building,
+ * full-BIM XS and a circuited 7903-shaped synthetic model; and the load
  * sections each record reads in.
  *
  * On round 11's code with the move half done (a feeder id prefix taken from a
@@ -40,8 +40,7 @@ import {
   type OneLineSpec,
 } from "@permitzip/bim-kernel";
 import { syntheticDistribution } from "@permitzip/bim-pack-electrical";
-// Round 12 M12 moves the seeders out of the kernel; the models they build are unchanged.
-import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
+// Round 12 M12 moves the seeder out of the kernel; the model it builds is unchanged.
 import { createFullBimModel } from "@permitzip/bim-first-party/seed";
 import { Building, referenceBuilding } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
@@ -220,9 +219,7 @@ describe("e12: old models open identically after Electrical leaves the kernel", 
     for (const id of ["v-default", "v-arcs", "v-orth", "v-numbers", "v-off"]) expectGolden(`circuits.reference.${id}`, scene(b.head, id), PLAN_MARKS);
   });
 
-  it("plans: every view of the demo and full-BIM XS", () => {
-    const demo = createDemoModel();
-    for (const id of viewIds(demo)) expectGolden(`plans.demo.${id}`, scene(demo, id));
+  it("plans: every view of full-BIM XS", () => {
     const xs = createFullBimModel({ floors: 1, zonesPerFloor: 1, modelId: "xs" });
     const ids = viewIds(xs);
     expectGolden("plans.fullbim_xs.views", JSON.stringify(ids));

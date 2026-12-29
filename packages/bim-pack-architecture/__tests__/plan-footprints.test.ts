@@ -5,7 +5,7 @@
  * (`ViewProps.componentFootprints`). New building plans start with it on; a stored plan without the setting
  * draws exactly what it always did. Fails before the change: no plan drew any piece of furniture or casework.
  */
-import { buildViewScene, commandSchema, DEFAULT_SETTINGS, executeCommand, VIEW_COMPONENT_FOOTPRINTS_FEATURE, withUpgradePolicy, type Command, type ModelState, type Primitive, type Revision, type ViewElement } from "@permitzip/bim-kernel";
+import { buildViewScene, commandSchema, DEFAULT_SETTINGS, executeCommand, planCommit, VIEW_COMPONENT_FOOTPRINTS_FEATURE, withUpgradePolicy, type Changeset, type Command, type ModelState, type Primitive, type Revision, type ViewElement } from "@permitzip/bim-kernel";
 import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { ARCHITECTURE_PACK } from "../src";
 
@@ -82,6 +82,31 @@ describe("furniture and casework footprints in plans", () => {
     expect(lines(set({ furniture: true }))).toHaveLength(4);
     expect(lines(set({ casework: true }))).toHaveLength(4);
     expect(lines(set({ furniture: false, casework: false }))).toEqual([]);
+  });
+
+  it("stores one switch without the other, and undo leaves both unset again", () => {
+    const start = run([...ROOM, plan({ discipline: "plumbing" })]);
+    const commit = (m: ModelState, command: object, history: readonly Changeset[]) => inPack(() => {
+      const actor = { id: "u", name: "U", kind: "human" as const };
+      const r = planCommit(m, [], { actor, idempotencyKey: `k${m.revision}`, baseRevision: m.revision, command: commandSchema.parse(command) as Command }, undefined, history);
+      if (!r.ok) throw new Error(r.error.message);
+      return r;
+    });
+    const on = commit(start, { type: "set_view_properties", viewId: "plan", props: { componentFootprints: { casework: true } } }, []);
+    expect(settingOf(on.model)).toStrictEqual({ casework: true });
+    expect(lines(on.model)).toHaveLength(4);
+    const undone = commit(on.model, { type: "undo", revision: on.changeset.revision }, [on.changeset]);
+    expect(settingOf(undone.model)).toBeUndefined();
+    const copy = run([{ type: "duplicate_view", viewId: "plan", newViewId: "copy" }], on.model);
+    expect((copy.elements.copy as ViewElement).props?.componentFootprints).toStrictEqual({ casework: true });
+  });
+
+  it("lets a plan keep its own furniture switch under a template that only sets casework", () => {
+    const template = { type: "create_view_template", viewTemplateId: "tpl", name: "Casework", viewTypes: ["floor_plan"], props: { componentFootprints: { casework: false } }, locks: ["pack_props"] };
+    const m = run([...ROOM, plan(), template, { type: "set_view_properties", viewId: "plan", props: { viewTemplateId: "tpl" } }]);
+    // The table, from the plan's own switch; no cabinet, from the template's.
+    expect(lines(m)).toHaveLength(4);
+    expect(settingOf(m)).toEqual({ furniture: true, casework: true });
   });
 
   it("turns the outline with the piece", () => {
