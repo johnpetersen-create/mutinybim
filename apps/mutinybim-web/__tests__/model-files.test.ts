@@ -9,7 +9,6 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { readFile, rm, stat, writeFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { drawings } from "@permitzip/bim-mcp-packs";
 import { shareByInvitation } from "../__fixtures__/invitation";
@@ -297,14 +296,11 @@ async function checkSetDownloads(bucket?: ObjectStore) {
   // The links the tools hand back are this app's own, not paths on the server's disk.
   expect(printed.download_url).toMatch(new RegExp(`^${base}/files/f-[0-9a-f]{32}$`));
   expect(issued.download_url).toMatch(new RegExp(`^${base}/files/f-[0-9a-f]{32}$`));
-  if (bucket) {
-    const record = new URL(String(issued.manifest_url)).pathname;
-    expect(await (await get(record, viewer)).json()).toMatchObject({ issueId: issued.issue_id, pdfSha256: issued.pdf_sha256 });
-    expect((await get(record, stranger)).status).toBe(404);
-  } else {
-    expect(issued.manifest_url).toMatch(/^file:\/\/.*\/manifest\.json$/);
-    expect(JSON.parse(await readFile(fileURLToPath(String(issued.manifest_url)), "utf8"))).toEqual(expect.any(Object));
-  }
+  expect(issued.manifest_url).toBe(`${issued.download_url}/manifest`);
+  const record = new URL(String(issued.manifest_url)).pathname;
+  expect(await (await get(record, viewer)).json()).toMatchObject({ issueId: issued.issue_id, pdfSha256: issued.pdf_sha256 });
+  expect((await get(record, stranger)).status).toBe(404);
+  expect((await get(new URL(String(printed.download_url)).pathname + "/manifest", owner)).status).toBe(404);
 
   const saved = rows("SELECT kind, name, revision, sha256, size_bytes, content_type, created_by FROM model_files WHERE model_id = ? ORDER BY kind", modelId);
   expect(saved).toEqual([

@@ -783,6 +783,8 @@ export interface DetailDrawContext {
   /** Owner units per paper mm (view scale; 1 on a sheet). */
   readonly scale: number;
   readonly prims: Primitive[];
+  /** Paper width of hatch lines, when the view's graphics profile sets one. */
+  readonly patternMm?: number;
 }
 
 /** Apply the item's style to the newly emitted symbol primitives only. */
@@ -834,7 +836,7 @@ export function drawDetailItem(ctx: DetailDrawContext, item: DrawingItem): boole
       }
       if (fill.pattern === "solid") ctx.prims.push({ kind: "fill", points: paper, grey: fill.grey ?? 0.8, ...(fill.tone ? { tone: fill.tone } : {}) });
       else ctx.prims.push({ kind: "fill", points: paper, grey: 1 });
-      for (const [a, b, d] of hatchSegments(paper, fill.pattern, fill.spacingMm)) ctx.prims.push({ kind: "line", a, b, pen: "thin", ...(d ? { dash: d } : {}), ...(fill.tone ? { tone: fill.tone } : {}) });
+      for (const [a, b, d] of hatchSegments(paper, fill.pattern, fill.spacingMm)) ctx.prims.push({ kind: "line", a, b, pen: "thin", ...(d ? { dash: d } : {}), ...(fill.tone ? { tone: fill.tone } : {}), ...(ctx.patternMm !== undefined ? { widthMm: ctx.patternMm } : {}) });
       if (fill.boundary !== false) polyLines(ctx.prims, [...paper, ...(paper[0] ? [paper[0]] : [])], pen, dash, tone);
       return true;
     }

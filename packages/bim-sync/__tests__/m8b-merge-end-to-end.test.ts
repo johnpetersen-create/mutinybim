@@ -15,6 +15,7 @@
  * and no command could land a part on Main.
  */
 import {
+  LINT_SETTINGS_PROJECT_ID,
   MODEL_SETTINGS_DISCIPLINE,
   MODEL_SETTINGS_MERGE_ID,
   canonicalJson,
@@ -392,6 +393,36 @@ describe("m8b-merge-end-to-end", () => {
     expect(second.waiting).toEqual([]);
     expect(second.allLanded).toBe(true);
     expect((await host.main.store.head()).settings.unitSystem).toBe("metric");
+  });
+
+  it("keeps approval separate from permission to change the project's check rules", async () => {
+    const records = hostRecords();
+    const host = await InMemoryBranchHost.start(twoDisciplines(), {}, records.source);
+    const main = attach(host.main.hub, avery, "main", { modelId: "site-1" });
+    await settle();
+    const { branch } = expectAnswer(await main.client.request({ type: "branch_create", name: "Check rules" }), "branch_saved");
+    branchIdRef.value = branch.branchId;
+    const served = await host.open(branch.modelId);
+    if (!served) throw new Error("branch not served");
+    const person = attach(served.hub, avery, "review", { modelId: branch.modelId });
+    const manager = { actorId: avery.id, canWrite: true, canManage: true };
+    served.hub.setPrincipal("review", manager);
+    await settle();
+    person.client.submit({ type: "save_catalog_entry", entry: { type: "lint_settings", name: "Project", rules: {} } });
+    await settle();
+    expect(person.outcomes[0]?.status).toBe("committed");
+    const preview = result(await person.client.mergeRequest({ type: "merge_preview" }), "merge_preview_result").preview;
+    expect(preview.parts).toHaveLength(1);
+    const digest = preview.parts[0]!.deltaDigest;
+    records.approve(doe, digest, preview.branchHead);
+    const apply = async () => result(await person.client.mergeRequest({ type: "merge_apply", proposalId: PROPOSAL }), "merge_apply_result");
+    served.hub.setPrincipal("review", { ...manager, canManage: false });
+    const held = await apply();
+    expect(held.waiting[0]?.words).toMatch(/Only a model manager/);
+    expect((await host.main.store.head()).revision).toBe(preview.mainHead);
+    served.hub.setPrincipal("review", manager);
+    expect((await apply()).allLanded).toBe(true);
+    expect((await host.main.store.head()).elements[LINT_SETTINGS_PROJECT_ID]).toBeDefined();
   });
 
   it("#828 handles a settings-only branch merge end-to-end", async () => {

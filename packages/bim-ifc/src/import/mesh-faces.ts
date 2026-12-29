@@ -198,3 +198,15 @@ export const BODY_OF = "a body of ";
  */
 export const overLimit = (n: number, what: string, max: number, read: string, count: "exact" | "minimum" = "exact"): string =>
   `${BODY_OF}${count === "minimum" ? "at least " : ""}${n.toLocaleString("en-US")} ${what}, more than the ${max.toLocaleString("en-US")} ${read}`;
+
+/**
+ * Faces read through a frame, wound as the file winds them in their own frame. A frame that mirrors (its axes
+ * left-handed, as an operator with one axis reversed gives) turns each face over as it places it; this turns them back.
+ * Two mirrors make a right-handed frame and leave the faces as they are. A shell the file itself winds inwards stays
+ * inwards. New loops: the faces given, which a reader may share, are left as they are.
+ */
+export function windingKept(faces: MeshFace[], x: ImportPoint, y: ImportPoint, z: ImportPoint): MeshFace[] {
+  const det = x.x * (y.y * z.z - y.z * z.y) - x.y * (y.x * z.z - y.z * z.x) + x.z * (y.x * z.y - y.y * z.x);
+  if (!(det < 0)) return faces;
+  return faces.map((face) => ({ loops: face.loops.map((loop) => [...loop].reverse()) }));
+}

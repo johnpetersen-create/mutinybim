@@ -199,7 +199,7 @@ export function axisLockHint(lock: AxisLock): string {
     case 'auto':
       return 'Axis lock off: snaps to the active angle increment and legal fitting angles, and vertical near the last point. Hold Alt (Option) for free angle.'
     case 'free':
-      return 'Any angle: ducts route at any angle up to 135°; pipes snap to every legal fitting angle (22½°, 30°, 45°, 90°) so legs never fail. Press again (or release Alt) to return to Angle snap.'
+      return 'Any angle: ducts route at any angle up to 135°; standard pipes snap to legal fitting angles; pipes set to Any heading can start at any plan angle, then turn only at legal fittings. Press again (or release Alt) to return to Angle snap.'
     case 'z':
       return 'Locked to Z: move up or down to rise or drop. Press it again to unlock.'
     default:

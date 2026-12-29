@@ -77,6 +77,39 @@ describe("m12 kitchen heat on the space", () => {
     expect(heat.missing).toEqual([]);
   });
 
+  it("does not count a named sensible column again as latent heat", () => {
+    const table: LookupTable = {
+      ...FIRM,
+      columns: [{ key: "mark", label: "Mark" }, ...FIRM.columns.slice(0, 3)],
+      rows: [["FR-1", "Fryer", "yes", 14500]],
+    };
+    const heat = kitchenHeatOfSpace(elements, K104, inKitchen, { firm: [table] });
+    if (heat.kind !== "heat") throw new Error(`expected heat, got ${heat.kind}`);
+    expect(to(heat.sensible, "Btu/h")).toBeCloseTo(14500, 6);
+    expect(to(heat.latent, "Btu/h")).toBe(0);
+    expect(heat.missing).toEqual([]);
+  });
+
+  it("reports a missing row when only latent heat occupies the sensible position", () => {
+    const table: LookupTable = {
+      ...FIRM,
+      columns: FIRM.columns.filter(c => c.key !== "sensible_btuh"),
+      rows: [["Fryer", "yes", 2100]],
+    };
+    const heat = kitchenHeatOfSpace(elements, K104, inKitchen, { firm: [table] });
+    if (heat.kind !== "heat") throw new Error(`expected heat, got ${heat.kind}`);
+    expect(heat.lines).toEqual([]);
+    expect(heat.missing.map(m => m.partId)).toEqual(["fr-1"]);
+  });
+
+  it("keeps positional lookup for legacy columns", () => {
+    const table = { ...FIRM, columns: FIRM.columns.map((c, i) => ({ ...c, key: "column_" + i })) };
+    const heat = kitchenHeatOfSpace(elements, K104, inKitchen, { firm: [table] });
+    if (heat.kind !== "heat") throw new Error(`expected heat, got ${heat.kind}`);
+    expect(to(heat.sensible, "Btu/h")).toBeCloseTo(14500, 6);
+    expect(to(heat.latent, "Btu/h")).toBeCloseTo(2100, 6);
+  });
+
   it("with no table the finding says what to add and gives no number", () => {
     const heat = kitchenHeatOfSpace(elements, K104, inKitchen, {});
     expect(heat).toEqual({ kind: "needs_table", spaceId: K104, appliances: [{ partId: "fr-1", mark: "FR-1", appliance: "Fryer", hooded: true }], message: KITCHEN_HEAT_NEEDS_TABLE });

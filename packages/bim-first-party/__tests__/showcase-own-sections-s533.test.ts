@@ -45,7 +45,8 @@ describe("Showcase S-533: steel sections given with their own dimensions", () =>
       const list = storedScheduleFields(model, registry);
       return new Set(registry.listClasses().flatMap((c) => list([c.id]).map((f) => f.path)));
     });
-    expect([...offered].sort()).toEqual(["demo.lead_weeks", "demo.released", "demo.source"]);
+    // A-1147 stores example firestop notes on a sleeve opening and a pipe.
+    expect([...offered].sort()).toEqual(["demo.lead_weeks", "demo.released", "demo.source", "fire.firestop_note"]);
   });
 
   it("prints the plan, the section, the schedules and the note on S-533", () => {

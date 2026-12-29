@@ -7,6 +7,8 @@ import { GLOBAL_PARTITION } from "../partition";
 import { draftElements } from "../store";
 import {
   DEFAULT_SITE,
+  MAX_SITE_COORD_MM,
+  SITE_BENCHMARK_LIMIT,
   SITE_CRS_FEATURE,
   SITE_ID,
   SITE_IMAGERY_MAX_URI_CHARS,
@@ -56,8 +58,7 @@ import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from ".
  */
 
 /** Shared coordinates can be state-plane sized: hundreds of kilometres. */
-const MAX_COORD_MM = 1e11;
-const coord = z.number().finite().min(-MAX_COORD_MM).max(MAX_COORD_MM);
+const coord = z.number().finite().min(-MAX_SITE_COORD_MM).max(MAX_SITE_COORD_MM);
 const point3 = z.object({ x: coord, y: coord, z: coord });
 const shared = z.object({ eastWest: coord, northSouth: coord, elevation: coord });
 const vec2 = z.object({ x: coord, y: coord });
@@ -81,7 +82,7 @@ const siteCrsFields = {
   verticalDatum: z.string().trim().min(1).max(120).nullable().optional(),
   linearUnit: z.enum(SITE_LINEAR_UNITS).nullable().optional(),
   gridScaleFactor: z.number().finite().positive().nullable().optional(),
-  benchmarks: z.array(siteBenchmarkSchema).max(200).nullable().optional(),
+  benchmarks: z.array(siteBenchmarkSchema).max(SITE_BENCHMARK_LIMIT).nullable().optional(),
 } as const;
 
 const siteCrsInputSchema = z.object(siteCrsFields).strict();

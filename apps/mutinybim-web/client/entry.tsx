@@ -39,7 +39,11 @@ import { hostedGuestLink } from './guest-links'
 import { Reviews, type ActiveCopy, type ReviewComparisonSession } from './Reviews'
 import { hostedReviewPreferences } from './review-preferences'
 
+import { useCurrentReview } from './useCurrentReview'
+import { Decision, type BranchReview } from './Decision'
+
 interface PageData {
+  readonly branchReview?: BranchReview
   readonly modelId: string
   readonly modelName: string
   readonly userId: string
@@ -70,6 +74,7 @@ function readPageData(): PageData {
   }
   const access = p.access === 'edit' || p.access === 'view' ? p.access : 'owner'
   return {
+    ...(p.branchReview && typeof p.branchReview === 'object' ? { branchReview: p.branchReview as BranchReview } : {}),
     modelId: text('modelId'),
     modelName: text('modelName'),
     userId: text('userId'),
@@ -115,9 +120,10 @@ const uploadPorts: Partial<EditorDataHost> = data.uploads ? {
   },
   drawingFiles: {
     list: (_project, signal) => listDrawingFiles(filesBase.slice(0, -1), signal),
-    async read(_project, id) {
+    uploadPdf: data.access === 'view' ? undefined : (_project, file, signal) => uploadFile(data.modelId, file, signal),
+    async read(_project, id, signal) {
       if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error('Invalid file.')
-      const reply = await fetch(filesBase + id)
+      const reply = await fetch(filesBase + id, { signal, cache: 'no-store' })
       if (!reply.ok || Number(reply.headers.get('content-length')) > 150 * 1024 ** 2) throw new Error('Unable to open this drawing.')
       return reply.blob()
     },
@@ -166,22 +172,39 @@ const schemeAdapter: ColorSchemeAdapter = {
   },
 }
 
+const request = data.branchReview
+const branchReview = request?.model.branchId ? {
+  branchId: request.model.branchId, mainRevision: request.review.mainRevision, copyRevision: request.model.revision,
+  title: request.review.title, reason: request.review.reason, sheetId: request.review.sheet?.id,
+  context: [request.review.project, request.review.firm, request.review.location].join(' · '),
+  items: request.review.groups.flatMap(group => group.items.map(item => ({ ...item, group: group.label, state: group.state }))),
+  controls: <Decision detail={request} />,
+} : undefined
+
+// Only show a decision while its original model, login and review still agree.
+// A background tab or a reconnected editor must qualify again before display.
+const reviewUrl = window.location.href
 /** Use the existing session check even when cross-window messaging is unavailable.
  * Unmount the dialog and any pending decisions together on a confirmed sign-out. */
 function HostedEditor() {
   const [activeCopy, setActiveCopy] = useState<ActiveCopy>(null)
   const [comparison, setComparison] = useState<ReviewComparisonSession | null>(null)
   const [signedOut, setSignedOut] = useState(false)
+  const reviewState = useCurrentReview(reviewUrl,
+    !signedOut && branchReview && activeCopy?.branchId === branchReview.branchId ? request?.version : undefined)
   const onSignedOut = useCallback(() => setSignedOut(true), [])
   if (signedOut) return <p role="alert" className="px-3 py-2 text-sm">You are signed out. Log in again and reopen this model.</p>
   return <>
     <ApprovalNotices approvals={approvals} modelId={data.modelId} modelName={data.modelName} onSignedOut={onSignedOut} />
+    {reviewState === 'retrying' && <p role="status">Decisions paused. Checking the drawing revision and your access again…</p>}
+    {reviewState === 'lost' && <p role="alert">This review needs to be checked again. <a href="/approvals">Reopen from Approvals</a></p>}
     <EditorHostProvider host={host}>
       <BuildingModelSurface compareMergeItems projectId={data.modelId} projectName={data.modelName} projectNumber="" userId={data.userId} userName={data.displayName} initialView={initialView} initialSheetNumber={new URLSearchParams(location.search).get('sheet') ?? undefined}
+        branchReview={reviewState === 'current' ? branchReview : undefined}
         workspaceActions={<HostedBar activeCopy={activeCopy} onComparison={setComparison} />}
         publishedReview={comparison?.review} onClosePublishedReview={comparison?.close} onPublishedReviewDetails={comparison?.details}
         publishedReviewDetailsLabel={comparison?.detailsLabel}
-        onBranchChange={data.reviewsEnabled ? setActiveCopy : undefined} />
+        onBranchChange={(data.reviewsEnabled || branchReview) ? setActiveCopy : undefined} />
     </EditorHostProvider>
   </>
 }

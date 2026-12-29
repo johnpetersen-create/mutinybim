@@ -67,6 +67,7 @@ import { callsIn, SessionWork } from "./session-work";
 import { isBearerExport, laterIssues, modelExportKind } from "./model-files";
 import type { SaveModelExportInput, SavedModelExport } from "./model-file-store";
 import type { HostedScripts } from "./script-sandbox";
+import { pdfUploads, pdfHelp, type PdfHost } from "./pdf-upload-script";
 import { placementScript, placementHelp, type PlacementHost } from "./ifc-placement-script";
 import { digest } from "./secrets";
 import { MergeRefusal, stale } from "./hosted-pull-access";
@@ -111,6 +112,7 @@ export interface AssistantToolsOptions {
   /** The revision of every linked file registered on a model. */
   readonly ifcRevisions?: (modelId: string) => Promise<readonly string[]>;
   readonly ifcPlacement?: PlacementHost;
+  readonly pdfUpload?: PdfHost;
   readonly ifcSurfaces?: ReturnType<typeof import("@permitzip/bim-mcp/linked-ifc").hostedSurfaces>;
   /** How long a tool call waits for an answer on the approvals page before leaving it there (default 50 s). */
   readonly approvalWaitMs?: number;
@@ -449,6 +451,7 @@ export interface AssistantTools {
 }
 
 export function createAssistantTools(options: AssistantToolsOptions): AssistantTools {
+  const pdf = options.pdfUpload ? pdfUploads(options.pdfUpload) : undefined;
   const { auth, db, approvals } = options;
   const origin = auth.origin;
   const allowedHost = new URL(origin).host;
@@ -459,6 +462,10 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
   const pendingApplies = createApplyLedger({
     ...(options.applyAnswerMs !== undefined ? { answerMs: options.applyAnswerMs } : {}),
     ended: settleApply,
+  });
+  const pendingRenders = createApplyLedger({
+    tool: "bim_run_script",
+    ...(options.applyAnswerMs !== undefined ? { answerMs: options.applyAnswerMs } : {}),
   });
   const pendingProposals = createApplyLedger({
     tool: "bim_run_script",
@@ -1018,7 +1025,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       applyEnded: settleApply,
       callerLeft: () => connectionClosed.getStore(),
       ...(!cli ? { applyResume: {
-        ledger: pendingApplies, scopeId: grant.grantId,
+        ledger: pendingApplies, scopeId: grant.grantId, renders: pendingRenders,
         proposals: {
           ledger: pendingProposals,
           async current(modelId, plan) {
@@ -1299,19 +1306,22 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       return made;
     });
     const { cli } = grant;
-    const placement = !cli && options.ifcPlacement && options.modelHead ? placementScript({
-      ...options.ifcPlacement, projectId: HOSTED_PROJECT_ID, person, grantId: grant.grantId, runId, approvals: host.approvals,
-      async access(model) {
+    const shared = !cli && options.modelHead ? {
+      projectId: HOSTED_PROJECT_ID, grantId: grant.grantId, runId, approvals: host.approvals,
+      async access(model: string) {
         if (isLinkedAlias(model)) return null;
         const found = await accessToCopy(person.id, model);
         return found && await db.assistantGrantExists(grant.grantId) ? found.access : null;
       },
-      revision: async model => (await options.modelHead?.(model))?.revision,
-    }) : undefined;
+      revision: async (model: string) => (await options.modelHead?.(model))?.revision,
+    } : undefined;
+    const placement = shared && options.ifcPlacement ? placementScript({ ...options.ifcPlacement, ...shared, person }) : undefined;
+    const upload = shared && pdf ? pdf({ ...shared, user: person.id }) : undefined;
+    const hostedHelp = [placement && placementHelp, upload && pdfHelp].filter(Boolean).join(" ");
     const instructions = cli ? "Use the authorized model ID. Script edits require approval in the browser." :
       `Hosted MutinyBIM at ${origin}, signed in as ${person.display_name}. ${await modelsLine(person)}${linkedWords ? ` ${linkedWords}` : ""} This app has no projects: leave project_id out where you can, and where a tool needs one pass ${HOSTED_PROJECT_ID}. ` +
       `Scripts run ${options.scripts.where}: preview with bim_run_script, then land the result with bim_apply_output. ` +
-      (placement ? placementHelp + " " : "") +
+      (hostedHelp ? hostedHelp + " " : "") +
       `Every change asks ${person.display_name} first: in your approval box if you have one, otherwise on ${origin}/approvals. Models shared view-only can be read, never changed.`;
     const linkedTool = aroundTool;
     // Not every assistant shows its model the instructions above, so the model list is also one call away.
@@ -1329,7 +1339,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           for (const id of approved) await approvals.settle(person.id, id, why === null, words, undefined, revision);
         };
         try {
-          const result: unknown = await approvedInCall.run(approved, () => placement?.(name, args, extra) ?? (routed as (a: unknown, e: unknown) => unknown)(args, extra));
+          const result: unknown = await approvedInCall.run(approved, () => upload?.(name, args, extra) ?? placement?.(name, args, extra) ?? (routed as (a: unknown, e: unknown) => unknown)(args, extra));
           // Still running (bim_apply_output answered pending): what it approved is settled when it ends.
           if (isPendingAnswer(result) && typeof extra === "object" && extra !== null) {
             const already = endedFirst.get(extra);
@@ -1375,7 +1385,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     }) } : {};
     made = createBimToolServer({
       host,
-      schemas: placement ? { ...HOSTED_SCHEMAS, scripts: { project_id: LOCAL_SCHEMAS.scripts.project_id.describe(placementHelp) } } : HOSTED_SCHEMAS,
+      schemas: hostedHelp ? { ...HOSTED_SCHEMAS, scripts: { project_id: LOCAL_SCHEMAS.scripts.project_id.describe(hostedHelp) } } : HOSTED_SCHEMAS,
       runsWhere: options.scripts.where,
       instructions,
       families: [...new Set([family, ...turnedOn].filter((f) => f.length > 0))],

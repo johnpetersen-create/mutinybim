@@ -534,9 +534,9 @@ Uses: `cost.proForma`, `building.floor`, `building.room`, `schedule.addStage`, `
 
 Task: ifc export
 
-A script exports IFC with `documents.exportModel(ctx, { format: "ifc" })`: the saved model as IFC 4.3 (IFC4X3_ADD2), whole model or explicit slab and run segment ids. For a supported whole model choose `schema: "IFC4"` for the bounded coordination profile. IFC2X3 is unavailable.
+A script exports IFC with `documents.exportModel(ctx, { format: "ifc" })`: the saved model as IFC 4.3 (IFC4X3_ADD2), whole model or explicit slab, wall, door, window, opening, part, run segment and fitting ids. For a supported whole model choose `schema: "IFC4"` for the bounded coordination profile. IFC2X3 is unavailable.
 
-1. Call `documents.exportModel(ctx, { format: "ifc" })`. IFC writes the whole model, or only chosen slabs and run segments with `scope: { elements: [id1, id2] }` (see the campus-ifc example): the file then holds those products, their storeys and the site. Any other id, a copy inside a repeated group, a piece with no valid level, or a level, view or sheet scope is refused and nothing is written. For a supported whole model call `documents.exportModel(ctx, { format: "ifc", schema: "IFC4" })`. IFC4 requires a unit grid factor to preserve survey heights. Try the ifc-interchange-services-site example on a blank model, then run `mutiny export ifc services.model.json --schema IFC4 --out services.ifc`. See Showcase G-938.
+1. Call `documents.exportModel(ctx, { format: "ifc" })`. IFC writes the whole model, or only chosen slabs, walls, parts, run segments and fittings with `scope: { elements: [id1, id2] }` (see the campus-ifc example): the file then holds those products, their storeys and the site. A door, window or opening is chosen with the wall it is cut in, and a wall with everything cut in it, so a wall is never written uncut. Any other id, a host without what is cut in it, a copy inside a repeated group, a planned part, a piece with no valid level, or a level, view or sheet scope is refused and nothing is written. For a supported whole model call `documents.exportModel(ctx, { format: "ifc", schema: "IFC4" })`. IFC4 requires a unit grid factor to preserve survey heights. Try the ifc-interchange-services-site example on a blank model, then run `mutiny export ifc services.model.json --schema IFC4 --out services.ifc`. See Showcase G-938.
 2. An export-only script writes the current saved revision: `bim_run_script` returns the file's download link or path, its counts and its warnings in `exported_files`. Send `Authorization: Bearer` only to a GLB/IFC `download_url` on the tool server's origin when marked `download_auth`.
 3. A script that also changes the model previews an export manifest; the file is built from the saved model after approval, so a preview that wasn't applied isn't in the file.
 4. Where the app has Export IFC set up (the Sheets tab, Issue group), a person can export there too. It writes the same IFC 4.3 of the last saved model.
@@ -980,6 +980,20 @@ Lay out furniture or fixtures in a room for a person to approve: read the room's
 5. Report each check with ctx.report, so the preview says, for example, that every desk has a 36 in. route to an exit. Then bim_check_output, bim_run_script, and bim_apply_output only after the person approves.
 
 Uses: `building.roomConstraints`, `building.furniture`, `building.pathOfTravel`, `checks.doorClearance`
+
+## Suggest a washroom fixture layout as a script
+
+Task: washroom layout
+
+Put plumbing fixtures in a washroom for a person to approve: read the room's constraints, place each fixture with its side spacing and clear floor clear of them, then check that every clear floor is empty and reachable.
+
+1. Declare reads: { all: true }. Take the room the person named or selected, and the wall the fixtures go on.
+2. Run building.roomConstraints(ctx, { space }). For each fixture, test a box round it: its side spacing (15 in. from its centre each side) and its clear floor in front. Skip any spot where that box meets an obstruction or a keepOut zone.
+3. Place the fixtures with equipment.place and the person's types, or the built-in starter fixtures (builtin:plumbing-wc-flushometer@1, builtin:plumbing-lavatory@1), which carry their clear floor as a part clearance.
+4. Check the result: building.roomConstraints again (no fixture id in a door's keepOut standing, and nothing standing in any fixture's part_clearance zone), building.pathOfTravel from the front of every clear floor to room.doors, checks.doorClearance on the level.
+5. Report each check with ctx.report, so the preview says every fixture keeps its clear floor and reaches the door. Then bim_check_output, bim_run_script, and bim_apply_output only after the person approves.
+
+Uses: `building.roomConstraints`, `equipment.place`, `building.pathOfTravel`, `checks.doorClearance`
 
 ## A chart on a sheet
 

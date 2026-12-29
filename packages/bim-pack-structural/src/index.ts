@@ -6,6 +6,7 @@
  */
 export { STRUCTURAL_PACK, STRUCT_PACK_ID, STRUCT_PACK_VERSION, COLUMN_ON_BEAM_RULE, BEAM_SECTION_UNRESOLVED_RULE, FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE } from "./pack";
 export { ADDON_UI } from "./ui";
+export { STRUCTURAL_GRAPHICS_PROFILE, STRUCTURAL_GRAPHICS_PROFILE_ID } from "./graphics-profile";
 export { MEMBER_CLASH_RULE_ID, BEARING_LENGTH_RULE_ID, BEAM_END_UNSUPPORTED_RULE_ID } from "./member-checks";
 export { COLUMN_HEAD_CONTACT, CREATE_COLUMN_HEAD_CONTACT, readColumnHeadContact, type ColumnHeadContact } from "./column-head-contact";
 export { STRUCTURAL_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
@@ -53,6 +54,10 @@ export { PRECAST_FAMILIES, PRECAST_SECTIONS, doubleTeeOfWidth, doubleTeeWidthRan
 export { LIVE_LOAD_RATES, LIVE_LOAD_RATE_KEY, LIVE_LOAD_RATE_TARGET, ROOF_ORDINARY_USE, STRUCT_RATE_VALUES, STRUCT_SPACE_USES, liveLoadRate, type LiveLoadRate } from "./live-loads";
 export { simpleBeam, simpleBeamCalcInputSchema, SimpleBeamInputError, SIMPLE_BEAM_CALC_ID, SIMPLE_BEAM_CALC_VERSION, type PointLoad, type SimpleBeamInput, type SimpleBeamResult, type SimpleBeamCalcInput } from "./simple-beam";
 export { SIMPLE_BEAM_CALC, SIMPLE_BEAM_METHOD, runSimpleBeam } from "./calc";
+export { givenCite, sourced, type Sourced } from "./calc-inputs";
+export { SEISMIC_BASE_SHEAR_CALC, SEISMIC_BASE_SHEAR_CALC_ID, SEISMIC_BASE_SHEAR_CALC_VERSION, SEISMIC_BASE_SHEAR_EXAMPLE, SEISMIC_BASE_SHEAR_INPUTS_NOTE, runSeismicBaseShear, seismicBaseShear, seismicBaseShearInputSchema, type SeismicBaseShearInput, type SeismicBaseShearResult } from "./seismic-elf";
+export { SEISMIC_BASE_SHEAR_REFERENCES } from "./seismic-elf-references";
+export { SEISMIC_BASE_SHEAR_NUMBER_KEYS, SEISMIC_BASE_SHEAR_SHEET, SEISMIC_BASE_SHEAR_SHEET_ID, SEISMIC_BASE_SHEAR_SOURCED_KEYS, seismicBaseShearInputsFromOptions, seismicBaseShearSheetSpec } from "./seismic-elf-sheet";
 export { W_BEAM_STRENGTH_CALC, W_BEAM_STRENGTH_CALC_ID, W_BEAM_STRENGTH_CALC_VERSION, W_BEAM_STRENGTH_MODEL_CALC, W_BEAM_STRENGTH_MODEL_CALC_ID, W_BEAM_STRENGTH_MODEL_CALC_VERSION, runWBeamStrength, runWBeamStrengthOnModel, wBeamStrengthInputSchema, wBeamStrengthModelInputSchema, type WBeamStrengthInput, type WBeamStrengthModelInput, type WBeamStrengthResult, type WBeamStrengthStatus, type WBeamStrengthOutcome, type WBeamFlexureState } from "./w-beam-strength";
 export { W_BEAM_DESIGN_CALC, W_BEAM_DESIGN_CALC_ID, W_BEAM_DESIGN_CALC_VERSION, runWBeamDesign, wBeamDesignInputSchema, type WBeamDesignInput, type WBeamDesignResult, type WBeamCandidateResult, type WBeamCandidateStatus, type WBeamCandidateEvaluation } from "./w-beam-design";
 export { SET_W_BEAM_SECTION_COMMAND, SET_W_BEAM_SECTION_COMMAND_DEF, setWBeamSectionCommandSchema, W_BEAM_SIZING_STATE_KEY, W_BEAM_SIZING_SECTION_KEY, W_BEAM_SIZING_RUN_KEY, W_BEAM_SIZING_CATALOGUE_KEY, W_BEAM_SIZING_REASON_KEY } from "./w-beam-sizing";
@@ -190,6 +195,9 @@ export { PAD_DESIGN_KEYS, PAD_SIZE_TYPE_PREFIX, PLATE_SIZE_TYPE_PREFIX, PadModel
 
 export * from "./foundation-types";
 export { planFoundationRetype } from "./foundation-autotype";
+export { METAL_DECK_CLASS } from "./catalog";
+export { B_DECK, METAL_DECK_BODY, fluteMesh } from "./metal-deck-body";
+export { DECK_NOT_CHECKED, deckSpans, metalDeckChecks, type DeckSpans, type MetalDeckCheck } from "./deck-check";
 export {
   CONTINUOUS_ASPECT, STRUCT_STEM_WALL_CLASS, STRUCT_WALL_CLASS, WALL_ALIGNMENT_KEY, WALL_FC_KEY, WALL_MARK_KEY, WALL_MATERIAL_ID, WALL_OFFSET_KEY, WALL_REINF_NOTES_KEY, WALL_SUPPORT_KEY, WALL_SUPPORT_MODE_KEY,
   footingFacts, footingRun, isStructuralWall, isWallFooting, overFooting, planStemWall, planStemWallPerimeter, planWallAlignment, planWallSupport, wallSupportStatus,
@@ -206,4 +214,4 @@ export {
 } from "./visual-assets";
 export { comparedOn, type CatalogSource, type CatalogVerification } from "./catalog-source";
 export { planStructuralSheetSet, STRUCTURAL_SHEET_LIMITS, STRUCTURAL_SHEET_MATERIALS, type StructuralSheetKind, type StructuralSheetMaterial, type StructuralSheetPlanEntry, type StructuralSheetSetInput } from "./sheet-set-order";
-export { structureOnlyCategoryOverrides } from "./structure-only-view";
+export { structureOnlyCategoryOverrides, structurePlanCategoryOverrides, structuralElementIds, type StructurePlanBackground } from "./structure-only-view";

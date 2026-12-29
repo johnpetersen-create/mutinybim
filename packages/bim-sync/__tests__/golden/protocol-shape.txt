@@ -41,6 +41,7 @@ draftingCallouts = drafting:callouts
 draftingComponentOptions = drafting:component_options
 draftingDetailSource = drafting:detail_source
 draftingGraphicStyles = drafting:graphic_styles
+draftingGraphicsProfile = drafting:graphics_profile
 draftingLineColour = drafting:line_colour
 elementTypes = elements:types
 elementsCeilings = elements:ceilings
@@ -135,6 +136,7 @@ routingConnectInto = routing:connect_into
 routingConnectIntoPoints = routing:connect_into_points
 routingFittingFinish = routing:fitting_finish
 routingInsertPart = routing:insert_part
+routingPipePlanHeadings = routing:pipe_plan_headings
 routingPlusEveryRun = routing:plus_every_run
 routingProfilePaths = routing:profile_paths
 routingRunFace = routing:run_face
@@ -161,6 +163,7 @@ spacesBuiltinUse = spaces:builtin_use
 spacesNested = spaces:nested
 spacesOccupantsBasis = spaces:occupants_basis
 spacesParameterRates = spaces:parameter_rates
+spacesReferenceAreaDeductions = spaces:reference-area-deductions
 spacesReferenceMeasurements = spaces:reference-measurements
 spacesSeparators = spaces:separators
 submittalsDivergence = submittals:divergence
@@ -193,6 +196,7 @@ viewsEmbeddedBeyond = views:embedded_beyond
 viewsFloorUnderlay = views:floor_underlay
 viewsFlythrough = views:flythrough
 viewsGridHeads = views:grid_heads
+viewsHalftoneElements = views:halftone_elements
 viewsHashMarks = views:hash_marks
 viewsHiddenElements = views:hidden_elements
 viewsLinkedHiddenElements = views:linked_hidden_elements
@@ -211,6 +215,7 @@ walkDrive = presence:walk_drive
 walkOrderedUses = presence:walk_ordered_uses
 walkRound = presence:walk_round
 walkUses = presence:walk_uses
+wallsCuts = walls:cuts
 wallsEndAttachment = walls:end_attachment
 wallsSurfaceBinding = walls:surface_binding
 wallsTopConstraint = walls:top_constraint
@@ -258,6 +263,7 @@ drafting:callouts
 drafting:component_options
 drafting:detail_source
 drafting:graphic_styles
+drafting:graphics_profile
 drafting:line_colour
 elements:ceilings
 elements:core
@@ -346,6 +352,7 @@ routing:connect_into
 routing:connect_into_points
 routing:fitting_finish
 routing:insert_part
+routing:pipe_plan_headings
 routing:plus_every_run
 routing:profile_paths
 routing:run_face
@@ -372,6 +379,7 @@ spaces:builtin_use
 spaces:nested
 spaces:occupants_basis
 spaces:parameter_rates
+spaces:reference-area-deductions
 spaces:reference-measurements
 spaces:separators
 submittals:divergence
@@ -388,6 +396,7 @@ views:embedded_beyond
 views:floor_underlay
 views:flythrough
 views:grid_heads
+views:halftone_elements
 views:hash_marks
 views:hidden_elements
 views:linked_hidden_elements
@@ -405,6 +414,7 @@ views:walk-course
 views:walk-game_2
 views:walk-wear
 views:walker
+walls:cuts
 walls:end_attachment
 walls:surface_binding
 walls:top_constraint
@@ -452,6 +462,7 @@ drafting:callouts
 drafting:component_options
 drafting:detail_source
 drafting:graphic_styles
+drafting:graphics_profile
 drafting:line_colour
 elements:ceilings
 elements:core
@@ -544,6 +555,7 @@ routing:connect_into
 routing:connect_into_points
 routing:fitting_finish
 routing:insert_part
+routing:pipe_plan_headings
 routing:plus_every_run
 routing:profile_paths
 routing:run_face
@@ -569,6 +581,7 @@ spaces:builtin_use
 spaces:nested
 spaces:occupants_basis
 spaces:parameter_rates
+spaces:reference-area-deductions
 spaces:reference-measurements
 spaces:separators
 submittals:divergence
@@ -585,6 +598,7 @@ views:embedded_beyond
 views:floor_underlay
 views:flythrough
 views:grid_heads
+views:halftone_elements
 views:hash_marks
 views:hidden_elements
 views:linked_hidden_elements
@@ -602,6 +616,7 @@ views:walk-course
 views:walk-game_2
 views:walk-wear
 views:walker
+walls:cuts
 walls:end_attachment
 walls:surface_binding
 walls:top_constraint

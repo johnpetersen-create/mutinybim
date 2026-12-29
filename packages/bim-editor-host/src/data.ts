@@ -597,7 +597,9 @@ export interface EditorDataHost {
   /** Original drawings that the editor can parse with the same CAD/vector PDF reader as local files. */
   readonly drawingFiles?: {
     list(projectId: string, signal: AbortSignal): Promise<readonly { id: string; name: string }[]>
-    read(projectId: string, id: string): Promise<Blob>
+    read(projectId: string, id: string, signal?: AbortSignal): Promise<Blob>
+    /** Shared across the model's branches. Return only the committed asset id. */
+    uploadPdf?(projectId: string, file: File, signal: AbortSignal): Promise<string>
   }
   readonly underlays?: EditorUnderlaysPort
   readonly routeDefaults?: EditorRouteDefaultsPort

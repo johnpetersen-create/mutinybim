@@ -34,8 +34,8 @@ import { SPREAD_FOOTING_CALC_ID, spreadFooting, spreadFootingInputSchema } from 
  *   the column). The numbers still print for inspection; every check the
  *   missing value moves reads INCOMPLETE.
  * - `PRELIMINARY`: every input is established but a load is known to be
- *   incomplete (the gravity load path's dead load leaves out the deck and
- *   superimposed dead). Passing checks read PRELIM, never OK.
+ *   incomplete (the gravity load path omits unstated dead loads
+ *   and foundation weights). Passing checks read PRELIM, never OK.
  * - `CHECKED`: established inputs and complete loads. Checks read OK or NG.
  *
  * The status changes only the words on the sheet, never a number the calc
@@ -170,7 +170,7 @@ export function spreadFootingSheetSpec(model: ModelState, request: { readonly su
     typed("width_y", "Footing size, y", "ft", i.width_y_ft, `${found.label} plan size (model)`),
     typed("thickness", "Footing thickness", "in", i.thickness_in, found.thicknessBasis),
     typed("column", "Column size", "in", Math.max(i.column_x_in, i.column_y_in), `${found.column.label} (model)${plate && plateX !== undefined && plateY !== undefined ? `, steel on a ${fmt(plateX, 0)} x ${fmt(plateY, 0)} in. base plate (${plate.kind === "missing" ? "NOT ESTABLISHED: column + 4 in. stand-in" : plate.basis})` : ""}`),
-    typed("dead", "Service dead load", "kip", i.dead_kip, "gravity load path: member self-weight + fixed equipment (no deck or superimposed dead)"),
+    typed("dead", "Service dead load", "kip", i.dead_kip, "gravity load path: members, fixed equipment, stated deck weight and superimposed dead load"),
     typed("live", "Service live load", "kip", i.live_kip, "gravity load path: live, unreduced"),
     typed("pu", "Factored load Pu", "kip", round(r.pu / 1000, 2), `max(1.4D, 1.2D + 1.6L): ${r.puBasis}`),
     typed("allowable", "Allowable soil pressure", "psf", i.allowable_bearing_psf, "sheet option (geotechnical report)"),

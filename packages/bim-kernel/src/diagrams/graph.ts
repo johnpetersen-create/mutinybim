@@ -16,6 +16,8 @@ export interface DiagramEdge {
   /** The served-from link (feeder, branch circuit) or the pipe run it stands for; null for a placeholder. */
   readonly linkId: ElementId | null;
   readonly device: OneLineDevice;
+  /** Physical direction along a tree edge when known. The root can receive as well as deliver. */
+  readonly flowDirection?: "toward_parent" | "away_from_parent";
   /** "225A/3P". */
   readonly deviceLabel?: string;
   /** "(2) SETS 4#500 KCMIL AL, 1#3/0 G". */

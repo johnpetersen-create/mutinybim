@@ -200,7 +200,7 @@ export function riserBranchFitTarget(
   riserWidthAxis: { readonly x: number; readonly y: number },
 ): { readonly trunk: RunSize; readonly face: "top" } | null {
   if (hostSize.shape !== "rect" && hostSize.shape !== "oval") return null;
-  if (Math.abs(hostSize.width - hostSize.height) <= 0.5) return null;
+  // Even on a square riser the branch height runs along the riser. Its width spans the face.
   const leavesNarrowFace = Math.abs(branchDir.x * riserWidthAxis.x + branchDir.y * riserWidthAxis.y) > 0.5;
   const faceSpan = leavesNarrowFace ? hostSize.height : hostSize.width;
   return {
@@ -223,13 +223,18 @@ export function branchFitMessage(
   if (offsetMm !== 0 && (face === "top" || face === "bottom") && branchFitsTrunk(branch, trunk, face, mayEqual).ok) {
     return `a ${sizeLabel(branch)} branch extends beyond the ${face} face of ${possessive} ${sizeLabel(trunk)} trunk at that offset`;
   }
-  if (fit.axis === "height") {
-    if (sizeWidth(branch) >= sizeWidth(trunk) - 0.5 && !mayEqual) {
-      return `a ${sizeLabel(branch)} branch is taller than and as wide as ${possessive} ${sizeLabel(trunk)} trunk`;
+  const widthDifference = sizeWidth(branch) - sizeWidth(trunk);
+  const wider = widthDifference > 0.5;
+  // A round side branch can fail the width limit even when it fits vertically.
+  if (fit.axis === "height" && sizeHeight(branch) > fit.trunkSpanMm + 0.5) {
+    if (branch.shape !== "rect" && branch.shape !== "oval" && !mayEqual && widthDifference >= -0.5) {
+      const comparison = wider ? "taller and wider than" : "taller than and as wide as";
+      return `a ${sizeLabel(branch)} branch is ${comparison} ${possessive} ${sizeLabel(trunk)} trunk`;
     }
     return `a ${sizeLabel(branch)} branch is taller than the side of ${possessive} ${sizeLabel(trunk)} trunk`;
   }
-  return `a ${sizeLabel(branch)} branch is ${mayEqual ? "larger than" : "as wide as"} ${possessive} ${sizeLabel(trunk)} trunk`;
+  const comparison = mayEqual ? "larger than" : wider ? "wider than" : "as wide as";
+  return `a ${sizeLabel(branch)} branch is ${comparison} ${possessive} ${sizeLabel(trunk)} trunk`;
 }
 
 function inches(mm: number): string {

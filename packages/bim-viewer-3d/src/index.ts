@@ -21,6 +21,7 @@ export * from "./wheel-zoom";
 export * from "./live-plan-graphics";
 export * from "./mesh-batches";
 export * from "./scalar-heatmap";
+export type { ElementTint } from "./element-tints";
 export * from "./scene-lighting";
 export * from "./vector-underlays";
 export * from "./device-profile";

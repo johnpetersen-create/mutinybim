@@ -19,6 +19,7 @@ import { peersReadStoredFeature } from "../schema-version/registry";
 import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
 import { ANNOTATION_LINKED_ANCHORS_FEATURE } from "../reference-geometry/linked-anchors";
 import { GRAPHIC_STYLES_FEATURE, TAGS_MASK_LEADER_FEATURE } from "../organization/model";
+import { DRAFTING_GRAPHICS_PROFILE_FEATURE, graphicsProfileById, graphicsProfiles, newViewGraphicsProfile } from "../drawing/graphics-profile";
 import { DIMENSION_FIXED_UNITS_FEATURE, DIMENSION_TEXT_FEATURE, LEADER_ROUTING_FEATURE, NOTE_LEADER_REFS_FEATURE, PLACEMENT_ANCHORS_FEATURE } from "../contract-features";
 import { DIAGRAM_FAULT_CURRENT_FEATURE, DIAGRAM_FILTERS_FEATURE, DIAGRAM_LINK_LOADS_FEATURE, DIAGRAM_PIPING_HINTS_FEATURE, DIAGRAM_SCHEMATIC_HINTS_FEATURE } from "../diagrams/definition";
 import { newViewGraphicsHints, viewGraphicsHintsRefusal, viewGraphicsRowByKey, type ViewGraphicsHints } from "../layout/view-graphics-point";
@@ -61,6 +62,7 @@ import {
   VIEW_GRID_HEADS_FEATURE,
   VIEW_MARKER_LEVEL_FEATURE,
   VIEW_HIDDEN_ELEMENTS_FEATURE,
+  VIEW_HALFTONE_ELEMENTS_FEATURE,
   VIEW_PROFILE_FEATURE,
   PROFILE_BAND_ELEVATION_FEATURE,
   VIEW_PLACEMENTS_FEATURE,
@@ -168,6 +170,8 @@ export { VIEW_NAME_MAX_CHARS };
 export const SHEET_NAME_MAX_CHARS = 200;
 export const SHEET_NUMBER_MAX_CHARS = 40;
 const name = z.string().trim().min(1).max(VIEW_NAME_MAX_CHARS);
+const graphicsProfileIdSchema = z.string().min(1).max(80);
+const GRAPHICS_PROFILE_UNREAD = "Graphics profiles can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.";
 const scale = z.number().positive().max(100000);
 
 const sectionSchema = z.object({
@@ -458,8 +462,11 @@ const viewPropsPatchObject = z
     discipline: disciplineSchema.nullable(),
     hiddenCategories: z.array(z.enum(VIEW_CATEGORIES)).max(VIEW_CATEGORIES.length),
     hiddenElementIds: viewVisibilityFields.hiddenElementIds,
+    /** Elements drawn halftone in this view only; [] clears the list. */
+    halftoneElementIds: viewVisibilityFields.halftoneElementIds,
     /** null: forget where a placed detail came from. */
     detailSource: detailSourceSchema.nullable(),
+    showClearanceOutlines: z.boolean(),
     showClearanceLabels: z.boolean(),
     hideDeviceMarks: z.boolean(),
     /** Grid head jogging and hand-placed heads; `null` returns to automatic jogging. Offsets are paper mm from the grid line. */
@@ -493,6 +500,8 @@ const viewPropsPatchObject = z
     embeddedBeyond: z.boolean(),
     /** A graphic style set (organization id) this view opts into; null clears it. Needs peers reading `drafting:graphic_styles`. */
     graphicStyleSetId: id.nullable(),
+    /** A graphics profile a detail view draws with; null clears it. Needs peers reading `drafting:graphics_profile`. */
+    graphicsProfile: graphicsProfileIdSchema.nullable(),
     section: sectionSchema,
     profile: profileViewSpecSchema,
     chart: chartDefinitionSchema,
@@ -612,6 +621,11 @@ export function documentRestoreRefusal(restored: BimElement, current: BimElement
   }
   if ((restored.kind !== "view" && restored.kind !== "view_template") || restored.deleted) return null;
   const existing = current?.kind === restored.kind && !current.deleted ? current.props : undefined;
+  const greyed = (restored.props as ViewProps | undefined)?.halftoneElementIds;
+  if (greyed?.length && !peersReadStoredFeature(VIEW_HALFTONE_ELEMENTS_FEATURE)) {
+    const previous = (existing as ViewProps | undefined)?.halftoneElementIds;
+    if (canonicalJson(greyed) !== canonicalJson(previous ?? [])) return HALFTONE_IDS_UNREAD;
+  }
   // The stored write also covers duplication and undo. An older peer may
   // keep measured cells in place but cannot receive a new or changed one.
   const bands = (restored.props as ViewProps | undefined)?.profile?.bands;
@@ -656,6 +670,7 @@ export function documentRestoreRefusal(restored: BimElement, current: BimElement
   if (restored.props?.cutFill !== undefined && restored.props.cutFill !== existing?.cutFill && !peersReadStoredFeature(VIEW_CUT_FILL_FEATURE)) return CUT_FILL_UNREAD;
   if (restored.props?.embeddedBeyond !== undefined && restored.props.embeddedBeyond !== existing?.embeddedBeyond && !peersReadStoredFeature(VIEW_EMBEDDED_BEYOND_FEATURE)) return EMBEDDED_BEYOND_UNREAD;
   if (restored.props?.surfaceColors !== undefined && restored.props.surfaceColors !== existing?.surfaceColors && !peersReadStoredFeature(VIEW_SURFACE_COLORS_FEATURE)) return SURFACE_COLORS_UNREAD;
+  if (restored.props?.graphicsProfile !== undefined && !peersReadStoredFeature(DRAFTING_GRAPHICS_PROFILE_FEATURE) && existing?.graphicsProfile !== restored.props.graphicsProfile) return GRAPHICS_PROFILE_UNREAD;
   if (restored.kind === "view" && restored.viewType === "chart" && !peersReadStoredFeature(VIEW_CHART_FEATURE)) {
     const previous = current?.kind === "view" && !current.deleted ? current.props?.chart : undefined;
     if (!previous || canonicalJson(previous) !== canonicalJson(restored.props?.chart)) return CHARTS_UNREAD;
@@ -727,7 +742,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     viewType: z.enum(["floor_plan", "ceiling_plan", "section", "elevation", "three_d", "schedule", "detail", "profile", "chart"]),
     cropMin: vec2,
     cropMax: vec2,
-    props: viewPropsPatchObject.extend({ level: z.string().min(1).max(40), markerLevelId: id, detailSource: detailSourceSchema, discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), viewTemplateId: id.transform(asElementId), graphicStyleSetId: id, cropPolygon: z.array(vec2).min(3).max(200).readonly(), linkedElementIds: z.array(id.transform(asElementId)).max(500).readonly(), linkedSystemIds: z.array(id.transform(asElementId)).max(200).readonly(), lastReviewedRevision: z.number().int().min(0), atmosphere: viewAtmosphereSchema, flythrough: flythroughSchema, siteImagery: siteImagerySchema, gridHeads: gridHeadsSchema, ...view3dPropsShape }).partial().optional(),
+    props: viewPropsPatchObject.extend({ level: z.string().min(1).max(40), markerLevelId: id, detailSource: detailSourceSchema, discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), viewTemplateId: id.transform(asElementId), graphicStyleSetId: id, graphicsProfile: graphicsProfileIdSchema, cropPolygon: z.array(vec2).min(3).max(200).readonly(), linkedElementIds: z.array(id.transform(asElementId)).max(500).readonly(), linkedSystemIds: z.array(id.transform(asElementId)).max(200).readonly(), lastReviewedRevision: z.number().int().min(0), atmosphere: viewAtmosphereSchema, flythrough: flythroughSchema, siteImagery: siteImagerySchema, gridHeads: gridHeadsSchema, ...view3dPropsShape }).partial().optional(),
   }),
   z.object({
     ...base,
@@ -736,7 +751,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     description: z.string().max(400).optional(),
     viewTypes: z.array(z.enum(["floor_plan", "ceiling_plan", "section", "elevation", "three_d", "detail", "schedule", "profile", "chart"])).max(9).optional(),
     locks: z.array(z.enum(VIEW_TEMPLATE_LOCK_KEYS)).max(VIEW_TEMPLATE_LOCK_KEYS.length),
-    props: viewPropsPatchObject.extend({ level: z.string().min(1).max(40), markerLevelId: id, detailSource: detailSourceSchema, discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), graphicStyleSetId: id, atmosphere: viewAtmosphereSchema, siteImagery: siteImagerySchema, gridHeads: gridHeadsSchema }).partial(),
+    props: viewPropsPatchObject.extend({ level: z.string().min(1).max(40), markerLevelId: id, detailSource: detailSourceSchema, discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), graphicStyleSetId: id, graphicsProfile: graphicsProfileIdSchema, atmosphere: viewAtmosphereSchema, siteImagery: siteImagerySchema, gridHeads: gridHeadsSchema }).partial(),
     sourceLibraryId: z.string().min(1).max(200).optional(),
   }),
   z.object({
@@ -1330,7 +1345,7 @@ function replacedScheduleKinds(current: ViewProps | undefined, patch: z.infer<ty
 
 /** Patch fields replace; `discipline: null` clears the discipline (everything prints in ink). `diagramHints` merges into `diagram.hints`. */
 function mergeProps(current: ViewProps | undefined, patch: z.infer<typeof viewPropsPatch>): ViewProps {
-  const { level, markerLevelId, gridHeads, discipline, workingAngleDeg, viewBottomMm, viewTopMm, viewTopRef, viewTemplateId, browserGroup, sortOrder, graphicStyleSetId, categoryOverrides, cropPolygon, hiddenElementIds, detailSource, linkedElementIds, linkedSystemIds, lastReviewedRevision, atmosphere, flythrough, walkGame, diagramHints, hiddenDrafting, hideDrafting, siteImagery, ...rest } = patch;
+  const { level, markerLevelId, gridHeads, discipline, workingAngleDeg, viewBottomMm, viewTopMm, viewTopRef, viewTemplateId, browserGroup, sortOrder, graphicStyleSetId, graphicsProfile, categoryOverrides, cropPolygon, hiddenElementIds, halftoneElementIds, detailSource, linkedElementIds, linkedSystemIds, lastReviewedRevision, atmosphere, flythrough, walkGame, diagramHints, hiddenDrafting, hideDrafting, siteImagery, ...rest } = patch;
   let merged: ViewProps = { ...current, ...rest };
   if (level !== undefined) {
     const { level: _old, ...without } = merged;
@@ -1424,6 +1439,11 @@ function mergeProps(current: ViewProps | undefined, patch: z.infer<typeof viewPr
     const deduped = [...new Set(hiddenElementIds)];
     merged = deduped.length === 0 ? withoutHidden : { ...withoutHidden, hiddenElementIds: deduped };
   }
+  if (halftoneElementIds !== undefined) {
+    const { halftoneElementIds: _oldHalftone, ...withoutHalftone } = merged;
+    const deduped = [...new Set(halftoneElementIds)];
+    merged = deduped.length === 0 ? withoutHalftone : { ...withoutHalftone, halftoneElementIds: deduped };
+  }
   if (linkedElementIds !== undefined) {
     const { linkedElementIds: _oldLinked, ...withoutLinked } = merged;
     if (linkedElementIds === null) {
@@ -1459,7 +1479,7 @@ function mergeProps(current: ViewProps | undefined, patch: z.infer<typeof viewPr
     const { [key]: _replaced, ...without } = merged;
     merged = without;
   }
-  for (const [key, value] of [["viewBottomMm", viewBottomMm], ["viewTopMm", viewTopMm], ["viewTopRef", viewTopRef], ["viewTemplateId", viewTemplateId], ["browserGroup", browserGroup], ["sortOrder", sortOrder], ["graphicStyleSetId", graphicStyleSetId]] as const) {
+  for (const [key, value] of [["viewBottomMm", viewBottomMm], ["viewTopMm", viewTopMm], ["viewTopRef", viewTopRef], ["viewTemplateId", viewTemplateId], ["browserGroup", browserGroup], ["sortOrder", sortOrder], ["graphicStyleSetId", graphicStyleSetId], ["graphicsProfile", graphicsProfile]] as const) {
     if (value === undefined) continue;
     const { [key]: _old, ...without } = merged;
     merged = value === null ? without : { ...without, [key]: key === "viewTemplateId" ? asElementId(String(value)) : value };
@@ -1633,6 +1653,22 @@ function checkFillFromStyle(item: { readonly fill?: DrawingItem["fill"]; readonl
   if (!peerReads(GRAPHIC_STYLES_FEATURE)) fail(GRAPHIC_STYLES_OLD_PEER, [itemId]);
 }
 
+/**
+ * A view's or template's graphics profile, on write: only a change is checked. `viewType` is absent for a template,
+ * which may hold one for the detail views it applies to.
+ */
+function checkGraphicsProfileChange(before: string | undefined, after: string | null | undefined, viewType: ViewElement["viewType"] | undefined, ownerId: string): void {
+  const next = after ?? undefined;
+  if (before === next) return;
+  if (!peerReads(DRAFTING_GRAPHICS_PROFILE_FEATURE)) fail(GRAPHICS_PROFILE_UNREAD, [ownerId]);
+  if (next === undefined) return;
+  if (viewType !== undefined && viewType !== "detail") fail("Graphics profiles apply to detail views only for now.", [ownerId], "invalid_value");
+  if (!graphicsProfileById(next)) {
+    const known = graphicsProfiles().map((p) => p.id);
+    fail(known.length > 0 ? `There is no graphics profile "${next}". Profiles: ${known.join(", ")}.` : "No add-on in use provides a graphics profile.", [ownerId], "element_not_found");
+  }
+}
+
 /** Copying a styled view or item writes a new reference, so it needs the same peers a first write does. */
 function checkStyledCopy(styled: boolean, newId: string): void {
   if (styled && !peerReads(GRAPHIC_STYLES_FEATURE)) fail(GRAPHIC_STYLES_OLD_PEER, [newId]);
@@ -1688,6 +1724,7 @@ function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId:
   if (props.detailSource !== undefined && viewType !== "detail") fail("Only a detail view can record a library detail source.", [viewId]);
   if (props.detailSource !== undefined && !peerReads(DETAIL_SOURCE_FEATURE)) fail("Where a placed detail came from can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
   if (props.hiddenElementIds && props.hiddenElementIds.length > 0 && !peerReads(VIEW_HIDDEN_ELEMENTS_FEATURE)) fail("Hiding individual elements in a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
+  if (props.halftoneElementIds && props.halftoneElementIds.length > 0 && !peerReads(VIEW_HALFTONE_ELEMENTS_FEATURE)) fail(HALFTONE_IDS_UNREAD, [viewId]);
   if (hidesLinkedElements(props.references) && !peerReads(VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE)) fail(LINKED_HIDDEN_ELEMENTS_UNREAD, [viewId]);
   if ((props.viewTopRef !== undefined || props.browserGroup !== undefined || props.sortOrder !== undefined) && !peerReads(VIEW_RANGE_AND_BROWSER_FEATURE)) {
     fail("Level-relative view range and browser view organization can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
@@ -2369,6 +2406,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         checkFlythroughPatch("template", command.props.flythrough, command.viewTemplateId);
         checkCategoryOverridesPatch(command.props, command.viewTemplateId);
         checkGraphicStyleSetChange(model, undefined, command.props.graphicStyleSetId, command.viewTemplateId);
+        checkGraphicsProfileChange(undefined, command.props.graphicsProfile, undefined, command.viewTemplateId);
         refuseUngatedCallouts(command.viewTemplateId, command.props.hiddenDraftingCategories);
         refuseUngatedCallouts(command.viewTemplateId, command.props.hideDrafting);
         for (const vt of command.viewTypes?.length ? command.viewTypes : (["floor_plan"] as const)) {
@@ -2400,6 +2438,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
           checkFlythroughPatch("template", command.props.flythrough, tpl.id);
           checkCategoryOverridesPatch(command.props, tpl.id);
           checkGraphicStyleSetChange(model, tpl.props?.graphicStyleSetId, command.props.graphicStyleSetId === undefined ? tpl.props?.graphicStyleSetId : command.props.graphicStyleSetId, tpl.id);
+          checkGraphicsProfileChange(tpl.props?.graphicsProfile, command.props.graphicsProfile === undefined ? tpl.props?.graphicsProfile : command.props.graphicsProfile, undefined, tpl.id);
           refuseUngatedCallouts(tpl.id, command.props.hiddenDraftingCategories);
           refuseUngatedCallouts(tpl.id, command.props.hideDrafting);
           const vts = command.viewTypes === null ? (["floor_plan"] as const) : (command.viewTypes ?? tpl.viewTypes ?? (["floor_plan"] as const));
@@ -2453,6 +2492,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
           const liveV = live(reader, v.id, "view", "The view");
           const nextProps = bakeResolvedTemplateProps(model.elements, liveV);
           checkGraphicStyleSetChange(model, liveV.props?.graphicStyleSetId, nextProps.graphicStyleSetId, liveV.id);
+          if (liveV.props?.graphicsProfile !== nextProps.graphicsProfile && !peerReads(DRAFTING_GRAPHICS_PROFILE_FEATURE)) fail(GRAPHICS_PROFILE_UNREAD, [liveV.id]);
           const level = nextProps.level ?? liveV.partition?.level;
           const partition = documentPartition(level === PROJECT_DOCUMENT_LEVEL ? undefined : level, nextProps.discipline);
           write({ ...liveV, props: nextProps, partition });
@@ -2479,10 +2519,16 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
           }
         }
         const given = withCanonicalLevel(model, defaultViewProps(command.viewType, command.props));
-        const props: ViewProps = { ...given, ...newViewGraphicsHints(command.viewType, resolveViewProps(model.elements, { props: given }).props) };
+        const resolved = resolveViewProps(model.elements, { props: given }).props;
+        // Stored at creation, like the other new-view settings, so an existing view never changes how it prints.
+        const profile = command.props?.graphicsProfile === null || !peerReads(DRAFTING_GRAPHICS_PROFILE_FEATURE)
+          ? undefined
+          : newViewGraphicsProfile(command.viewType, resolved);
+        const props: ViewProps = { ...given, ...newViewGraphicsHints(command.viewType, resolved), ...(profile ? { graphicsProfile: profile } : {}) };
         checkProps(command.viewType, props, command.viewId, unitSystemOf(model));
         checkGraphicStyleSetChange(model, undefined, props.graphicStyleSetId, command.viewId);
         refuseArcGridHeads(model, command.props);
+        checkGraphicsProfileChange(undefined, props.graphicsProfile, command.viewType, command.viewId);
         if (props.viewTemplateId) checkProps(command.viewType, bakeResolvedTemplateProps(model.elements, { viewType: command.viewType, props }), command.viewId, unitSystemOf(model));
         uniqueViewName(docs(), command.name, null);
         // No crop given: derive from cropPolygon when set, else a matching level plan's crop, else fit content.
@@ -2519,6 +2565,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         checkMarkerLevel(reader, view.viewType, { markerLevelId: view.props?.markerLevelId }, command.newViewId);
         checkFlythroughPatch(view.viewType, view.props?.flythrough, command.newViewId);
         checkStyledCopy(view.props?.graphicStyleSetId !== undefined || (docs().itemsByOwner.get(view.id) ?? []).some((it) => it.styleRef !== undefined), command.newViewId);
+        if (view.props?.graphicsProfile !== undefined && !peerReads(DRAFTING_GRAPHICS_PROFILE_FEATURE)) fail(GRAPHICS_PROFILE_UNREAD, [command.newViewId]);
         const copy: ViewElement = { ...view, ...NEW_META, id: asElementId(command.newViewId), name: newName, props: withoutWorking(view.props) };
         write(copy);
         const items = docs().itemsByOwner.get(view.id) ?? [];
@@ -2581,6 +2628,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         // Checks the resulting value, so one baked in from a detached template is gated like a typed one.
         checkGraphicStyleSetChange(model, view.props?.graphicStyleSetId, props.graphicStyleSetId, view.id);
         refuseArcGridHeads(model, command.props);
+        checkGraphicsProfileChange(view.props?.graphicsProfile, props.graphicsProfile, view.viewType, view.id);
         if (props.viewTemplateId) checkProps(view.viewType, bakeResolvedTemplateProps(model.elements, { viewType: view.viewType, props }), view.id, unitSystemOf(model));
         // A view that stays locked keeps its picture. Its scale is free: its annotation is paper-sized at any scale.
         if (view.props?.locked === true && props.locked === true) {
@@ -3400,3 +3448,5 @@ function documentIssue(base: ModelState, after: ModelState, touched: readonly El
 function refusal(message: string, ids: readonly ElementId[], code: "invalid_value" | "in_use" = "invalid_value"): ExecuteResult {
   return { ok: false, error: { code, message, elementIds: ids } };
 }
+
+const HALFTONE_IDS_UNREAD = "Greying individual elements in a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.";

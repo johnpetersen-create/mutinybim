@@ -91,6 +91,15 @@ describe("support anchor points", () => {
     expect(by).toMatchObject({ id: "by#1", beamId: null, at: { z: 3400 }, beamDistanceMm: 100, flags: ["near_beam"] });
   });
 
+  it("skips a deleted beam and drills into the live slab above it", () => {
+    const m = frame([hangerType, support("on", "clevis", { x: 3000, y: 5050 })]);
+    const bm = m.elements.bm;
+    if (bm?.kind !== "beam") throw new Error("Expected a beam");
+    const removed = { ...bm, deleted: true };
+    const current = supportAnchorPoints({ ...m, elements: { ...m.elements, bm: removed } });
+    expect(current.points).toMatchObject([{ beamId: null, at: { z: 3400 } }]);
+  });
+
   it("only uses structure standing when this support is installed", () => {
     const m = frame([hangerType, support("now", "clevis", { x: 3000, y: 5050 }),
       support("old", "clevis", { x: 3000, y: 5050 }, { phaseCreated: "phase-existing" })]);

@@ -128,7 +128,12 @@ export default function MeetPanel({ meet, room, link, invite, assistant, open, o
       <p role="status" data-testid="meet-passing" className="text-muted-foreground empty:hidden">{state.passing}</p>
       {state.notice && <p role="status" data-testid="meet-notice">{state.notice}</p>}
       {state.soundBlocked && <Button size="sm" className="h-7 text-xs" onClick={blurred(() => room.listen())}>Click to hear everyone</Button>}
-      {state.failed.length > 0 && <Button size="sm" variant="outline" className="h-7 text-xs" onClick={blurred(() => room.retry())}>Retry voice</Button>}
+      {state.voiceHint && <p role="status">{state.voiceHint}</p>}
+      {state.failed.length > 0 && (
+        <Button size="sm" variant="outline" className="h-10 text-xs" disabled={state.retrying} onClick={blurred(() => void room.retry())}>
+          {state.retrying ? 'Checking voice…' : 'Retry voice'}
+        </Button>
+      )}
       {state.direct && !state.noVoice && <p role="status" data-testid="meet-direct">Voice connects people directly, so they can see each other&apos;s internet address.</p>}
       {state.noVoice && <p role="status" data-testid="meet-no-voice">{state.noVoice}</p>}
       <div className="flex flex-wrap gap-1">

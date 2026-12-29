@@ -60,15 +60,23 @@ export function rationalRunoff(c: number, intensity: Quantity<"rainfall_intensit
   return fromCanonical("flow_liquid", c * intensity * area);
 }
 
-/** Area-weighted C of several surfaces: ΣCᵢAᵢ / ΣAᵢ. Null when the total area is zero. */
+/** Area-weighted C of non-negative finite surface areas: ΣCᵢAᵢ / ΣAᵢ. Null when the total area is zero. */
 export function compositeCoefficient(parts: readonly { readonly c: number; readonly area: Quantity<"area"> }[]): number | null {
   let ca = 0;
   let a = 0;
   for (const p of parts) {
-    const problem = runoffCoefficientProblem(p.c);
+    const c = p.c;
+    const problem = runoffCoefficientProblem(c);
     if (problem) throw new RangeError(`[civil/runoff] ${problem}`);
-    ca += p.c * p.area;
-    a += p.area;
+    const area = p.area;
+    if (!Number.isFinite(area) || area < 0) {
+      throw new RangeError("[civil/runoff] component area must be a non-negative finite number");
+    }
+    ca += c * area;
+    a += area;
+  }
+  if (!Number.isFinite(a) || !Number.isFinite(ca)) {
+    throw new RangeError("[civil/runoff] composite area totals must be finite");
   }
   return a > 0 ? ca / a : null;
 }

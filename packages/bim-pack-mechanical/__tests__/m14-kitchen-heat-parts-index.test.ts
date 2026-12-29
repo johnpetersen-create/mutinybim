@@ -183,3 +183,49 @@ describe("m14 kitchen heat reads the parts a space holds", () => {
     expect(draftHeatGainCell("Fryer, gas, hooded", {})).toBeNull();
   });
 });
+
+it("uses a single named heat column once in a real room, placed part and pasted appliance", () => {
+  const { elements } = kitchen().head;
+  const sources = { firm: [{ ...FIRM, columns: [{ key: "mark", label: "Mark" }, ...FIRM.columns.slice(0, 3)], rows: [["FR-1", "Fryer", "hooded", 14500]] }] };
+  expect(spaceHeatGainNeed(elements, K104, sources)?.line).toBe("Kitchen heat 14,500 Btu/h (firm table)");
+  expect(draftHeatGainCell("Fryer, under a hood", sources)?.text).toBe("14,500 Btu/h");
+  expect(partHeatGainCell(elements, asElementId("fr-1"), sources)?.text).toBe("14,500 Btu/h (14,500 sensible, 0 latent)");
+  const latentOnly = { firm: [{ ...FIRM, columns: FIRM.columns.filter(c => c.key !== "sensible_btuh"), rows: [["Fryer", "yes", 2100]] }] };
+  expect(partHeatGainCell(elements, asElementId("fr-1"), latentOnly)?.text).toBe("No row in the table");
+  expect(draftHeatGainCell("Fryer, hooded", latentOnly)).toBeNull();
+});
+
+it("never supplies heat from another named quantity or a generic number in a keyed table", () => {
+  const { elements } = kitchen().head;
+  const qty = { key: "quantity", label: "Count" };
+  const table = (columns: LookupTable["columns"], row: LookupTable["rows"][number]) => ({ firm: [{ ...FIRM, columns, rows: [row] }] });
+  const missing = table([...FIRM.columns.slice(0, 2), qty, ...FIRM.columns.slice(3)], ["Fryer", "yes", 2, 2100]);
+  expect(partHeatGainCell(elements, asElementId("fr-1"), missing)?.text).toBe("No row in the table");
+  const need = spaceHeatGainNeed(elements, K104, missing);
+  expect(need?.line).toBe("Kitchen heat unavailable (no matching rows in the firm table)");
+  expect(need?.total).toBeUndefined();
+  expect(need?.missing).toEqual([expect.stringContaining("FR-1 (Fryer, hooded) has no row")]);
+  expect(need?.partIds).toEqual(["fr-1"]);
+  expect(draftHeatGainCell("Fryer, hooded", missing)).toBeNull();
+
+  const sensible = table([...FIRM.columns.slice(0, 3), qty], ["Fryer", "yes", 14500, 2]);
+  expect(partHeatGainCell(elements, asElementId("fr-1"), sensible)?.text).toBe("14,500 Btu/h (14,500 sensible, 0 latent)");
+  const legacy = table(FIRM.columns.map((c, i) => ({ ...c, key: "column_" + i })), ["Fryer", "yes", 14500, 2100]);
+  expect(partHeatGainCell(elements, asElementId("fr-1"), legacy)?.text).toBe("16,600 Btu/h (14,500 sensible, 2,100 latent)");
+  expect(spaceHeatGainNeed(elements, K104, legacy)?.line).toBe("Kitchen heat 16,600 Btu/h (firm table)");
+});
+
+it("preserves measured zero and labels a partial room total with the correct table scope", () => {
+  const m = kitchen();
+  const project = { ...FIRM, id: "prj", name: "Appliance heat", rows: [["Fryer", "yes", 0, 0]] };
+  const sources = { firm: [FIRM], project: [project] };
+  const none = spaceHeatGainNeed(m.head.elements, K104, sources);
+  expect(none?.line).toBe("Kitchen heat 0 Btu/h (project table)");
+  expect(none?.total).toBeDefined();
+  expect(none?.detail).toContain("project table 'Appliance heat'");
+  const griddle = { ...FRYER, typeName: "Griddle", typeValues: { ...FRYER.typeValues, [KITCHEN_APPLIANCE_PARAM]: "Griddle" } };
+  m.ok({ type: "place_part", partId: "gr-1", typeId: "t-griddle", partType: griddle, levelId: "L1", position: { x: 4000, y: 2000 }, mark: "GR-1" });
+  const partial = spaceHeatGainNeed(m.head.elements, K104, { firm: [FIRM] });
+  expect(partial?.line).toBe("Kitchen heat subtotal 16,600 Btu/h (firm table)");
+  expect(partial?.missing).toEqual([expect.stringContaining("GR-1")]);
+});

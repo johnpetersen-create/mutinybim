@@ -15,6 +15,7 @@ export * from "./builtin/people";
 export * from "./builtin/round-damper";
 export * from "./builtin/fp-device";
 export * from "./space-uses";
+export * from "./office-receptacles";
 export { SEMVER_PATTERN, SPDX_EXPRESSION_PATTERN } from "./item-base";
 export * from "./items/part-type";
 export * from "./items/figure-list";

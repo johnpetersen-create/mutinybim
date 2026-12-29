@@ -21,11 +21,11 @@ const CELL_HEIGHT = 128;
 const LIST = TOP + 2 * (CELL_HEIGHT + GAP) + 2;
 const NOTES = LIST + 118;
 
-function drawBlank(p: Drawing, blank: DuctBlank, x: number, y: number, w: number, units: UnitSystem): void {
+function drawBlank(p: Drawing, blank: DuctBlank, x: number, y: number, w: number, units: UnitSystem, cellHeight: number): void {
   const { min, max } = flatPatternBounds(blank.pattern);
   const wide = max.x - min.x;
   const tall = max.y - min.y;
-  const h = CELL_HEIGHT - 26;
+  const h = cellHeight - 26;
   const k = Math.min((w - 8) / wide, h / tall);
   const left = x + (w - wide * k) / 2;
   const foot = y + 10 + (h + tall * k) / 2;
@@ -35,7 +35,9 @@ function drawBlank(p: Drawing, blank: DuctBlank, x: number, y: number, w: number
   p.poly([...blank.pattern.outline, ...(first ? [first] : [])].map(at), "heavy");
   for (const [a, b] of blank.pattern.slits) p.line(...at(a), ...at(b), "heavy");
   for (const [a, b] of blank.pattern.bends) p.line(...at(a), ...at(b), "thin", true);
-  p.text(x + w / 2, y + CELL_HEIGHT - 9, `${lengthText(wide, units)} × ${lengthText(tall, units)}`, 3.6, "center", w);
+  const dimension = blank.neutralDiameterMm === undefined ? lengthText : stockSizeText;
+  const neutral = blank.neutralDiameterMm === undefined ? "" : `    Neutral diameter ${dimension(blank.neutralDiameterMm, units)}`;
+  p.text(x + w / 2, y + cellHeight - 9, `${dimension(wide, units)} × ${dimension(tall, units)}${neutral}`, 3.6, "center", w);
 }
 
 function drawList(p: Drawing, made: DuctBlanks, name: string, page: number, pages: number, units: UnitSystem): void {
@@ -48,16 +50,24 @@ function drawList(p: Drawing, made: DuctBlanks, name: string, page: number, page
   p.text(0, 12, `DUCT CUT LIST    /    ${name}`, 7, "left", 560, true);
   p.text(WIDTH, 12, pages > 1 ? `PAGE ${page} OF ${pages}` : "", 4.1, "right", 200, true);
   p.line(0, 24, WIDTH, 24, "heavy");
-  p.text(0, 32, `Sheet: ${spec.sheet.gauge}, ${small(spec.sheet.thicknessMm)} thick.   Joint length: ${lengthText(spec.jointLengthMm, units)}.   Seam: ${spec.seam.name}, pocket ${small(spec.seam.pocketMm)}, flange ${small(spec.seam.flangeMm)}.`, 3.8, "left", WIDTH);
+  p.text(0, 32, `Sheet: ${spec.sheet.gauge}, ${small(spec.sheet.thicknessMm)} thick.   Joint length: ${spec.round ? small(spec.jointLengthMm) : lengthText(spec.jointLengthMm, units)}.   Seam: ${spec.seam.name}, pocket ${small(spec.seam.pocketMm)}, flange ${small(spec.seam.flangeMm)}.`, 3.8, "left", WIDTH);
   p.text(0, 40, `Connector: ${spec.connector.name}, ${small(spec.connector.allowanceMm)} past each end, corner notch ${small(spec.connector.cornerNotchMm)}.   Solid lines are cut. Dashed lines are bent. Each blank is drawn to fit its box.`, 3.8, "left", WIDTH);
   p.line(0, 47, WIDTH, 47, "medium");
 
   const shown = made.blanks.slice((page - 1) * PER_PAGE, page * PER_PAGE);
-  const w = (WIDTH - GAP * (COLUMNS - 1)) / COLUMNS;
-  for (const [i, blank] of shown.entries()) drawBlank(p, blank, (i % COLUMNS) * (w + GAP), TOP + Math.floor(i / COLUMNS) * (CELL_HEIGHT + GAP), w, units);
+  // A pair of rolled blanks can use the full drawing area to show the closely spaced seam lines.
+  const pair = shown.length <= 2 && shown.every(b => b.neutralDiameterMm !== undefined);
+  const columns = pair ? 2 : COLUMNS;
+  const w = (WIDTH - GAP * (columns - 1)) / columns;
+  const height = pair ? 2 * CELL_HEIGHT + GAP : CELL_HEIGHT;
+  for (const [i, blank] of shown.entries()) drawBlank(p, blank, (i % columns) * (w + GAP), TOP + Math.floor(i / columns) * (height + GAP), w, units, height);
 
   p.table(0, LIST, [80, 40, 160, 110, 80, 80, 110, 55, 55], ["Mark", "Qty", "Piece", "Duct size", "Length", "Gauge", "Blank", "Area each", "Weight each"],
-    shown.map((b) => [b.mark, String(b.qty), b.piece, b.size, lengthText(b.lengthMm, units), b.gauge, `${lengthText(b.blankWidthMm, units)} × ${lengthText(b.blankLengthMm, units)}`, area(b.areaM2), weight(b.weightKg)]), 11, 3.4);
+    shown.map((b) => {
+      const dimension = b.neutralDiameterMm === undefined ? lengthText : stockSizeText;
+      return [b.mark, String(b.qty), b.piece, b.size, dimension(b.lengthMm, units), b.gauge,
+        `${dimension(b.blankWidthMm, units)} × ${dimension(b.blankLengthMm, units)}`, area(b.areaM2), weight(b.weightKg)];
+    }), 11, 3.4);
   p.text(0, LIST + 11 * (shown.length + 1) + 7, `Whole list: ${totals.blanks} blanks, ${area(totals.areaM2)} of sheet, ${weight(totals.weightKg)}.`, 3.8, "left", WIDTH, true);
 
   p.heading(0, NOTES, 470, "NO BLANK");

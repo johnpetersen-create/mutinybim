@@ -56,6 +56,8 @@ import {
   GraphicStylePrintError,
   annotationReferencePrintRefusal,
   graphicStylePrintRefusal,
+  graphicsProfilePrintRefusal,
+  GraphicsProfilePrintError,
 } from "@permitzip/bim-kernel";
 import { drawTextBlocks } from "./text/pdf-text";
 import { planFaces } from "./text/plan-faces";
@@ -128,7 +130,7 @@ export function fetchSceneFonts(fetchImpl: typeof fetch = fetch): SceneFontSourc
 export interface PdfPrintOptions {
   /** Where a firm title block's fonts come from. Absent: fetched from the paths the title block names. */
   readonly sceneFonts?: SceneFontSource;
-  /** Reads a picture the model points at by URI (a plan's site aerial at an https URL). Absent: `fetch`. `data:` URIs never fetch. */
+  /** Optional host-approved loader for linked pictures. Validate destinations and redirects here. Inline data needs no loader. */
   readonly fetchImage?: (uri: string) => Promise<Uint8Array>;
   /** Every colour printed black, as a black-only plotter prints it. */
   readonly monochrome?: boolean;
@@ -200,6 +202,8 @@ export async function renderSheetPdfWith(drawn: SheetScene, meta: Omit<PdfMetada
   if (styleRefusal) throw new GraphicStylePrintError(styleRefusal);
   const referenceRefusal = annotationReferencePrintRefusal(scene.annotationRefProblems);
   if (referenceRefusal) throw new AnnotationReferencePrintError(referenceRefusal);
+  const profileRefusal = graphicsProfilePrintRefusal(scene.graphicsProfileProblems);
+  if (profileRefusal) throw new GraphicsProfilePrintError(profileRefusal);
   const doc = await PDFDocument.create();
   doc.setTitle(meta.title);
   doc.setSubject(meta.subject ?? `Model revision ${meta.modelRevision}`);
@@ -649,10 +653,9 @@ async function uriPictureBytes(uri: string, fetchImage: ((uri: string) => Promis
   const inline = dataUriBytes(uri);
   if (inline) return inline;
   if (!/^(?:https:\/\/|\/(?!\/))/.test(uri)) throw new Error("only https://, /-relative and data: pictures print");
-  if (fetchImage) return fetchImage(uri);
-  const res = await fetch(uri);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return new Uint8Array(await res.arrayBuffer());
+  // A model may name any address. Only the host can decide which images it can safely read.
+  if (!fetchImage) throw new Error("linked images are disabled here. Embed the picture to print it");
+  return fetchImage(uri);
 }
 
 /**

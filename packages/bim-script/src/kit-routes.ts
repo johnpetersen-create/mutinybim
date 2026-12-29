@@ -1,7 +1,9 @@
 import { tracePath, type PathTrace } from "./kit-trace-path";
+import { setSystemProduct } from "./kit-bill-of-materials";
 export type { PathTrace, PathPiece } from "./kit-trace-path";
 export type { AnchorFlag, AnchorPoint, AnchorPointSet, UnhostedAnchor } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { refuseExtraUnit } from "./length-option";
 import {
   asElementId,
   catalogKey,
@@ -90,7 +92,7 @@ export interface RouteSpec {
   readonly level: string;
   readonly domain: RouteRun["domain"];
   readonly size: RunSize;
-  /** The run's system; created with this kind and name when the model doesn't have it. */
+  /** The run's system; created with this kind and name when absent. New pipe systems may opt into planHeadings: "any"; fitting turns stay unchanged. */
   readonly system: RouteRun["system"];
   /** Explicit outside wrap or inside liner. Pass null to model bare duct/pipe with no system-default insulation. */
   readonly insulation?: RouteRun["insulation"] | null;
@@ -237,6 +239,7 @@ export interface RouteHandle {
 
 function mm(m: Measure, what: string): number {
   if (m.kind !== "length") throw new Error(`${what} is a length; the value given is a ${m.kind}.`);
+  refuseExtraUnit(m, what);
   return Math.round(measureIn(m, "mm") * 1000) / 1000;
 }
 
@@ -251,6 +254,9 @@ function routeFittings(fittings: RouteFittingsSpec): RouteRun["fittings"] {
   return Object.fromEntries(Object.entries(fittings).map(([slot, choice]) => [slot, typeof choice === "string" ? { family: choice } : choice])) as RouteRun["fittings"];
 }
 
+/** A height that may be left out, read once. */
+const heightIn = (height: Measure | undefined, what: string) => (height ? { elevationMm: mm(height, what) } : {});
+
 function command(ctx: ScriptContext, spec: RouteSpec, overrides: Partial<RouteRun> = {}): RouteRun {
   return {
     type: "route_run",
@@ -260,8 +266,8 @@ function command(ctx: ScriptContext, spec: RouteSpec, overrides: Partial<RouteRu
     size: spec.size,
     system: spec.system,
     ...(spec.insulation !== undefined ? { insulation: spec.insulation } : {}),
-    points: spec.points.map((p, i) => ({ x: mm(p.x, `Point ${i + 1} x`), y: mm(p.y, `Point ${i + 1} y`), ...(p.height ? { elevationMm: mm(p.height, `Point ${i + 1} height`) } : {}), ...(p.fitting ? { fitting: typeof p.fitting === "string" ? { family: p.fitting } : p.fitting } : {}) })),
-    ...(spec.height ? { elevationMm: mm(spec.height, "Height") } : {}),
+    points: spec.points.map((p, i) => ({ x: mm(p.x, `Point ${i + 1} x`), y: mm(p.y, `Point ${i + 1} y`), ...heightIn(p.height, `Point ${i + 1} height`), ...(p.fitting ? { fitting: typeof p.fitting === "string" ? { family: p.fitting } : p.fitting } : {}) })),
+    ...heightIn(spec.height, "Height"),
     ...(spec.from ? { from: spec.from } : {}),
     ...(spec.to ? { to: spec.to } : {}),
     ...(spec.riseStyle ? { riseStyle: spec.riseStyle } : {}),
@@ -440,6 +446,7 @@ const ANCHOR_OPTIONS = knownOptionKeys<AnchorPointsOptions>({ levels: true, supp
 
 function zoneMm(m: Measure | undefined, name: string): number | undefined {
   if (m === undefined) return undefined;
+  refuseExtraUnit(m, `routes.anchorPoints ${name}`);
   const v = measureIn(m, "mm");
   if (!Number.isFinite(v) || v < 0) throw new ScriptRunError(`routes.anchorPoints ${name} is a length of zero or more, such as units.in(6).`);
   return v;
@@ -616,6 +623,12 @@ function serviceLink(ctx: ScriptContext, linkId: string) {
 }
 
 export const routes = {
+  /**
+   * Store the product a system's runs are bought as (busway, cable tray, duct, pipe): manufacturer, model,
+   * cut sheet and a lead time with its source. A field left out keeps what is stored; null clears it. The bill
+   * of materials by length (`schedule.billOfMaterials` with `runs`, `documents.runBillOfMaterialsSchedule`) reads it.
+   */
+  setSystemProduct,
   /** Divide pipe segments into prefab spools for review (split at branches and before maxLength). Writes nothing. */
   proposeSpools,
   /** Store spool numbers on their segments; refuses to move a segment out of another spool. */

@@ -9,9 +9,11 @@ import type { CalcSheetEvaluation, CalcSheetSpec, CalcTableSource } from "./type
 import { QUANTITY_CHANGE_SHEET } from "./quantity-change";
 import { COMMISSIONING_CHECKLIST_SHEET } from "./commissioning-checklist";
 import { INSTALL_PROGRESS_SHEET } from "./install-progress";
+import { INSTALL_STATUS_KEY_SHEET } from "./install-status-key";
 import { BID_PACKAGES_SHEET } from "./bid-packages";
 import { STAGE_MEMBERSHIP_SHEET } from "./stage-membership";
 import { INSTALL_SEQUENCE_SHEET } from "./install-sequence";
+import { REFERENCE_AREA_SHEET } from "./reference-area";
 import { GATE_COMPARISON_SHEET } from "./gate-comparison";
 
 /**
@@ -96,9 +98,11 @@ const KERNEL_CALC_SHEETS: ReadonlyMap<string, CalcSheetTemplateRow> = new Map([
   [QUANTITY_CHANGE_SHEET.id, QUANTITY_CHANGE_SHEET],
   [COMMISSIONING_CHECKLIST_SHEET.id, COMMISSIONING_CHECKLIST_SHEET],
   [INSTALL_PROGRESS_SHEET.id, INSTALL_PROGRESS_SHEET],
+  [INSTALL_STATUS_KEY_SHEET.id, INSTALL_STATUS_KEY_SHEET],
   [BID_PACKAGES_SHEET.id, BID_PACKAGES_SHEET],
   [INSTALL_SEQUENCE_SHEET.id, INSTALL_SEQUENCE_SHEET],
   [STAGE_MEMBERSHIP_SHEET.id, STAGE_MEMBERSHIP_SHEET],
+  [REFERENCE_AREA_SHEET.id, REFERENCE_AREA_SHEET],
   [GATE_COMPARISON_SHEET.id, GATE_COMPARISON_SHEET],
 ]);
 

@@ -2,6 +2,7 @@ import { sha384Digest, utf8Bytes } from "@permitzip/bim-authorship";
 import { canonicalJson } from "../canonical";
 import { addMoney, convert, isCurrencyCode, measure, multiplyMoney, unitAllowed, zeroMoney, type Measure, type MoneyAmount, type UnitCode } from "@permitzip/bim-units";
 import type { PricedTakeoff } from "../cost/price";
+import { IFC_IMPORT_KIND } from "../import/import-record";
 import { organizationOf } from "../organization/model";
 import { activePackSet, withDefaultModelStatePacks } from "../packs/scope";
 import { packSetReadsRecorded, type PackSet } from "../packs/set";
@@ -200,6 +201,7 @@ function build(elements: Elements, set: PackSet, key: string): MetricsIndex {
   const kinds = new Map<string, number>();
   let total = 0;
   for (const el of elementValues(elements)) {
+    if (String(el.kind) === IFC_IMPORT_KIND) continue; // A note about an import, not an element.
     total++;
     applyKind(kinds, el, 1);
     const s = floorShare(elements, el, set, key);
@@ -221,7 +223,7 @@ function derive(index: MetricsIndex, from: Elements, to: Elements, changedIds: r
   for (const id of changedIds) {
     const was = from[id];
     const now = to[id];
-    if (was === now) continue;
+    if (was === now || String((now ?? was)?.kind) === IFC_IMPORT_KIND) continue;
     if (was) total--;
     if (now) total++;
     applyKind(kinds, was, -1);

@@ -8,6 +8,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`cost.procurementPlanDigest`](#costprocurementplandigest): Pin a separately retained procurement plan before reviewing it.
 - [`cost.reviewProcurement`](#costreviewprocurement): Review procurement-only rows against exact named budget and estimate inputs and retained schedule citations, purchased quantities and phase windows.
+- [`cost.reviewMilestones`](#costreviewmilestones): Which contract milestones have their documents and an accepted review on record (#2347). plan: { scopeId, contract, milestones: [{ id, trigger: advance | delivery | commissioning | acceptance, shareBasisPoints, decision, documents: [slot names] }] }. register: { entries: [{ milestoneId, slot, document, receivedOn, review?: { decision: accepted | rejected, on, source } }] }.
 - [`cost.reviewProcurementScopeSet`](#costreviewprocurementscopeset): Review retained procurement ledgers side by side.
 - [`cost.auditIntegrity`](#costauditintegrity): Compare the model with a pinned price in its original phase or across the whole job.
 - [`cost.captureBaseline`](#costcapturebaseline): Capture an immutable, digest-pinned PricingBaseline from the working model and a PricedTakeoff.
@@ -24,6 +25,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.priceDelta`](#costpricedelta): Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory.
 - [`cost.caseworkRuns`](#costcaseworkruns): Total length of casework (cabinet) runs, in mm: pieces that stand end to end on one line with the same depth, height and base become one run, with their element ids in order.
 - [`cost.layerTakeoff`](#costlayertakeoff): Measure each material layer of the walls, slabs and roofs: areaM2 and volumes in m³ by material, layer function, thickness and element kind, with the source elementIds.
+- [`cost.catalogMatch`](#costcatalogmatch): Match the materials in the model's walls, slabs and roofs, and any other component ids you give (such as a paint recipe's products), to records of product catalogs you supply.
 - [`cost.layerPackages`](#costlayerpackages): Count the whole boards, boxes or rolls the material layers of walls, slabs and roofs take: gypsum board, sheathing, insulation board, or floor tile where the tile is a layer of the slab.
 - [`cost.tileLayout`](#costtilelayout): Lay a tile pattern over one slab, room or floor finish and count it: whole tiles, cut tiles by size, the smallest cut, and the tiles and boxes to order.
 - [`cost.versionDelta`](#costversiondelta): The quantity change between two saved versions of this model (what changed between issue 1 and issue 2 of a set).
@@ -159,6 +161,65 @@ export default defineScript({
     const plan2 = { ...plan, id: "alternate-plan", budgetDigest: budget2.digest, estimateDigest: estimate2.digest };
     const other = cost.reviewProcurement(budget2, estimate2, { plan: plan2, digest: cost.procurementPlanDigest(plan2) });
     ctx.report("Independent purchase scopes", cost.reviewProcurementScopeSet([ledger, other]));
+  },
+});
+```
+
+</details>
+
+## cost.reviewMilestones
+
+Which contract milestones have their documents and an accepted review on record (#2347). plan: { scopeId, contract, milestones: [{ id, trigger: advance | delivery | commissioning | acceptance, shareBasisPoints, decision, documents: [slot names] }] }. register: { entries: [{ milestoneId, slot, document, receivedOn, review?: { decision: accepted | rejected, on, source } }] }. Every document, decision and review is cited by id, revision and digest (sha384 or sha512 preferred). One row per milestone, first match wins: evidence_changed (an opts.observed digest for the same document revision differs from the pinned one), rejected, documents_missing (with the missing slots), awaiting_decision, accepted_evidence_recorded. shares says whether the shares add up to more than the whole scope. A document check, not a payment tool: every row says no invoice was created, no milestone was marked complete and no amount was worked out. Reads no model.
+
+```ts
+reviewMilestones(plan: MilestonePlan, register: MilestoneRegister, opts?: { readonly observed?: readonly MilestoneObservedDocument[] }): MilestoneReview
+```
+
+Topics: contract, milestone, delivery, commissioning, acceptance, advance, document register, evidence, cost, G-901
+
+Search phrases: which contract milestones have their documents, do we have the delivery letter and an accepted review, milestone document register, contract milestone evidence, payment milestone documents
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { cost, defineScript, type MilestonePlan, type MilestoneRegister } from "@permitzip/bim-script";
+
+// Synthetic pins. A real register cites each document's sha384 or sha512 digest.
+const pin = (c: string) => "sha384:" + c.repeat(96);
+const cite = (id: string, c: string) => ({ id, revision: "A", digest: pin(c) });
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const plan: MilestonePlan = {
+      scopeId: "pump-supply",
+      contract: cite("CON-22-11", "0"),
+      milestones: [
+        { id: "Advance", trigger: "advance", shareBasisPoints: 1000, decision: cite("DEC-3", "1"), documents: ["advance bond"] },
+        { id: "Delivery", trigger: "delivery", shareBasisPoints: 6000, decision: cite("DEC-3", "1"), documents: ["delivery note", "test report"] },
+        { id: "Commissioning", trigger: "commissioning", shareBasisPoints: 2000, decision: cite("DEC-3", "1"), documents: ["commissioning sheet"] },
+        { id: "Acceptance", trigger: "acceptance", shareBasisPoints: 1000, decision: cite("DEC-3", "1"), documents: ["acceptance letter"] },
+      ],
+    };
+    const register: MilestoneRegister = {
+      entries: [
+        { milestoneId: "Advance", slot: "advance bond", document: cite("BOND-1", "2"), receivedOn: "2027-01-04",
+          review: { decision: "accepted", on: "2027-01-06", source: cite("RVW-1", "3") } },
+        { milestoneId: "Delivery", slot: "delivery note", document: cite("DN-1", "4"), receivedOn: "2027-03-10",
+          review: { decision: "accepted", on: "2027-03-11", source: cite("RVW-2", "5") } },
+        { milestoneId: "Commissioning", slot: "commissioning sheet", document: cite("CX-1", "6"), receivedOn: "2027-04-20",
+          review: { decision: "rejected", on: "2027-04-22", source: cite("RVW-3", "7") } },
+        { milestoneId: "Acceptance", slot: "acceptance letter", document: cite("ACC-1", "8"), receivedOn: "2027-05-02" },
+      ],
+    };
+    // The bond as the script read it today: a different digest from the one on record.
+    const read = cost.reviewMilestones(plan, register, { observed: [{ id: "BOND-1", revision: "A", digest: pin("9") }] });
+    ctx.report("Milestones", read.totals);
+    ctx.report("Rows", read.rows.map((r) => ({ id: r.id, trigger: r.trigger, status: r.status, missing: r.missing, invoiceCreated: r.invoiceCreated })));
+    ctx.report("Shares", read.shares.words);
   },
 });
 ```
@@ -978,6 +1039,76 @@ export default defineScript({
     ctx.report("No layers named", problems.notMeasured);
     ctx.label("Measure the material layers of a small room");
     ctx.note({ publicNote: "Net quantities with no waste. These lines overlap the ordinary takeoff, so do not add the two." });
+  },
+});
+```
+
+</details>
+
+## cost.catalogMatch
+
+Match the materials in the model's walls, slabs and roofs, and any other component ids you give (such as a paint recipe's products), to records of product catalogs you supply. Each catalog has an id, a revision, its source and records; each record has its product number and fits, the ids it can be. A person picks: give picks with the component, catalog, record and the revision it was picked from. Status: chosen, revision_changed (the catalog has moved on since), doesnt_fit (the record doesn't list that component), not_found (that catalog or record wasn't given), to_choose (nothing picked; candidates lists what fits, even when it is only one) or missing (nothing fits). record.citation has the catalog's id, revision, digest and record number, in the form cost.reviewProcurement takes as a source. Nothing is downloaded, priced or checked with a supplier. For whole boards and boxes use cost.layerPackages. For a live sheet: documents.placeCalcBlock(ctx, sheet, "architecture.catalog_match", at, { subjectId: wallId, options: { catalog: "list | 2026-A | from the supplier", records: "GB-16 | Board 16 mm | architecture.gypsum_partition", picks: "architecture.gypsum_partition = GB-16", pickedFrom: "2026-A" } }). Set reads: { all: true }. Edits nothing.
+
+```ts
+catalogMatch(ctx: ScriptContext, spec: CatalogMatchSpec): CatalogComponentReport
+```
+
+Topics: product catalog, material catalog, map materials to products, product number, SKU, manufacturer product, which product, catalog revision, submittal product, missing product, ambiguous product, A-1152
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- catalog-match
+ * Matches a sample wall's materials to a product list. The list and its numbers are made up. Use the one your supplier gave you.
+ */
+import { building, cost, defineScript, documents, rendering, units, type CatalogPick, type ProductCatalog } from "@permitzip/bim-script";
+
+const BOARD = "architecture.gypsum_partition";
+const WOOL = "project.sample_catalog_wool";
+const LIST: ProductCatalog = {
+  id: "sample-list", revision: "2026-A", source: "a made-up list for this example",
+  records: [
+    { id: "GB-16", name: "Sample board 16 mm", fits: [BOARD] },
+    { id: "GB-16X", name: "Sample board 16 mm, dense", fits: [BOARD] },
+  ],
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "A-1153", maxLength: 20 } },
+  run(ctx, params) {
+    const { mm, m } = units;
+    ctx.note({ publicNote: "Build a sample wall and match its materials to a made-up product list." });
+    rendering.defineMaterial(ctx, { id: WOOL, name: "Sample catalog wool", category: "insulation", color: "#d8cfae" });
+    rendering.defineLayerSet(ctx, {
+      id: "project.sample_catalog_wall", name: "Sample catalog wall",
+      layers: [{ material: BOARD, thickness: mm(16), function: "finish" }, { material: WOOL, thickness: mm(100), function: "insulation" }, { material: BOARD, thickness: mm(16), function: "finish" }],
+    });
+    const level = building.level(ctx, { name: "Catalog sample level", elevation: m(130) });
+    const wall = building.wall(ctx, { level, from: { x: m(0), y: m(0) }, to: { x: m(5), y: m(0) }, thickness: mm(132), height: m(3), values: { "material.layer_set": "project.sample_catalog_wall" } });
+
+    const tell = (title: string, catalog: ProductCatalog, picks: readonly CatalogPick[]) => {
+      const read = cost.catalogMatch(ctx, { elementIds: [wall], catalogs: [catalog], picks });
+      ctx.report(title, read.matches.map((x) => ({ material: x.name, areaM2: x.areaM2, status: x.status, record: x.record?.citation.sourceLine ?? null, candidates: x.candidates.map((c) => c.record) })));
+    };
+    tell("Nothing picked", LIST, []);
+    const pick: CatalogPick = { component: BOARD, catalog: LIST.id, record: "GB-16", revision: LIST.revision };
+    tell("Board picked", LIST, [pick]);
+    // The supplier sends a new list. The old pick is kept, and marked for another look.
+    tell("Against a newer list", { ...LIST, revision: "2026-B" }, [pick]);
+
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "PRODUCTS FROM A CATALOG" });
+    documents.placeCalcBlock(ctx, sheet, "architecture.catalog_match", { x: mm(20), y: mm(20) }, {
+      subjectId: wall, title: "SAMPLE WALL: PRODUCTS",
+      options: {
+        catalog: [LIST.id, LIST.revision, LIST.source].join(" | "), records: LIST.records.map((r) => [r.id, r.name, r.fits.join(", ")].join(" | ")).join("; "),
+        picks: `${BOARD} = GB-16`, pickedFrom: LIST.revision,
+      },
+    });
+    ctx.label("Match a wall to a product list");
   },
 });
 ```
@@ -2237,13 +2368,13 @@ export default defineScript({
 
 ## cost.reconcile
 
-Compare exact approved budget and detailed estimate snapshots with the same scope and currency. Report missing lines, explicit rounding tolerance, material differences and exact source rows (plus optional verified document evidence anchors). No edits or rates.
+Compare exact approved budget and detailed estimate snapshots with the same scope and currency. Report missing lines, explicit rounding tolerance, material differences and exact source rows (plus optional verified document evidence anchors). With checkReport: true (or { budgetSubtotals, estimateSubtotals }), also check each report's own arithmetic as cost.checkReport does, with the same tolerance, and return it in reportChecks beside the standings; the standings are the same either way. No edits or rates.
 
 ```ts
-reconcile(budget: PinnedCostReport, estimate: PinnedCostReport, options: { readonly roundingTolerance: MoneyAmount }): CostReconciliation
+reconcile(budget: PinnedCostReport, estimate: PinnedCostReport, options: CostReconcileOptions): CostReconciliation | CheckedCostReconciliation
 ```
 
-Topics: budget, estimate, cost reconciliation, rollup, rounding, pin
+Topics: budget, estimate, cost reconciliation, rollup, rounding, pin, check estimate, arithmetic, checkReport, printed subtotal
 
 <details><summary>Example script</summary>
 
@@ -2285,7 +2416,7 @@ export default defineScript({
 
 ## cost.checkReport
 
-Check a supplied budget or estimate's own arithmetic before it is pinned. Lines may carry optional quantity, unit (a bim-units code) and unitRate, and deduction: true. Findings cite each source row: amount_mismatch (quantity × rate against the amount, beyond the tolerance), unit_missing, negative_not_deduction, possible_subtotal (a warning naming the rows it equals) and subtotal_mismatch (printed subtotals passed apart from the lines). Never changes, approves or fixes the report; cost.reconcile is unchanged.
+Check a supplied budget or estimate's own arithmetic before it is pinned. Lines may carry optional quantity, unit (a bim-units code) and unitRate, and deduction: true. Findings cite each source row: amount_mismatch (quantity × rate against the amount, beyond the tolerance), unit_missing, negative_not_deduction, possible_subtotal (a warning naming the rows it equals) and subtotal_mismatch (printed subtotals passed apart from the lines). Never changes, approves or fixes the report. To carry the same findings in a reconciliation, pass checkReport to cost.reconcile.
 
 ```ts
 checkReport(report: CostReport, options: { readonly roundingTolerance: MoneyAmount; readonly subtotals?: readonly PrintedCostSubtotal[] }): CostReportCheck

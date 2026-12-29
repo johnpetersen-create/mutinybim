@@ -22,7 +22,9 @@ function workspaces(root, patterns = []) {
 
 function problems(root) {
   const { packages } = read(root, "package-lock.json");
-  const dirs = ["", ...workspaces(root, read(root, "package.json").workspaces)];
+  const project = read(root, "package.json");
+  const dirs = ["", ...workspaces(root, project.workspaces)];
+  const pins = { ...project.devDependencies, ...project.dependencies };
   const found = Object.keys(packages)
     .filter((dir) => !dirs.includes(dir) && !/(^|\/)node_modules\//.test(dir))
     .map((dir) => `${dir} is in the lockfile but is no longer a workspace`);
@@ -38,6 +40,15 @@ function problems(root) {
       if (show(wanted) !== show(actual)) found.push(`${file} ${label}: ${show(wanted)}, lockfile: ${show(actual)}`);
     };
     compare("version", manifest.version, locked.version);
+    // npm resolves a linked workspace's peers at the root. Leave ranges to npm.
+    if (dir) {
+      const exact = /^\d+\.\d+\.\d+$/;
+      for (const [name, peer] of Object.entries(manifest.peerDependencies ?? {})) {
+        if (exact.test(peer) && exact.test(pins[name]) && peer !== pins[name]) {
+          found.push(`${file} requires peer ${name}@${peer} but the root pins ${pins[name]}. Update both before regenerating the lockfile.`);
+        }
+      }
+    }
     for (const field of fields) {
       const wanted = manifest[field] ?? {};
       const actual = locked[field] ?? {};

@@ -1,5 +1,6 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
+import { measureIn } from "@permitzip/bim-units";
 import { asRevision, canonicalJson, costReportDigest, DEFAULT_SETTINGS, fundingMapDigest, planCommit, reviewFundingScope, takeoffContribution, takeoffTotals, takeoffWithContributors,
   withUpgradePolicy, type CostReport, type FundingMap, type ModelState } from "../src";
 
@@ -46,6 +47,9 @@ test("pins exact quantity and estimate scopes with a boundary finding but no amo
     { sourceLine: "Costs!21", mode: "unclassified", declared: null, quantity: null },
   ]);
   expect(measured.value).toBe(6);
+  // The report labels its quantity with the unit it holds, and a script can still convert it.
+  const { quantity } = reviewed.rows[0] ?? {};
+  expect(quantity && measureIn({ ...quantity, kind: "length" }, "mm")).toBe(4000);
   expect(reviewed.limitations.join(" ")).toContain("does not allot money");
   expect(reviewFundingScope(m, estimatePin, pin(map)).receiptId).toBe(reviewed.receiptId);
   const changed: FundingMap = { ...map, assignments: [{ ...map.assignments[0]!, boundary: { ...map.assignments[0]!.boundary!, coordinateMm: 6000 } }, map.assignments[1]!] };

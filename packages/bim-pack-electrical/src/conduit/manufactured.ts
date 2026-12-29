@@ -124,7 +124,21 @@ function sweep(p: Sweep): Shape {
 
 /** Compile one documented product into the normal part library format. This does not certify a listing or a pull path. */
 export function racewayProductDefinition(record: RacewayProduct): PartTypeDefinition {
-  const p = racewayProductSchema.parse(record);
+  return compileProduct(racewayProductSchema.parse(record));
+}
+
+/** The script boundary receives untyped records. Use the same schema and geometry as native callers. */
+export function readRacewayProduct(input: unknown): PartTypeDefinition | { refused: string } {
+  const parsed = racewayProductSchema.safeParse(input);
+  if (!parsed.success) return { refused: "Check the drawing fields for a conduit body or sweep, including source, hub dimensions and straight lengths." };
+  try {
+    return compileProduct(parsed.data);
+  } catch (error) {
+    return { refused: error instanceof Error ? error.message : "Check the raceway dimensions against the drawing." };
+  }
+}
+
+function compileProduct(p: RacewayProduct): PartTypeDefinition {
   const trade = CONDUIT_TRADE_SIZES.find((s) => s.inches === p.tradeInches);
   if (!trade || conduitProduct(p.conduitType)?.isCable) throw new Error("Choose a supported raceway and exact nominal trade size");
   const size = { shape: "conduit", tradeSizeMm: trade.inches * 25.4, conduitType: p.conduitType } as const;

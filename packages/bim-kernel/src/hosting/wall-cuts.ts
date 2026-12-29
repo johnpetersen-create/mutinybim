@@ -1,4 +1,4 @@
-import { wallBaseAtMm, wallBodyProfile } from "../placement/wall-span";
+import { wallBaseAtMm, wallBodyProfile, wallProfileStretch } from "../placement/wall-span";
 import type { BimElement, Vec2, Wall, WallCut, WallRecess } from "../types";
 import { isFramedWall } from "./framed-wall";
 
@@ -13,9 +13,14 @@ import { isFramedWall } from "./framed-wall";
 /** The shallowest recess, and the least wall left behind one, mm. Drawings match lines to 4 mm, so less could be drawn wrong. */
 export const RECESS_MIN_DEPTH_MM = 5;
 export const RECESS_MIN_WALL_MM = 5;
-const RECESS_MIN_SIZE_MM = 1;
+export const RECESS_MIN_SIZE_MM = 1;
 /** A recess this close to an edge of the wall runs to it, mm. Stored wall ends are rounded, so a slanted wall is a hair longer or shorter than asked. */
 const RECESS_SNAP_MM = 0.05;
+/**
+ * Backs this close share a boundary where a wall's outline is looked for, mm. The search takes points within a
+ * hair of each other as one, and a slice about that thin gains or loses lines. The body keeps every back.
+ */
+export const OUTLINE_SAME_BACK_MM = 0.05;
 /** Most cuts one wall keeps. */
 export const WALL_CUTS_MAX = 64;
 
@@ -60,14 +65,21 @@ const NO_CUTS: WallCutsRead = Object.freeze({ recesses: Object.freeze([]), unfit
 
 // A known but shallow recess leaves the wall whole. Missing data cannot
 // establish that, so check every dimension before testing whether it fits.
-function isRecess(cut: WallCut): cut is WallRecess {
+// Only the two ends along the wall can be left out: the recess runs to that end. A null or a text is a damaged number.
+export function isRecess(cut: WallCut): cut is WallRecess {
+  const end = (mm: unknown): boolean => mm === undefined || Number.isFinite(mm);
   return cut.kind === "recess" && "face" in cut && (cut.face === "left" || cut.face === "right") &&
-    "fromMm" in cut && "toMm" in cut && "bottomMm" in cut && "topMm" in cut && "depthMm" in cut &&
-    [cut.fromMm, cut.toMm, cut.bottomMm, cut.topMm, cut.depthMm].every(Number.isFinite);
+    "bottomMm" in cut && "topMm" in cut && "depthMm" in cut && [cut.bottomMm, cut.topMm, cut.depthMm].every(Number.isFinite) &&
+    end("fromMm" in cut ? cut.fromMm : undefined) && end("toMm" in cut ? cut.toMm : undefined);
 }
 
 /** A stored list can hold anything. */
-const isCut = (cut: unknown): cut is WallCut => typeof cut === "object" && cut !== null && "id" in cut && typeof cut.id === "string" && cut.id.length > 0 && "kind" in cut && typeof cut.kind === "string" && cut.kind.length > 0;
+export const isCut = (cut: unknown): cut is WallCut => typeof cut === "object" && cut !== null && "id" in cut && typeof cut.id === "string" && cut.id.length > 0 && "kind" in cut && typeof cut.kind === "string" && cut.kind.length > 0;
+
+/** The cuts stored on a wall that can be told apart, in order. The list can hold anything: a neighbour of one may be null. */
+export function storedCuts(wall: Wall): readonly WallCut[] {
+  return Array.isArray(wall.cuts) ? wall.cuts.filter(isCut) : [];
+}
 
 export function wallCutsOf(elements: Elements, wall: Wall): WallCutsRead {
   const cuts: unknown = wall.cuts;
@@ -90,19 +102,33 @@ export function wallCutsOf(elements: Elements, wall: Wall): WallCutsRead {
   return { recesses, unfit };
 }
 
+/** Does a band, in level heights, actually meet the wall? A vertical step alone has no area to cut. */
+export function intersectsWallProfile(wall: Wall, a: number, b: number, bottomMm: number, topMm: number): boolean {
+  if (!wallBodyProfile(wall)) return bottomMm < wall.height && topMm > 0;
+  const stretch = wallProfileStretch(wall, a, b, wall.height);
+  return stretch.some((p, i) => {
+    const q = stretch[i + 1];
+    return q && q.atMm > p.atMm && Math.max(p.topMm, q.topMm) > bottomMm && Math.min(p.baseMm, q.baseMm) < topMm;
+  });
+}
+
 function fitted(wall: Wall, cut: WallRecess, length: number, base: number, top: number, before: readonly CutRecess[]): CutRecess | UnfitCut["reason"] {
-  const { face, fromMm, toMm, bottomMm, topMm, depthMm } = cut;
   if (wall.placement?.kind === "path") return "not_straight";
+  const { face, bottomMm, topMm, depthMm } = cut;
+  const fromMm = cut.fromMm ?? 0, toMm = cut.toMm ?? length;
   const a = fromMm < RECESS_SNAP_MM ? 0 : fromMm, b = toMm > length - RECESS_SNAP_MM ? length : toMm;
   const footMm = wallBaseAtMm(wall, (a + b) / 2);
   // On a sloping foot, clipping one end moves the middle. The recess stays at the height it is stored at.
   const up = wallBaseAtMm(wall, (fromMm + toMm) / 2) - footMm;
-  if (!(toMm - fromMm >= RECESS_MIN_SIZE_MM && topMm - bottomMm >= RECESS_MIN_SIZE_MM && depthMm >= RECESS_MIN_DEPTH_MM)) return "too_small";
+  // One that runs to an end the wall no longer reaches is past its edge, not small.
+  const passed = cut.fromMm === undefined || cut.toMm === undefined;
+  if (!((passed || toMm - fromMm >= RECESS_MIN_SIZE_MM) && topMm - bottomMm >= RECESS_MIN_SIZE_MM && depthMm >= RECESS_MIN_DEPTH_MM)) return "too_small";
   const box: CutRecess = {
     id: cut.id, side: face === "left" ? 1 : -1, footMm, depthMm,
     a, b, lo: Math.max(base - footMm, bottomMm + up), hi: Math.min(top - footMm, topMm + up),
   };
   if (!(box.b - box.a >= RECESS_MIN_SIZE_MM && box.hi - box.lo >= RECESS_MIN_SIZE_MM)) return "outside_wall";
+  if (!intersectsWallProfile(wall, a, b, footMm + box.lo, footMm + box.hi)) return "outside_wall";
   // Back to back with one on the other face, both take from the same wall.
   const behind = before.filter((o) => o.side !== box.side && o.a < box.b && o.b > box.a && o.footMm + o.lo < footMm + box.hi && o.footMm + o.hi > footMm + box.lo);
   const deepest = behind.reduce((max, o) => Math.max(max, o.depthMm), 0);
@@ -124,18 +150,22 @@ export function recessProfile(r: CutRecess): readonly Vec2[] {
   return [{ x: r.a, y: r.lo }, { x: r.b, y: r.lo }, { x: r.b, y: r.hi }, { x: r.a, y: r.hi }];
 }
 
-/** The wall in layers from its right face to its left, split at the back of each recess. Null when it has none to cut. */
-export function wallDepthLayers(elements: Elements, wall: Wall): readonly DepthLayer[] | null {
+/**
+ * The wall in layers from its right face to its left, split at the back of each recess. Null when it has none to cut.
+ * `sameBackMm` is only for finding lines: it moves a back by up to that much.
+ */
+export function wallDepthLayers(elements: Elements, wall: Wall, sameBackMm = 0): readonly DepthLayer[] | null {
   const { recesses } = wallCutsOf(elements, wall);
   if (recesses.length === 0) return null;
   const half = wall.thickness / 2;
   const backs = recesses.map((r) => r.side * (half - r.depthMm));
   // Only identical back planes share a boundary. A nearby plane may belong
   // to a different part of the wall and mustn't change this recess's depth.
-  const at = [...new Set([-half, ...backs, half])].sort((p, q) => p - q);
+  const at: number[] = [];
+  for (const y of [-half, ...backs, half].sort((p, q) => p - q)) if (at.length === 0 || y - (at[at.length - 1] as number) > sameBackMm) at.push(y);
   return at.slice(1).map((to, i) => {
     const from = at[i] as number;
-    return { from, to, recesses: recesses.filter((r) => r.side === 1 ? from >= half - r.depthMm : to <= r.depthMm - half) };
+    return { from, to, recesses: recesses.filter((r) => r.side === 1 ? from >= half - r.depthMm - sameBackMm : to <= r.depthMm - half) };
   });
 }
 

@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { IfcAPI } from "web-ifc";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { linkedPlanDisplay, matchLinkedStorey } from "@permitzip/bim-kernel";
-import { cutIfcPlan, fromRowMajor, IDENTITY4, listStoreys } from "@permitzip/bim-sheets/ifc-plan";
+import { cutIfcPlan, fromRowMajor, IDENTITY4, IfcFrameError, listStoreys } from "@permitzip/bim-sheets/ifc-plan";
 import { cutInput } from "./ifc-plan-input";
 
 const [file, spec] = process.argv.slice(2);
@@ -43,8 +43,9 @@ try {
     });
     process.stdout.write(JSON.stringify({ label, plan }));
   }
-} catch {
-  process.stdout.write(JSON.stringify({ failure: phase }));
+} catch (error) {
+  // The cut checks the placement before it draws, so that refusal keeps its own message.
+  process.stdout.write(JSON.stringify({ failure: error instanceof IfcFrameError ? "frame" : phase }));
 } finally {
   api.CloseModel(model);
 }

@@ -20,6 +20,7 @@ import { planRebalance } from "./connections/rebalance";
 import { modelCodeOutsideNec, readModelElectricalCodeRecord } from "./connections/recorded-code";
 import { CONNECTED_LOAD_ONLY, connectedLoadsOnly } from "./connections/rules";
 import { outageFrom } from "./connections/outage";
+import { modeledSupplyPaths } from "./connections/supply-path";
 import { standbyReport, standbySources } from "./connections/standby";
 import { disconnectPlanInput, planDisconnect } from "./connections/disconnect";
 import { disconnectStarter, distributionOf, electricalConnectorIds } from "./connections/systems";
@@ -29,6 +30,7 @@ import { exportRadianceScene } from "./photometrics/radiance-export";
 import { DaylightStudyError, evaluateDaylightStudy } from "./photometrics/daylight-study";
 import { ELECTRICAL_TOOL_ARGS, type ElectricalPackRead } from "./agent-tools";
 import { loadScenarioScopeProblem, loadScenarios, loadScenariosSchema, scenarioPanelId } from "./load-scenarios";
+import { readRacewayProduct } from "./conduit/manufactured";
 import { CONDUIT_MAX_BENDS_DEG, CONDUIT_PRODUCTS, CONDUIT_TRADE_SIZES, conduitInternalAreas, conduitOutsideDiameterMm, racewayBendCodeCitation, racewayMinBendRadiusMm } from "./conduit/products";
 
 /**
@@ -751,6 +753,7 @@ export const ELECTRICAL_SCRIPT_READS: readonly ElectricalPackRead[] = [
   { id: "electrical.branch_wire", label: "Manual branch wire and proportional equipment ground for voltage drop", run: branchWireRead },
   { id: "electrical.disconnect_plan", label: "Plan inserting or removing an inline disconnect", run: disconnectRead },
   { id: "electrical.disconnect_starter", label: "Local disconnect type for the supply voltage and switch rating", run: disconnectStarterRead },
+  { id: "electrical.raceway_product", label: "Build a conduit body or sweep part definition from a drawing", run: (_model, input) => readRacewayProduct(input) },
   { id: "electrical.conduit_products", label: "Conduit types, trade sizes, outside diameters, internal areas and bend radii", run: conduitProductsRead },
   { id: "electrical.load_inventory", label: "Recorded panel VA and missing circuit data, without sizing", run: inventoryRead },
   { id: "electrical.loads", label: "A panel's connected and demand loads, per phase, and declared simultaneous-load scenarios", run: loadsRead },
@@ -759,6 +762,7 @@ export const ELECTRICAL_SCRIPT_READS: readonly ElectricalPackRead[] = [
   { id: "electrical.rebalance_plan", label: "Phase moves that balance a panel", run: rebalanceRead },
   { id: "electrical.circuit_template_plan", label: "A room template's circuits for the units given", run: templateRead },
   { id: "electrical.feeder_proposal", label: "The feeder a panel's demand load needs", run: feederRead },
+  { id: "electrical.supply_path", label: "Positive modeled path from a named distribution source to selected loads; single-path radial connectivity only", run: modeledSupplyPaths },
   { id: "electrical.outage", label: "What loses power when a breaker opens: equipment, loads and the rooms they serve, and what stays on and why", run: outageRead },
   { id: "electrical.standby", label: "Standby sources (generator, transfer switch, UPS, inverter), what one backs up, and emergency loads no standby source reaches", run: standbyRead },
   { id: "electrical.luminaire_source_evidence", label: "The distribution and aiming used by selected native luminaires", run: luminaireSourceRead },

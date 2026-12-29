@@ -7,7 +7,8 @@
  */
 import { extractModelAnalyticalBoundaries, sheetProof } from "@permitzip/bim-kernel";
 import { reviewRtu } from "@permitzip/bim-pack-mechanical";
-import { createShowcaseDemoModel } from "../src/seed/showcase";
+import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
+import { TECHNICAL_ROOM_IDS } from "../src/seed/showcase-technical-room";
 import { UNIT_DROP_CURB } from "../src/seed/showcase-unit-drop";
 import { HVAC_ZONES_NOTE, HVAC_ZONES_SHEET, showcaseHvacZones } from "../src/seed/showcase-hvac-zones";
 
@@ -16,7 +17,9 @@ const model = createShowcaseDemoModel();
 describe("Showcase M-305: HVAC systems in the energy model", () => {
   it("draws the sheet cleanly", () => {
     expect(model.elements[HVAC_ZONES_SHEET]).toMatchObject({ kind: "sheet", number: "M-305" });
-    expect(sheetProof(model, HVAC_ZONES_SHEET, { projectName: "MutinyBIM Showcase" }).findings).toEqual([]);
+    for (const units of ["imperial", "metric"] as const) {
+      expect(sheetProof(showcaseInUnits(model, units), HVAC_ZONES_SHEET, { projectName: "MutinyBIM Showcase" }).findings).toEqual([]);
+    }
   });
 
   it("lists every unit the compiler saw, mapped to zones or with the reason it is left out", () => {
@@ -30,16 +33,21 @@ describe("Showcase M-305: HVAC systems in the energy model", () => {
     for (const e of mapped) expect(note).toContain(`${e.equipmentMark || e.equipmentId} (${e.kind.toUpperCase()})`);
   });
 
-  it("reads no unit from the curb under M218-A or the plenum boxes, and says why for each", () => {
+  it("reads no unit from the M218-A curb, plenum boxes or Q-211 skid, and says why for each", () => {
     const { mapped, unmapped, notUnits } = showcaseHvacZones(model);
     expect(model.elements[UNIT_DROP_CURB.id]).toMatchObject({ kind: "part", mark: UNIT_DROP_CURB.mark });
     const units = [...mapped, ...unmapped].map((e) => e.equipmentMark);
     expect(units).toContain("M218-A");
     expect(units).not.toContain(UNIT_DROP_CURB.mark);
-    // The rest are a wall plenum and stand-in shapes with no HVAC data.
-    expect(notUnits.map((e) => e.equipmentMark).sort()).toEqual([UNIT_DROP_CURB.mark, "EQ-1", "M218-PB-A", "M218-PB-B", "M218-PB-C", "PTAC-1", "RTU-21", "RTU-22"]);
+    // Q-211's generic pump skid is a clearance obstruction. Its name alone cannot put a pump in the plant loop.
+    expect(units).not.toContain("P-Q211");
+    expect(notUnits.find((e) => e.equipmentId === TECHNICAL_ROOM_IDS.skid)).toMatchObject({
+      equipmentMark: "P-Q211", kind: "other", zoneNames: [], unmapped: expect.stringContaining("nothing in its data says it heats, cools or moves air or water"),
+    });
+    expect(notUnits.map((e) => e.equipmentMark).sort()).toEqual([UNIT_DROP_CURB.mark, "EQ-1", "M218-PB-A", "M218-PB-B", "M218-PB-C", "P-Q211", "PTAC-1", "RTU-21", "RTU-22"]);
     const note = JSON.stringify(model.elements[HVAC_ZONES_NOTE]);
-    expect(note).toContain("NOT UNITS (8)");
+    expect(note).toContain("NOT UNITS (9)");
+    expect(note).toMatch(/P-Q211[^:]*: nothing in its data says it heats, cools or moves air or water\./);
     expect(note).toContain("M218-PB-A, M218-PB-B, M218-PB-C: it only carries air another unit moves.");
     expect(note).toMatch(new RegExp(`${UNIT_DROP_CURB.mark}[^:]*: nothing in its data says it heats, cools or moves air or water\\.`));
     expect(note).toContain(`The curb ${UNIT_DROP_CURB.mark} on M-218`);

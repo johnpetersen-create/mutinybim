@@ -10,7 +10,7 @@
 import { DEFAULT_SETTINGS, gatedRecordFeatures, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { wallRecord } from "../../bim-kernel/__tests__/q7-fixtures";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
-import { building, defineScript, kitDeclarations, runScript, schedule, searchReference, sliceModel, units, type InstallProgress, type InstallStatusRead } from "../src";
+import { building, defineScript, kitDeclarations, runScript, schedule, searchReference, sliceModel, units, type InstallProgress, type InstallStatusFilter, type InstallStatusRead } from "../src";
 
 const FEATURES = [...new Set([...Object.values(PROTOCOL_FEATURES), ...gatedRecordFeatures()])];
 
@@ -119,5 +119,29 @@ describe("installed status in the kit (#2291)", () => {
     expect(decl).toContain("progress(ctx: ScriptContext, options: ScheduleProgressOptions): InstallProgress");
     expect(decl).toContain("export interface StageInstallProgress");
     expect(searchReference("installed progress against plan late").map((h) => h.name)).toEqual(expect.arrayContaining(["schedule.progress"]));
+  });
+
+  it("reads the installed-status filter the editor colours by, and places its key live", async () => {
+    let f: InstallStatusFilter | undefined;
+    let mine: string[] = [];
+    await run((ctx) => {
+      const { east, west } = walls(ctx);
+      mine = [...east, ...west];
+      schedule.setInstallStatus(ctx, [east[0]!], { status: "installed", on: "2027-01-10" });
+      schedule.setInstallStatus(ctx, [east[0]!], { status: "inspected", on: "2027-01-20" });
+      schedule.setInstallStatus(ctx, [east[1]!], { status: "installed", on: "2027-02-05" });
+      f = schedule.installStatusFilter(ctx, { on: "2027-01-31" });
+    });
+    const byClass = Object.fromEntries(f!.groups.map((g) => [g.status, g.elementIds.length]));
+    // East is due done: one inspected, one installed only after the day (late), one with nothing (late). West hasn't started.
+    expect(byClass).toEqual({ inspected: 1, installed: 0, late: 2, not_started: 1, unreadable: 0 });
+    expect(f!.classed).toBe(mine.length);
+    expect(schedule.installStatusKeyBlock({ on: "2027-01-31" })).toEqual({ template: "kernel.install_status_key", options: { on: "2027-01-31" } });
+    await expect(run((ctx) => { walls(ctx); schedule.installStatusFilter(ctx, { on: "today" }); })).rejects.toThrow(/never reads the clock/);
+    await expect(run((ctx) => { walls(ctx); schedule.installStatusFilter(ctx, { on: "2027-01-31", day: "x" } as never); })).rejects.toThrow(/schedule\.installStatusFilter option "day"/);
+    await expect(run((ctx) => { schedule.installStatusFilter(ctx, { on: "2027-01-31" }); }, { levels: true, kinds: ["wall", "construction_stage"] })).rejects.toThrow(/classes every staged element: set reads: \{ all: true \}/);
+    expect(() => schedule.installStatusKeyBlock({ on: "soon" })).toThrow(/YYYY-MM-DD/);
+    expect(kitDeclarations()).toContain("installStatusFilter(ctx: ScriptContext, options: { on: string }): InstallStatusFilter");
+    expect(searchReference("colour by installed status").map((h) => h.name)).toEqual(expect.arrayContaining(["schedule.installStatusFilter"]));
   });
 });

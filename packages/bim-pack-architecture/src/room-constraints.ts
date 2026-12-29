@@ -40,6 +40,8 @@ export interface RoomConstraintsQuery {
   readonly spaceId: string;
   /** Heights above the level's floor a body must reach into to count. Default 50 mm to 2000 mm, as `pathOfTravel`. */
   readonly band?: { readonly bottomMm: number; readonly topMm: number };
+  /** Heights a part's clearance zone must reach into to be listed. Default: the same as `band`. A layout check gives every height it reviews, which can be above the door band. */
+  readonly clearanceBandMm?: { readonly bottomMm: number; readonly topMm: number };
   /** How deep each door's clear path reaches into the room from the wall face. Default 48 in. (1219.2 mm), a layout default, not a code value. */
   readonly approachMm?: number;
 }
@@ -114,6 +116,8 @@ export interface RoomKeepOut {
   readonly label: string;
   /** Convex, counter-clockwise. */
   readonly outline: readonly Vec2[];
+  /** A part clearance's own vertical extent, above the model's origin. Door zones have none: they are kept clear across the band read. */
+  readonly zMm?: { readonly bottom: number; readonly top: number };
   /** Bodies in the band that stand in it, by id (the door's own wall and the part itself are not counted). */
   readonly standing: readonly string[];
 }
@@ -227,6 +231,7 @@ export function roomConstraints(model: ModelState, query: RoomConstraintsQuery):
   const space = model.elements[query.spaceId];
   if (!live(space) || space.kind !== "space") throw new Error(`No space ${query.spaceId} in the model.`);
   const band = query.band ?? DEFAULT_BAND;
+  const clearanceBand = query.clearanceBandMm ?? band;
   if (!(Number.isFinite(band.bottomMm) && Number.isFinite(band.topMm) && band.bottomMm >= 0 && band.topMm > band.bottomMm)) {
     throw new Error("The band needs a bottom of at least 0 below a finite top.");
   }
@@ -343,12 +348,12 @@ export function roomConstraints(model: ModelState, query: RoomConstraintsQuery):
   for (const part of elementsOfKind(model.elements, "part")) {
     if (!live(part) || levelOf(model.elements, part)?.id !== level.id) continue;
     for (const z of partClearances(model, part)) {
-      if (!(z.topMm > floor + band.bottomMm && z.bottomMm < floor + band.topMm)) continue;
+      if (!(z.topMm > floor + clearanceBand.bottomMm && z.bottomMm < floor + clearanceBand.topMm)) continue;
       const outline = convexHull2D(z.corners);
       if (outline.length < 3 || rings.reduce((s, r) => s + overlapMm2(r, outline), 0) <= TOUCH_MM2) continue;
       keepOut.push({
         id: `part-clearance:${part.id}:${z.id}`, source: "part_clearance", of: part.id, label: `${roomConstraintName(model, part.id)} ${z.name}`.trim(),
-        outline, standing: standingIn(outline, new Set([part.id])),
+        outline, zMm: { bottom: z.bottomMm, top: z.topMm }, standing: standingIn(outline, new Set([part.id])),
       });
     }
   }

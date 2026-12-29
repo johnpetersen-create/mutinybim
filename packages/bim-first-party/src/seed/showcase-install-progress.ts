@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { INSTALL_PROGRESS_SHEET_ID, installProgressSheetOptions } from "@permitzip/bim-kernel/calc-sheets";
+import { INSTALL_PROGRESS_SHEET_ID, INSTALL_STATUS_KEY_SHEET_ID, installProgressSheetOptions } from "@permitzip/bim-kernel/calc-sheets";
 import { stageMembersOf, type Command, type ModelState } from "@permitzip/bim-kernel";
 
 export const INSTALL_PROGRESS_SHEET = "sheet-g988-install-progress";
@@ -8,6 +8,8 @@ export const INSTALL_PROGRESS_BLOCK = "calc-g988-install-progress";
 export const INSTALL_PROGRESS_ON = "2026-12-20";
 export const INSTALL_PROGRESS_SHELL_STAGE = "stage-campus-b-shell";
 export const INSTALL_PROGRESS_MEP_STAGE = "stage-campus-b-mep";
+export const INSTALL_STATUS_KEY_SHEET = "sheet-g987-install-status-key";
+export const INSTALL_STATUS_KEY_BLOCK = "calc-g987-install-status-key";
 
 /** A stage's elements in id order, so the illustrative records land on the same elements every build. */
 function membersOf(model: ModelState, stageId: string): string[] {
@@ -32,6 +34,9 @@ function inBatches(ids: readonly string[], command: (batch: string[]) => Command
  * block stores only the day; each draw reads the stages, their elements and
  * every record again; it reads Building B's two stages only. The shell's hand-entered 25% stays as entered, and the
  * table says it disagrees with the count. Run after the MEP stage is assigned.
+ *
+ * G-987 prints the key of the editor's Colour by installed status on the
+ * same day: each class with its count, named, never coloured.
  */
 export function showcaseInstallProgress(model: ModelState): readonly Command[] {
   const shell = membersOf(model, INSTALL_PROGRESS_SHELL_STAGE);
@@ -59,6 +64,21 @@ export function showcaseInstallProgress(model: ModelState): readonly Command[] {
     {
       type: "add_field_block", itemId: INSTALL_PROGRESS_BLOCK, sheetId: SHEET, at: { x: 19, y: 62 }, textSize: 1.5,
       block: { template: "Installed progress", title: `INSTALLED AGAINST PLAN ON ${INSTALL_PROGRESS_ON} (LIVE)`, calc: { template: INSTALL_PROGRESS_SHEET_ID, options: { ...installProgressSheetOptions({ on: INSTALL_PROGRESS_ON, stageIds: [INSTALL_PROGRESS_SHELL_STAGE, INSTALL_PROGRESS_MEP_STAGE] }) } } },
+    },
+    // G-987: the key of the editor's Colour by installed status on the same day, so a printed set says what the screen colours.
+    { type: "create_sheet", sheetId: INSTALL_STATUS_KEY_SHEET, number: "G-987", name: "INSTALLED STATUS KEY", discipline: "general", group: "General", sortOrder: 987, titleBlock: "ansi_b_mutinybim" },
+    {
+      type: "create_text_note", itemId: "note-g987-install-status-key", ownerId: INSTALL_STATUS_KEY_SHEET, at: { x: 19, y: 20 }, width: 318, textSize: 2.4,
+      paragraphs: [
+        { runs: [{ text: `COLOUR BY INSTALLED STATUS ON ${INSTALL_PROGRESS_ON}: THE CLASSES THE LIVE MODEL IS COLOURED BY, COUNTED FROM THE MODEL.`, bold: true }] },
+        { runs: [{ text: "In the editor, Manage, then Colour by installed status, colours each element in a construction stage, or with an installed record, by what site recorded on the day: inspected, installed, late (its stage was due done with no install), or not installed yet. A record that can't be read is its own class. The colours come from the theme, light and dark; this sheet names the classes instead, and stays black on white." }] },
+        { runs: [{ text: "Nothing in the key is typed in: record another element installed, or undo it, and the sheet redraws. Run it: schedule.installStatusFilter returns the same classes with their element ids; schedule.installStatusKeyBlock places this key; the install-status-filter example does both." }] },
+        { runs: [{ text: "The records are the illustrative ones on G-988. Nothing here is read from photos or scans." }] },
+      ],
+    },
+    {
+      type: "add_field_block", itemId: INSTALL_STATUS_KEY_BLOCK, sheetId: INSTALL_STATUS_KEY_SHEET, at: { x: 19, y: 62 }, textSize: 1.8,
+      block: { template: "Installed status key", title: `INSTALLED STATUS ON ${INSTALL_PROGRESS_ON} (LIVE)`, calc: { template: INSTALL_STATUS_KEY_SHEET_ID, options: { on: INSTALL_PROGRESS_ON } } },
     },
   ];
 }

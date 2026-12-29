@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import {
   DEFAULT_SETTINGS,
+  convexPlanOverlapExceeds,
   doorwayObstructions,
   executeCommand,
   findPathsOfTravel,
@@ -82,6 +83,22 @@ function expectClear(route: readonly { x: number; y: number }[], obstacles: read
     for (const o of obstacles) expect(segmentOutlineDistance(route[k]!, route[k + 1]!, o.outline)).toBeGreaterThanOrEqual(need - 1e-6);
   }
 }
+
+describe("convexPlanOverlapExceeds", () => {
+  it("measures distance to separation when one projection contains the other", () => {
+    const box = (x: number, y: number, w: number, h: number) => [
+      { x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h },
+    ];
+    const wide = box(0, 0, 1600, 800);
+    const strip = box(795, -200, 10, 1200);
+    // The shortest move is 805 mm along x or 1000 mm along y.
+    expect(convexPlanOverlapExceeds(wide, strip, 804)).toBe(true);
+    expect(convexPlanOverlapExceeds(strip, wide, 805)).toBe(false);
+    expect(convexPlanOverlapExceeds(strip, wide, 20)).toBe(true);
+    expect(convexPlanOverlapExceeds(wide, box(1580, -200, 10, 1200), 20)).toBe(false);
+    expect(convexPlanOverlapExceeds(wide, box(1579, -200, 10, 1200), 20)).toBe(true);
+  });
+});
 
 describe("planObstaclesInBand", () => {
   it("reads the walls cut at the door, a chair in the band, and leaves the door's head out below it", () => {

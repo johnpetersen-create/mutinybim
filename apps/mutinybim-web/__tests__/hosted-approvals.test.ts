@@ -19,12 +19,13 @@ let app: App, dir: string, origin: string, cookie: string, token: string, sessio
 const observed: unknown[] = [];
 let submissions: HostedApprovalSubmission[] = [], unavailable = false, revokeDuringRead = false;
 let revokeDuringAction: string | undefined;
+let readDetail: () => HostedApprovalDetail | null = () => detail;
 const provider: HostedApprovalProvider = {
   async list(target) { observed.push(target); if (unavailable) throw new Error("Offline"); return [detail]; },
   async read(target, id) {
     observed.push(target);
     if (revokeDuringRead) await app.db.deleteSession(digest(token));
-    return id === requestId ? detail : null;
+    return id === requestId ? readDetail() : null;
   },
   async act(target, id, submission) {
     observed.push(target); submissions.push(submission);
@@ -37,10 +38,11 @@ const provider: HostedApprovalProvider = {
 beforeAll(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), "native-checkpoint-"));
   const config = { port: 0, host: "127.0.0.1", origin: "http://127.0.0.1:0", dataDir: dir, modelLimit: 2, signupOpen: false, providers: [], quote: null, secure: false, scripts: { mode: "off" as const } };
-  app = createApp(config, { editor: false, linkKeys: null, mailer: null, approvalProvider: provider,
+  app = createApp(config, { editor: true, linkKeys: null, mailer: null, approvalProvider: provider,
     async withVerifiedSession(session, action) { if (session) observed.push({ scoped: session }); return action(); },
   });
-  await app.listen();
+  // Exercise the real editor bootstrap without warming the browser bundle.
+  await new Promise<void>(resolve => app.server.listen(0, config.host, resolve));
   const address = app.server.address();
   if (!address || typeof address === "string") throw new Error("Missing HTTP port");
   origin = config.origin = `http://127.0.0.1:${address.port}`;
@@ -101,6 +103,81 @@ test("an offline checkpoint list cannot imply that all approvals are clear", asy
     expect(html).not.toMatch(/Nothing waiting|North Studio/);
   } finally {
     unavailable = false;
+  }
+});
+
+test("a review opens in its admitted working copy and refreshes only for the same login, heads and decisions", async () => {
+  const ownerId = "review-owner", id = "m-review";
+  await app.db.createUser({ id: ownerId, email: "review@example.test", displayName: "Alex", passwordHash: null });
+  const signIn = async () => {
+    const secret = randomToken();
+    await app.db.createSession(digest(secret), ownerId, new Date(Date.now() + 600_000), "fixture");
+    return `mutinybim_session=${secret}`;
+  };
+  const login = await signIn();
+  await app.db.createModel({ id, ownerId, name: "Workshop" });
+  await app.models.create(id, "blank");
+  const { main, registry } = await app.models.host(id);
+  const mainRevision = (await main.sequencer.head()).revision;
+  const copy = await registry.create({ baseModelId: id, name: "Cooling", baseRevision: mainRevision, createdBy: ownerId });
+  const head = await app.models.headFor(id, copy.modelId);
+  if (!head) throw Error("Missing working copy");
+  const model = { id, name: copy.name, branchId: copy.branchId, revision: head.revision };
+  const review: NonNullable<HostedApprovalDetail["review"]> = {
+    title: "Cooling access", reason: "Keep the aisle clear.", project: "Workshop", firm: "North Studio",
+    location: "Level 1", status: "Waiting", effect: "Record your decision.", mainRevision,
+    groups: [{ label: "Mechanical", items: [{ id: "level-1", kind: "change", title: "Check access" }] }],
+  };
+  let current: HostedApprovalDetail | null = { ...detail, model, review };
+  const original = current;
+  const submissionsBefore = submissions.length;
+  readDetail = () => current && { ...current, actions: current.actions.map(action => ({
+    ...action, operationId: randomUUID(), confirmation: randomUUID(),
+    choices: action.choices?.map(choice => ({ ...choice, key: randomUUID() })),
+  })) };
+  try {
+    const redirect = await fetch(origin + "/approvals/" + requestId, { headers: { cookie: login }, redirect: "manual" });
+    const path = `/m/${id}?branch=${copy.branchId}&view=3d&approval=${requestId}`;
+    expect(redirect.status).toBe(303);
+    expect(redirect.headers.get("location")).toBe(path);
+    const page = await fetch(origin + path, { headers: { cookie: login } });
+    expect(page.status).toBe(200);
+    expect(page.headers.get("cache-control")).toBe("no-store");
+    const data = JSON.parse((await page.text()).match(/id="mutinybim-page">([^<]+)/)![1]!);
+    expect(data.branchReview).toMatchObject({ id: requestId, model, review, version: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    const refresh = (cookie = login, route = path) => fetch(origin + route, {
+      headers: { cookie, "x-approval-version": data.branchReview.version }, redirect: "manual",
+    });
+    const ok = await refresh();
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("cache-control")).toBe("no-store");
+    expect(await ok.json()).toEqual({ current: true });
+    const denied = async (response: Response) => {
+      expect(response.status).toBe(409);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(await response.json()).toEqual({ current: false });
+    };
+    await denied(await refresh(await signIn()));
+    await denied(await refresh(login, `/m/${id}?approval=${requestId}`));
+    for (const changed of [
+      { ...original, model: { ...model, revision: model.revision + 1 } },
+      { ...original, model: { ...model, branchId: "different" } },
+      { ...original, review: { ...review, firm: "West Studio" } },
+      { ...original, actions: [{ ...original.actions[0]!, choices: [{ key: "other", label: "Withdraw" }] }] },
+      { ...original, actions: [] }, null,
+    ]) {
+      current = changed;
+      await denied(await refresh());
+    }
+    current = original;
+    expect(await main.sequencer.submit({
+      idempotencyKey: "advance-main", baseRevision: mainRevision, actor: { id: ownerId, name: "Alex", kind: "human" },
+      command: { type: "create_level", levelId: "level-2", name: "Level 2", elevationMm: 3000 },
+    })).toMatchObject({ status: "committed" });
+    await denied(await refresh());
+    expect(submissions).toHaveLength(submissionsBefore);
+  } finally {
+    readDetail = () => detail;
   }
 });
 
@@ -165,4 +242,21 @@ test("every displayed checkpoint choice must fit the encoded form limit", () => 
   expect(() => parseHostedApprovalDetail({ ...detail, actions: [{
     ...action, confirmation: "雪".repeat(8192), choices: undefined,
   }] }, requestId)).toThrow();
+});
+
+test("the optional review uses bounded references for a specific working copy", () => {
+  const item = { id: "selected", kind: "note", title: "Keep the service aisle clear." };
+  const review = {
+    title: "Maintain access to the filter", reason: "The filter slides out from this side.",
+    project: "Cedar Works", firm: "North Studio", location: "M-101 · Ground floor",
+    mainRevision: 9, status: "Waiting", effect: "Check access before deciding.",
+    sheet: { id: "plan", number: "M-101", name: "Ground floor" },
+    groups: [{ label: "Mechanical", items: [item] }],
+  };
+  const parse = (fields: object) => parseHostedApprovalDetail({ ...detail, review: { ...review, ...fields } }, requestId);
+  expect(parse({ svg: "<svg/>", image: "https://example.test/" }).review).toEqual(review);
+  expect(() => parse({ mainRevision: -1 })).toThrow();
+  expect(() => parse({ groups: [{ label: "Mechanical", items: [{ ...item, kind: "image" }] }] })).toThrow();
+  expect(() => parse({ groups: Array(2).fill({ label: "Mechanical", items: Array(33).fill(item) }) })).toThrow();
+  expect(() => parseHostedApprovalDetail({ ...detail, model: undefined, review }, requestId)).toThrow();
 });

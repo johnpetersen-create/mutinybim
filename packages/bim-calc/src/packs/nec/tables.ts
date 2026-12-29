@@ -278,6 +278,9 @@ export const CONDUIT_AREAS: Readonly<Record<ConduitType, readonly ConduitSize[]>
 /** Raceway material group Table 9 reads for each conduit type. */
 export const CONDUIT_TABLE9_RACEWAY: Readonly<Record<ConduitType, Table9Raceway>> = { emt: "steel", pvc40: "pvc", pvc80: "pvc" };
 
+/** NEC 2020 and 2023, 366.22, 366.23, 366.56, 376.22 and 376.56. Check local amendments. */
+export const METAL_TROUGH = { conductorsPct: 20, splicesPct: 75, currentCarrying: 30 } as const;
+
 /** Chapter 9, Table 1: percent of cross section for 1, 2, and over 2 conductors. */
 export const FILL_PERCENT = { one: 53, two: 31, overTwo: 40 } as const;
 

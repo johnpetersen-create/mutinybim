@@ -359,14 +359,24 @@ coordinates, so record any placement adjustments separately.
 Main is the model everyone shares. A branch is a copy you can try changes in
 without touching Main. A version is a saved point you can come back to.
 
-<!-- screenshot: the Branch: Main button and the Versions dialog -->
+**Find your branch.** Open the **Branch: Main** menu above the model.
+**My branches** lists open branches you or your assistant started, followed
+by **Other branches**. When the host shares a creator’s name, it appears
+beside the branch. Merged and closed branches stay at the bottom.
 
-**Branches.** The **Branch: Main** button above the model lists the
-branches. **New branch…** asks for a **Name** and what to **Start from**
-(now, or a saved version). On a branch, a banner shows it at all times with
-**Back to Main** and **Close branch…**. Closing a branch stops anyone
-editing it; Main is not changed. **Show Main beside** compares the branch
-with Main.
+To see just your open branches in the revision history graph, choose
+**Mine**. You can still search within that list. Choose **Open** to see
+everyone’s open branches again.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/branch-picker-dark.png">
+  <img alt="My branches lists the assistant’s study and my lighting branch above Other branches" src="images/branch-picker-light.png" width="336">
+</picture>
+
+**New branch…** asks for a **Name** and what to **Start from** (now, or a
+saved version). On a branch, use **Back to Main** to return. **Close branch…**
+stops further edits to the branch and leaves Main unchanged. **Show Main
+beside** compares the branch with Main.
 
 To bring a branch's changes into Main, use **Propose merge to Main**.
 Main changes only when the approved parts land. If the model server does

@@ -16,7 +16,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { FIRST_PARTY_ADDONS, installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { SHOWCASE_OUTLINE } from "@permitzip/bim-first-party/seed";
 import { activePackSet, PACK_READ_POINT, type Pack } from "@permitzip/bim-kernel/packs";
-import { builtinCalcRegistry } from "@permitzip/bim-calc";
+import { builtinCalcRegistry, referenceSummaryWords } from "@permitzip/bim-calc";
 import { ALL_RULES, RULESETS, RULESET_PACKS, activeLintRules, inspectLintRules, lintRuleRank, type RuleConfigEntry, type RuleParamValue } from "@permitzip/bim-lint";
 import { KIT_ENTRIES, KIT_EXAMPLES, KIT_EXAMPLES_PATH, allKitRecipes, commandFields, connectorEndTypesByDomain, kitDeclarations, scriptCommands, type KitEntry } from "@permitzip/bim-script";
 import { BIM_TOOL_PACKS } from "@permitzip/bim-plugin";
@@ -201,11 +201,11 @@ function commandsPage(): string {
 
 function calcsPage(): string {
   const calcs = [...builtinCalcRegistry().list()].sort((a, b) => a.id.localeCompare(b.id));
-  const rows = calcs.map((c) => `| \`${c.id}\` | ${cell(c.title)} | ${c.domain} | ${cell(c.summary)} |`);
+  const rows = calcs.map((c) => `| \`${c.id}\` | ${cell(c.title)} | ${c.domain} | ${cell(c.summary)} | ${referenceSummaryWords(c.references ?? { count: 0, kinds: {} })} |`);
   return page(
     "Calcs (ctx.calc)",
-    `The calculations a script runs with \`ctx.calc({ calc: "<id>", inputs })\`. Each returns its values with their units. \`ctx.calcs()\` lists them from inside a script.`,
-    ["| Calc | Title | Domain | What it does |", "| --- | --- | --- | --- |", ...rows],
+    `The calculations a script runs with \`ctx.calc({ calc: "<id>", inputs })\`. Each returns its values with their units. \`ctx.calcs()\` lists them from inside a script. "Checked against" counts the calc's reference cases: runs compared with a published worked example, a hand calculation shown step by step, or another program, each with its source. A case shows agreement on one input, not that the calc is right everywhere.`,
+    ["| Calc | Title | Domain | What it does | Checked against |", "| --- | --- | --- | --- | --- |", ...rows],
   );
 }
 

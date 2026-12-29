@@ -56,6 +56,7 @@ import type { PlacedPart, PlanPoint } from "./kit-building";
 import { routes, type MovedRiser, type RouteHandle, type RoutePoint, type SlopeRunOptions } from "./kit-routes";
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { refuseExtraUnit } from "./length-option";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onCompleteWorking, onWorking, requireWholeRuns, sliceOf } from "./working";
 import { previewPipeGrade, type PipeGradePreview } from "./pipe-grade-preview";
@@ -87,6 +88,7 @@ function lengthMm(value: Measure | number, what: string): number {
     return Math.round(value * 1000) / 1000;
   }
   if (value.kind !== "length") throw new ScriptRunError(`${what} must be a length measure, got ${value.kind}.`);
+  refuseExtraUnit(value, what);
   return Math.round(measureIn(value, "mm") * 1000) / 1000;
 }
 
@@ -96,6 +98,7 @@ function lengthIn(value: Measure | number, what: string): number {
     return value;
   }
   if (value.kind !== "length") throw new ScriptRunError(`${what} must be a length measure, got ${value.kind}.`);
+  refuseExtraUnit(value, what);
   return Math.round(measureIn(value, "in") * 10000) / 10000;
 }
 
@@ -105,6 +108,7 @@ function lengthFt(value: Measure | number, what: string): number {
     return value;
   }
   if (value.kind !== "length") throw new ScriptRunError(`${what} must be a length measure, got ${value.kind}.`);
+  refuseExtraUnit(value, what);
   return Math.round(measureIn(value, "ft") * 10000) / 10000;
 }
 
@@ -235,6 +239,8 @@ export interface PlumbingSystemDesignSpec {
   readonly name?: string;
   /** System sizing mode (`"check"` audit-only or `"auto"`), or `null` to inherit the project setting. */
   readonly sizingMode?: PipeSizingMode | null;
+  /** Any straight heading in plan; null restores the standard rules. Elbow turns are unchanged. */
+  readonly planHeadings?: "any" | null;
   /** Hunter demand curve override (`"ashrae_a"`..`"ashrae_d"`, `"ipc_e_tank"`, `"ipc_e_valve"`, `"firm"`), or `null` to inherit. */
   readonly demandCurve?: PipeDemandCurve | null;
   // ---- Fuel gas ----
@@ -894,6 +900,8 @@ export interface ManageStackResult {
   readonly action: ManageStackSpec["action"];
   readonly stackIds?: readonly string[];
   readonly stacks?: readonly unknown[];
+  /** `list`: named stacks whose pipe was deleted or redrawn (`stack_id`, `number`, `pipe_id`, `lost`). Each keeps its number until `edit` gives it a `pipeId` again or `delete` removes its name. */
+  readonly lost?: readonly { readonly stack_id: string; readonly number: string; readonly name?: string; readonly pipe_id: string; readonly lost: string }[];
   readonly baseClearanceDiameters?: number | null;
 }
 
@@ -1560,13 +1568,18 @@ export interface DrainFallReport {
 
 function readFallBasis(basis: FallBasis | undefined, field: string) {
   if (basis === undefined) return null;
+  // Each is read once, so the ratio comes from the lengths that were checked.
+  const drop = basis?.drop, per = basis?.per;
+  const fall = drop?.value, run = per?.value;
   if (!basis || typeof basis.source !== "string" || !basis.source.trim() ||
-      basis.drop?.kind !== "length" || basis.per?.kind !== "length" ||
-      !Number.isFinite(basis.drop.value) || !Number.isFinite(basis.per.value) ||
-      basis.drop.value < 0 || basis.per.value <= 0 || !Number.isFinite(basis.drop.value / basis.per.value)) {
+      drop?.kind !== "length" || per?.kind !== "length" ||
+      !Number.isFinite(fall) || !Number.isFinite(run) ||
+      fall < 0 || run <= 0 || !Number.isFinite(fall / run)) {
     throw new ScriptRunError(`plumbing.drainFall needs a sourced ${field} with a nonnegative drop and positive horizontal length (per).`);
   }
-  return { ratio: basis.drop.value / basis.per.value, source: basis.source.trim() };
+  refuseExtraUnit(drop, `plumbing.drainFall ${field} drop`);
+  refuseExtraUnit(per, `plumbing.drainFall ${field} per`);
+  return { ratio: fall / run, source: basis.source.trim() };
 }
 
 /** Where a proposed cleanout goes along its pipe: the fields the cleanout proposer adds to a general proposal. */
@@ -1588,6 +1601,34 @@ const EAVE_TERMINATION_OPTIONS = new Set([
   ...knownOptionKeys<Extract<EaveDrainSpec["termination"], { kind: "open" }>>({ kind: true, drop: true }),
 ]);
 
+export interface WetTeeStudy {
+  readonly systemId: string;
+  readonly teeId: string;
+  readonly mainK: number;
+  readonly branchK: number;
+  readonly source: string;
+}
+
+const WET_TEE_OPTIONS = knownOptionKeys<WetTeeStudy>({ systemId: true, teeId: true, mainK: true, branchK: true, source: true });
+
+export interface WetTeeLoss {
+  readonly id: string;
+  readonly markerId: string;
+  readonly role: "main" | "branch";
+  readonly source: string;
+  readonly k: number;
+  readonly referenceIn: number;
+  readonly psi: number;
+}
+
+export interface WetTeeWitness extends WetTeeLoss {
+  readonly markerVersion: number | null;
+  readonly section: number;
+  readonly runId: string;
+  readonly flowGpm: number;
+  readonly velocityFps: number;
+}
+
 export interface WetTreeReport {
   readonly systemId: string;
   readonly modelId: string;
@@ -1595,14 +1636,27 @@ export interface WetTreeReport {
   readonly entryPsi: number;
   readonly totalGpm: number;
   readonly receipt: { readonly snapshotDigest: string; readonly studyDigest: string; readonly resultDigest: string };
-  readonly rows: readonly { readonly runId: string; readonly flowGpm: number; readonly outletPsi: number }[];
+  readonly rows: readonly { readonly runId: string; readonly flowGpm: number; readonly outletPsi: number; readonly teeLoss?: WetTeeLoss }[];
   readonly audit: {
     readonly criticalPaths: readonly { readonly headId: string; readonly sectionIds: readonly number[] }[];
-    readonly junctions: readonly { readonly id: string; readonly loss: string }[];
+    readonly junctions: readonly {
+      readonly id: string; readonly hostId: string | null; readonly stationMm: number | null;
+      readonly parent: number; readonly children: readonly number[];
+      readonly loss: "tee losses included" | "tee loss omitted";
+    }[];
+    readonly teeLosses?: readonly WetTeeWitness[];
   };
 }
 
 export const plumbing = {
+  /** Store both outgoing coefficients together. Re-pin with wetTree after placement. */
+  markWetTee(ctx: ScriptContext, spec: WetTeeStudy): string {
+    assertKnownOptions(spec, WET_TEE_OPTIONS, "plumbing.markWetTee");
+    const prepared = ctx.read<{ command: Command; geometryDigest: string }>("fire_protection.prepare_tee", spec);
+    ctx.edit(prepared.command);
+    return prepared.geometryDigest;
+  },
+
   /** Pin and evaluate this complete working snapshot, including pending script edits. */
   wetTree(ctx: ScriptContext, systemId: string): WetTreeReport {
     const study = ctx.read("fire_protection.hydraulic_pin", {systemId});
@@ -1736,6 +1790,7 @@ export const plumbing = {
 
     // Sizing overrides
     if (spec.sizingMode !== undefined) pipe.sizingMode = spec.sizingMode;
+    if (spec.planHeadings !== undefined) pipe.planHeadings = spec.planHeadings;
     if (spec.demandCurve !== undefined) pipe.demandCurve = spec.demandCurve;
 
     // Fuel gas
@@ -2426,13 +2481,17 @@ export const plumbing = {
    * Manages vertical plumbing stacks: name/create stacks (`name_stacks`), edit or
    * re-assign a stack's number/name/systemCode/serves/pipe (`edit_stack`), delete stack
    * names (`delete_stacks`), set base-of-stack clearance checks (`set_stack_checks`),
-   * or list stacks via `bim_plumbing_catalog`.
+   * or list stacks via `bim_plumbing_catalog`. `list` also returns `lost`: named
+   * stacks whose pipe was deleted or redrawn, which keep their number until
+   * `edit` points them at a pipe again or `delete` removes the name.
    */
   manageStack(ctx: ScriptContext, spec: ManageStackSpec): ManageStackResult {
     switch (spec.action) {
       case "list": {
-        const catalog = ctx.read<{ readonly stacks?: readonly unknown[] }>("bim_plumbing_catalog", {});
-        return { action: "list", stacks: catalog.stacks ?? [] };
+        const catalog = ctx.read<{ readonly stacks?: readonly unknown[]; readonly stacks_lost_rows?: ManageStackResult["lost"]; readonly stacks_incomplete?: string }>("bim_plumbing_catalog", {});
+        if (catalog.stacks_incomplete) throw new ScriptRunError(catalog.stacks_incomplete);
+        // A named stack whose pipe is gone isn't in `stacks` but still holds its number: list it so the script can re-point it (#1121).
+        return { action: "list", stacks: catalog.stacks ?? [], ...(catalog.stacks_lost_rows?.length ? { lost: catalog.stacks_lost_rows } : {}) };
       }
       case "name":
       case "create": {

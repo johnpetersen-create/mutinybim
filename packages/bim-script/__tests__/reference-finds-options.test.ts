@@ -141,6 +141,10 @@ describe("reference-finds-options", () => {
     expect(names(searchReference(query, 3))).toContain("documents.exportModel");
   });
 
+  it.each(["export a GLB", "export equipment by mark", "export object by mark"])("finds the 3D writer for %s", (query) => {
+    expect(names(searchReference(query, 3))).toContain("documents.exportModel");
+  });
+
   it.each(["drawing zip", "package a drawing", "send a DXF", "CAD attachments", "sheet with pictures"])('"%s" finds a CAD export in the first three results', (query) => {
     expect(names(searchReference(query, 3))).toContain("documents.exportModel");
   });

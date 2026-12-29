@@ -9,6 +9,7 @@
  * leak into branch diffs, agent review queues, or shared UIs.
  */
 import { withoutPrivateNote } from "./records";
+import { IFC_IMPORT_KIND } from "../import/import-record";
 import type { BimElement, ModelState } from "../types";
 import { isLiveElement } from "../store";
 import { storedFields } from "../stored-record";
@@ -293,11 +294,13 @@ export const VERSION_DELTA_MAX_KIND_LENGTH = 200;
 /**
  * A comparison's element counts per kind (#2274): one row per kind with any
  * change, in kind order, so the same comparison always gives the same rows.
+ * The record an IFC import leaves is a note, not an element, so it isn't counted.
  */
 export function modelDiffCountsByKind(summary: Pick<ModelDiffSummary, "added" | "modified" | "removed">): ModelDiffKindCounts[] {
   const byKind = new Map<string, { added: number; modified: number; removed: number }>();
   const tally = (records: readonly ElementRecordDiff[], status: ElementDiffStatus) => {
     for (const r of records) {
+      if (r.kind === IFC_IMPORT_KIND) continue;
       const row = byKind.get(r.kind) ?? { added: 0, modified: 0, removed: 0 };
       row[status] += 1;
       byKind.set(r.kind, row);

@@ -58,6 +58,7 @@ import {
   type TextStyleEntry,
   type TextStyleRole,
 } from "./model";
+import { DRAFTING_GRAPHICS_PROFILE_FEATURE, graphicsLineRoles } from "../drawing/graphics-profile";
 import { MAX_TYPICAL_COPIES, arrayCopies } from "./typicals";
 import { ORG_FIELDS, organizationFieldValue } from "./fields";
 import { DRAFTING_CAD_STANDARDS_FEATURE } from "../annotation/detailing";
@@ -322,6 +323,7 @@ export const organizationCommandSchemas = [
     cutPen: z.enum(GRAPHIC_PEN_NAMES).optional(),
     projectionPen: z.enum(GRAPHIC_PEN_NAMES).optional(),
     linePattern: z.enum(LINE_PATTERNS).optional(),
+    lineRole: z.string().trim().min(1).max(40).optional(),
   }).strict(),
   /** An immutable, versioned list of bindings from element identity to a style. Version 1 has no `supersedes`; a later version supersedes the one before it. */
   z.object({
@@ -1019,6 +1021,11 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
         const entry: GraphicStyleEntry = { type: "graphic_style", ...fields };
         const problem = graphicStyleProblem(entry);
         if (problem) refuse("invalid_value", problem, [asElementId(command.styleId)]);
+        if (entry.lineRole !== undefined) {
+          if (!peerReads(DRAFTING_GRAPHICS_PROFILE_FEATURE)) refuse("invalid_value", "Line roles can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [asElementId(command.styleId)]);
+          const roles = graphicsLineRoles();
+          if (!roles.includes(entry.lineRole)) refuse("invalid_value", roles.length > 0 ? `There is no line role "${entry.lineRole}". Roles: ${roles.join(", ")}.` : "No add-on in use provides a graphics profile, so there are no line roles.", [asElementId(command.styleId)]);
+        }
         if (graphicStyleNeedsCadStandards(entry) && !peerReads(DRAFTING_CAD_STANDARDS_FEATURE)) {
           refuse("invalid_value", "Extended hatch patterns and tones can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [asElementId(command.styleId)]);
         }

@@ -129,6 +129,9 @@
     "connector-shape-size-mismatch",
     "connector-touching-not-joined"
   ],
+  "packages/bim-lint/__tests__/electrical-plan-symbol.test.ts": [
+    "electrical-plan-symbol-review"
+  ],
   "packages/bim-lint/__tests__/lighting-control-plan-symbol.test.ts": [
     "lighting-control-plan-symbol"
   ],
@@ -198,6 +201,9 @@
   "packages/bim-lint/__tests__/wall-end-junction.test.ts": [
     "wall-end-junction"
   ],
+  "packages/bim-lint/__tests__/wall-recess-fit.test.ts": [
+    "wall-recess-fit"
+  ],
   "packages/bim-lint/__tests__/wall-floor-junctions.test.ts": [
     "wall-floor-junction-clearance",
     "wall-top-slab-clearance"
@@ -237,6 +243,9 @@
   "packages/bim-pack-civil/__tests__/road-grading.test.ts": [
     "civil.road_surface_out_of_date"
   ],
+  "packages/bim-pack-civil/__tests__/road-junctions.test.ts": [
+    "civil.road_junction_broken"
+  ],
   "packages/bim-pack-civil/__tests__/roads.test.ts": [
     "civil.road_not_drawn"
   ],
@@ -247,6 +256,9 @@
     "civil.paved_slope_too_flat",
     "civil.slope_too_steep",
     "civil.turf_slope_too_flat"
+  ],
+  "packages/bim-pack-civil/__tests__/pools.test.ts": [
+    "civil.pool_part_left_over"
   ],
   "packages/bim-pack-civil/__tests__/ponding-model.test.ts": [
     "civil.water_trapped"
@@ -504,5 +516,8 @@
   ],
   "packages/bim-lint/__tests__/annotation-leader-unresolved.test.ts": [
     "annotation-leader-unresolved"
+  ],
+  "packages/bim-pack-architecture/__tests__/opening-rating-rule.test.ts": [
+    "architecture.opening_rating_below_wall"
   ]
 }

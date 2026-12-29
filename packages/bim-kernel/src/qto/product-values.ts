@@ -1,3 +1,4 @@
+import { basisTable, type BasisId } from "../basis/types";
 import type { PartTypeDefinition } from "../parts";
 
 /** Weeks from order to delivery, as a person entered it. */
@@ -35,4 +36,45 @@ export function productValues(values: PartTypeDefinition["typeValues"]) {
     ? `its lead time of ${raw} weeks has no source, so it isn't used`
     : leadValueProblem(raw, source);
   return { manufacturer, model, source, weeks: typeof raw === "number" && !problem ? raw : null, problem };
+}
+
+/** A lead time to store on a part type or a run's system. */
+export interface LeadTimeInput {
+  /** Weeks from order to delivery. More than 0, at most 520. */
+  readonly weeks: number;
+  /** Where the figure came from. Required: a lead time with no source is refused. */
+  readonly source: string;
+  /** How far along the figure is: a value basis rung id (`rule_of_thumb`, `selected`, `submitted`…). Absent: not recorded. */
+  readonly basis?: BasisId;
+}
+
+/** A rung as a reader shows it. */
+export interface BillBasis {
+  readonly maturity: BasisId;
+  readonly label: string;
+}
+
+/** A lead time as read back. */
+export interface BillLeadTime {
+  readonly weeks: number;
+  readonly source: string;
+  /** Null when the person gave none: print "not recorded". */
+  readonly basis: BillBasis | null;
+}
+
+/** A basis rung id as a reader shows it; null for none or an id that isn't a rung. */
+export function basisRung(id: string | null): BillBasis | null {
+  if (id === null) return null;
+  const row = basisTable().row(id);
+  return row ? { maturity: row.id, label: row.label } : null;
+}
+
+/** Check a lead time before it is stored. Returns the reason it is refused, or null. */
+export function leadTimeInputProblem(input: LeadTimeInput): string | null {
+  const problem = leadValueProblem(input.weeks, input.source);
+  if (problem) return problem;
+  if (input.basis !== undefined && !basisTable().row(input.basis)) {
+    return `"${input.basis}" isn't a basis rung; use one of ${basisTable().rows.map((r) => r.id).join(", ")}`;
+  }
+  return null;
 }

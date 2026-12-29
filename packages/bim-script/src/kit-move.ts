@@ -1,7 +1,8 @@
-import { copyPlainData, type ModelState } from "@permitzip/bim-kernel";
-import type { ArticulatedYardInput, ArticulatedYardReceipt, HeldTrackInput, LoadHandoverInput, JointPathAnswer, JointPathMove, MoveAnswer, StraightMove, TierCheck, TierFixture, TurnMove, TurnMoveAnswer, UseMove, UseMoveAnswer, VehicleMove, VehicleMoveAnswer, ScissorLiftInput, MomentBalanceInput, VehicleSteerInput as NativeSteering, VehicleSteerWitnessCheck } from "@permitzip/bim-moves";
+import { canonicalJson, copyPlainData, isReadonlyArray, sha384Digest } from "@permitzip/bim-kernel";
+import type { FlexPaveInput as NativeFlexPaveInput, FlexBox, FlexPaveCheck, ArticulatedYardInput, ArticulatedYardReceipt, HeldTrackInput, LoadHandoverInput, JointPathAnswer, JointPathMove, MoveAnswer, StraightMove, TierCheck, TierFixture, TimedVehicleDeclaration, TimedVehicleAnswer, TurnMove, TurnMoveAnswer, UseMove, UseMoveAnswer, VehicleMove, VehicleMoveAnswer, ScissorLiftInput, MomentBalanceInput, VehicleSteerInput as NativeSteering, VehicleSteerWitnessCheck } from "@permitzip/bim-moves";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
+import { refuseExtraUnit } from "./length-option";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { replayField } from "./replay-field";
 import { onCompleteWorking, onUneditedInput, ScriptBuildError } from "./working";
@@ -51,6 +52,7 @@ function jointPathMove(spec: JointPathCheckSpec): JointPathMove {
 
 // Check the SI value before conversion. Otherwise arithmetic can turn a missing length into a zero-length drive.
 function mm(length: Measure): number {
+  refuseExtraUnit(length, "checks.move length");
   const value = length?.value;
   const converted = Number.isFinite(value) ? measureIn({ kind: length.kind, value }, "mm") : NaN;
   if (!Number.isFinite(converted)) throw new ScriptBuildError("Give checks.move a finite length such as units.mm(100).");
@@ -109,7 +111,7 @@ function vehicleMove(spec: VehicleCheckSpec): VehicleMove {
   };
 }
 
-const TURN_OPTIONS = knownOptionKeys<TurnCheckSpec>({ partId: true, kind: true, localAxis: true, localPivot: true, from: true, to: true });
+const TURN_OPTIONS = knownOptionKeys<TurnCheckSpec>({ partId: true, kind: true, localAxis: true, localPivot: true, from: true, to: true, restsOn: true });
 
 /** Left out, the pivot is the insertion point. One given but unreadable, even undefined, must stop the check: the wrong pivot could read clear. */
 function pivotMm(spec: TurnCheckSpec): TurnMove["localPivotMm"] {
@@ -150,12 +152,18 @@ export async function move(ctx: ScriptContext, request: MoveCheckSpec | VehicleP
     if (spec.kind === "joint-path") return checkJointPathMove(model, jointPathMove(spec), links);
     if (spec.kind === "vehicle") return checkVehicleMove(model, vehicleMove(spec), links);
     const { partId, localAxis } = spec;
+    const field = Object.getOwnPropertyDescriptor(spec, "restsOn");
+    if ("restsOn" in spec && (!field?.enumerable || !Object.hasOwn(field, "value"))) {
+      throw new ScriptBuildError("Give restsOn as a list of support ids on the move itself.");
+    }
+    const restsOn = field?.value as readonly string[] | undefined;
     if (spec.kind !== "turn") return checkStraightMove(model, { partId, kind: spec.kind, localAxis,
       fromMm: mm(spec.from), toMm: mm(spec.to),
-      ...(spec.restsOn ? { restsOn: spec.restsOn } : {}) }, links);
+      ...(restsOn !== undefined ? { restsOn } : {}) }, links);
     assertKnownOptions(spec, TURN_OPTIONS, "checks.move turn");
     if (![spec.from, spec.to].every(v => v?.kind === "angle" && Number.isFinite(v.value))) throw new ScriptBuildError("Give finite from and to angles in checks.move turn.");
     return checkTurnMove(model, { partId, kind: "turn", localAxis, localPivotMm: pivotMm(spec),
+      ...(restsOn !== undefined ? { restsOn } : {}),
       fromDeg: measureIn(spec.from, "deg"), toDeg: measureIn(spec.to, "deg") }, links);
   });
 }
@@ -183,33 +191,44 @@ function useMove(spec: UseCheckSpec): Omit<UseMove, "kind"> {
 }
 
 /** Whether each of these can be opened all the way where it stands, and if not what is in the way and by how much. The model is read once for all of them. */
-export function uses(ctx: ScriptContext, asks: readonly UseCheckSpec[]): Promise<readonly UseMoveAnswer[]> {
-  return usesWithout(ctx, asks, () => new Set());
-}
-
-/** The same, as if what `without` names weren't there: what a game put in the model isn't part of the design. */
-export async function usesWithout(ctx: ScriptContext, asks: readonly UseCheckSpec[], without: (model: ModelState) => ReadonlySet<string>): Promise<readonly UseMoveAnswer[]> {
+export async function uses(ctx: ScriptContext, asks: readonly UseCheckSpec[]): Promise<readonly UseMoveAnswer[]> {
   if (!Array.isArray(asks)) throw new ScriptBuildError('checks.uses takes a list, such as [{ part: "cabinet-1", use: "cover" }].');
   const moves = asks.map((ask: UseCheckSpec) => useMove(ask));
   const { linkedMoveBounds, openUses } = await import("@permitzip/bim-moves");
-  return onCompleteWorking(ctx, "checks.uses", (whole) => {
-    const gone = without(whole);
-    const model = gone.size === 0 ? whole : { ...whole, elements: Object.fromEntries(Object.entries(whole.elements).filter(([id]) => !gone.has(id))) };
+  return onCompleteWorking(ctx, "checks.uses", (model) => {
     const open = openUses(model, onUneditedInput(ctx, "checks.uses", (_, slice) => linkedMoveBounds(slice?.linkedSources ?? [], slice?.moveLinkInventoryComplete)));
     return moves.map((one) => open.check(one));
   });
 }
 
+/** Keep the declaration and receipt as handed over. Call this before the first await:
+ * the engine loads lazily, and the caller can change either object while it does. */
+function handedOver<T>(input: T, replay: unknown): { declaration: T; field: ReturnType<typeof replayField> } | null {
+  const invalid = (): never => { throw new ScriptBuildError("Invalid declared check data."); };
+  try {
+    const field = replayField(replay, "witness");
+    return {
+      declaration: copyPlainData(input, invalid),
+      field: field && { value: copyPlainData(field.value, invalid) },
+    };
+  } catch (e) {
+    if (e instanceof ScriptBuildError) return null;
+    throw e;
+  }
+}
+
 /** A receipt checks only the declared moving frames, obstacles and limits.
  * Supplying an unreadable receipt must never trigger a fresh calculation. */
 export async function drivenMotion(fixture: TierFixture, replay?: { witness: unknown }): Promise<{ witness: unknown; check: TierCheck }> {
+  const taken = handedOver(fixture, replay);
   const { checkDeclaredTierWitness, paveTier, tierProblem } = await import("@permitzip/bim-moves");
-  const problem = tierProblem(fixture);
+  if (!taken) return { witness: null, check: { status: "rejected", reason: "shape" } };
+  const { declaration, field } = taken;
+  const problem = tierProblem(declaration);
   if (problem) throw new ScriptBuildError("Invalid driven motion declaration: " + problem);
-  const field = replayField(replay, "witness");
   if (field === null) return { witness: null, check: { status: "rejected", reason: "shape" } };
-  const witness = field ? field.value : paveTier(fixture).witness;
-  const check = checkDeclaredTierWitness(witness, fixture);
+  const witness = field ? field.value : paveTier(declaration).witness;
+  const check = checkDeclaredTierWitness(witness, declaration);
   return { witness: check.status === "ok" ? witness : null, check };
 }
 
@@ -221,20 +240,23 @@ export type ArticulatedYardCheck =
 
 /** A bounded declared program, not a model-backed vehicle move. */
 export async function articulatedYard(input: ArticulatedYardInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: ArticulatedYardCheck }> {
-  const { proveArticulatedYard, readArticulatedYardWitness } = await import("@permitzip/bim-moves");
   const field = replayField(replay, "witness");
   if (field === null) return { witness: null, check: { ok: false, reason: "shape" } };
   const invalid = (): never => { throw new ScriptBuildError("Invalid articulated yard proof data."); };
   const limits = { depth: 16, entries: 4096, characters: 32768 };
   let declaration: ArticulatedYardInput, witness: unknown;
+  let engine: typeof import("@permitzip/bim-moves");
   try {
+    // Both copies come before the first await, so a later change to either object can't reach the answer.
     declaration = copyPlainData(input, invalid, limits);
-    witness = copyPlainData(field ? field.value : proveArticulatedYard(declaration), invalid, limits);
+    if (field) witness = copyPlainData(field.value, invalid, limits);
+    engine = await import("@permitzip/bim-moves");
+    if (!field) witness = copyPlainData(engine.proveArticulatedYard(declaration), invalid, limits);
   } catch (e) {
     if (e instanceof RangeError || e instanceof ScriptBuildError) return { witness: null, check: { ok: false, reason: "shape" } };
     throw e;
   }
-  if (!readArticulatedYardWitness(witness, declaration)) return { witness: null, check: { ok: false, reason: "rejected" } };
+  if (!engine.readArticulatedYardWitness(witness, declaration)) return { witness: null, check: { ok: false, reason: "rejected" } };
   // The independent replay has just validated every record and bound its exact input.
   const receipt = witness as ArticulatedYardReceipt;
   return { witness, check: { ok: true, verdict: receipt.obstacles.verdict, clearMs: receipt.obstacles.clearMs,
@@ -327,11 +349,12 @@ export type HeldTrackCheck =
   | { readonly ok: false; readonly reason: string };
 
 export async function heldTrack(input: HeldTrackInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: HeldTrackCheck }> {
+  const taken = handedOver(input, replay);
+  if (!taken || taken.field === null) return { witness: null, check: { ok: false, reason: "shape" } };
+  const { declaration, field } = taken;
   const { proveHeldTrack, checkDeclaredHeldTrackWitness } = await import("@permitzip/bim-moves");
-  const field = replayField(replay, "witness");
-  if (field === null) return { witness: null, check: { ok: false, reason: "shape" } };
-  const witness = field ? field.value : proveHeldTrack(input);
-  const check = checkDeclaredHeldTrackWitness(witness, input);
+  const witness = field ? field.value : proveHeldTrack(declaration);
+  const check = checkDeclaredHeldTrackWitness(witness, declaration);
   return { witness: check.ok ? witness : null, check };
 }
 
@@ -340,12 +363,13 @@ export type LoadedHandoverCheck =
   | { readonly accepted: false; readonly reason: string | null };
 
 export async function loadedHandover(input: LoadHandoverInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: LoadedHandoverCheck }> {
+  const taken = handedOver(input, replay);
+  if (!taken || taken.field === null) return { witness: null, check: { accepted: false, reason: "shape" } };
+  const { declaration, field } = taken;
   const { proveLoadedHandover, checkLoadedHandoverForRequest } = await import("@permitzip/bim-moves");
-  const field = replayField(replay, "witness");
-  if (field === null) return { witness: null, check: { accepted: false, reason: "shape" } };
-  const current = proveLoadedHandover(input);
+  const current = proveLoadedHandover(declaration);
   const witness: unknown = field ? field.value : current;
-  const checked = checkLoadedHandoverForRequest(witness, input);
+  const checked = checkLoadedHandoverForRequest(witness, declaration);
   if (!checked.accepted) return { witness: null, check: { accepted: false, reason: checked.reason } };
   const { verdict, stop } = current.result;
   return { witness, check: { accepted: true, verdict, stop } };
@@ -386,4 +410,187 @@ export function scissorLift(input: ScissorLiftInput, replay?: { witness: unknown
 
 export function momentBalance(input: MomentBalanceInput, replay?: { witness: unknown }): Promise<GraphResult> {
   return checkGraph(input, replay, moves => ({ prove: moves.proveMomentBalance, read: moves.readMomentBalanceWitness }));
+}
+
+/** Upright boxes in the axle frame. Give lengths and speeds as measures,
+ * headings in degrees and the shared clock in seconds. */
+export interface TimedVehicleSpec {
+  readonly id: string;
+  readonly pieces: readonly VehiclePieceSpec[];
+  readonly start: { readonly x: Measure; readonly y: Measure; readonly headingDeg: number };
+  readonly startS?: number | readonly [number, number];
+  readonly legs: readonly (
+    | { readonly kind: "straight"; readonly length: Measure; readonly speed: Measure }
+    | { readonly kind: "wait"; readonly durationS: number }
+    | { readonly kind: "arc"; readonly side: "left" | "right"; readonly radius: Measure; readonly deg: number; readonly speed: Measure }
+  )[];
+}
+export type TimedVehiclePairSpec = readonly [TimedVehicleSpec, TimedVehicleSpec];
+export type TimedVehiclePairCheck =
+  | { readonly ok: true; readonly answer: TimedVehicleAnswer }
+  | { readonly ok: false; readonly reason: string };
+
+const TIMED_OPTIONS = knownOptionKeys<TimedVehicleSpec>({ id: true, pieces: true, start: true, startS: true, legs: true });
+type TimedLeg = TimedVehicleSpec["legs"][number];
+const TIMED_LEG_OPTIONS = new Map<string, ReadonlySet<string>>([
+  ["straight", knownOptionKeys<OfKind<TimedLeg, "straight">>({ kind: true, length: true, speed: true })],
+  ["wait", knownOptionKeys<OfKind<TimedLeg, "wait">>({ kind: true, durationS: true })],
+  ["arc", knownOptionKeys<OfKind<TimedLeg, "arc">>({ kind: true, radius: true, side: true, deg: true, speed: true })],
+]);
+
+/** Normalize the captured input once. Replay compares and solves in the engine's units. */
+function timedDeclaration(spec: TimedVehicleSpec): TimedVehicleDeclaration {
+  assertKnownOptions(spec, TIMED_OPTIONS, "checks.timedVehiclePair");
+  assertKnownOptions(spec.start, START_OPTIONS, "checks.timedVehiclePair start");
+  const pieces = spec.pieces.map(piece => {
+    assertKnownOptions(piece, PIECE_OPTIONS, "checks.timedVehiclePair piece");
+    const { id, x, y, z } = piece;
+    if (![x, y, z].every(s => isReadonlyArray(s) && s.length === 2)) throw new ScriptBuildError("Give two lengths per span.");
+    return { id, x: span(x), y: span(y), z: span(z) };
+  });
+  const legs = spec.legs.map((leg): TimedVehicleDeclaration["legs"][number] => {
+    assertKnownKind(leg, TIMED_LEG_OPTIONS, "checks.timedVehiclePair leg");
+    if (leg.kind === "wait") return leg;
+    if (leg.speed?.kind !== "velocity" || !Number.isFinite(leg.speed.value)) throw new ScriptBuildError("Give a finite velocity.");
+    const speed = measureIn(leg.speed, "m/s");
+    return leg.kind === "straight"
+      ? { kind: leg.kind, lengthMm: mm(leg.length), speed }
+      : { kind: leg.kind, radiusMm: mm(leg.radius), side: leg.side, deg: leg.deg, speed };
+  });
+  return { ...spec, pieces, start: { ...spec.start, x: mm(spec.start.x), y: mm(spec.start.y) }, legs };
+}
+
+const timedPairSchema = "mutiny.timed-vehicle-pair/1";
+function timedPairDigest(value: unknown): string { return sha384Digest(new TextEncoder().encode(canonicalJson(value))); }
+function timedPairRecord(input: unknown): input is Record<string, unknown> {
+  return input !== null && typeof input === "object" && !Array.isArray(input);
+}
+function timedPairFields(input: unknown, fields: readonly string[]): input is Record<string, unknown> {
+  return timedPairRecord(input) && Object.keys(input).length === fields.length && fields.every(key => Object.hasOwn(input, key));
+}
+function timedAnswerShape(input: unknown): boolean {
+  const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+  if (!timedPairRecord(input)) return false;
+  if (input.state === "not-proven") return timedPairFields(input, ["state", "reason"]) && typeof input.reason === "string" && !!input.reason;
+  if (input.state === "clear") return timedPairFields(input, ["state", "a", "b", "gapMm", "whenS"]) &&
+    typeof input.a === "string" && typeof input.b === "string" && finite(input.gapMm) && input.gapMm > 0 && finite(input.whenS);
+  if (input.state !== "blocked" || !timedPairFields(input, ["state", "a", "b", "gapMm", "bracketS"]) ||
+      typeof input.a !== "string" || typeof input.b !== "string" || input.gapMm !== 0) return false;
+  const span: unknown = input.bracketS;
+  return Array.isArray(span) && span.length === 2 && finite(span[0]) && finite(span[1]) && span[0] <= span[1] && span[1] - span[0] <= 0.001;
+}
+
+/** Explicit simultaneous clock, not checks.move's unclocked pair. The
+ * deterministic analytic query is rerun only for a shape-valid, matching,
+ * sealed receipt; neither stale nor malformed replay can trigger a solve. */
+export async function timedVehiclePair(input: TimedVehiclePairSpec, replay?: { witness: unknown }): Promise<{ witness: unknown; check: TimedVehiclePairCheck }> {
+  const reject = (reason: string) => ({ witness: null, check: { ok: false as const, reason } });
+  const invalid = (): never => { throw Error("timed vehicle pair needs plain data"); };
+  let request: readonly [TimedVehicleDeclaration, TimedVehicleDeclaration];
+  let saved: Record<string, unknown> | undefined;
+  try {
+    const field = replayField(replay, "witness");
+    if (field === null) return reject("shape");
+    const captured = copyPlainData(input, invalid, { depth: 12, entries: 16384, characters: 65536 });
+    if (!isReadonlyArray(captured) || captured.length !== 2) return reject("shape");
+    request = [timedDeclaration(captured[0]), timedDeclaration(captured[1])];
+    if (field) {
+      const envelope = copyPlainData(replay, invalid, { depth: 16, entries: 32768, characters: 131072 });
+      if (!timedPairFields(envelope, ["witness"])) return reject("shape");
+      const w = envelope.witness;
+      if (!timedPairFields(w, ["schema", "request", "answer", "digest"]) || w.schema !== timedPairSchema ||
+          !Array.isArray(w.request) || w.request.length !== 2 || !timedAnswerShape(w.answer) || typeof w.digest !== "string") return reject("shape");
+      if (canonicalJson(request) !== canonicalJson(w.request)) return reject("stale");
+      if (w.digest !== timedPairDigest({ schema: w.schema, request: w.request, answer: w.answer })) return reject("seal");
+      saved = w;
+    }
+  } catch { return reject("shape"); }
+  const { checkTimedVehiclePair } = await import("@permitzip/bim-moves");
+  const [a, b] = request;
+  const answer = checkTimedVehiclePair(a, b);
+  if (!timedAnswerShape(answer)) return reject("answer");
+  if (saved) {
+    if (canonicalJson(saved.answer) !== canonicalJson(answer)) return reject("answer");
+    return { witness: saved, check: { ok: true, answer } };
+  }
+  const body = { schema: timedPairSchema, request, answer };
+  return { witness: { ...body, digest: timedPairDigest(body) }, check: { ok: true, answer } };
+}
+
+/** Caller-declared flex section. Blind drivers are dimensionless; shade
+ * drivers and all physical lengths are typed measures. No model read. */
+type FlexMeasureSpan = readonly [Measure, Measure];
+type FlexMeasureBox = readonly [FlexMeasureSpan, FlexMeasureSpan];
+type FlexPaveBase = {
+  readonly obstacles: readonly FlexMeasureBox[];
+  readonly folds: number;
+  readonly layer: Measure;
+  readonly foldReach: Measure;
+  readonly deployed: Measure;
+  readonly halfDepth: Measure;
+  readonly allowance: Measure;
+  readonly heightLimit: Measure;
+  readonly maxDepth: number;
+};
+export type FlexPaveInput = FlexPaveBase & (
+  | { readonly kind: "blind"; readonly driver: FlexBox }
+  | { readonly kind: "shade"; readonly driver: FlexMeasureBox }
+);
+const invalidFlex = (): never => { throw new ScriptBuildError("Give checks.blindShade plain records with typed length measures."); };
+function flexFields(input: unknown, keys: readonly string[]): Record<string, unknown> {
+  if (!input || typeof input !== "object" || Array.isArray(input) ||
+      Object.keys(input).length !== keys.length || !keys.every(key => Object.hasOwn(input, key))) return invalidFlex();
+  return input as Record<string, unknown>;
+}
+function flexLength(input: unknown): number {
+  const q = flexFields(input, ["kind", "value"]);
+  if (q.kind !== "length" || typeof q.value !== "number" || !Number.isFinite(q.value)) return invalidFlex();
+  return mm({ kind: "length", value: q.value });
+}
+function flexNumber(input: unknown): number {
+  return typeof input === "number" && Number.isFinite(input) ? input : invalidFlex();
+}
+function flexBox(input: unknown, convert: (value: unknown) => number): FlexBox {
+  if (!Array.isArray(input) || input.length !== 2) return invalidFlex();
+  const range = (v: unknown): readonly [number, number] => {
+    if (!Array.isArray(v) || v.length !== 2) return invalidFlex();
+    return [convert(v[0]), convert(v[1])];
+  };
+  return [range(input[0]), range(input[1])];
+}
+/** Normalize to the unchanged engine declaration on a synchronous plain copy,
+ * before the import, replay binding or solve. */
+function flexDeclaration(input: unknown): NativeFlexPaveInput {
+  const d = flexFields(input, ["kind", "driver", "obstacles", "folds", "layer", "foldReach", "deployed", "halfDepth", "allowance", "heightLimit", "maxDepth"]);
+  if ((d.kind !== "blind" && d.kind !== "shade") || !Array.isArray(d.obstacles)) return invalidFlex();
+  return {
+    kind: d.kind, driver: flexBox(d.driver, d.kind === "blind" ? flexNumber : flexLength),
+    obstacles: d.obstacles.map(v => flexBox(v, flexLength)), folds: flexNumber(d.folds),
+    layer: flexLength(d.layer), foldReach: flexLength(d.foldReach), deployed: flexLength(d.deployed),
+    halfDepth: flexLength(d.halfDepth), allowance: flexLength(d.allowance),
+    heightLimit: flexLength(d.heightLimit), maxDepth: flexNumber(d.maxDepth),
+  };
+}
+
+/** An independent replay of the current declaration, never recomputed. */
+export async function blindShade(input: FlexPaveInput, replay?: { witness: unknown }): Promise<{ witness: unknown; check: FlexPaveCheck }> {
+  const reject = { witness: null, check: { ok: false, reason: "shape" } } as const;
+  const limits = { depth: 64, entries: 50_000, characters: 2_000_000 };
+  let declaration: NativeFlexPaveInput, saved: unknown;
+  try {
+    declaration = flexDeclaration(copyPlainData(input, invalidFlex, limits));
+    const envelope = replay === undefined ? undefined : copyPlainData(replay, invalidFlex, limits);
+    const field = replayField(envelope, "witness");
+    if (field === null) return reject;
+    if (field) {
+      flexFields(envelope, ["witness"]);
+      saved = field.value;
+    }
+  } catch { return reject; }
+  const { proveFlexPave, checkDeclaredFlexPaveWitness } = await import("@permitzip/bim-moves");
+  try {
+    const witness = replay === undefined ? proveFlexPave(declaration) : saved;
+    const check = checkDeclaredFlexPaveWitness(witness, declaration);
+    return { witness: check.ok ? witness : null, check };
+  } catch { return reject; }
 }

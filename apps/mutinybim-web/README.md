@@ -120,6 +120,17 @@ by address and the person signs in; there is no key to paste.
   under a short id, so the assistant names the id to preview it, to fix it
   (exact replacements) and to land it, also after a restart. Only the
   person who sent it can use the id.
+- **Pending stills and flythroughs.** Use the checked script's ID, name the
+  branch explicitly (including `main`) or use the direct copy ID, and request
+  only presentation renders in a read-only script. If the call answers
+  `pending`, repeat exactly those arguments. The same signed-in Web assistant
+  can reconnect under the same grant. Each poll checks access and runs the
+  script again to match its render requests. It joins the original render or
+  reads its finished file links once. Changing the revision or inputs starts
+  new work. Selections, request responses and mixed exports stay in one session.
+  The running app retains at most 256 pending render receipts for up to 24 hours.
+  After a restart, a new sign-in or a lost final reply, check Files on the
+  original model or Saved copy exports on its branch before rendering again.
 - **Pending saves.** Repeat the exact `apply_with.args` from a pending
   `bim_apply_output` to check its result. For an explicit model and branch
   or a direct copy ID, the same signed-in assistant can reconnect under
@@ -190,7 +201,7 @@ All optional; read once at start.
 | `MUTINYBIM_WEB_PROVIDERS` | none | JSON array of sign-in providers, below. |
 | `MUTINYBIM_WEB_QUOTE` | none (off) | Optional quote link, below. Leave unset. |
 | `MUTINYBIM_WEB_STARTER_TEMPLATE` | none (`/app/starter-template` in the image) | A sample starter built ahead of time, so a start does not build it ("Deploying"). |
-| `MUTINYBIM_WEB_SCRIPTS` | `sealed` | Where outside assistants' scripts run: `sealed` (the box above; Linux with bubblewrap, as in the image), `off`, or `local` (plain processes on this computer; allowed only when the public address is a loopback address). |
+| `MUTINYBIM_WEB_SCRIPTS` | `sealed` | Where outside assistants' scripts run: `sealed` (the box above; Linux with bubblewrap, as in the image), `off`, or `local` (unsealed processes for one trusted user only). Local mode requires both a loopback origin and a loopback listener (e.g. `127.0.0.1` or `::1`). Never expose it through a proxy or port forward. Use `sealed` for remote users (including containers bound to all interfaces). |
 | `MUTINYBIM_WEB_SCRIPT_RUNNER` | `/usr/local/lib/mutinybim/script-runner` | The runner's two built files (the image builds them there, root-owned). |
 | `MUTINYBIM_WEB_SCRIPT_RUNS` | `2` | Scripts running at once on this machine; each may use about 1.2 GB. |
 | `MUTINYBIM_WEB_LINK_KEY` | none (linked hosts off) | A secret of 32+ characters. The app keeps the passes linked hosts issue (below) encrypted under it (AES-256-GCM). Unset: linked hosts are off, and My models says so. |
@@ -595,7 +606,9 @@ recipient's share ends the offer.
 - **How voice travels.** Voice goes straight between browsers (WebRTC), so a meeting holds eight people. Browsers in a call can see each other's network addresses. Chat and connection details pass through this server.
 - **How voice is protected.** Every audio frame is encrypted with a key this server gives only to the people in the meeting, and changes when someone leaves ([details and limits](../../docs/CRYPTOGRAPHY.md#exception-project-meeting-voice)). It needs a browser that supports this (Chrome or Edge 141, Firefox 117, Safari 15.4 or newer) and HTTPS. In others there is no voice, and everything else works. `MUTINYBIM_WEB_MEETING_VOICE=off` turns voice off for everyone.
 
-Browsers on the same network, or on open ones, connect with nothing set. Some offices and phone networks block direct calls. Set a relay (TURN) for those, with one of the two groups in [Settings](#settings). `POST /api/models/<id>/meeting/ice` gives a signed-in person with access to that model relay access that lasts at most two hours, and at most 20 times in ten minutes. The permanent secret stays on the server. If a setting is wrong the app still starts, the log says which one, and meetings go on without a relay. The [standalone meeting room](../mutiny-meetings/README.md#configure-connections) reads the same settings under `MEETINGS_`, and its guide shows how to get each one.
+Browsers on the same network, or on open ones, connect with nothing set. Some offices and phone networks block direct calls. Set a relay (TURN) for those, with one of the two groups in [Settings](#settings). `POST /api/models/<id>/meeting/ice` gives a signed-in person with access to that model relay access that lasts at most two hours, and at most 20 times in ten minutes. The permanent secret stays on the server. If a setting is wrong the app still starts and the log names it. A configured relay outage keeps guests on chat until relay access returns. The [standalone meeting room](../mutiny-meetings/README.md#configure-connections) reads the same settings under `MEETINGS_`, and its guide shows how to get each one.
+
+If voice fails for a person after joining, try switching between Wi-Fi and mobile data. **Retry voice** refreshes the connection settings and retries failed connections. Working connections stay up. If a relay warning persists, the host should check the TURN settings and provider status.
 
 ## Stored files
 
@@ -611,7 +624,13 @@ against the same access as the model itself:
 the owner, personal shares and team shares, view-only included. Anyone else
 gets the same "not here" answer as for a file that doesn't exist. The link the
 tools return (`<this app>/files/<id>`) is that same checked address, so an
-assistant can hand it to the person.
+assistant can hand it to the person. An issued set's manifest uses the same
+checked link with `/manifest` appended, whether stored on disk or in a bucket.
+
+Server PDF printing embeds inline site pictures without fetching addresses
+from the model. For a linked aerial, the server prints the crop outline and
+a reason. Embed the picture to include it in an issued PDF. Browser printing
+can still load linked imagery with the browser's own permissions.
 
 For a GLB or IFC export marked `download_auth`, the assistant or CLI can
 fetch `download_url` using the tool server's `Authorization: Bearer` header.
@@ -1631,5 +1650,47 @@ The owner can let people without an account walk, play and talk in a building. I
 - **What a guest can do.** Walk, use doors and other things, drive, play any of the games in the same round as everyone else, talk, chat and follow. The model server refuses everything else in one place, `packages/bim-sync/src/guests/protocol.ts`. An edit you make while they walk reaches them.
 - **How long.** Two hours, or two more each time the owner presses **Keep open** or copies the link again while someone who can edit or view the model has it open. Guests stay where they are. **End link** ends it at once, and so does merging or closing the branch, deleting the model or restarting the server. Links are held in memory, so keep one host process for each model. A link holds 32 guests, and up to 6 of them get a place in the meeting at once. The others walk and play without voice until a place is free.
 - **Taking someone out.** Removing a guest from the meeting puts them out of the building too, and the link lets nobody else in. Copy a new one to invite more people. Guests type their own names and nobody checks them, so they always say "guest". Never use one to approve anything.
-- **Voice.** It is encrypted as it is for members ([CRYPTOGRAPHY.md](../../docs/CRYPTOGRAPHY.md#exception-project-meeting-voice)). With a relay ([Meetings](#meetings)), a guest and the people they talk to never learn each other's internet address. Without one, voice connects browsers directly, and the pages say so.
+- **Voice.** It is encrypted as it is for members ([CRYPTOGRAPHY.md](../../docs/CRYPTOGRAPHY.md#exception-project-meeting-voice)). With a relay ([Meetings](#meetings)), a guest and the people they talk to never learn each other's internet address. With no connection settings, voice connects browsers directly and the pages say so. If the server has only STUN discovery addresses or cannot provision its configured relay, guests keep chat access while voice waits for TURN.
 - **Where they start.** The 3D view the owner has open, else a view with the ID `guest-start` (`rendering.walkthroughPreset` can make one), else the 3D model as everyone opens it. A link tied to a view stops sending copies if the view disappears, becomes private or loses its template. Choose a shared 3D view and open a new link. While a link is open, copying it from a plan or a sheet gives the same link. Copying it from another 3D view is refused, so nobody shares one view and sends another: end the link first.
+
+### Share a PDF through hosted MCP
+
+On hosts with file uploads enabled, call `bim_script_reference({topic:"pdf-upload"})`.
+The built-in script runs only on native Main with write access. Files are shared
+across branches. Attach evidence to the appropriate branch in a separate model edit.
+The script sandbox has no access to storage, URLs, local paths or authorization headers.
+
+For example, pass the G-019 fixture `packages/bim-script/examples/fixtures/g19-synthetic-drawing.pdf`
+as a Node Buffer to this client helper. Here `call` returns the parsed JSON tool response.
+
+```js
+async function previewPdf(call, model_id, name, bytes) {
+  const script = { key: "host.pdf-upload", version: "1" };
+  const target = { model_id, branch: "main", script };
+  const check = await call("bim_check_output", target);
+  if (!check.ok) throw Error(check.message);
+  const size = 2 * 1024 ** 2;
+  let next = {};
+  for (let i = 0; i < bytes.length; i += size) {
+    const values = { name, totalBytes: String(bytes.length), ...next };
+    const encoded = bytes.subarray(i, i + size).toString("base64");
+    encoded.match(/.{1,400}/g).forEach((part, j) => { values["part" + j] = part; });
+    const result = await call("bim_run_script", { ...target, values });
+    if (result.status !== "receiving") return result;
+    next = { upload: result.upload, offset: result.offset };
+  }
+  throw Error("Incomplete upload");
+}
+```
+
+Show the file name, size, SHA-384 digest and shared destination. On approval,
+pass `preview.apply_with.args` unchanged to `bim_apply_output`. The host checks
+access again, verifies the stored bytes, then commits the file. Use the resulting
+`assetRef` and `digest` for PDF page evidence. A preview does not edit the model.
+
+Each request carries up to 2 MiB, split into 400-character base64 values. The
+total limit is 32 MiB. Finish one incomplete transfer per person within ten
+minutes and approve the preview within 30 minutes. Transfers are in memory,
+bound to the same session, grant and model. Start again after a host restart.
+Use the browser's Files page for larger PDFs. File extension and header/trailer
+checks do not certify that a PDF is safe or that its contents are correct.

@@ -150,3 +150,88 @@ describe("asset-neutral design basis", () => {
     expect(() => compareAssetBases(grow(), depot())).toThrow("same asset");
   });
 });
+
+describe("floors and covers from grid-station outlines", () => {
+  type Envelopes = NonNullable<AssetDesignBasis["envelopes"]>;
+  const corners = (...pairs: [string, string][]) => pairs.map(([x, y]) => ({ x, y }));
+  const notched = corners(["x0", "y0"], ["x3", "y0"], ["x3", "y3"], ["x2", "y3"], ["x2", "y2"], ["x0", "y2"]);
+  function withEnvelopes(envelopes: Envelopes): AssetDesignBasis {
+    return { ...depot(), assetId: "covered-hall", unit: "m", grid: axes([0, 4, 8, 12], [0, 5, 10, 14]), zones: [
+      { id: "hall", label: "Hall", x0: "x0", x1: "x3", y0: "y0", y1: "y3", floor: 0, top: 4.4, reference: specified },
+    ], members: [], sections: [{ id: "cut", axis: "x", station: "x1" }, { id: "east", axis: "x", station: "x3" }], envelopes };
+  }
+  const floor = { id: "deck", label: "Notched hall floor", surface: "floor", top: 0.1, thickness: 0.15, reference: specified, outline: notched } as const;
+  const shed = { id: "south", label: "Shed roof", surface: "shed_cover", underside: 4, thickness: 0.2, reference: specified,
+    grade: { axis: "x", toward: "positive", rise: 0.05 }, outline: corners(["x0", "y0"], ["x3", "y0"], ["x3", "y2"]) } as const;
+
+  it("keeps a notched floor as drawn and grades a shed cover along its stated axis", () => {
+    const r = generateAssetBasis(withEnvelopes([floor, shed]));
+    const [deck, south] = r.envelopes!;
+    expect(deck).toMatchObject({ id: "covered-hall-envelope-deck", surface: "floor", referenceOnly: null,
+      body: { kind: "floor", topMm: 100, thicknessMm: 150 }, planAreaMm2: 12000 * 10000 + 4000 * 4000 });
+    expect(deck!.outlineMm).toEqual([{ x: 0, y: 0 }, { x: 12000, y: 0 }, { x: 12000, y: 14000 }, { x: 8000, y: 14000 }, { x: 8000, y: 10000 }, { x: 0, y: 10000 }]);
+    expect(south).toMatchObject({ referenceOnly: null, body: { kind: "cover", undersideMm: 4000, thicknessMm: 200,
+      grade: { axis: "x", toward: "positive", rise: 0.05, lowMm: 0 } } });
+    // 12 m run at 5 % lifts the east end 600 mm, which sets the top of the bounds.
+    expect(r.bounds.max.z).toBe(4800);
+    expect(r.bounds.min.z).toBe(-50);
+    const cut = r.sections[0]!.envelopeCuts!;
+    expect(cut).toEqual([
+      { envelopeId: "covered-hall-envelope-deck", referenceOnly: null,
+        from: { alongMm: 0, height: { bottomMm: -50, topMm: 100 } }, to: { alongMm: 10000, height: { bottomMm: -50, topMm: 100 } } },
+      { envelopeId: "covered-hall-envelope-south", referenceOnly: null,
+        from: { alongMm: 0, height: { bottomMm: 4200, topMm: 4400 } }, to: { alongMm: 4000 * 10 / 12, height: { bottomMm: 4200, topMm: 4400 } } },
+    ].map((row) => ({ ...row, to: { ...row.to, alongMm: Number(row.to.alongMm.toFixed(7)) } })));
+    // The east cut runs the whole notched floor edge, past the notch to the north end.
+    expect(r.sections[1]!.envelopeCuts!.find((row) => row.envelopeId.endsWith("deck"))).toMatchObject({ from: { alongMm: 0 }, to: { alongMm: 14000 } });
+  });
+
+  it("falls toward the negative end when asked, measuring the underside from the high-numbered edge", () => {
+    const r = generateAssetBasis(withEnvelopes([{ ...shed, grade: { axis: "y", toward: "negative", rise: 0.1 } }]));
+    const body = r.envelopes![0]!.body;
+    expect(body).toMatchObject({ kind: "cover", grade: { lowMm: 10000 } });
+    expect(r.sections[0]!.envelopeCuts![0]).toMatchObject({ from: { alongMm: 0, height: { bottomMm: 5000 } } });
+  });
+
+  it("keeps a concave cover and a provisional entry as reference only, with the reason", () => {
+    const r = generateAssetBasis(withEnvelopes([
+      { id: "notched-roof", label: "Notched roof", surface: "flat_cover", underside: 4, thickness: 0.2, reference: specified, outline: notched },
+      { ...floor, id: "future", reference: provisional },
+    ]));
+    expect(r.envelopes!.map((row) => [row.id, row.body, row.referenceOnly?.reason])).toEqual([
+      ["covered-hall-envelope-notched-roof", null, "concave_cover"], ["covered-hall-envelope-future", null, "provisional"],
+    ]);
+    expect(r.provisional.map((row) => row.id)).toEqual(["covered-hall-envelope-future"]);
+    expect(r.sections[0]!.envelopeCuts!.every((row) => row.from.height === null)).toBe(true);
+  });
+
+  it("refuses a repeated, unknown or self-crossing corner list", () => {
+    expect(() => generateAssetBasis(withEnvelopes([{ ...floor, outline: [...notched, { x: "x0", y: "y0" }] }]))).toThrow("repeats the grid corner x0, y0");
+    expect(() => generateAssetBasis(withEnvelopes([{ ...floor, outline: corners(["x0", "y0"], ["x9", "y0"], ["x3", "y3"]) }]))).toThrow("Unrecognized x station x9");
+    expect(() => generateAssetBasis(withEnvelopes([{ ...floor, outline: corners(["x0", "y0"], ["x3", "y3"], ["x3", "y0"], ["x0", "y1"]) }]))).toThrow(/crosses or touches itself/);
+    expect(() => generateAssetBasis(withEnvelopes([floor, floor]))).toThrow("repeats envelope deck");
+  });
+
+  it("counts height, thickness and grade revisions on reference-only envelopes without placing them", () => {
+    const future = { ...floor, reference: provisional };
+    const notch = { ...shed, outline: notched };
+    for (const [before, after] of [
+      [future, { ...future, top: 2.1 }], [future, { ...future, thickness: 0.3 }],
+      [notch, { ...notch, underside: 3.9 }], [notch, { ...notch, thickness: 0.25 }],
+      [notch, { ...notch, grade: { ...notch.grade, rise: 0.15 } }],
+    ] as const) {
+      const revised = { ...withEnvelopes([after]), revision: "revised" };
+      expect(generateAssetBasis(revised).envelopes?.[0]?.body).toBeNull();
+      expect(compareAssetBases(withEnvelopes([before]), revised).changed).toContain(`covered-hall-envelope-${before.id}`);
+    }
+  });
+
+  it("keeps a basis without envelopes byte-identical and lists envelope changes by id", () => {
+    expect(generateAssetBasis(depot())).not.toHaveProperty("envelopes");
+    expect(generateAssetBasis(depot()).sections[0]).not.toHaveProperty("envelopeCuts");
+    const before = withEnvelopes([floor, shed]);
+    const after = { ...withEnvelopes([floor, { ...shed, grade: { ...shed.grade, rise: 0.04 } }]), revision: "flatter" };
+    expect(compareAssetBases(before, after)).toMatchObject({ added: [], removed: [],
+      changed: ["covered-hall-envelope-south", "covered-hall-section-cut", "covered-hall-section-east"] });
+  });
+});

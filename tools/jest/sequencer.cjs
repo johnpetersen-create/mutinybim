@@ -28,15 +28,25 @@ module.exports = class TestSequencer extends JestSequencer {
   shard(tests, options) {
     const { shardIndex, shardCount } = options;
     const load = new Array(shardCount).fill(0);
+    const splitJobs = new Set();
     const mine = [];
     const suites = tests.map((test) => ({ test, path: relative(test), seconds: seconds(test) }));
     suites.sort((a, b) => b.seconds - a.seconds || byPath(a, b));
     for (const suite of suites) {
+      // Split suites and the nested Jest run that checks their coverage can each
+      // start child processes. Give each a separate runner while there is room.
+      const split = suite.path === "tools/jest/__tests__/parts.test.js" || partOf(suite.path);
+      const spread = split && splitJobs.size < shardCount;
       let least = 0;
       // Only shard 1 starts RustFS. Charge it for this suite when balancing the rest.
       if (suite.path !== "apps/mutinybim-web/__tests__/model-files.test.ts") {
-        for (let i = 1; i < shardCount; i++) if (load[i] < load[least]) least = i;
+        while (spread && splitJobs.has(least)) least++;
+        for (let i = least + 1; i < shardCount; i++) {
+          if (spread && splitJobs.has(i)) continue;
+          if (load[i] < load[least]) least = i;
+        }
       }
+      if (split) splitJobs.add(least);
       load[least] += suite.seconds;
       if (least === shardIndex - 1) mine.push(suite.test);
     }

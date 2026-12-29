@@ -1,4 +1,4 @@
-import { angleBetween, cutWallReason, dist3, linksOf, portInfo, sameSize, type BimElement, type RunSize, distance, openingPosition, openingSillMm, wallLength, type ModelState } from "@permitzip/bim-kernel";
+import { angleBetween, connectorAccepts, cutWallReason, dist3, linksOf, portInfo, resolveConnectors, sameSize, type BimElement, type PartInstance, type PartTypeElement, type PortRef, type RunSize, distance, openingPosition, openingSillMm, wallLength, type ModelState } from "@permitzip/bim-kernel";
 import { IFC_LABEL_MAX } from "./labels";
 import type { StepEntity, StepGraph, StepHeader, StepValue } from "./step";
 
@@ -17,6 +17,8 @@ const reject = (reason: string, next?: string): never => { throw new Ifc4Archite
 // slots, including inherited attributes, as checked on the IFC4 target schema.
 // Unknown entities are refused even if the 4.3 writer could serialize them.
 const IFC4_ARITY: Readonly<Record<string, number>> = {
+  // Placed air equipment and its type (#2333).
+  IFCAIRTERMINAL: 9, IFCAIRTERMINALTYPE: 10, IFCUNITARYEQUIPMENT: 9, IFCUNITARYEQUIPMENTTYPE: 10,
   IFCAXIS2PLACEMENT2D: 2, IFCAXIS2PLACEMENT3D: 3, IFCBUILDING: 12, IFCBUILDINGSTOREY: 10,
   // A window's panes and frame carry their look.
   IFCCOLOURRGB: 4, IFCSTYLEDITEM: 3, IFCSURFACESTYLE: 3, IFCSURFACESTYLESHADING: 2,
@@ -39,7 +41,7 @@ const DOOR_OPERATIONS = new Set(["SINGLE_SWING_LEFT", "SINGLE_SWING_RIGHT", "DOU
   "SLIDING_TO_LEFT", "SLIDING_TO_RIGHT", "DOUBLE_DOOR_SLIDING", "FOLDING_TO_LEFT", "FOLDING_TO_RIGHT", "DOUBLE_DOOR_FOLDING", "REVOLVING", "ROLLINGUP", "SWING_FIXED_LEFT", "SWING_FIXED_RIGHT", "NOTDEFINED"]);
 const WINDOW_PARTITIONS = new Set(["SINGLE_PANEL", "DOUBLE_PANEL_VERTICAL", "DOUBLE_PANEL_HORIZONTAL", "TRIPLE_PANEL_VERTICAL", "TRIPLE_PANEL_BOTTOM", "TRIPLE_PANEL_TOP", "TRIPLE_PANEL_LEFT", "TRIPLE_PANEL_RIGHT", "TRIPLE_PANEL_HORIZONTAL", "NOTDEFINED"]);
 const DATA_TYPES = new Set(["IFCBOOLEAN", "IFCLABEL", "IFCREAL", "IFCLENGTHMEASURE", "IFCNONNEGATIVELENGTHMEASURE", "IFCPOSITIVELENGTHMEASURE", "IFCRATIOMEASURE"]);
-const NON_PRODUCT = new Set(["determination", "organization", "sheet", "view", "viewport", "drawing_item", "view_template"]);
+const NON_PRODUCT = new Set(["determination", "organization", "sheet", "view", "viewport", "drawing_item", "view_template", "ifc_import"]);
 const COMMON_FIELDS = ["architecture.is_external", "mark"];
 const OPENING_FIELDS = ["opening.sill_mm"];
 
@@ -48,6 +50,93 @@ const SERVICE_TYPES = new Map([
   ["heating_water_supply", { domain: "pipe", predefinedType: "HEATING" }],
   ["civil.storm", { domain: "pipe", predefinedType: "STORMWATER" }],
 ]);
+// Placed equipment: a plain box body, joined only to supply air ducts in this profile.
+const EQUIPMENT_CLASSES: ReadonlyMap<string, { readonly entity: string; readonly predefined: ReadonlySet<string> }> = new Map([
+  ["air_terminal", { entity: "IFCAIRTERMINAL", predefined: new Set(["DIFFUSER", "GRILLE", "LOUVRE", "REGISTER", "USERDEFINED", "NOTDEFINED"]) }],
+  ["mechanical_equipment", { entity: "IFCUNITARYEQUIPMENT", predefined: new Set(["AIRHANDLER", "AIRCONDITIONINGUNIT", "DEHUMIDIFIER", "SPLITSYSTEM", "ROOFTOPUNIT", "USERDEFINED", "NOTDEFINED"]) }],
+]);
+const PORT_FLOW = new Set(["SOURCE", "SINK", "SOURCEANDSINK", "NOTDEFINED"]);
+const PORT_TYPES = new Set(["DUCT", "PIPE"]);
+const PORT_SYSTEMS = new Set([...SERVICE_TYPES.values()].map(({ predefinedType }) => predefinedType));
+const finiteNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const positiveNumber = (v: unknown): v is number => finiteNumber(v) && v > 0;
+const UNIT = (v: readonly number[]) => Math.hypot(...v);
+
+function equipmentType(model: ModelState, part: PartInstance): PartTypeElement {
+  const type = model.elements[part.typeId];
+  return type?.kind === "part_type" ? type : reject(`${part.id} has no saved equipment type.`);
+}
+
+function checkEquipmentType(el: PartTypeElement): void {
+  const def = el.definition;
+  checkLabel(`${el.id} type name`, def.typeName);
+  checkLabel(`${el.id} family name`, def.familyName);
+  if (!EQUIPMENT_CLASSES.has(def.category)) reject(`${el.id} is a ${def.category} type. This profile writes air terminals and mechanical equipment only.`);
+  if (def.scheduleKey !== undefined || Object.keys(def.curves ?? {}).length) {
+    reject(`${el.id} has performance curves or an operating schedule outside this IFC4 profile.`);
+  }
+  if ((def.hosting !== undefined && def.hosting !== "free") || def.materials?.length || def.schematic
+    || def.datumFrames?.length || def.interactions?.length || def.behaviors?.length) {
+    reject(`${el.id} needs a freely placed box without custom materials, schematic, datum frames or interactive behavior.`);
+  }
+  const [body] = def.geometry;
+  if (def.model || def.visualAsset || def.geometry.length !== 1 || body?.kind !== "box" || def.typeParams.length || def.instanceParams.length
+    || Object.keys(def.typeValues).length || def.positions?.length || def.clearances?.length || def.sections?.length || def.sectionLinks?.length) {
+    reject(`${el.id} needs one plain box body and no parameters, positions, clearances or sections in this profile.`);
+  }
+  if (!def.connectors.length || new Set(def.connectors.map((c) => c.id)).size !== def.connectors.length) reject(`${el.id} needs distinct connectors.`);
+  for (const c of def.connectors) {
+    checkLabel(`${el.id} connector label`, c.label);
+    const cross = c.widthAxis;
+    const plain = finiteNumber(c.position[0]) && finiteNumber(c.position[1]) && finiteNumber(c.position[2]) && c.direction.every(Number.isFinite) && UNIT(c.direction) > 0;
+    const sized = c.shape === "round" ? positiveNumber(c.diameter) && c.width === undefined && c.height === undefined && cross === undefined
+      : c.shape === "rect" && positiveNumber(c.width) && positiveNumber(c.height) && c.diameter === undefined;
+    const square = !cross || (UNIT(cross) > 0 && Math.abs(cross[0] * c.direction[0] + cross[1] * c.direction[1] + cross[2] * c.direction[2]) <= 1e-8 * UNIT(cross) * UNIT(c.direction));
+    if (c.domain !== "duct" || c.systemKind !== "supply_air" || !plain || !sized || !square || (c.flow !== undefined && c.flow !== 0)
+      || c.endType || c.intake || c.values || c.voltage !== undefined || c.poles !== undefined || c.loadClass || c.continuous !== undefined || c.motorHp !== undefined) {
+      reject(`${el.id}/${c.id} is not a fixed supply air duct opening with its size in this profile.`);
+    }
+  }
+}
+
+function checkEquipment(model: ModelState, el: PartInstance, onStorey: (name: string | undefined) => string | false | undefined): void {
+  checkLabel(`${el.id} mark`, el.mark);
+  equipmentType(model, el);
+  const levelOk = model.elements[el.levelId]?.kind === "level" && onStorey(el.partition?.level) === el.levelId;
+  if (!levelOk || el.planned || el.host || el.planeId || el.mount || el.curbMm !== undefined || el.positionId || el.intakes || el.clearances
+    || el.straightSlider || el.supportedRunId || el.connectorDispositions || Object.keys(el.values ?? {}).length
+    || Object.keys(el.served ?? {}).length || el.feeds?.length || ![el.position.x, el.position.y, el.offsetMm, el.rotationDeg].every(Number.isFinite)) {
+    reject(`${el.id} is not freely placed equipment on a named storey, without mounting, hosts, values or served links.`);
+  }
+  const joints = linksOf(el);
+  if (!joints.length) reject(`${el.id} has no joint with a supply duct, so its system membership cannot be established.`);
+  for (const [port, other] of joints) checkJoint(model, el, port, other);
+}
+
+/** One joint, from either side: reciprocal, coincident, opposed, on one storey, and the same size and service. */
+function checkJoint(model: ModelState, el: PartInstance | Extract<BimElement, { kind: "run_segment" | "run_fitting" }>, port: string, other: PortRef): void {
+  const peer = model.elements[other.elementId];
+  const a = portInfo(model.elements, { elementId: el.id, port });
+  const b = portInfo(model.elements, other);
+  const broken = () => reject(`${el.id}/${port} is not a reciprocal, coincident and opposed same-size joint on this service and storey.`);
+  if ((peer?.kind !== "run_segment" && peer?.kind !== "run_fitting" && peer?.kind !== "part") || peer.id === el.id || peer.levelId !== el.levelId
+    || !a || !b || b.link?.elementId !== el.id || b.link.port !== port
+    || !(dist3(a.position, b.position) <= 0.01) || !(angleBetween(a.direction, b.direction) >= 179)) return broken();
+  if (el.kind !== "part" && peer.kind !== "part") {
+    if (peer.systemId !== el.systemId || !a.size || !b.size || !sameSize(a.size, b.size)) broken();
+    return;
+  }
+  // Equipment joins a duct run here. Two parts joined to each other carry no service of their own.
+  if (el.kind === "part" && peer.kind === "part") return reject(`${el.id}/${port} joins another part directly. This profile writes equipment joined to duct runs only.`);
+  const part = el.kind === "part" ? el : peer.kind === "part" ? peer : broken();
+  const run = el.kind === "part" ? peer : el;
+  if (run.kind === "part") return broken();
+  const connector = resolveConnectors(equipmentType(model, part).definition, part.values, el.kind === "part" ? port : other.port)[0];
+  const runSize = el.kind === "part" ? b.size : a.size;
+  const system = model.elements[run.systemId];
+  if (!connector || !runSize || system?.kind !== "mep_system" || connector.domain !== run.domain || system.systemKind !== connector.systemKind || !connectorAccepts(connector, runSize)) broken();
+}
+
 const TERRAIN = "civil.grading_surface";
 export const isIfc4Terrain = (kind: string) => kind === TERRAIN;
 const terrainFaceCount = (row: BimElement): number => {
@@ -59,7 +148,7 @@ const BEND_TYPE = new Set(["BEND"]);
 const PIPE_TYPES = new Set(["RIGIDSEGMENT", "CULVERT", "NOTDEFINED"]);
 const bodyType = new Map([
   ["IFCWALL", "SweptSolid"], ["IFCDOOR", "SweptSolid"], ["IFCWINDOW", "SweptSolid"], ["IFCOPENINGELEMENT", "SweptSolid"],
-  ["IFCDUCTSEGMENT", "SweptSolid"], ["IFCPIPESEGMENT", "SweptSolid"],
+  ["IFCDUCTSEGMENT", "SweptSolid"], ["IFCPIPESEGMENT", "SweptSolid"], ["IFCAIRTERMINAL", "SweptSolid"], ["IFCUNITARYEQUIPMENT", "SweptSolid"],
   ["IFCDUCTFITTING", "Tessellation"], ["IFCPIPEFITTING", "Tessellation"], ["IFCGEOGRAPHICELEMENT", "Tessellation"],
 ]);
 const validSize = (size: RunSize, domain: string): boolean => {
@@ -80,6 +169,7 @@ export function assertIfc4ArchitectureSource(model: ModelState, projectName: str
   if (model.connections.length) reject("The native model carries non-architectural connections.");
   const rows = Object.values(model.elements);
   const routes = rows.filter((el) => el.kind === "run_segment" || el.kind === "run_fitting");
+  const usedTypes = new Set(rows.flatMap((el) => el.kind === "part" ? [el.typeId] : []));
   const systemsInUse = new Set(routes.map((el) => el.systemId));
   const levels = rows.filter((el) => el.kind === "level");
   const byName = new Map(levels.map((el) => [el.name, el.id]));
@@ -93,7 +183,7 @@ export function assertIfc4ArchitectureSource(model: ModelState, projectName: str
     }
   }
   const storey = (name: string | undefined) => name && (byId.has(name) ? name : byName.get(name));
-  if (!rows.some((el) => el.kind === "wall" || el.kind === "run_segment" || isIfc4Terrain(el.kind))) reject("The bounded profile needs a wall on a named storey, a service run or terrain.");
+  if (!rows.some((el) => el.kind === "wall" || el.kind === "run_segment" || el.kind === "part" || isIfc4Terrain(el.kind))) reject("The bounded profile needs a wall on a named storey, a service run, equipment or terrain.");
   for (const el of rows) {
     if (el.kind === "site") {
       if (el.id !== "site" || el.location || el.climate || el.visualContext || el.designConditions?.length) reject(`${el.id} has site data beyond the local/shared transform and named metre CRS.`);
@@ -113,6 +203,15 @@ export function assertIfc4ArchitectureSource(model: ModelState, projectName: str
       continue;
     }
     if (el.kind === "level" || NON_PRODUCT.has(el.kind)) continue;
+    if (el.kind === "part_type") {
+      if (!usedTypes.has(el.id)) reject(`${el.id} is an equipment type nothing in the model uses, so it would be lost from the file.`);
+      checkEquipmentType(el);
+      continue;
+    }
+    if (el.kind === "part") {
+      checkEquipment(model, el, storey);
+      continue;
+    }
     if (el.kind === "mep_system") {
       checkLabel("Service name", el.name);
       if (!systemsInUse.has(el.id) || SERVICE_TYPES.get(el.systemKind)?.domain !== el.domain
@@ -135,16 +234,7 @@ export function assertIfc4ArchitectureSource(model: ModelState, projectName: str
         new Set(el.ports.map((p) => p.id)).size !== 2 || !el.ports.every((p) => p.link && validSize(p.size, el.domain))) {
         reject(`${el.id} is not a supported two-port elbow joined at both ends.`);
       }
-      for (const [port, other] of linksOf(el)) {
-        const peer = model.elements[other.elementId];
-        const a = portInfo(model.elements, { elementId: el.id, port });
-        const b = portInfo(model.elements, other);
-        if ((peer?.kind !== "run_segment" && peer?.kind !== "run_fitting") || peer.systemId !== el.systemId || peer.levelId !== el.levelId
-          || b?.link?.elementId !== el.id || b.link.port !== port || !a?.size || !b.size || !sameSize(a.size, b.size)
-          || !(dist3(a.position, b.position) <= 0.01) || !(angleBetween(a.direction, b.direction) >= 179)) {
-          reject(`${el.id}/${port} is not a reciprocal, coincident and opposed same-size joint on this service and storey.`);
-        }
-      }
+      for (const [port, other] of linksOf(el)) checkJoint(model, el, port, other);
       continue;
     }
     if (isIfc4Terrain(el.kind)) {
@@ -155,7 +245,7 @@ export function assertIfc4ArchitectureSource(model: ModelState, projectName: str
       continue;
     }
     if (el.kind !== "wall" && el.kind !== "opening") {
-      reject(`${el.id} (${el.kind}) is outside the wall, hosted door and hosted window profile and the supported service and terrain subsets.`);
+      reject(`${el.id} (${el.kind}) is outside the wall, hosted door and hosted window profile and the supported service, equipment and terrain subsets.`);
       continue;
     }
     const kind = el.kind === "wall" ? "wall" : el.openingType;
@@ -220,6 +310,7 @@ export function assertIfc4ArchitectureGraph(model: ModelState, graph: StepGraph,
   const products = new Map<string, number>();
   const systems = new Map<string, number>();
   const grouped = new Map<number, number[]>();
+  const typed = new Map<number, StepEntity>();
   graph.each((entity, handle) => byHandle.set(handle, entity));
   const readRef = (val: StepValue | undefined) => val && "ref" in val ? val.ref : undefined;
   const deref = (val: StepValue | undefined) => byHandle.get(readRef(val) ?? 0);
@@ -258,7 +349,24 @@ export function assertIfc4ArchitectureGraph(model: ModelState, graph: StepGraph,
     if (type === "IFCDOOR") requireEnum(attrs[11], DOOR_OPERATIONS, type);
     if (type === "IFCWINDOW") requireEnum(attrs[11], WINDOW_PARTITIONS, type);
     if (type === "IFCDISTRIBUTIONSYSTEM") systems.set(readText(attrs[0]) ?? "", handle);
-    if (type === "IFCDISTRIBUTIONPORT" && !readRef(attrs[5])) reject("A service port has no placement.");
+    if (type === "IFCDISTRIBUTIONPORT") {
+      if (!readRef(attrs[5])) reject("A service port has no placement.");
+      requireEnum(attrs[7], PORT_FLOW, type);
+      requireEnum(attrs[8], PORT_TYPES, type);
+      requireEnum(attrs[9], PORT_SYSTEMS, type);
+    }
+    for (const cls of EQUIPMENT_CLASSES.values()) {
+      if (type === cls.entity) requireEnum(attrs[8], cls.predefined, type);
+      if (type === `${cls.entity}TYPE`) requireEnum(attrs[9], cls.predefined, type, false);
+    }
+    if (type === "IFCRELDEFINESBYTYPE") {
+      const definition = deref(attrs[5]) ?? reject("An exported type relation names no type.");
+      for (const product of readList(attrs[4])) {
+        const target = readRef(product) ?? 0;
+        if (typed.has(target)) reject("A product has more than one exported type.");
+        typed.set(target, definition);
+      }
+    }
     if (type === "IFCGEOGRAPHICELEMENT") requireEnum(attrs[8], TERRAIN_TYPE, type, false);
     if (type === "IFCDUCTFITTING" || type === "IFCPIPEFITTING") requireEnum(attrs[8], BEND_TYPE, type, false);
     if (type === "IFCPIPESEGMENT") requireEnum(attrs[8], PIPE_TYPES, type);
@@ -284,16 +392,34 @@ export function assertIfc4ArchitectureGraph(model: ModelState, graph: StepGraph,
   total("IFCPIPEFITTING", routes.filter((el) => el.kind === "run_fitting" && el.domain === "pipe").length);
   total("IFCGEOGRAPHICELEMENT", selected.filter((el) => isIfc4Terrain(el.kind)).length);
   total("IFCDISTRIBUTIONSYSTEM", selected.filter((el) => el.kind === "mep_system").length);
-  total("IFCDISTRIBUTIONPORT", routes.length * 2);
-  total("IFCRELNESTS", routes.length);
-  total("IFCRELCONNECTSPORTS", routes.reduce((sum, el) => sum + linksOf(el).length, 0) / 2);
+  const equipment = selected.filter((el) => el.kind === "part");
+  const typeOf = (el: PartInstance) => equipmentType(model, el).definition;
+  for (const [category, cls] of EQUIPMENT_CLASSES) {
+    const placed = equipment.filter((el) => typeOf(el).category === category);
+    total(cls.entity, placed.length);
+    total(`${cls.entity}TYPE`, new Set(placed.map((el) => el.typeId)).size);
+  }
+  total("IFCDISTRIBUTIONPORT", routes.length * 2 + equipment.reduce((sum, el) => sum + typeOf(el).connectors.length, 0));
+  total("IFCRELNESTS", routes.length + equipment.length);
+  total("IFCRELCONNECTSPORTS", [...routes, ...equipment].reduce((sum, el) => sum + linksOf(el).length, 0) / 2);
   for (const [type, n] of expected) if ((counts.get(type) ?? 0) !== n) reject(`Expected ${n} ${type} records, found ${counts.get(type) ?? 0}.`);
-  const nativeMembers = new Map<string, number[]>();
-  for (const el of routes) {
-    const ref = products.get(nativeIds[el.id] ?? "") ?? reject(`${el.id} is missing its exported product.`);
-    const members = nativeMembers.get(el.systemId);
-    if (members) members.push(ref);
-    else nativeMembers.set(el.systemId, [ref]);
+  const nativeMembers = new Map<string, Set<number>>();
+  const member = (systemId: string, ref: number) => {
+    const members = nativeMembers.get(systemId);
+    if (members) members.add(ref);
+    else nativeMembers.set(systemId, new Set([ref]));
+  };
+  for (const el of routes) member(el.systemId, products.get(nativeIds[el.id] ?? "") ?? reject(`${el.id} is missing its exported product.`));
+  for (const el of equipment) {
+    const ref = products.get(nativeIds[el.id] ?? "") ?? reject(`${el.id} is missing its exported equipment.`);
+    const definition = typeOf(el);
+    const ifcType = typed.get(ref);
+    if (ifcType?.type !== `${EQUIPMENT_CLASSES.get(definition.category)?.entity}TYPE` || readText(ifcType.attrs[2]) !== definition.typeName) reject(`${el.id} does not carry its own equipment type.`);
+    // Equipment joined to a run is a member of that run's system.
+    for (const [, other] of linksOf(el)) {
+      const peer = model.elements[other.elementId];
+      if (peer?.kind === "run_segment" || peer?.kind === "run_fitting") member(peer.systemId, ref);
+    }
   }
   for (const el of selected) {
     if ((["wall", "opening", "level"].includes(el.kind) || isIfc4Terrain(el.kind)) && !Object.hasOwn(nativeIds, el.id)) reject(`${el.id} is missing from the exported IFC identity map.`);
@@ -313,9 +439,9 @@ export function assertIfc4ArchitectureGraph(model: ModelState, graph: StepGraph,
     const enumVal = byHandle.get(handle)?.attrs[6];
     if (!enumVal || !("enum" in enumVal) || enumVal.enum !== SERVICE_TYPES.get(el.systemKind)?.predefinedType) reject(`${el.id} has the wrong IFC4 service type.`);
     const actual = grouped.get(handle) ?? [];
-    const wanted = new Set(nativeMembers.get(el.id) ?? []);
+    const wanted = nativeMembers.get(el.id) ?? new Set<number>();
     if (actual.length !== wanted.size || new Set(actual).size !== actual.length || actual.some((ref) => !wanted.has(ref))) {
-      reject(`${el.id} does not carry its exact native run membership.`);
+      reject(`${el.id} does not carry its exact native run and equipment membership.`);
     }
   }
 }

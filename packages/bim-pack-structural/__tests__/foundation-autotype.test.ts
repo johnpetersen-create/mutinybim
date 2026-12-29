@@ -79,6 +79,9 @@ describe("a footing drawn with no type names one", () => {
     expect(t).not.toBeNull();
     expect(t?.id).not.toBe("reinforced");
     expect(t?.values?.[K.bottomReinf]).toBeUndefined();
+    pad(m, "deeper", 5 * FT, { "struct.footing_thickness_mm": 24 * IN, [K.mark]: "F5.0" });
+    expect(typeOf(m, "deeper")?.id).not.toBe("reinforced");
+    expect(typeOf(m, "deeper")?.values?.[K.bottomReinf]).toBeUndefined();
     draw(m, "explicit", "struct.footing_pad", "footing", { widthMm: 5 * FT, depthMm: 5 * FT }, {}, { typeId: "reinforced" });
     expect(typeOf(m, "explicit")?.id).toBe("reinforced");
   }));

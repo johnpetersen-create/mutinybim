@@ -288,12 +288,22 @@ describe("the wall's body", () => {
     expect(plain).toBeCloseTo(4 * 2.7 * 0.2, 9);
     expect(measured({ cuts: [NICHE] })).toBeCloseTo(4 * 2.7 * 0.2 - 1.2 * 1.5 * 0.12, 9);
     expect(measured({ cuts: [NICHE] }, "qto.area_net")).toBe(measured({}, "qto.area_net"));
+    // Two in one face that overlap take what they share once, down to the deeper back.
+    const both = [recess("r", "left", [1000, 2200], [600, 2100], 60), recess("q", "left", [1800, 3000], [1100, 2600], 120)];
+    for (const cuts of [both, [...both].reverse()]) expect(measured({ cuts })).toBeCloseTo(4 * 2.7 * 0.2 - 1.2 * 1.5 * (0.06 + 0.12) + 0.4 * 1 * 0.06, 9);
     // Where the window already took the wall, the recess takes nothing more.
     expect(measured({ cuts: [recess("r", "left", [1000, 2200], [600, 2400], 100)], window: true })).toBeCloseTo((4 * 2.7 - 1.2 * 1.5) * 0.2 - 1.2 * 0.3 * 0.1, 9);
   });
 });
 
 describe("in plan", () => {
+  it("draws two in one face that overlap as one hollow with a step, each part to the deeper back", () => {
+    const { fills, lines } = plan(model({ cuts: [recess("r", "left", [1000, 2200], [600, 2100], 60), recess("q", "left", [1800, 3000], [600, 2100], 120)] }));
+    expect(fills).toHaveLength(1);
+    expect(lines).toEqual(expect.arrayContaining([[1000, 40, 1000, 100], [1000, 40, 1800, 40], [1800, -20, 1800, 40], [3000, -20, 3000, 100]]));
+    expect(lines.filter((l) => l[0] === 2200 || l[2] === 2200).every((l) => l[1] === l[3])).toBe(true);
+  });
+
   it("draws the back and sides of a recess, and one fill with no seam", () => {
     const { fills, lines } = plan(model({ cuts: [NICHE] }));
     expect(fills).toHaveLength(1);
@@ -359,7 +369,10 @@ describe("in the views", () => {
     const box = (id: string, face: "left" | "right", from: number, depthMm: number) => recess(id, face, [from, from + 800], [600, 1500], depthMm);
     const count = (angle: number, cuts: readonly WallCut[]) => { const m = model({ angle, cuts }); return elementSolid(m, m.wall, 0)?.outline?.length; };
     for (const angle of [0, ...ANGLES]) expect(count(angle, [box("r", "left", 500, 50), box("q", "right", 500, 50), box("s", "left", 2000, 100)])).toBe(12 * 4);
-    for (const depth of [100, 100.001, 100.01, 100.05, 100.1, 100.2, 100.3, 101]) {
+    // Backs that each lie close to the next, on both faces.
+    expect(count(0.5, [box("p", "left", 100, 100), box("q", "right", 1100, 100.009), box("r", "left", 2100, 99.982)])).toBe(12 * 4);
+    // 3.937 in is 99.9998 mm: a slice as thin as the distance at which two points count as one.
+    for (const depth of [99.9998, 100, 100 + 1e-9, 100.0001, 100.0002, 100.001, 100.01, 100.05, 100.1, 100.2, 100.3, 101]) {
       const cuts = [box("r", "left", 500, 100), box("s", "left", 2000, depth)];
       expect({ depth, lines: count(0.5, cuts) }).toEqual({ depth, lines: 12 * 3 });
       expect(cutsOf({ cuts }).recesses.map((r) => r.depthMm)).toEqual([100, depth]);

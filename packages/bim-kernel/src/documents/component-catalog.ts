@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
-import { convert, isUnitCode, UNITS, unitAllowed, type Kind, type UnitCode } from "@permitzip/bim-units";
+import { isUnitCode, type Kind, type UnitCode } from "@permitzip/bim-units";
 import { canonicalBytes, CONTENT_DIGEST_RE, payloadDigest } from "../authorship/canonical";
+import { inUnit } from "./component-units";
 
 const label = z.string().min(1).max(240).refine((value) => value === value.trim() && !/\p{Cc}/u.test(value));
 const digest = z.string().regex(CONTENT_DIGEST_RE);
@@ -55,30 +56,6 @@ export type ComponentCatalog = z.input<typeof catalogSchema>;
 export type PinnedComponentCatalog = { readonly catalog: ComponentCatalog; readonly digest: string };
 export type ComponentRatingQuery = z.input<typeof querySchema>;
 const hash = (value: object) => payloadDigest(canonicalBytes(value));
-
-function inUnit(value: number, unit: UnitCode, kind: Kind, target: UnitCode): number {
-  if (!unitAllowed(kind, unit)) throw new Error(`The unit ${unit} does not match the catalog quantity ${kind}.`);
-  let converted = convert(value, unit, target);
-  if (unit !== target) {
-    const from = UNITS[unit], to = UNITS[target];
-    const scale = from.factor / to.factor;
-    const places = Math.round(Math.log10(scale));
-    // Shift the decimal exponent for exact powers of ten. Multiplication and
-    // even its inverse can move an inclusive boundary by one floating-point step.
-    if (from.offset === to.offset && scale === 10 ** places) {
-      const [coefficient, exponent] = value.toExponential().split("e");
-      converted = Number(`${coefficient}e${Number(exponent) + places}`);
-    } else if (Math.abs(converted) >= 1e6) {
-      // For other scales, shorten only when the original measurement is recovered exactly.
-      const shorter = Number(converted.toPrecision(15));
-      if (convert(shorter, target, unit) === value) converted = shorter;
-    }
-  }
-  if (!Number.isFinite(converted) || Math.abs(converted) > 1e12) throw new Error("A catalog quantity is outside the supported numeric range.");
-  // At seven integer digits, nine decimal places exceed the 15 reliable
-  // digits of a double. Preserve adjacent values instead of rounding them together.
-  return Math.abs(converted) >= 1e6 ? converted : Math.round(converted * 1e9) / 1e9;
-}
 
 function normalizedConditions(input: z.infer<typeof conditions>) {
   const temp = (value: z.infer<typeof amount> | null) => {
@@ -177,13 +154,28 @@ function conditionExtent(rating: ReturnType<typeof normalizedRating>, context: R
 
 /** Find exact comparable evidence; a nameplate rating remains a separate reference. */
 export function reviewComponentRatings(input: PinnedComponentCatalog, request: unknown) {
+  return openComponentCatalog(input).review(request);
+}
+
+/** Verify one retained revision before either membership checks or rating queries.
+ * Keep only the parsed snapshot so a caller changing its original cannot change subsequent results. */
+export function openComponentCatalog(input: PinnedComponentCatalog) {
   const catalog = validated(input.catalog);
-  if (hash(catalog) !== input.digest) throw new Error("The catalog differs from the exact retained revision.");
+  const digest = hash(catalog);
+  if (digest !== input.digest) throw new Error("The catalog differs from the exact retained revision.");
+  return {
+    hasVariant: (id: string) => catalog.variants.some((v) => v.id === id),
+    review: (request: unknown) => reviewRetained(catalog, digest, request),
+  };
+}
+
+function reviewRetained(catalog: ReturnType<typeof validated>, digest: string, request: unknown) {
   const query = querySchema.parse(request), context = normalizedConditions(query.conditions);
   if (new Set(query.metrics).size !== query.metrics.length) throw new Error("Name each requested catalog metric only once.");
   const variant = catalog.variants.find((row) => row.id === query.variantId);
   if (!variant) throw new Error("Use an exact retained catalog variant ID.");
-  const ratings = variant.ratings.map(normalizedRating);
+  // The result contains source records. Do not expose references into the retained catalog.
+  const ratings = variant.ratings.map((rating) => normalizedRating({ ...rating, source: { ...rating.source } }));
   const fields = [...query.metrics].sort().map((metricId) => {
     const known = ratings.filter((rating) => rating.metric === metricId);
     const exact = known.filter((rating) => hash(rating.conditions) === hash(context));
@@ -210,7 +202,7 @@ export function reviewComponentRatings(input: PinnedComponentCatalog, request: u
       coverage: query.purpose === "design_comparison" ? coverage : [], otherConditions: known.length - exact.length };
   });
   const body = {
-    format: "mutiny-component-rating-review/v1" as const, catalog: { id: catalog.id, revision: catalog.revision, digest: input.digest },
+    format: "mutiny-component-rating-review/v1" as const, catalog: { id: catalog.id, revision: catalog.revision, digest },
     variant: { id: variant.id, componentId: variant.componentId, modelVariant: variant.modelVariant, family: variant.family },
     purpose: query.purpose, conditions: context, fields,
     limits: ["Comparable means recorded at the same requested conditions and evidence basis. It is not a suitable design, interpolation, or approved certification.",

@@ -158,7 +158,17 @@ export function showcaseBeamConcreteSheet(model: ModelState): readonly Command[]
       },
     },
     { type: "create_view", viewId: BEAM_CONCRETE_SCHEDULE_VIEW, name: "Precast Bay Beam Concrete Takeoff", viewType: "schedule", props: { discipline: "structure", scheduleV2: BEAM_CONCRETE_SCHEDULE } },
+    {
+      type: "create_view", viewId: "view-s503-code", name: "Tie beam reference", viewType: "schedule",
+      props: { discipline: "structure", scheduleV2: {
+        name: "TIE BEAM CHECK BASIS", source: { kind: "classes", classes: ["doc.code_reference"], includeSubclasses: true },
+        columns: ["citation", "title", "verification"].map((path) => ({ id: path, kind: "field" as const, path })),
+        filters: [{ path: "rule_id", op: "equals", value: TIE_BEAM_RULE }], sort: [], groups: [], grandTotals: false,
+        itemize: true, presentation: { kind: "list" }, display: { textSizeMm: 2.3, emptyText: "NONE" },
+      } },
+    },
     { type: "create_sheet", sheetId: BEAM_CONCRETE_SHEET, number: "S-503", name: "PRECAST BAY BEAM CONCRETE TAKEOFF", discipline: "structure", group: "Structural", sortOrder: 358 },
+    { type: "place_viewport", viewportId: "vp-s503-code", sheetId: BEAM_CONCRETE_SHEET, viewId: "view-s503-code", center: { x: 498, y: 411 } },
     { type: "place_viewport", viewportId: "vp-s503-plan", sheetId: BEAM_CONCRETE_SHEET, viewId: BEAM_CONCRETE_PLAN_VIEW, center: { x: 170, y: 300 } },
     { type: "place_viewport", viewportId: "vp-s503-section", sheetId: BEAM_CONCRETE_SHEET, viewId: BEAM_CONCRETE_SECTION_VIEW, center: { x: 520, y: 120 } },
     { type: "place_viewport", viewportId: "vp-s503-schedule", sheetId: BEAM_CONCRETE_SHEET, viewId: BEAM_CONCRETE_SCHEDULE_VIEW, center: { x: 540, y: 300 } },

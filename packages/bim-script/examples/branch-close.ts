@@ -44,6 +44,7 @@ export default defineScript({
     if (step !== "inspect") throw new Error("Choose inspect or close.");
     ctx.report("Branches", {
       current: branches.current(ctx),
+      myOpenBranches: all.filter(b => b.mine && (b.state === "open" || b.state === "merge_proposed")).map(b => b.name),
       closable: all.filter((b) => b.state === "open" || b.state === "merge_proposed").map((b) => ({ id: b.id, name: b.name, state: b.state })),
       notClosable: all.filter((b) => b.state !== "open" && b.state !== "merge_proposed").map((b) => ({ id: b.id, name: b.name, state: b.state })),
       note: all.length === 0 ? "No hosted branches on this model (or this server edits Main only)." : "Run again with step \"close\" and a target to close one.",

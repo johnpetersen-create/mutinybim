@@ -82,6 +82,7 @@ import {
 } from "@permitzip/bim-pack-structural";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { refuseExtraUnit } from "./length-option";
 import { resolveDrawingOwner } from "./sheet-reference";
 import { hasSliceFeature, onWorking, sliceOf } from "./working";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
@@ -139,6 +140,12 @@ export interface DraftGraphicStyleSpec {
   /** Pen of lines, rectangles, circles, arcs, polylines and splines (projection). */
   readonly projectionPen?: LineWeight2D;
   readonly linePattern?: LinePattern;
+  /**
+   * A line role of a graphics profile: on a view that selects the profile, items naming this style print at the role's
+   * width. The structural profile's roles: `reinforcement`, `primary_member`, `cut_outline`, `finished_grade`,
+   * `secondary`, `annotation`, `material`. An item's own `weight` still wins. Ignored on views without a profile.
+   */
+  readonly lineRole?: string;
   readonly id?: string;
 }
 
@@ -148,6 +155,8 @@ export interface DetailViewSpec {
   readonly scale?: number;
   readonly discipline?: string;
   readonly crop?: { readonly from: DraftPoint; readonly to: DraftPoint };
+  /** The graphics profile the view's line widths come from. Left out, a structural detail takes `struct.usgs-1`; `null` takes none. */
+  readonly graphicsProfile?: string | null;
   readonly id?: string;
 }
 
@@ -639,6 +648,7 @@ interface OwnerInfo {
 
 function mm(m: Measure, what: string): number {
   if (m.kind !== "length") throw new ScriptRunError(`${what} is a length; got ${m.kind}.`);
+  refuseExtraUnit(m, what);
   return Math.round(measureIn(m, "mm") * 1000) / 1000;
 }
 
@@ -864,7 +874,7 @@ function convertModifyOp(op: DraftModifyOp): ModifyOp {
 }
 
 const STYLE_KEYS = knownOptionKeys<DraftGraphicStyleSpec>({
-  name: true, fill: true, hatch: true, spacing: true, grey: true, tone: true, cutPen: true, projectionPen: true, linePattern: true, id: true,
+  name: true, fill: true, hatch: true, spacing: true, grey: true, tone: true, cutPen: true, projectionPen: true, linePattern: true, lineRole: true, id: true,
 });
 const CALLOUT_KEYS = knownOptionKeys<DraftCalloutStackSpec>({
   view: true, side: true, x: true, topY: true, width: true, textHeight: true, gap: true, mask: true, arrow: true, notes: true,
@@ -878,6 +888,54 @@ type Clearance = NonNullable<AnnotationConflictOptions["clearance"]>;
 const CLEARANCE_KEYS = knownOptionKeys<Clearance>({ defaultMm: true, rules: true });
 const RULE_KEYS = knownOptionKeys<NonNullable<Clearance["rules"]>>({
   leader_leader: true, leader_text: true, text_text: true, text_linework: true, annotation_dimension: true, annotation_symbol: true, dimension_dimension: true,
+});
+
+const ITEM_STYLE = { lineStyle: true, weight: true, pattern: true, tone: true, colour: true, category: true, group: true, style: true } as const;
+const VIEW_OPTIONS = knownOptionKeys<DetailViewSpec>({ name: true, scale: true, discipline: true, crop: true, graphicsProfile: true, id: true });
+const PROFILE_OPTIONS = knownOptionKeys<{ view: string; profile: string | null }>({ view: true, profile: true });
+const FIT_CROP_OPTIONS = knownOptionKeys<FitCropSpec>({ margin: true, modelMargin: true });
+const LINE_OPTIONS = knownOptionKeys<DraftLineSpec>({ ...ITEM_STYLE, view: true, from: true, to: true, id: true });
+const RECT_OPTIONS = knownOptionKeys<DraftRectSpec>({ ...ITEM_STYLE, view: true, corner: true, opposite: true, at: true, width: true, height: true, id: true });
+const CHAIN_OPTIONS = knownOptionKeys<DraftChainSpec>({ ...ITEM_STYLE, view: true, points: true, closed: true, id: true });
+const POLYGON_OPTIONS = knownOptionKeys<DraftPolygonSpec>({ ...ITEM_STYLE, view: true, center: true, radius: true, sides: true, inscribed: true, rotationDeg: true, id: true });
+const ARC_OPTIONS = knownOptionKeys<DraftArcSpec>({ ...ITEM_STYLE, view: true, center: true, start: true, end: true, clockwise: true, id: true });
+const ARC_RADIUS_OPTIONS = knownOptionKeys<DraftArcRadiusSpec>({ ...ITEM_STYLE, view: true, start: true, end: true, radius: true, toward: true, id: true });
+const ARC_TANGENT_OPTIONS = knownOptionKeys<DraftArcTangentSpec>({ ...ITEM_STYLE, view: true, start: true, from: true, end: true, id: true });
+const CIRCLE_OPTIONS = knownOptionKeys<DraftCircleSpec>({ ...ITEM_STYLE, view: true, center: true, radius: true, id: true });
+const SPLINE_OPTIONS = knownOptionKeys<DraftSplineSpec>({ ...ITEM_STYLE, view: true, points: true, closed: true, id: true });
+const REGION_OPTIONS = knownOptionKeys<DraftRegionSpec>({
+  ...ITEM_STYLE, view: true, points: true, rect: true, hatch: true, grey: true, masking: true, boundary: true, spacing: true, id: true,
+});
+const COMPONENT_OPTIONS = knownOptionKeys<DraftComponentSpec>({
+  ...ITEM_STYLE, view: true, symbol: true, at: true, width: true, height: true, rotationDeg: true, mirror: true, options: true, id: true,
+});
+const STRUCTURAL_SYMBOL_OPTIONS = knownOptionKeys<StructuralSymbolSpec>({
+  view: true, kind: true, at: true, note: true, fields: true, slab: true, options: true, rotationDeg: true, id: true,
+});
+const SYMBOL_FIELD_OPTIONS = knownOptionKeys<NonNullable<StructuralSymbolSpec["fields"]>>({
+  profile: true, gauge: true, deckType: true, reference: true, instructions: true, topping: true, total: true, wwr: true, tosc: true,
+  barSize: true, barLength: true, spacing: true, cover: true, location: true,
+});
+const REPEAT_OPTIONS = knownOptionKeys<DraftRepeatSpec>({
+  ...ITEM_STYLE, view: true, symbol: true, from: true, to: true, spacing: true, width: true, height: true, id: true,
+});
+const BATT_OPTIONS = knownOptionKeys<DraftBattSpec>({ ...ITEM_STYLE, view: true, from: true, to: true, thickness: true, id: true });
+const BREAK_LINE_OPTIONS = knownOptionKeys<DraftBreakLineSpec>({ ...ITEM_STYLE, view: true, from: true, to: true, maskSide: true, maskDepth: true, id: true });
+const NOTE_OPTIONS = knownOptionKeys<DraftNoteSpec>({
+  view: true, at: true, text: true, paragraphs: true, width: true, textHeight: true, align: true, bold: true, italic: true, underline: true,
+  mask: true, textStyleId: true, leaders: true, id: true,
+});
+const LEADER_OPTIONS = knownOptionKeys<DraftLeaderSpec>({ to: true, elbow: true, arrow: true, route: true });
+const EDIT_NOTE_OPTIONS = knownOptionKeys<DraftEditNoteSpec>({
+  note: true, text: true, paragraphs: true, replace: true, append: true, insertAt: true, removeParagraphs: true, textHeight: true,
+  align: true, bold: true, italic: true, underline: true, mask: true,
+});
+const DETAIL_TITLE_OPTIONS = knownOptionKeys<DraftDetailTitleSpec>({
+  view: true, at: true, title: true, subtitle: true, width: true, ruleLength: true, textHeight: true, underline: true, id: true,
+});
+const DIMENSION_OPTIONS = knownOptionKeys<DraftDimensionSpec>({
+  view: true, from: true, to: true, points: true, chain: true, offset: true, kind: true, prefix: true, suffix: true, textOverride: true,
+  direction: true, refs: true, style: true, textMove: true, mask: true, id: true,
 });
 
 function checkConflictOptions(options: AnnotationConflictOptions, caller: string): void {
@@ -907,12 +965,25 @@ export const drafting = {
       ...(spec.cutPen ? { cutPen: spec.cutPen } : {}),
       ...(spec.projectionPen ? { projectionPen: spec.projectionPen } : {}),
       ...(spec.linePattern ? { linePattern: spec.linePattern } : {}),
+      ...(spec.lineRole ? { lineRole: spec.lineRole } : {}),
     });
     return styleId;
   },
 
+  /**
+   * Sets or clears (`profile: null`) the graphics profile of a detail view: the paper line widths its drafting and
+   * annotation print at. Changes no geometry, wording or item. `struct.usgs-1` is the structural profile.
+   */
+  graphicsProfile(ctx: ScriptContext, spec: { readonly view: string; readonly profile: string | null }): void {
+    assertKnownOptions(spec, PROFILE_OPTIONS, "drafting.graphicsProfile");
+    const owner = ownerOf(ctx, spec.view, "drafting.graphicsProfile");
+    if (!owner.view) throw new ScriptRunError("drafting.graphicsProfile works on a detail view, not a sheet.");
+    ctx.edit({ type: "set_view_properties", viewId: owner.id, props: { graphicsProfile: spec.profile } });
+  },
+
   /** Creates a 2D drafting detail view (default scale 16 = 3/4" = 1'-0"). */
   view(ctx: ScriptContext, spec: DetailViewSpec): string {
+    assertKnownOptions(spec, VIEW_OPTIONS, "drafting.view");
     const viewId = spec.id ?? ctx.id("detail");
     const crop = spec.crop
       ? {
@@ -935,6 +1006,7 @@ export const drafting = {
       props: {
         scale: spec.scale ?? 16,
         ...(spec.discipline ? { discipline: spec.discipline } : {}),
+        ...(spec.graphicsProfile !== undefined ? { graphicsProfile: spec.graphicsProfile } : {}),
       },
     });
     return viewId;
@@ -942,6 +1014,7 @@ export const drafting = {
 
   /** Fits a drafting view's crop box tightly around all drawn items, notes, leaders, and dimensions with a clean margin. */
   fitCrop(ctx: ScriptContext, viewRef: string, opts: FitCropSpec = {}): { readonly min: Vec2; readonly max: Vec2; readonly itemCount: number } {
+    assertKnownOptions(opts, FIT_CROP_OPTIONS, "drafting.fitCrop");
     const measured = onWorking(ctx, "drafting.fitCrop", (m) => {
       const owner = resolveOwner(ctx, m, viewRef, "drafting.fitCrop");
       if (!owner.view) throw new ScriptRunError("drafting.fitCrop operates on a view, not a sheet.");
@@ -961,6 +1034,7 @@ export const drafting = {
 
   /** Draws one 2D detail line. */
   line(ctx: ScriptContext, spec: DraftLineSpec): string {
+    assertKnownOptions(spec, LINE_OPTIONS, "drafting.line");
     const owner = ownerOf(ctx, spec.view, "drafting.line");
     const itemId = spec.id ?? ctx.id("dl");
     ctx.edit({
@@ -976,6 +1050,7 @@ export const drafting = {
 
   /** Draws a rectangle as four joined detail lines (accepts `{ corner, opposite }` or `{ at, width, height }`). */
   rect(ctx: ScriptContext, spec: DraftRectSpec): string[] {
+    assertKnownOptions(spec, RECT_OPTIONS, "drafting.rect");
     const owner = ownerOf(ctx, spec.view, "drafting.rect");
     const [a, b] = rectCorners(spec, "rect");
     const segs = rectangleLines(a, b);
@@ -993,6 +1068,7 @@ export const drafting = {
 
   /** Draws a joined chain of detail lines through `points` (optionally `closed: true`). */
   chain(ctx: ScriptContext, spec: DraftChainSpec): string[] {
+    assertKnownOptions(spec, CHAIN_OPTIONS, "drafting.chain");
     const owner = ownerOf(ctx, spec.view, "drafting.chain");
     const pts = spec.points.map((p, i) => ptMm(p, `chain.points[${i}]`));
     const segs = chainLines(pts, spec.closed === true);
@@ -1010,6 +1086,7 @@ export const drafting = {
 
   /** Draws a regular inscribed or circumscribed polygon as joined detail lines. */
   polygon(ctx: ScriptContext, spec: DraftPolygonSpec): string[] {
+    assertKnownOptions(spec, POLYGON_OPTIONS, "drafting.polygon");
     const owner = ownerOf(ctx, spec.view, "drafting.polygon");
     const c = ptMm(spec.center, "polygon.center");
     const r = mm(spec.radius, "polygon.radius");
@@ -1029,6 +1106,7 @@ export const drafting = {
 
   /** Draws a center-start-end circular arc. */
   arc(ctx: ScriptContext, spec: DraftArcSpec): string {
+    assertKnownOptions(spec, ARC_OPTIONS, "drafting.arc");
     const owner = ownerOf(ctx, spec.view, "drafting.arc");
     const itemId = spec.id ?? ctx.id("arc");
     ctx.edit({
@@ -1045,6 +1123,7 @@ export const drafting = {
 
   /** Draws a start-end-radius circular arc bulging toward `toward`. */
   arcRadius(ctx: ScriptContext, spec: DraftArcRadiusSpec): string {
+    assertKnownOptions(spec, ARC_RADIUS_OPTIONS, "drafting.arcRadius");
     const owner = ownerOf(ctx, spec.view, "drafting.arcRadius");
     const arc = arcStartEndRadius(
       ptMm(spec.start, "arcRadius.start"),
@@ -1060,6 +1139,7 @@ export const drafting = {
 
   /** Draws an arc tangent to `from → start` ending at `end`. */
   arcTangent(ctx: ScriptContext, spec: DraftArcTangentSpec): string {
+    assertKnownOptions(spec, ARC_TANGENT_OPTIONS, "drafting.arcTangent");
     const owner = ownerOf(ctx, spec.view, "drafting.arcTangent");
     const s = ptMm(spec.start, "arcTangent.start");
     const f = ptMm(spec.from, "arcTangent.from");
@@ -1072,6 +1152,7 @@ export const drafting = {
 
   /** Draws a detail circle. */
   circle(ctx: ScriptContext, spec: DraftCircleSpec): string {
+    assertKnownOptions(spec, CIRCLE_OPTIONS, "drafting.circle");
     const owner = ownerOf(ctx, spec.view, "drafting.circle");
     const c = ptMm(spec.center, "circle.center");
     const r = mm(spec.radius, "circle.radius");
@@ -1089,6 +1170,7 @@ export const drafting = {
 
   /** Draws a smooth Catmull-Rom spline through three or more points. */
   spline(ctx: ScriptContext, spec: DraftSplineSpec): string {
+    assertKnownOptions(spec, SPLINE_OPTIONS, "drafting.spline");
     const owner = ownerOf(ctx, spec.view, "drafting.spline");
     if (spec.points.length < 3) throw new ScriptRunError("drafting.spline requires at least 3 points.");
     const itemId = spec.id ?? ctx.id("spl");
@@ -1106,6 +1188,7 @@ export const drafting = {
 
   /** Draws a CAD hatched/filled or opaque white masking region (accepts `points` or `rect`, plus `hatch`, `tone` and, for a solid fill, `grey`: 0 black to 1 white). */
   region(ctx: ScriptContext, spec: DraftRegionSpec): string {
+    assertKnownOptions(spec, REGION_OPTIONS, "drafting.region");
     const owner = ownerOf(ctx, spec.view, "drafting.region");
     let pts: Vec2[];
     if (spec.rect) {
@@ -1157,6 +1240,7 @@ export const drafting = {
 
   /** Places a 2D detail component from the kernel or active discipline packs (e.g. `mechanical.hooded_louver`, `break_line`, `flow_arrow`). */
   component(ctx: ScriptContext, spec: DraftComponentSpec): string {
+    assertKnownOptions(spec, COMPONENT_OPTIONS, "drafting.component");
     const owner = ownerOf(ctx, spec.view, "drafting.component");
     const found = onWorking(ctx, "drafting.component", () => detailComponent(spec.symbol));
     if (!found) {
@@ -1193,6 +1277,7 @@ export const drafting = {
    * is manual. Sizes are printed sizes at the view's scale. Returns the item id.
    */
   structuralSymbol(ctx: ScriptContext, spec: StructuralSymbolSpec): string {
+    assertKnownOptions(spec, STRUCTURAL_SYMBOL_OPTIONS, "drafting.structuralSymbol");
     const symbol = spec.kind === "bare_deck" ? DECK_BARE_SYMBOL : spec.kind === "composite_deck" ? DECK_COMPOSITE_SYMBOL : spec.kind === "negative_moment" ? NEGATIVE_MOMENT_SYMBOL : null;
     if (!symbol) throw new ScriptRunError(`drafting.structuralSymbol: kind must be "bare_deck", "composite_deck" or "negative_moment"; got ${JSON.stringify(spec.kind)}.`);
     const reserved = Object.keys(spec.options ?? {}).find((key) => ["linkedSlab", "viewScale", "noteUnits", ...PLAN_NOTE_KEYS].includes(key));
@@ -1209,6 +1294,7 @@ export const drafting = {
     if (spec.slab !== undefined && tosc === null) throw new ScriptRunError(`drafting.structuralSymbol: slab "${spec.slab}" has no single readable top elevation. Read the slab and its level, check its slope or leave slab out for a manual note.`);
     const text = (v?: SymbolText) => typeof v === "string" || v === undefined ? v : planLengthToken(mm(v, "structuralSymbol field"));
     const f = spec.fields ?? {};
+    assertKnownOptions(f, SYMBOL_FIELD_OPTIONS, "drafting.structuralSymbol.fields");
     if (spec.note === undefined && Object.values(f).some((v) => typeof v === "string" && /\{(?:mm|tosc):/i.test(v))) {
       throw new ScriptRunError("drafting.structuralSymbol: use a Measure for lengths or note for literal text. The structured fields reserve length tokens.");
     }
@@ -1290,6 +1376,7 @@ export const drafting = {
 
   /** Repeats a 2D detail component along `from → to`. */
   repeat(ctx: ScriptContext, spec: DraftRepeatSpec): string {
+    assertKnownOptions(spec, REPEAT_OPTIONS, "drafting.repeat");
     const owner = ownerOf(ctx, spec.view, "drafting.repeat");
     const itemId = spec.id ?? ctx.id("rep");
     ctx.edit({
@@ -1311,6 +1398,7 @@ export const drafting = {
 
   /** Draws a batt insulation zig-zag strip between `from` and `to`. */
   batt(ctx: ScriptContext, spec: DraftBattSpec): string {
+    assertKnownOptions(spec, BATT_OPTIONS, "drafting.batt");
     const owner = ownerOf(ctx, spec.view, "drafting.batt");
     const itemId = spec.id ?? ctx.id("batt");
     ctx.edit({
@@ -1327,6 +1415,7 @@ export const drafting = {
 
   /** Places an architectural/mechanical break line spanning `from → to`, optionally masking cut-off geometry on one side. */
   breakLine(ctx: ScriptContext, spec: DraftBreakLineSpec): { readonly breakLineId: string; readonly maskId?: string } {
+    assertKnownOptions(spec, BREAK_LINE_OPTIONS, "drafting.breakLine");
     const owner = ownerOf(ctx, spec.view, "drafting.breakLine");
     const a = ptMm(spec.from, "breakLine.from");
     const b = ptMm(spec.to, "breakLine.to");
@@ -1398,6 +1487,7 @@ export const drafting = {
    * `at`) and each leader can follow a place in the model (`to: { element, at }` or `{ x, y, z }`).
    */
   note(ctx: ScriptContext, spec: DraftNoteSpec): string {
+    assertKnownOptions(spec, NOTE_OPTIONS, "drafting.note");
     const owner = ownerOf(ctx, spec.view, "drafting.note");
     const at = ptMm(spec.at, "note.at");
     const widthMm = spec.width ? mm(spec.width, "note.width") : 2.4 * IN_MM;
@@ -1410,6 +1500,7 @@ export const drafting = {
     const defaultArrow: NoteLeaderArrow = cadReady ? "filled_arrow" : "arrow";
     const in3d = owner.view?.viewType === "three_d" ? owner.view : null;
     const leaders = spec.leaders?.map((l, i) => {
+      assertKnownOptions(l, LEADER_OPTIONS, `drafting.note.leaders[${i}]`);
       // On a 3D view a leader can follow a place in the model; its picture point is only where it draws now.
       const follow = isDraftFollow(l.to) ? l.to : null;
       if (follow && in3d) throw new ScriptRunError(`drafting.note: leaders[${i}].to uses drafting.follow, which a plan, section, elevation or detail takes. On a 3D view, name a place in the model ({ x, y, z } or { element }).`);
@@ -1461,6 +1552,7 @@ export const drafting = {
    * someone changes the note before the run is applied, the apply is refused as a conflict.
    */
   editNote(ctx: ScriptContext, spec: DraftEditNoteSpec): void {
+    assertKnownOptions(spec, EDIT_NOTE_OPTIONS, "drafting.editNote");
     const expectedContent = onWorking(ctx, "drafting.editNote", (m) => {
       const el = m.elements[spec.note];
       if (!el || el.kind !== "drawing_item" || el.deleted || el.shape !== "text") {
@@ -1575,6 +1667,7 @@ export const drafting = {
 
   /** Draws an NCS-standard detail subtitle heading (bold uppercase title + heavy underline rule + optional subtitle). */
   detailTitle(ctx: ScriptContext, spec: DraftDetailTitleSpec): { readonly titleId: string; readonly ruleId?: string; readonly subtitleId?: string } {
+    assertKnownOptions(spec, DETAIL_TITLE_OPTIONS, "drafting.detailTitle");
     const owner = ownerOf(ctx, spec.view, "drafting.detailTitle");
     const at = ptMm(spec.at, "detailTitle.at");
     const widthMm = spec.width ? mm(spec.width, "detailTitle.width") : 5.5 * IN_MM;
@@ -1632,6 +1725,7 @@ export const drafting = {
 
   /** Draws a CAD dimension (single `from`/`to` or multi-segment chain `points`) with optional prefix, suffix, text override, and style. */
   dimension(ctx: ScriptContext, spec: DraftDimensionSpec): string {
+    assertKnownOptions(spec, DIMENSION_OPTIONS, "drafting.dimension");
     const owner = ownerOf(ctx, spec.view, "drafting.dimension");
     let pts: Vec2[];
     if (spec.points && spec.points.length >= 2) {

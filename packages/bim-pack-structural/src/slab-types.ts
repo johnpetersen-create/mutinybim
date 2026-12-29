@@ -1,4 +1,5 @@
 import { constructionMaterialId, elementsOfKind, elevationText, paperLengthText, readableSlab, slabTop, type BimElement, type Command, type ElementId, type FieldProvider, type ScheduleDefinitionV2, type Slab, type UnitSystem } from "@permitzip/bim-kernel";
+import { METAL_DECK_CLASS } from "./catalog";
 import { bareDeckNote, wrapPlanNote } from "./plan-symbols";
 import { elementTypeValue, type FieldResolverDef } from "@permitzip/bim-pack/runtime";
 
@@ -133,7 +134,7 @@ function isPieceFlange(els: Elements, slab: Slab): boolean {
 function notedAsConcrete(els: Elements, slab: Slab): boolean {
   if (isPieceFlange(els, slab)) return false;
   if (concreteMaterial(els, slab) !== null) return true;
-  if (slab.classId === "struct.roof_deck") return false;
+  if (slab.classId === "struct.roof_deck" || slab.classId === METAL_DECK_CLASS) return false;
   const material = text(constructionMaterialId(els, slab));
   if (text(value(els, slab, SLAB_TYPE_KEYS.rebarSize)) && !(material && TIMBER.test(material))) return true;
   if (slab.classId === "struct.floor_deck" || text(value(els, slab, "material.layer_set")) || slab.thickness < THINNEST_SLAB_MM) return false;
@@ -151,7 +152,7 @@ const STOREY_MM = 2400;
 export function slabIsOnGrade(els: Elements, slab: Slab): boolean {
   const said = text(value(els, slab, SLAB_TYPE_KEYS.onGrade))?.toLowerCase();
   if (said === "yes" || said === "no") return said === "yes";
-  if (slab.classId === "struct.roof_deck" || slab.classId === "struct.floor_deck") return false;
+  if (isDeckClass(slab.classId)) return false;
   const p = slab.placement;
   const level = p?.kind === "area" ? els[p.levelId] : undefined;
   if (level?.kind !== "level") return true;
@@ -189,7 +190,7 @@ export function slabToscText(els: Elements, slab: Slab, units: UnitSystem): stri
 
 /** A roof or floor deck that is bare steel: no concrete, no layered assembly, and no other material than steel or metal. */
 export function isBareDeck(els: Elements, slab: Slab): boolean {
-  if (slab.classId !== "struct.roof_deck" && slab.classId !== "struct.floor_deck") return false;
+  if (!isDeckClass(slab.classId)) return false;
   if (concreteMaterial(els, slab) || text(value(els, slab, "material.layer_set"))) return false;
   const material = text(constructionMaterialId(els, slab));
   return material === null || /steel|metal/i.test(material);
@@ -198,9 +199,12 @@ export function isBareDeck(els: Elements, slab: Slab): boolean {
 type AreaSlab = Slab & { readonly placement: Extract<NonNullable<Slab["placement"]>, { kind: "area" }> };
 const isAreaSlab = (slab: Slab): slab is AreaSlab => slab.placement?.kind === "area";
 
-/** The structural deck a record is, or null: a floor or roof deck placed as an area. */
+/** Whether a class is a structural deck: a metal deck, or a roof or floor deck. */
+const isDeckClass = (classId: string | undefined): boolean => classId === METAL_DECK_CLASS || classId === "struct.roof_deck" || classId === "struct.floor_deck";
+
+/** The structural deck a record is, or null: a deck placed as an area. */
 export function deckOf(el: BimElement | undefined): AreaSlab | null {
-  return el?.kind === "slab" && (el.classId === "struct.roof_deck" || el.classId === "struct.floor_deck") && isAreaSlab(el) ? el : null;
+  return el?.kind === "slab" && isDeckClass(el.classId) && isAreaSlab(el) ? el : null;
 }
 
 /**
@@ -218,13 +222,13 @@ export function deckSpanCommand(el: BimElement | undefined, spanDeg: number): Co
 const deckIsDescribed = (els: Elements, deck: BimElement): boolean => ["profile", "gauge", "type", "instructions"].some((k) => text(value(els, deck, `struct.deck_${k}`)) !== null);
 
 /**
- * The bare steel deck note, as the plan symbol words it, from what the engineer entered. A roof deck nobody has described
+ * The bare steel deck note, as the plan symbol words it, from what the engineer entered. A metal or roof deck nobody has described
  * yet prints a blank where its profile and gauge go; a floor deck, which may be composite, prints nothing until it is.
  */
 export function deckNoteText(els: Elements, deck: BimElement): string {
   const v = (k: string): string | undefined => text(value(els, deck, `struct.deck_${k}`)) ?? undefined;
   const described = deckIsDescribed(els, deck);
-  if (!described && !(deck.kind === "slab" && deck.classId === "struct.roof_deck")) return "";
+  if (!described && !(deck.kind === "slab" && (deck.classId === "struct.roof_deck" || deck.classId === METAL_DECK_CLASS))) return "";
   return bareDeckNote({ profile: described ? v("profile") : NOT_ENTERED, gauge: v("gauge"), deckType: v("type"), reference: v("reference"), instructions: v("instructions") });
 }
 

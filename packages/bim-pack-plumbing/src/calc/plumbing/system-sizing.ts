@@ -1,4 +1,4 @@
-import { connectionSizeIn, elementsOfKind, inPerFtLabel, isVerticalLeg, loadAnchorOf, loadPointQuantities, loadTemplateNames, mergePipeDesign, minSlopeFor, nominalInOf, outfallOf, PIPE_DESIGN_DEFAULTS, serviceOf, slopeColumn, slopeInPerFt, slopeMeets, specOfSize, type ElementId, type MepSystem, type ModelState, type PartInstance, type RunSegment, type SystemKind } from "@permitzip/bim-kernel";
+import { accumulateBelow, connectionSizeIn, elementsOfKind, levelElevationOf, inPerFtLabel, isVerticalLeg, loadAnchorOf, loadPointQuantities, loadTemplateNames, mergePipeDesign, minSlopeFor, nominalInOf, outfallOf, PIPE_DESIGN_DEFAULTS, serviceOf, slopeColumn, slopeInPerFt, slopeMeets, specOfSize, typicalEdgeFactor, type ElementId, type MepSystem, type ModelState, type PartInstance, type RunSegment, type SystemKind } from "@permitzip/bim-kernel";
 import { resolvePlumbingCodeRulesFromEntry, sizingInputs } from "../../routing/pipe/plumbing-settings";
 import {
   branchCappedFlow,
@@ -34,6 +34,9 @@ import type { ProjectCodeAdoption, CalcIssue, CalcStep, CalcValue, Citation } fr
 import { resolveDemandCurve, resolveSizingMode, type PlumbingSettings, type SizingMode } from "./settings";
 import { absZ, changeFindings, checkSlopePrecision, labelOf, lengthFt, MM_PER_FT, MM_PER_IN, proposalOf, segOf } from "./sizing-common";
 import { sizeStormSystem, sizeVentSystem } from "./vent-storm-sizing";
+import { branchIntervalLoads, stackRowFor } from "./drain-capacity";
+import { stackChainAt } from "../../plumbing/stacks";
+import type { VerticalChain } from "../../plumbing/chains";
 
 const { BUILDING_DRAIN_MIN_WITH_WC_IN, DRAIN_MIN_WITH_WC_IN, findFixtureRow, TABLE_604_3, TABLE_604_5, TABLE_704_1, TABLE_710_1_1, TABLE_710_1_1_SLOPES, TABLE_710_1_2 } = ipcTables;
 
@@ -55,7 +58,9 @@ const { BUILDING_DRAIN_MIN_WITH_WC_IN, DRAIN_MIN_WITH_WC_IN, findFixtureRow, TAB
  * - Sanitary: each pipe's drainage fixture units, by Table 710.1(1) at its
  *   slope for the building drain (the trunk from the outfall and any
  *   horizontal pipe below a stack), Table 710.1(2) for horizontal branches
- *   and stacks; 3 in. at least where a water closet drains through it (a
+ *   and stacks (a stack by its total and by the most entering one branch
+ *   interval, and its upper parts never under half its largest size, note b);
+ *   3 in. at least where a water closet drains through it (a
  *   fixture, or a typical load point whose template has one in it); never
  *   smaller than the waste connection a typical load point writes; and never
  *   smaller than any pipe draining into it (IPC 704.2). A drawn slope reads
@@ -700,9 +705,10 @@ const minSlope = (nominalIn: number) => TABLE_704_1.find((b) => nominalIn <= b.m
 /**
  * The smallest drain for its fixture units at the slope it is drawn at
  * (null slope: level, so each size at its Table 704.1 minimum). A size whose
- * minimum slope is steeper than the drawn fall doesn't qualify.
+ * minimum slope is steeper than the drawn fall doesn't qualify. `intervalDfu`:
+ * the most entering one branch interval of a stack.
  */
-function drainSize(role: PipeSizingRole, dfu: number, slope: RunSegment | null, closet: boolean, systemMinSlope: (nominalIn: number) => number = () => 0): number | null {
+function drainSize(role: PipeSizingRole, dfu: number, slope: RunSegment | null, closet: boolean, systemMinSlope: (nominalIn: number) => number = () => 0, intervalDfu = 0): number | null {
   const required = (nominalIn: number) => Math.max(minSlope(nominalIn), systemMinSlope(nominalIn));
   const eligible = (size: number) => slope === null || slopeMeets(slope, required(size));
   if (role === "building_drain") {
@@ -715,8 +721,87 @@ function drainSize(role: PipeSizingRole, dfu: number, slope: RunSegment | null, 
     }
     return null;
   }
-  if (role === "stack") return TABLE_710_1_2.find((r) => r.stackUpTo3 !== null && r.stackUpTo3 >= dfu)?.nominalIn ?? null;
+  if (role === "stack") return stackRowFor(dfu, 1, intervalDfu)?.nominalIn ?? null;
   return TABLE_710_1_2.find((r) => r.branch >= dfu && eligible(r.nominalIn))?.nominalIn ?? null;
+}
+
+interface StackConnection {
+  readonly heightMm: number;
+  readonly dfu: number;
+}
+
+/**
+ * What enters each stack of a drainage walk, and where: for every piece of a
+ * stack, the connections at it and above it. A fixture drop is not a stack.
+ *
+ * - A pipe entering the top of a stack that carries another stack is that stack
+ *   carried over by a long offset, not a branch: only the total governs it.
+ * - A typical unit drawn once joins at one height and its copies at others, so
+ *   an interval counts the drawn copy alone (`typicalAt` says where).
+ */
+function stackConnections(model: ModelState, lw: PipeLoadWalk): { readonly chainOf: ReadonlyMap<string, VerticalChain>; readonly entering: ReadonlyMap<string, readonly StackConnection[]>; readonly typicalAt: ReadonlySet<string> } {
+  const chainOf = new Map<string, VerticalChain>();
+  for (const n of lw.walk.order) {
+    if (chainOf.has(n) || segOf(model, n) === null) continue;
+    const chain = stackChainAt(model.elements, n as ElementId);
+    if (chain) for (const id of [...chain.pieces, ...chain.offsets, ...chain.fittings]) chainOf.set(id, chain);
+  }
+  // A branch can leave its typical at any fitting before reaching the
+  // stack. Sum each drawn load once through the whole walk and carry that
+  // boundary separately. lw.load still contains the expanded system totals.
+  const drawn = accumulateBelow(
+    lw.walk.order,
+    n => lw.walk.children.get(n) ?? [],
+    n => ({ dfu: lw.own.get(n) ?? 0, repeated: false }),
+    {
+      empty: () => ({ dfu: 0, repeated: false }),
+      add: (a, b) => ({ dfu: a.dfu + b.dfu, repeated: a.repeated || b.repeated }),
+    },
+    (child, parent, load) => load.dfu > 0 && typicalEdgeFactor(model.elements, child, parent) !== 1
+      ? { dfu: load.dfu, repeated: true } : load,
+  );
+  const entering = new Map<string, readonly StackConnection[]>();
+  const typicalAt = new Set<string>();
+  const carriesStack = new Set<string>();
+  for (let i = lw.walk.order.length - 1; i >= 0; i--) {
+    const n = lw.walk.order[i];
+    if (n === undefined) continue;
+    const kids = lw.walk.children.get(n) ?? [];
+    const chain = chainOf.get(n);
+    if (chain || kids.some((k) => carriesStack.has(k))) carriesStack.add(n);
+    if (!chain) continue;
+    const here: StackConnection[] = [];
+    for (const k of kids) {
+      const branch = drawn.get(k);
+      if (!branch || branch.dfu <= 0) continue;
+      const expandsHere = typicalEdgeFactor(model.elements, k, n) !== 1;
+      if (chainOf.get(k) === chain) {
+        const above = entering.get(k) ?? [];
+        if (expandsHere && above.length > 0) typicalAt.add(n);
+        here.push(...above);
+        continue;
+      }
+      const fitting = model.elements[k];
+      const hosted = fitting?.kind === "run_fitting" && fitting.host?.segmentId === n;
+      if (!hosted && carriesStack.has(k)) continue;
+      if (expandsHere || branch.repeated) typicalAt.add(n);
+      here.push({ heightMm: connectionHeightMm(model, n, k), dfu: branch.dfu });
+    }
+    entering.set(n, here);
+  }
+  return { chainOf, entering, typicalAt };
+}
+
+/** How high `child` joins `member` of a stack, above project zero: where its fitting sits on the pipe, else the pipe's upper end. */
+function connectionHeightMm(model: ModelState, member: string, child: string): number {
+  const el = model.elements[member];
+  if (el?.kind === "run_fitting") return levelElevationOf(model.elements, el.levelId) + el.position.z;
+  if (el?.kind !== "run_segment") return 0;
+  const fitting = model.elements[child];
+  const base = levelElevationOf(model.elements, el.levelId);
+  if (fitting?.kind !== "run_fitting" || fitting.host?.segmentId !== member) return base + Math.max(el.start.z, el.end.z);
+  const along = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z);
+  return base + el.start.z + (along > 0 ? ((el.end.z - el.start.z) * fitting.host.s) / along : 0);
 }
 
 /** Outfalls receive flow. A missing fixture-unit value there is not an unread load. */
@@ -729,7 +814,7 @@ export function isUnknownDrainLoad(model: Pick<ModelState, "elements">, finding:
 function sizeDrainage(model: ModelState, system: MepSystem, ipc: IpcEdition, mode: ReturnType<typeof systemSizingMode>): SizingOutcome {
   const findings: PipeSizingFinding[] = [];
   const steps: CalcStep[] = [];
-  const cites: Citation[] = [ipcCite(ipc, "building_drain"), ipcCite(ipc, "branch_stack"), ipcCite(ipc, "drain_slope")];
+  const cites: Citation[] = [ipcCite(ipc, "building_drain"), ipcCite(ipc, "branch_stack"), ipcCite(ipc, "stack_reduction"), ipcCite(ipc, "drain_slope")];
   const proposals: PipeSizeProposal[] = [];
   let total = 0;
   let intervalsNoted = false;
@@ -788,6 +873,11 @@ function sizeDrainage(model: ModelState, system: MepSystem, ipc: IpcEdition, mod
       const next: string | undefined = [...kids(n)].sort((a, b) => (lw.load.get(b) ?? 0) - (lw.load.get(a) ?? 0) || a.localeCompare(b))[0];
       n = next;
     }
+    const stacks = stackConnections(model, lw);
+    for (const at of [...stacks.typicalAt].sort()) {
+      const peak = Math.max(0, ...branchIntervalLoads(stacks.entering.get(at) ?? []));
+      findings.push({ code: "walk", severity: "info", elementId: at, message: `A typical unit joins this stack. Its total counts every copy. The branch interval check counts the drawn copy only. The largest drawn interval here carries ${round(peak, 2)} DFU. Check any interval that takes more than one copy.` });
+    }
     total = Math.max(total, ...order.map((n) => lw.load.get(n) ?? 0));
     const required = new Map<string, { inches: number; role: PipeSizingRole; carries: string; governs: string }>();
     for (const n of order) {
@@ -808,8 +898,9 @@ function sizeDrainage(model: ModelState, system: MepSystem, ipc: IpcEdition, mod
       const wasteIn = wasteBelow.get(n) ?? 0;
       const drawnSlope = slope !== null && slope > 0 ? seg : null;
       if (drawnSlope && dfu > 0) checkSlopePrecision(seg, label, [...TABLE_710_1_1_SLOPES, effectiveSystemMinSlope(nominalInOf(seg.size))], findings);
-      const sizeIn = drainSize(role, dfu, drawnSlope, closet, effectiveSystemMinSlope);
-      const byCodeAlone = drainSize(role, dfu, drawnSlope, closet);
+      const intervalDfu = role === "stack" ? Math.max(0, ...branchIntervalLoads(stacks.entering.get(n) ?? [])) : 0;
+      const sizeIn = drainSize(role, dfu, drawnSlope, closet, effectiveSystemMinSlope, intervalDfu);
+      const byCodeAlone = drainSize(role, dfu, drawnSlope, closet, undefined, intervalDfu);
       if (sizeIn !== null && byCodeAlone !== null && sizeIn > byCodeAlone + 1e-9 && !stricterNoted) {
         stricterNoted = true;
         findings.push({ code: "system_slope_rule", severity: "warning", elementId: system.id, message: `${system.name}'s minimum slopes are steeper than Table 704.1 (the model's built-in ${inPerFtLabel(effectiveSystemMinSlope(byCodeAlone))} for ${nominalLabel(byCodeAlone)}" against the code's ${inPerFtLabel(minSlope(byCodeAlone))}), so some drains are sized a size up to keep their drawn fall. Set the system's slopes from Table 704.1 to size them at the code's minimum.` });
@@ -823,7 +914,8 @@ function sizeDrainage(model: ModelState, system: MepSystem, ipc: IpcEdition, mod
       if (sizeIn === null) {
         // Nothing drains through it (a capped stub, a future connection): no load is beyond a table, so it is left as drawn and not reported.
         if (dfu <= 0) continue;
-        findings.push({ code: "no_size_fits", severity: "error", elementId: seg.id, message: `${carries} on the ${label} is beyond Table ${role === "building_drain" ? "710.1(1)" : "710.1(2)"}${role === "building_drain" ? " at that slope" : ""}` });
+        const byTotal = role === "stack" && drainSize(role, dfu, null, closet) !== null;
+        findings.push({ code: "no_size_fits", severity: "error", elementId: seg.id, message: byTotal ? `${round(intervalDfu, 2)} DFU into one branch interval of the ${label} is beyond Table 710.1(2)` : `${carries} on the ${label} is beyond Table ${role === "building_drain" ? "710.1(1)" : "710.1(2)"}${role === "building_drain" ? " at that slope" : ""}` });
         continue;
       }
       // A water closet's horizontal branch and stack are at least 3 in. as well (704.2: its 3 in. connection isn't reduced downstream).
@@ -832,21 +924,40 @@ function sizeDrainage(model: ModelState, system: MepSystem, ipc: IpcEdition, mod
       const inches = Math.max(withCloset, wasteIn);
       // Table 710.1(1) note a holds a building drain to 3 in. with a water closet; Table 710.1(2) has no such rule, so a branch or stack is held by 704.2.
       const belowCloset = withCloset > sizeIn ? "; 3 in. below a water closet (704.2)" : "";
-      const table = role === "building_drain" ? `Table 710.1(1)${closet ? ", 3 in. with a water closet" : ""}` : role === "stack" ? `Table 710.1(2), stack${belowCloset}` : `Table 710.1(2), horizontal branch${belowCloset}`;
+      const byTotalIn = role === "stack" ? drainSize(role, dfu, null, closet) : null;
+      const byInterval = byTotalIn !== null && sizeIn > byTotalIn ? `, ${round(intervalDfu, 2)} DFU into one branch interval` : "";
+      const table = role === "building_drain" ? `Table 710.1(1)${closet ? ", 3 in. with a water closet" : ""}` : role === "stack" ? `Table 710.1(2), stack${byInterval}${belowCloset}` : `Table 710.1(2), horizontal branch${belowCloset}`;
       const governs = inches > withCloset + 1e-9 ? `a ${nominalLabel(wasteIn)} in. waste connection drains into it (704.2)` : table;
       required.set(n, { inches, role, carries, governs });
     }
     // IPC 704.2: never smaller than any pipe draining into it.
-    const finalIn = new Map<string, number>();
-    const maxBelow = new Map<string, number>();
-    for (let i = order.length - 1; i >= 0; i--) {
-      const n = order[i];
-      if (n === undefined) continue;
-      const fromKids = Math.max(0, ...kids(n).map((k) => finalIn.get(k) ?? maxBelow.get(k) ?? 0));
-      maxBelow.set(n, fromKids);
-      const own = required.get(n);
-      if (own) finalIn.set(n, Math.max(own.inches, fromKids));
+    const neverReduced = (): Map<string, number> => {
+      const out = new Map<string, number>();
+      const maxBelow = new Map<string, number>();
+      for (let i = order.length - 1; i >= 0; i--) {
+        const n = order[i];
+        if (n === undefined) continue;
+        const fromKids = Math.max(0, ...kids(n).map((k) => out.get(k) ?? maxBelow.get(k) ?? 0));
+        maxBelow.set(n, fromKids);
+        const own = required.get(n);
+        if (own) out.set(n, Math.max(own.inches, fromKids));
+      }
+      return out;
+    };
+    let finalIn = neverReduced();
+    // Table 710.1(2) note b: no part of a stack is under half the largest size the stack needs.
+    const largestIn = new Map<VerticalChain, number>();
+    for (const [n, own] of required) {
+      const chain = own.role === "stack" ? stacks.chainOf.get(n) : undefined;
+      if (chain) largestIn.set(chain, Math.max(largestIn.get(chain) ?? 0, finalIn.get(n) ?? own.inches));
     }
+    for (const [n, own] of required) {
+      const chain = own.role === "stack" ? stacks.chainOf.get(n) : undefined;
+      const largest = chain ? (largestIn.get(chain) ?? 0) : 0;
+      if (largest / 2 <= (finalIn.get(n) ?? own.inches) + 1e-9) continue;
+      required.set(n, { ...own, inches: largest / 2, governs: `at least half the stack's largest size, ${nominalLabel(largest)} in. (Table 710.1(2), note b)` });
+    }
+    finalIn = neverReduced();
     for (const [n, own] of required) {
       const seg = segOf(model, n);
       if (!seg) continue;
@@ -932,7 +1043,7 @@ export const sizeSystemCalc = defineCalc({
   domain: "plumbing",
   title: "Water, DHWR, sanitary, vent and storm system sizing (plumbing code)",
   summary:
-    "Sizes a drawn domestic water system (fixture units to gpm on its demand curve; friction within the pressure left after static head and the critical fixture over the developed length; velocity limit; Table 604.5 minimums), domestic hot water return (DHWR) loop (heat loss / ΔT or explicit gpm, velocity-limited sizing, loop head loss, recirc pump duty), sanitary system (DFU by Table 710.1(1) at slope for the building drain, 710.1(2) for branches and stacks, never smaller downstream), vent system (Table 906.1/906.2) or storm system (Table 1106.2/1106.3). Returns each pipe's needed size against the drawn size and findings. Proposes only; bim_size_pipes applies it, or auto-sizing when the system is set to auto.",
+    "Sizes a drawn domestic water system (fixture units to gpm on its demand curve; friction within the pressure left after static head and the critical fixture over the developed length; velocity limit; Table 604.5 minimums), domestic hot water return (DHWR) loop (heat loss / ΔT or explicit gpm, velocity-limited sizing, loop head loss, recirc pump duty), sanitary system (DFU by Table 710.1(1) at slope for the building drain, 710.1(2) for branches and stacks, each stack by its total and by the most entering one branch interval, never smaller downstream or under half the stack's largest size), vent system (Table 906.1/906.2) or storm system (Table 1106.2/1106.3). Returns each pipe's needed size against the drawn size and findings. Proposes only; bim_size_pipes applies it, or auto-sizing when the system is set to auto.",
   codeFamily: "ipc",
   needsModel: true,
   input: sizeSystemInput,

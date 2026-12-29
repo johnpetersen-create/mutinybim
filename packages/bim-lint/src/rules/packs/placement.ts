@@ -1,4 +1,4 @@
-import { asCeiling, ceilingsAt, ceilingThicknessMm, elementsOfKind, hostState, isNonStandingHosting, isOpenToStructure, lengthText, partHosting, unitSystemOf, type BimElement, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
+import { asCeiling, ceilingsAt, ceilingThicknessMm, elementsOfKind, hostState, isNonStandingHosting, isOpenToStructure, lengthText, partHosting, unitSystemOf, type BimElement, type PartInstance, type PartTypeElement, partIsSlab } from "@permitzip/bim-kernel";
 import { growAabb } from "../../geometry/convex";
 import { surfaceHoldsUp, type Surface } from "../../index-state";
 import { clip, feet } from "../format";
@@ -183,7 +183,7 @@ function hostUnder(ctx: RuleContext, p: Placed): Surface | "lower" | null {
 export const placementRules: readonly RuleDef[] = [
   {
     id: "outside-building",
-    version: 9,
+    version: 10,
     pack: "placement",
     severity: "error",
     title: "Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building",
@@ -192,7 +192,8 @@ export const placementRules: readonly RuleDef[] = [
     reads: ["wall", "room", "space"],
     run: (ctx, el) => {
       const p = placed(ctx, el);
-      if (!p || isSite(p.part, p.type) || onWallFace(ctx, p.part)) return;
+      // A slab brought in from IFC as a part is a slab, which this rule never checks: a stoop or balcony past the floor edge is not equipment.
+      if (!p || partIsSlab(ctx.model.elements, p.part) || isSite(p.part, p.type) || onWallFace(ctx, p.part)) return;
       const band = bandSurfacesNear(ctx, p);
       if (band.length === 0) return;
       // Inside the footprint: over (or under) any slab, roof, space or room of the building at this point, on any level.
@@ -241,7 +242,7 @@ export const placementRules: readonly RuleDef[] = [
   },
   {
     id: "floating-equipment",
-    version: 7,
+    version: 8,
     pack: "placement",
     constructability: "unsupported",
     severity: "warning",
@@ -285,7 +286,7 @@ export const placementRules: readonly RuleDef[] = [
   },
   {
     id: "buried-equipment",
-    version: 2,
+    version: 3,
     pack: "placement",
     severity: "warning",
     title: "Standing equipment sunk into the surface under it",

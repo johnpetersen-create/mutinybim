@@ -5,13 +5,14 @@ import { activePackSet, elementPlacementOf, serviceNetworkTotals, type NetworkAd
 import { derivedZoneRule, derivedZonesOfHost } from "@permitzip/bim-kernel/spaces";
 import { elementsOfKind, len3, lengthText, unitSystemOf, type UnitSystem } from "@permitzip/bim-kernel";
 import type { BimElement, ModelState, Vec2 } from "@permitzip/bim-kernel/types";
-import { fromCanonical, to, type Quantity } from "@permitzip/bim-units";
-import { GRAVITY_LOAD_SERVICE_ID, LOAD_KEYS, LOAD_PATH_ADAPTER_ID } from "./catalog";
+import { fromCanonical, qty, to, type Quantity } from "@permitzip/bim-units";
+import { GRAVITY_LOAD_SERVICE_ID, LOAD_KEYS, LOAD_PATH_ADAPTER_ID, METAL_DECK_CLASS } from "./catalog";
 import { frameOf, frameSupportsOf, linkedBeamOf, type BeamBody, type Frame, type FrameBeam, type FrameColumn, type FrameDeck, type FrameFooting, type FrameSupportColumn, type FrameSupports, type LinkedBeam } from "./frame";
 import { liveLoadRate } from "./live-loads";
 import { sectionKey } from "./sections-precast";
 import type { StatedWideFlangeSection } from "./sections-stated";
 import { simpleBeam, simpleBeamWithShear, SimpleBeamInputError, type PointLoad } from "./simple-beam";
+import { stripSteps, type StripStep } from "./strip-steps";
 import { carriesDeck, deckPointShares } from "./tributary";
 import { TRIBUTARY_RULE_ID } from "./tributary-zone";
 
@@ -21,7 +22,7 @@ export const LOAD_PATH_READ_KINDS = ["level", "beam", "column", "slab", "compone
 /**
  * The gravity load path (KERNEL-FOUNDATION §3.5): a `struct.gravity_load`
  * network whose nodes are members and supports. Each beam is a simple span:
- * its uniform load (self-weight and live load over its tributary strip) and
+ * its own weight, its deck load (self-weight and live load over its tributary strip, stepped where the strip steps) and
  * its point loads (equipment and incoming secondary-beam reactions) give two
  * end reactions. An end bears on a column or explicitly named girder; each
  * column bears on a footing or the column below. The pack contributes that
@@ -33,8 +34,9 @@ export const LOAD_PATH_READ_KINDS = ["level", "beam", "column", "slab", "compone
  * One service-level case: dead (member self-weight), live (by use, ASCE 7-22
  * Table 4.3-1, unreduced) and equipment (operating weights; ASCE 7 counts
  * fixed equipment as dead load, kept apart here so it can be traced). No load
- * factors or combinations: those are scenarios (round 6). Footing and deck
- * self-weight are not counted.
+ * factors or combinations: those are scenarios (round 6). A deck's stated
+ * self-weight and superimposed dead load are counted as dead load; footing
+ * self-weight is not.
  */
 
 export const LOAD_CASES = ["dead", "live", "equipment"] as const;
@@ -82,8 +84,11 @@ export interface BeamLoadResult {
   readonly id: string;
   readonly label: string;
   readonly span: Quantity<"length">;
+  /** The member's own weight and deck load as an average over the span. `partialLoads` says where uneven load sits. */
   readonly uniformDead: Quantity<"line_load">;
   readonly uniformLive: Quantity<"line_load">;
+  /** Deck load over part of the span, already counted in the averages above. Empty when it is even along the beam. */
+  readonly partialLoads: readonly { readonly loadCase: "dead" | "live"; readonly load: Quantity<"line_load">; readonly from: Quantity<"length">; readonly to: Quantity<"length"> }[];
   /**
    * Whether the path counted any load on this beam: its section's weight, a deck's live load, equipment, or a beam
    * framing into it that was counted. False: its zero moment, shear and reactions were never calculated.
@@ -160,16 +165,15 @@ export interface LoadPathResult {
 
 /**
  * Whether the load path's dead load is the whole service dead load. It is
- * not: only beam and column self-weight with catalogue or stated weights is counted,
- * never deck self-weight or superimposed dead (`LOAD_PATH_BASIS`). A check
+ * not: unstated loads and foundation weights are omitted (`LOAD_PATH_BASIS`). A check
  * that takes its dead load from here is preliminary, never a verified design.
  */
 export const LOAD_PATH_DEAD_LOAD_COMPLETE: boolean = false;
 
 /** What a preliminary check says about the load path's dead load. */
-export const LOAD_PATH_DEAD_LOAD_GAP = "Dead load from the gravity load path is incomplete: it counts only beam and column self-weight and fixed equipment, not deck self-weight or superimposed dead.";
+export const LOAD_PATH_DEAD_LOAD_GAP = "Dead load from the gravity load path is incomplete: deck self-weight and superimposed dead load count where stated. Verify missing loads and foundation weights.";
 
-export const LOAD_PATH_BASIS = "One service-level case (dead + live + equipment, unfactored). Dead load includes self-weight only for beams and columns with catalogue sections or sections given with their own weight. Deck and footing self-weight are excluded. Pedestal self-weight is also excluded. Live load by use from ASCE 7-22 Table 4.3-1, unreduced. Only equipment with a modeled weight and a load path contributes. Load combinations are not applied. A beam end on a wood plate between two studs is shared between them by distance, with the plate as a simple span. Whether the plate can carry it is not checked. Check the loads and supports before using them in a design.";
+export const LOAD_PATH_BASIS = "One service-level case (dead + live + equipment, unfactored). Dead load includes member self-weight only for beams and columns with catalogue sections or sections given with their own weight. It also includes stated deck self-weight and superimposed dead load. Unstated loads are omitted. Footing and pedestal self-weight are excluded. Live load by use from ASCE 7-22 Table 4.3-1, unreduced. Only equipment with a modeled weight and a load path contributes. Load combinations are not applied. A beam end on a wood plate between two studs is shared between them by distance, with the plate as a simple span. Whether the plate can carry it is not checked. Check the loads and supports before using them in a design.";
 
 /** A supported beam end and the exact receiving station when it frames into a girder. */
 export type MemberSupport =
@@ -703,8 +707,10 @@ function vectorOf(c: LoadCase, newtons: number): Vector {
 interface BeamWork {
   readonly beam: FrameBeam;
   readonly lengthM: number;
-  readonly deadNPerM: number;
+  deadNPerM: number;
   liveNPerM: number;
+  /** Deck load over part of the span. The two numbers above run the whole span. */
+  readonly parts: { readonly loadCase: "dead" | "live"; readonly nPerM: number; readonly fromM: number; readonly toM: number }[];
   liveIncomplete: boolean;
   /** Set by the first load counted, even one that comes to zero. */
   loadCounted: boolean;
@@ -729,15 +735,19 @@ function readBeams(model: ModelState, frame: Frame, problems: string[], units: U
       continue;
     }
     if (!beam.section) problems.push(`${beam.label}'s section "${beam.sectionName}" isn't in the catalogue, so its own weight isn't counted`);
-    work.set(beam.id, { beam, lengthM, deadNPerM: beam.section?.weight ?? 0, liveNPerM: 0, liveIncomplete: false, loadCounted: beam.section !== null, points: [] });
+    work.set(beam.id, { beam, lengthM, deadNPerM: beam.section?.weight ?? 0, liveNPerM: 0, parts: [], liveIncomplete: false, loadCounted: beam.section !== null, points: [] });
   }
 
   const tributaryOn = derivedZoneRule(TRIBUTARY_RULE_ID) !== null;
-  if (!tributaryOn && frame.decks.length > 0) problems.push("Tributary areas aren't computed for this model (the Structural pack isn't in its pack set), so no live load reaches the beams");
+  if (!tributaryOn && frame.decks.length > 0) problems.push("Tributary areas aren't computed for this model (the Structural pack isn't in its pack set), so no deck load reaches the beams");
   const decks = new Map<string, FrameDeck>(frame.decks.map((d) => [d.id, d]));
+  const metalDecks = new Set<string>(elementsOfKind(model.elements, "slab").filter((s) => s.classId === METAL_DECK_CLASS).map((s) => s.id));
   for (const deck of frame.decks) {
     if (!deck.useId) problems.push(`${deck.label} has no use, so it carries no live load`);
     else if (!liveLoadRate(deck.useId)) problems.push(`${deck.label}'s use "${deck.useId}" has no live load in the Structural pack, so it carries none`);
+    if (!metalDecks.has(deck.id)) continue;
+    if (deck.superimposedDeadPsf === null) problems.push(`${deck.label} has no stated superimposed dead load, so none is counted. Enter zero if there is none.`);
+    if (deck.selfWeightPsf === null) problems.push(`${deck.label} has no stated self-weight, so its own weight isn't counted`);
   }
   if (tributaryOn) {
     for (const w of work.values()) {
@@ -745,17 +755,20 @@ function readBeams(model: ModelState, frame: Frame, problems: string[], units: U
       if (!el) continue;
       for (const region of derivedZonesOfHost(model, el, TRIBUTARY_RULE_ID)) {
         const deck = decks.get(region.clearanceId);
+        // The strip can step where a neighbouring support ends, so each step stays where it is along the member.
+        const steps = stripSteps(region.outline, w.beam.start, w.beam.end);
+        const deadPsf = (deck?.selfWeightPsf ?? 0) + (deck?.superimposedDeadPsf ?? 0);
+        if (deadPsf > 0 && steps.length > 0) {
+          spread(w, "dead", qty("area_load", deadPsf, "psf"), steps);
+          w.loadCounted = true;
+        }
         const rate = deck?.useId ? liveLoadRate(deck.useId) : null;
         if (!rate) {
           w.liveIncomplete = true;
           continue;
         }
-        const [o0, o1, o2] = region.outline;
-        if (!o0 || !o1 || !o2) continue;
-        // The strip is width (across the beam) by length (along it); spread over the span.
-        const widthM = dist(o0, o1) / 1000;
-        const coveredM = dist(o1, o2) / 1000;
-        w.liveNPerM += (rate.value * widthM * coveredM) / w.lengthM;
+        if (steps.length === 0) continue;
+        spread(w, "live", rate.value, steps);
         w.loadCounted = true;
       }
     }
@@ -798,6 +811,20 @@ function readBeams(model: ModelState, frame: Frame, problems: string[], units: U
     }
   }
   return work;
+}
+
+/** A deck load over a strip's steps. One step the whole length of the beam is the beam's uniform load. */
+function spread(w: BeamWork, loadCase: "dead" | "live", pressure: number, steps: readonly StripStep[]): void {
+  const lengthMm = w.lengthM * 1000;
+  for (const step of steps) {
+    const fromM = step.fromMm / 1000;
+    const toM = step.toMm / 1000;
+    const newtons = (pressure * step.areaMm2) / 1e6;
+    const whole = steps.length === 1 && step.fromMm <= 1 && step.toMm >= lengthMm - 1;
+    if (!whole && toM > fromM) w.parts.push({ loadCase, nPerM: newtons / (toM - fromM), fromM, toM });
+    else if (loadCase === "dead") w.deadNPerM += newtons / w.lengthM;
+    else w.liveNPerM += newtons / w.lengthM;
+  }
 }
 
 /** The load path of a model: every footing's, column's and beam's loads by case. */
@@ -1143,6 +1170,9 @@ function build(model: ModelState): Built {
     const span = fromCanonical("length", w.lengthM);
     const point = (c: LoadCase): PointLoad[] => w.points.filter((p) => p.loadCase === c).map((p) => ({ load: fromCanonical("force", p.newtons), at: fromCanonical("length", p.atM), label: p.from }));
     const uniform = (c: LoadCase) => fromCanonical("line_load", c === "dead" ? w.deadNPerM : c === "live" ? w.liveNPerM : 0);
+    const asPartial = (p: BeamWork["parts"][number]) => ({ load: fromCanonical("line_load", p.nPerM), from: fromCanonical("length", p.fromM), to: fromCanonical("length", p.toM) });
+    const partial = (c: LoadCase) => w.parts.filter((p) => p.loadCase === c).map(asPartial);
+    const partNewtons = (c: LoadCase) => w.parts.filter((p) => p.loadCase === c).reduce((sum, p) => sum + p.nPerM * (p.toM - p.fromM), 0);
     let start = ZERO;
     let end = ZERO;
     let live: ReturnType<typeof simpleBeam> | undefined;
@@ -1177,7 +1207,7 @@ function build(model: ModelState): Built {
       }
       for (const c of LOAD_CASES) {
         let r: ReturnType<typeof simpleBeam>;
-        const base = { span, uniform: uniform(c), pointLoads: point(c) };
+        const base = { span, uniform: uniform(c), partialLoads: partial(c), pointLoads: point(c) };
         if (c === "live" && stiffness && !w.liveIncomplete) {
           try {
             r = simpleBeam({ ...base, ...stiffness });
@@ -1196,7 +1226,7 @@ function build(model: ModelState): Built {
         start = addVectors(start, vectorOf(c, r.startReaction));
         end = addVectors(end, vectorOf(c, r.endReaction));
       }
-      const totalInput = { span, uniform: fromCanonical("line_load", w.deadNPerM + w.liveNPerM), pointLoads: w.points.map((p) => ({ load: fromCanonical("force", p.newtons), at: fromCanonical("length", p.atM), label: p.from })) };
+      const totalInput = { span, uniform: fromCanonical("line_load", w.deadNPerM + w.liveNPerM), partialLoads: w.parts.map(asPartial), pointLoads: w.points.map((p) => ({ load: fromCanonical("force", p.newtons), at: fromCanonical("length", p.atM), label: p.from })) };
       if (stiffness) {
         try {
           diagram = simpleBeamWithShear({ ...totalInput, ...stiffness });
@@ -1221,8 +1251,8 @@ function build(model: ModelState): Built {
     const endSupport = endSupports.end;
     const directPoints = w.points.filter((p) => p.sourceMemberId === undefined);
     const direct: Vector = {
-      dead: w.deadNPerM * w.lengthM + directPoints.filter((p) => p.loadCase === "dead").reduce((sum, p) => sum + p.newtons, 0),
-      live: w.liveNPerM * w.lengthM + directPoints.filter((p) => p.loadCase === "live").reduce((sum, p) => sum + p.newtons, 0),
+      dead: w.deadNPerM * w.lengthM + partNewtons("dead") + directPoints.filter((p) => p.loadCase === "dead").reduce((sum, p) => sum + p.newtons, 0),
+      live: w.liveNPerM * w.lengthM + partNewtons("live") + directPoints.filter((p) => p.loadCase === "live").reduce((sum, p) => sum + p.newtons, 0),
       equipment: directPoints.filter((p) => p.loadCase === "equipment").reduce((sum, p) => sum + p.newtons, 0),
     };
     // Incoming reactions are separate network children. Store only loads
@@ -1237,8 +1267,9 @@ function build(model: ModelState): Built {
       id: w.beam.id,
       label: w.beam.label,
       span,
-      uniformDead: fromCanonical("line_load", w.deadNPerM),
-      uniformLive: fromCanonical("line_load", w.liveNPerM),
+      uniformDead: fromCanonical("line_load", w.deadNPerM + partNewtons("dead") / w.lengthM),
+      uniformLive: fromCanonical("line_load", w.liveNPerM + partNewtons("live") / w.lengthM),
+      partialLoads: w.parts.map((p) => ({ loadCase: p.loadCase, ...asPartial(p) })),
       loadCounted: w.loadCounted,
       // A beam with no counted load gives no deflection to anyone (`loadCounted`).
       deflectionInputStatus: w.loadCounted ? deflectionInputStatus(all.maxDeflection !== undefined, !w.liveIncomplete && live?.maxDeflection !== undefined, w.liveIncomplete) : "Unavailable",

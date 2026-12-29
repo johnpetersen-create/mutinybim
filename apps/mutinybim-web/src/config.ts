@@ -15,7 +15,7 @@
  *                                 Off when unset: no button, page or wording about quotes anywhere.
  *   MUTINYBIM_WEB_SCRIPTS         where outside assistants' scripts run: "sealed" (default; the sealed box,
  *                                 Linux with bubblewrap), "off", or "local" (a fresh process on this
- *                                 computer, allowed only when the public address is a loopback address)
+ *                                 computer, requires a loopback listener and a loopback public address)
  *   MUTINYBIM_WEB_SCRIPT_RUNNER   folder holding the runner's two built files (default /usr/local/lib/mutinybim/script-runner)
  *   MUTINYBIM_WEB_SCRIPT_RUNS     scripts running at once on this machine (default 2; each may use about 1.2 GB)
  *   MUTINYBIM_WEB_SUPABASE_URL    optional Supabase project URL (e.g. https://<ref>.supabase.co); turns on Supabase Auth (email, Google, password reset emails)
@@ -49,6 +49,7 @@
  * may also be a linked host (its `models`, docs/LINKED-HOSTS.md); the key the
  * app keeps those passes under is read by linked-hosts.ts, not here.
  */
+import { isIPv4 } from "node:net";
 import path from "node:path";
 import { z } from "zod";
 import { iceProvider, type IceProvider } from "@permitzip/bim-meetings/ice";
@@ -188,10 +189,18 @@ export interface ScriptsConfig {
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
-function parseScripts(env: NodeJS.ProcessEnv, origin: string): ScriptsConfig {
+/** Local scripts are unsealed. Pin the listener to an IP before DNS or any request headers come into play. */
+export function localScriptHost(host: string, origin: string): string {
+  if (!LOOPBACK.has(new URL(origin).hostname)) throw new Error("[mutinybim-web] MUTINYBIM_WEB_SCRIPTS=local requires a loopback MUTINYBIM_WEB_ORIGIN. Use sealed scripts for remote users.");
+  if (host.toLowerCase() === "localhost") return "127.0.0.1";
+  if (host === "::1" || host === "[::1]") return "::1";
+  if (isIPv4(host) && host.startsWith("127.")) return host;
+  throw new Error("[mutinybim-web] MUTINYBIM_WEB_SCRIPTS=local requires a loopback MUTINYBIM_WEB_HOST. Use 127.0.0.1 or ::1, or switch to sealed scripts for remote users.");
+}
+
+function parseScripts(env: NodeJS.ProcessEnv): ScriptsConfig {
   const mode = env.MUTINYBIM_WEB_SCRIPTS ?? "sealed";
   if (mode !== "sealed" && mode !== "off" && mode !== "local") throw new Error(`[mutinybim-web] MUTINYBIM_WEB_SCRIPTS="${mode}" must be sealed, off or local`);
-  if (mode === "local" && !LOOPBACK.has(new URL(origin).hostname)) throw new Error("[mutinybim-web] MUTINYBIM_WEB_SCRIPTS=local runs scripts unsealed; it is allowed only when MUTINYBIM_WEB_ORIGIN is a loopback address");
   const runs = Number(env.MUTINYBIM_WEB_SCRIPT_RUNS ?? 2);
   return { mode, ...(env.MUTINYBIM_WEB_SCRIPT_RUNNER ? { runnerDir: env.MUTINYBIM_WEB_SCRIPT_RUNNER } : {}), maxRunning: Number.isInteger(runs) && runs > 0 ? runs : 2 };
 }
@@ -389,10 +398,11 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): WebConfig {
   if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error(`[mutinybim-web] MUTINYBIM_WEB_PORT="${env.MUTINYBIM_WEB_PORT}" is not a port`);
   const host = env.MUTINYBIM_WEB_HOST ?? "127.0.0.1";
   const origin = (env.MUTINYBIM_WEB_ORIGIN ?? `http://127.0.0.1:${port}`).replace(/\/$/, "");
+  const scripts = parseScripts(env);
   const modelLimit = Number(env.MUTINYBIM_WEB_MODEL_LIMIT ?? 25);
   return {
     port,
-    host,
+    host: scripts.mode === "local" ? localScriptHost(host, origin) : host,
     origin,
     dataDir: path.resolve(env.MUTINYBIM_WEB_DATA ?? "mutinybim-web-data"),
     modelLimit: Number.isInteger(modelLimit) && modelLimit > 0 ? modelLimit : 25,
@@ -400,7 +410,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): WebConfig {
     providers: parseProviders(env.MUTINYBIM_WEB_PROVIDERS),
     quote: parseQuote(env.MUTINYBIM_WEB_QUOTE),
     secure: origin.startsWith("https://"),
-    scripts: parseScripts(env, origin),
+    scripts,
     supabase: parseSupabase(env),
     trustProxy: parseTrustProxy(env),
     mail: parseMail(env),
@@ -411,14 +421,28 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): WebConfig {
   };
 }
 
-/** A mistake here costs meetings their relay, not the app: the start-up log names the setting, and people on open networks still connect. */
+/** Only an intentionally unconfigured host advertises direct guest voice. */
 function parseMeetingIce(env: NodeJS.ProcessEnv, origin: string): IceProvider | undefined {
+  const turn = Object.entries(env).some(([key, value]) => /^MUTINYBIM_WEB_(?:CF_)?TURN_/.test(key) && value?.trim());
+  if (!turn && /^\[\s*\]$/.test(env.MUTINYBIM_WEB_ICE_SERVERS?.trim() || "[]")) return undefined;
   try {
     return iceProvider(env, { prefix: "MUTINYBIM_WEB", ...(origin.startsWith("https://") ? { publicOrigin: origin } : {}) });
   } catch (err) {
     console.error("[mutinybim-web] meetings have no relay:", err instanceof Error ? err.message : "the settings can't be read");
-    return undefined;
+    // Keep the relay policy in force. An empty configured result is a temporary failure.
+    return async () => [];
   }
+}
+
+/** An empty success lets browsers expose their addresses to guests. Never send it on a provider outage. */
+export async function meetingRelayAnswer(provider: IceProvider | undefined, expiresAt: number) {
+  if (!provider) return { iceServers: [], expiresAt };
+  const iceServers = await provider(expiresAt);
+  // Browsers reject the entire connection when a TURN entry lacks credentials.
+  if (iceServers.some(({ urls, username, credential }) =>
+    [urls].flat().some((url) => /^turns?:/i.test(url)) && (!username || !credential),
+  )) return null;
+  return iceServers.length ? { iceServers, expiresAt } : null;
 }
 
 /** A machine of the app's own on the private network (render machine, script machine), as configured. */

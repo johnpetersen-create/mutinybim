@@ -4,13 +4,22 @@ import type { CategoryRegistry, ModelState, Sheet, SheetScene, ViewBackgrounds }
 import type { PdfPrintOptions, SheetImageSource } from '@permitzip/bim-sheets/pdf-core'
 import type { SheetTitle } from '../../contracts/building-model/sheet-title'
 
+// Only the editor opts into loading linked aerials with the browser's own permissions.
+async function browserPicture(uri: string): Promise<Uint8Array> {
+  const response = await window.fetch(uri)
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  return new Uint8Array(await response.arrayBuffer())
+}
+
 /**
  * The vector PDF of a drawing scene: the one writer Print PDF and the printed
  * preview both use, so the preview is the printed file.
  */
 export async function scenePdfBytes(scene: SheetScene, title: string, snapshotSha256: string | undefined, images: SheetImageSource | null = null, print: PdfPrintOptions = {}): Promise<Uint8Array> {
   const pdfCore = await import('@permitzip/bim-sheets/pdf-core')
-  const pdf = await pdfCore.renderSheetPdfWith(scene, { title, modelRevision: scene.revision, ...(snapshotSha256 === undefined ? {} : { snapshotSha256 }), renderer: 'mutinybim-browser' }, null, pdfCore.fetchNoteFonts(), images, print)
+  const pdf = await pdfCore.renderSheetPdfWith(scene, { title, modelRevision: scene.revision, ...(snapshotSha256 === undefined ? {} : { snapshotSha256 }), renderer: 'mutinybim-browser' }, null, pdfCore.fetchNoteFonts(), images, {
+    ...print, fetchImage: print.fetchImage ?? browserPicture,
+  })
   return pdf.bytes
 }
 

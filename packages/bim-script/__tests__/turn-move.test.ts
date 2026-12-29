@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { runInNewContext } from "node:vm";
 import { DEFAULT_SETTINGS, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { checkStraightMove, checkTurnMove, isMoveAnswerCurrent, linkedMoveBounds, type TurnMove, type TurnMoveAnswer } from "@permitzip/bim-moves";
@@ -265,4 +266,168 @@ it("distinguishes lengths from angles at the kit boundary", async () => {
   } });
   const result = await runScript(script, { slice: sliceModel(scene({}), { all: true }), values: {}, scriptHash: "sha256:turn-units" });
   expect(result.report?.[0]?.value).toBe(true);
+});
+
+describe("a turn on a named floor", () => {
+  const floor = box([0, 0, -1100], [6000, 6000, 100]);
+  const onFloor = { ...turn, restsOn: ["deck"] };
+  const room = scene({ deck: [floor] });
+  it("excuses only named supports for an upright turn, including its approach", () => {
+    const plain = checkTurnMove(room, turn, []);
+    expect(plain.state).toBe("blocked");
+    for (const z of [1, -2]) {
+      const answer = checkTurnMove(room, { ...onFloor, fromDeg: 10, localAxis: [0, 0, z] }, []);
+      expect(answer.state).toBe("clear");
+      expect(answer.coverage.find(c => c.id === "deck")?.reason).toMatch(/; stood-on-and-excused$/);
+      expect(answer.basis.moveKey).not.toBe(plain.basis.moveKey);
+    }
+    const sunk = scene({ deck: [box([0, 0, -1099], floor.size)] });
+    expect(checkTurnMove(sunk, onFloor, []).state).toBe("blocked");
+    for (const localAxis of [[1, 0, 0], [0, 0.0001, 1]] as const) {
+      expect(checkTurnMove(room, { ...onFloor, localAxis }, []).state).toBe("blocked");
+    }
+    expect(checkTurnMove(scene({ deck: [floor, rail(720)] }), onFloor, []).state).toBe("blocked");
+  });
+
+  const slide = { partId: "leaf", kind: "slide", localAxis: [1, 0, 0], fromMm: 0, toMm: 100 } as const;
+  it("never certifies one path under the receipt for another", () => {
+    const vertical = { ...slide, localAxis: [0, 0, 1] as const, restsOn: ["deck"] };
+    const stopped = checkStraightMove(room, vertical, []);
+    const axis = jest.fn<readonly [number, number, number], []>(() => slide.localAxis).mockReturnValueOnce(vertical.localAxis);
+    const changingSlide = checkStraightMove(room, { ...vertical, get localAxis() { return axis(); } }, []);
+    const furnished = scene({ deck: [floor], bed: [bed] });
+    const blocked = checkTurnMove(furnished, onFloor, []);
+    const angle = jest.fn(() => 10).mockReturnValueOnce(90);
+    const changingTurn = checkTurnMove(furnished, { ...onFloor, get toDeg() { return angle(); } }, []);
+    for (const [known, changing] of [[stopped, changingSlide], [blocked, changingTurn]] as const) {
+      expect(known.state).toBe("blocked");
+      expect(changing.state).toBe("not-proven");
+      expect(isMoveAnswerCurrent(known, changing)).toBe(false);
+    }
+    expect(axis).not.toHaveBeenCalled();
+    expect(angle).not.toHaveBeenCalled();
+  });
+
+  it("preserves ordinary, frozen, null-prototype and cross-realm move receipts", () => {
+    const equivalent = <T extends object>(request: T) => {
+      const bare = { ...request };
+      Object.setPrototypeOf(bare, null);
+      const foreign: unknown = runInNewContext("({})");
+      if (typeof foreign !== "object" || foreign === null) throw new Error("expected a VM record");
+      return [Object.freeze({ ...request }), bare, Object.assign(foreign, request)];
+    };
+    const supported = { ...slide, restsOn: ["deck"] };
+    for (const entry of equivalent(onFloor)) expect(checkTurnMove(room, entry, [])).toEqual(checkTurnMove(room, onFloor, []));
+    for (const entry of equivalent(supported)) expect(checkStraightMove(room, entry, [])).toEqual(checkStraightMove(room, supported, []));
+  });
+
+  it("refuses unreadable prototypes without invoking inherited getters or losing a bad pivot", () => {
+    const read = jest.fn(() => Object);
+    const hidden = Object.defineProperty({}, "constructor", { get: read });
+    Object.setPrototypeOf(hidden, null);
+    const inherited = { ...onFloor };
+    Object.setPrototypeOf(inherited, hidden);
+    const trap = new Proxy(onFloor, { getPrototypeOf() { throw new Error("unreadable"); } });
+    for (const entry of [inherited, trap]) {
+      expect(checkTurnMove(room, entry, [])).toMatchObject({ state: "not-proven", prefix: { travelDeg: 0 } });
+    }
+    const pivot = Object.freeze({ ...turn, restsOn: undefined, localPivotMm: undefined });
+    expect(checkTurnMove(room, pivot, [])).toMatchObject({ state: "not-proven", unresolvedEvidence: [{ reason: "invalid-turn-pivot" }] });
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("treats explicit undefined support lists as omitted", () => {
+    expect(checkStraightMove(room, Object.assign({}, slide, { restsOn: undefined }), [])).toEqual(checkStraightMove(room, slide, []));
+    expect(checkTurnMove(room, Object.assign({}, turn, { restsOn: undefined }), [])).toEqual(checkTurnMove(room, turn, []));
+  });
+
+  it.each(["missing", "floor", "leaf", "deck-type", "record"])("withholds both clear answers when %s is not an obstacle", id => {
+    const restsOn = ["deck", id];
+    const model = { ...room, elements: { ...room.elements, record: row("record", "mechanical.control_point", {}) } };
+    const spun = checkTurnMove(model, { ...turn, restsOn }, []);
+    const slid = checkStraightMove(model, { ...slide, restsOn }, []);
+    for (const answer of [spun, slid]) {
+      expect(answer.state).toBe("not-proven");
+      expect(answer.unresolved).toEqual([id]);
+      expect(answer.unresolvedEvidence).toMatchObject([{ obstacleId: id, reason: "unresolved-resting-support" }]);
+    }
+    expect(spun.prefix.travelDeg).toBe(0);
+    expect(slid.prefix.distanceMm).toBe(0);
+  });
+
+  it("keeps real contacts even with a missing support beside the valid one", () => {
+    const restsOn = ["deck", "absent"];
+    const hit = scene({ deck: [floor], stop: [leaf] });
+    for (const a of [checkTurnMove(hit, { ...turn, restsOn }, []), checkStraightMove(hit, { ...slide, restsOn }, [])]) {
+      expect(a.state).toBe("blocked");
+      expect(a.contacts[0]?.obstacleId).toBe("stop");
+      expect(a.unresolved).toEqual(["absent"]);
+    }
+  });
+
+  it("refuses malformed support lists instead of interpreting a string as individual ids", () => {
+    for (const restsOn of ["deck", ["deck", " "], ["deck", 1], null]) {
+      expect(checkTurnMove(room, { ...turn, restsOn: restsOn as string[] }, [])).toMatchObject({
+        state: "not-proven", prefix: { travelDeg: 0 }, unresolvedEvidence: [{ reason: "invalid-rests-on" }],
+      });
+    }
+  });
+
+  it("never reuses a blocked move key for a support hidden from its receipt", () => {
+    const read = jest.fn(() => "deck");
+    const changed = Object.defineProperty(["missing"], "0", { enumerable: true, get: read });
+    const verify = <T extends { restsOn?: readonly string[] }>(ask: T, check: (spec: T) => Pick<TurnMoveAnswer, "state" | "basis" | "unresolved">) => {
+      const plain = check(ask);
+      expect(plain.state).toBe("blocked");
+      for (const spec of [
+        Object.assign(Object.create({ restsOn: ["deck"] }) as object, ask),
+        Object.defineProperty({ ...ask }, "restsOn", { value: ["deck"] }),
+        Object.defineProperty({ ...ask }, "restsOn", { enumerable: true, get: read }),
+        { ...ask, restsOn: changed },
+      ]) {
+        const answer = check(spec);
+        expect(answer.state).toBe("not-proven");
+        expect(isMoveAnswerCurrent(plain, answer)).toBe(false);
+      }
+    };
+    verify<TurnMove>(turn, spec => checkTurnMove(room, spec, []));
+    verify<Parameters<typeof checkStraightMove>[1]>(slide, spec => checkStraightMove(room, spec, []));
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("refuses scripted support getters before they can change the move", async () => {
+    const read = jest.fn(() => ["deck"]);
+    const script = defineScript({ kind: "layout", parameters: {}, reads: { all: true }, async run(ctx) {
+      await expect(checks.move(ctx, { kind: "turn", partId: "leaf", localAxis: [0, 0, 1],
+        from: deg(0), to: deg(90), get restsOn() { return read(); } })).rejects.toThrow(/restsOn/);
+      await expect(checks.move(ctx, { kind: "slide", partId: "leaf", localAxis: [1, 0, 0],
+        from: units.mm(0), to: units.mm(100), get restsOn() { return read(); } })).rejects.toThrow(/restsOn/);
+      ctx.report("checked", true);
+    } });
+    const out = await runScript(script, { slice: sliceModel(room, { all: true }), values: {}, scriptHash: "sha256:support-fields" });
+    expect(out.report?.[0]?.value).toBe(true);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("does not drop a malformed support list on a scripted slide", async () => {
+    const script = defineScript({ kind: "layout", parameters: {}, reads: { all: true }, async run(ctx) {
+      ctx.report("slide", await checks.move(ctx, { kind: "slide", partId: "leaf", localAxis: [1, 0, 0],
+        from: units.mm(0), to: units.mm(100), restsOn: null as unknown as string[] }));
+    } });
+    const out = await runScript(script, { slice: sliceModel(scene({}), { all: true }, [], [], {}, { moveLinkInventoryComplete: true }),
+      values: {}, scriptHash: "sha256:slide-invalid-supports" });
+    expect(out.report?.[0]?.value).toMatchObject({ state: "not-proven", unresolvedEvidence: [{ reason: "invalid-rests-on" }] });
+  });
+
+  it("keeps an obstacle in the swing through checks.move", async () => {
+    const script = defineScript({ kind: "layout", parameters: {}, reads: { all: true }, async run(ctx) {
+      ctx.report("turn", await checks.move(ctx, { kind: "turn", partId: "leaf", localAxis: [0, 0, 1],
+        from: deg(0), to: deg(90), restsOn: ["deck"] }));
+    } });
+    const out = await runScript(script, { slice: sliceModel(scene({ deck: [floor], bed: [bed] }), { all: true }, [], [], {}, { moveLinkInventoryComplete: true }),
+      values: {}, scriptHash: "sha256:turn-floor" });
+    const answer = out.report?.[0]?.value as unknown as TurnMoveAnswer;
+    brackets(answer, bedAngle);
+    expect(answer.contacts[0]?.obstacleId).toBe("bed");
+  });
 });

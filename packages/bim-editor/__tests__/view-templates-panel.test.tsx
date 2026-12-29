@@ -27,6 +27,7 @@ import {
   type ViewProps,
   type ViewTemplateElement,
 } from '@permitzip/bim-kernel'
+import { installFirstPartyAddOns } from '@permitzip/bim-first-party'
 import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost } from '../src/host/local'
 import { TooltipProvider } from '../src/ui/tooltip'
@@ -202,6 +203,7 @@ function renderPanel(
       <EditorHostProvider host={host}>
         <TooltipProvider>
           <ViewPropertiesPanel
+            model={model}
             view={view}
             units={unitSystemOf(model)}
             canEdit={canEdit}
@@ -412,11 +414,20 @@ describe('ViewPropertiesPanel View Templates UI (#671)', () => {
     expect(screen.queryByTestId('vp-lock-notice-detail_level')).not.toBeInTheDocument()
     expect(screen.queryByTestId('vp-lock-notice-annotations')).not.toBeInTheDocument()
 
+    const outlines = screen.getByTestId('vp-clearance-outlines')
+    expect(outlines).toBeChecked()
+    fireEvent.click(outlines)
+    await waitFor(() => expect(screen.getByTestId('vp-clearance-labels')).toBeDisabled())
+    expect((getModel().elements['v-plan-1'] as ViewElement).props?.showClearanceOutlines).toBe(false)
+    fireEvent.click(outlines)
+    await waitFor(() => expect(screen.getByTestId('vp-clearance-labels')).toBeChecked())
+
     // Switch directly to Elec — Power Plan (locks discipline + annotations only)
     await selectTemplateOption('vp-view-template-vt-elec')
     await waitFor(() => {
       expect(screen.getByTestId('vp-template-lock-badge-annotations')).toBeInTheDocument()
     })
+    expect(screen.getByTestId('vp-clearance-outlines')).toBeDisabled()
     expect(screen.getByTestId('vp-clearance-labels')).toBeDisabled()
     expect(screen.getByTestId('vp-hide-device-marks')).toBeDisabled()
     expect(screen.getByTestId('vp-top-ref')).toBeEnabled()
@@ -589,5 +600,75 @@ describe('ViewPropertiesPanel View Templates UI (#671)', () => {
     expect(screen.getByTestId('vt-manage-name')).toBeDisabled()
     expect(screen.queryByTestId('vt-manage-save')).not.toBeInTheDocument()
     expect(screen.queryByTestId('vt-manage-delete')).not.toBeInTheDocument()
+  })
+})
+
+describe('Paper line widths for details', () => {
+  beforeAll(() => installFirstPartyAddOns())
+
+  const detail = () => runCmds(emptyModel(), [
+    { type: 'create_view', viewId: 'detail', name: 'Footing', viewType: 'detail', props: { discipline: 'structure' } },
+  ])
+
+  async function choose(trigger: HTMLElement, name: RegExp) {
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' })
+    fireEvent.pointerUp(trigger, { button: 0, pointerType: 'mouse' })
+    fireEvent.click(trigger)
+    const option = await screen.findByRole('option', { name })
+    fireEvent.pointerUp(option, { button: 0, pointerType: 'mouse' })
+    fireEvent.click(option)
+  }
+
+  test('the detail default can be cleared and selected again', async () => {
+    const { getModel } = renderPanel(detail(), 'detail')
+    const trigger = screen.getByLabelText('Graphics profile')
+    expect(trigger).toHaveTextContent('Structural graphics')
+    await choose(trigger, /No profile/)
+    expect((getModel().elements.detail as ViewElement).props?.graphicsProfile).toBeUndefined()
+    await choose(trigger, /Structural graphics/)
+    expect((getModel().elements.detail as ViewElement).props?.graphicsProfile).toBe('struct.usgs-1')
+  })
+
+  test('the template can release its profile while keeping scale locked', async () => {
+    const model = runCmds(detail(), [
+      { type: 'create_view_template', viewTemplateId: 'vt', name: 'Footings', viewTypes: ['detail'], locks: ['detail_level'], props: { scale: 24, graphicsProfile: 'struct.usgs-1' } },
+      { type: 'set_view_properties', viewId: 'detail', props: { graphicsProfile: null, viewTemplateId: 'vt' } },
+    ])
+    const { getModel } = renderPanel(model, 'detail')
+    const trigger = screen.getByLabelText('Graphics profile')
+    expect(trigger).toBeDisabled()
+    expect(trigger).toHaveTextContent('Structural graphics')
+    fireEvent.click(screen.getByTestId('vp-template-manage'))
+    const group = await screen.findByTestId('vt-prop-group-toggle-detail_level')
+    if (group.getAttribute('aria-expanded') !== 'true') fireEvent.click(group)
+    await choose(screen.getByRole('combobox', { name: 'Graphics profile' }), /No profile/)
+    fireEvent.click(screen.getByTestId('vt-manage-save'))
+    await waitFor(() => expect((getModel().elements.vt as ViewTemplateElement).props?.graphicsProfile).toBeUndefined())
+    expect(trigger).toBeEnabled()
+    expect(trigger).toHaveTextContent('No profile')
+    expect(screen.getByTestId('vp-view-scale')).toBeDisabled()
+  })
+
+  test('an unavailable profile is visible and can be cleared to unblock printing', async () => {
+    const model = detail()
+    const view = model.elements.detail as ViewElement
+    const missing = { ...view, props: { ...view.props, graphicsProfile: 'removed.profile' } }
+    const { getModel } = renderPanel({ ...model, elements: { ...model.elements, [view.id]: missing } }, 'detail')
+    const trigger = screen.getByLabelText('Graphics profile')
+    expect(trigger).toHaveTextContent('Unavailable (removed.profile)')
+    expect(screen.getByText(/Printing is blocked/)).toBeInTheDocument()
+    await choose(trigger, /No profile/)
+    expect((getModel().elements.detail as ViewElement).props?.graphicsProfile).toBeUndefined()
+    expect(screen.queryByText(/Printing is blocked/)).not.toBeInTheDocument()
+  })
+
+  test('read-only details cannot change profiles', () => {
+    renderPanel(detail(), 'detail', { canEdit: false })
+    expect(screen.getByLabelText('Graphics profile')).toBeDisabled()
+  })
+
+  test('plan views do not offer a detail profile', () => {
+    renderPanel(makeBaseModel())
+    expect(screen.queryByLabelText('Graphics profile')).not.toBeInTheDocument()
   })
 })

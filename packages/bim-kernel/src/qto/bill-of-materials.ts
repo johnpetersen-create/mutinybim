@@ -1,4 +1,4 @@
-import { basisTable, BASIS_NOT_RECORDED, type BasisId } from "../basis/types";
+import { BASIS_NOT_RECORDED } from "../basis/types";
 import { readValueBasis } from "../basis/read";
 import type { PartTypeDefinition } from "../parts";
 import { submittalsIn } from "../submittals/records";
@@ -6,8 +6,11 @@ import type { SubmittalElement } from "../submittals/types";
 import { elementsOfKind } from "../store";
 import type { BimElement, ParamValue, PartTypeElement } from "../types";
 import { measureElement } from "./measure";
-import { GENERIC_NOT_SELECTED, LEAD_TIME_BASIS_PARAM, LEAD_TIME_MAX_WEEKS, LEAD_TIME_SOURCE_PARAM, LEAD_TIME_WEEKS_PARAM, leadValueProblem, productValues } from "./product-values";
+import { basisRung, GENERIC_NOT_SELECTED, LEAD_TIME_BASIS_PARAM, LEAD_TIME_MAX_WEEKS, LEAD_TIME_SOURCE_PARAM, LEAD_TIME_WEEKS_PARAM, leadTimeInputProblem, productValues, type BillBasis, type BillLeadTime, type LeadTimeInput } from "./product-values";
+import { runBillRows, type BillOfMaterialsRunRow } from "./run-bill-of-materials";
 export { GENERIC_NOT_SELECTED, LEAD_TIME_BASIS_PARAM, LEAD_TIME_MAX_WEEKS, LEAD_TIME_SOURCE_PARAM, LEAD_TIME_WEEKS_PARAM } from "./product-values";
+export type { BillBasis, BillLeadTime, LeadTimeInput } from "./product-values";
+export * from "./run-bill-of-materials";
 
 /**
  * A bill of materials by product type (#2285): every part type with placed
@@ -22,30 +25,6 @@ export { GENERIC_NOT_SELECTED, LEAD_TIME_BASIS_PARAM, LEAD_TIME_MAX_WEEKS, LEAD_
  * it: weeks, where the figure came from (a quote, a submittal, a call) and,
  * optionally, how far along that figure is (a value basis rung).
  */
-
-/** A lead time to store on a part type. */
-export interface LeadTimeInput {
-  /** Weeks from order to delivery. More than 0, at most 520. */
-  readonly weeks: number;
-  /** Where the figure came from. Required: a lead time with no source is refused. */
-  readonly source: string;
-  /** How far along the figure is: a value basis rung id (`rule_of_thumb`, `selected`, `submitted`…). Absent: not recorded. */
-  readonly basis?: BasisId;
-}
-
-/** A rung as a reader shows it. */
-export interface BillBasis {
-  readonly maturity: BasisId;
-  readonly label: string;
-}
-
-/** A type's lead time as read back. */
-export interface BillLeadTime {
-  readonly weeks: number;
-  readonly source: string;
-  /** Null when the person gave none: print "not recorded". */
-  readonly basis: BillBasis | null;
-}
 
 /** A submittal that covers a type: offered for one of its placed parts, or for the type itself. */
 export interface BillSubmittal {
@@ -85,12 +64,15 @@ export interface BillOfMaterialsRow {
 }
 
 export interface BillOfMaterialsProblem {
+  /** The part type's id, or for a run, its system's id. */
   readonly typeId: string;
   readonly message: string;
 }
 
 export interface BillOfMaterials {
   readonly rows: readonly BillOfMaterialsRow[];
+  /** Runs bought by length: one row per system, its product stored on the system. Empty unless `runs` was asked for. */
+  readonly runs: readonly BillOfMaterialsRunRow[];
   /** Type ids with no manufacturer. */
   readonly notSelected: readonly string[];
   /** The threshold used, weeks; null when none was given (nothing is flagged). */
@@ -104,24 +86,17 @@ export interface BillOfMaterialsOptions {
   readonly longLeadOverWeeks?: number;
   /** Only these families (case-insensitive). Absent: every part type with placed parts. */
   readonly families?: readonly string[];
+  /** Also list runs by length, their product read from their system. `systemKinds`: only those kinds. Absent: no runs. */
+  readonly runs?: { readonly systemKinds?: readonly string[] };
 }
 
 const text = (v: ParamValue | undefined): string | null => (typeof v === "string" && v.trim().length > 0 ? v.trim() : null);
 
-function rung(id: string | null): BillBasis | null {
-  if (id === null) return null;
-  const row = basisTable().row(id);
-  return row ? { maturity: row.id, label: row.label } : null;
-}
+const rung = basisRung;
 
 /** Check a lead time before it is stored. Returns the reason it is refused, or null. */
 export function leadTimeProblem(input: LeadTimeInput): string | null {
-  const problem = leadValueProblem(input.weeks, input.source);
-  if (problem) return problem;
-  if (input.basis !== undefined && !basisTable().row(input.basis)) {
-    return `"${input.basis}" isn't a basis rung; use one of ${basisTable().rows.map((r) => r.id).join(", ")}`;
-  }
-  return null;
+  return leadTimeInputProblem(input);
 }
 
 /**
@@ -216,7 +191,10 @@ export function billOfMaterials(elements: Readonly<Record<string, BimElement>>, 
     };
   });
   rows.sort((a, b) => a.family.localeCompare(b.family) || a.typeName.localeCompare(b.typeName) || a.typeId.localeCompare(b.typeId));
-  return { rows, notSelected: rows.filter((r) => !r.selected).map((r) => r.typeId), longLeadOverWeeks: over ?? null, problems };
+  const runs = options.runs
+    ? runBillRows(elements, submittals, { ...(over !== undefined ? { longLeadOverWeeks: over } : {}), ...(options.runs.systemKinds ? { systemKinds: options.runs.systemKinds } : {}) })
+    : { rows: [], problems: [] };
+  return { rows, runs: runs.rows, notSelected: rows.filter((r) => !r.selected).map((r) => r.typeId), longLeadOverWeeks: over ?? null, problems: [...problems, ...runs.problems] };
 }
 
 /** What a reader prints for a missing basis. */

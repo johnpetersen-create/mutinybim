@@ -16,6 +16,7 @@ import {
 } from "./path-geometry";
 import { resolveDrawingOwner } from "./sheet-reference";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { refuseExtraUnit } from "./length-option";
 import { onWorking } from "./working";
 
 /**
@@ -158,6 +159,7 @@ export interface DraftGroupInfo {
 const mm = (v: number): Measure => measure("length", Math.round(v * 1000) / 1000, "mm");
 const toMm = (m: Measure, what: string): number => {
   if (m.kind !== "length") throw new ScriptRunError(`${what} is a length; got ${m.kind}.`);
+  refuseExtraUnit(m, what);
   return measureIn(m, "mm");
 };
 const pointMm = (p: DraftPoint, what: string): V2 => ({ x: toMm(p.x, `${what}.x`), y: toMm(p.y, `${what}.y`) });

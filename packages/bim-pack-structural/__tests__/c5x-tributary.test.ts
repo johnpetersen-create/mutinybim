@@ -52,6 +52,12 @@ describe("c5x tributary widths: half the distance to each neighbour, to the edge
     const strips = tributaryStrips(deck(90), [beamAt("B1", 0), beamAt("B2", 25, 0, 15), beamAt("B2x", 20, 15, 30), beamAt("B3", 50)]);
     expect(widthFt(strips, "B2")).toBeCloseTo(25, 9);
     expect(widthFt(strips, "B2x")).toBeCloseTo(25, 9);
+    // B1 carries 12.5 ft for x = 0–15 and 10 ft for x = 15–30. Across the span runs west.
+    const b1 = strips.get("B1");
+    expect(b1?.outline).toHaveLength(6);
+    expect(b1?.neighbourIds).toEqual(["B2x", "B2"]);
+    expect(b1 && to(b1.area, "ft2")).toBeCloseTo(337.5, 8);
+    expect([...strips.values()].reduce((sum, strip) => sum + to(strip.area, "ft2"), 0)).toBeCloseTo(1500, 8);
     const b2 = strips.get("B2");
     expect(b2 ? to(b2.length, "ft") : null).toBeCloseTo(15, 9);
   });

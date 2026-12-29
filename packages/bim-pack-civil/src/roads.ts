@@ -1,126 +1,59 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
 import {
-  asElementId, draftElements, finish, guard, instanceMaterialId, isLiveElement, MATERIAL_ID_KEY, materialIn, packElementRecord, pathPieces, recordsOfKinds, refuse, TrackedReader, unitSystemOf,
-  type BimElement, type Component, type ElementId, type ElementKindItem, type ExecuteResult, type ModelState, type PackCommand, type PathPlacement, type PlanGraphic, type UnitSystem, type Vec2,
+  asElementId, draftElements, finish, guard, instanceMaterialId, MATERIAL_ID_KEY, materialIn, packElementRecord, pathPieces, refuse, TrackedReader, unitSystemOf,
+  type BimElement, type Component, type ElementId, type ElementKindItem, type ExecuteResult, type ModelState, type PackCommand, type PathPlacement, type PlanGraphic, type Vec2,
 } from "@permitzip/bim-kernel";
 import type { ClassPlanGraphicsRow, PackClass, PackCommandDef } from "@permitzip/bim-pack/runtime";
 import { CIVIL_CLASS } from "./ids";
 import { CIVIL_MATERIAL } from "./materials";
-import { foldStation, offsetPoint, roadPath, roadStationAt, roadStations, ROAD_JOINT_MAX_DEG, selfCrossing, stripAreaMm2, stripBody, stripOutline, type RoadPath, type RoadPathProblem, type StripSection } from "./road-geometry";
+import { foldStation, mergeBodies, offsetPoint, roadPath, roadStationAt, roadStations, selfCrossing, stripAreaMm2, stripBody, stripOutline, type RoadPath } from "./road-geometry";
+import { ROAD_CORNER_KIND, ROAD_JUNCTION_KIND, stripCuts, stripPieces } from "./road-junction-solve";
+import { alignmentPath, guestRoadId, pathOfStrip, readRoadStrip, roadPathWords, roadStrips, ROAD_STRIP_KIND, storedStrip, stripShape, stripProblem, stripSection, type RoadStrip, type RoadStripUse } from "./road-strips";
 import { civilStationText } from "./stationing";
 
 /**
  * Roads. A road is strips (lanes, curbs, sidewalks) laid side by side along one stationed centreline (`civil.alignment`).
  * Each strip is an element of its own, so it has its own material and quantity. It stores where it lies across the road and
- * names its centreline; its body is worked out from the centreline each time, so moving that moves the road.
+ * names its centreline; its body is worked out from the centreline each time, so moving that moves the road. Where a junction
+ * takes part of a strip (road-junctions.ts), the strip is drawn and measured without it.
  */
 
-export const ROAD_STRIP_KIND = "civil.road_strip";
 export const CREATE_ALIGNMENT = "civil.create_alignment";
 export const LAYOUT_ROAD = "civil.layout_road";
 
-export const ROAD_STRIP_USES = ["lane", "shoulder", "parking", "cycle_lane", "median", "gutter", "curb", "sidewalk", "verge"] as const;
-export type RoadStripUse = (typeof ROAD_STRIP_USES)[number];
+type Elements = Readonly<Record<string, BimElement>>;
+const id = z.string().trim().min(1).max(120);
+const mm = z.number().finite();
 
-const USE_LABEL: Readonly<Record<RoadStripUse, string>> = {
+export const ROAD_USE_LABEL: Readonly<Record<RoadStripUse, string>> = {
   lane: "Lane", shoulder: "Shoulder", parking: "Parking lane", cycle_lane: "Cycle lane", median: "Median", gutter: "Gutter", curb: "Curb", sidewalk: "Sidewalk", verge: "Verge",
 };
 /** How a strip looks until someone names a material. Its appearance only: a report says the material wasn't named. */
-const USE_LOOK: Readonly<Record<RoadStripUse, string>> = {
+export const ROAD_USE_LOOK: Readonly<Record<RoadStripUse, string>> = {
   lane: CIVIL_MATERIAL.asphaltPaving, shoulder: CIVIL_MATERIAL.asphaltPaving, parking: CIVIL_MATERIAL.asphaltPaving, cycle_lane: CIVIL_MATERIAL.asphaltPaving,
   median: CIVIL_MATERIAL.turfLawn, gutter: CIVIL_MATERIAL.concreteSidewalk, curb: CIVIL_MATERIAL.concreteSidewalk, sidewalk: CIVIL_MATERIAL.concreteSidewalk, verge: CIVIL_MATERIAL.turfLawn,
 };
-const ROAD_CLASS = { pavement: "civil.road_pavement", curb: "civil.road_curb", verge: "civil.road_verge" } as const;
-const classOf = (use: RoadStripUse): string => (use === "curb" ? ROAD_CLASS.curb : use === "verge" || use === "median" ? ROAD_CLASS.verge : ROAD_CLASS.pavement);
+export const ROAD_CLASS = { pavement: "civil.road_pavement", curb: "civil.road_curb", verge: "civil.road_verge" } as const;
+export const roadClassOf = (use: RoadStripUse): string => (use === "curb" ? ROAD_CLASS.curb : use === "verge" || use === "median" ? ROAD_CLASS.verge : ROAD_CLASS.pavement);
 
-const byClass = (id: string) => ({ elementKinds: [ROAD_STRIP_KIND], where: [{ path: "classId", op: "equals" as const, value: id }] });
+const byClass = (id: string) => ({ elementKinds: [ROAD_STRIP_KIND, ROAD_CORNER_KIND, ROAD_JUNCTION_KIND], where: [{ path: "classId", op: "equals" as const, value: id }] });
 export const ROAD_CLASSES: readonly PackClass[] = [
   { id: ROAD_CLASS.pavement, label: "Road pavement", discipline: "civil", ifc: { entity: "IfcPavement" }, recognize: byClass(ROAD_CLASS.pavement), description: "A lane, shoulder, parking lane, cycle lane, gutter or sidewalk along a centreline" },
   { id: ROAD_CLASS.curb, label: "Road curb", discipline: "civil", ifc: { entity: "IfcKerb" }, recognize: byClass(ROAD_CLASS.curb), description: "A curb along a centreline" },
   { id: ROAD_CLASS.verge, label: "Road verge or median", discipline: "civil", ifc: { entity: "IfcGeographicElement", predefinedType: "USERDEFINED", objectType: "ROAD_VERGE", exportOnly: true }, recognize: byClass(ROAD_CLASS.verge), description: "A planted verge or median along a centreline" },
 ];
 
-const id = z.string().trim().min(1).max(120);
-const mm = z.number().finite();
-/** What one strip stores. Loose, so a field a newer version adds is kept. */
-const stripShape = {
-  name: id,
-  levelId: id,
-  roadId: id,
-  roadName: id,
-  alignmentId: id,
-  use: z.enum(ROAD_STRIP_USES),
-  side: z.enum(["left", "right"]),
-  /** Distance from the centreline to the strip's near edge. */
-  innerMm: mm.min(0).max(200_000),
-  widthMm: mm.min(10).max(50_000),
-  /** Height of the near edge above the centreline, then of the far edge above the near one. */
-  innerRiseMm: mm.min(-20_000).max(20_000),
-  riseMm: mm.min(-20_000).max(20_000),
-  /** Measured straight down. Absent: not stated, drawn as a thin skin and given no volume. */
-  depthMm: mm.min(1).max(10_000).optional(),
-  fromStationMm: mm.optional(),
-  toStationMm: mm.optional(),
-};
-const storedStrip = z.looseObject({ kind: z.literal(ROAD_STRIP_KIND), id: z.string(), ...stripShape, values: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional() });
-export type RoadStrip = z.output<typeof storedStrip>;
-
 /** A strip with no depth is drawn this thick. It counts toward no volume. */
-const SKIN_MM = 20;
+export const ROAD_SKIN_MM = 20;
 
-export function readRoadStrip(record: object | undefined): RoadStrip | null {
-  const read = storedStrip.safeParse(record);
-  return read.success ? read.data : null;
-}
-
-export function stripSection(strip: Pick<RoadStrip, "side" | "innerMm" | "widthMm" | "innerRiseMm" | "riseMm">): StripSection {
-  const sign = strip.side === "left" ? 1 : -1;
-  return { innerOffsetMm: strip.innerMm === 0 ? 0 : sign * strip.innerMm, outerOffsetMm: sign * (strip.innerMm + strip.widthMm), innerRiseMm: strip.innerRiseMm, outerRiseMm: strip.innerRiseMm + strip.riseMm };
-}
-
-type Elements = Readonly<Record<string, BimElement>>;
-
-/** The stationed centreline an element is, or null. */
-export function alignmentPath(elements: Elements, alignmentId: string): { readonly element: Component; readonly path: PathPlacement; readonly levelMm: number } | null {
-  const el = elements[alignmentId];
-  if (el?.kind !== "component" || !isLiveElement(el) || el.classId !== CIVIL_CLASS.alignment || el.placement?.kind !== "path") return null;
-  const level = elements[el.placement.levelId];
-  return level?.kind === "level" ? { element: el, path: el.placement, levelMm: level.elevationMm } : null;
-}
-
-/** The centreline a strip follows, cut to its stations, or why it can't be read. */
-export function pathOfStrip(elements: Elements, strip: Pick<RoadStrip, "alignmentId" | "fromStationMm" | "toStationMm">): RoadPath | RoadPathProblem | null {
-  const found = alignmentPath(elements, strip.alignmentId);
-  if (!found) return null;
-  return roadPath(found.path, found.levelMm, { ...(strip.fromStationMm !== undefined ? { fromMm: strip.fromStationMm } : {}), ...(strip.toStationMm !== undefined ? { toMm: strip.toStationMm } : {}) });
-}
-
-/** What stops a road being drawn on its centreline, in words, or null. */
-export function roadPathWords(path: RoadPathProblem | null, alignmentId: string, units: UnitSystem): string {
-  if (!path) return `its centreline ${alignmentId} isn't in the model, or isn't a stationed path on a level`;
-  const at = civilStationText(path.stationMm, units);
-  if (path.problem === "sharp_corner") return `its centreline turns ${Math.abs(path.turnDeg).toFixed(1)} degrees at ${at} with no curve. Give that corner a radius (up to ${ROAD_JOINT_MAX_DEG} degrees needs none)`;
-  return path.problem === "off_alignment" ? `${at} is past the end of its centreline` : "it has no length along its centreline";
-}
-
-/** What stops one strip being drawn, in words, or null when it is drawn. */
-export function stripProblem(elements: Elements, strip: RoadStrip, units: UnitSystem): string | null {
-  const path = pathOfStrip(elements, strip);
-  if (!path || "problem" in path) return roadPathWords(path, strip.alignmentId, units);
-  const { innerOffsetMm, outerOffsetMm } = stripSection(strip);
-  const fold = foldStation(path, outerOffsetMm) ?? foldStation(path, innerOffsetMm);
-  if (fold !== null) return `the curve at ${civilStationText(fold, units)} is too tight for it, so it would fold over itself`;
-  return roadStations(path) ? null : "it needs more sections than one strip can hold. Split the road by station";
-}
-
-function drawablePath(el: BimElement, elements: Elements): { readonly strip: RoadStrip; readonly path: RoadPath } | null {
+function drawable(el: BimElement, elements: Elements): { readonly strip: RoadStrip; readonly pieces: readonly RoadPath[] } | null {
   const strip = readRoadStrip(el);
   if (!strip) return null;
   const path = pathOfStrip(elements, strip);
   if (!path || "problem" in path) return null;
   const { innerOffsetMm, outerOffsetMm } = stripSection(strip);
-  return foldStation(path, innerOffsetMm) === null && foldStation(path, outerOffsetMm) === null ? { strip, path } : null;
+  return foldStation(path, innerOffsetMm) === null && foldStation(path, outerOffsetMm) === null ? { strip, pieces: stripPieces(elements, strip, path) } : null;
 }
 
 export const ROAD_STRIP_KIND_ROW: ElementKindItem = {
@@ -142,9 +75,9 @@ export const ROAD_STRIP_KIND_ROW: ElementKindItem = {
       // Rebuild the section from validated dimensions and closed choices.
       // Never carry an unrecognized label or an arbitrary reference into a walk.
       const { levelId, alignmentId, use, side, innerMm, widthMm, innerRiseMm, riseMm, depthMm, fromStationMm, toStationMm } = strip;
-      return { levelId, alignmentId, use, side, innerMm, widthMm, innerRiseMm, riseMm, depthMm, fromStationMm, toStationMm };
+      return { levelId, roadId: guestRoadId(strip), alignmentId, use, side, innerMm, widthMm, innerRiseMm, riseMm, depthMm, fromStationMm, toStationMm };
     },
-    blank: { name: "Strip", roadName: "Road", roadId: "road" },
+    blank: { name: "Strip", roadName: "Road" },
   },
   shape: {
     fields: [
@@ -162,20 +95,23 @@ export const ROAD_STRIP_KIND_ROW: ElementKindItem = {
   },
   tagText: (el) => readRoadStrip(el)?.name ?? null,
   solid: (el, ctx) => {
-    const found = drawablePath(el, ctx.elements);
-    const body = found && stripBody(found.path, stripSection(found.strip), found.strip.depthMm ?? SKIN_MM);
-    if (!found || !body) return null;
-    return { form: "mesh", ...body, materialId: instanceMaterialId(el) ?? USE_LOOK[found.strip.use], category: "structure", role: "architecture" };
+    const found = drawable(el, ctx.elements);
+    const bodies = found?.pieces.map((path) => stripBody(path, stripSection(found.strip), found.strip.depthMm ?? ROAD_SKIN_MM)) ?? [];
+    if (!found || bodies.length === 0 || bodies.includes(null)) return null;
+    return { form: "mesh", ...mergeBodies(bodies.filter((b) => b !== null)), materialId: instanceMaterialId(el) ?? ROAD_USE_LOOK[found.strip.use], category: "structure", role: "architecture" };
   },
   planGraphics: (el, ctx) => {
     if (ctx.lookingUp) return [];
-    const found = drawablePath(el, ctx.elements);
-    const stations = found && roadStations(found.path);
-    if (!found || !stations) return null;
-    const outline = stripOutline(stations, stripSection(found.strip));
+    const found = drawable(el, ctx.elements);
+    if (!found) return null;
     // The edge on the centreline is left to the centreline's own dashed line.
     const open = found.strip.innerMm === 0;
-    return [{ form: "polyline", points: open ? [...outline.slice(stations.length - 1), ...outline.slice(0, 1)] : outline, closed: !open, pen: found.strip.use === "curb" ? "medium" : "thin" }];
+    return found.pieces.flatMap((path): PlanGraphic[] => {
+      const stations = roadStations(path);
+      if (!stations) return [];
+      const outline = stripOutline(stations, stripSection(found.strip));
+      return [{ form: "polyline", points: open ? [...outline.slice(stations.length - 1), ...outline.slice(0, 1)] : outline, closed: !open, pen: found.strip.use === "curb" ? "medium" : "thin" }];
+    });
   },
 };
 
@@ -210,7 +146,9 @@ export const ALIGNMENT_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     // A whole station too close to an end would print over it.
     // Labels stand clear of the road's left edge.
     const leftMm = Math.max(0, ...roadStrips(ctx.elements).filter((s) => s.alignmentId === el.id && s.side === "left").map((s) => s.innerMm + s.widthMm));
-    const at = [road.fromMm, ...whole.filter((s) => s - road.fromMm > text * 4 && road.toMm - s > text * 4), road.toMm];
+    // Inside a junction the labels would print over the corners and the other road.
+    const joined = roadStrips(ctx.elements).filter((s) => s.alignmentId === el.id && s.innerMm === 0).flatMap((s) => stripCuts(ctx.elements, s));
+    const at = [road.fromMm, ...whole.filter((s) => s - road.fromMm > text * 4 && road.toMm - s > text * 4), road.toMm].filter((s) => !joined.some((c) => s >= c.fromMm && s <= c.toMm));
     if (at.length > 500) return out;
     for (const stationMm of at) {
       const s = roadStationAt(road, stationMm);
@@ -328,17 +266,6 @@ export type LayoutRoadCommand = z.output<typeof layoutRoadSchema>;
 
 const round = (n: number): number => Math.round(n * 1000) / 1000;
 
-/** The strips of one road, live, in the order they lie from the far left to the far right. */
-export function roadStrips(elements: Elements, roadId?: string): RoadStrip[] {
-  const out: RoadStrip[] = [];
-  for (const el of recordsOfKinds(elements, [ROAD_STRIP_KIND])) {
-    const strip = isLiveElement(el) ? readRoadStrip(el) : null;
-    if (strip && (roadId === undefined || strip.roadId === roadId)) out.push(strip);
-  }
-  const at = (s: RoadStrip): number => (s.side === "left" ? s.innerMm : -s.innerMm - 0.001);
-  return out.sort((a, b) => a.roadId.localeCompare(b.roadId) || at(b) - at(a));
-}
-
 function layoutRoad(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = layoutRoadSchema.safeParse(command);
   if (!parsed.success) refuse("invalid_value", `This road isn't valid: ${parsed.error.issues[0]?.path.join(".") ?? ""} ${parsed.error.issues[0]?.message ?? ""}`.trim());
@@ -369,12 +296,12 @@ function layoutRoad(model: ModelState, command: PackCommand): ExecuteResult {
       if (s.materialId !== undefined && !materialIn(working, s.materialId)) refuse("invalid_value", `There's no material ${s.materialId} in this model or its add-ons.`);
       const innerRiseMm = round(rise + (s.stepMm ?? 0));
       const riseMm = round((-(s.fallPct ?? 0) / 100) * s.widthMm);
-      const name = s.name ?? `${USE_LABEL[s.use]}, ${side}`;
+      const name = s.name ?? `${ROAD_USE_LABEL[s.use]}, ${side}`;
       const fields = {
         name, levelId: found.path.levelId, roadId: data.roadId, roadName: data.name, alignmentId, use: s.use, side,
         innerMm: round(edges[side]), widthMm: s.widthMm, innerRiseMm, riseMm,
         ...(s.depthMm !== undefined ? { depthMm: s.depthMm } : {}), ...(data.fromStationMm !== undefined ? { fromStationMm: data.fromStationMm } : {}), ...(data.toStationMm !== undefined ? { toStationMm: data.toStationMm } : {}),
-        classId: classOf(s.use),
+        classId: roadClassOf(s.use),
       };
       const problem = stripProblem(model.elements, { ...fields, kind: ROAD_STRIP_KIND, id: stripId }, units);
       if (problem) refuse("invalid_value", `${data.name} can't be laid out: on ${name}, ${problem}.`, [alignmentId]);
@@ -405,8 +332,8 @@ function layoutRoad(model: ModelState, command: PackCommand): ExecuteResult {
 export const CREATE_ALIGNMENT_COMMAND: PackCommandDef = { type: CREATE_ALIGNMENT, schema: createAlignmentSchema, execute: (model, command) => guard(() => createAlignment(model, command)) };
 export const LAYOUT_ROAD_COMMAND: PackCommandDef = { type: LAYOUT_ROAD, schema: layoutRoadSchema, execute: (model, command) => guard(() => layoutRoad(model, command)) };
 
-/** A strip's plan area in mm², or null when it isn't drawn. */
+/** A strip's plan area in mm² without what junctions take, or null when it isn't drawn. */
 export function stripAreaOf(elements: Elements, el: BimElement): number | null {
-  const found = drawablePath(el, elements);
-  return found && stripAreaMm2(found.path, stripSection(found.strip));
+  const found = drawable(el, elements);
+  return found && found.pieces.reduce((sum, path) => sum + stripAreaMm2(path, stripSection(found.strip)), 0);
 }

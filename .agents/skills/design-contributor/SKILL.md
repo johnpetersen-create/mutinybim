@@ -9,6 +9,14 @@ description: Use when designing, modeling, routing or coordinating a building in
 process. Use native, editable elements and relationships. Verify the result
 by reading back the model. A line over a gap does not connect two ports.
 
+**Match the source drawings.** Before placing devices, read the reference
+legend, equipment schedules and the plan at the actual location. Check the
+symbol, orientation, device type and rating separately. A generated legend
+repeats the model's symbols and cannot verify the source. If the source is
+missing or inconsistent, flag the affected item and continue verified work.
+Compare a rendered plan and the exported legend with the reference before
+handoff. For electrical plans run the electrical-plan-symbols example too.
+
 **Check a suspected gap.** Confirm the intended behavior and installed version.
 Check permissions, view settings, model data and the available commands and
 examples in `bim_script_reference`. For example, if a door disappears, inspect

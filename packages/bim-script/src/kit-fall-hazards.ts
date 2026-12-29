@@ -3,6 +3,7 @@ import { fallHazards, type FallHazardReport } from "@permitzip/bim-pack-architec
 import { recordsOfKinds, type ModelState } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { refuseExtraUnit } from "./length-option";
 import { ScriptBuildError } from "./working";
 
 export interface FallHazardsSpec {
@@ -26,14 +27,20 @@ export interface FallHazardsSpec {
   readonly maxGap?: Measure;
   /** Most edge runs and openings to list each (default 200, at most 1000). */
   readonly maxItems?: number;
+  /**
+   * Read the construction stages (default true): an edge or opening the finished model guards, but only with a
+   * piece in a later stage than the surface's own, is listed with `timing: "construction_only"`. No effect without stages.
+   */
+  readonly stages?: boolean;
 }
 
 const KEYS = knownOptionKeys<FallHazardsSpec>({
-  guardHeight: true, minDrop: true, levels: true, ids: true, nearEquipment: true, minOpening: true, reach: true, band: true, maxGap: true, maxItems: true,
+  guardHeight: true, minDrop: true, levels: true, ids: true, nearEquipment: true, minOpening: true, reach: true, band: true, maxGap: true, maxItems: true, stages: true,
 });
 
 const mm = (m: Measure | undefined, label: string): number | undefined => {
   if (m === undefined) return undefined;
+  refuseExtraUnit(m, `checks.fallHazards: ${label}`);
   try {
     return measureIn(m, "mm");
   } catch {
@@ -79,5 +86,6 @@ export function readFallHazards(model: ModelState, spec: FallHazardsSpec): FallH
     ...(bandMm !== undefined ? { bandMm } : {}),
     ...(maxGapMm !== undefined ? { maxGapMm } : {}),
     ...(spec.maxItems !== undefined ? { maxItems: spec.maxItems } : {}),
+    ...(spec.stages !== undefined ? { stages: spec.stages !== false } : {}),
   });
 }

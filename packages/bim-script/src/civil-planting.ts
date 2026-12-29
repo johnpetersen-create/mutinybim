@@ -4,6 +4,7 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart, PlanPoint } from "./kit-building";
 import type { CivilPlantSpec } from "./kit-civil";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { refuseExtraUnit } from "./length-option";
 import { onCompleteWorking, withWorkingEdits } from "./working";
 
 /**
@@ -40,6 +41,12 @@ export interface CivilPlantingLayoutSpec {
   readonly pattern: "square" | "triangular";
   /** Direction of the rows, degrees counter-clockwise from +X. Default 0. */
   readonly rowAngleDeg?: number;
+  /**
+   * Moves each plant off the grid by up to `distance`, the same way every time for one `seed`, keeping the same places
+   * and the edge setback. Neighbours are then at least the spacing less twice the distance apart. At most a quarter of
+   * the spacing.
+   */
+  readonly scatter?: { readonly distance: Measure; readonly seed: number };
   /** Areas to keep clear, each a ring of corners. */
   readonly exclusions?: readonly (readonly PlanPoint[])[];
   /** More places than this refuses the layout. Default 250, at most 2000. */
@@ -61,7 +68,7 @@ export interface CivilPlantingPlace {
   readonly column: number;
   readonly xMm: number;
   readonly yMm: number;
-  /** `open`: free to plant. `taken`: a plant already stands here or closer than one spacing. */
+  /** `open`: free to plant. `taken`: a plant already stands here or closer than one spacing minus twice the scatter distance (zero by default). */
   readonly status: "open" | "taken";
   /** The plant that takes the place. */
   readonly takenBy?: string;
@@ -89,8 +96,9 @@ export interface CivilPlantingLayout {
 }
 
 const SPEC_OPTIONS = knownOptionKeys<CivilPlantingLayoutSpec>({
-  bed: true, plant: true, mix: true, groupSize: true, spacing: true, edgeSetback: true, pattern: true, rowAngleDeg: true, exclusions: true, maxPlants: true, name: true, height: true, schedule: true, create: true,
+  bed: true, plant: true, mix: true, groupSize: true, spacing: true, edgeSetback: true, pattern: true, rowAngleDeg: true, scatter: true, exclusions: true, maxPlants: true, name: true, height: true, schedule: true, create: true,
 });
+const SCATTER_OPTIONS = knownOptionKeys<NonNullable<CivilPlantingLayoutSpec["scatter"]>>({ distance: true, seed: true });
 const MIX_OPTIONS = knownOptionKeys<CivilPlantingMixItem>({ plant: true, weight: true, atLeast: true, schedule: true });
 const PLANT_OPTIONS = knownOptionKeys<CivilPlantingMixItem["plant"]>({
   species: true, rotationDeg: true, mark: true, trunkHeight: true, frondLength: true, plantHeight: true, length: true, width: true,
@@ -110,6 +118,7 @@ const HELPER = "civil.plantingLayout";
 
 function lengthMm(value: Measure, what: string): number {
   if (value?.kind !== "length") throw new ScriptRunError(`${HELPER}: ${what} must be a length with a unit, such as units.ft(3).`);
+  refuseExtraUnit(value, `${HELPER}: ${what}`);
   return measureIn(value, "mm");
 }
 
@@ -221,6 +230,12 @@ export function plantingLayout(
   if (!Number.isInteger(maxPlants) || maxPlants < 1 || maxPlants > HARD_MAX) throw new ScriptRunError(`${HELPER}: maxPlants is a whole number from 1 to ${HARD_MAX}.`);
   const spacingMm = lengthMm(spec.spacing, "spacing");
   const edgeSetbackMm = lengthMm(spec.edgeSetback, "edgeSetback");
+  const offset = spec.scatter;
+  if (offset !== undefined) {
+    if (!offset || typeof offset !== "object") throw new ScriptRunError(`${HELPER}: scatter requires a distance and seed.`);
+    assertKnownOptions(offset, SCATTER_OPTIONS, `${HELPER}.scatter`);
+  }
+  const scatter = offset && { distanceMm: lengthMm(offset.distance, "scatter.distance"), seed: offset.seed };
   const exclusions = (spec.exclusions ?? []).map((ring) => ring.map((p) => ({ x: lengthMm(p.x, "an exclusion's x"), y: lengthMm(p.y, "an exclusion's y") })));
   const name = slug(spec.name ?? spec.plant?.species ?? "mix");
   if (!name) throw new ScriptRunError(`${HELPER}: name needs a letter or a digit.`);
@@ -233,6 +248,7 @@ export function plantingLayout(
       outline: found.outline, exclusions: [...found.holes, ...exclusions], spacingMm, setbackMm: edgeSetbackMm,
       pattern: spec.pattern, ...(spec.rowAngleDeg !== undefined ? { angleDeg: spec.rowAngleDeg } : {}), maxPoints: maxPlants,
       standing,
+      ...(scatter ? { scatter } : {}),
     });
     if (!fill.ok) {
       throw new ScriptRunError(fill.reason === "too_many"

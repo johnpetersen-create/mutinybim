@@ -37,7 +37,7 @@ import WebSocket from "ws";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react/pure";
 import { JSDOM } from "jsdom";
 import { createElement } from "react";
-import { branchApprovalsOf } from "@permitzip/bim-kernel";
+import { branchApprovalsOf, commandSchema } from "@permitzip/bim-kernel";
 import { confirmAddress, shareByInvitation } from "../__fixtures__/invitation";
 import { seedTeamShare } from "../__fixtures__/team-share";
 import { ApprovalNotices } from "../client/ApprovalNotices";
@@ -2514,6 +2514,58 @@ test("a proposal whose checks outlast the call answers pending, and the same cal
     expect(await listed()).toEqual([]);
   } finally { branch.close(); await Promise.all([client.close(), viewerClient.close()]); }
 }, 180_000);
+
+test("a reconnected assistant reads one pending still from the same saved copy, including after the render ends", async () => {
+  await app?.close();
+  await start(60_000, 1);
+  const email = "still-owner@example.test";
+  const owner = await signUp(email, "Still owner");
+  const model = await makeModel(owner, "Example Pavilion");
+  const main = await openMain(owner, model, (await app!.db.userByEmail(email))!);
+  const levelId = Object.values(main.model().elements).find((e) => e.kind === "level")!.id;
+  expect(await main.edit(commandSchema.parse({
+    type: "create_element", kind: "wall", elementId: "wall", levelId,
+    placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 3000, y: 0 } }, size: { thicknessMm: 150, heightMm: 2500 },
+  }), { idempotencyKey: "pavilion-wall" })).toMatchObject({ status: "saved" });
+  const created = await main.lineageRequest({ type: "lineage_create", name: "Option", role: "private_option" }).finally(() => main.close());
+  if (created.type !== "lineage_saved") throw new Error("No private copy");
+  const branch = created.lineage.id;
+  const target = { project_id: HOSTED_PROJECT_ID, model_id: model, branch };
+  const source = `import { defineScript, rendering } from "@permitzip/bim-script";
+    export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) {
+      rendering.renderStill(ctx, { width: 64, height: 36, samples: 1, bounces: 1, lighting: "noon", label: "Pavilion", fileName: "pavilion.png" });
+      ctx.report("View", "Pavilion");
+    } });`;
+  const access = await signInAssistant(owner);
+  const first = await connect(access);
+  const checked = await call(first, "bim_check_output", { ...target, script: { source, reads: {} } });
+  expect(checked.script_id).toEqual(expect.any(String));
+  const args = { ...target, script: { id: checked.script_id } };
+  const pending = await call(first, "bim_run_script", args).finally(() => first.close());
+  expect(pending).toMatchObject({ status: "pending", waiting_for: "rendering", run_id: expect.any(String) });
+  expect(pending).not.toHaveProperty("report");
+  // Wait for publication independently. The next call must read the finished job, even on a fresh transport.
+  const page = async () => (await (await fetch(`${base}/models/${model}/files?branch=${branch}`, { headers: { cookie: owner } })).text());
+  let files = await page();
+  for (let i = 0; !files.includes('data-testid="model-file"') && i < 120; ++i) {
+    await new Promise(resolve => setTimeout(resolve, 250));
+    files = await page();
+  }
+  expect(files).toContain("Pavilion");
+  expect(files.match(/data-testid="model-file"/g)).toHaveLength(1);
+  const again = await connect(access);
+  const result = await call(again, "bim_run_script", args).finally(() => again.close());
+  expect(result).toMatchObject({
+    status: "reported", run_id: pending.run_id, report: [{ value: "Pavilion" }],
+    exported_files: [{ target: "still", mime: "image/png", file_name: "pavilion.png" }],
+  });
+  const [file] = result.exported_files as { download_url: string; sha256: string }[];
+  expect(file!.download_url).toContain(`/models/${model}/files/copy/${branch}/`);
+  const bytes = Buffer.from(await (await fetch(file!.download_url, { headers: { cookie: owner } })).arrayBuffer());
+  expect(createHash("sha256").update(bytes).digest("hex")).toBe(file!.sha256);
+  expect([bytes.readUInt32BE(16), bytes.readUInt32BE(20)]).toEqual([64, 36]);
+  expect((await page()).match(/data-testid="model-file"/g)).toHaveLength(1);
+}, 120_000);
 
 test("a reconnected assistant can finish an explicit proposal preview without sharing its other script runs", async () => {
   await app?.close();

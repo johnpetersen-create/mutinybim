@@ -281,9 +281,24 @@ test("a script's render is saved as a Render file the signed-in browser download
   await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", base), { requestInit: { headers: { authorization: `Bearer ${ownerToken}` } } }));
   let rows: (Row & { mime: string; file_name: string; metadata?: { render?: { quality_tier?: string; frames?: number } } })[] = [];
   try {
-    const result = await client.callTool({ name: "bim_run_script", arguments: { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { source: RENDER, reads: {} } } }, undefined, { timeout: 180_000 });
-    const text = ((result as { content?: { text?: string }[] }).content ?? []).map((c) => c.text ?? "").join("\n");
-    const body = JSON.parse(text) as { status: string; exported_files?: typeof rows };
+    const request = { name: "bim_run_script", arguments: { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { source: RENDER, reads: {} } } };
+    const deadline = Date.now() + 180_000;
+    const read = async () => {
+      const timeout = deadline - Date.now();
+      if (timeout <= 0) throw new Error("Render did not finish within the download test deadline");
+      const result = await client.callTool(request, undefined, { timeout });
+      const text = ((result as { content?: { text?: string }[] }).content ?? []).map((c) => c.text ?? "").join("\n");
+      return JSON.parse(text) as { status: string; run_id?: string; waiting_for?: string; exported_files?: typeof rows };
+    };
+    // A slow render answers pending. The same call on this connection reads the original run.
+    let body = await read();
+    while (body.status === "pending") {
+      expect(body.waiting_for).toBe("rendering");
+      expect(body.run_id).toMatch(/^run_[0-9a-f]{24}$/);
+      const next = await read();
+      expect(next.run_id).toBe(body.run_id);
+      body = next;
+    }
     expect(body.status).toBe("reported");
     rows = body.exported_files ?? [];
   } finally { await client.close(); }

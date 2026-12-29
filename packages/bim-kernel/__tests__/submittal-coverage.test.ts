@@ -8,6 +8,8 @@
 import { commandSchema, executeCommand, submittalCoverage, withUpgradePolicy, type Actor, type BimElement, type Command, type ModelState } from "../src";
 import { floor } from "./g7-fixtures";
 
+// Shared CI runners skip absolute millisecond budgets and keep the same-run ratio (docs/PERFORMANCE.md).
+const ABSOLUTE_BUDGETS = process.env.MUTINYBIM_PERF_BUDGETS !== "relative";
 const GC: Actor = { id: "user-gc", name: "Contractor PM", kind: "human" };
 const REVIEWER: Actor = { id: "user-example", name: "K. Example", kind: "human" };
 
@@ -156,6 +158,49 @@ describe("submittal coverage (#2303)", () => {
     expect(cov.totals).toEqual({ inScope: 2, submitted: 2, approved: 1, open: 1, notSubmitted: 0 });
     expect(m.elements).toBe(before);
     expect(JSON.stringify(m.elements)).toBe(snapshot);
+  });
+
+  it("reads one type with 60,000 placements in a single linear pass", () => {
+    // Copying each type's member list per placement made this quadratic: 20,000 placements took seconds.
+    const withPlacements = (count: number): Record<string, BimElement> => {
+      const m = typed(`coverage-scale-${count}`);
+      const elements: Record<string, BimElement> = { ...m.elements };
+      const wall = elements["W-12"];
+      if (!wall) throw new Error("fixture W-12 missing");
+      for (let i = 0; i < count; i++) {
+        const id = `GR-instance-${i}`;
+        elements[id] = { ...wall, id, typeId: "GR-1" } as unknown as BimElement;
+      }
+      return elements;
+    };
+    const best = (elements: Record<string, BimElement>, reads: number): number => {
+      let fastest = Infinity;
+      for (let run = 0; run < 3; run++) {
+        const counts: number[] = [];
+        const started = performance.now();
+        for (let read = 0; read < reads; read++) {
+          counts.push(submittalCoverage(elements, { requirementRefs: ["CSI 23 37 13"] }).totals.inScope);
+        }
+        fastest = Math.min(fastest, (performance.now() - started) / reads);
+        for (const count of counts) expect(count).toBe(1);
+      }
+      return fastest;
+    };
+    const small = withPlacements(6_000);
+    const large = withPlacements(60_000);
+    best(small, 1); // warm up
+    // Time 60,000 placements per trial on both sides to reduce the bias
+    // from scheduler pauses during longer reads on shared runners.
+    const smallMs = best(small, 10);
+    const largeMs = best(large, 1);
+    console.log(`[#2303 submittal coverage] 6,000 placements ${smallMs.toFixed(1)} ms, 60,000 placements ${largeMs.toFixed(1)} ms`);
+    // Ten times the placements: about ten times the time when linear, a hundred when quadratic.
+    expect(largeMs / Math.max(smallMs, 1)).toBeLessThan(35);
+    if (ABSOLUTE_BUDGETS) expect(largeMs).toBeLessThan(3000);
+    expect(large["GR-1"]).toMatchObject({ kind: "element_type", name: "Supply grille" });
+    const entry = submittalCoverage(large, { typeIds: ["GR-1"] }).entries[0];
+    expect(entry?.label).toBe("Supply grille");
+    expect(entry?.elementIds).toHaveLength(60_002);
   });
 
   it("refuses an empty scope", () => {

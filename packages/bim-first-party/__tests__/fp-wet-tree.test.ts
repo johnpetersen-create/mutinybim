@@ -1,68 +1,12 @@
 /** @jest-environment node */
 import { type Command, evaluateFormSchedule, sheetProof } from "@permitzip/bim-kernel";
-import { showcaseWetNetwork, showcaseWetSheet } from "../src/seed/showcase-fp-wet";
+import { showcaseWetMarker, showcaseWetNetwork, showcaseWetSheet } from "../src/seed/showcase-fp-wet";
 import { FP_PIN, FP_SCHEDULE } from "../src/fp-schedule";
-import { PACK_READ_POINT, PackSet, WHOLE_MODEL_READ_SCOPE } from "@permitzip/bim-kernel/packs";
-import { GEOMETRY_SOLID_PROGRAM_2_FEATURE, canonicalJson, pipeDims, specOfSize, contentDigestOfSync, utf8Bytes, PARTS_UNIT_CODES_FEATURE, CONNECTOR_ROLE_FEATURE, withUpgradePolicy, SERVICES_REGISTRY_FEATURE, asElementId, asRevision, commandSchema, DEFAULT_SETTINGS, executeCommand, validateModel, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
-import { FIRST_PARTY_ADDONS, installFirstPartyAddOns } from "../src/index";
+import { WHOLE_MODEL_READ_SCOPE } from "@permitzip/bim-kernel/packs";
+import { commandSchema, executeCommand, withUpgradePolicy, asElementId, asRevision, canonicalJson, DEFAULT_SETTINGS, pipeDims, contentDigestOfSync, utf8Bytes, specOfSize, validateModel, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { applyCommand, fixture, pin, read, run } from "./fp-fixture";
 import { fpDeviceType } from "@permitzip/bim-library";
 import { measure } from "@permitzip/bim-units";
-
-installFirstPartyAddOns();
-
-function applyCommand(model: ModelState, input: unknown) {
-  const cmd = commandSchema.parse(input);
-  const r = withUpgradePolicy(f => f === GEOMETRY_SOLID_PROGRAM_2_FEATURE || f === SERVICES_REGISTRY_FEATURE || f === CONNECTOR_ROLE_FEATURE || f === PARTS_UNIT_CODES_FEATURE, () => executeCommand(model, cmd));
-  if (!r.ok) throw Error(cmd.type + " " + r.error.message);
-  return { ...r.model, revision: asRevision(model.revision + 1) };
-}
-
-function fixture(levelElevation: number) {
-  let model: ModelState = {
-    modelId: "fp-tee-qa", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS,
-  };
-  const apply = (input: unknown) => { model = applyCommand(model,input); };
-  const wet = "fire_protection_wet";
-  apply({ type: "create_level", levelId: "deck", name: "Deck", elevationMm: levelElevation });
-  apply({ type: "route_run", idPrefix: "fp", levelId: "deck", domain: "pipe", elevationMm: 2500,
-    system: { id: "s", kind: wet, name: "FP wet" },
-    size: { shape: "pipe", nominalMm: 25.4, material: "black_steel", spec: "sch40" },
-    points: [{ x: 0, y: 0 }, { x: 6000, y: 0 }, { x: 6000, y: 4000 }] });
-  const elbow = model.elements["fp-f1"];
-  if (elbow?.kind !== "run_fitting") throw Error("Missing elbow");
-  const through = elbow.ports.find(p => p.link?.elementId === "fp-s1")?.id;
-  apply({ type: "elbow_to_tee", fittingId: elbow.id, through, idPrefix: "tee" });
-  apply({ type: "set_system_design", systemId: "s", design: { pipe: { hazenC: 120, frictionMethod: "hazen_williams" } } });
-  for (const [id, run] of [["QA-1", "fp-s1"], ["QA-2", "fp-s2"]] as const) {
-    const pipe = model.elements[run];
-    if (pipe?.kind !== "run_segment") throw Error("Missing run " + run);
-    const { x, y, z } = pipe.end;
-    const base: PartTypeDefinition = {
-      familyName: "QA", typeName: id, category: "pipe_accessory",
-      typeParams: [], typeValues: {}, instanceParams: [], tagFields: ["mark"],
-      source: { kind: "builtin", libraryVersion: "test" },
-      geometry: [{ kind: "cylinder", center: [0,0,-10], axis: "z", radius: 10, height: 20 }],
-      symbol: [{ kind: "circle", center: [0,0], radius: 10 }],
-      connectors: [{ id: "inlet", label: "Inlet", domain: "pipe", systemKind: wet,
-        position: [0,0,0], direction: id === "QA-1" ? [-1,0,0] : [0,-1,0], shape: "round", diameter: 25.4, flowDirection: "in", role: "load" }],
-    };
-    apply({ type: "place_part", partId: id, typeId: id + "-type", levelId: "deck", mark: id,
-      partType: fpDeviceType(base, "sprinkler", measure("k_factor",5.6,"gpm/psi^0.5"), measure("pressure",7,"psi")), position: { x, y }, offsetMm: z });
-    apply({ type: "connect_runs", a: { elementId: run, port: "end" }, b: { elementId: id, port: "inlet" } });
-  }
-  expect(validateModel(model)).toEqual([]);
-  return model;
-}
-
-const read = PackSet.create(FIRST_PARTY_ADDONS).rowsByPack(PACK_READ_POINT)
-  .flatMap(p => p.rows).find(p => p.id === "fire_protection.hydraulic_schedule");
-function pin(m: ModelState) {
-  return { modelId:m.modelId, revision:m.revision, snapshotDigest:contentDigestOfSync(utf8Bytes(canonicalJson(m))), systemId:"s" };
-}
-function run(m: ModelState, input: unknown = pin(m)) {
-  if (!read) throw Error("Missing native wet-tree read");
-  return read.run(m,input,WHOLE_MODEL_READ_SCOPE);
-}
 
 test.each([0,1000])("native wet tree at level %s mm", elevation => {
   const m = fixture(elevation);
@@ -369,6 +313,24 @@ test("FP-602 prints the actual connected wet read and both rated minimums", () =
   if (view?.kind !== "view" || !view.props?.formSchedule) throw Error("Missing minimum schedule");
   expect(evaluateFormSchedule(model,view.props.formSchedule).grid.rows.map(r=>r[0])).toEqual(["FP602-A","FP602-B"]);
   expect(sheetProof(model,"sheet-fp602",{projectName:"Showcase"}).findings).toEqual([]);
+
+  const parallel = showcaseWetNetwork("fp604").reduce(build, model);
+  const marked = build(parallel, showcaseWetMarker(parallel));
+  const both = showcaseWetSheet(marked, "fp604").reduce(build, marked);
+  const study = FP_SCHEDULE.run(both, { ...pin(both), systemId: "sys-fp604" }, WHOLE_MODEL_READ_SCOPE);
+  if ("refused" in study) throw Error(study.refused);
+  expect(study.audit.teeLosses).toHaveLength(2);
+  const printed = canonicalJson(both.elements["note-fp604"]);
+  for (const loss of study.audit.teeLosses ?? []) {
+    const k = loss.role === "main" ? 0.35 : 1.25;
+    const velocity = 0.4085 * loss.flowGpm / (26.645 / 25.4) ** 2;
+    expect(loss.psi).toBeCloseTo(0.433 * k * velocity ** 2 / 64.348, 10);
+    expect(printed).toContain(loss.psi.toFixed(4) + " psi loss");
+  }
+  expect(sheetProof(both, "sheet-fp604", { projectName: "Showcase" }).findings).toEqual([]);
+  const original = FP_SCHEDULE.run(both, { ...pin(both), systemId: "sys-fp602" }, WHOLE_MODEL_READ_SCOPE);
+  expect(original).toMatchObject({ entryPsi: result.entryPsi, totalGpm: result.totalGpm });
+  expect(original).not.toHaveProperty("audit.teeLosses");
 });
 
 test("a native demand on the entry port cannot be omitted from the pinned hydraulic study", () => {

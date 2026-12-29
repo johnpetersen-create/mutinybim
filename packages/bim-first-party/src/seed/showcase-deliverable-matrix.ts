@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { buildDeliverableMatrix, payloadDigest, utf8Bytes, type Command, type DeliverableTemplate, type ModelState } from "@permitzip/bim-kernel";
+import { buildDeliverableMatrix, buildReviewAssignments, payloadDigest, utf8Bytes, type Command, type DeliverableTemplate, type ModelState,
+  type ReviewAssignment, type ReviewAssignmentRow } from "@permitzip/bim-kernel";
 
 /** Sheet G-902: Campus BEP Deliverable Matrix rendered as a crisp bordered CAD table. */
 export function showcaseDeliverableMatrix(model: ModelState): readonly Command[] {
@@ -61,13 +62,15 @@ export function showcaseDeliverableMatrix(model: ModelState): readonly Command[]
 
   const makeArtifact = (sourceId: string) => ({ sourceId, revision: "R1", digest: payloadDigest(utf8Bytes("campus: " + sourceId)) });
   const planArtifact = makeArtifact("campus-a101-plan.pdf");
+  // Revision R2 of the plan was issued after REV-01 accepted R1, so the matrix asks for review again.
+  const planR2 = { sourceId: "campus-a101-plan.pdf", revision: "R2", digest: payloadDigest(utf8Bytes("campus: campus-a101-plan.pdf R2")) };
   const dhPlanArtifact = makeArtifact("campus-a151-data-center.pdf");
   const dhStructArtifact = makeArtifact("campus-s151-dc-framing.pdf");
   const dhElecArtifact = makeArtifact("campus-e152-dc-tray-busway.pdf");
   const dhRoutingArtifact = makeArtifact("campus-m152-dc-cooling.pdf");
 
   const receipts = [
-    { phase: phase1, discipline: "architecture", deliverable: "plan", receiptRef: "R-01", sheetId: "sheet-a101", artifact: planArtifact, evidence: { assetRef: "campus-a101-plan.pdf", digest: planArtifact.digest, reading: "direct" as const, locator: { kind: "pdf_page" as const, page: 1 } } },
+    { phase: phase1, discipline: "architecture", deliverable: "plan", receiptRef: "R-08", sheetId: "sheet-a101", artifact: planR2, evidence: { assetRef: "campus-a101-plan.pdf", digest: planR2.digest, reading: "direct" as const, locator: { kind: "pdf_page" as const, page: 1 } } },
     { phase: phase1, discipline: "architecture", deliverable: "editable", receiptRef: "R-02", artifact: makeArtifact("campus-model.ifc") },
     { phase: phase1, discipline: "mechanical", deliverable: "loads", receiptRef: "R-03", artifact: makeArtifact("campus-load-summary.pdf") },
     { phase: phase2, discipline: "architecture", deliverable: "dh-plan", receiptRef: "R-04", sheetId: "sheet-a151", artifact: dhPlanArtifact, evidence: { assetRef: "campus-a151-data-center.pdf", digest: dhPlanArtifact.digest, reading: "direct" as const, locator: { kind: "pdf_page" as const, page: 1 } } },
@@ -86,6 +89,31 @@ export function showcaseDeliverableMatrix(model: ModelState): readonly Command[]
 
   const matrix = buildDeliverableMatrix(model, template, { receipts, reviews });
   const sheetId = "sheet-g902-deliverable-matrix";
+
+  // Named reviewers: the plan reviewer accepted R1; R2 reached them and waits. The structural reviewer has not had the file yet.
+  const planReview: ReviewAssignment = { id: "RA-01", scope: { phase: phase1, discipline: "architecture", deliverable: "plan" },
+    reviewerOrganizationId: "Campus owner's design team", reviewerRole: "Lead plan reviewer",
+    reviewer: { kind: "person", provider: "showcase", subject: "reviewer-plan", displayName: "Plan reviewer" }, assignedOn: "2026-03-01" };
+  const structReview: ReviewAssignment = { id: "RA-02", scope: { phase: phase2, discipline: "structure", deliverable: "dh-struct" },
+    reviewerOrganizationId: "Campus owner's design team", reviewerRole: "Structural reviewer",
+    reviewer: { kind: "person", provider: "showcase", subject: "reviewer-structure", displayName: "Structural reviewer" }, assignedOn: "2026-03-05" };
+  const review = buildReviewAssignments(matrix, [planReview, structReview], {
+    arrivals: [
+      { id: "T-01", assignmentId: planReview.id, artifact: planArtifact, arrivedOn: "2026-03-02" },
+      { id: "T-02", assignmentId: planReview.id, artifact: planR2, arrivedOn: "2026-03-10" },
+    ],
+    responses: [{ id: "A-01", assignmentId: planReview.id, arrivalId: "T-01", responder: planReview.reviewer, decidedOn: "2026-03-03", choice: "accepted" }],
+  });
+  const reviewRow = (row: ReviewAssignmentRow) => {
+    const label = matrix.rows.find((m) => m.phase === row.assignment.scope.phase && m.discipline === row.assignment.scope.discipline &&
+      m.deliverable === row.assignment.scope.deliverable)?.label ?? row.assignment.scope.deliverable;
+    const now = row.artifact?.revision ?? "—";
+    const arrived = row.arrival ? `${row.arrival.arrivedOn} (${row.arrival.id})` : "not yet";
+    const answer = row.response ? `${row.response.choice} ${row.response.decidedOn}` : "—";
+    const older = row.history.filter((h) => h.kind === "response").map((h) => h.kind === "response"
+      ? `${h.artifact.revision} ${h.response.choice} ${h.response.decidedOn} (${h.reason})` : "").join("; ") || "—";
+    return `${label} | ${row.assignment.reviewerRole} | ${now} | ${arrived} | ${row.state.toUpperCase()} | ${answer} | ${older}`;
+  };
 
   return [
     { type: "create_sheet", sheetId, number: "G-902", name: "CAMPUS BEP DELIVERABLE MATRIX", discipline: "general", group: "General", sortOrder: 902 },
@@ -110,6 +138,22 @@ export function showcaseDeliverableMatrix(model: ModelState): readonly Command[]
           `${matrix.template.id} v${matrix.template.version} | ${matrix.rows.length} | ${matrix.rows.length - matrix.outstanding.length} | ${matrix.outstanding.length} | Issued record PDFs require PE signature at issue`,
           "Editable IFC 4.3: Export IFC (Sheets rail, Issue menu) or run export-ifc. Each lists what the file leaves out and why.",
           "INFO: PE signing applies strictly to immutable issued record drawings and formal calculation deliverables — never to editable BIM models. Run bim_run_script(deliverable-matrix) to evaluate new receipts live.",
+        ].join("\n"),
+      },
+    },
+    {
+      type: "add_field_block",
+      itemId: "note-g902-review-assignments",
+      sheetId,
+      at: { x: 45, y: 185 },
+      textSize: 2.6,
+      block: {
+        title: "WHO IS REVIEWING EACH DELIVERABLE (documents.reviewAssignments)",
+        graphics: { maxWidthMm: 380 },
+        template: [
+          "Deliverable | Reviewer | Current revision | Reached reviewer | State | Current answer | Earlier answers",
+          ...review.rows.map(reviewRow),
+          "A new revision keeps the reviewer and moves the old answer to history. A recorded answer is not a signature or approval to issue. Run bim_run_script(review-assignments) to try it.",
         ].join("\n"),
       },
     },

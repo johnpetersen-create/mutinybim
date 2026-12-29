@@ -45,6 +45,16 @@ describe("the live plan of a discipline plan", () => {
     expect(live!(m.elements["w-1"]!)).toBe(false);
   });
 
+  it("requires a visible, explicit halftone for the other trade", () => {
+    const duct = m.elements["sa-s1"];
+    if (duct?.kind !== "run_segment") throw new Error("missing duct");
+    const excluded = (visible: boolean, hiddenElementIds: string[] = []) =>
+      liveViewRangeExcludes(m, { props: { ...plumbing.props, categoryOverrides: { duct: { halftone: true, visible } }, hiddenElementIds } }, true)?.(duct);
+    expect(excluded(true)).toBe(false);
+    expect(excluded(false)).toBe(true);
+    expect(excluded(true, [duct.id])).toBe(true);
+  });
+
   it("the free 3D model and a plan for every discipline leave nothing out", () => {
     expect(liveViewRangeExcludes(m, plumbing, false)).toBeNull();
     const live = liveViewRangeExcludes(m, { props: { level: "Level 1" } }, true);

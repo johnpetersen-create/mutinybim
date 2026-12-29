@@ -1,21 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
-import { elementsOfKind, isReadonlyArray, layoutCoordinateText } from "@permitzip/bim-kernel";
+import { elementsOfKind, isReadonlyArray, layoutCoordinateText, type ModelState } from "@permitzip/bim-kernel";
 import { describeLayoutBasis, layoutBasisOf, layoutPointToSite, readLayoutPoints, type LayoutPoint } from "@permitzip/bim-kernel/formats";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import type { ScriptLayoutPoint } from "./output";
-import { onWorking } from "./working";
+import { onCompleteWorking, onWorking } from "./working";
 
 /**
  * Layout points for field layout crews: named points (grid intersections, wall
- * corners, sleeves) with their site coordinates in the model's saved survey
+ * corners, sleeves, part insertion points, ceiling anchor drill points) with their site coordinates in the model's saved survey
  * system, ready for `documents.exportModel(ctx, { format: "layout-points-csv", points })`.
  * Any other reader can hand the same `{ name, code, local }` rows to the export.
  */
 
-/** What to take from the level: every grid intersection, both ends of named walls, or every wall sleeve (plain wall opening). */
-export type LayoutPointInclude = "grid_intersections" | "sleeves" | { readonly walls: readonly string[]; readonly at?: "corners" };
+/**
+ * What to take from the level: every grid intersection, both ends of named
+ * walls, every wall sleeve (plain wall opening), the insertion point of named
+ * parts, or the ceiling anchor drill points of run supports (`"anchors"`: every
+ * support on the level that declares its run; `{ anchors: ids }`: those
+ * supports), as `routes.anchorPoints` finds them.
+ */
+export type LayoutPointInclude =
+  | "grid_intersections"
+  | "sleeves"
+  | "anchors"
+  | { readonly walls: readonly string[]; readonly at?: "corners" }
+  | { readonly parts: readonly string[] }
+  | { readonly anchors: readonly string[] };
 
 export interface LayoutPointsSpec {
   /** Level id or name. */
@@ -23,6 +35,7 @@ export interface LayoutPointsSpec {
   readonly include: readonly LayoutPointInclude[];
 }
 const LAYOUT_POINTS_OPTIONS = knownOptionKeys<LayoutPointsSpec>({ level: true, include: true });
+const WALL_OPTIONS = knownOptionKeys<Extract<LayoutPointInclude, { readonly walls: readonly string[] }>>({ walls: true, at: true });
 
 /** One point: `local` in model millimetres, `site` in the saved CRS unit (null when the model has no survey basis). */
 export interface LayoutPointRow {
@@ -47,26 +60,39 @@ const r4 = (v: number) => Number(layoutCoordinateText(v));
 export function layoutPoints(ctx: ScriptContext, spec: LayoutPointsSpec): LayoutPointSet {
   if (spec) assertKnownOptions(spec, LAYOUT_POINTS_OPTIONS, "documents.layoutPoints");
   if (!spec || typeof spec.level !== "string" || !spec.level.trim()) throw new ScriptRunError('documents.layoutPoints needs a level: { level: "Level 1", include: ["grid_intersections"] }.');
-  if (!isReadonlyArray(spec.include) || spec.include.length === 0) throw new ScriptRunError('documents.layoutPoints needs include: ["grid_intersections", "sleeves", { walls: [ids] }].');
+  if (!isReadonlyArray(spec.include) || spec.include.length === 0) throw new ScriptRunError('documents.layoutPoints needs include: ["grid_intersections", "sleeves", "anchors", { walls: [ids] }, { parts: [ids] }, { anchors: [support ids] }].');
   // With the levels read, a level that isn't there is refused with the levels
   // there are (or "none yet" and how to make one); only a script that didn't
   // read them falls through to the hint below.
   const resolved = levelOf(ctx, spec.level.trim(), "documents.layoutPoints: the level");
-  return onWorking(ctx, "documents.layoutPoints", (model): LayoutPointSet => {
+  let gridIntersections = false;
+  let sleeves = false;
+  let allAnchors = false;
+  const wallCorners: string[] = [];
+  const parts: string[] = [];
+  const anchorSupports: string[] = [];
+  const ids = (v: unknown): v is readonly string[] => isReadonlyArray(v) && v.length > 0 && v.every(id => typeof id === "string" && id.trim().length > 0);
+  for (const item of spec.include) {
+    if (item === "grid_intersections") gridIntersections = true;
+    else if (item === "sleeves") sleeves = true;
+    else if (item === "anchors") allAnchors = true;
+    else if (item && typeof item === "object" && "walls" in item) {
+      assertKnownOptions(item, WALL_OPTIONS, "documents.layoutPoints wall selector");
+      if (!ids(item.walls) || (item.at !== undefined && item.at !== "corners")) {
+        throw new ScriptRunError('documents.layoutPoints needs wall ids in { walls: [ids], at: "corners" }. Put parts and anchors in separate include items.');
+      }
+      wallCorners.push(...item.walls);
+    } else if (item && typeof item === "object" && "parts" in item && ids(item.parts) && Object.keys(item).length === 1) parts.push(...item.parts);
+    else if (item && typeof item === "object" && "anchors" in item && ids(item.anchors) && Object.keys(item).length === 1) anchorSupports.push(...item.anchors);
+    else throw new ScriptRunError(`documents.layoutPoints can't include ${JSON.stringify(item)}: use "grid_intersections", "sleeves", "anchors", { walls: [ids], at: "corners" }, { parts: [ids] } or { anchors: [support ids] }.`);
+  }
+  const anchors = allAnchors ? true as const : anchorSupports.length ? anchorSupports : undefined;
+  const read = (model: ModelState): LayoutPointSet => {
     const wanted = resolved;
     const direct = model.elements[wanted];
     const level = direct?.kind === "level" ? direct : elementsOfKind(model.elements, "level").find((el) => el.name.toLowerCase() === wanted.toLowerCase());
     if (!level || level.kind !== "level") throw new ScriptRunError(`Level "${spec.level}" isn't in what this script reads. Add levels: true to reads.`);
-    let gridIntersections = false;
-    let sleeves = false;
-    const wallCorners: string[] = [];
-    for (const item of spec.include) {
-      if (item === "grid_intersections") gridIntersections = true;
-      else if (item === "sleeves") sleeves = true;
-      else if (item && typeof item === "object" && isReadonlyArray(item.walls) && item.walls.every(id => typeof id === "string" && id.trim()) && (item.at === undefined || item.at === "corners")) wallCorners.push(...item.walls);
-      else throw new ScriptRunError(`documents.layoutPoints can't include ${JSON.stringify(item)}: use "grid_intersections", "sleeves" or { walls: [ids], at: "corners" }.`);
-    }
-    const read = readLayoutPoints(model, { levelId: level.id, gridIntersections, sleeves, wallCorners });
+    const read = readLayoutPoints(model, { levelId: level.id, gridIntersections, sleeves, wallCorners, parts, ...(anchors ? { anchors } : {}) });
     const found = layoutBasisOf(model);
     const basis = "basis" in found ? found.basis : null;
     return {
@@ -84,7 +110,11 @@ export function layoutPoints(ctx: ScriptContext, spec: LayoutPointsSpec): Layout
       ...("problem" in found ? { basisProblem: found.problem } : {}),
       skipped: read.skipped,
     };
-  });
+  };
+  // An anchor with no slab in what the script reads would look unhosted: the anchor read needs the whole model, as routes.anchorPoints does.
+  return anchors
+    ? onCompleteWorking(ctx, "documents.layoutPoints", read, 'documents.layoutPoints with anchors needs the whole model, so a slab the script did not read can\'t leave a hole out. Set reads: { all: true } and run the script again.')
+    : onWorking(ctx, "documents.layoutPoints", read);
 }
 
 /** The rows of a point set as an export request carries them. */

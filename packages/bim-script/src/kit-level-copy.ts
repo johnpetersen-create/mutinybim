@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { isReadonlyArray, KernelError, collectHeightChange, commandSchema, copySourceLevelId, executeCommand, planCopyToLevels, type Command, type CopiedOpening, type CopyDetached, type CopyLeftBehind, type CopyOpenEnd, type CopyRejoined, type CopyToLevels, type CopyToLevelsPlan } from "@permitzip/bim-kernel";
+import { isReadonlyArray, KernelError, collectHeightChange, commandSchema, copySourceLevelId, executeCommand, planCopyToLevels, type Command, type CopiedOpening, type CopiedWallEnd, type CopyDetached, type CopyLeftBehind, type CopyOpenEnd, type CopyRejoined, type CopyToLevels, type CopyToLevelsPlan } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
@@ -75,6 +75,12 @@ export interface LevelCopyResult {
   readonly stretched: readonly string[];
   /** Doors and windows copied with their walls: each keeps its station along the wall and its sill, mm. */
   readonly openings: readonly CopiedOpening[];
+  /**
+   * Each copied wall end that meets another wall, here or at the source (#2325): its join `style` here and the
+   * source's `sourceStyle`, the copies it meets in place of the source's partners (`rewired`), the source's
+   * partners that weren't copied (`lost`) and walls already on this level it now meets (`met`).
+   */
+  readonly wallEnds: readonly CopiedWallEnd[];
 }
 
 export interface CopyToLevelsResult {
@@ -87,7 +93,7 @@ export interface CopyToLevelsResult {
   readonly openEnds: number;
   /** Outside links rejoined, over every target. */
   readonly rejoined: number;
-  /** What the copied walls and openings leave behind, the same on every target: openings not chosen, parts mounted on a wall, drawing tags and groups, each with why. */
+  /** What the copied walls and openings leave behind, the same on every target: openings not chosen, parts mounted on a wall, drawing tags, groups and walls joined to a copied wall that aren't copied, each with why. */
   readonly leftBehind: readonly CopyLeftBehind[];
 }
 
@@ -136,7 +142,8 @@ function derivedToken(fromToken: string, sourceName: string, targetName: string)
  * a target's `linkTo` or `rejoin: "coincident"` joins them to the equipment
  * already on that level (#1372). A straight wall copies with the doors and
  * windows chosen in it, each at its station and sill, and `leftBehind` lists
- * what stays (#2325). The
+ * what stays (#2325). Several walls copy together: the corners and tees among
+ * them join again on each target and `wallEnds` reports each copied end. The
  * kernel's `copy_to_levels` refuses, in words, an id that already exists,
  * the source level as a target and a riser that crosses a floor.
  */
@@ -244,7 +251,7 @@ export function copyToLevels(ctx: ScriptContext, spec: CopyToLevelsSpec): CopyTo
         trial = result.model;
         moves.push(move.data);
       }
-      return { level: c.levelId, levelName: c.levelName, ids: c.ids, openEnds: c.openEnds, rejoined: c.rejoined, detached: c.detached, dzMm, stretched, openings: c.openings };
+      return { level: c.levelId, levelName: c.levelName, ids: c.ids, openEnds: c.openEnds, rejoined: c.rejoined, detached: c.detached, dzMm, stretched, openings: c.openings, wallEnds: c.wallEnds };
     });
   });
   ctx.edit(command);

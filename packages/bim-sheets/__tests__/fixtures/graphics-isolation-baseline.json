@@ -1,0 +1,32 @@
+{
+  "architecture": {
+    "stored": "b0e55de15d73b1a5473257ecca62a0a5",
+    "scene": "f568d695305b5971081253d2932c36f0",
+    "svg": "f935122b3fdcaaf16715fba1421bd7f2",
+    "pdf": "3e479976491833a859c16bad0c96ba13"
+  },
+  "mechanical": {
+    "stored": "fbd15469e75ddfbfc4755c0f3a96c206",
+    "scene": "f568d695305b5971081253d2932c36f0",
+    "svg": "f935122b3fdcaaf16715fba1421bd7f2",
+    "pdf": "3e479976491833a859c16bad0c96ba13"
+  },
+  "electrical": {
+    "stored": "3b203b5432b3a421cb02ba2f593a579f",
+    "scene": "f568d695305b5971081253d2932c36f0",
+    "svg": "f935122b3fdcaaf16715fba1421bd7f2",
+    "pdf": "3e479976491833a859c16bad0c96ba13"
+  },
+  "plumbing": {
+    "stored": "aafc771c16ebf577efcc637143c83c1c",
+    "scene": "f568d695305b5971081253d2932c36f0",
+    "svg": "f935122b3fdcaaf16715fba1421bd7f2",
+    "pdf": "3e479976491833a859c16bad0c96ba13"
+  },
+  "structure": {
+    "stored": "e18702855745274e88c84afbc6175ac5",
+    "scene": "f568d695305b5971081253d2932c36f0",
+    "svg": "f935122b3fdcaaf16715fba1421bd7f2",
+    "pdf": "3e479976491833a859c16bad0c96ba13"
+  }
+}

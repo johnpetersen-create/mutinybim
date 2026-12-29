@@ -1,10 +1,14 @@
 import {
   audienceWithheld,
+  draftElements,
+  freezeElements,
+  isFrozenElements,
   independentFork,
   mayCarryPrivateNotes,
   privateNoteFieldReplacer,
   projectModelForAudience,
 } from "../src";
+import { projectModelForExport } from "../src/export/target-point";
 import { createShowcaseDemoModel } from "../../bim-first-party/src/seed";
 
 /**
@@ -15,6 +19,45 @@ import { createShowcaseDemoModel } from "../../bim-first-party/src/seed";
 describe("audience projection (kernel)", () => {
   const model = createShowcaseDemoModel("audience-projection-test");
   const text = (m: unknown) => JSON.stringify(m);
+
+  test("indexed projection matches a fresh scan across reader and revision changes", () => {
+    const plain = { ...model, elements: { ...model.elements } };
+    const indexed = { ...model, elements: freezeElements(plain.elements) };
+    for (const readerPartyId of [null, "firm:gc", "firm:mep-eor"]) {
+      const reader = { readerPartyId };
+      const projected = projectModelForAudience(indexed, reader);
+      expect(isFrozenElements(projected.elements)).toBe(true);
+      expect(text(projected)).toBe(text(projectModelForAudience(plain, reader)));
+      expect(audienceWithheld(indexed, reader)).toEqual(audienceWithheld(plain, reader));
+    }
+    const outside = projectModelForAudience(indexed);
+    expect(projectModelForAudience(outside)).toBe(outside);
+    const changed = draftElements(outside.elements);
+    const original = Object.values(plain.elements).find((el) => mayCarryPrivateNotes(text(el)));
+    if (!original) throw new Error("Expected a governed record");
+    changed[original.id] = original;
+    const next = { ...outside, elements: freezeElements(changed) };
+    expect(mayCarryPrivateNotes(text(next))).toBe(true);
+    expect(text(projectModelForAudience(next))).toBe(text(outside));
+    expect(mayCarryPrivateNotes(text(indexed))).toBe(true);
+  });
+
+  test("an export enumerates plain input once, then reads the index, and never trusts a stale plain snapshot", () => {
+    const rows = { ...model.elements };
+    let scans = 0;
+    const input = { ...model, elements: new Proxy(rows, { ownKeys(target) { scans++; return Reflect.ownKeys(target); } }) };
+    const projected = projectModelForExport(input);
+    expect(scans).toBe(1);
+    expect(projectModelForExport(projected)).toBe(projected);
+    expect(mayCarryPrivateNotes(text(projected))).toBe(false);
+    const original = Object.values(rows).find((el) => mayCarryPrivateNotes(text(el)));
+    if (!original) throw new Error("Expected a governed record");
+    delete rows[original.id];
+    const current = projectModelForExport(input);
+    expect(current.elements[original.id]).toBeUndefined();
+    expect(projected.elements[original.id]).toBeDefined();
+    expect(scans).toBe(2);
+  });
 
   test("an outside audience gets no private notes on any record kind, and nothing else changes", () => {
     expect(mayCarryPrivateNotes(text(model))).toBe(true);

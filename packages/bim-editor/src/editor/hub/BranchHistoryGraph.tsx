@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
 import {
+  branchCreator,
   buildHistoryGraph,
   collapseHistoryRows,
   HISTORY_MAIN_LINEAGE_ID,
@@ -34,6 +35,7 @@ import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
 import { Input } from '../../ui/input'
 import { Spinner } from '../../ui/spinner'
+import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
 import { ask, branchParent, isOpenBranch, type BranchChannel } from '../branches/useBranches'
 
 export interface BranchHistoryGraphProps {
@@ -65,7 +67,7 @@ const LANE_W = 17
 const PAGE_SIZE = 4
 const HISTORY_LIMIT = 80
 const MAX_HISTORY_LIMIT = 200 // history_log protocol ceiling
-const SCOPES = ['Open', 'Merged', 'Closed', 'Watching', 'All'] as const
+const SCOPES = ['Open', 'Mine', 'Merged', 'Closed', 'Watching', 'All'] as const
 type Scope = typeof SCOPES[number]
 
 function laneColor(index: number) {
@@ -138,6 +140,7 @@ function HistoryBrowser({
   onShowInModel,
   onOpenVersionsDialog,
 }: BranchHistoryGraphProps) {
+  const viewerId = useOptionalEditorHost()?.identity.userId
   const [log, setLog] = useState<HistoryLogPayload | null>(null)
   const [fetchedBranches, setFetchedBranches] = useState<readonly BranchRef[] | null>(null)
   const [loading, setLoading] = useState(false)
@@ -229,7 +232,8 @@ function HistoryBrowser({
     const needle = query.trim().toLowerCase()
     return effectiveBranches.filter(b => {
       if (b.branchId === rootId) return false
-      if (scope === 'Open' && !isOpenBranch(b)) return false
+      if ((scope === 'Open' || scope === 'Mine') && !isOpenBranch(b)) return false
+      if (scope === 'Mine' && !branchCreator(b, viewerId).mine) return false
       if (scope === 'Merged' && b.state !== 'merged') return false
       if (scope === 'Closed' && b.state !== 'closed') return false
       if (scope === 'Watching' && !watching.has(b.branchId)) return false
@@ -237,7 +241,7 @@ function HistoryBrowser({
     }).sort((a, b) =>
       Number(b.branchId === currentBranch?.branchId) - Number(a.branchId === currentBranch?.branchId)
       || b.createdAt.localeCompare(a.createdAt) || a.name.localeCompare(b.name) || a.branchId.localeCompare(b.branchId))
-  }, [effectiveBranches, rootId, scope, watching, query, currentBranch?.branchId])
+  }, [effectiveBranches, rootId, scope, watching, query, currentBranch?.branchId, viewerId])
   const currentPage = Math.min(page, Math.max(0, Math.ceil(matches.length / PAGE_SIZE) - 1))
   const offset = currentPage * PAGE_SIZE
   // Recompute lane numbers, fork anchors and edges together. Hiding individual
@@ -390,7 +394,7 @@ function HistoryBrowser({
       const source = merges.incoming.get(node.id)
       // A search can match a source whose exact revision is still loading.
       const sourceId = node.commit.mergedFromBranchId
-      if (node.laneIndex === 0 && (trace || query.trim() || scope === 'Watching' || scope === 'Merged' || scope === 'Closed')
+      if (node.laneIndex === 0 && (trace || query.trim() || (scope !== 'Open' && scope !== 'All'))
         && (!sourceId || !laneMap.has(sourceId))) continue
       // The Main tip and fork anchors added below may be unrelated merges.
       firstMatch ??= node
@@ -635,10 +639,10 @@ function HistoryBrowser({
               onChange={event => { setQuery(event.target.value); showPage(0) }} className="h-8 pl-8 text-xs" />
           </div>
           <div className="flex flex-wrap gap-0.5 rounded-md bg-muted p-0.5" role="group" aria-label="Branch visibility">
-            {SCOPES.map(label => (
+            {SCOPES.map(label => label === 'Mine' && !viewerId ? null : (
               <Button key={label} size="sm" variant="ghost" aria-pressed={scope === label}
                 className="px-2 text-xs aria-pressed:bg-background aria-pressed:shadow-sm"
-                title={label === 'All' ? 'Include closed and merged branches' : undefined}
+                title={label === 'All' ? 'Include closed and merged branches' : label === 'Mine' ? 'Open branches started by you or your assistant' : undefined}
                 onClick={() => { setScope(label); showPage(0) }}>
                 {label}{label === 'Watching' ? ' · ' + watchedCount : ''}
               </Button>

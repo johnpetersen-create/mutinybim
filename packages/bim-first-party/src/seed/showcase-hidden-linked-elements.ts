@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { boxAabb, linkedContextOwner, linkedContextSolids, type Command, type CropBox3d, type LinkedSurfaceElement, type LinkedSurfaceSource, type ReferenceDisplay } from "@permitzip/bim-kernel";
+import { boxAabb, linkedContextOwner, linkedContextSolids, resolveReferenceDisplay, type Command, type CropBox3d, type LinkedSurfaceElement, type LinkedSurfaceSource, type ReferenceDisplay } from "@permitzip/bim-kernel";
 import { LINKED_ROOMS_SHOWCASE_SOURCE } from "./showcase-linked-rooms";
 
 /**
@@ -17,6 +17,10 @@ import { LINKED_ROOMS_SHOWCASE_SOURCE } from "./showcase-linked-rooms";
  * is worked by the kernel's own filter (`linkedContextSolids`), the one the
  * print uses, from the host's index of the file that G-913 carries.
  *
+ * A second table shows what a whole category covers: "Walls: Hidden" leaves
+ * out every class an IFC file writes a wall as, and one class can be set
+ * apart. It is worked by the kernel's own rule (`resolveReferenceDisplay`).
+ *
  * The pictures draw the linked file where the host links it (the
  * `showcase-ifc` MCP server, `documents.renderSheet(ctx, "G-918")`); the
  * live canvas and printed plans hide the same element by the same GlobalId.
@@ -25,8 +29,9 @@ const SHEET = "sheet-g918-hidden-linked-elements";
 const BOTH = "view-g918-linked-walls-both";
 const ONE_HIDDEN = "view-g918-linked-wall-hidden";
 const TABLE = "view-g918-linked-walls-table";
+const COVERS = "view-g918-wall-category-table";
 export const HIDDEN_LINKED_SHOWCASE_SHEET = SHEET;
-export const HIDDEN_LINKED_SHOWCASE_VIEWS = { both: BOTH, oneHidden: ONE_HIDDEN, table: TABLE } as const;
+export const HIDDEN_LINKED_SHOWCASE_VIEWS = { both: BOTH, oneHidden: ONE_HIDDEN, table: TABLE, covers: COVERS } as const;
 /** The linked model and the element G-918 hides: the Classroom's exterior wall in rooms.ifc. */
 export const HIDDEN_LINKED_SHOWCASE_LINK = LINKED_ROOMS_SHOWCASE_SOURCE.linkId ?? LINKED_ROOMS_SHOWCASE_SOURCE.modelId;
 export const HIDDEN_LINKED_SHOWCASE_GLOBAL_ID = "200000000000000000000E";
@@ -57,6 +62,23 @@ export function showcaseHiddenLinkedRows(source: LinkedSurfaceSource = LINKED_RO
       oneHidden: oneHidden(el) ? "Prints" : "Hidden by GlobalId",
     }));
 }
+
+/** What "Walls: Hidden" leaves out, by the IFC class a file writes, alone and with standard-case walls set to show. */
+export function showcaseWallCategoryRows(): Record<string, string>[] {
+  const drawn = (categories: NonNullable<ReferenceDisplay["categories"]>) => {
+    const display = resolveReferenceDisplay({ ...SHOWN, categories }, "drawing", "architecture");
+    return (ifcClass: string) => (display.categories[ifcClass]?.visible === false ? "Left out" : "Draws");
+  };
+  const hidden = drawn({ IFCWALL: { visible: false } });
+  const exceptStandard = drawn({ IFCWALL: { visible: false }, IFCWALLSTANDARDCASE: { visible: true } });
+  return ["IFCWALL", "IFCWALLSTANDARDCASE", "IFCWALLELEMENTEDCASE", "IFCCURTAINWALL"].map((ifcClass) => ({ ifcClass, hidden: hidden(ifcClass), exceptStandard: exceptStandard(ifcClass) }));
+}
+
+const COVERS_COLUMNS = [
+  { key: "ifcClass", label: "IFC CLASS IN A FILE" },
+  { key: "hidden", label: "IFCWALL HIDDEN" },
+  { key: "exceptStandard", label: "IFCWALL HIDDEN, IFCWALLSTANDARDCASE SHOWN" },
+];
 
 const COLUMNS = [
   { key: "name", label: "WALL IN THE FILE" },
@@ -94,6 +116,20 @@ export function showcaseHiddenLinkedElementsSheet(): Command[] {
         },
       },
     },
+    {
+      type: "create_view", viewId: COVERS, name: "What a hidden wall category covers", viewType: "schedule",
+      props: {
+        discipline: "architecture",
+        scheduleV2: {
+          name: "What a hidden wall category covers",
+          source: { kind: "static", columns: COVERS_COLUMNS.map((c) => ({ ...c })), rows: showcaseWallCategoryRows() },
+          columns: COVERS_COLUMNS.map((c) => ({ id: c.key, kind: "field" as const, path: c.key, heading: c.label })),
+          filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
+          presentation: { kind: "list" },
+          display: { textSizeMm: 2.2, emptyText: "—" },
+        },
+      },
+    },
     { type: "create_sheet", sheetId: SHEET, number: "G-918", name: "ONE LINKED ELEMENT HIDDEN", discipline: "general", group: "General", sortOrder: 918, titleBlock: "ansi_b_mutinybim" },
     {
       type: "create_text_note", itemId: "note-g918-hidden-linked-elements", ownerId: SHEET, at: { x: 19, y: 21 }, width: 318, textSize: 2.5,
@@ -104,8 +140,9 @@ export function showcaseHiddenLinkedElementsSheet(): Command[] {
         { runs: [{ text: `Script: documents.hideLinkedElements(ctx, view, { link: "${HIDDEN_LINKED_SHOWCASE_LINK}", globalIds: ["${HIDDEN_LINKED_SHOWCASE_GLOBAL_ID}"] }); documents.showLinkedElements brings it back. See the hide-linked-elements example.` }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g918-linked-walls-both", sheetId: SHEET, viewId: BOTH, center: { x: 94, y: 118 }, scale: 110 },
-    { type: "place_viewport", viewportId: "vp-g918-linked-wall-hidden", sheetId: SHEET, viewId: ONE_HIDDEN, center: { x: 258, y: 118 }, scale: 110 },
-    { type: "place_viewport", viewportId: "vp-g918-linked-walls-table", sheetId: SHEET, viewId: TABLE, center: { x: 180, y: 222 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g918-linked-walls-both", sheetId: SHEET, viewId: BOTH, center: { x: 94, y: 98 }, scale: 110 },
+    { type: "place_viewport", viewportId: "vp-g918-linked-wall-hidden", sheetId: SHEET, viewId: ONE_HIDDEN, center: { x: 258, y: 98 }, scale: 110 },
+    { type: "place_viewport", viewportId: "vp-g918-linked-walls-table", sheetId: SHEET, viewId: TABLE, center: { x: 180, y: 194 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g918-wall-category-table", sheetId: SHEET, viewId: COVERS, center: { x: 180, y: 239 }, title: "none" },
   ];
 }

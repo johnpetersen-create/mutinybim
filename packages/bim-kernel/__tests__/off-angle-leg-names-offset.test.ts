@@ -40,7 +40,7 @@ describe("an off-angle pipe leg: the refusal names the offset that works", () =>
     expect(d.ok).toBe(false);
     if (d.ok) return;
     expect(d.error.message).toBe(
-      `Leg 1 runs at 41°; this run's pipe elbows turn 45° or 90°, so draw it at a multiple of 90° or 45° from east-west. For this leg, try a 45° elbow with plan legs about 1'-11 11/16" at 0° and 18'-6 11/16" at 45°; add a point at the turn and check the whole route`,
+      `Leg 1 runs at 41°; this run's pipe elbows turn 45° or 90°, so draw it at a multiple of 90° or 45° from east-west. For this leg, try a 45° elbow with plan legs about 1'-11 11/16" at 0° and 18'-6 11/16" at 45°; add a point at the turn and check the whole route. For a deliberately skewed pipe system, enable Any plan heading in its system design; fitting turn angles still apply`,
     );
   });
 

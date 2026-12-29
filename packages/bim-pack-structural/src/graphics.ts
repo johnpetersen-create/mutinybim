@@ -1,4 +1,5 @@
 import { beamPlanKey, columnPlanKey, columnStartLevel, foundationPlanKey, slabPlanKey } from "./plan-keys";
+import { METAL_DECK_CLASS } from "./catalog";
 import { rectangularTube } from "./hss-designation";
 import { componentPlanOutline, columnSectionHolePlan, columnSectionPlan, memberSectionOutline, sectionOutlineBox, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type PlanGraphicsContext, type Vec2 } from "@permitzip/bim-kernel";
 import { to } from "@permitzip/bim-units";
@@ -297,6 +298,14 @@ export const ROOF_DECK_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
   planGraphics: deckPlanGraphics,
 };
 
+export const METAL_DECK_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
+  classId: METAL_DECK_CLASS,
+  planKey: slabPlanKey,
+  planKeyDiscipline: "structure",
+  label: "Metal deck",
+  planGraphics: deckPlanGraphics,
+};
+
 /** A slab keeps the plan's own drawing of it; a structural plan adds its note. */
 const SLAB_PLAN_GRAPHICS: ClassPlanGraphicsRow = { classId: "arch.slab", label: "Slab note", planKey: slabPlanKey, planKeyDiscipline: "structure", planGraphics: () => null };
 
@@ -308,6 +317,7 @@ export const STRUCTURAL_PLAN_GRAPHICS: readonly ClassPlanGraphicsRow[] = [
   FOOTING_PLAN_GRAPHICS,
   FLOOR_DECK_PLAN_GRAPHICS,
   ROOF_DECK_PLAN_GRAPHICS,
+  METAL_DECK_PLAN_GRAPHICS,
   SLAB_PLAN_GRAPHICS,
   PILE_CAP_PLAN_GRAPHICS,
   PILE_PLAN_GRAPHICS,

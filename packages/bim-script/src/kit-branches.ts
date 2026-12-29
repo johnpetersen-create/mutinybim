@@ -272,7 +272,8 @@ export const branches = {
 
   /**
    * Returns every hosted branch on this model, open, merged and closed (empty when on a server without branches or
-   * when none exist). `proposal` is a pending merge (`null`: none; absent: the
+   * when none exist). `mine` marks branches started by you or your assistant when known.
+   * `proposal` is a pending merge (`null`: none; absent: the
    * host can't tell). Approval decisions are separate. An approved proposal can still be open.
    * A branch proposed for review may carry `proposal`: its id, summary, who proposed it and when, and `checks`, the
    * automated checks the host ran over what the branch changed (like CI on a pull request): counts by severity, each

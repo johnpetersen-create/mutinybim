@@ -8,6 +8,7 @@ import { defineExtensionPoint } from "../../packs/contract";
 import { activePackSet } from "../../packs/scope";
 import type { PackSet } from "../../packs/set";
 import { ASSET_FIELD_PROVIDER } from "./asset";
+import { CODE_REFERENCE_FIELDS } from "./code-references";
 import { LOADS_FIELD_PROVIDER } from "./loads";
 import { PART_CLASSES, PLACEMENT_FIELD_PROVIDER } from "./placement";
 import { SERVES_PROVIDER } from "./serves";
@@ -24,6 +25,7 @@ export { PLACEMENT_FIELD_PROVIDER, PLACEMENT_PLACED, PLACEMENT_PLANNED } from ".
 export { RISER_FIELD_PROVIDER } from "./riser";
 export { SERVES_PROVIDER, SERVES_RULE_POINT, servesOf, sourceOf, type ServesRuleDef } from "./serves";
 export { SHEET_FIELD_PROVIDER } from "./sheets";
+export { CODE_REFERENCE_FIELDS } from "./code-references";
 export { SPATIAL_FIELD_PROVIDER, baseFieldProvider, levelOf, roomOf, roomText, withBaseFields } from "./spatial";
 export { PARAMETER_SET_POINT, packParameterField, withPackParameters, yieldingValueRefusal, type PackParameter, type PackParameterSet } from "../pack-parameters";
 
@@ -60,6 +62,7 @@ const BUILTIN_PROVIDERS: readonly FieldProviderRow[] = [
   { id: "asset", provider: ASSET_FIELD_PROVIDER, rank: 65 },
   { id: "loads", provider: LOADS_FIELD_PROVIDER, rank: 70 },
   { id: "sheets", provider: SHEET_FIELD_PROVIDER, rank: 75 },
+  { id: "code_references", provider: CODE_REFERENCE_FIELDS, rank: 76 },
 ];
 
 /** Field providers (v1). Built-in rows are the shared ones; each trade's are its pack's. */

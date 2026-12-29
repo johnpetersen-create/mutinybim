@@ -8,6 +8,7 @@ import {
   exportTo,
   type ExportScopeKind,
   type ExportTargetInput,
+  type ExportArtifactRow,
   type ExportedArtifact,
   type ExportScope,
 } from "@permitzip/bim-kernel/formats";
@@ -390,10 +391,31 @@ export async function exportScriptRequests(
         ...(artifact.row.warnings.length > 0 ? { warnings: artifact.row.warnings } : {}),
         // What the writer left out of the file, by kind, with why (IFC: views, sheets, types, decisions...).
         ...(artifact.row.skipped && artifact.row.skipped.length > 0 ? { skipped: artifact.row.skipped } : {}),
+        ...reportMetadata(artifact.row),
       },
     });
   }
   return out;
+}
+
+/** The most approximated elements an answer lists one by one; past it, the first ones and how many in all. */
+export const EXPORT_METADATA_APPROXIMATED_LIMIT = 100;
+
+/**
+ * The rest of the writer's report, kept small enough for an answer (#2155): the schema, its notes, coverage by class
+ * (one row per class) and the approximated elements, all of them up to the limit, else the first ones and the total.
+ */
+export function reportMetadata(row: ExportArtifactRow): Record<string, unknown> {
+  const approximated = row.approximated ?? [];
+  return {
+    ...(row.schema !== undefined ? { schema: row.schema } : {}),
+    ...(row.notes && row.notes.length > 0 ? { notes: row.notes } : {}),
+    ...(row.coverage && Object.keys(row.coverage).length > 0 ? { coverage: row.coverage } : {}),
+    ...(approximated.length > 0 ? {
+      approximated: approximated.slice(0, EXPORT_METADATA_APPROXIMATED_LIMIT),
+      ...(approximated.length > EXPORT_METADATA_APPROXIMATED_LIMIT ? { approximated_total: approximated.length } : {}),
+    } : {}),
+  };
 }
 
 /** Build all companions before persistence so a failed page cannot leave a broken drawing. */

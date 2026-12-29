@@ -82,7 +82,8 @@ function dependsOn(model: ModelState, host: BimElement): readonly unknown[] {
   const deps: unknown[] = [model.elements[beam.levelId]];
   for (const deck of frame.decksByLevel.get(beam.levelId) ?? []) {
     const s = deckStrips(frame, deck).get(beam.id);
-    deps.push(model.elements[deck.id], s?.previousId ? model.elements[s.previousId] : null, s?.nextId ? model.elements[s.nextId] : null);
+    deps.push(model.elements[deck.id]);
+    for (const id of s?.neighbourIds ?? []) deps.push(model.elements[id]);
   }
   return deps;
 }

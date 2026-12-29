@@ -69,6 +69,8 @@ import { MERGE_FEATURE, type MergeClientMessage, type MergeServerMessage } from 
 import { QUANTITY_DELTA_FEATURE, type QuantityDeltaRequest, type QuantityDeltaServerMessage } from "./delta/messages";
 
 export interface HubConnection {
+  /** Apply the host's visibility policy to a whole message before sending it in pieces. */
+  readonly filterBeforeSplit?: (data: string) => string;
   readonly id: string;
   send(data: string): void;
   /** Optional file-backed host acknowledgement of this connection's precise committed revision. */
@@ -792,7 +794,12 @@ export class SyncHub {
     }
     if (isBranchClientMessage(msg)) {
       const branches = this.options.branches;
-      const reply = branches ? await branches.handle(msg, { ...principal, current: () => this.principalOf(conn.id) }, (head) => this.visibleRevision(conn.id, head)) : { type: "request_refused" as const, requestId: msg.requestId, reason: BRANCHES_UNAVAILABLE };
+      // A local demo admits everyone as "*". Attribute new branches to the
+      // hello actor there, without changing the principal used for access checks.
+      const actorId = msg.type === "branch_create" && principal.actorId === "*"
+        ? this.boundActor(conn.id, principal)?.id ?? principal.actorId
+        : principal.actorId;
+      const reply = branches ? await branches.handle(msg, { ...principal, actorId, current: () => this.principalOf(conn.id) }, (head) => this.visibleRevision(conn.id, head)) : { type: "request_refused" as const, requestId: msg.requestId, reason: BRANCHES_UNAVAILABLE };
       if (reply.type === "branch_rebase_result" && reply.status === "rebased") {
         await this.broadcastWelcome();
       }
@@ -814,7 +821,7 @@ export class SyncHub {
     }
     if (isLineageClientMessage(msg)) {
       const lineages = this.options.lineages;
-      const reply = lineages ? await lineages.handle(msg, { actorId: principal.canonicalActor?.id ?? principal.actorId, connectionId: conn.id, actor: this.boundActor(conn.id, principal), ...(principal.lineage ? { lineage: principal.lineage } : {}) }) : { type: "request_refused" as const, requestId: msg.requestId, reason: LINEAGE_OLDER_SERVER_WORDS[LINEAGES_ROLES_FEATURE] ?? "" };
+      const reply = lineages ? await lineages.handle(msg, { canManage: principal.canManage, actorId: principal.canonicalActor?.id ?? principal.actorId, connectionId: conn.id, actor: this.boundActor(conn.id, principal), ...(principal.lineage ? { lineage: principal.lineage } : {}) }) : { type: "request_refused" as const, requestId: msg.requestId, reason: LINEAGE_OLDER_SERVER_WORDS[LINEAGES_ROLES_FEATURE] ?? "" };
       if (reply.type === "lineage_compare_result") {
         for (const difference of reply.differences) {
           for (const field of difference.fields ?? []) {
@@ -1268,12 +1275,15 @@ export class SyncHub {
       ...(principal?.canonicalActor ? { actor: principal.canonicalActor } : {}),
       ...visibleAccess(principal, this.peers.get(conn.id)),
       ...(branch ? { branch } : {}) } satisfies ServerMessage;
-    const data = timedWork("write a whole model", records, () => JSON.stringify({
+    const serialized = timedWork("write a whole model", records, () => JSON.stringify({
       ...welcome, model: { ...model, settings: writeModelSettings(model.settings) },
     }));
+    // Filtering can shrink a multipart welcome to one ordinary message.
+    const canSplit = serialized.length > WELCOME_PART_CHARS && peerHas(this.peers.get(conn.id), PROTOCOL_FEATURES.welcomeParts);
+    const data = canSplit && conn.filterBeforeSplit ? conn.filterBeforeSplit(serialized) : serialized;
     const sent = performance.now();
     let sentLength = data.length;
-    if (data.length > WELCOME_PART_CHARS && peerHas(this.peers.get(conn.id), PROTOCOL_FEATURES.welcomeParts)) {
+    if (canSplit && data.length > WELCOME_PART_CHARS) {
       const count = Math.ceil(data.length / WELCOME_PART_CHARS);
       sentLength = 0;
       for (let index = 0; index < count; index += 1) {

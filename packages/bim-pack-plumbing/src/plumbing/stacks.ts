@@ -310,13 +310,16 @@ export function stacksOf(elements: Elements, index: VerticalRunIndex = stackRunI
   return { stacks: [...named, ...unnamed], lost };
 }
 
+/** The pipe of the stack an element is part of, without reading its rooms, floors or tag. Null for a fixture drop. */
+export function stackChainAt(elements: Elements, id: ElementId): VerticalChain | null {
+  const chain = chainAt(elements, id, stackFilter);
+  return chain && (isStackRun(elements, chain) || recordFor(elements, chain)) ? chain : null;
+}
+
 /** The stack an element is part of (a piece, an offset, a joint), walked on its own: no full-model read. */
 export function stackAt(elements: Elements, id: ElementId): StackView | null {
-  const chain = chainAt(elements, id, stackFilter);
-  if (!chain) return null;
-  const record = recordFor(elements, chain);
-  if (!record && !isStackRun(elements, chain)) return null;
-  return viewOf(elements, chain, record);
+  const chain = stackChainAt(elements, id);
+  return chain ? viewOf(elements, chain, recordFor(elements, chain)) : null;
 }
 
 /** The next free stack number ("1", "2"…): one more than the highest number in use. */

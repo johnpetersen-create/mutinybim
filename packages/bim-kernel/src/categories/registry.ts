@@ -287,8 +287,12 @@ export function buildCategoryRegistry(input: CategoryRegistryInput = {}): Catego
   return new FrozenCategories(classes, defs, revisionParts);
 }
 
-/** Classes that never draw in a view (documents, levels, groupings), so Visibility/Graphics leaves them out. */
-export const CLASSES_NOT_DRAWN: ReadonlySet<ClassId> = new Set<ClassId>(["doc.view", "doc.sheet", "gen.level", "gen.zone", "mep.system", "mep.load_point", "mep.equipment", "civil.site", "doc.drawing_underlay"]);
+/**
+ * Classes that never draw in a view (documents, levels, groupings), so Visibility/Graphics leaves them out.
+ * Load points are not among them: a plan draws each one's marker and designator on its pipe end, and a
+ * view can hide them (#1119).
+ */
+export const CLASSES_NOT_DRAWN: ReadonlySet<ClassId> = new Set<ClassId>(["doc.view", "doc.sheet", "gen.level", "gen.zone", "mep.system", "mep.equipment", "civil.site", "doc.drawing_underlay"]);
 
 /**
  * The categories a view can show and restyle: everything but classes that

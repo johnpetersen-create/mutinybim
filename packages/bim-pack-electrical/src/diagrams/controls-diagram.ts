@@ -23,6 +23,7 @@ import {
   roomText,
 } from "@permitzip/bim-kernel";
 import { distributionOf } from "../connections/systems";
+import { isLightingController } from "../controls/switch-groups";
 import { readControlEmergencyMode, readControlProtocol, readSwitchLeg } from "../controls/values";
 
 /**
@@ -61,14 +62,6 @@ const PROTOCOL_WIRE_LABELS: Readonly<Record<string, string>> = {
 function partTypeOf(elements: Elements, part: PartInstance): PartTypeElement | null {
   const t = elements[part.typeId];
   return t?.kind === "part_type" ? t : null;
-}
-
-function isControllerPart(type: PartTypeElement | null): boolean {
-  if (!type) return false;
-  return (
-    type.definition.category === "electrical_device" &&
-    /(switch|dimmer|sensor|photocell|time clock|relay pack)/i.test(type.definition.familyName)
-  );
 }
 
 function partMark(part: PartInstance): string {
@@ -131,7 +124,7 @@ function collectControlZones(elements: Elements, hints: DiagramHints): {
       reads.add(el.id);
       reads.add(el.typeId);
       const bucket = byLeg.get(leg) ?? { controllers: [], loads: [] };
-      if (isControllerPart(type)) bucket.controllers.push(el);
+      if (isLightingController(el, type)) bucket.controllers.push(el);
       else bucket.loads.push(el);
       byLeg.set(leg, bucket);
     } else if (cat === "lighting_fixture" && emergencyModeOf(el, type) === "unswitched") {
@@ -190,7 +183,7 @@ function collectControlZones(elements: Elements, hints: DiagramHints): {
       const em = emergencyModeOf(p, t);
       if (em === "unswitched") hasUnswitchedEm = true;
       else if (em === "switched") hasSwitchedEm = true;
-      if (!isControllerPart(t)) {
+      if (!isLightingController(p, t)) {
         const w = p.values.watts ?? t?.definition.typeValues.watts ?? p.values.load ?? t?.definition.typeValues.load;
         if (typeof w === "number" && Number.isFinite(w)) totalWatts += w;
       }

@@ -130,7 +130,7 @@ test('the game and the meeting share one column, the game first, so neither lies
   const view = { ...VIEW, props: { ...VIEW.props, walkGame } } as unknown as ViewElement
   let now: object | null = {
     you: 'ana', host: 'ana', startedAt: 1, people: [{ id: 'ana', actorId: 'ana', name: 'Ana', muted: true, talking: false, voice: 'v' }], canEnd: false, muted: true, noVoice: null, direct: false,
-    fading: false, chat: [], soundBlocked: false, failed: [], notice: null, passing: null,
+    fading: false, chat: [], soundBlocked: false, failed: [], voiceHint: null, retrying: false, notice: null, passing: null,
   }
   const listeners = new Set<() => void>()
   const room = { subscribe: (listen: () => void) => { listeners.add(listen); return () => listeners.delete(listen) }, snapshot: () => now } as unknown as NonNullable<Walk['meet']['room']>

@@ -7,8 +7,8 @@
  * the words on the sheet only: every number is still the calc's.
  *
  * On the two-bay frame, F2A (5 ft square) carries C2A (W8, 8 in.). Its dead
- * load comes from the gravity load path, which leaves out the deck and
- * superimposed dead, so a fully stated F2A is PRELIMINARY at best.
+ * load comes from the gravity load path, which omits unstated dead
+ * loads and foundation weights, so a fully stated F2A is PRELIMINARY at best.
  */
 import { PackSet, installedFirstPartyPacks, withPackSet } from "@permitzip/bim-pack";
 import { renderCalcBlock, type BimElement, type Component, type ElementId, type ModelState } from "@permitzip/bim-kernel";
@@ -69,6 +69,7 @@ describe("spread footing sheet design status", () => {
     expect(r.unresolved).toEqual([]);
     expect(r.text).toContain("Section: Design status: PRELIMINARY");
     expect(r.text).toContain("PRELIMINARY | Dead load from the gravity load path is incomplete");
+    expect(r.text).toContain("stated deck weight and superimposed dead load");
     expect(r.text).toContain("NOT STRUCTURALLY CHECKED | Base plate bearing, bending and thickness; anchor rods; pedestals");
     expect(r.text).not.toContain("INCOMPLETE INPUTS");
     expect(r.text).not.toMatch(/ \| OK \| /);

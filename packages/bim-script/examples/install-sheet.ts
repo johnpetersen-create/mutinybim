@@ -12,7 +12,11 @@
  *   length, fittings by name) and what doesn't add up.
  * - `documents.installSheet` puts it on one new sheet: a live block with
  *   each step's parts list and instruction, and one isometric per step
- *   showing the assembly once that step is done.
+ *   showing the assembly once that step is done: what earlier steps put in
+ *   is greyed, the step's own elements are in ink and later steps are hidden.
+ *   `documents.viewSettings` reads each picture's greyed list back
+ *   (`halftoneElementIds`); `documents.setView(ctx, view, { halftoneElements })`
+ *   greys elements the same way in any view.
  *
  * The trap is a member of the assembly that no step names, on purpose: the
  * read lists it as unassigned and the sheet's CHECK rows print it. Add it to
@@ -86,7 +90,11 @@ export default defineScript({
       missing: read.missing,
       complete: read.complete,
     });
-    ctx.report("Install sheet", { sheet: sheet.sheetId, block: sheet.blockId, pictures: sheet.viewIds.length });
+    ctx.report("Install sheet", {
+      sheet: sheet.sheetId, block: sheet.blockId, pictures: sheet.viewIds.length,
+      // Step 1 greys nothing; each later picture greys what the steps before it put in.
+      greyed: sheet.viewIds.map((view, i) => ({ step: i + 1, greyed: documents.viewSettings(ctx, view).halftoneElementIds.length })),
+    });
     ctx.label(`Install sheet M-731 for RTU-1: ${read.steps.length} steps, ${read.unassigned.length} member${read.unassigned.length === 1 ? "" : "s"} in no step`);
   },
 });

@@ -2,10 +2,11 @@
 import type { Command } from "@permitzip/bim-kernel";
 
 /**
- * G-926: an IFC file of chosen pieces, not the whole model. Two samples from the Showcase campus share Level 1: the
- * studio's floor slab with one supply duct segment, and the data hall's mat slab with one cable tray segment. Each is
- * written to its own file by the `campus-ifc` script example. A file holds exactly the chosen slabs and run segments,
- * their storey and the site; the duct's insulation comes with it as a covering. The table's rows are checked against
+ * G-926: an IFC file of chosen pieces, not the whole model. Three samples from the Showcase campus share Level 1: the
+ * studio's floor slab with one supply duct segment, the data hall's mat slab with one cable tray segment, and a studio
+ * fit-out of the west wall with the window cut in it, a worktable and a supply duct elbow. Each is written to its own
+ * file by the `campus-ifc` script example. A file holds exactly the chosen pieces, their storey and the site; a duct's
+ * insulation comes with it as a covering, and a window's hole is cut in its wall. The table's rows are checked against
  * real exports of the Showcase by the IFC tests, so they say what the files hold.
  */
 const SHEET = "sheet-g926-ifc-chosen";
@@ -15,10 +16,11 @@ export const IFC_CHOSEN_SHOWCASE_SHEET = SHEET;
 export const IFC_CHOSEN_SHOWCASE_TABLE = TABLE;
 export const IFC_CHOSEN_SHOWCASE_PLAN = PLAN;
 
-/** The two samples, as the `campus-ifc` example names them. */
+/** The three samples, as the `campus-ifc` example names them. */
 export const IFC_CHOSEN_SAMPLES = [
   { name: "studio", building: "Studio", elements: ["slab-l1-main", "sa-main-s3"], writtenAs: "IfcSlab, IfcDuctSegment and the duct's insulation as an IfcCovering" },
   { name: "data-hall", building: "Data hall", elements: ["slab-dh-l1", "show-hall-tray-s1"], writtenAs: "IfcSlab and IfcCableCarrierSegment" },
+  { name: "studio-fit-out", building: "Studio", elements: ["w-l1-w", "win-101", "tbl-studio-1", "sa-main-f2"], writtenAs: "IfcWall with the IfcWindow in its IfcOpeningElement, the worktable, and IfcDuctFitting with its insulation as an IfcCovering" },
 ] as const;
 
 /** Paper widths, mm: 295 in all, inside the ANSI B drawing area. */
@@ -37,13 +39,13 @@ export function showcaseIfcChosenRows(): Record<string, string>[] {
     building: s.building,
     chosen: s.elements.join(", "),
     writtenAs: s.writtenAs,
-    context: "Level 1 storey and the site. No rooms, walls or other building.",
+    context: s.name === "studio-fit-out" ? "Level 1 storey and the site. No rooms, slabs or other walls." : "Level 1 storey and the site. No rooms, walls or other building.",
   }));
 }
 
-/** Sheet G-926: two IFC files of chosen slabs and run segments, one per building. */
+/** Sheet G-926: three IFC files of chosen pieces: a slab and a run segment per building, and a studio fit-out. */
 export function showcaseIfcChosenSheet(): Command[] {
-  const name = "IFC of chosen pieces: two samples";
+  const name = "IFC of chosen pieces: three samples";
   return [
     {
       type: "create_view", viewId: TABLE, name, viewType: "schedule",
@@ -57,7 +59,7 @@ export function showcaseIfcChosenSheet(): Command[] {
           presentation: { kind: "list" },
           display: { textSizeMm: 1.6, emptyText: "—" },
           footerNotes: [
-            "Refused in words, with nothing written: an id that isn't a slab or run segment, a copy inside a repeated group, a piece with no valid level, or a piece the writer couldn't write.",
+            "A door, window or opening goes with the wall it is cut in, and a wall with everything cut in it. Refused in words, with nothing written: a wall without what is cut in it, an id of another kind, a copy inside a repeated group, a planned part, a piece with no valid level, or a piece the writer couldn't write.",
             "A whole-model IFC export is unchanged.",
           ],
         },
@@ -74,8 +76,8 @@ export function showcaseIfcChosenSheet(): Command[] {
     {
       type: "create_text_note", itemId: "note-g926-ifc-chosen", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [
-        { runs: [{ text: "SEND ONE PIECE, NOT THE CAMPUS: AN IFC FILE OF CHOSEN SLABS AND RUN SEGMENTS.", bold: true }] },
-        { runs: [{ text: "Both buildings stand on Level 1. Run the campus-ifc script example and set write_files to write one file per building. Each holds only the chosen pieces, their storey and the site, written as they are in a full export." }] },
+        { runs: [{ text: "SEND ONE PIECE, NOT THE CAMPUS: AN IFC FILE OF CHOSEN SLABS, WALLS, PARTS, RUN SEGMENTS AND FITTINGS.", bold: true }] },
+        { runs: [{ text: "Both buildings stand on Level 1. Run the campus-ifc script example and set write_files to write one file per sample. Each holds only the chosen pieces, their storey and the site, written as they are in a full export." }] },
         { runs: [{ text: "In a script: documents.exportModel(ctx, { format: \"ifc\", scope: { elements: [\"slab-dh-l1\", \"show-hall-tray-s1\"] } })." }] },
       ],
     },
@@ -84,8 +86,8 @@ export function showcaseIfcChosenSheet(): Command[] {
     {
       type: "create_text_note", itemId: "note-g926-ifc-chosen-plan", ownerId: SHEET, at: { x: 30, y: 98 }, width: 300, textSize: 2.2,
       paragraphs: [
-        { runs: [{ text: "LEVEL 1, BOTH BUILDINGS. LEFT: STUDIO, SLAB-L1-MAIN AND DUCT SA-MAIN-S3. RIGHT: DATA HALL, SLAB-DH-L1 AND TRAY SHOW-HALL-TRAY-S1.", bold: true }] },
-        { runs: [{ text: "Each file takes one slab and one run segment from this plan. Everything else drawn here stays out of it." }] },
+        { runs: [{ text: "LEVEL 1, BOTH BUILDINGS. LEFT: STUDIO, SLAB-L1-MAIN AND DUCT SA-MAIN-S3, AND WALL W-L1-W WITH WINDOW WIN-101, TABLE TBL-STUDIO-1 AND ELBOW SA-MAIN-F2. RIGHT: DATA HALL, SLAB-DH-L1 AND TRAY SHOW-HALL-TRAY-S1.", bold: true }] },
+        { runs: [{ text: "Each file takes only its chosen pieces from this plan. Everything else drawn here stays out of it." }] },
       ],
     },
   ];

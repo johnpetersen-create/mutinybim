@@ -350,3 +350,33 @@ test('the branch badge links to the stable discussion and never calls a blocked 
   expect(proposalWords(badges.get('study'))).toBe('Draft #9')
   expect(badges.has('archived')).toBe(false)
 })
+
+it('groups my open branches first and labels people from the current review response', async () => {
+  const mine = { ...PLAIN, createdBy: 'me' }
+  const assistant = { ...PROPOSED, createdBy: 'agent:me:study', state: 'merge_proposed' as const }
+  const peer = { ...ref('peer', 'East hall alternative'), createdBy: 'agent:member:run' }
+  const others = Array.from({ length: 10 }, (_, i) => ref('b' + i, 'Layout ' + i))
+  const server = serverChannel([peer, ...others, assistant, { ...CLOSED, createdBy: 'me' }, mine])
+  const local = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync', userId: 'me' })
+  const request = jest.fn(async () => ({
+    viewerId: 'me', canConfigure: false, pulls: [],
+    candidates: [{ id: 'member', name: 'Sam' }, { id: 'Designer', name: 'Casey' }],
+  }))
+  const host = { ...local, data: { ...local.data, pullRequests: { request } } }
+  render(<EditorHostProvider host={host}><TooltipProvider>
+    <BranchHeader channel={server.channel} connected canEdit revision={10} versions={[]} projectId="demo" />
+  </TooltipProvider></EditorHostProvider>)
+  const menu = await openMenu(/Branch: Main/)
+  expect(await within(menu).findByText('My branches')).toBeVisible()
+  const rows = within(menu).getAllByTestId('branch-row')
+  expect(rows).toHaveLength(14)
+  expect(rows[0]).toHaveTextContent('West hall condensate')
+  expect(rows[0]).toHaveTextContent('Your assistant')
+  expect(rows[0]).toHaveTextContent('Pending merge')
+  expect(rows[1]).toHaveTextContent('East hall condensate')
+  expect(rows[2]).toHaveTextContent('Sam')
+  expect(rows[3]).toHaveTextContent('Casey')
+  expect(rows[12]).toHaveTextContent('Layout 9')
+  expect(rows[13]).toHaveTextContent('Closed')
+  expect(menu).not.toHaveTextContent('agent:')
+})

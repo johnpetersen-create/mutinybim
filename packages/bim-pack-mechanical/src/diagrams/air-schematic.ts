@@ -26,7 +26,7 @@ import {
 } from "@permitzip/bim-kernel";
 import type { BimElement, DiagramBuildContext, DiagramEdge, DiagramGraph, DiagramGraphDef, DiagramGraphLayoutInput, DiagramGraphLayoutResult, DiagramHints, DiagramLayoutNode, DiagramLayoutRow, DiagramNode, DiagramPieceRef, DiagramPipeRole, ElementId, MepSystem, ModelState, OneLineItem, OneLineTextLine, RunGraphNode, RunSegment, UnitSystem, Vec2 } from "@permitzip/bim-kernel";
 import type { PackRefusal } from "@permitzip/bim-kernel/packs";
-import { airflowText, airPressureText } from "../connections/air-link-flow";
+import { airflowText, airPressureText, isReturnAirStream } from "../connections/air-link-flow";
 import { PA_PER_IN_WC, systemPressure, type SystemPressureReport } from "../routing/pressure";
 import { AIR_SCHEMATIC_KIND } from "../ui";
 import { EDGE_LABEL_CHAR_MM, EDGE_LABEL_LINE_MM, edgeLabelTopY } from "./edge-labels";
@@ -79,13 +79,18 @@ function systemComponents(elements: Elements, system: MepSystem, units: UnitSyst
     for (const n of w.nodes) seen.add(n);
     walks.push(w);
   }
-  // Put the primary (higher-load or larger) leg first so intake comes before atmospheric discharge.
-  walks.sort((a, b) => (b.load.get(b.root) ?? 0) - (a.load.get(a.root) ?? 0) || b.nodes.length - a.nodes.length || cmp(a.root, b.root));
+  // A long discharge with a rated terminal can tie or exceed the intake's load.
+  // Process intake first so it supplies the fan summary and any missing discharge load.
+  walks.sort((a, b) =>
+    Number(isExhaustDischarge(system, a)) - Number(isExhaustDischarge(system, b))
+    || (b.load.get(b.root) ?? 0) - (a.load.get(a.root) ?? 0)
+    || b.nodes.length - a.nodes.length || cmp(a.root, b.root));
   return walks;
 }
 
 interface Walk {
   readonly root: RunGraphNode;
+  readonly flowDirection: DiagramEdge["flowDirection"];
   readonly children: ReadonlyMap<RunGraphNode, readonly RunGraphNode[]>;
   readonly load: ReadonlyMap<RunGraphNode, number>;
   readonly nodes: readonly RunGraphNode[];
@@ -134,7 +139,7 @@ function walk(elements: Elements, start: RunGraphNode, units: UnitSystem): Walk 
     for (const c of children.get(n) ?? []) sum += load.get(c) ?? 0;
     load.set(n, sum);
   }
-  return { root, children, load, nodes, units };
+  return { root, children, load, nodes, units, flowDirection: directionAtRoot(elements, root) };
 }
 
 /** A node is a station (drawn on its own) when it is the root, a part, or where the duct splits or ends. */
@@ -175,11 +180,26 @@ function isDamperPart(elements: Elements, el: BimElement | undefined): boolean {
   return typeof kind === "string" && kind.length > 0;
 }
 
-function isDischargeConnector(node: RunGraphNode): boolean {
-  const hash = node.indexOf("#");
-  if (hash < 0) return false;
-  const conn = node.slice(hash + 1).toLowerCase();
-  return conn.includes("discharge") || conn.includes("exhaust_out") || conn.includes("outlet");
+/** A network source roots the walk even when it draws air in. Keep direction per leg:
+ * opposite ports of the same fan can serve the same stream. */
+function directionAtRoot(elements: Elements, node: RunGraphNode): DiagramEdge["flowDirection"] {
+  const part = elementOf(elements, node);
+  const type = part?.kind === "part" ? elements[part.typeId] : undefined;
+  if (type?.kind !== "part_type") return undefined;
+  const connectorId = node.slice(node.indexOf("#") + 1);
+  const port = type.definition.connectors.find(c => c.id === connectorId);
+  if (port?.domain !== "duct") return undefined;
+  if (port.flowDirection === "in") return "toward_parent";
+  if (port.flowDirection === "out") return "away_from_parent";
+  // Backward compatibility for equipment authored without explicit directions.
+  const name = port.id.toLowerCase();
+  if (port.systemKind === "exhaust_air" && (name === "out" || name.includes("discharge") || name.includes("exhaust_out") || name.includes("outlet"))) return "away_from_parent";
+  if (port.systemKind === "outside_air" && /^(oa|oa_in|outdoor_air|outside_air|intake|inlet|in)$/.test(name)) return "toward_parent";
+  return undefined;
+}
+
+function isExhaustDischarge(system: MepSystem, walk: Walk): boolean {
+  return system.systemKind === "exhaust_air" && walk.flowDirection === "away_from_parent";
 }
 
 function stationNode(
@@ -259,7 +279,12 @@ function edgeFor(elements: Elements, w: Walk, ids: readonly ElementId[], segment
   // The run into a cap or an open end carries no air: it prints its size alone, never "0 CFM".
   const endKind = (w.children.get(end)?.length ?? 0) === 0 ? deadEndKind(elements, end) : null;
   const dead = endKind === "cap" || (carried <= 0 && endKind === "open_end");
-  return { linkId: null, device: "duct", label: size, elementIds: ids, ...(selects ? { selects } : {}), ...(dead ? {} : { load: airflowText(carried, w.units) }) };
+  return {
+    linkId: null, device: "duct", label: size, elementIds: ids,
+    ...(w.flowDirection ? { flowDirection: w.flowDirection } : {}),
+    ...(selects ? { selects } : {}),
+    ...(dead ? {} : { load: airflowText(carried, w.units) }),
+  };
 }
 
 /**
@@ -421,9 +446,10 @@ export function airSchematicGraph(elements: Elements, hints: DiagramHints = {}, 
       for (const n of w.nodes) {
         const el = elementOf(elements, n);
         if (el) reads.add(el.id);
+        if (el?.kind === "part") reads.add(el.typeId);
       }
       const existing = unitId ? bySourceUnit.get(unitId) : undefined;
-      const isDischargeLeg = isDischargeConnector(w.root) && system.systemKind === "exhaust_air";
+      const isDischargeLeg = isExhaustDischarge(system, w);
       const fallbackCfm = isDischargeLeg && existing ? existing.primaryCfm : 0;
       const root = treeOf(elements, system, w, w.root, undefined, hidden, isDischargeLeg, fallbackCfm);
       const tag = isDischargeLeg ? "DISCH" : airServiceTag(system.systemKind);
@@ -641,14 +667,14 @@ function symbolWidth(n: DiagramNode): number {
   return n.kind === "discharge" ? HOOD_W : TERM_SIZE;
 }
 
-function isReturnFlow(n: DiagramNode): boolean {
-  if (n.kind === "discharge") return false;
-  return n.service === "return_air" || n.service === "exhaust_air" || n.service === "relief_air";
+function flowsTowardUnit(n: DiagramNode): boolean {
+  if (n.feed?.flowDirection) return n.feed.flowDirection === "toward_parent";
+  return n.kind !== "discharge" && isReturnAirStream(n.service);
 }
 
 function isDashedFlow(n: DiagramNode): boolean {
   if (n.kind === "discharge") return false;
-  return isReturnFlow(n) || n.service === "outside_air";
+  return flowsTowardUnit(n) || n.service === "outside_air";
 }
 
 function portLabelOf(c: DiagramNode): string {
@@ -934,7 +960,7 @@ function drawBands(bands: readonly Band[], spacing: Spacing, pressure: AirPressu
     const to = pt(toX, from.y);
     const dashed = isDashedFlow(n);
     const isCrit = edgeOnCriticalPath(n);
-    const dir: 1 | -1 = isReturnFlow(n) ? -1 : 1;
+    const dir: 1 | -1 = flowsTowardUnit(n) ? -1 : 1;
     items.push({
       shape: "line",
       points: [from, to],

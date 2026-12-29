@@ -8,7 +8,7 @@
 import { buildSheetSceneFor, executeCommand, sceneToSvg, sheetProof, type ModelState } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "../src";
 import { createShowcaseDemoModel } from "../src/seed";
-import { DUCT_BLANKS_SHEET } from "../src/seed/showcase-duct-blanks";
+import { DUCT_BLANKS_SHEET, ROUND_BLANKS_SHEET } from "../src/seed/showcase-duct-blanks";
 
 describe("Showcase M-407 duct cut list", () => {
   installFirstPartyAddOns();
@@ -19,6 +19,18 @@ describe("Showcase M-407 duct cut list", () => {
     const text = textOf(model);
     for (const words of ["DUCT CUT LIST / Supply SA-7", "24 ga G90", "Seam: Pittsburgh", "SA7-S1", "SA7-T1-A", "Transition, top and bottom", "NO BLANK", "isn't laid out yet. Cut it in the shop.", "no bend deduction", "not machine code"]) expect(text).toContain(words);
     expect(sheetProof(model, DUCT_BLANKS_SHEET, { projectName: "Showcase" }).findings).toEqual([]);
+  });
+
+  it.each([
+    ["imperial", '47.2441"', '11.8386"'],
+    ["metric", "1 200 mm", "300.7 mm"],
+  ] as const)("prints the rolled joint limits and neutral diameter in %s units", (unitSystem, width, diameter) => {
+    const live = { ...model, settings: { ...model.settings, unitSystem } };
+    const scene = buildSheetSceneFor(live, ROUND_BLANKS_SHEET, { projectName: "Showcase" });
+    const words = sceneToSvg(scene).replace(/<[^>]+>/g, " ").replace(/&quot;/g, '"').replace(/[\s\u00a0]+/g, " ");
+    for (const text of ["RS-R1", "RS-R2", "Round joint", "Separate sleeve", "inside diameter", width + " maximum blank width", "longitudinal seam", "Neutral diameter " + diameter])
+      expect(words).toContain(text);
+    expect(sheetProof(live, ROUND_BLANKS_SHEET, { projectName: "Showcase" }).findings).toEqual([]);
   });
 
   it("keeps the supplied stock thickness in the model units", () => {

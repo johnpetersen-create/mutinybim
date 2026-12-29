@@ -8,7 +8,7 @@
  * print and undo restores it exactly.
  */
 import { buildSheetSceneFor, planCommit, renderFieldBlock, sceneToSvg, sheetFieldBlocks, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
-import { DEFAULT_LINT_CONFIG, LintEngine, clearanceReadings } from "@permitzip/bim-lint";
+import { DEFAULT_LINT_CONFIG, LintEngine, clearanceEvidence, clearanceReadings } from "@permitzip/bim-lint";
 import { createShowcaseDemoModel } from "../src/seed";
 import {
   ROUND_CLEARANCE_BEAM, ROUND_CLEARANCE_BESIDE_SUPPLY, ROUND_CLEARANCE_BLOCKS, ROUND_CLEARANCE_DUCTS, ROUND_CLEARANCE_SHEET,
@@ -72,6 +72,18 @@ describe("Showcase G-465: round sections near the clearance", () => {
     expect(ra2).toMatch(/May be too close to G-465 supply .*: 0\.86\d?" to 1\.07\d?" \(clearance 0'-1"; round sections measured as 12-sided\)/);
     const svg = print(model);
     for (const words of ["RA-1 UNDER BEAM B-1", "RA-2 BESIDE THE SUPPLY DUCT", "SHOWCASE: ROUND SECTIONS NEAR THE CLEARANCE", "May be too close to beam B-1"]) expect(svg).toContain(words);
+  });
+
+  it("prints why each reading is reported: how each body was measured, the least gap and the clearance (#2316 clearanceEvidence)", () => {
+    const beam = clearanceEvidence(model.elements, ROUND_CLEARANCE_DUCTS.underBeam, ROUND_CLEARANCE_BEAM);
+    expect(beam).toMatchObject({ status: "measured", clearanceMm: 50.8, first: { read: "sampled", role: "service" }, second: { read: "exact", role: "structure", name: "beam B-1" } });
+    expect(beam.leastMm).toBeCloseTo(ROUND_CLEARANCE_UNDER_BEAM.realGapMm, 2);
+    const supply = clearanceEvidence(model.elements, ROUND_CLEARANCE_DUCTS.besideSupply, ROUND_CLEARANCE_SUPPLY);
+    expect(supply).toMatchObject({ status: "measured", clearanceMm: 25.4, first: { read: "sampled" }, second: { read: "exact" } });
+    expect(supply.leastMm).toBeCloseTo(ROUND_CLEARANCE_BESIDE_SUPPLY.realGapMm, 2);
+    expect(blockText(model, ROUND_CLEARANCE_BLOCKS.underBeam)).toMatch(/Reported: the least gap, 1\.77\d?", is inside the clearance, 0'-2", though the corners measure 2\.04\d?"\. .* on 12 corners \(its curve up to 0\.\d+" outside them\); beam B-1 exact\./);
+    expect(blockText(model, ROUND_CLEARANCE_BLOCKS.besideSupply)).toMatch(/Reported: the least gap, 0\.86\d?", is inside the clearance, 0'-1", though the corners measure 1\.07\d?"\./);
+    expect(print(model)).toContain("Reported: the least gap");
   });
 
   it("draws from the model each time: an edit changes the print and undo restores it exactly", () => {

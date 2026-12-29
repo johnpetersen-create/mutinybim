@@ -1,10 +1,10 @@
-import { RECESS_MIN_WALL_MM, wallCutsOf, faceHoldsUp, forEachRingEdge, inspectPlanRings, planHostHoles, pointInOutline, portInfo, surfaceFaceRow, type PortRef, lineLikeOf, linkedCopyLine, wallRecessOf, pipeRow, tradeSizeEnvelope, wallBodyProfile, wallSpan, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, openingWrapOf, partFootprint, partToWorld, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, SEATED_TOLERANCE_MM, type BimElement, type ModelState, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
-import { facetDepthMm, growAabb, leastGapMm, pointsInBand, sharedCentre, type Aabb, type Convex, type ConvexCorners, type P3, type PairMeasure } from "../../geometry/convex";
+import { RECESS_MIN_WALL_MM, wallCutsOf, faceHoldsUp, forEachRingEdge, inspectPlanRings, planHostHoles, pointInOutline, portInfo, surfaceFaceRow, type PortRef, lineLikeOf, linkedCopyLine, wallRecessOf, pipeRow, tradeSizeEnvelope, wallBodyProfile, wallSpan, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, openingWrapOf, partFootprint, partIsSlab, partToWorld, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, SEATED_TOLERANCE_MM, type BimElement, type ModelState, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
+import { facetDepthMm, growAabb, pointsInBand, sharedCentre, type Aabb, type Convex, type ConvexCorners, type P3, type PairMeasure } from "../../geometry/convex";
 import { linkedFaceCrossing } from "../../geometry/linked-faces";
 import { footprintArea, sharedFootprintArea, type Footprint } from "../../geometry/footprint-overlap";
-import { measureSlabPair, slabOpeningPieces, standsInOpening } from "../../geometry/slab-overlap";
+import { slabOpeningPieces, standsInOpening } from "../../geometry/slab-overlap";
 import { middleBase, voidBase, voidBox } from "../../geometry/wall-cuts";
-import { boxGap, depthText, enoughDepthMm, measureBodyPair, moveOutText } from "../../measure-bodies";
+import { boxGap, depthText, enoughDepthMm, leastNeighborGapMm, measureNeighborPair, moveOutText } from "../../measure-bodies";
 import { nearPlumb, type BodyRecord } from "../../index-state";
 import { clashSize, boreEntries, convexHull2, isHollowBody, isHollowPart, measuredFinding, measuredOnOutline, partMaterialPieces, levelElevation, roofOpeningPieces, wallHeightsAt } from "../../shapes";
 import { storedDuct } from "../../stored-mechanical";
@@ -226,20 +226,7 @@ function systemOf(el: BimElement | undefined): string | null {
 }
 
 function measureNeighbor(ctx: RuleContext, body: BodyRecord, other: BodyRecord, far: number): PairMeasure {
-  const enough = enoughDepthMm(ctx.config.tolerance_in);
-  const element = other.elementId !== null ? ctx.model.elements[other.elementId] : undefined;
-  if (element?.kind === "slab" && other.pieces().length > 1) {
-    return measureSlabPair(body.pieces(), other.pieces(), element, other.box, far, enough);
-  }
-  return measureBodyPair(ctx.model, body, other, far, enough);
-}
-
-/** The least the real gap of a measured pair can be (`leastGapMm`), read on the slab's own terms when it has cutouts. */
-function leastNeighborGap(ctx: RuleContext, body: BodyRecord, other: BodyRecord, gapMm: number, clearanceMm: number, slack: number): number {
-  const element = other.elementId !== null ? ctx.model.elements[other.elementId] : undefined;
-  const slab = element?.kind === "slab" && other.pieces().length > 1 ? element : undefined;
-  return leastGapMm(body.pieces(), other.pieces(), gapMm, clearanceMm, slack,
-    slab ? (a, b, far) => measureSlabPair(a, b, slab, other.box, far, 0) : undefined);
+  return measureNeighborPair(ctx.model, body, other, far, enoughDepthMm(ctx.config.tolerance_in));
 }
 
 /** Whether a body stands in an opening of the slab or roof it is near, whatever clearance the opening leaves it. */
@@ -726,7 +713,9 @@ function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
     }
     const surface = isSurfaceKind(other, ctx);
     const obstacle = other.elementId ? ctx.model.elements[other.elementId] : undefined;
-    if (el.kind === "part" && obstacle?.kind === "slab" && !isHollowPart(ctx.model.elements, el)) continue;
+    // A solid part meets a slab by design (a finish, a layer, a fixing on or in it), whether the slab is native or
+    // brought in from IFC as a part of its exact shape. A hollow part still clashes with it.
+    if (el.kind === "part" && obstacle && (obstacle.kind === "slab" || partIsSlab(ctx.model.elements, obstacle)) && !isHollowPart(ctx.model.elements, el)) continue;
     const plumb = body.plumb || (surface && obstacle?.kind === "slab" && turnsThroughSlab(ctx, el, other));
     const floor = surface && plumb && other.elementId ? ctx.model.elements[other.elementId] : undefined;
     // The native penetration rule can only pick up a native slab. A linked
@@ -758,7 +747,7 @@ function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
       : undefined;
     let leastMm: number | undefined;
     if (!linkedFace && measure.kind === "gap" && measure.gapMm >= clearanceMm) {
-      leastMm = checkDeck ? leastNeighborGap(ctx, other, body, measure.gapMm, clearanceMm, facetMm) : leastNeighborGap(ctx, body, other, measure.gapMm, clearanceMm, facetMm);
+      leastMm = checkDeck ? leastNeighborGapMm(ctx.model, other, body, measure.gapMm, clearanceMm, facetMm) : leastNeighborGapMm(ctx.model, body, other, measure.gapMm, clearanceMm, facetMm);
       if (leastMm >= clearanceMm) continue;
     }
     // Keep what stands on the roof, and a flashing in the thickness, clear. An offset leg can still cross a sloped roof on its own.
@@ -1251,7 +1240,7 @@ export const coordinationRules: readonly RuleDef[] = [
   },
   {
     id: "clash-hard",
-    version: 12,
+    version: 13,
     pack: "coordination",
     pairsOnly: true,
     severity: "error",
@@ -1271,7 +1260,7 @@ export const coordinationRules: readonly RuleDef[] = [
     // overlap with those may be with a hole. It is a place to look, with an id of its own: accepted here, the same
     // pair still comes up under clash-hard once its real shape is measured.
     id: CLASH_OUTLINE,
-    version: 3,
+    version: 4,
     pack: "coordination",
     hardClash: true,
     softens: "clash-hard",
@@ -1335,7 +1324,7 @@ export const coordinationRules: readonly RuleDef[] = [
   },
   {
     id: "clash-soft",
-    version: 12,
+    version: 13,
     pack: "coordination",
     pairsOnly: true,
     severity: "warning",

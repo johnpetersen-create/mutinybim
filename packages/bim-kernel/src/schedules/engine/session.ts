@@ -120,6 +120,7 @@ interface ColumnPlan {
   readonly sharedBy?: (el: BimElement, elements: Elements) => string | null;
 }
 
+const EMPTY_READS: readonly string[] = [];
 const EMPTY_CHILDREN: ReadonlyMap<ColumnId, RowSet> = new Map();
 const EMPTY_VARYING: ReadonlySet<ColumnId> = new Set();
 
@@ -1022,7 +1023,12 @@ class Session implements ScheduleSession {
       if (!wanted.includes(String(level ?? "").trim().toLowerCase())) return false;
     }
     for (const filter of this.filters) {
-      if (!filter.passes(filter.reader.read(row.el, this.elements, reads))) return false;
+      if (!filter.passes(filter.reader.read(row.el, this.elements, reads))) {
+        // A kind-wide edit can admit this candidate even when the field read no individual IDs.
+        // Retain just the key for apply(). readRow replaces this with any tracked reads.
+        if (filter.reader.deps?.elementKinds?.length) this.excludedReads.set(row.el.id, EMPTY_READS);
+        return false;
+      }
     }
     return true;
   }
@@ -1485,7 +1491,11 @@ class Session implements ScheduleSession {
       this.inPhase = phaseMembership(change.model, after);
       for (const key of this.rowsByKey.keys()) recheck.add(key);
     }
-    if (phaseChanged || this.definition.source.kind === "related") for (const el of this.sourceElements()) recheck.add(el.id);
+    // A filter with a kind-wide dependency can admit an excluded candidate on
+    // the first related record. At that point there was no individual id to track.
+    if (phaseChanged || (all && this.filters.length > 0) || this.definition.source.kind === "related") {
+      for (const el of this.sourceElements()) recheck.add(el.id);
+    }
 
     const prevOrderKeys = this.definition.itemize ? null : this.out.map((r) => r.key);
     const itemize = this.definition.itemize;

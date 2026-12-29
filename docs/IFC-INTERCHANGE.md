@@ -8,7 +8,7 @@ The bounded export refuses project names, project numbers, combined building nam
 
 ## Services on a surveyed site
 
-For a small coordination file the IFC4 profile also accepts straight round or rectangular supply ducts, heating water supply pipes and storm pipes, with two-port elbows. Each joint must point back to its mate on the same storey and system. Each system must have exactly its authored members. The straight pieces are swept solids and the elbows are open tessellated surfaces. Insulation, branches, flex, equipment and other services remain outside this profile.
+For a small coordination file the IFC4 profile also accepts straight round or rectangular supply ducts, heating water supply pipes and storm pipes, with two-port elbows. Each joint must point back to its mate on the same storey and system. Each system must have exactly its authored members. The straight pieces are swept solids and the elbows are open tessellated surfaces. Insulation, branches, flex and other services remain outside this profile.
 
 A named metre CRS may include horizontal and vertical datums and a grid scale of 1. IFC4 applies one scale to all three axes. The project grid factor acts horizontally, so any other factor is refused before writing a file to preserve elevations. Scripts request this profile with `documents.exportModel(ctx, { format: "ifc", schema: "IFC4" })`. The writer emits one closed prism for each terrain triangle. Use the example from Showcase G-938 in a separate blank model. The full Showcase contains unsupported products.
 
@@ -21,6 +21,15 @@ python packages/bim-ifc-witness/interchange/review_services_site_ifc.py services
 
 The optional IfcOpenShell check compares the six joints, 18 ports, service bodies, survey frame and two terrain prisms to the example inputs. It also removes a joint and expects verification to fail. The two schemas differ in their coordinate-list layout and the default writer retains its original site transform.
 
+## Equipment on a supply duct
+
+The profile also writes air terminals and mechanical equipment joined to supply ducts. Each one is written with its own type, its duct ports nested in it, a port joint at each duct end, and membership in the duct's system. The type needs one plain box body and fixed supply air duct openings, with no parameters, positions, clearances, sections, performance curves or operating schedule. Custom materials, schematics, datum frames and interactive behaviors are outside the profile. The placed part must stand on its storey without mounting, hosts, values or served links. A joint between two parts, an unused type, or any other connector stops the export with the reason. Showcase G-943 describes the example.
+
+```sh
+node packages/bim-cli/bin/mutiny.mjs new equipment.model.json --example ifc-interchange-equipment
+node packages/bim-cli/bin/mutiny.mjs export ifc equipment.model.json --schema IFC4 --out equipment.ifc
+```
+
 ## Text and remote models
 
 The bounded IFC4 profile rejects unpaired UTF-16 surrogates in STEP attributes. Both exporters write supplementary characters as STEP `X4` escapes so independent readers can recover the original text.
@@ -31,16 +40,33 @@ A [remote export](../packages/bim-cli/README.md#remote-models) uses the same loc
 
 `mutiny export ifc <model> --base <original.ifc> --out <new.ifc>` starts from the IFC file the model was imported from instead of writing a new one. Objects nobody touched keep their bytes. An object that was moved gets a new placement and nothing else. With no change at all the output is the original file, byte for byte.
 
-It imports the original again and compares the imported records with the model. A change to them other than a move stops the export, names the objects and writes no file: a new size, recess, phase, group, construction stage, type, value or level, a new or copied object, a new or removed connection, or a record of the model's own that an ordinary export would write and the file doesn't have, such as grid lines or a true north. It can't tell whether you added that before or after the import. **Most wall moves stop too**, because moving a wall also stretches the walls, slabs and ceilings joined to it. Beams, columns, pipes and ducts can't be moved yet, equipment joined to pipes or ducts stops because they are carried along, and so does a model with two imported IFC files in it. Doors, windows, furniture and equipment that isn't joined to anything are what it suits today.
+It imports the original again and compares the imported records with the model. A change to them other than a move stops the export, names the objects and writes no file: a new size, recess, phase, group, construction stage, type, value or level, a new or copied object, a new or removed connection, or a record of the model's own that an ordinary export would write and the file doesn't have, such as grid lines or a true north. Without [the import's record](#with-the-imports-record), it can't tell whether you added that before or after the import. **Most wall moves stop too**, because moving a wall also stretches the walls, slabs and ceilings joined to it. Beams, columns, pipes and ducts can't be moved yet, equipment joined to pipes or ducts stops because they are carried along, and so does a model with two imported IFC files in it. Doors, windows, furniture and equipment that isn't joined to anything are what it suits today.
 
 - Moving an object requires one project length unit with a known, positive conversion to millimetres. For example, a yard defined as three feet moves the object 914.4 mm per file unit. If nothing moved, the exporter can return the original bytes without converting distances.
 - A door slides with its own hole. A moved wall takes its doors, windows and holes along, and equipment takes its ports. Anything else placed relative to a moved object stays where it was, and the report names it.
 - An object, level, type, property set or material of the file that isn't in the model stays in the file, with a warning that names it. The import didn't bring it in, or it was deleted since; the model doesn't show which.
-- A level, material or layer set the model had before the import, and that the import used, keeps what it is in the model, and the file keeps its own. The report names those that differ and says how. So such a level can be renamed after the import. These still stop, with `--keep-original` too: raising or lowering it when the objects on it show it, as walls do, two levels that swapped names, a new name the file uses for another storey, renaming a level when another level of the model within 50 mm of the storey comes before it (the import would take that one), and renaming a level the import made. The error names the level when objects with property sets no longer read back because of it.
+- A level, material or layer set the model had before the import, and that the import used, keeps what it is in the model, and the file keeps its own. The report names those that differ and says how, and those it couldn't compare with the file, such as one that only a column's material text names. So such a level can be renamed after the import. These still stop, with `--keep-original` too: raising or lowering it when the objects on it show it, as walls do, two levels that swapped names, a new name the file uses for another storey, renaming a level when another level of the model within 50 mm of the storey comes before it (the import would take that one), and renaming a level the import made. The error names the level when objects with property sets no longer read back because of it.
 - Locks don't stop the export. The report says they aren't in the file.
 - A model whose active phase or group wasn't the default when the file was imported stops, because every object got that phase or group. `--keep-original` doesn't change that.
 - If the link was moved or turned before the import, give its place with `--base-placement x,y,z,degrees` (metres, then degrees). When every object is off by one shift, the error suggests the numbers. **Use them only if the link was moved in the app.** An original whose storey was shifted sideways with everything on it looks the same, and is accepted with those numbers. The report names the place that was used. A model where you moved every object by one shift looks the same, so it stops too.
 - `--schema`, `--name` and `--time` aren't allowed with `--base`: the original decides them. Its header and owner history stay as they are.
+
+### With the import's record
+
+An import now leaves [a record of itself](#what-an-import-remembers) in the model. With it the export guesses less. Compared with a model without one, more goes through only where the record shows that a thing wasn't touched, or that a difference was there before the import:
+
+- **The file has to be the one that was imported**, by its SHA-384. Another one always stops the export, with `--keep-original` too, and the error gives both digests. **A file that another program opened and saved again is a different file, even if nothing in it was changed.** Give the file that was imported, or export without `--base`.
+- **The link's place comes from the record.** `--base-placement` isn't needed, and another place than the recorded one is refused. Moving every object by one shift isn't mistaken for a moved link.
+- **The file is imported again beside the levels, materials and layer sets as they were then, with the same choices for its pipes.** So a new name for a level the model had, two levels that swapped names, a level or material added since, and pipes whose product or size was chosen don't stop it.
+- **The phase and group that were active then aren't an edit.** Another one given since is.
+- **Grid lines, phases, groups and a true north from before the import are left out of the file, and the report names them.** One added or changed since stops the export. Of the site, only the true north and shared coordinates are compared; the report says so.
+- **A type, material or layer set nobody edited goes through**, even when this version reads it differently, and the report names it. **An edited one needs `--keep-original`, and the report then says it was edited in the model and isn't in the new file.** The same goes for a material or layer set the model had before, if the import used it or an imported object or layer set uses it now. One the import used that was deleted since stops the export. One made after the import that imported objects use, such as through a column's material text, needs `--keep-original` too.
+- An object without property sets follows the rules below for one with a mark.
+- **A level of the model's own that was raised, lowered or deleted since, with imported objects on it, always stops the export**, because the file has them at the old height. Any other change to such a level is named in the report. A level the import made can't be renamed or raised, as without a record.
+
+The record is never trusted over the model and the file. If they don't bear it out, if it left out the levels or doesn't know where a storey went, if the model has two records of the import, or if two levels have one name, the export works as without a record, and the report or the error says why. The digest is still checked, and no other place for the link is taken than a recorded one. If the model or the file contradicts the record, or its records have the link at different places, the link's place has to be given with `--base-placement`, and the export stops until it is, unless the link sat at 0,0,0,0 by all of them. If a rounded value matches several recorded places, give one exactly. The export uses the recorded coordinates. In the other cases it is still taken from the record. When only the fingerprints were too big to keep, as in a large model, the rest still counts, and a type or material that differs can't be told from an edit. **A damaged record counts as none, its digest too**, and the report says it was damaged.
+
+### When the importer has changed
 
 MutinyBIM's importer changes often, so a model imported a while ago can read differently from its own file now:
 
@@ -50,13 +76,34 @@ MutinyBIM's importer changes often, so a model imported a while ago can read dif
 - **Materials, layer sets, types and shared property sets carry no mark.** When one differs, or the objects use one that the file no longer leads to, the export stops and names it. It also stops for an untouched object the file gives another value for (such as a door's swing), has up to 0.1 mm from where it was imported, or that this version no longer reads. An object without property sets that is up to 0.1 mm from its place in the file stops the export too: older versions rounded places differently, and that can't be told from a small move. Add `--keep-original` to keep the original file's version of all of these. The report names them again. **An edit you made to one of them is then not in the new file.** The option lets no other change through.
 - An object with no property sets has no mark, so any difference in it stops the export. Then import the original again into a new model, or export without `--base`.
 
-What it can't tell you:
+### What it can't tell you
 
-- **Linked objects**, the ones the import left in the file, are taken from the original as they are. If they were edited in that file since the import, or an older version converted one and it was deleted from the model, nothing in the model shows it. The command prints the original's SHA-384 so you can check which file it was.
-- The file is read again with the model's add-ons as they are now. A change to those since the import can't be seen, and the report names them.
+- **Linked objects**, the ones the import left in the file, are taken from the original as they are. If they were edited in that file since the import, or an older version converted one and it was deleted from the model, nothing in the model shows it. With the import's record the file is known to be the one that was imported, so only a deleted object can go unseen. The command prints the original's SHA-384 so you can check which file it was.
+- The file is read again with the model's add-ons as they are now. A change to those since the import can't be seen, and the report names them, unless the import's record shows they are the same.
 - Changes to the project's settings aren't checked or carried over. Records an ordinary IFC export doesn't write, such as views, are counted in the report. So are construction stages of the model's own: only an export that asks for the work schedule (`include4d`) writes those, and it can't be combined with `--base`. Room boundaries and wall connections in the file still describe a moved object where it was.
 
-Known limits: the export can stop although nothing would be lost, when the model has a phase or a material of its own from before the import, or when a material, layer set or level was added since that has a name or height the file also uses. A model with pipes whose product or size was chosen at the import can stop, because the file is read again without those choices. With `--keep-original` it can go through, and the pipes stay as the file has them. If such a pipe was deleted from the model, it is still in the new file and the report doesn't name it. An object without property sets that an older version rounded, and that you then move further than 0.1 mm, can end up to 0.05 mm out in x and in y. When this version no longer reads an object, a group, phase or construction stage that was taken off it since the import doesn't show. An object the file places along an alignment can't be moved. An object with property sets that was moved before its level was renamed stops too; give the level its old name for the export. So does a level renamed in an older version, which left the marks as they were, and one renamed since when a wall with openings on it was imported before marks held the extra cut around those.
+Known limits without the import's record: the export can stop although nothing would be lost, when the model has a phase or a material of its own from before the import, or when a material, layer set or level was added since that has a name or height the file also uses. A model with pipes whose product or size was chosen at the import can stop, because the file is read again without those choices. With `--keep-original` it can go through, and the pipes stay as the file has them. If such a pipe was deleted from the model, it is still in the new file and the report doesn't name it. An object with property sets that was moved before its level was renamed stops too; give the level its old name for the export. When this version no longer reads an object, a group, phase or construction stage that was taken off it since the import doesn't show.
+
+Known limits with and without it: an object without property sets that an older version rounded, and that you then move further than 0.1 mm, can end up to 0.05 mm out in x and in y. An object the file places along an alignment can't be moved. A level renamed in an older version, which left the marks as they were, can stop the export. So can one renamed since, when a wall with openings on it was imported before marks held the extra cut around those.
+
+## What an import remembers
+
+When an IFC import has landed on its branch, the server adds one more record to it, of kind `ifc_import`. It holds what the import knew when it ran:
+
+- the file: its SHA-384, taken from the very bytes that were read, and its schema
+- where the link sat, and which level each storey went on, or that it isn't known
+- the active phase and group, fingerprints of the phases, groups and grid lines the model had, its true north, add-ons and connector tolerance
+- the choices a person made for its pipes: slopes, sizes, and products for materials the model didn't know
+- copies of the levels the model had, and of its materials and layer sets that the import used, with the materials those layer sets are made of, or whose name it wanted
+- fingerprints of what the import made that carries no mark of its own, and what the model refused
+
+Read it in a script with [`ifc.imports`](reference/script-kit/ifc.md). It is a note about the import, not part of the building: no export writes it, and it isn't drawn, scheduled or counted among the elements that changed between two saved versions. The [export onto the original file](#with-the-imports-record) goes by it.
+
+- In a merge it comes with a discipline the import brought in: architecture if it is among them, else the first by name. Leads limited to certain levels never cover the record, so it needs the discipline's general lead, or else the project lead, even when a limited lead covers everything else. It can also need an approval the rest of a merge doesn't, when Main got that discipline's things after the import. A model without one works as before, and so does one whose record is damaged.
+- It is the last change of the import, and the history calls it "IFC import record". The editor's Undo covers only your own changes, so it reaches neither the import nor the record.
+- It can be deleted once no object, level, type or property set of that import is left in the model. Materials and layer sets don't hold it.
+- A whole record is at most 512 KB, as it is stored. Above that it leaves out the copies first, then other lists, as few as it can, and names them in `leftOut`. If that isn't enough, the import leaves no record and the server's log says so. The choices go last. A list of choices that is neither in the record nor in `leftOut` means none were made.
+- An older version of MutinyBIM keeps the record as it is. An ordinary IFC export there counts it among the records it didn't write, and it can be deleted there at any time.
 
 ## Try it on synthetic data
 

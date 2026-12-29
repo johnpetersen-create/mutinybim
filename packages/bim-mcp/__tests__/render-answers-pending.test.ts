@@ -124,21 +124,65 @@ describe("bim_run_script answers pending while it renders", () => {
     rmSync(exportsDir, { recursive: true, force: true });
   });
 
-  async function connect() {
+  async function connect(overrides: Partial<BimToolHost> = {}) {
     const base = createLocalHost({ server: models, repoRoot: REPO_ROOT, runner, exportsDir });
-    const host: BimToolHost = { ...base, applyAnswerMs: ANSWER_MS };
+    const host: BimToolHost = { ...base, applyAnswerMs: ANSWER_MS, ...overrides };
     const server = createBimToolServer({ schemas: LOCAL_SCHEMAS, host });
     const [a, b] = InMemoryTransport.createLinkedPair();
     const connected = new Client({ name: "render-pending-test", version: "1.0.0" });
     client = connected;
     await Promise.all([server.connect(b), connected.connect(a)]);
     const progress: Progress[] = [];
-    const call = async (args: Body): Promise<Body> => {
-      const read = await connected.callTool({ name: "bim_run_script", arguments: args }, undefined, { onprogress: (p) => progress.push(p) });
+    const call = async (args: Body, name = "bim_run_script"): Promise<Body> => {
+      const read = await connected.callTool({ name, arguments: args }, undefined, { onprogress: (p) => progress.push(p) });
       return JSON.parse((read.content as { text: string }[])[0]!.text) as Body;
     };
-    return { call, progress };
+    return { call, progress, check: (args: Body) => call(args, "bim_check_output"), close: () => connected.close() };
   }
+
+  it("joins an in-flight render across sessions of one grant and rechecks access before returning its receipt", async () => {
+    const kept = createLocalHost({ server: models, repoRoot: REPO_ROOT, runner, exportsDir });
+    const ledger = createApplyLedger({ answerMs: ANSWER_MS });
+    const renders = createApplyLedger({ tool: "bim_run_script", answerMs: ANSWER_MS });
+    const finish = Promise.withResolvers<void>();
+    const write = jest.fn(async () => {
+      reportLongCallProgress({ done: 0.5, message: "Rendering Pavilion" });
+      await finish.promise;
+      return [];
+    });
+    let allowed = true;
+    const session = (scopeId: string) => connect({
+      previews: kept.previews!, exportFiles: write, canReadApplyResult: async () => allowed,
+      applyResume: { scopeId, ledger, renders },
+    });
+    const first = await session("grant");
+    const target = { model_id: "render-demo", branch: "main" };
+    const checked = await first.check({ ...target, script: { source: RENDER, reads: {} } });
+    expect(checked.script_id).toEqual(expect.any(String));
+    const args = { ...target, script: { id: checked.script_id } };
+    const pending = await first.call(args);
+    expect(pending).toMatchObject({ status: "pending", progress_percent: 50 });
+    await first.close();
+    const other = await session("another");
+    const distinct = await other.call(args);
+    expect(distinct.status).toBe("pending");
+    expect(distinct.run_id).not.toBe(pending.run_id);
+    await other.close();
+    const again = await session("grant");
+    try {
+      expect(await again.call(args)).toMatchObject({ status: "pending", run_id: pending.run_id, progress_percent: 50 });
+      expect(write).toHaveBeenCalledTimes(2);
+      finish.resolve();
+      allowed = false;
+      expect(await again.call(args)).toMatchObject({ status: "refused" });
+      allowed = true;
+      expect(await again.call(args)).toMatchObject({ status: "reported", run_id: pending.run_id });
+      expect(write).toHaveBeenCalledTimes(2);
+    } finally {
+      finish.resolve();
+      kept.dispose();
+    }
+  }, 120_000);
 
   it("answers pending, then reads the run's file back by repeating the call, rendered once", async () => {
     const { call, progress } = await connect();

@@ -46,6 +46,8 @@ export interface SweptSolidCounts {
   readonly overhead: number;
   /** Solids whose shape could not be read, not checked. */
   readonly unread: number;
+  /** Their ids, for the person who has to redraw them. Absent when there are none. */
+  readonly unreadIds?: readonly string[];
   /** What the heights were measured from. A level is an assumption: no pavement or surface was found there. */
   readonly heightsFrom: readonly ("slab" | "surface" | "level")[];
 }
@@ -217,6 +219,8 @@ export function solidsUnderVehicle(
     readonly skip: (id: string) => boolean;
     /** Plan outlines already reported as conflicts (a building): what stands in one is not reported again. */
     readonly reported: readonly (readonly Vec2[])[];
+    /** Slabs with a damaged outline that the caller found no conflict with. */
+    readonly damaged: readonly Slab[];
     /** An index of the model's solids, when the caller has one. */
     readonly solidsNear?: ((box: Aabb) => Iterable<ModelSolid>) | undefined;
   },
@@ -262,7 +266,8 @@ export function solidsUnderVehicle(
 
   const hits: SweptSolidHit[] = [];
   const heightsFrom = new Set<Height["from"]>();
-  let flushOrBelow = 0, overhead = 0, unread = 0;
+  const unread = new Set<string>();
+  let flushOrBelow = 0, overhead = 0;
   for (const solid of near) {
     const el = model.elements[solid.id];
     if (!el || options.skip(solid.id) || !stands(el)) continue;
@@ -292,7 +297,7 @@ export function solidsUnderVehicle(
         }
       }
       if (found.hit) hits.push(found.hit);
-      else if (slab.damaged) unread++; // the rest of it could be in the way
+      else if (slab.damaged) unread.add(solid.id); // the rest of it could be in the way
       continue;
     }
 
@@ -301,7 +306,7 @@ export function solidsUnderVehicle(
       pieces = solid.pieces().map((piece) => ({ piece, hull: convexHull2D(piece.points) }));
     } catch {
       // A part whose geometry doesn't resolve. Say so: it can't count as clear.
-      unread++;
+      unread.add(solid.id);
       continue;
     }
     for (const b of bodies) {
@@ -317,5 +322,8 @@ export function solidsUnderVehicle(
     else if (found.over) overhead++;
     else if (found.low) flushOrBelow++;
   }
-  return { hits, counts: { raised: hits.length, flushOrBelow, overhead, unread, heightsFrom: [...heightsFrom].sort() } };
+  // Its lost corner could be anywhere, so it could be in the way wherever the route goes.
+  const hit = new Set(hits.map((h) => h.id));
+  for (const slab of options.damaged) if (stands(slab) && !hit.has(slab.id)) unread.add(slab.id);
+  return { hits, counts: { raised: hits.length, flushOrBelow, overhead, unread: unread.size, ...(unread.size ? { unreadIds: [...unread] } : {}), heightsFrom: [...heightsFrom].sort() } };
 }

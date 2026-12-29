@@ -22,7 +22,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Block hops | 1 |
 | Built-in part types | 151 |
 | Calculation sheets | 2 |
-| Calculations | 12 |
+| Calculations | 13 |
 | Catalog record types | 5 |
 | Commands | 2 |
 | Connection fields | 3 |
@@ -39,12 +39,12 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Form schedules | 11 |
 | Lamps | 1 |
 | Link-type catalogs | 1 |
-| Lint rules | 20 |
+| Lint rules | 21 |
 | Load sections | 1 |
 | Materials | 9 |
 | Measure rules | 1 |
 | Network adapters | 1 |
-| Pack reads | 26 |
+| Pack reads | 28 |
 | Parameter sets | 7 |
 | Position policies | 1 |
 | Preview calculations | 1 |
@@ -126,7 +126,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Calculations | 24 |
 | Catalog record types | 3 |
 | Chart coordinate spaces | 1 |
-| Chart data sources | 4 |
+| Chart data sources | 5 |
 | Clearance purposes | 1 |
 | Code provision sets | 1 |
 | Commands | 10 |
@@ -171,7 +171,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Tag style presets | 5 |
 | Things people use while walking | 1 |
 | Unit settings from a sequence of operation | 1 |
-| View graphics | 1 |
+| View graphics | 2 |
 | What follows what | 1 |
 
 ### Fire protection
@@ -185,7 +185,7 @@ Fire protection and its two disciplines, fire alarm and fire suppression, each w
 | Disciplines | 3 |
 | Form schedules | 1 |
 | Linked model categories in plans | 1 |
-| Pack reads | 2 |
+| Pack reads | 3 |
 | Service inline codes | 2 |
 | Services | 2 |
 
@@ -201,7 +201,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Assembly rating kinds | 3 |
 | Bodies by class | 6 |
 | Built-in part types | 3 |
-| Calculation sheets | 13 |
+| Calculation sheets | 18 |
 | Commands | 1 |
 | Derived-zone rules | 1 |
 | Element classes | 20 |
@@ -211,12 +211,12 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | IFC import rules | 3 |
 | IFC relationships | 3 |
 | Linked model categories in plans | 5 |
-| Lint rules | 27 |
+| Lint rules | 28 |
 | Material layer sets | 9 |
 | Materials | 43 |
 | Measure rules | 2 |
 | Pack reads | 1 |
-| Parameter sets | 2 |
+| Parameter sets | 3 |
 | Plan graphics by class | 4 |
 | Starter element types | 7 |
 | Surface faces | 1 |
@@ -235,19 +235,20 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | --- | --- |
 | Add-on library rows | 21 |
 | Block dependencies | 28 |
-| Bodies by class | 25 |
+| Bodies by class | 26 |
 | Built-in part types | 83 |
-| Calculation sheets | 31 |
-| Calculations | 49 |
+| Calculation sheets | 32 |
+| Calculations | 50 |
 | Catalog record types | 1 |
 | Commands | 6 |
 | Derived-zone rules | 1 |
 | Detailed part models | 83 |
-| Element classes | 51 |
+| Element classes | 52 |
 | Element completion on drawing | 1 |
 | Element kinds | 3 |
 | Field providers | 4 |
 | Field resolvers | 4 |
+| Graphics profiles | 1 |
 | IFC relationships | 1 |
 | Linked model categories in plans | 1 |
 | Linked model elements as reference geometry | 2 |
@@ -259,7 +260,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Parameter sets | 1 |
 | Parametric detail components | 17 |
 | Part behaviours | 1 |
-| Plan graphics by class | 32 |
+| Plan graphics by class | 33 |
 | Section parameters | 1 |
 | Services | 1 |
 | Space uses | 1 |
@@ -268,7 +269,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Surface faces | 1 |
 | Symbols | 17 |
 | Tag style presets | 7 |
-| Values a guest's walk reads | 11 |
+| Values a guest's walk reads | 12 |
 | View graphics | 1 |
 | Zone purposes | 1 |
 
@@ -283,22 +284,22 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Add-on library rows | 11 |
 | Block dependencies | 1 |
 | Built-in part types | 17 |
-| Calculation sheets | 8 |
+| Calculation sheets | 11 |
 | Calculations | 17 |
-| Commands | 12 |
-| Element classes | 51 |
-| Element kinds | 6 |
+| Commands | 14 |
+| Element classes | 56 |
+| Element kinds | 10 |
 | Existing conditions | 2 |
 | Field providers | 1 |
 | Form schedules | 5 |
-| Lint rules | 29 |
+| Lint rules | 31 |
 | Materials | 38 |
-| Measure rules | 4 |
+| Measure rules | 7 |
 | Network adapters | 1 |
-| Pack reads | 24 |
+| Pack reads | 29 |
 | Parameter sets | 11 |
 | Pipe materials | 7 |
-| Plan graphics by class | 1 |
+| Plan graphics by class | 3 |
 | Services | 7 |
 | Sheet chart kinds | 1 |
 | View graphics | 1 |

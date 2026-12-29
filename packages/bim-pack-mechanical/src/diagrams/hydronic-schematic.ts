@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   appendDiagramTitleAndNotes,
+  asElementId,
   composePartSchematic,
   connectorRoleOf,
   declaredConnectorDemand,
+  draftElements,
   elementsOfKind,
+  FormulaError,
   oneLineItemsExtent,
   oneLineTextHeight,
   orderedPartSections,
@@ -235,7 +238,14 @@ function partHydronicRelevance(elements: Elements, part: PartInstance, hints: Di
   return false;
 }
 
-function buildEquipmentLines(elements: Elements, part: PartInstance, liveGpm: number): OneLineTextLine[] {
+/** Check the unit's flow formula even when a pipe still holds an earlier
+ * sum. An unresolvable design flow invalidates that sum. */
+function unitFlowGpm(def: PartTypeDefinition, part: PartInstance): number {
+  const value = paramValue(def, part.values, "gpm") ?? paramValue(def, part.values, "design_gpm");
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function buildEquipmentLines(elements: Elements, part: PartInstance, liveGpm: number, recovery?: Recovery): OneLineTextLine[] {
   const name = partLabelOf(elements, part);
   const def = partDefOf(elements, part);
   const lines: OneLineTextLine[] = [{ text: name, bold: true }];
@@ -267,14 +277,21 @@ function buildEquipmentLines(elements: Elements, part: PartInstance, liveGpm: nu
       }
     }
   }
-  if (displayGpm <= 0) {
-    const pGpm = paramValue(def, part.values, "gpm") ?? paramValue(def, part.values, "design_gpm");
-    if (typeof pGpm === "number" && Number.isFinite(pGpm) && pGpm > 0) displayGpm = pGpm;
-  }
-  if (displayGpm > 0) metrics.unshift(gpmText(displayGpm));
+  const ratedGpm = unitFlowGpm(def, part);
+  if (displayGpm <= 0) displayGpm = ratedGpm;
+  if (displayGpm > 0 && !recovery) metrics.unshift(gpmText(displayGpm));
 
   if (metrics.length > 0) {
     lines.push({ text: metrics.join(" · ") });
+  }
+  if (recovery) {
+    // Each on a line of its own: side by side they run into the next column.
+    const hasFlow = def.connectors.some((c) => c.domain === "pipe" && isSchematicLoopKind(c.systemKind));
+    const failed = Object.entries({ COOLING: tons, HEATING: btuh, HEAD: headFt, "MOTOR HP": hp }).filter(([, value]) => Number.isNaN(value));
+    // More went wrong than the ratings below say.
+    if ((recovery.failures.get(part.id) ?? 0) > failed.length) lines.push({ text: "FIX FORMULA" });
+    else if (hasFlow) lines.push({ text: "FLOW UNKNOWN" });
+    for (const [label] of failed) lines.push({ text: `${label} UNKNOWN` });
   }
   return lines;
 }
@@ -314,6 +331,61 @@ function scheduledPortGpm(elements: Elements, port: PartPort, systemKind: string
   if (part?.kind !== "part" || portRole(elements, port) === "passthrough") return 0;
   if (isAirHydronicCoupler(elements, part)) return coilConnectorGpm(elements, part, port.connId, systemKind);
   return declaredConnectorDemand(elements, part, port.connId) ?? 0;
+}
+
+function worksOut(read: () => unknown): boolean {
+  try {
+    read();
+    return true;
+  } catch (err) {
+    if (err instanceof FormulaError) return false;
+    throw err;
+  }
+}
+
+/** What to draw when a formula can't be worked out. */
+interface Recovery {
+  /** A copy of the model. */
+  readonly elements: Elements;
+  /** The model's own type of each part whose formula failed. */
+  readonly types: ReadonlyMap<ElementId, ElementId>;
+  /** How many of its parameters failed, and one more when its ports did. */
+  readonly failures: ReadonlyMap<ElementId, number>;
+}
+
+/**
+ * In the copy each failed value is NaN, and its part's ports have no flow or size. The drawing then gives no flow at all: the
+ * pipes store sums that may rest on a failed one. `reached` holds the units the pipes led to, whose types may have no ports.
+ */
+function withoutFailedValues(model: Elements, reached: ReadonlySet<ElementId>): Recovery {
+  const elements = draftElements(model);
+  const types = new Map<ElementId, ElementId>();
+  const failures = new Map<ElementId, number>();
+  // A controller is drawn for its link alone.
+  const linked = new Set([...elementsOfKind(model, "service_link")].flatMap((link) => [link.source, ...link.members].map((end) => end.elementId)));
+  // A part can name a type that is missing, and must not find a copy under that name.
+  const named = new Set([...elementsOfKind(model, "part")].map((part) => part.typeId));
+  for (const part of elementsOfKind(model, "part")) {
+    const def = partDefOf(model, part);
+    if (!def || !(linked.has(part.id) || reached.has(part.id) || def.sections?.length || def.connectors.some((c) => c.domain === "pipe"))) continue;
+    const failed = new Set([...def.typeParams, ...def.instanceParams].filter((p) => p.formula && !worksOut(() => paramValue(def, part.values, p.name))).map((p) => p.name));
+    const kept = { ...def, typeParams: def.typeParams.filter((p) => !failed.has(p.name)), instanceParams: def.instanceParams.filter((p) => !failed.has(p.name)) };
+    const values = { ...part.values, ...Object.fromEntries([...failed].map((name) => [name, NaN])) };
+    // With the failed values in place, so a port that takes a failed rating as it is isn't a second thing to fix. A port with a formula of its own is.
+    const portsWorkOut = worksOut(() => resolveConnectors(kept, values));
+    if (failed.size === 0 && portsWorkOut) continue;
+    types.set(part.id, part.typeId);
+    failures.set(part.id, failed.size + (portsWorkOut ? 0 : 1));
+    // A type of its own, because a formula can fail for one part and not for another of the same type.
+    let typeId = asElementId(`${part.typeId}:${part.id}`);
+    while (elements[typeId] || named.has(typeId)) typeId = asElementId(`${typeId}+`);
+    const definition: PartTypeDefinition = {
+      ...kept,
+      connectors: def.connectors.map(({ flow: _flow, ...c }) => ({ ...c, position: [0, 0, 0], width: 0, height: 0, diameter: 0, voltage: 0, motorHp: 0 })),
+    };
+    Object.assign(elements, { [typeId]: { ...model[part.typeId], id: typeId, definition }, [part.id]: { ...part, typeId, values } });
+  }
+  return { elements, types, failures };
 }
 
 /**
@@ -542,9 +614,28 @@ function discoverRoutedHydronicEdges(
  * modular hydronic equipment parts, and mechanical `ServiceLink`s.
  */
 export function hydronicSchematicGraph(elements: Elements, hints: DiagramHints = {}, context: DiagramBuildContext = { units: "imperial" }): DiagramGraph {
+  const reads = new Set<ElementId>();
+  try {
+    return buildGraph(elements, hints, context, reads);
+  } catch (err) {
+    if (!(err instanceof FormulaError)) throw err;
+  }
+  // A build stops at the first failed formula, so the next one can reach another unit that needs the same.
+  for (;;) {
+    const known = reads.size;
+    const recovery = withoutFailedValues(elements, reads);
+    try {
+      return buildGraph(recovery.elements, hints, context, reads, recovery);
+    } catch (err) {
+      if (!(err instanceof FormulaError) || reads.size === known) throw err;
+    }
+  }
+}
+
+function buildGraph(elements: Elements, hints: DiagramHints, context: DiagramBuildContext, reads: Set<ElementId>, recovery?: Recovery): DiagramGraph {
   const hidden = new Set<string>(hints.hidden ?? []);
   const showControls = hints.showControls !== false;
-  const reads = new Set<ElementId>();
+  for (const id of [...(recovery?.types ?? [])].flat()) reads.add(id);
   const warnings: DiagramGraph["warnings"][number][] = [];
   const edges: DiagramLinkEdge[] = [];
   const partIds = new Set<ElementId>();
@@ -577,13 +668,16 @@ export function hydronicSchematicGraph(elements: Elements, hints: DiagramHints =
     const shown = new Set(routed.flatMap(({ disc }) => [...disc.partIds]));
     for (const sys of elementsOfKind(elements, "mep_system")) {
       if (!hidden.has(sys.id) || sys.domain !== "pipe" || !isSchematicLoopKind(sys.systemKind)) continue;
-      for (const id of discoverRoutedHydronicEdges(elements, sys, new Set(), runIdsBySystem.get(sys.id) ?? []).partIds) {
+      // A formula that fails on a hidden system still takes the flows off the drawing.
+      if (recovery) reads.add(sys.id);
+      for (const id of discoverRoutedHydronicEdges(elements, sys, recovery ? reads : new Set(), runIdsBySystem.get(sys.id) ?? []).partIds) {
         if (!shown.has(id)) hidden.add(id);
       }
     }
   }
   // Only a visible flow path can supply a run that would otherwise have no source.
-  const logical = visibleSchematicLinks(elements, hidden, showControls, context.units);
+  const logical = visibleSchematicLinks(elements, hidden, showControls, context.units)
+    .map((link) => (recovery ? { ...link, entry: { ...link.entry, load: "" } } : link));
   const logicalServices = new Set(logical.filter((link) => !link.control).map((link) => link.entry.service));
   const routedKeySet = new Set<string>();
   const orphanPlaceholders: DiagramNode[] = [];
@@ -592,6 +686,12 @@ export function hydronicSchematicGraph(elements: Elements, hints: DiagramHints =
     reads.add(sys.id);
     for (const pId of disc.partIds) {
       if (!hidden.has(pId)) partIds.add(pId);
+      // A unit left off the drawing, also as a control, still contributes to its visible header.
+      const part = elements[pId];
+      if (part?.kind !== "part") continue;
+      const def = partDefOf(elements, part);
+      reads.add(recovery?.types.get(pId) ?? part.typeId);
+      if (def) unitFlowGpm(def, part);
     }
     const inlets = new Map<RunGraphNode, RoutedHydronicEdge>();
     disc.edges.forEach((re, idx) => {
@@ -622,7 +722,7 @@ export function hydronicSchematicGraph(elements: Elements, hints: DiagramHints =
         service: sys.systemKind,
         kind: isReturn ? "return" : "flow",
         label,
-        ...(re.gpm > 0 ? { load: gpmText(re.gpm) } : {}),
+        ...(re.gpm > 0 && !recovery ? { load: gpmText(re.gpm) } : {}),
         elementIds: re.elementIds,
         ...(selects ? { selects } : {}),
         ...(isReturn ? { dashed: true } : {}),
@@ -700,7 +800,7 @@ export function hydronicSchematicGraph(elements: Elements, hints: DiagramHints =
   const roots: DiagramNode[] = [];
   for (const { part, tier, name } of partEntries) {
     reads.add(part.id);
-    reads.add(part.typeId);
+    reads.add(recovery?.types.get(part.id) ?? part.typeId);
     const def = partDefOf(elements, part);
     const sections: DiagramSectionRef[] = def
       ? orderedPartSections(def.sections).map((s) => ({ sectionId: s.id, name: s.name, role: s.role }))
@@ -714,7 +814,7 @@ export function hydronicSchematicGraph(elements: Elements, hints: DiagramHints =
       kind: tier,
       labelKind: "equipment",
       name,
-      lines: buildEquipmentLines(elements, part, liveGpmByPart.get(part.id) ?? 0),
+      lines: buildEquipmentLines(elements, part, liveGpmByPart.get(part.id) ?? 0, recovery),
       levelId: part.levelId,
       service: primaryService,
       children: [],
@@ -725,6 +825,14 @@ export function hydronicSchematicGraph(elements: Elements, hints: DiagramHints =
   }
 
   for (const ph of orphanPlaceholders) roots.push(ph);
+
+  if (recovery) {
+    // The type of every part the pipes reach, hidden ones too: a change to one can change the drawing.
+    for (const id of [...reads]) {
+      const el = elements[id];
+      if (el?.kind === "part") reads.add(recovery.types.get(id) ?? el.typeId);
+    }
+  }
 
   const activeNodeIds = new Set(roots.map((r) => r.id));
   const filteredEdges = edges

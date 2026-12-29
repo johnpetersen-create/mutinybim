@@ -23,6 +23,21 @@ export interface ImportedBodySource {
 
 let source: ImportedBodySource | null = null;
 let epoch = 0;
+const geometryListeners = new Set<() => void>();
+
+/**
+ * Calls `listener` whenever parts' shapes may read differently: the geometry engine registered or cleared, or imported
+ * bodies or mesh files loaded (`partGeometryEpoch` in `mesh-provider.ts` changed). Returns the call that stops it.
+ */
+export function onPartGeometryChange(listener: () => void): () => void {
+  geometryListeners.add(listener);
+  return () => { geometryListeners.delete(listener); };
+}
+
+/** Tell the listeners that parts' shapes changed. */
+export function partGeometryChanged(): void {
+  for (const listener of [...geometryListeners]) listener();
+}
 
 /** Changes whenever the bodies a host has loaded change (a source set, a fallback added or gone, a file loaded): a drawing cached before is stale. It also differs between two models that hold different files, so neither is given the other's drawing. */
 export function importedBodiesEpoch(): string {
@@ -39,11 +54,13 @@ export function importedBodiesEpoch(): string {
 /** Say that the loaded bodies changed (a source loaded another file). */
 export function importedBodiesChanged(): void {
   epoch++;
+  partGeometryChanged();
 }
 
 export function setImportedBodySource(next: ImportedBodySource | null): void {
   source = next;
   epoch++;
+  partGeometryChanged();
 }
 
 // Secondary sources can provide a verified local preview without replacing
@@ -54,7 +71,9 @@ export function addImportedBodyFallback(fallback: ImportedBodySource): () => voi
   fallbacks.add(fallback);
   // One that says what it holds is in the key by that: while it has nothing for a model, that model's drawings stay good.
   if (!fallback.heldKey) epoch++;
-  return () => { fallbacks.delete(fallback); epoch++; };
+  // Either way the key may read differently now (a source that already holds a file for the open model), so say so.
+  partGeometryChanged();
+  return () => { fallbacks.delete(fallback); epoch++; partGeometryChanged(); };
 }
 
 export function effectiveImportedBody(ref: ImportedBodyRef, detail: DetailLevel): TriangleMesh | null {

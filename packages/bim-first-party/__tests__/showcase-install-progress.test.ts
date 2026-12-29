@@ -7,9 +7,9 @@
  * print. The shell's hand-entered percent stays as entered and the table
  * says it disagrees with the count.
  */
-import { buildSheetSceneFor, elementsOfKind, sheetProof, installProgress, planCommit, sceneToSvg, sheetDependsOn, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
-import { INSTALL_PROGRESS_SHEET_ID } from "@permitzip/bim-kernel/calc-sheets";
-import { INSTALL_PROGRESS_BLOCK, INSTALL_PROGRESS_MEP_STAGE, INSTALL_PROGRESS_ON, INSTALL_PROGRESS_SHEET, INSTALL_PROGRESS_SHELL_STAGE } from "../src/seed/showcase-install-progress";
+import { buildSheetSceneFor, elementsOfKind, sheetProof, installProgress, installStatusFilter, planCommit, sceneToSvg, sheetDependsOn, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { INSTALL_PROGRESS_SHEET_ID, INSTALL_STATUS_KEY_SHEET_ID } from "@permitzip/bim-kernel/calc-sheets";
+import { INSTALL_PROGRESS_BLOCK, INSTALL_PROGRESS_MEP_STAGE, INSTALL_PROGRESS_ON, INSTALL_PROGRESS_SHEET, INSTALL_PROGRESS_SHELL_STAGE, INSTALL_STATUS_KEY_BLOCK, INSTALL_STATUS_KEY_SHEET } from "../src/seed/showcase-install-progress";
 import { withShowcaseFixture } from "../testing/showcase";
 
 const actor = { id: "g988-test", name: "Installed progress test", kind: "human" } as const;
@@ -73,5 +73,34 @@ describe("Showcase G-988: installed against the 4D plan", () => {
 
     const { model: restored } = commit(edited, { type: "undo", revision: changeset.revision } as Command, [changeset]);
     expect(print(restored)).toBe(before);
+  });
+
+  it("G-987 prints the colour-by-status key live: the filter's counts, named not coloured, following an edit and its undo", () => {
+    const model = freshShowcase("showcase-g987-key");
+    expect(model.elements[INSTALL_STATUS_KEY_SHEET]).toMatchObject({ kind: "sheet", number: "G-987" });
+    const block = model.elements[INSTALL_STATUS_KEY_BLOCK];
+    if (block?.kind !== "drawing_item" || block.shape !== "field_block") throw new Error("G-987 has no live block");
+    expect(block.block?.calc).toEqual({ template: INSTALL_STATUS_KEY_SHEET_ID, options: { on: INSTALL_PROGRESS_ON } });
+
+    const keyPrint = (m: ModelState) => sceneToSvg(buildSheetSceneFor(m, INSTALL_STATUS_KEY_SHEET, { projectName: "Showcase" }));
+    const f = installStatusFilter(model.elements, INSTALL_PROGRESS_ON);
+    const count = (status: string) => f.groups.find((g) => g.status === status)?.elementIds.length ?? 0;
+    expect(count("installed")).toBeGreaterThan(0);
+    expect(count("inspected")).toBeGreaterThan(0);
+    expect(count("late")).toBeGreaterThan(0);
+    expect(count("unreadable")).toBe(0);
+    const before = keyPrint(model);
+    const text = textOf(before);
+    expect(text).toContain(`INSTALLED STATUS ON ${INSTALL_PROGRESS_ON} (LIVE)`);
+    for (const g of f.groups) expect(text).toContain(g.label);
+    expect(text).not.toMatch(/NaN|undefined/);
+    expect(sheetProof(model, INSTALL_STATUS_KEY_SHEET).findings).toEqual([]);
+
+    const target = f.groups.find((g) => g.status === "late")!.elementIds[0]!;
+    expect(sheetDependsOn(model, INSTALL_STATUS_KEY_SHEET)(target, model.elements[target])).toBe(true);
+    const { model: edited, changeset } = commit(model, { type: "set_install_status", elementIds: [target], status: "installed", on: "2026-12-18", by: "Test crew" } as Command);
+    expect(keyPrint(edited)).not.toBe(before);
+    const { model: restored } = commit(edited, { type: "undo", revision: changeset.revision } as Command, [changeset]);
+    expect(keyPrint(restored)).toBe(before);
   });
 });

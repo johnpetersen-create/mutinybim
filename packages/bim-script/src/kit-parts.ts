@@ -143,6 +143,7 @@ import { firstIssue, materialFields, MATERIAL_SPEC_OPTIONS, type MaterialSpec } 
 import { previewParameterDefinitions } from "./kit-part-parameter-review";
 import { partConnectorAt, partConnectorFit, partHostingRead, partPlacement } from "./kit-part-reads";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { refuseExtraUnit } from "./length-option";
 import { onWorking, onWorkingIfAny, sliceOf } from "./working";
 import { figureOf } from "./skin-rig";
 import { readSkinFiles, skinFileRead } from "./skin-file-read";
@@ -254,6 +255,7 @@ function mm(v: Length, what: string): Dim {
   }
   if (isMeasure(v)) {
     if (v.kind !== "length") throw new PartBuildError(`${what} is a length; the value given is a ${v.kind}.`);
+    refuseExtraUnit(v, what);
     return Math.round(measureIn(v, "mm") * 1000) / 1000;
   }
   if (isParamDim(v) || isFormulaDim(v)) return v;

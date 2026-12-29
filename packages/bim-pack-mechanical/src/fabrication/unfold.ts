@@ -72,6 +72,37 @@ export function straightBlank(size: { readonly width: number; readonly height: n
   };
 }
 
+/**
+ * Develop a cylinder at the mid-thickness neutral surface (C = πD).
+ * The sheet rolls continuously between the two seam lines. Plain ends
+ * receive separate couplings without adding sheet or cutting notches.
+ */
+export function roundBlank(diameterMm: number, lengthMm: number, spec: DuctCutListSpec): { shape: BlankShape; neutralDiameterMm: number } | string {
+  const { round, seam, connector, sheet } = spec;
+  if (!round || round.seam !== "longitudinal" || /spiral|helical/i.test(seam.name))
+    return "only a longitudinal seam can be developed here. Order spiral duct separately";
+  if (round.ends !== "plain" || connector.allowanceMm !== 0 || connector.cornerNotchMm !== 0)
+    return "round joints require plain ends and separate couplings. Set both connector additions to zero";
+  if (lengthMm < round.minimumJointLengthMm || lengthMm > spec.jointLengthMm)
+    return "the finished length is outside the shop's joint limits. Revise the split";
+  const t = sheet.thicknessMm;
+  const neutralDiameterMm = diameterMm + (round.diameter === "inside" ? t : round.diameter === "outside" ? -t : 0);
+  if (neutralDiameterMm <= t) return "the sheet leaves no clear inside diameter";
+  const wrap = Math.PI * neutralDiameterMm;
+  const { pocketMm, flangeMm } = seam;
+  if (pocketMm <= 0 || flangeMm <= 0 || pocketMm + flangeMm >= wrap)
+    return "give both longitudinal seam allowances, totaling less than one wrap";
+  if (wrap + pocketMm + flangeMm > round.maxBlankWidthMm) return "the wrap with its seam exceeds the available sheet width";
+  const right = wrap + flangeMm;
+  return { neutralDiameterMm, shape: {
+    outline: [v(-pocketMm, 0), v(right, 0), v(right, lengthMm), v(-pocketMm, lengthMm)],
+    bends: [[v(0, 0), v(0, lengthMm)], [v(wrap, 0), v(wrap, lengthMm)]],
+    slits: [],
+    markAt: v(wrap / 2, lengthMm / 2),
+    markRoom: { width: wrap * 0.9, height: lengthMm * 0.6 },
+  } };
+}
+
 /** One flat side with two level ends: `near` along the bottom from 0, `far` along the top from `shift`. */
 export interface FlatSide {
   readonly name: "top" | "right" | "bottom" | "left";

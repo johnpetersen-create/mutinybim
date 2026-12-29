@@ -36,7 +36,7 @@ function notMeasured(el: BimElement, rule: string, section: string, words: strin
 const measuredRule = (check: BuildingCodeCheck): RuleDef => ({
   id: check.id,
   title: check.title,
-  version: 1,
+  version: 2,
   pack: "architecture",
   severity: check.severity,
   scope: "element",
@@ -75,7 +75,7 @@ const enabledChecks = (ctx: RuleContext) => ctx.once("architecture.code.enabled"
 const unverified: RuleDef = {
   id: BUILDING_CODE_UNVERIFIED_RULE,
   title: "Missing model evidence for stair, guard or parking garage checks, or linked stairs they can't check",
-  version: 1,
+  version: 2,
   pack: "architecture",
   severity: "info",
   scope: "element",

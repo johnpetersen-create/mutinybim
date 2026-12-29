@@ -618,16 +618,17 @@ function distributionTypes(version: string, stackRevision: 1 | 2 = 2): LibraryEn
     },
   });
 
-  const disconnectSymbol = (fused: boolean): SymbolPrimitive[] => [
-    // ANSI/NECA 100 wall-mounted safety disconnect switch: wall face sits on y = 0, box projects into room (+y).
-    // Thin wall-side mounting bar clearly indicates wall orientation on all 4 sides without obscuring upright DS/DF text.
-    { kind: "rect", center: [0, 2.0], size: [5.4, 4.0], fill: "mask", pen: "medium", units: "paper" },
-    { kind: "rect", center: [0, 0.35], size: [5.4, 0.7], fill: "solid", pen: "medium", units: "paper" },
-    ...(fused
-      ? [{ kind: "line" as const, from: [-2.7, 0.7] as [number, number], to: [-1.7, 1.7] as [number, number], pen: "thin" as const, units: "paper" as const }]
-      : []),
-    { kind: "text", at: [0, 2.35], text: fused ? "DF" : "DS", heightMm: 1.75, units: "paper" },
-  ];
+  // The handle points into the room (+Y). Keep it in the same paper frame as
+  // the switch so wall rotation, circuit endpoints and live legends agree.
+  const disconnectSymbol = (fused: boolean): SymbolPrimitive[] => {
+    const symbol: SymbolPrimitive[] = [
+      { kind: "rect", center: [0, 1.5], size: [1.8, 1.8], fill: "mask", pen: "medium", units: "paper" },
+      { kind: "line", from: [0.9, 1.5], to: [1.44, 1.5], pen: "medium", units: "paper" },
+      { kind: "line", from: [1.44, 1.5], to: [1.44, 3.3], pen: "medium", units: "paper" },
+    ];
+    if (fused) symbol.push({ kind: "line", from: [-0.9, 0.6], to: [0.9, 2.4], pen: "thin", units: "paper" });
+    return symbol;
+  };
 
   const disconnect = ({ id, voltage, fused, amps, fuseA, enclosure }: typeof DISCONNECT_STOCK[number]): LibraryEntry => ({
     id,
