@@ -25,7 +25,7 @@ const NO_SUBTYPE_WORDS = new Set(["", "NOTDEFINED", "USERDEFINED"]);
  * none. A stored record can be damaged, and one bad type must not stop a
  * drawing: what isn't text where text belongs names nothing.
  */
-function ifcClassOf(type: PartTypeElement): { readonly entity: string; readonly subtype: string | null } | null {
+export function ifcClassOf(type: PartTypeElement): { readonly entity: string; readonly subtype: string | null } | null {
   const definition: unknown = type.definition;
   const source = isRecord(definition) ? definition.source : undefined;
   if (!isRecord(source) || source.kind !== "ifc" || typeof source.entity !== "string") return null;

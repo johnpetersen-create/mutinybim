@@ -69,9 +69,8 @@ describe("the table of IFC classes and disciplines", () => {
     expect(Object.keys(rows).filter((subtype) => subtype && !predefinedTypes(entity).has(subtype))).toEqual([]);
   });
 
-  it("names nothing else but beams, and only subtypes that exist, once per discipline", () => {
+  it("names only subtypes that exist, and a class once per discipline", () => {
     const rows = listDisciplines().flatMap((row) => (row.importedClasses ?? []).map((rule) => ({ of: row.id, ...rule })));
-    expect([...new Set(rows.map((r) => r.entity))].sort()).toEqual([...Object.keys(KEPT_AS_GENERIC).filter((entity) => entity !== "IfcBuildingElementProxy"), "IfcBeam"].sort());
     expect(rows.flatMap(({ of, entity, only, except }) => [...(only ?? []), ...(except ?? [])].filter((t) => t !== "" && !predefinedTypes(entity).has(t)).map((t) => `${of} ${entity} ${t}`))).toEqual([]);
     const keys = rows.map((r) => `${r.of} ${r.entity}`);
     expect(keys.filter((key, i) => keys.indexOf(key) !== i)).toEqual([]);
@@ -79,7 +78,7 @@ describe("the table of IFC classes and disciplines", () => {
 
   it.each([
     ["IfcBeam", null, [S]], ["IfcPlateStandardCase", "BASE_PLATE", [S]], ["IFCSLABELEMENTEDCASE", null, [A, S]], ["ifcmember", "Mullion", [A]],
-    ["IfcFan", null, []], ["IfcNoSuchThing", null, []], ["", null, []],
+    ["IfcFan", null, [M]], ["IfcNoSuchThing", null, []], ["", null, []],
   ] as const)("%s %s", (entity, subtype, expected) => {
     expect([...importedClassDisciplines(entity, subtype)].sort()).toEqual([...expected].sort());
   });

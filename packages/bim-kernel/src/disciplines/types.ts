@@ -98,13 +98,28 @@ export interface DisciplineDef {
   readonly importedClasses?: readonly ImportedClass[];
 }
 
+/** The class a row names to list the systems that are a discipline's work, by predefined type. They settle an object several disciplines share (`ifcObjectDisciplines`). */
+export const IFC_SYSTEM = "IfcDistributionSystem";
+
+/** Rows for classes a discipline draws whatever their subtype. */
+export const importedClassesNamed = (...entities: readonly string[]): readonly ImportedClass[] => entities.map((entity) => ({ entity }));
+
 const FRAMING_MEMBERS = ["BRACE", "CHORD", "COLLAR", "PURLIN", "RAFTER", "STRUT", "STUD", "POST", "TIEBAR"];
 const STEEL_PLATES = ["BASE_PLATE", "COVER_PLATE", "FLANGE_PLATE", "GUSSET_PLATE", "SPLICE_PLATE", "STIFFENER_PLATE", "WEB_PLATE"];
 
 /** Drawn by the architect and the structural engineer alike, whatever the subtype. */
 const BUILDING_FABRIC: readonly ImportedClass[] = [{ entity: "IfcSlab" }, { entity: "IfcBuildingElementPart" }, { entity: "IfcDiscreteAccessory" }];
 
+/** Assemblies that are frames by name. Any other assembly may be either's. */
+const FRAME_ASSEMBLIES = ["BRACED_FRAME", "GIRDER", "REINFORCEMENT_UNIT", "RIGID_FRAME", "TRUSS"];
+/** On a road or in a building: the class doesn't say. */
+const SITE_OR_BUILDING = importedClassesNamed("IfcImpactProtectionDevice", "IfcSign", "IfcTransportationDevice", "IfcVehicle");
+
 const ARCHITECTURE_CLASSES: readonly ImportedClass[] = [
+  ...importedClassesNamed("IfcWall", "IfcCurtainWall", "IfcDoor", "IfcWindow", "IfcRoof", "IfcStair", "IfcRamp", "IfcSpace"),
+  ...importedClassesNamed("IfcFurniture", "IfcFurnishingElement", "IfcSystemFurnitureElement", "IfcShadingDevice", "IfcChimney", "IfcTransportElement"),
+  ...SITE_OR_BUILDING,
+  { entity: "IfcElementAssembly", except: FRAME_ASSEMBLIES },
   { entity: "IfcRailing" },
   { entity: "IfcStairFlight" },
   { entity: "IfcRampFlight" },
@@ -114,15 +129,30 @@ const ARCHITECTURE_CLASSES: readonly ImportedClass[] = [
   { entity: "IfcPlate", except: STEEL_PLATES },
 ];
 
+/** Two rare classes, a bolt's and a tendon sleeve's, have other trades' words in their names, which this package doesn't use (`trade-terms.test.ts`). Like any class no row names, they count as every discipline's. */
 const STRUCTURE_CLASSES: readonly ImportedClass[] = [
   { entity: "IfcBeam" },
+  ...importedClassesNamed("IfcColumn", "IfcFooting", "IfcPile", "IfcCaissonFoundation", "IfcDeepFoundation", "IfcBearing", "IfcVibrationDamper", "IfcVibrationIsolator"),
+  ...importedClassesNamed("IfcReinforcingBar", "IfcReinforcingMesh", "IfcReinforcingElement", "IfcTendon", "IfcTendonAnchor", "IfcFastener", "IfcElementAssembly"),
   ...BUILDING_FABRIC,
   { entity: "IfcMember", except: ["MULLION"] },
   // Spelled out rather than "all but glazing": the plate subtypes are a closed list, and the one left out is a curtain wall's.
   { entity: "IfcPlate", only: [NO_SUBTYPE, "SHEET", ...STEEL_PLATES] },
 ];
 
-const CIVIL_CLASSES: readonly ImportedClass[] = [{ entity: "IfcCourse" }, { entity: "IfcTrackElement" }];
+const CIVIL_CLASSES: readonly ImportedClass[] = [
+  { entity: "IfcCourse" },
+  { entity: "IfcTrackElement" },
+  ...importedClassesNamed("IfcSite", "IfcCivilElement", "IfcGeographicElement", "IfcKerb", "IfcPavement", "IfcEarthworksCut", "IfcEarthworksElement", "IfcEarthworksFill"),
+  ...importedClassesNamed("IfcReinforcedSoil", "IfcBorehole", "IfcGeomodel", "IfcGeoslice", "IfcGeotechnicalAssembly", "IfcGeotechnicalElement", "IfcGeotechnicalStratum"),
+  ...importedClassesNamed("IfcRail", "IfcNavigationElement", "IfcMooringDevice", "IfcAlignment", "IfcLinearElement", "IfcSignal"),
+  ...SITE_OR_BUILDING,
+  { entity: "IfcDistributionChamberElement", except: ["SUMP"] },
+  // The systems of a file that are its work.
+  { entity: IFC_SYSTEM, only: ["SEWAGE", "STORMWATER"] },
+  { entity: "IfcPipeSegment", only: ["CULVERT"] },
+  { entity: "IfcFireSuppressionTerminal", only: ["BREECHINGINLET", "FIREHYDRANT"] },
+];
 
 /** The kernel's shared rows. Trade rows come from the add-ons that own them. */
 const SHARED_DISCIPLINES: readonly DisciplineDef[] = Object.freeze([

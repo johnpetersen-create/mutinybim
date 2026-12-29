@@ -97,6 +97,12 @@ export interface LinkedSurfaceElement {
   readonly number?: string;
   /** The occurrence's type as the file names it (an IfcWallType's Name). */
   readonly typeName?: string;
+  /** Its type's class (`IFCPUMPTYPE`), where that isn't only its own class again. */
+  readonly typeClass?: string;
+  /** Its predefined type, its own or else its type's. NOTDEFINED and USERDEFINED say nothing and are left out. */
+  readonly predefinedType?: string;
+  /** What the file calls the systems it is in: an IfcDistributionSystem's predefined type, or the exporter's own words. */
+  readonly systems?: readonly string[];
   /** IsExternal from the element's common property set (its own, else its type's). */
   readonly isExternal?: boolean;
   /** ThermalTransmittance as the file states it, W/(m²·K), the unit IFC gives the measure. */
