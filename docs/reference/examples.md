@@ -28416,6 +28416,31 @@ function buildPlant(ctx: ScriptContext): void {
 }
 ```
 
+## Compare an exhaust fan, its disconnect and a separate receptacle
+
+Checks EF-1 and its inline switch against a separate convenience outlet on the Showcase power plan and E-201. Reports the proven circuits from LP-1 without inferring equipment identity or changing the model.
+
+Run it: `npm run example -- equipment-supply-review --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/equipment-supply-review.ts`](../../packages/bim-script/examples/equipment-supply-review.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, electrical } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    // Compare actual part IDs. A circuit number by itself cannot tell us which load it serves.
+    ctx.report("Fan and candidate connections", electrical.reviewEquipmentSupply(ctx, {
+      sourceId: "lp-1",
+      equipmentId: "ef-1",
+      candidateIds: ["disc-ef-1", "rec-105"],
+    }));
+  },
+});
+```
+
 ## Check modeled power connections from a named source
 
 On E-201, traces the native MDP links to RTU-1 and HP-1, and reports an exact source, link and port witness only for a supported single-path radial chain. Reads the whole model; changes nothing. Not energized state or a rating.

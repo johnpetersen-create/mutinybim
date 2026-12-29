@@ -11649,6 +11649,37 @@ export interface TitleBlockDefinitionSpec {
   readonly slots: readonly (TitleBlockGraphicSlotSpec | Record<string, unknown>)[];
 }
 export type TitleBlockDefinitionRef = Record<string, unknown>;
+export interface EquipmentSupplySpec {
+  readonly sourceId: string;
+  readonly equipmentId: string;
+  /** Distinct parts to compare, such as a disconnect, an old provision or a nearby receptacle. */
+  readonly candidateIds: readonly string[];
+}
+type EquipmentSupplyStep =
+  | { readonly kind: "service_link"; readonly linkId: string; readonly fromPartId: string; readonly sourcePort: string; readonly toPartId: string; readonly memberPort: string }
+  | { readonly kind: "host_supply"; readonly hostPartId: string; readonly partId: string; readonly memberPort: string };
+type EquipmentSupplyPath =
+  | { readonly loadId: string; readonly status: "connected"; readonly steps: readonly EquipmentSupplyStep[] }
+  | { readonly loadId: string; readonly status: "not_supplied" | "unassessed"; readonly stoppedAt: string; readonly reason: string };
+export interface EquipmentSupplyReview {
+  readonly modelId: string;
+  readonly sourceId: string;
+  readonly revision: number;
+  readonly scope: "complete" | "incomplete";
+  readonly equipment: EquipmentSupplyPath;
+  readonly candidates: readonly {
+    readonly path: EquipmentSupplyPath;
+    readonly relation: "on_equipment_path" | "separate_path" | "candidate_only" | "no_candidate_path" | "unassessed";
+  }[];
+  readonly circuits: readonly {
+    readonly linkId: string;
+    readonly sourceId: string;
+    readonly positions: readonly number[];
+    readonly description?: string;
+  }[];
+  readonly guidance: string;
+}
+
 /** One declared simultaneous-load scenario on a panel's circuits, for electrical.loadScenarios. The assumptions are yours. */
 export interface LoadScenarioSpec {
   readonly name: string;

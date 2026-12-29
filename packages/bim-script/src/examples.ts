@@ -1590,6 +1590,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["electrical", "outage", "open breaker", "fed from", "what loses power", "rooms", "mechanical equipment", "electrical.outage", "add-on read"],
   },
   {
+    name: "equipment-supply-review",
+    title: "Compare an exhaust fan, its disconnect and a separate receptacle",
+    fixture: "showcase",
+    builds: "Checks EF-1 and its inline switch against a separate convenience outlet on the Showcase power plan and E-201. Reports the proven circuits from LP-1 without inferring equipment identity or changing the model.",
+    topics: ["electrical", "equipment supply", "fan circuit", "outlet", "disconnect", "proxy", "E-201"],
+  },
+  {
     name: "electrical-supply-path",
     title: "Check modeled power connections from a named source",
     fixture: "showcase",

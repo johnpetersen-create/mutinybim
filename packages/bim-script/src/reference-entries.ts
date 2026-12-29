@@ -4705,6 +4705,13 @@ export default defineScript({
     topics: ["lighting", "IES", "LM-63", "fixture", "source", "aiming", "evidence"],
   },
   {
+    name: "electrical.reviewEquipmentSupply",
+    summary: "Compare a named source's modeled supply to one equipment part and 1–99 distinct candidate parts by ID. A nearby outlet, old connection point or same-mark proxy cannot prove a fan is fed. Shows inline disconnects, separate or candidate-only paths, circuit positions and unassessed cases. Uses electrical.supply_path with reads: { all: true }. Verifies radial connectivity only, never ratings, energized state or equipment identity.",
+    signature: "reviewEquipmentSupply(ctx: ScriptContext, spec: EquipmentSupplySpec): EquipmentSupplyReview",
+    example: kitExampleSource("equipment-supply-review"),
+    topics: ["equipment supply", "fan circuit", "exhaust fan", "circuit proxy", "equipment connection", "power provision", "disconnect path", "dedicated outlet", "receptacle or fan", "compare circuits", "electrical.supply_path"],
+  },
+  {
     name: "electrical.deviceLoadVa",
     summary: "Read a device's effective circuit load as a power_apparent Measure, including its connection type. Convert with units.in_ to VA or kVA. Uses the first power connector as Properties does, falling back to connector VA when uncircuited. Returns null when no load is known. For motor table loads under a specific code edition, use the electrical.loads read. Read part, part_type, service_link and service_catalog.",
     signature: "deviceLoadVa(ctx: ScriptContext, partId: string): Measure | null",
