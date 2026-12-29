@@ -54,6 +54,7 @@ import {
   anchorInView,
   boxAroundAabb,
   boxForRegion,
+  boxFromAabb,
   buildDeliverableMatrix,
   buildReviewAssignments,
   buildPhaseReadiness,
@@ -138,6 +139,7 @@ import {
   prepareQuestionExchangePacket,
   type BcfImportPlan,
   type BcfTopicPlan,
+  type BcfFindingTopicPlan,
   prepareQuestionExchangeResponse,
   polygonBounds,
   preparePublicationReview,
@@ -374,7 +376,7 @@ export interface TechnicalRoomFitInput extends Omit<TechnicalRoomFitSpec, "varia
   readonly variants: readonly { readonly name: string; readonly regionId: string; readonly removal?: TechnicalRoomRemovalSpec }[];
 }
 import { ScriptRunError, type ScriptContext } from "./context";
-import { editElementValues, MAX_SCRIPT_PDF_SHEETS, type ScriptExportRequest, type ScriptRenderRequest, type ScriptSiteZone } from "./output";
+import { editElementValues, MAX_SCRIPT_PDF_SHEETS, RENDER_ONE_SIZE, type ScriptExportRequest, type ScriptRenderRequest, type ScriptSiteZone } from "./output";
 import {
   formatStandardNoteSet,
   listStandardNoteSets,
@@ -390,7 +392,7 @@ import { DESIGN_VALUE_SHEET_ID, designValue, placeDesignValueSpec, type DesignVa
 import { MEASURED_ENERGY_SHEET_ID, placeMeasuredEnergySpec, type PlaceMeasuredEnergySpec } from "./kit-measured-energy";
 import { SITE_SUMMARY_CONTROLS, siteSummary, siteSummaryNoteCommands, type ProFormaInput, type SiteSummary, type SiteSummaryControl, type SiteSummarySource, type SiteSummaryZoningRead } from "@permitzip/bim-pack-development";
 import { cost } from "./kit-cost";
-import { applyBcfImportIn, bcfQuestionsForExport, previewBcfImportIn, readBcfTopics, type BcfImportApplied, type BcfImportScriptOptions } from "./kit-bcf";
+import { applyBcfImportIn, bcfFindingsForExport, bcfQuestionsForExport, previewBcfImportIn, readBcfFindingTopics, readBcfTopics, type BcfImportApplied, type BcfImportScriptOptions } from "./kit-bcf";
 import { pcfLinework, pcfLineworkBlock, type PcfLineworkRead, type PcfLineworkSpec, type PlacePcfLineworkOptions } from "./pcf-reads";
 export type { PcfLineworkRead, PcfLineworkSpec, PlacePcfLineworkOptions } from "./pcf-reads";
 import { safetyZonesForExport, type SafetyZonePeriod, type SafetyZoneSet } from "./kit-site-zones";
@@ -1036,6 +1038,16 @@ function renderCoord(v: RenderCoord | undefined, what: string): number {
   throw new ScriptRunError(`${what} must be a number of millimetres or a length (units.ft(53.5)); got ${JSON.stringify(v)}.`);
 }
 
+/** A picture's size options as the host takes them. */
+export function renderSize(opts: Pick<ScriptRenderRequest, "dpi" | "maxPx" | "longEdgePx">): Pick<ScriptRenderRequest, "dpi" | "maxPx" | "longEdgePx"> {
+  if (opts.dpi !== undefined && opts.longEdgePx !== undefined) throw new ScriptRunError(RENDER_ONE_SIZE);
+  return {
+    ...(opts.dpi !== undefined ? { dpi: opts.dpi } : {}),
+    ...(opts.maxPx !== undefined ? { maxPx: opts.maxPx } : {}),
+    ...(opts.longEdgePx !== undefined ? { longEdgePx: opts.longEdgePx } : {}),
+  };
+}
+
 function renderBox(box: RenderBox, what: string, withZ: boolean) {
   if (!box || typeof box !== "object" || !box.min || !box.max) throw new ScriptRunError(`${what} is { min: { x, y }, max: { x, y } }.`);
   const point = (p: RenderBox["min"], end: string) => ({
@@ -1145,6 +1157,27 @@ export interface ProfileViewInputSpec {
   readonly id?: string;
 }
 
+/** A 3D crop box in model coordinates: two opposite corners, or a centre with half sizes and a turn about its middle. Both are stored as the one box the 3D editor shows. */
+export type CropBox3dSpec =
+  | { readonly min: Point3Spec; readonly max: Point3Spec }
+  | { readonly center: Point3Spec; readonly halfSize: Point3Spec; readonly rotationDeg?: number };
+
+/** What `documents.setCrop3d` changes on a saved 3D view. */
+export interface Crop3dSpec {
+  /** The exact box. */
+  readonly cropBox?: CropBox3dSpec;
+  /** Fit the box to these element ids, grown out to nearby levels and grid lines. */
+  readonly fitElements?: readonly string[];
+  /** Fit the box to this region, grown out to nearby levels and grid lines. */
+  readonly fitRegion?: { readonly min: Point3Spec; readonly max: Point3Spec };
+  /** Set the box back to the whole model. */
+  readonly fitModel?: true;
+  /** Crop on/off. */
+  readonly cropView?: boolean;
+  /** Show the box while editing. */
+  readonly showCropBox?: boolean;
+}
+
 /** A saved 3D view with optional camera (`fovDeg`, `lookFrom`, `eye`/`target`), projection, and 3D crop box. */
 export interface View3dSpec extends Camera3dSpec {
   /** Per-link display keyed by link or model ID. Explicit category visibility includes that category overhead in printed 3D views. */
@@ -1152,10 +1185,10 @@ export interface View3dSpec extends Camera3dSpec {
   readonly name: string;
   /** Fit the 3D crop box to these element ids (a slab counts down its thickness), grown out to nearby levels and grid lines. The camera (`lookFrom`, default south-west) aims at the fitted box. With no `fitElements`, `fitRegion` or `cropBox`, the box is the whole model, from a foot under its deepest body (or under its lowest level) to a storey above its top level. */
   readonly fitElements?: readonly string[];
-  /** Fit the 3D crop box to this typed 3D region. */
+  /** Fit the 3D crop box to this typed 3D region, grown out to nearby levels and grid lines. For exact corners give `cropBox: { min, max }`. */
   readonly fitRegion?: { readonly min: Point3Spec; readonly max: Point3Spec };
-  /** Explicit oriented 3D crop box. */
-  readonly cropBox?: { readonly center: Point3Spec; readonly halfSize: Point3Spec; readonly rotationDeg?: number };
+  /** The exact 3D crop box, in model coordinates. */
+  readonly cropBox?: CropBox3dSpec;
   /** Crop on/off (default on). */
   readonly cropView?: boolean;
   /** Show the 3D crop box while editing (default on). */
@@ -1183,18 +1216,28 @@ function regionAabb(region: { readonly min: Point3Spec; readonly max: Point3Spec
   };
 }
 
-function cropBoxForCreate(model: ModelState, spec: View3dSpec): { readonly box: CropBox3d; readonly cropBox?: CropBox3d; readonly fit?: { readonly elementIds?: readonly string[]; readonly region?: Aabb3 } } {
+function cropBox3dMm(given: CropBox3dSpec, what: string): CropBox3d {
+  if ("min" in given || "max" in given) {
+    assertKnownOptions(given as CropBox3dCorners, CROP_BOX_3D_CORNER_OPTIONS, what);
+    const { min, max } = given as CropBox3dCorners;
+    if (!min || !max) throw new ScriptRunError(`${what} needs both corners, { min, max }.`);
+    return boxFromAabb(regionAabb({ min, max }));
+  }
+  assertKnownOptions(given, CROP_BOX_3D_OPTIONS, what);
+  return normalizeBox({
+    center: point3Mm(given.center, "3D crop box center"),
+    halfSize: point3Mm(given.halfSize, "3D crop box half-size"),
+    rotationDeg: given.rotationDeg ?? 0,
+  });
+}
+
+function cropBoxForCreate(model: ModelState, spec: Pick<View3dSpec, "cropBox" | "fitElements" | "fitRegion">): { readonly box: CropBox3d; readonly cropBox?: CropBox3d; readonly fit?: { readonly elementIds?: readonly string[]; readonly region?: Aabb3 } } {
   const fitElements = spec.fitElements && spec.fitElements.length > 0 ? [...spec.fitElements] : undefined;
   const fitRegion = spec.fitRegion ? regionAabb(spec.fitRegion) : undefined;
   const given = spec.cropBox;
   if (given && (fitElements || fitRegion)) throw new ScriptRunError("Give either cropBox or fitElements/fitRegion, not both.");
   if (given) {
-    assertKnownOptions(given, CROP_BOX_3D_OPTIONS, "documents.view3d.cropBox");
-    const cropBox = normalizeBox({
-      center: point3Mm(given.center, "3D crop box center"),
-      halfSize: point3Mm(given.halfSize, "3D crop box half-size"),
-      rotationDeg: given.rotationDeg ?? 0,
-    });
+    const cropBox = cropBox3dMm(given, "documents.view3d.cropBox");
     return { box: cropBox, cropBox };
   }
   if (fitElements || fitRegion) {
@@ -2371,7 +2414,10 @@ const CAMERA_OPTIONS = knownOptionKeys<Camera3dSpec>(CAMERA_KEYS);
 const VIEW_3D_OPTIONS = knownOptionKeys<View3dSpec>({
   ...CAMERA_KEYS, references: true, name: true, fitElements: true, fitRegion: true, cropBox: true, cropView: true, showCropBox: true, id: true,
 });
-const CROP_BOX_3D_OPTIONS = knownOptionKeys<NonNullable<View3dSpec["cropBox"]>>({ center: true, halfSize: true, rotationDeg: true });
+type CropBox3dCorners = Extract<CropBox3dSpec, { readonly min: Point3Spec }>;
+const CROP_BOX_3D_CORNER_OPTIONS = knownOptionKeys<CropBox3dCorners>({ min: true, max: true });
+const CROP_3D_OPTIONS = knownOptionKeys<Crop3dSpec>({ cropBox: true, fitElements: true, fitRegion: true, fitModel: true, cropView: true, showCropBox: true });
+const CROP_BOX_3D_OPTIONS = knownOptionKeys<Extract<CropBox3dSpec, { readonly center: Point3Spec }>>({ center: true, halfSize: true, rotationDeg: true });
 const ENLARGED_PLAN_OPTIONS = knownOptionKeys<EnlargedPlanSpec>({
   parent: true, name: true, from: true, to: true, polygon: true, scale: true, label: true, showLabel: true, head: true, discipline: true,
   cutHeight: true, id: true, calloutId: true,
@@ -2643,7 +2689,7 @@ const LINE_OPTIONS = knownOptionKeys<SubmittalLineReviewInput["lines"][number]>(
 
 const EXPORT_MODEL_OPTIONS = knownOptionKeys<ExportModelSpec>({
   format: true, scope: true, label: true, fileName: true, detail: true, centerAtOrigin: true, unit: true,
-  upAxis: true, version: true, mode: true, points: true, columns: true, zip: true, questions: true, metrics: true, recordEvidenceIds: true, schema: true, include4d: true, zones: true,
+  upAxis: true, version: true, mode: true, points: true, columns: true, zip: true, questions: true, findings: true, metrics: true, recordEvidenceIds: true, schema: true, include4d: true, zones: true,
 });
 const BCF_TOPIC_OPTIONS = knownOptionKeys<Pick<ExportModelSpec, "questions">>({ questions: true });
 const BCF_IMPORT_PREVIEW_OPTIONS = knownOptionKeys<Pick<BcfImportScriptOptions, "projectId">>({ projectId: true });
@@ -3204,6 +3250,18 @@ export interface ViewSettingsReport {
 /** One standard general-notes set (`documents.listStandardNoteSets`). */
 export type StandardNoteSetSummary = ReturnType<typeof listStandardNoteSets>[number];
 
+/** A check finding as `checks.clashes` gives it: what the `bcf` export reads of one. */
+export interface BcfFindingLike {
+  readonly id: string;
+  readonly rule: string;
+  readonly severity: string;
+  readonly message: string;
+  readonly elementIds: readonly string[];
+  readonly linked?: readonly { readonly modelId: string; readonly globalId: string; readonly name: string; readonly ifcClass: string }[];
+  readonly at?: { readonly level: string; readonly x_ft: number; readonly y_ft: number; readonly z_ft: number; readonly hasPoint?: boolean };
+  readonly fix?: { readonly tool: string; readonly hint: string };
+}
+
 export interface ExportModelSpec {
   /** Registered export format id: `"glb"` (glTF 2.0 binary, default), `"obj"` (Wavefront OBJ), `"stl"` (Binary STL), `"ifc"` (IFC 4.3, the whole model; `metadata.skipped` lists what it left out and why), `"dwg"` (DWG), `"dxf"` (DXF), `"pdf"` (sheet review), or `"<pack>.<name>"`. */
   readonly format?: string;
@@ -3241,6 +3299,8 @@ export interface ExportModelSpec {
   readonly zones?: SafetyZoneSet | SafetyZonePeriod | readonly ScriptSiteZone[];
   /** `bcf` only: the questions to write as BCF 3.0 topics, by id or number. Omitted: every question in the model; an empty list is refused. */
   readonly questions?: readonly string[];
+  /** `bcf` only, instead of questions: check findings to write as BCF 3.0 topics, one each (`checks.clashes`, 1 to 500). */
+  readonly findings?: readonly BcfFindingLike[];
   /** `metrics-json` only (and required there): the metric set the file computes on the saved revision, as `documents.metricsPackage` takes it. */
   readonly metrics?: MetricSet;
 }
@@ -4332,6 +4392,33 @@ export const documents = {
       viewId,
       camera,
       ...(spec.projection ? { projection: spec.projection } : {}),
+    });
+  },
+  /**
+   * Changes a saved 3D view's crop box in model coordinates: an exact `cropBox`, a fit to elements, a region or the
+   * whole model, and crop or its outline on or off. The camera stays where it is; to frame the new box, follow with
+   * `documents.setCamera3d(ctx, view, { lookFrom: "south_east" })`. A locked view is refused.
+   */
+  setCrop3d(ctx: ScriptContext, viewRef: string, spec: Crop3dSpec): void {
+    assertKnownOptions(spec, CROP_3D_OPTIONS, "documents.setCrop3d");
+    const fits = Boolean(spec.fitElements || spec.fitRegion);
+    if (Number(Boolean(spec.cropBox)) + Number(fits) + Number(Boolean(spec.fitModel)) > 1) throw new ScriptRunError("documents.setCrop3d takes one of cropBox, fitElements/fitRegion or fitModel.");
+    if (spec.fitElements?.length === 0 && !spec.fitRegion) throw new ScriptRunError("documents.setCrop3d: fitElements is empty. Give the elements to fit to, or fitModel: true for the whole model.");
+    if (!spec.cropBox && !fits && !spec.fitModel && spec.cropView === undefined && spec.showCropBox === undefined) throw new ScriptRunError("documents.setCrop3d: give a cropBox, fitElements, fitRegion, fitModel, cropView or showCropBox.");
+    const { viewId, box, fit } = onWorking(ctx, "documents.setCrop3d", (model) => {
+      const v = viewIn(model, viewRef, "3D view");
+      if (v.viewType !== "three_d") throw new ScriptRunError(`View "${v.name}" is not a 3D view. Use documents.setCrop for its crop rectangle.`);
+      const resolved = spec.cropBox || fits ? cropBoxForCreate(model, spec) : null;
+      return { viewId: v.id, box: resolved?.cropBox, fit: resolved?.fit };
+    });
+    ctx.edit({
+      type: "set_3d_crop_box",
+      viewId,
+      ...(box ? { box } : {}),
+      ...(fit ? { fit: "selection" as const, ...(fit.elementIds ? { elementIds: [...fit.elementIds] } : {}), ...(fit.region ? { region: fit.region } : {}) } : {}),
+      ...(spec.fitModel ? { fit: "model" as const } : {}),
+      ...(spec.cropView !== undefined ? { enabled: spec.cropView } : {}),
+      ...(spec.showCropBox !== undefined ? { show: spec.showCropBox } : {}),
     });
   },
   /**
@@ -5458,6 +5545,18 @@ export const documents = {
   bcfTopics(ctx: ScriptContext, opts: { readonly questions?: readonly string[] } = {}): readonly BcfTopicPlan[] {
     assertKnownOptions(opts, BCF_TOPIC_OPTIONS, "documents.bcfTopics");
     return readBcfTopics(ctx, opts.questions, "documents.bcfTopics");
+  },
+  /**
+   * What a BCF 3.0 file of these check findings would hold, one topic per finding, without writing it (#2273): title
+   * (the finding's message), type ("Clash", "Clearance" or "Issue"), priority (its severity), the rule as a label,
+   * the elements the model still has (and any it doesn't), linked-model elements by their own GlobalIds, and the
+   * viewpoint: orthographic from the south-east at a 3 m box around the clash point, or at the box around its
+   * elements when the check gave no point. Pass findings from checks.clashes (1 to 500). The topic GUID is made from
+   * the finding id, so sending the same finding again updates the same topic. Write the file with
+   * documents.exportModel(ctx, { format: "bcf", findings }). Reads the whole model.
+   */
+  bcfFindingTopics(ctx: ScriptContext, findings: readonly BcfFindingLike[]): readonly BcfFindingTopicPlan[] {
+    return readBcfFindingTopics(ctx, findings, "documents.bcfFindingTopics");
   },
   /**
    * A metrics package (#2298): the agreed metric set computed on the saved revision this script opened. Each metric
@@ -7497,8 +7596,12 @@ export const documents = {
       readonly highlightIds?: readonly string[];
       /** Saved 3D views: draw linked models (the architect's IFC) as halftone context. Default true. */
       readonly linkedModels?: boolean;
+      /** Dots per paper inch (default 150). */
       readonly dpi?: number;
+      /** The most pixels on the longest side (default 1800). A ceiling, never a target. */
       readonly maxPx?: number;
+      /** Pixels wanted on the longest side, instead of `dpi` (up to 400 dpi). */
+      readonly longEdgePx?: number;
     } = {},
   ): ScriptRenderRequest {
     const req = onWorking(ctx, "documents.renderSheet", (model): ScriptRenderRequest => {
@@ -7513,8 +7616,7 @@ export const documents = {
         ...(opts.monochromeSheet !== undefined ? { monochromeSheet: opts.monochromeSheet } : {}),
         ...(opts.highlightIds && opts.highlightIds.length > 0 ? { highlightIds: [...opts.highlightIds] } : {}),
         ...(opts.linkedModels === false ? { linkedModels: false } : {}),
-        ...(opts.dpi !== undefined ? { dpi: opts.dpi } : {}),
-        ...(opts.maxPx !== undefined ? { maxPx: opts.maxPx } : {}),
+        ...renderSize(opts),
       };
     });
     ctx.render(req);
@@ -7538,8 +7640,12 @@ export const documents = {
       readonly highlightIds?: readonly string[];
       /** Saved 3D views: draw linked models (the architect's IFC) as halftone context. Default true. */
       readonly linkedModels?: boolean;
+      /** Dots per paper inch (default 150). */
       readonly dpi?: number;
+      /** The most pixels on the longest side (default 1800). A ceiling, never a target. */
       readonly maxPx?: number;
+      /** Pixels wanted on the longest side, instead of `dpi` (up to 400 dpi). */
+      readonly longEdgePx?: number;
     } = {},
   ): ScriptRenderRequest {
     const crops = [opts.regionMm, opts.modelRegion, opts.around].filter((c) => c !== undefined).length;
@@ -7568,8 +7674,7 @@ export const documents = {
         ...(opts.around ? { aroundIds: [...opts.around], ...(opts.padding ? { aroundPadMm: mm(opts.padding, "padding") } : {}) } : {}),
         ...(opts.highlightIds && opts.highlightIds.length > 0 ? { highlightIds: [...opts.highlightIds] } : {}),
         ...(opts.linkedModels === false ? { linkedModels: false } : {}),
-        ...(opts.dpi !== undefined ? { dpi: opts.dpi } : {}),
-        ...(opts.maxPx !== undefined ? { maxPx: opts.maxPx } : {}),
+        ...renderSize(opts),
       };
     });
     ctx.render(req);
@@ -7600,8 +7705,11 @@ export const documents = {
     const zones = spec.zones === undefined ? undefined : safetyZonesForExport(spec.zones);
     const isBcf = target === "bcf";
     if (!isBcf && spec.questions !== undefined) throw new ScriptRunError('questions is for format "bcf" only.');
-    if (isBcf && spec.scope !== undefined && spec.scope !== "model") throw new ScriptRunError('A BCF file writes questions, not a part of the model: leave scope out and name the questions in questions.');
-    const questions = isBcf ? bcfQuestionsForExport(ctx, spec.questions) : undefined;
+    if (!isBcf && spec.findings !== undefined) throw new ScriptRunError('findings is for format "bcf" only.');
+    if (isBcf && spec.scope !== undefined && spec.scope !== "model") throw new ScriptRunError('A BCF file writes questions or findings, not a part of the model: leave scope out and name them in questions or findings.');
+    if (isBcf && spec.questions !== undefined && spec.findings !== undefined) throw new ScriptRunError("A BCF file carries questions or findings, not both. Export two files.");
+    const findings = isBcf && spec.findings !== undefined ? bcfFindingsForExport(ctx, spec.findings) : undefined;
+    const questions = isBcf && findings === undefined ? bcfQuestionsForExport(ctx, spec.questions) : undefined;
     const isMetrics = target === "metrics-json";
     if (!isMetrics && spec.metrics !== undefined) throw new ScriptRunError('metrics is for format "metrics-json" only.');
     if (isMetrics && spec.scope !== undefined && spec.scope !== "model") throw new ScriptRunError('A metrics package is computed on the whole saved revision: leave scope out.');
@@ -7710,6 +7818,7 @@ export const documents = {
         ...(zones ? { zones } : {}),
         ...(spec.columns !== undefined ? { columns: spec.columns } : {}),
         ...(questions ? { questions } : {}),
+        ...(findings ? { findings } : {}),
         ...(metrics ? { metrics } : {}),
       };
     });

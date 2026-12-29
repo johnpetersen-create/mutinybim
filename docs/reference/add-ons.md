@@ -171,7 +171,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Tag style presets | 5 |
 | Things people use while walking | 1 |
 | Unit settings from a sequence of operation | 1 |
-| View graphics | 2 |
+| View graphics | 3 |
 | What follows what | 1 |
 
 ### Fire protection
@@ -201,7 +201,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Assembly rating kinds | 3 |
 | Bodies by class | 6 |
 | Built-in part types | 3 |
-| Calculation sheets | 18 |
+| Calculation sheets | 19 |
 | Commands | 1 |
 | Derived-zone rules | 1 |
 | Element classes | 20 |

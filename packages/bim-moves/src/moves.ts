@@ -171,7 +171,7 @@ function body(m: ModelState, e: BimElement, byName: (name:string)=>number|null, 
       });
       if (obstacle && def.model && !imports?.length) {
         const envelope=moveParkedModeledPart(m,e,def);
-        if (envelope) return parts(envelope,"outer","saved-modeled-rectangular-extrusion-envelope");
+        if (envelope) return parts(envelope.pieces,"outer",envelope.reason);
       }
       const held = obstacle || intake ? null : moveHeldPieces(m,e,def);
       if (held) return {...parts(held.map(p=>p.round ? outerCylinder(p.solid) : p.solid),held.some(p=>p.round) ? "outer" : "exact","bodies-held-at-saved-joints"),

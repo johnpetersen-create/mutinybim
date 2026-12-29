@@ -1903,7 +1903,13 @@ describe("examples: every showcase script runs through the core tools", () => {
       repoRoot: REPO_ROOT, start: freshShowcase(),
     });
     expect(result.steps).toBe(0);
-    expect(result.report).toMatchObject(["RAIL-A", "COLUMN-A", "PALLET-A1"].map((meets) => ({ value: { state: "blocked", meets } })));
+    expect(result.report).toMatchObject([
+      ...["RAIL-A", "COLUMN-A", "PALLET-A1"].map((meets) => ({ value: { state: "blocked", meets } })),
+      { value: {
+        part: "PLAY-1", grade: "outer", reason: "saved-modeled-convex-extrusion-envelope",
+        unresolved: false, contacts: 0,
+      } },
+    ]);
   }, 120_000);
 
   it("yard-race names what stops each machine on G-452 and finishes the race without saving", async () => {
@@ -5003,6 +5009,25 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     const vis = text(files.get(rfiPath.replace("markup.bcf", "viewpoint.bcfv")));
     expect(vis).toContain("<OrthogonalCamera>");
     expect(vis).toMatch(/<Component IfcGuid="[0-9A-Za-z_$]{22}">.*<AuthoringToolId>d-104<\/AuthoringToolId>/s);
+  }, 300_000);
+
+  it("clash-findings-bcf writes the hard clashes on Showcase Level 2 as BCF 3.0 topics: G-984's GUIDs, GlobalIds of the IFC export, a camera on each clash", async () => {
+    const { exported, report } = await runExample(KIT_EXAMPLE_SOURCES["clash-findings-bcf"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    const [file] = exported ?? [];
+    expect([file?.target, file?.mime, file?.fileName]).toEqual(["bcf", "application/x-bcf", "level-2-clashes.bcf"]);
+    const listed = report?.find((r) => r.label === "BCF topics")?.value as { topic: string; type: string; priority: string; elements: string[]; viewpoint: string }[];
+    expect(listed).toHaveLength(5);
+    for (const t of listed) expect(t).toMatchObject({ type: "Clash", viewpoint: "looks at the clash point" });
+    expect(file?.metadata).toMatchObject({ counts: { topics: 5, viewpoints: 5 } });
+    const files = readStoredZip(new Uint8Array(await readFile(file!.filePath!)));
+    const text = (b: Uint8Array | undefined) => new TextDecoder().decode(b);
+    const markups = [...files].filter(([n]) => n.endsWith("/markup.bcf"));
+    expect(markups.map(([, b]) => /<Title>([^<]*)<\/Title>/.exec(text(b))?.[1])).toEqual(listed.map((t) => t.topic.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;")));
+    // Each viewpoint selects the finding's elements by GlobalId, on an orthographic camera.
+    const [firstPath] = markups[0]!;
+    const vis = text(files.get(firstPath.replace("markup.bcf", "viewpoint.bcfv")));
+    expect(vis).toContain("<OrthogonalCamera>");
+    for (const id of listed[0]!.elements) expect(vis).toContain(`<AuthoringToolId>${id}</AuthoringToolId>`);
   }, 300_000);
 
   it("questions-bcf on a model with no questions says so and writes no file", async () => {

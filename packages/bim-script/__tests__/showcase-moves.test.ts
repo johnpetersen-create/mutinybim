@@ -38,7 +38,11 @@ it("counts the pivot shoe on the floor until the slab is named as a support", ()
 }, 120_000);
 
 it("finds what each one meets, where the sheet and the arithmetic say", async () => {
-  const [drive, swing, turn] = await answers(freshShowcase());
+  const [drive, swing, turn, parked] = await answers(freshShowcase());
+  // Native saved-pose circle extrusions on G-441: the far assembly can
+  // be excluded, but its outer bound can never witness contact.
+  expect(parked).toMatchObject({ part: "PLAY-1", grade: "outer",
+    reason: "saved-modeled-convex-extrusion-envelope", unresolved: false, contacts: 0 });
   // No link inventory was supplied. All three contacts are real, but an
   // unread obstacle could be in the way from the very start.
   expect(swing?.clearToDeg).toBe(0);

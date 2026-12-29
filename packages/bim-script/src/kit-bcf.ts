@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { BCF_ARCHIVE_LIMITS, bcfImportCommands, bcfImportPlan, bcfTopicPlans, readBcfFile, type BcfImportPlan, type BcfTopicPlan } from "@permitzip/bim-kernel";
+import { BCF_ARCHIVE_LIMITS, MAX_BCF_TOPICS, bcfFindingTopicPlans, bcfImportCommands, bcfImportPlan, bcfTopicPlans, readBcfFile, type BcfFindingInput, type BcfFindingTopicPlan, type BcfImportPlan, type BcfTopicPlan } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { checkBcfRead, checkBcfReferences } from "./bcf-reads";
 import { onCompleteWorking, onWorking, sliceOf } from "./working";
@@ -35,6 +35,85 @@ export function readBcfTopics(ctx: ScriptContext, questions: readonly string[] |
     }
     return checkBcfReferences(slice, model, plans, helper);
   });
+}
+
+// ---------------------------------------------------------------------------
+// Check findings as topics (#2273, the export's second step).
+
+const MM_PER_FT = 304.8;
+
+/** A finding as `checks.clashes` gives it (feet, `fix.hint`), or as the `bcf` export takes it (mm, `fixHint`). */
+interface ScriptFindingLike {
+  readonly id?: unknown;
+  readonly rule?: unknown;
+  readonly severity?: unknown;
+  readonly message?: unknown;
+  readonly elementIds?: unknown;
+  readonly linked?: unknown;
+  readonly at?: { readonly level?: unknown; readonly x_ft?: unknown; readonly y_ft?: unknown; readonly z_ft?: unknown; readonly hasPoint?: unknown };
+  readonly fix?: { readonly hint?: unknown };
+  readonly point?: unknown;
+  readonly level?: unknown;
+  readonly fixHint?: unknown;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * The findings a script gives (`checks.clashes`), as the `bcf` export takes
+ * them: the clash point in model millimetres (a check's legacy zero X and Y with no
+ * `hasPoint` is no point), the fix hint as text. Only these fields go into the
+ * request; the kernel checks each one.
+ */
+export function bcfFindingInputs(findings: unknown, helper: string): readonly BcfFindingInput[] {
+  if (!Array.isArray(findings) || findings.length === 0) throw new ScriptRunError(`${helper}: findings is a list of 1 to ${MAX_BCF_TOPICS} check findings (checks.clashes).`);
+  if (findings.length > MAX_BCF_TOPICS) throw new ScriptRunError(`${helper}: that is ${findings.length} findings; one BCF file holds at most ${MAX_BCF_TOPICS}. Send the worst first (checks.clashes lists them worst first) or filter by rule or level.`);
+  return findings.map((raw: unknown, i): BcfFindingInput => {
+    if (!isRecord(raw)) throw new ScriptRunError(`${helper}: finding ${i + 1} isn't a check finding. Pass findings from checks.clashes.`);
+    const f = raw as ScriptFindingLike;
+    const at = isRecord(f.at) ? f.at : undefined;
+    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+    const [x, y, z] = [num(at?.x_ft), num(at?.y_ft), num(at?.z_ft)];
+    const hasFeet = x !== undefined && y !== undefined && z !== undefined && (at?.hasPoint === true || (at?.hasPoint !== false && (x !== 0 || y !== 0)));
+    const point = hasFeet ? { x: x * MM_PER_FT, y: y * MM_PER_FT, z: z * MM_PER_FT } : isRecord(f.point) ? f.point : undefined;
+    const level = typeof at?.level === "string" && at.level.trim() ? at.level : typeof f.level === "string" ? f.level : undefined;
+    const hint = isRecord(f.fix) && typeof f.fix.hint === "string" ? f.fix.hint : typeof f.fixHint === "string" ? f.fixHint : undefined;
+    const linked = Array.isArray(f.linked)
+      ? f.linked.filter(isRecord).map((l) => ({ modelId: String(l.modelId ?? ""), globalId: String(l.globalId ?? ""), name: String(l.name ?? ""), ifcClass: String(l.ifcClass ?? "") }))
+      : undefined;
+    return {
+      id: f.id as string,
+      rule: f.rule as string,
+      severity: f.severity as string,
+      message: f.message as string,
+      elementIds: Array.isArray(f.elementIds) ? [...(f.elementIds as string[])] : (f.elementIds as string[]),
+      ...(linked && linked.length > 0 ? { linked } : {}),
+      ...(level !== undefined ? { level } : {}),
+      ...(point !== undefined ? { point: point as { readonly x: number; readonly y: number; readonly z: number } } : {}),
+      ...(hint !== undefined ? { fixHint: hint } : {}),
+    };
+  });
+}
+
+const FINDINGS_READ_ALL = "needs the whole model: an element it can't find must mean the model doesn't have it, not that it wasn't read. Set reads: { all: true } and run the script again.";
+
+/** The topics the findings make on the working model, refused in words where the file would be. */
+export function readBcfFindingTopics(ctx: ScriptContext, findings: unknown, helper: string): readonly BcfFindingTopicPlan[] {
+  const inputs = bcfFindingInputs(findings, helper);
+  return onCompleteWorking(ctx, helper, (model) => {
+    try {
+      return bcfFindingTopicPlans(model, inputs);
+    } catch (err) {
+      throw new ScriptRunError(`${helper}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, `${helper} ${FINDINGS_READ_ALL}`);
+}
+
+/** The findings a `bcf` export request carries, checked against the working model now so the preview refuses what the file would. */
+export function bcfFindingsForExport(ctx: ScriptContext, findings: unknown): readonly BcfFindingInput[] {
+  const helper = "documents.exportModel (bcf)";
+  readBcfFindingTopics(ctx, findings, helper);
+  return bcfFindingInputs(findings, helper);
 }
 
 // ---------------------------------------------------------------------------

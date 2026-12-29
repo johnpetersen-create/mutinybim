@@ -182,6 +182,7 @@ export const IFC_EXPORT_TARGET: ExportTargetDef<IfcTargetOutput> = {
       summary,
       warnings,
       counts,
+      elementIdentities: r.globalIds,
       byEntity: { ...r.byEntity },
       skipped,
       schema: r.schema,

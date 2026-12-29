@@ -258,6 +258,10 @@ function designatedExitDoors(ctx: ScriptContext): string[] {
 export interface PhotometricOverlaySpec {
   readonly mode: PhotometricOverlayMode;
   readonly showContours?: boolean;
+  /** Show a filled footcandle heatmap and color key on normal lighting plans (default false). */
+  readonly showHeatmap?: boolean;
+  /** Limit normal lighting to these space or room IDs on the view level. */
+  readonly spaceIds?: readonly string[];
   readonly showGridValues?: boolean;
   readonly showFailingHighlights?: boolean;
   readonly gridSpacing?: Measure | number;
@@ -932,6 +936,8 @@ export const electrical = {
     const workplaneHeightIn = asIn(spec.workplaneHeight);
     const photometrics: Record<string, unknown> = {
       photometricsMode: spec.mode,
+      ...(spec.showHeatmap !== undefined ? { showHeatmap: spec.showHeatmap } : {}),
+      ...(spec.spaceIds !== undefined ? { spaceIds: [...spec.spaceIds] } : {}),
       ...(spec.showContours !== undefined ? { showContours: spec.showContours } : {}),
       ...(spec.showGridValues !== undefined ? { showGridValues: spec.showGridValues } : {}),
       ...(spec.showFailingHighlights !== undefined ? { showFailingHighlights: spec.showFailingHighlights } : {}),

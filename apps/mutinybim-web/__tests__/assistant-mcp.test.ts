@@ -869,7 +869,8 @@ test("hosted PDF upload stores the checked bytes once, only after explicit appro
   expect(await app.db.share({ modelId: model, userId: viewerId, invitedBy: ownerId, role: "view" })).toBe(true);
   const asked: string[] = [];
   let accept = false;
-  const client = await connect((await signInAssistant(owner)).access, "/mcp", message => {
+  const { access } = await signInAssistant(owner);
+  const client = await connect(access, "/mcp", message => {
     asked.push(message);
     return accept ? "accept" : "decline";
   });
@@ -902,7 +903,16 @@ test("hosted PDF upload stores the checked bytes once, only after explicit appro
     encoded.slice(400).match(/.{1,400}/g)?.forEach((part, index) => { rest["part" + index] = part; });
     const next = (await call("bim_run_script", { ...target, values: rest })).apply_with.args;
     expect(next.values.digest).toBe(digest);
-    const reply = await call(tool, next);
+    // Some clients start a fresh MCP transport for every call. Only the original grant may finish a preview.
+    const other = await connect((await signInAssistant(owner)).access, "/mcp", () => "accept");
+    try {
+      expect(await call(tool, next, other)).toMatchObject({ status: "refused" });
+    } finally { await other.close(); }
+    const prompts: string[] = [];
+    const resumed = await connect(access, "/mcp", message => { prompts.push(message); return "accept"; });
+    const reply = await call(tool, next, resumed).finally(() => resumed.close());
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain(digest);
     expect(reply).toMatchObject({ status: "saved", assetRef: reserved, digest });
     expect(asked.join(" ")).toContain(digest);
     expect(asked.join(" ")).not.toContain(encoded.slice(0, 80));

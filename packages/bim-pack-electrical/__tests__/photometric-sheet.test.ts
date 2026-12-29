@@ -1,13 +1,13 @@
 /** @jest-environment node */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import {
-  DEFAULT_SETTINGS, builtinFormTemplate, builtinPartType, executeCommand, withUpgradePolicy,
+  DEFAULT_SETTINGS, buildSheetSceneFor, builtinFormTemplate, builtinPartType, executeCommand, withUpgradePolicy,
   type Command, type ModelState, type Revision,
 } from "@permitzip/bim-kernel";
 import { formScheduleToV2 } from "@permitzip/bim-kernel/schedules";
 import { visibleFill, visibleStroke } from "@permitzip/bim-kernel";
 import { LintEngine, readLintConfig, type Finding } from "@permitzip/bim-lint";
-import { lightingSheetCheckSpec, photometricSheetReport } from "../src";
+import { evaluateNormalPhotometrics, lightingSheetCheckSpec, measuredOverlay, photometricSheetReport } from "../src";
 
 installFirstPartyAddOns();
 
@@ -154,4 +154,61 @@ it("does not count grid ink in the missing corner of a triangular crop", () => {
   expect(visibleStroke(min, q, clip)).toBe(true);
   expect(visibleFill([p, q, { x: 7, y: 8 }], clip)).toBe(false);
   expect(visibleFill([min, p, { x: 0, y: 8 }], clip)).toBe(true);
+});
+
+describe("normal workplane heatmap", () => {
+  const heatmap = (spaceIds = ["room-100"]) => run(lightingSet(), [{
+    type: "set_view_properties", viewId: "plan", props: { photometrics: {
+      photometricsMode: "normal", showHeatmap: true, spaceIds,
+      showGridValues: false, showContours: false, showFailingHighlights: false,
+      contourLevels: [20, 5, 10, 10],
+    } },
+  }]);
+  const printed = (m: ModelState) => buildSheetSceneFor(m, "sheet", { projectName: "Test" }).primitives;
+  it("colors only measured samples and prints the same sorted thresholds in the key", () => {
+    const model = heatmap();
+    const ink = printed(model);
+    const labels = ink.filter(p => p.kind === "text").map(p => p.text);
+    expect(labels).toEqual(expect.arrayContaining(["<5 fc", "5+ fc", "10+ fc", "20+ fc"]));
+    const key = ink.filter(p => p.kind === "fill" && !(measuredOverlay in p));
+    const cells = ink.filter(p => p.kind === "fill" && measuredOverlay in p);
+    const result = evaluateNormalPhotometrics(model, {
+      level: "Level 1", calculationMode: "detailed", includeFurnitureOcclusion: true,
+      useMaterialReflectances: true, interReflectance: true, spaceIds: ["room-100"],
+    });
+    const colors = ["#b8d5f7", "#9de2dc", "#fff0a8", "#f6a895"];
+    const expected = result.spaces[0]!.gridPoints.map(pt => colors[pt.fc < 5 ? 0 : pt.fc < 10 ? 1 : pt.fc < 20 ? 2 : 3]);
+    expect(new Set(expected).size).toBeGreaterThan(1);
+    expect(cells.map(p => p.color)).toEqual(expected);
+    expect(key.map(p => p.color)).toEqual(expect.arrayContaining(colors));
+    expect(findings(model)).toEqual([]);
+    expect(printed(lightingSet()).filter(p => p.kind === "fill" && colors.includes(p.color ?? ""))).toEqual([]);
+  });
+  it("keeps a selected room visible after creating its Space and counts their shared grid once", () => {
+    const model = run(heatmap(), [{ type: "make_spaces_from_rooms", roomIds: ["room-100"] }]);
+    const result = evaluateNormalPhotometrics(model, { spaceIds: ["room-100", "space:room-100"] });
+    expect(result.spaces.map(grid => grid.spaceId)).toEqual(["space:room-100"]);
+    expect(result.unresolvedSpaceIds).toBeUndefined();
+    expect(printed(model).some(p => p.kind === "fill" && measuredOverlay in p)).toBe(true);
+  });
+
+  it("retains available readings but marks a partly missing selection as not checked", () => {
+    const spaceIds = ["room-100", "gone", "gone"];
+    const model = heatmap(spaceIds);
+    const result = evaluateNormalPhotometrics(model, { spaceIds });
+    expect(result).toMatchObject({ status: "not_checked", pass: false, unresolvedSpaceIds: ["gone"] });
+    const ink = printed(model);
+    expect(ink.some(p => p.kind === "fill" && measuredOverlay in p)).toBe(true);
+    expect(ink.filter(p => p.kind === "text").map(p => p.text)).toEqual(expect.arrayContaining([
+      expect.stringContaining("NOT CHECKED"), expect.stringContaining("Incomplete selection"),
+    ]));
+  });
+
+  it("never counts key swatches or an unrelated room as measured ink", () => {
+    expect(findings(heatmap(["other-room"]))).toHaveLength(1);
+    const away = run(heatmap(), [{ type: "set_view_crop", viewId: "plan",
+      crop: { min: { x: 60000, y: -300 }, max: { x: 65400, y: 3500 } }, keepViewportCenter: true }]);
+    expect(findings(away)).toHaveLength(1);
+    expect(() => heatmap([])).toThrow();
+  });
 });

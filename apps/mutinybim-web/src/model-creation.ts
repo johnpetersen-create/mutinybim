@@ -96,13 +96,16 @@ export class ModelCreator {
    * The model is saved before it is marked, so if the process dies in between
    * it is an ordinary model of the same owner. Sending the form again marks it.
    */
-  async template(owner: string, nonce: string, name: string, source: ModelState | null, keeps: TemplateKeeps, limit: number): Promise<CreateResult> {
+  async template(owner: string, nonce: string, name: string, source: ModelState | null, keeps: TemplateKeeps, limit: number): Promise<CreateResult | "not-owned"> {
+    if (!this.db.markTemplate) throw new Error("This store cannot save templates.");
     const key = copyKey(["new-template/v1", nonce]);
     const result = source
       ? await this.createPinned(owner, key, name, `${keeps}:${source.modelId}`, limit,
         (id) => keeps === "setup" ? drawingSetupOf(source, id) : independentFork(source, id))
       : await this.create(owner, key, name, "blank", limit);
-    if (typeof result !== "string" && result.state === "ready") await this.db.markTemplate(result.model_id, owner);
+    // Publication and marking are separate owner-checked writes. A handover
+    // between them must never report the new owner's model as our template.
+    if (typeof result !== "string" && result.state === "ready" && !(await this.db.markTemplate(result.model_id, owner))) return "not-owned";
     return result;
   }
 

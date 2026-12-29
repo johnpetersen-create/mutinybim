@@ -546,6 +546,11 @@ export function drawnSolid(solid: ElementSolid): ElementSolid {
   return { owner: solid.owner, ...(solid.surface ? { surface: solid.surface } : {}), category: solid.category, role: solid.role, pieces, ...(indices.length ? { mesh: { ...mesh, closed: true, edges: meshEdges(mesh.positions, mesh.indices) } } : {}) };
 }
 
+/** Whether a solid has anything to draw. A wall a door fills, or a part whose mesh file isn't loaded, has a solid with nothing in it. */
+export function hasSolidBody(solid: ElementSolid | null | undefined): boolean {
+  return !!solid && (solid.pieces.length > 0 || (solid.mesh?.indices.length ?? 0) > 0);
+}
+
 /** A class body's parts as one solid: every part's pieces, cut alike in sections; category and role from the first part. */
 function solidOfParts(owner: string, parts: readonly ClassSolidPart[]): ElementSolid | null {
   const first = parts[0];

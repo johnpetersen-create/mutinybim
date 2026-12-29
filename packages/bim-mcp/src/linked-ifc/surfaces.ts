@@ -220,7 +220,7 @@ export function hostedSurfaces(list: (model: string) => Promise<readonly IfcRefe
           return element;
         });
         sources.push({
-          modelId: ref.id, linkId: ref.id, versionId: version.id, label: ref.label.slice(0, 400), elements,
+          modelId: ref.id, linkId: ref.id, versionId: version.id, versionIds: ref.versions.map((v) => v.id), label: ref.label.slice(0, 400), elements,
           discipline: discipline === "architecture" || discipline === "structure" || discipline === "mep" ? discipline : "other",
           revision,
           ...(index.skipped ? { partlyRead: true as const } : {}),

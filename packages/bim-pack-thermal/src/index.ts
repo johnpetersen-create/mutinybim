@@ -63,5 +63,6 @@ export * from "./design-options";
 export * from "./design-option-sheet";
 export * from "./design-value";
 export * from "./design-value-sheet";
+export * from "./velocity-slice";
 export * from "./measured-energy";
 export * from "./measured-energy-sheet";
