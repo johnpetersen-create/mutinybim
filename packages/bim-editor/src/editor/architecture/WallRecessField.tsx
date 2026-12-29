@@ -103,7 +103,8 @@ interface Props {
 export function WallRecessField({ model, wall, submit, editBlocked, notify }: Props): ReactNode {
   const [form, setForm] = useState<Form | null>(null)
   const [refusal, setRefusal] = useState<Refusal | null>(null)
-  const [note, setNote] = useState<string | null>(null)
+  /** Why a form closed by itself, shown under the recess it was for. */
+  const [note, setNote] = useState<{ readonly id: string; readonly words: string } | null>(null)
   /** The recess whose form the person closed last: the keyboard goes back to its Edit button. */
   const [closed, setClosed] = useState<string | null>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -124,7 +125,7 @@ export function WallRecessField({ model, wall, submit, editBlocked, notify }: Pr
     if (!now || !isRecess(now) || !single(now.id) || !sameRecess(now, form.from)) {
       setForm(null)
       setRefusal(null)
-      setNote(`Recess ${form.from.id} was ${now ? 'changed' : 'removed'} while you were editing it, so the form closed. What you typed wasn't saved.`)
+      setNote({ id: form.from.id, words: `Recess ${form.from.id} was ${now ? 'changed' : 'removed'} while you were editing it, so the form closed. What you typed wasn't saved.` })
     }
   }
 
@@ -148,6 +149,7 @@ export function WallRecessField({ model, wall, submit, editBlocked, notify }: Pr
   }
   const remove = (id: string) => {
     setNote(null)
+    setClosed(null)
     const err = submit({ type: 'set_wall_cut', wallId: wall.id, cutId: id, cut: null }, `Remove recess ${id}`)
     if (err) return refused(err, 'removing a recess')
     setRefusal(null)
@@ -174,13 +176,14 @@ export function WallRecessField({ model, wall, submit, editBlocked, notify }: Pr
     const wrong = single(id) ? problemsOf(problems, id) : []
     const editing = form?.from.id === id
     return (
-      <div key={`${i}:${id}`} role="group" aria-label={`Recess ${id}`} className="flex flex-col gap-1" data-testid="architecture-wall-recess">
+      // By name, not place in the list: another recess removed above an open form mustn't rebuild it under the person's hands.
+      <div key={single(id) ? id : `${i}:${id}`} role="group" aria-label={`Recess ${id}`} className="flex flex-col gap-1" data-testid="architecture-wall-recess">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="min-w-0 text-sm font-medium break-words">{id}</span>
           {usable && !editing ? (
             <span className="flex gap-1">
               {known ? (
-                <Button type="button" size="sm" variant="outline" autoFocus={closed === id} disabled={blocked !== null || form !== null} aria-label={`Edit recess ${id}`} onClick={() => edit(known)}>Edit</Button>
+                <Button type="button" size="sm" variant="outline" autoFocus={closed === id} onBlur={() => setClosed(null)} disabled={blocked !== null || form !== null} aria-label={`Edit recess ${id}`} onClick={() => edit(known)}>Edit</Button>
               ) : null}
               {/* A cut of a kind only a newer version knows is left to that version. */}
               {cut.kind === 'recess' ? (
@@ -193,6 +196,8 @@ export function WallRecessField({ model, wall, submit, editBlocked, notify }: Pr
         {why ? <FieldHint>{why}</FieldHint> : null}
         {wrong.length > 0 ? <Alert variant="destructive">Recess {id} {wrong.join('; it ')}.</Alert> : null}
         {editing && form ? <RecessForm form={form} blocked={blocked !== null} wrongBox={refusal?.box ?? null} onChange={(next) => { setForm(next); setRefusal(null) }} onApply={apply} onCancel={close} /> : null}
+        {editing && refusal ? <Alert variant="destructive">{refusal.words}</Alert> : null}
+        {note?.id === id && single(id) ? <Alert>{note.words}</Alert> : null}
       </div>
     )
   }
@@ -208,8 +213,8 @@ export function WallRecessField({ model, wall, submit, editBlocked, notify }: Pr
           {loose.length > LOOSE_MAX ? ` And ${loose.length - LOOSE_MAX} more problems. Run the model checks to see them all.` : ''}
         </Alert>
       ) : null}
-      {refusal ? <Alert variant="destructive">{refusal.words}</Alert> : null}
-      {note ? <Alert>{note}</Alert> : null}
+      {refusal && !form ? <Alert variant="destructive">{refusal.words}</Alert> : null}
+      {note && !single(note.id) ? <Alert>{note.words}</Alert> : null}
       {blocked !== null && cuts.length > 0 ? <FieldHint>{blocked}</FieldHint> : null}
     </Field>
   )

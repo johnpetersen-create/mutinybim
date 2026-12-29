@@ -5,7 +5,7 @@
  */
 import { installFirstPartyAddOns } from '@permitzip/bim-first-party'
 import * as kernel from '@permitzip/bim-kernel'
-import type { Command, ModelState, Wall, WallCut, WallRecess } from '@permitzip/bim-kernel'
+import type { Command, Wall, WallCut, WallRecess } from '@permitzip/bim-kernel'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { element, twoLevels } from '../../bim-kernel/__tests__/a13a-fixtures'
 import { ArchitectureProperties } from '../src/editor/architecture/ArchitectureProperties'
@@ -168,7 +168,7 @@ describe('changing one', () => {
   })
 
   it('points at a box that doesn\'t read, and keeps what was typed when the model refuses', () => {
-    const p = open([CABINET])
+    const p = open([CABINET, SHELVES])
     edit('cabinet')
     type('Top', '')
     fireEvent.click(button('Apply'))
@@ -182,9 +182,11 @@ describe('changing one', () => {
     type('Top', '30')
     fireEvent.click(button('Apply'))
     expect(field()).toHaveTextContent(/would run past the edge of the wall/)
+    // Under the form, not under the recesses after it.
+    expect(row('cabinet')).toHaveTextContent(/would run past the edge of the wall/)
     expect(p.notify).toHaveBeenCalledWith(expect.stringMatching(/past the edge/), 'error')
     expect(box('Top')).toHaveValue('30')
-    expect(p.stored()).toEqual([CABINET])
+    expect(p.stored()).toEqual([CABINET, SHELVES])
   })
 })
 
@@ -215,6 +217,22 @@ describe('while the form is open', () => {
     expect((element(p.m.head, 'w') as Wall).thickness).toBe(250)
   })
 
+  it('leaves the cursor in its box when a recess above it is removed, and takes it from nowhere else later', () => {
+    const p = open([CABINET, SHELVES])
+    edit('shelves')
+    act(() => box('Depth').focus())
+    p.elsewhere({ type: 'set_wall_cut', wallId: 'w', cutId: 'cabinet', cut: null })
+    expect(box('Depth')).toHaveFocus()
+    fireEvent.click(button('Cancel'))
+    expect(button('Edit recess shelves')).toHaveFocus()
+    act(() => button('Remove recess shelves').focus())
+    p.elsewhere({ type: 'set_wall_cut', wallId: 'w', cutId: 'shelves', cut: null })
+    expect(screen.queryByTestId('architecture-wall-recesses')).toBeNull()
+    const { id: _id, ...back } = SHELVES
+    p.elsewhere({ type: 'set_wall_cut', wallId: 'w', cutId: 'shelves', cut: back })
+    expect(button('Edit recess shelves')).not.toHaveFocus()
+  })
+
   it('keeps reading typed lengths in the units they were shown in', () => {
     const p = typed(open([CABINET]))
     p.elsewhere({ type: 'set_model_unit_system', unitSystem: 'metric', expected: 'imperial' })
@@ -232,6 +250,7 @@ describe('while the form is open', () => {
     p.elsewhere({ type: 'set_wall_cut', wallId: 'w', cutId: 'cabinet', cut: next && cut })
     expect(form()).toBeNull()
     expect(field()).toHaveTextContent(`Recess cabinet was ${word} while you were editing it, so the form closed. What you typed wasn't saved.`)
+    if (next) expect(row('cabinet')).toHaveTextContent('while you were editing it')
     expect(p.sent).toEqual([])
     expect(p.stored()).toEqual(next ? [next] : undefined)
   })
