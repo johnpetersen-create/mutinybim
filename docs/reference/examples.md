@@ -8672,6 +8672,68 @@ export default defineScript({
 });
 ```
 
+## A reinforcing cage cast into its pier
+
+Two concrete piers with a cage in each and a pipe through the first. Before the cages name their piers (equipment.castIn) a clash check lists both cages against their own concrete. After, the cage that fits is quiet, the one 9 in. too long is a cast-in-host error that says so, and the pipe still hits the first pier and its cage.
+
+Run it: `npm run example -- cast-in-cage`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/cast-in-cage.ts`](../../packages/bim-script/examples/cast-in-cage.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A reinforcing cage cast into its pier.
+ *
+ * The bars overlap the concrete by design, and a clash check can't know that
+ * until the cage names its pier: `equipment.castIn`. Then the check leaves out
+ * that one overlap, as far as the cage stays inside. Here the first cage fits
+ * its pier. The second is 9 in. too long and is still reported, with how far
+ * it comes out. A sleeve through the first pier still hits its cage.
+ *
+ * Run it: `npm run example -- cast-in-cage`.
+ */
+import { building, checks, defineScript, equipment, parts, routes, units } from "@permitzip/bim-script";
+
+const { ft, in: inch } = units;
+/** Far from anything else in the model. */
+const at = (xFt: number, yFt: number) => ({ x: ft(3600 + xFt), y: ft(1600 + yFt) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  notes: { publicNote: "Name the pier a reinforcing cage is cast into, and see what the clash check still reports." },
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    const pier = parts.part("Concrete pier", { type: "24 x 24 x 48", category: "generic" });
+    pier.box({ length: inch(24), width: inch(24), height: inch(48) });
+    const pierType = pier.build();
+    const cageOf = (barLengthIn: number) => {
+      const cage = parts.part("Column cage", { type: `18 x 18 x ${barLengthIn}`, category: "generic" });
+      for (const x of [-8.5, 8.5]) for (const y of [-8.5, 8.5]) cage.cylinder({ diameter: inch(1), length: inch(barLengthIn) }, { x: inch(x), y: inch(y) });
+      return cage.build();
+    };
+
+    const place = (n: number, barLengthIn: number) => {
+      const pierId = equipment.place(ctx, { level, type: ctx.id("pier"), definition: pierType, at: at(n * 8, 0), mark: `P-${n + 1}` }).id;
+      const cageId = equipment.place(ctx, { level, type: ctx.id(`cage-${barLengthIn}`), definition: cageOf(barLengthIn), at: at(n * 8, 0), height: inch(3), mark: `CAGE-${n + 1}` }).id;
+      return { pierId, cageId };
+    };
+    const fits = place(0, 42);
+    const long = place(1, 54);
+    routes.along(ctx, { id: "cast-in-pipe", level, domain: "pipe", size: routes.pipe(inch(2), "copper"), height: inch(24), system: { id: "cast-in-water", kind: "domestic_cold_water", name: "Cold water (cast-in demo)" }, points: [at(-4, 8.5 / 12), at(4, 8.5 / 12)] });
+
+    const ids = [fits.pierId, fits.cageId, long.pierId, long.cageId];
+    const check = () => checks.clashReport(ctx, { ids, involving: true, types: ["hard"], detail: "full" }).findings?.map((f) => f.message);
+    ctx.report("Before", check());
+    equipment.castIn(ctx, fits.cageId, fits.pierId);
+    equipment.castIn(ctx, long.cageId, long.pierId);
+    ctx.report("After the cages name their piers", check());
+    ctx.label("Two piers with their cages cast in");
+  },
+});
+```
+
 ## Check a pipe through a footing
 
 Preview one water pipe through S-101 pad F2B and one below it. Only the first pipe should clash. Discard the trial pipes.
@@ -10277,6 +10339,91 @@ export default defineScript({
     ctx.report("Inside the wall, or within 4 in. of it, from the north face", wholeWall.items.map(row));
     ctx.report("Note", cut.note);
     ctx.label(`Plan a wall opening: it would cut ${cut.items.length} service item(s)`);
+  },
+});
+```
+
+## What is in a floor and the ceiling under it before coring
+
+An 8 in. Level 2 floor with a cold water riser in a sleeve hole, a duct 3 in. under it and a light on panel circuit LP-1-5 in the ceiling below. Plans a 6 in. core and lists what it would cut through the slab and 6 in. under it, then reads the riser's opening, the floor round the core and the space over the ceiling. Showcase G-954 reads the floor over Restroom 102 the same way.
+
+Run it: `npm run example -- services-in-floor`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/services-in-floor.ts`](../../packages/bim-script/examples/services-in-floor.ts).
+
+```ts
+/**
+ * Before coring a floor: what is in it, and in the ceiling space under it. An
+ * 8 in. Level 2 floor slab, a 1 in. cold water riser standing in a 4 in. sleeve
+ * hole through it, a 6 in. supply duct hung 3 in. under it, and a light on panel
+ * circuit LP-1-5 in the Level 1 ceiling below.
+ *
+ * The script plans a 6 in. core where a new drain should drop and lists what
+ * that core would cut through the slab and the 6 in. under it, what stands in
+ * the riser's opening, what is in the floor round the core, and what is over
+ * the ceiling under it, up from its underside to the floor's underside.
+ *
+ * checks.servicesIn reads the model only. It names the circuit an item is on
+ * but never says the circuit is off: confirm that on site.
+ *
+ * Run locally with `npm run example -- services-in-floor`.
+ */
+import { building, checks, defineScript, equipment, routes, units } from "@permitzip/bim-script";
+
+const { ft, in: inch } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Plan a core through a floor and list the services it, the floor and the ceiling under it hold." });
+    const p = (x: number, y: number) => ({ x: ft(640 + x), y: ft(40 + y) });
+    // The model's own Level 1 and Level 2 when it has them (the Showcase's are 12 ft apart), else two 10 ft apart.
+    const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name);
+    const l1 = named("Level 1")?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const l2 = named("Level 2")?.id ?? building.level(ctx, { name: "Level 2", elevation: ft(10) });
+    const storeyMm = (named("Level 2")?.elevationMm ?? 3048) - (named("Level 1")?.elevationMm ?? 0);
+    // Heights above Level 1, as so many inches under the Level 2 floor's top.
+    const under = (inches: number) => units.mm(storeyMm - inches * 25.4);
+    const floor = building.floor(ctx, { level: l2, points: [p(0, 0), p(20, 0), p(20, 16), p(0, 16)], thickness: inch(8) });
+    building.floorOpening(ctx, { floor, center: p(4, 4), diameter: inch(4) });
+
+    routes.along(ctx, {
+      level: l1, domain: "pipe", size: routes.pipe(inch(1), "copper"), height: under(24), insulation: null,
+      system: { id: "services-in-floor-dcw", kind: "domestic_cold_water", name: "Domestic cold water" },
+      points: [p(4, 4), { ...p(4, 4), height: units.mm(storeyMm + 4 * 304.8) }],
+    });
+    // Its centreline 14 in. under the floor's top: 8 in. of slab, 3 in. clear, 3 in. to its centre.
+    routes.along(ctx, {
+      level: l1, domain: "duct", size: routes.round(inch(6)), height: under(14), insulation: null,
+      system: { id: "services-in-floor-sa", kind: "supply_air", name: "Supply air" },
+      points: [p(2, 10), p(18, 10)],
+    });
+    const ceiling = building.ceiling(ctx, { level: l1, outline: [p(0, 0), p(20, 0), p(20, 16), p(0, 16)], height: under(24) });
+    const panel = equipment.place(ctx, { level: l1, type: "builtin:panelboard-225-480@3", mark: "LP-1", at: p(30, 10), values: { panel_name: "LP-1" } });
+    const light = equipment.place(ctx, { level: l1, type: "builtin:downlight-6-led@1", mark: "DL-1", at: p(10, 11), height: under(24) });
+    ctx.edit({ type: "create_service_link", linkId: ctx.id("lp-1-5"), sourceId: panel.id, positions: [5], electrical: { ratingA: 20 }, description: "Lighting", members: [{ elementId: light.id }] });
+
+    // The planned core: 6 in. round, where a new drain drops from Level 2.
+    building.floorOpening(ctx, { floor, center: p(10, 10.25), diameter: inch(6) });
+    // Through the slab and 6 in. under it, where the bit breaks out.
+    const core = checks.servicesIn(ctx, { floor, openingAt: p(10, 10.25), behind: inch(6), margin: inch(0) });
+    const riser = checks.servicesIn(ctx, { floor, openingAt: p(4, 4) });
+    const round = { from: p(8, 8.5), to: p(12, 12.5) };
+    const inFloor = checks.servicesIn(ctx, { floor, face: "top", region: round, behind: inch(6) });
+    const overCeiling = checks.servicesIn(ctx, { ceiling, region: round });
+
+    const row = (i: (typeof core.items)[number]) => ({
+      id: i.id, kind: i.kind, carries: i.carries ?? i.name, size: i.size,
+      // A length's value is in metres.
+      depthFromFaceIn: i.depthFromFace ? Math.round((i.depthFromFace.value / 0.0254) * 10) / 10 : null,
+      circuits: i.circuits.map((c) => c.circuit),
+    });
+    ctx.report("This core would cut", core.items.map(row));
+    ctx.report("In the riser's opening", riser.items.map(row));
+    ctx.report("In the floor round the core, or 6 in. under it, from the top", inFloor.items.map(row));
+    ctx.report("Over the ceiling under the core, from its underside", overCeiling.items.map(row));
+    ctx.report("Note", core.note);
+    ctx.label(`Plan a core through a floor: it would cut ${core.items.length} service item(s)`);
   },
 });
 ```
@@ -21009,6 +21156,164 @@ export default defineScript({
 });
 ```
 
+## A 4 in. water service with an RPZ, and a hot water return on its own system
+
+A 4 in. copper cold water service with a 4 in. reduced pressure backflow preventer, a hot water main, and a return that is drawn on the supply's system and then moved to its own, with a balancing valve. A booster made as mechanical equipment is made plumbing so it prints in full. The plan carries a note and prints CW, HW and HWR, with one CW code moved along its pipe.
+
+Run it: `npm run example -- water-service-and-return`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/water-service-and-return.ts`](../../packages/bim-script/examples/water-service-and-return.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- water-service-and-return
+ * A 4 in. cold water service through a backflow preventer, and a hot water return with its balancing valve,
+ * drawn first as part of the supply and then put on a system of its own. The plan prints CW, HW and HWR.
+ */
+import { building, defineScript, documents, drafting, equipment, plumbing, routes, units } from "@permitzip/bim-script";
+
+const { ft, mm } = units;
+const inch = units.in;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "P-947", maxLength: 20 } },
+  run(ctx, params) {
+    ctx.note({ publicNote: "Draw a 4 in. water service with an RPZ, a hot water main and its return, and print them on a sheet." });
+    const level = building.level(ctx, { name: "Water service study", elevation: ft(420), buildingStory: false });
+    const p = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+    // The 4 in. assembly goes on a 4 in. pipe. A 2 in. one is refused there, never put in at another size.
+    const cold = { id: "study-cw", kind: "domestic_cold_water", name: "Cold water (study)" } as const;
+    const service = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(inch(4), "copper"), system: cold, height: ft(3), points: [p(0, 0), p(40, 0)] });
+    const rpz = plumbing.placeAccessory(ctx, { segment: service.segment(1), kind: "rpz", at: ft(12), mark: "BFP-S1" });
+
+    // A booster made as mechanical equipment is grey on a plumbing plan until it is told which trade it belongs to.
+    const booster = equipment.place(ctx, { level, type: "builtin:plumbing-booster-pump@1", at: p(32, 14), mark: "BP-S1", discipline: "mechanical" });
+    equipment.setDiscipline(ctx, { parts: booster, discipline: "plumbing" });
+
+    const hot = { id: "study-hw", kind: "domestic_hot_water", name: "Hot water (study)" } as const;
+    const main = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(inch(1.5), "copper"), system: hot, height: ft(9), points: [p(0, 4), p(40, 4)] });
+    // Drawn on the supply's own system, this would print HW from end to end.
+    const back = routes.branch(ctx, { trunk: main.segment(1), level, domain: "pipe", size: routes.pipe(inch(0.75), "copper"), system: hot, height: ft(9), points: [p(26, 4), p(26, 9), p(0, 9)] });
+    const own = routes.setBranchSystem(ctx, { takeoff: back, system: { id: "study-hwr", kind: "domestic_hot_water_return", name: "Hot water return (study)" } });
+    const valve = plumbing.placeAccessory(ctx, { segment: back.segment(2), kind: "balancing_valve", at: ft(20) });
+
+    const plan = documents.planView(ctx, { level, name: "Water service study", scale: 48, discipline: "plumbing" });
+    documents.setCrop(ctx, plan, { from: p(-4, -6), to: p(44, 20) });
+    // The first CW code moves 6 mm along its pipe, on this plan only. documents.resetRunLabel puts it back.
+    documents.moveRunLabel(ctx, { view: plan, run: service.segment(1), code: mm(6), which: 1 });
+    drafting.note(ctx, { view: plan, at: p(1, 17), text: "RPZ: SET THE RELIEF OPENING OVER A DRAIN", width: mm(70) });
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "WATER SERVICE STUDY" });
+    documents.place(ctx, sheet, plan, { x: mm(220), y: mm(170) });
+
+    ctx.report("Water service", { rpz: rpz.partTypeId, valve: valve.family, returnPieces: own.elementIds.length, plan });
+    ctx.label("4 in. water service and hot water return");
+  },
+});
+```
+
+## A roof drain's storm outlet, an overflow scupper and a downspout nozzle
+
+A roof drain type with no pipe port gets a 4 in. storm outlet and a leader from it. A scupper through the parapet drains overflow into an outside leader, and a nozzle ends an indoor overflow leader at the wall. The wall is cut for both. Sizes, overflow height and flashing aren't checked.
+
+Run it: `npm run example -- roof-drain-and-scupper`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/roof-drain-and-scupper.ts`](../../packages/bim-script/examples/roof-drain-and-scupper.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- roof-drain-and-scupper
+ * A roof drain type drawn without a storm outlet gets one, then a leader. Overflow leaves through the parapet by a
+ * scupper into an outside leader, and by a nozzle at the end of an indoor one. The opening size, the overflow's
+ * height above the drain and the flashing aren't checked.
+ */
+import { building, defineScript, equipment, parts, plumbing, routes, units } from "@permitzip/bim-script";
+
+const { ft, mm } = units;
+const inch = units.in;
+const DRAIN = "example.roof-drain";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Give a roof drain its storm outlet and send overflow through the parapet." });
+    const level = building.level(ctx, { name: "Roof drainage study", elevation: ft(440), buildingStory: false });
+    const storm = { id: "study-storm", kind: "storm", name: "Storm (study)" } as const;
+    const overflow = { id: "study-overflow", kind: "storm", name: "Overflow storm (study)" } as const;
+    const leader = { level, domain: "pipe", size: routes.pipe(inch(4), "cast_iron") } as const;
+
+    const body = parts.part("Sample roof drain", { category: "plumbing_fixture", type: "4 in., no outlet drawn" });
+    body.box({ length: inch(12), width: inch(12), height: inch(4) });
+    ctx.edit({ type: "save_part_types", label: "Sample roof drain", types: [{ typeId: DRAIN, definition: body.build() }] });
+    const drain = equipment.place(ctx, { level, type: DRAIN, at: { x: ft(10), y: ft(12) }, rotationDeg: 30, mark: "RD-S1" });
+    const ports = parts.addConnectors(ctx, DRAIN, [
+      { id: "out", label: "Storm outlet", domain: "pipe", systemKind: "storm", shape: "round", diameter: inch(4), at: [mm(0), mm(0), mm(0)], facing: "bottom", flowDirection: "out" },
+    ]);
+    routes.along(ctx, { ...leader, system: storm, from: drain.connector("out"), height: ft(-3), points: [{ x: ft(10), y: ft(12) }, { x: ft(30), y: ft(12) }] });
+
+    const parapet = building.wall(ctx, { level, from: { x: ft(0), y: ft(0) }, to: { x: ft(40), y: ft(0) }, thickness: inch(10), height: inch(42) });
+    const outside = { x: ft(10), y: ft(-10) };
+    const scupper = plumbing.placeRoofScupper(ctx, { level, wall: parapet, along: ft(10), outside, height: inch(6), mark: "OS-S1" });
+    const head = -(5 + 4) / 12;
+    routes.along(ctx, { ...leader, system: overflow, from: scupper.leader, height: ft(-8), points: [{ x: ft(10), y: ft(head) }, { x: ft(16), y: ft(head) }] });
+    const nozzle = plumbing.placeRoofScupper(ctx, { level, wall: parapet, along: ft(28), outside, kind: "nozzle", height: inch(20), mark: "DN-S1" });
+    routes.along(ctx, { ...leader, system: overflow, to: nozzle.leader, points: [{ x: ft(28), y: ft(8) }, { x: ft(28), y: ft(5 / 12) }] });
+
+    ctx.report("Roof drainage", { drainPorts: ports.connectors, scupper: scupper.id, nozzle: nozzle.id });
+    ctx.label("Roof drain outlet and overflow through the parapet");
+  },
+});
+```
+
+## Hangers with rods up to the slab, and a pull box in a conduit run
+
+A 4 in. pipe hung from the slab above by three clevis hangers and a trapeze whose rods reach the slab, and a 2 in. EMT feeder with a pull box part way, so a fifth 90° bend is allowed past it. Hanger capacity, spacing and anchors, and box fill and angle pulls, aren't checked.
+
+Run it: `npm run example -- hangers-and-pull-box`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/hangers-and-pull-box.ts`](../../packages/bim-script/examples/hangers-and-pull-box.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- hangers-and-pull-box
+ * Hangs a pipe from the slab above on clevis hangers and a trapeze, then puts a pull box in a conduit run so its
+ * bends count from zero past the box. Hanger capacity, spacing and anchors, and box fill and angle pulls, aren't checked.
+ */
+import { building, defineScript, electrical, routes, units } from "@permitzip/bim-script";
+
+const { ft } = units;
+const inch = units.in;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Hang a pipe from the slab above and put a pull box in a feeder conduit." });
+    const level = building.level(ctx, { name: "Hanger study", elevation: ft(460), buildingStory: false });
+    const above = building.level(ctx, { name: "Hanger study, slab above", elevation: ft(472), buildingStory: false });
+    const p = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+    building.floor(ctx, { level: above, points: [p(-4, -4), p(44, -4), p(44, 8), p(-4, 8)], thickness: inch(8) });
+
+    const pipe = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(inch(4), "copper"), system: { id: "study-hung-cw", kind: "domestic_cold_water", name: "Hung cold water (study)" }, height: ft(9), points: [p(0, 0), p(40, 0)] });
+    const clevises = [5, 15, 25].map((x) => routes.placeHanger(ctx, { segment: pipe.segment(1), at: ft(x), rods: "to_structure" }));
+    const trapeze = routes.placeHanger(ctx, { segment: pipe.segment(1), at: ft(35), type: "builtin:hanger-trapeze-24@1", rods: ft(1.5) });
+    // A length given by hand is a measure; "to_structure" reads the slab again.
+    routes.setRodLength(ctx, { hangers: trapeze.id, rods: "to_structure" });
+
+    const feeder = { level, domain: "conduit", size: routes.conduit(inch(2), "emt"), system: { id: "study-feeder", kind: "power", name: "Feeder (study)" }, height: ft(10) } as const;
+    const run = routes.along(ctx, { ...feeder, points: [p(0, 20), p(20, 20), p(20, 40), p(50, 40), p(50, 60), p(70, 60)] });
+    const box = electrical.placeConduitBox(ctx, { segment: run.segment(3), at: ft(15), mark: "PB-S1" });
+    // Four 90° bends are all a run may have between pull points. The box makes room for a fifth.
+    routes.along(ctx, { ...feeder, from: routes.atRunEnd(run.segment(5), "end"), turnAtStart: true, points: [p(70, 60), p(70, 80)] });
+
+    ctx.report("Hangers and box", { clevisType: clevises[0]?.typeId, rodsMm: [...clevises, trapeze].map((h) => Math.round(h.rodLengthMm)), box: box.typeId });
+    ctx.label("Hung pipe and a conduit pull box");
+  },
+});
+```
+
 ## Grid dimension strings on a framing plan
 
 A 330 ft precast parking deck grid (twelve numbered lines 30 ft apart, four lettered lines 60 ft apart) on a 1/16 in = 1 ft framing plan. Bay strings run along the top and down the left just inside the grid bubbles, each with its overall dimension further out, and a twelve-point drafting.dimension string runs along the bottom. Every dimension follows its grid lines.
@@ -22916,7 +23221,7 @@ export default defineScript({
 
 ## Asset register for handover
 
-Draws a plant room with a water heater, a pump and a panel, stores each type's warranty, expected life and maintenance tasks, gives the pump its own warranty start, then reads the register (each value with its basis, the missing counts and a summary) and creates a live asset register schedule.
+Draws a plant room with a water heater, a pump and a panel, stores each type's warranty, expected life and maintenance tasks, gives the pump its own warranty start, then reads the register (each value with its basis, the missing counts and a summary), creates a live asset register schedule and lays the same rows out as a COBie-shaped handover workbook's sheets.
 
 Run it: `npm run example -- asset-register`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/asset-register.ts`](../../packages/bim-script/examples/asset-register.ts).
 
@@ -22930,7 +23235,9 @@ Run it: `npm run example -- asset-register`, or paste it to an assistant connect
  * with no model yet. It adds a switchboard and a transformer fed from it by a
  * served-from feeder. It stores each type's warranty, expected life and
  * maintenance tasks as type values, gives the pump its own start date, then
- * reads the register and makes a live schedule of it.
+ * reads the register, makes a live schedule of it and lays the same rows out
+ * as a handover workbook's sheets (COBie-shaped Type, Component, System, Job
+ * and Gaps), which `mutiny export asset-register` writes as an .xlsx file.
  *
  * Each value says where it came from: `type` (the part type), `instance` (the
  * unit itself), `inferred` (the space found by location, the system read from
@@ -23016,6 +23323,12 @@ export default defineScript({
 
     const view = documents.assetRegisterSchedule(ctx, { name: "Plant room P-01 asset register", spaces: [plant] });
     ctx.report("Schedule", view);
+
+    // The same rows as a handover workbook's sheets, COBie-shaped. `mutiny export asset-register` writes them as .xlsx.
+    const handover = schedule.assetHandover(ctx, { spaces: [plant] });
+    ctx.report("Handover workbook rows per sheet", handover.counts);
+    const gaps = handover.sheets.find((s) => s.name === "Gaps");
+    ctx.report("Handover gaps", gaps?.rows.map((row) => row.join(" | ")) ?? []);
   },
 });
 ```
@@ -31151,11 +31464,15 @@ import { defineScript, electrical } from "@permitzip/bim-script";
 
 export default defineScript({
   kind: "layout",
-  reads: { kinds: ["run_segment", "service_link", "service_catalog", "determination"] },
+  reads: { calc: ["nec.conduit_fill"], kinds: ["run_segment", "service_link", "service_catalog", "determination"] },
   parameters: {
     segmentId: { type: "text", label: "Conduit segment id", default: "hp1-raceway-s1", maxLength: 200 },
   },
   run(ctx, { segmentId }) {
+    // Compare a separate synthetic six-wire example with the E-104 note.
+    const sample = ctx.calc({ calc: "nec.conduit_fill", necEdition: "2023",
+      inputs: { conduit: "fmc", conductors: [{ size: "10", count: 6 }] } });
+    ctx.report("FMC fill example (NEC 2023)", sample.ok ? sample.run.values : sample.reason);
     const review = electrical.conduitReview(ctx, segmentId);
     ctx.report("Assigned circuits and fill", { links: review.linkIds, fill: review.status, edition: review.edition });
     ctx.report("Current-carrying conductors", review.adjustment);
@@ -41599,11 +41916,23 @@ export default defineScript({
       strap: { widthIn: 4, thicknessIn: 0.0451, fyKsi: 33, fuKsi: 45, faces: 1, ry: 1.5, rt: 1.2, source: "SAMPLE: 43 mil, Grade 33" }, strapEnd: { kind: "welded", availableLb: 10_000, source: SAMPLE },
       chord: { designation: "600S162-68", count: 2, fyKsi: 50, fuKsi: 65, materialSource: "SAMPLE: ASTM A1003 ST50H", gravityLb: 1500, leastGravityLb: 800, lyIn: 54, ltIn: 54, bracingSource: "SAMPLE: bridging at mid-height", end: { kind: "connector", source: SAMPLE } },
       holdDown: { availableLb: 9000, stretchIn: 0.1, source: SAMPLE }, shearAnchorage: { availableLb: 8000, source: SAMPLE }, drift: { amplify: 3.5, limitIn: 2.7, source: SAMPLE },
+      // The building's lean adds to the shear. Say it is in there, give the B2 that adds it, or say why none is needed.
+      sway: { kind: "included", source: "SAMPLE: second-order lateral analysis" },
+    });
+    // Under S400-20 the wall's finish adds to what the chords, hold-downs and track hold, and not to the strap's own ends.
+    const strap2020 = structural.steelStrapWall({
+      edition: "2020", finish: { kind: "stated", meanPlf: 500, source: "SAMPLE: finish test report" },
+      basis: "seismic", method: "LRFD", heightFt: 9, lengthFt: 8, shearLb: 5640, combination: "SAMPLE: 1.2D + 1.0E", loadSource: SAMPLE,
+      strap: { widthIn: 4, thicknessIn: 0.0566, fyKsi: 50, fuKsi: 65, faces: 2, ry: 1.1, rt: 1.1, source: "SAMPLE: 54 mil, Grade 50" }, strapEnd: { kind: "welded", availableLb: 30_000, source: SAMPLE },
+      chord: { designation: "600S250-97", count: 2, fyKsi: 50, fuKsi: 65, materialSource: "SAMPLE: ASTM A1003 ST50H", gravityLb: 1500, leastGravityLb: 800, lyIn: 54, ltIn: 54, bracingSource: "SAMPLE: bridging at mid-height", end: { kind: "connector", source: SAMPLE } },
+      holdDown: { availableLb: 26_000, stretchIn: 0.1, source: SAMPLE }, shearAnchorage: { availableLb: 24_000, source: SAMPLE }, drift: { amplify: 3.5, limitIn: 2.7, source: SAMPLE },
+      sway: { kind: "factor", b2: 1.08, method: "LRFD", source: "SAMPLE: story 1, east-west, 1.2D + 1.0E" },
     });
     const prescriptive = structural.steelPrescriptive({ stories: 1, storyHeightFt: 9.1, studLengthFt: WALL / 12, meanRoofHeightFt: 12, wind: { mph: 115, exposure: "B" }, seismicCategory: "B" });
     ctx.report("4. Choices", {
       walls: walls.map((w) => `${w.name}: ${w.verdict}${w.weightLb ? `, ${Math.round(w.weightLb)} lb` : ""}${w.reasons[0] ? `, ${w.reasons[0]}` : ""}`),
-      strapWall: { edition: strap.edition, passes: strap.passes, compare: strap.checks.flatMap((c) => (c.caution ? [`${c.label}: ${c.caution}`] : [])), holdDownLb: Math.round(strap.upliftLb), stillNeeds: strap.external.length }, prescriptive: prescriptive.verdict, sections: sections.map((s) => `${s.designation}: ${s.verdict}, ${s.reason}`), screws: { shear: `${Math.round(screws.demand ?? 0)} of ${Math.round(screws.capacity ?? 0)} lb`, joint: screws.passes } });
+      strapWall: { edition: strap.edition, passes: strap.passes, lean: strap.sway?.kind, compare: strap.checks.flatMap((c) => (c.caution ? [`${c.label}: ${c.caution}`] : [])), holdDownLb: Math.round(strap.upliftLb), stillNeeds: strap.external.length },
+      strapWall2020: { edition: strap2020.edition, passes: strap2020.passes, shearWithLeanLb: Math.round(strap2020.sway?.shearLb ?? 0), strapEndsLb: Math.round(strap2020.designTensionLb), chordsAndTrackLb: Math.round(strap2020.expected?.wallShearLb ?? 0), factor: strap2020.expected?.factor, finishSetBy: strap2020.expected?.governs, holdDownLb: Math.round(strap2020.upliftLb) }, prescriptive: prescriptive.verdict, sections: sections.map((s) => `${s.designation}: ${s.verdict}, ${s.reason}`), screws: { shear: `${Math.round(screws.demand ?? 0)} of ${Math.round(screws.capacity ?? 0)} lb`, joint: screws.passes } });
 
     // 5. The checks pass, and the wall is still open: the connections, anchorage and the rest are worked out elsewhere, so say where.
     const open = structural.steelWallOf(ctx, framing).unresolved;
@@ -42496,7 +42825,8 @@ Run it: `npm run example -- steel-stud-systems`, or paste it to an assistant con
  *    cantilever (structural.steelSpans), two studs as one column
  *    (structural.steelBuiltUpColumn), a header (structural.steelHeader), a
  *    track (structural.steelTrack), an uplift path (structural.steelUplift)
- *    and a Type II shear wall (structural.steelShearWall), then a stud bent
+ *    and a Type II shear wall (structural.steelShearWall), a seismic one under
+ *    S400-15 and S400-20, a stud end under both editions of S240, then a stud bent
  *    both ways and one under load off its shear center (structural.steelMember),
  *    alone and with compression, and a clip by its document's limits
  *    (structural.steelConnector).
@@ -42630,6 +42960,22 @@ export default defineScript({
       // The standards have no equation for a Type II wall's movement, so a test or an analysis of this wall states it.
       measured: { deflectionIn: 0.21, shearLb: 2600, heightFt: 9, lengthFt: 16, withHoldDown: true, source: "SAMPLE: finite element model, by the project" }, drift: { amplify: 1, limitIn: 0.54, source: "SAMPLE: H/200" },
     });
+    // One seismic wall under each edition. S400-20 works out from the finish what the chords and hold-downs hold, and asks for the building's lean.
+    const quake = {
+      basis: "seismic" as const, method: "LRFD" as const, heightFt: 9, lengthFt: 8, shearLb: 2800, combination: "SAMPLE: 1.2D + 1.0E", loadSource: SAMPLE,
+      sheathing: { material: "wood" as const, nominalPlf: 900, table: { document: NOT_A_TABLE, table: "SAMPLE table", row: "SAMPLE row, 6 in edges", maxAspect: 2, minMils: 33 }, blocked: true, edgeScrewIn: 6, stiffness: { thicknessIn: 0.4375, panel: "osb" as const, gKsi: 200, source: SAMPLE }, detail: "SAMPLE: detail 7/S-900" },
+      framing: { stud: "600S162-54", track: "600T125-54", fyKsi: 50, spacingIn: 16 }, chord: { ...chord, designation: "600S162-68", count: 2 as const, fyKsi: 50, fuKsi: 65, materialSource: SAMPLE },
+      holdDown: { availableLb: 15_000, stretchIn: 0.1, source: SAMPLE }, shearAnchorage: { availableLb: 14_000, source: SAMPLE }, collector: { share: 0.5, availableLb: 8000, source: SAMPLE }, drift: { amplify: 4, limitIn: 2.7, source: "SAMPLE: 2.5% of the height" },
+    };
+    const quakes = [structural.steelShearWall(quake), structural.steelShearWall({
+      ...quake, edition: "2020", finish: { kind: "stated", meanPlf: 220, source: "SAMPLE: board on the other face, from its test report" }, sway: { kind: "factor", b2: 1.08, method: "LRFD", source: "SAMPLE: story 1, east-west" },
+    })];
+    // S240-20 counts a wider track leg under a stud away from openings.
+    const seated = (edition: "2015" | "2020") => structural.steelMember({ ...steel, edition, designation: "600S162-54", lengthFt: 9, lyIn: 54, ltIn: 54, bracingSource: SAMPLE, axialLb: 0, uniformPlf: 60, end: { kind: "track", thicknessIn: 0.0566, fuKsi: 65, flangeIn: 2 } }).checks.find((c) => c.key === "end");
+    // Two studs say how they are put together. Back to back beside an opening they can also punch through the track.
+    const paired = (pair: "back_to_back" | "back_to_back_jamb") => structural.steelMember({ ...steel, edition: "2020", designation: "600S162-54", count: 2, lengthFt: 9, lyIn: 54, ltIn: 54, bracingSource: SAMPLE, axialLb: 0, uniformPlf: 60, end: { kind: "track", thicknessIn: 0.0566, fuKsi: 65, flangeIn: 1.25, pair } }).checks.find((c) => c.key === "end");
+    // A loaded stud beside an opening takes the lower of two rules, and which one that is can differ between ASD and LRFD.
+    const jambEnd = (method: "ASD" | "LRFD") => structural.steelMember({ ...steel, method, edition: "2020", designation: "600S162-68", lengthFt: 9, lyIn: 54, ltIn: 54, bracingSource: SAMPLE, axialLb: 600, uniformPlf: 60, end: { kind: "track", thicknessIn: 0.0713, fuKsi: 65, place: "opening_lips" } }).checks.find((c) => c.key === "end");
     const stud = { ...steel, designation: "600S162-54", lengthFt: 9, lyIn: 54, ltIn: 54, bracingSource: SAMPLE, uniformPlf: 24, service: { uniformPlf: 16, spanOver: 240, source: SAMPLE }, end: { kind: "connector" as const, source: SAMPLE } };
     const bothWays = structural.steelMember({ ...stud, axialLb: 800, weakAxis: { uniformPlf: 5, spanIn: 54, compresses: "lips", servicePlf: 5, source: SAMPLE } });
     const offCenter = structural.steelMember({ ...stud, axialLb: 0, twist: { offsetIn: 0.8, source: SAMPLE } });
@@ -42639,7 +42985,8 @@ export default defineScript({
     ctx.report("4. On their own", {
       joist: say(joist), columnTiedAt12: `${together.acts}, ${say(together)}`, columnTiedAt48: `${apart.acts}: ${apart.why[0] ?? ""}`, header: say(header), track: say(track), uplift: say(uplift),
       clip: say(clip(68)), clipOnThinSteel: say(clip(33)),
-      typeTwoWall: `opening factor ${perforated.openingFactor.toFixed(3)}, ${say(perforated)}`, studBothWays: say(bothWays), studOffCenter: say(offCenter), compressedAndTwisted: { asked: both()?.how, chosen: both({ source: SAMPLE })?.how },
+      typeTwoWall: `opening factor ${perforated.openingFactor.toFixed(3)}, ${say(perforated)}`, seismicWall: quakes.map((r) => `S400-${r.edition.slice(2)}: chords and hold-downs hold ${Math.round(r.designShearLb)} lb${r.expected ? `, ${r.expected.factor.toFixed(3)} times nominal` : ""}, ${say(r)}`), studEndInTrack: [seated("2015"), seated("2020"), paired("back_to_back"), paired("back_to_back_jamb")].map((c) => `${c?.clause}: ${Math.round(c?.capacity ?? 0)} lb`), loadedEndBesideOpening: (["ASD", "LRFD"] as const).map((m) => { const c = jambEnd(m); return `${m}, ${c?.clause}: ${Math.round(c?.capacity ?? 0)} lb`; }),
+      studBothWays: say(bothWays), studOffCenter: say(offCenter), compressedAndTwisted: { asked: both()?.how, chosen: both({ source: SAMPLE })?.how },
     });
 
     // 5. The prescriptive standard. It says what is missing, and a value outside a limit ends it.
@@ -48408,7 +48755,7 @@ export default defineScript({
     building.floor(ctx, { level, points: [at(-30, -40), at(70, -40), at(70, 50), at(-30, 50)], thickness: inch(6) });
     const walls = building.walls(ctx, { level, points: [at(0, 0), at(40, 0), at(40, 24), at(0, 24)], closed: true, thickness: inch(8), height: ft(12) });
     building.door(ctx, { wall: walls.element(1), along: ft(20), width: inch(72), height: inch(84) });
-    for (const along of [6, 12, 28, 34]) building.window(ctx, { wall: walls.element(1), along: ft(along), width: inch(48), height: inch(60), sill: ft(3) });
+    for (const along of [6, 12, 28, 34]) building.window(ctx, { wall: walls.element(1), along: ft(along), width: inch(48), height: inch(60), sill: ft(3), glazingMaterial: "architecture.clear_glazing" });
     building.roof(ctx, { level: roofLevel, points: [at(-3, -3), at(43, -3), at(43, 27), at(-3, 27)], form: "gable", slopeDirectionDeg: 90, slopeRise: 0.3, thickness: inch(10) });
     // Dusk lights at the entry: in-grade uplights either side of the door, a string of bulbs along the
     // front, and a fire pit on the pad. Their lenses, bulbs and embers glow (an emissive material) and light the scene.
@@ -49356,6 +49703,69 @@ export default defineScript({
     });
     ctx.report("Copies of mark A", { allowed: allow, matches: results.filter((r) => r.status === "match").map((r) => r.mark), results });
     ctx.label("Compare PDF marks with an exemplar");
+  },
+});
+```
+
+## Find every copy of a PDF symbol on the page or in a room
+
+Searches Showcase G-959's linked E-602 PDF page, or room 102 of it, for every copy of exemplar mark A. Lists each copy's segments, transform and centre in page points and model millimetres, and counts what it compared and left out; tick a box to count turned, scaled or mirrored copies. Counts and places nothing.
+
+Run it: `npm run example -- count-vector-mark-copies --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/count-vector-mark-copies.ts`](../../packages/bim-script/examples/count-vector-mark-copies.ts).
+
+```ts
+/**
+ * Find every copy of a picked symbol on a linked vector PDF page, or in one room of it. Reads Showcase G-959's
+ * E-602 Device Layout page, where mark A (segments 0 to 4) is the exemplar and the others are spread across two
+ * rooms. A moved copy always counts; a turned, scaled or mirrored one counts only when its box below is ticked.
+ * Each copy comes back with its segments, transform and centre, in page points and in model millimetres.
+ * Counts and places nothing.
+ */
+import { defineScript, documents, type VectorMarkTransform } from "@permitzip/bim-script";
+
+const UNDERLAY = "underlay-g959-device-layout";
+/** Room 102 on the page, in points (PDF y up). */
+const ROOM_102 = { minX: 220, minY: 20, maxX: 420, maxY: 180 };
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["drawing_underlay"] },
+  parameters: {
+    room_102_only: { type: "boolean", label: "Search room 102 only", default: false },
+    allow_turn: { type: "boolean", label: "Count a mark turned a quarter turn", default: false },
+    allow_scale: { type: "boolean", label: "Count a mark scaled uniformly (0.5x to 2x)", default: false },
+    allow_mirror: { type: "boolean", label: "Count a mirrored mark", default: false },
+  },
+  run(ctx, values) {
+    if (!documents.underlays(ctx).some((u) => u.id === UNDERLAY)) {
+      ctx.report("Vector mark copies", "Open the Showcase: this reads the E-602 layout page on sheet G-959.");
+      return;
+    }
+    const allow: VectorMarkTransform[] = [
+      ...(values.allow_turn ? ["quarter_turn" as const] : []),
+      ...(values.allow_scale ? ["uniform_scale" as const] : []),
+      ...(values.allow_mirror ? ["mirror" as const] : []),
+    ];
+    const found = documents.findUnderlayVectorMarks(ctx, {
+      underlayId: UNDERLAY, exemplar: [0, 1, 2, 3, 4], allow, ...(values.room_102_only ? { region: ROOM_102 } : {}),
+    });
+    if (found.status !== "searched") {
+      ctx.report("Vector mark copies", found.reason);
+      return;
+    }
+    const place = (c: (typeof found.copies)[number]) => ({
+      segments: c.segments, transform: c.transform, pageAt: c.at,
+      modelAtMm: c.modelAt ? { x: Math.round(c.modelAt.x), y: Math.round(c.modelAt.y) } : null,
+    });
+    ctx.report("Copies of mark A", {
+      summary: found.reason,
+      counted: found.copies.length,
+      copies: found.copies.map(place),
+      needsOptIn: found.needsOptIn.map(place),
+      leftOut: { notCopies: found.notCopies, otherShapes: found.otherShapes, crossingRegion: found.crossingRegion },
+      ...(found.modelNote ? { modelNote: found.modelNote } : {}),
+    });
+    ctx.label("Count copies of a PDF symbol");
   },
 });
 ```
@@ -58119,6 +58529,61 @@ export default defineScript({
     });
     ctx.report("Synthetic tracer field", { spaceId, plan, sheet, runId: "sample-B" });
     ctx.label("Refresh synthetic tracer overlay on M-793");
+  },
+});
+```
+
+## Attach a 3D concentration field to a timed tracer plan
+
+Use a small synthetic grid to check the air mask, cell order, source and exhaust positions across three snapshots.
+
+Run it: `npm run example -- tracer-volume`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/tracer-volume.ts`](../../packages/bim-script/examples/tracer-volume.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Run npm run example -- tracer-volume. A tiny test fixture for checking cell order. */
+import { building, defineScript, thermal, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Added a synthetic tracer volume to test the importer. No solver was run." });
+    const level = building.level(ctx, { name: "Volume sample", elevation: units.mm(0) });
+    const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    const spaceId = building.space(ctx, { level, name: "Test room", number: "DEMO-V",
+      outline: [point(0, 0), point(4000, 0), point(4000, 4000), point(0, 4000)] });
+    const plan = ctx.id("plan");
+    ctx.edit({ type: "create_view", viewId: plan, name: "Synthetic volume example", viewType: "floor_plan",
+      props: { level: "Volume sample", scale: 25 }, crop: { min: { x: -500, y: -1200 }, max: { x: 4500, y: 4500 } } });
+    const grid = { runId: "test-volume", x0Mm: 1000, y0Mm: 1000, dxMm: 2000, dyMm: 2000 };
+    const rows = [[1.2, 0.03], [0.1, null]];
+    thermal.setTracerSlice(ctx, plan, { ...grid, spaceId, zMm: 700, rows,
+      solver: "Synthetic test", ranAt: "2026-01-01T00:00:00Z", unit: "C/Cref", reference: "Test concentration",
+      sourceColumn: 0, sourceRow: 0, source: "Test source", minutesAfterStop: 0,
+      playback: { stopSeconds: 30, outlets: [{ label: "Test vent", removedFractions: [0, 0.1, 0.7] }],
+        frames: [
+          { seconds: 0, rows: [[0, 0], [0, null]] },
+          { seconds: 30, rows },
+          { seconds: 60, rows: [[0.04, 0.06], [0.004, null]] },
+        ] },
+    });
+    // In a real import, classify every solved cell at each time. Cell 3 is solid.
+    // Each frame lists air cells 0, 1, 2 on the lower layer, then 4, 5, 6, 7 above.
+    thermal.setTracerVolume(ctx, plan, { ...grid, nx: 2, ny: 2, nz: 2, z0Mm: 700, dzMm: 1400,
+      sourceCell: 0, outletCells: [7], mask: thermal.encodeTracerRuns([1, 1, 1, 0, 1, 1, 1, 1]),
+      downstream: { method: "Synthetic transfer test", watchedIds: [spaceId], stations: [
+        { label: "Test inlet", pointMm: [4100, 3000, 700], upstream: [0], passedFractions: [0, 0.05, 0.64] },
+      ] },
+      frames: [
+        thermal.encodeTracerRuns([0, 0, 0, 0, 0, 0, 0]),
+        thermal.encodeTracerRuns([6, 3, 4, 5, 4, 3, 2]),
+        thermal.encodeTracerRuns([3, 4, 2, 2, 3, 4, 5]),
+      ],
+    });
+    ctx.report("Volume test", { spaceId, plan, runId: grid.runId });
+    ctx.label("Attach a test volume to a timed tracer plan");
   },
 });
 ```

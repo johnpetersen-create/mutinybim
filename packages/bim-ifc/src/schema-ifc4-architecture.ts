@@ -104,7 +104,7 @@ function checkEquipment(model: ModelState, el: PartInstance, onStorey: (name: st
   equipmentType(model, el);
   const levelOk = model.elements[el.levelId]?.kind === "level" && onStorey(el.partition?.level) === el.levelId;
   if (!levelOk || el.planned || el.host || el.planeId || el.mount || el.curbMm !== undefined || el.positionId || el.intakes || el.clearances
-    || el.straightSlider || el.supportedRunId || el.connectorDispositions || Object.keys(el.values ?? {}).length
+    || el.straightSlider || el.supportedRunId || el.castInId || el.connectorDispositions || Object.keys(el.values ?? {}).length
     || Object.keys(el.served ?? {}).length || el.feeds?.length || ![el.position.x, el.position.y, el.offsetMm, el.rotationDeg].every(Number.isFinite)) {
     reject(`${el.id} is not freely placed equipment on a named storey, without mounting, hosts, values or served links.`);
   }

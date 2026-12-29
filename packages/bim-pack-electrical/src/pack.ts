@@ -53,6 +53,7 @@ import { CONDUIT_FITTINGS } from "./conduit/fittings";
 import { declaredPoint, type KnownPoint } from "@permitzip/bim-pack/runtime";
 import { necRuleSets } from "./calc/aggregation-rules";
 import { ELECTRICAL_CALCS, PREVIEW_ELECTRICAL_CALCS } from "./calc/plugins";
+import { conduitBoxes } from "./library/conduit-boxes";
 import { deviceProducts, earlierDeviceProducts } from "./library/device-products";
 import { gearProducts } from "./library/gear-products";
 import { fireAlarmProducts } from "./library/fire-alarm-products";
@@ -366,6 +367,7 @@ const PART_TYPES: readonly BuiltinPartTypeRow[] = [
   ...electricalStarters.map((entry) => ({ entry })),
   ...deviceProducts(productBases).map((entry) => ({ entry })),
   ...gearProducts(productBases).map((entry) => ({ entry })),
+  ...conduitBoxes(BUILTIN_LIBRARY_VERSION).map((entry) => ({ entry })),
   ...fireAlarmStarters.map((entry) => ({ entry })),
   ...fireAlarmProducts(fireAlarmStarters).map((entry) => ({ entry })),
   ...[...earlierStarters, ...priorProducts, ...earlierDeviceProducts(productBases)].map((entry) => ({ entry, superseded: true })),

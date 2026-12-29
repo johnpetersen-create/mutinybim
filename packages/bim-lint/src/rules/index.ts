@@ -12,6 +12,7 @@ import { wallFloorJunctionRules } from "./packs/wall-floor-junctions";
 import { wallJunctionRules } from "./packs/wall-junctions";
 import { wallRecessFitRule } from "./packs/wall-recess-fit";
 import { wallTopStructureGapRule } from "./packs/wall-top-structure-gap";
+import { castInHostRule } from "./packs/cast-in-host";
 import { ceilingThroughRoofRule } from "./packs/shell-crossings";
 import { ceilingCrossingRules } from "./packs/ceiling-crossings";
 import { typicalRules } from "./packs/typicals";
@@ -40,6 +41,7 @@ const BUILTIN_GROUPS: readonly (readonly [readonly RuleDef[], number])[] = [
   [[wallTopStructureGapRule], 1285],
   [[wallEndJunctionRule], 1290],
   [[wallRecessFitRule], 1292],
+  [[castInHostRule], 1294],
   [[ceilingThroughRoofRule], 1295],
   [ceilingCrossingRules, 1296],
   [typeSizeRules, 1297],

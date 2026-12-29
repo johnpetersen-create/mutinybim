@@ -602,6 +602,7 @@ documents.exportDecisionTemplate :: exportDecisionTemplate(ctx: ScriptContext, d
 documents.exportModel :: exportModel(ctx: ScriptContext, spec?: ExportModelSpec): ScriptExportRequest
 documents.extractProjectTemplate :: extractProjectTemplate(workspace: unknown): { readonly schema: 'project-reference-template/v1'; readonly template: unknown; readonly sha256: string }
 documents.ffeSchedule :: ffeSchedule(ctx: ScriptContext, input?: { name?: string; id?: string; rooms?: readonly string[] }): string
+documents.findUnderlayVectorMarks :: findUnderlayVectorMarks(ctx: ScriptContext, spec: VectorMarkSearchSpec): VectorMarkSearch
 documents.fitDiagram :: fitDiagram(ctx: ScriptContext, viewRef: string, panel: { width: Measure; height: Measure }): PrintedSize
 documents.flipWireArc :: flipWireArc(ctx: ScriptContext, viewRef: string, hintKey: string, fromElementId: string, toElementId: string, flipped?: boolean): void
 documents.floorPlans :: floorPlans(ctx: ScriptContext, spec?: { levels?: readonly string[] }): { made: readonly { id: string; name: string; level: string }[]; passedOver: readonly { level: string; reason: string }[]; strays: number }
@@ -630,6 +631,7 @@ documents.longLeadTimelineSchedule :: longLeadTimelineSchedule(ctx: ScriptContex
 documents.mapConstructionActivities :: mapConstructionActivities(ctx: ScriptContext, input: unknown): ActivityStageMap
 documents.measureDesignOption :: measureDesignOption(ctx: ScriptContext, brief: DesignOptionBrief): DesignOptionEvidence
 documents.metricsPackage :: metricsPackage(ctx: ScriptContext, spec: MetricsPackageSpec): MetricsPackage
+documents.moveRunLabel :: moveRunLabel(ctx: ScriptContext, spec: { view: string; run: string; code?: Measure; which?: number; size?: { right?: Measure; up?: Measure } }): void
 documents.moveTag :: moveTag(ctx: ScriptContext, tagId: string, at: { x: Measure; y: Measure }, opts?: { leader?: boolean; perpendicular?: boolean }): void
 documents.moveViewport :: moveViewport(ctx: ScriptContext, viewportId: string, to: SheetPoint | { by: { x: Measure; y: Measure } }): { x: number; y: number }
 documents.oneLine :: oneLine(ctx: ScriptContext, spec: { name: string; diagram: { demolition?: boolean; title?: string; roots: readonly OneLineNode[]; notes?: readonly string[] }; id?: string } | ({ name: string; live: string; hints?: DiagramHints; id?: string } & DiagramPaginationHints)): string
@@ -689,6 +691,7 @@ documents.removeViewport :: removeViewport(ctx: ScriptContext, viewportId: strin
 documents.renderSheet :: renderSheet(ctx: ScriptContext, sheetRef: string, opts?: { label?: string; regionMm?: RenderBox; includeMarkups?: boolean; includeResolvedMarkups?: boolean; monochromeSheet?: boolean; highlightIds?: readonly string[]; linkedModels?: boolean; dpi?: number; maxPx?: number; longEdgePx?: number }): ScriptRenderRequest
 documents.renderView :: renderView(ctx: ScriptContext, viewRef: string, opts?: { label?: string; regionMm?: RenderBox; modelRegion?: RenderBox; around?: readonly string[]; padding?: Measure; highlightIds?: readonly string[]; linkedModels?: boolean; dpi?: number; maxPx?: number; longEdgePx?: number }): ScriptRenderRequest
 documents.replyQuestion :: replyQuestion(ctx: ScriptContext, spec: { readonly questionId: string; readonly text: string; readonly elementIds?: readonly string[]; readonly point?: { readonly levelId: string; readonly position: { readonly x: number; readonly y: number } } }): string
+documents.resetRunLabel :: resetRunLabel(ctx: ScriptContext, spec: { view: string; run?: string }): readonly string[]
 documents.reviewAssignments :: reviewAssignments(ctx: ScriptContext, args: { readonly template: DeliverableTemplate; readonly assignments: readonly ReviewAssignment[]; readonly deliveries?: DeliverableEvidence; readonly evidence?: ReviewAssignmentEvidence }): ReviewAssignmentsReport
 documents.reviewAudienceDates :: reviewAudienceDates(input: AudienceCalendarInput): AudienceCalendarReview
 documents.reviewAudienceIssue :: reviewAudienceIssue(audience: IssueAudience, rules: readonly AudienceRule[], included: readonly AudienceEvidence[]): AudienceIssuePreview
@@ -830,6 +833,7 @@ electrical.loadBasis :: loadBasis(ctx: ScriptContext, spec: LoadBasisSpec): Load
 electrical.loadScenarios :: loadScenarios(ctx: ScriptContext, panel: string | PlacedPart, scenarios: readonly LoadScenarioSpec[]): LoadScenariosResult
 electrical.luminaireSourceEvidence :: luminaireSourceEvidence<T = unknown>(ctx: ScriptContext, spec: LuminaireSourceEvidenceSpec): T | { refused: string }
 electrical.officeReceptacleMinimum2020 :: officeReceptacleMinimum2020(area: Measure, yokes: number): OfficeReceptacleMinimum
+electrical.placeConduitBox :: placeConduitBox(ctx: ScriptContext, spec: { segment: string; at?: Measure; fromEnd?: Measure; kind?: "pull" | "junction"; type?: string; mark?: string; id?: string }): { readonly id: string; readonly typeId: string; readonly before: string; readonly after: string; connector(hub: string): ReturnType<PlacedPart["connector"]> }
 electrical.placeLoadScenarios :: placeLoadScenarios(ctx: ScriptContext, sheet: string, panel: string | PlacedPart, scenarios: readonly LoadScenarioSpec[], at: { x: Measure; y: Measure }, opts?: { id?: string; title?: string; textSize?: Measure }): string
 electrical.powerScenario :: powerScenario(ctx: ScriptContext, input: PowerScenarioSpec): PowerScenarioReport
 electrical.racewayProduct :: racewayProduct(ctx: ScriptContext, spec: RacewayProductSpec): PartTypeDefinition
@@ -850,6 +854,7 @@ electrical.setLuminaireIes :: setLuminaireIes(ctx: ScriptContext, target: string
 electrical.setStandbyRole :: setStandbyRole(ctx: ScriptContext, equipment: string | PlacedPart, role: "auto" | "none" | "ups" | "inverter"): void
 electrical.supplyFromHost :: supplyFromHost(ctx: ScriptContext, parts: string | PlacedPart | readonly (string | PlacedPart)[], on?: boolean): readonly string[]
 electrical.wirewayFill :: wirewayFill(ctx: ScriptContext, spec: WirewayFillSpec): RunResult
+equipment.castIn :: castIn(ctx: ScriptContext, partIds: string | readonly string[], host: string | null): void
 equipment.changeLevel :: changeLevel(ctx: ScriptContext, spec: { parts: string | PlacedPart | readonly (string | PlacedPart)[]; level: string; keep?: "offset" | "elevation"; onSlab?: string | null }): { levelId: string; keep: "offset" | "elevation"; parts: readonly { id: string; fromLevelId: string; offsetMm: number; elevationMm: number }[] }
 equipment.changeType :: changeType(ctx: ScriptContext, spec: { parts: string | readonly string[]; type: string }): void
 equipment.controlZone :: controlZone(ctx: ScriptContext, spec: { leg: string; controllers: readonly (string | PlacedPart)[]; loads: readonly (string | PlacedPart)[]; protocol?: "line_voltage" | "0-10v" | "dali" | "low_voltage" | "wireless"; emergencyMode?: "none" | "unswitched" | "switched" }): void
@@ -860,6 +865,7 @@ equipment.placeSubsystem :: placeSubsystem(ctx: ScriptContext, members: readonly
 equipment.reviewSubsystem :: reviewSubsystem(ctx: ScriptContext, recipe: NativeSubsystemRecipe): NativeSubsystemReceipt
 equipment.reviewSubsystemAssembly :: reviewSubsystemAssembly(ctx: ScriptContext, input: NativeSubsystemAssembly): NativeSubsystemAssemblyReceipt
 equipment.setClass :: setClass(ctx: ScriptContext, spec: { parts?: string | PlacedPart | readonly (string | PlacedPart)[]; type?: string; classId: string | null }): readonly string[]
+equipment.setDiscipline :: setDiscipline(ctx: ScriptContext, spec: { parts: string | PlacedPart | readonly (string | PlacedPart)[]; discipline: string | null }): readonly string[]
 equipment.setHost :: setHost(ctx: ScriptContext, spec: { parts: string | PlacedPart | readonly (string | PlacedPart)[]; onSlab: string | null; curb?: Measure | null }): void
 equipment.setPosition :: setPosition(ctx: ScriptContext, partIds: string | readonly string[], position: string): void
 fireAlarm.addCircuit :: addCircuit(ctx: ScriptContext, spec: FireAlarmCircuitSpec): string
@@ -948,6 +954,7 @@ mechanical.sizeDucts :: sizeDucts(ctx: ScriptContext, spec: SizeDuctsSpec): Size
 mechanical.thermalDesignDayBasis :: thermalDesignDayBasis(ctx: ScriptContext): MechanicalDesignDayBasis
 mechanical.unitFlows :: unitFlows(ctx: ScriptContext, options?: { units?: string[]; scheduled?: Record<string, number>; tolerance?: number }): UnitFlowsReport
 mechanical.ventilationMultiZone :: ventilationMultiZone(ctx: ScriptContext, spec: VentilationMultiZoneSpec): VentilationMultiZoneResult
+parts.addConnectors :: addConnectors(ctx: ScriptContext, partTypeRef: string, connectors: readonly ConnectorAtSpec[]): { readonly typeId: string; readonly connectors: readonly string[] }
 parts.circle :: circle(diameter: Length, opts?: { center?: [Length, Length] }): Profile
 parts.connectorAt :: connectorAt(ctx: ScriptContext, partId: string, connectorId: string): PartConnectorRead
 parts.connectorFit :: connectorFit(ctx: ScriptContext, input: ConnectorFitInput): ConnectorFitRead
@@ -993,6 +1000,7 @@ plumbing.markWetTee :: markWetTee(ctx: ScriptContext, spec: WetTeeStudy): string
 plumbing.moveStack :: moveStack(ctx: ScriptContext, spec: MoveStackSpec): MovedRiser
 plumbing.outfallReport :: outfallReport(ctx: ScriptContext, outfallOrOpts?: string | OutfallReportOptions, opts?: OutfallReportOptions): OutfallReport
 plumbing.placeAccessory :: placeAccessory(ctx: ScriptContext, spec: PlacePlumbingAccessorySpec): PlacePlumbingAccessoryResult
+plumbing.placeRoofScupper :: placeRoofScupper(ctx: ScriptContext, spec: { level: string; wall: string; along: Measure; outside: PlanPoint; kind?: "scupper" | "nozzle"; height: Measure; type?: string; cutWall?: boolean; mark?: string; id?: string }): PlacedPart & { readonly leader: ReturnType<PlacedPart["connector"]>; readonly opening: string | null }
 plumbing.previewPipeGrade :: previewPipeGrade(ctx: ScriptContext, opts: SlopeRunOptions): PipeGradePreview
 plumbing.proposeCleanouts :: proposeCleanouts(ctx: ScriptContext, spec?: ProposeCleanoutsSpec): ProposeCleanoutsResult
 plumbing.readFixtureSymbols :: readFixtureSymbols(ctx: ScriptContext, drawingRef: string, spec?: ReadFixtureSymbolsSpec): FixtureSymbolRead
@@ -1080,6 +1088,7 @@ routes.openRect :: openRect(width: Measure, height: Measure, wall: Measure): Run
 routes.oval :: oval(width: Measure, height: Measure): RunSize
 routes.pipe :: pipe(nominal: Measure, material: PipeMaterial): RunSize
 routes.placeAnchorPoints :: placeAnchorPoints(ctx: ScriptContext, spec: PlaceAnchorPointsSpec): string
+routes.placeHanger :: placeHanger(ctx: ScriptContext, spec: { segment: string; at?: Measure; fromEnd?: Measure; type?: string; rods: Measure | "to_structure"; mark?: string; id?: string }): { readonly id: string; readonly typeId: string; readonly rodLengthMm: number }
 routes.planLRoute :: planLRoute(from: { x: Measure; y: Measure }, to: { x: Measure; y: Measure }, opts?: { startDir?: { x: number; y: number }; endDir?: { x: number; y: number }; workFrameDeg?: number; minLeg?: Measure }): readonly { x: Measure; y: Measure }[] | null
 routes.proposeSpools :: proposeSpools(ctx: ScriptContext, segmentIds: readonly string[], options?: ProposeSpoolsOptions): SpoolProposal
 routes.reachableFrom :: reachableFrom(ctx: ScriptContext, options: ReachableFromOptions): RunReachability
@@ -1093,6 +1102,8 @@ routes.round :: round(diameter: Measure): RunSize
 routes.section :: section(ctx: ScriptContext, segmentId: string): RunSectionRead
 routes.serviceDesign :: serviceDesign(ctx: ScriptContext, linkId: string, adapter: string): unknown
 routes.serviceRuns :: serviceRuns(ctx: ScriptContext, linkId: string): readonly string[]
+routes.setBranchSystem :: setBranchSystem(ctx: ScriptContext, spec: { takeoff: string | RouteHandle; system: { id: string; kind: string; name?: string } }): { readonly systemId: string; readonly elementIds: readonly string[] }
+routes.setRodLength :: setRodLength(ctx: ScriptContext, spec: { hangers: string | readonly string[]; rods: Measure | "to_structure" }): readonly { readonly id: string; readonly rodLengthMm: number }[]
 routes.setSupport :: setSupport(ctx: ScriptContext, partId: string, segmentId: string | null): void
 routes.setSystemGraphics :: setSystemGraphics(ctx: ScriptContext, systemId: string, changes: { colour?: string | null; pattern?: SystemLinePattern | null; weight?: SystemLineWeight | null; lineCode?: string | null }): void
 routes.setSystemProduct :: setSystemProduct(ctx: ScriptContext, systemId: string, input: RunProductInput): { readonly systemId: string }
@@ -1105,6 +1116,7 @@ routes.tracePath :: tracePath(ctx: ScriptContext, segmentIds: readonly string[])
 routes.trimExtend :: trimExtend(ctx: ScriptContext, opts: TrimExtendRunsOptions): void
 schedule.addStage :: addStage(ctx: ScriptContext, spec: AddScheduleStageSpec): string
 schedule.analyzeGantt :: analyzeGantt(ctx: ScriptContext, options?: { readonly dataDate?: string }): GanttScheduleAnalysis
+schedule.assetHandover :: assetHandover(ctx: ScriptContext, options?: AssetRegisterReadOptions): AssetHandoverWorkbook
 schedule.assetRegister :: assetRegister(ctx: ScriptContext, options?: AssetRegisterReadOptions): AssetRegister
 schedule.assignElements :: assignElements(ctx: ScriptContext, stageId: string | null, elementIds: readonly string[]): void
 schedule.billOfMaterials :: billOfMaterials(ctx: ScriptContext, options?: BillOfMaterialsReadOptions): BillOfMaterials
@@ -1311,6 +1323,7 @@ thermal.applyScenario :: applyScenario(ctx: ScriptContext, overlay: ScenarioOver
 thermal.compareMeasured :: compareMeasured(ctx: ScriptContext, spec: CompareMeasuredSpec): MeasuredEnergyComparison
 thermal.compareScenarios :: compareScenarios(ctx: ScriptContext, scenarios: readonly ScenarioOverlay[], opts?: CompareScenariosOptions): ScenarioComparisonReport
 thermal.compileEpJson :: compileEpJson(ctx: ScriptContext, spec?: CompileEpJsonSpec): CompileEpJsonResult
+thermal.encodeTracerRuns :: encodeTracerRuns(values: readonly number[]): string
 thermal.envelopeCodeLimits :: envelopeCodeLimits(spec: { readonly codeBasis: EnvelopeCodeBasis; readonly climateZone: string; readonly occupancy?: EnvelopeOccupancy }): EnvelopeCodeLimitSet
 thermal.exportEpJson :: exportEpJson(ctx: ScriptContext, spec?: ExportEpJsonSpec): ScriptExportRequest
 thermal.importDesignDay :: importDesignDay(ctx: ScriptContext, spec: { equipmentId: string, controllerId?: string, sequenceId: string, seriesId: string, engineVersion: string, runId: string, ranAt: string, csv: string }): ChartDataSpec
@@ -1322,7 +1335,8 @@ thermal.placeVentilationChart :: placeVentilationChart(ctx: ScriptContext, sheet
 thermal.returnPlenum :: returnPlenum(ctx: ScriptContext, spec: ReturnPlenumSpec): ReturnPlenumPlaced
 thermal.roomGainSchedule :: roomGainSchedule(ctx: ScriptContext, spec: RoomGainScheduleSpec): void
 thermal.runEnergyPlus :: runEnergyPlus(ctx: ScriptContext, spec?: RunEnergyPlusSpec): ScriptAnalysisRequest
-thermal.setTracerSlice :: setTracerSlice(ctx: ScriptContext, viewId: string, spec: { spaceId: string, solver: string, runId: string, ranAt: string, unit: "C/Cref", source: string, sourceColumn: number, sourceRow: number, reference: string, minutesAfterStop: number, x0Mm: number, y0Mm: number, zMm: number, dxMm: number, dyMm: number, rows: (number | null)[][], playback?: { stopSeconds: number, frames: { seconds: number, rows: (number | null)[][], remainingFraction?: number }[], outlets?: { label: string, removedFractions: number[] }[] }, watchedIds?: string[], replacesRunId?: string }): void
+thermal.setTracerSlice :: setTracerSlice(ctx: ScriptContext, viewId: string, spec: { spaceId: string, solver: string, runId: string, ranAt: string, unit: "C/Cref", source: string, sourceColumn: number, sourceRow: number, reference: string, minutesAfterStop: number, x0Mm: number, y0Mm: number, zMm: number, dxMm: number, dyMm: number, rows: (number | null)[][], playback?: { stopSeconds: number, frames: { seconds: number, rows: (number | null)[][], remainingFraction?: number }[], outlets?: { label: string, removedFractions: number[] }[], volume?: { runId: string, nx: number, ny: number, nz: number, x0Mm: number, y0Mm: number, z0Mm: number, dxMm: number, dyMm: number, dzMm: number, sourceCell: number, outletCells: number[], mask: string, frames: string[] } }, watchedIds?: string[], replacesRunId?: string }): void
+thermal.setTracerVolume :: setTracerVolume(ctx: ScriptContext, viewId: string, spec: { runId: string, nx: number, ny: number, nz: number, x0Mm: number, y0Mm: number, z0Mm: number, dxMm: number, dyMm: number, dzMm: number, sourceCell: number, outletCells: number[], mask: string, frames: string[], downstream?: { method: string, watchedIds: string[], stations: { label: string, pointMm: [number, number, number], upstream: number[], passedFractions: number[] }[] } }): void
 thermal.setVelocitySlice :: setVelocitySlice(ctx: ScriptContext, viewId: string, spec: { spaceId: string, solver: string, runId: string, ranAt: string, unit: "m/s", x0Mm: number, y0Mm: number, zMm: number, dxMm: number, dyMm: number, rows: (number | null)[][], watchedIds?: string[], replacesRunId?: string, scale?: "low" | "room" }): void
 thermal.siteClimate :: siteClimate(ctx: ScriptContext): ResolvedSiteClimate
 thermal.stagedRunResult :: stagedRunResult(ctx: ScriptContext, unit: string | { id: string }): SavedStagedRun
@@ -1542,6 +1556,8 @@ set_active_group (kernel)
 set_active_phase (kernel)
 set_beam_depth (kernel)
 set_branch_approvals (kernel)
+set_branch_system (kernel)
+set_cast_in (kernel)
 set_classification (kernel)
 set_construction_stage (kernel)
 set_element_anchor (kernel)
@@ -1565,6 +1581,7 @@ set_mounting_plane (kernel)
 set_opening_size (kernel)
 set_parameters (kernel)
 set_part_clearances (kernel)
+set_part_discipline (kernel)
 set_part_host (kernel)
 set_part_level (kernel)
 set_part_position (kernel)

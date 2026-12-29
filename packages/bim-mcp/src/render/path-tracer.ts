@@ -17,7 +17,7 @@
  *   (multiple importance sampling, power heuristic).
  * - Surfaces: Lambertian diffuse with the material's base color; metallic
  *   surfaces reflect a roughness-blurred mirror lobe; a see-through material
- *   (alpha below 1) lets light through without refraction.
+ *   with optical properties reflects and refracts at its interfaces.
  * - Several bounces of indirect light, Russian roulette after the second.
  * - Box-filtered anti-aliasing, ACES filmic tone mapping, sRGB output.
  *
@@ -42,6 +42,8 @@ export interface TraceMesh {
   readonly triMaterials: Uint16Array;
   /** Per material: linear r, g, b, alpha, metallic, roughness. */
   readonly materials: Float32Array;
+  /** Per material, index of refraction and transmission. Zero index uses legacy alpha. */
+  readonly optics?: Float32Array;
   /**
    * Per material: emitted radiance, linear r, g, b (the emissive colour times
    * its intensity; zero for a material that gives off no light). Absent: no
@@ -91,6 +93,20 @@ export interface TraceSettings {
   readonly bounces: number;
   /** Mixed into every random number (a flythrough's frame number). */
   readonly seed: number;
+}
+
+/** Unpolarized Fresnel reflectance and Snell refraction for an air / solid interface.
+ * Returns the cosine in the transmitted medium, or -1 for total internal reflection. */
+export function transmittedCosine(cosine: number, ratio: number): number {
+  const squared = 1 - ratio * ratio * Math.max(0, 1 - cosine * cosine);
+  return squared <= 0 ? -1 : Math.sqrt(squared);
+}
+
+function reflectance(ci: number, ct: number, ratio: number): number {
+  if (ct < 0) return 1;
+  const s = (ratio * ci - ct) / (ratio * ci + ct);
+  const p = (ci - ratio * ct) / (ci + ratio * ct);
+  return (s * s + p * p) / 2;
 }
 
 /** A built bounding volume hierarchy over a mesh's triangles. */
@@ -571,6 +587,7 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
   const sunOn = lighting.sunIrradiance[0] + lighting.sunIrradiance[1] + lighting.sunIrradiance[2] > 0 && sdz > -0.05;
   const sunTan = Math.tan(lighting.sunAngularRadius);
   const mats = scene.mesh.materials;
+  const optics = scene.mesh.optics;
   const triMat = scene.mesh.triMaterials;
   const nrm = scene.mesh.normals;
   const idx = scene.mesh.indices;
@@ -625,7 +642,9 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
           const ar = mats[m] ?? NaN, ag = mats[m + 1] ?? NaN, ab = mats[m + 2] ?? NaN, alpha = mats[m + 3] ?? NaN, metal = mats[m + 4] ?? NaN, rough = mats[m + 5] ?? NaN;
           const hx = ox + dx * hitT, hy = oy + dy * hitT, hz = oz + dz * hitT;
           // See-through: continue straight on, tinted, with probability 1 - alpha.
-          if (alpha < 0.999 && rand() > alpha && passes < 8) {
+          const ior = optics?.[material * 2] ?? 0;
+          const transmission = optics?.[material * 2 + 1] ?? 0;
+          if (!ior && alpha < 0.999 && rand() > alpha && passes < 8) {
             passes += 1;
             const tint = 0.85;
             tr *= tint * (0.5 + 0.5 * ar); tg *= tint * (0.5 + 0.5 * ag); tb *= tint * (0.5 + 0.5 * ab);
@@ -643,7 +662,25 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
           let gz = e1x * e2y - e1y * e2x;
           const gl = Math.hypot(gx, gy, gz) || 1;
           gx /= gl; gy /= gl; gz /= gl;
-          if (gx * dx + gy * dy + gz * dz > 0) { gx = -gx; gy = -gy; gz = -gz; }
+          const leaving = gx * dx + gy * dy + gz * dz > 0;
+          if (leaving) { gx = -gx; gy = -gy; gz = -gz; }
+          // Modelled solids have two interfaces. Share the absorption across both.
+          if (ior > 0 && transmission > 0 && passes < 8) {
+            const ratio = leaving ? ior : 1 / ior;
+            const ci = Math.min(1, -(gx * dx + gy * dy + gz * dz));
+            const ct = transmittedCosine(ci, ratio);
+            const reflect = rand() < reflectance(ci, ct, ratio);
+            const k = reflect ? 2 * ci : ratio * ci - ct;
+            const scale = reflect ? 1 : ratio;
+            dx = dx * scale + gx * k; dy = dy * scale + gy * k; dz = dz * scale + gz * k;
+            if (!reflect) {
+              tr *= Math.sqrt(transmission * ar); tg *= Math.sqrt(transmission * ag); tb *= Math.sqrt(transmission * ab);
+            }
+            passes += 1;
+            ox = hx + dx * eps; oy = hy + dy * eps; oz = hz + dz * eps;
+            bouncePdf = 0;
+            continue;
+          }
           const ia = (idx[tri * 3] ?? NaN) * 3, ib = (idx[tri * 3 + 1] ?? NaN) * 3, ic = (idx[tri * 3 + 2] ?? NaN) * 3;
           const w = 1 - hitU - hitV;
           let nx = (nrm[ia] ?? NaN) * w + (nrm[ib] ?? NaN) * hitU + (nrm[ic] ?? NaN) * hitV;
@@ -680,16 +717,32 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
             lx /= ll; ly /= ll; lz /= ll;
             const cos = nx * lx + ny * ly + nz * lz;
             if (cos > 0 && gx * lx + gy * ly + gz * lz > 0) {
-              let blocked = false;
+              // Straight-line daylight approximation through flat panes. A shadow ray
+              // must still check for an opaque surface behind the last pane.
+              let sr = 1, sg = 1, sb = 1;
               if (clipToBox(box, px0, py0, pz0, lx, ly, lz, far)) {
-                blocked = intersect(scene, px0, py0, pz0, lx, ly, lz, Math.max(eps, clipLo), clipHi, true);
+                let near = Math.max(eps, clipLo);
+                for (let layer = 0; intersect(scene, px0, py0, pz0, lx, ly, lz, near, clipHi, false); layer++) {
+                  const id = triMat[order[hitTri] ?? NaN] ?? NaN;
+                  const offset = id * 6;
+                  const index = optics?.[id * 2] ?? 0;
+                  const through = index > 0 ? optics?.[id * 2 + 1] ?? 0 : 1 - (mats[offset + 3] ?? 1);
+                  if (through <= 0 || layer === 8) { sr = sg = sb = 0; break; }
+                  const red = mats[offset] ?? 0, green = mats[offset + 1] ?? 0, blue = mats[offset + 2] ?? 0;
+                  if (index > 0) {
+                    const weight = (1 - ((index - 1) / (index + 1)) ** 2) * Math.sqrt(through);
+                    sr *= weight * Math.sqrt(red); sg *= weight * Math.sqrt(green); sb *= weight * Math.sqrt(blue);
+                  } else {
+                    const weight = through * 0.85;
+                    sr *= weight * (0.5 + 0.5 * red); sg *= weight * (0.5 + 0.5 * green); sb *= weight * (0.5 + 0.5 * blue);
+                  }
+                  near = hitT + eps;
+                }
               }
-              if (!blocked) {
-                const k = cos * invPi;
-                lr += tr * ar * lighting.sunIrradiance[0] * k;
-                lg += tg * ag * lighting.sunIrradiance[1] * k;
-                lb += tb * ab * lighting.sunIrradiance[2] * k;
-              }
+              const k = cos * invPi;
+              lr += tr * ar * lighting.sunIrradiance[0] * k * sr;
+              lg += tg * ag * lighting.sunIrradiance[1] * k * sg;
+              lb += tb * ab * lighting.sunIrradiance[2] * k * sb;
             }
           }
           // Next-event estimation toward one glowing triangle, picked by power, a point uniform on it.

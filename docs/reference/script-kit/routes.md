@@ -50,6 +50,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.removeBranch`](#routesremovebranch): Cleanly removes a routed branch — its segments, elbows/transitions/caps, and its hosted trunk takeoff (`tap`, `tee`, or `wye`) — while leaving the trunk intact and freeing connected part connectors. `keepTakeoff: true` keeps the tee, wye or tap on the trunk instead. `openPorts` lists only ports this call leaves open, excluding caps.
 - [`routes.deleteRun`](#routesdeleterun): Cleanly removes an entire routed run by id `prefix`, `handle`, connected `segment`, or explicit `ids`, deleting every segment, elbow, transition, cap, and hosted takeoff together without leaving orphaned fittings. `prefix` is a run's id, the part before -s1 and -f1: for cd-1a-dis-s1 and cd-1a-dis-f1 pass `{ prefix: "cd-1a-dis" }` (a trailing hyphen is fine); when nothing matches, the refusal names the runs whose pieces start that way.
 - [`routes.drop`](#routesdrop): The route, then straight down (or up) at its last point to a height above another level; the kernel cuts the riser at each floor.
+- [`routes.setBranchSystem`](#routessetbranchsystem): Puts everything past a takeoff on a system of its own (`set_branch_system`; `takeoff` is what `routes.branch` returned, or the fitting's id), still joined to its trunk: a hot water return drawn as part of the supply gets its own code (HWR), line style and sizing.
+- [`routes.placeHanger`](#routesplacehanger): Puts a hanger with its rods on a straight pipe, duct or conduit: the library clevis that fits a pipe its size, or a named trapeze (18, 24, 36 in.) or strut. `rods` is a length, or `"to_structure"`: up to the slab, deck or beam above (reads.all).
+- [`routes.setRodLength`](#routessetrodlength): Changes the rods of hangers already placed: a length, or `"to_structure"` to reach the slab, deck or beam above again after it moved.
 - [`routes.connectInto`](#routesconnectinto): Join open ends to a run with its fittings and slope.
 - [`routes.legalAngles`](#routeslegalangles): Returns the legal plan headings and discrete elbow turn angles (`allowsAnyAngle`, `turnAnglesDeg`, `planStepsDeg`, `headingsDeg`, `maxTurnDeg`) for any pipe, duct, or conduit run.
 - [`routes.planLRoute`](#routesplanlroute): Computes a clean in-plane orthogonal route (1 straight leg, 2-leg L-bend, or 3-leg Z-jog) between two plan points, optionally honoring connector exit/entry directions.
@@ -2714,6 +2717,181 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     routes.drop(ctx, { level: "L2", toLevel: "L1", heightAbove: units.ft(1), domain: "pipe", size: routes.pipe(units.in(2), "copper"), system: { id: "dcw-1", kind: "domestic_cold_water" }, height: units.ft(9), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(5), y: units.ft(0) }] });
+  },
+});
+```
+
+</details>
+
+## routes.setBranchSystem
+
+Puts everything past a takeoff on a system of its own (`set_branch_system`; `takeoff` is what `routes.branch` returned, or the fitting's id), still joined to its trunk: a hot water return drawn as part of the supply gets its own code (HWR), line style and sizing. Nothing moves. Taken only where that service may leave the trunk's by a takeoff (a return off hot water, a vent off a drain), or to put the branch back on the trunk's system. Refused, changing nothing: any other service, a second system of the trunk's own service, a branch that comes back to its trunk, and equipment past the takeoff that takes another service. A return that carries straight on from the end of the supply has no takeoff and can't be split off this way. Reads: run_segment, run_fitting, mep_system, part, part_type.
+
+```ts
+setBranchSystem(ctx: ScriptContext, spec: { takeoff: string | RouteHandle; system: { id: string; kind: string; name?: string } }): { readonly systemId: string; readonly elementIds: readonly string[] }
+```
+
+Topics: hot water return, hwr, dhwr, return prints hw, recirculation, branch system, change system, line code, line style, set_branch_system
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- water-service-and-return
+ * A 4 in. cold water service through a backflow preventer, and a hot water return with its balancing valve,
+ * drawn first as part of the supply and then put on a system of its own. The plan prints CW, HW and HWR.
+ */
+import { building, defineScript, documents, drafting, equipment, plumbing, routes, units } from "@permitzip/bim-script";
+
+const { ft, mm } = units;
+const inch = units.in;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "P-947", maxLength: 20 } },
+  run(ctx, params) {
+    ctx.note({ publicNote: "Draw a 4 in. water service with an RPZ, a hot water main and its return, and print them on a sheet." });
+    const level = building.level(ctx, { name: "Water service study", elevation: ft(420), buildingStory: false });
+    const p = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+    // The 4 in. assembly goes on a 4 in. pipe. A 2 in. one is refused there, never put in at another size.
+    const cold = { id: "study-cw", kind: "domestic_cold_water", name: "Cold water (study)" } as const;
+    const service = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(inch(4), "copper"), system: cold, height: ft(3), points: [p(0, 0), p(40, 0)] });
+    const rpz = plumbing.placeAccessory(ctx, { segment: service.segment(1), kind: "rpz", at: ft(12), mark: "BFP-S1" });
+
+    // A booster made as mechanical equipment is grey on a plumbing plan until it is told which trade it belongs to.
+    const booster = equipment.place(ctx, { level, type: "builtin:plumbing-booster-pump@1", at: p(32, 14), mark: "BP-S1", discipline: "mechanical" });
+    equipment.setDiscipline(ctx, { parts: booster, discipline: "plumbing" });
+
+    const hot = { id: "study-hw", kind: "domestic_hot_water", name: "Hot water (study)" } as const;
+    const main = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(inch(1.5), "copper"), system: hot, height: ft(9), points: [p(0, 4), p(40, 4)] });
+    // Drawn on the supply's own system, this would print HW from end to end.
+    const back = routes.branch(ctx, { trunk: main.segment(1), level, domain: "pipe", size: routes.pipe(inch(0.75), "copper"), system: hot, height: ft(9), points: [p(26, 4), p(26, 9), p(0, 9)] });
+    const own = routes.setBranchSystem(ctx, { takeoff: back, system: { id: "study-hwr", kind: "domestic_hot_water_return", name: "Hot water return (study)" } });
+    const valve = plumbing.placeAccessory(ctx, { segment: back.segment(2), kind: "balancing_valve", at: ft(20) });
+
+    const plan = documents.planView(ctx, { level, name: "Water service study", scale: 48, discipline: "plumbing" });
+    documents.setCrop(ctx, plan, { from: p(-4, -6), to: p(44, 20) });
+    // The first CW code moves 6 mm along its pipe, on this plan only. documents.resetRunLabel puts it back.
+    documents.moveRunLabel(ctx, { view: plan, run: service.segment(1), code: mm(6), which: 1 });
+    drafting.note(ctx, { view: plan, at: p(1, 17), text: "RPZ: SET THE RELIEF OPENING OVER A DRAIN", width: mm(70) });
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "WATER SERVICE STUDY" });
+    documents.place(ctx, sheet, plan, { x: mm(220), y: mm(170) });
+
+    ctx.report("Water service", { rpz: rpz.partTypeId, valve: valve.family, returnPieces: own.elementIds.length, plan });
+    ctx.label("4 in. water service and hot water return");
+  },
+});
+```
+
+</details>
+
+## routes.placeHanger
+
+Puts a hanger with its rods on a straight pipe, duct or conduit: the library clevis that fits a pipe its size, or a named trapeze (18, 24, 36 in.) or strut. `rods` is a length, or `"to_structure"`: up to the slab, deck or beam above (reads.all). The rods are part of the hanger, so they show in 3D, sections and quantities. Refused: a point off the run, a run too steep, a hanger too small for the pipe, rods outside the type's range, or nothing above to hang from. Capacity, spacing and anchors aren't checked.
+
+```ts
+placeHanger(ctx: ScriptContext, spec: { segment: string; at?: Measure; fromEnd?: Measure; type?: string; rods: Measure | "to_structure"; mark?: string; id?: string }): { readonly id: string; readonly typeId: string; readonly rodLengthMm: number }
+```
+
+Topics: pipe hanger, hanger, hanger rod, threaded rod, rod length, clevis, trapeze, strut, support, all-thread
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- hangers-and-pull-box
+ * Hangs a pipe from the slab above on clevis hangers and a trapeze, then puts a pull box in a conduit run so its
+ * bends count from zero past the box. Hanger capacity, spacing and anchors, and box fill and angle pulls, aren't checked.
+ */
+import { building, defineScript, electrical, routes, units } from "@permitzip/bim-script";
+
+const { ft } = units;
+const inch = units.in;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Hang a pipe from the slab above and put a pull box in a feeder conduit." });
+    const level = building.level(ctx, { name: "Hanger study", elevation: ft(460), buildingStory: false });
+    const above = building.level(ctx, { name: "Hanger study, slab above", elevation: ft(472), buildingStory: false });
+    const p = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+    building.floor(ctx, { level: above, points: [p(-4, -4), p(44, -4), p(44, 8), p(-4, 8)], thickness: inch(8) });
+
+    const pipe = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(inch(4), "copper"), system: { id: "study-hung-cw", kind: "domestic_cold_water", name: "Hung cold water (study)" }, height: ft(9), points: [p(0, 0), p(40, 0)] });
+    const clevises = [5, 15, 25].map((x) => routes.placeHanger(ctx, { segment: pipe.segment(1), at: ft(x), rods: "to_structure" }));
+    const trapeze = routes.placeHanger(ctx, { segment: pipe.segment(1), at: ft(35), type: "builtin:hanger-trapeze-24@1", rods: ft(1.5) });
+    // A length given by hand is a measure; "to_structure" reads the slab again.
+    routes.setRodLength(ctx, { hangers: trapeze.id, rods: "to_structure" });
+
+    const feeder = { level, domain: "conduit", size: routes.conduit(inch(2), "emt"), system: { id: "study-feeder", kind: "power", name: "Feeder (study)" }, height: ft(10) } as const;
+    const run = routes.along(ctx, { ...feeder, points: [p(0, 20), p(20, 20), p(20, 40), p(50, 40), p(50, 60), p(70, 60)] });
+    const box = electrical.placeConduitBox(ctx, { segment: run.segment(3), at: ft(15), mark: "PB-S1" });
+    // Four 90° bends are all a run may have between pull points. The box makes room for a fifth.
+    routes.along(ctx, { ...feeder, from: routes.atRunEnd(run.segment(5), "end"), turnAtStart: true, points: [p(70, 60), p(70, 80)] });
+
+    ctx.report("Hangers and box", { clevisType: clevises[0]?.typeId, rodsMm: [...clevises, trapeze].map((h) => Math.round(h.rodLengthMm)), box: box.typeId });
+    ctx.label("Hung pipe and a conduit pull box");
+  },
+});
+```
+
+</details>
+
+## routes.setRodLength
+
+Changes the rods of hangers already placed: a length, or `"to_structure"` to reach the slab, deck or beam above again after it moved. All of them change or none does. Refused: a part with no adjustable rods, a length outside its type's range, or nothing above. Doesn't check capacity.
+
+```ts
+setRodLength(ctx: ScriptContext, spec: { hangers: string | readonly string[]; rods: Measure | "to_structure" }): readonly { readonly id: string; readonly rodLengthMm: number }[]
+```
+
+Topics: hanger rod, rod length, threaded rod, adjust hanger, hanger
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- hangers-and-pull-box
+ * Hangs a pipe from the slab above on clevis hangers and a trapeze, then puts a pull box in a conduit run so its
+ * bends count from zero past the box. Hanger capacity, spacing and anchors, and box fill and angle pulls, aren't checked.
+ */
+import { building, defineScript, electrical, routes, units } from "@permitzip/bim-script";
+
+const { ft } = units;
+const inch = units.in;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Hang a pipe from the slab above and put a pull box in a feeder conduit." });
+    const level = building.level(ctx, { name: "Hanger study", elevation: ft(460), buildingStory: false });
+    const above = building.level(ctx, { name: "Hanger study, slab above", elevation: ft(472), buildingStory: false });
+    const p = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+    building.floor(ctx, { level: above, points: [p(-4, -4), p(44, -4), p(44, 8), p(-4, 8)], thickness: inch(8) });
+
+    const pipe = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(inch(4), "copper"), system: { id: "study-hung-cw", kind: "domestic_cold_water", name: "Hung cold water (study)" }, height: ft(9), points: [p(0, 0), p(40, 0)] });
+    const clevises = [5, 15, 25].map((x) => routes.placeHanger(ctx, { segment: pipe.segment(1), at: ft(x), rods: "to_structure" }));
+    const trapeze = routes.placeHanger(ctx, { segment: pipe.segment(1), at: ft(35), type: "builtin:hanger-trapeze-24@1", rods: ft(1.5) });
+    // A length given by hand is a measure; "to_structure" reads the slab again.
+    routes.setRodLength(ctx, { hangers: trapeze.id, rods: "to_structure" });
+
+    const feeder = { level, domain: "conduit", size: routes.conduit(inch(2), "emt"), system: { id: "study-feeder", kind: "power", name: "Feeder (study)" }, height: ft(10) } as const;
+    const run = routes.along(ctx, { ...feeder, points: [p(0, 20), p(20, 20), p(20, 40), p(50, 40), p(50, 60), p(70, 60)] });
+    const box = electrical.placeConduitBox(ctx, { segment: run.segment(3), at: ft(15), mark: "PB-S1" });
+    // Four 90° bends are all a run may have between pull points. The box makes room for a fifth.
+    routes.along(ctx, { ...feeder, from: routes.atRunEnd(run.segment(5), "end"), turnAtStart: true, points: [p(70, 60), p(70, 80)] });
+
+    ctx.report("Hangers and box", { clevisType: clevises[0]?.typeId, rodsMm: [...clevises, trapeze].map((h) => Math.round(h.rodLengthMm)), box: box.typeId });
+    ctx.label("Hung pipe and a conduit pull box");
   },
 });
 ```

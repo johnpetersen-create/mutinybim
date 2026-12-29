@@ -4,7 +4,8 @@ import { canonicalJson } from "../canonical";
 import { round } from "../geometry";
 import { supportsPlacement } from "../materials/registry";
 import { TrackedReader, requireKind } from "../model";
-import { draftElements } from "../store";
+import { draftElements, elementsOfKind } from "../store";
+import { kindRowOf } from "../kinds/rows";
 import { instanceValueIssues, partTypeIssues, type PartTypeDefinition } from "../parts";
 import { PARTS_POSITION_VALUES_FEATURE, clearanceOverrideIssues, clearanceOverrideSchema, clearanceZoneSchema, type ClearanceOverride } from "../part-model/clearance";
 import { peerReads } from "../elements/feature";
@@ -33,6 +34,9 @@ import { ELEMENT_ID_MAX_LENGTH } from "../ids";
  *   written to the part, through the same check set_parameters makes, so the
  *   part's shape, its envelopes and its name for where it is all move
  *   together.
+ * - set_cast_in: say which one element parts are cast into (a reinforcing
+ *   cage in its pier), so a clash check reads the overlap as meant where they
+ *   stand inside it. Nothing moves.
  * - set_part_level: move placed parts to another level, keeping their id,
  *   type, mark, values, plan position, links and joined runs (part-level.ts).
  */
@@ -78,6 +82,13 @@ export const spatialCommandSchemas = [
     /** One intentionally supported segment, or null to remove the declaration. */
     segmentId: idSchema.nullable(),
   }).strict(),
+  z.object({
+    type: z.literal("set_cast_in"),
+    /** The parts cast in (a reinforcing cage, an embedded plate). */
+    partIds: z.array(idSchema).min(1).max(200),
+    /** The one element they are cast into, or null to take the statement off. */
+    hostId: idSchema.nullable(),
+  }).strict(),
   setPartLevelSchema,
 ] as const;
 
@@ -94,6 +105,8 @@ export function executeSpatialCommand(model: ModelState, command: SpatialCommand
     switch (command.type) {
       case "set_run_support":
         return setRunSupport(model, command);
+      case "set_cast_in":
+        return setCastIn(model, command);
       case "set_part_host":
         return setPartHost(model, command);
       case "set_part_position":
@@ -128,6 +141,53 @@ function setRunSupport(model: ModelState, command: Extract<SpatialCommand, { typ
   }
   const write = { elementId: part.id, field: "supportedRunId", value: canonicalJson(command.segmentId) };
   return finish(reader, working, [part.id], [write], () => [{ kind: "field_equals", ...write }]);
+}
+
+/** Native kinds with a solid something can be cast into. An add-on's kind counts when it draws a solid. */
+const CAST_INTO: ReadonlySet<string> = new Set(["beam", "column", "component", "part", "slab", "wall"]);
+
+/** A statement about one pair, never a rule for a kind of element. Clearing it stays possible after the host is deleted. */
+function setCastIn(model: ModelState, command: Extract<SpatialCommand, { type: "set_cast_in" }>): ExecuteResult {
+  const reader = new TrackedReader(model);
+  const working = draftElements(model.elements);
+  const ids = [...new Set(command.partIds)];
+  const hostId = command.hostId === null ? null : asElementId(command.hostId);
+  const solidWithoutPorts = (part: PartInstance): boolean => {
+    const type = requireKind(reader.get(part.typeId), "part_type");
+    return part.planned === undefined && type.definition.connectors.length === 0;
+  };
+  if (hostId !== null) {
+    const host = reader.get(hostId);
+    if (!CAST_INTO.has(host.kind) && !kindRowOf(host.kind)?.solid) refuse("invalid_value", `Nothing can be cast into ${host.kind} ${hostId}. Name the pier, footing, wall, slab, beam or column that holds it.`, [hostId]);
+    if (host.kind === "part") {
+      if (!solidWithoutPorts(host)) refuse("invalid_value", `${partName(host)} has service connectors or isn't placed, so nothing is cast into it.`, [hostId]);
+      if (host.castInId !== undefined) refuse("invalid_value", `${partName(host)} is itself cast into ${host.castInId}. Name the element that holds both.`, [hostId]);
+    }
+  }
+  // A batch may contain 200 parts. Look up dependent inserts once, preserving
+  // the first witness in model order. Clearing a declaration needs no scan.
+  const inserts = new Map<ElementId, PartInstance>();
+  if (hostId !== null) {
+    const selected = new Set<string>(ids);
+    for (const part of elementsOfKind(model.elements, "part")) {
+      if (part.castInId && selected.has(part.castInId) && !inserts.has(part.castInId)) inserts.set(part.castInId, part);
+    }
+  }
+  const writes: AuthoredWrite[] = [];
+  for (const id of ids) {
+    const part = requireKind(reader.get(asElementId(id)), "part");
+    const { castInId: _previous, ...base } = part;
+    if (hostId === null) working[part.id] = base;
+    else {
+      if (part.id === hostId) refuse("invalid_value", `${partName(part)} can't be cast into itself.`, [part.id]);
+      if (!solidWithoutPorts(part)) refuse("invalid_value", `${partName(part)} has service connectors or isn't placed. Cast in is for reinforcing, embedded plates and the like.`, [part.id]);
+      const holds = inserts.get(part.id);
+      if (holds) refuse("invalid_value", `${partName(holds)} is cast into ${partName(part)}, so it can't be cast into something else itself.`, [part.id, holds.id]);
+      working[part.id] = { ...base, castInId: hostId };
+    }
+    writes.push({ elementId: part.id, field: "castInId", value: canonicalJson(hostId) });
+  }
+  return finish(reader, working, ids.map(asElementId), writes, () => writes.map((write) => ({ kind: "field_equals", ...write })));
 }
 
 function partName(p: PartInstance): string {

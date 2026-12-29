@@ -385,6 +385,31 @@ describe("WS-1.2: Multi-story static head, root-relative water fields & outfall 
     expect(60 - 5 - (elevField?.value as number) - (fricField?.value as number)).toBeCloseTo(resField?.value as number, 1);
   });
 
+  it("says a balancing valve's loss is left out and passes nothing until it is known (#321)", () => {
+    const build = (family: string | null): ModelState => {
+      const m0 = apply(emptyModel("ws1-balancing"), [
+        { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+        { type: "place_part", partId: "src", typeId: "t:src", partType: WATER_SOURCE, levelId: "L1", position: { x: 0, y: 0 }, offsetMm: 0, mark: "MTR" },
+        { type: "route_run", idPrefix: "r1", levelId: "L1", domain: "pipe", size: COPPER_1, elevationMm: 0, system: { id: "sys-cw", kind: "domestic_cold_water", name: "CW" }, points: [{ x: 10 * FT, y: 0 }, { x: 40 * FT, y: 0 }], from: { kind: "part", partId: "src", connectorId: "cw_out" } },
+      ]);
+      const open = Object.values(m0.elements).find((e): e is RunSegment => e.kind === "run_segment" && !e.links.end);
+      if (!open) throw new Error("the pipe has no open end");
+      return apply(m0, [
+        { type: "create_load_point", points: [{ hostId: open.id, port: "end", values: { wsfu_cold: 10 }, mark: "F-1" }] },
+        { type: "set_system_design", systemId: "sys-cw", design: { pipe: { supplyPressurePsi: 60, fixedLossesPsi: 5, minFixturePressurePsi: 15 } } },
+        ...(family ? [{ type: "place_run_accessory" as const, accessoryId: "cbv", segmentId: open.id, atMm: 5 * FT, family }] : []),
+      ]);
+    };
+    const read = (family: string | null) => {
+      const report = pipeSystemReportOf(build(family).elements, "sys-cw");
+      if (report?.kind !== "water") throw new Error("no water report");
+      return { pass: report.pass, omitted: report.warnings.filter((w) => w.elementId === "cbv" && /loss is omitted/.test(w.message)).length };
+    };
+    expect(read(null)).toEqual({ pass: true, omitted: 0 });
+    expect(read("pipe.valve.ball")).toEqual({ pass: true, omitted: 0 });
+    expect(read("pipe.valve.balancing")).toEqual({ pass: null, omitted: 1 });
+  });
+
   it("computes negative static head (pressure gain) when source sits on an upper penthouse floor", () => {
     const m = apply(emptyModel("ws1-penthouse"), [
       { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },

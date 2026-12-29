@@ -17,7 +17,7 @@ import { build } from "esbuild";
 import type { RenderJobData } from "../src/render/worker";
 import { storedZip } from "@permitzip/bim-kernel/stored-zip";
 import { encodePng, readPngHeader } from "../src/render/encode";
-import { buildTraceScene, toneMap, traceFrame, type TraceCamera, type TraceLighting, type TraceMesh } from "../src/render/path-tracer";
+import { buildTraceScene, toneMap, traceFrame, transmittedCosine, type TraceCamera, type TraceLighting, type TraceMesh } from "../src/render/path-tracer";
 import { decodePng, readZip } from "../testing/render-files";
 
 /** Axis-aligned horizontal quads: [x0, y0, x1, y1, z, material]. */
@@ -171,6 +171,39 @@ describe("CPU path tracer", () => {
     const out = new Float32Array(SETTINGS.width * SETTINGS.height * 3);
     for (let start = 0; start < 3; start += 1) traceFrame(scene, LOOK_DOWN, NOON, SETTINGS, { out, start, step: 3 });
     expect(Buffer.from(out.buffer).equals(Buffer.from(whole.buffer))).toBe(true);
+  });
+
+  it("bends a ray in glass, reverses at the second face and reflects beyond the critical angle", () => {
+    const glass = transmittedCosine(0.5, 1 / 1.5);
+    expect(glass).toBeCloseTo(Math.sqrt(2 / 3), 8);
+    expect(transmittedCosine(glass, 1.5)).toBeCloseTo(0.5, 8);
+    expect(transmittedCosine(0.5, 1.5)).toBe(-1);
+  });
+
+  it("uses optical transmission on both faces even when the fallback alpha is opaque", () => {
+    const mesh = quads([GROUND, CANOPY, [-8000, -8000, 8000, 8000, 10010, 1]]);
+    mesh.materials.set([1, 1, 1, 1, 0, 0], 6);
+    const optics = new Float32Array([0, 0, 1.5, 0.8]);
+    const lit = { ...DARK, sunIrradiance: NOON.sunIrradiance };
+    const settings = { ...SETTINGS, bounces: 0 };
+    const render = (m: TraceMesh) => mean(traceFrame(buildTraceScene(m), LOOK_DOWN, lit, settings));
+    expect(render(mesh)).toBe(0);
+    expect(render({ ...mesh, optics }) / render(quads([GROUND]))).toBeCloseTo(0.8 * 0.96 ** 2, 5);
+  });
+
+  it("transmits sunlight through a tinted pane and stops at a second opaque layer", () => {
+    const lit = { ...DARK, sunIrradiance: NOON.sunIrradiance };
+    const settings = { ...SETTINGS, bounces: 0 };
+    const render = (mesh: TraceMesh) => traceFrame(buildTraceScene(mesh), LOOK_DOWN, lit, settings);
+    const open = render(quads([GROUND]));
+    const pane = quads([GROUND, CANOPY]);
+    pane.materials.set([1, 0.25, 0, 0.4, 0, 0], 6);
+    const tinted = render(pane);
+    expect(tinted[0]).toBeCloseTo((open[0] ?? 0) * 0.6 * 0.85, 5);
+    expect(tinted[2]).toBeCloseTo((tinted[0] ?? 0) * 0.5, 5);
+    const behind = quads([GROUND, CANOPY, [-9000, -9000, 9000, 9000, 11000, 0]]);
+    behind.materials.set(pane.materials);
+    expect(mean(render(behind))).toBe(0);
   });
 
   it("shades ground the sun can't reach, and lights it again when a crop box leaves the canopy out", () => {

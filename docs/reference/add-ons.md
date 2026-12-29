@@ -20,7 +20,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Agent tools | 17 |
 | Block dependencies | 1 |
 | Block hops | 1 |
-| Built-in part types | 151 |
+| Built-in part types | 160 |
 | Calculation sheets | 2 |
 | Calculations | 13 |
 | Catalog record types | 5 |
@@ -69,7 +69,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Add-on library rows | 4 |
 | Agent tools | 3 |
 | Block tables | 1 |
-| Built-in part types | 120 |
+| Built-in part types | 132 |
 | Calculation sheets | 10 |
 | Calculations | 16 |
 | Catalog record types | 2 |
@@ -237,7 +237,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Block dependencies | 28 |
 | Bodies by class | 26 |
 | Built-in part types | 83 |
-| Calculation sheets | 32 |
+| Calculation sheets | 34 |
 | Calculations | 50 |
 | Catalog record types | 1 |
 | Commands | 6 |

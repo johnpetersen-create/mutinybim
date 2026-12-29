@@ -47,7 +47,7 @@ import type { Space } from "../spaces/types";
 import { distanceToOutline } from "../propose/perimeter";
 import { underlayMatchesPlanView, underlayMatchesSectionView, underlayWorldGeometry } from "../spaces/underlay-plane";
 import { anchorOf } from "../model";
-import { noteDrawing, textBlockCorners, textBlockFor, type TextBlock } from "../annotation/text-note";
+import { noteDrawing, noteWordsIn, textBlockCorners, textBlockFor, type TextBlock } from "../annotation/text-note";
 import { textMaskReach } from "./printed-text";
 import { registerPlanCenters, type InlineCenters } from "../annotation/inline-codes";
 import { systemLineCode } from "../routing/service-line-code";
@@ -698,6 +698,25 @@ export function planHasModelLinework(model: ModelState, rawView: ViewElement, in
     }
   }
   return false;
+}
+
+/**
+ * Notes a plan, section or elevation owns and shows, but that stand wholly
+ * outside its crop, so they print nowhere. The same test the drawing makes.
+ */
+export function notesOutsideCrop(model: ModelState, rawView: ViewElement): readonly DrawingItem[] {
+  if (rawView.viewType !== "floor_plan" && rawView.viewType !== "ceiling_plan" && rawView.viewType !== "section" && rawView.viewType !== "elevation") return [];
+  const notes = (documentIndex(model).itemsByOwner.get(rawView.id) ?? []).filter((item) => item.shape === "text" && !item.deleted);
+  if (notes.length === 0) return [];
+  const view = resolveViewElement(model.elements, rawView);
+  if (view.props?.cropView === false || view.props?.annotationCrop === false) return [];
+  const p = planProbePainter(model, view);
+  const ring = boxCorners({ min: p.noteMin, max: p.noteMax }).map(p.toPaper);
+  return notes.filter((item) => {
+    if (!draftingItemShown(view, item)) return false;
+    const block = textBlockFor(noteIn2dView(model, view, item), p.toPaper, unitSystemOf(model));
+    return block !== null && block.layout.lines.some((l) => l.pieces.some((piece) => piece.text.trim() !== "")) && !noteWordsIn(block, ring);
+  });
 }
 
 /** Placed parts that actually draw in a plan view (matching discipline, category/element visibility, view range, and organization filters). */
@@ -1880,6 +1899,7 @@ function drawPlan(
           ...(endOffs?.start ? { startDisplayOffset: endOffs.start } : {}),
           ...(endOffs?.end ? { endDisplayOffset: endOffs.end } : {}),
           ...(runLabelText ? { labelText: runLabelText } : {}),
+          ...(view.props?.runLabelMoves?.[el.id] ? { labelMove: view.props.runLabelMoves[el.id] } : {}),
           showInsulation: !runInsulationHidden(view),
           deferLabel: labels.defer,
           ...(roomNames ? { roomNames } : {}),
@@ -4309,6 +4329,8 @@ function drawItemsInModelBody(p: Painter, items: readonly DrawingItem[], model: 
         drawn = part;
       } else if (pass === "fill" || pass === "outline" || isAnnotationShape(item.shape) !== (pass === "annotation")) continue;
     }
+    // An item hidden by its own id is off this view, whatever its shape.
+    if (hiddenById(view.props, item.id)) continue;
     if (item.shape === "component" && !draftingItemShown(view, item)) continue;
     const look = categoryLook(view, draftingCategoryId(categoryOf(item)));
     if (!look.visible) continue;
@@ -4429,7 +4451,8 @@ function drawItemInModel(p: Painter, item: DrawingItem, a: Vec2, b: Vec2 | undef
   const cropEnabled = ctx.view?.props?.cropView !== false;
   switch (item.shape) {
     case "text": {
-      // Plans/sections require the whole note box inside the annotation crop window when annotation crop is active.
+      // Plans and sections print a note whole when any of its words are inside the annotation crop window. Its box is
+      // only where the words may wrap: a wide one run past the crop used to take the whole note off the sheet unsaid.
       // When annotationCrop is explicitly false, explicit annotations are not cropped by noteMin/noteMax.
       // Detail views keep notes whose box or leader target intersects the view window so callouts beside tight geometry crops never vanish on exit.
       const ring = boxCorners({ min: p.noteMin, max: p.noteMax }).map(p.toPaper);
@@ -4457,7 +4480,7 @@ function drawItemInModel(p: Painter, item: DrawingItem, a: Vec2, b: Vec2 | undef
                 const leaders = [...(followed.note?.leader ? [followed.note.leader] : []), ...(followed.note?.leaders ?? [])];
                 return leaders.some((l) => inBox(p.toPaper(l.to)) || (l.elbow !== undefined && inBox(p.toPaper(l.elbow))));
               }
-            : (corners: readonly Vec2[]) => corners.every(inBox);
+            : (_corners: readonly Vec2[], block: TextBlock) => noteWordsIn(block, ring);
       const startIdx = p.prims.length;
       const drawn = noteDrawing(followed, p.toPaper, fits, unitSystemOf(model));
       if (!drawn) break;
@@ -6504,6 +6527,7 @@ function planLabelHits(model: ModelState, rawView: ViewElement, frame: ViewFrame
           ...(endOffs?.start ? { startDisplayOffset: endOffs.start } : {}),
           ...(endOffs?.end ? { endDisplayOffset: endOffs.end } : {}),
           ...(runLabelText ? { labelText: runLabelText } : {}),
+          ...(view.props?.runLabelMoves?.[el.id] ? { labelMove: view.props.runLabelMoves[el.id] } : {}),
           takenBoxes: taken,
           ...(roomNames ? { roomNames } : {}),
           clipBounds: { min: p.min, max: p.max },

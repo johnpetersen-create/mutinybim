@@ -32,7 +32,17 @@ describe("queryKitNamespace narrows a namespace by search (#1117)", () => {
   it("says how many entries matched, next to the namespace's total", () => {
     const narrowed = queryKitNamespace("routes", "route a drain")!;
     expect(narrowed.total).toBe(queryKitNamespace("routes")!.functions.length);
-    expect(narrowed.matched).toBe(narrowed.functions.length);
+    const hits = [...narrowed.functions];
+    let page = narrowed;
+    while (page.next_offset !== undefined) {
+      const offset = page.next_offset;
+      page = queryKitNamespace("routes", "route a drain", { offset })!;
+      expect(page.next_offset === undefined || page.next_offset > offset).toBe(true);
+      hits.push(...page.functions);
+    }
+    expect(narrowed.matched).toBe(hits.length);
+    expect(new Set(hits.map((h) => h.name)).size).toBe(hits.length);
+    expect(hits.map((h) => h.name)).toContain("routes.setBranchSystem");
     expect(queryKitNamespace("routes")!.matched).toBeUndefined();
   });
 

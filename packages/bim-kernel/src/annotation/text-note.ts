@@ -219,6 +219,26 @@ export function noteCornersInModel(item: DrawingItem, scale: number, units?: Uni
   return [...textBlockCorners(block).map((c) => ({ x: resolved.anchor.x + c.x * scale, y: resolved.anchor.y - c.y * scale })), ...leader];
 }
 
+/**
+ * Whether any of a note's words print inside a convex window (paper mm, corners
+ * in order). The words, not the box: a box is only as wide as they may wrap.
+ */
+export function noteWordsIn(block: TextBlock, window: readonly Vec2[]): boolean {
+  const words = textBlockMaskRect(block);
+  if (!words) return false;
+  const { x, y, width, height } = words;
+  const box = [{ x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height }].map((c) => boxToPaper(block, c));
+  // Two convex shapes are apart exactly when a line along an edge of one keeps them apart.
+  const apart = (a: readonly Vec2[], b: readonly Vec2[]) => a.some((p, i) => {
+    const q = a[(i + 1) % a.length] ?? p;
+    const n = { x: q.y - p.y, y: p.x - q.x };
+    const along = (pts: readonly Vec2[]) => pts.map((c) => c.x * n.x + c.y * n.y);
+    const [da, db] = [along(a), along(b)];
+    return Math.max(...da) <= Math.min(...db) + 1e-6 || Math.max(...db) <= Math.min(...da) + 1e-6;
+  });
+  return !apart(box, window) && !apart(window, box);
+}
+
 /** Tight local box around the note's laid-out text lines, with drafting mask padding (paper mm). */
 export function textBlockMaskRect(block: TextBlock): { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null {
   const nonEmpty = block.layout.lines.filter((l) => l.pieces.some((p) => p.text.trim().length > 0));
@@ -245,13 +265,13 @@ export function textBlockMaskRect(block: TextBlock): { readonly x: number; reado
 export function noteDrawing(
   item: DrawingItem,
   toPaper: (p: Vec2) => Vec2,
-  fits?: (corners: readonly Vec2[]) => boolean,
+  fits?: (corners: readonly Vec2[], block: TextBlock) => boolean,
   units?: UnitSystem,
   routed?: ReadonlyMap<number, readonly Vec2[]>,
 ): { block: TextBlock; leader: Array<[Vec2, Vec2]>; primitives: Primitive[] } | null {
   const block = textBlockFor(item, toPaper, units);
   if (!block) return null;
-  if (fits && !fits(textBlockCorners(block))) return null;
+  if (fits && !fits(textBlockCorners(block), block)) return null;
   const all = [...(item.note?.leader ? [item.note.leader] : []), ...(item.note?.leaders ?? [])];
   const leader: Array<[Vec2, Vec2]> = [];
   const primitives: Primitive[] = [];

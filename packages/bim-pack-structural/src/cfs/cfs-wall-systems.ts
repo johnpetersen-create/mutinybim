@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
+import { swayFactor } from "./cfs-sway";
 import type { FramingOpeningInput } from "../wood-framing/wall-framing-members";
 import { cfsHeaderSchema, checkCfsHeader } from "./cfs-built-up";
 import { sectionFor, selectedProduct, type CfsProduct } from "./cfs-catalog";
 import { CheckList, type CfsCheck } from "./cfs-check";
-import { cfsFramingEditionSchema, type CfsEditions } from "./cfs-edition";
+import { cfsFramingEditionSchema, framingEdition, underEdition, type CfsEditions } from "./cfs-edition";
 import { cfsMemberSchema, checkCfsMember } from "./cfs-member";
 import { designationKey } from "./cfs-section";
 import { cfsShearWallSchema, checkCfsShearWall } from "./cfs-shear-wall";
@@ -40,7 +41,7 @@ const chord = z.strictObject({
   designation: z.string().trim().min(6).max(20).optional(), count: z.union([z.literal(1), z.literal(2)]), gravityLb: strap.chord.shape.gravityLb, leastGravityLb: strap.chord.shape.leastGravityLb,
   lyIn: plus, ltIn: plus, bracingSource: words, end: strap.chord.shape.end,
 });
-const place = { name: z.string().trim().min(1).max(20), /** Along the wall from its start, to the outsides of its end studs. */ fromMm: mm, toMm: mm, shearLb: plus, combination: words, loadSource: words, basis: z.enum(["seismic", "other"]), chord, holdDown: strap.holdDown, shearAnchorage: strap.shearAnchorage, overstrength: strap.overstrength, drift: strap.drift, above: strap.above, finish: strap.finish };
+const place = { name: z.string().trim().min(1).max(20), /** Along the wall from its start, to the outsides of its end studs. */ fromMm: mm, toMm: mm, shearLb: plus, combination: words, loadSource: words, basis: z.enum(["seismic", "other"]), chord, holdDown: strap.holdDown, shearAnchorage: strap.shearAnchorage, overstrength: strap.overstrength, drift: strap.drift, above: strap.above, finish: strap.finish, sway: strap.sway };
 /** The framed wall is one story, so a panel is as tall as the wall. */
 const panel = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("strap"), ...place, strap: strap.strap, strapEnd: strap.strapEnd, frame: strap.frame }),
@@ -67,7 +68,7 @@ export const cfsWallSystemsSchema = z.strictObject({
 });
 export type CfsWallSystems = z.output<typeof cfsWallSystemsSchema>;
 
-export interface CfsPanel { readonly name: string; readonly kind: "strap" | "sheathed"; readonly type: "I" | "II"; readonly fromMm: number; readonly toMm: number; readonly status: "ok" | "over" | "not_checked"; readonly shearLb: number; readonly holdDownLb: number | null; readonly made: string; readonly faces: 1 | 2 }
+export interface CfsPanel { readonly name: string; readonly kind: "strap" | "sheathed"; readonly type: "I" | "II"; readonly fromMm: number; readonly toMm: number; readonly status: "ok" | "over" | "not_checked"; /** What it was checked for, a stated B2 included. */ readonly shearLb: number; readonly holdDownLb: number | null; readonly made: string; readonly faces: 1 | 2 }
 /** Flat straps across a bay, as they are drawn. Nothing about what they hold. */
 export const cfsDrawnStrapSchema = z.strictObject({ fromMm: mm, toMm: mm, widthIn: plus.max(24), thicknessIn: plus.max(0.25), faces: z.union([z.literal(1), z.literal(2)]) });
 export type CfsDrawnStrap = z.output<typeof cfsDrawnStrapSchema>;
@@ -121,11 +122,13 @@ export function designCfsSystems(i: CfsSystemsInput): CfsSystemsRead {
   const stud = sectionFor(s.products, l.stud);
   if (!track.ok || !stud.ok) return { rows, worked, headers, panels };
   const [trackSteel, studSteel] = [steelOf(s.products, d, l.track, true), steelOf(s.products, d, l.stud)];
-  const said = { method: d.method, combination: d.combination, loadSource: d.loadSource };
+  const s240 = framingEdition(i.editions);
+  const said = { ...(s240 === "2020" ? { edition: s240 } : {}), method: d.method, combination: d.combination, loadSource: d.loadSource };
   const keys = (...roles: CfsWallMember["role"][]) => members.filter((m) => roles.includes(m.role)).map((m) => m.key);
   const nameOf = (o: FramingOpeningInput) => o.mark || o.id;
 
-  const row = (target: string, designation: string, on: readonly string[], r: { readonly checks: readonly CfsCheck[]; /** Checks someone else makes, by key. */ readonly elsewhere?: ReadonlySet<string> } | { readonly refused: string }): CfsSystemRow["status"] => {
+  const row = (target: string, designation: string, on: readonly string[], raw: { readonly checks: readonly CfsCheck[]; /** Checks someone else makes, by key. */ readonly elsewhere?: ReadonlySet<string> } | { readonly refused: string }): CfsSystemRow["status"] => {
+    const r = "refused" in raw ? raw : { ...raw, checks: underEdition(raw.checks, s240) };
     const base = { target, designation, members: on };
     if (i.codeReason ?? ("refused" in r)) { rows.push({ ...base, checks: [], status: "not_checked", why: i.codeReason ?? ("refused" in r ? r.refused : "") }); return "not_checked"; }
     if ("refused" in r) return "not_checked";
@@ -315,10 +318,14 @@ export function designCfsSystems(i: CfsSystemsInput): CfsSystemsRead {
       if (l.slipGapMm > 0) return { refused: "The top track slips over the studs, so it passes no shear to this panel." };
       if (inside.length && (p.kind === "strap" || p.type === "I")) return { refused: `${inside.map(nameOf).join(", ")} is inside it. End the panel at the opening${p.kind === "sheathed" ? ", or use type II" : ""}.` };
       if (ends.some((e) => e.length < p.chord.count)) return { refused: `The wall draws ${Math.min(...ends.map((e) => e.length))} full-height ${named} at an end of it, not ${p.chord.count}. Move the panel's ends or add studs.` };
+      const end = p.chord.end;
+      if (end?.kind === "track" && end.place === "interior" && end.pair && end.pair !== "back_to_back_jamb" && ends.some((e) => e.some((m) => m.role === "king_stud"))) {
+        return { refused: `Its chords at an end are an opening's king studs, and its chord's end says two studs away from openings. Say ${end.pair === "toe_to_toe" ? 'where they are (place: "opening_web")' : 'pair: "back_to_back_jamb"'}.` };
+      }
       const steel = steelOf(s.products, d, named);
       const { designation: _d, ...own } = p.chord;
       const edition = cfsFramingEditionSchema.safeParse(p.basis === "seismic" ? i.editions.s400 : i.editions.s240).data;
-      const it = { ...(edition ? { edition } : {}), basis: p.basis, method: d.method, heightFt: i.heightMm / FT, lengthFt: lengthMm / FT, shearLb: p.shearLb, combination: p.combination, loadSource: p.loadSource, chord: { ...own, ...steel }, ...(p.holdDown ? { holdDown: p.holdDown } : {}), ...(p.shearAnchorage ? { shearAnchorage: p.shearAnchorage } : {}), ...(p.overstrength ? { overstrength: p.overstrength } : {}), ...(p.drift ? { drift: p.drift } : {}), ...(p.above ? { above: p.above } : {}), ...(p.finish ? { finish: p.finish } : {}) };
+      const it = { ...(edition ? { edition } : {}), basis: p.basis, method: d.method, heightFt: i.heightMm / FT, lengthFt: lengthMm / FT, shearLb: p.shearLb, combination: p.combination, loadSource: p.loadSource, chord: { ...own, ...(p.chord.end?.kind === "track" && p.chord.end.flangeIn === undefined && (edition === "2020" || p.chord.end.pair) ? { end: { ...p.chord.end, flangeIn: track.shape.flangeIn } } : {}), ...steel }, ...(p.holdDown ? { holdDown: p.holdDown } : {}), ...(p.shearAnchorage ? { shearAnchorage: p.shearAnchorage } : {}), ...(p.overstrength ? { overstrength: p.overstrength } : {}), ...(p.drift ? { drift: p.drift } : {}), ...(p.above ? { above: p.above } : {}), ...(p.finish ? { finish: p.finish } : {}), ...(p.sway ? { sway: p.sway } : {}) };
       const elsewhere = new Set(p.chord.end?.kind === "connector" ? ["chord_end", "chord_end_axial"] : []);
       if (p.kind === "strap") {
         const r = checkCfsStrapWall({ ...it, strap: p.strap, ...(p.strapEnd ? { strapEnd: p.strapEnd } : {}), ...(p.frame ? { frame: p.frame } : {}) });
@@ -341,7 +348,7 @@ export function designCfsSystems(i: CfsSystemsInput): CfsSystemsRead {
     const r = make();
     const status = row(target, named, ends.flat().map((m) => m.key), r);
     const made = p.kind === "strap" ? `${p.strap.faces === 2 ? "2 straps" : "strap"} ${p.strap.widthIn} x ${p.strap.thicknessIn} in` : `${p.sheathing.faces === 2 ? "both faces " : ""}${p.sheathing.material}, screws at ${p.sheathing.edgeScrewIn} in edges`;
-    panels.push({ name: p.name, kind: p.kind, type: p.kind === "sheathed" ? p.type : "I", fromMm: p.fromMm, toMm: p.toMm, status, shearLb: p.shearLb, holdDownLb: "refused" in r ? null : r.upliftLb ?? null, made, faces: p.kind === "strap" ? p.strap.faces : p.sheathing.faces });
+    panels.push({ name: p.name, kind: p.kind, type: p.kind === "sheathed" ? p.type : "I", fromMm: p.fromMm, toMm: p.toMm, status, shearLb: p.shearLb * ("refused" in r ? 1 : swayFactor(p.sway)), holdDownLb: "refused" in r ? null : r.upliftLb ?? null, made, faces: p.kind === "strap" ? p.strap.faces : p.sheathing.faces });
     return status;
   });
   close("lateral", got, "each panel's checks, for the shear stated on it");

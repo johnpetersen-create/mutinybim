@@ -120,10 +120,13 @@ export function domainHasFamilies(domain: RunDomain): boolean {
   return fittingFamilies().some((f) => f.domain === domain);
 }
 
-/** "This model uses <add-on>, which isn't loaded here, so <consequence>. Turn on that add-on" when an add-on that's off supplies the family; else null. */
+/**
+ * "This model uses <add-on>, which isn't loaded here, so <consequence>. Turn on that add-on" when an add-on that's off
+ * supplies the family; else null. An add-on that is on simply has no such family, so turning it on is no advice.
+ */
 export function missingFittingFamilyOwnerWords(id: string, consequence: string): string | null {
   const owner = firstPartyFittingFamilyOwner(id);
-  return owner ? `${packNotLoadedMessage(owner)}, so ${consequence}. Turn on that add-on` : null;
+  return owner && !activePackSet().has(owner) ? `${packNotLoadedMessage(owner)}, so ${consequence}. Turn on that add-on` : null;
 }
 
 /** Why a family id names nothing in the set in force: the add-on it comes from when that add-on is off, else that the library has no such type. */

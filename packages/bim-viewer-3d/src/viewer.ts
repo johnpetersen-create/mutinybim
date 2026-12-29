@@ -5,6 +5,7 @@
  * discipline visibility and picking.
  */
 import * as THREE from "three";
+import { ScalarField, type ScalarFieldFrame } from "./scalar-field";
 import { VectorField, type VectorSymbol } from "./vector-field";
 import { holdStill, isLineSegments, isMesh } from "./scene-objects";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
@@ -963,6 +964,7 @@ export class ModelViewer3D {
   private cropCaps: CropCaps | null = null;
   private assetCapsDirty = false;
   private field: VectorField | null = null;
+  private scalarField: ScalarField | null = null;
   private readonly overlayScene = new THREE.Scene();
   private readonly cropOutline: CropBoxOutline;
   private readonly cameraListeners = new Set<() => void>();
@@ -1513,10 +1515,11 @@ export class ModelViewer3D {
     this.origin.visible = originShown;
     this.walkLightInFrame(false, cam);
     // Draw the analysis through the building, with its own depth for overlapping samples.
-    if (this.field && this.mode !== "plan" && !this.gameWalkOn) {
+    if ((this.field || this.scalarField) && this.mode !== "plan" && !this.gameWalkOn) {
       this.renderer.autoClear = false;
       this.renderer.clearDepth();
-      this.renderer.render(this.field.scene, cam);
+      if (this.field) this.renderer.render(this.field.scene, cam);
+      if (this.scalarField) this.renderer.render(this.scalarField.scene, cam);
       this.renderer.autoClear = true;
     }
     if (this.cropToolShown) {
@@ -7097,6 +7100,22 @@ export class ModelViewer3D {
     if (box && !box.isEmpty() && this.mode !== "plan" && !this.gameWalkOn) await this.frame(box);
   }
 
+  /** Display one volume sample in model coordinates, or clear it. */
+  setScalarField(frame: ScalarFieldFrame | null): void {
+    if (this.disposed) return;
+    if (frame && this.scalarField?.fits(frame)) this.scalarField.update(frame);
+    else {
+      this.scalarField?.dispose();
+      this.scalarField = frame ? new ScalarField(frame) : null;
+    }
+    this.requestRedraw();
+  }
+
+  async frameScalarField(): Promise<void> {
+    const box = this.scalarField?.bounds();
+    if (box && !box.isEmpty() && this.mode !== "plan" && !this.gameWalkOn) await this.frame(box, false);
+  }
+
   /** Display or clear a trade-agnostic 3D false-color scalar heatmap overlay over floors/workplanes. */
   setScalarHeatmap(overlay: ScalarHeatmapOverlay | null): void {
     disposeObject(this.scalarHeatmapRoot);
@@ -7145,6 +7164,8 @@ export class ModelViewer3D {
     disposeObject(this.scalarHeatmapRoot);
     this.field?.dispose();
     this.field = null;
+    this.scalarField?.dispose();
+    this.scalarField = null;
     this.lightingController?.dispose();
     this.roomLight?.dispose();
     disposeObject(this.selectedRoot);

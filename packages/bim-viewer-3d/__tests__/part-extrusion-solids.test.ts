@@ -4,7 +4,7 @@
  * A part type's extrusion is drawn as its outline pushed up, notches and all: an L-shaped part is an L in 3D, not
  * the box around it. Fails on the old code, which drew every part extrusion as its bounding box.
  */
-import { asElementId, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
+import { asElementId, exampleRooftopUnit, PartModelError, setPartMeshProvider, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
 import { partSolids } from "../src/native-geometry";
 
 const L: [number, number][] = [[-600, -500], [600, -500], [600, -100], [-200, -100], [-200, 500], [-600, 500]];
@@ -86,4 +86,24 @@ describe("partSolids: a part's extrusion stood on its side", () => {
     const want = [-100, 0].flatMap((x) => WEDGE.map(([u, v]) => `${10000 - v},${20000 + x},${1300 + u}`));
     expect(lyingCorners(90)).toEqual(want.sort());
   });
+});
+
+it("isolates a failed part sketch during the first draw but propagates unrelated errors", () => {
+  const modeled = { ...type, definition: exampleRooftopUnit() };
+  const invalid = new PartModelError("A dimension became negative", "sketch");
+  let failure: Error = invalid;
+  const fail = (): never => { throw failure; };
+  const warning = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+  setPartMeshProvider({ get: fail, pieces: fail });
+  try {
+    const visible = [modeled, type].flatMap(t => partSolids(part(0), t, 0));
+    expect(visible).toHaveLength(1);
+    expect(visible[0]?.shape).toBe("mesh");
+    expect(warning).toHaveBeenCalledWith("3D skipped an invalid part", part(0).id, invalid.message);
+    failure = new Error("Unexpected engine failure");
+    expect(() => partSolids(part(0), modeled, 0)).toThrow(failure);
+  } finally {
+    setPartMeshProvider(null);
+    warning.mockRestore();
+  }
 });

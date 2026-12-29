@@ -187,6 +187,13 @@ const KIT_ENTRIES_ALL: readonly KitEntry[] = [
     example: kitExampleSource("asset-register"),
   },
   {
+    name: "schedule.assetHandover",
+    summary: "The asset register laid out as a handover workbook's sheets, for an owner's facilities team: Contents (rows per sheet and the register summary), then COBie-shaped Type (product, warranty length, expected life), Component (one row per placed asset: space, level, systems, warranty start and end, where each value came from), System (each run system and power supply chain with its assets), Job (maintenance tasks, frequency in months) and Gaps (each value the model doesn't hold, each part it can't read, each part not placed yet). A value the model doesn't hold is MISSING, never blank; a type value its units differ on is VARIES BY UNIT. Two types or two assets that share a name get their id after it, as in P-1 (p-2), so TypeName and ComponentNames point to one row; a system with more assets than a cell holds continues on the next System row. Column names follow COBie 2.4 where they mean the same; it is a subset, not a validated COBie file. Same options and reads as schedule.assetRegister. Cells only: mutiny export asset-register <file> --out <new.xlsx> writes the same sheets as a workbook.",
+    signature: "assetHandover(ctx: ScriptContext, options?: AssetRegisterReadOptions): AssetHandoverWorkbook",
+    topics: ["asset register", "handover", "closeout", "cobie", "spreadsheet", "workbook", "xlsx", "export", "warranty", "maintenance", "o&m", "facilities", "gaps"],
+    example: kitExampleSource("asset-register"),
+  },
+  {
     name: "documents.designMetrics",
     summary: "Live design metrics of the whole model: gross floor area (total, by use from each floor's use value, by level), the floors left out and why (no use: counted in the total and by level but not by use; no area from the outline: named, never counted as zero; demolished in a phase: left out), element counts by kind and, when you bind one, a cost. cost: your rates per area by use ({ currency, uses: { residential: { hardCost: { amount, per: \"ft2\" } } } }, the pro forma's shape) or a price list you may read ({ source, reader }); absent, cost reads not_bound in words. A use or group with no price is named in unpriced, never priced as zero. The cost basis is yours and is never written to the model. The same read as the editor's metrics strip; it carries edit by edit, measuring only the floors an edit touched. Needs reads: { all: true }; refuses a level or zone slice.",
     signature: "designMetrics(ctx: ScriptContext, options?: { occupancyKey?: string; cost?: DesignMetricsCostInput }): DesignMetricsRead",
@@ -1599,6 +1606,27 @@ export default defineScript({
     signature: "drop(ctx: ScriptContext, spec: RouteSpec & { toLevel: string; heightAbove: Measure }): RouteHandle",
     example: route(`    routes.drop(ctx, { level: "L2", toLevel: "L1", heightAbove: units.ft(1), domain: "pipe", size: routes.pipe(units.in(2), "copper"), system: { id: "dcw-1", kind: "domestic_cold_water" }, height: units.ft(9), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(5), y: units.ft(0) }] });`),
     topics: ["riser", "drop", "vertical", "stack", "pumped", "force main"],
+  },
+  {
+    name: "routes.setBranchSystem",
+    summary: "Puts everything past a takeoff on a system of its own (`set_branch_system`; `takeoff` is what `routes.branch` returned, or the fitting's id), still joined to its trunk: a hot water return drawn as part of the supply gets its own code (HWR), line style and sizing. Nothing moves. Taken only where that service may leave the trunk's by a takeoff (a return off hot water, a vent off a drain), or to put the branch back on the trunk's system. Refused, changing nothing: any other service, a second system of the trunk's own service, a branch that comes back to its trunk, and equipment past the takeoff that takes another service. A return that carries straight on from the end of the supply has no takeoff and can't be split off this way. Reads: run_segment, run_fitting, mep_system, part, part_type.",
+    signature: "setBranchSystem(ctx: ScriptContext, spec: { takeoff: string | RouteHandle; system: { id: string; kind: string; name?: string } }): { readonly systemId: string; readonly elementIds: readonly string[] }",
+    example: kitExampleSource("water-service-and-return"),
+    topics: ["hot water return", "hwr", "dhwr", "return prints hw", "recirculation", "branch system", "change system", "line code", "line style", "set_branch_system"],
+  },
+  {
+    name: "routes.placeHanger",
+    summary: "Puts a hanger with its rods on a straight pipe, duct or conduit: the library clevis that fits a pipe its size, or a named trapeze (18, 24, 36 in.) or strut. `rods` is a length, or `\"to_structure\"`: up to the slab, deck or beam above (reads.all). The rods are part of the hanger, so they show in 3D, sections and quantities. Refused: a point off the run, a run too steep, a hanger too small for the pipe, rods outside the type's range, or nothing above to hang from. Capacity, spacing and anchors aren't checked.",
+    signature: "placeHanger(ctx: ScriptContext, spec: { segment: string; at?: Measure; fromEnd?: Measure; type?: string; rods: Measure | \"to_structure\"; mark?: string; id?: string }): { readonly id: string; readonly typeId: string; readonly rodLengthMm: number }",
+    example: kitExampleSource("hangers-and-pull-box"),
+    topics: ["pipe hanger", "hanger", "hanger rod", "threaded rod", "rod length", "clevis", "trapeze", "strut", "support", "all-thread"],
+  },
+  {
+    name: "routes.setRodLength",
+    summary: "Changes the rods of hangers already placed: a length, or `\"to_structure\"` to reach the slab, deck or beam above again after it moved. All of them change or none does. Refused: a part with no adjustable rods, a length outside its type's range, or nothing above. Doesn't check capacity.",
+    signature: "setRodLength(ctx: ScriptContext, spec: { hangers: string | readonly string[]; rods: Measure | \"to_structure\" }): readonly { readonly id: string; readonly rodLengthMm: number }[]",
+    example: kitExampleSource("hangers-and-pull-box"),
+    topics: ["hanger rod", "rod length", "threaded rod", "adjust hanger", "hanger"],
   },
   {
     name: "routes.connectInto",
@@ -3863,6 +3891,13 @@ export default defineScript({
     topics: ["material.id", "primary material", "fixture material", "part discipline", "equipment discipline", "place by trade", "generic part", "inline definition", "pull station", "place equipment", "rooftop unit", "rtu", "water heater", "panel", "fixture", "device", "wall mount", "wall face", "window trim", "window surround", "sill pan", "facade trim", "wall host", "onWall", "onSlab", "curb", "stand", "equipment stand", "water heater stand", "raised equipment", "slab host", "roof curb", "stand on a roof", "over an opening", "receptacle", "switch", "connect equipment", "library part", "built-in part", "panel mounting height", "panelboard height", "bottom of enclosure", "dedicated space", "NEC 110.26", "values", "has no parameter", "wall cap", "sidewall register", "onPointComponent", "onPart", "onBeam", "followXY", "beam mount", "beam mounted sensor", "follow beam", "move a beam with a device", "mount on a part", "part host", "bollard", "card reader", "person", "people", "people by name", "character", "npc", "human", "figure"],
   },
   {
+    name: "equipment.castIn",
+    summary: "Says which one element parts are cast into: a reinforcing cage in its pier, an embedded plate in its wall. Clash checks leave out the overlap with that element only, and only while the part stands inside its solid. A part that comes out by more than the clash tolerance is a `cast-in-host` error that says how far, one wholly outside says so, and clashes with anything else stay. Nothing moves: a cage doesn't follow its pier. A part with service connectors is refused. Null takes the statement off. Reinforcing set by the Concrete add-on (`rc.rebar_set`) already names its host. See example cast-in-cage.",
+    signature: "castIn(ctx: ScriptContext, partIds: string | readonly string[], host: string | null): void",
+    example: kitExampleSource("cast-in-cage"),
+    topics: ["cast in", "castIn", "set_cast_in", "embedded", "embedded reinforcement", "rebar cage", "rebar clash", "reinforcing in concrete", "cage in pier", "embed plate", "cast-in-host", "intended overlap"],
+  },
+  {
     name: "equipment.hostOnWall",
     summary: "Re-hosts existing placed parts flush onto a wall finish face (`wall_face` host), moving and orienting each part onto the finish face (`\"nearest\"` snaps each part to its closest wall) so wall-anchored symbols clear the wall thickness and follow future wall edits. A flush back box needs a wall_face type with positive length type parameters wall_recess_width, wall_recess_height and wall_recess_depth. Optional signed length wall_recess_offset shifts the recess centre vertically from the insertion point (default 0, positive up). The pocket must fit on one face, below a sloped or stepped wall top and clear of openings. A box set more than 1/16 in. in from the face is a hard clash that says how far it stands past its pocket, unless it still fits between the wall's studs. Host it again to seat it on the face. See example wall-recess.",
     signature: "hostOnWall(ctx: ScriptContext, partIds: string | readonly string[], onWall?: WallMountSpec | \"nearest\", opts?: { maxDistance?: Measure }): readonly { partId: string; wallId: string; side: 1 | -1; stationMm: number }[]",
@@ -3926,6 +3961,13 @@ export default defineScript({
     signature: "setClass(ctx: ScriptContext, spec: { parts?: string | PlacedPart | readonly (string | PlacedPart)[]; type?: string; classId: string | null }): readonly string[]",
     example: kitExampleSource("structural-frame-parts"),
     topics: ["struct.cast_in_part", "cast-in part", "embedded plate", "structural part", "part is structure", "mark part as structure", "frame part", "framing part", "struct.framing_part", "set_element_class", "element class", "class", "classify", "steel frame", "metal building", "base plate", "cap plate", "brace rod", "rod bracing", "purlin", "girt", "part in wall", "obstacle", "generic part", "arch.roof_part", "roof part", "rake part", "flashing part", "gutter part", "downspout part", "skylight above the cut", "roof hatch above the cut"],
+  },
+  {
+    name: "equipment.setDiscipline",
+    summary: "Says which trade placed parts belong to (`set_part_discipline`), so a view of that trade prints them in full and others print them grey: a booster made as mechanical equipment, on its plumbing sheet. Each part keeps its id, place, values and connections, and its type and every other part of that category stay as they are. `null` goes back to the category's own discipline. Refused: a discipline the model doesn't know, one that what the part connects to rules out, or no change. To change one view and leave the part alone, use `documents.setView(ctx, view, { categoryOverrides: { \"mep.pipe_accessory\": { halftone: false } } })`.",
+    signature: "setDiscipline(ctx: ScriptContext, spec: { parts: string | PlacedPart | readonly (string | PlacedPart)[]; discipline: string | null }): readonly string[]",
+    example: kitExampleSource("water-service-and-return"),
+    topics: ["discipline", "trade", "halftone", "grey", "gray", "reference tone", "wrong discipline", "classification", "booster pump", "plumbing plan", "set_part_discipline"],
   },
   {
     name: "equipment.changeLevel",
@@ -4141,6 +4183,20 @@ export default defineScript({
     signature: "planPicks(ctx: ScriptContext, spec: { view: string; at: PlanPoint; tolerance?: Measure }): readonly { id: string; kind: string }[]",
     example: layout(`    ctx.note({ publicNote: "Create a sample wall and plan to review overlapping picks." });\n${WALLS}\n${PLAN}\n    ctx.report("Plan picks", documents.planPicks(ctx, { view: plan, at: { x: units.ft(15), y: units.ft(0) } }));`, "{ all: true }"),
     topics: ["overlap", "pick", "selection", "floor plan", "plan drawing"],
+  },
+  {
+    name: "documents.moveRunLabel",
+    summary: "Moves a label a plan prints on a run by itself, in that view and its sheets only. `code` moves the letters in the line (\"CW\") along the pipe, toward its end or, negative, its start: every one on the run, or the one `which` counts from the start. `size` moves the size beside the line right and up from its usual first spot. Distances are on paper. The run doesn't move, the label stays its run's when the drawing is made again, and a code stops at the end of its straight piece. Calling it again replaces the move. Refused: a run that isn't there, a fitting, or a view that prints no run labels. `documents.resetRunLabel` puts it back.",
+    signature: "moveRunLabel(ctx: ScriptContext, spec: { view: string; run: string; code?: Measure; which?: number; size?: { right?: Measure; up?: Measure } }): void",
+    example: kitExampleSource("water-service-and-return"),
+    topics: ["move label", "pipe label", "inline label", "line code", "label overlap", "overlapping label", "CW label", "size label", "runLabelMoves"],
+  },
+  {
+    name: "documents.resetRunLabel",
+    summary: "Puts moved run labels back where the plan prints them by itself: one run's, or every one in the view without `run`. Returns the runs whose labels went back.",
+    signature: "resetRunLabel(ctx: ScriptContext, spec: { view: string; run?: string }): readonly string[]",
+    example: kitExampleSource("water-service-and-return"),
+    topics: ["reset label", "pipe label", "inline label", "move label", "runLabelMoves"],
   },
   {
     name: "documents.setView",
@@ -4864,6 +4920,13 @@ export default defineScript({
     topics: ["service", "serviceable", "access panel", "hinge", "swing", "slide", "drawer", "filter", "coil pull", "clearance", "screen", "in the way", "how much room", "reach", "stand", "interaction", "use", "maintenance", "G-459"],
   },
   {
+    name: "electrical.placeConduitBox",
+    summary: "Puts a pull or junction box on a straight conduit already drawn. The run ends at one hub and carries on from the opposite one, so its bends count from zero again past the box (360° between pull points), and the other two hubs are free to start runs from: conduit has no tee, so a run that splits, splits here. Without `kind`: a junction box up to 1 in. conduit, a pull box from 1-1/4 to 4 in. Returns the pieces `before` and `after`, and `connector(hub)`. Refused where the box doesn't fit the piece, covers a branch, or has no hub the conduit's size. Box fill, angle pulls and support aren't checked.",
+    signature: "placeConduitBox(ctx: ScriptContext, spec: { segment: string; at?: Measure; fromEnd?: Measure; kind?: \"pull\" | \"junction\"; type?: string; mark?: string; id?: string }): { readonly id: string; readonly typeId: string; readonly before: string; readonly after: string; connector(hub: string): ReturnType<PlacedPart[\"connector\"]> }",
+    example: kitExampleSource("hangers-and-pull-box"),
+    topics: ["pull box", "junction box", "conduit box", "conduit tee", "split conduit", "360 degrees", "conduit bends", "pull point"],
+  },
+  {
     name: "electrical.comparePowerVariants",
     summary: "Compare two declared port graphs on one saved revision. Identify a named load's permitted, prohibited or unresolved source path, using only connections in that variant's mode and explicitly declared evidence-pinned internal transfers. The intent report is not an operating, sizing or electrical safety check.",
     signature: "comparePowerVariants(ctx: ScriptContext, input: PowerVariantComparisonSpec): PowerVariantComparison",
@@ -5073,10 +5136,10 @@ export default defineScript({
   },
   {
     name: "electrical.conduitReview",
-    summary: "Read electrical.conduit_fill for one assigned EMT segment. Chapter 9 fill counts all wires. Check adjustment separately for the NEC Table 310.15(C)(1) factor under simultaneous use. Multipole neutrals return conditional counts for review. Use complete reads of run_segment, service_link, service_catalog and determination. Needs one supported NEC record, ordinary EMT over 24 inches and one complete set per link. No automatic path inference, ambient correction or final ampacity.",
+    summary: "Read electrical.conduit_fill for one assigned EMT or FMC segment. Flexible metal conduit (FMC) fill and nec.conduit_fill sizing support NEC 2023 only, 1/2 through 1-1/4 in. Check built-in areas before permit use. Chapter 9 fill counts all wires. Check adjustment separately for the NEC Table 310.15(C)(1) factor under simultaneous use. Multipole neutrals return conditional counts for review. Use complete reads of run_segment, service_link, service_catalog and determination. Needs one supported NEC record, ordinary runs over 24 inches and one complete set per link. No automatic path inference, ambient correction or final ampacity.",
     signature: "conduitReview(ctx: ScriptContext, segmentId: string): ConduitReview",
     example: kitExampleSource("raceway-adjustment"),
-    topics: ["conduit fill", "current carrying conductors", "CCC", "conduit derating", "shared raceway", "ampacity adjustment", "neutral duty", "310.15(C)(1)", "EMT", "electrical.conduit_fill"],
+    topics: ["conduit fill", "current carrying conductors", "CCC", "conduit derating", "shared raceway", "ampacity adjustment", "neutral duty", "310.15(C)(1)", "EMT", "FMC", "FMC fill", "flexible metal conduit", "flexible conduit fill", "nec.conduit_fill", "electrical.conduit_fill"],
   },
   {
     name: "electrical.wirewayFill",
@@ -5448,6 +5511,13 @@ export default defineScript({
     topics: ["pdf", "vector", "symbol", "mark", "copy", "match", "rotate", "mirror", "scale", "underlay", "count symbols"],
   },
   {
+    name: "documents.findUnderlayVectorMarks",
+    summary: "Find every copy of a chosen exemplar on a linked vector PDF page, or only inside a region (page points). Each run of segments on the exemplar's layer that joins on its own and has the exemplar's segment count goes through the same exact review as reviewUnderlayVectorMarks. Returns copies (segments, transform, centre in page points, and in model mm when calibrated and the level was read), needsOptIn for transforms not allowed, and counts of runs not copies, other shapes (a copy drawn onto other linework) and runs across the region's edge. Counts and places nothing. Example count-vector-mark-copies.",
+    signature: "findUnderlayVectorMarks(ctx: ScriptContext, spec: VectorMarkSearchSpec): VectorMarkSearch",
+    example: layout(`    const level = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.mm(0) });\n    const mark = (x: number, flip: number) => [[x, 0, x + 20 * flip, 0], [x + 20 * flip, 0, x + 20 * flip, 12], [x + 20 * flip, 12, x + 30 * flip, 21]].map(([x1, y1, x2, y2]) => ({ x1, y1, x2, y2, layer: "SYMBOL" }));\n    const pdf = documents.linkCad(ctx, { name: "E-101.pdf", format: "pdf", paperScale: "1:50", host: { kind: "level", level }, vectors: { layers: [{ name: "SYMBOL" }], segments: [...mark(0, 1), ...mark(100, 1), ...mark(200, 1), ...mark(330, -1)] } });\n    // Segments 0-2 are the exemplar: two moved copies count, the mirrored one waits for an opt-in.\n    const found = documents.findUnderlayVectorMarks(ctx, { underlayId: pdf, exemplar: [0, 1, 2] });\n    ctx.report("Copies", found.status === "searched" ? { counted: found.copies.map((c) => c.at), needsOptIn: found.needsOptIn.length } : found.reason);\n    ctx.report("Left half only", documents.findUnderlayVectorMarks(ctx, { underlayId: pdf, exemplar: [0, 1, 2], region: { minX: 50, minY: -10, maxX: 160, maxY: 40 } }));`, '{ levels: true, kinds: ["drawing_underlay"] }'),
+    topics: ["pdf", "vector", "symbol", "mark", "copy", "find", "search", "count", "count symbols", "region", "underlay"],
+  },
+  {
     name: "documents.reviewUnderlayControls",
     summary: "Check stored endpoints on a level-hosted CAD or vector PDF underlay against saved site benchmarks. Reports residuals and an exact saved-basis digest for stale rechecks. Does not verify original files, reproject, or apply alignment.",
     signature: "reviewUnderlayControls(ctx: ScriptContext, spec: UnderlayControlReviewSpec): UnderlayControlReview",
@@ -5654,7 +5724,7 @@ export default defineScript({
   },
   {
     name: "ctx.read",
-    summary: "Reads the current model through an add-on. Refusal stops the script and explains why. Apply plan commands with ctx.editSteps. For `electrical.loads`, `electrical.check` and `electrical.feeder_proposal`, omit `nec_edition` to follow `code_of_record.electrical`, then `jurisdiction` adoption. A different explicit edition adds an override note. Without a verified NEC basis, report connected load only. A panel profile with a reason is advisory. For incomplete loads, `electrical.load_inventory` with `{ panel }` lists recorded VA and missing evidence. Never size from a subtotal. `electrical.check` covers the whole model unless given a `panel` mark, name or id. Then it checks that panel and its downstream nodes, excludes loads without circuits and returns `scope: { panel, nodes }`. The three design reads accept `occupancy` (`dwelling`, `hospital`, `hotel`, `warehouse`, default all others) for lighting demand. The `dwelling_optional` method (220.82, one dwelling) requires positive floor area and hasn't been compared with the code book. Pass the answer's `rules.id` as `rules` to documents.formSchedule. Showcase E-204 compares `ctx.read(\"electrical.loads\", { panel: \"HP-1\", nec_edition: \"2023\" })` with `occupancy: \"hospital\"`. Confirm both `loadBasis.sizingVa` (profile) and `loadBasis.feederSizingVa` (125% continuous) with an engineer. They can differ on the optional profile. See `loadBasis.notes`. For `profile` (saved name or profile) and `facts` (`{ floor_area: 250 }`), see electrical.saveDemandProfile for rules and load classes and electrical.setDemandProfile for panel facts and served area. Copy `bim_script_reference({ example: \"demand-profile\" })`. `ctx.read(\"electrical.conduit_fill\", { segmentId })` checks modeled EMT fill with recorded NEC and assigned individual conductors. It identifies missing evidence.",
+    summary: "Reads the current model through an add-on. Refusal stops the script and explains why. Apply plan commands with ctx.editSteps. For `electrical.loads`, `electrical.check` and `electrical.feeder_proposal`, omit `nec_edition` to follow `code_of_record.electrical`, then `jurisdiction` adoption. A different explicit edition adds an override note. Without a verified NEC basis, report connected load only. A panel profile with a reason is advisory. For incomplete loads, `electrical.load_inventory` with `{ panel }` lists recorded VA and missing evidence. Never size from a subtotal. `electrical.check` covers the whole model unless given a `panel` mark, name or id. Then it checks that panel and its downstream nodes, excludes loads without circuits and returns `scope: { panel, nodes }`. The three design reads accept `occupancy` (`dwelling`, `hospital`, `hotel`, `warehouse`, default all others) for lighting demand. The `dwelling_optional` method (220.82, one dwelling) requires positive floor area and hasn't been compared with the code book. Pass the answer's `rules.id` as `rules` to documents.formSchedule. Showcase E-204 compares `ctx.read(\"electrical.loads\", { panel: \"HP-1\", nec_edition: \"2023\" })` with `occupancy: \"hospital\"`. Confirm both `loadBasis.sizingVa` (profile) and `loadBasis.feederSizingVa` (125% continuous) with an engineer. They can differ on the optional profile. See `loadBasis.notes`. For `profile` (saved name or profile) and `facts` (`{ floor_area: 250 }`), see electrical.saveDemandProfile for rules and load classes and electrical.setDemandProfile for panel facts and served area. Copy `bim_script_reference({ example: \"demand-profile\" })`. `ctx.read(\"electrical.conduit_fill\", { segmentId })` checks modeled EMT and supported FMC fill with recorded NEC and assigned individual conductors. It identifies missing evidence.",
     signature: "read<T = unknown>(id: string, input?: unknown): T",
     example: route(`    const advice = ctx.read<{ suggested: { size: { width: number; height: number } } }>("mechanical.duct_size", { cfm: 1200, shape: "rect", height_mm: 305 });\n    const { width, height } = advice.suggested.size;\n    ctx.label(\`Supply main \${Math.round(width / 25.4)}x\${Math.round(height / 25.4)} for 1200 CFM\`);\n    routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.mm(width), units.mm(height)), system: { id: "sa-1", kind: "supply_air" }, height: units.ft(9), points: [{ x: units.ft(0), y: units.ft(10) }, { x: units.ft(30), y: units.ft(10) }] });`),
     topics: ["duct size", "suggest duct size", "panel loads", "phase totals", "read", "computed", "catalogue", "feeder size", "electrical.loads", "electrical.check", "electrical.feeder_proposal", "code_of_record", "nec_edition", "check one panel", "check panel and downstream", "occupancy", "dwelling", "hospital lighting", "E-204", "HP-1", "demand method", "dwelling_optional", "demand factors", "demand profile", "profile", "facts", "220.82", "load calculation", "conduit fill", "raceway fill", "installed conduit", "electrical.conduit_fill", "conductor area", "shared raceway", "NEC Chapter 9", "EMT fill"],
@@ -6046,6 +6116,13 @@ export default defineScript({
     searchPhrases: ["switch", "switches", "wall switch", "wall switches", "place wall switches", "lighting control", "lighting controls", "native switches", "single pole switch"],
   },
   {
+    name: "parts.addConnectors",
+    summary: "Adds the ports a part type lacks: a roof drain with no storm outlet, a water heater with only power. Name the type by id, family and type name, or a placed part's id or mark. Its geometry, values and existing ports stay as they are, and each part already placed gets the new ports where it stands, turned with it, so a route can start or end on them. Positions and facing are in the part's own frame, as `PartBuilder.connectorAt` takes them; take them from the manufacturer's drawing. Refused: a port id the type already has, two alike in one call, or a port the model can't store. For a library type an old model holds without its ports, use `parts.refreshBuiltins(ctx, { mode: \"full\" })`.",
+    signature: "addConnectors(ctx: ScriptContext, partTypeRef: string, connectors: readonly ConnectorAtSpec[]): { readonly typeId: string; readonly connectors: readonly string[] }",
+    example: kitExampleSource("roof-drain-and-scupper"),
+    topics: ["add connector", "missing connector", "port", "roof drain", "storm outlet", "water heater", "hot water outlet", "cold water inlet", "only power", "connector"],
+  },
+  {
     name: "parts.refreshBuiltins",
     summary: "Upgrades stale built-in part types already pinned in an existing model to the latest library symbols and missing wall hosting (`mode: \"symbols\"`, default) or full definitions (`mode: \"full\"`) as one atomic edit, leaving placed parts and custom types untouched.",
     signature: "refreshBuiltins(ctx: ScriptContext, opts?: { typeIds?: readonly string[]; mode?: \"symbols\" | \"full\" }): readonly { typeId: string; familyName: string; typeName: string }[]",
@@ -6134,10 +6211,10 @@ export default defineScript({
   },
   {
     name: "checks.servicesIn",
-    summary: "What is inside or behind a wall before anyone cuts or cores it. Give { wall, face?, region?, behind? } for a stretch of a wall (region: from and to along it from its start, bottom and top up from its base; face \"left\" or \"right\" of its start-to-end line, default left), { opening } for a wall opening saved or planned earlier in the same script (lists what it would cut), or { box: { min, max } } in model coordinates. Lists every pipe, duct, conduit, cable tray, fitting and service part (not generic parts) whose body passes through the zone or comes within margin (default 1 in.), nearest the face first: kind, system, what it carries, size, depthFromFace (measured on the part of its body inside the zone), gap, and the panel circuits it is on (panel, circuit name such as LP-1-3, slot positions). A sloped or stepped wall is read over its whole height along the stretch; a round opening by its circle. A service whose body can't be read, and that may be near, is listed in notChecked with the reason, never left out of both lists. Reads the model as the script has it, its own edits included. Needs reads: { all: true }, so a run left out of the slice never reads as nothing there. Read only. It never says a circuit is off; confirm on site. Structure, linked models and slab or ceiling openings are not read yet.",
+    summary: "What is inside or behind a wall, a floor or a ceiling before anyone cuts or cores it. Give { wall, face?, region?, behind? } for a stretch of a wall (region: from and to along it from its start, bottom and top up from its base; face \"left\" or \"right\" of its start-to-end line, default left), { opening } for a wall opening saved or planned earlier in the same script (lists what it would cut), { floor, face?, region?, behind? } for a floor slab through its thickness with its openings left out (face \"top\", the default, or \"bottom\"; region: two opposite plan corners { from, to }; behind reaches past the far face), { floor, openingAt } for the opening in a floor that plan point is in, a shaft or a building.floorOpening cut saved or planned in the same script, read through the slab (behind reaches past it too), { ceiling, region?, above? } for a ceiling and the space over it, depths up from its underside, up to the underside of the floor slab over it (else the next level up, else give above), or { box: { min, max } } in model coordinates. Lists every pipe, duct, conduit, cable tray, fitting and service part (not generic parts) whose body passes through the zone or comes within margin (default 1 in.), nearest the face first: kind, system, what it carries, size, depthFromFace (measured on the part of its body inside the zone), gap, and the panel circuits it is on (panel, circuit name such as LP-1-3, slot positions). A sloped or stepped wall is read over its whole height along the stretch; a round opening by its circle. A service whose body can't be read, and that may be near, is listed in notChecked with the reason, never left out of both lists. Reads the model as the script has it, its own edits included. Needs reads: { all: true }, so a run left out of the slice never reads as nothing there. Read only. It never says a circuit is off; confirm on site. A slab's turned-down edges, roof openings and ceiling openings are not read as zones; structure and linked models are not read yet. A floor, a core planned through it and the ceiling under it, read before the core is approved: example services-in-floor.",
     signature: "servicesIn(ctx: ScriptContext, spec: ServicesInSpec): ServicesInResult",
     example: kitExampleSource("services-in-wall"),
-    topics: ["hidden services", "what is inside the wall", "behind the wall", "before cutting", "before coring", "cut a wall", "core drill", "wall opening", "planned opening", "pipes in wall", "ducts in wall", "conduit in wall", "live cable", "circuit", "panel", "depth from face", "services in zone", "zone read", "penetration", "chase wall"],
+    topics: ["hidden services", "what is inside the wall", "behind the wall", "before cutting", "before coring", "cut a wall", "core drill", "wall opening", "planned opening", "pipes in wall", "ducts in wall", "conduit in wall", "live cable", "circuit", "panel", "depth from face", "services in zone", "zone read", "penetration", "chase wall", "what is in the floor", "core the slab", "slab opening", "floor opening", "above the ceiling", "ceiling access panel", "plenum", "services in floor", "services above ceiling"],
   },
   {
     name: "checks.insulationPenetration",
@@ -6405,6 +6482,13 @@ export default defineScript({
     signature: "placeOptionComparison(ctx: ScriptContext, sheetRef: string, spec: PlaceOptionComparisonSpec): string",
     example: kitExampleSource("design-options-side-by-side"),
     topics: ["design options sheet", "options side by side", "live comparison table", "calc block", "alternatives sheet", "compare options on a sheet"],
+  },
+  {
+    name: "thermal.encodeTracerRuns",
+    summary: "Encode one air mask or one frame of concentration bands for thermal.setTracerVolume. Pass integer codes 0 through 7 in cell order. For external encoders, split equal codes into runs of 1 to 512 cells. Write code × 512 + length − 1 as two digits in ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/, high digit first, without padding.",
+    signature: "encodeTracerRuns(values: readonly number[]): string",
+    example: kitExampleSource("tracer-volume"),
+    topics: ["thermal", "run length encoding", "tracer bands", "air mask", "encode tracer runs"],
   },
   {
     name: "thermal.compareMeasured",
@@ -7334,10 +7418,17 @@ export default defineScript({
   },
   {
     name: "plumbing.placeAccessory",
-    summary: "Places a typed inline plumbing/gas accessory on a straight pipe segment (`place_run_accessory` for gas regulators with outlet/drop/vent params, shutoff/ball/gate/check/balancing valves, cleanouts, drip legs, P-traps; or inline `insertPartOnRun` for backflow devices `rpz`/`dcva`/`pvb`) using typed length units for `at` or `fromEnd`. `segment` takes a pipe drawn earlier in the same script or one already in the model: a segment id, or the route's handle or id when the run has one straight piece. A `balancing_valve` places a water balancing valve. Supply a verified loss coefficient at its selected setting. See domestic-water-recirc-pressure-loss.",
+    summary: "Places a typed inline plumbing/gas accessory on a straight pipe segment (`place_run_accessory` for gas regulators with outlet/drop/vent params, shutoff/ball/gate/check/balancing valves, cleanouts, drip legs, P-traps; or inline `insertPartOnRun` for backflow devices `rpz`/`dcva`/`pvb`) using typed length units for `at` or `fromEnd`. `segment` takes a pipe drawn earlier in the same script or one already in the model: a segment id, or the route's handle or id when the run has one straight piece. On a 4 in. pipe `rpz` selects the 4 in. Zurn Wilkins 375. A size with no matching device is refused. A `balancing_valve` places a water balancing valve (`pipe.valve.balancing`) from 1/2 through 4 in. Supply a verified loss coefficient at its selected setting. See domestic-water-recirc-pressure-loss.",
     signature: "placeAccessory(ctx: ScriptContext, spec: PlacePlumbingAccessorySpec): PlacePlumbingAccessoryResult",
     example: route(`    const main = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(1.25), "black_steel"), system: { id: "gas-1", kind: "natural_gas", name: "Fuel Gas" }, height: units.ft(10), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }] });\n    plumbing.placeAccessory(ctx, { segment: main.segment(1), at: units.ft(15), kind: "gas_regulator", regulator: { role: "line", outletInWc: 7, dropInWc: 0.5, vent: "vent_limiter" } });\n    plumbing.placeAccessory(ctx, { segment: main.segment(1), at: units.ft(5), kind: "gas_shutoff" });`),
-    topics: ["plumbing", "accessory", "valve on new pipe", "same script", "gas regulator", "regulator", "shutoff valve", "ball valve", "check valve", "balancing valve", "balancing_valve", "circuit setter", "drip leg", "cleanout", "backflow", "rpz", "dcva", "pvb"],
+    topics: ["plumbing", "accessory", "valve on new pipe", "same script", "gas regulator", "regulator", "shutoff valve", "ball valve", "check valve", "balancing valve", "balancing_valve", "circuit setter", "drip leg", "cleanout", "backflow", "4 in. rpz", "rpz", "dcva", "pvb"],
+  },
+  {
+    name: "plumbing.placeRoofScupper",
+    summary: "Puts roof overflow through a wall: a `\"scupper\"` that empties into a conductor head outside, or the `\"nozzle\"` an indoor overflow leader ends at. It sits on the outside face with its depth read from the wall, the wall is cut for it (`cutWall: false` when the opening is there), and `leader` is the storm port to start or end a leader on. Moving the wall carries it. Refused off the wall, on anything but a wall, or where the hole can't be cut. It doesn't size the opening, set the overflow height above the primary drains, or detail the flashing.",
+    signature: "placeRoofScupper(ctx: ScriptContext, spec: { level: string; wall: string; along: Measure; outside: PlanPoint; kind?: \"scupper\" | \"nozzle\"; height: Measure; type?: string; cutWall?: boolean; mark?: string; id?: string }): PlacedPart & { readonly leader: ReturnType<PlacedPart[\"connector\"]>; readonly opening: string | null }",
+    example: kitExampleSource("roof-drain-and-scupper"),
+    topics: ["scupper", "overflow scupper", "downspout nozzle", "overflow nozzle", "conductor head", "parapet", "roof drainage", "secondary drainage", "storm"],
   },
   {
     name: "plumbing.markOpenEnd",
@@ -9006,7 +9097,7 @@ export default defineScript({
     signature: "renderStill(ctx: ScriptContext, spec?: RenderStillSpec): RenderJobInfo",
     example: layout(`    const entry = rendering.realisticView(ctx, { name: "Entry at dusk", eye: [units.ft(-30), units.ft(-40), units.ft(6)], target: [units.ft(20), units.ft(10), units.ft(8)] });\n    const still = rendering.renderStill(ctx, { view: entry, width: 1280, height: 720, samples: 32, timeOfDay: 16.5, dayOfYear: 355, exposure: 0.3, fileName: "entry-dusk.png" });\n    ctx.report("Still", still);`, "{ kinds: [\"view\"] }"),
     topics: ["rendering", "render", "still", "final render", "presentation render", "path tracing", "pathtracer", "path traced", "photorealistic", "image", "png", "picture", "hero shot", "time of day", "sun", "exposure", "download", "export image", "dusk", "night", "emissive", "glow", "lights", "pending"],
-    searchPhrases: ["render a still", "final quality render", "path traced still", "presentation render", "dusk render with lights", "long render pending"],
+    searchPhrases: ["render a still", "final quality render", "path traced still", "presentation render", "dusk render with lights", "long render pending", "glass refraction", "sun through windows"],
   },
   {
     name: "rendering.renderFlythrough",

@@ -6,6 +6,7 @@ import { MutinyThemeProvider } from '@permitzip/bim-ui'
 import { BuildingModelSurface } from '../src/editor/BuildingModelSurface'
 import { loadAddOns } from '../src/contracts/building-model/add-ons'
 import { ModelSession } from '../src/editor/model-session'
+import { writeLastOpenItem, writeOpenTabs } from '../src/editor/views-sheets/last-open-view'
 import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost } from '../src/host/local'
 import { TooltipProvider } from '../src/ui/tooltip'
@@ -56,4 +57,30 @@ it('the surface filters unused tabs after switching to Focused and reopening, th
   await waitFor(() => expect(screen.queryByTestId('ribbon-tab-manage')).toBeNull())
   await choose('full')
   expect(await screen.findByTestId('ribbon-tab-manage')).toBeInTheDocument()
+}, 60000)
+
+it.each([false, true])('a configured 3D opening overrides a saved plan only when requested (%s)', async preferInitial3D => {
+  await loadAddOns()
+  const model: ModelState = { modelId: 'opening-card-' + preferInitial3D, revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS }
+  const scope = { projectId: model.modelId, userId: 'u1' }
+  const plan = { kind: 'model', mode: 'plan' } as const
+  writeOpenTabs(scope, [plan])
+  writeLastOpenItem(scope, plan)
+  jest.spyOn(ModelSession.prototype, 'open').mockImplementation(async function (this: ModelSession) {
+    this['events'].onModel(model, model, null)
+  })
+  const local = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:1/sync' })
+  const host = { ...local, session: { ...local.session, openConfig: async () => ({ references: [], authority: null }) } }
+  render(
+    <MutinyThemeProvider>
+      <EditorHostProvider host={host}>
+        <TooltipProvider>
+          <BuildingModelSurface projectId={model.modelId} projectName="Example" userId="u1" userName="Sam" initialView="3d" preferInitial3D={preferInitial3D} />
+        </TooltipProvider>
+      </EditorHostProvider>
+    </MutinyThemeProvider>,
+  )
+  const restored = await screen.findByTestId('document-tab-model:plan', {}, { timeout: 8000 })
+  expect(restored).toHaveAttribute('data-active', preferInitial3D ? 'false' : 'true')
+  if (preferInitial3D) expect(screen.getByTestId('document-tab-model:3d')).toHaveAttribute('data-active', 'true')
 }, 60000)

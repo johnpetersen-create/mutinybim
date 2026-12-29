@@ -10,7 +10,7 @@
  * system is the power chain read up their served-from feeders.
  */
 import {
-  assetRegister, buildSheetSceneFor, planCommit, sceneToSvg, sheetProof, withUpgradePolicy,
+  assetHandoverWorkbook, assetRegister, buildSheetSceneFor, planCommit, sceneToSvg, sheetProof, withUpgradePolicy,
   EXPECTED_LIFE_YEARS_PARAM, WARRANTY_START_PARAM,
   type Changeset, type Command, type ModelState,
 } from "@permitzip/bim-kernel";
@@ -78,6 +78,20 @@ describe("Showcase G-970: asset register for handover", () => {
     const lp = reg.rows.find((r) => r.mark === "LP-1")!;
     expect(lp.system).toMatchObject({ basis: "inferred", from: "the served-from circuit and feeders that power it" });
     expect(lp.system.value?.[0]).toMatchObject({ via: "served_from", complete: true, chain: [{ linkId: "fdr-lp1", source: "T-1" }, { linkId: "fdr-t1", source: "MDP" }] });
+  });
+
+  it("lays the same rows out as the handover workbook the sheet names, one gap row per MISSING value", () => {
+    const reg = assetRegister(model.elements, OPTIONS);
+    const book = assetHandoverWorkbook(reg);
+    const component = book.sheets.find((s) => s.name === "Component")!;
+    expect(component.rows.map((r) => r[0])).toEqual(reg.rows.map((r) => r.mark));
+    const gaps = Object.values(reg.missing).reduce((a, b) => a + b, 0);
+    expect(book.counts.Gaps).toBe(gaps);
+    const jobs = book.sheets.find((s) => s.name === "Job")!.rows.map((r) => r[0]);
+    expect([...jobs].sort()).toEqual(["Clean enclosure vents", "Exercise main breaker", "Infrared scan of connections"]);
+    // The sheet's note names the export that writes these sheets.
+    const note = Object.values(model.elements).find((e) => JSON.stringify(e).includes('"note-g970-asset-register"'));
+    expect(JSON.stringify(note)).toContain("mutiny export asset-register writes these same rows as a spreadsheet");
   });
 
   it("prints the register: MISSING for values not held, gaps totalled", () => {
