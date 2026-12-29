@@ -289,8 +289,8 @@ export interface RunDrawOptions {
 }
 
 const plan = (p: { x: number; y: number }): Vec2 => ({ x: p.x, y: p.y });
-/** Truly plumb (vertical) port direction (> ~81°); 45° slopes stay non-plumb so they project as bends. */
-const isPlumb = (d: { x: number; y: number; z: number }): boolean => Math.hypot(d.x, d.y) < 0.15 && Math.abs(d.z) > 0.85;
+/** A port that faces straight up or down, within about 0.6°. A leaning run is drawn as the slope it is, never with a riser's symbol. */
+const isPlumb = (d: { x: number; y: number; z: number }): boolean => Math.hypot(d.x, d.y) < 0.01 && Math.abs(d.z) > 0.85;
 const flatDir = (d: { x: number; y: number; z: number }): boolean => !isPlumb(d);
 
 /** Paper-mm schematic symbol radii, scaled by `scaleMmPerPaperMm` into model mm. */
