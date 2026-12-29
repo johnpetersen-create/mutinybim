@@ -666,6 +666,50 @@ describe("a slab part's openings and inside corners are read from its own triang
     expect(review(model).openings.find((o) => o.surfaceId === "fin")).toMatchObject({ hazard: false, covered: true, coverIds: [plate!.id] });
   });
 
+  describe("in construction stages, the plate covers an opening only from its own stage", () => {
+    const stage = (stageId: string, order: number): Command => ({ type: "add_construction_stage", stageId, name: `Stage ${stageId}`, order });
+    const inStage = (stageId: string, ...elementIds: string[]): Command => ({ type: "set_construction_stage", elementIds, stageId });
+    /** The model with the finish built in the first stage and the plate in `plateStage`. */
+    const staged = (model: ModelState, plateStage: "frame" | "finish") => {
+      const [plate] = slabParts(model);
+      const commands = [stage("frame", 1), stage("finish", 2), inStage("frame", "fin", "gnd"), inStage(plateStage, plate!.id)];
+      const out = commands.reduce((m, command) => {
+        const r = withPackSet(packs, () => withUpgradePolicy(() => true, () => executeCommand(m, command)));
+        if (!r.ok) throw new Error(`${command.type}: ${r.error.message}`);
+        return r.model;
+      }, model);
+      return { model: out, plate: plate!.id as string };
+    };
+
+    it.each([true, false])("an opening over solid plate laid in a later stage is open only while the finish is built (engine loaded: %s)", async (on) => {
+      await engine(on);
+      const at = (plateStage: "frame" | "finish") => staged(landed(file([{ outline: rect(0, 0, 8000, 6000), holes: [rect(6000, 4000, 7000, 5000)], zb: 2760, th: 240 }]), [finishOn(rect(1500, 1500, 5500, 4500), [rect(3500, 2500, 4500, 3500)]), ground(8000, 6000)]), plateStage);
+      const later = at("finish");
+      const report = review(later.model);
+      expect(report.basis.stages).toBe(true);
+      expect(report.openings.find((o) => o.surfaceId === "fin")).toMatchObject({
+        hazard: false, covered: true, coverIds: [later.plate], timing: "construction_only",
+        openWhile: { from: { id: "frame" }, until: { id: "finish" }, laterIds: [later.plate] },
+      });
+      expect(report.summary.constructionOnlyOpenings).toBe(1);
+      // Laid in the finish's own stage, it covers the opening all along.
+      const same = review(at("frame").model).openings.find((o) => o.surfaceId === "fin");
+      expect(same).toMatchObject({ hazard: false, covered: true });
+      expect(same).not.toHaveProperty("timing");
+    });
+
+    it.each([true, false])("a plate with the same hole, laid in a later stage, covers it at no stage: the drop is there for good (engine loaded: %s)", async (on) => {
+      // The plate's convex pieces, the engine's or its one hull before the engine loads, fill its hole: only its triangles show the drop.
+      await engine(on);
+      const hole = rect(3500, 2500, 4500, 3500);
+      // A 20 mm finish on the plate: the plate's top is in the finish's walking band.
+      const { model } = staged(landed(file([{ outline: rect(0, 0, 8000, 6000), holes: [hole], zb: 2740, th: 240 }]), [{ ...finishOn(rect(100, 100, 7900, 5900), [hole]), size: { thicknessMm: 20 } } as Command, ground(8000, 6000)]), "finish");
+      const report = review(model);
+      expect(report.openings.find((o) => o.surfaceId === "fin")).toMatchObject({ hazard: true, covered: false, coverIds: [], timing: "permanent" });
+      expect(report.summary.constructionOnlyOpenings).toBe(0);
+    });
+  });
+
   it("a unit over a small opening in the plate has nothing under it, with the engine loaded or not", async () => {
     const at = () => landed(file([{ outline: rect(0, 0, 8000, 6000), holes: [rect(3700, 2700, 4300, 3300)], zb: 2760, th: 240 }]), [unit("over", 4000, 3000, 3000, true), unit("on", 1000, 1000, 3000, false)]);
     for (const on of [true, false]) {
