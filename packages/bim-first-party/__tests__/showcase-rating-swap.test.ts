@@ -121,7 +121,8 @@ describe("A-1140 model check: a door rated below its wall", () => {
     expect(findings[0]!.message).toContain("Sound transmission class: not rated, wall STC 45");
     const svg = print(model);
     expect(svg).toContain("MODEL CHECK: DOOR OR WINDOW RATED BELOW ITS WALL");
-    for (const line of ratingCheckLines(model.elements)) expect(svg).toContain(line);
+    const printed = svg.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    for (const line of ratingCheckLines(model.elements)) expect(printed).toContain(line.toUpperCase());
     expect(ratingCheckLines(model.elements)).toEqual([
       "RS1: not flagged. It matches the wall in every kind the check compares.",
       "RS2: flagged. Sound transmission class: not rated, wall STC 45.",

@@ -126,10 +126,12 @@ describe("drawing index check (#2149)", () => {
   });
 
   it("compares the printed revision with the project's capitals setting", () => {
-    const lower = run(m, { type: "set_sheet_properties", sheetId: "s-plan", revisions: [{ number: "a", date: "2026-12-01", description: "Bid" }] });
+    const initial = run(m, { type: "set_sheet_properties", sheetId: "s-plan", revisions: [{ number: "a", date: "2026-12-01", description: "Bid" }] });
+    const lower = run(initial, { type: "set_print_capitals", capitals: false });
     const upper = run(lower, { type: "set_print_capitals", capitals: true });
     const check = (state: ModelState, revision: string) =>
       sheetIndexCheck(state, { sheetIds: ["s-plan"], entries: [{ number: "A-101", revision }] }).findings;
+    expect(check(initial, "A")).toEqual([]);
     expect(check(lower, "A")[0]).toMatchObject({ kind: "revision_differs", printed: "a" });
     expect(check(upper, "A")).toEqual([]);
     expect(check(upper, "b")[0]).toMatchObject({ kind: "revision_differs", printed: "A" });

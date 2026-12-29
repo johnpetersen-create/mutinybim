@@ -9,7 +9,7 @@
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { hvacSystemSchematicGraph, resolveAirTerminalFlow } from "@permitzip/bim-pack-mechanical";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
-import { buildSheetSceneFor, sceneToSvg, sheetProof, validateModel, type BimElement, type PartInstance, type RunSegment } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, sceneToSvg, sheetProof, validateModel, type BimElement, type PartInstance, type RunSegment } from "@permitzip/bim-kernel";
 import {
   SMALL_AIR_TERMINALS,
   SMALL_AIR_TERMINALS_ERV,
@@ -104,8 +104,8 @@ describe("Showcase M-403: small air terminals, exterior wall caps and intake hoo
     const svg = sceneToSvg(buildSheetSceneFor(metric, SMALL_AIR_TERMINALS_SHEET, { projectName: "Showcase" }));
     expect(svg).not.toContain("CFM");
     expect(svg).not.toContain("GRAND TOTAL");
-    expect(svg).toMatch(/Reconcile\s+both\s+paths\s+before\s+sizing/);
-    expect(svg).toMatch(/To\s+outdoors/);
+    expect(svg.replace(/<[^>]+>/g, " ")).toMatch(/Reconcile\s+both\s+paths\s+before\s+sizing/i);
+    expect(svg).toMatch(/To\s+outdoors/i);
     expect(svg).toContain("L/S");
     expect(svg).toMatch(/EA\s·\s47\sL\/s/);
     expect(svg.match(/212 L\/s/g)?.length).toBeGreaterThanOrEqual(2);
@@ -122,9 +122,9 @@ describe("Showcase M-403: small air terminals, exterior wall caps and intake hoo
     expect(sheet).toContain("SMALL AIR TERMINALS");
     expect(sheet).toContain("TG-1");
     expect(sheet).toContain("TG-2");
-    expect(sheet).toMatch(/Count\s+TG-1\s+and\s+TG-2\s+once/);
+    expect(sheet).toMatch(/Count\s+TG-1\s+and\s+TG-2\s+once/i);
     expect(segments("m403-ta-").map((segment) => segment.flow)).toEqual([50, 50, 50]);
-    for (const text of ["WC-1", "IH-1", "SR-1", "RG-1", "Exterior wall cap, hooded", "Exterior intake hood", "Return filter grille", "450"]) expect(sheet).toContain(text);
+    for (const text of ["WC-1", "IH-1", "SR-1", "RG-1", "Exterior wall cap, hooded", "Exterior intake hood", "Return filter grille", "450"]) expect(sheet).toContain(drawingCaps(text));
     // The building's plan, air device schedule and schematics leave the demo out.
     for (const building of ["sheet-m101", "sheet-m201", "sheet-m202"]) {
       const printed = print(building);

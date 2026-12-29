@@ -146,7 +146,7 @@ describe('Markup tool smoothness and performance invariants', () => {
         </EditorHostProvider>,
       )
 
-      expect(screen.getByText('Check this load')).toBeInTheDocument()
+      expect(screen.getByText('CHECK THIS LOAD')).toBeInTheDocument()
       // The note is drawn by the layer once, as paper prints it: black on a white mask, not in the ink colour.
       const noteLabels = screen.getAllByTestId('sheet-markup-label')
       expect(noteLabels).toHaveLength(1)

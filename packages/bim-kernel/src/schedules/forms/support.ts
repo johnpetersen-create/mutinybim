@@ -1,4 +1,4 @@
-import { withDrawingCapitals } from "../../annotation/drawing-caps";
+import { drawingCaps, withDrawingCapitals } from "../../annotation/drawing-caps";
 import { paperTextWidth } from "../../annotation/text-layout";
 import { formatScheduleCell, isCutSheetColumn } from "../cell-links";
 import { fieldProviderRegistry } from "../../fields/providers";
@@ -95,7 +95,7 @@ export function headerOf(model: Pick<ModelState, "elements">, def: FormScheduleD
 
 export function titleOf(model: Pick<ModelState, "elements">, def: FormScheduleDefinition, subjectId: string | null, opts: FieldOptions): string {
   const t = subjectId ? cell(def.template.title, (p) => subjectText(model.elements, subjectId, p, opts)) : cell(def.template.title, () => "");
-  return (t || def.template.name).toUpperCase();
+  return drawingCaps(t || def.template.name);
 }
 
 const EMPTY_GRID: FormGrid = { headings: [], aligns: [], widths: [], rows: [], rowIds: [], splitAt: null };

@@ -33,7 +33,7 @@ export function showcaseConstructabilitySheet(): readonly Command[] {
     { type: "place_viewport", viewportId: "vp-g955-plan", sheetId: CONSTRUCTABILITY_SHEET, viewId: CONSTRUCTABILITY_PLAN, center: { x: 100, y: 205 } },
     {
       type: "add_field_block", itemId: CONSTRUCTABILITY_BLOCK, sheetId: CONSTRUCTABILITY_SHEET, at: { x: 180, y: 18 }, textSize: 1.4,
-      block: { template: "Constructability review", title: "DETAILS THAT OFTEN BECOME RFIS (LIVE)", calc: { template: CONSTRUCTABILITY_SHEET_ID, options: { rows: 8 } } },
+      block: { graphics: { cellPaddingMm: 0.9 }, template: "Constructability review", title: "DETAILS THAT OFTEN BECOME RFIS (LIVE)", calc: { template: CONSTRUCTABILITY_SHEET_ID, options: { rows: 8 } } },
     },
     {
       type: "create_text_note", itemId: "note-g955-constructability", ownerId: CONSTRUCTABILITY_SHEET, at: { x: 19, y: 20 }, width: 150, textSize: 2.4,

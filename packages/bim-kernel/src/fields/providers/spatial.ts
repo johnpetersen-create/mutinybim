@@ -518,7 +518,7 @@ const runBaseFields: ProviderField[] = [
     valueType: "text",
     writer: command("resize_run", "profile"),
     group: "Dimensions",
-    read: (el) => (el.kind === "run_segment" ? textOrNull(sizeLabel(el.size)) : null),
+    read: (el, ctx) => (el.kind === "run_segment" ? textOrNull(sizeLabel(el.size, ctx.unitSystem)) : null),
   },
   {
     path: SPOOL_VALUE_KEY,

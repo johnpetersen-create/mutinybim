@@ -149,7 +149,7 @@ it.each([190, 300])("every number on the drawing is the worked detail's at %d", 
     expect({ mark, off: [Math.abs(Number(widths[at]) - widthMm) < 0.0051, Math.abs(Number(lengths[at]) - lengthMm) < 0.0051] }).toEqual({ mark, off: [true, true] });
   }
   // Nothing left of the 124 wall's own sizes, but for the row that compares a 190 wall with it.
-  expect(wordsOn(model).filter((text) => /295\.75|THROAT 128|WALL 124|DEPTH 154|SOFFIT 69|206\.6/.test(text))).toEqual(thickness === 190 ? ["295.75"] : []);
+  expect(wordsOn(model).filter((text) => /295\.75|THROAT 128|WALL 124|DEPTH 154|SOFFIT 69|206\.6/.test(text))).toEqual(thickness === 190 ? ["WALL 124", "295.75"] : []);
 });
 
 it("goes back with one undo, and going back to 124 is the same as never leaving", () => {
@@ -185,7 +185,7 @@ it("keeps what a person added, moved or deleted", () => {
   const byHand = ["by-hand-sheet", "by-hand-view"].map((id) => log.head.elements[id]);
   change(log, 190);
   expect(["by-hand-sheet", "by-hand-view"].map((id) => log.head.elements[id])).toEqual(byHand);
-  expect(wordsOn(log.head)).toEqual(expect.arrayContaining([expect.stringContaining("Hold for the shop"), "Grout here"]));
+  expect(wordsOn(log.head)).toEqual(expect.arrayContaining([expect.stringContaining("HOLD FOR THE SHOP"), "GROUT HERE"]));
   // As far from its place at 190 as it was from its place at 124.
   const [now, there] = [item(log.head, moved).points[0], item(seeded(190), moved).points[0]];
   if (!now || !there) throw new Error("no words on the jamb");

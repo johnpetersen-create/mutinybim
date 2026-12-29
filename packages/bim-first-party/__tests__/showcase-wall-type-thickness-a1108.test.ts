@@ -83,6 +83,6 @@ describe("Showcase A-1108: a wall whose thickness differs from its type's", () =
     expect(svg).toContain('THREE 6" WALLS AT A BEND');
     expect(svg).toContain("WALL: WARNING");
     expect(svg).toContain("WALL: MATCHES");
-    expect(svg).toContain("(1.5\" thinner)");
+    expect(svg).toContain("(1.5\" THINNER)");
   });
 });

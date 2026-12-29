@@ -5,7 +5,7 @@
  * section is measured on corners that sit on its curve, so a gap is a range:
  * the least the real gap can be, and the gap measured on the corners.
  */
-import { componentPlanOutline, elementValues, isAnalyticalStandIn, isLiveElement, kindBodyBox, levelOf, modelLevels, partGeometryEpoch, normalizeLevelName, resolveField, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { componentPlanOutline, elementValues, isAnalyticalStandIn, isLiveElement, kindBodyBox, levelOf, modelLevels, partGeometryEpoch, normalizeLevelName, resolveField, type BimElement, type ModelState, type UnitSystem } from "@permitzip/bim-kernel";
 import { aabbOfPoints, facetDepthMm, growAabb, type Aabb, type Convex, type PairMeasure } from "./geometry/convex";
 import { leastNeighborGapMm, measureNeighborPair, type MeasuredBody } from "./measure-bodies";
 import { coarsePieces, elementName, elementShape, isTangentJoint, partShapeBasis, type BodyRole, type ElementShape } from "./shapes";
@@ -39,6 +39,8 @@ export interface ClearanceReadings {
 }
 
 export interface ClearanceReadingOptions {
+  /** Display units for run sizes in the names. Measurements stay in millimetres. */
+  readonly unitSystem?: UnitSystem;
   /** Between services. Default 1 in., as the soft clash check. */
   readonly softClearanceMm?: number;
   /** To walls, roofs and structure. Default 2 in., as the soft clash check. */
@@ -116,8 +118,8 @@ function placedOf(elements: Elements): PlacedIndex {
 }
 
 /** The clash check's short name, or the kind and mark where that is only the element's id. */
-function nameOf(elements: Elements, el: BimElement): string {
-  const name = elementName(elements, el);
+function nameOf(elements: Elements, el: BimElement, units?: UnitSystem): string {
+  const name = elementName(elements, el, units);
   if (name !== el.id) return name;
   const field = resolveField(elements, el.id, "mark").value;
   const values = "values" in el && el.values && typeof el.values === "object" ? (el.values as Readonly<Record<string, unknown>>) : {};
@@ -184,7 +186,7 @@ export function clearanceReadings(elements: Elements, id: string, options: Clear
       { elementId: id, box: own.shape.box, pieces: () => pieces },
       { elementId: other.el.id, box: other.shape.box, pieces: () => theirs }, clearanceMm, true);
     if (leastMm >= clearanceMm) continue;
-    out.push({ id: other.el.id, name: nameOf(elements, other.el), clearanceMm, gapMm, leastMm });
+    out.push({ id: other.el.id, name: nameOf(elements, other.el, options.unitSystem), clearanceMm, gapMm, leastMm });
   }
   out.sort((a, b) => a.leastMm - b.leastMm || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return { readings: out, unread: unread.sort() };
@@ -278,7 +280,7 @@ export function clearanceEvidence(elements: Elements, firstId: string, secondId:
   };
   const describe = (id: string): ClearanceEvidenceBody & { readonly box?: Aabb; readonly pieces?: readonly Convex[] } => {
     const el = elements[id];
-    const name = el ? nameOf(elements, el) : id;
+    const name = el ? nameOf(elements, el, options.unitSystem) : id;
     const entry = byId.get(id);
     const role = entry?.shape ? (STRUCTURE.has(entry.shape.role) ? "structure" : "service") : null;
     if (!entry) return { id, name, role, read: unplaced.includes(id) ? "unread" : "none" };

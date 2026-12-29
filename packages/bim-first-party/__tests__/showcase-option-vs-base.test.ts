@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { drawingCaps } from "@permitzip/bim-kernel";
 import {
   applyChangeset, buildSheetSceneFor, canonicalJson, commandSchema, compareElementsToBase, executeCommand, planCommit, renderFieldBlock, sceneToSvg,
   sheetDependsOn, withUpgradePolicy, type Changeset, type ModelState,
@@ -64,7 +65,7 @@ describe("G-978 design options against their base (#2353)", () => {
     expect(rowOf(text, "East studio").slice(2)).toEqual(["untouched", "touched: sp-104"]);
     expect(text).toContain("(none) | every block option was read");
     const svg = print(model);
-    for (const words of ["West service layout", "East service layout", "Receiving route", "DESIGN OPTIONS AGAINST THEIR BASE"]) expect(svg).toContain(words);
+    for (const words of ["West service layout", "East service layout", "Receiving route", "DESIGN OPTIONS AGAINST THEIR BASE"]) expect(svg.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")).toContain(drawingCaps(words));
   });
 
   it("reprints after an edit to a reviewed element and prints exactly as before after undo", () => {

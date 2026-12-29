@@ -929,10 +929,10 @@ function specReferenceCensusStudy(): Command {
     itemId: "blk-g026-spec-census",
     sheetId: "sheet-g026",
     at: { x: 45, y: 120 },
-    textSize: 2.2,
+    textSize: 2,
     block: {
       title: "SPECIFICATION REFERENCE CENSUS  /  SYNTHETIC COMPLETENESS CONTROLS",
-      graphics: { maxWidthMm: 740 },
+      graphics: { maxWidthMm: 740, cellPaddingMm: 1.1 },
       template: [
         "TOC case | Rev (eff.) | Code | Raw variants | Anchors | Status | Reason",
         ...rows,
@@ -4435,6 +4435,7 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_view", viewId: "view-sched-windows", name: "Window Schedule", viewType: "schedule", props: { discipline: "architecture", scheduleV2: { ...WINDOW_SCHEDULE, filters: [...WINDOW_SCHEDULE.filters, EXCLUDE_STOREFRONT, EXCLUDE_INDOOR_DECKS, EXCLUDE_FRAMING_STUDIES] } } },
     { type: "create_view", viewId: "view-sched-walls", name: "Wall Type Schedule", viewType: "schedule", props: { discipline: "architecture", scheduleV2: {
       ...WALL_TYPES_SCHEDULE,
+      display: { ...WALL_TYPES_SCHEDULE.display, textSizeMm: 2.15 },
       // Use the same building inventory as the campus quantity schedules.
       filters: [...WALL_TYPES_SCHEDULE.filters, ...EXCLUDE_SHOWCASE_STUDIES],
     } } },
@@ -4512,15 +4513,15 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_viewport", viewportId: "vp-sched-doors", sheetId: "sheet-a103", viewId: "view-sched-doors", center: { x: 225, y: 420 } },
     {
       type: "create_text_note", itemId: "note-a103-resize", ownerId: "sheet-a103",
-      at: { x: 125, y: 581 }, width: 215, textSize: 2.5,
+      at: { x: 125, y: 578 }, width: 215, textSize: 2.5,
       paragraphs: [{ runs: [{ text: "Preview resize-door with showcase set to true on a copy. Compare D102 in the door schedule after approval. Its mark, centre and wall stay the same." }] },
         { runs: [{ text: "Open 3D Walkthrough — D101. Face the doorway and press E to open or close both leaves. Esc ends the walk." }] }],
     },
     { type: "place_viewport", viewportId: "vp-sched-windows", sheetId: "sheet-a103", viewId: "view-sched-windows", center: { x: 605, y: 175 } },
-    { type: "place_viewport", viewportId: "vp-sched-walls", sheetId: "sheet-a103", viewId: "view-sched-walls", center: { x: 605, y: 408 } },
+    { type: "place_viewport", viewportId: "vp-sched-walls", sheetId: "sheet-a103", viewId: "view-sched-walls", center: { x: 634, y: 392 } },
     { type: "place_viewport", viewportId: "vp-type-swap", sheetId: "sheet-a103", viewId: "view-type-swap", center: { x: 431, y: 205 } },
     {
-      type: "create_text_note", itemId: "note-a103-room-identity", ownerId: "sheet-a103", at: { x: 376, y: 332 }, width: 110, textSize: 2.5,
+      type: "create_text_note", itemId: "note-a103-room-identity", ownerId: "sheet-a103", at: { x: 376, y: 332 }, width: 100, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "ROOM IDS AND REJOIN STUDY", bold: true }] },
         { runs: [{ text: "Run room-rejoin-review with showcase=true to compare restrooms 102 and 202 and preview a rejoin without edits. The stem wall below 219 leaves 219A and 219B intact. Rejoining removes both from the lighting zone." }] },
@@ -5341,7 +5342,7 @@ function buildShowcase(modelId: string): ModelState {
       type: "add_field_block",
       itemId: "blk-m301-zone-air",
       sheetId: "sheet-m301",
-      at: { x: 422, y: 350 },
+      at: { x: 422, y: 402 },
       block: {
         template: "Outdoor air shared by the two RTU-1 zones",
         title: "ZONE AIR BALANCE • RTU-1 SHARED OUTDOOR AIR",
@@ -5460,9 +5461,10 @@ function buildShowcase(modelId: string): ModelState {
       type: "add_field_block",
       itemId: "blk-m303-assumptions",
       sheetId: "sheet-m303",
-      at: { x: 45, y: 374 },
+      at: { x: 485, y: 58 },
       block: {
         template: "ASHRAE 183 / 62.1 HVAC load basis and EnergyPlus 26.1 assumptions schedule",
+        graphics: { maxWidthMm: 312 },
         title: "HVAC LOAD BASIS & ENERGYPLUS 26.1 ASSUMPTIONS SCHEDULE",
         table: { kind: "mech.load_assumptions_table", scope: { kind: "model" } },
       },
@@ -6021,8 +6023,8 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_viewport", viewportId: "vp-water-l2", sheetId: "sheet-p101", viewId: "view-plumb-water-l2", center: { x: 145, y: 420 } },
     { type: "place_viewport", viewportId: "vp-riser-water", sheetId: "sheet-p101", viewId: "view-plumb-riser-water", center: { x: 600, y: 155 } },
     // Align the live schedule's right edge with the water riser and leave space above the Hunter curve.
-    { type: "place_viewport", viewportId: "vp-sched-plumb", sheetId: "sheet-p101", viewId: "view-sched-plumb", center: { x: 575, y: 340 } },
-    { type: "place_viewport", viewportId: "vp-sched-wh", sheetId: "sheet-p101", viewId: "view-sched-wh", center: { x: 600, y: 460 } },
+    { type: "place_viewport", viewportId: "vp-sched-plumb", sheetId: "sheet-p101", viewId: "view-sched-plumb", center: { x: 563, y: 340 } },
+    { type: "place_viewport", viewportId: "vp-sched-wh", sheetId: "sheet-p101", viewId: "view-sched-wh", center: { x: 590, y: 460 } },
     { type: "place_viewport", viewportId: "vp-sched-pumps", sheetId: "sheet-p101", viewId: "view-sched-pumps", center: { x: 600, y: 525 } },
     {
       type: "add_field_block",
@@ -6141,7 +6143,7 @@ function buildShowcase(modelId: string): ModelState {
       itemId: "calc-outfall-audit",
       sheetId: "sheet-p102",
       at: { x: 276, y: 478 },
-      textSize: 1.85,
+      textSize: 1.75,
       block: {
         template: "Gravity Outfall & Backwater Audit (MH-1)",
         subjectId: "mh-1",
@@ -8416,7 +8418,7 @@ function buildShowcase(modelId: string): ModelState {
       ] },
     { type: "add_drawing_item", itemId: "g024-frame", ownerId: "sheet-g024-plot", shape: "rect", points: [{ x: 20, y: 20 }, { x: 336, y: 230 }] },
     { type: "add_drawing_item", itemId: "g024-hdr-rule", ownerId: "sheet-g024-plot", shape: "line", points: [{ x: 20, y: 40 }, { x: 336, y: 40 }] },
-    { type: "create_text_note", itemId: "g024-guide", ownerId: "sheet-g024-plot", at: { x: 28, y: 189 }, width: 300, textSize: 3.9,
+    { type: "create_text_note", itemId: "g024-guide", ownerId: "sheet-g024-plot", at: { x: 28, y: 189 }, width: 300, textSize: 3.5,
       paragraphs: [{ runs: [{ text: "FULL-SCALE CHECK  •  Start a detail line, type 150mm or 204mm and press Enter. Press 0 afterwards to fit." }] }] },
     { type: "add_drawing_item", itemId: "g024-line-150", ownerId: "sheet-g024-plot", shape: "line", points: [{ x: 28, y: 206 }, { x: 178, y: 206 }] },
     { type: "add_drawing_item", itemId: "g024-line-204", ownerId: "sheet-g024-plot", shape: "line", points: [{ x: 28, y: 221 }, { x: 232, y: 221 }] },
@@ -8462,7 +8464,7 @@ function buildShowcase(modelId: string): ModelState {
     return { runs: [{ text: `Stair ${row.id} (${row.assigned} people) — ${details}` }] };
   });
   m = runCmds(m, [{
-    type: "create_text_note", itemId: "note-g024-exit-width", ownerId: "sheet-g024-plot", at: { x: 28, y: 145 }, width: 290, textSize: 3.9,
+    type: "create_text_note", itemId: "note-g024-exit-width", ownerId: "sheet-g024-plot", at: { x: 28, y: 145 }, width: 290, textSize: 3.5,
     paragraphs: [
       { runs: [{ text: "STATION 0 • EXIT WIDTH EXERCISE", bold: true }] },
       { runs: [{ text: exitReview.source + ". Each stair can credit at most half the demand. Stair B has an unverified riser." }] },
@@ -8579,7 +8581,7 @@ function buildShowcase(modelId: string): ModelState {
       fields: { project_name: "Synthetic title review", project_number: "P-SYN-025", contract_number: "AG-SYN-462" } },
     { type: "add_drawing_item", itemId: "g025-frame", ownerId: "sheet-g025-title", shape: "rect", points: [{ x: 20, y: 20 }, { x: 336, y: 250 }] },
     { type: "add_drawing_item", itemId: "g025-hdr-rule", ownerId: "sheet-g025-title", shape: "line", points: [{ x: 20, y: 37 }, { x: 336, y: 37 }] },
-    { type: "create_text_note", itemId: "note-g025-title", ownerId: "sheet-g025-title", at: { x: 28, y: 26 }, width: 300, textSize: 3.9,
+    { type: "create_text_note", itemId: "note-g025-title", ownerId: "sheet-g025-title", at: { x: 28, y: 26 }, width: 300, textSize: 3.1,
       paragraphs: [
         { runs: [{ text: "SYNTHETIC COVER AND DRAWING INDEX  •  NOT ISSUED", bold: true }] },
         { runs: [{ text: "" }] },
@@ -8594,7 +8596,7 @@ function buildShowcase(modelId: string): ModelState {
 
   // Keep y=189 free for verify-saved-edit directly below its instructions.
   m = runCmds(m, [{
-    type: "create_text_note", itemId: "note-g025-script-reads", ownerId: "sheet-g025-title", at: { x: 28, y: 154.5 }, width: 290, textSize: 3.4,
+    type: "create_text_note", itemId: "note-g025-script-reads", ownerId: "sheet-g025-title", at: { x: 28, y: 154.5 }, width: 290, textSize: 2.95,
     paragraphs: [
       { runs: [{ text: "CHECK A SAVED SCRIPT EDIT", bold: true }] },
       { runs: [{ text: "Run verify-saved-edit on a disposable copy. Preview one draft note or set largeEdit to true for 60 notes. After approval, compare revisions and reopen G-025. Check all 60 numbers if the agent could only verify part of the edit." }] },
@@ -8611,7 +8613,7 @@ function buildShowcase(modelId: string): ModelState {
   }]);
   const sprinklerReview = sprinkleredEvidence(m, ["Area review assumption", "Egress review assumption"]);
   m = runCmds(m, [{
-    type: "create_text_note", itemId: "note-g025-sprinklered", ownerId: "sheet-g025-title", at: { x: 28, y: 91.5 }, width: 290, textSize: 3.4,
+    type: "create_text_note", itemId: "note-g025-sprinklered", ownerId: "sheet-g025-title", at: { x: 28, y: 91.5 }, width: 290, textSize: 2.95,
     paragraphs: [
       { runs: [{ text: "STATION 0 CODE REVIEW • DESIGN ASSUMPTIONS", bold: true }] },
       ...sprinklerReview.notes.map((note) => ({ runs: [{ text: note.printed }] })),
@@ -8619,14 +8621,14 @@ function buildShowcase(modelId: string): ModelState {
     ],
   }]);
   m = runCmds(m, [{
-    type: "create_text_note", itemId: "note-g025-which-changed", ownerId: "sheet-g025-title", at: { x: 28, y: 120 }, width: 290, textSize: 3.4,
+    type: "create_text_note", itemId: "note-g025-which-changed", ownerId: "sheet-g025-title", at: { x: 28, y: 120 }, width: 290, textSize: 2.95,
     paragraphs: [
       { runs: [{ text: "WHICH ADDED ELEMENTS CHANGED A RESULT", bold: true }] },
       ...landingLightingStudy().map(text => ({ runs: [{ text }] })),
     ],
   }]);
   m = runCmds(m, [{
-    type: "create_text_note", itemId: "note-g025-sheet-values", ownerId: "sheet-g025-title", at: { x: 28, y: 201 }, width: 290, textSize: 3.9,
+    type: "create_text_note", itemId: "note-g025-sheet-values", ownerId: "sheet-g025-title", at: { x: 28, y: 201 }, width: 290, textSize: 3.4,
     paragraphs: [
       { runs: [{ text: "CHECK A GENERATOR AGAINST ITS SHEETS", bold: true }] },
       { runs: [{ text: "In sheet-values, remove ASSUMED and cite M-999. Check for a 28 mm margin and an unread sheet." }] },
@@ -8634,7 +8636,7 @@ function buildShowcase(modelId: string): ModelState {
     ],
   }]);
   m = runCmds(m, [{
-    type: "create_text_note", itemId: "note-g025-ai-check", ownerId: "sheet-g025-title", at: { x: 28, y: 226.5 }, width: 290, textSize: 3.4,
+    type: "create_text_note", itemId: "note-g025-ai-check", ownerId: "sheet-g025-title", at: { x: 28, y: 226.5 }, width: 290, textSize: 2.95,
     paragraphs: [
       { runs: [{ text: "CHECK AN AI SUMMARY", bold: true }] },
       { runs: [{ text: "Run ai-summary-check for the saved level names and wall count. It needs no AI service or key. Compare the Ask AI or CLI agent answer at the same revision." }] },
@@ -9281,7 +9283,7 @@ function buildShowcase(modelId: string): ModelState {
   if (sample?.status !== "shifted" || sample.offsetMm === null) throw new Error("A-103 needs a shifted column on the linked plan");
   m = runCmds(m, [{
     type: "create_text_note", itemId: "note-a103-drawing-offsets", ownerId: "sheet-a103",
-    at: { x: 125, y: 318 }, width: 215, textSize: 2.5,
+    at: { x: 125, y: 320.5 }, width: 215, textSize: 2.5,
     paragraphs: [
       { runs: [{ text: `A-101 linked plan. Column C2S is ${fineLengthText(sample.offsetMm, unitSystemOf(m))} off the nearest line on ${sample.nearestLayer}.` }] },
       { runs: [{ text: "Review the grid before moving the column. Run drawing-offsets with showcase = true for the other findings." }] },
@@ -10438,7 +10440,7 @@ function buildShowcase(modelId: string): ModelState {
           source: { kind: "classes", classes: ["mep.pipe"], includeSubclasses: true },
           columns: [
             { id: "system", kind: "field", path: "system", heading: "SYSTEM", widthMm: 46 },
-            { id: "size", kind: "field", path: "size", heading: "SIZE", widthMm: 22 },
+            { id: "size", kind: "field", path: "size", heading: "SIZE", widthMm: 30 },
             // Building stories only: the L1 Ceiling and Roof datums are not floors (#1290).
             { id: "level_range", kind: "field", path: "stack.level_range", heading: "LEVELS", widthMm: 42 },
             { id: "floors", kind: "field", path: "stack.floors", heading: "FLOORS", widthMm: 22 },

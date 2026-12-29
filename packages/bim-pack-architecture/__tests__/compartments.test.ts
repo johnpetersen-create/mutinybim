@@ -2,7 +2,7 @@
 /** @jest-environment node */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { contribute, definePack, PACK_CONTRACT_VERSION, PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
-import { buildSheetSceneFor, sceneToSvg, lengthText, HOST_VOID_POINT, type BimElement, findImpactedSheets, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, sceneToSvg, lengthText, HOST_VOID_POINT, type BimElement, findImpactedSheets, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { ARCHITECTURE_PACK, compartmentReport, compartmentSheetSpec, COMPARTMENT_SHEET_ID, type Compartment, type CompartmentOptions, type CompartmentReport } from "../src";
 
@@ -132,7 +132,7 @@ describe("compartmentReport", () => {
       expect(text).toContain("Stops " + lengthText(250, "metric"));
       expect(text).toContain("height could not be checked");
       const svg = sceneToSvg(buildSheetSceneFor(cut, "sh", { projectName: "Compartments" }));
-      expect(svg).toContain("Stops " + lengthText(250, "metric"));
+      expect(svg).toContain(drawingCaps("Stops " + lengthText(250, "metric")));
     });
   });
 

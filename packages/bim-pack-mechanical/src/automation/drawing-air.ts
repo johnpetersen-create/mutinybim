@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { drawingCaps } from "@permitzip/bim-kernel";
 import type { Drawing, DrawingReview } from "./drawing-paper";
 import { drawControllers, drawPoint } from "./drawing-points";
 import { drawControlStrip } from "./drawing-strip";
@@ -51,9 +52,9 @@ function zoneAndExhaust(p: Drawing, r: DrawingReview) {
   const sensor = r.sensors.find(s => s.mark === devices[0]);
   p.heading(520, 34, 250, "02   ZONE AND EXHAUST", r.pages[1]);
   p.box(524, 50, 242, 80, "thin", true);
-  p.text(533, 61, sensor?.space ? sensor.space.toUpperCase() : "CONTROL SPACE NOT SET", 4.5, "left", 155, true);
+  p.text(533, 61, sensor?.space ? drawingCaps(sensor.space) : "CONTROL SPACE NOT SET", 4.5, "left", 155, true);
   p.text(757, 61, devices.join(", ") || "NO SENSOR", 4.5, "right", 63, true);
-  room.slice(0, 4).forEach((q, i) => drawPoint(p, 555 + i * 60, 81, q, q.name.toUpperCase(), { room: 57 }));
+  room.slice(0, 4).forEach((q, i) => drawPoint(p, 555 + i * 60, 81, q, drawingCaps(q.name), { room: 57 }));
   if (!room.length) p.text(645, 92, "NO ROOM SENSOR HAS A CONTROL POINT", 4.2, "center", 230, true);
   p.text(526, 141, r.spaces.length + (r.spaces.length === 1 ? " served space." : " served spaces.") + (room.length > 4 ? " Also " + room.slice(4).map(q => q.tag).join(", ") + "." : ""), 3.9, "left", 238);
   p.line(520, 153, 770, 153, "thin");

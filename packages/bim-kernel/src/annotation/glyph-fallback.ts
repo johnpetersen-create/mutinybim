@@ -35,3 +35,9 @@ export function fractionFallback(ch: string, previous: string): string | undefin
   const fraction = FRACTION_FALLBACK[ch];
   return fraction === undefined ? undefined : (/\d/.test(previous) ? "-" : "") + fraction;
 }
+
+/** Keep the number in H₂O and similar units readable when the font lacks subscripts. */
+export function numericGlyphFallback(ch: string, previous: string): string | undefined {
+  const code = ch.codePointAt(0) ?? 0;
+  return code >= 0x2080 && code <= 0x2089 ? String(code - 0x2080) : fractionFallback(ch, previous);
+}

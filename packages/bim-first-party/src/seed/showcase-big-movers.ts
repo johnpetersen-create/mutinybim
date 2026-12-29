@@ -108,7 +108,7 @@ export function showcaseBigMoversSheet(): readonly Command[] {
     { type: "create_sheet", sheetId, number: "G-454", name: "BIG THINGS THAT MOVE", discipline: "general", group: "Coordination", sortOrder: 8454, titleBlock: "ansi_b_mutinybim" },
     { type: "place_viewport", viewportId: "vp-g454-3d", sheetId, viewId: printedId, center: { x: 104, y: 80 }, scale: 320 },
     { type: "place_viewport", viewportId: "vp-g454-plan", sheetId, viewId: planId, center: { x: 266, y: 77 }, scale: 300 },
-    showcaseTable(sheetId, "note-g454-controls", 2.4, 22, 158, 165, "HOW TO WORK EACH ONE", [
+    showcaseTable(sheetId, "note-g454-controls", 2.25, 22, 158, 165, "HOW TO WORK EACH ONE", [
       "Machine | Work it with | What moves | Checked | mm | By hand",
       `${door.mark} | E at a green button or a lead leaf | Lead leaves roll 0 to 6,300 mm. The rest follow by belt, 3 : 2 : 1 | Clear way when open | ${mm(clearWayMm)} | 2 x (1,260 + 6,300 - 1,259)`,
       `${bridge.mark} | E at a lever on either bank, or at the handwheel | Leaf rises 0 to 70 degrees | Drop of each weight | ${mm(weightTravelMm)} | 10,624.4 - 3,843.3 + 47.4: straight rope, then round the sheave`,

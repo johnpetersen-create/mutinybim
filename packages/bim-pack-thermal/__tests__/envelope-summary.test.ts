@@ -405,7 +405,7 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     const svg = sceneToSvg(scene);
     expect(svg).toContain("BUILDING ENVELOPE &amp; FENESTRATION SCHEDULE");
     expect(svg).toContain("HVAC LOAD BASIS &amp; ENERGYPLUS 26.1 ASSUMPTIONS SCHEDULE");
-    expect(svg).toContain("Flat Concrete Roof Deck");
-    expect(svg).toContain("Standing-Seam Metal Shed Roof");
+    expect(svg).toContain("FLAT CONCRETE ROOF");
+    expect(svg).toContain("STANDING-SEAM METAL");
   });
 });

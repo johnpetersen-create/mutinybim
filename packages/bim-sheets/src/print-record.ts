@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { buildSheetSceneFor, canonicalJson, type ModelState, type SheetDrawOptions } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, canonicalJson, type BimElement, type ModelState, type SheetDrawOptions } from "@permitzip/bim-kernel";
 
 /**
  * What a set print looked like, sheet by sheet, so an issue can say which
@@ -34,12 +34,17 @@ export interface SetPrintRecord {
  * a change to what was checked.
  */
 export function sheetDigests(model: ModelState, sheetIds: readonly string[], opts: SheetDrawOptions): SheetDigest[] {
-  const elements = { ...model.elements };
+  // Keep the just-printed scenes available to the kernel's cache when there's
+  // no revision table to clear. If one changes, redraw the whole selection:
+  // a sheet list can read a different sheet.
+  let cleared: Record<string, BimElement> | undefined;
   for (const id of sheetIds) {
-    const sheet = elements[id];
-    if (sheet?.kind === "sheet" && sheet.props?.revisions) elements[id] = { ...sheet, props: { ...sheet.props, revisions: [] } };
+    const sheet = model.elements[id];
+    if (sheet?.kind !== "sheet" || !sheet.props?.revisions?.length) continue;
+    cleared ??= { ...model.elements };
+    cleared[id] = { ...sheet, props: { ...sheet.props, revisions: [] } };
   }
-  const steady: ModelState = { ...model, revision: 0 as ModelState["revision"], elements };
+  const steady: ModelState = { ...model, revision: 0 as ModelState["revision"], elements: cleared ?? model.elements };
   return sheetIds.map((sheetId) => {
     const sheet = model.elements[sheetId];
     const number = sheet?.kind === "sheet" ? sheet.number : sheetId;

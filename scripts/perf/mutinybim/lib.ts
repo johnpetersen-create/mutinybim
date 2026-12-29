@@ -19,7 +19,9 @@ export const BASELINE_DIR = path.join(REPO_ROOT, "scripts/perf/mutinybim/baselin
 
 // ------------------------------------------------------------------ samples
 
+/** The nearest-rank percentile. `p` is a fraction: 0.5 is the median. */
 export function percentile(values: readonly number[], p: number): number | null {
+  if (!(p >= 0 && p <= 1)) throw new Error(`percentile takes a fraction from 0 to 1, not ${p}`);
   if (values.length === 0) return null;
   const s = [...values].sort((a, b) => a - b);
   const rank = Math.min(s.length - 1, Math.max(0, Math.ceil(p * s.length) - 1));

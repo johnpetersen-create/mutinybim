@@ -6,7 +6,7 @@
  * needs is in the fan's external static pressure, and its schedule
  * prints the calculation's own numbers.
  */
-import { buildSheetSceneFor, scheduleV2Paper, sceneToSvg, sheetProof, type RunSegment } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, scheduleV2Paper, sceneToSvg, sheetProof, type RunSegment } from "@permitzip/bim-kernel";
 import { systemPressure } from "@permitzip/bim-pack-mechanical";
 import { createShowcaseDemoModel } from "../src/seed";
 import { FABRIC_DUCT_CFM, FABRIC_DUCT_NOTE, FABRIC_DUCT_PART, FABRIC_DUCT_SCHEDULE_VIEW, FABRIC_DUCT_SHEET, FABRIC_DUCT_SYSTEM, fabricDuctResult } from "../src/seed/showcase-fabric-duct";
@@ -39,7 +39,7 @@ describe("Showcase M-406 fabric duct", () => {
 
   it("draws the sheet clear of overlaps", () => {
     const svg = sceneToSvg(buildSheetSceneFor(model, FABRIC_DUCT_SHEET, { projectName: "Showcase" }));
-    for (const words of ["FABRIC DUCT SCHEDULE", `${result.inletStaticInWc.toFixed(2)} in. w.c.`, "FD-1", "SF-6"]) expect(svg).toContain(words);
+    for (const words of ["FABRIC DUCT SCHEDULE", `${result.inletStaticInWc.toFixed(2)} in. w.c.`, "FD-1", "SF-6"]) expect(svg).toContain(drawingCaps(words));
     expect(sheetProof(model, FABRIC_DUCT_SHEET, { projectName: "Showcase" }).counts.viewport_overhang).toBe(0);
   });
 

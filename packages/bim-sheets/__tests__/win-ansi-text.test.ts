@@ -40,12 +40,17 @@ async function pageStrings(bytes: Uint8Array, streams?: string[]): Promise<strin
 }
 
 describe("standard-font text in a sheet PDF", () => {
-  it("keeps the original lettering unless the project enables capitals", async () => {
-    const original = scene(["Supply air", "40 µm filter", "Trip 30 mA", "Trip 30 MA"]);
+  it("uses the scene’s lettering and preserves unit symbols in capitals", async () => {
+    const original = scene(["Supply air", "40 µm filter", "Trip 30 mA", "Trip 30 MA", "Pressure 760 mmHg or 29.92 inHg", "m/s", "Velocity (m/s)", "5 m/s", "m-101"]);
     const caps = await renderSheetPdfWith({ ...original, printCapitals: true }, META, null);
-    expect(await pageStrings(caps.bytes)).toEqual(["SUPPLY AIR", "40 µm FILTER", "TRIP 30 mA", "TRIP 30 MA"]);
+    expect(await pageStrings(caps.bytes)).toEqual(["SUPPLY AIR", "40 µm FILTER", "TRIP 30 mA", "TRIP 30 MA", "PRESSURE 760 mmHg OR 29.92 inHg", "m/s", "VELOCITY (m/s)", "5 m/s", "M-101"]);
     const normal = await renderSheetPdfWith(original, META, null);
-    expect(await pageStrings(normal.bytes)).toEqual(["Supply air", "40 µm filter", "Trip 30 mA", "Trip 30 MA"]);
+    expect(await pageStrings(normal.bytes)).toEqual(["Supply air", "40 µm filter", "Trip 30 mA", "Trip 30 MA", "Pressure 760 mmHg or 29.92 inHg", "m/s", "Velocity (m/s)", "5 m/s", "m-101"]);
+  });
+
+  it("keeps the digits in water gauge labels when Helvetica lacks the subscript", async () => {
+    const pdf = await renderSheetPdfWith({ ...scene(["pressure 25 mmH₂O"]), printCapitals: true }, META, null);
+    expect(await pageStrings(pdf.bytes)).toEqual(["PRESSURE 25 mmH2O"]);
   });
 
   it("prints each adjacent callout once and paints the shelf extensions beneath their masks (#1154)", async () => {

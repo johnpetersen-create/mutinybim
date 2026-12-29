@@ -80,12 +80,12 @@ describe("Showcase S-604: a frame drawn as parts, classed as structure", () => {
     const report = withModelStatePacks(model, () => evaluateClashReport(model, { types: ["hard"], scope: "all", idPrefix: "s604-" }));
     expect(report.findings?.map((f) => [...f.elementIds.map((id) => mark.get(id))].sort())).toEqual(expect.arrayContaining(STRUCTURAL_FRAME_PARTS_CLASHES.map((pair) => [...pair])));
     expect(report).toMatchObject({ total: STRUCTURAL_FRAME_PARTS_CLASHES.length, by_rule: { "clash-hard": STRUCTURAL_FRAME_PARTS_CLASHES.length } });
-    expect(svg.replaceAll("&quot;", '"')).toContain('idPrefix: "s604-"');
+    expect(svg.replaceAll("&quot;", '"')).toContain('IDPREFIX: "S604-"');
   });
 
   it("prints the section, the plan and the result on S-604", () => {
     expect(svg).toContain("A FRAME DRAWN AS PARTS IS STRUCTURE");
-    expect(svg).toContain("struct.framing_part");
+    expect(svg).toContain("STRUCT.FRAMING_PART");
     expect(svg).toContain("THROUGH BRACE ROD BR-1: HARD CLASH");
     expect(svg).toContain("LEFT UNCLASSED IN W-1");
     const proof = sheetProof(model, STRUCTURAL_FRAME_PARTS_SHEET, { projectName: "Showcase" });

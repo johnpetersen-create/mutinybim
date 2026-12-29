@@ -50,7 +50,7 @@
  *
  * Pure: it builds scenes and reads the model, and changes nothing.
  */
-import { withDrawingCapitals } from "../annotation/drawing-caps";
+import { drawingCaps, withDrawingCapitals } from "../annotation/drawing-caps";
 import { organizationOf } from "../organization/model";
 import { drawTag, tagHasLeader } from "../annotation/annotations";
 import { sheetDrawingBounds, sidePast, type SheetSide } from "../layout/sheet-layout";
@@ -72,7 +72,7 @@ import { spacesOnLevel } from "../spaces/space-index";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
 import { clipSegmentToPolygon, pointInPolygon } from "./polygon-clip";
 import { OutlineGrid } from "../outline-grid";
-import { modelFills, proofViewports, ProofViewports, viewportTextAt, withoutHiddenLines, type ProofViewport } from "./proof-viewports";
+import { modelFills, proofViewports, ProofViewports, tableCellLinesAt, viewportTextAt, withoutHiddenLines, type ProofViewport } from "./proof-viewports";
 import { sheetPaintOrder, type Primitive, type SheetScene } from "./sheet";
 import { estimatedTextBox } from "./printed-text";
 import { draftingItemShown } from "../view-categories";
@@ -165,6 +165,7 @@ interface PrintedText {
   readonly viewId: string | null;
   /** Viewport index on the sheet; -1 for sheet-level text. */
   readonly vp: number;
+  readonly cellLines?: readonly string[];
   /** A schedule cell's row: the elements it lists. */
   readonly rowIds?: readonly string[];
 }
@@ -485,7 +486,7 @@ function proofInScope(model: ModelState, sheetId: string, opts: SheetProofOption
       }
     }
     if (viewTextKeys.has(key(p.text, p.at))) continue;
-    allTexts.push(printed(p, null, "view", null, -1));
+    allTexts.push({ ...printed(p, null, "view", null, -1), cellLines: tableCellLinesAt.get(p.at) });
   }
   const viewNotes = new Map<string | null, PrintedText>();
   for (const l of labels) if (l.ownerKind === "note") viewNotes.set(l.owner, l);
@@ -668,7 +669,7 @@ function attribute(
         if (!elementLook(model, view, space).visible) continue;
         const mid = spaceLabelAnchorInView(model, view, space);
         if (!mid) continue;
-        const lines = spaceLabelLines(model, space, mid, frame.scale, frame.rotationDeg).map((l) => ({ up: l.text.trim().toUpperCase(), at: toPaper(l.at) }));
+        const lines = spaceLabelLines(model, space, mid, frame.scale, frame.rotationDeg).map((l) => ({ up: drawingCaps(l.text.trim()), at: toPaper(l.at) }));
         if (lines.length > 0) spaceAt.push({ id: space.id, lines });
       }
     }
@@ -680,7 +681,7 @@ function attribute(
     const hits = byKey.get(key(t.text, t.at));
     const hit = hits && hits.length > 1 ? hits.shift() : hits?.[0];
     if (hit) return hit;
-    const up = t.text.trim().toUpperCase();
+    const up = drawingCaps(t.text.trim());
     const space = spaceAt.find((s) => s.lines.some((l) => l.up === up && Math.hypot(l.at.x - t.at.x, l.at.y - t.at.y) < 0.05));
     if (space) return { owner: space.id, kind: "space_label" as const };
     const c = centerOf(estimatedTextBox(t));
@@ -893,7 +894,9 @@ function leakSource(t: PrintedText, authored: ReadonlySet<string>): UnitLeakSour
   if (t.ownerKind === "element_tag" && authored.has(`${t.owner}|${t.text}`)) return "typed";
   if (t.ownerKind === "dimension" || t.ownerKind === "part_mark" || t.ownerKind === "tag" || t.ownerKind === "element_tag" || t.ownerKind === "grid") return "generated";
   if (/^\s*SCALE:/i.test(t.text)) return "generated";
-  const rest = t.text.replace(/\d[\d\s'′"″/.,+×x-]*(?:ft²|ft2|sq\.?\s*ft|SF|LF|FT|ft|feet|in\.?|inch(?:es)?)?/gi, " ").replace(/[^A-Za-z]/g, "");
+  // A wrap can put the last measurement in a sentence on its own line.
+  // Classify the whole cell, while still reporting each leak at its printed position.
+  const rest = (t.cellLines?.join(" ") ?? t.text).replace(/\d[\d\s'′"″/.,+×x-]*(?:ft²|ft2|sq\.?\s*ft|SF|LF|FT|ft|feet|in\.?|inch(?:es)?)?/gi, " ").replace(/[^A-Za-z]/g, "");
   return rest.length <= 8 ? "generated" : "typed";
 }
 
@@ -1024,17 +1027,17 @@ export function scheduleTextProof(model: ModelState, view: ViewElement, frame: V
     owners[i] = ev.elementIds[r] ?? [];
     const words = printed.get(`${r}:${c}`) ?? new Set<string>();
     printed.set(`${r}:${c}`, words);
-    for (const w of t.text.toUpperCase().split(/\s+/)) if (w) words.add(w);
+    for (const w of t.text.split(/\s+/)) if (w) words.add(drawingCaps(w));
   });
   const at = round({ x: x0, y: y0 });
   ev.rows.forEach((row, r) => {
     // A group row prints as written, in one line across; every other cell prints what the schedule's own formatter makes of it (a link prints its label).
     const group = ev.rowStyles?.[r] === "group";
     row.forEach((cell, c) => {
-      const shown = (group ? cell : formatScheduleCell(cell, { columnKey: ev.columnKeys?.[c], heading: ev.headings[c] }).text).trim().toUpperCase();
+      const shown = (group ? cell : formatScheduleCell(cell, { columnKey: ev.columnKeys?.[c], heading: ev.headings[c] }).text).trim();
       if (!shown) return;
       const words = printed.get(`${r}:${group ? 0 : c}`);
-      const missing = shown.split(/\s+/).filter((w) => w && !words?.has(w));
+      const missing = shown.split(/\s+/).map(drawingCaps).filter((w) => w && !words?.has(w));
       if (missing.length === 0) return;
       const ids = (ev.elementIds[r] ?? []).slice(0, 3);
       const there = words && words.size > 0 ? `prints "${[...words].join(" ")}" there` : "prints nothing there";

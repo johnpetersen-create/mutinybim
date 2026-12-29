@@ -7,7 +7,7 @@
  * model for a script to check; none is placed, so the campus's loads are not
  * changed.
  */
-import { buildSheetSceneFor, elementsOfKind, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
+import { drawingCaps, buildSheetSceneFor, elementsOfKind, sceneToSvg, sheetProof } from "@permitzip/bim-kernel";
 import { energyCodeStatus } from "@permitzip/bim-pack-mechanical";
 import { readEnergyCodeUnitData } from "@permitzip/bim-pack-thermal";
 import { createShowcaseDemoModel } from "../src/seed";
@@ -63,7 +63,7 @@ describe("Showcase M-313 HVAC energy code check", () => {
     expect(rows.map((r) => r.status)).toEqual(["Provided", "NOT CONFIRMED"]);
     expect(rows[0]?.why).toMatch(/dry bulb 65 °F \(economizer_high_limit_f\).*enthalpy 28 Btu\/lb \(its sequence of operation\)/);
     expect(rows[1]?.why).toMatch(/28 Btu\/lb.*26 Btu\/lb.*Make them agree/);
-    expect(sheet).toContain("RTU-81, as modeled");
+    expect(sheet).toContain(drawingCaps("RTU-81, as modeled"));
   });
 
   it("fits the sheet", () => {

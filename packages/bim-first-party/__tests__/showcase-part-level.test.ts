@@ -90,11 +90,11 @@ describe("Showcase M-215: move roof equipment to a lowered roof (set_part_level)
     expect(sheet).toContain("MOVE EQUIPMENT TO ANOTHER LEVEL");
     expect(sheet).toContain("ROOF EQUIPMENT BY LEVEL");
     for (const mark of ["A-EF-1", "A-HP-1", "B-EF-1", "B-HP-1", "B-EF-2"]) expect(sheet).toContain(mark);
-    expect(sheet).toContain("Level 2");
+    expect(sheet).toContain("LEVEL 2");
     // The demo's grilles and equipment stay out of the building schedules and schematics.
     const plan = print("sheet-m101");
     expect(plan).toContain(">EF-1<");
-    expect(plan).not.toContain("M-215 demo");
+    expect(plan).not.toContain("M-215 DEMO");
     const schematic = print("sheet-m202");
     for (const wing of ["A", "B"]) {
       for (const unit of ["EF-1", "EF-2", "HP-1", "AH-1", "EG-1"]) {

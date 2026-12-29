@@ -71,6 +71,7 @@ import {
   type HollowPrism,
   type JoinedPrisms,
   type ModelState,
+  type UnitSystem,
   type PartInstance,
   type PartTypeElement,
   type ResolvedPrimitive,
@@ -1481,7 +1482,7 @@ function addOnKindShape(elements: Elements, el: BimElement, levelElevationByName
 }
 
 /** What people call an element, short. */
-export function elementName(elements: Elements, el: BimElement): string {
+export function elementName(elements: Elements, el: BimElement, units?: UnitSystem): string {
   const marked = storedMark(el);
   if (marked) return marked.mark || marked.typeName;
   switch (el.kind) {
@@ -1491,7 +1492,7 @@ export function elementName(elements: Elements, el: BimElement): string {
     case "run_fitting": {
       const system = elements[el.systemId];
       const sys = system?.kind === "mep_system" ? `${system.name} ` : "";
-      return `${sys}${runLabel(elements, el)}`.trim();
+      return `${sys}${runLabel(elements, el, units)}`.trim();
     }
     case "wall":
       return `wall ${el.wallType}`.trim();

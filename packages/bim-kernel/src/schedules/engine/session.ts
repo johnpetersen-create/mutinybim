@@ -1,3 +1,4 @@
+import { drawingCaps } from "../../annotation/drawing-caps";
 import { phaseMembership, type SchedulePhase } from "../phase";
 import { unitSystemOf } from "../../display-units";
 import {
@@ -541,7 +542,7 @@ class Planner {
         ...(t.lockedReason === undefined ? {} : { lockedReason: t.lockedReason }),
       });
     }
-    const out: RowSetColumn = { ...base, heading: this.display(col, undefined, col.heading ?? rel.label.toUpperCase()).heading, kind: "expand", valueType: "text", writer: null, lockedReason: `The elements it ${rel.label.toLowerCase()}`, source: { kind: "relationship", label: rel.label, target: rel.id }, childColumns, expandLabel: rel.label };
+    const out: RowSetColumn = { ...base, heading: this.display(col, undefined, col.heading ?? drawingCaps(rel.label)).heading, kind: "expand", valueType: "text", writer: null, lockedReason: `The elements it ${rel.label.toLowerCase()}`, source: { kind: "relationship", label: rel.label, target: rel.id }, childColumns, expandLabel: rel.label };
     return { def: col, out, storage: "text", expand: { relationship: rel, paths: col.columns, columns: childColumns }, highlights: [], totalRule: null };
   }
 }

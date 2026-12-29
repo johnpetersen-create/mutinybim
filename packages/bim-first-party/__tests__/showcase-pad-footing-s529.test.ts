@@ -79,8 +79,8 @@ it("stores a current record that used the HSS plate method", () => {
 it("prints S-529 with the HSS wording and no sheet findings beyond the W sheet's", () => {
   const page = sceneToSvg(buildSheetSceneFor(model, PAD_HSS_SHEET, { projectName: "Showcase" }));
   expect(page).toContain("PAD FOOTING F529");
-  expect(page).toContain("Rods clear the column walls");
-  expect(page).toContain("lambda.n' not used for a tube");
+  expect(page).toContain("RODS CLEAR THE COLUMN WALLS");
+  expect(page.replace(/<[^>]+>/g, " ").replace(/\u00a0/g, " ").replace(/\s+/g, " ")).toMatch(/LAMBDA\.N.{1,8} NOT USED FOR A TUBE/);
   expect(page).toContain("HSS8X8X1/2");
   const findings = sheetProof(model, PAD_HSS_SHEET, { projectName: "Showcase" }).findings.filter((f) => f.kind === "unit_leak" && f.source === "generated");
   expect(findings).toEqual([]);

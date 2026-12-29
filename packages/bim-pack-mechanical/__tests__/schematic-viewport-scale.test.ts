@@ -175,7 +175,7 @@ describe("hvac_system_schematic port tags", () => {
     expect(labels.filter((s) => s === "Return grille")).toHaveLength(4);
     expect(labels.filter((s) => s === "Supply diffuser")).toHaveLength(9);
     expect(labels).toEqual(expect.arrayContaining(["FD-1", "DDC-1", "ZTS-1", "OA-CFM", "SF-P"]));
-    expect(vp.size).toEqual({ x: 496.9, y: 494.972 });
+    expect(vp.size).toEqual({ x: 502.38, y: 499.158 });
     expect(vp.size).toEqual(frameForViewport(showcase, vp, view(showcase, vp.viewId)).size);
   });
 });

@@ -28,6 +28,8 @@
  * And once for the solids of eight models only: solids and their pieces now say what their surface is, for shaded
  * drawings (`ElementSolid.surface` and `Piece.surface`, `printed-surface-colors.test.ts`). Without that field the
  * solids of every model hash as before.
+ * And once for the `fullbim-xs` auto-tags only: tags are spaced for the capitals they print in (`drawing-capitals.test.ts`),
+ * so some sit elsewhere. No other output of any model changed.
  *
  * Fails on round 11's code: nothing (it is the equivalence the move keeps);
  * it fails on any step of the move that changes a drawing, a tag or a pick.

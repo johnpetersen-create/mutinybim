@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  drawingCaps,
   analysisResultOf, analysisResultStatus, analysisResultWords, orderedPartSections, partLabelOf,
   type AnalysisResultElement, type AnalysisValue, type BimElement, type ElementId, type PartInstance, type PartTypeDefinition,
 } from "@permitzip/bim-kernel";
@@ -176,7 +177,7 @@ export function drawEnergy(p: Drawing, report: UnitEnergyReport): void {
     p.line(0, y, LEFT, y, "medium");
     row(UNIT_ENERGY_HEADER, true);
     for (const group of report.groups) {
-      p.text(2.5, y + pitch / 2, group.title.toUpperCase(), size, "left", LEFT - 150, true);
+      p.text(2.5, y + pitch / 2, drawingCaps(group.title), size, "left", LEFT - 150, true);
       p.text(LEFT - 2.5, y + pitch / 2, `SOURCE: ${group.source}`, size, "right", 140);
       y += pitch;
       p.line(0, y, LEFT, y);

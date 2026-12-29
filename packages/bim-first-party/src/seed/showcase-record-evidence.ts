@@ -83,6 +83,6 @@ export function showcaseRecordEvidenceSheet(model: ModelState): Command[] {
         { runs: [{ text: "Run the record-evidence example to list these four citations for a sample decision. It opens no files." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g019-record-evidence", sheetId: RECORD_EVIDENCE_SHEET, viewId: TABLE, center: { x: 160, y: 130 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g019-record-evidence", sheetId: RECORD_EVIDENCE_SHEET, viewId: TABLE, center: { x: 177, y: 130 }, title: "none" },
   ];
 }

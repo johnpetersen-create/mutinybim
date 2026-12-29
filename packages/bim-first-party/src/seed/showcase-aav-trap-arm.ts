@@ -200,7 +200,7 @@ export function showcaseAavTrapArmSheet(model: ModelState, otherVentSystems: rea
       type: "create_text_note",
       itemId: "note-p001-aav",
       ownerId: "sheet-p001",
-      at: { x: 45, y: 140 },
+      at: { x: 45, y: 138 },
       width: 340,
       paragraphs: [
         { runs: [{ text: "SHOWCASE: AIR ADMITTANCE VALVE ON A TRAP ARM (VIEWS AT RIGHT)", bold: true }] },

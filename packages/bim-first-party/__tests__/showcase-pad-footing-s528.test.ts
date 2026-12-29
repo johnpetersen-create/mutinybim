@@ -43,9 +43,9 @@ it("prints the calc sheet from the record with its numbers, and the sheet is cle
   expect(spec.title).not.toContain("STALE");
   const page = sceneToSvg(buildSheetSceneFor(model, PAD_DESIGN_SHEET, { projectName: "Showcase" }));
   expect(page).toContain("PAD FOOTING F528");
-  expect(page).toContain("Two-way (punching) shear");
-  expect(page).toMatch(/Vu [0-9.]+ kip vs phi Vc [0-9.]+ kip/);
-  expect(page).toMatch(/kip/);
+  expect(page).toContain("TWO-WAY (PUNCHING) SHEAR");
+  expect(page).toMatch(/Vu [0-9.]+ kip vs phi Vc [0-9.]+ kip/i);
+  expect(page).toMatch(/kip/i);
   expect(sheetProof(model, PAD_DESIGN_SHEET, { labelsOnly: true }).findings.filter((f) => f.kind === "collision")).toEqual([]);
 });
 
@@ -85,11 +85,11 @@ describe("check wording follows the model's unit system", () => {
     const spec = padAssemblySheetSpec(metric, { subjectId: PAD_DESIGN_FOOTING, options: {} });
     if ("refused" in spec) throw new Error(spec.refused);
     const page = sceneToSvg(buildSheetSceneFor(metric, PAD_DESIGN_SHEET, { projectName: "Showcase" }));
-    expect(page).toMatch(/Vu [0-9.,  ]+ kN vs phi Vc [0-9.,  ]+ kN/);
+    expect(page).toMatch(/Vu [0-9.,  ]+ kN vs phi Vc [0-9.,  ]+ kN/i);
     const leaks = sheetProof(metric, PAD_DESIGN_SHEET, { projectName: "Showcase" }).findings.filter((f) => f.kind === "unit_leak" && f.source === "generated");
     expect(leaks.map((f) => f.message)).toEqual([]);
     const imperialPage = sceneToSvg(buildSheetSceneFor(model, PAD_DESIGN_SHEET, { projectName: "Showcase" }));
-    expect(imperialPage).toContain("vs 0.875 in.");
+    expect(imperialPage).toContain("VS 0.875 in.");
   });
 });
 

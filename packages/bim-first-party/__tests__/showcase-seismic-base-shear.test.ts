@@ -20,8 +20,9 @@ describe("S-701 seismic base shear", () => {
   it("is one sheet with the note and the live block, labelled synthetic", () => {
     expect(model.elements[SEISMIC_SHEET]).toMatchObject({ kind: "sheet", number: "S-701", title: "SEISMIC BASE SHEAR (ASCE 7-22 ELF)" });
     expect(Object.values(model.elements).filter((e) => e.kind === "sheet" && Reflect.get(e, "number") === "S-701")).toHaveLength(1);
-    const svg = print(model);
-    for (const words of ["SHOWCASE: SEISMIC BASE SHEAR", "SYNTHETIC CASE", "no building drawn in this model", "seismic-base-shear example"]) expect(svg).toContain(words);
+    // Read the whole note across the line breaks introduced by wider capitals.
+    const text = print(model).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    for (const words of ["SHOWCASE: SEISMIC BASE SHEAR", "SYNTHETIC CASE", "no building drawn in this model", "seismic-base-shear example"]) expect(text).toContain(words.toUpperCase());
   });
 
   it("prints the same base shear as ctx.calc on the block's inputs, with the limit that sets Cs and each source", () => {

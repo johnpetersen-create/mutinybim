@@ -22,7 +22,7 @@ describe("Showcase A-1160 sun hours", () => {
 
   it.each(["imperial", "metric"] as const)("prints in %s with nothing overlapping", (units) => {
     const switched = showcaseInUnits(model, units);
-    expect(sceneToSvg(buildSheetSceneFor(switched, SHEET, { projectName: "Showcase" }))).toContain("B, in the room");
+    expect(sceneToSvg(buildSheetSceneFor(switched, SHEET, { projectName: "Showcase" }))).toContain("B, IN THE ROOM");
     expect(sheetProof(switched, SHEET).findings).toEqual([]);
   });
 });

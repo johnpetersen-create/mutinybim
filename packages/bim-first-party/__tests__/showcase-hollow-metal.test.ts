@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { drawingCaps } from "@permitzip/bim-kernel";
 // Showcase sheet G-460: one hollow metal opening, from its inputs to a shop drawing. Each number here is worked by hand from the sizes.
 import { MeshCache } from "@permitzip/bim-geometry";
 import {
@@ -60,7 +61,7 @@ afterAll(() => setPartMeshProvider(null));
 it("prints the blank's width, the throat, both measurements of the top hinge, and what is wrong with the frame that is too shallow", () => {
   const svg = printed(asDrawn());
   // 267.2 of flat steel and eight bends of 3.569; 124 of wall and 2 each side; 2147 and 2144 less 1900; 130 and 4, less 150 and 26.
-  for (const text of ["295.75", "THROAT 128", "247", "244", "10 mm deeper", "SOFFIT 69", "850.5", "56.97", "42.37", "111.91"]) expect(svg).toContain(text);
+  for (const text of ["295.75", "THROAT 128", "247", "244", "10 mm deeper", "SOFFIT 69", "850.5", "56.97", "42.37", "111.91"]) expect(svg).toContain(drawingCaps(text));
 });
 
 it.each(cases)("%s: measures every dimension, in millimeters on a sheet in feet and inches", (name) => {
@@ -157,7 +158,7 @@ it("places every piece on the cut list, as many as it says", () => {
   for (const { mark } of parts) counts[mark ?? "none"] = (counts[mark ?? "none"] ?? 0) + 1;
   expect(counts).toEqual({ "HM-1-HJ": 1, "HM-1-SJ": 1, "HM-1-HD": 1, "HM-1-P1": 3, "HM-1-P2": 1, "HM-1-P3": 1, "HM-1-S1": 6, "HM-1-S2": 2, "HM-1-A1": 8, "HM-1-A2": 2 });
   const svg = printed(asDrawn());
-  for (const text of ["CUT LIST, ONE HM-1 FRAME", "Hinge plate", "Stud clip", "206.6", "Hinge plate shim", "164, 336, 989, 1161, 1814, 1986", "351.5 from hinge-side end"]) expect(svg).toContain(text);
+  for (const text of ["CUT LIST, ONE HM-1 FRAME", "Hinge plate", "Stud clip", "206.6", "Hinge plate shim", "164, 336, 989, 1161, 1814, 1986", "351.5 from hinge-side end"]) expect(svg).toContain(drawingCaps(text));
 });
 
 it("lists only its own frame's pieces once another frame's are placed beside them", () => {
