@@ -36,6 +36,12 @@ export interface Tap {
   readonly at: P3;
 }
 
+function distToPipe(p: P3, pipe: SegInfo): number {
+  const { a, b, len } = pipe;
+  const t = len < 1e-6 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y) + (p.z - a.z) * (b.z - a.z)) / (len * len)));
+  return dist(p, lerp(a, b, t));
+}
+
 /** One spatial index per immutable model, shared by the layout, circuit and stack checks. */
 class VentPipeIndex {
   readonly segs = new Map<string, SegInfo>();
@@ -61,6 +67,34 @@ class VentPipeIndex {
 
   worldZ(levelId: string, z: number): number {
     return levelElevationOf(this.els, levelId) + z;
+  }
+
+  private ventGrid: Map<string, SegInfo[]> | null = null;
+
+  /** The vent pipes a point stands on: an end drawn to another vent pipe with no link between them. The cells are filled on first use. */
+  ventPipesAt(p: P3): readonly SegInfo[] {
+    const cell = (x: number, y: number) => `${Math.floor(x / GRID_MM)}:${Math.floor(y / GRID_MM)}`;
+    if (!this.ventGrid) {
+      this.ventGrid = new Map();
+      for (const info of this.segs.values()) {
+        if (info.kind !== "vent") continue;
+        const steps = Math.max(1, Math.ceil(info.len / GRID_MM));
+        for (const key of new Set(Array.from({ length: steps + 1 }, (_, i) => lerp(info.a, info.b, i / steps)).map((q) => cell(q.x, q.y)))) {
+          const list = this.ventGrid.get(key);
+          if (list) list.push(info);
+          else this.ventGrid.set(key, [info]);
+        }
+      }
+    }
+    const found = new Set<SegInfo>();
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (const info of this.ventGrid.get(cell(p.x + dx * GRID_MM, p.y + dy * GRID_MM)) ?? []) {
+          if (distToPipe(p, info) <= TAP_TOL_MM + (info.nominalIn * MM_PER_IN) / 2) found.add(info);
+        }
+      }
+    }
+    return [...found];
   }
 
   private indexSegments(): void {

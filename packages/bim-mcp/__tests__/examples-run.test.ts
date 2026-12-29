@@ -5026,6 +5026,11 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     const low = await runExample((KIT_EXAMPLE_SOURCES["plumbing-venting-check"] ?? "").replace("default: ft(12)", "default: ft(9)"), { repoRoot: REPO_ROOT, modelId: "plumbing-venting-check-low" });
     expect(value(low).byRule).toEqual({ "vent-roof-review": 1 });
     expect(value(low).messages?.join(" | ")).toMatch(/ends open .* below the top of the roof modeled over it/);
+
+    // With a cap on that vent no air reaches the lavatory, or the water closet and floor drain its drain wet vents: one error for the three.
+    const capped = await runExample((KIT_EXAMPLE_SOURCES["plumbing-venting-check"] ?? "").replace("(the check then reports it)\", default: false", "(the check then reports it)\", default: true"), { repoRoot: REPO_ROOT, modelId: "plumbing-venting-check-capped" });
+    expect(value(capped).byRule).toEqual({ "unvented-fixture-trap": 1 });
+    expect(value(capped).messages?.join(" | ")).toMatch(/^The vent serving VC-FD1, VC-L1, VC-WC1 is capped at every end/);
   }, 120_000);
 
   it("door-clearance-mep: a drain stack in front of an exterior door is an error; a pipe above the head and a sink beside it are clear", async () => {

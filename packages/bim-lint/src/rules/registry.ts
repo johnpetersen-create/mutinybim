@@ -73,6 +73,11 @@ export interface RuleContext {
   surfacesNear(box: Aabb): Surface[];
   /** Run elements (segments, fittings) of a system, and the parts they connect. */
   systemMembers(systemId: string): readonly string[];
+  /**
+   * True when this run calls that system rule on that system: the rule is on and asked for, and the system is in
+   * scope. A rule that leaves a finding to another rule asks first, so neither stays silent when only one runs.
+   */
+  runsOnSystem(ruleId: string, systemId: string): boolean;
   /** Clash measurements already made for this pair (to this far distance), kept until either element changes. */
   measured(a: string, b: string, far: number): PairMeasure | undefined;
   remember(a: string, b: string, far: number, m: PairMeasure): void;

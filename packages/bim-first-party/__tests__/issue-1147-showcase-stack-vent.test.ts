@@ -19,12 +19,12 @@ describe("#1147 Showcase: no stack-vent-check findings", () => {
     }
   });
 
-  it("the issue ruleset gives no stack-vent-check or unvented-fixture-trap findings", () => {
+  it("the issue ruleset gives no stack-vent-check finding, and only the capped vent P-119 draws on purpose under unvented-fixture-trap", () => {
     const eng = new LintEngine(activeLintRules());
     eng.build(model, []);
     const findings = eng.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" } });
     expect(activeLintRules().some((r) => r.id === "stack-vent-check")).toBe(true);
-    expect(findings.filter((f) => f.rule === "stack-vent-check" || f.rule === "unvented-fixture-trap")).toEqual([]);
+    expect(findings.filter((f) => f.rule === "stack-vent-check" || f.rule === "unvented-fixture-trap").map((f) => [f.rule, f.subject, f.elementIds[0]])).toEqual([["unvented-fixture-trap", "fixture_vent_capped", "p119-lav-f"]]);
     expect(checkStackVenting(model)).toEqual([]);
   });
 });
