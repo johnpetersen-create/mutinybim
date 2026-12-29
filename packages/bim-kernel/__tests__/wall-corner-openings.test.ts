@@ -7,6 +7,7 @@
  * here from the two walls alone.
  */
 import { hostSolidBlocks, type BimElement, type HostBlock, type ModelState, type Vec2, type Wall, type WallRecess } from "../src";
+import { lineJoinPlanGraphics } from "../src/joins/plan";
 import { tiltedZ } from "../src/geometry";
 import { wallBodyProfile } from "../src/placement/wall-span";
 import { twoLevels } from "./a13a-fixtures";
@@ -197,6 +198,33 @@ describe("an opening beside a joined corner", () => {
         });
         expect(new Set(turns)).toEqual(new Set([-1]));
       }
+    }
+  });
+
+  it.each([true, false])("clips the plan fill, opening jamb and ceiling header to the mitre (door: %s)", (door) => {
+    for (const angle of [90, -90]) for (const reversed of [true, false]) {
+      const { model, wall } = build({ angle, reversed, door, gap: 0 });
+      const local = (p: Vec2) => {
+        const delta = add(p, JOINT, -1);
+        return [Math.round(cross(delta, leftOf(OUT))) + 0, Math.round(cross(OUT, delta) * Math.sign(angle)) + 0] as const;
+      };
+      const graphics = lineJoinPlanGraphics(wall, {
+        elements: model.elements, levelId: "L1", drawing: "view", detail: "medium", scale: 50, lookingUp: true,
+      } as Parameters<typeof lineJoinPlanGraphics>[1]) ?? [];
+      const fills = graphics.flatMap((g) => g.form === "polyline" ? [g.points.map((p) => {
+        const [x, y] = local(p);
+        return { x, y };
+      })] : []);
+      const at = (x: number, y: number) => fills.some((ring) => inside(ring, { x, y }));
+      expect(at(-20, -100)).toBe(true);
+      expect(at(-20, 100)).toBe(false);
+      expect(at(20, -100)).toBe(false);
+      expect(at(20, 100)).toBe(false);
+      const lines = graphics.flatMap((g) => g.form === "line" ? [{ pen: g.pen, a: local(g.a), b: local(g.b) }] : []);
+      const jambs = lines.filter(({ pen, a, b }) => pen === "cut" && a[0] === 0 && b[0] === 0);
+      expect(jambs.map(({ a, b }) => [a[1], b[1]].sort((x, y) => x - y))).toEqual([[-150, 0]]);
+      const headers = lines.filter(({ pen }) => pen === "thin").map(({ a, b }) => [a[1], Math.min(a[0], b[0]), Math.max(a[0], b[0])]);
+      expect(headers).toEqual(expect.arrayContaining([[-150, 0, WIDTH], [150, 150, WIDTH]]));
     }
   });
 });

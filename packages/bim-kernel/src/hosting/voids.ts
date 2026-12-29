@@ -1,6 +1,6 @@
 import { pointInPolygon, signedPolygonArea } from "../drawing/polygon-clip";
 import { planRings, type PlanRings } from "../placement/plan-rings";
-import { areaConvexPieces } from "../placement/area-pieces";
+import { areaConvexPieces, clipConvexHalfPlane } from "../placement/area-pieces";
 import { joinPlanPieces } from "../placement/join-pieces";
 import { joinsChangeNothing, lineJoinsOf, type LineJoins } from "../joins/solve";
 import type { PhaseStanding } from "../organization/standing";
@@ -154,14 +154,10 @@ function outlineBetween(j: LineJoins, s0: number, s1: number): Vec2[] | null {
   const half = j.widthMm / 2;
   // x along the line, y to its left.
   let ring: Vec2[] = [{ x: j.faces.startLeft, y: half }, { x: j.faces.endLeft, y: half }, { x: j.faces.endRight, y: -half }, { x: j.faces.startRight, y: -half }];
-  for (const [at, keep] of [[s0, 1], [s1, -1]] as const) {
-    if (!Number.isFinite(at)) continue;
-    ring = ring.flatMap((p, i) => {
-      const q = ring[(i + 1) % ring.length] as Vec2;
-      const [a, b] = [(p.x - at) * keep, (q.x - at) * keep];
-      return [...(a >= 0 ? [p] : []), ...(a * b < 0 ? [{ x: at, y: p.y + ((q.y - p.y) * a) / (a - b) }] : [])];
-    });
-  }
+  // Adjacent blocks must share the exact station, even when their edges run in opposite directions.
+  const at = (x: number) => (p: Vec2, q: Vec2, t: number): Vec2 => ({ x, y: p.y + (q.y - p.y) * t });
+  if (s0 > Math.min(j.faces.startLeft, j.faces.startRight)) ring = clipConvexHalfPlane(ring, (p) => p.x - s0, at(s0));
+  if (s1 < Math.max(j.faces.endLeft, j.faces.endRight)) ring = clipConvexHalfPlane(ring, (p) => s1 - p.x, at(s1));
   ring = ring.filter((p, i) => { const q = ring[(i + 1) % ring.length] as Vec2; return Math.hypot(p.x - q.x, p.y - q.y) > 1e-6; });
   if (ring.length < 3) return null;
   return ring.map((p) => ({ x: j.start.x + j.u.x * p.x + j.n.x * p.y, y: j.start.y + j.u.y * p.x + j.n.y * p.y }));
