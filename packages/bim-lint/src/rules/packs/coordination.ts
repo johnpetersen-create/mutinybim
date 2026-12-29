@@ -660,7 +660,7 @@ function threadsShell(model: ModelState, run: BimElement | undefined, pieces: re
 }
 
 /** A member brought in from IFC: the only part that is architecture and no slab. */
-function isMemberPart(ctx: RuleContext, el: BimElement | undefined, body: BodyRecord | null): boolean {
+function isMemberPart(ctx: RuleContext, el: BimElement | undefined, body: BodyRecord | undefined): boolean {
   return body?.kind === "architecture" && el?.kind === "part" && !partIsSlab(ctx.model.elements, el);
 }
 
