@@ -42,7 +42,6 @@ async function linked(text: string): Promise<LinkedSurfaceSource> {
   return { modelId: "services", label: "services.ifc", elements: index.elements };
 }
 
-const facts = (source: LinkedSurfaceSource) => Object.fromEntries(source.elements.map((el) => [el.name, { typeClass: el.typeClass, predefinedType: el.predefinedType, systems: el.systems }]));
 const byName = <T extends { readonly name?: string }>(rows: readonly T[]) => [...rows].sort((a, b) => (a.name ?? "").localeCompare(b.name ?? ""));
 
 /** Reads a source as a script does, through the slice's own check of it. */
