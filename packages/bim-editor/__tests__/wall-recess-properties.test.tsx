@@ -211,6 +211,9 @@ describe('while the form is open', () => {
     const p = typed(open([CABINET, SHELVES]))
     p.elsewhere({ type: 'set_element_thickness', elementIds: ['w'], thicknessMm: 250 })
     p.elsewhere({ type: 'set_wall_cut', wallId: 'w', cutId: 'shelves', cut: null })
+    // The same recess read again from the server is a new object with the same values.
+    p.store('w', structuredClone(p.stored()))
+    p.draw()
     expect(box('Depth')).toHaveValue('4"')
     fireEvent.click(button('Apply'))
     expect(p.stored()).toEqual([{ ...CABINET, depthMm: 4 * IN }])
