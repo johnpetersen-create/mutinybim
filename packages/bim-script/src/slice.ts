@@ -26,7 +26,9 @@ import {
   hasKeptSets,
   hostedOpenings,
   sharedKeptSetIds,
+  floorPlanRemoved,
   isLiveElement,
+  modelLevels,
   parseContentDigest,
   LINT_SETTINGS_FIRM_ID,
   LINT_SETTINGS_PROJECT_ID,
@@ -197,6 +199,8 @@ export interface ModelSlice {
   readonly calcs?: readonly string[];
   /** Every element and connection of this snapshot was sent. Older slices omit this proof. */
   readonly complete?: true;
+  /** Levels whose floor plan (`documents.floorPlans`, or the import's) someone deleted. Deleted records don't travel, so a whole read names them. */
+  readonly removedFloorPlans?: readonly string[];
   /** The host exporter's project for generated product identities. Absent for a standalone run. */
   readonly exportProjectId?: string;
   /** The runner cannot fit the model's complete solid geometry in its input. */
@@ -567,6 +571,7 @@ export const modelSliceSchema = z.object({
     .optional(),
   calcs: z.array(z.string().min(1).max(120)).max(50).optional(),
   complete: z.literal(true).optional(),
+  removedFloorPlans: z.array(z.string().min(1).max(200)).optional(),
   exportProjectId: z.string().min(1).optional(),
   exportMeshLimit: z.literal(true).optional(),
   exportUnavailableSurfaces: z.array(z.string().refine((digest) => !!parseContentDigest(digest))).optional(),
@@ -1136,6 +1141,7 @@ function sliceNow(
     }
   }
   const connections = whole ? [...model.connections] : model.connections.filter((c) => elements[c.a.elementId] !== undefined && elements[c.b.elementId] !== undefined);
+  const removedFloorPlans = whole ? modelLevels(model).filter((level) => floorPlanRemoved(model, level)).map((level) => level.id) : [];
   const partLibrary: Record<string, PartTypeDefinition> = {};
   for (const [typeId, definition] of Object.entries(library)) {
     if (model.elements[typeId] || !reads.partTypes?.some((p) => globMatch(p, typeId))) continue;
@@ -1170,6 +1176,7 @@ function sliceNow(
     ...(Object.keys(partLibrary).length > 0 ? { partLibrary } : {}),
     ...(calcs.length > 0 ? { calcs: calcs.map((c) => c.id) } : {}),
     ...(Object.keys(elements).length === modelElementCount && connections.length === model.connections.length ? { complete: true } : {}),
+    ...(removedFloorPlans.length > 0 ? { removedFloorPlans } : {}),
     ...(options.areaOnly ? { areaOnly: true as const } : {}),
     ...(includePrivateNotes ? { includePrivateNotes: true } : {}),
     ...(sliceWithheld ? { audienceWithheld: sliceWithheld } : {}),

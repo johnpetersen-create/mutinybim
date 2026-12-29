@@ -53,6 +53,7 @@ const startSchema = z.object({
   reviewSlopeFromRun: pipeSlopeReviewSchema,
   reviewPipeSizesFromRun: pipeSizeReviewSchema,
   choosePipeMaterialsFromRun: pipeMaterialChoiceSchema,
+  floorPlans: z.boolean().optional(),
   /** The host's own record of this import, kept with the run. */
   hostJobId: z.string().min(1).max(200).optional(),
   /** Earlier name of `hostJobId`, still read while older pages and hosts send it. */
@@ -325,6 +326,7 @@ export class ImportService {
         referenceId: body.referenceId,
         sourceKey: body.versionId.replace(/[^A-Za-z0-9]/g, "").slice(0, 8) || "src",
         ...reviewed,
+        ...(body.floorPlans ? { floorPlans: true } : {}),
         branchName: body.name,
         actor,
         isCancelled: async () => {

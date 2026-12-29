@@ -11,6 +11,7 @@ describe("a pinned unit reads in the profile's system", () => {
     expect(unitForProfile("cfm", "flow_air", PROFILE_METRIC_MM)).toBe("L/s");
     expect(unitForProfile("ft/ft", "slope", PROFILE_METRIC_MM)).toBe("m/m");
     expect(unitForProfile("ft/s", "velocity", PROFILE_METRIC_MM)).toBe("m/s");
+    expect(unitForProfile("ft/min", "velocity", PROFILE_METRIC_MM)).toBe("m/s");
     expect(unitForProfile("psf", "area_load", PROFILE_METRIC_MM)).toBe("kPa");
     expect(unitForProfile("MBH", "thermal_power", PROFILE_METRIC_MM)).toBe("kW");
     expect(unitForProfile("hp", "power_mechanical", PROFILE_METRIC_MM)).toBe("kW");
@@ -24,6 +25,7 @@ describe("a pinned unit reads in the profile's system", () => {
     expect(unitForProfile("L/s", "flow_air", PROFILE_US_FEET_INCHES)).toBe("cfm");
     expect(unitForProfile("m/m", "slope", PROFILE_US_FEET_INCHES)).toBe("ft/ft");
     expect(unitForProfile("m/s", "velocity", PROFILE_US_FEET_INCHES)).toBe("ft/min");
+    expect(unitForProfile("mm/s", "velocity", PROFILE_US_FEET_INCHES)).toBe("ft/min");
     expect(unitForProfile("m", "length", PROFILE_US_DECIMAL_FEET)).toBe("ft");
     expect(unitForProfile("mm", "length", PROFILE_US_FEET_INCHES)).toBe("in");
     expect(unitForProfile("L/s/occ", "airflow_per_person", PROFILE_US_FEET_INCHES)).toBe("cfm/occ");
@@ -33,6 +35,7 @@ describe("a pinned unit reads in the profile's system", () => {
     expect(unitForProfile("ft", "length", PROFILE_US_FEET_INCHES)).toBe("ft");
     expect(unitForProfile("in", "length", PROFILE_US_FEET_INCHES)).toBe("in");
     expect(unitForProfile("m", "length", PROFILE_METRIC_MM)).toBe("m");
+    expect(unitForProfile("mm/s", "velocity", PROFILE_METRIC_MM)).toBe("mm/s");
     expect(unitForProfile("kW", "thermal_power", PROFILE_US_FEET_INCHES)).toBe("kW");
     expect(unitForProfile("W", "power_real", PROFILE_METRIC_MM)).toBe("W");
     expect(unitForProfile("%", "slope", PROFILE_METRIC_MM)).toBe("%");

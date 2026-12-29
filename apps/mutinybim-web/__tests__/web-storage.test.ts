@@ -1,6 +1,6 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, readdir, rename, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -19,8 +19,8 @@ const config = (dataDir: string): WebConfig => ({
 beforeEach(async () => { root = await mkdtemp(path.join(os.tmpdir(), "web-storage-")); });
 afterEach(async () => { await app?.close(); app = undefined; await rm(root, { recursive: true, force: true }); });
 
-async function start(settings: WebConfig, storage?: WebStorageFactory) {
-  app = storage ? createApp(settings, { editor: false, storage }) : createApp(settings, { editor: false });
+async function start(settings: WebConfig, storage?: WebStorageFactory, editor = false) {
+  app = storage ? createApp(settings, { editor, storage }) : createApp(settings, { editor });
   await app.listen();
   const address = app.server.address();
   if (!address || typeof address === "string") throw new Error("No app listener");
@@ -308,4 +308,44 @@ test("hosted uploads charge the session account and throttle repeated attempts",
   expect(await saved.json()).toMatchObject({ blob: { uploadedBy: owner } });
   for (let i = 1; i < 12; i++) expect((await upload()).status).toBe(200);
   expect((await upload()).status).toBe(429);
+});
+
+test.each(["records", "creator"])("optional host without template %s keeps models accessible and refuses stale forms", async missing => {
+  const settings = config(root);
+  const { base, cookie, modelId, post } = await start(settings, context => {
+    const local = createLocalWebStorage(context);
+    if (missing === "records") {
+      delete context.db.markTemplate;
+      delete context.db.mainReviewMarker;
+      delete context.db.setMainReviewMarker;
+      return local;
+    }
+    const creator = local.creator;
+    return { ...local, creator: {
+      create: creator.create.bind(creator), recover: creator.recover.bind(creator), cancel: creator.cancel.bind(creator),
+      fork: creator.fork.bind(creator), forkReceipt: creator.forkReceipt.bind(creator),
+    } };
+  }, true);
+  const html = await (await fetch(base + "/models", { headers: { cookie } })).text();
+  expect(html).toContain("Storage sample");
+  const page = await fetch(base + "/m/" + modelId, { headers: { cookie } });
+  expect(page.status).toBe(200);
+  expect(await page.text()).toContain('"accountReviewMarkers":' + (missing === "creator"));
+  expect(html).not.toContain("New template");
+  expect(html).not.toContain('action="/models/templates"');
+  for (const route of ["/models", "/models/templates"]) {
+    const response = await post(route, { name: "Stale", start: "template:" + modelId, keeps: "setup",
+      creation_key: randomUUID() }, cookie);
+    expect(response.status).toBe(400);
+    expect(await response.text()).toContain("Templates are unavailable on this host.");
+  }
+  const owner = (await app!.db.userByEmail("storage@example.test"))!;
+  expect((await app!.db.modelsOf(owner.id)).map(m => m.name)).toEqual(["Storage sample"]);
+  if (missing === "records") {
+    const url = base + "/api/hosted/models/" + modelId + "/main-review-marker";
+    const headers = { cookie, origin: settings.origin, "x-expected-user-id": owner.id, "content-type": "application/json" };
+    expect(await (await fetch(url, { headers })).json()).toEqual({ marker: null });
+    expect((await fetch(url, { method: "POST", headers, body: JSON.stringify({ revision: 0, versionId: "v1" }) })).status).toBe(409);
+    expect((await fetch(url, { headers: { ...headers, "x-expected-user-id": "other" } })).status).toBe(409);
+  }
 });

@@ -791,6 +791,8 @@ export interface IfcImportReport {
   readonly stayLinked: number;
   /** New levels made for storeys no level matched. */
   readonly levelsAdded: readonly string[];
+  /** The floor plans made with it, by name. Absent: none were asked for. */
+  readonly floorPlans?: readonly string[];
   readonly classes: readonly ImportClassLine[];
   /** Joins between converted parts the file had and the model couldn't make, and other things to look at. */
   readonly notes: readonly string[];
@@ -829,6 +831,8 @@ export interface IfcImportPlan {
   readonly converted: ReadonlyMap<string, ElementId>;
   /** One destination per counted source, in report.classes order. Kept only for branch landing. */
   readonly convertedByClass?: readonly (readonly ElementId[])[];
+  /** The level each storey of the file stands for, by the storey's source id: the model's own, or one this import adds. */
+  readonly storeyLevels?: ReadonlyMap<string, ElementId>;
   /** Source ids that stayed linked, by the first reason the planner gave. Only when collectLinkedReasons is requested. */
   readonly linked?: ReadonlyMap<string, string>;
   readonly report: IfcImportReport;

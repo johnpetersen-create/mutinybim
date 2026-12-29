@@ -4106,6 +4106,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
                     width_px: im.widthPx,
                     height_px: im.heightPx,
                     dpi: im.dpi,
+                    ...(im.sizedBy ? { sized_by: im.sizedBy } : {}),
                     region_mm: im.regionMm,
                     ...(im.pdfPlaceholderCount ? { pdf_placeholder_count: im.pdfPlaceholderCount } : {}),
                   })),

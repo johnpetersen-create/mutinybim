@@ -46,6 +46,13 @@ describe("thermal, psychrometric, and EUI unit kinds", () => {
     }
   });
 
+  it("reads low air speeds in millimetres per second without treating them as airflow", () => {
+    expect(measureIn(measure("velocity", 12, "mm/s"), "m/s")).toBeCloseTo(0.012, 10);
+    expect(convert(-0.008, "m/s", "mm/s")).toBeCloseTo(-8, 10);
+    expect(convert(1, "ft/min", "mm/s")).toBeCloseTo(5.08, 10);
+    expect(() => convert(1, "mm/s", "L/s")).toThrow();
+  });
+
   it("converts thermal power between Btu/h, MBH, tons, W, and kW", () => {
     near(convert(12_000, "Btu/h", "ton_r"), 1);
     near(convert(1, "ton_r", "W"), 3516.852842);

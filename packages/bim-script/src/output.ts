@@ -55,8 +55,12 @@ export interface ScriptRenderRequest {
   readonly highlightIds?: readonly string[];
   /** Draw the linked models (an architect's IFC) as halftone context in saved 3D views, as each view's linked-model display allows (default true; the host must hold the linked models). */
   readonly linkedModels?: boolean;
+  /** Dots per paper inch (default 150). */
   readonly dpi?: number;
+  /** The most pixels on the longest side (default 1800). A ceiling: it lowers the dpi and never enlarges a picture. */
   readonly maxPx?: number;
+  /** Pixels wanted on the longest side, instead of `dpi`: enlarges a small region up to 400 dpi, and stays under `maxPx` when both are given. */
+  readonly longEdgePx?: number;
 }
 
 /** One point of a layout point file: a name, a code (`grid`, `wall`, `sleeve`, `anchor`...) and its model position in millimetres. */
@@ -309,6 +313,11 @@ export type ScriptOutput =
 const reportSchema = z.array(z.object({ label: z.string().min(1).max(120), value: z.unknown() })).max(MAX_SCRIPT_REPORTS).optional();
 const ptSchema = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
 const pt3Schema = z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite().optional() }).strict();
+/** The largest dpi and longest side a script picture is drawn at. */
+export const RENDER_DPI_LIMIT = 400;
+export const RENDER_MAX_LONG_EDGE_PX = 2400;
+export const RENDER_ONE_SIZE = "Give dpi or longEdgePx, not both: longEdgePx works the dpi out.";
+
 const renderRequestSchema = z
   .object({
     kind: z.enum(["sheet", "view"]),
@@ -327,10 +336,12 @@ const renderRequestSchema = z
     monochromeSheet: z.boolean().optional(),
     highlightIds: z.array(z.string().min(1).max(200)).max(50).optional(),
     linkedModels: z.boolean().optional(),
-    dpi: z.number().min(20).max(400).optional(),
-    maxPx: z.number().int().min(200).max(2400).optional(),
+    dpi: z.number().min(20).max(RENDER_DPI_LIMIT).optional(),
+    maxPx: z.number().int().min(200).max(RENDER_MAX_LONG_EDGE_PX).optional(),
+    longEdgePx: z.number().int().min(200).max(RENDER_MAX_LONG_EDGE_PX).optional(),
   })
-  .strict();
+  .strict()
+  .refine((r) => r.dpi === undefined || r.longEdgePx === undefined, { message: RENDER_ONE_SIZE });
 const rendersSchema = z.array(renderRequestSchema).max(MAX_SCRIPT_RENDERS).optional();
 
 const exportScopeSchema = z.discriminatedUnion("kind", [

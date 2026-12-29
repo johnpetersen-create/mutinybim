@@ -1099,7 +1099,8 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
   const objectEvidence = source.unreadableObjects && convertedRows && linkedRows
     ? { total: source.products.length + source.unreadable.reduce((total, entry) => total + entry.count, 0), rows: [...convertedRows, ...linkedRows, ...source.unreadableObjects] }
     : undefined;
-  return { records, converted, ...(counted ? { convertedByClass: ordered.map(([key]) => counted.get(key) ?? []) } : {}), ...(linked ? { linked } : {}), ...(meshFiles.size > 0 ? { meshFiles } : {}), report, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
+  const storeyLevels = new Map([...storeyLevel].map(([storey, level]) => [storey, level.id]));
+  return { records, converted, storeyLevels, ...(counted ? { convertedByClass: ordered.map(([key]) => counted.get(key) ?? []) } : {}), ...(linked ? { linked } : {}), ...(meshFiles.size > 0 ? { meshFiles } : {}), report, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
 }
 
 /**

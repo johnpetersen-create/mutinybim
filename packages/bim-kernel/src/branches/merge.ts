@@ -27,6 +27,7 @@ import { MAX_VIEW_HIDDEN_ELEMENTS, MAY_BE_ON_SEVERAL_SHEETS, type DrawingItem, t
 import { viewVisibilitySchema } from "../view-visibility";
 import { noteText } from "../annotation/rich-text";
 import { textBlockFor } from "../annotation/text-note";
+import { isUneditedFloorPlan } from "../drawing/level-plans";
 import { parseStructuredBlockTable } from "../drawing/table-blocks";
 import { DEFAULT_BRANCH_APPROVALS, readModelSettings, type BimElement, type Connection, type ConnectorRef, type ElementId, type ModelSettings, type ModelState, type ViewElement } from "../types";
 import type { ElementCoverage } from "../responsibility/types";
@@ -766,6 +767,39 @@ function isNewlyAddedLiveRecord(baseEl: BimElement | null, theirs: BimElement | 
   return false;
 }
 
+/** Every word the live ones of these records hold, as a value or a key, but not a record's own id: whatever one of them uses (a viewport's view, a note's owner, a callout) is in it. */
+function wordsIn(ids: readonly ElementId[], read: ElementAt): ReadonlySet<string> {
+  const words = new Set<string>();
+  const add = (value: unknown, own: string): void => {
+    if (typeof value === "string") {
+      if (value !== own) words.add(value);
+    } else if (Array.isArray(value)) for (const item of value) add(item, own);
+    else if (typeof value === "object" && value !== null) {
+      for (const [key, item] of Object.entries(value)) {
+        if (item === undefined) continue;
+        if (key !== own) words.add(key);
+        add(item, own);
+      }
+    }
+  };
+  for (const id of ids) {
+    const el = read(id);
+    if (el !== null && !("deleted" in el && el.deleted)) add(el, id);
+  }
+  return words;
+}
+
+/**
+ * Two imports into one model each make the plan of a floor they share, under one id, round their own work. When the
+ * incoming copy was never edited it says nothing the receiving one doesn't, so the receiving one stays, whatever its
+ * people did with it since. Not when they deleted it and something incoming still uses it: that would dangle.
+ */
+function keepsReceivingFloorPlan(base: BimElement | null, ours: BimElement | null, theirs: BimElement | null, usedByIncoming: () => boolean): boolean {
+  if (base !== null || ours?.kind !== "view" || ours.viewType !== "floor_plan" || !isUneditedFloorPlan(theirs, ours)) return false;
+  if (ours.props?.level !== theirs.props?.level || ours.groupId !== theirs.groupId || ours.phaseCreated !== theirs.phaseCreated) return false;
+  return !ours.deleted || !usedByIncoming();
+}
+
 function duplicateViewportWords(
   candidate: Viewport,
   candidateView: ViewElement | null,
@@ -812,6 +846,8 @@ export function threeWayMerge(
   const autoMerged: ElementId[] = [];
   const conflicts: MergeConflict[] = [];
   const seen = new Set<ElementId>();
+  /** Read once, and only when a made plan was deleted on the receiving side. */
+  let incomingWords: ReadonlySet<string> | undefined;
 
   // Index live Main schedule views and viewports so newly-added branch documents
   // cannot silently duplicate or stack on top of Main's schedules on the same sheet.
@@ -951,6 +987,10 @@ export function threeWayMerge(
       continue;
     }
     if (content(ours) === content(theirs)) {
+      alreadyOnMain.push(id);
+      continue;
+    }
+    if (keepsReceivingFloorPlan(baseEl, ours, theirs, () => (incomingWords ??= wordsIn(changedOnBranch, branch)).has(id))) {
       alreadyOnMain.push(id);
       continue;
     }

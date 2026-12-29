@@ -60,6 +60,9 @@ import {
   buildSheetSceneFor,
   buildViewScene,
   buildViewPickIndex,
+  levelFloorPlans,
+  modelLevels,
+  partitionOf,
   builtinFormTemplate,
   cameraLookingFrom,
   canonicalJson,
@@ -371,7 +374,7 @@ export interface TechnicalRoomFitInput extends Omit<TechnicalRoomFitSpec, "varia
   readonly variants: readonly { readonly name: string; readonly regionId: string; readonly removal?: TechnicalRoomRemovalSpec }[];
 }
 import { ScriptRunError, type ScriptContext } from "./context";
-import { editElementValues, MAX_SCRIPT_PDF_SHEETS, type ScriptExportRequest, type ScriptRenderRequest, type ScriptSiteZone } from "./output";
+import { editElementValues, MAX_SCRIPT_PDF_SHEETS, RENDER_ONE_SIZE, type ScriptExportRequest, type ScriptRenderRequest, type ScriptSiteZone } from "./output";
 import {
   formatStandardNoteSet,
   listStandardNoteSets,
@@ -1031,6 +1034,16 @@ function renderCoord(v: RenderCoord | undefined, what: string): number {
   if (typeof v === "number" && Number.isFinite(v)) return v;
   if (v && typeof v === "object" && "kind" in v) return mm(v, what);
   throw new ScriptRunError(`${what} must be a number of millimetres or a length (units.ft(53.5)); got ${JSON.stringify(v)}.`);
+}
+
+/** A picture's size options as the host takes them. */
+export function renderSize(opts: Pick<ScriptRenderRequest, "dpi" | "maxPx" | "longEdgePx">): Pick<ScriptRenderRequest, "dpi" | "maxPx" | "longEdgePx"> {
+  if (opts.dpi !== undefined && opts.longEdgePx !== undefined) throw new ScriptRunError(RENDER_ONE_SIZE);
+  return {
+    ...(opts.dpi !== undefined ? { dpi: opts.dpi } : {}),
+    ...(opts.maxPx !== undefined ? { maxPx: opts.maxPx } : {}),
+    ...(opts.longEdgePx !== undefined ? { longEdgePx: opts.longEdgePx } : {}),
+  };
 }
 
 function renderBox(box: RenderBox, what: string, withZ: boolean) {
@@ -1820,6 +1833,23 @@ export interface PlanViewSpec {
   /** Optional `view_template` id or name to bind live to this view. */
   readonly viewTemplate?: string;
   readonly id?: string;
+}
+
+/** Which floors `documents.floorPlans` answers for. */
+export interface FloorPlansSpec {
+  /** Level ids or names. Left out: every level. */
+  readonly levels?: readonly string[];
+}
+
+const FLOOR_PLANS_OPTIONS = knownOptionKeys<FloorPlansSpec>({ levels: true });
+
+export interface FloorPlansResult {
+  /** The new plans, lowest floor first. */
+  readonly made: readonly { readonly id: string; readonly name: string; readonly level: string }[];
+  /** Floors that got no plan, and why. A floor that already has one isn't listed. */
+  readonly passedOver: readonly { readonly level: string; readonly reason: string }[];
+  /** Objects too far from the rest for the plans to reach. */
+  readonly strays: number;
 }
 
 /** Ceiling plan creation options (adds `showFloorUnderlay` for below-cut floor-plan coordination). */
@@ -4089,6 +4119,35 @@ export const documents = {
   /** A floor plan of one level; returns the view's id. */
   planView(ctx: ScriptContext, spec: PlanViewSpec): string {
     return view(ctx, "floor_plan", spec);
+  },
+  /**
+   * One floor plan for each floor that has something to draw and no floor plan yet: what the import's "Make a floor plan
+   * for each floor" makes. All get one box round the work on every floor, so they line up. A plan made here before and
+   * since renamed or deleted isn't made again. Linked models don't count. Needs `reads: { all: true }`.
+   */
+  floorPlans(ctx: ScriptContext, spec: FloorPlansSpec = {}): FloorPlansResult {
+    assertKnownOptions(spec, FLOOR_PLANS_OPTIONS, "documents.floorPlans");
+    const { levels: wanted }: { readonly levels?: unknown } = spec;
+    if (wanted !== undefined && !(Array.isArray(wanted) && wanted.every((ref) => typeof ref === "string"))) {
+      throw new ScriptRunError('documents.floorPlans: give levels as a list of level ids or names, for example { levels: ["Level 1"] }.');
+    }
+    const plans = onCompleteWorking(ctx, "documents.floorPlans", (model) => {
+      const levels = modelLevels(model);
+      const chosen = !spec.levels ? levels : spec.levels.map((ref) => {
+        const level = levels.find((l) => l.id === ref) ?? levels.find((l) => l.name === ref);
+        if (!level) throw new ScriptRunError(`documents.floorPlans: there is no level ${JSON.stringify(ref)}. Give a level's id or name.`);
+        return level;
+      });
+      const names = new Set(chosen.map((l) => l.name));
+      const elementIds = Object.values(model.elements).filter((el) => names.has(partitionOf(el).level)).map((el) => el.id);
+      return levelFloorPlans(model, { elementIds, levelIds: chosen.map((l) => l.id), removedLevelIds: sliceOf(ctx)?.removedFloorPlans ?? [] });
+    });
+    for (const command of plans.commands) ctx.edit(command);
+    return {
+      made: plans.commands.map((c) => ({ id: c.viewId, name: c.name, level: c.props?.level ?? "" })),
+      passedOver: plans.passedOver,
+      strays: plans.strays,
+    };
   },
   /** The authored elements a saved plan's drawing can pick at a model point, best first. Never writes or queries linked models. */
   planPicks(ctx: ScriptContext, spec: { readonly view: string; readonly at: { readonly x: Measure; readonly y: Measure }; readonly tolerance?: Measure }): readonly { readonly id: string; readonly kind: BimElement["kind"] }[] {
@@ -7448,8 +7507,12 @@ export const documents = {
       readonly highlightIds?: readonly string[];
       /** Saved 3D views: draw linked models (the architect's IFC) as halftone context. Default true. */
       readonly linkedModels?: boolean;
+      /** Dots per paper inch (default 150). */
       readonly dpi?: number;
+      /** The most pixels on the longest side (default 1800). A ceiling, never a target. */
       readonly maxPx?: number;
+      /** Pixels wanted on the longest side, instead of `dpi` (up to 400 dpi). */
+      readonly longEdgePx?: number;
     } = {},
   ): ScriptRenderRequest {
     const req = onWorking(ctx, "documents.renderSheet", (model): ScriptRenderRequest => {
@@ -7464,8 +7527,7 @@ export const documents = {
         ...(opts.monochromeSheet !== undefined ? { monochromeSheet: opts.monochromeSheet } : {}),
         ...(opts.highlightIds && opts.highlightIds.length > 0 ? { highlightIds: [...opts.highlightIds] } : {}),
         ...(opts.linkedModels === false ? { linkedModels: false } : {}),
-        ...(opts.dpi !== undefined ? { dpi: opts.dpi } : {}),
-        ...(opts.maxPx !== undefined ? { maxPx: opts.maxPx } : {}),
+        ...renderSize(opts),
       };
     });
     ctx.render(req);
@@ -7489,8 +7551,12 @@ export const documents = {
       readonly highlightIds?: readonly string[];
       /** Saved 3D views: draw linked models (the architect's IFC) as halftone context. Default true. */
       readonly linkedModels?: boolean;
+      /** Dots per paper inch (default 150). */
       readonly dpi?: number;
+      /** The most pixels on the longest side (default 1800). A ceiling, never a target. */
       readonly maxPx?: number;
+      /** Pixels wanted on the longest side, instead of `dpi` (up to 400 dpi). */
+      readonly longEdgePx?: number;
     } = {},
   ): ScriptRenderRequest {
     const crops = [opts.regionMm, opts.modelRegion, opts.around].filter((c) => c !== undefined).length;
@@ -7519,8 +7585,7 @@ export const documents = {
         ...(opts.around ? { aroundIds: [...opts.around], ...(opts.padding ? { aroundPadMm: mm(opts.padding, "padding") } : {}) } : {}),
         ...(opts.highlightIds && opts.highlightIds.length > 0 ? { highlightIds: [...opts.highlightIds] } : {}),
         ...(opts.linkedModels === false ? { linkedModels: false } : {}),
-        ...(opts.dpi !== undefined ? { dpi: opts.dpi } : {}),
-        ...(opts.maxPx !== undefined ? { maxPx: opts.maxPx } : {}),
+        ...renderSize(opts),
       };
     });
     ctx.render(req);

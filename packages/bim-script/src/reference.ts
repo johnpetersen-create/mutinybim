@@ -10973,7 +10973,10 @@ export interface ScriptRenderRequest {
   readonly highlightIds?: readonly string[];
   readonly linkedModels?: boolean;
   readonly dpi?: number;
+  /** Ceiling on the longest side; never enlarges. */
   readonly maxPx?: number;
+  /** Pixels wanted on the longest side, instead of dpi. */
+  readonly longEdgePx?: number;
 }
 export interface ScriptExportRequest {
   readonly indoorRelativeHumidity?: number;
@@ -11668,11 +11671,11 @@ export interface RenderSheetMarkupOptions {
   readonly regionMm?: { readonly min: { readonly x: number; readonly y: number }; readonly max: { readonly x: number; readonly y: number } };
   readonly regionIn?: { readonly min: { readonly x: number; readonly y: number }; readonly max: { readonly x: number; readonly y: number } };
   readonly includeMarkups?: boolean; readonly includeResolvedMarkups?: boolean; readonly monochromeSheet?: boolean;
-  readonly highlightIds?: readonly string[]; readonly dpi?: number; readonly maxPx?: number;
+  readonly highlightIds?: readonly string[]; readonly dpi?: number; readonly maxPx?: number; readonly longEdgePx?: number;
 }
 export interface RenderAllMarkedSheetsOptions {
   readonly status?: MarkupStatus | "all"; readonly mode?: "full" | "crop" | "both"; readonly maxImages?: number;
-  readonly padMm?: number; readonly monochromeSheet?: boolean; readonly dpi?: number; readonly maxPx?: number;
+  readonly padMm?: number; readonly monochromeSheet?: boolean; readonly dpi?: number; readonly maxPx?: number; readonly longEdgePx?: number;
 }
 export interface AddSheetMarkupSpec {
   readonly id?: string; readonly points: readonly PaperPointInput[];

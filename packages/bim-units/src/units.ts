@@ -181,6 +181,7 @@ const LIST: readonly UnitDefinition[] = [
   unit("lb/ft3", "Pounds per cubic foot", DENSITY, LB / FT3, "pcf", { aliases: ["pcf", "PCF", "lb/ft^3", "lb/cf"] }),
 
   unit("m/s", "Metres per second", VELOCITY, 1, "m/s", { ucum: "m/s", ifc: ["LINEARVELOCITYUNIT", "METRE PER SECOND"] }),
+  unit("mm/s", "Millimetres per second", VELOCITY, 1e-3, "mm/s", { ucum: "mm/s" }),
   unit("km/h", "Kilometres per hour", VELOCITY, 1 / 3.6, "km/h", { ucum: "km/h", aliases: ["kph"] }),
   unit("ft/s", "Feet per second", VELOCITY, FT, "fps", { ucum: "[ft_i]/s", aliases: ["fps", "FPS", "ft/sec"] }),
   unit("ft/min", "Feet per minute", VELOCITY, FT / 60, "fpm", { ucum: "[ft_i]/min", aliases: ["fpm", "FPM"] }),

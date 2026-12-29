@@ -1690,7 +1690,9 @@ access again, verifies the stored bytes, then commits the file. Use the resultin
 
 Each request carries up to 2 MiB, split into 400-character base64 values. The
 total limit is 32 MiB. Finish one incomplete transfer per person within ten
-minutes and approve the preview within 30 minutes. Transfers are in memory,
-bound to the same session, grant and model. Start again after a host restart.
+minutes and approve the preview within 30 minutes. Keep the same session while
+sending chunks. After the host receives the complete PDF, the same person can
+reconnect under the same grant and submit the exact preview for approval.
+The host keeps the bytes in memory. Start again after a host restart.
 Use the browser's Files page for larger PDFs. File extension and header/trailer
 checks do not certify that a PDF is safe or that its contents are correct.

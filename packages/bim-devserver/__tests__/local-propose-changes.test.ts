@@ -221,6 +221,27 @@ describe('Propose changes in the local demo', () => {
     }
   });
 
+  it('makes the floor plans the person asked for on the branch, and none unless asked', async () => {
+    const s = await serve(dir, inProcessReader);
+    try {
+      const { referenceId } = await link(s);
+      for (const [name, floorPlans] of [['With plans', true], ['Without', undefined], ['Unticked', false]] as const) {
+        const { agreement } = proposeStateSchema.parse((await state(s, referenceId)).body);
+        const { runId } = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion: agreement.version, name, floorPlans })).body);
+        const done = await finished(s, referenceId, runId);
+        const branch = (await s.host.registry.list(projectId)).find((b) => b.branchId === done.branchId);
+        const head = await (await s.host.open(branch!.modelId))!.store.head();
+        const plans = elementValues(head.elements).flatMap((e) => (e.kind === 'view' ? [e.name] : []));
+        expect(plans.length > 0).toBe(floorPlans === true);
+        expect(done.report?.floorPlans?.slice().sort()).toEqual(floorPlans ? plans.sort() : undefined);
+      }
+      const { agreement } = proposeStateSchema.parse((await state(s, referenceId)).body);
+      expect((await start(s, referenceId, { agreementVersion: agreement.version, name: 'Bad', floorPlans: 'yes' })).status).toBe(400);
+    } finally {
+      await s.close();
+    }
+  });
+
   it('retries only the selected pipe group from this person’s report and unchanged placement', async () => {
     const t = startIfc();
     const pipes = [12.7, 19.05].map((diameter, i) => {
