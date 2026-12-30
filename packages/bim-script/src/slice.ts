@@ -1274,7 +1274,7 @@ export interface LinkedModelElement extends Omit<LinkedSurfaceElement, "revitSys
   /**
    * The disciplines it belongs to, by its class, its type's class, its subtype and its systems; `["all"]` when the file
    * doesn't tell. An object may be several disciplines' (a floor is the architect's and the engineer's). With `systems`,
-   * a pipe of two disciplines is in both; without, the file doesn't say which.
+   * a pipe of two disciplines is in both; without, or with only wiring, the file doesn't say which.
    */
   readonly disciplines: readonly string[];
   readonly linkedModelId: string;

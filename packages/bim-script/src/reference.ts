@@ -7724,7 +7724,7 @@ export interface LinkedModelElement {
   readonly typeClass?: string;
   /** Its predefined type, its own or else its type's ("SPRINKLER"). */
   readonly predefinedType?: string;
-  /** The systems the file puts it in, when each is of a kind this project knows. Left out otherwise: a pipe with systems and two disciplines is in both, one without may be either's. */
+  /** The systems the file puts it in, when each is of a kind this project knows. Left out otherwise: a pipe with systems and two disciplines is in both, one without may be either's, and so may one with only wiring. */
   readonly systems?: readonly { readonly name?: string; readonly predefinedType?: string; readonly objectType?: string }[];
   readonly isExternal?: boolean;
   readonly uValueWPerM2K?: number;
