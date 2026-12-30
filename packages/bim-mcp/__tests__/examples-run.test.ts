@@ -2760,7 +2760,7 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect((result.report ?? []).map((r) => r.label)).toEqual(["No imported walls"]);
   });
 
-  it("ifc-import-checks compares the five imported objects on Showcase G-934 with what their file says, without edits", async () => {
+  it("ifc-import-checks compares the six imported objects on Showcase G-934 with what their file says, without edits", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["ifc-import-checks"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
     expect(result.steps).toBe(0);
     const report = Object.fromEntries((result.report ?? []).map((r) => [r.label, r.value]));
@@ -2771,7 +2771,9 @@ describe("examples: every showcase script runs through the core tools", () => {
       { element: id("0cHeCkFlOoRsLaB0dQX3x3"), checks: ["class: preserved", "storey: not_carried", "slab_bottom: preserved", "slab_thickness: preserved"] },
       { element: id("0cHeCkSuNkEnSlAb0dQX34"), checks: ["class: preserved", "storey: not_carried", "slab_bottom: preserved", "slab_thickness: preserved"] },
       { element: id("0cHeCkDuCtSuPpLy0dQX35"), checks: ["class: preserved", "storey: not_carried", "system: preserved"] },
+      { element: id("0cHeCkPiPeReTuRn0dQX36"), checks: ["class: preserved", "storey: not_carried", "system: preserved"] },
     ]);
+    expect(report["What the pipe's system came in as"]).toEqual({ name: "Domestic Hot Water Return", kind: "domestic_hot_water_return" });
     expect(report["Not kept as the file says"]).toContainEqual({ element: id("0cHeCkWaLlTwIcE0dQX3x2"), field: "class", status: "changed", file: "IfcWallStandardCase", landed: "IfcWall" });
   }, 120_000);
 
