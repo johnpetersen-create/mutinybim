@@ -47,7 +47,7 @@ describe("a duct leg nearly level or nearly upright", () => {
 
 describe("a slope no list holds", () => {
   it("is refused in plain words while a connected app can't take it", () => {
-    expect(plan(start(), leg(20), OLDER)).toBe("Leg 1 slopes at 20°, and the model server or a connected app can't take a run at that slope yet. Update it, or draw the leg level, upright or at 15°, 22½°, 30°, 45°, 60°, 67.5° or 75°");
+    expect(plan(start(), leg(20), OLDER)).toBe("Leg 1 slopes at 20°, and the model server or a connected app can't take a run at that slope yet. Update it, or draw the leg level, upright or at 15°, 22½°, 30°, 45°, 60°, 67½° or 75°");
   });
   it.each([0, 15, 22.5, 30, 45, 60, 67.5, 75, 90])("is not what %s° is: every app takes that one", (slope) => {
     expect(typeof plan(start(), leg(slope), OLDER)).toBe("object");

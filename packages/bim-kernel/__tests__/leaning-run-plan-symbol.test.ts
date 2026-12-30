@@ -47,13 +47,13 @@ function drawn({ model, elbow, leaning }: ReturnType<typeof corner>) {
 describe.each(["duct", "pipe", "conduit"] as const)("%s that leans, in plan", (domain) => {
   const size = SIZES[domain];
 
-  it.each([0, 0.3])("%d° off upright: a riser's symbol", (lean) => {
+  it.each([0, 0.3, 0.48])("%d° off upright: a riser's symbol", (lean) => {
     const c = corner(domain, size, lean);
     expect(classifyRiseDrop(c.model, c.elbow)?.kind).toBe("elbow_up");
     expect(drawn(c).circles).toBeGreaterThan(0);
   });
 
-  it.each([0.7, 2, 5, 8, 15, 45])("%d° off upright: a slope, with no riser's symbol", (lean) => {
+  it.each([0.5, 0.52, 0.7, 2, 5, 8, 15, 45])("%d° off upright: a slope, with no riser's symbol", (lean) => {
     const c = corner(domain, size, lean);
     expect(classifyRiseDrop(c.model, c.elbow)).toBeNull();
     expect(drawn(c).circles).toBe(0);

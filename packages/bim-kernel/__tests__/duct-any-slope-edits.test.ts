@@ -1,0 +1,196 @@
+/**
+ * @jest-environment node
+ *
+ * Editing beside a duct at any slope. No edit gives a duct a slope nobody drew: a corner join is refused when a duct
+ * would tilt to reach it, and a 45° sideways offset, whose piece between the bends takes a slope of its own, asks that
+ * every connected app takes it. What else can be done to such a duct keeps its slope.
+ */
+import { FIRST_PARTY_ADDONS } from "../../bim-first-party/src";
+import { DEFAULT_SETTINGS, ROUTING_ANY_SLOPE_FEATURE, planCommit, validateModel, withUpgradePolicy, type Changeset, type Command, type ModelState, type PartTypeDefinition, type RunSegment, type RunSize } from "../src";
+import { PackSet, withPackSet } from "../src/packs";
+
+const PACKS = PackSet.create(FIRST_PARTY_ADDONS);
+const RAD = Math.PI / 180;
+const RECT: RunSize = { shape: "rect", width: 500, height: 400 };
+const ROUND: RunSize = { shape: "round", diameter: 400 };
+const OVAL: RunSize = { shape: "oval", width: 500, height: 300 };
+const SMALL: RunSize = { shape: "round", diameter: 150 };
+const EVERY = () => true;
+const OLDER = (feature: string | null) => feature !== ROUTING_ANY_SLOPE_FEATURE;
+type P = readonly [x: number, y: number, z: number];
+
+let n = 0;
+class Model {
+  head: ModelState = { modelId: "edits", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+  readonly log: Changeset[] = [];
+  constructor() {
+    this.ok({ type: "create_level", levelId: "L", name: "Level 1", elevationMm: 0 });
+    this.ok({ type: "create_level", levelId: "L2", name: "Level 2", elevationMm: 6000 });
+  }
+  /** The words it was refused with, or null when it was made. A refused edit changes nothing. */
+  try(command: Command, reads: (feature: string | null) => boolean = EVERY): string | null {
+    const request = { idempotencyKey: `edit-${++n}`, baseRevision: this.head.revision, actor: { id: "eng", name: "Eng", kind: "human" as const }, command };
+    const d = withPackSet(PACKS, () => withUpgradePolicy(reads, () => planCommit(this.head, [], request, () => "2026-12-30T00:00:00.000Z", this.log)));
+    if (!d.ok) return d.error.message;
+    this.head = d.model;
+    this.log.push(d.changeset);
+    expect(validateModel(this.head)).toEqual([]);
+    return null;
+  }
+  ok(command: Command) {
+    expect(this.try(command)).toBeNull();
+  }
+  duct(idPrefix: string, size: RunSize, points: readonly P[]) {
+    this.ok({
+      type: "route_run", idPrefix, levelId: "L", domain: "duct", size, elevationMm: points[0]![2], riseStyle: "vertices",
+      system: { id: "sa", kind: "supply_air", name: "Supply" }, points: points.map(([x, y, elevationMm]) => ({ x, y, elevationMm })),
+    });
+  }
+  run(id: string): RunSegment {
+    const el = this.head.elements[id];
+    if (el?.kind !== "run_segment") throw new Error(`no run ${id}`);
+    return el;
+  }
+  /** Each run's slope, degrees off level. */
+  slopes(): Record<string, number> {
+    return Object.fromEntries(Object.values(this.head.elements).flatMap((el) => el.kind === "run_segment"
+      ? [[el.id, Math.round((Math.atan2(Math.abs(el.end.z - el.start.z), Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y)) / RAD) * 100) / 100]]
+      : []));
+  }
+}
+/** `mm` along a line climbing east at `slope` from `from`. */
+const up = (slope: number, mm: number, from: P = [0, 0, 3000]): P => [from[0] + mm * Math.cos(slope * RAD), from[1], from[2] + mm * Math.sin(slope * RAD)];
+
+describe("a 45° sideways offset of a sloping duct", () => {
+  const offset = (style: "45" | "90"): Command => ({ type: "offset_run", idPrefix: "o", segmentId: "d-s1", atMm: 900, offset: { x: 0, y: 500, z: 0 }, style });
+  it("is refused while a connected app can't take the slope between its bends, and made once every app can", () => {
+    const m = new Model();
+    m.duct("d", RECT, [[0, 0, 3000], up(30, 4000)]);
+    expect(m.try(offset("45"), OLDER)).toMatch(/^The piece between the two bends would slope at 20\.7°, and the model server or a connected app can't take a run at that slope yet\. Update it, or offset .+ with 90° bends$/);
+    expect(m.try(offset("45"))).toBeNull();
+    expect(Object.values(m.slopes()).sort()).toEqual([20.7, 30, 30]);
+  });
+  it("is made for every app where the piece is at a slope they all take, and with 90° bends", () => {
+    for (const [slope, style, between] of [[45, "45", 30], [0, "45", 0], [30, "90", 0]] as const) {
+      const m = new Model();
+      m.duct("d", RECT, [[0, 0, 3000], up(slope, 4000)]);
+      expect(m.try(offset(style), OLDER)).toBeNull();
+      expect(Object.values(m.slopes()).sort((a, b) => a - b)).toEqual([between, slope, slope]);
+    }
+  });
+});
+
+describe("a corner join", () => {
+  const auto: Command = { type: "auto_connect_runs", idPrefix: "j", a: { elementId: "d-s1", port: "end" }, b: { elementId: "w-s1", port: "start" } };
+  const trim: Command = { type: "trim_extend_runs", mode: "corner", primaryId: "d-s1", targetIds: ["w-s1"], idPrefix: "j" };
+
+  it.each([20, 30, 45])("never tilts a duct at %d° to reach a level one, and says why", (slope) => {
+    const m = new Model();
+    const end = up(slope, 4000);
+    m.duct("d", RECT, [[0, 0, 3000], end]);
+    m.duct("w", RECT, [[end[0] + 1800, 1500, end[2]], [end[0] + 1800, 4000, end[2]]]);
+    const before = m.head;
+    expect(m.try(auto)).toMatch(/^No square route joins those two ends .+: Meeting there would tilt the .+: the corner is off the line it slopes along\. Continue it along its slope first, or end the other one on that line$/);
+    expect(m.head).toBe(before);
+  });
+
+  it("joins a sloping duct to a level one that meets it on its own line, and neither tilts", () => {
+    const m = new Model();
+    const end = up(20, 4000);
+    m.duct("d", ROUND, [[0, 0, 3000], end]);
+    m.duct("w", ROUND, [[end[0], 1500, end[2]], [end[0], 4000, end[2]]]);
+    m.ok(auto);
+    expect(m.slopes()).toEqual({ "d-s1": 20, "w-s1": 0 });
+    expect(m.run("d-s1").links.end?.elementId).toBe(m.run("w-s1").links.start?.elementId);
+  });
+
+  // 0.008 mm is rounding: the level check takes each duct with half of it.
+  it.each([[0, true], [0.001, true], [0.008, true], [0.4, false], [0.9, false]])("of two level ducts %d mm apart in height: made %s", (apart, made) => {
+    for (const command of [auto, trim]) {
+      const m = new Model();
+      m.duct("d", RECT, [[0, 0, 3000], [4000, 0, 3000]]);
+      m.duct("w", RECT, [[5800, 1500, 3000 + apart], [5800, 4000, 3000 + apart]]);
+      const said = m.try(command);
+      if (made) expect(said).toBeNull();
+      else expect(said).toMatch(/Meeting there would tilt the .+, which is level: the two ends aren't at one height\. Set both to one height first$/);
+      expect(m.run("d-s1").links.end !== undefined).toBe(made);
+      for (const id of ["d-s1", "w-s1"]) expect(Math.abs(m.run(id).end.z - m.run(id).start.z)).toBeLessThan(0.01);
+    }
+  });
+});
+
+describe("joining a sloping duct any other way", () => {
+  it("joins two that lie in one line", () => {
+    const m = new Model();
+    m.duct("d", OVAL, [[0, 0, 3000], up(20, 3000)]);
+    m.duct("e", OVAL, [up(20, 3000), up(20, 6000)]);
+    m.ok({ type: "connect_runs", a: { elementId: "d-s1", port: "end" }, b: { elementId: "e-s1", port: "start" } });
+    expect(m.slopes()).toEqual({ "d-s1": 20, "e-s1": 20 });
+  });
+
+  it.each(["stretch_to_side", "connect_into"] as const)("%s takes neither its end onto a level duct, nor a level end onto it", (type) => {
+    const onto = (end: string, trunk: string): Command => type === "stretch_to_side"
+      ? { type, idPrefix: "j", from: { elementId: end, port: "end" }, onto: trunk }
+      : { type, idPrefix: "j", from: [{ elementId: end, port: "end" }], into: trunk };
+    const m = new Model();
+    m.duct("t", RECT, [[6000, -3000, 5000], [6000, 3000, 5000]]);
+    m.duct("d", SMALL, [up(20, -4000, [6000, 0, 5000]), up(20, -1000, [6000, 0, 5000])]);
+    const mid = up(20, -2500, [6000, 0, 5000]);
+    m.duct("b", SMALL, [[mid[0], 4000, mid[2]], [mid[0], 1000, mid[2]]]);
+    const before = m.head;
+    expect(m.try(onto("d-s1", "t-s1"))).toMatch(/has to leave the end of .+ straight out of it$/);
+    expect(m.try(onto("b-s1", "d-s1"))).toMatch(/runs up and down; drag the end onto a level or sloped run$|climbs at an angle; join a level, sloped or upright run$/);
+    expect(m.head).toBe(before);
+  });
+});
+
+describe("a joined duct with a piece at 20°", () => {
+  const BOX: PartTypeDefinition = {
+    familyName: "Box", typeName: "Test", category: "air_terminal", typeParams: [], typeValues: {}, instanceParams: [], tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "test" },
+    geometry: [{ kind: "box", center: [0, 0, 150], size: [600, 600, 300] }], symbol: [{ kind: "rect", center: [0, 0], size: [600, 600] }],
+    connectors: [{ id: "neck", label: "Neck", domain: "duct", systemKind: "supply_air", position: [0, 0, 300], direction: [0, 0, 1], shape: "round", diameter: 200 }],
+  };
+  const NECK: RunSize = { shape: "round", diameter: 200 };
+  /** Up from a box, 3 m at 20°, then level. */
+  function onBox(): Model {
+    const m = new Model();
+    m.ok({ type: "place_part", partId: "box", typeId: "test:box@1", partType: BOX, levelId: "L", position: { x: 0, y: 0 }, offsetMm: 2000, mark: "B-1" });
+    const top = up(20, 3000, [0, 0, 3800]);
+    m.duct("d", NECK, [[0, 0, 2300], [0, 0, 3800], top, [top[0] + 2000, 0, top[2]]]);
+    m.ok({ type: "connect_runs", a: { elementId: "d-s1", port: "start" }, b: { elementId: "box", port: "neck" } });
+    return m;
+  }
+  const SLOPES = { "d-s1": 90, "d-s2": 20, "d-s3": 0 };
+
+  it.each<[string, Command]>([
+    ["moving the part along it", { type: "move_elements", ids: ["box"], delta: { x: 200, y: 0 } }],
+    ["moving the part across it", { type: "move_elements", ids: ["box"], delta: { x: 0, y: 150 } }],
+    ["moving the part askew", { type: "move_elements", ids: ["box"], delta: { x: 90, y: 60 } }],
+    ["moving the part to another level", { type: "set_part_level", ids: ["box"], levelId: "L2", keep: "elevation" }],
+  ])("keeps its slopes when %s, and undo gives back what was there", (_, command) => {
+    const m = onBox();
+    const before = m.head.elements;
+    m.ok(command);
+    expect(m.head.elements).not.toEqual(before);
+    expect(m.slopes()).toEqual(SLOPES);
+    m.ok({ type: "undo", revision: m.log.at(-1)!.revision });
+    for (const id of ["d-s1", "d-s2", "d-s3"]) expect(m.run(id)).toMatchObject({ start: (before[id] as RunSegment).start, end: (before[id] as RunSegment).end });
+  });
+
+  it("keeps its slopes when the sloping piece is dragged sideways", () => {
+    const m = onBox();
+    m.ok({ type: "disconnect_run", elementId: "d-s1", port: "start" });
+    m.ok({ type: "drag_run", elementId: "d-s2", delta: { x: 0, y: 150, z: 0 } });
+    expect(m.run("d-s2").start.y).toBe(150);
+    expect(m.slopes()).toEqual(SLOPES);
+  });
+
+  it("is copied to another level at the same slopes, whole or the sloping piece alone", () => {
+    for (const ids of [["d-s1", "d-s2", "d-s3", ...Object.keys(onBox().head.elements).filter((id) => id.startsWith("d-f"))], ["d-s2"]]) {
+      const m = onBox();
+      m.ok({ type: "copy_to_levels", ids, targets: [{ levelId: "L2", idMap: Object.fromEntries(ids.map((id) => [id, `${id}-up`])) }] });
+      expect(m.slopes()["d-s2-up"]).toBe(20);
+      expect(m.slopes()).toMatchObject(SLOPES);
+    }
+  });
+});
