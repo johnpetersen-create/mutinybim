@@ -104,6 +104,6 @@ export function showcaseLoadBasisTable(model: ModelState): readonly Command[] {
         { runs: [{ text: "Run the electrical-load-basis script example to get the same report. Nothing is edited." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g942-load-basis", sheetId: FIRE_EVIDENCE_SHEET, viewId: LOAD_BASIS_TABLE, center: { x: 290, y: 410 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g942-load-basis", sheetId: FIRE_EVIDENCE_SHEET, viewId: LOAD_BASIS_TABLE, center: { x: 290, y: 370 }, title: "none" },
   ] as Command[];
 }

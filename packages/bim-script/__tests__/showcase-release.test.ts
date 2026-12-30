@@ -68,7 +68,8 @@ it("refuses mixed or duplicate requests regardless of order", async () => {
 
 it("documents each operation and finds the release helper in the first three hits", () => {
   for (const words of ["publish showcase", "unpublish showcase", "withdraw release", "embed code",
-    "company portfolio", "save private snapshot", "make public", "release status"]) {
+    "company portfolio", "save private snapshot", "make public", "release status", "showcase iframe",
+    "list on homepage", "show on homepage", "feature on homepage"]) {
     expect(searchReference(words, 3).map(h => h.name)).toContain("rendering.showcaseRelease");
   }
   const example = kitExample("showcase-release");

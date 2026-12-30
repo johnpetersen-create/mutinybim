@@ -179,19 +179,31 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     expect(line?.linked).toEqual([{ reason: "its drawn section does not match the stated catalogue profile", count: 1 }]);
   });
 
-  it("lands each level showcase beam at its original heights and keeps the sloped edge linked", () => {
+  it("lands each level showcase beam (including unblocked precast members) at its original heights and keeps sloped and blocked-out beams linked", () => {
     const showcase = createShowcaseDemoModel("beam-height-showcase");
-    // Sixteen precast beams keep their profiles as linked meshes (#1217), including the S-507 tee and S-601 pocket girder.
-    const originals = Object.values(showcase.elements).filter((e): e is Beam => e.kind === "beam" && e.classId !== "struct.beam_precast");
-    // S-503's two RB24/16 tie beams are plain beams whose type names the section; they go out as boxes and come back
-    // as precast beams, since the importer reads the catalogue section they name.
+    // Showcase has 16 classed precast beams (#1217): 10 level unblocked members round-trip natively;
+    // 4 sloped ramp precast members stay linked ("it slopes"); 2 blocked-out S-603 tees stay linked ("its shape is a mesh").
+    const allBeams = Object.values(showcase.elements).filter((e): e is Beam => e.kind === "beam");
+    const originals = allBeams.filter((e) => e.classId !== "struct.beam_precast");
+    const precast = allBeams.filter((e) => e.classId === "struct.beam_precast");
+    const blockedOutPrecast = precast.filter((b) => b.id === "s603-dt-a" || b.id === "s603-dt-b");
+    const slopedPrecast = precast.filter((b) => b.id.startsWith("ramp-"));
+    const levelPrecast = precast.filter((b) => !blockedOutPrecast.includes(b) && !slopedPrecast.includes(b));
+    // S-503's two RB24/16 tie beams are plain beams whose type names the section; they come back as precast beams.
     const { steelCount, moved, stretched, connectivity, shell, feedback, plates, rafters, bay, timber, statedBay } = showcaseBeamInventory(originals);
     const { back, after, of, isLinked } = landed(showcase, exported(showcase));
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: steelCount, linked: [] });
-    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }] });
+    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({
+      converted: levelPrecast.length + 2,
+      linked: [
+        { reason: "it slopes", count: slopedPrecast.length },
+        { reason: "its shape is a mesh", count: blockedOutPrecast.length },
+      ],
+    });
     // The plain sloped edge and the two wood rafters have no declared precast section.
     expect(back.report.classes.find((c) => c.label === "Beams")).toMatchObject({ linked: [{ reason: "it slopes", count: 3 }] });
-    for (const before of originals) {
+    for (const before of [...slopedPrecast, ...blockedOutPrecast]) expect(isLinked(before.id)).toBe(true);
+    for (const before of [...originals, ...levelPrecast]) {
       if (rafters.includes(before)) {
         const { start, end } = line3d(showcase, before);
         expect(end.z - start.z).toBeCloseTo((end.y - start.y) / 3, 3);
@@ -254,9 +266,19 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
         expect([got.widthMm, got.depthMm]).toEqual([190.5, 285.8]);
       }
       if (before.id.startsWith("s501-tb")) {
-        // Plain tie beams return as catalogue meshes. Verify placement as well as both body heights.
+        // Plain tie beams return as catalogue precast beams. Verify placement as well as both body heights.
         expect(got.placement).toMatchObject({ kind: "line", startOffsetMm: expect.closeTo(3 * 304.8, 3), endOffsetMm: expect.closeTo(3 * 304.8, 3) });
         expect(elementTypeValue(after.elements, got, "struct.section")).toBe("RB24/16");
+      }
+      if (levelPrecast.includes(before)) {
+        expect(got.classId).toBe("struct.beam_precast");
+        expect(got.sectionOutline).toBeUndefined();
+        const actual = line3d(after, got);
+        const want = line3d(showcase, before);
+        expect(actual.vertical).toBe(want.vertical);
+        for (const end of ["start", "end"] as const) {
+          for (const axis of ["x", "y", "z"] as const) expect(Math.abs(actual[end][axis] - want[end][axis])).toBeLessThan(1);
+        }
       }
       expect(elementTypeValue(after.elements, got, "struct.section")).toBe(elementTypeValue(showcase.elements, before, "struct.section"));
       expect(Math.abs(bodyHeights(after, got).top - bodyHeights(showcase, before).top)).toBeLessThan(1);

@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { isLineSegments } from "./scene-objects";
 import {
   allUnderlays,
+  underlayHasVectorSource,
   underlayWorldGeometry,
   type BimElement,
   type DrawingUnderlay,
@@ -63,7 +64,7 @@ export function buildVectorUnderlayBatches(
   const batches: VectorUnderlayBatch[] = [];
 
   for (const u of underlays) {
-    if (u.hidden || !u.vectors) continue;
+    if (u.hidden || !underlayHasVectorSource(u)) continue;
     if (opts.hidden?.(u.id)) continue;
     if (u.viewOnlyId) {
       if (opts.mode === "3d") continue;

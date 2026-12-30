@@ -12,9 +12,8 @@ import { scopedObjectStore } from "@permitzip/bim-object-store/scoped";
 import { valueOrThrow } from "@permitzip/bim-object-store/result";
 import { eachInTurn, type SyncHub } from "@permitzip/bim-sync";
 import type { WebConfig } from "./config";
-import type { ifcReferences } from "./ifc-references";
-export type WebIfcReferences = Omit<ReturnType<typeof ifcReferences>, "conversionStatus" | "changeOutcome"> &
-  Partial<Pick<ReturnType<typeof ifcReferences>, "conversionStatus" | "changeOutcome">>;
+import { diskIfcReferences } from "./ifc-disk-store";
+import type { WebIfcReferences } from "./ifc-references";
 import { storedContent, type ModelContent } from "./model-content";
 import { figureBringer, storedFigures, withOurPeople } from "./offered-figures";
 import type { WebUploads } from "./uploads";
@@ -41,6 +40,8 @@ export interface WebModels extends Pick<ModelStore,
 >, NotePublicationModels {
   /** A custom model authority may omit hosted branch review. */
   mergesFor?: ModelStore["mergesFor"];
+  /** Branch landing hooks for proposing changes from a linked IFC model. */
+  importLandDeps?: ModelStore["importLandDeps"];
   /** Facts about a model without handing over all of it. Absent: they are read from its head. */
   summaryOf?: ModelStore["summaryOf"];
   revisionOf?: ModelStore["revisionOf"];
@@ -156,8 +157,9 @@ export function createLocalWebStorage({ config, db }: WebStorageContext, bucket?
     return found ? (await models.copyAdmission(baseId, modelId, person, found.access !== "view"))?.canWrite ?? false : false;
   };
   models.setFileBringer(eachInTurn(figureBringer(figures, content, db), lookBringer({ library, content, db, mayWrite })));
+  const ifc = hosted ? hosted.ifc : diskIfcReferences(path.join(config.dataDir, "linked-ifc"), { hasSpace });
   return {
-    models, creator, files, library, content, pictures, figures, ...(hosted && { uploads: hosted.uploads, ifc: hosted.ifc }),
+    models, creator, files, library, content, pictures, figures, ...(hosted && { uploads: hosted.uploads }), ...(ifc && { ifc }),
     beginShutdown() {
       checks.stop();
       models.beginShutdown();

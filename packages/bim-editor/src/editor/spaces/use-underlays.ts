@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { z } from 'zod'
-import { visibleUnderlayLayerSet, type DrawingUnderlay } from '@permitzip/bim-kernel'
+import { resolveUnderlayVectors, visibleUnderlayLayerSet, type BimElement, type DrawingUnderlay } from '@permitzip/bim-kernel'
 import type { EditorDataAnswer, EditorDataHost } from '@permitzip/bim-editor-host'
 import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
 import { EditorServiceUnavailableError, unavailableWords } from '@permitzip/bim-editor/host/unavailable'
@@ -140,10 +140,15 @@ export function underlayLineworkFrom(port: UnderlaysPort, url: string): Promise<
 
 /** Vector imports already carry their geometry. Keep coordinates in source units
  * so snapping and room detection apply calibration exactly once. */
-function embeddedLinework(underlay: DrawingUnderlay): readonly UnderlaySegment[] | null {
-  const { vectors } = underlay
-  if (!vectors) return null
-  const visible = visibleUnderlayLayerSet(underlay)
+function embeddedLinework(
+  underlay: DrawingUnderlay,
+  elements?: Readonly<Record<string, BimElement>>,
+): { readonly kind: 'ready'; readonly lines: readonly UnderlaySegment[] } | { readonly kind: 'missing'; readonly reason: string } | null {
+  const resolved = resolveUnderlayVectors(elements, underlay)
+  if (resolved.status === 'none') return null
+  if (resolved.status === 'missing') return { kind: 'missing', reason: resolved.reason }
+  const { vectors } = resolved
+  const visible = visibleUnderlayLayerSet(underlay, elements)
   const lines: UnderlaySegment[] = []
   for (const [x1, y1, x2, y2, layer] of vectors.segments) {
     if (!vectors.layers.length || visible.has(layer)) lines.push([x1, y1, x2, y2])
@@ -151,21 +156,32 @@ function embeddedLinework(underlay: DrawingUnderlay): readonly UnderlaySegment[]
   for (const [x1, y1, , x2, y2, , layer] of vectors.segments3d ?? []) {
     if (!vectors.layers.length || visible.has(layer)) lines.push([x1, y1, x2, y2])
   }
-  return lines
+  return { kind: 'ready', lines }
 }
 
-export async function drawingLineworkFrom(port: UnderlaysPort, projectId: string, underlay: DrawingUnderlay): Promise<readonly UnderlaySegment[] | null> {
-  const embedded = embeddedLinework(underlay)
-  if (embedded) return embedded
+export async function drawingLineworkFrom(
+  port: UnderlaysPort,
+  projectId: string,
+  underlay: DrawingUnderlay,
+  elements?: Readonly<Record<string, BimElement>>,
+): Promise<readonly UnderlaySegment[] | null> {
+  const embedded = embeddedLinework(underlay, elements)
+  if (embedded?.kind === 'missing') throw new Error(embedded.reason)
+  if (embedded?.kind === 'ready') return embedded.lines
   const info = await underlayPageInfoFrom(port, projectId, underlay.source.ref, underlay.source.page ?? 1)
   return info.lineworkUrl ? underlayLineworkFrom(port, info.lineworkUrl) : null
 }
 
 /** Embedded CAD and vector PDFs draw in the kernel's vector layer. They have no host page. */
-export function useUnderlayPageFrom(port: UnderlaysPort, projectId: string, underlay: DrawingUnderlay | null): { readonly page: Loadable<UnderlayPageInfo> | null; readonly linework: readonly UnderlaySegment[] } {
+export function useUnderlayPageFrom(
+  port: UnderlaysPort,
+  projectId: string,
+  underlay: DrawingUnderlay | null,
+  elements?: Readonly<Record<string, BimElement>>,
+): { readonly page: Loadable<UnderlayPageInfo> | null; readonly linework: readonly UnderlaySegment[] } {
   const [page, setPage] = useState<Loadable<UnderlayPageInfo>>({ state: 'loading' })
   const [linework, setLinework] = useState<readonly UnderlaySegment[]>([])
-  const embedded = useMemo(() => underlay && embeddedLinework(underlay), [underlay])
+  const embedded = useMemo(() => (underlay ? embeddedLinework(underlay, elements) : null), [underlay, elements])
   const ref = embedded ? null : underlay?.source.ref ?? null
   const pageNo = underlay?.source.page ?? 1
   useEffect(() => {
@@ -190,5 +206,6 @@ export function useUnderlayPageFrom(port: UnderlaysPort, projectId: string, unde
       live = false
     }
   }, [port, projectId, ref, pageNo])
-  return ref ? { page, linework } : { page: null, linework: embedded ?? NO_LINES }
+  if (embedded?.kind === 'missing') return { page: { state: 'error', message: embedded.reason }, linework: NO_LINES }
+  return ref ? { page, linework } : { page: null, linework: embedded?.lines ?? NO_LINES }
 }

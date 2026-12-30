@@ -287,8 +287,8 @@ export interface WallFacePart {
   readonly netM2: number | null;
 }
 
-/** One face `roomWallFinishes` measured in this model, cut to the heights given. Null where the face has nothing there. */
-export function wallFacePart(model: Pick<ModelState, "elements">, spaceId: string, face: RoomWallFace, fromMm: number, toMm: number): WallFacePart | null {
+/** One face `roomWallFinishes` measured in this model, cut to the heights given above the level `spaceId` is on. Null where the face has nothing there. */
+export function wallFacePart(model: Pick<ModelState, "elements">, spaceId: string, face: Pick<RoomWallFace, "wallId" | "start" | "end" | "topMm">, fromMm: number, toMm: number): WallFacePart | null {
   const { elements } = model;
   const [space, wall] = [elements[spaceId], elements[face.wallId]];
   if (!space || wall?.kind !== "wall") return null;

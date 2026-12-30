@@ -591,12 +591,19 @@ async function cmdRender(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
   const file = p.named.get("model");
   const target = p.named.get("out");
   if (what !== "sheet" || !file || !target) throw new UsageError("mutiny render sheet <number | id> --model <file> --out <file.svg | .png | .pdf>");
-  const { buildSheetSceneFor, canonicalJson, sceneToSvg } = await import("@permitzip/bim-kernel");
-  const { sheetsOf } = await import("./model-facts");
+  const { ambiguousSheetReferenceMessage, buildSheetSceneFor, canonicalJson, documentIndex, sceneToSvg, sheetReferenceMatches } = await import("@permitzip/bim-kernel");
   const model = remote ?? await readModel(io, file);
-  const sheets = sheetsOf(model);
-  const want = (which ?? "").toLowerCase();
-  const sheet = sheets.find((s) => s.id.toLowerCase() === want) ?? sheets.find((s) => s.number.toLowerCase() === want);
+  const sheets = documentIndex(model).sheets;
+  const ref = which ?? "";
+  const matches = sheetReferenceMatches(model, ref);
+  // An exact ID wins. Otherwise the CLI's case-insensitive ID aliases can
+  // collide with each other or with a printed number in another package.
+  const folded = ref.toLowerCase();
+  const candidates = matches[0]?.id === ref ? matches : [...new Set([
+    ...matches, ...sheets.filter(s => s.id.toLowerCase() === folded),
+  ])];
+  if (candidates.length > 1) throw new Refusal(ambiguousSheetReferenceMessage(ref, candidates));
+  const sheet = candidates[0];
   if (!sheet) throw new Refusal(sheets.length > 0 ? `${file} has no sheet ${which ?? "(none named)"}. Its sheets: ${sheets.map((s) => `${s.number} (${s.title})`).join(", ")}.` : `${file} has no sheets yet.`);
   const ext = (target.match(/\.([a-z]+)$/i)?.[1] ?? "").toLowerCase();
   if (ext !== "svg" && ext !== "png" && ext !== "pdf") throw new UsageError(`--out ends in .svg, .png or .pdf; not ${target}.`);

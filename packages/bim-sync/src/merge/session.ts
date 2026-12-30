@@ -38,7 +38,7 @@ export async function answerMerge(msg: MergeClientMessage, deps: { readonly side
  * logs landings and marks the branch merged when everything landed).
  */
 export function mergeSessionHandler(input: {
-  readonly sides: () => Promise<MergeSides>;
+  readonly sides: (targetId?: string) => Promise<MergeSides>;
   readonly source: MergeApprovalSource;
   readonly lander: (actor: Actor, managerRequired: boolean) => MainLander;
   readonly who: (connectionId: string, principal: ConnectionPrincipal, actor: Actor | null) => MergeWho | null;
@@ -50,7 +50,8 @@ export function mergeSessionHandler(input: {
     if (msg.type === "merge_apply" && (from.actor.kind !== "human" || effectiveActorKind(from.principal) === "agent")) {
       return { type: "merge_refused", requestId: msg.requestId, message: MERGE_NEEDS_PERSON };
     }
-    const reply = await answerMerge(msg, { sides: await input.sides(), source: input.source, lander: input.lander(from.actor, from.principal.canManage === false), who });
+    const targetId = msg.type === "merge_preview" ? msg.targetId : undefined;
+    const reply = await answerMerge(msg, { sides: await input.sides(targetId), source: input.source, lander: input.lander(from.actor, from.principal.canManage === false), who });
     await input.onAnswered?.(msg, reply);
     return reply;
   };

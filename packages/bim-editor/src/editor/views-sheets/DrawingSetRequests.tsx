@@ -7,6 +7,7 @@ import type { ModelState, Sheet } from '@permitzip/bim-kernel'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { Button } from '../../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../ui/dialog'
+import type { BrowserSetSource } from './print-sheet'
 import type { SaveState } from './DrawingSetDialogs'
 import type { PanelRequest } from './ViewsSheetsPanel'
 import type { SubmitCommand } from './types'
@@ -34,6 +35,7 @@ export function DrawingSetRequests({
   sheets,
   selectedIds = [],
   readSavedExportModel,
+  browserPrintInputs,
   meshReferenceIds,
   save,
   canEdit,
@@ -53,6 +55,7 @@ export function DrawingSetRequests({
   sheets: readonly Sheet[]
   selectedIds?: readonly string[]
   readSavedExportModel: (shownModelId: string | null) => ModelState | null
+  browserPrintInputs?: Omit<BrowserSetSource, 'readSaved'>
   meshReferenceIds?: readonly string[]
   save: SaveState
   canEdit: boolean
@@ -61,9 +64,11 @@ export function DrawingSetRequests({
 }) {
   const host = useEditorHost()
   const needsServer = request?.kind === 'print_set' || request?.kind === 'issue_set'
-  // The ribbon and panel already show Print set and Issue set disabled where the host prints no sets;
-  // a request that still arrives (search, Print again) says why instead of opening a dialog that can only fail.
-  const setsUnavailable = drawingSetsUnavailableReason(host.data, host.capabilities)
+  // Prefer a recorded server print. A browser download never enables Issue set.
+  const browser = request?.kind === 'print_set' && host.capabilities.browserPrintSets && !host.data.drawingSets && browserPrintInputs
+    ? { ...browserPrintInputs, readSaved: () => readSavedExportModel(model?.modelId ?? null) }
+    : null
+  const setsUnavailable = browser ? null : drawingSetsUnavailableReason(host.data, host.capabilities)
   useEffect(() => {
     if (!needsServer) return
     if (setsUnavailable) {
@@ -103,7 +108,7 @@ export function DrawingSetRequests({
     case 'sheet_revisions':
       return <RevisionsDialog sheet={request.sheet} allSheets={sheets} onCancel={onDone} submit={submit} />
     case 'print_set':
-      return modelId && !setsUnavailable ? <PrintSetDialog projectId={projectId} modelId={modelId} model={model} save={save} onCancel={onDone} /> : null
+      return modelId && !setsUnavailable ? <PrintSetDialog browser={browser} projectId={projectId} modelId={modelId} model={model} save={save} onCancel={onDone} /> : null
     case 'issue_set':
       return modelId && !setsUnavailable ? (
         <IssueSetDialog projectId={projectId} modelId={modelId} model={model} save={save} canIssue={canEdit} blockedReason={blockedReason} onCancel={onDone} onPrintAgain={() => onRequest({ kind: 'print_set' })} />

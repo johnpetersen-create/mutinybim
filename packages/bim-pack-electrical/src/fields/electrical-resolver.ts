@@ -178,7 +178,7 @@ function enclosureText(v: FieldScalar): string {
 }
 
 /** Conductors as a schedule writes them: "3#10, #10 G", "2 sets of 4#250, #2 G". Material prints in its own column. */
-export function scheduleConductorText(c: ConductorSet, hots: number, neutral: boolean): string {
+export function scheduleConductorText(c: ConductorSet, hots: number, neutral: boolean, bracketed = false): string {
   const sets = Math.max(1, c.sets);
   const phase = parseConductorSize(c.phaseSize) ?? c.phaseSize;
   const n = c.neutralSize ? parseConductorSize(c.neutralSize) ?? c.neutralSize : neutral ? phase : undefined;
@@ -186,7 +186,8 @@ export function scheduleConductorText(c: ConductorSet, hots: number, neutral: bo
   const parts = [`${count}#${phase}`];
   if (n && n !== phase) parts.push(`#${n} N`);
   if (c.groundSize) parts.push(`#${parseConductorSize(c.groundSize) ?? c.groundSize} G`);
-  return `${sets > 1 ? `${sets} sets of ` : ""}${parts.join(", ")}`;
+  const group = parts.join(", ");
+  return `${sets > 1 ? `${sets} sets of ` : ""}${bracketed ? `[${group}]` : group}`;
 }
 
 /** Conductors as one-lines print them: "4#4/0 AL, 1#4 AL G", "(2) SETS 4#350 CU, 1#1/0 G". `poles` is the breaker's poles (hot conductors). */
@@ -716,10 +717,11 @@ function ftypeField(elements: Elements, r: FeederTypeRow, field: string): FieldV
       return { text: r.mark };
     case "description":
       return { text: r.description ?? "" };
-    case "conductors": {
+    case "conductors":
+    case "conductors_bracketed": {
       if (!r.conductors) return EMPTY;
       const poles = feederRowPoles(elements, r);
-      return { text: poles === null ? "Check feeder poles" : scheduleConductorText(r.conductors, poles, Boolean(r.conductors.neutralSize)) };
+      return { text: poles === null ? "Check feeder poles" : scheduleConductorText(r.conductors, poles, Boolean(r.conductors.neutralSize), field === "conductors_bracketed") };
     }
     case "material":
       return r.conductors ? { text: r.conductors.material.toUpperCase() } : EMPTY;
@@ -809,7 +811,7 @@ function resolveDepth(elements: Elements, elementId: string, path: string, opts:
   return none(path);
 }
 
-/** A field of a feeder type by mark (the feeder schedule's rows): mark, conductors, material, ground, conduit_below_grade, conduit_above_grade, feeders. */
+/** A field of a feeder type by mark (the feeder schedule's rows): mark, conductors, conductors_bracketed, material, ground, conduit_below_grade, conduit_above_grade, feeders. */
 export function feederTypeField(elements: Elements, mark: string, field: string): ResolvedField {
   const row = feederTypeByMark(elements, mark);
   return row ? fromScalar(field, ftypeField(elements, row, field)) : none(field);

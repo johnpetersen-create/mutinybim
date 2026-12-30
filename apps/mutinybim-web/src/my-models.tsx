@@ -555,7 +555,7 @@ export function modelsPage(config: WebConfig, user: UserRow, view: MyModels): st
           <p className="text-sm text-(--mutiny-muted)">Invite people once and share models with everyone.</p>
         </div>
         <p className="text-sm text-(--mutiny-muted)" data-testid="model-usage">
-          {models.length + pending.length} of {config.modelLimit} {config.modelLimit === 1 ? "model" : "models"} on a free account{counted.length > 0 && `, ${counted.join(" and ")} included`}{view.usage && <StorageLink usage={view.usage} />}
+          {models.length + pending.length} {config.unlimitedModelOwners?.has(user.id) ? "models · unlimited" : <>of {config.modelLimit} {config.modelLimit === 1 ? "model" : "models"} on a free account</>}{counted.length > 0 && `, ${counted.join(" and ")} included`}{view.usage && <StorageLink usage={view.usage} />}
         </p>
       </section>
       <p hidden role="status" className="text-sm text-(--mutiny-muted)" data-find-none="" />

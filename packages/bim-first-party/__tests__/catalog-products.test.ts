@@ -201,6 +201,7 @@ test("fire alarm options retain starter roles and only advertise their wired cir
   for (const [model, role, circuits, ports] of [
     ["AFC-50", "panel", undefined, ["slc", "nac1", "nac2"]],
     ["PAD300-PD", "smoke_detector", "SLC", ["in"]],
+    ["PAD100-CD", "co_detector", "SLC", ["in"]],
     ["PAD100-PSDA", "pull_station", "SLC", ["in"]],
     ["PE-HSR", "horn_strobe", "NAC", ["in"]],
   ] as const) {

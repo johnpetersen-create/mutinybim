@@ -64,6 +64,7 @@ import {
   type PartTypeDefinition,
   type Revision,
   meshFileIdsOf,
+  underlayVectorsIdOf,
   elementCount,
   timedWork,
 } from "@permitzip/bim-kernel";
@@ -489,6 +490,17 @@ const linkedSurfaceElementSchema = z.object({
   footprintSource: z.string().min(1).max(40).optional(),
 });
 
+/** A complete native read can still omit linked placements or some of a placement's elements. */
+export function linkedGeometryIncomplete(slice: ModelSlice | undefined, sources = slice?.linkedSources): boolean {
+  return !!(slice?.linkedIncomplete || sources?.some(s => s.partlyRead));
+}
+
+export function linkedGeometryWarning(slice: ModelSlice | undefined, sources = slice?.linkedSources): string | undefined {
+  return linkedGeometryIncomplete(slice, sources)
+    ? "Only the linked geometry supplied by the host was checked. Its coverage is incomplete."
+    : undefined;
+}
+
 /** The most unread linked models a slice names. */
 export const MAX_SLICE_UNREAD_LINKS = 32;
 /** What a check says of linked models the host couldn't read, or undefined when it read them all. */
@@ -898,6 +910,14 @@ function sliceNow(
         if (file) elements[id] ??= file;
       }
     }
+    // A linked drawing referencing a separate `underlay_vectors` record brings that record automatically.
+    if (el.kind === "drawing_underlay") {
+      const vecId = underlayVectorsIdOf(el);
+      if (vecId) {
+        const vec = model.elements[vecId];
+        if (vec) elements[vecId] ??= vec;
+      }
+    }
     // An element that kept its IFC file's sets brings the records of the sets it shares with others, and the openings in it:
     // whether its kept quantities still describe it counts them (`ifc.keptSets`).
     if (hasKeptSets(el)) {
@@ -1004,6 +1024,16 @@ function sliceNow(
   // on any sheet present in the slice, so `markups.list` and `markups.sheetsWithMarkups`
   // work reliably when a script declares `reads.kinds: ["sheet"]` (or reads a sheet by id)
   // without hydrating unrelated views/viewports that the caller did not declare.
+  // Hydrate live member sheets of any sheet_set present in the slice so reading
+  // or exporting a saved sheet set works even when reads.kinds only lists "sheet_set".
+  for (const el of Object.values(elements)) {
+    if (el.kind !== "sheet_set" || el.deleted) continue;
+    for (const memberId of el.sheetIds) {
+      if (elements[memberId]) continue;
+      const sheet = model.elements[memberId];
+      if (sheet?.kind === "sheet" && !sheet.deleted) elements[sheet.id] = sheet;
+    }
+  }
   const sheetIds = new Set<string>();
   const keys = whole || reads.kinds?.includes("sheet") ? undefined : new Set<string>();
   for (const el of Object.values(elements)) {
@@ -1020,6 +1050,9 @@ function sliceNow(
         omitted = true;
         keys.delete(sheetReferenceKey(el.id));
         keys.delete(sheetReferenceKey(el.number));
+      }
+      if (el.kind === "sheet_set" && !el.deleted && el.sheetIds.some((id) => sheetIds.has(id))) {
+        if (!elements[el.id]) elements[el.id] = el;
       }
       if (el.kind === "drawing_item" && !el.deleted && el.shape === "markup" && sheetIds.has(el.ownerId)) {
         if (!elements[el.id]) elements[el.id] = el;

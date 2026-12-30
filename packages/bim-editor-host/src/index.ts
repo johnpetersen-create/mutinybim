@@ -174,6 +174,8 @@ export interface EditorAgentHost {
 
 /** What this host can do, for the editor's "connect …" messages. */
 export interface EditorHostCapabilities {
+  /** Offer an unissued browser PDF when the host has no drawing-set service. */
+  readonly browserPrintSets?: boolean;
   /** Enable editing only after this connection receives the model server's explicit write grant. */
   readonly requireWriteGrant?: boolean;
   /** True only when the host exposes the local dev proposal queue endpoint (/api/dev/proposals). */

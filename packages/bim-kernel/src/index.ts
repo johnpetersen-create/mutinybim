@@ -91,6 +91,7 @@ export { elementInCrop, elementsDrawnInView } from "./drawing/element-in-crop";
 export * from "./drawing/views";
 export * from "./drawing/graphic-style";
 export * from "./drawing/graphics-profile";
+export { BREAKABLE_SHAPES, BREAK_CUT_SYMBOL } from "./drawing/break-cuts";
 export * from "./drawing/linked-3d";
 export * from "./drawing/plan-visibility";
 export { hasPartPlanSymbol, planSymbolResize, type SymbolSizeAxis } from "./drawing/part-outline";
@@ -583,6 +584,28 @@ export { insetPlanOutline, type InsetResult as PlanInsetResult } from "./placeme
 export { mixPoints, type MixKind, type MixPoint, type MixPointsResult } from "./placement/mix-points";
 export { fillPoints, type FillPoint, type FillPointsResult, type FillPointsSpec } from "./placement/fill-points";
 export { planAreaCoverage, planUnionAreaMm2, type PlanAreaCoverage } from "./placement/plan-coverage";
+export {
+  DEFAULT_SURFACE_COVERAGE_TOLERANCE_MM2,
+  MAX_SURFACE_COVERAGE_CORNERS,
+  MAX_SURFACE_COVERAGE_EXCLUSIONS,
+  MAX_SURFACE_COVERAGE_FINISHES,
+  surfaceCoverageConfirmationSchema,
+  surfaceCoverageTargetRecordId,
+  surfaceCoverageTargetSchema,
+  type SurfaceCoverageAreaTarget,
+  type SurfaceCoverageConfirmation,
+  type SurfaceCoverageTarget,
+  type SurfaceCoverageZoneSpec,
+} from "./placement/surface-coverage-types";
+export {
+  SURFACE_COVERAGE_SLAB_CLASS_POINT,
+  evaluateSurfaceCoverage,
+  surfaceCoverageRefusal,
+  type SurfaceCoverageEvalOptions,
+  type SurfaceCoverageEvalSpec,
+  type SurfaceCoverageResult,
+  type SurfaceCoverageSlabClassRow,
+} from "./placement/surface-coverage";
 export { convexPlanUnionRings, sweptPlanRings } from "./placement/convex-plan-union";
 // Saved 3D view lighting, solar time, HDRI, exposure, and site-context atmosphere state.
 export * from "./view-atmosphere";

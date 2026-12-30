@@ -3,6 +3,7 @@ import { elementsOfKind, type ModelState } from "@permitzip/bim-kernel";
 import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import type { ElectricalPackRead } from "../agent-tools";
 import { fireAlarmRoleOf, fireAlarmCircuits } from "./model";
+import { DETECTION_SENSES, detectionReview } from "./detection";
 import { notificationInventory } from "./notification";
 import { FIRE_ALARM_BATTERY_METHOD, FIRE_ALARM_LOAD_NOTE, FIRE_ALARM_VOLTAGE_DROP_METHOD, fireAlarmBatteryCapacity, fireAlarmPanelLoads, fireAlarmVoltageDrop } from "./power";
 
@@ -14,6 +15,7 @@ import { FIRE_ALARM_BATTERY_METHOD, FIRE_ALARM_LOAD_NOTE, FIRE_ALARM_VOLTAGE_DRO
 
 const KINDS = ["part", "part_type", "service_link"] as const;
 const NOTIFICATION_KINDS = ["level", "part", "part_type", "room", "space"] as const;
+const DETECTION_KINDS = [...NOTIFICATION_KINDS, "ceiling"] as const;
 const num = (what: string) => z.number().finite().describe(what);
 
 const LOADS_INPUT = z.object({ panel: z.string().min(1).max(200).optional().describe("One fire-alarm panel (mark or id); absent: every panel.") }).strict();
@@ -29,6 +31,18 @@ const BATTERY_INPUT = z.object({
   standbyHours: num("Hours on battery before an alarm, as the project states it.").nonnegative(),
   alarmHours: num("Hours carrying the alarm load, as the project states it.").nonnegative(),
   margin: num("A multiplier of 1 or more; 1 means none.").min(1),
+}).strict();
+
+const DETECTION_INPUT = z.object({
+  requirements: z.array(z.object({
+    spaceId: z.string().min(1).max(200),
+    senses: z.array(z.enum(DETECTION_SENSES)).min(1).describe("What devices in the space must sense: smoke, co or both."),
+    count: z.number().int().positive().max(1000).optional().describe("How many devices for each. Default 1."),
+    source: z.string().trim().min(1).max(400).describe("Where the requirement comes from, with its edition."),
+    belowCeilingMinMm: num("Least distance below the ceiling, mm.").nonnegative().optional(),
+    belowCeilingMaxMm: num("Greatest distance below the ceiling, mm.").nonnegative().optional(),
+    fromWallMinMm: num("Least distance from the edge of the space, mm, for a device that isn't on a wall.").nonnegative().optional(),
+  }).strict().refine((r) => (r.belowCeilingMinMm ?? 0) <= (r.belowCeilingMaxMm ?? Infinity), { message: "the least distance below the ceiling is more than the greatest" })).max(2000).optional(),
 }).strict();
 
 const issues = (error: z.ZodError) => ({ refused: error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; ") });
@@ -116,6 +130,22 @@ export const FIRE_ALARM_READS: readonly ElectricalPackRead[] = [
       // Marks are display labels. A device in another space may have the same mark.
       const withoutRatings = space.appliances.filter((a) => a.visualCd === null && a.audibleDba === null).map((a) => a.mark);
       return { ...inventory, spaces, outsideAnySpace: [], planned: [], withoutRatings };
+    },
+  },
+  {
+    id: "fire_alarm.detection",
+    label: "Smoke and carbon monoxide devices by space, compared only with the requirements given, each with its source; no code rule is held",
+    run(model, input, scope) {
+      const parsed = DETECTION_INPUT.safeParse(input ?? {});
+      if (!parsed.success) return issues(parsed.error);
+      const missing = scope?.complete ? [] : DETECTION_KINDS.filter((k) => !scope?.holdsAll(k));
+      if (missing.length > 0) return { refused: `Where a detector stands follows every level, space, ceiling and part, and this script's reads don't bring every ${missing.join(", ")}. Add them to reads.kinds, or read the whole model.` };
+      try {
+        return detectionReview(model.elements, parsed.data.requirements ?? []);
+      } catch (error) {
+        if (error instanceof RangeError) return { refused: error.message };
+        throw error;
+      }
     },
   },
 ];

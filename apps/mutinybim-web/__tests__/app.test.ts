@@ -2510,3 +2510,17 @@ test("private merge review follows current source grants, requires the browser a
     sessions.forEach(session => session.close());
   }
 }, 60_000);
+
+test("only the named model owner can create beyond the default slot limit", async () => {
+  const owners = new Set<string>();
+  await start({ modelLimit: 1, unlimitedModelOwners: owners });
+  const owner = await signUp("owner-quota@example.test");
+  const other = await signUp("other-quota@example.test");
+  owners.add((await app!.db.userByEmail("owner-quota@example.test"))!.id);
+  await makeModel(owner, "First");
+  await makeModel(owner, "Second");
+  await makeModel(other, "First");
+  const page = await fetch(base + "/models", { headers: { cookie: owner } });
+  expect(await page.text()).toContain("models · unlimited");
+  expect((await post("/models", { name: "Second", start: "blank" }, other)).status).toBe(409);
+});

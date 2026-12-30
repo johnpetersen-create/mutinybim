@@ -677,6 +677,8 @@ showcaseRelease(ctx: ScriptContext, request: ShowcaseRequest): void
 
 Topics: publish showcase, unpublish showcase, withdraw release, embed code, company portfolio, save private snapshot, make public, release status, walkthrough, homepage, iframe, drawings, public link
 
+Search phrases: list on homepage, show on homepage, feature on homepage
+
 <details><summary>Example script</summary>
 
 ```ts

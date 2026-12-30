@@ -13,7 +13,7 @@ import { validateModel } from "../validate";
 import { isProjectAssetRecord } from "../materials/project";
 import { peerReads } from "../elements/feature";
 import { ROUTING_PIPE_HEADINGS_FEATURE } from "../routing/types";
-import { WALLS_CUTS_FEATURE } from "../contract-features";
+import { COLUMNS_HEAD_CUT_FEATURE, WALLS_CUTS_FEATURE } from "../contract-features";
 
 /**
  * Landing an import on a branch (round 9 I9). The model server applies a
@@ -46,6 +46,9 @@ function importPolicyRefusal(r: BimElement): { code: "invalid_value" | "unsuppor
   // A server that drops a wall's recesses would keep it whole.
   if (r.kind === "wall" && r.cuts && r.cuts.length > 0 && !peerReads(WALLS_CUTS_FEATURE)) {
     return { code: "unsupported_geometry", message: "This model server does not store recesses in walls yet. Nothing changed.", elementIds: [r.id] };
+  }
+  if (r.kind === "column" && r.headCut !== undefined && !peerReads(COLUMNS_HEAD_CUT_FEATURE)) {
+    return { code: "unsupported_geometry", message: "This model server does not store column head cuts yet. Nothing changed.", elementIds: [r.id] };
   }
   if (r.kind !== "mep_system" || r.design?.pipe?.planHeadings === undefined) return undefined;
   if (r.domain !== "pipe" || (r.design.pipe.planHeadings !== "any" && r.design.pipe.planHeadings !== null)) {

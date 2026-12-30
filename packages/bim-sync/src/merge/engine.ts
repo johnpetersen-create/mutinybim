@@ -1,6 +1,7 @@
 import {
   ForkHistoryError,
   addonsPinnedBy,
+  changedSettingsKeys,
   MODEL_SETTINGS_DISCIPLINE,
   MODEL_SETTINGS_MERGE_ID,
   approvalEvaluator,
@@ -37,13 +38,15 @@ import {
   type ModelState,
   type ProjectLead,
   type Responsibility,
+  type UpgradePolicy,
 } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import {
   netConnectionChanges,
 } from "@permitzip/bim-kernel/lineages";
 import { targetSinceFork, type HistoryReader, type MergeFork } from "../branches/history";
-import type { ReceivedByTarget, ReceivedReader } from "../branches/received";
+import { computeBranchMergeIntoDetails, type BranchLine } from "../branches/merge-into";
+import type { CarryingBranch, ReceivedByTarget, ReceivedReader } from "../branches/received";
 import { MERGE_WORDS, type LandedPart, type MergePreview, type PreviewPart, type WaitingPart } from "./messages";
 
 /**
@@ -57,6 +60,17 @@ import { MERGE_WORDS, type LandedPart, type MergePreview, type PreviewPart, type
  * holds, so a forged or stale proposal row can't widen what lands.
  */
 
+/** Explicit sibling branch destination (#1436): reuses #1339 branch-to-branch planning and never touches Main. */
+export interface SiblingMergeSides {
+  readonly source: BranchRef;
+  readonly target: BranchRef;
+  readonly ancestorRevision: number;
+  readonly sourceLine: BranchLine;
+  readonly targetLine: BranchLine;
+  readonly upgradePolicy?: UpgradePolicy | undefined;
+  readonly carrying?: (modelId: string) => Promise<CarryingBranch | null>;
+}
+
 export interface MergeSides {
   readonly branch: Pick<BranchRef, "branchId" | "modelId" | "name" | "baseRevision" | "baseModelId" | "state">;
   readonly mainHistory: HistoryReader;
@@ -69,6 +83,8 @@ export interface MergeSides {
    * line at its base revision, and the target's changes are read since `targetPin`.
    */
   readonly fork?: MergeFork;
+  /** Set when merging into an open sibling working branch from the same parent (#1436). */
+  readonly sibling?: SiblingMergeSides;
   /** Reads what the target already has of the branch's work through other branches. Absent: only the branch's own landings count. */
   readonly received?: ReceivedReader;
 }
@@ -198,6 +214,7 @@ export interface ComputedMerge {
 
 /** The merge as it stands now: both histories read, merged, split into parts. */
 export async function computeMerge(sides: MergeSides, snapshot: ApprovalSnapshot): Promise<ComputedMerge> {
+  if (sides.sibling) return computeSiblingMerge(sides, sides.sibling, snapshot);
   const base = sides.branch.baseRevision;
   const [mainHead, branchHead] = await Promise.all([sides.mainHistory.headRevision(), sides.branchHistory.headRevision()]);
   const fork = sides.fork ? await targetSinceFork({ fork: sides.fork, base, line: sides.branchHistory, target: sides.mainHistory, targetHead: mainHead }) : null;
@@ -382,6 +399,120 @@ function mergeOf(sides: MergeSides, snapshot: ApprovalSnapshot, held: {
   };
 }
 
+/** Sibling pull request planning (#1436): delegates three-way merge planning to #1339 (`computeBranchMergeIntoDetails`) and projects the result into review parts and digests. */
+async function computeSiblingMerge(sides: MergeSides, sibling: SiblingMergeSides, snapshot: ApprovalSnapshot): Promise<ComputedMerge> {
+  const details = await computeBranchMergeIntoDetails({
+    source: sibling.source,
+    target: sibling.target,
+    ancestorRevision: sibling.ancestorRevision,
+    sourceLine: sibling.sourceLine,
+    targetLine: sibling.targetLine,
+    upgradePolicy: sibling.upgradePolicy,
+    ...(sibling.carrying ? { carrying: sibling.carrying } : {}),
+  });
+  const { base, sourceHead, targetHead, plan, cutShort, sourceModel, targetModel, sourceChanges, onSource, baseOf, baseSettings } = details;
+  const sourceOf = (id: ElementId) => sourceModel.elements[id] ?? null;
+  const targetOf = (id: ElementId) => targetModel.elements[id] ?? null;
+  const conflictIds = plan.conflicts.filter((c) => c.elementId !== MODEL_SETTINGS_MERGE_ID).map((c) => c.elementId);
+  const settingsConflict = plan.conflicts.find((c) => c.elementId === MODEL_SETTINGS_MERGE_ID) ?? null;
+  const recordOf = (id: ElementId) => sourceOf(id) ?? baseOf(id) ?? targetOf(id);
+  const subjectIds = [...new Set<ElementId>([...plan.writes.map((w) => w.elementId), ...conflictIds])];
+  const subjects = subjectIds.flatMap((id) => {
+    const r = recordOf(id);
+    return r ? [r] : [];
+  });
+  const digests = await recordDigests(subjectIds.map((id) => sourceOf(id)));
+  return timedWork("compare a branch with its sibling destination", onSource.length, () => {
+    const ctx = modelCoverageContext(sourceModel, { sheetsOf: sheetMembership(sourceModel) });
+    const coverage = coveringResponsibilities(subjects, snapshot.responsibilities, ctx);
+    const elementParts = mergeParts(coverage);
+    const settingsPart: MergePart | null =
+      plan.settings !== null || settingsConflict !== null
+        ? { discipline: MODEL_SETTINGS_DISCIPLINE, responsibilityIds: [], elementIds: [MODEL_SETTINGS_MERGE_ID] }
+        : null;
+    const parts: readonly MergePart[] = settingsPart ? [...elementParts, settingsPart] : elementParts;
+    const subjectById = new Map(subjects.map((el) => [el.id, el]));
+    const digestBase = base.sourceRevision;
+    const digestNow = (p: MergePart) => p.discipline === MODEL_SETTINGS_DISCIPLINE
+      ? settingsDeltaDigest(digestBase, sourceModel.settings)
+      : partDeltaDigest(p, digestBase, sourceOf, undefined, (record) => digests.get(record) ?? mergeRecordDigest(record));
+    const partDigests = new Map<MergePart, string>(parts.map((p) => [p, digestNow(p)]));
+    const digestOf = (p: MergePart) => partDigests.get(p) ?? digestNow(p);
+    const evaluator = approvalEvaluator(parts, { ...snapshot, ruleFor: ruleReader(snapshot.rules), changedSince: () => new Set(), digestOf });
+    const touched = lastTouched(sourceChanges);
+    const settingsLastChanged = sourceChanges.reduce(
+      (max, cs) => (cs.settings !== undefined ? Math.max(max, cs.revision) : max),
+      digestBase,
+    );
+    const previewParts: PreviewPart[] = parts.map((p) => {
+      const approvers = evaluator.approversOf(p).map((a) => a.label);
+      const isSettings = p.discipline === MODEL_SETTINGS_DISCIPLINE;
+      const suggested =
+        !isSettings && p.responsibilityIds.length === 0
+          ? suggestedScopeFor(p.elementIds.flatMap((id) => subjectById.get(id) ?? []), ctx, sourceModel)
+          : null;
+      return {
+        ...p,
+        lastChangedRevision: isSettings ? settingsLastChanged : Math.max(digestBase, ...p.elementIds.map((id) => touched.get(id) ?? digestBase)),
+        deltaDigest: digestOf(p),
+        approvers,
+        ...(suggested ? { suggestedScope: suggested.scope, suggestedScopeWords: suggested.words } : {}),
+      };
+    });
+    const removedOpeningHosts = new Set<string>();
+    for (const part of elementParts) {
+      for (const id of part.elementIds) {
+        const before = baseOf(id);
+        if (before?.kind !== "opening" || isLiveElement(sourceOf(id) ?? undefined)) continue;
+        const host = sourceModel.elements[before.hostId];
+        if (isLiveElement(host)) removedOpeningHosts.add(before.hostId);
+      }
+    }
+    const records = new Map<ElementId, BimElement | null>(plan.writes.map((w) => [w.elementId, w.record]));
+    const deps = withModelStatePacks(sourceModel, () => mergeDependencies(records, {
+      connectionsOf: topologyConnections(sourceModel),
+      targetOf,
+      targetSettings: targetModel.settings,
+      addonsInSettings: plan.settings ? addonsPinnedBy(targetModel.settings, plan.settings) : [],
+      conflicted: new Map(conflictIds.map((id) => [id, sourceOf(id)])),
+    }));
+    const changedSettings = plan.settings !== null || settingsConflict !== null
+      ? changedSettingsKeys(baseSettings, plan.settings ?? sourceModel.settings)
+      : [];
+    const carried = new Set<ElementId>([
+      ...plan.writes.map((w) => w.elementId),
+      ...conflictIds,
+      ...plan.notDeleted.map((r) => r.elementId),
+    ]);
+    return {
+      preview: {
+        targetId: sibling.target.branchId,
+        branchId: sides.branch.branchId,
+        branchName: sides.branch.name,
+        baseRevision: sides.branch.baseRevision,
+        branchHead: sourceHead,
+        mainHead: targetHead,
+        parts: previewParts,
+        ...(removedOpeningHosts.size ? { removedOpeningHostIds: [...removedOpeningHosts].sort() } : {}),
+        conflicts: plan.conflicts,
+        ...(plan.notDeleted.length > 0 ? { notDeleted: plan.notDeleted } : {}),
+        ...(cutShort ? { checkCutShort: true } : {}),
+        alreadyOnMain: onSource.filter((id) => !carried.has(id)).length,
+        ...(changedSettings.length > 0 ? { settingsChange: { changedKeys: changedSettings } } : {}),
+      },
+      digestOf,
+      parts,
+      writes: new Map(plan.writes.map((w) => [w.elementId, w])),
+      settingsWrite: plan.settings,
+      connections: { add: plan.addConnections, remove: plan.removeConnections },
+      branchChanges: sourceChanges,
+      deps,
+      onMain: targetOf,
+      conflicts: plan.conflicts,
+    };
+  });
+}
+
 export async function previewMerge(sides: MergeSides, source: MergeApprovalSource, who: { readonly userId: string; readonly token: string }): Promise<{ readonly ok: true; readonly preview: MergePreview } | { readonly ok: false; readonly message: string }> {
   const snapshot = await source.responsibilitiesFor({ ...who, baseModelId: sides.branch.baseModelId });
   if ("error" in snapshot) return { ok: false, message: snapshot.error };
@@ -452,7 +583,9 @@ export async function applyMerge(
     const settingsToLand = groupIds.has(MODEL_SETTINGS_MERGE_ID) ? computed.settingsWrite : null;
     const add = computed.connections.add.filter((c) => !landedAddedConnIds.has(c.id) && connectionEnds(c).some((id) => groupIds.has(id)));
     const remove = computed.connections.remove.filter((c) => !landedRemovedConnIds.has(c.id) && connectionEnds(c).some((id) => groupIds.has(id)));
-    const label = `Merge ${sides.branch.name}: ${group.disciplines.map(labels).join(" + ")}`;
+    const label = sides.sibling
+      ? `Merge ${sides.branch.name} into ${sides.sibling.target.name}: ${group.disciplines.map(labels).join(" + ")}`
+      : `Merge ${sides.branch.name}: ${group.disciplines.map(labels).join(" + ")}`;
     const groupParts = group.parts.map(part => ({
       discipline: part.discipline, elementIds: part.elementIds, deltaDigest: computed.digestOf(part),
     }));

@@ -57,6 +57,11 @@ export type AgentBranchResult =
       readonly message: string;
     }
   | {
+      readonly status: "reopened";
+      readonly branch: BranchRef;
+      readonly message: string;
+    }
+  | {
       readonly status: "closed";
       /** The branch as the model server saved it (`state: "closed"`): history kept, read-only. */
       readonly branch: BranchRef;
@@ -143,6 +148,7 @@ export interface CallerBranchActions {
     /** Display only, from the caller's visible branches. */
     readonly parentName?: string | undefined;
     readonly userId: string;
+    readonly target?: string;
     readonly summary?: string;
     /** The plan the person approved (from `planProposal`). A host saves exactly it or refuses as stale. */
     readonly plan?: BranchProposalPlan;
@@ -152,7 +158,7 @@ export interface CallerBranchActions {
    * `bim_run_script` and the words of its approval. Optional: a host whose review store computes the
    * proposal itself supplies it, and the approved plan is passed back to `proposeMerge`.
    */
-  planProposal?(input: { readonly session: AgentSession }): Promise<BranchProposalPlanResult>;
+  planProposal?(input: { readonly session: AgentSession; readonly target?: string }): Promise<BranchProposalPlanResult>;
   /**
    * #850: what `branches.approveMerge` would approve and land into Main (or the branch's parent),
    * computed read-only without mutating Main, the branch, or any approval records. Refuses
@@ -888,6 +894,40 @@ export async function mergeIntoBranchSession(input: MergeIntoSessionInput): Prom
   return { status: "merge_into", result: reply, message: reply.message };
 }
 
+/** Only an exact id in this model can restore a closed branch. Names are reusable. */
+export function resolveReopenTarget(
+  branches: readonly BranchRef[], target: string, baseModelId: string,
+): ReturnType<typeof resolveCloseTarget> {
+  const branch = branches.find(b => b.branchId === target && b.baseModelId === baseModelId);
+  if (!branch || branch.state !== "closed") {
+    return { ok: false, message: "Choose the exact id of a closed branch from branches.list(ctx)." };
+  }
+  if (branches.some(b => b.baseModelId === baseModelId && branchAcceptsEdits(b.state) && b.name.toLowerCase() === branch.name.toLowerCase())) {
+    return { ok: false, message: "An open branch already uses that name. Resolve the name conflict before reopening." };
+  }
+  if (branch.parentBranchId && branches.some(b => b.branchId === branch.parentBranchId && b.state === "closed")) {
+    return { ok: false, message: "Reopen the closed parent branch first." };
+  }
+  return { ok: true, branch };
+}
+
+export async function reopenBranchSession(session: AgentSession, target: string): Promise<AgentBranchResult> {
+  if (!session.branchReopenAvailable?.() || session.branch()) {
+    return { status: "refused", message: "Reopen from Main on a model server that supports reopening." };
+  }
+  const resolved = resolveReopenTarget(await listSessionBranches(session), target, baseModelIdOf(session));
+  if (!resolved.ok) return { status: "refused", message: resolved.message };
+  const reply = await session.request({ type: "branch_reopen", branchId: target });
+  if (reply.type === "request_refused") return { status: "refused", message: reply.reason };
+  if (reply.type !== "branch_saved" || reply.branch.state !== "open" || reply.branch.modelId !== resolved.branch.modelId || reply.branch.branchId !== target) {
+    return { status: "refused", message: "The model server did not confirm reopening the selected branch. Check branches.list(ctx)." };
+  }
+  return {
+    status: "reopened", branch: reply.branch,
+    message: `Reopened "${reply.branch.name}" (${target}) with its history. Main is unchanged.`,
+  };
+}
+
 /**
  * Close a branch through the model server (`branch_close`). The server checks the caller may edit
  * that branch and that it is still open; a closed branch keeps its history and refuses edits.
@@ -1018,7 +1058,7 @@ export function sessionBranchActions(
         return { ...result, thread: store ? "not_switched" : "no_thread" };
       },
 
-      async proposeMerge({ session, summary, userId, parentName }) {
+      async proposeMerge({ session, target, summary, userId, parentName }) {
         if (!session.branchesAvailable()) {
           return { status: "refused", message: NO_BRANCHES_MESSAGE };
         }
@@ -1039,12 +1079,31 @@ export function sessionBranchActions(
         if (!session.mergeAvailable()) {
           return { status: "refused", message: MERGE_REVIEWS_UNAVAILABLE_MESSAGE };
         }
+        let targetId: string | undefined;
+        let destinationName = parentName ?? "its parent";
+        if (target !== undefined) {
+          const visible = await listSessionBranches(session);
+          const resolved = resolveBranchTarget(visible, target);
+          if (!resolved.ok) return { status: "refused", message: resolved.message };
+          if (resolved.branch) {
+            if (!branchAcceptsEdits(resolved.branch.state)) {
+              return { status: "refused", message: `Destination branch "${resolved.branch.name}" (${resolved.branch.branchId}) is ${resolved.branch.state}. Choose an open sibling branch from the same parent.` };
+            }
+            targetId = resolved.branch.branchId;
+            destinationName = `"${resolved.branch.name}"`;
+          } else {
+            destinationName = "Main";
+          }
+        }
         const revision = session.revision();
-        const answer = await session.mergeRequest({ type: "merge_preview" });
+        const answer = await session.mergeRequest({ type: "merge_preview", ...(targetId ? { targetId } : {}) });
         if (answer.type === "merge_refused") {
           return { status: "refused", message: answer.message };
         }
         const preview = answer.type === "merge_preview_result" ? answer.preview : null;
+        if (targetId && preview && preview.targetId !== targetId) {
+          return { status: "refused", message: `This model server could not preview a merge into ${destinationName}.` };
+        }
         await partGeometryForChecks(session.model());
         // Check the branch head. Findings do not prevent recording the proposal.
         const changed = await branchChangedIds(session, current, preview);
@@ -1077,7 +1136,7 @@ export function sessionBranchActions(
         return {
           status: "proposed",
           proposalId: saved.id,
-          message: `This server recorded a proposal to merge branch "${current.name}" (${current.branchId}) into ${parentName ?? "its parent"}${note}. No model changes were applied.` +
+          message: `This server recorded a proposal to merge branch "${current.name}" (${current.branchId}) into ${destinationName}${note}. No model changes were applied.` +
             ` Automated checks: ${checks.words} Check the target branch rules before merging.`,
           checks,
         };

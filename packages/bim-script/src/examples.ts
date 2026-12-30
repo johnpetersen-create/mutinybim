@@ -24,6 +24,9 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "timber-joint-bevel", title: "Define, verify, and bevel a post head under a sloped rafter",
+    builds: "Builds an 80 × 120 mm timber post ending at Z = 1,000 mm under a 0.79-rise sloped rafter, explicitly defines a flush bearing joint, verifies the 47.4 mm overlap and 47.4 mm gap before cutting, previews the bevel geometry, applies the head bevel, and confirms zero gap/overlap in Coordination.",
+    topics: ["timber joint", "post to rafter", "bevel post head", "flush bearing", "memberJoint", "verifyMemberJoint", "previewMemberJoint", "applyMemberJoint", "setColumnHeadCut", "sloped rafter", "gable framing", "notch"] },
   { name: "network-400-230v", title: "400/230 V three-phase network and loads",
     builds: "Switches the project electrical supply standard to 400/230 V (iec_400_230), places the starter 250 A 400Y/230 V panelboard (builtin:panelboard-250-400-mcb@1), and circuits both a 230 V single-pole load and a 400 V three-pole load from it. Illustrative connectivity only; no IEC cable or breaker sizing.",
     topics: ["400/230 V", "400Y/230", "IEC", "European", "three-phase 400V", "230V single-pole", "supply standard", "electrical.setSupplyStandard", "electrical.supplyStandard", "builtin:panelboard-250-400-mcb@1"] },
@@ -1223,6 +1226,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["schedule", "baseline", "weekly", "monthly", "nested", "rebase", "implementation", "anchor"],
   },
   {
+    name: "pdf-gantt-anchors",
+    title: "Programme from a PDF Gantt by confirmed dates",
+    fixture: "showcase",
+    builds: "Reads three bands from the synthetic programme page linked on G-949: two with both dates confirmed and one whose end is still pending. Reads no pixels and edits nothing.",
+    topics: ["pdf", "gantt", "programme", "schedule", "construction schedule", "confirm dates", "Showcase"],
+  },
+  {
     name: "styled-gantt-review",
     title: "Review styled Excel schedule evidence",
     builds: "Two planned bands from a synthetic XLSX, separated by an unknown month, with exact cell citations. Previews a synthetic notes sheet by default. Set preview_sample_sheet to false for a read-only report. Neither mode edits a model schedule.",
@@ -1233,6 +1243,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Shallow box offset on a vertical EMT riser",
     builds: "Routes a plumb conduit through exact XYZ vertices with two 15 degree bends. Reads back their angles and radii.",
     topics: ["box offset", "shallow offset", "conduit bends", "vertical riser", "15 degree offset", "EMT", "mixed slopes", "XYZ vertices", "routes.along", "E-207"],
+  },
+  {
+    name: "mixed-rise-styles",
+    title: "Per-point riseStyle: 45° beam offset and vertical rise on one route",
+    builds: "Routes one continuous supply duct with a 45° drop under a beam (points[i].riseStyle: \"45\") and a vertical rise (\"vertical\") at the far end, then reports each elbow's angle and position.",
+    topics: ["riseStyle", "per point riseStyle", "points[i].riseStyle", "mixed rise styles", "45 degree offset", "beam offset", "vertical rise", "height change", "routes.along", "routes.branch"],
   },
   {
     name: "conduit-route-suggestions",
@@ -1338,6 +1354,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "fire-compartments", title: "Name fire compartments and check their walls", builds: "Three sample rooms in two named fire compartments, a report of their walls and doors against hours you give, before and after a door is rated, and a live block that lists them on a new sheet.", topics: ["fire compartment", "fire area", "fire rating", "rated wall", "rated door", "separation", "live block", "A-1156"] },
   { name: "rated-crossings", title: "List what goes through a fire-rated wall", builds: "A sample 2-hour wall with a pipe in a round hole and a duct with no hole, a report of both before and after a firestop note is typed, the pipe compared with typed listing limits, and a live block that lists them on a new sheet.", topics: ["firestop", "rated penetration", "through penetration", "fire wall", "pipe through wall", "duct through wall", "live block", "A-1147"] },
   { name: "service-penetrations", title: "Coordinate pipe and riser penetrations through walls and floor slabs", builds: "One room with a door and a Level 2 slab, three 1 in. copper pipes (through the wall, through the door, and a riser through the slab), a penetration schedule before and after cutting wall and floor openings with building.penetration, and clash checks showing the wall and floor clear while the door crossing remains a hard clash.", topics: ["service penetration", "penetration schedule", "pipe through wall", "riser through floor", "pipe through door", "building.penetration", "building.penetrations", "wall opening", "floor opening", "clash-hard", "coordination"] },
+  { name: "wet-areas", title: "Find where a shower has no membrane", builds: "A sample shower with a tiled wall that has no membrane, a report before and after one is added, the joints, open edges and pipe to look at, and a live block on a new sheet.", topics: ["wet area", "waterproofing", "shower", "membrane", "tub surround", "bathroom", "live block", "A-1183"] },
   { name: "sun-hours", title: "Count the direct sun on a terrace before and after a wall goes up", builds: "A terrace with a bench. Direct sun is counted in June and December, then again with a 3 m wall to the south, and a live block on a new sheet lists the hours.", topics: ["sun hours", "shadow study", "shade", "solar access", "terrace", "live block", "A-1158"] },
   {
     name: "layer-takeoff",
@@ -1634,6 +1651,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Close a finished hosted branch",
     builds: "Lists the model's hosted branches and which can be closed, then (step \"close\") closes the named branch with an optional reason. A person approves the close; the branch keeps its history and becomes read-only, never deleted. Main, merged and closed branches are refused.",
     topics: ["branch", "branches", "close branch", "finish branch", "abandon branch", "read-only branch", "hosted branch", "history"],
+  },
+  {
+    name: "branch-reopen",
+    title: "Reopen a closed branch from Main",
+    builds: 'Lists closed branch IDs. Run step "reopen" with one ID to resume editing that same branch, keeping its history and base revision. Showcase sheet G-707 uses the MEP test branch.',
+    topics: ["reopen branch", "restore closed branch", "undo branch close", "resume editing", "closed branches", "read-only branch", "branch history"],
   },
   {
     name: "branch-rebase-warnings",
@@ -1992,6 +2015,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["lighting-control-plan-symbol", "lighting control symbols", "switch symbols", "parts.starterTypes", "checks.clashReport"],
   },
   {
+    name: "transformer-candidates",
+    title: "Compare transformers for a board",
+    builds: "Compares the 45, 75 and 112.5 kVA library transformers with what LP-1 needs on the Showcase, fed from MDP: demand, voltage, phases, full-load amps and the secondary fault current from each product's %Z. Picks none and lists what is still open. Nothing is edited.",
+    fixture: "showcase",
+    topics: ["transformer selection", "transformer candidates", "transformer size", "kVA", "step-down transformer", "impedance", "secondary fault current", "electrical.transformerCandidates", "G-942"],
+  },
+  {
     name: "electrical-outage",
     title: "Electrical outage",
     builds: "A panel MDP feeding HP-1, which feeds a rooftop unit and an office lighting circuit, then opens MDP-1,3,5 with ctx.read(\"electrical.outage\") and reports the panels, loads and rooms that lose power and what stays on (a battery-pack light) and why.",
@@ -2016,6 +2046,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Fire-alarm panel, devices and circuits",
     builds: "Places a panel and devices, connects two logical circuits and leaves detector SD-3 for review. No capacity, coverage or code checks.",
     topics: ["fire alarm", "fire-alarm circuit", "SLC", "NAC", "IDC", "control panel", "FACP", "smoke detector", "pull station", "horn strobe", "connectivity", "fireAlarm.addCircuit", "fireAlarm.addDevices"],
+  },
+  {
+    name: "detection-review",
+    title: "Compare smoke and CO devices with stated requirements",
+    builds: "Two sample rooms with ceilings, a smoke detector in each and a CO detector in one. States what each room needs, with a made-up source, and reports which rooms agree, which don't and what can't be told.",
+    topics: ["fireAlarm.detection", "smoke detector", "carbon monoxide", "CO alarm", "distance from ceiling", "missing detector", "listing", "E-943"],
   },
   {
     name: "fire-alarm-notification",
@@ -2106,7 +2142,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     name: "structural-load-path",
     title: "Structural load path and beam deflection",
     builds: "A two-beam steel frame (two W16x26 beams on four W10x33 columns and pad footings, under an office floor deck), then reads it back with ctx.read(\"struct.load_path\") and reports each beam's end reactions and deflection and each footing's load.",
-    topics: ["structural", "load path", "reactions", "beam", "column", "footing", "check beam deflection", "gravity load", "struct.load_path", "S-301", "column loads", "unsupported beam ends", "add-on read"],
+    topics: ["structural", "load path", "reactions", "beam", "column", "footing", "check beam deflection", "gravity load", "struct.load_path", "S-301", "S-501", "column loads", "unsupported beam ends", "add-on read", "precast ledge bearing", "double tee on ledge", "inverted tee", "L-beam ledge", "spandrel column face", "eccentric bearing"],
   },
   {
     name: "structural-3d-discipline",
@@ -2340,7 +2376,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "structural-detail-styles",
     title: "Structural details under graphic styles",
-    builds: "A pad footing, a wall on a strip footing and a slab on grade drawn as native regions and lines that name stored graphic styles: cast-in-place concrete (opaque white under a heavy cut outline), earth (a hatch), a grade line and a centerline. Each element keeps its own outline; an item's own weight overrides the style. Placed on sheet S-501.",
+    builds: "A pad footing, a wall on a strip footing and a slab on grade drawn as native regions and lines that name graphic styles: the built-in structural styles for cut concrete outlines, earth and the grade line, and one stored style for the centerline. Each element keeps its own outline; an item's own weight overrides the style. Placed on sheet S-501.",
     topics: ["graphic style", "drafting.graphicStyle", "style", "structural details", "cast-in-place concrete", "opaque white", "cut outline", "poche", "footing detail", "wall footing", "slab on grade", "hatch", "stem wall"],
   },
   {
@@ -3073,6 +3109,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Print multiple sheets in one PDF",
     builds: "Save one ordered vector PDF of M-201 and M-101 on Showcase, or two saved sheets on another model.",
     topics: ["sheet set PDF", "combined PDF", "multiple sheets", "multipage PDF", "merge sheets", "print set"],
+  },
+  {
+    name: "sheet-sets",
+    title: "Save a named ordered sheet set and print it to PDF",
+    builds: "Saves a reusable native sheet_set element in authored print order with documents.sheetSet, updates its order with documents.updateSheetSet, reads saved sets with documents.sheetSets, and exports a combined PDF from that saved set.",
+    topics: ["sheet set", "saved sheet set", "named sheet set", "ordered sheet set", "permit set", "bid set", "documents.sheetSet", "documents.sheetSets", "documents.updateSheetSet", "documents.deleteSheetSet", "export sheet set PDF"],
   },
   {
     name: "export-sheet-pdf",
@@ -3819,6 +3861,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["rafter insulation", "roof insulation", "batt insulation", "rafter bay", "parallel rafters"],
   },
   {
+    name: "rafter-insulation-bays",
+    title: "Detect candidate insulation bays on a roof face",
+    builds: "Projects three unequally spaced parallel rafters onto a pitched roof face, reports the actual inner-face clear widths (520 mm and 700 mm) as a read-only preview, and passes an accepted candidate straight to building.rafterInsulation.",
+    topics: ["detect insulation bays", "candidate insulation bays", "roof insulation bays", "rafter clear width", "rafter bays", "parallel rafters"],
+  },
+  {
     name: "precast-bearing-check",
     title: "Precast bearing and a beam-column clash",
     builds: "Builds a precast bay (inverted-tee girders on columns, double tees on their ledges, a topping and a drop beam) and checks structure against structure with checks.clashReport({ types: [\"structure\"] }): a tee seated 1 in. and a beam through a column are reported, the 4 in. seats, flush ends of a sloped edge beam, girders on columns and topping over the tees are not. Filters the trial steel tube’s short seat by finding subject (steel_connection:start), removes the trial, then fixes both bay errors, checks again and lists the three rules: struct.member_clash and struct.bearing_length (errors) and struct.beam_end_unsupported (a warning for an end on nothing, which may be a cantilever).",
@@ -4186,6 +4234,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Edit list schedule footer notes",
     builds: "Creates a list schedule on sheet P-601, then replaces, patches, and removes its footer notes in one edit_schedule undo step using set_footer_notes, patch_footer_note, and remove_footer_note without resending the full schedule definition.",
     topics: ["schedule", "footer notes", "footnote", "editSchedule", "set_footer_notes", "patch_footer_note", "remove_footer_note", "condensate", "list schedule"],
+  },
+  {
+    name: "scoped-sheet-packages",
+    title: "Independent sheet numbering scopes for separate drawing packages",
+    builds: "Creates two drawing packages (Sample East and Sample West) in one model that each use printed sheet numbers X1 and X2 via numberingScope while keeping unique internal IDs, independent display groups, unambiguous viewport placements, and scoped sheet listing.",
+    topics: ["numbering scope", "sheet numbering scope", "numberingScope", "same sheet number", "duplicate sheet number", "independent packages", "drawing packages", "documents.sheet", "documents.sheets"],
   },
 ];
 

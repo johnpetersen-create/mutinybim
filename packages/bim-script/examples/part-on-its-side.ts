@@ -7,7 +7,7 @@
  * side (`mount: "on_side"`). Its outline becomes the cross-section, lying
  * along the part's x. The 3D view, sections, clash, mesh export and IFC
  * export all keep that shape, never the box around it. A prism lying level in
- * an IFC file (a sleeper, a kerb, a timber) comes in the same way.
+ * an IFC file (a sleeper, a kerb, a notched rafter) comes in the same way.
  *
  * This script saves an L-shaped precast unit (a 600 mm foot and a 600 mm
  * upstand, each 150 mm thick, 2 m long), lays it on its side, and runs two

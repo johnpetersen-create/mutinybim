@@ -363,7 +363,8 @@ describe("read-only and backward compatible", () => {
       reads: { levels: true },
       parameters: {},
       run(ctx) {
-        const v = drafting.view(ctx, { name: "Check", scale: 16, discipline: "structure", id: "d-1" });
+        // No graphics profile: a profiled view routes these two crossing leaders, and the report then says it could not.
+        const v = drafting.view(ctx, { name: "Check", scale: 16, discipline: "structure", id: "d-1", graphicsProfile: null });
         box(ctx, v);
         note(ctx, v, [40, 2], "UPPER", [30, 16]);
         note(ctx, v, [40, 14], "LOWER", [30, 2]);

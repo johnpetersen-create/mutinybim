@@ -72,7 +72,7 @@ export function showcasePrecastBay(): readonly Command[] {
     const mark = c.toUpperCase();
     out.push(
       { type: "create_element", elementId: `s501-ftg-${c}`, levelId: "L1", kind: "component", category: "footing", classId: "struct.footing_pad", placement: { kind: "point", position: at(x, y) }, size: { widthMm: 8 * FT, depthMm: 8 * FT }, values: { "struct.footing_thickness_mm": 30 * IN, mark: `F${mark.slice(1)}` } },
-      { type: "create_element", elementId: `s501-col-${c}`, levelId: "L1", kind: "column", classId: "struct.column_precast", material: "concrete", placement: { kind: "point", position: at(x, y) }, size: precastSize("PC24X24"), topLevelId: "L2", topOffsetMm: -42 * IN, values: { "struct.section": "PC24X24", "material.id": PRECAST, mark } },
+      { type: "create_element", elementId: `s501-col-${c}`, levelId: "L1", kind: "column", classId: "struct.column_precast", material: "concrete", placement: { kind: "point", position: at(x, y) }, size: precastSize("PC24X24"), topLevelId: "L2", values: { "struct.section": "PC24X24", "material.id": PRECAST, mark } },
     );
   }
   out.push(

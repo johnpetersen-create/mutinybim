@@ -51,7 +51,9 @@ def box(model):
             require(normal*(2*side-1) > 0 and all(
                 sum(x != y for x, y in zip(u, v)) == 1
                 for u, v in zip(vertices, vertices[1:]+vertices[:1])), "Check surface winding.")
-            mapped[patch] = {"id": name, "areaM2": sizes[j]*sizes[l]}
+            area = sizes[j]*sizes[l]
+            require(math.isfinite(area) and area > 0, "Check face area.")
+            mapped[patch] = {"id": name, "areaM2": area}
     require(set(mapped) == set(PATCHES), "Missing or duplicate box face.")
     return zone, sizes, mapped
 
@@ -138,8 +140,11 @@ def replay(source, start, loads, weather=None):
         for patch, face in mapped.items():
             sid = "mbx_"+patch
             if row is None:
-                for key in (patch, sid, sid+"_air"):
-                    exchange.reset_actuator(state, handles[key])
+                exchange.reset_actuator(state, handles[patch])
+                # EnergyPlus has already evaluated schedules for this timestep. Resetting
+                # them here can retain the last pulse. Both schedules belong to us.
+                for key in (sid, sid+"_air"):
+                    exchange.set_actuator_value(state, handles[key], 0)
                 continue
             q = row[patch]
             for key, value in [(patch, 0), (sid, -q/face["areaM2"]), (sid+"_air", q)]:
@@ -159,7 +164,11 @@ def replay(source, start, loads, weather=None):
             air = read(patch+"air")
             native = read(patch+"native")
             h = read(patch+"h")
-            if row is not None:
+            if row is None:
+                # Resetting an actuator is not a measurement of the restored native film.
+                require(h > 0 and max(abs(air), abs(wall)) < 1e-6,
+                        f"Unconfirmed native convection on {patch}: {h}, {air}, {wall}.")
+            else:
                 require(max(abs(h), abs(native), abs(air-row[patch]), abs(wall+row[patch])) < 1e-6,
                         f"Unconfirmed convection replacement on {patch}: {h}, {native}, {air}, {wall}.")
             faces[patch] = {**face, "temperatureK": read(patch+"t")+273.15, "nativeToAirW": -native,
@@ -174,9 +183,9 @@ def replay(source, start, loads, weather=None):
     def protect(fn):
         # Exceptions crossing ctypes callbacks are otherwise silently discarded.
         def callback(_):
-            if errors or exchange.warmup_flag(state):
-                return
             try:
+                if errors or exchange.warmup_flag(state):
+                    return
                 require(exchange.api_data_fully_ready(state), "API unavailable.")
                 fn()
                 require(not exchange.api_error_flag(state), "EnergyPlus data exchange error.")

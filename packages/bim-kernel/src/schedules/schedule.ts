@@ -148,7 +148,14 @@ function records(model: RecordModel, def: ScheduleDefinition, phase?: SchedulePh
       const rev = lastRevision(el.props?.revisions);
       out.push({
         ids: [el.id],
-        values: { number: el.number, name: el.title, revision: rev?.number ?? "", revision_date: rev?.date ?? "", revision_description: rev?.description ?? "" },
+        values: {
+          number: el.number,
+          name: el.title,
+          numbering_scope: el.props?.numberingScope ?? "",
+          revision: rev?.number ?? "",
+          revision_date: rev?.date ?? "",
+          revision_description: rev?.description ?? "",
+        },
         numbers: {},
       });
     }

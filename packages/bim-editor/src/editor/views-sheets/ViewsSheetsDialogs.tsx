@@ -290,8 +290,8 @@ export function SheetDialog({
   /** Open Project info, where the facts every sheet prints are filled in once. */
   onProjectInfo?: () => void
   onCancel: () => void
-  /** `titleBlockRow`: a firm title block copied onto the sheet; null: the built-in `titleBlock`. `discipline` and `group` are null when cleared. */
-  onSave: (input: { number: string; name: string; titleBlock: TitleBlockType; titleBlockRow: TitleBlockRow | null; showAlignmentGuides?: boolean; fields: Record<string, string>; discipline: string | null; group: string | null }) => string | null | Promise<string | null>
+  /** `titleBlockRow`: a firm title block copied onto the sheet; null: the built-in `titleBlock`. `discipline`, `group`, and `numberingScope` are null when cleared. */
+  onSave: (input: { number: string; name: string; titleBlock: TitleBlockType; titleBlockRow: TitleBlockRow | null; showAlignmentGuides?: boolean; fields: Record<string, string>; discipline: string | null; group: string | null; numberingScope: string | null }) => string | null | Promise<string | null>
 }) {
   const [number, setNumber] = useState(sheet?.number ?? suggestedNumber)
   const [name, setName] = useState(sheet?.title ?? 'Mechanical plan')
@@ -302,6 +302,7 @@ export function SheetDialog({
     return suggestSheetDiscipline(suggestedNumber) ?? SHEET_DISCIPLINE_NONE
   })
   const [group, setGroup] = useState(sheet?.props?.group ?? '')
+  const [numberingScope, setNumberingScope] = useState(sheet?.props?.numberingScope ?? '')
   const choices = sheetDisciplineChoices(discipline === SHEET_DISCIPLINE_NONE ? [] : [discipline])
   const mostUsed = titleBlocksInUse[0]
   const [titleBlock, setTitleBlock] = useState<TitleBlockType>(sheet ? (sheet.props?.titleBlock ?? 'arch_d_mutinybim') : (mostUsed?.titleBlock ?? 'arch_d_mutinybim'))
@@ -333,6 +334,7 @@ export function SheetDialog({
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
     const browserGroup = group.trim()
+    const scope = numberingScope.trim()
     void run(() =>
       onSave({
         number: number.trim(),
@@ -343,6 +345,7 @@ export function SheetDialog({
         fields,
         discipline: discipline === SHEET_DISCIPLINE_NONE ? null : discipline,
         group: browserGroup ? browserGroup.slice(0, 80) : null,
+        numberingScope: scope ? scope.slice(0, 80) : null,
       }),
     )
   }
@@ -423,6 +426,11 @@ export function SheetDialog({
                 <FieldDescription>When this is filled in, it is the sidebar heading. Leave it blank to group by Discipline, or under Other when neither is set.</FieldDescription>
               </Field>
             </div>
+            <Field>
+              <FieldLabel htmlFor="sh-scope">Numbering scope</FieldLabel>
+              <Input id="sh-scope" data-testid="sheet-numbering-scope" value={numberingScope} onChange={(e) => setNumberingScope(e.target.value)} maxLength={80} placeholder="Optional (default set)" />
+              <FieldDescription>Independent numbering namespace so separate packages can reuse printed sheet numbers like X1. Independent of Browser group.</FieldDescription>
+            </Field>
             <Field>
               <FieldLabel htmlFor="sh-tb">Title block</FieldLabel>
               <Select value={choice ?? undefined} onValueChange={pick} disabled={choice === null}>

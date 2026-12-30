@@ -5,7 +5,7 @@
  * document-check-failed.test.ts. Each case breaks what one rule reads. The
  * crash used to go to the console only, so the model read as clean.
  */
-import { asElementId, ELEMENT_KIND_POINT, elementsOfKind, withUpgradePolicy, type BimElement, type Command, type DrawingUnderlay, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { asElementId, ELEMENT_KIND_POINT, elementsOfKind, underlayVectorsIdOf, underlayVectorsOf, withUpgradePolicy, type BimElement, type Command, type DrawingUnderlay, type PartTypeDefinition, type UnderlayVectorsRecord } from "@permitzip/bim-kernel";
 import { contribute, definePack, PACK_CONTRACT_VERSION, PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { ALL_RULES, isNotChecked, lintEdit, LintEngine, type Finding, type RuleContext, type RuleDef } from "../src";
 import { config, Model } from "./fixtures";
@@ -111,7 +111,16 @@ describe("off-linked-drawing", () => {
   it("reports a drawing whose linework can't be read, once, and not every wall", () => {
     const m = linked();
     const cad = m.head.elements.cad as DrawingUnderlay;
-    m.put({ ...cad, vectors: { ...cad.vectors!, segments: [null as never, ...cad.vectors!.segments] } });
+    const vectors = underlayVectorsOf(m.head.elements, cad);
+    const vecId = underlayVectorsIdOf(cad);
+    if (!vectors) throw new Error("Fixture vectors missing");
+    const broken = { ...vectors, segments: [null as never, ...vectors.segments] };
+    if (vecId) {
+      const vecRec = m.head.elements[vecId] as UnderlayVectorsRecord;
+      m.put({ ...vecRec, vectors: broken });
+    } else {
+      m.put({ ...cad, vectors: broken });
+    }
     const found = check(m, rules);
     expect(found).toMatchObject([{ rule: "off-linked-drawing", elementIds: ["cad"], subject: "not-checked" }]);
     expect(found[0]?.message).toMatch(/^Walls and columns not checked against A-101\.dxf\. The check failed: /);

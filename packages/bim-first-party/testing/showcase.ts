@@ -1,5 +1,5 @@
 import { copyOfShowcase } from "@permitzip/bim-first-party/seed";
-import { commandSchema, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { commandSchema, executeCommand, UNDERLAY_VECTORS_KIND, underlayVectorsIdOf, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 
 /** Construct the full campus once per suite, in a hook rather than inside a
  * test's timeout. Each call is a detached copy (copyOfShowcase), so every host
@@ -22,7 +22,16 @@ export function cutTo(model: ModelState, ids: readonly string[]): ModelState {
       if (Object.hasOwn(model.elements, value)) kept.add(value);
     } else if (value && typeof value === "object") Object.values(value).forEach(keepNamed);
   };
-  for (const id of kept) keepNamed(model.elements[id]); // a Set's loop also visits what it gains
+  // A Set's loop also visits what it gains. Linked drawing keys are derived
+  // from digests, so the id itself never appears in the drawing's fields.
+  for (const id of kept) {
+    const el = model.elements[id];
+    if (el?.kind === "drawing_underlay") {
+      const vectorsId = underlayVectorsIdOf(el);
+      if (vectorsId) kept.add(vectorsId);
+    }
+    if (String(el?.kind) !== UNDERLAY_VECTORS_KIND) keepNamed(el);
+  }
   return {
     ...model,
     elements: Object.fromEntries(Object.entries(model.elements).filter(([id]) => kept.has(id))),

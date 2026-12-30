@@ -124,22 +124,26 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     expect(beams(landImport(emptyModel(), back.records).model)).toHaveLength(2);
   });
 
-  it("preserves the edited S-522 ends and all level beam axes, including S-509, S-532 and S-605", () => {
-    const model = createShowcaseDemoModel("beam-body-showcase");
-    // Sixteen precast beams keep their profiles as linked meshes (#1217), including the S-507 tee and S-601 pocket girder.
-    // S-503's two RB24/16 tie beams are plain beams (a type that names the section) and go out as boxes.
+  it("preserves the edited S-522 ends and all level beam axes, including S-509, S-532, S-605 and unblocked precast members", () => {
+    const model = createShowcaseDemoModel("beam-body-along-axis");
+    // Showcase has 16 classed precast beams (#1217): 10 level unblocked members export as extruded arbitrary profiles
+    // and round-trip natively; 4 sloped ramp members export as extruded profiles and stay linked ("it slopes");
+    // 2 blocked-out S-603 tees stay closed meshes so their column-joint cuts are preserved.
     const originals = beams(model).filter((b) => b.classId !== "struct.beam_precast");
     const { edge, level, plates, rafters, steelCount, moved, stretched, shell, feedback } = showcaseBeamInventory(originals);
     const { back, of, out, file } = roundTrip(model);
     // Match by GlobalId. A tee that vanished or was replaced by a box must fail even if another mesh took its place.
-    const meshes = beams(model).filter((b) => b.classId === "struct.beam_precast");
-    expect(meshes.map((b) => b.id).sort()).toEqual([
+    const precast = beams(model).filter((b) => b.classId === "struct.beam_precast");
+    expect(precast.map((b) => b.id).sort()).toEqual([
       "a202-dt", // A-202's 12DT34 over a partition.
       "pc-bp-it-3", // S-601's IT42/24 through the beam pocket in CMU-1.
       "ramp-dt-1", "ramp-dt-2", "ramp-sp-n", "ramp-sp-s",
       "s501-dt1", "s501-dt2", "s501-dt3", "s501-it1", "s501-lb1", "s501-sp1", "s501-sp2",
       "s507-it1", "s603-dt-a", "s603-dt-b",
     ]);
+    const blockedOutPrecast = precast.filter((b) => b.id === "s603-dt-a" || b.id === "s603-dt-b");
+    const slopedPrecast = precast.filter((b) => b.id.startsWith("ramp-"));
+    const levelPrecast = precast.filter((b) => !blockedOutPrecast.includes(b) && !slopedPrecast.includes(b));
     const products = new Map(ofType(file, "IFCBEAM").map((beam) => [text(beam, 0), beam]));
     // Inspect the actual swept bodies as well as the importer’s reconstructed axes.
     // The S-601 sloped edge is a swept rectangle, retained on the reference instead of flattened.
@@ -182,23 +186,37 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
       expect([num(profile, 3), num(profile, 4)]).toEqual(section);
       expect(num(solid, 3)).toBeCloseTo(Math.hypot(beam.end.x - beam.start.x, beam.end.y - beam.start.y), 3);
     }
-    for (const beam of meshes) {
+    for (const beam of [...levelPrecast, ...slopedPrecast]) {
+      const product = products.get(out.report.globalIds[beam.id] ?? "");
+      if (!product) throw new Error(`${beam.id} was not written`);
+      const solid = extrusionOf(file, product);
+      const prof = file.entities.get(ref(solid, 0));
+      expect(prof?.type).toBe("IFCARBITRARYCLOSEDPROFILEDEF");
+      if (slopedPrecast.includes(beam)) expect(of(beam)).toBeUndefined();
+    }
+    for (const beam of blockedOutPrecast) {
       const product = products.get(out.report.globalIds[beam.id] ?? "");
       if (!product) throw new Error(`${beam.id} was not written`);
       expect(bodyItems(file, product).map((item) => item.type)).toEqual(["IFCTRIANGULATEDFACESET"]);
       expect(of(beam)).toBeUndefined();
     }
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: steelCount, linked: [] });
-    // The tie beams come back as precast beams: the importer reads the catalogue section they name.
-    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }] });
+    // The 10 level unblocked precast beams plus S-503's 2 RB24/16 tie beams convert; 4 ramp precast members slope; 2 S-603 blocked-out tees stay meshes.
+    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({
+      converted: levelPrecast.length + 2,
+      linked: [
+        { reason: "it slopes", count: slopedPrecast.length },
+        { reason: "its shape is a mesh", count: blockedOutPrecast.length },
+      ],
+    });
     // The plain sloped edge and the two wood rafters have no declared precast section.
     expect(back.report.classes.find((c) => c.label === "Beams")).toMatchObject({ linked: [{ reason: "it slopes", count: 3 }] });
-    for (const el of level) {
+    for (const el of [...level, ...levelPrecast]) {
       const got = of(el);
       if (got?.kind !== "beam") throw new Error(`${el.id} did not come back as a beam`);
       expect(Math.hypot(got.start.x - el.start.x, got.start.y - el.start.y)).toBeLessThan(1);
       expect(Math.hypot(got.end.x - el.end.x, got.end.y - el.end.y)).toBeLessThan(1);
     }
-    expect(beams(landImport(emptyModel(), back.records).model)).toHaveLength(level.length);
+    expect(beams(landImport(emptyModel(), back.records).model)).toHaveLength(level.length + levelPrecast.length);
   }, 120_000);
 });

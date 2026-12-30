@@ -106,7 +106,8 @@ describe("resolveGraphicStyle", () => {
 describe("organizationOf", () => {
   it("has no graphic styles unless some were stored, and reads stored ones", () => {
     const empty = organizationOf({ elements: {}, connections: [] });
-    expect(empty.graphicStyleById.size).toBe(0);
+    // An add-on's built-in styles are listed without being stored, like built-in tag styles.
+    expect([...empty.graphicStyleById.values()].filter((st) => !st.builtIn)).toEqual([]);
     expect(empty.graphicStyleSetById.size).toBe(0);
     const o = organizationOf(model());
     expect(o.graphicStyleById.get("gs-white")?.entry.fill).toBe("opaque");

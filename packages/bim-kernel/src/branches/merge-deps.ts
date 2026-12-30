@@ -18,6 +18,7 @@ import { projectAssetRecordRefs } from "../materials/record-refs";
 import { networkOf } from "../network";
 import { addonSetupId, setupIdsNeeded, turnsOnSetup } from "../organization/setup";
 import { meshFileIdsOf } from "../part-model/mesh-file";
+import { underlayVectorsIdOf } from "../spaces/underlay-vectors";
 import { linksOf } from "../routing/geometry";
 import { routingNeighbours } from "../routing/validate";
 import { isLiveElement } from "../store";
@@ -108,6 +109,7 @@ function namedElements(el: BimElement): ElementId[] {
 export function mergeReferencedIds(el: BimElement): ElementId[] {
   const out = new Set(hostRefs(el));
   if (el.kind === "view" && el.props?.markerLevelId) out.add(asElementId(el.props.markerLevelId));
+  if (el.kind === "sheet_set") for (const sheetId of el.sheetIds) out.add(sheetId);
   if (el.kind === "part" && el.supportedRunId) out.add(el.supportedRunId);
   if (el.kind === "part" && el.castInId) out.add(el.castInId);
   const guide = el.kind === "part" ? idAt(storedSliderParentRef(el), "partId") : null;
@@ -135,6 +137,10 @@ export function mergeReferencedIds(el: BimElement): ElementId[] {
   if (el.partition?.level) out.add(asElementId(el.partition.level));
   for (const id of projectAssetRecordRefs(el)) out.add(id);
   if (el.kind === "part_type") for (const id of meshFileIdsOf(el.definition)) out.add(id);
+  if (el.kind === "drawing_underlay") {
+    const vecId = underlayVectorsIdOf(el);
+    if (vecId) out.add(vecId);
+  }
   out.delete(el.id);
   return [...out];
 }

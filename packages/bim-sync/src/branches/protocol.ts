@@ -12,6 +12,8 @@ import { STATE_AT_MAX_IDS, UNDO_HISTORY_MAX_CHANGESETS } from "./limits";
 
 /** The server lists, creates and closes branches and serves `<base>~<branch>` model ids. */
 export const BRANCHES_SESSIONS_FEATURE = "branches:sessions";
+/** Main can restore a closed proposal and its original fork pin. */
+export const BRANCHES_REOPEN_FEATURE = "branches:reopen";
 /** The server answers `state_at` and `changed_between` (elements at a revision; ids changed between two). */
 export const HISTORY_REVISION_READS_FEATURE = "history:revision_reads";
 /**
@@ -72,6 +74,7 @@ export const branchClientMessageSchemas = [
   /** `from` (#1339, `branches:merge_into`): the branch to fork, by id, or "main"; absent: this session's copy. */
   z.object({ type: z.literal("branch_create"), requestId, name: z.string().trim().min(1).max(80), fromRevision: revision.optional(), from: branchRef.optional() }),
   z.object({ type: z.literal("branch_close"), requestId, branchId: z.string().min(1).max(64) }),
+  z.strictObject({ type: z.literal("branch_reopen"), requestId, branchId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) }),
   /** Pull/rebase the parent's (Main's) latest changes into the current open branch, optionally resolving listed conflicts. */
   z.object({
     type: z.literal("branch_rebase"),

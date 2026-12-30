@@ -378,6 +378,10 @@ export interface UnderlayVectorData {
   readonly sourceVersion?: string;
   /** Count of external drawing declarations in the primary CAD block table. No referenced files were opened. */
   readonly externalDrawingCount?: number;
+  /** Count of valid vector segments omitted because the reader reached the segment cap. Omitted when 0. */
+  readonly droppedSegments?: number;
+  /** Count of valid text annotations omitted because the reader reached the text cap. Omitted when 0. */
+  readonly droppedTexts?: number;
 }
 
 export interface DrawingUnderlay extends SpatialElementBase {
@@ -407,7 +411,13 @@ export interface DrawingUnderlay extends SpatialElementBase {
   readonly colorMode?: UnderlayColorMode;
   /** CAD layer names switched off on this linked underlay. */
   readonly hiddenLayers?: readonly string[];
-  /** Extracted vector linework and text in source units. */
+  /**
+   * Content digest of an `underlay_vectors` record holding this drawing's
+   * immutable vector linework (`underlays:vector_records`). Read through
+   * `resolveUnderlayVectors` / `underlayVectorsOf`.
+   */
+  readonly vectorsDigest?: string;
+  /** Legacy inline extracted vector linework and text in source units. Read through `resolveUnderlayVectors`. */
   readonly vectors?: UnderlayVectorData;
 }
 

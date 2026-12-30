@@ -67,6 +67,7 @@ export const KERNEL_KIND_ROWS: readonly ElementKindItem[] = [
   row("view", "View", "document"),
   row("view_template", "View template", "document"),
   row("sheet", "Sheet", "document"),
+  row("sheet_set", "Sheet set", "document"),
   row("tag", "Tag", "document"),
   row("dimension", "Dimension", "document"),
   row("viewport", "Viewport", "document"),

@@ -35,9 +35,10 @@ describe("Showcase A-501: project materials and envelope assemblies", () => {
     const materials = projectMaterials(model).map((m) => m.id);
     expect(materials).toEqual(expect.arrayContaining(["project.white_stucco", "project.shellstone_veneer", "project.cypress_siding", "project.cement_tile", "project.pool_plaster", "project.xps_ci", "project.cool_roof_membrane"]));
     const a501 = ["project.cement_tile_terrace", "project.cool_roof_polyiso", "project.cypress_cmu_ci", "project.shellstone_cmu_ci", "project.stucco_cmu_ci"];
+    const a1183 = ["project.a1183_dry", "project.a1183_floor", "project.a1183_wet"];
     // G-917's two came in from a synthetic IFC file, with no thermal data (an IFC layer set gives none). G-965 gives two roof decks theirs.
     const sets = projectLayerSets(model).map((s) => s.id).sort();
-    expect(sets).toEqual([...a501, "project.a207_wall", "project.g461_partition", "project.brick_cavity_wall_300", "project.concrete_floor_with_screed", "project.g965_metal_deck_roof", "project.g965_roof_deck"].sort());
+    expect(sets).toEqual([...a501, ...a1183, "project.a207_wall", "project.g461_partition", "project.brick_cavity_wall_300", "project.concrete_floor_with_screed", "project.g965_metal_deck_roof", "project.g965_roof_deck"].sort());
     for (const set of projectLayerSets(model).filter((s) => a501.includes(s.id))) expect(assemblyThermalSummary(set, { elements: model.elements }).missingThermalMaterials).toEqual([]);
   });
 

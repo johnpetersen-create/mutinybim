@@ -11,6 +11,13 @@ const RACEWAY_HINT = 'Enter a trade size and raceway (2-1/2 in RMC or 3 in PVC S
 /** Invert the schedule's count, never the breaker. Only a matching neutral folds into the phase count. */
 function readConductors(entry: FeederTypeEntry, text: string): Conductors | string {
   const old = entry.conductors;
+  // Accept only one complete group. A trailing ground outside the brackets
+  // would leave it unclear whether each raceway has its own ground.
+  if (text.includes("[") || text.includes("]")) {
+    const grouped = /^(?:(\d+\s+sets?\s+of\s+))?\[\s*(\d+\s*#[^\[\]]+)\]$/i.exec(text);
+    if (!grouped) return "Enclose the whole set, for example 2 sets of [4#250, #2 G].";
+    text = (grouped[1] ?? "") + grouped[2];
+  }
   const bare = parseConductorSize(text);
   if (bare) return { ...old, phaseSize: bare };
 
@@ -115,7 +122,8 @@ export function feederCellEdit(elements: Readonly<Record<string, BimElement>>, m
         return save({ conductors });
       } };
     case "conductors":
-      return { rawValue: scheduleConductorText(c, entry.poles, Boolean(c.neutralSize)), hint: WIRE_HINT, command(draft) {
+    case "conductors_bracketed":
+      return { rawValue: scheduleConductorText(c, entry.poles, Boolean(c.neutralSize), field === "conductors_bracketed"), hint: WIRE_HINT, command(draft) {
         const conductors = readConductors(entry, draft.trim());
         return typeof conductors === "string" ? conductors : save({ conductors });
       } };

@@ -9,6 +9,7 @@ import {
   type SavedVersion,
 } from "@permitzip/bim-kernel";
 import {
+  lineageChain,
   lineageModelId,
   readBranchAsLineage,
   rootLineageOf,
@@ -33,6 +34,8 @@ export interface BranchRegistry {
   create(input: { readonly baseModelId: string; readonly name: string; readonly baseRevision: number; readonly createdBy: string; readonly settings?: ModelSettings }): Promise<BranchRef>;
   /** Close an open branch (nothing reaches Main); releases its history pin. */
   close(branchModelId: string, closedBy: string): Promise<BranchRef>;
+  /** A durable host can restore a closed proposal if it retained its original fork history. Check access in the serialized write. */
+  reopen?(branchModelId: string, authorize: (chain: readonly LineageRow[]) => void, beforeSave?: () => void): Promise<BranchRef>;
   /** Advance an open branch's base revision (and its history pin) after a clean rebase onto its parent. */
   rebase?(branchModelId: string, baseRevision: number): Promise<BranchRef>;
   versions(modelId: string): Promise<readonly SavedVersion[]>;
@@ -62,6 +65,8 @@ function shortId(): string {
 /** A copy's row beyond its branch row (round 11): its parent copy, purpose and who edits it. A branch row with none reads as a round 8b proposal. */
 export interface StoredLineageMeta {
   readonly parentLineageId: string;
+  /** The parent replaced this copy’s fork history after its pin was released. */
+  readonly forkHistoryReplaced?: true;
   readonly role: Lineage["role"];
   readonly returnPolicy: Lineage["returnPolicy"];
   readonly editScope: LineageEditScope;
@@ -304,9 +309,61 @@ export class InMemoryBranchRegistry implements BranchRegistry, LineageStore, Chi
     return closed;
   }
 
+  /** The snapshot host retains every branch log. Restore its pin on the original parent, including a merged parent. */
+  async reopen(id: string, authorize: (chain: readonly LineageRow[]) => void, beforeSave?: () => void): Promise<BranchRef> {
+    if (this.persist) return this.write(draft => draft.reopen(id, authorize, beforeSave));
+    const ref = this.branches.get(id);
+    if (!ref) throw new BranchRefusal(NO_SUCH_BRANCH);
+    const rows = new Map(this.rowsNow(ref.baseModelId).map(row => [row.lineage.id, row]));
+    const chain = lineageChain(key => rows.get(key)?.lineage, ref.branchId).map(({ lineage }) => {
+      const row = rows.get(lineage.id);
+      if (!row) throw new BranchRefusal(NO_SUCH_BRANCH);
+      return row;
+    });
+    authorize(chain);
+    const here = chain[0]?.lineage;
+    const parent = chain[1]?.lineage;
+    if (ref.state !== "closed" || here?.role !== "proposal" || here.returnPolicy !== "merge" || !parent) {
+      throw new BranchRefusal("Only a closed, unmerged proposal branch can be reopened.");
+    }
+    const pinOn = lineageModelId(ref.baseModelId, parent);
+    if ((this.pinnedOn.get(id) ?? ref.baseModelId) !== pinOn) {
+      throw new BranchRefusal("The original parent cannot be verified. Leave this branch closed.");
+    }
+    for (const row of chain) {
+      if (!row.lineage.parent) continue;
+      const ancestorId = lineageModelId(ref.baseModelId, row.lineage);
+      if (this.meta.get(ancestorId)?.forkHistoryReplaced) {
+        throw new BranchRefusal("The parent replaced this branch's fork history. Leave it closed.");
+      }
+      if (ancestorId === id) continue;
+      const state = this.stateOf(ancestorId);
+      if (!state || state === "closed") throw new BranchRefusal("Reopen the closed parent branch first.");
+    }
+    if ([...this.branches.values()].some(b => b.baseModelId === ref.baseModelId && b.name.toLowerCase() === ref.name.toLowerCase() && (b.state === "open" || b.state === "merge_proposed"))) {
+      throw new BranchRefusal("Another open branch already has this name. Resolve the name conflict before reopening.");
+    }
+    // The hosted review book stages the old discussion as closed in the same saved snapshot.
+    beforeSave?.();
+    const opened: BranchRef = { ...ref, state: "open" };
+    this.pin(pinOn, `branch:${id}`, ref.baseRevision);
+    this.branches.set(id, opened);
+    this.emit(opened);
+    return opened;
+  }
+
   // Saves are revision pointers, not independent snapshots. Replacement can
   // reuse exactly the same revision number for a different set of records.
   private invalidateReplacedVersions(id: string, unchangedThrough = -1): void {
+    // A closed child's released pin no longer protects its fork. A rebase may reuse
+    // the exact revision for a different model, even when the new head is higher.
+    for (const [childId, on] of this.pinnedOn) {
+      if (on !== id) continue;
+      const child = this.branches.get(childId);
+      const meta = this.meta.get(childId);
+      if (!meta || !child || child.baseRevision <= unchangedThrough) continue;
+      if (child.state === "closed" || child.state === "merged") this.meta.set(childId, { ...meta, forkHistoryReplaced: true });
+    }
     const pins = this.pins.get(id);
     const keep = (this.saved.get(id) ?? []).filter((version) => {
       if (version.revision <= unchangedThrough) return true;

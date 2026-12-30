@@ -8,6 +8,7 @@ import {
   issueDrawingSet,
   nodeNoteFonts,
   resolveSetSheets,
+  resolveSetSheetsChecked,
   blockSnapshotsAt,
   setDrawOptions,
   sheetBlockValues,
@@ -142,8 +143,10 @@ export async function latestSetPrint(ctx: Pick<DrawingSetContext, "projectId" | 
 export async function printDrawingSet(ctx: DrawingSetContext, open: OpenSession, input: { readonly sheets?: readonly string[]; readonly title?: string }): Promise<PrintSetResult> {
   const drawn = await open(async (s) => {
     const model = s.model();
-    const { sheets, missing } = resolveSetSheets(model, input.sheets);
+    const { sheets, missing, ambiguous, duplicateNumber } = resolveSetSheetsChecked(model, input.sheets);
+    if (ambiguous.length > 0) return ambiguous.join(" ");
     if (missing.length > 0) return `No sheet ${missing.map((m) => `"${m}"`).join(", ")} in this model. List views and sheets first.`;
+    if (duplicateNumber) return duplicateNumber;
     if (sheets.length === 0) return input.sheets === undefined ? "This model has no sheets to print yet." : EMPTY_SHEET_SELECTION;
     if (ctx.signal?.aborted) return SET_PRINT_STOPPED;
     const { opts, missing: backgroundsMissing } = await drawOptions(ctx, model, sheets);
@@ -215,8 +218,10 @@ async function printCheck(ctx: DrawingSetContext, model: ModelState, sheets: rea
 export async function checkDrawingSetIssue(ctx: DrawingSetContext, open: ReadSession, input: { readonly sheets?: readonly string[] }): Promise<IssueCheckResult> {
   return open(async (s): Promise<IssueCheckResult> => {
     const model = await s.model();
-    const { sheets, missing } = resolveSetSheets(model, input.sheets);
+    const { sheets, missing, ambiguous, duplicateNumber } = resolveSetSheetsChecked(model, input.sheets);
+    if (ambiguous.length > 0) return { status: "refused", message: ambiguous.join(" ") };
     if (missing.length > 0) return { status: "refused", message: `No sheet ${missing.map((m) => `"${m}"`).join(", ")}. List views and sheets first.` };
+    if (duplicateNumber) return { status: "refused", message: duplicateNumber };
     if (sheets.length === 0) return { status: "refused", message: input.sheets === undefined ? "This model has no sheets to issue yet." : EMPTY_SHEET_SELECTION };
     const held = issueHoldsForSheets(model, sheets.map((sh) => sh.id));
     if (held.message) return { status: "refused", message: held.message };
@@ -258,8 +263,10 @@ export async function issueDrawingSetFor(ctx: DrawingSetContext, open: OpenSessi
   let rowSavedAt: number | null = null;
   return open(async (s): Promise<IssueSetResult> => {
     let model = s.model();
-    const { sheets, missing } = resolveSetSheets(model, input.sheets);
+    const { sheets, missing, ambiguous, duplicateNumber } = resolveSetSheetsChecked(model, input.sheets);
+    if (ambiguous.length > 0) return { status: "refused", message: ambiguous.join(" ") };
     if (missing.length > 0) return { status: "refused", message: `No sheet ${missing.map((m) => `"${m}"`).join(", ")}. List views and sheets first.` };
+    if (duplicateNumber) return { status: "refused", message: duplicateNumber };
     if (sheets.length === 0) return { status: "refused", message: input.sheets === undefined ? "This model has no sheets to issue." : EMPTY_SHEET_SELECTION };
     const held = issueHoldsForSheets(model, sheets.map((sh) => sh.id));
     if (held.message) return { status: "refused", message: held.message };

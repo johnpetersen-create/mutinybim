@@ -11,6 +11,7 @@ import { IFC_IMPORT_KIND, importIdPrefix } from "./import/import-record";
 import { IFC_SET_KIND, sharedKeptSetIds } from "./import/kept-sets";
 import { fileRecordsStillNamed } from "./part-model/brought-files";
 import { MESH_FILE_KIND, meshFileIdsOf, type StoredFileInfo } from "./part-model/mesh-file";
+import { UNDERLAY_VECTORS_KIND, UNDERLAYS_VECTOR_RECORDS_FEATURE, underlayVectorRecordRefusal, underlayVectorsStillNamed } from "./spaces/underlay-vectors";
 import { unitSystemOf } from "./display-units";
 import { round, roundVec } from "./geometry";
 import { TrackedReader, openingPosition, requireKind } from "./model";
@@ -21,6 +22,7 @@ import { carryJoinedEndsOfMove } from "./joins/carry";
 import { hasOpeningCut, openingHolesOverlap, openingHoleSpan, openingsCombine } from "./hosting/rows";
 import { translatedFlatLine, translatedPlacement } from "./placement/line-face";
 import { partsStandingOnSlabs, refuseStrandedBodies, translatedSlab } from "./placement/slab-move";
+import type { SurfaceCoverageConfirmation } from "./placement/surface-coverage-types";
 import { draftElements, elementValues, elementsOfKind } from "./store";
 import type { PlannedPlacement } from "./placement/types";
 import { plannedForSpaces, plannedRoomGone, withPlannedSpace } from "./placement/planned-index";
@@ -84,7 +86,7 @@ import { peersReadStoredFeature } from "./schema-version/registry";
 import { elementCoreWritable, peerReads } from "./elements/feature";
 import { sheetsWithoutViews } from "./commands/sheet-placements";
 import { standingHost } from "./commands/standing-host";
-import { documentIndex, documentRestoreRefusal, placementRefusal } from "./commands/views";
+import { documentIndex, documentRestoreRefusal, placementRefusal, sheetSetRefusal } from "./commands/views";
 import { fieldText } from "./fields/resolver";
 import { DOCUMENT_FIELDS } from "./document-fields";
 import { boundScheduleViewRenames } from "./schedules/bound-view-name";
@@ -328,6 +330,10 @@ export interface CommandContext {
   readonly privateNotePublication?: { readonly revision: number; readonly privateNote: string; readonly publicNote: string };
   /** Explicit determination ids acknowledged/overridden for this command when `model.settings.strictProvenance` is enabled. */
   readonly overrideDeterminationIds?: readonly string[];
+  /** Explicit floor-finish coverage confirmations bound by digest to the target and proposed final geometry. */
+  readonly coverageConfirmations?: readonly SurfaceCoverageConfirmation[];
+  /** Internal script-staging flag: skip post-edit coverage guard on intermediate steps; final batch always validates. */
+  readonly skipCoverageGuard?: boolean;
 }
 
 /** What one merged part writes on Main (the model server's `MainLander`). */
@@ -1175,6 +1181,8 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
   refuseLostMarkerLevel(model, plan.removed);
   refuseNamedKeptSets(model, plan.removed);
   refuseNamedMeshFiles(model, plan.removed);
+  const underlayRefusal = underlayVectorRecordRefusal(model.elements, plan.removed);
+  if (underlayRefusal) refuse("has_dependents", underlayRefusal.message, [...underlayRefusal.elementIds]);
   refuseNamedImports(model, plan.removed);
   let runPlan = planRunDelete(reader, plan.removed);
   const servicePlan = planServiceDelete(reader, plan.removed);
@@ -1813,6 +1821,12 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
     if (!peersReadStoredFeature(VALUES_BASIS_FEATURE) && storedBasisOf(prior) !== storedBasisOf(current)) {
       refuse("undo_refused", "Update the model server and all open pages before undoing a change to where a value came from.", [id]);
     }
+    if (
+      !peersReadStoredFeature(UNDERLAYS_VECTOR_RECORDS_FEATURE) &&
+      (String(prior.kind) === UNDERLAY_VECTORS_KIND || (prior.kind === "drawing_underlay" && prior.vectorsDigest !== undefined))
+    ) {
+      refuse("undo_refused", "Update the model server and all open pages before undoing a linked drawing that uses separate vector records.", [id]);
+    }
     const refusal = documentRestoreRefusal(prior, current);
     if (refusal) refuse("undo_refused", refusal, [id]);
     working[id] = prior;
@@ -1826,11 +1840,16 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
     const markerLevel = asElementId(view.props.markerLevelId);
     if (working[markerLevel]?.kind !== "level") refuse("undo_refused", "The marker level no longer exists. Restore the level first.", [id, markerLevel]);
   }
-  const stay = new Set(fileRecordsStillNamed(model.elements, working, removed));
+  const stay = new Set([
+    ...fileRecordsStillNamed(model.elements, working, removed),
+    ...underlayVectorsStillNamed(model.elements, working, removed),
+  ]);
   for (const id of stay) working[id] = reader.get(id);
   removed = removed.filter((id) => !stay.has(id));
   const placement = placementRefusal(model, { elements: working }, restored);
   if (placement) refuse("undo_refused", placement.message, placement.ids);
+  const sheetSetIssue = sheetSetRefusal(model, { elements: working }, [...restored, ...removed]);
+  if (sheetSetIssue) refuse("undo_refused", sheetSetIssue.message, sheetSetIssue.ids);
   // A type or level this change created may since be used by someone else's part.
   const holders = new Set(removed.filter((id) => {
     const k = model.elements[id]?.kind;

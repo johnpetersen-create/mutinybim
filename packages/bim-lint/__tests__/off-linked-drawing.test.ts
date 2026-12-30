@@ -7,7 +7,7 @@
  * agent's post-edit lint), with the drawing named, accepted per drawing
  * revision, and gone once the wall is moved onto the line.
  */
-import { withUpgradePolicy, type Command } from "@permitzip/bim-kernel";
+import { underlayVectorsIdOf, underlayVectorsOf, withUpgradePolicy, type Command, type UnderlayVectorsRecord } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine, activeLintRules, lintEdit } from "../src";
 import { Model } from "./fixtures";
 
@@ -49,7 +49,7 @@ function check(model: Model, accepted: readonly string[] = []) {
 
 describe("off-linked-drawing: walls off a linked CAD drawing are coordination findings", () => {
   it("is a built-in coordination rule", () => {
-    expect(activeLintRules().find((r) => r.id === RULE)).toMatchObject({ pack: "coordination", severity: "warning", reads: ["drawing_underlay", "level", "view", "reference_plane"] });
+    expect(activeLintRules().find((r) => r.id === RULE)).toMatchObject({ pack: "coordination", severity: "warning", reads: ["drawing_underlay", "underlay_vectors", "level", "view", "reference_plane"] });
   });
 
   it("flags a wall 120 mm off the drawing, naming the wall, the drawing and its layer", () => {
@@ -111,11 +111,17 @@ describe("off-linked-drawing: walls off a linked CAD drawing are coordination fi
     ok(m, { ...wall(50000), elementId: "distant" } as Command);
     const far = m.head.elements.distant;
     const cad = m.head.elements.cad;
-    if (far?.kind !== "wall" || cad?.kind !== "drawing_underlay" || !cad.vectors) throw new Error("Fixture missing");
+    const vectors = cad?.kind === "drawing_underlay" ? underlayVectorsOf(m.head.elements, cad) : null;
+    const vecId = cad?.kind === "drawing_underlay" ? underlayVectorsIdOf(cad) : null;
+    if (far?.kind !== "wall" || cad?.kind !== "drawing_underlay" || !vectors) throw new Error("Fixture missing");
     let distantReads = 0, segmentReads = 0;
-    const vectors = cad.vectors;
-    m.put({ ...far, get start() { distantReads++; return far.start; } },
-      { ...cad, vectors: { ...vectors, get segments() { segmentReads++; return vectors.segments; } } });
+    const instrumented = { ...vectors, get segments() { segmentReads++; return vectors.segments; } };
+    if (vecId) {
+      const vecRec = m.head.elements[vecId] as UnderlayVectorsRecord;
+      m.put({ ...far, get start() { distantReads++; return far.start; } }, { ...vecRec, vectors: instrumented });
+    } else {
+      m.put({ ...far, get start() { distantReads++; return far.start; } }, { ...cad, vectors: instrumented });
+    }
     const engine = new LintEngine();
     engine.build(m.head);
     distantReads = 0;
@@ -126,6 +132,47 @@ describe("off-linked-drawing: walls off a linked CAD drawing are coordination fi
     expect(scoped()).toHaveLength(1);
     expect(segmentReads).toBe(initial);
     expect(distantReads).toBe(0);
+  });
+
+  it("reports when a linked drawing is partial (truncated at import)", () => {
+    const m = new Model();
+    ok(m, {
+      type: "place_underlay",
+      underlayId: "cad",
+      levelId: "lvl-1",
+      source: { format: "dxf", provider: "local.cad", ref: "synthetic/A-101.dxf", name: "A-101.dxf" },
+      calibration: { method: "cad_units", unit: "mm" },
+      vectors: {
+        layers: [{ name: "A-WALL" }],
+        segments: [faceAt(120)],
+        bounds: { minX: 0, minY: 0, maxX: 3000, maxY: 1000 },
+        cadUnit: "mm",
+        droppedSegments: 10_000,
+      },
+    });
+    ok(m, wall());
+    const found = check(m);
+    const partialNotice = found.find((f) => f.elementIds.length === 1 && f.elementIds[0] === "cad");
+    expect(partialNotice?.message).toMatch(/partial drawing/i);
+    expect(partialNotice?.message).toContain("10,000 lines");
+    const shifted = found.find((f) => f.elementIds.includes("w1"));
+    expect(shifted?.message).toContain("[partial drawing]");
+  });
+
+  it("reports a missing underlay_vectors record as not-checked instead of passing silently", () => {
+    const m = new Model();
+    ok(m, drawing([faceAt(0)]));
+    ok(m, wall());
+    const cad = m.head.elements.cad as import("@permitzip/bim-kernel").DrawingUnderlay;
+    const vecId = underlayVectorsIdOf(cad);
+    expect(vecId).not.toBeNull();
+    // Remove the referenced vector record directly to simulate a missing record
+    const elements = Object.fromEntries(Object.entries(m.head.elements).filter(([k]) => k !== vecId));
+    const engine = new LintEngine();
+    engine.build({ ...m.head, elements });
+    const found = engine.check(options).filter((f) => f.rule === RULE);
+    expect(found).toMatchObject([{ rule: RULE, elementIds: ["cad"], subject: "not-checked" }]);
+    expect(found[0]?.message).toMatch(/missing vector linework/i);
   });
 
   it("does not run on a hidden or unscaled drawing", () => {

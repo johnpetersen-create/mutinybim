@@ -53,6 +53,7 @@ import { isSpacesZone, KNOWN_ZONE_PURPOSES, withZoneSpaceIds, zoneBoundsOf, zone
 import { calibrateReferenceRegionScale, referenceRegionFor, referenceRegionScaleText, REFERENCE_REGION_MAX, REFERENCE_REGIONS_FEATURE } from "./reference-measurement";
 import { measureReferenceArea, measureReferencePoints, referenceMeasurementStatus, REFERENCE_AREA_MAX_RINGS, REFERENCE_MEASUREMENT_MAX_POINTS, REFERENCE_MEASUREMENT_MAX_ROWS, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_AREA_DEDUCTIONS_FEATURE, REFERENCE_SOURCE_DIGEST } from "./reference-measurement";
 import { UNDERLAY_MAX_LAYERS, UNDERLAY_MAX_SEGMENTS, UNDERLAY_MAX_TEXTS, UNDERLAYS_CAD_3D_FEATURE } from "./underlay-plane";
+import { resolveUnderlayVectors, underlayHasVectorSource, underlayVectorsRecord, underlayVectorsRecordData, UNDERLAYS_VECTOR_RECORDS_FEATURE } from "./underlay-vectors";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
@@ -101,6 +102,8 @@ const underlayVectorDataSchema = z.object({
   cadUnit: z.enum(["mm", "cm", "m", "in", "ft"]).optional(),
   sourceVersion: text(40).optional(),
   externalDrawingCount: z.number().int().nonnegative().optional(),
+  droppedSegments: z.number().int().positive().optional(),
+  droppedTexts: z.number().int().positive().optional(),
 }).strict();
 const sourceDigest = z.string().regex(REFERENCE_SOURCE_DIGEST, "Use a content digest for the drawing");
 const pdfSource = z.object({
@@ -1192,6 +1195,40 @@ function requireCad3dPlacement(): void {
   }
 }
 
+const VECTOR_RECORDS_UNREAD =
+  "This linked drawing stores its linework in a separate vector record. Update the model server and all open pages before editing it.";
+
+function requireVectorRecordsReadable(u: DrawingUnderlay): void {
+  if (u.vectorsDigest !== undefined && !peerReadsServiceFeature(UNDERLAYS_VECTOR_RECORDS_FEATURE)) {
+    refuse("invalid_value", VECTOR_RECORDS_UNREAD, [u.id]);
+  }
+}
+
+/**
+ * Store immutable drawing linework in its content-addressed `underlay_vectors`
+ * record when every connected peer supports `underlays:vector_records`, or fall
+ * back to inline `vectors` for older peers. Returns the fields to place on `DrawingUnderlay`.
+ */
+function storeUnderlayVectors(
+  e: Edit,
+  drawingId: ElementId,
+  vectors: UnderlayVectorData,
+): { readonly vectorsDigest: string } | { readonly vectors: UnderlayVectorData } {
+  if (!peerReadsServiceFeature(UNDERLAYS_VECTOR_RECORDS_FEATURE)) {
+    return { vectors };
+  }
+  const rec = underlayVectorsRecord(vectors, GLOBAL_PARTITION);
+  const existing = e.reader.find(rec.id) ?? e.working[rec.id];
+  if (rec.id === drawingId || (existing && underlayVectorsRecordData(existing)?.digest !== rec.digest)) {
+    refuse("already_exists", "The vector record id conflicts with another record. The drawing is unchanged.", [rec.id]);
+  }
+  if (!existing) {
+    e.working[rec.id] = rec;
+    e.touched.push(rec.id);
+  }
+  return { vectorsDigest: rec.digest };
+}
+
 function validatePlacement(e: Edit, raw: z.infer<typeof underlayPlacementSchema>): UnderlayPlacement {
   switch (raw.kind) {
     case "level": {
@@ -1263,6 +1300,7 @@ function placeUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, {
   if (usesCad3d) requireCad3dPlacement();
   const placement = command.placement ? validatePlacement(e, command.placement) : undefined;
   const viewOnlyId = command.viewOnlyId !== undefined ? validateViewOnly(e, command.viewOnlyId) : undefined;
+  const storedVectors = command.vectors !== undefined ? storeUnderlayVectors(e, uid, command.vectors) : undefined;
   const base: DrawingUnderlay = {
     id: uid,
     kind: "drawing_underlay",
@@ -1277,7 +1315,7 @@ function placeUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, {
     ...(command.displayMode !== undefined ? { displayMode: command.displayMode } : {}),
     ...(command.colorMode !== undefined ? { colorMode: command.colorMode } : {}),
     ...(command.hiddenLayers !== undefined ? { hiddenLayers: [...new Set(command.hiddenLayers)] } : {}),
-    ...(command.vectors !== undefined ? { vectors: command.vectors } : {}),
+    ...(storedVectors ?? {}),
     ...(command.locked !== undefined ? { locked: command.locked } : {}),
   };
   const cal = command.calibration
@@ -1326,6 +1364,7 @@ function lockedRefusal(u: DrawingUnderlay): never {
 function calibrateUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, { type: "calibrate_underlay" }>): ExecuteResult {
   const e = begin(model);
   const u = current(e, command.underlayId, "drawing_underlay", "underlay");
+  requireVectorRecordsReadable(u);
   if (command.expectedDigest !== undefined && command.expectedDigest !== u.source.sourceDigest)
     refuse("invalid_value", "The pinned page changed. Open the current reference before setting its scale", [u.id]);
   if (u.locked) lockedRefusal(u);
@@ -1356,6 +1395,7 @@ function validateReloadVectors(id: ElementId, before: UnderlayVectorData, next: 
 function editUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, { type: "edit_underlay" }>): ExecuteResult {
   const e = begin(model);
   const u = current(e, command.underlayId, "drawing_underlay", "underlay");
+  requireVectorRecordsReadable(u);
   const usesCad3d =
     command.placement !== undefined ||
     command.viewOnlyId !== undefined ||
@@ -1365,13 +1405,24 @@ function editUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, { 
     command.vectors !== undefined;
   if (usesCad3d) requireCad3dPlacement();
   const replacement = command.replacement;
+  const prevResolved = command.vectors ? resolveUnderlayVectors(e.working, u) : undefined;
   if (replacement) {
     const previous = u.source;
-    if (!u.vectors || !command.vectors || previous.sourceDigest || previous.sourceFileDigest !== replacement.expectedDigest)
+    if (!underlayHasVectorSource(u) || !command.vectors || !prevResolved || previous.sourceDigest || previous.sourceFileDigest !== replacement.expectedDigest)
       refuse("invalid_value", "Reload requires the current original drawing digest and replacement vectors. Check the link again.", [u.id]);
-    if (previous.format !== replacement.format || previous.page !== replacement.page || u.vectors.cadUnit !== command.vectors.cadUnit)
+    const prevCadUnit = prevResolved.status === "ready" ? prevResolved.vectors.cadUnit : undefined;
+    if (previous.format !== replacement.format || previous.page !== replacement.page || (prevResolved.status === "ready" && prevCadUnit !== command.vectors.cadUnit))
       refuse("invalid_value", "Keep the same format, page and drawing units when reloading. Link separately to change scale.", [u.id]);
-    validateReloadVectors(u.id, u.vectors, command.vectors);
+  }
+  // A direct geometry edit replaces the same payload as a file reload.
+  // Preserve the old drawing when a reader returns only labels or no lines.
+  if (command.vectors && prevResolved && prevResolved.status !== "none") {
+    if (prevResolved.status === "ready") {
+      validateReloadVectors(u.id, prevResolved.vectors, command.vectors);
+    } else {
+      // Recovering from a missing vector record: still require valid layers and linework/text.
+      validateReloadVectors(u.id, { layers: [], segments: [], bounds: { minX: 0, minY: 0, maxX: 0, maxY: 0 } }, command.vectors);
+    }
   }
   const moving = command.modelAt !== undefined || command.rotationDeg !== undefined || command.placement !== undefined;
   if (moving && (command.locked ?? u.locked)) lockedRefusal(u);
@@ -1379,8 +1430,16 @@ function editUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, { 
     refuse("invalid_value", `Calibrate ${u.source.name} before moving it, so it moves at the right size`, [u.id]);
   const placement = command.placement ? validatePlacement(e, command.placement) : undefined;
   const resolvedViewOnly = command.viewOnlyId === null ? undefined : command.viewOnlyId !== undefined ? validateViewOnly(e, command.viewOnlyId) : u.viewOnlyId;
-  const { viewOnlyId: _prevViewOnly, ...rest } = u;
-  const next: DrawingUnderlay = {
+  const { viewOnlyId: _prevViewOnly, vectors: prevInlineVectors, vectorsDigest: prevVectorsDigest, ...rest } = u;
+  const nextVectorsPayload =
+    command.vectors !== undefined
+      ? storeUnderlayVectors(e, u.id, command.vectors)
+      : prevVectorsDigest !== undefined
+        ? { vectorsDigest: prevVectorsDigest }
+        : prevInlineVectors !== undefined
+          ? { vectors: prevInlineVectors }
+          : {};
+  const candidate: DrawingUnderlay = {
     ...rest,
     ...(replacement ? { source: {
       name: replacement.name, provider: replacement.provider, ref: replacement.ref, format: replacement.format,
@@ -1394,12 +1453,18 @@ function editUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, { 
     ...(command.displayMode !== undefined ? { displayMode: command.displayMode } : {}),
     ...(command.colorMode !== undefined ? { colorMode: command.colorMode } : {}),
     ...(command.hiddenLayers !== undefined ? { hiddenLayers: [...new Set(command.hiddenLayers)] } : {}),
-    ...(command.vectors !== undefined ? { vectors: command.vectors } : {}),
+    ...nextVectorsPayload,
     ...((command.modelAt !== undefined || command.rotationDeg !== undefined) && u.calibration
       ? { calibration: { ...u.calibration, ...(command.modelAt ? { modelOrigin: command.modelAt } : {}), ...(command.rotationDeg !== undefined ? { rotationDeg: command.rotationDeg } : {}) } }
       : {}),
   };
-  if (spatialDesignFingerprint(next) === spatialDesignFingerprint(u)) refuse("invalid_value", `Nothing to change on ${u.source.name}`, [u.id]);
+  if (spatialDesignFingerprint(candidate) === spatialDesignFingerprint(u)) refuse("invalid_value", `Nothing to change on ${u.source.name}`, [u.id]);
+  // Upgrade legacy inline vectors into a content-addressed record on first edit once every peer reads them.
+  let next: DrawingUnderlay = candidate;
+  if (command.vectors === undefined && prevInlineVectors !== undefined && prevVectorsDigest === undefined && peerReadsServiceFeature(UNDERLAYS_VECTOR_RECORDS_FEATURE)) {
+    const { vectors: _droppedInline, ...withoutInline } = candidate;
+    next = { ...withoutInline, ...storeUnderlayVectors(e, u.id, prevInlineVectors) };
+  }
   put(e, next);
   const what = [
     command.opacityPct !== undefined ? `opacity ${Math.round(command.opacityPct)}%` : null,
@@ -1437,6 +1502,7 @@ function replaceReferencePdf(model: ModelState, command: Extract<SpaceDesignComm
   requireReferenceMeasurements();
   const e = begin(model);
   const u = current(e, command.underlayId, "drawing_underlay", "underlay");
+  requireVectorRecordsReadable(u);
   if (u.source.format !== "pdf") refuse("invalid_value", "Only a PDF underlay can be replaced with this command", [u.id]);
   if (u.locked) lockedRefusal(u);
   const s = command.source;
@@ -1453,6 +1519,7 @@ function recordReferenceMeasurement(model: ModelState, c: Extract<SpaceDesignCom
   requireReferenceMeasurements();
   const e = begin(model);
   const u = current(e, c.underlayId, "drawing_underlay", "underlay");
+  requireVectorRecordsReadable(u);
   const { source } = u;
   if (source.format !== "pdf" || source.page === undefined || source.sourceDigest !== c.expectedDigest)
     refuse("invalid_value", "Use the same version of a PDF page as the underlay before measuring", [u.id]);
@@ -1504,6 +1571,7 @@ function calibrateReferenceRegion(model: ModelState, c: Extract<SpaceDesignComma
   if (!peerReadsServiceFeature(REFERENCE_REGIONS_FEATURE)) refuse("invalid_value", "This model server does not store page regions at their own scale yet.");
   const e = begin(model);
   const u = current(e, c.underlayId, "drawing_underlay", "underlay");
+  requireVectorRecordsReadable(u);
   if (u.locked) lockedRefusal(u);
   const { source } = u;
   if (source.format !== "pdf" || source.page === undefined || source.sourceDigest !== c.expectedDigest)
@@ -1529,6 +1597,7 @@ function reviewReferenceMeasurement(model: ModelState, c: Extract<SpaceDesignCom
   requireReferenceMeasurements();
   const e = begin(model);
   const u = current(e, c.underlayId, "drawing_underlay", "underlay");
+  requireVectorRecordsReadable(u);
   const rows = u.referenceMeasurements ?? [];
   const row = rows.find((r) => r.id === c.measurementId);
   if (!row) refuse("element_not_found", "That reference measurement isn't on this underlay", [u.id]);

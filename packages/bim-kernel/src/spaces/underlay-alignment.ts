@@ -4,8 +4,9 @@ import type { RunPoint } from "../routing/types";
 import { recordsOfKinds } from "../store";
 import type { BimElement, ElementId, ModelState, Vec2 } from "../types";
 import { isCalibrated } from "./space-geometry";
-import type { DrawingUnderlay } from "./types";
+import type { DrawingUnderlay, UnderlayVectorData } from "./types";
 import { model3dToUnderlayPlane, resolveUnderlayFrame, underlayWorldGeometry, type ResolvedUnderlayFrame } from "./underlay-plane";
+import { resolveUnderlayVectors, underlayTruncationOf } from "./underlay-vectors";
 
 /**
  * Model-vs-underlay alignment verification: projects native building elements
@@ -63,6 +64,10 @@ export interface UnderlayAlignmentReport {
   readonly shiftedCount: number;
   readonly unmatchedCount: number;
   readonly alignmentPct: number;
+  /** True when the drawing hit the reader's line or text limit and some content was omitted. */
+  readonly truncated?: boolean;
+  readonly droppedSegments?: number;
+  readonly droppedTexts?: number;
   readonly items: readonly UnderlayAlignmentItem[];
   readonly summary: string;
 }
@@ -309,6 +314,7 @@ function queryNearest(
 
 interface AlignmentGrid {
   readonly key: string;
+  readonly vectors: UnderlayVectorData;
   readonly planeSegs: readonly PlaneSeg[];
   readonly grid: ReadonlyMap<string, number[]>;
 }
@@ -317,10 +323,10 @@ interface AlignmentGrid {
 // move independently. Keep one projection per drawing, never a model or its probes.
 const projectionCache = new WeakMap<DrawingUnderlay, AlignmentGrid>();
 
-function alignmentGrid(model: ModelState, underlay: DrawingUnderlay, frame: ResolvedUnderlayFrame, opts: UnderlayAlignmentOptions): AlignmentGrid {
+function alignmentGrid(model: ModelState, underlay: DrawingUnderlay, vectors: UnderlayVectorData, frame: ResolvedUnderlayFrame, opts: UnderlayAlignmentOptions): AlignmentGrid {
   const key = JSON.stringify([frame.origin, frame.uAxis, frame.vAxis, frame.normal, opts.layers]);
   const cached = projectionCache.get(underlay);
-  if (cached?.key === key) return cached;
+  if (cached?.key === key && cached.vectors === vectors) return cached;
   const world = underlayWorldGeometry(model.elements, underlay);
   if (!world) {
     throw new Error(`${underlay.source.name} is hidden or has no visible vector geometry.`);
@@ -346,7 +352,7 @@ function alignmentGrid(model: ModelState, underlay: DrawingUnderlay, frame: Reso
       layer: s.layer,
     });
   }
-  const result = { key, planeSegs, grid: buildSegGrid(planeSegs) };
+  const result = { key, vectors, planeSegs, grid: buildSegGrid(planeSegs) };
   projectionCache.set(underlay, result);
   return result;
 }
@@ -361,14 +367,19 @@ export function prepareUnderlayAlignment(model: ModelState, underlayId: ElementI
   if (!isCalibrated(underlay)) {
     throw new Error(`${underlay.source.name} is not calibrated yet. Calibrate it before checking alignment.`);
   }
-  if (!underlay.vectors) {
+  const resolvedVectors = resolveUnderlayVectors(model.elements, underlay);
+  if (resolvedVectors.status === "missing") {
+    throw new Error(resolvedVectors.reason);
+  }
+  if (resolvedVectors.status === "none") {
     throw new Error(`${underlay.source.name} has no vector geometry. Link a DWG, DXF, or vector PDF to check alignment.`);
   }
+  const vectors = resolvedVectors.vectors;
   const frame = resolveUnderlayFrame(model.elements, underlay);
   if (!frame) {
     throw new Error(`${underlay.source.name}'s host plane could not be resolved.`);
   }
-  const { planeSegs, grid } = alignmentGrid(model, underlay, frame, opts);
+  const { planeSegs, grid } = alignmentGrid(model, underlay, vectors, frame, opts);
   const toleranceMm = Math.max(1, opts.toleranceMm ?? 50);
   const angleToleranceDeg = Math.max(0.5, opts.angleToleranceDeg ?? 3);
   const searchRadiusMm = Math.max(toleranceMm, opts.searchRadiusMm ?? 600);
@@ -513,7 +524,7 @@ export function prepareUnderlayAlignment(model: ModelState, underlayId: ElementI
       };
     }
   };
-  return { underlay, frame, toleranceMm, searchRadiusMm, cadSegmentCount: planeSegs.length, measure };
+  return { underlay, vectors, frame, toleranceMm, searchRadiusMm, cadSegmentCount: planeSegs.length, measure };
 }
 
 /**
@@ -521,7 +532,7 @@ export function prepareUnderlayAlignment(model: ModelState, underlayId: ElementI
  * CAD/PDF underlay in its 3D plane (floor plan, reference plane, or section/elevation).
  */
 export function checkUnderlayAlignment(model: ModelState, underlayId: ElementId, opts: UnderlayAlignmentOptions = {}): UnderlayAlignmentReport {
-  const { underlay, frame, toleranceMm, searchRadiusMm, cadSegmentCount, measure } = prepareUnderlayAlignment(model, underlayId, opts);
+  const { underlay, vectors, frame, toleranceMm, searchRadiusMm, cadSegmentCount, measure } = prepareUnderlayAlignment(model, underlayId, opts);
   const candidates: BimElement[] = [];
   if (opts.elementIds && opts.elementIds.length > 0) {
     for (const id of opts.elementIds) {
@@ -552,10 +563,12 @@ export function checkUnderlayAlignment(model: ModelState, underlayId: ElementId,
   const uSys = unitSystemOf(model);
   const checkedCount = items.length;
   const alignmentPct = checkedCount > 0 ? Math.round((alignedCount / checkedCount) * 1000) / 10 : 100;
-  const summary =
+  const truncation = underlayTruncationOf(vectors);
+  const baseSummary =
     checkedCount === 0
       ? `No model elements found near ${underlay.source.name} (${frame.hostLabel}).`
       : `${alignedCount}/${checkedCount} elements (${alignmentPct}%) align within ${fineLengthText(toleranceMm, uSys)} of ${underlay.source.name} (${shiftedCount} shifted, ${unmatchedCount} unmatched).`;
+  const summary = truncation.note ? `${baseSummary} ${truncation.note}` : baseSummary;
 
   return {
     underlayId: underlay.id,
@@ -571,6 +584,9 @@ export function checkUnderlayAlignment(model: ModelState, underlayId: ElementId,
     shiftedCount,
     unmatchedCount,
     alignmentPct,
+    ...(truncation.truncated ? { truncated: true } : {}),
+    ...(truncation.droppedSegments > 0 ? { droppedSegments: truncation.droppedSegments } : {}),
+    ...(truncation.droppedTexts > 0 ? { droppedTexts: truncation.droppedTexts } : {}),
     items,
     summary,
   };

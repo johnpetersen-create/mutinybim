@@ -12,7 +12,7 @@ const EMPTY: ModelState = { modelId: 'index', revision: 0 as ModelState['revisio
 
 it('offers discipline and set order beside the sheet fields a list already had', () => {
   const fields = registryCatalog(undefined, EMPTY).fieldsFor(['doc.sheet'])
-  expect(fields.map((f) => f.path)).toEqual(['number', 'name', 'revision', 'revision_date', 'revision_description', 'discipline', 'set_order'])
+  expect(fields.map((f) => f.path)).toEqual(['number', 'name', 'numbering_scope', 'revision', 'revision_date', 'revision_description', 'discipline', 'set_order'])
   expect(fields.slice(-2)).toEqual(['DISCIPLINE', 'SET ORDER'].map((label) => expect.objectContaining({ label, editable: false, aggregation: 'none' })))
 })
 

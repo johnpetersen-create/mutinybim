@@ -1,4 +1,4 @@
-import { branchApprovalsOf, canonicalJson, filesNamedIn, filesToBring, INSTALL_STATUS_FEATURE, isModelSetupRecordId, modelSetupOf, resolveModelSetup, lookAddressesIn, managedRecordsChanged, meshFileNamed, privateRecordNotesDiffer, partTypeFeatureRefusal, PARTS_SAVED_SLIDER_FEATURE, planCommit, type BranchWrite, type Changeset, type ManagedRecordChange, type CommandRequest, type CommitDecision, type ModelState, type ServerCommandContext, type StoredFileInfo, type UpgradePolicy } from "@permitzip/bim-kernel";
+import { branchApprovalsOf, canonicalJson, filesNamedIn, filesToBring, INSTALL_STATUS_FEATURE, isModelSetupRecordId, modelSetupOf, resolveModelSetup, lookAddressesIn, managedRecordsChanged, meshFileNamed, privateRecordNotesDiffer, partTypeFeatureRefusal, PARTS_SAVED_SLIDER_FEATURE, planCommit, UNDERLAY_VECTORS_KIND, UNDERLAYS_VECTOR_RECORDS_FEATURE, type BranchWrite, type Changeset, type ManagedRecordChange, type CommandRequest, type CommitDecision, type ModelState, type ServerCommandContext, type StoredFileInfo, type UpgradePolicy } from "@permitzip/bim-kernel";
 import { missingAddOnsMessage, type Pack } from "@permitzip/bim-kernel/packs";
 import { decideWithUpgrades } from "./upgrade-policy";
 import { isPipelinedStore, type DecidedCommit, type PipelinedCommitStore } from "./group-commit";
@@ -448,6 +448,20 @@ export class Sequencer {
           if (a === b || canonicalJson(a ?? null) === canonicalJson(b ?? null)) continue;
           if (this._upgradePolicy(INSTALL_STATUS_FEATURE)) break;
           return { ok: false, error: { code: request.command.type === "undo" ? "undo_refused" : "invalid_value", message: "This changes recorded installation progress. Update the connected apps first.", elementIds: [next.id] } };
+        }
+        if (!this._upgradePolicy(UNDERLAYS_VECTOR_RECORDS_FEATURE)) {
+          for (const next of decision.changeset.elements) {
+            if (String(next.kind) === UNDERLAY_VECTORS_KIND || (next.kind === "drawing_underlay" && next.vectorsDigest !== undefined)) {
+              return {
+                ok: false,
+                error: {
+                  code: request.command.type === "undo" ? "undo_refused" : "invalid_value",
+                  message: "This change uses separate linked-drawing vector records. Update the connected apps first.",
+                  elementIds: [next.id],
+                },
+              };
+            }
+          }
         }
       }
       // Undo restores whole records with schema upgrades suspended. Check the

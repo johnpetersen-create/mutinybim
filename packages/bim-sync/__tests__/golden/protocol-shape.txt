@@ -16,10 +16,12 @@ blocksCalc = blocks:calc
 branchesDiscardChanges = branches:discard_changes
 branchesImport = branches:import
 branchesMerge = branches:merge
+branchesReopen = branches:reopen
 branchesSessions = branches:sessions
 branchesStateBroadcast = branches:state_broadcast
 cameraPose = presence:camera_pose
 changesetPatch = changeset:patch
+columnsHeadCut = columns:head_cut
 constructionInstallStatus = construction:install_status
 diagramsFaultCurrent = diagrams:fault_current
 diagramsFilters = diagrams:filters
@@ -35,6 +37,7 @@ documentsPrintCapitals = documents:print_capitals
 documentsPrintCapitalsOptOut = documents:print_capitals_opt_out
 documentsSheetInlineImages = documents:sheet_inline_images
 documentsSheetMarkups = documents:sheet_markups
+documentsSheetNumberingScope = documents:sheet_numbering_scope
 documentsSheetPdf = documents:sheet_pdf
 documentsSheetSets = documents:sheet_sets
 documentsTitleBlockBorders = documents:title_block_borders
@@ -179,12 +182,14 @@ spacesReferenceRegions = spaces:reference-regions
 spacesSeparators = spaces:separators
 submittalsDivergence = submittals:divergence
 submittalsRecords = submittals:records
+surfaceCoverageTargets = organization:surface_coverage_targets
 tagsMaskLeader = annotation:tag_mask_leader
 tagsSlabStyles = annotation:tag_slab_styles
 tagsSlopeArrow = annotation:tag_slope_arrow
 tagsStructuralStyles = annotation:tag_structural_styles
 typicalsMirror = typicals:mirror
 underlaysCad3d = underlays:cad_3d_placement
+underlaysVectorRecords = underlays:vector_records
 unknownMessageAck = ack:unknown_message
 validityReliance = validity:reliance
 valuesBasis = values:basis
@@ -255,6 +260,7 @@ annotation:text_styles
 annotation:view_title_style
 beams:depth_square
 blocks:calc
+columns:head_cut
 commands:exact-batch-copy-generation
 commands:exact-batch-revision
 construction:install_status
@@ -272,7 +278,9 @@ documents:print_capitals
 documents:print_capitals_opt_out
 documents:sheet_inline_images
 documents:sheet_markups
+documents:sheet_numbering_scope
 documents:sheet_pdf
+documents:sheet_sets
 documents:title_block_borders
 documents:view_markups
 documents:viewport_north_arrow_offset
@@ -323,6 +331,7 @@ organization:performance_data_1
 organization:project_parameters
 organization:project_publication
 organization:setup
+organization:surface_coverage_targets
 packs:pins
 partition:class_disciplines
 parts:beam_follow_xy
@@ -413,6 +422,7 @@ submittals:divergence
 submittals:records
 typicals:mirror
 underlays:cad_3d_placement
+underlays:vector_records
 validity:reliance
 values:basis
 views:analysis_overlay
@@ -471,6 +481,7 @@ annotation:view_title_style
 beams:depth_square
 blocks:calc
 branches:state_broadcast
+columns:head_cut
 commands:exact-batch-copy-generation
 commands:exact-batch-revision
 construction:install_status
@@ -488,7 +499,9 @@ documents:print_capitals
 documents:print_capitals_opt_out
 documents:sheet_inline_images
 documents:sheet_markups
+documents:sheet_numbering_scope
 documents:sheet_pdf
+documents:sheet_sets
 documents:title_block_borders
 documents:view_markups
 documents:viewport_north_arrow_offset
@@ -542,6 +555,7 @@ organization:performance_data_1
 organization:project_parameters
 organization:project_publication
 organization:setup
+organization:surface_coverage_targets
 packs:pins
 partition:class_disciplines
 parts:beam_follow_xy
@@ -632,6 +646,7 @@ submittals:divergence
 submittals:records
 typicals:mirror
 underlays:cad_3d_placement
+underlays:vector_records
 validity:reliance
 values:basis
 views:analysis_overlay

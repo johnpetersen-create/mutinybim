@@ -1,4 +1,4 @@
-import { elementLevel, elementsOfKind, validityOf, type BimElement, type Command, type InputRef, type ModelState } from "@permitzip/bim-kernel";
+import { elementLevel, elementsOfKind, resolveUnderlayVectors, validityOf, type BimElement, type Command, type InputRef, type ModelState } from "@permitzip/bim-kernel";
 
 const REVIEW_KEY = "coordination.opening_review";
 const OWNER = "coordination.opening_owner";
@@ -62,9 +62,12 @@ export function planOpeningReview(model: ModelState, id: string, spec: OpeningRe
   ];
   if (spec.drawingId) {
     const drawing = model.elements[spec.drawingId];
-    if (drawing?.kind !== "drawing_underlay" || !drawing.vectors || drawing.levelId !== level.id) {
+    if (drawing?.kind !== "drawing_underlay" || drawing.levelId !== level.id) {
       throw new Error("Choose a vector drawing linked on the opening’s level.");
     }
+    const resolved = resolveUnderlayVectors(model.elements, drawing);
+    if (resolved.status === "missing") throw new Error(resolved.reason);
+    if (resolved.status === "none") throw new Error("Choose a vector drawing linked on the opening’s level.");
     inputs.push({ key: DRAWING, elementId: drawing.id });
   }
   const pinned = new Set([opening.id, ...inputs.flatMap(({ elementId }) => elementId ? [elementId] : [])]);

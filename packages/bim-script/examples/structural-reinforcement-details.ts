@@ -25,8 +25,6 @@ const SLAB = { length: 96, thick: 6, earthDepth: 14, barDepth: 2, scale: 12 };
 const COLUMN = { width: 18, depth: 24, scale: 12 };
 /** Bar sections are drawn at paper size (1/16" on the sheet), not true size, as a drafting symbol. */
 const dot = (scale: number) => inch(scale / 16);
-const SIZE = inch(0.1875);
-const TEXT = inch(0.09375);
 
 export default defineScript({
   kind: "layout",
@@ -39,7 +37,6 @@ export default defineScript({
     const barDot = drafting.graphicStyle(ctx, { name: "Reinforcing bar section", fill: "solid", grey: 0, cutPen: "thin" });
     const gradeFinished = drafting.graphicStyle(ctx, { name: "Finished grade", projectionPen: "wide" });
     const gradeExisting = drafting.graphicStyle(ctx, { name: "Existing grade", projectionPen: "medium", linePattern: "dashed" });
-    const thin = { weight: "thin" } as const;
 
     /** A concrete rectangle: lower-left corner, width, height. */
     const concreteRect = (view: string, x: number, y: number, w: number, h: number) => drafting.region(ctx, { view, rect: { at: pt(x, y), width: inch(w), height: inch(h) }, style: concrete });
@@ -52,7 +49,7 @@ export default defineScript({
     const dots = (view: string, scale: number, from: readonly [number, number], to: readonly [number, number], arr: { count?: number; spacing?: number; align?: "start" | "center" | "end" }) =>
       drafting.distribute(ctx, { view, path: [pt(...from), pt(...to)], diameter: dot(scale), style: barDot, ...(arr.count !== undefined ? { count: arr.count } : {}), ...(arr.spacing !== undefined ? { spacing: inch(arr.spacing) } : {}), ...(arr.align ? { align: arr.align } : {}) });
     const level = (view: string, at: readonly [number, number], label: string, feet: number, side: "left" | "right", lineLength?: number) =>
-      drafting.elevationMarker(ctx, { view, at: pt(...at), glyph: "triangle", label, elevation: units.ft(feet), side, size: SIZE, textHeight: TEXT, ...(lineLength ? { lineLength: inch(lineLength) } : {}), ...thin });
+      drafting.elevationMarker(ctx, { view, at: pt(...at), label, elevation: units.ft(feet), side, ...(lineLength ? { lineLength: inch(lineLength) } : {}) });
     const grade = (view: string, kind: typeof gradeFinished, points: ReadonlyArray<readonly [number, number]>) => drafting.chain(ctx, { view, points: points.map(([x, y]) => pt(x, y)), style: kind });
 
     // 1. Pad footing with a pedestal and L-bar dowels.

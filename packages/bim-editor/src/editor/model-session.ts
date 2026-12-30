@@ -561,7 +561,7 @@ function addInOrder(entries: UndoEntry[], entry: UndoEntry) {
 
 /** View/sheet edits and live blocks undo on the document stack, not the model stack. */
 function isDocumentCommand(kernel: KernelModule, command: Command): boolean {
-  return kernel.isViewCommand(command) || kernel.isBlockCommand(command)
+  return kernel.isViewCommand(command) || kernel.isBlockCommand(command) || kernel.isSheetSetCommand(command)
 }
 type SyncModule = typeof import('@permitzip/bim-sync')
 
@@ -765,7 +765,7 @@ export class ModelSession {
   private routeSpec: RouteSpec | null = null
   /** The route being drawn: where it started and the points clicked since. */
   /** The route being drawn. `startElevationMm` (above the level): the height of the trunk, open end or surface it started on, else the typed height. */
-  private routing: { from: RouteTarget | null; points: Array<Vec2 & { elevationMm?: number }>; startElevationMm?: number } | null = null
+  private routing: { from: RouteTarget | null; points: Array<Vec2 & { elevationMm?: number; riseStyle?: RiseStyle }>; startElevationMm?: number } | null = null
   /** The Route panel's Height as last armed (above the level), so only a change to it rises or drops the route. */
   private routePanelElevationMm: number | null = null
   private axisLock: AxisLock = 'auto'
@@ -4180,7 +4180,7 @@ export class ModelSession {
     if (spec && old && this.routing && heightTyped && Math.abs(spec.elevationMm - fromMm) > 0.5) {
       const last = this.routing.points[this.routing.points.length - 1]
       if (last) {
-        this.routing.points[this.routing.points.length - 1] = { ...last, elevationMm: spec.elevationMm }
+        this.routing.points[this.routing.points.length - 1] = { ...last, elevationMm: spec.elevationMm, riseStyle: spec.riseStyle }
         hint = `${spec.elevationMm > fromMm ? 'Rises' : 'Drops'} to ${feetInches(spec.elevationMm)} at the last point (${riseHint(spec.riseStyle)}).`
       } else {
         hint = 'Click a first point along the run before changing its height; the run leaves a connector at the connector\'s height.'
@@ -4188,7 +4188,13 @@ export class ModelSession {
       // The route keeps the height it started at; the change is the rise just added.
       this.routeSpec = { ...spec, elevationMm: old.elevationMm }
     } else {
-      this.routeSpec = spec
+      if (spec && old && this.routing && spec.riseStyle !== old.riseStyle) {
+        const last = this.routing.points[this.routing.points.length - 1]
+        if (last && last.elevationMm !== undefined) {
+          this.routing.points[this.routing.points.length - 1] = { ...last, riseStyle: spec.riseStyle }
+        }
+      }
+      this.routeSpec = spec && old && this.routing ? { ...spec, elevationMm: old.elevationMm } : spec
     }
     if (!spec) this.clearRoutePreview()
     return hint
@@ -5070,7 +5076,13 @@ export class ModelSession {
         ? [{ x: from.point.x, y: from.point.y, elevationMm: resolved.elevationMm }]
         : [{ x: from.point.x, y: from.point.y, elevationMm: resolved.elevationMm }, ...resolved.points]
     }
-    const points = [...(from?.endpoint.kind === 'run_branch' ? [from.point] : []), ...effectiveDrawn]
+    const points: Array<Vec2 & { elevationMm?: number; riseStyle?: RiseStyle }> = [
+      ...(from?.endpoint.kind === 'run_branch' ? [from.point] : []),
+      ...effectiveDrawn.map((pt) => {
+        const { riseStyle, ...base } = pt
+        return pt.elevationMm !== undefined && riseStyle !== undefined && riseStyle !== spec.riseStyle ? { ...base, riseStyle } : base
+      }),
+    ]
     if (to?.endpoint.kind === 'run_branch') points.push(to.point)
     const system = effectiveRouteSystem(this.view, spec, from?.systemId, to?.systemId)
     if (!from && !to && points.length < 2) return null
@@ -5618,15 +5630,18 @@ export class ModelSession {
     return pts && pts.length > 0 ? this.addRoutePoints(pts) : null
   }
 
-  private addRoutePoints(points: readonly (Vec2 & { elevationMm?: number })[]): string {
+  private addRoutePoints(points: readonly (Vec2 & { elevationMm?: number; riseStyle?: RiseStyle })[]): string {
     const r = this.routing
     if (!r) return 'Click where the route starts first.'
+    const style = this.routeSpec?.riseStyle
     let lastHint = 'Click the next point, a connector or a run to finish there, or press Enter to finish here.'
     for (const point of points) {
       if (point.elevationMm !== undefined) {
+        const riseStyle = point.riseStyle ?? style
+        const stamped = riseStyle ? { ...point, riseStyle } : point
         const last = r.points[r.points.length - 1]
-        if (last && Math.hypot(last.x - point.x, last.y - point.y) < 1) r.points[r.points.length - 1] = { ...last, elevationMm: point.elevationMm }
-        else r.points.push(point)
+        if (last && Math.hypot(last.x - point.x, last.y - point.y) < 1) r.points[r.points.length - 1] = { ...last, elevationMm: stamped.elevationMm, ...(stamped.riseStyle ? { riseStyle: stamped.riseStyle } : {}) }
+        else r.points.push(stamped)
         lastHint = `${feetInches(point.elevationMm)} at this point. Click the next point along, or Enter to finish here.`
       } else {
         const prev = r.points[r.points.length - 1] ?? r.from?.point ?? null
@@ -6412,13 +6427,13 @@ export function buildRouteFallbackGhost(
  * - Dragging horizontally automatically drops (for downward ends) or rises (for upward ends)
  *   to at least `verticalStubElevationMm(...)` so the 90° elbow takeoff succeeds on the first click.
  */
-export function resolveVerticalOpenEndRoute(
+export function resolveVerticalOpenEndRoute<T extends Vec2 & { elevationMm?: number }>(
   end: { readonly position: RunPoint; readonly direction: RunPoint },
   size: RunSize,
   rawElevationMm: number,
-  drawnPoints: readonly (Vec2 & { elevationMm?: number })[],
+  drawnPoints: readonly T[],
   minStraightMm = 152.4,
-): { readonly elevationMm: number; readonly points: Array<Vec2 & { elevationMm?: number }>; readonly extendedAlongZ: boolean } {
+): { readonly elevationMm: number; readonly points: Array<Vec2 & { elevationMm?: number; riseStyle?: RiseStyle }>; readonly extendedAlongZ: boolean } {
   const dirZ = end.direction.z < 0 ? -1 : 1
   const first = drawnPoints[0]
   if (

@@ -99,7 +99,7 @@ const BODY_CACHE = new WeakMap<Elements, WeakMap<PackSet, Map<string, LineBody |
 const PLAN_CACHE = new WeakMap<Elements, WeakMap<PackSet, readonly PlanBox[]>>();
 const EPS_T = 1e-6;
 /** Records that are never a body in the building, whatever else they say. */
-export const NO_BODY_KINDS: readonly string[] = ["load_point", "view", "view_template", "sheet", "viewport", "drawing_item", "level", "tag", "dimension", "grid"];
+export const NO_BODY_KINDS: readonly string[] = ["load_point", "view", "view_template", "sheet", "sheet_set", "viewport", "drawing_item", "level", "tag", "dimension", "grid"];
 const NO_BODY: ReadonlySet<string> = new Set(NO_BODY_KINDS);
 
 const plane = (c: number, ax = 0, ay = 0): BodyPlane => ({ c, ax, ay });
