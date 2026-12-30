@@ -1,4 +1,4 @@
-import { canonicalBytes, modelToShared, payloadDigest, resolveUnderlayFrame, SITE_ID, siteOf, underlayPointToModel3d, type ModelState, type SharedCoordinates } from "@permitzip/bim-kernel";
+import { canonicalBytes, modelToShared, payloadDigest, resolveUnderlayFrame, resolveUnderlayVectors, SITE_ID, siteOf, underlayPointToModel3d, type ModelState, type SharedCoordinates } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 
 export interface UnderlayControlReviewSpec {
@@ -49,14 +49,18 @@ export function underlayControlReview(model: ModelState, spec: UnderlayControlRe
   }
   if (crs.gridScaleFactor !== undefined && crs.gridScaleFactor !== 1) throw new Error("This review needs the native 1:1 shared frame. Grid-scale conversion is not checked.");
   const u = model.elements[spec.underlayId];
-  if (u?.kind !== "drawing_underlay" || u.source.format === "image" || !u.vectors || !u.calibration || (u.placement && u.placement.kind !== "level")) {
+  if (u?.kind !== "drawing_underlay" || u.source.format === "image" || !u.calibration || (u.placement && u.placement.kind !== "level")) {
     throw new Error("Choose a calibrated CAD or vector PDF drawing on a level.");
   }
+  const resolved = resolveUnderlayVectors(model.elements, u);
+  if (resolved.status === "missing") throw new Error(resolved.reason);
+  if (resolved.status === "none") throw new Error("Choose a calibrated CAD or vector PDF drawing on a level.");
+  const vectors = resolved.vectors;
   const levelId = u.placement?.levelId ?? u.levelId;
   if (model.elements[levelId]?.kind !== "level") throw new Error("Read the drawing’s host level before reviewing controls.");
   const frame = resolveUnderlayFrame(model.elements, u);
   if (!frame) throw new Error("The drawing’s saved placement is not available.");
-  const sourceUnit = u.source.format === "pdf" ? "pdf-point" : u.vectors.cadUnit;
+  const sourceUnit = u.source.format === "pdf" ? "pdf-point" : vectors.cadUnit;
   if (!sourceUnit) throw new Error("Confirm the CAD drawing’s source unit before reviewing controls.");
   const controls = spec.controls.map(({ benchmarkId, source }) => ({ benchmarkId, x: source.x, y: source.y, z: source.z ?? 0 }))
     .sort((a, b) => order(a.benchmarkId, b.benchmarkId));
@@ -67,18 +71,18 @@ export function underlayControlReview(model: ModelState, spec: UnderlayControlRe
   }
   const sitesById = new Map((crs.benchmarks ?? []).map((b) => [b.id, b]));
   const basisDigest = payloadDigest(canonicalBytes({
-    kind: "underlay-control-review/v1", modelId: model.modelId, underlayId: u.id, source: u.source, vectors: u.vectors,
+    kind: "underlay-control-review/v1", modelId: model.modelId, underlayId: u.id, source: u.source, vectors,
     frame, calibration: u.calibration,
     site: { basePoint: site.basePoint, basePointShared: site.basePointShared, trueNorthDeg: site.trueNorthDeg, crs: crs.crsCode, horizontalDatum: crs.horizontalDatum, verticalDatum: crs.verticalDatum },
     controls: controls.map((c) => ({ ...c, benchmark: sitesById.get(c.benchmarkId) ?? null })),
     toleranceMm,
   }));
   const endpoints = new Set<string>();
-  for (const [ax, ay, bx, by] of u.vectors.segments) {
+  for (const [ax, ay, bx, by] of vectors.segments) {
     endpoints.add(pointKey(ax, ay, 0));
     endpoints.add(pointKey(bx, by, 0));
   }
-  for (const [ax, ay, az, bx, by, bz] of u.vectors.segments3d ?? []) {
+  for (const [ax, ay, az, bx, by, bz] of vectors.segments3d ?? []) {
     endpoints.add(pointKey(ax, ay, az));
     endpoints.add(pointKey(bx, by, bz));
   }

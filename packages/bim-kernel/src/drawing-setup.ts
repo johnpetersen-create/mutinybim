@@ -93,6 +93,8 @@ function setupRecord(el: BimElement): BimElement | null {
       return el.props?.workingFor ? null : { ...el, ...(el.props ? { props: withoutBuildingProps(el.props) } : {}) };
     case "sheet":
       return setupSheet(el);
+    case "sheet_set":
+      return el;
     case "drawing_item":
       return itemBelongsToSetup(el) ? el : null;
     default:
@@ -200,7 +202,11 @@ export function drawingSetupOf(source: ModelState, modelId: string): ModelState 
   }
   const elements: Record<string, BimElement> = {};
   for (const [id, el] of kept) {
-    elements[id] = el.kind === "sheet" ? { ...el, viewIds: el.viewIds.filter((view) => kept.has(view)) } : el;
+    elements[id] = el.kind === "sheet"
+      ? { ...el, viewIds: el.viewIds.filter((view) => kept.has(view)) }
+      : el.kind === "sheet_set"
+        ? { ...el, sheetIds: el.sheetIds.filter((sheetId) => kept.has(sheetId)) }
+        : el;
   }
   return independentFork({ ...source, elements, connections: [] }, modelId);
 }

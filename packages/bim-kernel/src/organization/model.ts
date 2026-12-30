@@ -5,6 +5,7 @@ import type { BimElement, ElementId, ModelElementBase, ModelState, Partition, Ve
 import type { DisciplineDef } from "../disciplines/types";
 import type { PackDigest, PackTier } from "../packs/pin";
 import type { OperatingSchedule, PerformanceCurve } from "../performance";
+import type { SurfaceCoverageTarget } from "../placement/surface-coverage-types";
 import type { RoutingZoneRule } from "../policy/routing-zones";
 
 /**
@@ -367,6 +368,8 @@ export interface ProjectParameterEntry {
 
 /** Peers that store project-embedded operating schedules and shared performance curves (`organization:performance_data_1`). */
 export const MODEL_PERFORMANCE_DATA_FEATURE = "organization:performance_data_1";
+/** Peers that store opted-in surface coverage guard targets (`organization:surface_coverage_targets`). */
+export const SURFACE_COVERAGE_TARGETS_FEATURE = "organization:surface_coverage_targets";
 
 /** Project-embedded operating schedule stored in the organization partition (O(1) lookup by key). */
 export interface OperatingScheduleEntry {
@@ -388,6 +391,12 @@ export interface RoutingZoneRulesEntry {
   readonly rules: readonly RoutingZoneRule[];
 }
 
+/** Opted-in plan surface coverage guard target stored in the organization partition. */
+export interface SurfaceCoverageTargetEntry {
+  readonly type: "surface_coverage_target";
+  readonly target: SurfaceCoverageTarget;
+}
+
 export type OrganizationEntry =
   | GroupEntry
   | PhaseEntry
@@ -402,7 +411,8 @@ export type OrganizationEntry =
   | ProjectParameterEntry
   | OperatingScheduleEntry
   | PerformanceCurveEntry
-  | RoutingZoneRulesEntry;
+  | RoutingZoneRulesEntry
+  | SurfaceCoverageTargetEntry;
 
 /** Model-wide: every area loads these, like levels and part types. */
 export const ORGANIZATION_ZONE = "organization";
@@ -544,6 +554,11 @@ export interface Organization {
   readonly performanceCurveByKey: ReadonlyMap<string, Resolved<PerformanceCurveEntry>>;
   /** Project-level spatial containment and routing-zone policy rules (`policy/routing-zones.ts`). */
   readonly routingZoneRules: readonly RoutingZoneRule[];
+  /** Opted-in plan surface coverage targets (`placement/surface-coverage.ts`), indexed O(1) by `target.id`. */
+  readonly surfaceCoverageTargets: readonly Resolved<SurfaceCoverageTargetEntry>[];
+  readonly surfaceCoverageTargetById: ReadonlyMap<string, Resolved<SurfaceCoverageTargetEntry>>;
+  /** Element IDs referenced by any active surface coverage target (rooms, finishes, zone levels). */
+  readonly surfaceCoverageWatchedIds: ReadonlySet<string>;
   /** Every stored organization element, by id, deleted ones included (commands edit these). */
   readonly stored: ReadonlyMap<string, OrganizationElementRecord>;
 }
@@ -664,6 +679,21 @@ export function organizationOf(model: Pick<ModelState, "elements" | "connections
       const rec = stored.get(ORGANIZATION_ROUTING_ZONES_ID);
       return rec && !rec.deleted && rec.entry.type === "routing_zone_rules" ? rec.entry.rules : [];
     })(),
+    ...(() => {
+      const surfaceCoverageTargets = merge<SurfaceCoverageTargetEntry>([], stored, "surface_coverage_target");
+      const watched = new Set<string>();
+      for (const row of surfaceCoverageTargets) {
+        const t = row.entry.target;
+        if ("roomId" in t.target) watched.add(t.target.roomId);
+        else watched.add(t.target.zone.levelId);
+        for (const id of t.finishIds) watched.add(id);
+      }
+      return {
+        surfaceCoverageTargets,
+        surfaceCoverageTargetById: new Map(surfaceCoverageTargets.map((row) => [row.entry.target.id, row])),
+        surfaceCoverageWatchedIds: watched,
+      };
+    })(),
     stored,
   };
   cache.set(model.elements, { key: packStyles.key, org });
@@ -739,6 +769,7 @@ const UNORGANIZED_KINDS: ReadonlySet<string> = new Set([
   "view",
   "view_template",
   "sheet",
+  "sheet_set",
   "viewport",
   "drawing_item",
   "tag",

@@ -57,6 +57,8 @@ import { executeSheetMarkupCommand, isSheetMarkupCommand, sheetMarkupCommandSche
 import { executeQuestionCommand, isQuestionCommand, questionCommandSchemas } from "./questions/commands";
 import { executeSubmittalCommand, isSubmittalCommand, submittalCommandSchemas } from "./submittals/commands";
 import { executeGraphCommand, graphCommandSchemas, isGraphCommand, publishDeterminationNote, strictProvenanceRefusal } from "./graph/commands";
+import { surfaceCoverageRefusal } from "./placement/surface-coverage";
+import { surfaceCoverageConfirmationSchema } from "./placement/surface-coverage-types";
 import { executeLifecycleCommand, isLifecycleCommand, lifecycleCommandSchemas } from "./lifecycle/commands";
 import { executeSaveAnalysisResult, saveAnalysisResultSchema } from "./analysis/result-record";
 import { executeRecordFindingDisposition, recordFindingDispositionSchema } from "./findings/record";
@@ -409,6 +411,8 @@ export const editBatchCommandSchemas = [
     expectedHeadRevision: z.number().int().min(0).optional(),
     /** Optional determination ids explicitly overridden by this batch when `strictProvenance` is enabled. */
     overrideDeterminationIds: z.array(z.string().min(1).max(ELEMENT_ID_MAX_LENGTH)).max(200).optional(),
+    /** Optional floor-finish coverage confirmations bound by digest to the target and proposed final geometry. */
+    coverageConfirmations: z.array(surfaceCoverageConfirmationSchema).max(64).readonly().optional(),
     /** For an exact saved-revision preview: refuse rather than rebasing this batch onto a newer head. */
     expectedRevision: z.number().int().min(0).optional(),
     /** Authority-issued copy identity. Presence opts into the stronger exact-copy contract, not numeric-only revision. */
@@ -562,11 +566,14 @@ function executeEditBatch(model: ModelState, command: EditBatchCommand, context:
   // overhang check too: a later step may move the frame back inside (place, then pack the sheet), so
   // the caller decides it once on what the whole batch leaves behind.
   const res = executeSteps(model, steps, (m, step) => executeCommandInternal(m, step, who, false, false), command.label ?? "Batch of edits", packCommandRuns);
-  if (!res.ok || model.settings.strictProvenance !== true) return res;
+  if (!res.ok) return res;
+  const confirmations = [...(command.coverageConfirmations ?? []), ...(context.coverageConfirmations ?? [])];
+  const guarded = context.skipCoverageGuard ? res : surfaceCoverageRefusal(model, res, confirmations);
+  if (!guarded.ok || model.settings.strictProvenance !== true) return guarded;
   const collected = collectBatchProvenanceIds(steps);
   const supersededIds = [...new Set(collected.superseded)];
   const overrideIds = [...new Set([...(command.overrideDeterminationIds ?? []), ...(context.overrideDeterminationIds ?? []), ...collected.overrides])];
-  return strictProvenanceRefusal(model, res, { supersededDeterminationIds: supersededIds, overrideDeterminationIds: overrideIds });
+  return strictProvenanceRefusal(model, guarded, { supersededDeterminationIds: supersededIds, overrideDeterminationIds: overrideIds });
 }
 
 function isPartCommand(command: Command): command is PartCommand {
@@ -645,7 +652,13 @@ function executeCommandInternal(
 ): ExecuteResult {
   const res = withModelStatePacks(model, () => {
     const done = withRecessRefusal(model, command.type, isKernelCommand(command) ? executeCommandInScope(model, command, context, finalState) : executePackCommand(model, command, context));
-    return finalState ? withRecessNotes(model, done) : done;
+    const noted = finalState ? withRecessNotes(model, done) : done;
+    // Stored records may predate a target on the receiving branch. The
+    // recess exception above cannot waive its explicit coverage policy.
+    if (!finalState || !noted.ok || context.skipCoverageGuard || command.type === "batch_edits") {
+      return noted;
+    }
+    return surfaceCoverageRefusal(model, noted, context.coverageConfirmations ?? []);
   });
   if (!enforceStrictProvenance || !res.ok || model.settings.strictProvenance !== true) return res;
   if (

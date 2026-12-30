@@ -13,6 +13,20 @@ export { checkStairArrival, type StairArrivalResult } from "./stair-arrival";
 export { STAIR_ARRIVAL_RULE } from "./stair-arrival-rule";
 export { planEaveDrain, type EaveDrainSpec, type EaveDrainResult } from "./eave-drain";
 export { INSULATION_THICKNESS, RAFTER_INSULATION_KIND } from "./rafter-insulation";
+export {
+  detectRafterInsulationBays,
+  type DetectRafterInsulationBaysInput,
+  type DetectedRafterBay,
+  type ExcludedRafterNote,
+  type RafterBayBoundary,
+  type RafterBayBoundarySource,
+  type RafterBayPlacementInput,
+  type RafterBayPlanPoint,
+  type RafterBayReviewCode,
+  type RafterBayReviewReason,
+  type RafterBayStatus,
+  type RafterInsulationBaysPreview,
+} from "./rafter-insulation-bays";
 export { DOOR_CLEARANCE_RULE, DOOR_CLEARANCE_RULES, DOOR_LANDING_SIDE_RULE, EXTERIOR_DOOR_LANDING_RULE, DOOR_LANDING_BASES, doorLandingOf, recordedLandingBasis, type DoorLandingBasis } from "./door-clearance-rule";
 export { CONSTRUCTABILITY_SHEET, CONSTRUCTABILITY_SHEET_ID, constructabilitySheetSpec } from "./constructability-sheet";
 export { TRIM_STOCK_SHEET, TRIM_STOCK_SHEET_ID, trimStockSheetSpec } from "./trim-stock-sheet";
@@ -85,6 +99,8 @@ export { SLOPE_ZONE_KEY_PREFIX, MAX_SLOPE_ZONES, type RoofSlopeZone } from "./ro
 export { CREATION_ONLY_VALUES, creationOnlyValueRefusal } from "./creation-only";
 export { egressRoutes, type EgressDoor, type EgressDoorOpens, type EgressLeg, type EgressReport, type EgressRoute, type EgressRouteOptions, type EgressRouteSpec, type EgressStatus } from "./egress-routes";
 export { EGRESS_ROUTE_SHEET, EGRESS_ROUTE_SHEET_ID, egressRouteSheetSpec, parseEgressRoutes } from "./egress-routes-sheet";
+export { wetAreas, type WetArea, type WetAreaReport, type WetAreaSpec, type WetAreaStatus, type WetFloor, type WetReviewItem, type WetReviewKind, type WetWall, type WetWallReason } from "./wet-areas";
+export { WET_AREA_SHEET, WET_AREA_SHEET_ID } from "./wet-areas-sheet";
 export { type FirestopComparison, type FirestopLimit, type FirestopListing, type FirestopMatch } from "./firestop-listing";
 export { ratedCrossings, type RatedCrossing, type RatedCrossingHost, type RatedCrossingOptions, type RatedCrossingReport, type RatedCrossingStatus, type RatedCrossingWay } from "./rated-crossings";
 export { RATED_CROSSING_SHEET, RATED_CROSSING_SHEET_ID, ratedCrossingSheetSpec } from "./rated-crossings-sheet";

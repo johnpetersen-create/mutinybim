@@ -12,6 +12,7 @@ import { PIPE_PLAN_HEADINGS_GROUP } from "./showcase-pipe-plan-headings";
 import { CSV_FILL_GROUP } from "./showcase-csv-fill";
 import { DEFAULT_CROP_GROUP } from "./showcase-default-crops";
 import { WOOD_TRUSS_GROUP } from "./showcase-wood-trusses";
+import { WET_AREAS } from "./showcase-wet-areas";
 import { WALL_COPY_GROUP } from "./showcase-wall-copy";
 import { WALL_FRAMING_GROUP } from "./showcase-wall-framing";
 import { WOOD_DESIGN_GROUP } from "./showcase-wood-design";
@@ -174,6 +175,7 @@ export const SHOWCASE_STUDY_GROUPS = [
   CEILING_CLEARANCE_GROUP,
   CEILING_CROSSINGS_GROUP,
   WALL_RECESS_GROUP,
+  WET_AREAS.groupId,
   EQUIPMENT_AIR_GROUP,
   EMERGENCY_SOURCE_PORTS.groupId,
   HUNG_PANELS_GROUP,

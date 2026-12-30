@@ -124,8 +124,9 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   template help                                 preview a value-free reference template or scaffold a new workspace
   variants help                                prepare two restricted review PDFs from one retained snapshot
   intake help                                   read the project intake board or preview a discipline brief
-  mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --runner --packs]
-                                                the tool server on this file; each saved change is written to it
+  mcp [<file>] [mutinybim-mcp options: --http --port --model --model-server --approve --read-only --no-scripts --runner --packs]
+                                                the core tool server over stdio (or --http): on <file> (saves changes back),
+                                                or on an in-memory starter model when no file is given; \`mutiny mcp --help\` for options
   agent "<task>" --model-server ws://host:port/sync --model <id> [--endpoint <ai-endpoint.json>] [--approve ask|checks]
     [--max-steps n]                             an AI works on a running model through the core tools; keys come from
                                                 the environment variable the endpoint file names; ask: you approve each edit
@@ -624,14 +625,38 @@ async function cmdRender(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
   return 0;
 }
 
+const MCP_USAGE =
+  "usage: mutiny mcp [<file>] [--http [--port 3333] [--host 127.0.0.1]] [--model <id> ...] [--model-server ws://host:port/sync] [--approve ask|auto] [--read-only] [--no-scripts] [--runner local|container [--runner-image <tag>]] [--packs none|all|<family,…>] [--files <dir>] [--render-url <url>]\n\n" +
+  "With <file>, serves that model file and writes each approved change back to it (refuses --model and --model-server).\n" +
+  "Without <file>, starts the core MCP server over stdio (or --http) with an in-memory starter model (default \"demo\") or --model-server.";
+
 async function cmdMcp(io: MutinyIo, rest: readonly string[]): Promise<number> {
-  const [file, ...flags] = rest;
-  if (!file || file.startsWith("--")) throw new UsageError("mutiny mcp <file> [--http [--port 3333]] [--approve ask|auto] [--read-only] [--no-scripts] [--runner local|container] [--packs <family,…>]");
-  if (flags.includes("--model") || flags.includes("--model-server")) throw new UsageError("mutiny mcp serves the one model in its file; --model and --model-server are mutinybim-mcp's.");
+  const [first, ...tail] = rest;
+  if (first === "help" || first === "--help" || first === "-h") {
+    io.stdout(MCP_USAGE);
+    return 0;
+  }
+  const hasFile = first !== undefined && !first.startsWith("-");
+  const file = hasFile ? first : undefined;
+  const flags = hasFile ? tail : rest;
+  if (file !== undefined && (flags.includes("--model") || flags.includes("--model-server"))) {
+    throw new UsageError("mutiny mcp serves the one model in its file; --model and --model-server are for in-memory or remote mode (omit <file>).");
+  }
   const { parseArgs: parseMcpArgs, startCli, startInMemoryModelServer } = await import("@permitzip/bim-mcp/local");
-  const { modelFileText } = await import("./model-file");
   const options = parseMcpArgs(flags);
   if ("error" in options) throw new UsageError(options.error.replace(/usage: mutinybim-mcp.*/s, "").trim());
+  await prepareModel();
+  if (file === undefined) {
+    const started = await startCli(options, io.repoRoot, io.packsFor);
+    io.stderr(`[mutiny] serving ${options.models.join(", ")}${started.url ? ` at ${started.url}` : " on stdio"}. Stop with Ctrl+C.`);
+    try {
+      await (io.untilStopped ? io.untilStopped() : new Promise<void>(() => {}));
+    } finally {
+      await started.close();
+    }
+    return 0;
+  }
+  const { modelFileText } = await import("./model-file");
   const model = await readModel(io, file);
   let backedUp = false;
   let writing: Promise<void> = Promise.resolve();
@@ -695,8 +720,12 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
       if (rest[0] !== "gantt") throw new UsageError("Use mutiny schedule gantt.");
       return await (await import("./styled-gantt")).runStyledGanttCommand(rest.slice(1), io);
     }
-    if (command === "mcp" || command === "agent") await prepareModel();
+    if (command === "mcp" && (rest[0] === "help" || rest[0] === "--help" || rest[0] === "-h")) {
+      io.stdout(MCP_USAGE);
+      return 0;
+    }
     if (command === "mcp") return await cmdMcp(io, rest);
+    if (command === "agent") await prepareModel();
     if (command === "agent") {
       const { AgentRefusal, AgentUsageError, runAgentCommand } = await import("./agent-command");
       try {

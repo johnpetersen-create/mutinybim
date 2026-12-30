@@ -57,6 +57,11 @@ export type AgentBranchResult =
       readonly message: string;
     }
   | {
+      readonly status: "reopened";
+      readonly branch: BranchRef;
+      readonly message: string;
+    }
+  | {
       readonly status: "closed";
       /** The branch as the model server saved it (`state: "closed"`): history kept, read-only. */
       readonly branch: BranchRef;
@@ -886,6 +891,40 @@ export async function mergeIntoBranchSession(input: MergeIntoSessionInput): Prom
     return { status: "refused", message: `Unexpected model server reply (${reply.type}) while merging "${resolved.source.name}" into "${resolved.target.name}".` };
   }
   return { status: "merge_into", result: reply, message: reply.message };
+}
+
+/** Only an exact id in this model can restore a closed branch. Names are reusable. */
+export function resolveReopenTarget(
+  branches: readonly BranchRef[], target: string, baseModelId: string,
+): ReturnType<typeof resolveCloseTarget> {
+  const branch = branches.find(b => b.branchId === target && b.baseModelId === baseModelId);
+  if (!branch || branch.state !== "closed") {
+    return { ok: false, message: "Choose the exact id of a closed branch from branches.list(ctx)." };
+  }
+  if (branches.some(b => b.baseModelId === baseModelId && branchAcceptsEdits(b.state) && b.name.toLowerCase() === branch.name.toLowerCase())) {
+    return { ok: false, message: "An open branch already uses that name. Resolve the name conflict before reopening." };
+  }
+  if (branch.parentBranchId && branches.some(b => b.branchId === branch.parentBranchId && b.state === "closed")) {
+    return { ok: false, message: "Reopen the closed parent branch first." };
+  }
+  return { ok: true, branch };
+}
+
+export async function reopenBranchSession(session: AgentSession, target: string): Promise<AgentBranchResult> {
+  if (!session.branchReopenAvailable?.() || session.branch()) {
+    return { status: "refused", message: "Reopen from Main on a model server that supports reopening." };
+  }
+  const resolved = resolveReopenTarget(await listSessionBranches(session), target, baseModelIdOf(session));
+  if (!resolved.ok) return { status: "refused", message: resolved.message };
+  const reply = await session.request({ type: "branch_reopen", branchId: target });
+  if (reply.type === "request_refused") return { status: "refused", message: reply.reason };
+  if (reply.type !== "branch_saved" || reply.branch.state !== "open" || reply.branch.modelId !== resolved.branch.modelId || reply.branch.branchId !== target) {
+    return { status: "refused", message: "The model server did not confirm reopening the selected branch. Check branches.list(ctx)." };
+  }
+  return {
+    status: "reopened", branch: reply.branch,
+    message: `Reopened "${reply.branch.name}" (${target}) with its history. Main is unchanged.`,
+  };
 }
 
 /**

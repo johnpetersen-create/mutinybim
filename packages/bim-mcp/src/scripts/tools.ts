@@ -113,6 +113,8 @@ import {
   MERGE_REVIEWS_UNAVAILABLE_MESSAGE,
   NO_BRANCHES_MESSAGE,
   closeBranchSession,
+  reopenBranchSession,
+  resolveReopenTarget,
   listSessionBranches,
   mergeIntoBranchSession,
   resolveApproveMergeTarget,
@@ -146,7 +148,7 @@ import { acceptingText } from "./apply-args";
 import { actionReceipt, reviewInput, withActionResult } from "./action-receipt";
 import { replayedResult, type ReplayAllowed } from "./apply-ledger";
 import { BRANCH_ARG, PROJECT_SCHEMAS, resumeRender, type CoreSchemas } from "../schemas";
-import { BRANCH_APPROVE_MERGE_APPROVAL_REASON, BRANCH_CLOSE_APPROVAL_REASON, BRANCH_MERGE_INTO_APPROVAL_REASON, BRANCH_PROPOSAL_APPROVAL_REASON, branchActionChange, editsChange, outputHash, partTypesChange, type ScriptChangeRefusal, type ScriptChangeReport, type ScriptEditChangeReport } from "./change-summary";
+import { BRANCH_APPROVE_MERGE_APPROVAL_REASON, BRANCH_CLOSE_APPROVAL_REASON, BRANCH_REOPEN_APPROVAL_REASON, BRANCH_MERGE_INTO_APPROVAL_REASON, BRANCH_PROPOSAL_APPROVAL_REASON, branchActionChange, editsChange, outputHash, partTypesChange, type ScriptChangeRefusal, type ScriptChangeReport, type ScriptEditChangeReport } from "./change-summary";
 import { SCRIPT_EXPIRED_WORDS, applyReplacements, keepScript, keptScriptId, notePreview, previewLinesOf, previewOf, readKeptScript, type KeptPreview, type KeptScript, type ScriptPreviewStore } from "./previews";
 import { compactGovernance } from "./governance-summary";
 import { buildLineExcerpt, buildReplaceFailedExcerpt, extractErrorLineNumber, grepScriptSource, sliceScriptSource, type ScriptSourceRange } from "./source-inspect";
@@ -843,6 +845,7 @@ interface ScriptInput {
   /** The model server previews and lands merges (`branches:merge`): a merge proposal has somewhere to go. */
   readonly mergeAvailable?: boolean;
   readonly mergeIntoAvailable?: boolean;
+  readonly branchReopenAvailable?: boolean;
   /** The host's recheck of access and the linked registration this run read (a working copy reading its first copy's links). */
   readonly verifyLinks?: () => Promise<boolean>;
   /** The revisions that guarded read saw, in the host's order. The preview is bound to them and the apply checks them again. */
@@ -1465,6 +1468,7 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
       branches: liveBranches,
       branchesAvailable,
       mergeAvailable,
+      branchReopenAvailable: branchesAvailable && session.branchReopenAvailable?.() === true,
       mergeIntoAvailable: branchesAvailable && session.mergeIntoAvailable?.() === true,
       ...(verifyLinks ? { verifyLinks } : {}),
       ...(linkedRevisions?.length ? { linkedRevisions } : {}),
@@ -1671,6 +1675,7 @@ class ScriptToolRefusal extends Error {
 
 interface Checked {
   readonly createSource?: ReturnType<typeof resolveBranchSource>;
+  readonly reopenTarget?: ReturnType<typeof resolveReopenTarget>;
   readonly closeTarget?: ReturnType<typeof resolveCloseTarget>;
   readonly approveMergeTarget?: ReturnType<typeof resolveApproveMergeTarget>;
   readonly output: ScriptOutput;
@@ -1863,6 +1868,11 @@ async function checkRun(
         : outputHash(output);
       return { output, check, change, hash, approveMergeTarget };
     }
+    if (output.branchAction.action === "reopen") {
+      const reopenTarget = resolveReopenTarget(run.branches ?? [], output.branchAction.target, run.slice.modelId);
+      const hash = reopenTarget.ok ? hashApprovalPreview({ output, reopenTarget: reopenTarget.branch }) : outputHash(output);
+      return { output, check, change, hash, reopenTarget };
+    }
     if (output.branchAction.action !== "close") return { output, check, change, hash: outputHash(output) };
     // A closed branch's name can be reused while the preview is open. Bind the exact
     // model and branch to the preview and keep that identity through the approval prompt.
@@ -2045,7 +2055,7 @@ async function rebaseMarkupWarning(helpers: ScriptToolHelpers, extra: unknown, p
   }
 }
 
-function validateBranchActionLive(action: ScriptBranchAction, run: RunOnModel, { closeTarget, createSource, approveMergeTarget }: Checked, host: ScriptToolHelpers): string | null {
+function validateBranchActionLive(action: ScriptBranchAction, run: RunOnModel, { closeTarget, reopenTarget, createSource, approveMergeTarget }: Checked, host: ScriptToolHelpers): string | null {
   if (host.branchWriteRefusal && action.action !== "checkout") return host.branchWriteRefusal;
   if (action.action === "pull_comment") {
     const pull = run.slice.pullRequests?.find(p => p.id === action.id);
@@ -2081,6 +2091,11 @@ function validateBranchActionLive(action: ScriptBranchAction, run: RunOnModel, {
       return `Branch "${resolved.branch.name}" (${resolved.branch.branchId}) is ${resolved.branch.state} and cannot be checked out for edits.`;
     }
     return null;
+  }
+  if (action.action === "reopen") {
+    if (!run.branchReopenAvailable) return "This model server does not support reopening closed branches.";
+    if (run.branchRef || run.branch) return "Run branches.reopen on Main.";
+    return reopenTarget?.ok ? null : reopenTarget?.message ?? NO_BRANCHES_MESSAGE;
   }
   if (action.action === "close") return closeTarget?.ok ? null : closeTarget?.message ?? NO_BRANCHES_MESSAGE;
   if (action.action === "approve_merge") {
@@ -2158,6 +2173,9 @@ function branchActionApprovalSummary(modelId: string, action: ScriptBranchAction
     return action.target.toLowerCase() === "main"
       ? `switch active branch to Main on model ${modelId}`
       : `switch active branch to "${action.target}" on model ${modelId}`;
+  }
+  if (action.action === "reopen") {
+    return `reopen branch "${closing?.name ?? action.target}" (${action.target}) on model ${modelId} with its saved history and restore edit access`;
   }
   if (action.action === "close") {
     return `close hosted branch "${closing?.name ?? action.target}" (${action.target}) on model ${modelId} (it keeps its history and becomes read-only; nothing is deleted)${action.reason ? `: ${action.reason}` : ""}`;
@@ -4601,6 +4619,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             label: got.output.label,
             branch_action: got.output.branchAction,
             ...(got.createSource?.ok && got.createSource.branch ? { create_source: { id: got.createSource.branch.branchId, name: got.createSource.branch.name, model_id: got.createSource.branch.modelId } } : {}),
+            ...(got.reopenTarget?.ok ? { reopen_target: { id: got.reopenTarget.branch.branchId, name: got.reopenTarget.branch.name, model_id: got.reopenTarget.branch.modelId } } : {}),
             ...(got.closeTarget?.ok ? { close_target: { id: got.closeTarget.branch.branchId, name: got.closeTarget.branch.name, model_id: got.closeTarget.branch.modelId } } : {}),
             ...(got.approveMergeTarget?.ok ? { merge_target: { id: got.approveMergeTarget.branch.branchId, name: got.approveMergeTarget.branch.name, model_id: got.approveMergeTarget.branch.modelId } } : {}),
             ...(ownerWarning ? { markup_warning: ownerWarning } : {}),
@@ -5040,14 +5059,15 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             tool: SCRIPT_APPLY_TOOL,
             projectId: normArgs.project_id,
             modelId: onLine(normArgs, run.head.modelId).model_id,
-            summary: branchActionApprovalSummary(onLine(normArgs, run.head.modelId).model_id, branchAction, run, got.closeTarget?.branch ?? got.approveMergeTarget?.branch, approvalExtra),
+            summary: branchActionApprovalSummary(onLine(normArgs, run.head.modelId).model_id, branchAction, run, got.closeTarget?.branch ?? (got.reopenTarget?.ok ? got.reopenTarget.branch : undefined) ?? got.approveMergeTarget?.branch, approvalExtra),
             ...(branchAction.action === "pull_comment" ? { pullComment: true as const } : {}),
             ...(branchAction.action === "pull_comment" && branchAction.image ? { pullPicture: branchAction.image } : {}),
             ...(branchAction.action === "approve_merge" ? { approvesBranchMerge: true as const } : {}),
-            tier: branchAction.action === "pull_comment" || branchAction.action === "propose_merge" || branchAction.action === "approve_merge" || branchAction.action === "close" || branchAction.action === "merge_into" ? "ask_every_time" : "session_allowed",
+            tier: branchAction.action === "pull_comment" || branchAction.action === "propose_merge" || branchAction.action === "approve_merge" || branchAction.action === "close" || branchAction.action === "reopen" || branchAction.action === "merge_into" ? "ask_every_time" : "session_allowed",
             outputEvidence: { baseRevision: run.slice.revision, previewHash, outputHash: args.output_hash },
             ...(branchAction.action === "propose_merge" ? { reasons: [BRANCH_PROPOSAL_APPROVAL_REASON] } : {}),
             ...(branchAction.action === "approve_merge" ? { reasons: [BRANCH_APPROVE_MERGE_APPROVAL_REASON] } : {}),
+            ...(branchAction.action === "reopen" ? { reasons: [BRANCH_REOPEN_APPROVAL_REASON] } : {}),
             ...(branchAction.action === "close" ? { reasons: [BRANCH_CLOSE_APPROVAL_REASON] } : {}),
             ...(branchAction.action === "merge_into" ? { reasons: [BRANCH_MERGE_INTO_APPROVAL_REASON] } : {}),
             ...(branchRule ? { branchRule } : {}),
@@ -5136,6 +5156,9 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               }
               if (branchAction.action === "checkout") {
                 return branchActions.checkout({ session, target: branchAction.target });
+              }
+              if (branchAction.action === "reopen") {
+                return reopenBranchSession(session, branchAction.target);
               }
               if (branchAction.action === "close") {
                 const closeFn = branchActions.close ?? closeBranchSession;
@@ -5275,19 +5298,19 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               ...(rebasedFrom !== undefined ? { rebased_from_revision: rebasedFrom } : {}),
             });
           }
-          if (branchResult.status === "closed") {
+          if (branchResult.status === "closed" || branchResult.status === "reopened") {
             return json({
               status: "saved",
               kind: "branch_action",
               action: branchAction.action,
-              branch_result: "closed",
+              branch_result: branchResult.status,
               branch: {
                 id: branchResult.branch.branchId,
                 name: branchResult.branch.name,
                 state: branchResult.branch.state,
                 base_revision: branchResult.branch.baseRevision,
               },
-              ...(branchResult.thread ? { thread: branchResult.thread } : {}),
+              ...(branchResult.status === "closed" && branchResult.thread ? { thread: branchResult.thread } : {}),
               ...(branchAction.action === "close" && branchAction.reason ? { reason: branchAction.reason } : {}),
               history_kept: true,
               message: branchResult.message,

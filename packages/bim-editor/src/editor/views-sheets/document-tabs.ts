@@ -102,7 +102,7 @@ export function documentTabText(
   item: OpenItem,
   index: {
     readonly views: readonly { readonly id: string; readonly name: string }[]
-    readonly sheets: readonly { readonly id: string; readonly number: string; readonly title: string }[]
+    readonly sheets: readonly { readonly id: string; readonly number: string; readonly title: string; readonly props?: { readonly numberingScope?: string } }[]
   } | null,
 ): DocumentTabText {
   if (item.kind === 'model') {
@@ -130,6 +130,7 @@ export function documentTabText(
   }
   const sheet = index?.sheets.find((candidate) => candidate.id === item.id)
   if (!sheet) return { kindLabel: 'Sheet', label: 'Sheet', title: 'Sheet' }
-  const title = `${sheet.number} ${sheet.title}`.trim()
+  const scope = sheet.props?.numberingScope?.trim()
+  const title = scope ? `${sheet.number} [${scope}] ${sheet.title}`.trim() : `${sheet.number} ${sheet.title}`.trim()
   return { kindLabel: 'Sheet', label: sheet.number, title }
 }

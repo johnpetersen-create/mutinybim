@@ -10,6 +10,7 @@ import { ToolHintBar } from '../ToolHintBar'
 import { newId } from '../views-sheets/types'
 import { levelButton, type ArchitectureRibbon } from './architecture-tab'
 import { ArchitectureProperties } from './ArchitectureProperties'
+import { FinishCoverageOverlay } from './FinishCoverageOverlay'
 import { ReflectionOverlay } from './ReflectionOverlay'
 import { DraftOverlay } from './DraftOverlay'
 import { EditTypeDialog } from './EditTypeDialog'
@@ -291,6 +292,7 @@ export function WorkflowHost({ services, outlet }: WorkflowHostProps): ReactNode
   const editTypeWhy = editBlocked ?? (selectedType ? null : 'Select one wall, door or window that has a type (pick one in Properties)')
   const level = levelButton({ editBlocked, modelToolsOff, ...(services.requestLevel ? { requestLevel: services.requestLevel } : {}) })
   const [showPaths, setShowPaths] = useState(false)
+  const [showFinishCoverage, setShowFinishCoverage] = useState(false)
   const closePaths = useRef<(() => void) | null>(null)
   const reflections = {
     pressed: showPaths && !!services.view3d,
@@ -300,7 +302,18 @@ export function WorkflowHost({ services, outlet }: WorkflowHostProps): ReactNode
     },
     blocked: services.view3d ? null : 'Open a live 3D view to trace reflection paths.',
   }
-  const ribbon: ArchitectureRibbon = { reflections, tool: draft?.tool.id ?? null, setTool, blocked, editType, editTypeWhy, ...level }
+  const finishCoverage = {
+    pressed: showFinishCoverage && Boolean(levelId),
+    toggle: () => {
+      setShowFinishCoverage((open) => {
+        const next = !open
+        if (next) showLiveModel?.()
+        return next
+      })
+    },
+    blocked: modelToolsOff ? 'Open a floor plan to preview finish coverage.' : levelId ? null : 'Open a floor plan on a level to preview finish coverage.',
+  }
+  const ribbon: ArchitectureRibbon = { reflections, finishCoverage, tool: draft?.tool.id ?? null, setTool, blocked, editType, editTypeWhy, ...level }
 
   usePublishWorkflow(outlet, {
     data: { ribbon, autoTab: null, shared: {} },
@@ -323,6 +336,9 @@ export function WorkflowHost({ services, outlet }: WorkflowHostProps): ReactNode
     <>
       {model && services.view3d && showPaths && (
         <ReflectionOverlay key={model.modelId} closeRequest={closePaths} viewer={services.view3d} model={model} services={services} close={() => setShowPaths(false)} />
+      )}
+      {model && levelId && showFinishCoverage && (
+        <FinishCoverageOverlay key={`${model.modelId}-${levelId}`} model={model} levelId={levelId} services={services} close={() => setShowFinishCoverage(false)} />
       )}
       {endBeam && model && levelId && planPointOnScreen ? <BeamEndGrips model={model} levelId={levelId} beam={endBeam} toScreen={planPointOnScreen} pickPlanPointAt={pickPlanPointAt} submit={submit} notify={notify} hintClassName={services.propertiesOpen ? 'right-[21.5rem]' : undefined} /> : null}
       {endWall && model && levelId && planPointOnScreen ? <WallEndGrips model={model} levelId={levelId} wall={endWall} toScreen={planPointOnScreen} pickPlanPointAt={pickPlanPointAt} submit={submit} notify={notify} hintClassName={services.propertiesOpen ? 'right-[21.5rem]' : undefined} /> : null}

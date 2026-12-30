@@ -20,6 +20,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`branches.setApprovals`](#branchessetapprovals): A model manager sets this rule on Main with human approval. `each_step` (default) asks for every step.
 - [`branches.approvals`](#branchesapprovals): Read the owner’s rule on Main. `each_step` (default) requires approval. `none` enables unattended work on eligible development branches.
 - [`branches.rebase`](#branchesrebase): Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is for a branch started from Main).
+- [`branches.reopen`](#branchesreopen): Reopen a closed branch from Main by its exact id.
 - [`branches.close`](#branchesclose): Requests closing a finished or abandoned hosted branch by id, composite `<model>~<id>` or exact name, with an optional `reason`.
 - [`branches.discardChanges`](#branchesdiscardchanges): Discard this branch's changes to these elements: each goes back to the parent’s version at the branch base (Main or a parent branch).
 - [`branches.ownRevisions`](#branchesownrevisions): Your own saved revisions on this branch, newest first, from the history the script declared with `reads: { undo: true }` (the branch's last 100 saves) or `reads: { undo: <revision> }` (from that revision on): each with its command, label, time, element count and whether a standing undo took it back.
@@ -443,6 +444,36 @@ export default defineScript({
   run(ctx) {
     branches.rebase(ctx, { summary: "Pick up the unified set's latest changes" });
     ctx.label("Rebase this branch onto its parent");
+  },
+});
+```
+
+</details>
+
+## branches.reopen
+
+Reopen a closed branch from Main by its exact id. The original history and base are kept. Reopen a closed parent first. Merged branches are ineligible. Each reopen needs approval. Run in a separate script without edits.
+
+```ts
+reopen(ctx: ScriptContext, spec: BranchReopenSpec): void
+```
+
+Topics: reopen, restore, recover, branch history
+
+Search phrases: reopen branch, restore closed branch, recover archived branch, undo branch close, resume editing closed branch
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const picked = branches.list(ctx).find(b => b.id === "replace-with-branch-id" && b.state === "closed");
+    if (picked) branches.reopen(ctx, { target: picked.id });
+    else ctx.report("Closed branches", branches.list(ctx).filter(b => b.state === "closed"));
   },
 });
 ```

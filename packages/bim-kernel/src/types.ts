@@ -24,6 +24,7 @@ import type { PlannedPlacement } from "./placement/types";
 import type { GeometricPlacement } from "./placement/geometric";
 import type { PlacementAnchor } from "./placement/anchor";
 import type { DrawingUnderlay, Space, SpaceSeparator, Zone } from "./spaces/types";
+import type { UnderlayVectorsRecord } from "./spaces/underlay-vectors";
 import type { PackPin } from "./packs/set";
 import type { GraphElement } from "./graph/types";
 import type { RequirementsSourcePin } from "./graph/source";
@@ -638,6 +639,17 @@ export interface Sheet extends ModelElementBase {
   readonly deleted?: boolean;
 }
 
+/** A saved, named, ordered list of sheets in the model (e.g. a permit set, bid set, or coordination review set). */
+export interface SheetSet extends ModelElementBase {
+  readonly kind: "sheet_set";
+  readonly name: string;
+  /** Stable live sheet element IDs in authored print order; each appears at most once. */
+  readonly sheetIds: readonly ElementId[];
+  /** Optional short description of what the set is for (e.g. "Permit set", "Bid set"). */
+  readonly purpose?: string;
+  readonly deleted?: boolean;
+}
+
 /** An annotation that follows its target: position = target anchor + offset. */
 export interface Tag extends ModelElementBase {
   readonly kind: "tag";
@@ -814,7 +826,7 @@ export interface PartInstance extends ModelElementBase, ClassifiedCore {
 export type ParamValue = number | string | boolean;
 
 export type BuildingElement = Wall | Slab | Opening | Room | GridLine | Column | Beam | RiserSegment | Component | Ceiling;
-export type DocumentElement = ViewElement | ViewTemplateElement | Sheet | Tag | Dimension | Viewport | DrawingItem;
+export type DocumentElement = ViewElement | ViewTemplateElement | Sheet | SheetSet | Tag | Dimension | Viewport | DrawingItem;
 export type PartElement = Level | PartTypeElement | PartInstance | MountingPlane | ElementTypeElement;
 
 /** A group, phase, phase filter or the active-group/phase settings (organization/model.ts). */
@@ -827,7 +839,7 @@ export type SpatialDesignElement = Space | Zone | DrawingUnderlay | SpaceSeparat
  * Records the kernel keeps through a kind row (`registerKernelKindRows`): never drawn, no shape, no ends. A saved
  * analysis result is one too, but its `values` is a list, not an element's parameter values, so it stays out of the union.
  */
-export type KernelRecordElement = SubmittalElement | DivergenceElement | QuestionAnswerElement | QuestionReplyElement | FindingDispositionElement | GateElement | StagePlanElement | IfcSetRecord | MeshFileRecord;
+export type KernelRecordElement = SubmittalElement | DivergenceElement | QuestionAnswerElement | QuestionReplyElement | FindingDispositionElement | GateElement | StagePlanElement | IfcSetRecord | MeshFileRecord | UnderlayVectorsRecord;
 
 export type BimElement = AddOnElement | BuildingElement | DocumentElement | PartElement | RunElement | OrganizationElement | SiteElement | ServiceLink | ServiceCatalogElement | LoadPointElement | SpatialDesignElement | Question | GraphElement | ConstructionStageElement | ReferencePlane | KernelRecordElement;
 export type ElementKind = BimElement["kind"];

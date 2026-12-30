@@ -37,6 +37,7 @@ import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
 import { copyOfShowcase, prepareShowcaseCopies, SHOWCASE_OUTLINE, starterOutlineOf, type StarterOutline } from "@permitzip/bim-first-party/seed";
 import type { SavedModelFile } from "@permitzip/bim-mcp";
 import { InMemoryBranchHost, type FileBringer, type InMemoryHostSnapshot, type PrincipalLineage, type SyncHub } from "@permitzip/bim-sync";
+import type { ImportLandDeps } from "@permitzip/bim-sync/import-land";
 import { lineageRights, rightsOn, type LineageGrantRecord } from "@permitzip/bim-sync/lineages";
 
 /** A model with one level, the same start the tool server gives a new model. */
@@ -533,6 +534,7 @@ export class ModelStore {
     // An edit is durable, and its author answered, once the write that holds it has landed (#519).
     const host = await InMemoryBranchHost.start(saved.head, { meetingVoice: this.meetingVoice }, merges?.bind ?? null, {
       pullRules: () => opened.records.protection,
+      ...(merges ? { reopenReview: merges.reopenReview } : {}),
       bringFiles: (...args) => this.bringFiles(...args),
     }, saved.host ?? undefined, { save: () => saver.save() });
     const opened: Open = { host, saver, merges, records: saved.records ?? { sequence: 0, reviews: [] }, copyShares: saved.copyShares, saving: Promise.resolve(), bytes: new ModelFileBytes(), written: null, stamp: saved.stamp, fileBytes: Number(saved.stamp.size), removed: false, closing: false };
@@ -810,6 +812,23 @@ export class ModelStore {
   /** Main, its branches and saved versions for one model, opened if it isn't already. */
   async host(modelId: string): Promise<InMemoryBranchHost> {
     return (await this.served(modelId)).host;
+  }
+
+  /**
+   * Branch creation, close and sequencer hooks for `landImportOnBranch`.
+   * Leaves `meshFiles` unset until hosted mesh storage (#1827) exists so
+   * unconvertible mesh objects stay linked and are reported clearly.
+   */
+  importLandDeps(baseModelId: string): ImportLandDeps {
+    return {
+      createBranch: async (input) => (await this.host(baseModelId)).registry.create({ baseModelId, ...input }),
+      closeBranch: async (branchModelId) => { await (await this.host(baseModelId)).registry.close(branchModelId); },
+      openBranch: async (branchModelId) => {
+        const opened = await (await this.host(baseModelId)).open(branchModelId);
+        if (!opened) throw new Error(`[mutinybim-web] branch ${branchModelId} didn't open`);
+        return opened.sequencer;
+      },
+    };
   }
 
   async head(modelId: string): Promise<ModelState> {

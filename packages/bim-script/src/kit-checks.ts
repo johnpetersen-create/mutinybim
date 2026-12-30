@@ -101,7 +101,14 @@ export type { TrailerHitchCheck };
 export type { TrailerHitchInput } from "@permitzip/bim-moves";
 import { ScriptReadError, sliceAsModel, sliceHoldsAll, unreadLinksWords, type ModelSlice } from "./slice";
 import { ScriptBuildError, comparingResults, onCompleteWorking, onUneditedInput, onWorking, onWorkingWithTouched, reportKeys, sliceOf } from "./working";
-import { floorFinishCoverage } from "./floor-finish-coverage";
+import {
+  confirmFloorFinishExclusion,
+  configureFloorFinishCoverage,
+  floorFinishCoverage,
+  floorFinishCoverageTargets,
+  removeFloorFinishCoverage,
+  validateFloorFinishCoverage,
+} from "./floor-finish-coverage";
 import { readFindingLedger, type FindingLedgerSpec } from "./finding-trace";
 import type { FindingTrace } from "@permitzip/bim-kernel/findings";
 import { servicesIn } from "./services-in";
@@ -128,7 +135,16 @@ export type { CheckOperationsSpec, SaveOperationDestinationSpec, SaveOperationPa
 
 export type { GutterCoverage, GutterCoverageSpec };
 export type { OpenSpaceBoundariesSpec, OpenSpaceBoundary, OpenSpaceBoundariesResult };
-export type { FloorFinishCoverage, FloorFinishCoverageSpec } from "./floor-finish-coverage";
+export type {
+  ConfiguredFloorFinishCoverageTarget,
+  FinishZone,
+  FloorFinishCoverage,
+  FloorFinishCoverageSpec,
+  FloorFinishCoverageTargetSpec,
+  FloorFinishCoverageValidation,
+  FloorFinishCoverageValidationSpec,
+  FloorFinishExclusionConfirmationSpec,
+} from "./floor-finish-coverage";
 export type { ServiceCircuit, ServiceInZone, ServicesInPlanRegion, ServicesInRegion, ServicesInResult, ServicesInSpec } from "./services-in";
 export type { InsulationFitResult, InsulationFitSpec, InsulationPenetrationResult, InsulationPenetrationSpec };
 
@@ -688,7 +704,7 @@ function typeOfRule(rule: Pick<RuleDef, "id" | "coordinationGroup">): ClashType 
 
 /** Kinds with no body, that size, place or type nothing with one: drawings, and records of what was asked or decided. */
 const BODILESS_KINDS: ReadonlySet<string> = new Set([
-  "view", "view_template", "sheet", "viewport", "tag", "dimension", "drawing_item",
+  "view", "view_template", "sheet", "sheet_set", "viewport", "tag", "dimension", "drawing_item",
   "determination", "question", "requirement_state", "observation", "issued_artifact",
 ]);
 
@@ -1950,6 +1966,16 @@ export const checks = {
   },
   /** Compare a saved room or explicit zone with the named finish areas, before any script edits. */
   floorFinishCoverage,
+  /** Validate floor-finish coverage on the proposed final working model (union of selected finishes in the relevant phase). */
+  validateFloorFinishCoverage,
+  /** Configure or update an opted-in server-side floor-finish coverage guard target on the model. */
+  configureFloorFinishCoverage,
+  /** Remove an opted-in server-side floor-finish coverage guard target from the model. */
+  removeFloorFinishCoverage,
+  /** Attach an explicit exclusion confirmation bound to a preview digest onto the emitted edit batch. */
+  confirmFloorFinishExclusion,
+  /** List opted-in floor-finish coverage targets configured on the model. */
+  floorFinishCoverageTargets,
   /** Measure gaps along the explicitly selected eave of a saved roof. */
   gutterCoverage(ctx: ScriptContext, spec: GutterCoverageSpec): GutterCoverage {
     if (spec) {

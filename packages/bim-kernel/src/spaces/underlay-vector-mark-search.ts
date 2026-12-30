@@ -4,6 +4,7 @@ import type { ModelState, Vec2 } from "../types";
 import { segmentsProperlyCross } from "./space-geometry";
 import type { UnderlayVectorData } from "./types";
 import { resolveUnderlayFrame, underlayPointToModel3d } from "./underlay-plane";
+import { resolveUnderlayVectors } from "./underlay-vectors";
 import { readVectorMarkChain, reviewVectorMarks, type VectorMarkFit, type VectorMarkTransform } from "./underlay-vector-marks";
 
 /**
@@ -228,7 +229,9 @@ export function findUnderlayVectorMarks(model: Pick<ModelState, "elements">, spe
   if (!el || el.kind !== "drawing_underlay") return unavailable(`"${spec.underlayId}" is not a linked drawing.`);
   if (el.source.format === "image") return unavailable("The linked drawing is an image. Raster content is not read.");
   if (el.source.format !== "pdf") return unavailable("Only linked PDF pages are searched. This drawing is " + el.source.format.toUpperCase() + ".");
-  if (!el.vectors?.segments.length) return unavailable("This PDF page has no stored vector segments. It may be a scan.");
+  const resolved = resolveUnderlayVectors(model.elements, el);
+  if (resolved.status === "missing") return unavailable(resolved.reason);
+  if (resolved.status === "none" || !resolved.vectors.segments.length) return unavailable("This PDF page has no stored vector segments. It may be a scan.");
   const cal = el.calibration;
   // resolveUnderlayFrame falls back to elevation 0 for a level it can't see; a position must fail closed instead.
   const placement = el.placement ?? { kind: "level" as const, levelId: el.levelId };
@@ -241,7 +244,7 @@ export function findUnderlayVectorMarks(model: Pick<ModelState, "elements">, spe
       : true;
   const frame = cal && hostSeen ? resolveUnderlayFrame(model.elements, el) : null;
   const toModel: Position | undefined = cal && frame ? (p) => underlayPointToModel3d(frame, cal, p) : undefined;
-  const found = findVectorMarks(el.vectors, spec, toModel);
+  const found = findVectorMarks(resolved.vectors, spec, toModel);
   if (found.status !== "searched" || toModel) return found;
   return { ...found, modelNote: cal ? "The drawing's host level, plane or view wasn't read, so only page positions are given. Read the levels (reads.levels) for model positions." : "The drawing isn't calibrated, so only page positions are given." };
 }

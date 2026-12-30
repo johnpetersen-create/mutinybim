@@ -81,6 +81,7 @@ export const BASE_FIELDS: Readonly<Record<string, string>> = {
 export const SHEET_FIELDS: Readonly<Record<string, string>> = {
   number: "SHEET NUMBER",
   name: "SHEET NAME",
+  numbering_scope: "NUMBERING SCOPE",
   revision: "REV",
   revision_date: "REV DATE",
   revision_description: "REV DESCRIPTION",
@@ -335,7 +336,7 @@ export function legacyScheduleRecord(
   if (el.kind === "sheet") {
     if (el.deleted) return null;
     const rev = lastRevision(el.props?.revisions);
-    return { values: { number: el.number, name: el.title, revision: rev?.number ?? "", revision_date: rev?.date ?? "", revision_description: rev?.description ?? "" }, numbers: {}, reads: [el.id] };
+    return { values: { number: el.number, name: el.title, numbering_scope: el.props?.numberingScope ?? "", revision: rev?.number ?? "", revision_date: rev?.date ?? "", revision_description: rev?.description ?? "" }, numbers: {}, reads: [el.id] };
   }
   if (isDeleted(el)) return null;
   const levelName: LevelNames = {

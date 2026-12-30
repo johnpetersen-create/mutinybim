@@ -33,7 +33,7 @@ import { branchHistory, lazyHistory, storeHistory, type HistoryReader, type Merg
 import { computeBranchRebase } from "./rebase";
 import { receivedReader } from "./received";
 import { BranchRefusal, InMemoryBranchRegistry, type InMemoryRegistrySnapshot } from "./registry";
-import { BranchService } from "./service";
+import { BranchService, type ReopenReview } from "./service";
 import type { BranchMergeIntoHost } from "./merge-into";
 import type { MergeApprovalSource, MergeSides } from "../merge/engine";
 import { sequencerLander } from "../merge/lander";
@@ -89,6 +89,7 @@ export class InMemoryLineageActs implements LineageActRecorder {
 }
 
 export interface InMemoryLineageOptions {
+  readonly reopenReview?: ReopenReview;
   /** Hosts that refuse incomplete setups also check edits and rebases on this server. */
   readonly modelSetupGate?: ModelSetupGate;
   /** Where the files of part types a model doesn't have yet come from, for Main and its copies (`Sequencer.setFileBringer`). */
@@ -181,7 +182,10 @@ export class InMemoryBranchHost {
       const opened = await h.line(branchId);
       return { history: opened.history, branch };
     };
-    const service = new BranchService({ modelId, registry, history: storeHistory(store), historyOfBranch, head: () => sequencer.head(), mergeInto: InMemoryBranchHost.mergeIntoVia(served) });
+    const service = new BranchService({
+      modelId, registry, history: storeHistory(store), historyOfBranch, head: () => sequencer.head(), mergeInto: InMemoryBranchHost.mergeIntoVia(served),
+      ...(lineageOptions.reopenReview ? { reopenReview: lineageOptions.reopenReview } : {}),
+    });
     const lineages = InMemoryBranchHost.lineageService(modelId, ROOT_LINEAGE_ID, registry, served, lineageOptions);
     const hub = new SyncHub(sequencer, { ...hubOptions, branches: service, lineages });
     const host: InMemoryBranchHost = new InMemoryBranchHost({ store, sequencer, hub, opened: null }, registry, hubOptions, mergeSource, lineageOptions, persistence);

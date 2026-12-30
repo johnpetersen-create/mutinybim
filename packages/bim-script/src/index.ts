@@ -125,6 +125,8 @@ export type { CountertopCutoutSpec, CountertopReportSpec, CountertopSpec } from 
 export type { CountertopCutout, CountertopReport } from "@permitzip/bim-pack-architecture";
 export type { CompartmentReportSpec, CompartmentSpec } from "./kit-compartments";
 export type { Compartment, CompartmentBeyond, CompartmentIssue, CompartmentOpening, CompartmentProblemKind, CompartmentRating, CompartmentReport, CompartmentSide } from "@permitzip/bim-pack-architecture";
+export type { WetAreaInput, WetAreasSpec } from "./kit-wet-areas";
+export type { WetArea, WetAreaReport, WetAreaStatus, WetFloor, WetReviewItem, WetReviewKind, WetWall, WetWallReason } from "@permitzip/bim-pack-architecture";
 export type { FirestopListingSpec, RatedCrossingSpec } from "./kit-rated-crossings";
 export type { FirestopComparison, FirestopLimit, FirestopMatch, RatedCrossing, RatedCrossingHost, RatedCrossingReport, RatedCrossingStatus, RatedCrossingWay } from "@permitzip/bim-pack-architecture";
 export type { ServicePenetrationHost, ServicePenetrationHostKind, ServicePenetrationOpening, ServicePenetrationPlaced, ServicePenetrationRow, ServicePenetrationSchedule, ServicePenetrationScheduleSpec, ServicePenetrationShape, ServicePenetrationSpec, ServicePenetrationStatus, ServicePenetrationWay } from "./kit-penetrations";
@@ -197,6 +199,7 @@ export type { CivilEdgeRole, CivilSetbackControl, CivilZoningEnvelope, CivilZoni
 export type { CivilCadastralParcel, CivilCadastralParcels, CivilCadastralParcelSpec, CivilCadastralParcelsSpec } from "./civil-parcel-file";
 export type { CompareMassingSpec, MassingComparison, MassingComparisonRow, MassingBandSpec, MassingEnvelopeSpec, MassingFit, MassingFitBreachRead, MassingFitSpec, StackFloorsSpec, StackedOption } from "./kit-massing";
 export type { PoolFeatureKind, PoolFeatureSpec, PoolPartUse, PoolReport, PoolReportSpec, PoolSpec } from "./kit-pools";
+export type { RoadPoint, RoadPoints, RoadPointsSpec } from "./kit-road-points";
 export type { AlignmentSpec, GradeRoadSpec, RoadGroundReport, RoadGroundSide, RoadGroundSpec, RoadReport, RoadReportSpec, RoadSectionPoint, RoadSpec, RoadStripQuantity, RoadStripSpec, RoadStripUse, JunctionSpec, RoadJunctionPart, RoadJunctionReport, RoadNetwork } from "./kit-roads";
 export type { CivilSlopeTieIn, CivilSlopeTieInSpec } from "./civil-slope-tie-in";
 export type { CivilPlantCategory, CivilPlantingLayout, CivilPlantingLayoutSpec, CivilPlantingMixItem, CivilPlantingPlace } from "./civil-planting";
@@ -209,7 +212,7 @@ export { pullRequests } from "./kit-pull-requests";
 export { type BranchLine, type SliceBranchQuestions } from "./branch-questions";
 export * from "./kit-ifc";
 export type { ClassificationCodeRead, ClassificationRead } from "./kit-classification";
-export { branches, MAIN_CANNOT_APPROVE_MERGE_SCRIPT_ERROR, MERGE_INTO_MAIN_SCRIPT_ERROR, type OwnRevision, type BranchUndoSpec, type BranchApprovalsSpec, type BranchApproveMergeSpec, type BranchDiscardSpec, type BranchCheckoutSpec, type BranchCloseSpec, type BranchCreateSpec, type BranchMergeIntoSpec, type BranchProposeMergeSpec, type BranchRebaseFromMainSpec, type BranchRebaseResolution, type BranchRebaseSpec, type CompareToBaseSpec, type CompareToBaseOptionNote, type CompareToBaseOptionReview, type CompareToBaseReviewResult, type CompareToBaseRequirement, type CompareToBaseAssumption, type CompareToBaseRole } from "./kit-branches";
+export { branches, MAIN_CANNOT_APPROVE_MERGE_SCRIPT_ERROR, MERGE_INTO_MAIN_SCRIPT_ERROR, type OwnRevision, type BranchUndoSpec, type BranchApprovalsSpec, type BranchApproveMergeSpec, type BranchDiscardSpec, type BranchCheckoutSpec, type BranchCloseSpec, type BranchReopenSpec, type BranchCreateSpec, type BranchMergeIntoSpec, type BranchProposeMergeSpec, type BranchRebaseFromMainSpec, type BranchRebaseResolution, type BranchRebaseSpec, type CompareToBaseSpec, type CompareToBaseOptionNote, type CompareToBaseOptionReview, type CompareToBaseReviewResult, type CompareToBaseRequirement, type CompareToBaseAssumption, type CompareToBaseRole } from "./kit-branches";
 export * from "./self-clash";
 export * from "./native-first-check";
 export * from "./sheet-values-check";

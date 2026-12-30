@@ -25,6 +25,7 @@ import {
   planServiceLayout,
   serviceSystemsFor,
   supplyStandardOf,
+  transformerCandidates,
   voltageSystemFrom,
 } from "../src";
 
@@ -249,7 +250,10 @@ describe("400/230 V three-phase networks (#2727)", () => {
       meter: false,
       mainDisconnect: false,
       distribution: { name: "MDB-EU", circuits: 36 },
-      equipment: [{ kind: "panel", name: "DB-2", fedFrom: "MDB-EU", busA: 160, mains: "MCB", circuits: 24 }],
+      equipment: [
+        { kind: "panel", name: "DB-2", fedFrom: "MDB-EU", busA: 160, mains: "MCB", circuits: 24 },
+        { kind: "transformer", name: "TX-EU", fedFrom: "MDB-EU", kva: 75, breakerA: 125 },
+      ],
     });
     expect(plan.ok).toBe(true);
     if (!plan.ok) return;
@@ -259,5 +263,18 @@ describe("400/230 V three-phase networks (#2727)", () => {
     expect(mdb).toBeDefined();
     const mdbDist = distributionOf(model.elements, mdb as Extract<ModelState["elements"][string], { kind: "part" }>);
     expect(mdbDist?.system).toEqual({ lineToLine: 400, lineToNeutral: 230, phases: 3, wires: 4 });
+
+    // DB-1 has the 7.8 kVA load above. Compare the new transformer type without moving any load.
+    const id = plan.items.find((i) => i.name === "TX-EU")?.partId;
+    const tx = id && model.elements[id];
+    const report = engine.report(model, "db-1");
+    if (!report || !mdbId || !tx || tx.kind !== "part") throw new Error("Missing IEC comparison equipment");
+    expect(distributionOf(model.elements, tx)?.system).toEqual(mdbDist?.system);
+    const expected = {
+      typeId: tx.typeId, kva: 75, secondary: "400/230 V 3-phase 4-wire", result: "matches",
+      checks: { secondary: "matches", primary: "matches", load: "matches" },
+    };
+    expect(transformerCandidates(model, "db-1", report, { sourceId: mdbId, typeIds: [tx.typeId] })).toMatchObject({ candidates: [expected] });
+    expect(transformerCandidates(model, "db-1", report, { sourceId: mdbId })).toMatchObject({ candidates: [expected] });
   });
 });

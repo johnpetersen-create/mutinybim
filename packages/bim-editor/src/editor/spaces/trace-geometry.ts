@@ -1,4 +1,4 @@
-import { elementsOfKind, isCalibrated, levelOf, modelToSource, paperToDrawing, sourceToModel, tracingRefusal, type DrawingUnderlay, type ElementId, type ModelState, type UnderlayCalibration, type Vec2, type ViewOnPaper } from '@permitzip/bim-kernel'
+import { elementsOfKind, isCalibrated, levelOf, modelToSource, paperToDrawing, sourceToModel, tracingRefusal, underlayVectorsOf, type BimElement, type DrawingUnderlay, type ElementId, type ModelState, type UnderlayCalibration, type Vec2, type ViewOnPaper } from '@permitzip/bim-kernel'
 
 /**
  * Draw space / trace tool geometry, in model millimetres: where an underlay's
@@ -117,9 +117,9 @@ function calibratedCorners(cal: UnderlayCalibration, minX: number, minY: number,
 
 /** Embedded vectors have signed source bounds and no host page. Transform all
  * four corners for rotated drawings without scanning linework on pointer moves. */
-export function traceSourceCorners(underlay: DrawingUnderlay, page?: { readonly width: number; readonly height: number }): readonly Vec2[] {
+export function traceSourceCorners(underlay: DrawingUnderlay, page?: { readonly width: number; readonly height: number }, elements?: Readonly<Record<string, BimElement>>): readonly Vec2[] {
   if (!isCalibrated(underlay)) return []
-  const bounds = underlay.vectors?.bounds
+  const bounds = underlayVectorsOf(elements, underlay)?.bounds
   if (bounds) return calibratedCorners(underlay.calibration, bounds.minX, bounds.minY, bounds.maxX, bounds.maxY)
   return page ? underlayCorners(underlay.calibration, page.width, page.height) : []
 }

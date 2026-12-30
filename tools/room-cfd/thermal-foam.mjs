@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { ROOM_EXCHANGE_CELL_LIMIT, roomExchangeGrid } from "../../packages/bim-pack-thermal/src/airflow/room-exchange-grid.ts";
 import { boxMesh } from "../../packages/bim-pack-mechanical/src/airflow/room-mesh.ts";
 
 const run = promisify(execFile);
@@ -76,9 +77,9 @@ export function integrateHeat(text, areas, start, dt, steps) {
 // A uniform core with geometrically expanding layers at every wall. The block
 // uses explicit cell fractions. Use the same widths for storage and initial p.
 function graded(mesh, dims, layers) {
-  if (![0,4,6].includes(layers)) throw Error("Unsupported wall refinement.");
-  const counts = mesh.counts.map(n => n+2*layers);
-  if (product(counts) > 50000) throw Error("Refined mesh exceeds 50,000 cells.");
+  const grid = roomExchangeGrid(dims, mesh.counts, layers);
+  if ("refused" in grid) throw Error(grid.refused);
+  const { counts } = grid;
   const zones = [];
   const widths = dims.map((length,i) => {
     const core = mesh.counts[i];
@@ -122,10 +123,9 @@ function meanTemperature(text, volumes) {
 export async function thermalRoom({ dimensionsM, maxCellM, initialK, symmetry = false, layers = 0 }, signal) {
   if (process.env.WM_PROJECT_VERSION !== "14") throw Error("Source the OpenFOAM Foundation 14 environment.");
   if (!Array.isArray(dimensionsM) || dimensionsM.length !== 3 ||
-      ![0,1,2].every(i => Number.isFinite(dimensionsM[i]) && dimensionsM[i] >= 0.001 && dimensionsM[i] <= 100) ||
       !temperature(initialK)) throw Error("Check the room dimensions and air temperature.");
   const dims = [...dimensionsM];
-  const { mesh, refused } = boxMesh({ spaceId: "air", maxCellM, maxCells: 50000 },[0,0,0],dims);
+  const { mesh, refused } = boxMesh({ spaceId: "air", maxCellM, maxCells: ROOM_EXCHANGE_CELL_LIMIT },[0,0,0],dims);
   if (!mesh) throw Error(refused);
   const grid = graded(mesh,dims,layers);
   const areas = Object.freeze(Object.fromEntries(patches.map((p,i) => [p,product(dims)/dims[Math.floor(i/2)]])));

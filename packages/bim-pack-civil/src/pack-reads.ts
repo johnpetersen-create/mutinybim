@@ -37,6 +37,7 @@ import { CIVIL_POOL_REPORT_READ } from "./pool-report";
 import { CIVIL_ROAD_GROUND_READ } from "./road-grading";
 import { CIVIL_JUNCTION_REPORT_READ, CIVIL_ROAD_NETWORK_READ } from "./road-junction-report";
 import { CIVIL_ROAD_REPORT_READ } from "./road-report";
+import { CIVIL_ROAD_POINTS_READ } from "./road-points";
 import { CIVIL_SLOPE_TIE_IN_READ } from "./slope-tie-in";
 import { CIVIL_SITE_YIELD_READ } from "./site-yield";
 import { CIVIL_MASSING_FIT_READ } from "./massing-fit";
@@ -651,6 +652,7 @@ export const CIVIL_PACK_READS: readonly PackReadDef[] = [
   CIVIL_ZONING_ENVELOPE_READ,
   CIVIL_FEATURE_LINE_EXCHANGE_READ,
   CIVIL_ROAD_REPORT_READ,
+  CIVIL_ROAD_POINTS_READ,
   CIVIL_POOL_REPORT_READ,
   CIVIL_STREET_REFERENCE_READ,
   CIVIL_ROAD_GROUND_READ,

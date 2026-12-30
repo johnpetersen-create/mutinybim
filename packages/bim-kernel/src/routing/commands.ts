@@ -101,6 +101,8 @@ export type RouteEndpoint = z.infer<typeof routeEndpointSchema>;
 
 /** One fitting choice: a family from the fitting library and, optionally, its parameters. */
 const fittingChoiceSchema = z.object({ family: z.string().min(1).max(80), params: z.record(z.string().min(1).max(40), z.union([z.number().finite(), z.string().max(40)])).optional() });
+const pointRiseStyleSchema = z.enum(["vertical", "45", "60", "22.5"]);
+type PointRiseStyle = z.infer<typeof pointRiseStyleSchema>;
 
 export const routingCommandSchemas = [
   z.object({
@@ -118,10 +120,12 @@ export const routingCommandSchemas = [
     system: z.object({ id: idSchema, kind: systemKindSchema, name: z.string().trim().min(1).max(80).optional(), planHeadings: z.literal("any").optional() }),
     /**
      * Plan points in order. The connector at either end supplies its own point when it is a part or a run end.
-     * A point with `elevationMm` changes the run's height there (a rise or drop), as `riseStyle` says.
+     * A point with `elevationMm` changes the run's height there (a rise or drop), using its own `riseStyle` when set, else the route's `riseStyle`.
      */
     points: z.array(vec2Schema.extend({
       elevationMm: runHeightSchema.optional(),
+      /** How the height change at this point is made, overriding the route's `riseStyle`: straight up or down (`"vertical"`) or a slope at 45°, 60° or 22½°. Absent: the route's `riseStyle`. */
+      riseStyle: pointRiseStyleSchema.optional(),
       /** The elbow at this point's turn (or the two at a rise or drop here), over `fittings` and the system's choice: a short elbow into a drop, the drawn ones elsewhere. */
       fitting: fittingChoiceSchema.optional(),
     })).max(200),
@@ -474,18 +478,30 @@ function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, s
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
   // A height within the connector tolerance of a side-facing connector is that connector's height (not a 0.05 mm slope).
   const snapTo = (a: Anchor | null, h: number): number => (a && a.kind !== "run_branch" && !isVertical(a.outward) && Math.abs(a.position.z - h) <= tol ? a.position.z : h);
-  let plan: Array<Vec2 & { elevationMm?: number; index: number }> = cmd.points.map((p, index) => ({ index, x: r3(p.x), y: r3(p.y), ...(p.elevationMm !== undefined ? { elevationMm: r3(p.elevationMm) } : {}) }));
+  let plan: Array<Vec2 & { elevationMm?: number; riseStyle?: PointRiseStyle; index: number }> = cmd.points.map((p, index) => ({
+    index,
+    x: r3(p.x),
+    y: r3(p.y),
+    ...(p.elevationMm !== undefined ? { elevationMm: r3(p.elevationMm) } : {}),
+    ...(p.riseStyle !== undefined ? { riseStyle: p.riseStyle } : {}),
+  }));
   // Explicit vertices are already on the centreline. Do not insert a
   // horizontal landing between a plumb leg and a sloping leg.
   if (cmd.riseStyle === "vertices") {
     if (start || end) refuse("unsupported_geometry", "Draw the vertices with open ends, then connect the ends separately");
     return plan.map((p) => {
+      if (p.riseStyle !== undefined) refuse("invalid_value", `Point ${p.index + 1} sets riseStyle, which does not apply with route riseStyle "vertices"`);
       if (p.elevationMm === undefined) refuse("invalid_value", `Give point ${p.index + 1} a height for a route through vertices`);
       if (p.index === 0 && p.elevationMm !== r3(cmd.elevationMm)) refuse("invalid_value", "Match the route height to the first vertex");
       const node = p3(p.x, p.y, p.elevationMm);
       source.set(node, p.index);
       return node;
     });
+  }
+  for (const p of plan) {
+    if (p.riseStyle !== undefined && p.elevationMm === undefined) {
+      refuse("invalid_value", `Point ${p.index + 1} sets riseStyle without a height; give that point a height or remove riseStyle`);
+    }
   }
   const lastRise = [...plan].reverse().find((p) => p.elevationMm !== undefined);
   if (lastRise?.elevationMm !== undefined) lastRise.elevationMm = snapTo(end, lastRise.elevationMm);
@@ -557,6 +573,9 @@ function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, s
     if (start.kind === "run_branch") {
       const dropPt = plan[0];
       plan = plan.slice(1);
+      if (dropPt?.riseStyle !== undefined && dropPt.riseStyle !== "vertical") {
+        refuse("invalid_value", `Point ${dropPt.index + 1} sits on the branch trunk, so its height change goes straight up or down; remove riseStyle or use "vertical"`);
+      }
       if (isVertical(start.outward) && dropPt?.elevationMm !== undefined && samePlan(dropPt, start.position) && Math.abs(dropPt.elevationMm - cur) > tol) {
         nodes.push(round3(p3(start.position.x, start.position.y, dropPt.elevationMm)));
         cur = dropPt.elevationMm;
@@ -571,7 +590,13 @@ function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, s
   let tail: RunPoint[] = [];
   if (end) {
     tail = enter(end, finalElev).reverse();
-    if (end.kind === "run_branch") plan = plan.slice(0, -1);
+    if (end.kind === "run_branch") {
+      const endPt = plan[plan.length - 1];
+      if (endPt?.riseStyle !== undefined && endPt.riseStyle !== "vertical") {
+        refuse("invalid_value", `Point ${endPt.index + 1} sits on the branch trunk, so its height change goes straight up or down; remove riseStyle or use "vertical"`);
+      }
+      plan = plan.slice(0, -1);
+    }
     const meet = tail[0];
     const last = plan[plan.length - 1];
     if (meet && last && last.elevationMm === undefined && samePlan(last, meet)) {
@@ -580,12 +605,7 @@ function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, s
     }
   }
   // Height changes along the run: straight up / down at the point, or a slope (45°, 60°, 22½°) towards the next point.
-  const style = cmd.riseStyle ?? "vertical";
-  const slopeDeg = style === "vertical" ? 90 : Number(style);
-  if (style !== "vertical" && !slopeAngles.some((a) => Math.abs(a - slopeDeg) < 0.01) && plan.some((p) => p.elevationMm !== undefined)) {
-    refuse("unsupported_geometry", `This run's elbows don't turn ${turnAnglesWords([slopeDeg])}, so it can't rise or drop on a ${turnAnglesWords([slopeDeg])} slope; it slopes at ${turnAnglesWords(slopeAngles)}, or rises straight up`);
-  }
-  const perPlan = 1 / Math.tan((slopeDeg * Math.PI) / 180);
+  const defaultStyle: PointRiseStyle = cmd.riseStyle ?? "vertical";
   plan.forEach((p, i) => {
     const push = (node: RunPoint) => {
       source.set(node, p.index);
@@ -594,16 +614,22 @@ function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, s
     push(p3(p.x, p.y, cur));
     const to = p.elevationMm;
     if (to === undefined || Math.abs(to - cur) <= tol) return;
+    const style: PointRiseStyle = p.riseStyle ?? defaultStyle;
     if (style === "vertical") {
       push(p3(p.x, p.y, to));
     } else {
+      const slopeDeg = Number(style);
+      if (!slopeAngles.some((a) => Math.abs(a - slopeDeg) < 0.01)) {
+        refuse("unsupported_geometry", `This run's elbows don't turn ${turnAnglesWords([slopeDeg])}, so it can't rise or drop on a ${turnAnglesWords([slopeDeg])} slope; it slopes at ${turnAnglesWords(slopeAngles)}, or rises straight up`);
+      }
+      const perPlan = 1 / Math.tan((slopeDeg * Math.PI) / 180);
       const next = plan[i + 1] ?? tail[0];
       const run = next ? Math.hypot(next.x - p.x, next.y - p.y) : 0;
       const dz = Math.abs(to - cur);
       const reach = Math.round(dz * perPlan * 1000) / 1000;
       const word = turnAnglesWords([slopeDeg]);
-      if (!next || run < tol) refuse("unsupported_geometry", `A ${word} ${to > cur ? "rise" : "drop"} at point ${i + 1} needs a point after it to slope towards`);
-      if (run < reach - tol) refuse("min_straight_length", `A ${word} ${to > cur ? "rise" : "drop"} of ${len(dz)} at point ${i + 1} needs ${atLeast(reach)} of run before the next point; there is ${len(run)}`);
+      if (!next || run < tol) refuse("unsupported_geometry", `A ${word} ${to > cur ? "rise" : "drop"} at point ${p.index + 1} needs a point after it to slope towards`);
+      if (run < reach - tol) refuse("min_straight_length", `A ${word} ${to > cur ? "rise" : "drop"} of ${len(dz)} at point ${p.index + 1} needs ${atLeast(reach)} of run before the next point; there is ${len(run)}`);
       push(round3(p3(p.x + ((next.x - p.x) / run) * reach, p.y + ((next.y - p.y) / run) * reach, to)));
     }
     cur = to;

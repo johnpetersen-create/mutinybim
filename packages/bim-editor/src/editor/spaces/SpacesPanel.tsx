@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { BrickWall, ChevronDown, Combine, Flame, Layers, Lock, LockOpen, PencilRuler, Plus, Rows3, ScanSearch, SquareSplitHorizontal, SquareDashed, Trash2, X, Zap } from 'lucide-react'
-import { allUnderlays, checkUnderlayAlignment, childrenOf, elementsOfKind, isCalibrated, resolveUnderlayFrame, underlayHostLevelId, unitSystemOf, zonePurposeWords, type Command, type ElementId, type ModelState, type UnderlayAlignmentReport, type UnderlayColorMode, type UnderlayDisplayMode, type ZonePurpose } from '@permitzip/bim-kernel'
+import { allUnderlays, checkUnderlayAlignment, childrenOf, elementsOfKind, isCalibrated, resolveUnderlayFrame, resolveUnderlayVectors, underlayHasVectorSource, underlayHostLevelId, underlayTruncationOf, unitSystemOf, zonePurposeWords, type Command, type ElementId, type ModelState, type UnderlayAlignmentReport, type UnderlayColorMode, type UnderlayDisplayMode, type ZonePurpose } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../../ui/alert-dialog'
 import { Badge } from '../../ui/badge'
@@ -138,7 +138,7 @@ export function SpacesPanel(props: Props) {
   const underlays = useMemo(
     () =>
       model
-        ? allUnderlays(model.elements).filter((u) => u.vectors !== undefined || (levelId !== null && underlayHostLevelId(u) === levelId))
+        ? allUnderlays(model.elements).filter((u) => underlayHasVectorSource(u) || (levelId !== null && underlayHostLevelId(u) === levelId))
         : [],
     [model, levelId],
   )
@@ -328,6 +328,9 @@ export function SpacesPanel(props: Props) {
           {underlays.map((u) => {
             const calibrated = isCalibrated(u)
             const frame = model ? resolveUnderlayFrame(model.elements, u) : null
+            const resolvedVectors = model ? resolveUnderlayVectors(model.elements, u) : { status: 'none' as const }
+            const vectors = resolvedVectors.status === 'ready' ? resolvedVectors.vectors : null
+            const truncation = underlayTruncationOf(vectors)
             const hiddenSet = new Set(u.hiddenLayers ?? [])
             const alignReport = alignmentById[u.id] ?? null
             return (
@@ -337,7 +340,9 @@ export function SpacesPanel(props: Props) {
                   <Badge variant="outline" className="text-[10px] uppercase">{u.source.format}</Badge>
                   {frame && <Badge variant="secondary" className="text-[10px]">{frame.hostLabel}</Badge>}
                   {calibrated ? <Badge variant="secondary" className="text-[10px]">Scaled</Badge> : <Badge variant="destructive" className="text-[10px]">Not calibrated</Badge>}
-                  {u.vectors && model ? (
+                  {truncation.truncated ? <Badge variant="destructive" className="text-[10px]" data-testid="underlay-partial-badge">Partial</Badge> : null}
+                  {resolvedVectors.status === 'missing' ? <Badge variant="destructive" className="text-[10px]" data-testid="underlay-missing-badge">Missing lines</Badge> : null}
+                  {vectors && model ? (
                     <Button
                       size="sm"
                       variant="outline"
@@ -347,16 +352,26 @@ export function SpacesPanel(props: Props) {
                     >
                       Check alignment
                     </Button>
-                  ) : (
+                  ) : resolvedVectors.status === 'missing' ? null : (
                     <Button size="sm" variant={calibrated ? 'ghost' : 'default'} className="ml-auto" onClick={() => onCalibrate(u.id)} disabled={editReason !== null || u.locked === true} title={u.locked ? 'Unlock it to change its scale.' : editReason ?? undefined} data-testid="spaces-calibrate">
                       {calibrated ? 'Rescale' : 'Set scale'}
                     </Button>
                   )}
                 </div>
                 {!calibrated ? <p className="text-xs text-muted-foreground">Pick two points a known distance apart, or type the printed scale. Until then spaces drawn here aren’t traced over it.</p> : null}
-                {(u.vectors?.externalDrawingCount ?? 0) > 0 ? (
+                {resolvedVectors.status === 'missing' ? (
+                  <p className="text-xs text-destructive" data-testid="underlay-missing-note">
+                    {resolvedVectors.reason}
+                  </p>
+                ) : null}
+                {truncation.note ? (
+                  <p className="text-xs text-warning-700" data-testid="underlay-truncation-note">
+                    {truncation.note}
+                  </p>
+                ) : null}
+                {(vectors?.externalDrawingCount ?? 0) > 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    External drawing declarations: {u.vectors?.externalDrawingCount}. Referenced files were not opened.
+                    External drawing declarations: {vectors?.externalDrawingCount}. Referenced files were not opened.
                   </p>
                 ) : null}
                 {u.source.sourceFileDigest && u.source.format !== 'image' ? (
@@ -365,7 +380,7 @@ export function SpacesPanel(props: Props) {
                 <div className="flex flex-wrap items-center gap-3 text-xs">
                   <span className="w-12">Opacity</span>
                   <Slider className="w-24" min={10} max={100} step={5} value={[u.opacityPct ?? 50]} disabled={editReason !== null} onValueCommit={(v) => send({ type: 'edit_underlay', underlayId: u.id, opacityPct: v[0] ?? 50 }, 'Underlay opacity')} aria-label={`Opacity of ${u.source.name}`} />
-                  {u.vectors && (
+                  {vectors && (
                     <>
                       <Select
                         value={u.displayMode ?? 'background'}
@@ -405,10 +420,10 @@ export function SpacesPanel(props: Props) {
                     <Trash2 />
                   </Button>
                 </div>
-                {u.vectors && u.vectors.layers.length > 0 && (
+                {vectors && vectors.layers.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1 pt-0.5">
                     <span className="text-[11px] text-muted-foreground">Layers:</span>
-                    {u.vectors.layers.slice(0, 12).map((layer) => {
+                    {vectors.layers.slice(0, 12).map((layer) => {
                       const isHidden = hiddenSet.has(layer.name)
                       return (
                         <Button
@@ -430,8 +445,8 @@ export function SpacesPanel(props: Props) {
                         </Button>
                       )
                     })}
-                    {u.vectors.layers.length > 12 && (
-                      <span className="text-[10px] text-muted-foreground">+{u.vectors.layers.length - 12} more</span>
+                    {vectors.layers.length > 12 && (
+                      <span className="text-[10px] text-muted-foreground">+{vectors.layers.length - 12} more</span>
                     )}
                   </div>
                 )}
@@ -440,6 +455,7 @@ export function SpacesPanel(props: Props) {
                     <span className="font-medium text-success-700">{alignReport.alignedCount} aligned</span>
                     <span className={alignReport.shiftedCount > 0 ? 'font-medium text-warning-700' : 'text-muted-foreground'}>{alignReport.shiftedCount} shifted</span>
                     <span className="text-muted-foreground">{alignReport.unmatchedCount} unmatched</span>
+                    {alignReport.truncated ? <span className="text-warning-700">(partial drawing)</span> : null}
                     {alignReport.shiftedCount > 0 && onSelectElements && (
                       <Button
                         size="sm"

@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { reviewedExchange, sensitivity } from "./reviewed-exchange.mjs";
+import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
+
+function fixture() {
+  const levelId = "story";
+  const outline = [[0,0],[3000,0],[3000,3000],[0,3000]].map(([x,y]) => ({x,y}));
+  const elements = [
+    {kind:"level",id:levelId,name:"Level",elevationMm:0},
+    {kind:"space",id:"occupied",name:"Study",number:"A",levelId,origin:{kind:"drawn"},
+      bounds:{kind:"outline",outline},ceilingHeightMm:2500,slabToSlabMm:2500},
+    {kind:"ceiling",id:"lid",levelId,outline,form:"flat",heightMm:2500},
+    ...outline.map((start,i) => {
+      const end = outline[(i+1)%4];
+      return {kind:"wall",id:"side"+i,partition:{level:"Level",zone:"Z",discipline:"architecture"},
+        placement:{kind:"line",levelId,start,end,startOffsetMm:0,endOffsetMm:0,lateral:"center",vertical:"bottom"},
+        start,end,height:2500,thickness:200,wallType:"Exterior"};
+    }),
+  ];
+  return {modelId:"test",revision:1,settings:DEFAULT_SETTINGS,connections:[],
+    elements:Object.fromEntries(elements.map(e => [e.id,{version:1,authoredRev:{},...e}]))};
+}
+const spec = {caseId:"design",spaceId:"occupied",maxCellM:1,start:0,intervals:2,substeps:900};
+const plan = {status:"review",spec,revision:1,originM:[0,0,0],dimensionsM:[3,3,2.5],
+  counts:[15,15,15],cells:3375,review:[]};
+const binding = () => ({model:fixture(),caseId:spec.caseId,spaceId:spec.spaceId,epJSON:{Zone:{Study:{}}}});
+
+test("ignore script advice and require an independent current approval",async () => {
+  const current = binding;
+  const review = receipt => {
+    assert.equal(receipt.review,undefined);
+    return "different";
+  };
+  const job = reviewedExchange({...plan,review:["approved"]},{current,review});
+  assert.equal((await job.done).status,"declined");
+  for (const invalid of [{approved:true},{cells:42},{originM:[1,0,0]},{spec:{...spec,substeps:1001}},
+    {spec:{...spec,caseId:"other"}},{spec:{...spec,weather:"unsafe"}}]) {
+    assert.throws(() => reviewedExchange({...plan,...invalid},{current,review}));
+  }
+  const cancelled = reviewedExchange(plan,{current,review},AbortSignal.abort());
+  assert.equal((await cancelled.done).status,"cancelled");
+});
+
+test("withdraw approval on revision, case, weather, access or model changes",async () => {
+  for (const update of [b => b.model.revision++, b => b.model.modelId="other",
+    b => b.epJSON.Zone.Study.multiplier=2, b => b.epw="updated", b => delete b.model]) {
+    const data = binding();
+    const job = reviewedExchange(plan,{current:() => data,review:receipt => {
+      update(data);
+      return receipt.fingerprint;
+    }});
+    assert.deepEqual(await job.done,{status:"stale"});
+    assert.deepEqual(job.read(),{status:"stale"});
+  }
+});
+
+test("completion access rechecks authorization even after a previous read",async () => {
+  const data = binding();
+  const job = reviewedExchange(plan,{current:() => data,review:() => "decline"});
+  assert.equal((await job.done).status,"declined");
+  delete data.model;
+  assert.deepEqual(await job.done,{status:"stale"});
+  assert.deepEqual(job.read(),{status:"stale"});
+});
+
+test("access revocation also withdraws a pending human review",async () => {
+  const data = binding();
+  let pending;
+  const job = reviewedExchange(plan,{current:() => data,review:(_,signal) => {
+    pending = signal;
+    return new Promise(resolve => signal.addEventListener("abort",() => resolve("cancelled"),{once:true}));
+  }});
+  assert.equal(pending.aborted,false);
+  delete data.model;
+  assert.deepEqual(job.read(),{status:"stale"});
+  assert.equal(pending.aborted,true);
+  assert.deepEqual(await job.done,{status:"stale"});
+});
+
+test("opposing face changes cannot hide behind zero net heat",() => {
+  const study = q => ({steps:[{stepId:"A",durationS:60,
+    air:{meanK:300,energyJ:{xMin:q,xMax:-q,yMin:0,yMax:0,zMin:0,zMax:0}},
+    envelope:{airK:300,faces:Object.fromEntries(["xMin","xMax","yMin","yMax","zMin","zMax"]
+      .map(p => [p,{temperatureK:300}]))}}]});
+  const [comparison] = sensitivity(study(40),study(50));
+  assert.equal(comparison.heatFraction,0.2);
+  assert.deepEqual(comparison.faceDeltaJ,{xMin:10,xMax:-10,yMin:0,yMax:0,zMin:0,zMax:0});
+  assert.throws(() => sensitivity(study(40),study(NaN)));
+});
+
+test("reference cavity, occupied room and post-run revocation", {skip:process.env.RUN_ROOM_REFINEMENT !== "1"}, async () => {
+  const data = binding();
+  data.epJSON = JSON.parse(execFileSync("python3",["-B","-c",
+    "from test_energyplus_exchange import room; import json; print(json.dumps(room()))"],
+  {cwd:fileURLToPath(new URL(".",import.meta.url)),encoding:"utf8",timeout:10000}));
+  const job = reviewedExchange(plan,{current:() => data,review:r => r.fingerprint});
+  const {status,result,reason} = await job.done;
+  assert.equal(status,"complete",reason);
+  console.log(result.diagnostics ?? result.reason);
+  assert.equal(result.mode,"two-way",result.reason);
+  assert.equal(result.qualified,true);
+  assert.equal(result.steps.length,spec.intervals);
+  data.model.revision++;
+  assert.deepEqual(job.read(),{status:"stale"});
+  assert.deepEqual(await job.done,{status:"stale"});
+});

@@ -5,6 +5,7 @@ import {
   isLiveElement,
   parseLengthText,
   resolveUnderlayFrame,
+  resolveUnderlayVectors,
   stockSizeText,
   underlayHostLevelId,
   underlayPointToModel3d,
@@ -14,6 +15,7 @@ import {
   type ModelState,
   type RunPoint,
   type RunSegment,
+  type UnderlayVectorData,
 } from "@permitzip/bim-kernel";
 import { END_INVERT_KEY, evaluateRunCoverDepth, START_INVERT_KEY, type PackReadDef } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
@@ -155,7 +157,8 @@ function unitOf(mmPerUnit: number, model: ModelState): string {
 /** A linked CAD drawing read for survey heights. */
 export interface Drawing {
   readonly basis: CadRevisionDrawing;
-  readonly underlay: DrawingUnderlay & { readonly calibration: NonNullable<DrawingUnderlay["calibration"]>; readonly vectors: NonNullable<DrawingUnderlay["vectors"]> };
+  readonly underlay: DrawingUnderlay & { readonly calibration: NonNullable<DrawingUnderlay["calibration"]> };
+  readonly vectors: UnderlayVectorData;
   readonly frame: NonNullable<ReturnType<typeof resolveUnderlayFrame>>;
 }
 
@@ -166,14 +169,17 @@ export function readDrawing(model: ModelState, underlayId: string, unit: CadUnit
     throw new Error(`${underlayId} is not a linked drawing in what the script reads. Include drawing_underlay in reads.kinds.`);
   }
   if (el.source.format !== "dwg" && el.source.format !== "dxf") throw new Error(`${underlayId} is not a linked DWG or DXF. Only CAD lines carry heights.`);
-  if (!el.vectors) throw new Error(`${underlayId} has no stored linework. Reload it from its file.`);
+  const resolved = resolveUnderlayVectors(model.elements, el);
+  if (resolved.status === "missing") throw new Error(resolved.reason);
+  if (resolved.status === "none") throw new Error(`${underlayId} has no stored linework. Reload it from its file.`);
+  const vectors = resolved.vectors;
   if (!isCalibrated(el) || !finite(el.calibration.mmPerUnit) || el.calibration.method !== "cad_units") {
     throw new Error(`${underlayId} is not scaled by its CAD units, so its heights have no unit. Link it with the drawing's unit.`);
   }
   const linked = unitOf(el.calibration.mmPerUnit, model);
   if (linked !== unit) throw new Error(`${underlayId} is linked in ${linked}, not ${unit} as stated. Check the drawing's unit.`);
-  if (el.vectors.cadUnit !== undefined && el.vectors.cadUnit !== unit) {
-    throw new Error(`${underlayId}'s file header says ${el.vectors.cadUnit}, not ${unit} as stated. Check the drawing's unit.`);
+  if (vectors.cadUnit !== undefined && vectors.cadUnit !== unit) {
+    throw new Error(`${underlayId}'s file header says ${vectors.cadUnit}, not ${unit} as stated. Check the drawing's unit.`);
   }
   // A missing level defaults to zero in drawing previews. Survey elevations need its actual datum.
   if (!el.placement || el.placement.kind === "level") {
@@ -191,13 +197,15 @@ export function readDrawing(model: ModelState, underlayId: string, unit: CadUnit
   return {
     basis: { underlayId, name: el.source.name, version: el.version },
     underlay: el as Drawing["underlay"],
+    vectors,
     frame,
   };
 }
 
 /** Every line on one layer, ignoring presentation (hidden drawing, layers switched off). */
 function layerLines(drawing: Drawing, layer: string): { readonly found: boolean; readonly flat: number; readonly lines: readonly (readonly [RunPoint, RunPoint])[] } {
-  const { vectors, calibration } = drawing.underlay;
+  const { vectors } = drawing;
+  const { calibration } = drawing.underlay;
   const want = layer.trim().toUpperCase();
   const indices = new Set<number>();
   vectors.layers.forEach((l, i) => { if (l.name.trim().toUpperCase() === want) indices.add(i); });

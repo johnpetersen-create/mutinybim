@@ -20,7 +20,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Agent tools | 17 |
 | Block dependencies | 1 |
 | Block hops | 1 |
-| Built-in part types | 181 |
+| Built-in part types | 183 |
 | Calculation sheets | 2 |
 | Calculations | 13 |
 | Catalog record types | 6 |
@@ -45,7 +45,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Materials | 9 |
 | Measure rules | 1 |
 | Network adapters | 1 |
-| Pack reads | 32 |
+| Pack reads | 34 |
 | Parameter sets | 8 |
 | Position policies | 1 |
 | Preview calculations | 1 |
@@ -202,7 +202,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Assembly rating kinds | 3 |
 | Bodies by class | 6 |
 | Built-in part types | 4 |
-| Calculation sheets | 20 |
+| Calculation sheets | 21 |
 | Commands | 1 |
 | Derived-zone rules | 1 |
 | Element classes | 20 |
@@ -220,6 +220,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Parameter sets | 3 |
 | Plan graphics by class | 4 |
 | Starter element types | 7 |
+| Surface coverage finish slab classes | 1 |
 | Surface faces | 1 |
 | Tag style presets | 5 |
 | Things people use while walking | 1 |
@@ -298,7 +299,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Materials | 38 |
 | Measure rules | 7 |
 | Network adapters | 1 |
-| Pack reads | 31 |
+| Pack reads | 32 |
 | Parameter sets | 11 |
 | Pipe materials | 7 |
 | Plan graphics by class | 3 |

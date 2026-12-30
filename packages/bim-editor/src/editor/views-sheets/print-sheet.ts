@@ -58,10 +58,13 @@ export async function printSheetPdf(
   // Do not label a selection hash (or an optimistic/local model) as a saved snapshot.
   // Permit prints hide markups by default; check sets opt in and keep colour ink vivid over monochrome sheets.
   const { modelPrintOptions } = await import('@permitzip/bim-sheets/pdf-core')
-  const bytes = await scenePdfBytes(scene, `${sheet.number} ${sheet.title}`, undefined, images, modelPrintOptions(model))
+  const scope = kernel.sheetNumberingScopeOf(sheet)
+  const pdfTitle = scope ? `${sheet.number} [${scope}] ${sheet.title}` : `${sheet.number} ${sheet.title}`
+  const bytes = await scenePdfBytes(scene, pdfTitle, undefined, images, modelPrintOptions(model))
   const sha256 = await sha256Hex(bytes)
   const suffix = includeMarkups ? `-markups-rev${model.revision}` : `-rev${model.revision}`
-  const fileName = `${sheet.number.replace(/[^\w.-]/g, '_')}${suffix}.pdf`
+  const fileStem = kernel.sheetExportFileStem(sheet, model, (s) => s.replace(/[^\w.-]/g, '_'))
+  const fileName = `${fileStem}${suffix}.pdf`
   const blob = new Blob([bytes.slice().buffer], { type: 'application/pdf' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')

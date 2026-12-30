@@ -352,6 +352,12 @@ tunnel address can read your models; never share it.
 **Any other MCP client:** stdio with the command above, or streamable HTTP at
 `http://127.0.0.1:3333/mcp`.
 
+**Headless container image (no checkout or Node install needed):** run the same
+core MCP server over stdio from the versioned headless image (`docker run --rm -i
+ghcr.io/permitzip/mutinybim-headless:v<version> mutiny mcp --read-only`), or
+mount a model file at `/work`. See [Headless image and CI recipe](HEADLESS-CI.md)
+for Docker and GitHub Actions examples and script safety guidance.
+
 ### Collect a pending render or sheet PDF
 
 When `bim_run_script` returns `pending` with `resume_render`, repeat the

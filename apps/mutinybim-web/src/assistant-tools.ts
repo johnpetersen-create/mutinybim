@@ -754,13 +754,17 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     function proposalPlans(modelId: string, main: string, read: HostedPlans): PlanSource {
       const { ifcRegistrationEmpty: empty, ifcRevisions } = options;
       const admitted = () => canReadProposalLinks(modelId, main);
+      const copyReadable = async () => !!await accessTo(modelId) && await db.assistantGrantExists(grant.grantId);
       /** Null: this person may not read them from this copy. */
       const registered = async (): Promise<readonly string[] | null> => {
-        if (!empty || !ifcRevisions || !await admitted()) return null;
-        const none = await empty(main);
-        const revisions = none ? [] : await ifcRevisions(main);
+        if (!empty || !ifcRevisions || !await copyReadable()) return null;
+        // When Main has no linked IFC models at all, a private copy is not reading or withholding
+        // any Main link, so it may still export its own drawings; verify() rechecks empty(main) before save.
+        if (await empty(main)) return await copyReadable() ? [] : null;
+        if (!await admitted()) return null;
+        const revisions = await ifcRevisions(main);
         // A row that could not be read still counts as a link. Never print its sheet as if it had none.
-        if (!none && !revisions.length) throw new Error("Linked files unreadable.");
+        if (!revisions.length) throw new Error("Linked files unreadable.");
         return await admitted() ? revisions : null;
       };
       let first: ReturnType<typeof registered> | undefined;

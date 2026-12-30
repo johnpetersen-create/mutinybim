@@ -108,7 +108,7 @@ export function useSpacesTool({ projectId, model, levelId, viewId, levelName, su
     setPropose(loading)
     // A cancelled or superseded load must not replace the next plan's review.
     const complete = (result: ProposeState) => setPropose(current => current === loading ? result : current)
-    drawingLineworkFrom(underlays, projectId, proposeFrom)
+    drawingLineworkFrom(underlays, projectId, proposeFrom, model.elements)
       .then((linework) => {
         if (!linework) {
           complete({ kind: 'error', message: `${drawing} has no drawn lines to read (it is a scanned picture). Draw the spaces with Draw space.` })

@@ -342,6 +342,39 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  headless-image:
+    name: Headless image (Docker build, CLI, Showcase, MCP stdio)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CI_JOB_KEY: headless-image
+      CI_JOB_NAME: Headless image (Docker build, CLI, Showcase, MCP stdio)
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - name: Install
+        run: $REPORT --kind lines --name "Install" -- bash -c "$INSTALL"
+      - name: "Docker build: download the base image"
+        run: $REPORT --kind lines --name "Download the base image" -- bash .github/scripts/pull-base-image.sh packages/bim-cli/Dockerfile
+      - name: Docker build (not pushed)
+        run: $REPORT --kind lines --name "Docker build" -- docker build $BASE_IMAGE_ARGS --progress=plain -f packages/bim-cli/Dockerfile -t mutinybim-headless:ci .
+      - name: Smoke test headless image (CLI, Showcase check & example, MCP stdio)
+        run: $REPORT --kind lines --name "Headless image smoke test" -- node packages/bim-cli/scripts/smoke-headless-image.mjs mutinybim-headless:ci
+      - name: Upload the full log
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-logs-${{ env.CI_JOB_KEY }}
+          path: ${{ runner.temp }}/ci-artifacts
+          retention-days: 14
+          if-no-files-found: ignore
+
   energyplus:
     name: EnergyPlus smoke run (epJSON HVAC)
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -502,7 +535,7 @@ jobs:
 
   summary:
     name: CI summary
-    needs: [lint, typecheck, test, model-server, script-runner, energyplus, secret-scan]
+    needs: [lint, typecheck, test, model-server, script-runner, headless-image, energyplus, secret-scan]
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 5

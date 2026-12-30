@@ -4,8 +4,8 @@ import type { BimElement } from "./types";
 import type { AuthoredValue } from "./command-core";
 import { noteFieldValue } from "./annotation/text-note-commands";
 
-export const isDocument = (el: BimElement | undefined): el is Extract<BimElement, { kind: "view" | "view_template" | "sheet" | "viewport" | "drawing_item" }> =>
-  el !== undefined && (el.kind === "view" || el.kind === "view_template" || el.kind === "sheet" || el.kind === "viewport" || el.kind === "drawing_item");
+export const isDocument = (el: BimElement | undefined): el is Extract<BimElement, { kind: "view" | "view_template" | "sheet" | "sheet_set" | "viewport" | "drawing_item" }> =>
+  el !== undefined && (el.kind === "view" || el.kind === "view_template" || el.kind === "sheet" || el.kind === "sheet_set" || el.kind === "viewport" || el.kind === "drawing_item");
 
 /** Field names for conflict detection, kept apart from the network's (`text`, `offset`, …). */
 export const DOCUMENT_FIELDS = {
@@ -36,7 +36,10 @@ export const DOCUMENT_FIELDS = {
   revisions: "doc.revisions",
   sheetDiscipline: "doc.sheetDiscipline",
   sheetGroup: "doc.sheetGroup",
+  sheetNumberingScope: "doc.sheetNumberingScope",
   sheetSortOrder: "doc.sheetSortOrder",
+  sheetIds: "doc.sheetIds",
+  purpose: "doc.purpose",
   prop: (key: string) => `doc.props.${key}`,
   field: (key: string) => `doc.fields.${key}`,
 } as const;
@@ -69,8 +72,14 @@ export function documentFieldValue(el: BimElement, field: string): AuthoredValue
       if (key === "revisions") return canonicalJson(el.props?.revisions ?? []);
       if (key === "sheetDiscipline") return el.props?.discipline ?? "";
       if (key === "sheetGroup") return el.props?.group ?? "";
+      if (key === "sheetNumberingScope") return el.props?.numberingScope ?? "";
       if (key === "sheetSortOrder") return el.props?.sortOrder !== undefined ? String(el.props.sortOrder) : "";
       if (key.startsWith("fields.")) return el.props?.fields?.[key.slice(7)] ?? "";
+      return undefined;
+    case "sheet_set":
+      if (key === "name") return el.name;
+      if (key === "sheetIds") return canonicalJson(el.sheetIds);
+      if (key === "purpose") return el.purpose ?? "";
       return undefined;
     case "viewport":
       if (key === "center") return el.center;

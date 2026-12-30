@@ -10,6 +10,7 @@ import {
   bcfTopicPlans,
   bcfFindingInputsSchema,
   type BcfFindingInput,
+  type SurfaceCoverageConfirmation,
   metricSetProblem,
   acceptGhostsCommand,
   commandIssueMessage,
@@ -576,6 +577,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   const types: { typeId: string; definition: PartTypeDefinition }[] = [];
   const typeIds = new Set<string>();
   let branchAction: ScriptBranchAction | null = null;
+  const coverageConfirmations: SurfaceCoverageConfirmation[] = [];
   const BRANCH_MIXED_ERROR = "Create, switch, merge or close a branch in its own script first, then run your edit script on that branch.";
   let label = "";
   // checks.whichChanged: while a result runs on the model with or without a group, the run only reads.
@@ -1226,6 +1228,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       const execCtx = {
         actorId: "script-runner",
         actor: { id: "script-runner", name: "Script", kind: "human" as const },
+        skipCoverageGuard: true,
         ...(authorizedDeterminations.length > 0 ? { overrideDeterminationIds: authorizedDeterminations } : {}),
         ...(step.type === "undo" ? undoContext(input.slice, step.revision, n) : {}),
       };
@@ -1397,6 +1400,12 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       }
       branchAction = action;
     },
+    recordCoverageConfirmation(confirmation) {
+      readsOnly("Coverage confirmations");
+      const existing = coverageConfirmations.findIndex((c) => c.targetId === confirmation.targetId);
+      if (existing >= 0) coverageConfirmations[existing] = confirmation;
+      else coverageConfirmations.push(confirmation);
+    },
   });
   try {
     await definition.runWith(ctx, input.values);
@@ -1452,6 +1461,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
           ? chosen.target.toLowerCase() === "main"
             ? "Switch to Main"
             : `Switch to branch "${chosen.target}"`
+          : chosen.action === "reopen"
+            ? `Reopen branch "${chosen.target}"`
           : chosen.action === "close"
             ? `Close branch "${chosen.target}"${chosen.reason ? `: ${chosen.reason}` : ""}`
           : chosen.action === "rebase_from_main"
@@ -1559,7 +1570,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     kind: "edits",
     label: words,
     steps: steps.length,
-    batches: chunkEdits(words, steps),
+    batches: chunkEdits(words, steps, coverageConfirmations),
     ...report,
     ...renderPart,
     ...exportPart,

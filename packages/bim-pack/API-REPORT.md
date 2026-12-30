@@ -110,6 +110,7 @@ Contract version: **1.47.0**
 | `kernel.stage_set` | 1 | Stage lists |
 | `kernel.starter_connection_type` | 1 | Starter connection types |
 | `kernel.starter_element_type` | 1 | Starter element types |
+| `kernel.surface_coverage_slab_class` | 1 | Surface coverage finish slab classes |
 | `kernel.surface_face` | 1 | Surface faces |
 | `kernel.surface_role` | 1 | Surface roles |
 | `kernel.symbol` | 1 | Symbols |
@@ -1003,9 +1004,11 @@ Contract version: **1.47.0**
 - `studOverrunWords`
 - `type StudSpaceFit`
 - `sumMonoid`
+- `SURFACE_COVERAGE_SLAB_CLASS_POINT`
 - `SURFACE_FACE_POINT`
 - `SURFACE_FACE_ROLES`
 - `type SurfaceBoundsMm`
+- `type SurfaceCoverageSlabClassRow`
 - `type SurfaceEvaluator`
 - `type SurfaceFaceRole`
 - `surfaceFaceRow`

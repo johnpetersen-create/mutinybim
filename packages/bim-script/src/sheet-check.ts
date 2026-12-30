@@ -1,4 +1,4 @@
-import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, VIEW_NAME_MAX_CHARS } from "@permitzip/bim-kernel";
+import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, SHEET_NUMBERING_SCOPE_MAX_CHARS, VIEW_NAME_MAX_CHARS } from "@permitzip/bim-kernel";
 import { scriptCodeAtSourceOffsets, type ScriptReads } from "@permitzip/bim-library";
 
 /**
@@ -108,6 +108,7 @@ export function sheetNameWarnings(source: string): SheetCheckWarning[] {
       const line = lineAt(source, f.offset);
       if (f.field === "name" && n > (sheet ? SHEET_NAME_MAX_CHARS : VIEW_NAME_MAX_CHARS)) tooLong(line, label, sheet ? "sheet name" : "view name", f.value, sheet ? SHEET_NAME_MAX_CHARS : VIEW_NAME_MAX_CHARS);
       if (f.field === "number" && sheet && n > SHEET_NUMBER_MAX_CHARS) tooLong(line, label, "sheet number", f.value, SHEET_NUMBER_MAX_CHARS);
+      if (f.field === "numberingScope" && sheet && n > SHEET_NUMBERING_SCOPE_MAX_CHARS) tooLong(line, label, "sheet numbering scope", f.value, SHEET_NUMBERING_SCOPE_MAX_CHARS);
     }
   }
   return out;

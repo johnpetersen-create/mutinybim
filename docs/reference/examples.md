@@ -10220,7 +10220,7 @@ Run it: `npm run example -- part-on-its-side`, or paste it to an assistant conne
  * side (`mount: "on_side"`). Its outline becomes the cross-section, lying
  * along the part's x. The 3D view, sections, clash, mesh export and IFC
  * export all keep that shape, never the box around it. A prism lying level in
- * an IFC file (a sleeper, a kerb, a timber) comes in the same way.
+ * an IFC file (a sleeper, a kerb, a notched rafter) comes in the same way.
  *
  * This script saves an L-shaped precast unit (a 600 mm foot and a 600 mm
  * upstand, each 150 mm thick, 2 m long), lays it on its side, and runs two
@@ -26071,6 +26071,61 @@ export default defineScript({
 });
 ```
 
+## Programme from a PDF Gantt by confirmed dates
+
+Reads three bands from the synthetic programme page linked on G-949: two with both dates confirmed and one whose end is still pending. Reads no pixels and edits nothing.
+
+Run it: `npm run example -- pdf-gantt-anchors --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/pdf-gantt-anchors.ts`](../../packages/bim-script/examples/pdf-gantt-anchors.ts).
+
+```ts
+/**
+ * Read a programme from a linked PDF Gantt chart by dates a person confirmed on the page. On the Showcase, sheet
+ * G-949 links a synthetic programme page. For your own PDF, link it with documents.linkCad (format "pdf"), read the page, and
+ * write one row per band: where each end sits on the page (fractions from the top left) and the date printed
+ * there, or pending when the page does not say. Read only: nothing reads the bars, and nothing is edited.
+ */
+import { defineScript, documents } from "@permitzip/bim-script";
+
+const programme = "underlay-g949-programme";
+// Keep the stored digest of the file whose dates you confirmed. Update both together after a reissue.
+const confirmedFile = `sha256:${"6d0a".repeat(16)}`;
+/** A small box around one bar end on page 1, as fractions of the page from its top left. */
+const at = (left: number, top: number) => ({ kind: "pdf_page", page: 1, region: { left, top, right: left + 0.026, bottom: top + 0.1 } });
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["underlay-g949-programme"] },
+  parameters: {},
+  run(ctx) {
+    if (ctx.model.find(programme)?.kind !== "drawing_underlay") {
+      ctx.report("Programme from a PDF Gantt", { note: "Open the saved synthetic Showcase: sheet G-949 links the programme page." });
+      return;
+    }
+    const review = documents.reviewPdfGantt(ctx, {
+      source: { underlayId: programme },
+      rows: [
+        { id: "survey", label: "Survey", start: { state: "confirmed", locator: at(0.237, 0.356), date: "2026-02-02" },
+          endExclusive: { state: "confirmed", locator: at(0.404, 0.356), date: "2026-02-09" } },
+        { id: "slab-pour", label: "Slab pour", start: { state: "confirmed", locator: at(0.404, 0.512), date: "2026-02-09" },
+          endExclusive: { state: "confirmed", locator: at(0.738, 0.512), date: "2026-02-23" } },
+        // The bar runs past the last printed week: its end stays pending until someone confirms it.
+        { id: "equipment-delivery", label: "Equipment delivery", start: { state: "confirmed", locator: at(0.571, 0.669), date: "2026-02-16" },
+          endExclusive: { state: "pending", locator: at(0.925, 0.669) } },
+      ],
+    });
+    if (review.source.sourceDigest !== confirmedFile) {
+      ctx.report("Programme from a PDF Gantt", { note: "The linked file changed or has no stored digest. Confirm the dates on the current programme page." });
+      return;
+    }
+    ctx.report("Programme from a PDF Gantt", {
+      source: review.source, confirmed: review.confirmedCount, pending: review.pendingCount, invalid: review.invalidCount,
+      rows: review.rows.map((row) => ({ id: row.id, label: row.label, status: row.status, start: row.start, endExclusive: row.endExclusive, pending: row.pending, reason: row.reason })),
+      summary: review.summary, scope: review.scope,
+    });
+  },
+});
+```
+
 ## Review styled Excel schedule evidence
 
 Two planned bands from a synthetic XLSX, separated by an unknown month, with exact cell citations. Previews a synthetic notes sheet by default. Set preview_sample_sheet to false for a read-only report. Neither mode edits a model schedule.
@@ -26159,6 +26214,55 @@ export default defineScript({
     });
     const path = routes.tracePath(ctx, [route.segment(1), route.segment(2), route.segment(3)]);
     ctx.report("Bends", path.pieces.filter(p => p.turnDeg).map(p => [p.id, p.turnDeg, p.radiusMm]));
+  },
+});
+```
+
+## Per-point riseStyle: 45° beam offset and vertical rise on one route
+
+Routes one continuous supply duct with a 45° drop under a beam (points[i].riseStyle: "45") and a vertical rise ("vertical") at the far end, then reports each elbow's angle and position.
+
+Run it: `npm run example -- mixed-rise-styles`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/mixed-rise-styles.ts`](../../packages/bim-script/examples/mixed-rise-styles.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * One continuous route with a 45° drop under a beam and a vertical rise into a stack.
+ *
+ * `points[i].riseStyle` overrides the route's `riseStyle` for the height change
+ * at that point, so a route no longer has to be split when one offset slopes at
+ * 45° and another rises straight up.
+ */
+import { building, defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  notes: { publicNote: "Route a duct with a 45° beam drop and a vertical rise on one continuous run." },
+  reads: { levels: true, kinds: ["run_segment", "run_fitting"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const run = routes.along(ctx, {
+      id: "mixed-rise-sa",
+      level,
+      domain: "duct",
+      size: routes.round(units.in(10)),
+      system: { id: "mixed-sa", kind: "supply_air", name: "Supply Air" },
+      height: units.ft(10),
+      points: [
+        { x: units.ft(0), y: units.ft(0) },
+        { x: units.ft(8), y: units.ft(0), height: units.ft(8), riseStyle: "45" },
+        { x: units.ft(18), y: units.ft(0), height: units.ft(14), riseStyle: "vertical" },
+      ],
+    });
+    const elbows: { id: string; angleDeg: number | undefined }[] = [];
+    for (const n of [1, 2, 3]) {
+      const el = ctx.model.find(`${run.prefix}-f${n}`);
+      if (el?.kind === "run_fitting" && el.fittingType === "elbow") {
+        elbows.push({ id: el.id, angleDeg: el.angleDeg });
+      }
+    }
+    ctx.report("Elbows", elbows);
   },
 });
 ```
@@ -28182,6 +28286,81 @@ export default defineScript({
     ctx.report("Placed openings", { wallCut, slabCut });
     ctx.report("After", { byStatus: afterSchedule.byStatus, clashes: afterClashes });
     ctx.label("Coordinate wall and floor service penetrations");
+  },
+});
+```
+
+## Find where a shower has no membrane
+
+A sample shower with a tiled wall that has no membrane, a report before and after one is added, the joints, open edges and pipe to look at, and a live block on a new sheet.
+
+Run it: `npm run example -- wet-areas`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/wet-areas.ts`](../../packages/bim-script/examples/wet-areas.ts).
+
+```ts
+/**
+ * Whether the walls and floor of a shower carry a membrane in the model, before and after one is added to a wall.
+ *
+ * Draw a zone on the faces of the shower's walls and say how high the membrane must reach. The read measures what is
+ * covered and lists the joints, open edges and pipes for you to look at. Tile is never taken as waterproofing, and
+ * covered doesn't mean a product suits, was installed or holds water.
+ *
+ * Run it: `npm run example -- wet-areas`.
+ */
+import { building, defineScript, documents, rendering, units } from "@permitzip/bim-script";
+
+const { mm, ft } = units;
+const HEIGHT_MM = 2000;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    sheet: { type: "text", label: "Number of the new sheet", default: "A-1184", maxLength: 20 },
+    source: { type: "text", label: "Where the membrane height comes from", default: "Sample brief: replace with your detail", maxLength: 120 },
+  },
+  run(ctx, params) {
+    ctx.note({ publicNote: "Build a sample shower and list where its walls and floor have no membrane." });
+    const level = building.level(ctx, { name: "Wet area sample level", elevation: ft(600) });
+    const at = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+
+    const tile = rendering.defineMaterial(ctx, { id: "project.wet_tile", name: "Sample tile", color: "#c8d4d8" });
+    const board = rendering.defineMaterial(ctx, { id: "project.wet_board", name: "Sample board", color: "#dddddd" });
+    const membrane = rendering.defineMaterial(ctx, { id: "project.wet_sheet", name: "Sample membrane", color: "#4f8fc0" });
+    const studs = rendering.defineMaterial(ctx, { id: "project.wet_studs", name: "Sample studs", category: "framing", color: "#ead9a8" });
+    const deck = rendering.defineMaterial(ctx, { id: "project.wet_deck", name: "Sample deck", color: "#bbbbbb" });
+    const outside = [{ material: board, thickness: mm(12), function: "substrate" }, { material: studs, thickness: mm(90), function: "structure" }, { material: board, thickness: mm(12), function: "substrate" }];
+    const wet = rendering.defineLayerSet(ctx, { id: "project.wet_wall", name: "Sample wall with a membrane", layers: [...outside, { material: membrane, thickness: mm(1), function: "membrane" }, { material: tile, thickness: mm(10), function: "finish" }] });
+    const dry = rendering.defineLayerSet(ctx, { id: "project.dry_wall", name: "Sample tiled wall, no membrane", layers: [...outside, { material: tile, thickness: mm(11), function: "finish" }] });
+    const base = rendering.defineLayerSet(ctx, { id: "project.wet_floor", name: "Sample floor with a membrane", layers: [{ material: tile, thickness: mm(10), function: "finish" }, { material: membrane, thickness: mm(1), function: "membrane" }, { material: deck, thickness: mm(90), function: "structure" }] });
+
+    // The shower's corner is at 0, 0. Both walls have it on their right, so their exterior is their left.
+    const north = building.wall(ctx, { id: "wet-north", level, from: at(-125, 1062.5), to: at(3000, 1062.5), height: mm(2700), thickness: mm(125), label: "North" });
+    const west = building.wall(ctx, { id: "wet-west", level, from: at(-62.5, -2000), to: at(-62.5, 1000), height: mm(2700), thickness: mm(125), label: "West" });
+    rendering.setFaceMaterials(ctx, [north, west], { exteriorSide: "left" });
+    rendering.setLayerSet(ctx, north, dry);
+    rendering.setLayerSet(ctx, west, wet);
+    const floor = "wet-floor";
+    ctx.edit({ type: "create_element", kind: "slab", elementId: floor, levelId: level, size: { thicknessMm: 101 }, placement: { kind: "area", outline: [{ x: 0, y: -2000 }, { x: 3000, y: -2000 }, { x: 3000, y: 1000 }, { x: 0, y: 1000 }] } });
+    rendering.setLayerSet(ctx, floor, base);
+    ctx.edit({ type: "create_zone", zoneId: "wet-shower", name: "Sample shower", purpose: "code_clearance", outline: { levelId: level, outline: [{ x: 0, y: 0 }, { x: 1500, y: 0 }, { x: 1500, y: 1000 }, { x: 0, y: 1000 }] } });
+    // The pipe to the shower head.
+    ctx.edit({
+      type: "route_run", idPrefix: "wet-arm", levelId: level, domain: "pipe", size: { shape: "pipe", nominalMm: 12.7, material: "copper" }, elevationMm: 1900,
+      system: { id: "wet-water", kind: "domestic_cold_water", name: "Sample water" }, points: [{ x: 750, y: 700 }, { x: 750, y: 1062.5 }],
+    });
+
+    const tell = (title: string) => {
+      for (const a of building.wetAreas(ctx, { areas: [{ id: "wet-shower", height: mm(HEIGHT_MM), source: params.source }] }).areas) {
+        ctx.report(title, [...a.walls.map((w) => ({ surface: w.wallId, status: w.status, uncoveredM2: w.uncoveredM2 })), { surface: "floor", status: a.floor.status, uncoveredM2: a.floor.uncoveredM2 }]);
+        ctx.report(`${title}: look at`, a.review.map((r) => ({ what: r.kind, ids: r.ids.join(", "), note: r.note })));
+      }
+    };
+    tell("Tile alone on the north wall");
+    rendering.setLayerSet(ctx, north, wet);
+    tell("With a membrane");
+
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "WET AREAS", discipline: "architecture" });
+    documents.placeCalcBlock(ctx, sheet, "architecture.wet_areas", { x: mm(20), y: mm(20) }, { title: "SAMPLE SHOWER", options: { areas: "wet-shower", heightMm: HEIGHT_MM, source: params.source } });
   },
 });
 ```
@@ -31000,6 +31179,51 @@ export default defineScript({
       notClosable: all.filter((b) => b.state !== "open" && b.state !== "merge_proposed").map((b) => ({ id: b.id, name: b.name, state: b.state })),
       note: all.length === 0 ? "No hosted branches on this model (or this server edits Main only)." : "Run again with step \"close\" and a target to close one.",
     });
+  },
+});
+```
+
+## Reopen a closed branch from Main
+
+Lists closed branch IDs. Run step "reopen" with one ID to resume editing that same branch, keeping its history and base revision. Showcase sheet G-707 uses the MEP test branch.
+
+Run it: `npm run example -- branch-reopen`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/branch-reopen.ts`](../../packages/bim-script/examples/branch-reopen.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Resume work on a closed branch from Main. Run inspect first, then use
+ * the closed branch's exact id with step "reopen". On Showcase, sheet
+ * G-707 uses the MEP copy from the branch-close walkthrough.
+ *
+ * Read-only start: npm run example -- branch-reopen
+ */
+import { branches, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {
+    step: {
+      type: "choice", label: "Step", default: "inspect",
+      choices: [
+        { value: "inspect", label: "List closed branches" },
+        { value: "reopen", label: "Reopen the selected branch" },
+      ],
+    },
+    target: { type: "text", label: "Closed branch ID from inspect", default: "", maxLength: 200 },
+  },
+  run(ctx, { step, target }) {
+    const closedBranches = branches.list(ctx).filter(b => b.state === "closed");
+    if (step === "inspect") {
+      ctx.report("Closed branches", closedBranches.map(b => ({ id: b.id, name: b.name, baseRevision: b.baseRevision })));
+      return;
+    }
+    if (step !== "reopen") throw new Error("Choose inspect or reopen.");
+    const closed = closedBranches.find(b => b.id === target.trim());
+    if (!closed) throw new Error("Run inspect on Main and copy the ID of a closed branch.");
+    branches.reopen(ctx, { target: closed.id });
+    ctx.label(`Reopen "${closed.name}" (${closed.id})`);
   },
 });
 ```
@@ -34469,6 +34693,46 @@ export default defineScript({
 });
 ```
 
+## Compare transformers for a board
+
+Compares the 45, 75 and 112.5 kVA library transformers with what LP-1 needs on the Showcase, fed from MDP: demand, voltage, phases, full-load amps and the secondary fault current from each product's %Z. Picks none and lists what is still open. Nothing is edited.
+
+Run it: `npm run example -- transformer-candidates --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/transformer-candidates.ts`](../../packages/bim-script/examples/transformer-candidates.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Transformer candidates for a board (Showcase sheet G-942, fourth table). Read-only: nothing is edited.
+ *
+ * Compares the 45, 75 and 112.5 kVA transformers in the parts library with what LP-1 needs, fed from MDP: demand,
+ * voltage, phases, full-load amps, and the fault current at the secondary where a product gives its %Z. It picks
+ * none and doesn't size the overcurrent protection; the report lists what is still open.
+ *
+ * Run it: `npm run example -- transformer-candidates --showcase`.
+ */
+import { defineScript, electrical } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["part", "part_type", "service_link", "service_catalog", "organization", "load_point", "level", "room", "space", "zone", "determination", "view"] },
+  parameters: {},
+  run(ctx) {
+    if (ctx.model.find("lp-1")?.kind !== "part") {
+      ctx.report("Not compared", "Open the Showcase model, which has panel LP-1 on sheet G-942.");
+      return;
+    }
+    const answer = electrical.transformerCandidates(ctx, {
+      panel: "LP-1", source: "MDP", necEdition: "2023",
+      types: ["45kva-square-d-exn45t3h", "75kva-square-d-exn75t3h", "112_5kva-square-d-exn112t3h"].map((s) => `builtin:transformer-${s}@1`),
+    });
+    if (answer.refused !== undefined) return ctx.report("Not compared", answer.refused);
+    ctx.report("What LP-1 needs", answer.basis);
+    ctx.report("Candidates", answer.candidates);
+    ctx.report("Still open", answer.unresolved);
+  },
+});
+```
+
 ## Electrical outage
 
 A panel MDP feeding HP-1, which feeds a rooftop unit and an office lighting circuit, then opens MDP-1,3,5 with ctx.read("electrical.outage") and reports the panels, loads and rooms that lose power and what stays on (a battery-pack light) and why.
@@ -34660,6 +34924,55 @@ export default defineScript({
     const slc = fireAlarm.addCircuit(ctx, { type: "SLC", panel: panel.id, devices: [sd1.id, sd2.id], name: "SLC-1" });
     fireAlarm.addDevices(ctx, slc, [ps1.id]);
     fireAlarm.addCircuit(ctx, { type: "NAC", panel: panel.id, devices: [hs1.id], name: "NAC-1" });
+  },
+});
+```
+
+## Compare smoke and CO devices with stated requirements
+
+Two sample rooms with ceilings, a smoke detector in each and a CO detector in one. States what each room needs, with a made-up source, and reports which rooms agree, which don't and what can't be told.
+
+Run it: `npm run example -- detection-review`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/detection-review.ts`](../../packages/bim-script/examples/detection-review.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- detection-review
+ * Compares the smoke and carbon monoxide devices in two rooms with what the script says each room needs.
+ * The rooms, the limits and their source are made up. Take yours from the code your project has adopted and the
+ * product's instructions. The kit holds no code rule, so it can't tell you whether a stated requirement is right.
+ */
+import { building, defineScript, equipment, fireAlarm, units } from "@permitzip/bim-script";
+
+const { ft } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Place sample detectors in two rooms and compare them with stated requirements." });
+    const level = building.level(ctx, { name: "Detection study", elevation: ft(500), buildingStory: false });
+    const room = (x0: number, number: string, name: string) => {
+      const outline = [[x0, 0], [x0 + 12, 0], [x0 + 12, 10], [x0, 10]].map(([x = 0, y = 0]) => ({ x: ft(x), y: ft(y) }));
+      const space = building.space(ctx, { level, number, name, outline });
+      building.ceiling(ctx, { level, outline, height: ft(8) });
+      return space;
+    };
+    const bedroom = room(0, "DS-1", "Bedroom");
+    const hall = room(12, "DS-2", "Hall");
+
+    const smoke = "builtin:fire-alarm-smoke-detector@1";
+    const listing = { fire_alarm_listing: "Example listing, from the product's data sheet" };
+    equipment.place(ctx, { level, type: smoke, at: { x: ft(6), y: ft(5) }, height: ft(7.9), mark: "DS-S1", values: listing });
+    equipment.place(ctx, { level, type: smoke, at: { x: ft(12.2), y: ft(5) }, height: ft(7.9), mark: "DS-S2", values: listing });
+    // This one states no listing, so whether it meets the requirement can't be told.
+    equipment.place(ctx, { level, type: "builtin:fire-alarm-co-detector@1", at: { x: ft(18), y: ft(5) }, height: ft(7.9), mark: "DS-C1" });
+
+    const mounted = { source: "Example owner standard, rev A", belowCeiling: { max: units.in(12) }, fromWall: units.in(4) };
+    const review = fireAlarm.detection(ctx, { requirements: [{ space: bedroom, senses: ["smoke", "co"], ...mounted }, { space: hall, senses: ["smoke", "co"], ...mounted }] });
+    ctx.report("Against the stated requirements", review.requirements.map((r) => ({ space: r.space, sense: r.sense, status: r.status, others: r.others.map((d) => `${d.mark}: ${d.problems.join(", ")}`) })));
+    ctx.label("Smoke and CO devices compared");
   },
 });
 ```
@@ -39639,6 +39952,71 @@ export default defineScript({
     documents.place(ctx, sheet, plan, { x: mm(97), y: mm(60) });
     // Live: moving the street or changing the ground redraws the table.
     documents.placeCalcBlock(ctx, sheet, "civil.road_ground", { x: mm(182), y: mm(20) }, { subjectId: alignment, title: "BANK LANE CUT AND FILL", options: { ground, cutRun: slopes.cut, fillRun: slopes.fill, maxDistance: 20_000 } });
+  },
+});
+```
+
+## Plant street trees by station and check the corner
+
+Two streets and a T-junction, a tree every 30 ft on the verge except where the junction opens it, and a clear-vision triangle whose trees are taken out.
+
+Run it: `npm run example -- road-points`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/road-points.ts`](../../packages/bim-script/examples/road-points.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- road-points
+ * Plants trees along a street's verge by station, leaves out the ones a junction has no verge for, then checks the
+ * corner's clear-vision triangle and takes out the trees that stand in it.
+ *
+ * The strips, spacing, triangle and height band are made up. Use the ones your street authority gives.
+ */
+import { building, civil, defineScript, units, type RoadStripSpec } from "@permitzip/bim-script";
+
+const ft = units.ft, inch = units.in;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Plant sample street trees at set stations along a road, clear of its junction." });
+    const level = building.level(ctx, { name: "Street trees", elevation: ft(0) });
+    const elm = civil.alignment(ctx, { name: "Elm Street", level, points: [{ x: ft(0), y: ft(0) }, { x: ft(300), y: ft(0) }] });
+    const oak = civil.alignment(ctx, { name: "Oak Lane", level, points: [{ x: ft(150), y: ft(-120) }, { x: ft(150), y: ft(0) }] });
+    const strips: RoadStripSpec[] = [
+      { use: "lane", width: ft(12), depth: inch(8), material: "civil.asphalt_paving" },
+      { use: "curb", width: inch(6), step: inch(6), depth: inch(18), material: "civil.concrete_sidewalk" },
+      { use: "verge", width: ft(4), depth: inch(6), material: "civil.turf_lawn" },
+    ];
+    const through = civil.road(ctx, { alignment: elm, name: "Elm Street", both: strips });
+    const side = civil.road(ctx, { alignment: oak, name: "Oak Lane", both: strips });
+    civil.junction(ctx, { name: "Elm at Oak", through, side, radius: { left: ft(15), right: ft(15) } });
+
+    // The right-hand verge, where Oak Lane comes in. Offsets are + left of travel.
+    const spots = civil.roadPoints(ctx, { road: through, along: { offset: ft(-14.5), every: ft(30), from: ft(30), to: ft(270) } }).points;
+    const plant = (id: string, x: number, y: number) => {
+      civil.plant(ctx, { id, species: "royal_palm", level, at: { x: units.mm(x), y: units.mm(y) } });
+      ctx.edit({ type: "set_element_class", elementIds: [id], classId: "civil.plant" });
+      ctx.edit({ type: "set_element_values", elementIds: [id], values: { "civil.plant_height_ft": 25, "civil.plant_spread_ft": 10 } });
+    };
+    const planted = spots.filter((p) => p.status === "on_strip" && p.use === "verge");
+    for (const p of planted) if (p.x !== null && p.y !== null) plant(`tree-${Math.round(p.stationMm / 304.8)}`, p.x, p.y);
+    ctx.report("Trees", { planted: planted.map((p) => p.station), leftOut: spots.filter((p) => !planted.includes(p)).map((p) => ({ station: p.station, why: p.status })) });
+
+    // The triangle runs back along each street's lane edge from where the two edges cross.
+    const [near] = civil.roadPoints(ctx, { road: through, at: [{ station: ft(76), offset: ft(-12) }] }).points;
+    const [up] = civil.roadPoints(ctx, { road: side, at: [{ station: ft(78), offset: ft(12) }] }).points;
+    if (!near || !up || near.x === null || near.y === null || up.x === null || up.y === null) throw new Error("Both ends of the triangle must be on their roads.");
+    const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    const look = () => civil.clearVision(ctx, {
+      corner: at(up.x ?? 0, near.y ?? 0), ends: [at(near.x ?? 0, near.y ?? 0), at(up.x ?? 0, up.y ?? 0)],
+      band: { bottom: inch(30), top: ft(8) }, above: { elevation: ft(0) }, basis: "Sample triangle and band for this example, not a rule",
+    }).findings.map((f) => ({ id: f.id, status: f.status }));
+    const before = look();
+    for (const { id } of before) ctx.edit({ type: "delete_elements", ids: [id], policy: "disconnect" });
+    ctx.report("Clear vision", { before, after: look() });
+    ctx.label("Plant street trees by station");
   },
 });
 ```
@@ -51657,6 +52035,60 @@ export default defineScript({
 });
 ```
 
+## Save a named ordered sheet set and print it to PDF
+
+Saves a reusable native sheet_set element in authored print order with documents.sheetSet, updates its order with documents.updateSheetSet, reads saved sets with documents.sheetSets, and exports a combined PDF from that saved set.
+
+Run it: `npm run example -- sheet-sets`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/sheet-sets.ts`](../../packages/bim-script/examples/sheet-sets.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Save a reusable named, ordered sheet set (`kind: "sheet_set"`), inspect saved
+ * sets, reorder it, and export a combined vector PDF in the set's authored order.
+ *
+ * Run it: `npm run example -- sheet-sets`.
+ */
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Save a named, ordered Permit Set for repeatable combined PDF printing." },
+  reads: { kinds: ["sheet", "sheet_set"] },
+  parameters: {},
+  run(ctx) {
+    const existing = ctx.model.ofKind("sheet");
+    const first = existing[0]?.id ?? documents.sheet(ctx, { number: "A-101", name: "Floor Plan" });
+    const second = existing[1]?.id ?? documents.sheet(ctx, { number: "M-101", name: "Mechanical Plan" });
+
+    const setId = documents.sheetSet(ctx, {
+      name: "Permit Review Set",
+      sheets: [second, first],
+      purpose: "Permit review",
+    });
+    documents.updateSheetSet(ctx, setId, {
+      name: "Permit Set",
+      sheets: [first, second],
+      purpose: "Permit",
+    });
+
+    const saved = documents.sheetSets(ctx);
+    ctx.report("Saved sheet sets", saved.map((s) => ({
+      id: s.id,
+      name: s.name,
+      purpose: s.purpose,
+      sheets: s.sheets.map((m) => `${m.number ?? m.id} (${m.id})`),
+    })));
+    documents.exportModel(ctx, {
+      format: "pdf",
+      scope: { sheetSet: setId },
+      fileName: "Permit-Set.pdf",
+    });
+    ctx.label("Save ordered Permit Set and queue PDF export");
+  },
+});
+```
+
 ## Print a sheet to PDF
 
 Save a native paper-size review PDF from Showcase M-101 or a saved sheet in your own model.
@@ -58388,6 +58820,76 @@ export default defineScript({
 });
 ```
 
+## Detect candidate insulation bays on a roof face
+
+Projects three unequally spaced parallel rafters onto a pitched roof face, reports the actual inner-face clear widths (520 mm and 700 mm) as a read-only preview, and passes an accepted candidate straight to building.rafterInsulation.
+
+Run it: `npm run example -- rafter-insulation-bays`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/rafter-insulation-bays.ts`](../../packages/bim-script/examples/rafter-insulation-bays.ts).
+
+```ts
+/** Run locally with `npm run example -- rafter-insulation-bays`. */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["beam", "element_type", "architecture.roof", "architecture.rafter_insulation"] },
+  parameters: {
+    placeAccepted: { type: "boolean", label: "Place the first unambiguous candidate bay", default: true },
+  },
+  run(ctx, { placeAccepted }) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    const pt = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+    const roof = building.roof(ctx, {
+      level, form: "shed", slopeRise: 0.75, slopeDirectionDeg: 90, baseOffset: mm(650),
+      points: [pt(32000, 0), pt(34200, 0), pt(34200, 2400), pt(32000, 2400)],
+    });
+    const rafter = (x: number, width = 80) => {
+      const elementId = building.beam(ctx, {
+        level, from: pt(x, 0), to: pt(x, 2400), width: mm(width), depth: mm(250),
+      });
+      ctx.edit({ type: "set_element_placement", elementId, placement: {
+        kind: "line", levelId: level, start: { x, y: 0 }, end: { x, y: 2400 },
+        startOffsetMm: 500, endOffsetMm: 2300, lateral: "center", vertical: "top",
+      } });
+      return elementId;
+    };
+
+    // Three parallel rafters with unequal clear widths: 520 mm (bay 0) and 700 mm (bay 1).
+    rafter(32240, 80);  // inner right face at 32280
+    rafter(32860, 120); // inner left at 32800 (520 mm clear), inner right at 32920
+    rafter(33660, 80);  // inner left at 33620 (700 mm clear)
+
+    const preview = building.rafterInsulationBays(ctx, { roof });
+    ctx.report("Detected insulation bays", {
+      roof: preview.roof,
+      rafters: preview.rafters,
+      candidates: preview.candidates.map(b => ({
+        index: b.index, rafters: b.rafters, clearWidthMm: b.clearWidthMm,
+        clearLengthMm: b.clearLengthMm, availableDepthMm: b.availableDepthMm,
+      })),
+      needsReview: preview.needsReview.map(b => ({
+        index: b.index, rafters: b.rafters, reasons: b.reasons,
+      })),
+    });
+
+    const accepted = preview.candidates[0];
+    if (placeAccepted && accepted?.placement) {
+      building.rafterInsulation(ctx, {
+        ...accepted.placement,
+        thickness: mm(160),
+        material: "architecture.batt_insulation",
+      });
+    }
+    if (ctx.decisions.storybook({ limit: 1 }).strictProvenance) {
+      ctx.note({ publicNote: "Detected unequal rafter bays on a pitched roof face and placed one accepted bay." });
+    }
+    ctx.label("Detect candidate insulation bays on a pitched roof face");
+  },
+});
+```
+
 ## Precast bearing and a beam-column clash
 
 Builds a precast bay (inverted-tee girders on columns, double tees on their ledges, a topping and a drop beam) and checks structure against structure with checks.clashReport({ types: ["structure"] }): a tee seated 1 in. and a beam through a column are reported, the 4 in. seats, flush ends of a sloped edge beam, girders on columns and topping over the tees are not. Filters the trial steel tube’s short seat by finding subject (steel_connection:start), removes the trial, then fixes both bay errors, checks again and lists the three rules: struct.member_clash and struct.bearing_length (errors) and struct.beam_end_unsupported (a warning for an end on nothing, which may be a cantilever).
@@ -63369,6 +63871,66 @@ export default defineScript({
     const footerNotes = props?.scheduleV2?.footerNotes ?? [];
     ctx.report("Footer notes", [...footerNotes]);
     ctx.label(`Condensate Stack Schedule footer notes updated (${footerNotes.length} notes)`);
+  },
+});
+```
+
+## Independent sheet numbering scopes for separate drawing packages
+
+Creates two drawing packages (Sample East and Sample West) in one model that each use printed sheet numbers X1 and X2 via numberingScope while keeping unique internal IDs, independent display groups, unambiguous viewport placements, and scoped sheet listing.
+
+Run it: `npm run example -- scoped-sheet-packages`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/scoped-sheet-packages.ts`](../../packages/bim-script/examples/scoped-sheet-packages.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Independent sheet numbering scopes for separate drawing packages in one model.
+ *
+ * Two packages ("Sample East" and "Sample West") each create their own X1 and X2
+ * sheets without globally renumbering either package. Display groups remain
+ * independent, explicit sheet IDs resolve cleanly for viewports, callouts and
+ * schedules, and per-sheet exports keep distinct filenames.
+ *
+ * Run it: `npm run example -- scoped-sheet-packages`
+ */
+import { defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: { publicNote: "Worked example: create two independently numbered drawing packages sharing X1 and X2." },
+  run(ctx) {
+    const created: { readonly scope: string; readonly x1: string; readonly x2: string }[] = [];
+    for (const pkg of ["Sample East", "Sample West"]) {
+      const x1 = documents.sheet(ctx, {
+        number: "X1",
+        name: `${pkg} Overview`,
+        group: pkg,
+        numberingScope: pkg,
+        discipline: "general",
+      });
+      const x2 = documents.sheet(ctx, {
+        number: "X2",
+        name: `${pkg} Details`,
+        group: pkg,
+        numberingScope: pkg,
+        discipline: "general",
+      });
+      created.push({ scope: pkg, x1, x2 });
+    }
+    const east = created[0]!;
+    const west = created[1]!;
+    const eastDetail = documents.detailView(ctx, { name: "Sample East Detail", scale: 12 });
+    const westDetail = documents.detailView(ctx, { name: "Sample West Detail", scale: 12 });
+    documents.place(ctx, east.x1, eastDetail, { x: units.in(12), y: units.in(12) });
+    documents.place(ctx, west.x1, westDetail, { x: units.in(12), y: units.in(12) });
+
+    ctx.label("Create Sample East and Sample West scoped sheet packages");
+    ctx.report("Scoped packages", {
+      east: documents.sheets(ctx, { order: "number", numberingScope: "Sample East" }).map((s) => ({ id: s.id, number: s.number, scope: s.numberingScope })),
+      west: documents.sheets(ctx, { order: "number", numberingScope: "Sample West" }).map((s) => ({ id: s.id, number: s.number, scope: s.numberingScope })),
+    });
   },
 });
 ```

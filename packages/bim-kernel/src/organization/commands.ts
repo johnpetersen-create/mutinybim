@@ -10,10 +10,12 @@ import { laterPhaseWork, laterPhaseWorkWarning, phaseName, phaseOrderProblem } f
 import { isLockableCategory, LOCKABLE_CATEGORIES, nearestLockableCategory } from "../categories/locks";
 import { operatingScheduleIssues, operatingScheduleSchema, performanceCurveIssues, performanceCurveSchema } from "../performance";
 import { routingZoneRuleProblems, routingZoneRuleSchema } from "../policy/routing-zones";
+import { surfaceCoverageTargetRecordId, surfaceCoverageTargetSchema, type SurfaceCoverageTarget } from "../placement/surface-coverage-types";
 import { asElementId, type BimElement, type ElementId, type ModelState } from "../types";
 import {
   ANNOTATION_TEXT_STYLES_FEATURE,
   MODEL_PERFORMANCE_DATA_FEATURE,
+  SURFACE_COVERAGE_TARGETS_FEATURE,
   DEFAULT_GROUP_ID,
   DEFAULT_GROUPS,
   DEFAULT_PHASE_FILTERS,
@@ -435,6 +437,16 @@ export const organizationCommandSchemas = [
   z.object({
     type: z.literal("set_routing_zone_rules"),
     rules: z.array(routingZoneRuleSchema).max(200),
+  }),
+  /** Opt a confirmed room, space, or closed zone into server-side floor-finish coverage validation. */
+  z.object({
+    type: z.literal("upsert_surface_coverage_target"),
+    target: surfaceCoverageTargetSchema,
+  }),
+  /** Remove an opted-in floor-finish coverage validation target by its target ID. */
+  z.object({
+    type: z.literal("delete_surface_coverage_target"),
+    targetId: z.string().trim().min(1).max(120),
   }),
 ] as const;
 
@@ -1110,8 +1122,55 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
         return deletePerformanceCurve(edit, command);
       case "set_routing_zone_rules":
         return setRoutingZoneRules(edit, command);
+      case "upsert_surface_coverage_target":
+        return upsertSurfaceCoverageTarget(edit, command);
+      case "delete_surface_coverage_target":
+        return deleteSurfaceCoverageTarget(edit, command);
     }
   });
+}
+
+function upsertSurfaceCoverageTarget(
+  edit: Edit,
+  command: Extract<OrganizationCommand, { type: "upsert_surface_coverage_target" }>,
+): ExecuteResult {
+  if (!peerReads(SURFACE_COVERAGE_TARGETS_FEATURE)) {
+    refuse("invalid_value", "Surface coverage targets can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+  }
+  const raw = command.target;
+  livePhase(edit.org, raw.phaseId);
+  const finishIds = [...new Set(raw.finishIds)].sort();
+  if (finishIds.length === 0) refuse("invalid_value", "Supply at least one explicit finish ID for a coverage target.", []);
+  const target: SurfaceCoverageTarget = {
+    id: raw.id,
+    ...(raw.label !== undefined ? { label: raw.label } : {}),
+    target: raw.target,
+    phaseId: raw.phaseId,
+    finishIds,
+    ...(raw.exclusions !== undefined ? { exclusions: raw.exclusions } : {}),
+    ...(raw.toleranceMm2 !== undefined ? { toleranceMm2: raw.toleranceMm2 } : {}),
+  };
+  const existing = edit.org.surfaceCoverageTargetById.get(target.id);
+  const recordId = existing?.id ?? surfaceCoverageTargetRecordId(target.id);
+  const prior = edit.org.stored.get(recordId);
+  if (prior && (prior.entry.type !== "surface_coverage_target" || prior.entry.target.id !== target.id)) {
+    refuse("already_exists", "Another organization record uses this coverage target ID.", [asElementId(recordId)]);
+  }
+  edit.putEntry(recordId, { type: "surface_coverage_target", target });
+  return edit.done([`Surface coverage target "${target.label ?? target.id}" saved`]);
+}
+
+function deleteSurfaceCoverageTarget(
+  edit: Edit,
+  command: Extract<OrganizationCommand, { type: "delete_surface_coverage_target" }>,
+): ExecuteResult {
+  if (!peerReads(SURFACE_COVERAGE_TARGETS_FEATURE)) {
+    refuse("invalid_value", "Surface coverage targets can't be removed yet: the model server this model is open on is an older version. Try again once the server is updated", []);
+  }
+  const existing = edit.org.surfaceCoverageTargetById.get(command.targetId);
+  if (!existing) refuse("element_not_found", `There is no surface coverage target "${command.targetId}".`, []);
+  edit.putEntry(existing.id, existing.entry, true);
+  return edit.done([`Surface coverage target "${existing.entry.target.label ?? command.targetId}" removed`]);
 }
 
 function setRoutingZoneRules(edit: Edit, command: Extract<OrganizationCommand, { type: "set_routing_zone_rules" }>): ExecuteResult {

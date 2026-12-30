@@ -6,6 +6,7 @@ import { FileImage, FileText, FileX, Layers, Upload } from 'lucide-react'
 import {
   elementsOfKind,
   payloadDigest,
+  underlayHasVectorSource,
   type CadUnit,
   type Command,
   type ElementId,
@@ -95,7 +96,7 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
   const [reload, setReload] = useState<{ id: ElementId; digest: string } | null>(null)
   const links = useMemo(() => model && localParsed?.storedId
     ? elementsOfKind(model.elements, 'drawing_underlay').filter(u =>
-      u.vectors && u.source.sourceFileDigest && !u.source.sourceDigest &&
+      underlayHasVectorSource(u) && u.source.sourceFileDigest && !u.source.sourceDigest &&
       u.source.format === localParsed.format && u.source.page === localParsed.page)
     : [], [model, localParsed])
   const reading = useRef(0)
@@ -445,6 +446,11 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
                 <span>· {localParsed.vectors.layers.length} {localParsed.vectors.layers.length === 1 ? 'layer' : 'layers'}</span>
                 {localParsed.vectors.texts && localParsed.vectors.texts.length > 0 && (
                   <span>· {localParsed.vectors.texts.length} {localParsed.vectors.texts.length === 1 ? 'label' : 'labels'}</span>
+                )}
+                {((localParsed.vectors.droppedSegments ?? 0) > 0 || (localParsed.vectors.droppedTexts ?? 0) > 0) && (
+                  <Badge variant="destructive" className="text-[10px]" data-testid="cad-parsed-partial">
+                    Partial{localParsed.vectors.droppedSegments ? `: ${localParsed.vectors.droppedSegments.toLocaleString()} lines omitted` : ''}{localParsed.vectors.droppedTexts ? `${localParsed.vectors.droppedSegments ? ', ' : ': '}${localParsed.vectors.droppedTexts.toLocaleString()} labels omitted` : ''}
+                  </Badge>
                 )}
               </div>
             )}

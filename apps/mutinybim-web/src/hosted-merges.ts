@@ -9,7 +9,7 @@ import {
 import { ProposalCheckReuse, keptProposalChecks, mergeProposalChecksAsync, proposalChecksNeverRan, type ProposalCheckRunner } from "@permitzip/bim-lint";
 import { returnPolicyAllows } from "@permitzip/bim-kernel/lineages";
 import {
-  type PullPerson, type PullRequestAction, type PullRequestView, type PullRequestResult, type PullChecks,
+  BranchRefusal, type ReopenReview, type PullPerson, type PullRequestAction, type PullRequestView, type PullRequestResult, type PullChecks,
   computeMerge, mergeSessionHandler, sequencerLander, MERGE_WORDS,
   type ApprovalSnapshot, type InMemoryMergeSession, type LandedPart, type MainLander, type MergeApprovalSource,
 } from "@permitzip/bim-sync";
@@ -285,6 +285,29 @@ export class HostedMerges {
     private readonly stage: (next: MergeRecords) => void,
     private readonly checks: BranchChecks = {},
   ) {}
+
+  /** Closing a branch hides its review. Restoring the branch must never reactivate that review or a past approval. */
+  readonly reopenReview: ReopenReview = (branchId, restore) => this.serialize(async () => {
+    const prior = this.read();
+    const r = prior.reviews.find(row => row.preview.branchId === branchId);
+    if (!r) return restore();
+    const pull = r.pull ?? legacyPull(r, { id: r.proposedBy,
+      name: (await this.db.userById(r.proposedBy))?.display_name ?? "Former editor" }, prior.reviews.indexOf(r) + 1);
+    const id = randomUUID();
+    const decisions = r.decisions.filter(d => d.decision === "declined").map(d => ({ ...d, proposal_id: id }));
+    const next: Review = { ...r, id, decisions, pull: { ...pull, version: pull.version + 1, state: "closed" } };
+    const records = { ...prior, reviews: prior.reviews.map(row => row === r ? next : row) };
+    try {
+      // Stage only inside the registry transaction. The same model save includes both changes.
+      return await restore(() => {
+        if (statusOf(r) === "merged") throw new BranchRefusal("This branch has already merged.");
+        this.stage(records);
+      });
+    } catch (error) {
+      if (this.read() === records) this.stage(prior);
+      throw error;
+    }
+  });
 
   private serialize<T>(run: () => Promise<T>) {
     const result = this.queue.then(run);

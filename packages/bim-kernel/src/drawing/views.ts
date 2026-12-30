@@ -47,6 +47,7 @@ import { outlineAreaMm2, spaceOutlines } from "../spaces/space-geometry";
 import type { Space } from "../spaces/types";
 import { distanceToOutline } from "../propose/perimeter";
 import { underlayMatchesPlanView, underlayMatchesSectionView, underlayWorldGeometry } from "../spaces/underlay-plane";
+import { resolveUnderlayVectors, UNDERLAY_VECTORS_KIND } from "../spaces/underlay-vectors";
 import { anchorOf } from "../model";
 import { noteDrawing, noteWordsIn, textBlockCorners, textBlockFor, type TextBlock } from "../annotation/text-note";
 import { textMaskReach } from "./printed-text";
@@ -1264,6 +1265,20 @@ function drawVectorUnderlays(
   for (const u of underlays) {
     if ((u.displayMode ?? "background") !== mode) continue;
     if (!matches(u)) continue;
+    const resolved = resolveUnderlayVectors(model.elements, u);
+    if (resolved.status === "missing") {
+      // Never draw a missing vector record as an empty sheet: report it visibly in words.
+      const center = { x: (p.min.x + p.max.x) / 2, y: (p.min.y + p.max.y) / 2 };
+      p.prims.push({
+        kind: "text",
+        at: p.toPaper(center),
+        text: `Missing linked drawing linework: ${u.source.name}`,
+        size: 3,
+        anchor: "middle",
+        tone: "ink",
+      });
+      continue;
+    }
     const geom = underlayWorldGeometry(model.elements, u);
     if (!geom) continue;
     const colorMode = u.colorMode ?? "halftone";
@@ -5274,7 +5289,7 @@ function ruleFrom(reads: SheetReads): SheetRule {
       return isCutType(el) ? plans.some((plan) => marks(plan, el)) : isPlanType(el) && cuts.some((cut) => marks(el, cut));
     }
     // Circuit lines and home-run tags draw from links; typicals' copies from their group; vector underlays from CAD/PDF links.
-    if (el.kind === "service_link" || el.kind === "organization" || el.kind === "drawing_underlay") return true;
+    if (el.kind === "service_link" || el.kind === "organization" || el.kind === "drawing_underlay" || String(el.kind) === UNDERLAY_VECTORS_KIND) return true;
     // A plan's site aerial and its turn to true north come from the site element.
     if (el.kind === "site") return true;
     // Materials and layer sets are on every level, so the level test below would leave out an edit still being saved.
@@ -5362,6 +5377,7 @@ const GLOBAL_SHEET_REBUILD_KINDS: ReadonlySet<string> = new Set([
   "organization",
   "service_link",
   "drawing_underlay",
+  UNDERLAY_VECTORS_KIND,
   "view_template",
   // Project materials and layer sets: a wall's poché and the joints between its layers.
   "service_catalog",

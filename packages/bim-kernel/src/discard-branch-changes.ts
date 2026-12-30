@@ -2,6 +2,7 @@ import { canonicalJson } from "./canonical";
 import { finish, refuse, type ExecuteResult } from "./command-core";
 import { TrackedReader } from "./model";
 import { fileRecordsStillNamed } from "./part-model/brought-files";
+import { underlayVectorsStillNamed } from "./spaces/underlay-vectors";
 import type { PortRef } from "./routing/types";
 import { draftElements } from "./store";
 import { asElementId, type BimElement, type Connection, type ElementId, type ModelState } from "./types";
@@ -157,7 +158,10 @@ export function discardBranchChanges(model: ModelState, command: DiscardBranchCh
       removed.push(id);
     }
   }
-  const stay = new Set(fileRecordsStillNamed(model.elements, working, removed));
+  const stay = new Set([
+    ...fileRecordsStillNamed(model.elements, working, removed),
+    ...underlayVectorsStillNamed(model.elements, working, removed),
+  ]);
   for (const id of stay) {
     working[id] = reader.get(id);
     discarded.delete(id);

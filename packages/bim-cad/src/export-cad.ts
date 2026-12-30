@@ -1,5 +1,5 @@
 import { ACadVersion } from "@node-projects/acad-ts";
-import { organizationOf, withDrawingCapitals, buildSheetSceneFor, buildViewScene, paperToModel, projectModelForAudience, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { organizationOf, withDrawingCapitals, buildSheetSceneFor, buildViewScene, paperToModel, projectModelForAudience, sheetExportFileStem, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import {
   registerBuiltinExportTarget,
   type ExportDetail,
@@ -114,7 +114,7 @@ function defaultCadFileName(input: ExportTargetInput, ext: ".dwg" | ".dxf"): str
   }
   if (input.scope.kind === "sheet") {
     const s = input.model.elements[input.scope.sheetId];
-    return `${base}-${clean(s?.kind === "sheet" ? s.number : input.scope.sheetId)}${ext}`;
+    return `${base}-${s?.kind === "sheet" ? sheetExportFileStem(s, input.model, clean) : clean(input.scope.sheetId)}${ext}`;
   }
   if (input.scope.kind === "elements") {
     return `${base}-${input.scope.ids.length}-elements${ext}`;

@@ -259,8 +259,17 @@ export function ViewsSheetsPanel({ playbackForView, onOpenPlayback, model, canEd
   const sheetNumberOf = useMemo(() => {
     const map = new Map<string, string>()
     if (!index) return map
-    const numbers = new Map(index.sheets.map((s) => [s.id as string, s.number]))
-    for (const [viewId, placements] of index.placementsByView) map.set(viewId, placements.map((vp) => numbers.get(vp.sheetId) ?? '').join(', '))
+    const numberCounts = new Map<string, number>()
+    for (const s of index.sheets) {
+      const key = s.number.trim().toLowerCase()
+      numberCounts.set(key, (numberCounts.get(key) ?? 0) + 1)
+    }
+    const labels = new Map(index.sheets.map((s) => {
+      const scope = s.props?.numberingScope?.trim()
+      const shared = (numberCounts.get(s.number.trim().toLowerCase()) ?? 0) > 1
+      return [s.id as string, shared && scope ? `${s.number} (${scope})` : s.number]
+    }))
+    for (const [viewId, placements] of index.placementsByView) map.set(viewId, placements.map((vp) => labels.get(vp.sheetId) ?? '').join(', '))
     return map
   }, [index])
   // The sheet a view is first placed on, for listing views in the set's order.
@@ -965,9 +974,11 @@ function SheetRow({
   onOpen: () => void
   onRequest: (request: PanelRequest) => void
 }) {
-  const fullName = sheet.title ? `${sheet.number} — ${sheet.title}` : sheet.number
+  const scope = sheet.props?.numberingScope?.trim() || null
+  const scopedNum = scope ? `${sheet.number} [${scope}]` : sheet.number
+  const fullName = sheet.title ? `${scopedNum} — ${sheet.title}` : scopedNum
   return (
-    <Item size="xs" className={cn(ROW_CLASS, active && ACTIVE_ROW)} data-testid={`sheet-row-${sheet.number}`}>
+    <Item size="xs" className={cn(ROW_CLASS, active && ACTIVE_ROW)} data-testid={`sheet-row-${sheet.number}`} data-sheet-id={sheet.id} data-numbering-scope={scope ?? undefined}>
       <TooltipHint text={fullName}>
         <Button
           variant="ghost"
@@ -981,6 +992,13 @@ function SheetRow({
           <span className={cn("line-clamp-2 min-w-0 flex-1 text-left text-[11px] leading-[14px] whitespace-normal", !active && 'text-muted-foreground')}>{sheet.title}</span>
         </Button>
       </TooltipHint>
+      {scope && (
+        <TooltipHint text={`Numbering scope: ${scope}`}>
+          <Badge variant="outline" className="max-w-24 shrink-0 truncate px-1 py-0 text-[10px] text-muted-foreground" data-testid={`sheet-scope-${sheet.id}`}>
+            {scope}
+          </Badge>
+        </TooltipHint>
+      )}
       <TooltipHint text={`${viewCount} ${viewCount === 1 ? 'view' : 'views'} placed`}>
         <span className="shrink-0 px-0.5 text-[10px] text-muted-foreground tabular-nums" aria-label={`${viewCount} views placed`}>
           {viewCount}

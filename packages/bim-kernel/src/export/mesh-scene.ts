@@ -973,6 +973,7 @@ const NON_GEOMETRIC_KERNEL_KINDS: ReadonlySet<string> = new Set([
   "view",
   "view_template",
   "sheet",
+  "sheet_set",
   "tag",
   "dimension",
   "viewport",

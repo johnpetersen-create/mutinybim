@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, ChevronDown, Download, Plus, Printer, Stamp, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
-import { elementsOfKind, scaleLabel, unitSystemOf, setOrder, sheetPaperSize, type ModelState, type Sheet, type SheetRevision } from '@permitzip/bim-kernel'
+import { duplicatePrintedSheetNumberMessage, elementsOfKind, scaleLabel, unitSystemOf, setOrder, sheetNumberingScopeOf, sheetPaperSize, type ModelState, type Sheet, type SheetRevision } from '@permitzip/bim-kernel'
 import {
   Badge, Dialog as SetDialog, DialogContent as SetDialogContent, DialogDescription as SetDialogDescription,
   DialogFooter as SetDialogFooter, DialogHeader as SetDialogHeader, DialogTitle as SetDialogTitle,
@@ -206,6 +206,7 @@ export function RevisionsDialog({ sheet, allSheets, onCancel, submit }: { sheet:
 function SheetPicker({ sheets, picked, disabled, onChange }: { sheets: readonly Sheet[]; picked: ReadonlySet<string>; disabled?: boolean; onChange: (next: Set<string>) => void }) {
   let page = 0
   const inches = (mm: number) => Math.round(mm / IN * 100) / 100
+  const duplicateNumber = duplicatePrintedSheetNumberMessage(sheets.filter((s) => picked.has(s.id)))
   return (
     <FieldSet>
       <FieldLegend variant="label">Sheets ({sheets.filter((s) => picked.has(s.id)).length} of {sheets.length}, in printed order)</FieldLegend>
@@ -215,6 +216,7 @@ function SheetPicker({ sheets, picked, disabled, onChange }: { sheets: readonly 
           const paper = sheetPaperSize(s)
           const paperLabel = isoSheetPaperLabel(s) ?? `${inches(paper.x)} × ${inches(paper.y)} in`
           const position = included ? `Planned page ${++page}` : 'Not selected'
+          const scope = sheetNumberingScopeOf(s)
           return <Field key={s.id} orientation="horizontal">
             <Checkbox
               id={`set-sheet-${s.id}`}
@@ -228,12 +230,17 @@ function SheetPicker({ sheets, picked, disabled, onChange }: { sheets: readonly 
               }}
             />
             <FieldLabel htmlFor={`set-sheet-${s.id}`} className="min-w-0 flex-col items-start gap-0 font-normal">
-              <span className="break-words"><span className="font-medium">{s.number}</span> {s.title}</span>
+              <span className="flex flex-wrap items-center gap-1.5 break-words">
+                <span className="font-medium">{s.number}</span>
+                {scope && <Badge variant="outline" className="px-1 py-0 text-[10px] font-normal text-muted-foreground">{scope}</Badge>}
+                <span>{s.title}</span>
+              </span>
               <span className="text-xs text-muted-foreground">{position} · {paperLabel}</span>
             </FieldLabel>
           </Field>
         })}
       </div>
+      {duplicateNumber && <FieldError data-testid="set-duplicate-number-error">{duplicateNumber}</FieldError>}
       <FieldDescription>This is the sheet selection, not a finished PDF. The receipt shows the pages actually returned.</FieldDescription>
     </FieldSet>
   )
@@ -498,7 +505,7 @@ export function PrintSetDialog({ projectId, modelId, model, save, onCancel }: { 
         <SetDialogFooter>
           <Button variant="outline" onClick={onCancel} disabled={busy !== null}>{printed ? 'Done' : 'Cancel'}</Button>
           {!printed && (
-            <Button onClick={() => void run()} disabled={busy !== null || selected.length === 0} data-testid="print-set-confirm">
+            <Button onClick={() => void run()} disabled={busy !== null || selected.length === 0 || duplicatePrintedSheetNumberMessage(selected) !== null} data-testid="print-set-confirm">
               {busy ? <Spinner data-icon="inline-start" /> : <Printer data-icon="inline-start" />}
               {busy ?? 'Print set'}
             </Button>
