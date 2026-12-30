@@ -121,7 +121,6 @@ export type ImportSweptDisk = SweptDiskPath;
 /** The option an import choice carries when its product came to its class because no class is homed on it (`ObjectClassIfc.takesUnclassed`). */
 export const UNCLASSED_OPTION = "unclassed";
 
-/** What the reader understood of a product's shape. */
 /** A round section swept along one arc of a circle, world mm. */
 export interface ImportRoundArc {
   /** Both ends of the arc: where, and the way the body faces there (a unit vector out of it). */
@@ -138,6 +137,7 @@ export interface ImportRoundArcEnd {
   readonly out: ImportPoint;
 }
 
+/** What the reader understood of a product's shape. */
 export interface ImportGeometry {
   readonly extrusions: readonly ImportExtrusion[];
   /** Circular-section 3D swept paths (IfcSweptDiskSolid / IfcSweptDiskSolidPolygonal), in world millimetres. */
