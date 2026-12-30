@@ -99,12 +99,13 @@ export function nonpartTravelObstacles(model: ModelState, queries: readonly Trav
         const sizes = el.kind === "run_segment" ? [el.size] : el.ports.map(p => p.size);
         for (const size of sizes) pad = Math.max(pad, sizeWidth(size), sizeHeight(size));
         pad += el.insulation?.thicknessMm ?? 0;
-        // A point transition with coincident ports and no library body has
-        // no loft rings. Its centre lines still bound the modeled junction
-        // when padded by the largest port dimension and insulation above.
+        // A fitting with coincident ports and no library body, as an import
+        // lands an elbow or a transition, has no loft rings. Its centre lines
+        // still bound the modeled junction when padded by the largest port
+        // dimension and insulation above. One with no port has no known size.
         // Never infer contact from that envelope or ignore a nearby one.
-        if (!cls && el.kind === "run_fitting" && el.fittingType === "transition" && !el.family &&
-            el.ports.length === 2 && solid.pieces.length === 0 && !solid.mesh && solid.centerline?.length === 2) {
+        if (!cls && el.kind === "run_fitting" && !el.family && el.ports.length > 0 &&
+            solid.pieces.length === 0 && !solid.mesh && solid.centerline?.length === el.ports.length) {
           for (const ends of solid.centerline) for (const point of ends) grow(point.x, point.y, point.z);
         }
         // Drawing sections only carry the tubes. The live fitting can also
