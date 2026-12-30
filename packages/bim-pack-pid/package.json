@@ -1,0 +1,10 @@
+{
+  "name": "bim-pack-pid",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "An opt-in add-on for MutinyBIM: live piping and instrument diagrams (P&IDs) whose tags, sizes and normal positions are read from the model.",
+  "exports": { ".": "./src/index.ts" },
+  "peerDependencies": { "@permitzip/bim-kernel": "*", "@permitzip/bim-pack": "*", "zod": "^4.0.0" }
+}

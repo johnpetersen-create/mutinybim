@@ -5,6 +5,7 @@ import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { evaluateClashes, runClashCheck } from "./kit-checks";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { routeLinkLimits } from "./route-link-coverage";
 import { onCompleteWorking, ScriptBuildError, sliceOf, withWorkingEdits } from "./working";
 
 /**
@@ -150,7 +151,7 @@ interface Read {
   readonly lengthMm: number;
   readonly bends: number;
   readonly answers: ReadonlyMap<RouteSubject, RouteCheckAnswer | null>;
-  readonly unreadLinks: readonly string[];
+  readonly linkedLimits: readonly string[];
 }
 
 /** The model's own checks, less those that draw whole views and sheets: how a trial would look on paper isn't how it runs. */
@@ -196,12 +197,10 @@ function readDrawn(ctx: ScriptContext, helper: string, before: ModelState, spec:
     if (!said || !["meets", "fails", "unknown"].includes(said.outcome) || typeof said.detail !== "string" || !said.detail.trim()) throw new ScriptBuildError(`${helper}: checks.${subject} gives back { outcome: "meets" | "fails" | "unknown", detail: "in words" }.`);
     answers.set(subject, said);
   }
-  const slice = sliceOf(ctx);
   const missing = ctx.model.linkedModels().filter((l) => l.source !== "host" || !l.elementCount).map((l) => l.name);
-  const unreadLinks = [...new Set([...missing, ...(slice?.linkedUnread ?? [])])];
-  if (slice?.linkedIncomplete && !unreadLinks.length) unreadLinks.push("incomplete linked geometry");
+  const linkedLimits = routeLinkLimits(ctx, missing);
   if (onCompleteWorking(ctx, helper, (model) => model) !== drawn.model) throw new ScriptBuildError(`${helper}: checks may only read the drawn proposal.`);
-  return { shape: drawn.shape, own: new Set(drawn.pieces), near, lengthMm: drawn.lengthMm, bends: drawn.bends, answers, unreadLinks };
+  return { shape: drawn.shape, own: new Set(drawn.pieces), near, lengthMm: drawn.lengthMm, bends: drawn.bends, answers, linkedLimits };
 }
 
 /** Roll back every trial except the exact draw rechecked by useProposal.
@@ -232,7 +231,7 @@ function reviewOne(ctx: ScriptContext, helper: string, spec: RouteReviewSpec, pr
 }
 
 function resultOf(ctx: ScriptContext, before: ModelState, spec: RouteReviewSpec, proposal: RouteProposal, read: Read): Omit<RouteProposalResult, "rank"> {
-  const { own, near, answers, unreadLinks } = read;
+  const { own, near, answers, linkedLimits } = read;
   const nearby = near.filter((f) => !f.elementIds.some((id) => own.has(id)));
   const named = [...new Set(nearby.flatMap((f) => f.elementIds))].filter((id) => before.elements[id]);
   // Compare against the snapshot from before this draw, in the same pack and link scope.
@@ -250,9 +249,9 @@ function resultOf(ctx: ScriptContext, before: ModelState, spec: RouteReviewSpec,
     if (broken.length) return { subject, outcome: "fails", detail: broken.map((f) => f.message).join(" ") };
     return said ? { subject, outcome: said.outcome, detail: said.detail.trim() } : { subject, outcome: "not_checked", detail: `${SUBJECTS[subject]}: no check was given.` };
   });
-  if (unreadLinks.length) {
+  if (linkedLimits.length) {
     const index = subjects.findIndex((s) => s.subject === "linked_models");
-    const missing: RouteSubjectResult = { subject: "linked_models", outcome: "unknown", detail: `Not read, so something in them could be in the way: ${unreadLinks.join(", ")}.` };
+    const missing: RouteSubjectResult = { subject: "linked_models", outcome: "unknown", detail: linkedLimits.join(" ") };
     if (index < 0) subjects.push(missing);
     else if (subjects[index]?.outcome !== "fails") subjects[index] = missing;
   }

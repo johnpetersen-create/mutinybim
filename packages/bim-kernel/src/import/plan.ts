@@ -40,7 +40,7 @@ import { objectCheckProbes, openingFieldProbes, wallFieldProbes } from "./field-
 import { namesCatalogueSection } from "../elements/member-catalogue";
 import { ImportLayerPlanner } from "./material-layers";
 import { pipeMaterialGroupId, pipeMaterialSelection, pipeMaterialToken, pipeMaterialWording, pipeMaterialWordKey } from "./pipe-material-choice";
-import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPipeMaterialProduct, ImportPipeSizeGroup, ImportPipeSlopeReviewRow, ImportPoint, ImportPort, ImportProduct, ImportSource } from "./types";
+import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPipeMaterialProduct, ImportPipeSizeGroup, ImportPipeSlopeReviewRow, ImportPoint, ImportPort, ImportProduct, ImportSource, ImportWholeRef } from "./types";
 import { storedField } from "../stored-record";
 
 /**
@@ -138,6 +138,37 @@ function entityWords(entity: string): string {
   const words = entity.replace(/^Ifc/i, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
   const text = words.charAt(0).toUpperCase() + words.slice(1);
   return text.endsWith("s") ? text : `${text}s`;
+}
+
+/** "IfcCovering" → "covering", "IfcWall" → "wall". */
+function entitySingular(entity: string): string {
+  return entity.replace(/^Ifc/i, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+}
+
+/** Plain-English label for an unambiguous whole: `covering “afdekker”`, or `a covering` when unnamed. */
+function wholePhrase(whole: ImportWholeRef): string {
+  const noun = entitySingular(whole.entity);
+  const clean = whole.name?.replace(/[\r\n\t]+/g, " ").trim();
+  if (!clean) return `${/^[aeiou]/i.test(noun) ? "an" : "a"} ${noun}`;
+  const shown = clean.length > GROUP_NAME_MAX ? `${clean.slice(0, GROUP_NAME_MAX - 1).trimEnd()}…` : clean;
+  return `${noun} “${shown}”`;
+}
+
+/**
+ * Qualify a linked reason for a product aggregated under a known whole:
+ * - when an ancestor whole already has its own shape and stayed linked, say so instead of "no class takes it";
+ * - when an `IfcBuildingElementPart` stays linked under a shapeless whole, name the whole it belongs to.
+ */
+function partLinkedReason(product: ImportProduct, reason: string): string {
+  const whole = product.partOf;
+  if (!whole) return reason;
+  if (whole.drawnByWhole) {
+    return `it is part of ${wholePhrase(whole.drawnByWhole)}, which already has a shape of its own and stays on the linked model`;
+  }
+  if (product.entity === "IfcBuildingElementPart") {
+    return `it is part of ${wholePhrase(whole)}; ${reason}`;
+  }
+  return reason;
 }
 
 function list(items: readonly string[]): string {
@@ -602,10 +633,11 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
       continue;
     }
     const leave = () => {
-      stay(answer.cls?.id ?? product.entity, answer.cls?.id ?? null, answer.cls?.label ?? entityWords(product.entity), answer.reason);
-      linkedEvidence(product, answer.reason);
+      const reason = partLinkedReason(product, answer.reason);
+      stay(answer.cls?.id ?? product.entity, answer.cls?.id ?? null, answer.cls?.label ?? entityWords(product.entity), reason);
+      linkedEvidence(product, reason);
     };
-    if (partIds.has(product.sourceId)) unhomed.push({ product, leave });
+    if (partIds.has(product.sourceId) || product.partOf?.drawnByWhole) unhomed.push({ product, leave });
     else leave();
   }
   // Only the native fitting rule stages run extensions. Retain the original products for all other rules.
@@ -698,8 +730,9 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
     const blocked = choice.rule.id === "kernel.part" && opts.blockedPartDisciplines?.get(cls.discipline);
     if (blocked) {
       const left = exactSlabs.staying(product, choice, blocked);
-      stay(left.cls.id, left.cls.id, left.cls.label, left.reason);
-      linkedEvidence(product, left.reason);
+      const reason = partLinkedReason(product, left.reason);
+      stay(left.cls.id, left.cls.id, left.cls.label, reason);
+      linkedEvidence(product, reason);
       continue;
     }
     let selectedGroup: SizeGroup | undefined;
@@ -812,6 +845,9 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
               const own = fbRes.records[fbRes.records.length - 1];
               if (own && "classId" in own && typeof own.classId === "string" && registry.getClass(own.classId)) {
                 convertedClass = own.classId;
+              } else if (own) {
+                const recognised = elementClass({}, own);
+                if (recognised && registry.getClass(recognised)) convertedClass = recognised;
               }
               result = fbRes;
               break;
@@ -836,8 +872,9 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
       const parent = !cls.ifc && cls.parent ? registry.getClass(cls.parent) : undefined;
       // A slab asked for twice is reported as its own class (`staying`), not the generic one asked the second time.
       const reported = left.cls !== cls ? left.cls : parent && !parent.abstract && ctx.saysClass?.(product, parent.id) === false ? parent : cls;
-      stay(reported.id, reported.id, reported.label, left.reason);
-      linkedEvidence(product, left.reason);
+      const reason = partLinkedReason(product, left.reason);
+      stay(reported.id, reported.id, reported.label, reason);
+      linkedEvidence(product, reason);
       continue;
     }
     const named = namedClass(result.records, convertedClass, product, registry, planned);
@@ -925,8 +962,8 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
     count(landed.id, landed.id, landed.label, own?.id);
   }
   for (const { product, leave } of unhomed) {
-    const whole = cameWith.get(product.sourceId);
-    const id = whole === undefined ? undefined : converted.get(whole);
+    const whole = cameWith.get(product.sourceId) ?? product.partOf?.drawnByWhole?.sourceId;
+    const id = whole === undefined || sharedIds.has(whole) ? undefined : converted.get(whole);
     if (!id) {
       leave();
       continue;

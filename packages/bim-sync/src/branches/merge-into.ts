@@ -91,6 +91,16 @@ export interface ComputedBranchMergeInto {
   readonly cutShort: boolean;
 }
 
+/** Full planning output shared with the reviewed merge engine (#1436) so sibling pull requests reuse #1339 planning without re-reading history. */
+export interface ComputedBranchMergeIntoDetails extends ComputedBranchMergeInto {
+  readonly sourceModel: ModelState;
+  readonly targetModel: ModelState;
+  readonly sourceChanges: readonly Changeset[];
+  readonly onSource: readonly ElementId[];
+  readonly baseOf: (id: ElementId) => BimElement | null;
+  readonly baseSettings: ModelSettings;
+}
+
 function touched(changes: readonly Changeset[]): ElementId[] {
   const ids = new Set<ElementId>();
   for (const cs of changes) {
@@ -119,8 +129,8 @@ async function settingsOn(model: ModelState, history: HistoryReader, revision: n
   }
 }
 
-/** Plans merging `source` into `target`: base, both sides' changes since it, and the field-level three-way merge. */
-export async function computeBranchMergeInto(input: ComputeBranchMergeIntoInput): Promise<ComputedBranchMergeInto> {
+/** Plans merging `source` into `target` and returns the loaded models and base lookup for reviewed merge projection (#1436). */
+export async function computeBranchMergeIntoDetails(input: ComputeBranchMergeIntoInput): Promise<ComputedBranchMergeIntoDetails> {
   const [sourceModel, targetModel] = await Promise.all([input.sourceLine.head(), input.targetLine.head()]);
   const sourceHead = sourceModel.revision;
   const targetHead = targetModel.revision;
@@ -142,10 +152,11 @@ export async function computeBranchMergeInto(input: ComputeBranchMergeIntoInput)
   };
   const { received, cutShort } = input.carrying ? await receivedByTarget(sides, input.carrying) : { received: NOTHING_RECEIVED, cutShort: false };
   const { records } = received;
+  const baseOf = (id: ElementId): BimElement | null => (records.has(id) ? records.get(id) : atBase[id]) ?? null;
   const reviewReverts = last !== null && base.kind === "fork";
   // The model's own add-ons say what its catalog records are named by.
   const plan = withUpgradePolicy(input.upgradePolicy ?? thisServerReads, () => withModelStatePacks(targetModel, () => planBranchMergeInto({
-    base: (id) => (records.has(id) ? records.get(id) : atBase[id]) ?? null,
+    base: baseOf,
     settled: received.settled,
     target: (id) => targetModel.elements[id] ?? null,
     source: (id) => sourceModel.elements[id] ?? null,
@@ -168,5 +179,11 @@ export async function computeBranchMergeInto(input: ComputeBranchMergeIntoInput)
     // Conflict words name both branches, never Main (a branch-to-branch merge never touches Main).
     sides: { receiving: `"${input.target.name}"`, incoming: `"${input.source.name}"` },
   })), thisServerReads);
+  return { base, sourceHead, targetHead, plan, cutShort, sourceModel, targetModel, sourceChanges, onSource, baseOf, baseSettings };
+}
+
+/** Plans merging `source` into `target`: base, both sides' changes since it, and the field-level three-way merge. */
+export async function computeBranchMergeInto(input: ComputeBranchMergeIntoInput): Promise<ComputedBranchMergeInto> {
+  const { base, sourceHead, targetHead, plan, cutShort } = await computeBranchMergeIntoDetails(input);
   return { base, sourceHead, targetHead, plan, cutShort };
 }

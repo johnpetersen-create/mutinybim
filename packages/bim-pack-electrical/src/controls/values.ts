@@ -96,3 +96,10 @@ export function readControlEmergencyMode(part: PartInstance, type?: PartTypeElem
   const em = part.values.emergency ?? type?.definition.typeValues.emergency;
   return em === true ? "unswitched" : "none";
 }
+
+/** An always-on emergency luminaire can retain its zone for identification.
+ * It has no switched connection, even when a controller uses that letter. */
+export function switchedLegOf(part: PartInstance, type: PartTypeElement): string {
+  const leg = readSwitchLeg(part);
+  return leg && type.definition.category === "lighting_fixture" && readControlEmergencyMode(part, type) === "unswitched" ? "" : leg;
+}

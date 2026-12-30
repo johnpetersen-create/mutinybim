@@ -161,11 +161,23 @@ you’re in when the floor has room outlines.
   shows the direction of someone outside the map. An up or down arrow
   beside their initials means they’re on another floor.
 
-Press **H** to hide or restore the Walk controls and map.
+Press **H** to hide or restore the Walk controls. The map stays visible and keeps your zoom level.
 
-<img alt="Walk in Showcase with the current room highlighted and the heading arrow on the round map at lower right" src="images/walk-map.png" width="720">
+<img alt="Walk with the control panel hidden and the zoomed map still visible at lower right" src="images/walk-map-hidden-controls.png" width="720">
 
 [See the map below the meeting panel in a narrow window](images/walk-map-narrow.png)
+
+## Looking inside a wall, floor or ceiling
+
+In **Walk**, aim at the surface and hold **3**. A round opening 1.2 m
+across follows your aim. Release **3** to close it. Other people on the
+walk can see the opening. It leaves the saved model unchanged.
+
+To try it, open **See inside** in Showcase and face the framed
+partition shown on G-461. Only modeled objects appear. Check conditions
+on site before cutting.
+
+<img alt="Framing, pipe and conduit visible through the round opening in the Showcase partition" src="images/walk-cutaway.png" width="720">
 
 ## Opening doors in Walk
 
@@ -182,6 +194,22 @@ doors, doors without a defined motion and linked IFC doors stay still.
   <source media="(prefers-color-scheme: dark)" srcset="images/walk-doors-dark.png">
   <img alt="A pair of open doors in Walk with the E shortcut at the bottom of the view" src="images/walk-doors-light.png" width="720">
 </picture>
+
+## Measuring and taking photos in Walk
+
+1. Aim the center dot at a model surface and press **5** or choose **Measure**.
+2. Move or turn to aim at the other surface. Press **5** again or choose **Set end**.
+3. Read **Length** for the straight line between the points, **Horizontal**
+   for the distance in plan, or **Height** for the difference in elevation.
+   For a floor and ceiling, use **Height** even when the points are offset.
+4. Press **4** or choose **Photo** to download a PNG. Press **5** to clear
+   the measurement.
+
+You can take a photo with or without a measurement. The photo includes
+an open cutaway and any completed measurement. It stays on your device.
+Verify critical dimensions on site.
+
+<img alt="A downloaded Walk photo with two marked points and three distances in project units" src="images/walk-photo.png" width="720">
 
 ## Levels
 
@@ -383,6 +411,24 @@ The **Sheets** tab has:
 
 **Print set…** and **Issue set…** are also under **Sheets** in the sidebar.
 
+### Share title block values across sheets
+
+Open **Sheets › Sheet › Project info** after adding a title block that asks
+for project fields. Enter a value such as **Drawing package** once. Each
+sheet using that field shows the same value unless it has its own override.
+Clear the override to use the shared value again.
+
+[Project information in light mode](images/project-fields-light.png) · [Dark mode](images/project-fields-dark.png)
+
+A title block can show different content in the same panel on different
+sheets. The assigned discipline controls the panel. If the discipline is
+empty, the template can use a sheet number prefix such as **A** in **A-101**.
+An assigned discipline with no matching panel keeps the base artwork.
+
+A sheet keeps its saved copy of the layout. To adopt a newer copy of the
+same library item, open the sheet properties, choose **Use library revision**
+with the new number, check the revision table and save.
+
 ## Download a linked IFC
 
 When your host offers the original IFC, open **Linked models**, choose
@@ -471,7 +517,9 @@ These are the keys the tooltips name.
 | `B` | Box select |
 | `S` | Split a run |
 | `F` | Fit everything in view |
-| `5` | Orthographic on or off (3D) |
+| `5` | Orthographic on or off in 3D outside Walk |
+| `4` | Save a photo in Walk |
+| `5` | Mark a measurement point or clear the result in Walk |
 | `E` | Open or close a nearby door in first-person Walk |
 | `]` / `[` | Rise / drop 1 ft while routing |
 | `O` | Offset around, while routing |

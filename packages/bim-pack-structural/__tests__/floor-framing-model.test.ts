@@ -11,7 +11,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_PACK_VALUES_FEATURE, KINDS_ADDON_OWNED_FEATURE, playCopy, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { building, checks, defineScript, routes, runScript, sliceModel, structural, units, type ClashReport, type ScriptContext, type ScriptOutput } from "@permitzip/bim-script";
 import { shaftCommand, withShafts } from "./fixtures/floor-shaft-pack";
-import { STRUCTURAL_MATERIAL, FLOOR_FRAMING_BODY, FLOOR_FRAMING_PLAN_GRAPHICS, FLOOR_KEYS, floorFramingOf, floorMemberId, memberConvex, readFloorSettings, floorFramingSheetSpec, savedFloorPartIds, runFloorMember, SAMPLE_SAWN_VALUES, saveWoodDesignCommand } from "../src";
+import { STRUCTURAL_MATERIAL, FLOOR_FRAMING_BODY, FLOOR_FRAMING_PLAN_GRAPHICS, FLOOR_KEYS, floorFramingOf, floorMemberId, gravityTransferOf, memberConvex, readFloorSettings, floorFramingSheetSpec, savedFloorPartIds, runFloorMember, SAMPLE_SAWN_VALUES, saveWoodDesignCommand } from "../src";
 
 installFirstPartyAddOns();
 
@@ -72,6 +72,8 @@ describe("floor framing from the model", () => {
     expect(errors(m)).toEqual([]);
     const r = read(m);
     expect(r.complete).toBe(true);
+    // Saved before girder-level supports were added, with only posts under G1.
+    expect(r.signature).toBe("c5821797");
     expect(r.openings).toEqual([{ id: "hole1", headerPlies: 2, trimmerPlies: 2 }]);
     // The joists' top is the deck's underside: 120 - 0.75 = 119.25 in. above project zero, 0.75 in. below Level 2.
     expect(r.joistTopMm).toBeCloseTo(119.25 * 25.4, 6);
@@ -644,5 +646,274 @@ describe("floor framing in a guest's copy", () => {
     const guest = playCopy(own).model;
     expect(floorFramingOf(guest.elements, guest.elements.FF2!)?.duplicateOf).toBe("FF1");
     expect(read(guest).members.length).toBe(read(own).members.length);
+  });
+});
+
+describe("wood girders bearing on stem walls, dropped beams and stepped pockets", () => {
+  // Crawlspace: foundation level L0 at -48 in., floor level L1 at 0 in., 3/4 in. subfloor (joistTop = -0.75 in.),
+  // 2x10 joists (underside = -10 in., 38 in. above L0), dropped 3-2x10 girder (underside = -19.25 in., 28.75 in. above L0).
+  const crawlspace = async (setup: (ctx: ScriptContext) => void, supports: readonly string[], posts: readonly ReturnType<typeof ft>[] = [], extra: Record<string, unknown> = {}, after?: (ctx: ScriptContext) => void) => (await run(empty(), (ctx) => {
+    building.level(ctx, { id: "L0", name: "Foundation", elevation: ft(-4) });
+    building.level(ctx, { id: "L1", name: "First Floor", elevation: ft(0) });
+    building.wall(ctx, { id: "wW", level: "L0", from: { x: inch(4), y: ft(0) }, to: { x: inch(4), y: ft(12) }, thickness: inch(8), height: inch(38) });
+    building.wall(ctx, { id: "wE", level: "L0", from: { x: inch(188), y: ft(0) }, to: { x: inch(188), y: ft(12) }, thickness: inch(8), height: inch(38) });
+    building.footing(ctx, { level: "L0", at: { x: inch(4), y: ft(6) }, width: inch(16), depth: ft(13), thickness: inch(10), baseOffset: inch(-10), mark: "FW" });
+    building.footing(ctx, { level: "L0", at: { x: inch(188), y: ft(6) }, width: inch(16), depth: ft(13), thickness: inch(10), baseOffset: inch(-10), mark: "FE" });
+    building.floor(ctx, { id: "FL1", level: "L1", points: [{ x: ft(0), y: ft(0) }, { x: ft(16), y: ft(0) }, { x: ft(16), y: ft(12) }, { x: ft(0), y: ft(12) }], thickness: inch(0.75) });
+    setup(ctx);
+    structural.frameFloor(ctx, {
+      id: "FF1", floor: "FL1", joistSize: "2x10", spacing: inch(16), direction: 0, supports: ["wW-1", "wE-1", ...supports],
+      girders: [{ id: "G1", through: { x: ft(8), y: ft(6) }, size: "3-2x10", posts, ...(posts.length ? { postSize: "4x4", postBaseBelowJoists: inch(47.25) } : {}) }],
+      ...extra,
+    });
+    after?.(ctx);
+  })).model;
+
+  it("seats a dropped girder on stem walls at its own underside (including <50 mm overlap), suppresses false warnings, designs without stated bearing, carries gravity load to footings, and marks saved framing stale on change", async () => {
+    const m = recordNds(await crawlspace((ctx) => {
+      // South stem wall: 8 in. thick from y = 0..8 in. (203.2 mm seat). North stem wall: only 1 in. (25.4 mm) under the girder end.
+      building.wall(ctx, { id: "stemS", level: "L0", from: { x: ft(1), y: inch(4) }, to: { x: ft(15), y: inch(4) }, thickness: inch(8), height: inch(28.75) });
+      building.wall(ctx, { id: "stemN", level: "L0", from: { x: ft(1), y: inch(147) }, to: { x: ft(15), y: inch(147) }, thickness: inch(8), height: inch(28.75) });
+      building.footing(ctx, { level: "L0", at: { x: ft(8), y: inch(4) }, width: ft(15), depth: inch(16), thickness: inch(10), baseOffset: inch(-10), mark: "FS" });
+      building.footing(ctx, { level: "L0", at: { x: ft(8), y: inch(147) }, width: ft(15), depth: inch(16), thickness: inch(10), baseOffset: inch(-10), mark: "FN" });
+    }, ["stemS-1", "stemN-1"], [], {}, (ctx) => {
+      structural.gravityTransfer(ctx, { id: "GT1", framing: ["FF1"], floorLoads: { dead: { psf: 10, source: "test" }, live: { psf: 40, source: "test" } } });
+    }), "2018");
+    const r = read(m);
+    expect(r.complete).toBe(true);
+    expect(r.findings.filter((f) => f.code === "support-not-bearing" || f.code === "girder-unsupported")).toEqual([]);
+    expect(r.members.find((x) => x.key === "G1-p1-1")).toMatchObject({ bearsOn: ["stemS-1", "stemN-1"], ends: ["seat", "seat"], bearingMm: [203.2, 25.4], postEnds: [false, false] });
+
+    // Bearing length comes directly from the framing: 1 in. on stemN-1 governs without asking for stated_bearing_at.
+    const d = await design(m, "G1-p1-1", { dead_plf: 80, live_plf: 320 });
+    expect(d.missing).toEqual([]);
+    // The bearing centres are 4 in. and 143.5 in. along a 144 in. cut.
+    expect(r.members.find((x) => x.key === "G1-p1-1")).toMatchObject({ lengthMm: 3657.6, spanMm: 3543.3 });
+    expect(d.input.span_ft).toBe(11.625);
+    expect(d.input.bearing_length_in).toBeCloseTo(1, 2);
+    expect(d.input).not.toHaveProperty("stated_bearing_at");
+
+    // Gravity path carries floor -> joists -> G1 -> stemS-1/stemN-1 -> strip footings with zero missing load or residual.
+    const gt = gravityTransferOf(m.elements, m.elements.GT1!, "imperial")!;
+    expect(gt.complete).toBe(true);
+    expect(gt.result.missing).toEqual([]);
+    expect(gt.result.spans.find((x) => x.role === "girder")?.spanMm).toBeCloseTo(3543.3, 3);
+    const girderEdges = gt.edges.filter((e) => /G1-p\d+-1$/.test(e.from));
+    expect(girderEdges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ to: "stemS-1", via: "bearing" }),
+      expect.objectContaining({ to: "stemN-1", via: "bearing" }),
+    ]));
+    for (const c of ["dead", "floor_live"] as const) expect(Math.abs(gt.result.equilibrium.residual[c])).toBeLessThan(0.01);
+    const totalApplied = gt.result.equilibrium.applied.dead + gt.result.equilibrium.applied.floor_live;
+    expect(gt.result.foundations.reduce((s, f) => s + f.load.dead + f.load.floor_live, 0)).toBeCloseTo(totalApplied, 2);
+
+    // Saving the framing and then lowering stemS-1 marks the saved framing stale.
+    const saved = (await run(m, (ctx) => { structural.saveFloorFraming(ctx, "FF1"); })).model;
+    expect(read(saved).stale).toBe(false);
+    const lowered = (await run(saved, (ctx) => {
+      ctx.edit({ type: "delete_elements", ids: ["stemS-1"], policy: "disconnect" } as Command);
+      building.wall(ctx, { id: "stemS", level: "L0", from: { x: ft(1), y: inch(4) }, to: { x: ft(15), y: inch(4) }, thickness: inch(8), height: inch(26) });
+    })).model;
+    expect(read(lowered).stale).toBe(true);
+    expect(read(lowered).complete).toBe(false);
+    expect(read(lowered).findings.some((f) => f.code === "girder-unsupported")).toBe(true);
+  });
+
+  const withNamedBeam = (id: string, listed: boolean) => crawlspace((ctx) => {
+    building.beam(ctx, { id, level: "L0", from: { x: ft(1), y: inch(1.75) }, to: { x: ft(15), y: inch(1.75) }, width: inch(3.5), depth: inch(11.25), startOffset: inch(28.75), endOffset: inch(28.75) });
+  }, listed ? [id] : [], listed ? [ft(6), ft(12)] : [ft(0), ft(6), ft(12)], {}, (ctx) => {
+    structural.gravityTransfer(ctx, { id: "GT1", framing: ["FF1"], floorLoads: { dead: { psf: 10, source: "test" }, live: { psf: 40, source: "test" } } });
+  });
+
+  it.each(["G1", "G1-p1-1"])("refuses a listed beam named %s before it can intercept girder reactions", async (id) => {
+    const m = await withNamedBeam(id, true);
+    const r = read(m);
+    expect(r.complete).toBe(false);
+    expect(r.findings).toContainEqual(expect.objectContaining({ severity: "error", message: expect.stringContaining(id) }));
+    expect(r.members).toEqual([]);
+    const gt = gravityTransferOf(m.elements, m.elements.GT1!, "imperial")!;
+    expect(gt.complete).toBe(false);
+    expect(gt.edges.some((e) => e.to === id)).toBe(false);
+  });
+
+  it("keeps joist reactions on the local girder when an unlisted beam is named G1", async () => {
+    const m = await withNamedBeam("G1", false);
+    const r = read(m);
+    expect(r.complete).toBe(true);
+    const gt = gravityTransferOf(m.elements, m.elements.GT1!, "imperial")!;
+    expect(gt.edges.some((e) => e.to === "G1")).toBe(false);
+    expect(gt.edges.some((e) => e.from.includes("J1:") && e.to?.includes("G1-p"))).toBe(true);
+    for (const span of gt.result.spans.filter((x) => x.role === "girder")) {
+      expect(span.spanMm).toBeCloseTo(r.members.find((x) => x.id === span.id)!.spanMm!, 4);
+    }
+  });
+
+  it("distinguishes a dropped carrying beam named post at girder underside from a framing post", async () => {
+    const m = await crawlspace((ctx) => {
+      building.beam(ctx, { id: "post", level: "L0", from: { x: ft(1), y: inch(1.75) }, to: { x: ft(15), y: inch(1.75) }, width: inch(3.5), depth: inch(11.25), startOffset: inch(28.75), endOffset: inch(28.75) });
+    }, ["post"], [ft(6), ft(12)], {}, (ctx) => {
+      structural.gravityTransfer(ctx, { id: "GT1", framing: ["FF1"], floorLoads: { dead: { psf: 10, source: "test" }, live: { psf: 40, source: "test" } } });
+    });
+    const r = read(m);
+    expect(r.complete).toBe(true);
+    expect(r.findings.filter((f) => f.code === "support-not-bearing" || f.code === "girder-unsupported")).toEqual([]);
+    expect(r.members.find((x) => x.key === "G1-p1-1")).toMatchObject({ bearsOn: ["post", "post"], ends: ["seat", "seat"], bearingMm: [88.9, 44.4], postEnds: [false, true] });
+    const gt = gravityTransferOf(m.elements, m.elements.GT1!, "imperial")!;
+    expect(gt.edges.filter((e) => /G1-p\d+-1$/.test(e.from))).toEqual(expect.arrayContaining([
+      expect.objectContaining({ to: "post", via: "bearing", toKind: "handoff" }),
+      expect.objectContaining({ to: expect.stringContaining("G1-post-1"), via: "post" }),
+    ]));
+  });
+
+  const IN = 25.4;
+  const withProfile = async (profile: readonly { atMm: number; baseMm: number; topMm: number }[], girderXFt = 8) => {
+    const m = await crawlspace((ctx) => {
+      building.wall(ctx, { id: "stemS", level: "L0", from: { x: ft(0), y: inch(4) }, to: { x: ft(16), y: inch(4) }, thickness: inch(8), height: inch(38) });
+      building.wall(ctx, { id: "stemN", level: "L0", from: { x: ft(1), y: inch(140) }, to: { x: ft(15), y: inch(140) }, thickness: inch(8), height: inch(28.75) });
+    }, ["stemS-1", "stemN-1"], [], { girders: [{ id: "G1", through: { x: ft(girderXFt), y: ft(6) }, size: "3-2x10", posts: [], postBaseBelowJoists: inch(47.25) }] });
+    const stem = m.elements["stemS-1"];
+    if (stem?.kind !== "wall") throw new Error("stemS-1 is not a wall");
+    return { ...m, elements: { ...m.elements, "stemS-1": { ...stem, bodyProfile: profile } } };
+  };
+
+  it.each([1, 4.5])("checks a %s in. flat step on a wall parallel to the joists against all three plies", async (width) => {
+    const point = (x: number, h: number) => ({ atMm: x * IN, baseMm: 0, topMm: h * IN });
+    const left = 96 - width / 2, right = 96 + width / 2;
+    const r = read(await withProfile([
+      point(0, 38), point(left, 38), point(left, 28.75),
+      point(right, 28.75), point(right, 38), point(192, 38),
+    ]));
+    expect(r.complete).toBe(width === 4.5);
+    expect(r.findings.some((f) => f.code === "girder-unsupported")).toBe(width < 4.5);
+    expect(r.members.filter((m) => m.role === "girder").map((m) => m.ends?.[0])).toEqual(Array(3).fill(width === 4.5 ? "seat" : "none"));
+  });
+
+  it("rejects an unbroken slope sampled every inch as it crosses the girder underside", async () => {
+    // Each segment rises only 1 mm, but the entire ramp rises 192 mm.
+    const ramp = Array.from({ length: 193 }, (_, i) => ({ atMm: i * IN, baseMm: 0, topMm: 28.75 * IN + i - 96 }));
+    const r = read(await withProfile(ramp));
+    expect(r.findings.map((f) => f.code)).toEqual(expect.arrayContaining(["girder-unsupported", "support-not-bearing"]));
+  });
+
+  it("does not cut a joist over a short flat step in a wall running parallel to it", async () => {
+    const m = await crawlspace((ctx) => {
+      building.wall(ctx, { id: "parallel", level: "L0", from: { x: ft(0), y: inch(32) }, to: { x: ft(16), y: inch(32) }, thickness: inch(8), height: inch(38) });
+    }, ["parallel-1"], [], { girders: [], blockingAtSupports: true });
+    const wall = m.elements["parallel-1"];
+    if (wall?.kind !== "wall") throw new Error("Missing parallel wall");
+    const steps = [[0, 28], [90, 28], [90, 38], [102, 38], [102, 28], [192, 28]] as const;
+    const bodyProfile = steps.map(([x, h]) => ({ atMm: x * IN, baseMm: 0, topMm: h * IN }));
+    const r = read({ ...m, elements: { ...m.elements, [wall.id]: { ...wall, bodyProfile } } });
+    expect(r.members.filter((m) => m.key.startsWith("J2:")).map((m) => m.key)).toEqual(["J2:wW-1>wE-1"]);
+    expect(r.members.some((m) => m.key.startsWith("Bparallel-1"))).toBe(false);
+  });
+
+  it("reads flat stepped wall pockets at the girder underside and refuses misses, sloped ramps, and wrong pocket elevations", async () => {
+    const flatPocket = [
+      { atMm: 0, baseMm: 0, topMm: 38 * IN },
+      { atMm: 92 * IN, baseMm: 0, topMm: 38 * IN },
+      { atMm: 92 * IN, baseMm: 0, topMm: 28.75 * IN },
+      { atMm: 100 * IN, baseMm: 0, topMm: 28.75 * IN },
+      { atMm: 100 * IN, baseMm: 0, topMm: 38 * IN },
+      { atMm: 192 * IN, baseMm: 0, topMm: 38 * IN },
+    ];
+    const ok = read(await withProfile(flatPocket));
+    expect(ok.complete).toBe(true);
+    expect(ok.findings.filter((f) => f.code === "support-not-bearing" || f.code === "girder-unsupported")).toEqual([]);
+    expect(ok.members.find((x) => x.key === "G1-p1-1")).toMatchObject({ bearsOn: ["stemS-1", "stemN-1"], ends: ["seat", "seat"], bearingMm: [203.2, 203.2], postEnds: [false, false] });
+
+    // Girder shifted off the pocket onto the 38 in. stretch.
+    const missed = read(await withProfile(flatPocket, 10));
+    expect(missed.complete).toBe(false);
+    expect(missed.findings.some((f) => f.code === "girder-unsupported")).toBe(true);
+
+    // Sloped ramp passing through 28.75 in. (no flat pocket shelf).
+    const sloped = read(await withProfile([
+      { atMm: 0, baseMm: 0, topMm: 38 * IN },
+      { atMm: 90 * IN, baseMm: 0, topMm: 24 * IN },
+      { atMm: 192 * IN, baseMm: 0, topMm: 38 * IN },
+    ]));
+    expect(sloped.complete).toBe(false);
+    expect(sloped.findings.some((f) => f.code === "support-not-bearing")).toBe(true);
+    expect(sloped.findings.some((f) => f.code === "girder-unsupported")).toBe(true);
+
+    // Flat pocket cut 2.75 in. too low: the 38 in. stretches still bear at joist underside, while the girder end has no seat.
+    const lowPocket = read(await withProfile([
+      { atMm: 0, baseMm: 0, topMm: 38 * IN },
+      { atMm: 92 * IN, baseMm: 0, topMm: 38 * IN },
+      { atMm: 92 * IN, baseMm: 0, topMm: 26 * IN },
+      { atMm: 100 * IN, baseMm: 0, topMm: 26 * IN },
+      { atMm: 100 * IN, baseMm: 0, topMm: 38 * IN },
+      { atMm: 192 * IN, baseMm: 0, topMm: 38 * IN },
+    ]));
+    expect(lowPocket.complete).toBe(false);
+    expect(lowPocket.findings.some((f) => f.code === "support-not-bearing")).toBe(false);
+    expect(lowPocket.findings.some((f) => f.code === "girder-unsupported")).toBe(true);
+  });
+
+  it("refuses a dropped stem wall at the wrong elevation or stopping short of the girder end", async () => {
+    const wrongHeight = read(await crawlspace((ctx) => {
+      building.wall(ctx, { id: "stemS", level: "L0", from: { x: ft(1), y: inch(4) }, to: { x: ft(15), y: inch(4) }, thickness: inch(8), height: inch(32) });
+      building.wall(ctx, { id: "stemN", level: "L0", from: { x: ft(1), y: inch(140) }, to: { x: ft(15), y: inch(140) }, thickness: inch(8), height: inch(28.75) });
+    }, ["stemS-1", "stemN-1"]));
+    expect(wrongHeight.complete).toBe(false);
+    expect(wrongHeight.findings.some((f) => f.code === "support-not-bearing" && /stemS-1/.test(f.message))).toBe(true);
+    expect(wrongHeight.findings.find((f) => f.code === "girder-unsupported")?.message).toMatch(/start has no post or support/);
+
+    // Right elevation (28.75 in.), but wall face stops 10 mm short of y = 0: emits both girder-unsupported and support-not-bearing.
+    const gapMm = 10;
+    const shortWall = read(await crawlspace((ctx) => {
+      building.wall(ctx, { id: "stemS", level: "L0", from: { x: ft(1), y: units.mm(-4 * 25.4 - gapMm) }, to: { x: ft(15), y: units.mm(-4 * 25.4 - gapMm) }, thickness: inch(8), height: inch(28.75) });
+      building.wall(ctx, { id: "stemN", level: "L0", from: { x: ft(1), y: inch(140) }, to: { x: ft(15), y: inch(140) }, thickness: inch(8), height: inch(28.75) });
+    }, ["stemS-1", "stemN-1"]));
+    expect(shortWall.complete).toBe(false);
+    expect(shortWall.findings.some((f) => f.code === "support-not-bearing" && /stemS-1/.test(f.message))).toBe(true);
+    expect(shortWall.findings.find((f) => f.code === "girder-unsupported")?.message).toMatch(/start has no post or support/);
+  });
+
+  it("carries joists on flat 38 in. segments of a stepped wall, merges contiguous flat runs, keeps unique blocking keys, and leaves joists over a low step unsupported", async () => {
+    const withWestProfile = async (profile: readonly { atMm: number; baseMm: number; topMm: number }[]) => {
+      const m = await crawlspace(() => {}, [], [], { blockingAtSupports: true, girders: [] });
+      const wW = m.elements["wW-1"];
+      if (wW?.kind !== "wall") throw new Error("wW-1 is not a wall");
+      return { ...m, elements: { ...m.elements, "wW-1": { ...wW, bodyProfile: profile } } };
+    };
+    // A narrow strip under J1's centre line is not a seat. J2 fits its 1.5 in. shelf exactly.
+    const narrow = read(await withWestProfile(([
+      [0, 28.75], [15.98, 28.75], [15.98, 38], [16.02, 38], [16.02, 28.75],
+      [31.25, 28.75], [31.25, 38], [32.75, 38], [32.75, 28.75], [144, 28.75],
+    ] as const).map(([at, top]) => ({ atMm: at * IN, baseMm: 0, topMm: top * IN }))));
+    expect(narrow.members.find((j) => j.key.startsWith("J1:"))).toMatchObject({ ends: ["none", "seat"], bearingMm: [0, expect.any(Number)] });
+    expect(narrow.members.find((j) => j.key.startsWith("J2:"))).toMatchObject({ ends: ["seat", "seat"] });
+
+    // Contiguous 38 in. segments split at y = 32 in. (J2 sits right on the seam) merge cleanly; J4 (64 in.) and J5 (80 in.) cross the 28.75 in. low step.
+    const pocketed = read(await withWestProfile([
+      { atMm: -20 * IN, baseMm: 0, topMm: 38 * IN },
+      { atMm: 32 * IN, baseMm: 0, topMm: 38 * IN },
+      { atMm: 32 * IN, baseMm: 0, topMm: 38 * IN },
+      { atMm: 56 * IN, baseMm: 0, topMm: 38 * IN },
+      { atMm: 56 * IN, baseMm: 0, topMm: 28.75 * IN },
+      { atMm: 88 * IN, baseMm: 0, topMm: 28.75 * IN },
+      { atMm: 88 * IN, baseMm: 0, topMm: 38 * IN },
+      { atMm: 164 * IN, baseMm: 0, topMm: 38 * IN },
+    ]));
+    expect(pocketed.findings.filter((f) => f.code === "support-not-bearing")).toEqual([]);
+    const joists = pocketed.members.filter((m) => m.role === "joist");
+    expect(joists.find((j) => j.key === "J2:wW-1>wE-1")?.ends).toEqual(["seat", "seat"]);
+    expect(joists.find((j) => j.key === "J4:none>wE-1")?.ends).toEqual(["none", "seat"]);
+    expect(joists.find((j) => j.key === "J5:none>wE-1")?.ends).toEqual(["none", "seat"]);
+    expect(pocketed.findings.some((f) => f.code === "missing-support")).toBe(true);
+    const blockingKeys = pocketed.members.filter((m) => m.role === "blocking").map((m) => m.key);
+    expect(blockingKeys.length).toBeGreaterThan(0);
+    expect(new Set(blockingKeys).size).toBe(blockingKeys.length);
+
+    // Interpolation before clamping: segment from (-1000, 100 in.) to (1000, 38 in.) is sloped across [0, 1000] and must not bear.
+    const slopedOffWall = read(await withWestProfile([
+      { atMm: -1000, baseMm: 0, topMm: 100 * IN },
+      { atMm: 1000, baseMm: 0, topMm: 38 * IN },
+      { atMm: 144 * IN, baseMm: 0, topMm: 38 * IN },
+    ]));
+    expect(slopedOffWall.members.find((m) => m.key.startsWith("J1:"))?.ends).toEqual(["none", "seat"]);
+    expect(slopedOffWall.members.find((m) => m.key.startsWith("J3:"))?.ends).toEqual(["seat", "seat"]);
   });
 });

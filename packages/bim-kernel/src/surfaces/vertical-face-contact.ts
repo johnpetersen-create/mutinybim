@@ -1,16 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 import { qty, type Quantity } from "@permitzip/bim-units";
+import { fineLengthText, unitSystemOf } from "../display-units";
 import { clipPolygonToConvex, pointInPolygon, signedPolygonArea } from "../drawing/polygon-clip";
 import { planeOf } from "../drawing/projection";
 import { elementSolid } from "../drawing/solids";
+import { columnLocalAxes, columnSolidBlocks, isColumnHeadCut, roundColumnHeadCut, validateColumnHeadCut } from "../elements/column-prism";
 import { levelCandidates } from "../fields/providers/level-room";
+import { tiltedZ } from "../geometry";
 import { areaRingsProblem } from "../placement/area-holes";
 import { areaConvexPieces, isConvexRing } from "../placement/area-pieces";
 import { inspectPlanRings } from "../placement/plan-rings";
+import { resolvedColumnSpan } from "../placement/top-tie";
 import type { RunPoint } from "../routing/types";
-import type { BimElement, ModelState, Vec2 } from "../types";
+import type { BimElement, Column, ColumnHeadCut, ColumnNotchSide, ModelState, Vec2 } from "../types";
 import { elementLevel, surfaceFaceRow } from "./faces";
 import { slabMaterialProblem } from "./floor-junction-clearance";
+
+export type LowerContactFace = "head" | "notch_seat" | "top";
+
+export interface VerticalFaceContactOptions {
+  /** Which lower face participates in contact. Defaults to "head" (all exposed top faces of `lower`). */
+  readonly lowerFace?: LowerContactFace;
+}
 
 export interface FaceContactWitness {
   readonly point: Vec2;
@@ -24,6 +35,12 @@ export interface VerticalFaceContact {
   readonly uncoveredPoint: Pick<FaceContactWitness, "point" | "elevation"> | null;
   readonly low: FaceContactWitness | null;
   readonly high: FaceContactWitness | null;
+  /** Overlapping plan contact area in mm². */
+  readonly contactAreaMm2: number;
+  /** Participating lower face area in mm². */
+  readonly lowerAreaMm2: number;
+  /** Contact area divided by participating lower face area, clamped to [0, 1]. */
+  readonly coverageRatio: number;
 }
 
 type Polygon = readonly Vec2[];
@@ -81,8 +98,8 @@ function hides(cover: Patch, face: Patch, side: "r0" | "r1", coverFirst: boolean
   return beyond || coverFirst;
 }
 
-/** Use the same prisms as section drawings, including rotated and built-up heads. */
-function caps(model: ModelState, el: BimElement, side: "r0" | "r1"): Patch[] | null {
+/** Use the same prisms as section drawings, including rotated, built-up and notched heads. */
+function caps(model: ModelState, el: BimElement, side: "r0" | "r1", lowerFace?: LowerContactFace): Patch[] | null {
   const level = elementLevel(model.elements, el);
   if (!level) return null;
   // The drawing prisms centre a straight beam on its chord and a vertical
@@ -93,6 +110,18 @@ function caps(model: ModelState, el: BimElement, side: "r0" | "r1"): Patch[] | n
       if (p.lateral !== "center" || (p.rollDeg ?? 0) % 360 !== 0) return null;
       if (el.kind === "column" && (p.start.x !== p.end.x || p.start.y !== p.end.y)) return null;
     } else if (p && (el.kind === "beam" || p.kind !== "point")) return null;
+  }
+  if (side === "r1" && lowerFace === "notch_seat") {
+    if (el.kind !== "column" || !isColumnHeadCut(el.headCut) || el.headCut.kind !== "notch") return null;
+    const span = resolvedColumnSpan(model.elements, el, level.elevationMm);
+    if (!span) return null;
+    const seatBlock = columnSolidBlocks(model.elements, el, level.elevationMm).find((b) => b.role === "notch_seat");
+    if (!seatBlock) return null;
+    const ring = seatBlock.outline.map((q) => ({ x: q.x, y: q.y, z: tiltedZ(seatBlock.z1, seatBlock.tilt1, q) }));
+    const face = plane(ring);
+    if (!face) return null;
+    const polygons = pieces(face.outline);
+    return polygons ? polygons.map((outline) => ({ outline, elevation: face.elevation })) : null;
   }
   const solid = elementSolid(model, el, level.elevationMm, "check");
   if (!solid?.pieces.length || solid.mesh || solid.centerline) return null;
@@ -194,14 +223,23 @@ function interiorGap(head: Polygon, covered: readonly Polygon[]): Vec2 | undefin
  * compare. On each clipped patch the difference is affine, so the extreme
  * values occur at vertices, including intersections with internal ridges.
  */
-export function measureVerticalFaceContact(model: ModelState, lower: BimElement, upper: BimElement): VerticalFaceContact | null {
-  const heads = caps(model, lower, "r1");
+export function measureVerticalFaceContact(
+  model: ModelState,
+  lower: BimElement,
+  upper: BimElement,
+  options?: VerticalFaceContactOptions,
+): VerticalFaceContact | null {
+  const heads = caps(model, lower, "r1", options?.lowerFace);
   const faces = underside(model, upper);
   if (!heads || !faces) return null;
   let low: FaceContactWitness | null = null, high: FaceContactWitness | null = null;
   let uncoveredPoint: VerticalFaceContact["uncoveredPoint"] = null;
   let full = true;
+  let totalLowerArea = 0;
+  let totalContactArea = 0;
   for (const head of heads) {
+    const headArea = area(head.outline);
+    totalLowerArea += headArea;
     const witnesses: FaceContactWitness[] = [];
     const patches: Polygon[] = [];
     let covered = 0;
@@ -217,7 +255,8 @@ export function measureVerticalFaceContact(model: ModelState, lower: BimElement,
         witnesses.push({ point: { x: point.x, y: point.y }, elevation: qty("length", top, "mm"), distance: qty("length", bottom - top, "mm") });
       }
     }
-    let missing = area(head.outline) - covered;
+    totalContactArea += Math.min(headArea, covered);
+    let missing = headArea - covered;
     if (missing < -AREA_EPS) return null;
     // Ignore rounding only along the boundary. A small triangle at a corner
     // can reach far inside the head despite having less area than a thin strip.
@@ -248,5 +287,212 @@ export function measureVerticalFaceContact(model: ModelState, lower: BimElement,
       }
     }
   }
-  return { coverage: !low ? "none" : full ? "full" : "partial", uncoveredPoint, low, high };
+  const coverageRatio = totalLowerArea > AREA_EPS ? Math.min(1, totalContactArea / totalLowerArea) : 0;
+  return {
+    coverage: !low ? "none" : full ? "full" : "partial",
+    uncoveredPoint,
+    low,
+    high,
+    contactAreaMm2: totalContactArea,
+    lowerAreaMm2: totalLowerArea,
+    coverageRatio,
+  };
+}
+
+export interface PlanColumnHeadCutOptions {
+  /** Desired vertical clearance between cut face and target underside, mm. Defaults to 0 (flush bearing). */
+  readonly clearanceMm?: number;
+  /** When provided, plans a rectangular shoulder notch instead of a full-head bevel. */
+  readonly notch?: {
+    readonly side: ColumnNotchSide;
+    readonly widthMm: number;
+    /** Explicit step-down from nominal column top, mm. When omitted, derived from the target underside at the seat centre. */
+    readonly depthMm?: number;
+    /** When true, bevels the notch seat to match a sloped target underside. Defaults to false (level seat). */
+    readonly slopeSeat?: boolean;
+  };
+}
+
+export interface PlannedColumnCorner {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
+export type PlanColumnHeadCutResult =
+  | {
+      readonly ok: true;
+      readonly headCut: ColumnHeadCut;
+      readonly before: VerticalFaceContact | null;
+      readonly after: VerticalFaceContact | null;
+      readonly cornerHeightsMm: readonly PlannedColumnCorner[];
+    }
+  | {
+      readonly ok: false;
+      readonly reason: string;
+    };
+
+/**
+ * Compute an explicit bevel or shoulder-notch cut for a rectangular vertical
+ * column so its participating face matches a named upper underside (minus
+ * optional `clearanceMm`). Pure calculation: never mutates `model`.
+ */
+export function planColumnHeadCutForTarget(
+  model: ModelState,
+  column: Column,
+  target: BimElement,
+  options: PlanColumnHeadCutOptions = {},
+): PlanColumnHeadCutResult {
+  const clearanceMm = options.clearanceMm ?? 0;
+  if (!Number.isFinite(clearanceMm) || clearanceMm < 0) {
+    return { ok: false, reason: "Clearance must be zero or a positive length." };
+  }
+  if (column.sectionOutline && column.sectionOutline.length >= 3) {
+    return { ok: false, reason: `Column ${column.id} uses a custom cross-section outline; head bevels and notches apply to solid rectangular columns.` };
+  }
+  if (column.classId === "struct.column_steel" || column.material === "steel") {
+    return { ok: false, reason: `Column ${column.id} is a steel profile column; head bevels and notches apply to solid rectangular columns.` };
+  }
+  const level = elementLevel(model.elements, column);
+  const span = level ? resolvedColumnSpan(model.elements, column, level.elevationMm) : null;
+  if (!level || !span) {
+    return { ok: false, reason: `Cannot resolve the vertical span of column ${column.id}.` };
+  }
+  const faces = underside(model, target);
+  if (!faces || faces.length === 0) {
+    return { ok: false, reason: `Cannot resolve a planar underside for target ${target.id}.` };
+  }
+
+  // Determine the participating plan polygon: full head for bevel, seat strip for notch.
+  const nominalUncut: Column = { ...column, headCut: undefined };
+  let regionOutline: readonly Vec2[];
+  let seatCenter: Vec2 = column.position;
+  if (options.notch) {
+    const probeDepth = Math.min(10, Math.max(1, span.heightMm / 4));
+    const probeCut: ColumnHeadCut = { kind: "notch", side: options.notch.side, widthMm: options.notch.widthMm, depthMm: probeDepth };
+    const probeErr = validateColumnHeadCut(nominalUncut, span, probeCut, unitSystemOf(model));
+    if (probeErr) return { ok: false, reason: probeErr };
+    const seatBlock = columnSolidBlocks(model.elements, { ...nominalUncut, headCut: probeCut }, level.elevationMm).find((b) => b.role === "notch_seat");
+    if (!seatBlock) return { ok: false, reason: `Cannot construct the requested notch seat on column ${column.id}.` };
+    regionOutline = seatBlock.outline;
+    let cx = 0;
+    let cy = 0;
+    for (const p of regionOutline) {
+      cx += p.x;
+      cy += p.y;
+    }
+    seatCenter = { x: cx / regionOutline.length, y: cy / regionOutline.length };
+  } else {
+    const headBlock = columnSolidBlocks(model.elements, nominalUncut, level.elevationMm)[0];
+    if (!headBlock) return { ok: false, reason: `Column ${column.id} has no valid head outline.` };
+    regionOutline = headBlock.outline;
+  }
+
+  const regionArea = area(regionOutline);
+  const covering: { readonly patch: Patch; readonly common: Polygon }[] = [];
+  let covered = 0;
+  for (const face of faces) {
+    const common = clipPolygonToConvex(regionOutline, face.outline);
+    const a = area(common);
+    if (a <= AREA_EPS) continue;
+    covered += a;
+    covering.push({ patch: face, common });
+  }
+  let missing = regionArea - covered;
+  if (covered > AREA_EPS && missing > AREA_EPS) {
+    const inner = clipPolygonToConvex(regionOutline, regionOutline, ROUNDING_EPS);
+    const innerArea = area(inner);
+    if (innerArea > AREA_EPS) {
+      const innerCovered = faces.reduce((sum, face) => sum + area(clipPolygonToConvex(inner, face.outline)), 0);
+      missing = innerArea - innerCovered;
+    }
+  }
+  if (covering.length === 0 || missing > AREA_EPS) {
+    return {
+      ok: false,
+      reason: covering.length === 0
+        ? `Target ${target.id} underside does not cover the participating face of column ${column.id}.`
+        : `Target ${target.id} underside covers only part of the participating face of column ${column.id}; reposition or size the members before cutting.`,
+    };
+  }
+
+  // Fit one world plane z = a*x + b*y + c from the first covering facet and verify coplanarity across all covering facets.
+  const firstPatch = covering[0];
+  if (!firstPatch) {
+    return { ok: false, reason: `Target ${target.id} underside does not cover the participating face of column ${column.id}.` };
+  }
+  const sampleRing = firstPatch.common.map((p) => {
+    const z = firstPatch.patch.elevation(p);
+    return z === undefined ? null : { u: p.x, v: p.y, near: z };
+  });
+  if (sampleRing.some((p) => p === null)) {
+    return { ok: false, reason: `Target ${target.id} underside elevation is undefined over column ${column.id}.` };
+  }
+  const eq = planeOf(sampleRing as { u: number; v: number; near: number }[]);
+  if (!eq) return { ok: false, reason: `Target ${target.id} underside does not form a valid plane over column ${column.id}.` };
+  for (const { patch, common } of covering) {
+    for (const p of common) {
+      const actual = patch.elevation(p);
+      const predicted = eq.a * p.x + eq.b * p.y + eq.c;
+      if (actual === undefined || Math.abs(actual - predicted) > 1e-2) {
+        return {
+          ok: false,
+          reason: `Target ${target.id} underside changes slope across the participating face of column ${column.id} (e.g. a ridge or step); a single-plane cut cannot match both slopes.`,
+        };
+      }
+    }
+  }
+
+  const { u, v } = columnLocalAxes(column);
+  const riseX = eq.a * u.x + eq.b * u.y;
+  const riseY = eq.a * v.x + eq.b * v.y;
+
+  let headCut: ColumnHeadCut;
+  if (options.notch) {
+    const zAtSeatCenter = eq.a * seatCenter.x + eq.b * seatCenter.y + eq.c - clearanceMm;
+    const depthMm = options.notch.depthMm ?? span.topZMm - zAtSeatCenter;
+    if (!(depthMm > 0)) {
+      const units = unitSystemOf(model);
+      return {
+        ok: false,
+        reason: `Target ${target.id} underside (${fineLengthText(zAtSeatCenter, units)}) is at or above column ${column.id} nominal top (${fineLengthText(span.topZMm, units)}); a downward notch cannot reach it.`,
+      };
+    }
+    const slopeSeat = Boolean(options.notch.slopeSeat);
+    headCut = roundColumnHeadCut({
+      kind: "notch",
+      side: options.notch.side,
+      widthMm: options.notch.widthMm,
+      depthMm,
+      ...(slopeSeat ? { seatRiseX: riseX, seatRiseY: riseY } : {}),
+    });
+  } else {
+    const zAtCenter = eq.a * column.position.x + eq.b * column.position.y + eq.c - clearanceMm;
+    const offsetMm = zAtCenter - span.topZMm;
+    headCut = roundColumnHeadCut({
+      kind: "bevel",
+      ...(Math.abs(offsetMm) > 1e-6 ? { offsetMm } : {}),
+      riseX,
+      riseY,
+    });
+  }
+
+  const problem = validateColumnHeadCut(column, span, headCut, unitSystemOf(model));
+  if (problem) return { ok: false, reason: problem };
+
+  const lowerFace: LowerContactFace = headCut.kind === "notch" ? "notch_seat" : "head";
+  const before = measureVerticalFaceContact(model, column, target, { lowerFace: column.headCut?.kind === "notch" ? "notch_seat" : "head" });
+  const previewColumn: Column = { ...column, headCut };
+  const previewModel: ModelState = {
+    ...model,
+    elements: { ...model.elements, [column.id]: previewColumn },
+  };
+  const after = measureVerticalFaceContact(previewModel, previewColumn, target, { lowerFace });
+  const cutBlocks = columnSolidBlocks(previewModel.elements, previewColumn, level.elevationMm);
+  const activeBlock = cutBlocks.find((b) => b.role === lowerFace) ?? cutBlocks[0];
+  const cornerHeightsMm: PlannedColumnCorner[] = activeBlock
+    ? activeBlock.outline.map((p) => ({ x: p.x, y: p.y, z: tiltedZ(activeBlock.z1, activeBlock.tilt1, p) }))
+    : [];
+
+  return { ok: true, headCut, before, after, cornerHeightsMm };
 }

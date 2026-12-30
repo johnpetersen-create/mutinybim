@@ -3012,6 +3012,27 @@ export default defineScript({
     }
   }, 120_000);
 
+  it("cad-revision-pair-check marks the CAD-only A-101 partition on native Showcase underlays", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["cad-revision-pair-check"] ?? "", { repoRoot: REPO_ROOT, start: "showcase" });
+    expect(result.steps).toBe(0);
+    expect(result.report).toEqual([{ label: "CAD and PDF revision pair", value: expect.objectContaining({
+      sheet: "A-101", revision: result.model.revision, scope: "stored_segments_only", agreed: 2, cadOnlyCount: 1, sheetOnlyCount: 0,
+    }) }]);
+  }, 120_000);
+
+  it("pdf-gantt-anchors reads G-949's programme page by confirmed dates and applies nothing", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["pdf-gantt-anchors"] ?? "", { repoRoot: REPO_ROOT, start: "showcase" });
+    expect(result.steps).toBe(0);
+    expect(result.report).toEqual([{ label: "Programme from a PDF Gantt", value: expect.objectContaining({
+      confirmed: 2, pending: 1, invalid: 0, scope: "person_confirmed_dates_only",
+      rows: [
+        expect.objectContaining({ id: "survey", status: "confirmed", start: "2026-02-02", endExclusive: "2026-02-09" }),
+        expect.objectContaining({ id: "slab-pour", status: "confirmed", start: "2026-02-09", endExclusive: "2026-02-23" }),
+        expect.objectContaining({ id: "equipment-delivery", status: "pending", pending: ["endExclusive"] }),
+      ],
+    }) }]);
+  }, 120_000);
+
   it("budget reconciliation reports pinned line outcomes without applying anything", async () => {
     const result = await run("budget-reconciliation");
     expect(result.steps).toBe(0);

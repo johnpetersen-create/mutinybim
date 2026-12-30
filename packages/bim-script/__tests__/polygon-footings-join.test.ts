@@ -9,7 +9,7 @@
  * `building.joinFootings` does not exist.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DEFAULT_SETTINGS, elementsAabb, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, asElementId, classSolidsOf, commandSchema, executeCommand, measureElement, planCommit, planGraphicsContext, planGraphicsOf, withUpgradePolicy, type BimElement, type Changeset, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, elementsAabb, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, asElementId, classSolidsOf, commandSchema, executeCommand, measureElement, modelAnchor, planCommit, planGraphicsContext, planGraphicsOf, withUpgradePolicy, type BimElement, type Changeset, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { activeClassRegistry } from "@permitzip/bim-kernel/registry";
 import { installedFirstPartyPacks, PackSet, runPackLint, withPackSet } from "@permitzip/bim-pack";
 import { planDuplicateFoundationType, planAssignFoundationType, foundationPlanKey, STRUCTURAL_FIELD_PROVIDER, structuralLoadPath } from "@permitzip/bim-pack-structural";
@@ -75,6 +75,37 @@ const join = async (m: ModelState, spec: Parameters<typeof building.joinFootings
 
 describe("polygon footings and join", () => {
   beforeAll(() => installFirstPartyAddOns());
+
+  it("draws a 150 m strip as one component with full-length dimension anchors and concrete", async () => {
+    const m = await apply(empty(), (ctx) => {
+      const level = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.m(0) });
+      const spec = { level, classId: "struct.footing", at: p(0, 0), thickness: units.m(0.6) };
+      building.footing(ctx, { ...spec, id: "strip", width: units.m(150), depth: units.m(1) });
+      const corner = (x: number, y: number) => ({ x: units.m(x), y: units.m(y) });
+      building.footing(ctx, { ...spec, id: "outlined", at: corner(100, 0), outline: [corner(-0.5, -75), corner(0.5, -75), corner(0.5, 75), corner(-0.5, 75)] });
+    });
+    expect(comp(m, "strip").size).toEqual({ x: 150_000, y: 1000 });
+    expect(modelAnchor(m, { elementId: "strip", anchor: "edge_minx" })?.x).toBe(-75_000);
+    expect(modelAnchor(m, { elementId: "strip", anchor: "edge_maxx" })?.x).toBe(75_000);
+    expect(comp(m, "outlined").size).toEqual({ x: 1000, y: 150_000 });
+    for (const id of ["strip", "outlined"]) {
+      expect(area(m, id)).toBeCloseTo(150);
+      expect(vol(m, id)).toBeCloseTo(90);
+    }
+  });
+
+  it("allows one long plan axis only on classes that opt in", () => {
+    const command = { type: "create_element", kind: "component", category: "footing", classId: "struct.footing", elementId: "strip", levelId: "L1", placement: { kind: "point", position: { x: 0, y: 0 } }, size: { widthMm: 150_000, depthMm: 1000 } };
+    const accepts = (change: object) => commandSchema.safeParse({ ...command, ...change }).success;
+    expect(accepts({ size: { widthMm: 100_000 }, classId: "struct.footing_pad" })).toBe(true);
+    expect(accepts({ classId: "struct.footing_pad" })).toBe(false);
+    expect(accepts({ category: "furniture", classId: undefined })).toBe(false);
+    expect(accepts({ kind: "column" })).toBe(false);
+    expect(accepts({ size: { widthMm: 150_000 } })).toBe(false);
+    expect(accepts({ size: { widthMm: 150_000, depthMm: 100_001 } })).toBe(false);
+    expect(accepts({ size: { widthMm: 1_000_001, depthMm: 1000 } })).toBe(false);
+    expect(accepts({ size: { widthMm: 150_000, depthMm: 1000, heightMm: 100_001 } })).toBe(false);
+  });
 
   describe("a footing drawn from its corners", () => {
     let m: ModelState;

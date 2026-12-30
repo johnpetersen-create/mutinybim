@@ -1,5 +1,6 @@
 import { wallProfileAt, type WallBodyPoint } from "@permitzip/bim-kernel";
 import { loftConvex, p3, type Convex, type P3 } from "./convex";
+import type { WallCorner } from "./recessed-wall";
 
 /** A stretch of a wall's elevation between two stations, straight along its base and its top. */
 interface Stretch {
@@ -90,16 +91,22 @@ function corners(ring: readonly { readonly s: number; readonly z: number }[]) {
  * valley as far as it stays inside the wall.
  */
 export function profiledWallPieces(profile: readonly WallBodyPoint[], length: number, floorMm: number, at: (station: number, side: -1 | 1) => { readonly x: number; readonly y: number }): Convex[] {
-  const stretches = stretchesOf(profile, length);
-  const pieces: Convex[] = [];
-  const add = (ring: readonly { readonly s: number; readonly z: number }[]) => {
-    const outline = corners(ring);
-    if (outline.length < 3) return;
+  return profiledWallOutlines(profile, length).map((outline) => {
     const face = (side: -1 | 1): P3[] => outline.map(({ s, z }) => {
       const q = at(s, side);
       return p3(q.x, q.y, floorMm + z);
     });
-    pieces.push(loftConvex(face(-1), face(1)));
+    return loftConvex(face(-1), face(1));
+  });
+}
+
+/** The same solids as outlines in the wall's elevation, heights above its level. */
+export function profiledWallOutlines(profile: readonly WallBodyPoint[], length: number): (readonly WallCorner[])[] {
+  const stretches = stretchesOf(profile, length);
+  const outlines: (readonly WallCorner[])[] = [];
+  const add = (ring: readonly { readonly s: number; readonly z: number }[]) => {
+    const outline = corners(ring);
+    if (outline.length >= 3) outlines.push(outline);
   };
   for (let first = 0; first < stretches.length;) {
     let last = first;
@@ -134,5 +141,5 @@ export function profiledWallPieces(profile: readonly WallBodyPoint[], length: nu
     ]);
     first = last + 1;
   }
-  return pieces;
+  return outlines;
 }

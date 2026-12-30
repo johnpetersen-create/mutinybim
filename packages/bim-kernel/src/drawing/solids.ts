@@ -2,6 +2,7 @@ import type { DetailLevel, ViewCategory } from "../documents";
 import { gridCurveExtremes, gridCurveOf } from "../datums/grid-curve";
 import { statedBeamDimensions } from "../elements/read";
 import { rectangularBeamPrism, rolledBeamMesh } from "../elements/beam-prism";
+import { columnSolidBlocks } from "../elements/column-prism";
 import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
 import { kindRowOf } from "../kinds/rows";
 import { sampleSweptDiskCenterline, tessellateSweptDisk } from "../math/swept-disk";
@@ -420,19 +421,13 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
         const solid = mesh && solidOfShape(el.id, { form: "mesh", ...mesh, category: "structure", role: BUILDING_ROLE });
         if (solid) return solid;
       }
-      const hx = el.size.x / 2;
-      const hy = el.size.y / 2;
-      const c = el.position;
-      const span = columnVerticalSpan(model.elements, el, floorMm, DEFAULT_WALL_HEIGHT_MM);
-      const rad = el.placement?.kind === "point" && el.placement.rotationDeg ? (el.placement.rotationDeg * Math.PI) / 180 : 0;
-      const cos = Math.cos(rad);
-      const sin = Math.sin(rad);
-      const rot = (dx: number, dy: number): Vec2 => ({ x: c.x + dx * cos - dy * sin, y: c.y + dx * sin + dy * cos });
+      const blocks = columnSolidBlocks(model.elements, el, floorMm, DEFAULT_WALL_HEIGHT_MM);
+      if (blocks.length === 0) return null;
       return {
         owner: el.id,
         category: "structure",
         role: BUILDING_ROLE,
-        pieces: [prism([rot(-hx, -hy), rot(hx, -hy), rot(hx, hy), rot(-hx, hy)], span.baseZMm, span.topZMm)],
+        pieces: blocks.map((b) => prism(b.outline, b.z0, b.z1, b.tilt0, b.tilt1)),
       };
     }
     case "beam": {

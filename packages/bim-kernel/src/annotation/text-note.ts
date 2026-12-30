@@ -1,6 +1,7 @@
 import { lengthLabelText } from "../length-label";
 import type { UnitSystem } from "../display-units";
 import type { DrawingItem } from "../documents";
+import type { GraphicsSymbols } from "../drawing/graphics-profile";
 import type { Primitive } from "../drawing/sheet";
 import type { Vec2 } from "../types";
 import { DEFAULT_NOTE_SIZE_MM, NOTE_LIMITS, paragraphsFromPlain, quantityLabelText, type NoteLeader, type NoteParagraph, type RichTextNote } from "./rich-text";
@@ -85,7 +86,7 @@ export function noteOrigin(resolved: ResolvedNote, toPaper: (p: Vec2) => Vec2): 
 }
 
 /** A note item as it draws on paper; null for other drawing items. */
-export function textBlockFor(item: DrawingItem, toPaper: (p: Vec2) => Vec2, units?: UnitSystem): TextBlock | null {
+export function textBlockFor(item: DrawingItem, toPaper: (p: Vec2) => Vec2, units?: UnitSystem, keepMeasures = false): TextBlock | null {
   const resolved = resolveNote(item, units);
   if (!resolved) return null;
   return {
@@ -93,19 +94,19 @@ export function textBlockFor(item: DrawingItem, toPaper: (p: Vec2) => Vec2, unit
     sourceShape: "text",
     origin: noteOrigin(resolved, toPaper),
     rotation: resolved.note.box.rotation,
-    layout: layoutResolved(resolved),
+    layout: layoutResolved(resolved, keepMeasures),
     ...(resolved.note.mask ? { mask: true } : {}),
   };
 }
 
 /** Lay out a note's content in its box. */
-export function layoutResolved(resolved: Pick<ResolvedNote, "note" | "size">): NoteLayout {
-  return layoutNote(resolved.note.paragraphs, { width: resolved.note.box.width, height: resolved.note.box.height, size: resolved.size, lineSpacing: resolved.note.lineSpacing });
+export function layoutResolved(resolved: Pick<ResolvedNote, "note" | "size">, keepMeasures = false): NoteLayout {
+  return layoutNote(resolved.note.paragraphs, { width: resolved.note.box.width, height: resolved.note.box.height, size: resolved.size, lineSpacing: resolved.note.lineSpacing, keepMeasures });
 }
 
 /** Lay out content the editor is drafting (nothing saved yet). */
-export function layoutDraft(paragraphs: readonly NoteParagraph[], note: Pick<RichTextNote, "box" | "lineSpacing">, size: number): NoteLayout {
-  return layoutNote(paragraphs, { width: note.box.width, height: note.box.height, size, lineSpacing: note.lineSpacing });
+export function layoutDraft(paragraphs: readonly NoteParagraph[], note: Pick<RichTextNote, "box" | "lineSpacing">, size: number, keepMeasures = false): NoteLayout {
+  return layoutNote(paragraphs, { width: note.box.width, height: note.box.height, size, lineSpacing: note.lineSpacing, keepMeasures });
 }
 
 function rotate(p: Vec2, deg: number): Vec2 {
@@ -170,8 +171,23 @@ export function noteLeadersAfterMove(
   });
 }
 
+/** Where the note's words are, in its own axes: the box around its non-empty lines (the whole box when it has none). */
+export function textExtent(block: TextBlock): { readonly left: number; readonly right: number; readonly top: number; readonly bottom: number } {
+  const lines = block.layout.lines.filter((l) => l.pieces.some((p) => p.text.trim().length > 0));
+  if (lines.length === 0) return { left: 0, right: block.layout.width, top: 0, bottom: block.layout.height };
+  return {
+    left: Math.min(...lines.map((l) => l.left)),
+    right: Math.max(...lines.map((l) => l.right)),
+    top: Math.min(...lines.map((l) => l.top)),
+    bottom: Math.max(...lines.map((l) => l.top + l.height)),
+  };
+}
+
+/** How far past the words a leader starts when it leaves from them rather than the box. */
+const WORDS_GAP_MM = 1;
+
 /** Where a leader leaves the box: the line midpoint nearest `toward` when `toward` sits alongside the box, else the first line, on the side nearer `toward`. */
-export function leaderStart(block: TextBlock, toward: Vec2): Vec2 {
+export function leaderStart(block: TextBlock, toward: Vec2, atWords = false): Vec2 {
   const lines = block.layout.lines;
   const firstMid = lines[0] ? lines[0].top + lines[0].height / 2 : block.layout.height / 2;
   const local = paperToBox(block, toward);
@@ -187,7 +203,10 @@ export function leaderStart(block: TextBlock, toward: Vec2): Vec2 {
       }
     }
   }
-  return boxToPaper(block, { x: local.x < block.layout.width / 2 ? 0 : block.layout.width, y });
+  if (!atWords) return boxToPaper(block, { x: local.x < block.layout.width / 2 ? 0 : block.layout.width, y });
+  // A box can be much wider than its words, and a landing that starts out in the blank reads as belonging to nothing.
+  const words = textExtent(block);
+  return boxToPaper(block, { x: local.x < (words.left + words.right) / 2 ? words.left - WORDS_GAP_MM : words.right + WORDS_GAP_MM, y });
 }
 
 /** Leader from the nearer side of the box (middle of its first line) to `to` on paper, with an open arrowhead. */
@@ -268,8 +287,10 @@ export function noteDrawing(
   fits?: (corners: readonly Vec2[], block: TextBlock) => boolean,
   units?: UnitSystem,
   routed?: ReadonlyMap<number, readonly Vec2[]>,
+  symbols?: GraphicsSymbols,
+  keepMeasures = false,
 ): { block: TextBlock; leader: Array<[Vec2, Vec2]>; primitives: Primitive[] } | null {
-  const block = textBlockFor(item, toPaper, units);
+  const block = textBlockFor(item, toPaper, units, keepMeasures);
   if (!block) return null;
   if (fits && !fits(textBlockCorners(block), block)) return null;
   const all = [...(item.note?.leader ? [item.note.leader] : []), ...(item.note?.leaders ?? [])];
@@ -279,7 +300,7 @@ export function noteDrawing(
     // A leader routed when drawn (`leader-routing.ts`) prints along the path it was given, paper mm.
     const path = routed?.get(i);
     if (path && path.length >= 2) {
-      for (const pr of routedLeaderPrimitives(path, l.arrow)) {
+      for (const pr of routedLeaderPrimitives(path, l.arrow, symbols)) {
         primitives.push({ ...pr, noteId: item.id });
         if (pr.kind === "line") leader.push([pr.a, pr.b]);
       }
@@ -287,21 +308,22 @@ export function noteDrawing(
     }
     const to = toPaper(l.to);
     const elbow = l.elbow ? toPaper(l.elbow) : undefined;
-    const start = leaderStart(block, elbow ?? to);
+    // Only the structural graphics profile (`symbols`) moves a landing in to the words.
+    const start = leaderStart(block, elbow ?? to, symbols !== undefined && elbow !== undefined);
     leader.push(...(elbow || l.arrow ? leaderPrims(start, to, elbow, l.arrow) : leaderSegments(block, to)));
-    const rawPrims = elbow || l.arrow ? leaderPrimitives(start, to, elbow, l.arrow) : leaderSegments(block, to).map(([a, b]): Primitive => ({ kind: "line", a, b, pen: "thin" }));
+    const rawPrims = elbow || l.arrow ? leaderPrimitives(start, to, elbow, l.arrow, symbols) : leaderSegments(block, to).map(([a, b]): Primitive => ({ kind: "line", a, b, pen: "thin" }));
     for (const pr of rawPrims) primitives.push({ ...pr, noteId: item.id });
   }
   return { block, leader, primitives };
 }
 
 /** A leader drawn along `path` (paper mm, note to tip), with the leader's own terminator on its last leg. */
-export function routedLeaderPrimitives(path: readonly Vec2[], arrow: NoteLeader["arrow"]): Primitive[] {
+export function routedLeaderPrimitives(path: readonly Vec2[], arrow: NoteLeader["arrow"], symbols?: GraphicsSymbols): Primitive[] {
   const out: Primitive[] = [];
   for (let i = 1; i < path.length - 1; i++) out.push({ kind: "line", a: path[i - 1] as Vec2, b: path[i] as Vec2, pen: "thin" });
   const from = path[path.length - 2] as Vec2;
   const to = path[path.length - 1] as Vec2;
-  out.push(...leaderPrimitives(from, to, undefined, arrow));
+  out.push(...leaderPrimitives(from, to, undefined, arrow, symbols));
   return out;
 }
 

@@ -73,6 +73,12 @@ it("prints the unidentified objects dark on both plans, and the roof plate dark 
   expect(dark("view-g921-ifc-mesh-plumbing")).toEqual([true, true, true, false]);
 });
 
+it("marks the roof plate alone on the plan that marks only structural parts", () => {
+  const marks = (viewId: string) => buildViewScene(model, viewId, []).scene.primitives.flatMap((p) => (p.kind === "text" && /^(PL|BL|RP)-/.test(p.text) ? [p.text] : [])).sort();
+  expect(marks("view-g921-ifc-mesh-plan")).toEqual(["BL-1", "PL-1", "PL-2", "RP-1"]);
+  expect(marks("view-g921-ifc-mesh-plumbing")).toEqual(["RP-1"]);
+});
+
 it("puts G-921 in the sheet list with the table of the meshes on it", () => {
   expect(model.elements[IFC_MESH_SHOWCASE_SHEET]).toMatchObject({ kind: "sheet", number: "G-921" });
   expect(Object.values(model.elements).filter((e) => e.kind === "sheet" && Reflect.get(e, "number") === "G-921")).toHaveLength(1);

@@ -39,6 +39,7 @@ it.each(["what is inside this wall here", "is there a stud here", "see inside"])
 it("names the modeled stud under the middle, and counts the pipe and the conduit beside it", async () => {
   const { window, words, crossed } = await look({ wall: walls[0], ...here, face: "right" });
   expect(words).toMatchObject({ name: expect.stringMatching(/framing/i), size: '1 1/2" x 5 1/2"', within: expect.stringContaining("W-1"), behind: null, layers: LAYERS, notes: [] });
+  expect(window?.radiusMm).toBe(600);
   expect(window?.members).toEqual([SHOWCASE_INSIDE.framing]);
   expect(window?.inside.slice().sort()).toEqual(["g461-conduit-s1", SHOWCASE_INSIDE.framing, "g461-pipe-s1"].sort());
   expect(crossed.map((one) => one.elementId)).toEqual([walls[0], SHOWCASE_INSIDE.framing]);
@@ -89,4 +90,14 @@ it("runs its example: the same layers, one wall with a stud and one that says it
   expect(framed).toMatchObject({ underTheMiddle: expect.stringMatching(/framing/i), framingModeled: true, inTheWindow: 2, notes: [] });
   expect(bare).toMatchObject({ framingModeled: false, inTheWindow: 0, notes: ["No framing modeled here"] });
   expect(bare?.layers).toEqual(framed?.layers);
+  expect(out.report?.[2]?.value).toEqual(mm(1828.8));
+});
+
+it("measures a 3D span in mixed units and rejects non-lengths", () => {
+  const start = { x: mm(-100), y: mm(50), z: mm(0) };
+  const end = { x: mm(200), y: mm(450), z: units.m(1.2) };
+  const expected = { length: mm(1300), horizontal: mm(500), height: mm(1200) };
+  expect(building.measureDistance(start, end)).toEqual(expected);
+  expect(building.measureDistance(end, start)).toEqual(expected);
+  expect(() => building.measureDistance(start, { ...end, z: units.of("angle", 45, "deg") })).toThrow(/length/);
 });

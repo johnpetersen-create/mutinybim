@@ -9,7 +9,7 @@ import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { commandSchema, executeCommand, lineJoinsOf, playCopy, sheetProof, signedPolygonArea, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { cfsDeckOf, cfsDeckValues, type CfsFloorSettingsInput } from "@permitzip/bim-pack-structural";
-import { GUEST_STUDY, guestStudy } from "../testing/showcase";
+import { blocksOver, GUEST_STUDY, guestStudy } from "../testing/showcase";
 import { STEEL_DECKS, STEEL_DECKS_GROUP, STEEL_DECK_SETTINGS, STEEL_DECK_SHEETS, STEEL_TRUSSES } from "../src/seed/showcase-steel-decks";
 
 const model = guestStudy("showcase-s635", STEEL_DECKS_GROUP);
@@ -60,6 +60,27 @@ describe("Showcase S-634 to S-638, S-640 and S-656", () => {
     expect([deck(model, "truss").trusses?.length, deck(model, "truss").members.length]).toEqual([11, 0]);
   });
 
+  it("S-635: braces and stiffened webs are checked from what is stated, printed, and lost with the statement", () => {
+    const [r, input] = [deck(model, "rect"), STEEL_DECK_SETTINGS.rect as CfsFloorSettingsInput];
+    const rows = (d: typeof r, key: string) => d.rows.flatMap((x) => x.checks.filter((c) => c.key === key).map((c) => ({ ...c, target: x.target })));
+    const girder = (d: typeof r) => rows(d, "support_1").find((c) => c.target.startsWith("Girder"))!;
+    for (const key of ["brace", "brace_connection", "brace_anchor"]) { expect(rows(r, key).length).toBeGreaterThan(0); expect(rows(r, key).every((c) => c.status === "ok" && c.ratio! > 0)).toBe(true); }
+    expect(girder(r).clause).toMatch(/F5\.1/);
+    const set = (design: object) => {
+      const out = cfsDeckValues({ ...input, design: { ...input.design!, ...design } } as CfsFloorSettingsInput);
+      if ("refused" in out) throw new Error(out.refused);
+      return deck(run(model, { type: "set_element_values", elementIds: [STEEL_DECKS.rect.set], values: out.values } as Command), "rect");
+    };
+    // An edit is seen at once: nothing of the first design is kept.
+    const bare = set({ stiffeners: {} });
+    expect(girder(bare).clause).toMatch(/G5/);
+    expect(girder(bare).ratio!).toBeGreaterThan(girder(r).ratio!);
+    const drawn = set({ bracing: { topIn: "held", bottomIn: 84, source: "Synthetic" } });
+    expect(rows(drawn, "brace_anchor")).toEqual([]);
+    expect(drawn.findings.some((f) => f.code === "brace-force")).toBe(true);
+    expect(set({ bracing: { ...input.design!.bracing!, holds: { ...input.design!.bracing!.holds!, anchorLb: 1 } } }).engineering).toBe("over");
+  });
+
   it("raises no error in the model check", () => {
     expect(lint(model).filter((f) => f.severity === "error").map((f) => `${f.rule}: ${f.message}`)).toEqual([]);
   });
@@ -87,7 +108,8 @@ describe("Showcase S-634 to S-638, S-640 and S-656", () => {
 
   it("gives a guest the drawn steel, and none of the loads, strengths, products or sources", () => {
     const input = STEEL_DECK_SETTINGS.rect as CfsFloorSettingsInput;
-    const out = cfsDeckValues({ ...input, products: [{ designation: "1000S162-54", maker: "SECRETMAKER", productId: "SECRETID-9", fyKsi: 57, fuKsi: 71, coating: "SECRETCOAT", source: "SECRETSOURCE", revision: "SECRETREV", status: "verified", selected: true, dimensions: { webIn: 10, flangeIn: 1.7, lipIn: 0.55, radiusIn: 0.12, thicknessIn: 0.06 } }] } as CfsFloorSettingsInput);
+    const design = input.design!;
+    const out = cfsDeckValues({ ...input, design: { ...design, bracing: { ...design.bracing!, holds: { ...design.bracing!.holds!, source: "SECRETHOLD" } }, stiffeners: { "G1-1": { ...design.stiffeners!["G1-1"]!, source: "SECRETSTIFF" } } }, products: [{ designation: "1000S162-54", maker: "SECRETMAKER", productId: "SECRETID-9", fyKsi: 57, fuKsi: 71, coating: "SECRETCOAT", source: "SECRETSOURCE", revision: "SECRETREV", status: "verified", selected: true, dimensions: { webIn: 10, flangeIn: 1.7, lipIn: 0.55, radiusIn: 0.12, thicknessIn: 0.06 } }] } as CfsFloorSettingsInput);
     if ("refused" in out) throw new Error(out.refused);
     const m = run(model, { type: "set_element_values", elementIds: [STEEL_DECKS.rect.set], values: out.values } as Command);
     // A general link must not reveal an isolated study. Sharing its view gives only the drawn steel.
@@ -100,7 +122,7 @@ describe("Showcase S-634 to S-638, S-640 and S-656", () => {
     expect(steel(m, "rect")).not.toEqual(steel(model, "rect"));
     for (const k of KEYS) expect(steel(guest, k)).toEqual(steel(m, k));
     const sets = JSON.stringify(KEYS.map((k) => el(guest, STEEL_DECKS[k].set)));
-    expect(sets).not.toMatch(/SECRET|Synthetic|fyKsi|fuKsi|Psf|availableLb|upliftLb|loadSource|G60/);
+    expect(sets).not.toMatch(/SECRET|Synthetic|fyKsi|fuKsi|Psf|availableLb|upliftLb|loadSource|G60|strengthLb|membersPerAnchor|stiffener|350S162-97/);
     expect(JSON.stringify(guest)).not.toMatch(/SECRET/);
   });
 
@@ -116,5 +138,6 @@ describe("Showcase S-634 to S-638, S-640 and S-656", () => {
 
   it("prints each sheet with nothing overlapping or cut off", () => {
     for (const id of Object.values(STEEL_DECK_SHEETS)) expect(sheetProof(model, id, { projectName: "Showcase" }).findings.map((f) => `${id} ${f.kind}: ${f.message}`)).toEqual([]);
+    for (const id of Object.values(STEEL_DECK_SHEETS)) expect(blocksOver(model, id)).toEqual([]);
   });
 });

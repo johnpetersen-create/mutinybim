@@ -29,10 +29,10 @@ describe("with a stand-in for the process", () => {
   const children: ChildProcess[] = [];
 
   /** A process that does `then` once it holds the whole model. */
-  const pool = (then: string, limits: ConstructorParameters<typeof ViewRenderers>[0] = {}, available: () => number | null = () => null) => {
+  const pool = (then: string | ((index: number) => string), limits: ConstructorParameters<typeof ViewRenderers>[0] = {}, available: () => number | null = () => null) => {
     const made = new ViewRenderers({ checkTimeoutMs: 15_000, ...limits }, () => {
       const child = spawn(process.execPath, ["-e", `
-        process.on("message", (m) => { if (m.draw) { ${then} } });
+        process.on("message", (m) => { if (m.draw) { ${typeof then === "string" ? then : then(children.length)} } });
         process.on("disconnect", () => process.exit(0));
       `], { stdio: ["ignore", "ignore", "pipe", "ipc"], serialization: "advanced" });
       children.push(child);
@@ -108,6 +108,47 @@ describe("with a stand-in for the process", () => {
     expect(await branch).toContain("stopped early");
     await Promise.all([set, picture]);
     expect(checks.stats()).toMatchObject({ running: 0, waiting: 0 });
+  });
+
+  it("retires idle workers only on shortage, waits for exit, and leaves a running picture alone", async () => {
+    const { memoryMb, spareMb, smallCheckIds } = VIEW_RENDER_LIMITS;
+    const large = { changedIds: Array.from({ length: smallCheckIds + 1 }, (_, i) => `e${i}`) };
+    const needed = memoryMb + spareMb;
+    let pressure = false;
+    // The first worker holds a picture. Memory only recovers when the idle second worker exits.
+    const checks = pool(index => index === 0 ? "" : done(small.revision), {},
+      () => pressure && !children[1]?.signalCode ? needed - 1 : needed);
+    const controller = new AbortController();
+    const picture = checks.render(small, [{ kind: "view", id: "view-1", label: "Plan" }] as unknown as Parameters<ViewRenderers["render"]>[1], { signal: controller.signal });
+    const stopped = expect(picture).rejects.toThrow(/stopped/);
+    await until(() => children.length === 1);
+    try {
+      await checks.proposalChecks(small, large);
+      await checks.proposalChecks(small, large);
+      expect(children).toHaveLength(2); // No pressure: reuse the warm process.
+      expect(checks.stats()).toMatchObject({ running: 1, idle: 1 });
+      pressure = true;
+      expect(await checks.proposalChecks(small, large)).toMatchObject({ complete: true });
+      expect(children).toHaveLength(3);
+      expect(children[1]!.signalCode).toBe("SIGKILL");
+      expect(children[0]!.killed).toBe(false);
+      expect(checks.stats()).toMatchObject({ running: 1, idle: 1 });
+    } finally {
+      controller.abort();
+      await stopped;
+    }
+  });
+
+  it("still refuses a check if the idle worker exited without freeing enough memory", async () => {
+    const { smallCheckMb, spareMb } = VIEW_RENDER_LIMITS;
+    let free = smallCheckMb + spareMb;
+    const checks = pool(done(small.revision), {}, () => free);
+    await checks.proposalChecks(small, input);
+    free -= 1;
+    await expect(checks.proposalChecks(small, input)).rejects.toThrow(ShortOfMemoryError);
+    expect(children).toHaveLength(1);
+    expect(children[0]!.signalCode).toBe("SIGKILL");
+    expect(checks.stats()).toEqual({ running: 0, waiting: 0, idle: 0 });
   });
 
   it("doesn't start, or stops, while the machine is short of memory", async () => {

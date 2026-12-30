@@ -135,6 +135,8 @@ function addClass(b: ReturnType<Registry["extend"]>, base: Registry, item: Class
     ...(item.description === undefined ? {} : { description: item.description }),
     ...(drawsUnder === undefined ? {} : { drawsUnder }),
     ...(symbolId === undefined ? {} : { symbolId }),
+    // Library labels and presentation can replace a class, but only its installed add-on can grant a longer span.
+    ...(existing?.longAxisCategory === undefined ? {} : { longAxisCategory: existing.longAxisCategory }),
     source,
   };
   if (existing) b.replaceClass(cls);

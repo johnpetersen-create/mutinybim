@@ -12,7 +12,7 @@ import { designationKey } from "./cfs-section";
 import { cautionFinding } from "./cfs-check";
 import { cfsCodes, editionMarks, type CfsEditions } from "./cfs-edition";
 import { designCfsWall, type CfsCoverage, type CfsDesignRow, type CfsOpenItem, type CfsWallDesignRead } from "./cfs-wall-design";
-import type { CfsPanel } from "./cfs-wall-systems";
+import { type CfsAssembledHeader, headersPressedAcross, type CfsPanel } from "./cfs-wall-systems";
 import { frameCfsWall, type CfsBox, type CfsServicePassage, type CfsWallMember } from "./cfs-wall-members";
 import { cfsWallFramingIndex, drawnSection, isCfsWall, readCfsWallSettings, trialCfsWallSettings, type CfsWallSettings, type CfsWallSettingsInput } from "./cfs-wall-settings";
 
@@ -34,6 +34,8 @@ export interface CfsWallRead {
   readonly items: readonly CfsOpenItem[];
   /** The bracing panels stated for it, in the wall's own frame. */
   readonly panels: readonly CfsPanel[];
+  /** Its headers checked as assembled, each with what it was checked from. */
+  readonly assembled: readonly CfsAssembledHeader[];
   readonly coverage: readonly CfsCoverage[];
   /** What an acceptance would leave unsettled, in words. */
   readonly unresolved: readonly string[];
@@ -79,7 +81,7 @@ function compute(ask: Asked, el: BimElement, units: UnitSystem | undefined, had?
   const { code, seismicReason, editions, records, unavailable } = ask.of((m) => cfsCodes(m, !!settings.systems?.panels.some((p) => p.basis === "seismic")));
   const findings: FramingFinding[] = problems.map((p, i) => ({ code: "bad-setting", severity: "error", subject: String(i), message: `A stored steel framing setting can't be read: ${p}.` }));
   const base = {
-    id: el.id, wallId: settings.wallId, settings, code, editions, members: [], design: [], items: [], panels: [], coverage: [], unresolved: ["the wall is not framed"], engineering: "none" as const, choice: "none" as const, despite: null, digest: "", rolling: [], passages: [], bracedMm: 0, studMm: 0, baseMm: 0,
+    id: el.id, wallId: settings.wallId, settings, code, editions, members: [], design: [], items: [], panels: [], assembled: [], coverage: [], unresolved: ["the wall is not framed"], engineering: "none" as const, choice: "none" as const, despite: null, digest: "", rolling: [], passages: [], bracedMm: 0, studMm: 0, baseMm: 0,
     toPlan: (u: number, v: number): Vec2 => ({ x: u, y: v }), dependsOn: [...(settings.wallId ? [settings.wallId] : []), ...records],
   };
   const fail = (why: string, message: string, more: readonly string[] = []): { readonly read: CfsWallRead } => {
@@ -125,7 +127,10 @@ function compute(ask: Asked, el: BimElement, units: UnitSystem | undefined, had?
   const members = result.members.map((m) => ({ ...m, id: framingMemberId(el.id, m.key) }));
 
   // Everything the members, their loads and what they stand between are worked out from, and the editions.
-  const digest = inputDigest([settings.layout, { ...settings.design, acceptedFor: undefined, acceptedDespite: undefined }, settings.products, settings.fasteners, length, heightMm, baseMm, wall.thickness, openings, joins.start, joins.end, joins.tees, code.ok ? code.record.edition : code.state, ...(settings.systems ? [settings.systems] : []), ...(seismicReason ? ["no S400"] : []), ...editionMarks(editions), ...unavailable]);
+  const basis = [settings.layout, { ...settings.design, acceptedFor: undefined, acceptedDespite: undefined }, settings.products, settings.fasteners, length, heightMm, baseMm, wall.thickness, openings, joins.start, joins.end, joins.tees, code.ok ? code.record.edition : code.state, ...(settings.systems ? [settings.systems] : []), ...(seismicReason ? ["no S400"] : []), ...editionMarks(editions), ...unavailable];
+  // Until 2026-12-30 these headers read stronger at a jack (CFS-P4-02). Said here, an acceptance from before then goes out of date, and no other does.
+  const pressed = headersPressedAcross(settings, result.members, openings);
+  const digest = inputDigest([...basis, ...(pressed.length ? ["G5 both flanges"] : [])]);
   const codeReason = code.ok ? null : code.reason;
   const from = [result.members, openings, result.rowsMm, codeReason, seismicReason, length, heightMm, editions];
   const before = trial ? undefined : designs.get(el);
@@ -135,7 +140,9 @@ function compute(ask: Asked, el: BimElement, units: UnitSystem | undefined, had?
   for (const key of designed.orphans) findings.push({ code: "orphan-member", severity: "warning", subject: key, message: `The steel design names member ${key}, which this wall no longer has.` });
   const accepted = settings.design?.acceptedFor;
   const choice = !accepted ? "none" : accepted === digest ? "current" : "stale";
-  if (choice === "stale") findings.push({ code: "choice-stale", severity: "warning", message: `The steel sizes of wall ${wall.id} were accepted for other loads, geometry or editions. Check them again.` });
+  const corrected = choice === "stale" && pressed.length > 0 && accepted === inputDigest(basis);
+  if (corrected) findings.push({ code: "choice-corrected", severity: "warning", message: `Accepted before a header strength was corrected. Check the steel headers at ${pressed.join(", ")} again and accept wall ${wall.id} again. A cripple stands within 1.5 webs of a jack there, and the two squeeze the header's web between them (S100 G5), so it holds less than it showed.` });
+  else if (choice === "stale") findings.push({ code: "choice-stale", severity: "warning", message: `The steel sizes of wall ${wall.id} were accepted for other loads, geometry or editions. Check them again.` });
   const framed = isComplete(findings);
   for (const row of design) {
     if (row.status === "over") findings.push({ code: "design-over", severity: "error", subject: row.target, message: `${row.target} (${row.designation}) is over its strength: ${row.why}.` });
@@ -173,7 +180,7 @@ function compute(ask: Asked, el: BimElement, units: UnitSystem | undefined, had?
   }
   const neighbours = ask.of((m) => joins.met.flatMap((id) => [id, ...framingSetsOfWall(m, id).map((s) => s.id), ...(cfsWallFramingIndex(m).get(id)?.setIds ?? [])]));
   const read: CfsWallRead = {
-    ...base, members, findings, complete: framed, design, items: designed.items, panels: designed.panels, coverage: designed.coverage, engineering: designed.engineering === "complete" && unresolved.length ? "open" : designed.engineering, unresolved, choice, despite, digest, rolling, passages: result.passages, bracedMm: result.bracedMm, studMm: result.studMm, baseMm,
+    ...base, members, findings, complete: framed, design, items: designed.items, panels: designed.panels, assembled: designed.assembled, coverage: designed.coverage, engineering: designed.engineering === "complete" && unresolved.length ? "open" : designed.engineering, unresolved, choice, despite, digest, rolling, passages: result.passages, bracedMm: result.bracedMm, studMm: result.studMm, baseMm,
     dependsOn: [...new Set([...base.dependsOn, ...openings.map((o) => o.id), ...neighbours])].filter((id) => id !== el.id),
     toPlan: (u, v) => ({ x: wall.start.x + cos * u - sin * v, y: wall.start.y + sin * u + cos * v }),
   };

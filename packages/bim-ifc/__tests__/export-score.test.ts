@@ -5,10 +5,11 @@
  * detects bodiless zones, boxed steel beams, and broken multi-pole circuits,
  * while separating structural containers from physical products.
  */
-import { asElementId, type BimElement, type Column, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { asElementId, type BimElement, type Column, type RunFitting, type RunSegment, type Zone } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { scoreIfcExport } from "../src";
 import { GeometryWriter } from "../src/geometry";
+import { exported, ofType, ref, refs, text } from "./a13a-ifc-support";
 import { PROJECT_ID, TIME_STAMP, syntheticModel } from "./c5i-model";
 
 beforeAll(() => installFirstPartyAddOns());
@@ -33,26 +34,51 @@ const fitting: RunFitting = {
 };
 
 describe("Clean Export P0: scoreIfcExport negative controls", () => {
-  it("flags an outlined zone with no top as bodiless_silent, and clears it when top is given", () => {
-    const noTop = {
-      id: asElementId("z-no-top"), kind: "zone", version: 0, authoredRev: {},
-      name: "Zone A", purpose: "fire_area", spaceIds: [],
-      bounds: { kind: "outline", levelId: "lvl-1", outline },
-    } as unknown as BimElement;
-    const withTop = {
-      ...noTop,
-      id: asElementId("z-with-top"),
-      bounds: { kind: "outline", levelId: "lvl-1", outline, top: 3000 },
-    } as unknown as BimElement;
+  const noTop = {
+    id: asElementId("z-no-top"), kind: "zone", version: 0, authoredRev: {},
+    name: "Zone A", purpose: "fire_area", spaceIds: [],
+    bounds: { kind: "outline", levelId: asElementId("lvl-1"), outline, bottom: 125 },
+  } as const satisfies Zone;
 
-    const bad = scoreIfcExport(syntheticModel([noTop]), { project: { id: PROJECT_ID, name: "Neg zone" }, timeStamp: TIME_STAMP });
+  it("flags a collapsed zone but accepts both a plan boundary and a bounded solid", () => {
+    const collapsed: Zone = { ...noTop, bounds: { ...noTop.bounds, outline: outline.slice(0, 2) } };
+    const bad = scoreIfcExport(syntheticModel([collapsed]), opts);
     expect(bad.counts.bodilessSilent).toBe(1);
     expect(bad.bodilessSilentByEntity["IfcSpatialZone"]).toBe(1);
     expect(bad.findings.some((f) => f.kind === "bodiless_silent" && f.elementId === "z-no-top")).toBe(true);
 
-    const good = scoreIfcExport(syntheticModel([withTop]), { project: { id: PROJECT_ID, name: "Pos zone" }, timeStamp: TIME_STAMP });
+    const withTop: Zone = { ...noTop, id: asElementId("z-with-top"), bounds: { ...noTop.bounds, top: 3000 } };
+    const good = scoreIfcExport(syntheticModel([noTop, withTop]), opts);
     expect(good.counts.bodilessSilent).toBe(0);
     expect(good.counts.bodilessWarned).toBe(0);
+  });
+
+  it("keeps a plan zone's exact closed boundary at its floor offset without inventing an extrusion", () => {
+    const plan = { ...noTop, bounds: { ...noTop.bounds, outline: [...outline, { x: 0, y: 0 }] } };
+    const { file } = exported(syntheticModel([plan]));
+    const entity = (id: number | undefined) => {
+      const e = file.entities.get(id ?? -1);
+      if (!e) throw new Error(`Missing IFC entity #${id}`);
+      return e;
+    };
+    const zone = ofType(file, "IFCSPATIALZONE").find((z) => text(z, 2) === plan.name);
+    if (!zone) throw new Error("Missing plan zone");
+    const coordinates = (id: number) => {
+      const list = entity(id).args[0];
+      return list?.kind === "list" ? list.items.map((p) => p.kind === "number" ? p.value : null) : [];
+    };
+    const placement = entity(ref(zone, 5));
+    expect(coordinates(ref(entity(ref(placement, 1)), 0))).toEqual([0, 0, 125]);
+    const representations = refs(entity(ref(zone, 6)), 2);
+    expect(representations).toHaveLength(1);
+    const rep = entity(representations[0]);
+    expect([text(rep, 1), text(rep, 2)]).toEqual(["FootPrint", "Curve2D"]);
+    expect(text(entity(ref(rep, 0)), 8)).toBe("PLAN_VIEW");
+    const curve = entity(refs(rep, 3)[0]);
+    expect(curve.type).toBe("IFCPOLYLINE");
+    const points = refs(curve, 0);
+    expect(points.at(-1)).toBe(points[0]);
+    expect(points.map(coordinates)).toEqual(plan.bounds.outline.map(({ x, y }) => [x, y]));
   });
 
   it("flags a steel beam exported with a rectangular box profile as boxed_steel_member", () => {

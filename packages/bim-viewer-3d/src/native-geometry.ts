@@ -19,6 +19,7 @@ import {
   flatFinishSkin,
   rectangularBeamPrism,
   rolledBeamMesh,
+  columnSolidBlocks,
   columnVerticalSpan,
   slabTop,
   FITTING_FAMILY_POINT,
@@ -1026,8 +1027,8 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       const hasExplicitTopOffset = (el.placement?.kind === "point" || el.placement?.kind === "line") && el.placement.topOffsetMm !== undefined && el.placement.topOffsetMm !== 0;
       const isLevelTiedOrInferred = span !== null && span.topLevelId !== null;
       const topZ = baseZ + colH;
-      // Stop cleanly at the underside of an overhead slab at the column's top level when level-tied/inferred and no explicit top offset already accounts for it.
-      if (model && isLevelTiedOrInferred && !hasExplicitTopOffset) {
+      // Stop cleanly at the underside of an overhead slab at the column's top level when level-tied/inferred and no explicit top offset or head cut already accounts for it.
+      if (model && isLevelTiedOrInferred && !hasExplicitTopOffset && !el.headCut) {
         for (const slab of elementsOfKind(model.elements, "slab")) {
           if (Math.abs(floorOf(slab, rules, model) - topZ) > 50) continue;
           const xs = slab.outline.map((q) => q.x);
@@ -1044,6 +1045,11 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       const ownMesh = ownPlan && uprightSectionMesh(ownPlan, baseZ, baseZ + colH, columnSectionHolePlan(el));
       const ownSolid = ownMesh && kindShapeSolids(el, { form: "mesh", ...ownMesh, category: "structure", role: "architecture" }, "structure")[0];
       if (ownSolid) return [{ ...ownSolid, planFootprint: { halfLength: (el.size.x / 2) * MM, halfWidth: (el.size.y / 2) * MM, yaw: ((rotDeg ?? 0) * Math.PI) / 180 } }];
+      if (el.headCut) {
+        const blocks = columnSolidBlocks(model?.elements ?? {}, el, floor, rules.floorToFloorMm, colH);
+        const solid = blocks.length > 0 ? prismsSolid(el.id, el.version, "structure", blocks) : null;
+        if (solid) return [{ ...solid, planFootprint: { halfLength: (el.size.x / 2) * MM, halfWidth: (el.size.y / 2) * MM, yaw: ((rotDeg ?? 0) * Math.PI) / 180 } }];
+      }
       return [
         {
           ...base,

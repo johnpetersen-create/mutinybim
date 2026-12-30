@@ -4,6 +4,7 @@ import {
   FIRE_ALARM_AUDIBLE_DBA_PARAM,
   FIRE_ALARM_BATTERY_AH_PARAM,
   FIRE_ALARM_CIRCUIT_TYPES_PARAM,
+  FIRE_ALARM_LISTING_PARAM,
   FIRE_ALARM_MIN_VOLTAGE_V_PARAM,
   FIRE_ALARM_ROLE_PARAM,
   FIRE_ALARM_STANDBY_A_PARAM,
@@ -13,8 +14,8 @@ import {
 } from "./model";
 
 /**
- * Starter fire-alarm part types: a control panel, a smoke detector, a manual
- * pull station and a horn/strobe. Generic and made up, for connectivity only.
+ * Starter fire-alarm part types: a control panel, a smoke detector, a
+ * carbon monoxide detector, a manual pull station and a horn/strobe. Generic and made up, for connectivity only.
  * They carry no manufacturer, no current draw, no candela or sound rating and
  * no listing: a project replaces them with its own product types, which state
  * those values themselves. What each declares is its role and the circuit
@@ -54,7 +55,7 @@ function device(
       typeParams: [text(FIRE_ALARM_ROLE_PARAM, "Fire-alarm role"), text(FIRE_ALARM_CIRCUIT_TYPES_PARAM, "Accepted circuit types")],
       typeValues: { [FIRE_ALARM_ROLE_PARAM]: role, ...(accepts.length > 0 ? { [FIRE_ALARM_CIRCUIT_TYPES_PARAM]: accepts.join(", ") } : {}) },
       // Each placed device states its own currents: they are properties of the installed product.
-      instanceParams: [...POWER_PARAMS, ...(role === "panel" ? [num(FIRE_ALARM_BATTERY_AH_PARAM, "Battery capacity (Ah)", "none")] : []), ...(role === "horn_strobe" ? NOTIFICATION_PARAMS : [])],
+      instanceParams: [...POWER_PARAMS, ...(role === "panel" ? [num(FIRE_ALARM_BATTERY_AH_PARAM, "Battery capacity (Ah)", "none")] : []), ...(role === "horn_strobe" ? NOTIFICATION_PARAMS : []), ...(role === "smoke_detector" || role === "co_detector" ? [text(FIRE_ALARM_LISTING_PARAM, "Listing, as the product states it")] : [])],
       connectors: [],
       geometry: body.geometry,
       symbol: body.symbol,
@@ -73,6 +74,10 @@ export function fireAlarmStarterTypes(version: string): LibraryEntry[] {
     device(version, "builtin:fire-alarm-smoke-detector@1", "smoke_detector", "Smoke detector", "electrical_device", ["SLC", "IDC"], {
       geometry: [{ kind: "cylinder", center: [0, 0, 0], radius: 75, height: 50, axis: "z" }],
       symbol: [{ kind: "circle", center: [0, 0], radius: 150 }],
+    }),
+    device(version, "builtin:fire-alarm-co-detector@1", "co_detector", "Carbon monoxide detector", "electrical_device", ["SLC", "IDC"], {
+      geometry: [{ kind: "cylinder", center: [0, 0, 0], radius: 75, height: 50, axis: "z" }],
+      symbol: [{ kind: "circle", center: [0, 0], radius: 150 }, { kind: "circle", center: [0, 0], radius: 75 }],
     }),
     device(version, "builtin:fire-alarm-pull-station@1", "pull_station", "Manual pull station", "electrical_device", ["SLC", "IDC"], {
       geometry: [{ kind: "box", center: [0, 0, 0], size: [120, 40, 120] }],

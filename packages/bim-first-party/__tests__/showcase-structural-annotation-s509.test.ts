@@ -13,6 +13,13 @@ const svg = (): string => sceneToSvg(buildSheetSceneFor(model, STRUCTURAL_ANNOTA
 const count = (s: string, needle: string) => s.split(needle).length - 1;
 
 describe("Showcase S-509: compact structural annotation", () => {
+  it("prints the open-web joist and its specified uniform gravity loads", () => {
+    const out = svg();
+    expect(out).toContain("J-509");
+    expect(out).toMatch(/240\s*plf/i);
+    expect(out).toMatch(/100\s*plf/i);
+  });
+
   it("keeps every sample value on its own beam, with a stored zero camber still stored", () => {
     const b = (mark: keyof typeof STRUCTURAL_ANNOTATION_BEAMS) => (model.elements[STRUCTURAL_ANNOTATION_BEAMS[mark]] as Beam).values ?? {};
     expect(b("G-2")["struct.camber"]).toBe(0);

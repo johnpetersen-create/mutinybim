@@ -4,9 +4,11 @@ import {
   floorAt,
   levelElevationOf,
   levelOf,
+  resolveFieldAt,
   runNeighbours,
   type BimElement,
   type ElementId,
+  type FieldOptions,
   type FieldPathInfo,
   type FieldScalar,
   type Level,
@@ -16,6 +18,7 @@ import {
 import { pipeCarriesQuantity, plumbingQuantity } from "../fields/plumbing";
 import { bottomEnd, chainAt, endHeightMm, verticalRunIndex, type VerticalChain, type VerticalRunFilter } from "./chains";
 import { STACK_MIN_RISE_MM, inchText, stackAt, stackTagText, stacksOf, type StackView } from "./stacks";
+import { stackVentedByOf, ventServedStacksOf, ventedDfuOf } from "./vent-stacks";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -82,6 +85,13 @@ export const STACK_FIELD_PATHS: readonly FieldPathInfo[] = [
   { path: "stack.serves", label: "Rooms the stack serves (code)", on: "pipe", example: "K/L" },
   { path: "stack.rooms", label: "Rooms the stack serves", on: "pipe", example: "Kitchen, Laundry" },
   { path: "stack.dfu", label: "Drainage fixture units at the stack's base", on: "pipe", example: "30" },
+  {
+    path: "stack.vented_dfu",
+    label: "Drainage fixture units vented by the vent stack, header or VTR",
+    on: "class",
+    classes: ["mep.pipe", "mep.run_fitting", "mep.riser", "mep.pipe_accessory"],
+    example: "24",
+  },
   { path: "stack.wsfu", label: "Water supply fixture units served by the stack", on: "pipe", example: "39" },
   { path: "stack.floors", label: "Floors the stack runs through", on: "pipe", example: "3" },
   { path: "stack.level_range", label: "Levels spanned by the stack", on: "pipe", example: "Level 1 – Level 3" },
@@ -255,6 +265,7 @@ interface RiserStackSummary {
   readonly servesCode: string | null;
   readonly rooms: readonly string[];
   readonly dfu: number | null;
+  readonly ventedDfu: number | null;
   readonly wsfu: number | null;
   readonly floors: number;
   readonly levelRange: string | null;
@@ -431,6 +442,8 @@ function riserStackSummaryOf(elements: Elements, riserId: string): RiserStackSum
       }
 
       const dfu = hasDirectDfu ? round2(directDfu) : (matchedStack?.dfuAtBase ?? null);
+      const ventedDfu =
+        systemKind === "vent" && matchedStack ? ventedDfuOf(elements, matchedStack.key) : null;
       // An explicit riser load takes precedence. Only a supply chain can
       // contribute inferred water demand, even when a fixture has several ports.
       const wsfu = hasDirectWsfu
@@ -454,6 +467,7 @@ function riserStackSummaryOf(elements: Elements, riserId: string): RiserStackSum
         servesCode,
         rooms,
         dfu,
+        ventedDfu,
         wsfu,
         floors: levelNames.length,
         levelRange,
@@ -486,6 +500,8 @@ function readRiserSummary(summary: RiserStackSummary, path: string): FieldScalar
       return summary.rooms.length > 0 ? summary.rooms.join(", ") : null;
     case "stack.dfu":
       return summary.dfu;
+    case "stack.vented_dfu":
+      return summary.ventedDfu;
     case "stack.wsfu":
       return summary.wsfu;
     case "stack.floors":
@@ -515,6 +531,8 @@ function readStack(s: StackView, path: string): FieldScalar {
       return s.rooms.length > 0 ? s.rooms.join(", ") : null;
     case "stack.dfu":
       return s.dfuAtBase;
+    case "stack.vented_dfu":
+      return null;
     case "stack.wsfu":
       // StackView covers waste, vent, storm and condensate. A fixture on
       // one of these branches draws its water through a separate supply.
@@ -557,10 +575,59 @@ export function stackOwnerOf(elements: Elements, elementId: string): string | nu
   return waterChain ? `water:${waterChain.key}` : null;
 }
 
-/** A `stack.*` path on an element, or null when the path isn't a stack path (other resolvers answer it). */
-export function resolveStackField(elements: Elements, elementId: string, path: string): { readonly value: FieldScalar; readonly text: string } | null {
+const VENT_HOP_PREFIXES = ["vents_stacks.", "vented_by."] as const;
+
+/** Whether a tag or template path is a vent-stack relationship hop (`vents_stacks.<field>`, `vented_by.<field>`). */
+export function isResolvableStackFieldPath(path: string): boolean {
+  return VENT_HOP_PREFIXES.some((prefix) => path.startsWith(prefix) && path.length > prefix.length);
+}
+
+/** Related stack elements a vent-stack tag template reads (for invalidation). */
+export function stackFieldReads(elements: Elements, elementId: string): readonly ElementId[] {
+  const served = ventServedStacksOf(elements, elementId);
+  if (served.length > 0) return served;
+  return stackVentedByOf(elements, elementId);
+}
+
+/** A `stack.*` path (or `vents_stacks.<field>` / `vented_by.<field>` hop for tags) on an element, or null when another resolver owns it. */
+export function resolveStackField(
+  elements: Elements,
+  elementId: string,
+  path: string,
+  opts: FieldOptions = {},
+  depth = 0,
+): { readonly value: FieldScalar; readonly text: string } | null {
+  if (isResolvableStackFieldPath(path)) {
+    if (depth >= 4) return { value: null, text: "" };
+    const dot = path.indexOf(".");
+    const rel = path.slice(0, dot);
+    const tail = path.slice(dot + 1);
+    const targets = rel === "vents_stacks" ? ventServedStacksOf(elements, elementId) : stackVentedByOf(elements, elementId);
+    if (targets.length === 0) return { value: null, text: "" };
+    const seen = new Set<string>();
+    const parts: string[] = [];
+    for (const targetId of targets) {
+      const text = resolveFieldAt(elements, targetId, tail, opts, depth + 1).text.trim();
+      if (text && !seen.has(text)) {
+        seen.add(text);
+        parts.push(text);
+      }
+    }
+    if (parts.length === 0) return { value: null, text: "" };
+    const joined = parts.join(", ");
+    return { value: joined, text: joined };
+  }
   if (!PATHS.has(path)) return null;
   const el = elements[elementId];
+  if (path === "stack.vented_dfu") {
+    if (!el) return { value: null, text: "" };
+    if (el.kind === "riser_segment") {
+      if (!PLUMBING_RISER_SERVICES.has(el.service)) return null;
+      const summary = riserStackSummaryOf(elements, el.riserId);
+      return formatFieldResult(path, summary ? summary.ventedDfu : null);
+    }
+    return formatFieldResult(path, ventedDfuOf(elements, elementId));
+  }
   if (el?.kind === "riser_segment") {
     if (!PLUMBING_RISER_SERVICES.has(el.service)) return null;
     const summary = riserStackSummaryOf(elements, el.riserId);

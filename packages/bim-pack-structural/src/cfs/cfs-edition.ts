@@ -168,7 +168,7 @@ export function sheathedWallExpected(tablePlf: number, ownPlf: number, finish: z
 
 /** S240-15 clauses the program uses that say the same, under the same number, in S240-20. One that isn't here was not compared, so it can't be used under 2020. */
 const SAME_IN_2020: ReadonlySet<string> = new Set([
-  "B1.2.2", "B1.2.2.4", "B1.2.3", "B1.3.1", "B1.3.2", "B3.2.1.1(b)", "B3.2.5.1", "B3.2.5.1(c)", "B3.2.5.2", "B3.3.1.1", "B3.3.1.5", "B3.3.2.1", "B3.3.2.3", "B3.3.2.5", "B3.4.1", "B3.5", "C3.4.3",
+  "B1.2.2", "B1.2.2.4", "B1.2.3", "B1.3.1", "B1.3.2", "B1.5.1.3.1", "B1.5.1.3.2", "B2.5.1", "B2.6(b)", "B3.2.1.1(b)", "B3.2.5.1", "B3.2.5.1(c)", "B3.2.5.1(d)", "B3.2.5.1(e)", "B3.2.5.2", "B3.3.1.1", "B3.3.1.5", "B3.3.2.1", "B3.3.2.3", "B3.3.2.5", "B3.4.1", "B3.5", "C3.4.3",
 ]);
 
 /**

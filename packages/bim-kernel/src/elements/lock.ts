@@ -1,4 +1,5 @@
 import { refuse, registerEditHook } from "../command-core";
+import { discoverIndirectWrites } from "../policy/indirect-writes";
 import type { BimElement, ElementId, LockState } from "../types";
 import { decidingUndo, isCoreElement } from "./feature";
 import { lockedRefusal } from "./lock-words";
@@ -47,6 +48,19 @@ function checkLocks(base: Readonly<Record<string, BimElement>>, working: Readonl
     if (changingLocks?.has(id)) continue;
     const why = lockedRefusal(before);
     if (why) refuse("locked", why, [id]);
+  }
+  for (const indirect of discoverIndirectWrites({ elements: base }, working, touchedIds)) {
+    const before = base[indirect.protectedElementId];
+    if (!refusingElementLock(before, undefined)) continue;
+    if (changingLocks?.has(indirect.protectedElementId)) continue;
+    const why = lockedRefusal(before);
+    if (why) {
+      refuse(
+        "locked",
+        `Editing ${indirect.triggerElementId} would indirectly modify ${indirect.protectedElementId} (${indirect.detail}): ${why}`,
+        [indirect.protectedElementId, indirect.triggerElementId],
+      );
+    }
   }
 }
 

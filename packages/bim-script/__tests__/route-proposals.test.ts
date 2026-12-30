@@ -105,6 +105,33 @@ describe("routes.reviewProposals", () => {
     expect(of(value, "round").subjects).toContainEqual(expect.objectContaining({ subject: "linked_models", outcome: "unknown" }));
   });
 
+  it("keeps proposals open when only part of a nonempty link was read", async () => {
+    const source: LinkedSurfaceSource = { modelId: "S1", label: "Library", elements: [
+      { globalId: "far", name: "Column", ifcClass: "IFCCOLUMN", kind: "column", box: [-9000, -300, 0, -8600, 100, 3600] },
+    ] };
+    const review = (link: LinkedSurfaceSource) => run(MODEL, (ctx) => routes.reviewProposals(ctx, two(ctx, {
+      checks: { fall: meets, vent: meets, support: meets, linked_models: meets },
+    })), [link]);
+    expect(of((await review(source)).value, "round").status).toBe("checked");
+    const { value, out } = await review({ ...source, partlyRead: true });
+    expect(of(value, "round").status).toBe("open");
+    expect(of(value, "round").subjects.filter(s => s.subject === "linked_models")).toEqual([
+      { subject: "linked_models", outcome: "unknown", detail: expect.stringContaining("incomplete") },
+    ]);
+    expect(of(value, "straight").status).toBe("fails");
+    expect(edits(out)).toBe(0);
+  });
+
+  it("keeps named missing files and the inventory warning together", async () => {
+    const { value } = await run(MODEL, (ctx) => routes.reviewProposals(ctx, two(ctx, {
+      checks: { fall: meets, vent: meets, support: meets, linked_models: meets },
+    })), [{ modelId: "S1", label: "Library", elements: [] }], true);
+    const link = of(value, "round").subjects.find(s => s.subject === "linked_models");
+    expect(link?.outcome).toBe("unknown");
+    expect(link?.detail).toContain("Library");
+    expect(link?.detail).toMatch(/incomplete/i);
+  });
+
   it("cannot mark an empty linked model checked by supplying an answer", async () => {
     const { value } = await run(MODEL, (ctx) => routes.reviewProposals(ctx, two(ctx, {
       checks: { fall: meets, vent: meets, support: meets, linked_models: meets },

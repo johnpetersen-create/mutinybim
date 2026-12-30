@@ -526,8 +526,19 @@ export class GeometryWriter {
   }
 
   private closedPolyline(ring: readonly Vec2[]): StepRef {
-    const points: StepValue[] = [...ring, ...ring.slice(0, 1)].map((p) => this.point2(p));
+    // A closed IfcPolyline repeats its first point by reference.
+    const points = ring.map((p) => this.point2(p));
+    if (points[0]) points.push(points[0]);
     return this.g.add("IFCPOLYLINE", [list(points)]);
+  }
+
+  /** A plan boundary in the product's local XY plane. No assumed height or volume. */
+  footprint(context: StepRef, outline: readonly Vec2[]): StepRef | null {
+    if (outline.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return null;
+    const ring = this.ring(outline);
+    if (!ring || Math.abs(signedArea(ring)) <= EPS) return null;
+    const rep = this.g.add("IFCSHAPEREPRESENTATION", [context, str("FootPrint"), str("Curve2D"), list([this.closedPolyline(ring)])]);
+    return this.g.add("IFCPRODUCTDEFINITIONSHAPE", [$, $, list([rep])]);
   }
 
   /**

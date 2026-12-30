@@ -449,6 +449,16 @@ and criteria records.
 - A beam end bears on a column whose top, with its offsets, comes up to the
   beam's underside or within 50 mm below it, or a column that runs on past it.
   Only a beam that states no depth is given more: 600 mm below its height.
+- A beam end bearing on a precast ledger beam's side ledge (an inverted tee on
+  either side, or an L-beam on its left side) transfers its end reaction as a
+  point load at that station onto the carrier girder, which is solved after the
+  members it carries. Its underside must match the ledge top within 50 mm, and
+  it must overlap the ledge positively; circular beam-support dependencies are
+  blocked and reported in `problems`.
+- A non-flanged beam (such as a spandrel panel) whose inner face meets a
+  column's side face eccentrically (aligned longitudinally with the column,
+  transversely within column half-size + member half-width + 50 mm, and with
+  the column reaching the member's underside within 50 mm) bears on that column.
 - Where other beams fill the gap, the column carries the end through them. A
   rafter on a stud wall's double top plate comes down on the stud under it. A
   sloped rafter need only meet the plate somewhere across its width. The stud

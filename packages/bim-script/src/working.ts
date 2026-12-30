@@ -1,4 +1,4 @@
-import { segmentsKeepingStoredFlow, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { segmentsKeepingStoredFlow, withUpgradePolicy, type ModelState, type SurfaceCoverageConfirmation } from "@permitzip/bim-kernel";
 import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 import type { ScriptContext } from "./context";
 import type { ShowcaseRequest, ScriptBranchAction, ScriptExportRequest, ScriptRenderRequest } from "./output";
@@ -17,6 +17,8 @@ interface Working {
   readonly withEdits?: <T>(stage: () => T) => T;
   readonly comparing?: () => boolean;
   readonly uneditedInput?: () => ModelState | undefined;
+  /** The initial model snapshot before this script staged any edits. */
+  readonly baselineModel?: () => ModelState;
   readonly packs: PackSet | undefined;
   readonly touchedIds?: () => readonly string[];
   readonly features?: ReadonlySet<string>;
@@ -25,6 +27,7 @@ interface Working {
   readonly queueAutoCrop?: (request: ScriptRenderRequest, crop: () => ScriptRenderRequest["regionMm"], savedExport?: ScriptExportRequest) => void;
   readonly recordShowcase?: (request: ShowcaseRequest) => void;
   readonly recordBranchAction?: (action: ScriptBranchAction) => void;
+  readonly recordCoverageConfirmation?: (confirmation: SurfaceCoverageConfirmation) => void;
   /**
    * Runs `read` on the working model with `ids` deleted (as the kernel deletes
    * them, dependents included), then puts the model back. While it runs, the
@@ -144,6 +147,21 @@ export function onCompleteWorking<T>(
   return runInWorkingScope(w, () => read(w.model(), w.touchedIds ? w.touchedIds() : []));
 }
 
+/** Like `onWorking`, also supplying the unedited initial model snapshot and the element IDs created/edited so far. */
+export function onBaselineAndWorking<T>(
+  ctx: ScriptContext,
+  helper: string,
+  read: (baseline: ModelState, working: ModelState, touchedIds: readonly string[]) => T,
+): T {
+  const w = WORKING.get(ctx);
+  if (!w) throw new KitContextError(helper);
+  return runInWorkingScope(w, () => {
+    const working = w.model();
+    const baseline = w.baselineModel ? w.baselineModel() : (w.uneditedInput?.() ?? working);
+    return read(baseline, working, w.touchedIds ? w.touchedIds() : []);
+  });
+}
+
 /** Like `onWorking`, also supplying the element IDs created/edited so far by the running script. */
 export function onWorkingWithTouched<T>(ctx: ScriptContext, helper: string, read: (model: ModelState, touchedIds: readonly string[]) => T): T {
   const w = WORKING.get(ctx);
@@ -216,6 +234,13 @@ export function recordBranchAction(ctx: ScriptContext, helper: string, action: S
   const w = WORKING.get(ctx);
   if (!w || !w.recordBranchAction) throw new KitContextError(helper);
   w.recordBranchAction(action);
+}
+
+/** Records an explicit floor-finish coverage confirmation to attach to the emitted `batch_edits`. */
+export function recordCoverageConfirmation(ctx: ScriptContext, helper: string, confirmation: SurfaceCoverageConfirmation): void {
+  const w = WORKING.get(ctx);
+  if (!w || !w.recordCoverageConfirmation) throw new KitContextError(helper);
+  w.recordCoverageConfirmation(confirmation);
 }
 
 /** Runs `read` on the script's model without `ids` (checks.whichChanged); see `Working.withoutElements`. */

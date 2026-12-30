@@ -1,6 +1,7 @@
 import { drawingCaps, withDrawingCapitals } from "./drawing-caps";
 import type { StackedRunLayout } from "../drawing/stacked-runs";
 import { viewSpotElevationOffsetMm } from "../layout/view-graphics-point";
+import { graphicsProfileOf, type GraphicsElevationMark, type GraphicsSymbols } from "../drawing/graphics-profile";
 import { elementsOfKind } from "../store";
 import { segmentSpansInOutline } from "../geometry";
 import { modelLevels, viewModelLevel } from "../levels";
@@ -16,6 +17,7 @@ import { insulatedSizeLabel, insulationLabel } from "../routing/run-insulation";
 import { detailsLinkedToElement, formatSeeDetailRef, linkedDetailRefForView, type LinkedDetailRef } from "../drawing/detail-staleness";
 import { sectionProjector } from "../drawing/projection";
 import { modelToShared, siteOf, formatSharedFt } from "../site";
+import { lengthLabelText } from "../length-label";
 import type { DrawingItem } from "../documents";
 import { addSource } from "../drawing/primitive-source";
 import type { DimensionSpan, Primitive } from "../drawing/sheet";
@@ -860,15 +862,16 @@ function textBox(itemId: string, at: Vec2, text: string, size: number, anchor: "
   return { itemId, min: { x: x0, y: at.y - size * 1.1 }, max: { x: x0 + w, y: at.y + size * 0.25 } };
 }
 
-function terminator(prims: Primitive[], at: Vec2, along: Vec2, kind: DimensionStyle["terminator"]): void {
+function terminator(prims: Primitive[], at: Vec2, along: Vec2, kind: DimensionStyle["terminator"], symbols?: GraphicsSymbols): void {
   const u = unit(along);
   const n = { x: -u.y, y: u.x };
   if (kind === "tick") {
-    const d = mul(add(u, n), 1.1);
+    const d = mul(add(u, n), symbols ? symbols.tickLengthMm / (2 * Math.SQRT2) : 1.1);
     prims.push({ kind: "line", a: sub(at, d), b: add(at, d), pen: "medium" });
   } else if (kind === "arrow") {
-    const back = sub(at, mul(u, 2.4));
-    prims.push({ kind: "fill", points: [at, add(back, mul(n, 0.7)), sub(back, mul(n, 0.7))], grey: 0 });
+    const back = sub(at, mul(u, symbols?.arrowLengthMm ?? 2.4));
+    const half = symbols ? symbols.arrowWidthMm / 2 : 0.7;
+    prims.push({ kind: "fill", points: [at, add(back, mul(n, half)), sub(back, mul(n, half))], grey: 0 });
   } else {
     const r = 0.55;
     prims.push({ kind: "fill", points: Array.from({ length: 10 }, (_, i) => add(at, { x: r * Math.cos((i * Math.PI) / 5), y: r * Math.sin((i * Math.PI) / 5) })), grey: 0 });
@@ -938,10 +941,11 @@ function cropOnPaper(ctx: AnnotationDrawContext): readonly Vec2[] | null {
  * detail of one column), and a line from there would cross the sheet: it starts at the crop's near edge instead, on
  * whichever side of it the dimension line runs. The measurement still reads from the point.
  */
-function extensionLine(p: Vec2, q: Vec2, crop: readonly Vec2[] | null): readonly [Vec2, Vec2] | null {
-  const past = 2;
+function extensionLine(p: Vec2, q: Vec2, crop: readonly Vec2[] | null, symbols?: GraphicsSymbols): readonly [Vec2, Vec2] | null {
+  const past = symbols?.extensionOverrunMm ?? 2;
+  const gap = symbols?.extensionGapMm ?? EXTENSION_GAP_MM;
   const length = len(sub(q, p));
-  if (length <= EXTENSION_GAP_MM) return null;
+  if (length <= gap) return null;
   const u = unit(sub(q, p));
   let edge = 0;
   if (crop) {
@@ -952,36 +956,36 @@ function extensionLine(p: Vec2, q: Vec2, crop: readonly Vec2[] | null): readonly
     // A ray alongside the crop can miss it entirely. Keep the projected limit there.
     if (far > GRID_MARGIN_MM) edge = segmentSpansInOutline(crop, p, add(p, mul(u, far)))[0]?.[0] ?? Math.min(...distances);
   }
-  if (edge <= GRID_MARGIN_MM) return [add(p, mul(u, EXTENSION_GAP_MM)), add(q, mul(u, past))];
+  if (edge <= GRID_MARGIN_MM) return [add(p, mul(u, gap)), add(q, mul(u, past))];
   return [add(p, mul(u, edge)), add(q, mul(u, edge < length ? past : -past))];
 }
 
 /** The point a CAD program would draw this extension line from: the measured one, or, where the line starts at the crop, one short of that start. Both measure the same along the dimension line. */
-function extensionFrom(p: Vec2, line: readonly [Vec2, Vec2] | null): Vec2 {
-  if (!line || len(sub(line[0], p)) <= EXTENSION_GAP_MM + 1e-6) return p;
-  return sub(line[0], mul(unit(sub(line[1], line[0])), EXTENSION_GAP_MM));
+function extensionFrom(p: Vec2, line: readonly [Vec2, Vec2] | null, gap: number = EXTENSION_GAP_MM): Vec2 {
+  if (!line || len(sub(line[0], p)) <= gap + 1e-6) return p;
+  return sub(line[0], mul(unit(sub(line[1], line[0])), gap));
 }
 
 /** One linear or aligned dimension line between two paper points. `traced` says how its value runs on paper and what stands around it, where paper shows its true length. */
-function linearSegment(ctx: AnnotationDrawContext, itemId: string, spec: DimSpec, index: number, pa: Vec2, pb: Vec2, axis: Vec2, offset: number, base: Vec2, label: string, style: DimensionStyle, crop: readonly Vec2[] | null, traced?: Pick<DimensionSpan, "axis" | "around" | "aligned">): DimensionPart {
+function linearSegment(ctx: AnnotationDrawContext, itemId: string, spec: DimSpec, index: number, pa: Vec2, pb: Vec2, axis: Vec2, offset: number, base: Vec2, label: string, style: DimensionStyle, crop: readonly Vec2[] | null, traced?: Pick<DimensionSpan, "axis" | "around" | "aligned">, symbols?: GraphicsSymbols): DimensionPart {
   const first = ctx.prims.length;
   const n = { x: -axis.y, y: axis.x };
   // The dimension line runs along `axis` through base + n * offset.
   const lineAt = (p: Vec2) => add(base, add(mul(axis, (p.x - base.x) * axis.x + (p.y - base.y) * axis.y), mul(n, offset)));
   const a2 = lineAt(pa);
   const b2 = lineAt(pb);
-  const [fromA, fromB] = [extensionLine(pa, a2, crop), extensionLine(pb, b2, crop)];
+  const [fromA, fromB] = [extensionLine(pa, a2, crop, symbols), extensionLine(pb, b2, crop, symbols)];
   for (const line of [fromA, fromB]) if (line) ctx.prims.push({ kind: "line", a: line[0], b: line[1], pen: "thin" });
   ctx.prims.push({ kind: "line", a: a2, b: b2, pen: "thin" });
-  terminator(ctx.prims, a2, sub(a2, b2), style.terminator);
-  terminator(ctx.prims, b2, sub(b2, a2), style.terminator);
+  terminator(ctx.prims, a2, sub(a2, b2), style.terminator, symbols);
+  terminator(ctx.prims, b2, sub(b2, a2), style.terminator, symbols);
   const mid = mul(add(a2, b2), 0.5);
   const size = style.textSizeMm;
   const vertical = Math.abs(axis.x) < 0.3;
   const place = (spot: Parameters<typeof placeDimText>[6]): DimensionPart => {
     const words = placeDimText(ctx, itemId, spec, index, label, size, spot);
     if (traced) {
-      const [a, b] = [extensionFrom(pa, fromA), extensionFrom(pb, fromB)];
+      const [a, b] = [extensionFrom(pa, fromA, symbols?.extensionGapMm), extensionFrom(pb, fromB, symbols?.extensionGapMm)];
       // Two points on one slanted line measure the distance between them. Once either is pulled in to the crop, only the direction does.
       const { aligned, ...along } = traced;
       addSource(ctx.prims, first, { dimension: { a, b, lineAt: b2, ...along, ...(aligned && a === pa && b === pb ? { aligned } : {}), label, textAt: words.at, style, ...textSettings(spec, index) } });
@@ -994,6 +998,13 @@ function linearSegment(ctx: AnnotationDrawContext, itemId: string, spec: DimSpec
     const d = readingDirection(axis);
     const up = { x: d.y, y: -d.x };
     return place({ at: add(mid, mul(up, 1.2)), anchor: "middle", line: axis, side: up, rotate: (Math.atan2(d.y, d.x) * 180) / Math.PI });
+  }
+  // A value longer than its own segment stays level beside the line, where it can't run into its neighbours in a string.
+  if (symbols && !spec.anchors3d && Math.abs(axis.y) > 1e-6 && paperTextWidth(label, size) <= len(sub(b2, a2)) - 1) {
+    // A graphics profile aligns lettering with its line, above it as read from the bottom or the right of the sheet.
+    const d = readingDirection(axis);
+    const up = { x: d.y, y: -d.x };
+    return place({ at: add(mid, mul(up, 1.0)), anchor: "middle", line: axis, side: up, rotate: (Math.atan2(d.y, d.x) * 180) / Math.PI });
   }
   // Unidirectional text (always horizontal): above a horizontal or sloped line, beside a vertical one.
   if (!vertical) {
@@ -1130,6 +1141,11 @@ export function dimensionLabels(model: Pick<ModelState, "elements"> & { readonly
     case "diameter":
       return values.map((v) => dimText(spec, `Ø ${formatLength(v, style)}`));
     case "spot_elevation": {
+      // A drawn detail can state a height without a model reference. Keep a hand-edited caption literal.
+      if (view?.viewType === "detail" && !spec.refs?.some(Boolean) && !spec.style?.fixedUnits &&
+          item.lengthLabel && spec.textOverride === lengthLabelText(item.lengthLabel)) {
+        return [dimText({ ...spec, textOverride: lengthLabelText(item.lengthLabel, unitSystemOf(model)) }, "")];
+      }
       const offset = view ? viewSpotElevationOffsetMm(model.elements, view) : 0;
       if (values.length === 0 || offset === null) return [dimText(spec, "EL. ?")];
       const v = (values[0] ?? 0) + offset;
@@ -1148,9 +1164,18 @@ export function dimensionLabels(model: Pick<ModelState, "elements"> & { readonly
       const shared = modelToShared(siteOf(model), { x, y, z: 0 });
       return [dimText(spec, `N ${formatSharedFt(shared.northSouth)}`), dimText(spec, `E ${formatSharedFt(shared.eastWest)}`)];
     }
-    default:
-      return values.map((v) => dimText(spec, formatLength(v, style)));
+    default: {
+      // Only where the dimension didn't name its units: a stated choice stays.
+      const short = spec.style?.units === undefined && style.units === "ft_in" && profileSymbols(model, view)?.inchesUnderOneFoot === true;
+      const under = (v: number): boolean => short && Math.round(Math.abs(v) / 25.4 / style.roundTo) * style.roundTo < 12;
+      return values.map((v) => dimText(spec, formatLength(v, under(v) ? { ...style, units: "in" } : style)));
+    }
   }
+}
+
+/** The end shapes the view's graphics profile asks for, or undefined. */
+function profileSymbols(model: Pick<ModelState, "elements">, view: ViewElement | null | undefined): GraphicsSymbols | undefined {
+  return view ? graphicsProfileOf(model, view)?.symbols : undefined;
 }
 
 /** Draw a dimension in paper space. Returns the boxes its text occupies. */
@@ -1176,6 +1201,7 @@ function paintDimension(ctx: AnnotationDrawContext, item: DrawingItem): Dimensio
   const spec = item.dim;
   if (!spec) return [];
   const style = styleOf(spec, unitSystemOf(ctx.model));
+  const symbols = profileSymbols(ctx.model, ctx.view);
   const { points, missingLinked } = dimensionPoints(ctx.model, ctx.view, item);
   const paper = points.map(ctx.toPaper);
   const labels = dimensionLabels(ctx.model, ctx.view, item);
@@ -1199,7 +1225,7 @@ function paintDimension(ctx: AnnotationDrawContext, item: DrawingItem): Dimensio
       const crop = cropOnPaper(ctx);
       const traced = spec.anchors3d ? undefined : { axis, ...around };
       if (!spec.chain) {
-        parts.push(linearSegment(ctx, item.id, spec, 0, p0, p1, axis, spec.offsetMm, p0, labels[0] ?? "", style, crop, traced && spec.kind === "aligned" ? { ...traced, aligned: true } : traced));
+        parts.push(linearSegment(ctx, item.id, spec, 0, p0, p1, axis, spec.offsetMm, p0, labels[0] ?? "", style, crop, traced && spec.kind === "aligned" ? { ...traced, aligned: true } : traced, symbols));
         // Measured along one model axis: a thin line ties the second point to the end it was measured to.
         const witness = spec.anchors3d ? dimension3d(ctx.model as ModelState, ctx.view, item)?.witness : undefined;
         if (witness) ctx.prims.push({ kind: "line", a: ctx.toPaper(witness[0]), b: ctx.toPaper(witness[1]), pen: "thin", dash: [1.5, 1] });
@@ -1210,7 +1236,7 @@ function paintDimension(ctx: AnnotationDrawContext, item: DrawingItem): Dimensio
         const b = paper[to];
         if (!a || !b) return;
         const offset = spec.chain === "baseline" ? spec.offsetMm + Math.sign(spec.offsetMm || 1) * i * (style.textSizeMm + 4) : spec.offsetMm;
-        parts.push(linearSegment(ctx, item.id, spec, i, a, b, axis, offset, p0, labels[i] ?? "", style, crop, traced));
+        parts.push(linearSegment(ctx, item.id, spec, i, a, b, axis, offset, p0, labels[i] ?? "", style, crop, traced, symbols));
       });
       break;
     }
@@ -1227,8 +1253,8 @@ function paintDimension(ctx: AnnotationDrawContext, item: DrawingItem): Dimensio
       const s1 = arc[1];
       const e1 = arc[arc.length - 2];
       if (s && e && s1 && e1) {
-        terminator(ctx.prims, s, sub(s, s1), style.terminator);
-        terminator(ctx.prims, e, sub(e, e1), style.terminator);
+        terminator(ctx.prims, s, sub(s, s1), style.terminator, symbols);
+        terminator(ctx.prims, e, sub(e, e1), style.terminator, symbols);
       }
       const mid = arc[Math.floor(arc.length / 2)] ?? p0;
       const label = labels[0] ?? "";
@@ -1248,8 +1274,8 @@ function paintDimension(ctx: AnnotationDrawContext, item: DrawingItem): Dimensio
     case "diameter": {
       const from = spec.kind === "diameter" ? sub(mul(p0, 2), p1) : p0;
       ctx.prims.push({ kind: "line", a: from, b: p1, pen: "thin" });
-      terminator(ctx.prims, p1, sub(p1, p0), "arrow");
-      if (spec.kind === "diameter") terminator(ctx.prims, from, sub(from, p0), "arrow");
+      terminator(ctx.prims, p1, sub(p1, p0), "arrow", symbols);
+      if (spec.kind === "diameter") terminator(ctx.prims, from, sub(from, p0), "arrow", symbols);
       const label = labels[0] ?? "";
       const line = sub(p1, p0);
       const left = p1.x < p0.x;
@@ -1263,6 +1289,11 @@ function paintDimension(ctx: AnnotationDrawContext, item: DrawingItem): Dimensio
     }
     case "spot_elevation":
     case "spot_coordinate": {
+      const mark = spec.kind === "spot_elevation" && ctx.view ? graphicsProfileOf(ctx.model, ctx.view)?.elevationMark : undefined;
+      if (mark) {
+        parts.push(...paintElevationDatum(ctx, item.id, spec, mark, p0, p1, labels[0] ?? "", spec.style?.textSizeMm ?? mark.textMm));
+        break;
+      }
       // Target symbol at the point, leader to the text at the second point.
       const s = 1.2;
       ctx.prims.push({ kind: "line", a: { x: p0.x - s, y: p0.y - s * 1.6 }, b: p0, pen: "thin" });
@@ -1296,6 +1327,51 @@ function paintDimension(ctx: AnnotationDrawContext, item: DrawingItem): Dimensio
     }
   }
   return parts;
+}
+
+/** Where a stated elevation's words split: a new line the author typed, or else before the elevation itself. */
+function datumWords(label: string): readonly [string, string] {
+  const lines = label.split("\n");
+  if (lines.length > 1) return [lines.slice(0, -1).join(" ").trim(), (lines.at(-1) as string).trim()];
+  const at = /\s+(?=(?:EL|ELEV)\b\.?\s*=?\s*[-+]?\d|[-+]?\d+'\s*-)|\s+(?=(?:REF\b|SEE\b))/i.exec(label);
+  // "EL. 98'-6\"" alone is all value: its prefix is not a description.
+  if (at && !/^\s*(?:EL|ELEV)\b\.?\s*=?$/i.test(label.slice(0, at.index))) return [label.slice(0, at.index), label.slice(at.index + at[0].length)];
+  return /^\s*(?:[-+]?\d|EL\b|ELEV\b|REF\b|SEE\b)/i.test(label) ? ["", label] : [label, ""];
+}
+
+/**
+ * A spot elevation on a profiled view. `point` is what it marks; `toward` picks the side, and how far out the circle
+ * stands (never so close that the words don't fit). The line is level with the point. Placed well above or below it
+ * (over 4 mm), the datum is drawn there with a leg back to the point, so two close levels can still be read.
+ */
+function paintElevationDatum(ctx: AnnotationDrawContext, itemId: string, spec: DimSpec, mark: GraphicsElevationMark, point: Vec2, toward: Vec2, label: string, size: number): DimensionPart[] {
+  const given = datumWords(label);
+  // A computed value prints as the number alone; words the author typed are never changed.
+  const value = spec.textOverride === undefined ? given[1].replace(/^EL\. \+?/, "") : given[1];
+  const description = spec.textOverride === undefined && spec.prefix ? spec.prefix.trim() : given[0];
+  const words = spec.textOverride === undefined && spec.prefix ? value.slice(value.startsWith(spec.prefix) ? spec.prefix.length : 0) : value;
+  const dir = toward.x >= point.x ? 1 : -1;
+  const r = mark.diameterMm / 2;
+  const widest = Math.max(paperTextWidth(description, size), paperTextWidth(words, size));
+  const reach = Math.max(Math.abs(toward.x - point.x), mark.clearanceMm + widest + mark.textGapMm + r + 1);
+  const y = Math.abs(toward.y - point.y) > 4 ? toward.y : point.y;
+  const center = { x: point.x + dir * reach, y };
+  const start = { x: point.x + dir * mark.clearanceMm, y };
+  if (y !== point.y) ctx.prims.push({ kind: "line", a: point, b: start, pen: "thin" });
+  ctx.prims.push({ kind: "line", a: start, b: { x: center.x - dir * r, y }, pen: "thin" });
+  ctx.prims.push({ kind: "circle", at: center, r, pen: "thin" });
+  // Upper right and lower left (paper y runs down), whichever way the datum faces.
+  for (const from of [-90, 90]) {
+    const arc = Array.from({ length: 9 }, (_, i) => ((from + (i * 90) / 8) * Math.PI) / 180).map((a) => ({ x: center.x + r * Math.cos(a), y: center.y + r * Math.sin(a) }));
+    ctx.prims.push({ kind: "fill", points: [center, ...arc], grey: 0 });
+  }
+  const x = center.x - dir * (r + mark.textGapMm);
+  const rows: readonly (readonly [string, number])[] = [[description, y - mark.lineGapMm], [words, y + mark.lineGapMm + size]];
+  return rows.flatMap(([text, baseline]) => {
+    if (!text) return [];
+    const placed = placeDimText(ctx, itemId, spec, 0, text, size, { at: { x, y: baseline }, anchor: dir > 0 ? "end" : "start", line: { x: 1, y: 0 }, side: { x: 0, y: -1 } });
+    return [{ text: placed.text, line: [point, center] as const }];
+  });
 }
 
 // ── Tags ─────────────────────────────────────────────────────────────────────
@@ -2472,7 +2548,7 @@ export function leaderPrims(from: Vec2, to: Vec2, elbow: Vec2 | undefined, arrow
 }
 
 /** A leader on paper as full drawing primitives, including solid filled NCS arrowheads and dots. */
-export function leaderPrimitives(from: Vec2, to: Vec2, elbow: Vec2 | undefined, arrow: (typeof LEADER_ARROWS)[number] | undefined): Primitive[] {
+export function leaderPrimitives(from: Vec2, to: Vec2, elbow: Vec2 | undefined, arrow: (typeof LEADER_ARROWS)[number] | undefined, symbols?: GraphicsSymbols): Primitive[] {
   const kind = arrow ?? "arrow";
   if (kind !== "filled_arrow" && kind !== "filled_dot") {
     return leaderPrims(from, to, elbow, kind).map(([a, b]) => ({ kind: "line", a, b, pen: "thin" }));
@@ -2491,9 +2567,9 @@ export function leaderPrimitives(from: Vec2, to: Vec2, elbow: Vec2 | undefined, 
   const u = mul(d, 1 / l);
   const n = { x: -u.y, y: u.x };
   if (kind === "filled_arrow") {
-    const head = Math.min(2.6, l / 2.5);
+    const head = Math.min(symbols?.arrowLengthMm ?? 2.6, l / 2.5);
     const back = sub(to, mul(u, head));
-    const half = head * 0.28;
+    const half = head * (symbols ? symbols.arrowWidthMm / symbols.arrowLengthMm / 2 : 0.28);
     out.push({ kind: "fill", points: [to, add(back, mul(n, half)), sub(back, mul(n, half))], grey: 0 });
   } else {
     const r = 0.65;

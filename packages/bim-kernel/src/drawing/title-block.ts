@@ -1,3 +1,4 @@
+import { graphicForSheet, siteFieldValue } from "./title-block-bindings";
 import { drawingCaps } from "../annotation/drawing-caps";
 import { scaleLabel, type Viewport } from "../documents";
 import { unitSystemOf } from "../display-units";
@@ -159,6 +160,9 @@ export function titleBlockFieldMap(
     for (const [k, raw] of Object.entries(inputs.consultants)) {
       if (!out[k]) out[k] = plain(raw);
     }
+  }
+  for (const field of def.projectFields ?? []) {
+    if (field.source && !out[field.key]) out[field.key] = siteFieldValue(siteOf(model), field.source) ?? "";
   }
   const latestRev = v.revisions[0];
   const state = upper(fieldOr(fields, "project_state", inputs.projectState));
@@ -801,7 +805,7 @@ export function drawTitleBlock(model: ModelState, sheet: Sheet, def: TitleBlockD
         break;
       }
       case "graphic": {
-        drawGraphicSlot(prims, slot, { x: left, y: top }, def, fonts, fieldMap, fits);
+        drawGraphicSlot(prims, graphicForSheet(slot, sheet), { x: left, y: top }, def, fonts, fieldMap, fits);
         graphicSlotImages(images, slot, i, { left, right, top, bottom });
         break;
       }
@@ -862,6 +866,7 @@ function drawLogo(prims: Primitive[], logo: TitleBlockLogo, at: Vec2, fonts: Rec
 }
 
 export interface TitleBlockPreviewSample extends Partial<TitleBlockInputs> {
+  readonly discipline?: string;
   readonly sheetNumber?: string;
   readonly sheetTitle?: string;
   readonly fields?: Readonly<Record<string, string>>;
@@ -894,6 +899,7 @@ export function buildTitleBlockPreviewScene(def: TitleBlockDefinition, sample: T
     title: sample.sheetTitle ?? "GENERAL PLAN",
     viewIds: [],
     props: {
+      ...(sample.discipline ? { discipline: sample.discipline } : {}),
       titleBlockRow: { id: "preview:title_block", revision: 1, name: def.paperName, definition: def },
       fields,
       revisions: [...revisions],

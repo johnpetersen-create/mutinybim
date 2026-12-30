@@ -7,6 +7,7 @@ import type { WalkTogether } from "./walk-together";
 interface Pin {
   readonly connection: string;
   readonly name: string;
+  readonly guest?: boolean;
   readonly at: Point3;
   readonly floor: WalkMapFloor | null;
 }
@@ -37,12 +38,12 @@ export function followWalkMap(report: (frame: WalkMapFrame) => void) {
     const others: Pin[] = [];
     for (const { connection, name, feet } of together?.others() ?? []) {
       const point = sceneToPoint(feet);
-      others.push({ connection, name, at: point, floor: floor(point) });
+      others.push({ connection, name, at: point, floor: floor(point), ...(together?.isGuest(connection) ? { guest: true } : {}) });
     }
     if (last && last.plan === plan && last.heading === heading && samePlace(at, last.at) &&
         last.others.length === others.length && others.every((p, i) => {
           const was = last?.others[i];
-          return was && was.connection === p.connection && was.name === p.name && was.floor === p.floor && samePlace(p.at, was.at);
+          return was && was.connection === p.connection && was.name === p.name && was.guest === p.guest && was.floor === p.floor && samePlace(p.at, was.at);
         })) return;
     last = { plan, at, heading, others };
     report(last);

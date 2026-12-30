@@ -123,6 +123,15 @@ describe("structural sheet order", () => {
     ]) });
   });
 
+  it("leaves an empty structural plan in an independent numbering scope alone", async () => {
+    const result = await request({ levels: ["f"] }, ctx => {
+      documents.sheet(ctx, { id: "red", number: "S-100", name: "FOUNDATION PLAN", numberingScope: "Red" });
+    });
+    expect(result.report?.[0]?.value).toMatchObject({ sheets: expect.arrayContaining([
+      expect.objectContaining({ number: "S-100", created: true, sheetId: expect.not.stringMatching(/^red$/) }),
+    ]) });
+  });
+
   it("creates a unique 3D view even when both preferred names are taken", async () => {
     const result = await request({ levels: ["r"] }, (ctx) => {
       for (const name of ["3d structural view", "3D Structural View (S-002)", "3D Structural View (S-002) 2"]) {

@@ -1,4 +1,4 @@
-import { documentIndex, sheetReferenceKey, sheetReferenceMatches, type ModelState, type Sheet, type ViewElement } from "@permitzip/bim-kernel";
+import { ambiguousSheetReferenceMessage, documentIndex, sheetReferenceKey, sheetReferenceMatches, type ModelState, type Sheet, type ViewElement } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { sliceOf } from "./working";
@@ -32,8 +32,7 @@ export function resolveSheetElement(ctx: ScriptContext, model: ModelState, ref: 
     }
   }
   if (matches.length > 1) {
-    const choices = matches.map(sheet => `${sheet.number} (${sheet.id})`).sort().join(", ");
-    throw new ScriptRunError(`Sheet "${ref}" is ambiguous. Pass a sheet ID. Matches: ${choices}.`);
+    throw new ScriptRunError(ambiguousSheetReferenceMessage(ref, matches));
   }
   if (hit) return hit;
   throw new ScriptRunError(`Sheet "${ref}" was not found.${hint}`);

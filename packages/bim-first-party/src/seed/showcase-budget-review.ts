@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { CAMPUS_KEY_PLAN } from "./showcase-campus-labels";
 import {
+  asElementId,
   costReportDigest,
   elementValues,
   isReadonlyArray,
@@ -123,6 +124,12 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
   const elbow = active.find((el) => el.kind === "run_fitting" && el.systemId === "sys-dcw");
   const codedElbow = elbow && { ...elbow, classification: [{ system: "firm:csi_2018", code: "22 30 00" }] };
   const elbowGap = codedElbow && priceTakeoff({ ...model, elements: { [codedElbow.id]: codedElbow } }, campusPriceBook.id, party.id, { sources: [campusPriceBook] }).unpriced[0];
+
+  // Hypothetical code and height only: a wall and a copy of it without the height its volume needs. A price names the copy beside the one it can price.
+  const [wall] = active.flatMap((el) => (el.kind === "wall" && !el.bodyProfile ? [{ ...el, classification: [{ system: "firm:csi_2018", code: "03 30 00" }] }] : []));
+  const flatWall = wall && { ...wall, id: asElementId(`${wall.id}-no-height`), height: 0 };
+  const wallPrice = wall && flatWall && priceTakeoff({ ...model, elements: { [wall.id]: wall, [flatWall.id]: flatWall } }, campusPriceBook.id, party.id, { sources: [campusPriceBook] });
+  const wallGap = wallPrice?.lines.length ? wallPrice.unpriced.find((l) => l.elementIds?.includes(flatWall?.id ?? "")) : undefined;
 
   const budgetWorkbookDigest = payloadDigest(utf8Bytes("campus-approved-budget-xlsx:r2"));
   const estimateWorkbookDigest = payloadDigest(utf8Bytes("campus-live-qto-priced:r5"));
@@ -262,6 +269,7 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
           `Change order example — Remove chilled-water header (${removal[0]?.label ?? "quantity unavailable"}) · ${credit} · Excluded from the budget above`,
           `Change order example — Remove cold-water main (${mainRemoval[0]?.label ?? "quantity unavailable"}) · ${mainCredit} at the book's domestic cold water rate · Excluded from the budget above`,
           `Unmeasured item example — Code one cold-water fitting 22 30 00 · ${elbowGap ? `UNPRICED: ${elbowGap.reason}` : "fitting unavailable"} · Excluded from the budget above`,
+          `Missing measurement example — Code two like walls 03 30 00, one with no height · ${wallGap ? `ONE PRICED, ONE UNPRICED: ${wallGap.reason}` : "walls unavailable"} · Excluded from the budget above`,
           "INFO: Detailed Estimate rows above are priced LIVE from the 3D model's CSI 2018 + native class/system QTO via priceTakeoff() -> pricedTakeoffToCostReport(). Open Schedules -> Campus Quantity Takeoff -> Price with... to inspect Material/Labor/Crew breakdown & Contractor Bid Leveling.",
         ].join("\n"),
       },

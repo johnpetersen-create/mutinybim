@@ -59,7 +59,8 @@ export function surfaceBindingKey(el: BimElement | undefined): string {
   const p = surfaceBoundPlacement(el);
   if (!p) return "";
   const k = (b: SurfaceBinding | undefined) => (b ? `${b.to}|${b.elementId ?? ""}|${b.face ?? ""}|${b.offsetMm ?? 0}` : "-");
-  return `${k(p.topSurface)}/${k(p.baseSurface)}/${p.topLevelId ?? ""}|${p.topOffsetMm ?? 0}`;
+  const base = p.baseSurface ? "" : `${p.startOffsetMm}|${p.endOffsetMm}`;
+  return `${k(p.topSurface)}/${k(p.baseSurface)}/${p.topLevelId ?? ""}|${p.topOffsetMm ?? 0}/${p.levelId}|${base}`;
 }
 
 /** What a binding is, in words, for a refusal ("the structure above"). */
@@ -195,7 +196,7 @@ export function resolveBoundBody(model: ModelState, el: BimElement): BoundBody |
       const hit = firstHit(p.baseSurface, s, z0);
       if (!hit) return `There is nothing for ${name} to stand on at ${where(s)}: ${surfaceBindingWords(p.baseSurface)} wasn't found there. Draw the ${p.baseSurface.to === "terrain" ? "terrain surface" : "floor"} first, or stand it on its level`;
       base = hit;
-    } else base = { z: z0 + p.startOffsetMm, source: "", id: null };
+    } else base = { z: z0 + lerp(p.startOffsetMm, p.endOffsetMm, s / length), source: "", id: null };
     let top: Hit;
     if (p.topSurface) {
       const hit = firstHit(p.topSurface, s, base.z);

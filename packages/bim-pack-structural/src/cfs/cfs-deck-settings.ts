@@ -3,6 +3,7 @@ import { elementsOfKind, readingKinds, type BimElement } from "@permitzip/bim-ke
 import { cfsLoadCaseSchema, cfsPlacedLoadSchema } from "./cfs-deck-loads";
 import type { PackParameterSet } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
+import { cfsStiffenerSchema } from "./cfs-stiffener";
 import { cfsConnectorProductSchema, cfsInstalledSchema } from "./cfs-connector";
 import { jsonParameters, partKeys, readJson, writeJson, type JsonField } from "../json-parts";
 import { cfsDimensionsSchema, cfsProductSchema, cfsRollFormerSchema, sectionFor, selectedProduct, twiceSelected, type CfsProduct, type CfsRollFormer } from "./cfs-catalog";
@@ -107,7 +108,9 @@ export type CfsTrussSet = z.output<typeof trussSet>;
 const psf = z.number().finite().nonnegative().max(2000);
 const held = z.union([inches, z.literal("held")]);
 /** What holds each flange, and how far apart, or "held" for something along all of it. */
-const bracing = z.strictObject({ topIn: held.optional(), bottomIn: held.optional(), /** The free end past the last support is held against moving sideways and twisting. */ freeEndHeld: z.boolean().optional(), source: words });
+const bracing = z.strictObject({ topIn: held.optional(), bottomIn: held.optional(), /** The free end past the last support is held against moving sideways and twisting. */ freeEndHeld: z.boolean().optional(), source: words,
+  /** What a brace between members is built to hold at each flange: its own available strength, its fastening's, and, for a line of `membersPerAnchor` of them, what the line is anchored to. Left out: the force each has to hold is said, and nothing is checked. */
+  holds: z.strictObject({ strengthLb: lbs, connectionLb: lbs, membersPerAnchor: z.number().int().min(1).max(200), anchorLb: lbs, source: words }).optional() });
 /** Available strength of one connection by the stated method, from its own calculation or its maker's document. */
 const connection = z.strictObject({ availableLb: z.number().finite().positive().max(1e6), upliftLb: z.number().finite().positive().max(1e6).optional(), source: words });
 /** The same by a product: its document's strengths, used only within its limits. The members' steel comes from the framing; `installed` says the rest. */
@@ -141,7 +144,9 @@ const design = z.strictObject({
   }).refine((v) => v.deflection || v.frequency, "states no limit").optional(),
   connections: z.partialRecord(z.enum(CFS_CONNECTIONS), z.union([connection, connector])).default({}),
   /** Loads on one member besides the floor's or roof's own, by member key: along it, and at places from its start. */
-  members: z.record(z.string().max(80), z.strictObject({ uniformPlf: z.number().finite().nonnegative().max(1e5).default(0), points: z.array(z.strictObject({ atMm: z.number().finite().nonnegative().max(100_000), loadLb: z.number().finite().nonnegative().max(1e6) })).max(8).default([]), source: words })).default({}),
+  members: z.record(z.string().max(80), z.strictObject({ uniformPlf: z.number().finite().nonnegative().max(1e5).default(0), points: z.array(z.strictObject({ atMm: z.number().finite().nonnegative().max(100_000), loadLb: z.number().finite().nonnegative().max(1e6), /** How long it bears on the top flange, or "web" through a connection. */ bearingIn: z.union([inches, z.literal("web")]).optional() })).max(8).default([]), source: words })).default({}),
+  /** A stiffener fastened to a member's web, by member key, at every place it bears and under everything that sits on it. */
+  stiffeners: z.record(z.string().max(80), cfsStiffenerSchema).optional(),
   /** Loads on part of the floor or roof, placed on plan: equipment, a partition, a drift, a pond. */
   placed: z.array(cfsPlacedLoadSchema).max(16).optional(),
   /** The same framing under other loads, each checked as well: snow on one side only. */

@@ -4,6 +4,8 @@
  * linked models are read with web-ifc.
  */
 
+import { isRootedEntity } from "./schema-ifc4x3-rooted";
+
 export type StepToken =
   | { readonly kind: "ref"; readonly id: number }
   | { readonly kind: "string"; readonly value: string }
@@ -37,6 +39,8 @@ export function decodeStepString(body: string): string {
 }
 
 function decodeString(body: string, strict: boolean): string {
+  // Most property names, IDs and values are already plain strings.
+  if (!body.includes("\\") && !body.includes("'") && (!strict || !/[\uD800-\uDFFF]/u.test(body))) return body;
   let out = "";
   for (let i = 0; i < body.length; i++) {
     const ch = body.charAt(i);
@@ -116,7 +120,7 @@ function* statements(text: string, strictData: boolean): Generator<string> {
 
 class Cursor {
   i = 0;
-  constructor(readonly s: string, private readonly strictData = false) {}
+  constructor(readonly s: string, private readonly strictData = false, private readonly retain = true) {}
 
   ws(): void {
     while (this.i < this.s.length && /\s/.test(this.s.charAt(this.i))) this.i++;
@@ -146,6 +150,7 @@ class Cursor {
     }
     if (c === ".") {
       const k = this.s.indexOf(".", this.i + 1);
+      if (k < 0) throw new Error("STEP: unterminated enum");
       const value = this.s.slice(this.i + 1, k);
       this.i = k + 1;
       return { kind: "enum", value };
@@ -188,7 +193,8 @@ class Cursor {
       return out;
     }
     for (;;) {
-      out.push(this.value());
+      const value = this.value();
+      if (this.retain) out.push(value);
       this.ws();
       const c = this.s.charAt(this.i++);
       if (c === ")") return out;
@@ -217,6 +223,19 @@ function advanceHeader(statement: string, index: number): number {
 
 /** Strict mode requires one exchange and refuses duplicate schema declarations or skipped data statements. */
 export function readStep(text: string, strictData = false): StepFile {
+  return parseStep(text, strictData);
+}
+
+/**
+ * A strict projection for readers that don't need geometry. Validate every statement and every STEP id,
+ * even when discarding its values. References outside the projection have no target in the returned map.
+ */
+export function readStepSubset(text: string, retain: (type: string) => boolean): StepFile {
+  return parseStep(text, true, retain);
+}
+
+function parseStep(text: string, strictData: boolean, retain?: (type: string) => boolean): StepFile {
+  const discarded = retain ? new Set<number>() : undefined;
   let schemas: string[] = [];
   const entities = new Map<number, ReadEntity>();
   const head = /^\s*#(\d+)\s*=\s*([A-Z][A-Z0-9_]*)\s*/i;
@@ -252,17 +271,20 @@ export function readStep(text: string, strictData = false): StepFile {
       } else if (strictData && statement.trim()) throw new Error("STEP: unreadable statement in DATA");
       continue;
     }
-    const cursor = new Cursor(statement, strictData);
+    const type = (match[2] ?? "").toUpperCase();
+    const keep = !retain || retain(type);
+    const cursor = new Cursor(statement, strictData, keep);
     cursor.i = match[0].length;
     const id = Number(match[1]);
-    if (strictData && (statement.charAt(cursor.i) !== "(" || !Number.isSafeInteger(id) || id < 1 || entities.has(id))) {
+    if (strictData && (statement.charAt(cursor.i) !== "(" || !Number.isSafeInteger(id) || id < 1 || entities.has(id) || discarded?.has(id))) {
       throw new Error(`STEP: invalid or repeated record #${id}`);
     }
     const args = cursor.items();
     cursor.ws();
     if (statement.charAt(cursor.i) === "#") throw new Error(`STEP: expected ; after #${id}`);
     if (strictData && cursor.i !== statement.length) throw new Error(`STEP: unexpected data after #${id}`);
-    entities.set(id, { id, type: (match[2] ?? "").toUpperCase(), args });
+    if (keep) entities.set(id, { id, type, args });
+    else discarded?.add(id);
   }
   if (endedFile) return { schemas, entities };
   throw new Error(endedData ? "STEP: missing END-ISO-10303-21;" : inData ? "STEP: DATA section is missing its closing ENDSEC;" : "STEP: no DATA section");
@@ -271,7 +293,9 @@ export function readStep(text: string, strictData = false): StepFile {
 /** Rooted entities (they carry a GlobalId first): their GlobalId and Name. */
 export function rootedEntities(file: StepFile): ReadonlyArray<{ readonly id: number; readonly type: string; readonly globalId: string; readonly name: string | null }> {
   const out: Array<{ id: number; type: string; globalId: string; name: string | null }> = [];
+  const knownSchema = file.schemas.length === 1 && file.schemas[0] === "IFC4X3_ADD2";
   for (const e of file.entities.values()) {
+    if (knownSchema && !isRootedEntity(e.type)) continue;
     const first = e.args[0];
     const name = e.args[2];
     if (first?.kind === "string" && /^[0-3][0-9A-Za-z_$]{21}$/.test(first.value)) out.push({ id: e.id, type: e.type, globalId: first.value, name: name?.kind === "string" ? name.value : null });

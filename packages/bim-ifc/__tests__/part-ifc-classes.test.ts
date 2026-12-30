@@ -162,6 +162,7 @@ const EXPECTED: Readonly<Record<string, readonly [string, string]>> = {
   "builtin:plumbing-water-meter-b-meters-wde-k50-dn50@1": ["IfcFlowMeter", "WATERMETER"],
   "builtin:plumbing-water-softener-watts-m4418w@1": ["IfcFilter", "WATERFILTER"],
   "builtin:plumbing-wc-flush-tank-kohler-k-3999@1": ["IfcSanitaryTerminal", "TOILETPAN"],
+  "builtin:plumbing-wc-flush-tank-kohler-k-3999@2": ["IfcSanitaryTerminal", "TOILETPAN"],
   "builtin:plumbing-wc-flushometer-kohler-k-4325@1": ["IfcSanitaryTerminal", "TOILETPAN"],
   "builtin:water-closet-floor-kohler-k-4350@1": ["IfcSanitaryTerminal", "TOILETPAN"],
 };

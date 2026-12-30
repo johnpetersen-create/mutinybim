@@ -1,3 +1,4 @@
+import { isSteelJoist } from "./steel-joist";
 import { readFootingOutline } from "./footing-outline";
 import { beamVerticalDepthMm, beamSizeComponents, elementsOfKind, kindsWrittenSince, memberSectionOutline, paramValue } from "@permitzip/bim-kernel";
 import { elementPlacementOf, elementTypeValue } from "@permitzip/bim-pack/runtime";
@@ -62,6 +63,21 @@ function sectionAt(sec: MemberSection | null, flangeWidthMm: unknown): MemberSec
 /** Retain the structural pack's public export. */
 export { STANDARD_GRAVITY };
 
+/** A side ledge on a carrier beam (e.g. an inverted tee or L-beam) that another beam's end can bear on. */
+export interface BeamLedge {
+  /** Transverse span of the ledge from the beam's centreline, mm (+ to its left looking from start to end). */
+  readonly minMm: number;
+  readonly maxMm: number;
+  /** Half-width of the carrier's web bordering this ledge, mm. */
+  readonly webHalfMm: number;
+  /** Which side of the carrier the ledge projects to (+1 left/+x, -1 right/-x). */
+  readonly side: 1 | -1;
+  /** Height of the ledge's top bearing surface above the carrier's underside, mm. */
+  readonly topAboveBottomMm: number;
+}
+
+const NO_LEDGES: readonly BeamLedge[] = Object.freeze([]);
+
 export interface FrameBeam {
   readonly id: string;
   readonly label: string;
@@ -87,6 +103,13 @@ export interface FrameBeam {
   readonly widthMm: number | null;
   /** How far its underside is below `startZMm` and `endZMm`, mm: its vertical depth when it is placed by its top. Null when it states no depth. */
   readonly dropMm: number | null;
+  /** Side bearing ledges on the section (inverted tees on both sides, L-beams on the left); empty when none. */
+  readonly ledges: readonly BeamLedge[];
+  /**
+   * Half-width of the beam's solid web/body that can bear eccentrically on a column's side face, mm.
+   * Null when no width is stated or for wide flanged deck units (double tees) whose thin flange cannot hang on a column face.
+   */
+  readonly faceBearingHalfWidthMm: number | null;
   /** Explicit receiving member id, stored on the beam instance; absent means no named girder support. */
   readonly startSupportId: string | null;
   readonly endSupportId: string | null;
@@ -103,6 +126,10 @@ export interface FrameSupportColumn {
   readonly position: Vec2;
   /** Half its larger plan size, mm: a beam end this close to its centre bears on it. */
   readonly radiusMm: number;
+  /** Plan size across the column's local x and y axes, mm. */
+  readonly sizeMm: Vec2;
+  /** Plan rotation about its position, degrees. */
+  readonly rotationDeg: number;
   readonly baseZMm: number;
   readonly topZMm: number;
   readonly topLevelId: ElementId | null;
@@ -245,7 +272,7 @@ export function beamDepthMm(elements: Elements, el: Extract<BimElement, { kind: 
 }
 
 /** What another member can rest on or hang from: a beam's line, and the size of the body round it. */
-export type BeamBody = Pick<FrameBeam, "id" | "start" | "end" | "startZMm" | "endZMm" | "depthMm" | "verticalDepthMm" | "widthMm" | "dropMm">;
+export type BeamBody = Pick<FrameBeam, "id" | "start" | "end" | "startZMm" | "endZMm" | "depthMm" | "verticalDepthMm" | "widthMm" | "dropMm" | "ledges" | "faceBearingHalfWidthMm">;
 
 /** What choosing the support for a beam's end reads: its body, its name and level, and the girders it names. */
 export type LinkedBeam = BeamBody & Pick<FrameBeam, "label" | "levelId" | "startSupportId" | "endSupportId" | "invalidStartSupport" | "invalidEndSupport">;
@@ -270,10 +297,35 @@ export function beamBodyOf(elements: Elements, b: Extract<BimElement, { kind: "b
   const depthMm = beamDepthMm(elements, b);
   const verticalDepthMm = depthMm === null ? null : beamVerticalDepthMm(b, depthMm);
   const section = memberSectionOutline(b) ? null : memberSectionOf(elements, b);
+  const widthMm = section ? to(isPrecastSection(section) ? section.width : section.flangeWidth, "mm") : (beamSizeComponents(elements, b).widthMm ?? null);
+  let ledges: readonly BeamLedge[] = NO_LEDGES;
+  let faceBearingHalfWidthMm: number | null = widthMm !== null ? widthMm / 2 : null;
+  if (section && isPrecastSection(section)) {
+    if (section.family === "double_tee") {
+      faceBearingHalfWidthMm = null;
+    } else if (section.webWidth !== undefined) {
+      const webHalfMm = to(section.webWidth, "mm") / 2;
+      faceBearingHalfWidthMm = webHalfMm;
+      if (section.ledgeWidth !== undefined && section.ledgeHeight !== undefined) {
+        const ledgeW = to(section.ledgeWidth, "mm");
+        const topAboveBottomMm = to(section.ledgeHeight, "mm");
+        if (section.family === "inverted_tee") {
+          ledges = [
+            { minMm: webHalfMm, maxMm: webHalfMm + ledgeW, webHalfMm, side: 1, topAboveBottomMm },
+            { minMm: -(webHalfMm + ledgeW), maxMm: -webHalfMm, webHalfMm, side: -1, topAboveBottomMm },
+          ];
+        } else if (section.family === "l_beam") {
+          ledges = [{ minMm: webHalfMm, maxMm: webHalfMm + ledgeW, webHalfMm, side: 1, topAboveBottomMm }];
+        }
+      }
+    }
+  }
   return {
     id: b.id, start: b.start, end: b.end, startZMm: z0 + p.startOffsetMm, endZMm: z0 + p.endOffsetMm, depthMm, verticalDepthMm,
-    widthMm: section ? to(isPrecastSection(section) ? section.width : section.flangeWidth, "mm") : (beamSizeComponents(elements, b).widthMm ?? null),
+    widthMm,
     dropMm: verticalDepthMm === null ? null : p.vertical === "bottom" ? 0 : p.vertical === "center" ? verticalDepthMm / 2 : verticalDepthMm,
+    ledges,
+    faceBearingHalfWidthMm,
   };
 }
 
@@ -314,27 +366,29 @@ function readColumn(levels: readonly LevelRow[], placementOf: PlacementOf, c: Co
   if (!at || !p || (p.kind !== "line" && p.kind !== "point")) return null;
   const z0 = at.z0;
   const radiusMm = Math.max(c.size.x, c.size.y) / 2;
+  const sizeMm = c.size;
+  const rotationDeg = p.kind === "point" ? (p.rotationDeg ?? 0) : 0;
   if (p.kind === "line") {
     const topLvl = p.topLevelId ? levels.find((l) => l.id === p.topLevelId) ?? null : null;
     const baseZMm = z0 + Math.min(p.startOffsetMm, p.endOffsetMm);
     const topZMm = topLvl !== null ? topLvl.elevationMm + (p.topOffsetMm ?? 0) : typeof c.height === "number" && c.height > 0 ? baseZMm + c.height : z0 + Math.max(p.startOffsetMm, p.endOffsetMm);
-    return { id: c.id, label: nameOf(c, c.id), levelId: p.levelId, position: c.position, radiusMm, baseZMm, topZMm, topLevelId: topLvl?.id ?? p.topLevelId ?? null };
+    return { id: c.id, label: nameOf(c, c.id), levelId: p.levelId, position: c.position, radiusMm, sizeMm, rotationDeg, baseZMm, topZMm, topLevelId: topLvl?.id ?? p.topLevelId ?? null };
   }
   const baseZMm = z0 + p.offsetMm;
   if (p.topLevelId !== undefined) {
     const topLvl = levels.find((l) => l.id === p.topLevelId) ?? null;
     if (topLvl !== null) {
-      return { id: c.id, label: nameOf(c, c.id), levelId: p.levelId, position: c.position, radiusMm, baseZMm, topZMm: topLvl.elevationMm + (p.topOffsetMm ?? 0), topLevelId: topLvl.id };
+      return { id: c.id, label: nameOf(c, c.id), levelId: p.levelId, position: c.position, radiusMm, sizeMm, rotationDeg, baseZMm, topZMm: topLvl.elevationMm + (p.topOffsetMm ?? 0), topLevelId: topLvl.id };
     }
   }
   if (typeof c.height === "number" && Number.isFinite(c.height) && c.height > 0) {
     const topZMm = baseZMm + c.height;
     const topLvl = levels.find((l) => Math.abs(l.elevationMm - topZMm) <= 50) ?? null;
-    return { id: c.id, label: nameOf(c, c.id), levelId: p.levelId, position: c.position, radiusMm, baseZMm, topZMm, topLevelId: topLvl?.id ?? null };
+    return { id: c.id, label: nameOf(c, c.id), levelId: p.levelId, position: c.position, radiusMm, sizeMm, rotationDeg, baseZMm, topZMm, topLevelId: topLvl?.id ?? null };
   }
   // A point-placed column with no explicit height or top level runs from its level to the next level up.
   const above = levelAbove(levels, z0);
-  return { id: c.id, label: nameOf(c, c.id), levelId: p.levelId, position: c.position, radiusMm, baseZMm, topZMm: above?.elevationMm ?? baseZMm, topLevelId: above?.id ?? null };
+  return { id: c.id, label: nameOf(c, c.id), levelId: p.levelId, position: c.position, radiusMm, sizeMm, rotationDeg, baseZMm, topZMm: above?.elevationMm ?? baseZMm, topLevelId: above?.id ?? null };
 }
 
 const isFooting = (k: ComponentElement) => k.category === "footing" || k.classId === "struct.footing_pad";
@@ -393,6 +447,8 @@ function read(elements: Elements): Frame {
   const placementOf = placementReader(elements);
 
   for (const b of elementsOfKind(elements, "beam")) {
+    // A coordination envelope has neither an analytical section nor a verified support path.
+    if (isSteelJoist(b.classId)) continue;
     const at = placementOf(b);
     const p = at?.p;
     if (!at || p?.kind !== "line") {

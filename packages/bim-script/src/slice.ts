@@ -64,6 +64,7 @@ import {
   type PartTypeDefinition,
   type Revision,
   meshFileIdsOf,
+  underlayVectorsIdOf,
   elementCount,
   timedWork,
 } from "@permitzip/bim-kernel";
@@ -489,6 +490,17 @@ const linkedSurfaceElementSchema = z.object({
   footprintSource: z.string().min(1).max(40).optional(),
 });
 
+/** A complete native read can still omit linked placements or some of a placement's elements. */
+export function linkedGeometryIncomplete(slice: ModelSlice | undefined, sources = slice?.linkedSources): boolean {
+  return !!(slice?.linkedIncomplete || sources?.some(s => s.partlyRead));
+}
+
+export function linkedGeometryWarning(slice: ModelSlice | undefined, sources = slice?.linkedSources): string | undefined {
+  return linkedGeometryIncomplete(slice, sources)
+    ? "Only the linked geometry supplied by the host was checked. Its coverage is incomplete."
+    : undefined;
+}
+
 /** The most unread linked models a slice names. */
 export const MAX_SLICE_UNREAD_LINKS = 32;
 /** What a check says of linked models the host couldn't read, or undefined when it read them all. */
@@ -896,6 +908,14 @@ function sliceNow(
       for (const id of meshFileIdsOf(el.definition)) {
         const file = model.elements[id];
         if (file) elements[id] ??= file;
+      }
+    }
+    // A linked drawing referencing a separate `underlay_vectors` record brings that record automatically.
+    if (el.kind === "drawing_underlay") {
+      const vecId = underlayVectorsIdOf(el);
+      if (vecId) {
+        const vec = model.elements[vecId];
+        if (vec) elements[vecId] ??= vec;
       }
     }
     // An element that kept its IFC file's sets brings the records of the sets it shares with others, and the openings in it:

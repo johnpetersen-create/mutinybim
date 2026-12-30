@@ -250,6 +250,23 @@ again the first time it is read in other units, and never designed again.
   read. In the benchmark's order it had just laid out every member again. The likely cause is where
   the members sit in memory. That wasn't proved.
 
+### With the member and connection checks
+
+2026-12-30, about 5,000 members of each kind, before and after the bearing, brace and stiffener
+checks. Two runs each way in turn, three samples a run. Middle values, in ms.
+
+| | Walls | Floors | Roofs |
+| --- | --- | --- | --- |
+| First read | 162 to 143 | 905 to 981 | 904 to 1,015 |
+| Read again | 0.5 to 0.4 | 1.0 to 1.0 | 0.5 to 0.4 |
+| After an edit elsewhere | 12 to 10 | 11 to 9 | 8 to 9 |
+| After an edit to one of them | 12 to 10 | 11 to 13 | 17 to 19 |
+
+A first read of floors and roofs is about 8 to 12% slower, though runs vary by nearly as much. It
+finds the force on each brace too. As many sets, sections and beams were worked out as before, and
+one set after an edit. The bays have no brace strengths and no stiffeners stated, and their walls
+don't have headers worked out as assembled.
+
 ## What it doesn't show
 
 - The bays are copies, with no shared walls, joins or neighbours. A real

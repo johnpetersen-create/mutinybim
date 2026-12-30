@@ -90,3 +90,20 @@ test("the served upload card has every part its script needs, sends the chosen a
     }),
   );
 });
+
+test("Open PDF links to an upload id only, with downloads still available for every file", async () => {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { UploadCard } = await import("../src/upload-views");
+  const pdf = { id: "48821acc-23ca-4db4-980f-336972cc63ab", model_id: "demo", name: "Engineering plan.PDF",
+    category: "drawing", size_bytes: 32 * 1024 ** 2, storage_backend_id: "test", committed: true, audience: "all" } as const;
+  document.body.innerHTML = renderToStaticMarkup(
+    <UploadCard items={[pdf, { ...pdf, id: "large", size_bytes: pdf.size_bytes + 1 }, { ...pdf, id: "cad", name: "detail.dwg" },
+      { ...pdf, id: "brief", category: "brief" }]} page={0} model="demo" writable={false}
+      usage={{ used: 0, reserved: 0, quota: 1024 ** 3, categories: {} }} />,
+  );
+  const links = document.querySelectorAll("a:not([download])");
+  expect(links).toHaveLength(1);
+  expect(links[0]?.textContent).toBe("Open PDF");
+  expect(links[0]?.getAttribute("href")).toBe(`/m/demo?pdf=${pdf.id}`);
+  expect(document.querySelectorAll("a[download]")).toHaveLength(4);
+});

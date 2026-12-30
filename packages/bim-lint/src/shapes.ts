@@ -22,6 +22,7 @@ import {
   sampleWallProfileMm,
   wallBaseAtMm,
   wallBodyProfile,
+  wallCutsOf,
   wallSpan,
   flexPoints,
   type LinkedStraightBody,
@@ -73,6 +74,7 @@ import {
   type CutBlock,
   type HollowPrism,
   type JoinedPrisms,
+  type CutRecess,
   type ModelState,
   type UnitSystem,
   type PartInstance,
@@ -88,7 +90,8 @@ import {
 } from "@permitzip/bim-kernel";
 import { areaConvexPieces, isConvexRing } from "./geometry/area-pieces";
 import { storedDuct, storedEquipment, storedMark } from "./stored-mechanical";
-import { profiledWallPieces } from "./geometry/wall-pieces";
+import { PAST_SEAM_MM, recessedWallAsItIs, recessedWallPieces } from "./geometry/recessed-wall";
+import { profiledWallOutlines, profiledWallPieces } from "./geometry/wall-pieces";
 import { aabbOfPoints, boxConvex, growAabb, hullConvex, lessCut, loftConvex, p3, planarHull, prismConvex, type Aabb, type Convex, type ConvexCorners, type P3 } from "./geometry/convex";
 
 type Elements = ModelState["elements"];
@@ -131,6 +134,12 @@ export interface ElementShape {
    * file isn't loaded, or the mesh gives no clear answer at that point. Unset for any other element.
    */
   readonly line?: () => MeshLineReader | null;
+  /**
+   * A wall with recesses, as it is left. `pieces` are up to 12.7 mm thicker than that where little wall is left, so that
+   * no clash with it is missed; its real distance to something is read here. Null when it has too many recesses to follow, and `pieces`
+   * take some of them as wall. Unset for any other element.
+   */
+  readonly asItIs?: () => readonly Convex[] | null;
 }
 
 const sub3 = (a: RunPoint, b: RunPoint): RunPoint => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
@@ -707,15 +716,16 @@ function diskPieces(paths: readonly SweptDiskPath[], out: Convex[], wall?: WallB
     if (!pts) return;
     const size: RunSize = { shape: "round", diameter: path.radiusMm * 2 };
     // Test the full section of each track independently, as for a straight run.
-    if (wall && pts.every((p, i) => {
+    const within = wall !== undefined && pts.every((p, i) => {
       const previous = pts[i - 1];
       return !previous || runWithinWall(previous, p, size, wall);
-    })) continue;
+    });
+    if (within && wall.recesses.length === 0) continue;
     let a: RunPoint | undefined;
     for (const b of pts) {
       if (a) {
         // The centreline sampler already removes coincident stations.
-        if (wall) runOutsideWall(a, b, size, wall, out);
+        if (wall) runOutsideWall(a, b, size, wall, out, within);
         else {
           const along = sub3(b, a);
           out.push(ringLoft(a, b, along, size));
@@ -781,6 +791,8 @@ interface WallBody {
   readonly topZ: number;
   /** The level name its height was assumed from, when no level gives it. */
   readonly layer: { readonly layer: string } | Record<string, never>;
+  /** Where the wall isn't solid: the recesses the kernel cuts into it. */
+  readonly recesses: readonly CutRecess[];
 }
 
 function wallBody(elements: Elements, el: Extract<BimElement, { kind: "wall" }>, levelElevationByName: (name: string) => number | null): WallBody | null {
@@ -793,7 +805,7 @@ function wallBody(elements: Elements, el: Extract<BimElement, { kind: "wall" }>,
   const floor = hasPlacementLevel && el.placement?.kind === "line" ? levelElevation(elements, el.placement.levelId) : (named ?? 0);
   const baseZ = floor + wallBaseAtMm(el, l / 2);
   const height = el.height > 0 ? el.height : DEFAULT_WALL_HEIGHT_MM;
-  return { start: el.start, u: { x: dx / l, y: dy / l }, length: l, half: el.thickness / 2, floor, baseZ, topZ: baseZ + height, layer: !hasPlacementLevel && named === null ? { layer: el.partition?.level ?? "" } : {} };
+  return { start: el.start, u: { x: dx / l, y: dy / l }, length: l, half: el.thickness / 2, floor, baseZ, topZ: baseZ + height, layer: !hasPlacementLevel && named === null ? { layer: el.partition?.level ?? "" } : {}, recesses: el.cuts ? wallCutsOf(elements, el).recesses : [] };
 }
 
 /**
@@ -840,8 +852,9 @@ const AXES = [0, 1, 2] as const;
  * centreline is clipped to the box and its section swept along what is left on either side (none, one
  * or two pieces). A track that starts in the wall and runs into the room keeps only its length in the
  * room, so a duct in the wall is the wall's clash alone, as `prismOutsideWall` does for prisms.
+ * What is in one of the wall's recesses is kept too. `within`: only that (`partWithinWall`).
  */
-function runOutsideWall(a: RunPoint, b: RunPoint, size: RunSize, w: WallBody, out: Convex[]): void {
+function runOutsideWall(a: RunPoint, b: RunPoint, size: RunSize, w: WallBody, out: Convex[], within = false): void {
   const along = sub3(b, a);
   const length = len3(along);
   if (length < 1e-6) return;
@@ -852,9 +865,33 @@ function runOutsideWall(a: RunPoint, b: RunPoint, size: RunSize, w: WallBody, ou
   };
   const p = toLocal(a);
   const q = toLocal(b);
-  const lo = [0, -w.half, w.baseZ] as const;
-  const hi = [w.length, w.half, w.topZ] as const;
-  // Liang-Barsky: the part of a..b inside the box is [t0, t1], empty when t0 >= t1.
+  const [t0, t1] = insideBox(p, q, [0, -w.half, w.baseZ], [w.length, w.half, w.topZ]);
+  const at = (t: number): RunPoint => ({ x: a.x + along.x * t, y: a.y + along.y * t, z: a.z + along.z * t });
+  const piece = (from: number, to: number) => {
+    if ((to - from) * length > 1e-3) out.push(ringLoft(at(from), at(to), along, size));
+  };
+  if (t0 >= t1) {
+    if (!within) piece(0, 1);
+    return;
+  }
+  if (!within) {
+    piece(0, t0);
+    piece(t1, 1);
+  }
+  // A recess counts from where the section, not just the centreline, can reach into it.
+  const reach = halfExtent(size, true);
+  for (const r of w.recesses) {
+    const box = recessBox(r, w);
+    const [r0, r1] = insideBox(p, q, shifted(box.lo, -reach), shifted(box.hi, reach));
+    piece(Math.max(t0, r0), Math.min(t1, r1));
+  }
+}
+
+type Local = readonly [number, number, number];
+const shifted = ([x, y, z]: Local, by: number): Local => [x + by, y + by, z + by];
+
+/** Liang-Barsky: the part of p..q inside a box is [t0, t1], empty when t0 >= t1. */
+function insideBox(p: Local, q: Local, lo: Local, hi: Local): readonly [number, number] {
   let t0 = 0;
   let t1 = 1;
   for (const i of AXES) {
@@ -862,9 +899,7 @@ function runOutsideWall(a: RunPoint, b: RunPoint, size: RunSize, w: WallBody, ou
     const d = q[i] - p0;
     if (Math.abs(d) < 1e-12) {
       if (p0 < lo[i] || p0 > hi[i]) {
-        t0 = 1;
-        t1 = 0;
-        break;
+        return [1, 0];
       }
       continue;
     }
@@ -873,16 +908,14 @@ function runOutsideWall(a: RunPoint, b: RunPoint, size: RunSize, w: WallBody, ou
     t0 = Math.max(t0, Math.min(ta, tb));
     t1 = Math.min(t1, Math.max(ta, tb));
   }
-  const at = (t: number): RunPoint => ({ x: a.x + along.x * t, y: a.y + along.y * t, z: a.z + along.z * t });
-  const piece = (from: number, to: number) => {
-    if ((to - from) * length > 1e-3) out.push(ringLoft(at(from), at(to), along, size));
-  };
-  if (t0 >= t1) {
-    piece(0, 1);
-    return;
-  }
-  piece(0, t0);
-  piece(t1, 1);
+  return [t0, t1];
+}
+
+/** A recess as a box in the wall's own axes: along it, across it (positive to its left) and up. */
+function recessBox(r: CutRecess, w: WallBody): { readonly lo: Local; readonly hi: Local } {
+  const back = r.side * (w.half - r.depthMm);
+  const z = w.floor + r.footMm;
+  return { lo: [r.a, r.side === 1 ? back : -w.half, z + r.lo], hi: [r.b, r.side === 1 ? w.half : back, z + r.hi] };
 }
 
 interface WallLocalPoint {
@@ -938,8 +971,9 @@ function localToWorld(poly: readonly WallLocalPoint[], w: WallBody): Array<{ x: 
  * Splits a prism against the host wall box `[0, w.length] x [-w.half, w.half] x [w.baseZ, w.topZ]`
  * so only the portion strictly outside the host wall becomes the opening's clash body.
  * Prevents double-reporting a duct inside the wall against both the wall and a protruding track.
+ * What is in one of the wall's recesses is kept too. `within`: only that (`partWithinWall`).
  */
-function prismOutsideWall(outline: readonly { readonly x: number; readonly y: number }[], z0: number, z1: number, w: WallBody, out: Convex[]): void {
+function prismOutsideWall(outline: readonly { readonly x: number; readonly y: number }[], z0: number, z1: number, w: WallBody, out: Convex[], within = false): void {
   if (outline.length < 3 || z1 - z0 <= 1e-3) return;
   const local: WallLocalPoint[] = outline.map((q) => {
     const rx = q.x - w.start.x;
@@ -951,6 +985,15 @@ function prismOutsideWall(outline: readonly { readonly x: number; readonly y: nu
       out.push(prismConvex(localToWorld(poly, w), lo, hi));
     }
   };
+  for (const r of w.recesses) {
+    const { lo, hi } = recessBox(r, w);
+    const across = clipHalfPlane(clipHalfPlane(local, (q) => q.v - lo[1]), (q) => hi[1] - q.v);
+    const from = (past: number) => clipHalfPlane(clipHalfPlane(across, (q) => q.u - lo[0] + past), (q) => hi[0] - q.u + past);
+    if (localArea2(from(0)) <= 1 || Math.min(z1, hi[2]) - Math.max(z0, lo[2]) <= 1e-3) continue;
+    // Run on past its edges, or a pipe through it where two recesses meet would measure half on each side.
+    push(from(PAST_SEAM_MM), Math.max(z0, lo[2] - PAST_SEAM_MM), Math.min(z1, hi[2] + PAST_SEAM_MM));
+  }
+  if (within) return;
   push(clipHalfPlane(local, (q) => q.v - w.half), z0, z1);
   push(clipHalfPlane(local, (q) => -w.half - q.v), z0, z1);
   const mid = clipHalfPlane(
@@ -969,26 +1012,35 @@ function prismOutsideWall(outline: readonly { readonly x: number; readonly y: nu
   }
 }
 
+/** Whether a tilted block, which is kept whole, comes into one of the wall's recesses between its lowest and highest point. */
+function reachesRecess(outline: readonly { readonly x: number; readonly y: number }[], z0: number, z1: number, w: WallBody): boolean {
+  const found: Convex[] = [];
+  prismOutsideWall(outline, z0, z1, w, found, true);
+  return found.length > 0;
+}
+
 function classSolidConvexesOutsideWall(parts: readonly ClassSolidPart[], w: WallBody): Convex[] {
   const out: Convex[] = [];
   for (const part of parts) {
-    if (partWithinWall(part, w)) continue;
+    const within = partWithinWall(part, w);
+    if (within && w.recesses.length === 0) continue;
     const s = part.shape;
     if (s.form === "prism" && s.outline.length >= 3) {
-      prismOutsideWall(s.outline, s.z0, s.z1, w, out);
+      prismOutsideWall(s.outline, s.z0, s.z1, w, out, within);
     } else if (s.form === "run") {
-      runOutsideWall(s.a, s.b, s.size, w, out);
+      runOutsideWall(s.a, s.b, s.size, w, out, within);
     } else if (s.form === "swept_disk") {
       diskPieces(s.paths, out, w);
     } else if (s.form === "prisms") {
       for (const b of s.blocks) {
         if (b.outline.length < 3) continue;
         if (b.tilt0 || b.tilt1) {
+          if (within && !reachesRecess(b.outline, Math.min(...b.outline.map((q) => tiltedZAt(b.z0, b.tilt0, q))), Math.max(...b.outline.map((q) => tiltedZAt(b.z1, b.tilt1, q))), w)) continue;
           const r0 = b.outline.map((q) => p3(q.x, q.y, tiltedZAt(b.z0, b.tilt0, q)));
           const r1 = b.outline.map((q) => p3(q.x, q.y, tiltedZAt(b.z1, b.tilt1, q)));
           out.push(loftConvex(r0, r1));
         } else {
-          prismOutsideWall(b.outline, b.z0, b.z1, w, out);
+          prismOutsideWall(b.outline, b.z0, b.z1, w, out, within);
         }
       }
     }
@@ -1318,6 +1370,11 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
         { x: el.end.x - nx, y: el.end.y - ny },
         { x: el.start.x - nx, y: el.start.y - ny },
       ];
+      const along = (s: number, offset: number) => ({ x: el.start.x + w.u.x * s - w.u.y * offset, y: el.start.y + w.u.y * s + w.u.x * offset });
+      const recessed = (outlines: Parameters<typeof recessedWallPieces>[0]): Pick<ElementShape, "pieces" | "asItIs"> => ({
+        pieces: () => recessedWallPieces(outlines, w.half, w.recesses, w.floor, along),
+        asItIs: () => recessedWallAsItIs(outlines, w.half, w.recesses, w.floor, along),
+      });
       // A top or base that slopes or steps along the wall is its real shape: a part over the low end is clear of it.
       const profile = wallBodyProfile(el.height > 0 ? el : { ...el, height: DEFAULT_WALL_HEIGHT_MM });
       const first = profile?.[0];
@@ -1327,16 +1384,21 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
         return {
           role: "architecture", ...w.layer,
           box: aabbOfPoints(outline.flatMap((q) => [p3(q.x, q.y, w.floor + base), p3(q.x, q.y, w.floor + top)])),
-          pieces: () => profiledWallPieces(profile, w.length, w.floor, plan),
+          ...(w.recesses.length > 0 ? recessed(profiledWallOutlines(profile, w.length)) : { pieces: () => profiledWallPieces(profile, w.length, w.floor, plan) }),
         };
       }
       const piece = prismConvex(outline, w.baseZ, w.topZ);
-      return { role: "architecture", ...w.layer, box: aabbOfPoints(piece.points), pieces: () => [piece] };
+      const whole = [{ s: 0, z: w.baseZ - w.floor }, { s: w.length, z: w.baseZ - w.floor }, { s: w.length, z: w.topZ - w.floor }, { s: 0, z: w.topZ - w.floor }];
+      return {
+        role: "architecture", ...w.layer, box: aabbOfPoints(piece.points),
+        ...(w.recesses.length > 0 ? recessed([whole]) : { pieces: () => [piece] }),
+      };
     }
     case "opening": {
-      // The host wall is tested whole, door and window holes included. A door or window adds what its class body
+      // The host wall is tested with its recesses cut but door and window holes filled in. A door or window adds what its class body
       // puts out of the wall: an overhead door's tracks and counterbalance, a hood. Frames, leaves and sills that
-      // stay in the wall are already the wall's clash, so they are left out and nothing is reported twice.
+      // stay in the wall are already the wall's clash, so they are left out and nothing is reported twice. What
+      // stands in a recess isn't in the wall, so it stays.
       const host = elements[el.hostId];
       if (!host || host.kind !== "wall") return null;
       const w = wallBody(elements, host, levelElevationByName);

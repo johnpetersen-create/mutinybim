@@ -150,6 +150,8 @@ export interface ObjectClass {
    * - Absent: only the view range decides.
    */
   readonly hiddenAboveCut?: boolean | "every_plan";
+  /** Point components of this exact class and category may span up to 1 km on one plan axis. Subclasses opt in separately. */
+  readonly longAxisCategory?: string;
 }
 
 export type FieldValueType = "quantity" | "text" | "boolean" | "choice" | "element";

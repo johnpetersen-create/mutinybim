@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Vec2 } from "@permitzip/bim-kernel";
 import { insidePolygon } from "../wood-floor/floor-framing-members";
-import { selectedProduct } from "./cfs-catalog";
+import { worstBraceForce } from "./cfs-bracing";
+import { sectionFor, selectedProduct } from "./cfs-catalog";
 import { productSource } from "./cfs-product-check";
 import { underEdition, type CfsFramingEdition } from "./cfs-edition";
 import { checkCfsMember, type CfsCheck } from "./cfs-member";
@@ -60,7 +61,10 @@ export interface CfsDeckDesignRead {
   readonly engineering: "none" | "open" | "over" | "complete";
   readonly orphans: readonly string[];
   readonly supportLoads: readonly CfsDeckSupportLoad[];
+  /** What the braces between members have to hold at each flange, the most of any member, for each set of braces the design states a spacing for. */
+  readonly braceForces: readonly CfsDeckBraceForce[];
 }
+export interface CfsDeckBraceForce { readonly of: "bracing" | "carrierBracing"; readonly at: string; readonly lb: number; readonly spacingIn: number; readonly checked: boolean }
 
 const TAKES: ReadonlySet<CfsDeckRole> = new Set(["joist", "tail_joist", "trimmer", "rafter", "jack_rafter", "tail_rafter"]);
 const CARRIES: ReadonlySet<CfsDeckRole> = new Set(["header", "girder", "hip_rafter", "valley_rafter", "ridge_beam"]);
@@ -74,7 +78,8 @@ export const CFS_CONNECTION_NAMES: Readonly<Record<CfsConnectionKind, string>> =
 
 /** Lb at one place: always there, live, and each of those in service, down; and off the roof, up. */
 type Five = readonly [steady: number, pattern: number, serviceSteady: number, servicePattern: number, up: number];
-interface Landing { readonly atMm: number; readonly lb: Five; /** The most a live load elsewhere on the member landing here can lift, lb, zero or less. */ readonly lift: number }
+/** `on`: how long it bears on the top flange, inches, or "web" through a connector. */
+interface Landing { readonly atMm: number; readonly lb: Five; readonly on: number | "web"; /** The most a live load elsewhere on the member landing here can lift, lb, zero or less. */ readonly lift: number }
 interface Beam { readonly key: string; readonly role: CfsDeckRole; readonly plies: readonly CfsDeckMember[]; readonly a: Vec2; readonly b: Vec2; readonly planMm: number; readonly k: number; readonly supports: readonly CfsDeckSupport[]; readonly first: CfsDeckMember }
 /** `openMm` is the part of the width no other roof covers: snow and wind reach only that. */
 interface Strip { readonly from: number; readonly to: number; readonly widthMm: number; readonly openMm: number }
@@ -174,13 +179,14 @@ export function designCfsDeck(s: CfsDeckSettings, members: readonly CfsDeckMembe
   const beams = beamsOf(members);
   const items = itemsOf(s, d, members);
   if (!d || !members.length || !area) {
-    return { rows: [], items: members.length ? items : [], coverage: members.map((m) => ({ key: m.key, role: m.role, by: "item" as const, where: "no loads are stated" })), engineering: "none", orphans: [], supportLoads: [] };
+    return { rows: [], items: members.length ? items : [], coverage: members.map((m) => ({ key: m.key, role: m.role, by: "item" as const, where: "no loads are stated" })), engineering: "none", orphans: [], supportLoads: [], braceForces: [] };
   }
-  const orphans = Object.keys(d.members).filter((k) => !beams.some((b) => b.key === k));
+  const orphans = [...new Set([...Object.keys(d.members), ...Object.keys(d.stiffeners ?? {})])].filter((k) => !beams.some((b) => b.key === k));
   const regions = regionsOf(members, area);
   const strips = stripsOf(regions);
   const checked = new Map<string, Pick<CfsDeckRow, "checks" | "status" | "why">>();
   const strength = (designation: string) => { const p = selectedProduct(s.products, designation); return { designation, ...(d.directStrength ? { directStrength: d.directStrength } : {}), fyKsi: p?.fyKsi ?? d.fyKsi, fuKsi: p?.fuKsi ?? d.fuKsi, ...(p?.dimensions ? { dimensions: { ...p.dimensions, source: p.source } } : {}), materialSource: p ? productSource(p) : d.materialSource }; };
+  const braceForces = new Map<CfsDeckBraceForce["of"], CfsDeckBraceForce>();
   const placed = (d.placed ?? []).map((load) => ({ load, ...placeOnMembers(load, regions) }));
 
   const carrierOf = carrierAmong(beams);
@@ -211,6 +217,8 @@ export function designCfsDeck(s: CfsDeckSettings, members: readonly CfsDeckMembe
     const psfOf = (b: Beam): Five => { const x = given?.planes[b.first.facetId ?? ""] ?? everywhere; return [x.steadyPsf, x.patternPsf, x.service?.steadyPsf ?? 0, x.service?.patternPsf ?? 0, up]; };
     const acting = placed.filter(({ load }) => !load.cases || (given !== null && load.cases.includes(given.id)));
     const single: Single[] = [];
+    /** What a member sitting across another bears over along it, inches: its flanges, side by side, or a flat plate's whole width. */
+    const bears = (b: Beam): number => { const p = sectionFor(s.products, b.first.designation); return p.ok ? (b.role === "valley_plate" ? p.shape.depthIn : p.shape.flangeIn * b.plies.length) : 0; };
 
     /** A plate laid flat: each thing on it goes to the rafters either side, by its place between them. */
     const spread = (b: Beam): void => {
@@ -230,7 +238,7 @@ export function designCfsDeck(s: CfsDeckSettings, members: readonly CfsDeckMembe
       for (const [id, g] of got) {
         const p = at_(b, g.at);
         const carrier = carrierOf(id, p);
-        if (carrier) land(carrier.key, { atMm: dot({ x: p.x - carrier.a.x, y: p.y - carrier.a.y }, unit(carrier.a, carrier.b)), lb: g.lb, lift: g.lift });
+        if (carrier) land(carrier.key, { atMm: dot({ x: p.x - carrier.a.x, y: p.y - carrier.a.y }, unit(carrier.a, carrier.b)), lb: g.lb, on: bears(b), lift: g.lift });
         const [most, up] = [g.lb[0] + g.lb[1], Math.max(0, g.lb[4], -(g.lb[0] + g.lift))];
         const j = joints.get("valley_plate") ?? { most: 0, up: 0, keys: new Set<string>(), at: b.key };
         joints.set("valley_plate", { most: Math.max(j.most, most), up: Math.max(j.up, up), keys: j.keys.add(b.key), at: most > j.most ? b.key : j.at });
@@ -260,18 +268,18 @@ export function designCfsDeck(s: CfsDeckSettings, members: readonly CfsDeckMembe
       const ft = (mm: number) => round(((Math.max(from, Math.min(to, mm)) - from) * b.k) / FT);
       const at = rest.map((x) => ft(x.atMm));
       const snap = (mm: number) => { const x = ft(mm); return at.find((y) => Math.abs(y - x) < 0.02) ?? x; };
-      const points: { atFt: number; lb: Five }[] = [];
+      const points: { atFt: number; lb: Five; on: number | "web" | "deck" | undefined }[] = [];
       // Vertical loads: what is square to the member bends it. Wind is square to the roof already.
       const down = (v: Five, f: number): Five => [v[0] * f, v[1] * f, v[2] * f, v[3] * f, v[4]];
-      const add = (mm: number, lb: Five) => void points.push({ atFt: snap(mm), lb: down(lb, 1 / b.k) });
+      const add = (mm: number, lb: Five, on: number | "web" | "deck" | undefined) => void points.push({ atFt: snap(mm), lb: down(lb, 1 / b.k), on });
       const lifted: CfsPointLoad[] = [];
-      for (const x of landed.get(b.key) ?? []) { add(x.atMm, x.lb); if (x.lift < -0.5) lifted.push({ atFt: snap(x.atMm), loadLb: x.lift / b.k }); }
-      for (const x of extra?.points ?? []) add(x.atMm, [x.loadLb, 0, x.loadLb, 0, 0]);
+      for (const x of landed.get(b.key) ?? []) { add(x.atMm, x.lb, x.on); if (x.lift < -0.5) lifted.push({ atFt: snap(x.atMm), loadLb: x.lift / b.k }); }
+      for (const x of extra?.points ?? []) add(x.atMm, [x.loadLb, 0, x.loadLb, 0, 0], x.bearingIn);
       const lines: { from: number; to: number; plf: Five }[] = [];
       /** What a width of deck brings, lb a foot along the plan: what is always there on all of it, the rest where no other roof covers it. */
       const on1 = (x: Strip): Five => [(psf[0] * x.widthMm) / FT, (psf[1] * x.openMm) / FT, (psf[2] * x.widthMm) / FT, (psf[3] * x.openMm) / FT, (psf[4] * x.openMm) / FT];
       const share = (x: Strip): Five => { const g = on1(x); return [g[0] / b.k ** 2, g[1] / b.k ** 2, g[2] / b.k ** 2, g[3] / b.k ** 2, g[4]]; };
-      const area_ = (x: Strip, mm: number) => add(mm, by(on1(x), (x.to - x.from) / FT));
+      const area_ = (x: Strip, mm: number) => add(mm, by(on1(x), (x.to - x.from) / FT), "deck");
       for (const x of own?.strips ?? []) {
         const [f0, f1] = [ft(x.from), ft(x.to)];
         if (f1 - f0 > 0.005) lines.push({ from: f0, to: f1, plf: share(x) });
@@ -286,14 +294,14 @@ export function designCfsDeck(s: CfsDeckSettings, members: readonly CfsDeckMembe
         // Measured from the member's low end across the deck's own frame, which may be either end of it.
         const flip = regionDir(regions, b) < 0;
         const from0 = (mm: number) => (flip ? b.planMm - mm : mm);
-        for (const x of mine?.points ?? []) add(from0(x.atMm), [...x.lb, 0]);
+        for (const x of mine?.points ?? []) add(from0(x.atMm), [...x.lb, 0], "deck");
         for (const x of mine?.strips ?? []) {
           const [m0, m1] = [Math.min(from0(x.from), from0(x.to)), Math.max(from0(x.from), from0(x.to))];
           const [f0, f1] = [ft(m0), ft(m1)];
           if (f1 - f0 > 0.005) lines.push({ from: f0, to: f1, plf: by([...x.plf, 0], 1 / b.k ** 2) });
           // On the bearing itself, straight down.
-          if (m0 < from) add(from, by([...x.plf, 0], (Math.min(from, m1) - m0) / FT));
-          if (m1 > to) add(to, by([...x.plf, 0], (m1 - Math.max(to, m0)) / FT));
+          if (m0 < from) add(from, by([...x.plf, 0], (Math.min(from, m1) - m0) / FT), "deck");
+          if (m1 > to) add(to, by([...x.plf, 0], (m1 - Math.max(to, m0)) / FT), "deck");
         }
       }
       const uniform = extra?.uniformPlf ?? 0;
@@ -303,7 +311,7 @@ export function designCfsDeck(s: CfsDeckSettings, members: readonly CfsDeckMembe
       const breaks = [...(stub0 ? [0] : []), ...at, ...(stub1 ? [ft(to)] : [])].map((x) => x * 12);
       const spots = at.map((x) => x * 12);
       if (breaks.length > 7) return open("It runs over more than six spans. Cut it, or check it apart.");
-      const case_ = (n: 0 | 1 | 2 | 3 | 4) => ({ steadyPlf: 0, patternPlf: 0, points: points.map((p) => ({ atFt: p.atFt, loadLb: p.lb[n] })).filter((p) => p.loadLb !== 0), strips: lines.map((x) => ({ fromFt: x.from, toFt: x.to, steadyPlf: x.plf[n], patternPlf: 0 })) });
+      const case_ = (n: 0 | 1 | 2 | 3 | 4) => ({ steadyPlf: 0, patternPlf: 0, points: points.map((p) => ({ atFt: p.atFt, loadLb: p.lb[n], ...(p.on === undefined ? {} : { bearingIn: p.on }) })).filter((p) => p.loadLb !== 0), strips: lines.map((x) => ({ fromFt: x.from, toFt: x.to, steadyPlf: x.plf[n], patternPlf: 0 })) });
       const reach = (n: 0 | 2 | 4) => placeReactions(breaks, spots, case_(n), 1).map((x) => x.most);
       const live = (n: 1 | 3) => { const c = case_(n); return placeReactions(breaks, spots, { ...c, points: [], patternPoints: c.points, strips: c.strips.map((x) => ({ ...x, steadyPlf: 0, patternPlf: x.steadyPlf })) }, 1); };
       const [r0, r1, r2, r3, r4] = [reach(0), live(1), reach(2), live(3), reach(4)];
@@ -317,8 +325,8 @@ export function designCfsDeck(s: CfsDeckSettings, members: readonly CfsDeckMembe
         const p = { x: b.a.x + u.x * x.atMm, y: b.a.y + u.y * x.atMm };
         const carrier = carrierOf(x.id, p);
         if (tied.has(b.key)) return { id: x.id, mostLb: lb[0] + lb[1], leastLb: least, upliftLb: pull };
-        if (carrier && carrier.role !== "post") land(carrier.key, { atMm: dot({ x: p.x - carrier.a.x, y: p.y - carrier.a.y }, unit(carrier.a, carrier.b)), lb, lift });
-        else if (carrier) land(carrier.key, { atMm: 0, lb, lift });
+        if (carrier && carrier.role !== "post") land(carrier.key, { atMm: dot({ x: p.x - carrier.a.x, y: p.y - carrier.a.y }, unit(carrier.a, carrier.b)), lb, on: x.end === "seat" ? bears(b) : "web", lift });
+        else if (carrier) land(carrier.key, { atMm: 0, lb, on: "web", lift });
         else { const w = below.get(x.id); below.set(x.id, { most: Math.max(w?.most ?? 0, lb[0] + lb[1]), up: Math.max(w?.up ?? 0, pull), places: (w?.places ?? 0) + 1, steady: (w?.steady ?? 0) + lb[0] }); }
         const kind = connectionOf(b, x, carrier);
         if (kind && (x.end !== "seat" || pull > 0.5)) {
@@ -346,20 +354,34 @@ export function designCfsDeck(s: CfsDeckSettings, members: readonly CfsDeckMembe
       const input: CfsSpansParsed = {
         ...strength(b.first.designation), count: b.plies.length === 2 ? 2 : 1, method: d.method, spansFt, ...(stub0 ? { leftOverhangFt: at[0] } : {}), ...(stub1 ? { rightOverhangFt: round(ft(to) - (at[at.length - 1] ?? 0)) } : {}),
         bearingIn: rest.map((x) => Math.max(x.bearingMm, 1) / IN), steadyPlf: 0, patternPlf: 0, points: [], combination: d.combination, loadSource: d.loadSource,
-        ...(d.service ? { service: { steadyPlf: 0, patternPlf: 0, points: case_(2).points, spanOver: d.service.spanOver, source: d.service.source } } : {}),
+        ...(d.service ? { service: { steadyPlf: 0, patternPlf: 0, points: case_(2).points.map(({ atFt, loadLb }) => ({ atFt, loadLb })), spanOver: d.service.spanOver, source: d.service.source } } : {}),
         braces: { topIn: top, bottomIn: bottom, source: bracing?.source ?? "none counted: the whole member" }, freeEndHeld: bracing?.freeEndHeld ?? false, ...(hole ? { hole } : {}),
       };
+      const stiffener = d.stiffeners?.[b.key];
       const strip = (n: 0 | 2): CfsStripLoad[] => lines.map((x) => ({ fromFt: x.from, toFt: x.to, steadyPlf: x.plf[n], patternPlf: x.plf[n === 0 ? 1 : 3] }));
       const hung = rest.map((x) => x.end === "hung");
       const lowLb = Math.max(...reactions.slice(0, -1).map((r) => r.mostLb), 0);
       const live0: CfsPointLoad[] = case_(1).points;
-      const ask = { input: { ...input, points: case_(0).points }, framed: { hung, upliftElsewhere: true, patternPoints: live0, servicePatternPoints: case_(3).points, strips: strip(0), serviceStrips: strip(2) }, up: d.uplift && !given ? case_(4) : null, lifted, lowLb, k: b.k };
+      const ask = { input: { ...input, points: case_(0).points }, framed: { hung, upliftElsewhere: true, patternPoints: live0, servicePatternPoints: case_(3).points, strips: strip(0), serviceStrips: strip(2), ...(stiffener ? { stiffener } : {}) }, up: d.uplift && !given ? case_(4) : null, lifted, lowLb, k: b.k, holds: bracing?.holds };
       const memoKey = JSON.stringify(ask, (_k, v: unknown) => (typeof v === "number" ? Math.round(v * 100) / 100 : v));
       const known = tied.has(b.key) ? undefined : checked.get(memoKey);
       if (known) return void single.push({ ...base, spansFt, reactions, ...known });
       const r = checkCfsBeam(ask.input, ask.framed);
       if ("refused" in r) return open(r.refused, reactions);
       const checks: CfsCheck[] = [...r.checks];
+      // Two that face apart twist against each other, so S100 C2.2.1's force is for a member that stands alone.
+      const apart = Math.max(0, ...[bracing?.topIn, bracing?.bottomIn].flatMap((v) => (typeof v === "number" && v < whole - 1e-6 ? [v] : [])));
+      if (bracing && apart > 0 && input.count === 1) {
+        const over = Math.max(0, ...lines.map((x) => lines.filter((y) => y.from < x.to && y.to > x.from).reduce((sum, y) => sum + y.plf[0] + y.plf[1], 0)));
+        const lb = worstBraceForce(r.shape, over, points.map((p) => ({ atFt: p.atFt, lb: p.lb[0] + p.lb[1] })), apart);
+        const of = bracing === d.carrierBracing && CARRIES.has(b.role) ? "carrierBracing" : "bracing";
+        const h = bracing.holds;
+        if (lb > (braceForces.get(of)?.lb ?? 0)) braceForces.set(of, { of, at: b.key, lb, spacingIn: apart, checked: h !== undefined });
+        if (h) {
+          const row = (key: string, label: string, demand: number, capacity: number): CfsCheck => ({ key, label, status: demand <= capacity ? "ok" : "over", demand, capacity, unit: "lbf", ratio: capacity > 0 ? demand / capacity : null, clause: "C2.2.1", how: `strength as stated by ${h.source}` });
+          checks.push(row("brace", `Brace at a flange, every ${Math.round(apart)} in`, lb, h.strengthLb), row("brace_connection", "Brace force through its connection", lb, h.connectionLb), row("brace_anchor", `Brace force of ${h.membersPerAnchor} members at the anchorage`, lb * h.membersPerAnchor, h.anchorLb));
+        }
+      }
       const back = b.plies.length === 2 && (s.floor ?? s.roof)?.pairs === "back_to_back";
       if (back && d.pairTies) {
         const line = Math.max(0, ...lines.map((x) => { const on = lines.filter((y) => y.from < x.to && y.to > x.from); return on.reduce((sum, y) => sum + y.plf[0] + y.plf[1], 0); }));
@@ -473,7 +495,7 @@ export function designCfsDeck(s: CfsDeckSettings, members: readonly CfsDeckMembe
   });
   const supportLoads = [...below].map(([id, w]) => ({ id, mostLb: w.most, upliftLb: w.up, places: w.places, steadyLb: w.steady })).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
   const engineering = rows.some((r) => r.status === "over") ? "over" : !rows.length || rows.some((r) => r.status !== "ok") || items.some((i) => i.status === "open") ? "open" : "complete";
-  return { rows: s240 === "2015" ? rows : rows.map((r) => ({ ...r, checks: underEdition(r.checks, s240) })), items, coverage, engineering, orphans, supportLoads };
+  return { rows: s240 === "2015" ? rows : rows.map((r) => ({ ...r, checks: underEdition(r.checks, s240) })), items, coverage, engineering, orphans, supportLoads, braceForces: [...braceForces.values()] };
 }
 
 type Single = CfsDeckRow & { readonly idle?: boolean };

@@ -4,11 +4,14 @@ import { DEFAULT_DETAIL_SCALE, type DrawingItem } from "../documents";
 import { documentIndex } from "../commands/views";
 import { viewCrop } from "../crop";
 import { drawDetailItem } from "../annotation/detailing";
+import { organizationOf } from "../organization/model";
+import { choosesNoFill, setsAppearance } from "./graphic-style-items";
 import { tagItemBox } from "../annotation/annotations";
 import { hiddenById } from "../categories/element";
 import type { ModelState, Vec2 } from "../types";
 import { fillGrey, TONE_GREY, type Primitive } from "./sheet";
 import { buildViewScene } from "./views";
+import { graphicsProfileOf } from "./graphics-profile";
 import {
   area, boundsMeet, boundsOf, centerOf, clipPolygon, clipSegmentToPolygon, cross, greyLuminance, hexLuminance, intersect, len, noteLineBoxes,
   onSegment, pointInPolygon, polyPolyNear, primitiveTextBox, segPolyNear, segSegNear, shrinkQuad, sub, SegGrid,
@@ -404,7 +407,10 @@ export function analyzeAnnotationConflicts(model: ModelState, viewId: string, op
         else if (!list.includes(it.id)) list.push(it.id);
       }
       if (it.shape === "region" && it.points.length >= 3) regionById.set(it.id, it.points.map(toPaper));
-      if (it.shape === "region" && it.points.length >= 3 && !it.fill?.masking && (it.fill?.pattern !== "solid" || it.styleRef)) regionPolys.push({ id: it.id, poly: it.points.map(toPaper) });
+      // A region drawn as an outline only (its style says just what the line is) hatches nothing.
+      const style = it.styleRef === undefined ? undefined : organizationOf(model).graphicStyleById.get(it.styleRef)?.entry;
+      const outlineOnly = style !== undefined && !setsAppearance(style) && choosesNoFill(it.fill);
+      if (it.shape === "region" && it.points.length >= 3 && !outlineOnly && !it.fill?.masking && (it.fill?.pattern !== "solid" || it.styleRef)) regionPolys.push({ id: it.id, poly: it.points.map(toPaper) });
     }
   }
   const lines: Line[] = [];
@@ -525,6 +531,7 @@ export function analyzeAnnotationConflicts(model: ModelState, viewId: string, op
   // 1. Leader against leader, and annotation against a dimension's lines. Every hit between the same two items is one conflict.
   interface SegHitGroup { type: AnnotationConflictType; kind: string; s: AnnotSeg; t: AnnotSeg; loc: AnnotationConflictLocation; length?: number; count: number; rank: number }
   const segGroups = new Map<string, SegHitGroup>();
+  const sharedShoulder = view.kind === "view" && graphicsProfileOf(model, view) !== null;
   for (let i = 0; i < annot.length; i++) {
     for (let j = i + 1; j < annot.length; j++) {
       const s = annot[i] as AnnotSeg;
@@ -560,6 +567,11 @@ export function analyzeAnnotationConflicts(model: ModelState, viewId: string, op
         loc = where("point", [hit.at]);
       } else {
         if (same && hit.length <= endTol) continue;
+        // On a profiled view a note's legs share one landing: the same line drawn twice from the same end is not a crossing.
+        if (same && sharedShoulder && [s.a, s.b].some((p) => [t.a, t.b].some((q) => Math.hypot(p.x - q.x, p.y - q.y) <= endTol))) {
+          excluded.jointsAndArrowheads += 1;
+          continue;
+        }
         kind = "overlap";
         loc = where("segment", [hit.from, hit.to]);
         length = hit.length;

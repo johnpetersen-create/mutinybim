@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import {
   ALIGNMENT_GUIDES_FEATURE, DEFAULT_SETTINGS, alignmentGuidesSchema, asRevision, buildSheetSceneFor,
-  commandSchema, planCommit, sheetAlignmentGuides, sheetDrawingArea, snapSheetDelta, toDocumentRecord, withUpgradePolicy,
+  commandSchema, planCommit, sheetAlignmentGuides, sheetDrawingArea, snapSheetAxis, snapSheetDelta, toDocumentRecord, withUpgradePolicy,
   type ModelState, type Sheet,
 } from "../src";
 
@@ -77,4 +77,13 @@ it("centers four 7-inch clear spans inside ARCH D cells and snaps both margins",
   expect(move.x).toBeCloseTo(221.175);
   expect(move.x + box.max.x).toBeCloseTo(398.975);
   expect(sheetAlignmentGuides({ props: { titleBlock: "ansi_b_mutinybim", showAlignmentGuides: true } })?.clearColumns).toEqual([]);
+});
+
+it("distinguishes a grip on an exact guide from a move without a match", () => {
+  const grid = sheetAlignmentGuides({ props: { showAlignmentGuides: true } })!;
+  const guide = grid.clearColumns[0]!.right;
+  const travel = guide - 140;
+  expect(snapSheetAxis(grid, "x", [140], travel, 2)).toBe(travel);
+  expect(snapSheetAxis(grid, "x", [guide], 0, 2)).toBe(0);
+  expect(snapSheetAxis(grid, "x", [140], travel - 3, 2)).toBeNull();
 });

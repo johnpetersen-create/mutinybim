@@ -38,7 +38,11 @@ import "../placement/anchor-follow";
 import "../part-model/unit-gate";
 import { anchorCommandSchemas, executeAnchorCommand, isAnchorCommand } from "../placement/anchor-commands";
 import { elementTypeSize, starterElementType, starterTypeRecord } from "./starter-types";
-import { SLABS_EDGE_THICKENING_FEATURE, WALLS_CUTS_FEATURE, WALLS_END_ATTACHMENT_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
+import { COLUMNS_HEAD_CUT_FEATURE, SLABS_EDGE_THICKENING_FEATURE, WALLS_CUTS_FEATURE, WALLS_END_ATTACHMENT_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
+import { roundColumnHeadCut, validateColumnHeadCut } from "./column-prism";
+import { resolvedColumnSpan } from "../placement/top-tie";
+import { elementLevel } from "../surfaces/faces";
+import { COLUMN_NOTCH_SIDES } from "../types";
 import { EDGE_THICKENINGS_MAX, edgeThickeningDimensionProblem, readSlabEdgeThickenings, rebindEdgeThickenings, runFromStoredEdges } from "../placement/slab-edge-thickening";
 import { executeLineEndCommand, isLineEndCommand, lineEndCommandSchemas } from "../joins/end-commands";
 import { recessesOnPlacement } from "../joins/keep-recesses";
@@ -262,6 +266,33 @@ export const elementCommandSchemas = strictCommands([
         depthMm: z.number().finite(),
       })
       .strict()
+      .nullable(),
+  }),
+  z.object({
+    type: z.literal("set_column_head_cut"),
+    columnId: idSchema,
+    /** Explicit top-end bevel or shoulder notch in the column's local turned frame. Null restores a flat square head. */
+    headCut: z
+      .discriminatedUnion("kind", [
+        z
+          .object({
+            kind: z.literal("bevel"),
+            offsetMm: z.number().finite().optional(),
+            riseX: z.number().finite(),
+            riseY: z.number().finite(),
+          })
+          .strict(),
+        z
+          .object({
+            kind: z.literal("notch"),
+            side: z.enum(COLUMN_NOTCH_SIDES),
+            widthMm: z.number().finite().positive(),
+            depthMm: z.number().finite().positive(),
+            seatRiseX: z.number().finite().optional(),
+            seatRiseY: z.number().finite().optional(),
+          })
+          .strict(),
+      ])
       .nullable(),
   }),
   z.object({
@@ -1214,6 +1245,38 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
       // No intent: dragging the wall's start measures its recesses again, and that must not read as undoing this.
       return finish(reader, working, touched, [{ elementId: wall.id, field: `cuts.${command.cutId}`, value: canonicalJson(cut) }], () => [], { summary: [summary] });
     }
+    if (command.type === "set_column_head_cut") {
+      const col = requireKind(reader.get(asElementId(command.columnId)), "column");
+      writable(col);
+      if (!peerReads(COLUMNS_HEAD_CUT_FEATURE)) refuse("invalid_value", "Column head cuts can't be saved yet: the model server, or a page open on this model, is an older version. Try again once it is updated", [col.id]);
+      const base = current(col);
+      if (command.headCut === null) {
+        const { headCut: _drop, ...withoutCut } = base;
+        write(col, withoutCut);
+        return finish(reader, working, touched, [{ elementId: col.id, field: "headCut", value: "null" }], () => [], {
+          summary: [`Cleared the head cut on column ${col.id}`],
+        });
+      }
+      if (base.sectionOutline && base.sectionOutline.length >= 3) {
+        refuse("invalid_value", `Column ${col.id} uses a custom cross-section outline; head bevels and notches apply to rectangular columns.`, [col.id]);
+      }
+      if (base.classId === "struct.column_steel" || base.material === "steel") {
+        refuse("invalid_value", `Column ${col.id} is a profiled steel column; head bevels and notches apply to solid rectangular columns.`, [col.id]);
+      }
+      const level = elementLevel(model.elements, base);
+      const span = level ? resolvedColumnSpan(model.elements, base, level.elevationMm) : null;
+      if (!span) {
+        refuse("invalid_value", `Cannot resolve the height of column ${col.id} to apply a head cut.`, [col.id]);
+      }
+      const problem = validateColumnHeadCut(base, span, command.headCut, unitSystemOf(model));
+      if (problem) refuse("invalid_value", problem, [col.id]);
+      const rounded = roundColumnHeadCut(command.headCut);
+      write(col, { ...base, headCut: rounded });
+      const label = rounded.kind === "bevel"
+        ? `Beveled the head of column ${col.id}`
+        : `Notched the ${rounded.side} side of column ${col.id} head (${fineLengthText(rounded.widthMm, unitSystemOf(model))} × ${fineLengthText(rounded.depthMm, unitSystemOf(model))})`;
+      return finish(reader, working, touched, [{ elementId: col.id, field: "headCut", value: canonicalJson(rounded) }], () => [], { summary: [label] });
+    }
     if (command.type === "set_element_linked_copy") {
       if (!peerReads(ELEMENTS_LINKED_COPY_FEATURE)) refuse("invalid_value", "Copies of the linked model's elements can't be kept in step yet: the model server this model is open on is an older version. Try again once it is updated");
       for (const { elementId, stamp } of command.stamps) {
@@ -1605,8 +1668,8 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         const p = toPlacement(command.placement);
         checkPlacement(reader, el, p);
         const tied = withTopOrHeight(reader, placed(base, p), command.heightMm, base);
-        // Unbound now: the body profile its surfaces gave goes with them.
-        const next = tied.kind === "wall" && tied.bodyProfile !== undefined && !surfaceBoundPlacement(tied) ? withoutProfile(tied) : tied;
+        // Unbound now: the body profile its surfaces or level tie gave goes with them.
+        const next = tied.kind === "wall" && tied.bodyProfile !== undefined && !surfaceBoundPlacement(tied) && !topTieOf(tied) ? withoutProfile(tied) : tied;
         write(el, next.kind === "wall" && base.kind === "wall" ? recessesOnPlacement(base, next) : next);
         summary = p.kind === "line" && p.topSurface ? `${coreElementName(el)}'s top now runs to ${surfaceBindingWords(p.topSurface)}` : (p.kind === "line" || p.kind === "point") && p.topLevelId !== undefined ? `${coreElementName(el)} now runs up to ${levelName(reader, p.topLevelId)}` : command.heightMm !== undefined ? `${coreElementName(el)} is now ${next.kind === "component" && next.height !== undefined ? fineLengthText(next.height, unitSystemOf(model)) : lengthText(Math.round(command.heightMm), unitSystemOf(model))} tall${el.kind === "component" ? "" : ", not tied to a level"}` : `Placed ${coreElementName(el)} as ${p.kind === "area" ? "an area" : `a ${p.kind}`}`;
         break;

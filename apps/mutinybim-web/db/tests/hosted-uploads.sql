@@ -129,8 +129,11 @@ BEGIN
   IF public.web_set_upload_audience(brief_id,vw,m,'all') <> 'denied' THEN
     RAISE EXCEPTION 'viewer changed audience';
   END IF;
-  IF public.web_set_upload_audience(brief_id,ed,m,'all') <> 'updated'
-    OR (SELECT audience FROM public.storage_uploads WHERE id=brief_id) <> 'all' THEN
+  IF public.web_set_upload_audience(brief_id,ed,m,'all') <> 'updated' THEN
+    RAISE EXCEPTION 'editor audience update refused';
+  END IF;
+  -- Read in a new statement so its snapshot includes the change.
+  IF (SELECT audience FROM public.storage_uploads WHERE id=brief_id) IS DISTINCT FROM 'all' THEN
     RAISE EXCEPTION 'editor audience update failed';
   END IF;
   IF public.web_set_upload_audience(gen_random_uuid(),u,m,'editors') <> 'missing' THEN

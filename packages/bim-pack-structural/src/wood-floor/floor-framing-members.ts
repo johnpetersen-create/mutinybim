@@ -64,9 +64,12 @@ export interface FloorSupportInput {
   readonly bears: boolean;
   /** A flush beam: its top is at the joists' top, so they hang off its side in hangers and sit on nothing. */
   readonly hangs?: boolean;
+  /** A flat segment cut from a stepped or sloped wall profile; excluded from the legacy wood girder fallback. */
+  readonly stepped?: boolean;
   readonly why?: string;
 }
 
+/** Wall and beam seats are read at the girder's two ends; interior girder splits occur only at stated `postsAt`. */
 export interface FloorGirderInput {
   readonly id: string;
   /** Where it crosses the joists, along u. */
@@ -119,6 +122,8 @@ export interface FloorFramingInput {
   /** Headers and trimmers of other stock than the joists', as deep as they are. Absent: the joist stock. */
   readonly header?: FloorStock;
   readonly trimmer?: FloorStock;
+  /** For each girder, the listed supports read at its own underside, not the joists'. */
+  readonly girderSupports?: Readonly<Record<string, readonly FloorSupportInput[]>>;
   /** Cold-formed steel, where a rim is a track the joists stand in and not a board they butt. Absent: wood. */
   readonly steel?: FloorSteelInput;
 }
@@ -128,15 +133,15 @@ export interface FloorSteelInput {
   readonly rimWebMm: number;
   /** How far the track's flange stands over the joists' top. */
   readonly rimRiseMm: number;
-  /** For each girder, the listed supports read at its own underside, not the joists'. */
-  readonly girderSupports: Readonly<Record<string, readonly FloorSupportInput[]>>;
+  /** @deprecated Use the shared FloorFramingInput.girderSupports. */
+  readonly girderSupports?: FloorFramingInput["girderSupports"];
   /** Joists run on over their interior supports in one piece. */
   readonly continuous: boolean;
 }
 
 /**
- * How one end of a member is carried: on a support for a known length, on a support the framing gives no length for (a
- * girder on a wall or a beam), hung off a header or trimmer in a hanger, or by nothing.
+ * How one end of a member is carried: on a support for a known length, on a support the framing gives no length for
+ * (a wood girder falling back to a joist-level wall or beam), hung off a header or trimmer in a hanger, or by nothing.
  */
 export type FloorMemberEnd = "seat" | "unstated" | "hung" | "none";
 
@@ -163,13 +168,15 @@ export interface FloorMember {
   /** The length each end sits on its support, mm; 0 where the framing gives none, and `ends` says why. */
   readonly bearingMm?: readonly [number, number];
   readonly ends?: readonly [FloorMemberEnd, FloorMemberEnd];
+  /** Girder pieces: true for each end carried by a post of this framing set (not a model wall or beam, even one named "post"). */
+  readonly postEnds?: readonly [boolean, boolean];
   /** How far each end runs past the bearing centre of its last support, for a cantilever. `bearsOn` names the supports at the ends of its span. */
   readonly overhangMm?: readonly [number, number];
   /** Supports an uncut member runs over between those two, mm from its low end. */
   readonly between?: readonly { readonly on: string; readonly atMm: number }[];
   /** Its corners (u, v) where an end is cut at an angle or it follows an angled edge; in the box's order: low end, high end, and back. */
   readonly corners?: readonly [Vec2, Vec2, Vec2, Vec2];
-  /** Steel: where each end's bearing is centred, mm from the member's start, and the supports a continuous piece runs over between them. */
+  /** Girder pieces and steel joists: bearing centres measured from the physical start of the piece, mm. */
   readonly bearAtMm?: readonly [number, number];
   readonly over?: readonly { readonly id: string; readonly atMm: number; readonly bearingMm: number }[];
 }
@@ -325,6 +332,26 @@ function footprintRangeU(fp: readonly Vec2[], v: number): readonly [number, numb
   return [Math.min(...us), Math.max(...us)];
 }
 
+/** A bearing wall or beam is convex. Only the overlap common to both member edges seats its full width. */
+function fullWidthSeat(footprint: readonly Vec2[], v0: number, v1: number): readonly [number, number] | null {
+  // Allow only roundoff at coincident faces after rotating into the floor frame.
+  const left = footprintRangeU(footprint, v0 + 1e-7);
+  const right = footprintRangeU(footprint, v1 - 1e-7);
+  if (!left || !right) return null;
+  const lo = Math.max(left[0], right[0]);
+  const hi = Math.min(left[1], right[1]);
+  return hi > lo ? [lo, hi] : null;
+}
+
+function girderSeat(box: Box, support: FloorSupportInput): readonly [number, number] | null {
+  const across = support.footprint.map(({ x, y }) => ({ x: y, y: x }));
+  const seat = fullWidthSeat(across, box.u0, box.u1);
+  if (!seat) return null;
+  const lo = Math.max(box.v0, seat[0]);
+  const hi = Math.min(box.v1, seat[1]);
+  return r1(hi - lo) > 0 ? [lo, hi] : null;
+}
+
 interface Crossing { readonly id: string; readonly s0: number; readonly s1: number; readonly hung: boolean }
 
 interface LinePiece { u0: number; u1: number; from: string; to: string; span: number; bearing: [number, number]; ends: [FloorMemberEnd, FloorMemberEnd]; over: [number, number]; between: { on: string; atMm: number }[]; steel?: Pick<FloorMember, "bearAtMm" | "over"> }
@@ -470,17 +497,23 @@ export function frameFloor(input: FloorFramingInput): FloorFramingResult {
     girderBoxes.push({ id: g.id, box, g });
   }
 
-  const crossingsAt = (v: number, a: number, b: number): Crossing[] => {
+  // A short shelf on a wall parallel to the joists can carry a girder. Its length
+  // falling below CROSSING_MAX does not make it a crossing for joists or blocking.
+  const joistSupports = input.supports.filter((s) => {
+    const [a, b] = s.footprint;
+    return s.bears && !(s.stepped && a && b && Math.abs(a.y - b.y) < 1e-6);
+  });
+  const crossingsAt = (v0: number, v1: number, a: number, b: number): Crossing[] => {
     const out: Crossing[] = [];
-    for (const s of input.supports) {
-      if (!s.bears) continue;
-      const r = footprintRangeU(s.footprint, v);
+    for (const s of joistSupports) {
+      // A hanger uses the beam face and has no bearing area.
+      const r = s.hangs ? footprintRangeU(s.footprint, (v0 + v1) / 2) : fullWidthSeat(s.footprint, v0, v1);
       if (!r) continue;
       if (r[1] < a - BEARING_REACH || r[0] > b + BEARING_REACH) continue;
       if (r[1] - r[0] > CROSSING_MAX) continue;
       out.push({ id: s.id, s0: r[0], s1: r[1], hung: s.hangs === true });
     }
-    for (const g of girderBoxes) if (v > g.box.v0 && v < g.box.v1) out.push({ id: g.id, s0: g.box.u0, s1: g.box.u1, hung: false });
+    for (const g of girderBoxes) if (v0 >= g.box.v0 - 1e-7 && v1 <= g.box.v1 + 1e-7) out.push({ id: g.id, s0: g.box.u0, s1: g.box.u1, hung: false });
     return out.sort((p, q) => p.s0 - q.s0);
   };
 
@@ -489,8 +522,8 @@ export function frameFloor(input: FloorFramingInput): FloorFramingResult {
   const cantilevers = input.cantilevers ?? {};
   const cantileversUsed = new Set<string>();
   const shortBack = new Map<string, { back: number; keys: string[] }>();
-  const pieces = (lineKey: string, v: number, a: number, b: number, startTag: string | null, endTag: string | null, edgeA: number, edgeB: number): readonly LinePiece[] => {
-    const cross = crossingsAt(v, a, b);
+  const pieces = (lineKey: string, v0: number, v1: number, a: number, b: number, startTag: string | null, endTag: string | null, edgeA: number, edgeB: number): readonly LinePiece[] => {
+    const cross = crossingsAt(v0, v1, a, b);
     const seat = (c: Crossing, len: number) => (c.hung ? 0 : Math.max(0, len));
     // Proximity to the slab can identify a hanger, but a dropped support
     // must actually sit under the joist between the inside faces of the rims.
@@ -642,7 +675,7 @@ export function frameFloor(input: FloorFramingInput): FloorFramingResult {
       segs = next;
     }
     for (const s of segs) {
-      for (const p of pieces(key, vc, s.a, s.b, s.startTag, s.endTag, s.edgeA, s.edgeB)) {
+      for (const p of pieces(key, v0, v1, s.a, s.b, s.startTag, s.endTag, s.edgeA, s.edgeB)) {
         const tail = p.from.startsWith("H-") || p.to.startsWith("H-");
         const [free0, free1] = p.over;
         let k = `${key}:${free0 ? "free>" : ""}${p.from}>${p.to}${free1 ? ">free" : ""}`;
@@ -780,40 +813,59 @@ export function frameFloor(input: FloorFramingInput): FloorFramingResult {
       if (centre === null) findings.push(finding("post-overlap", "error", `Girder ${id}: the post at ${say(at)} overlaps another post or does not fit under the girder.`, { incomplete: true }));
       else positions.push(centre);
     }
+    const supports = input.girderSupports ?? steel?.girderSupports;
+    const listed = supports && Object.hasOwn(supports, id) ? supports[id] : undefined;
+    // Continuous bearing and seats extending through a post are not independent end supports.
+    const endSeat = (x: FloorSupportInput, v: number) => {
+      const seat = girderSeat(box, x);
+      if (!seat || seat[0] > v + BEARING_REACH || seat[1] < v - BEARING_REACH) return null;
+      if (seat[0] <= box.v0 + BEARING_REACH && seat[1] >= box.v1 - BEARING_REACH) return null;
+      if (positions.some((p) => seat[0] < box.v0 + p + postD / 2 - 1e-6 && seat[1] > box.v0 + p - postD / 2 + 1e-6)) return null;
+      return seat;
+    };
     // A wall or beam can itself have the id "post". Never infer a seat from its name.
-    const endSupport = (v: number) => {
-      if (positions.some((p) => Math.abs(box.v0 + p - v) <= 150)) return { id: "post", end: "seat" as const, bearing: r1(postD) };
-      if (steel) {
-        // Its seat is measured where the girder's own underside meets the support, and nowhere else.
-        for (const x of steel.girderSupports[id] ?? []) {
-          const r = x.bears ? footprintRangeU(x.footprint.map((q) => ({ x: q.y, y: q.x })), g.atU) : null;
-          const seat = r ? Math.min(r[1], box.v1) - Math.max(r[0], box.v0) : 0;
-          if (r && seat > 0 && r[0] <= v + BEARING_REACH && r[1] >= v - BEARING_REACH) return { id: x.id, end: "seat" as const, bearing: r1(seat) };
-        }
-        return null;
+    const endSupport = (v: number): { id: string; end: FloorMemberEnd; bearing: number; post: boolean; centre: number } | null => {
+      const at = positions.find((p) => Math.abs(box.v0 + p - v) <= 150);
+      if (at !== undefined) return { id: "post", end: "seat", bearing: r1(postD), post: true, centre: box.v0 + at };
+      for (const x of listed ?? []) {
+        if (!x.bears || x.hangs) continue;
+        const seat = endSeat(x, v);
+        if (!seat) continue;
+        return { id: x.id, end: "seat", bearing: r1(seat[1] - seat[0]), post: false, centre: (seat[0] + seat[1]) / 2 };
       }
-      const s = input.supports.find((x) => x.bears && insidePolygon(x.footprint, { x: g.atU, y: v + (v === box.v0 ? 50 : -50) }));
-      return s ? { id: s.id, end: "unstated" as const, bearing: 0 } : null;
+      if (steel) return null;
+      // Legacy wood layouts can name a joist-level support, but give no bearing length there.
+      const probe = v + (v === box.v0 ? 50 : -50);
+      for (const x of input.supports) {
+        if (!x.bears || x.stepped) continue;
+        const seat = endSeat(x, v);
+        if (seat && seat[0] <= probe && seat[1] >= probe) return { id: x.id, end: "unstated", bearing: 0, post: false, centre: (seat[0] + seat[1]) / 2 };
+      }
+      return null;
     };
     const startOn = endSupport(box.v0);
     const endOn = endSupport(box.v1);
     if (!startOn || !endOn) findings.push(finding("girder-unsupported", "error", `Girder ${id}: its ${!startOn && !endOn ? "two ends have" : !startOn ? "start has" : "end has"} no post or support under ${!startOn && !endOn ? "them" : "it"}. Add a post there, or list the wall or beam it bears on.`, { incomplete: true }));
     const cuts = positions.filter((p) => p > 150 && p < len - 150).map((p) => box.v0 + p);
     const stops = [box.v0, ...cuts, box.v1];
-    const splice = { id: "post", end: "seat" as const, bearing: r1(postD / 2) };
+    // Each half of a shared post carries one piece, at the centre of that half.
+    const splice = (centre: number) => ({ id: "post", end: "seat" as const, bearing: r1(postD / 2), post: true, centre });
     for (let ply = 0; ply < g.stock.plies; ply++) {
       const u0 = box.u0 + ply * g.stock.widthMm;
       for (let i = 0; i + 1 < stops.length; i++) {
         const a = stops[i] ?? 0;
         const b = stops[i + 1] ?? 0;
-        const start = i === 0 ? startOn : splice;
-        const end = i + 1 === stops.length - 1 ? endOn : splice;
+        const start = i === 0 ? startOn : splice(a + postD / 4);
+        const end = i + 1 === stops.length - 1 ? endOn : splice(b - postD / 4);
+        const from = r1((start?.centre ?? a) - a);
+        const to = r1((end?.centre ?? b) - a);
         members.push({
           key: `${id}-p${ply + 1}-${i + 1}`, role: "girder", size: g.stock.plies > 1 && g.stock.kind === "sawn" ? g.stock.label.replace(/^\d+-/, "") : g.stock.label, ...(g.stock.plies > 1 ? { assembly: g.stock.label, ply: ply + 1 } : {}),
           girderId: id, lengthMm: r1(b - a), u0, u1: u0 + g.stock.widthMm, v0: a, v1: b, z0: -d - gd, z1: -d,
-          bearsOn: [start?.id ?? "none", end?.id ?? "none"], spanMm: r1(b - a),
+          bearsOn: [start?.id ?? "none", end?.id ?? "none"], spanMm: r1(to - from), bearAtMm: [from, to],
           bearingMm: [start?.bearing ?? 0, end?.bearing ?? 0],
           ends: [start?.end ?? "none", end?.end ?? "none"],
+          postEnds: [start?.post ?? false, end?.post ?? false],
         });
       }
     }
@@ -868,9 +920,21 @@ export function frameFloor(input: FloorFramingInput): FloorFramingResult {
   const lo = Math.min(...us) + rimT + t;
   const hi = Math.max(...us) - rimT - t;
   const within = (u: number) => (u > lo && u < hi ? u : null);
-  for (const s of input.supports) {
-    if (!s.bears || !blocked(s.id)) continue;
-    row((v) => { const r = footprintRangeU(s.footprint, v); return r && r[1] - r[0] <= CROSSING_MAX ? within((r[0] + r[1]) / 2) : null; }, "blocking", s.id);
+  const blockedSupports = new Map<string, FloorSupportInput[]>();
+  for (const s of joistSupports) {
+    if (!blocked(s.id)) continue;
+    const list = blockedSupports.get(s.id) ?? [];
+    list.push(s);
+    blockedSupports.set(s.id, list);
+  }
+  for (const [id, segs] of blockedSupports) {
+    row((v) => {
+      for (const s of segs) {
+        const r = footprintRangeU(s.footprint, v);
+        if (r) return r[1] - r[0] <= CROSSING_MAX ? within((r[0] + r[1]) / 2) : null;
+      }
+      return null;
+    }, "blocking", id);
   }
   for (const g of girderBoxes) if (blocked(g.id)) row(() => within(g.g.atU), "blocking", g.id);
   input.blockingRows.forEach((u, i) => row(() => Math.min(...us) + u, "blocking", `row${i + 1}`));

@@ -10,7 +10,7 @@ import { Toaster } from 'sonner'
 import { Button, MutinyThemeProvider, isMutinyColorScheme, useMutinyPortalContainer, type ColorSchemeAdapter, type MutinyColorScheme } from '@permitzip/bim-ui'
 import { Ellipsis } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@permitzip/bim-editor/ui/dropdown-menu'
-import { listDrawingFiles } from './drawing-files'
+import { listDrawingFiles, lookupPdf } from './drawing-files'
 import { hostedProposals } from './ifc-proposals'
 import { hostedReferences } from './ifc-references'
 import { modelPictures } from './model-pictures'
@@ -132,6 +132,7 @@ const uploadPorts: Partial<EditorDataHost> = data.uploads ? {
     await uploadFile(data.modelId, file, signal)
   },
   drawingFiles: {
+    lookupPdf: (_project, id, signal) => lookupPdf(filesBase, id, signal),
     list: (_project, signal) => listDrawingFiles(filesBase.slice(0, -1), signal),
     uploadPdf: data.access === 'view' ? undefined : (_project, file, signal) => uploadFile(data.modelId, file, signal),
     async read(_project, id, signal) {
@@ -160,6 +161,11 @@ const host = {
   ...localHost,
   data: {
     ...localHost.data,
+    organizationLibrary: (input: object) => fetch('/api/organization-library', {
+      method: 'POST', cache: 'no-store',
+      headers: { 'content-type': 'application/json', 'x-library-user': data.userId },
+      body: JSON.stringify(input),
+    }),
     references: { ...(localHost.data.references ?? noLinkedModels), meshFile: modelMeshFiles(data.modelId), walkPeople },
     meetingRelay: meetingRelay(data.modelId),
     ...(data.access === 'owner' ? { guestLink: hostedGuestLink(data.modelId) } : {}),
@@ -174,7 +180,7 @@ const host = {
     providerId: localHost.identity.provider?.id ?? 'host', userId: data.userId, modelId: data.modelId,
   }) : localHost.preferences,
   capabilities: {
-    ...localHost.capabilities, hostName: 'MutinyBIM',
+    ...localHost.capabilities, hostName: 'MutinyBIM', browserPrintSets: true,
     ...(data.accountReviewMarkers ? { reviewerProgress: 'account' as const, accountReviewModelId: data.modelId } : { reviewerProgress: undefined }),
   },
 }

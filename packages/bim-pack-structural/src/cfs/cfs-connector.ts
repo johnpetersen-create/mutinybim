@@ -45,6 +45,8 @@ export const cfsConnectorProductSchema = z.strictObject({
 });
 export type CfsConnectorProduct = z.output<typeof cfsConnectorProductSchema>;
 const nonneg = z.number().finite().nonnegative().max(1e6);
+/** The calculation that covers what is behind a connector, by what that is. */
+const BEHIND = { concrete: "struct.anchorage, by ACI 318 Chapter 17", masonry: "struct.masonry_anchor, by TMS 402", wood: "struct.wood_anchorage, by NDS" } as const;
 /** What is built, for the same limits. */
 export const cfsInstalledSchema = z.strictObject({
   substrate: z.enum(CFS_SUBSTRATES),
@@ -58,6 +60,8 @@ export const cfsConnectorSchema = z.strictObject({
   method: z.enum(["ASD", "LRFD"]), combination: words, loadSource: words,
   /** On one connector, at the same time. Down and up are never at the same time. */
   demand: z.strictObject({ downLb: nonneg.default(0), upLb: nonneg.default(0), alongLb: nonneg.default(0), outLb: nonneg.default(0) }),
+  /** What the calculation of the concrete, masonry or wood behind it came to, under the same load and method. */
+  substrateCheck: z.strictObject({ calc: z.enum(["struct.anchorage", "struct.masonry_anchor", "struct.wood_anchorage", "other"]), ratio: nonneg, source: words }).optional(),
 });
 export type CfsConnectorInput = z.input<typeof cfsConnectorSchema>;
 export interface CfsConnectorResult { readonly checks: readonly CfsCheck[]; readonly passes: boolean; readonly complete: boolean; readonly worst: number | null; /** Whether the document's strengths apply to what is built. */ readonly applies: boolean; readonly external: readonly string[] }
@@ -119,12 +123,18 @@ export function checkCfsConnector(i: z.output<typeof cfsConnectorSchema>): CfsCo
     const n = p.interaction?.power ?? 1;
     list.sum("together", "Loads two ways at once", together.reduce((sum, r) => sum + r ** n, 0), 1, "-", p.interaction ? `each ratio to the power ${n}, as in ${p.interaction.source}` : "the ratios added in a straight line, as the document gives no other rule");
   }
+  const behind = i.substrateCheck;
+  if (behind) {
+    if (x.substrate === "steel") return { refused: "What is behind it is steel. Check that member on its own, and leave substrateCheck out." };
+    const own = BEHIND[x.substrate].split(",")[0];
+    if (behind.calc !== "other" && behind.calc !== own) return { refused: `${behind.calc} is not the calculation for ${x.substrate}. That is ${own}.` };
+    list.sum("substrate_check", `The ${x.substrate} behind it`, behind.ratio, 1, "-", `from ${behind.calc === "other" ? behind.source : `${behind.calc}, ${behind.source}`}`);
+  }
   const external = [
     `That ${p.document} is current and says what is typed in here.`,
     ...(p.limits.installation ? [`Installed as the document says: ${p.limits.installation}.`] : []),
-    x.substrate === "steel" ? "The member it fastens to: bending, crippling and twist under this load."
-      : x.substrate === "wood" ? "The wood it fastens to, by NDS."
-        : `The ${x.substrate} it is anchored to: breakout, pullout, edges and groups, by ${x.substrate === "concrete" ? "ACI 318 Chapter 17" : "TMS 402"}.`,
+    ...(behind ? [] : [x.substrate === "steel" ? "The member it fastens to: bending, crippling and twist under this load."
+      : `The ${x.substrate} it is ${x.substrate === "wood" ? "fastened" : "anchored"} to: ${x.substrate === "wood" ? "fasteners, edges and splitting" : "breakout, pullout, edges and groups"}. Calculation ${BEHIND[x.substrate]} covers it, and its result can be given here (substrateCheck).`]),
   ];
   return { checks: list.checks, passes: list.passes, complete: list.complete, worst: list.worst, applies, external };
 }

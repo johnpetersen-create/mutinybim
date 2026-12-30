@@ -10,7 +10,6 @@ import type { Vec2, WalkMapFloor } from '@permitzip/bim-kernel'
 import type { ModelViewer3D, WalkMapFrame } from '@permitzip/bim-viewer-3d'
 import { Button } from '@permitzip/bim-ui'
 import { mapIndex, mapWindow, type MapZoom } from './map-window'
-import { useWalkControlsHidden } from '../walk-controls-hidden'
 
 const INK = 'var(--mutiny-paper-text)', LIGHT = 'var(--mutiny-paper)', ACCENT = 'var(--mutiny-accent)'
 const path = (points: readonly Vec2[]) => 'M' + points.map(({ x, y }) => x + ' ' + y).join('L')
@@ -95,7 +94,9 @@ function MapDrawing({ frame, view, room }: {
         <circle r="60" fill={`url(#${id}look)`} clipPath={`url(#${id}cone)`} />
         <clipPath id={id + 'cone'}><path d="M0 0L-52 -60H52Z" /></clipPath>
       </g>
-      {others.map(({ at: point, connection, name, floor }) => {
+      {others.map(({ at: point, connection, name, floor, guest }) => {
+        // WalkLine appends this qualifier. Keep it in the title and screen reader text.
+        const labelName = guest ? name.replace(/ \(guest\)$/, '') : name
         const p = project(point)
         const factor = Math.max(1, Math.hypot(p.x, p.y) / 91)
         const pin = { x: p.x / factor, y: p.y / factor }
@@ -109,8 +110,8 @@ function MapDrawing({ frame, view, room }: {
             <circle cx={pin.x} cy={pin.y} r="3" fill={LIGHT} stroke={INK} />
             <g transform={`translate(${label.x} ${label.y})`}>
               {factor > 1 && <path d="M-6 -10L0 -18L6 -10Z" fill={LIGHT} transform={`rotate(${Math.atan2(p.x, -p.y) * 180 / Math.PI})`} />}
-              <circle r="12.5" fill={LIGHT} stroke={INK} strokeWidth="2" />
-              <text y="3.5" textAnchor="middle" fontWeight="800" fontSize={level ? 9 : 11} fill={INK}>{initials(name)}{level}</text>
+              <circle r="12.5" fill={LIGHT} stroke={INK} strokeWidth="2" strokeDasharray={guest ? "4 3" : undefined} />
+              <text y="3.5" textAnchor="middle" fontWeight="800" fontSize={level ? 9 : 11} fill={INK}>{initials(labelName)}{level}</text>
             </g>
           </g>
         )
@@ -126,17 +127,14 @@ function MapDrawing({ frame, view, room }: {
 }
 
 export function WalkMap({ viewer }: { viewer: ModelViewer3D }) {
-  const hidden = useWalkControlsHidden()
-  return hidden ? null : <LiveMap viewer={viewer} />
-}
-
-function LiveMap({ viewer }: { viewer: ModelViewer3D }) {
   const [zoom, setZoom] = useState<MapZoom>('nearby')
-  const [frame, setFrame] = useState<WalkMapFrame | null>(null)
-  useEffect(() => viewer.onWalkMap?.(setFrame), [viewer])
+  const [sample, setSample] = useState<{ viewer: ModelViewer3D; frame: WalkMapFrame } | null>(null)
+  useEffect(() => viewer.onWalkMap?.(frame => setSample({ viewer, frame })), [viewer])
+  // The next viewer may still be loading or have no Walk stream.
+  const frame = sample?.viewer === viewer ? sample.frame : null
   const plan = frame?.plan ?? null
   const locate = useMemo(() => mapIndex(plan), [plan])
-  if (!frame || (!plan && !frame.others.length)) return null
+  if (!frame) return null
   const { room, building } = locate(frame.at)
   const view = mapWindow(frame.at, building, plan?.bounds, zoom)
   const overview = zoom === 'building' || zoom === 'floor'

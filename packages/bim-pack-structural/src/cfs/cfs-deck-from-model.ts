@@ -5,7 +5,7 @@ import type { CodeRecordRead } from "../code-record";
 import { otherHostMaterial } from "../host-material";
 import { inputDigest } from "../json-parts";
 import { Asked, KeptFraming, sameAnswer } from "./cfs-kept";
-import { floorFrameAt, floorFramingOpenings, floorHoleBox, floorNotFramed, floorSupportOf, fromFloorFrame, toFloorFrame, type FloorFrame } from "../wood-floor/floor-framing-from-model";
+import { floorFrameAt, floorFramingOpenings, floorGirderSupportsOf, floorHoleBox, floorNotFramed, floorSupportsOf, fromFloorFrame, girderBearsOn, toFloorFrame, type FloorFrame } from "../wood-floor/floor-framing-from-model";
 import { frameFloor, insidePolygon, type FloorGirderInput, type FloorMember, type FloorOpeningInput, type FloorStock, type FloorSupportInput } from "../wood-floor/floor-framing-members";
 import { isComplete, type FramingFinding } from "../wood-framing/wall-framing-members";
 import { readRoofHost, ROOF_BEARING_TOLERANCE_MM, roofSupportOf, type RoofHost } from "../wood-roof/roof-framing-from-model";
@@ -130,7 +130,7 @@ function compute(ask: Asked, el: BimElement, kind: CfsDeckKind, units: UnitSyste
   const findings: FramingFinding[] = problems.map((p, i) => error("bad-setting", `A stored steel framing setting can't be read: ${p}.`, { subject: String(i) }));
   const { hostId } = settings;
   const base = {
-    id: el.id, kind, hostId, settings, code, editions, members: [], trusses: [], openings: [], rows: [], items: [], coverage: [], orphans: [], supportLoads: [], engineering: "none" as const, unresolved: [`the ${kind} is not framed`],
+    id: el.id, kind, hostId, settings, code, editions, members: [], trusses: [], openings: [], rows: [], items: [], coverage: [], orphans: [], supportLoads: [], braceForces: [], engineering: "none" as const, unresolved: [`the ${kind} is not framed`],
     choice: "none" as const, despite: null, digest: "", rolling: [], duplicateOf: null, saved: settings.saved !== null,
   };
   const fail = (all: readonly FramingFinding[], more: readonly string[] = [], extra: Partial<CfsDeckRead> = {}): Worked => {
@@ -208,6 +208,7 @@ function compute(ask: Asked, el: BimElement, kind: CfsDeckKind, units: UnitSyste
   const open = designed.items.filter((i) => i.status === "open");
   if (d && open.length) findings.push({ code: "design-separate", severity: "warning", subject: "separately", message: `Not worked out here, and nobody says where it is: ${open.map((i) => i.label.toLowerCase()).join("; ")}.` });
   if (d && !d.bracing && members.some((m) => m.role === "strap" || m.role === "blocking")) findings.push({ code: "bridging-not-counted", severity: "info", message: "Bridging and blocking are drawn and brace nothing in the checks: what they hold, and how they are anchored, is not stated." });
+  for (const x of designed.braceForces) if (!x.checked) findings.push({ code: "brace-force", severity: "info", subject: x.at, message: `The braces every ${braceSpacing(x.spacingIn, units)} each have to hold ${Math.ceil(x.lb)} lb at each flange, the most at ${x.at}, and the forces add up along a line to where it is anchored. Whether they can is not stated (${x.of}.holds).` });
   const every = Math.min(...[d?.bracing?.topIn, d?.bracing?.bottomIn].filter((v) => typeof v === "number"));
   const long = members.filter((m) => m.role === "joist" || m.role === "tail_joist" || m.role === "rafter" || m.role === "jack_rafter");
   if (Number.isFinite(every) && long.length) {
@@ -415,14 +416,12 @@ function layFloor(ask: Asked, setId: string, slab: Extract<BimElement, { kind: "
 
   const underside = joistTop - joist.webIn * IN;
   const listed = [...new Set(l.supports)];
-  const supportsAt = (z: number): { readonly rows: FloorSupportInput[]; readonly bad: string[] } => {
-    const rows: FloorSupportInput[] = [];
-    const bad: string[] = [];
-    for (const id of listed) { const r = ask.read((m) => floorSupportOf(m, id, frame, z, joistTop, units, true)); if ("error" in r) bad.push(r.error); else rows.push(r); }
-    return { rows, bad };
-  };
-  const at = supportsAt(underside);
-  for (const why of at.bad) findings.push(error("bad-support", `Steel floor framing: ${why}.`, { subject: why }));
+  const joistSupports: FloorSupportInput[] = [];
+  for (const id of listed) {
+    const r = ask.read((m) => floorSupportsOf(m, id, frame, underside, joistTop, units, true));
+    if ("error" in r) findings.push(error("bad-support", `Steel floor framing: ${r.error}.`, { subject: r.error }));
+    else joistSupports.push(...r);
+  }
   const girders: FloorGirderInput[] = [];
   const posts = new Map<string, { shape: CfsShape; plies: 1 | 2 }>();
   const girderShapes = new Map<string, CfsShape>();
@@ -439,17 +438,17 @@ function layFloor(ask: Asked, setId: string, slab: Extract<BimElement, { kind: "
       id: g.id, atU: toFloorFrame(frame, g).x, stock: stock(shape, g.plies), postsAt: g.postsMm,
       post: own ? { label: own.designation, widthMm: own.flangeIn * IN * g.postPlies, depthMm: own.webIn * IN, plies: 1, kind: "cfs" } : null, postBaseZ: (g.postBaseMm ?? underside - 1e6) - joistTop,
     });
-    girderSupports[g.id] = supportsAt(underside - shape.webIn * IN).rows.filter((r) => !r.hangs);
+    girderSupports[g.id] = listed.flatMap((id) => ask.read((m) => floorGirderSupportsOf(m, id, frame, underside - shape.webIn * IN, joistTop, units, true)));
   }
-  for (const r of at.rows) if (!r.bears && !Object.values(girderSupports).some((list) => list.some((x) => x.id === r.id && x.bears))) findings.push({ code: "support-not-bearing", severity: "warning", subject: r.id, message: `${r.why ?? `support ${r.id} does not bear`}: it carries nothing here.` });
 
   const t = rim.thicknessIn * IN;
   const rimStock: FloorStock = { label: rim.designation, widthMm: rim.flangeIn * IN, depthMm: (rim.webIn + 2 * rim.thicknessIn) * IN, plies: 1, kind: "cfs" };
   const outline = slab.outline.map((p) => toFloorFrame(frame, p));
   const result = frameFloor({
-    ...(units ? { unitSystem: units } : {}), outline, joist: stock(joist), rim: rimStock, header: stock(header), trimmer: stock(trimmer), spacingMm: l.spacingMm, layoutFrom: l.layoutFrom, supports: at.rows, girders, openings,
-    blockingAtSupports: l.blockingAtSupports, blockingRows: l.blockingRowsMm, bridgingRows: l.bridging?.rowsMm ?? [], overrides: l.joists, ...(l.cantilevers ? { cantilevers: l.cantilevers } : {}), steel: { rimWebMm: t, rimRiseMm: t, girderSupports, continuous: l.continuous },
+    ...(units ? { unitSystem: units } : {}), outline, joist: stock(joist), rim: rimStock, header: stock(header), trimmer: stock(trimmer), spacingMm: l.spacingMm, layoutFrom: l.layoutFrom, supports: joistSupports, girders, girderSupports, openings,
+    blockingAtSupports: l.blockingAtSupports, blockingRows: l.blockingRowsMm, bridgingRows: l.bridging?.rowsMm ?? [], overrides: l.joists, ...(l.cantilevers ? { cantilevers: l.cantilevers } : {}), steel: { rimWebMm: t, rimRiseMm: t, continuous: l.continuous },
   });
+  for (const r of joistSupports) if (!r.bears && !girderBearsOn(result.members, r.id)) findings.push({ code: "support-not-bearing", severity: "warning", subject: r.id, message: `${r.why ?? `support ${r.id} does not bear`}: it carries nothing here.` });
   // The seat's lengths are the layout's own; the words for sawn stock are not steel's.
   findings.push(...result.findings);
   const joists = Object.keys(l.joists).filter((n) => !result.members.some((m) => m.key.startsWith(`J${n}:`) || m.key.startsWith(`J${n}b:`)) && !l.joists[n]?.skip);
@@ -457,7 +456,13 @@ function layFloor(ask: Asked, setId: string, slab: Extract<BimElement, { kind: "
 
   const shapeOf = (m: FloorMember): CfsShape => (m.role === "header" ? header : m.role === "trimmer" ? trimmer : m.role === "rim_joist" || m.role === "band_joist" ? rim : m.role === "girder" ? (girderShapes.get(m.girderId ?? "") ?? joist) : joist);
   // Over a wall or beam at an angle the web sits on more of it than its width. No more than the width is counted.
-  const seats = new Map(at.rows.map((r) => [r.id, Math.min(...r.footprint.map((p, i) => { const q = r.footprint[(i + 1) % r.footprint.length] ?? p; return Math.hypot(q.x - p.x, q.y - p.y); }))] as const));
+  const seats = new Map<string, number>();
+  for (const r of joistSupports) {
+    // The closing edge crosses the wall or beam. A step's length at joist height
+    // says nothing about the width of the same wall under a girder.
+    const [a, , , b] = r.footprint;
+    if (a && b) seats.set(r.id, Math.hypot(b.x - a.x, b.y - a.y));
+  }
   const seatOf = (id: string, mm: number) => Math.min(mm, seats.get(id) ?? Infinity);
   const raw: Raw[] = [];
   const members: CfsDeckMember[] = [];
@@ -503,7 +508,7 @@ function layFloor(ask: Asked, setId: string, slab: Extract<BimElement, { kind: "
   const { coating: _coating, ...laidFrom } = l;
   return {
     members, findings, reads, openings: openings.map((o) => ({ id: o.id, headerPlies: o.headerPlies, trimmerPlies: o.trimmerPlies })),
-    signature: inputDigest([slab.outline, holes, joistTop, at.rows, girderSupports, laidFrom, drawn]),
+    signature: inputDigest([slab.outline, holes, joistTop, joistSupports, girderSupports, laidFrom, drawn]),
     area: { beams: listed.filter((x) => ask.of((m) => m[x]?.kind) === "beam"), regions: [{ id: "floor", outline: slab.outline, openings: openings.filter((o) => !squared.has(o.id)).map((o) => box(frame, o)) }] },
     byHand,
   };
@@ -532,13 +537,15 @@ function floorSupports(m: FloorMember, seatOf: (id: string, mm: number) => numbe
   const [e0, e1] = m.ends ?? [];
   const [n0, n1] = m.bearingMm ?? [0, 0];
   if (!from || !to || !e0 || !e1) return [];
-  // A header frames into the trimmers at its ends, and a girder's piece sits on its posts by half of each.
-  const [s0, s1] = m.bearAtMm ?? (m.role === "girder" ? [n0 / 2, m.lengthMm - n1 / 2] : [0, m.lengthMm]);
-  const name = (id: string) => (m.role === "girder" && id === "post" ? `${m.girderId}:post` : id);
+  const [s0, s1] = m.bearAtMm ?? [0, m.lengthMm];
+  // A framing post already has its full or shared seat. Only model supports use the width cap.
+  const support = (id: string, end: 0 | 1, mm: number) => m.postEnds?.[end]
+    ? { id: `${m.girderId}:post`, bearingMm: mm }
+    : { id, bearingMm: seatOf(id, mm) };
   return [
-    ...(e0 === "none" ? [] : [{ id: name(from), atMm: s0, bearingMm: seatOf(from, n0), end: e0 }]),
+    ...(e0 === "none" ? [] : [{ ...support(from, 0, n0), atMm: s0, end: e0 }]),
     ...(m.over ?? []).map((o) => ({ id: o.id, atMm: o.atMm, bearingMm: seatOf(o.id, o.bearingMm), end: "seat" as const })),
-    ...(e1 === "none" ? [] : [{ id: name(to), atMm: s1, bearingMm: seatOf(to, n1), end: e1 }]),
+    ...(e1 === "none" ? [] : [{ ...support(to, 1, n1), atMm: s1, end: e1 }]),
   ];
 }
 

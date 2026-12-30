@@ -2,7 +2,8 @@
 
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { DETAIL_LINE_STYLES, HATCH_PATTERNS, REGION_TONES, detailComponent, expandDetailGroups, detailLineStyleOf, documentIndex, lineStyleFor, sheetsByNumber, type BatchCommand, type DetailLineStyleId, type DrawingItem, type HatchPattern, type ModelState, type RegionFill, type RegionTone, type ViewCommand } from '@permitzip/bim-kernel'
+import { DETAIL_LINE_STYLES, HATCH_PATTERNS, REGION_TONES, detailComponent, expandDetailGroups, detailLineStyleOf, documentIndex, graphicsProfileOf, lineStyleFor, organizationOf, sheetsByNumber, undrawnStyleFields, type BatchCommand, type DetailLineStyleId, type DrawingItem, type HatchPattern, type ModelState, type RegionFill, type RegionTone, type ViewCommand } from '@permitzip/bim-kernel'
+import { withModelStatePacks } from '@permitzip/bim-kernel/packs'
 import { Button } from '../../../ui/button'
 import { Field, FieldDescription, FieldLabel } from '../../../ui/field'
 import { Input } from '../../../ui/input'
@@ -92,6 +93,22 @@ export function DetailSelectionProperties({
   const styleIds = new Set(styled.map((i) => detailLineStyleOf(i.lineStyle) ?? 'custom'))
   const styleId = styleIds.size === 1 ? [...styleIds][0] : undefined
   const pinned = items.filter((i) => i.pinned).length
+  // Styles are drawn on detail views only. Offer those that draw on every selected item, so no choice blocks a print.
+  const owner = model.elements[ownerId]
+  // A built-in role style only means something under a profile, so a view without one (another trade's detail) lists
+  // it only for an item that already names it.
+  const graphicStyles = withModelStatePacks(model, () => {
+    if (owner?.kind !== 'view' || owner.viewType !== 'detail') return []
+    const profile = graphicsProfileOf(model, owner)
+    return [...organizationOf(model).graphicStyleById.values()].filter((s) => {
+      const role = s.entry.lineRole
+      const supported = !s.builtIn || (profile && role && Object.hasOwn(profile.roleMm, role))
+      return (supported || styled.some((i) => i.styleRef === s.id)) && styled.every((i) => undrawnStyleFields(s.entry, `item:detail:${i.shape}`).length === 0)
+    })
+  })
+  const styleRefs = new Set(styled.map((i) => i.styleRef ?? null))
+  const styleRef = styleRefs.size === 1 ? [...styleRefs][0] : undefined
+  const unavailable = styleRef && !graphicStyles.some((s) => s.id === styleRef)
   const groups = [...new Set(items.flatMap((i) => (i.detailGroup ? [i.detailGroup] : [])))]
   const index = documentIndex(model)
   // Only offer to delete one complete group. Mixed selections may include unrelated items.
@@ -107,6 +124,19 @@ export function DetailSelectionProperties({
       `Restyle ${styled.length} items`,
     )
     if (command) send(command, 'change the line style')
+  }
+  const setGraphicStyle = (next: string | null) => {
+    const command = batch(
+      styled.map((i) => ({
+        type: 'update_drawing_item',
+        itemId: i.id,
+        styleRef: next,
+        // A region that took its look from a style needs a fill of its own without one, or it draws grey.
+        ...(next === null && i.shape === 'region' && i.styleRef && (!i.fill || i.fill.fromStyle) ? { fill: { pattern: 'solid' as const, grey: 1, ...(i.fill?.boundary === false ? { boundary: false } : {}) } } : {}),
+      })),
+      `Set the graphic style of ${styled.length} items`,
+    )
+    if (command) send(command, 'change the graphic style')
   }
   const setLineColour = (colour: string | null) => {
     const command = batch(
@@ -156,6 +186,38 @@ export function DetailSelectionProperties({
           </Select>
         </Field>
       )}
+      {styled.length > 0 && owner?.kind === 'view' && owner.viewType === 'detail' && (graphicStyles.length > 0 || styled.some((i) => i.styleRef)) && (
+        <Field>
+          <FieldLabel htmlFor="detail-graphic-style">Graphic style</FieldLabel>
+          <Select
+            value={styleRef === undefined ? '' : styleRef === null ? 'none' : `style:${styleRef}`}
+            onValueChange={(value) => {
+              if (value === 'none') setGraphicStyle(null)
+              else {
+                const selected = graphicStyles.find((s) => `style:${s.id}` === value)
+                if (selected) setGraphicStyle(selected.id)
+              }
+            }}
+            disabled={!canEdit || styled.some((i) => i.pinned)}
+          >
+            <SelectTrigger id="detail-graphic-style" size="sm" data-testid="detail-graphic-style">
+              <SelectValue placeholder="Mixed" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="none">None</SelectItem>
+                {unavailable && <SelectItem value={`style:${styleRef}`} disabled>Unavailable ({styleRef})</SelectItem>}
+                {graphicStyles.map((s) => (
+                  <SelectItem key={s.id} value={`style:${s.id}`}>
+                    {s.entry.name}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <FieldDescription>A line weight set on an item still wins over its style.</FieldDescription>
+        </Field>
+      )}
       {styled.length > 0 && (
         <Field>
           <FieldLabel>{n === 1 && first.shape === 'region' ? 'Outline colour' : 'Line colour'}</FieldLabel>
@@ -196,7 +258,7 @@ export function DetailSelectionProperties({
           <Field>
             <FieldLabel htmlFor="detail-region-hatch">Fill pattern</FieldLabel>
             <Select
-              value={first.fill?.masking ? 'masking' : (first.fill?.pattern ?? 'diagonal')}
+              value={first.fill?.masking ? 'masking' : first.styleRef && (!first.fill || first.fill.fromStyle) ? '' : (first.fill?.pattern ?? 'diagonal')}
               disabled={!canEdit || first.pinned === true}
               onValueChange={(v) => {
                 const nextFill: RegionFill =
@@ -213,7 +275,7 @@ export function DetailSelectionProperties({
               }}
             >
               <SelectTrigger id="detail-region-hatch" size="sm" data-testid="detail-region-hatch">
-                <SelectValue />
+                <SelectValue placeholder="From the graphic style" />
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>

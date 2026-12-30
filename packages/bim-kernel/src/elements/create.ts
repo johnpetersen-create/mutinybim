@@ -69,13 +69,15 @@ const MAX_POINTS = 500;
 /** Most points a `polyline` placement carries. The kind may take fewer (a sweep: `SWEEP_PATH_MAX_POINTS`). */
 export const POLYLINE_MAX_POINTS = 2000;
 
+const PLAN_SIZE_MAX_MM = 100_000;
+
 /** Sizes a drawn element takes, in mm. Which apply depends on the kind (a wall's thickness and height, a column's width and depth). */
 const sizeSchema = z
   .object({
     thicknessMm: z.number().positive().max(10_000).optional(),
     heightMm: z.number().positive().max(100_000).optional(),
-    widthMm: z.number().positive().max(100_000).optional(),
-    depthMm: z.number().positive().max(100_000).optional(),
+    widthMm: z.number().positive().max(PLAN_SIZE_MAX_MM).optional(),
+    depthMm: z.number().positive().max(PLAN_SIZE_MAX_MM).optional(),
   })
   .strict();
 
@@ -172,6 +174,10 @@ const common = {
   depthMeasured: z.enum(BEAM_DEPTH_MEASURES).optional(),
 };
 
+// Only single point components can opt into a longer span. Chain and hosted sizes keep their own schema.
+const span = z.number().positive().max(1_000_000).optional();
+const singleSize = sizeSchema.extend({ widthMm: span, depthMm: span });
+
 export const createCommandSchemas = [
   z.object({
     type: z.literal("create_element"),
@@ -180,6 +186,16 @@ export const createCommandSchemas = [
     levelId: idSchema,
     placement: drawPlacementSchema,
     ...common,
+    size: singleSize.optional(),
+  }).superRefine(({ kind, placement, category, classId, size }, ctx) => {
+    const width = size?.widthMm ?? 0;
+    // A width without a depth makes a square component.
+    const depth = size?.depthMm ?? width;
+    if (Math.max(width, depth) <= PLAN_SIZE_MAX_MM) return;
+    if (kind === "component" && placement.kind === "point" && category && classId &&
+        Math.min(width, depth) <= PLAN_SIZE_MAX_MM && activeClassRegistry().getClass(classId)?.longAxisCategory === category) return;
+    const axis = width > PLAN_SIZE_MAX_MM ? "widthMm" : "depthMm";
+    ctx.addIssue({ code: "custom", path: ["size", axis], message: "Use a plan dimension of 100 m or less here. Only a class with a long axis can exceed it in one direction." });
   }),
   z.object({
     type: z.literal("create_elements"),

@@ -119,6 +119,7 @@ export interface WebConfig {
   readonly origin: string;
   readonly dataDir: string;
   readonly modelLimit: number;
+  readonly unlimitedModelOwners?: ReadonlySet<string>;
   readonly signupOpen: boolean;
   readonly providers: readonly OAuthProviderConfig[];
   readonly quote: QuoteConfig | null;
@@ -405,6 +406,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): WebConfig {
     host: scripts.mode === "local" ? localScriptHost(host, origin) : host,
     origin,
     dataDir: path.resolve(env.MUTINYBIM_WEB_DATA ?? "mutinybim-web-data"),
+    unlimitedModelOwners: new Set((env.MUTINYBIM_WEB_UNLIMITED_MODEL_OWNERS ?? "").split(",").map(id => id.trim()).filter(Boolean)),
     modelLimit: Number.isInteger(modelLimit) && modelLimit > 0 ? modelLimit : 25,
     signupOpen: (env.MUTINYBIM_WEB_SIGNUP ?? "open") !== "closed",
     providers: parseProviders(env.MUTINYBIM_WEB_PROVIDERS),
@@ -490,4 +492,9 @@ export function parseRender(env: NodeJS.ProcessEnv): RenderMachineConfig | null 
  */
 export function parseScriptMachine(env: NodeJS.ProcessEnv): ScriptMachineConfig | null {
   return parseMachine(env, { url: "MUTINYBIM_WEB_SCRIPT_URL", secret: "MUTINYBIM_WEB_SCRIPT_SECRET", fallback: "MUTINYBIM_WEB_SCRIPT_FALLBACK" }, "script machine", "The script didn't run.");
+}
+
+/** The reservation RPC accepts signed PostgreSQL integers. */
+export function accountModelLimit(config: WebConfig, userId: string): number {
+  return config.unlimitedModelOwners?.has(userId) ? 2147483647 : config.modelLimit;
 }

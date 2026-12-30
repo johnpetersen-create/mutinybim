@@ -3,6 +3,7 @@ import {
   type FlatLineworkSegment as Seg,
   lengthText,
   resolveUnderlayFrame,
+  resolveUnderlayVectors,
   underlayPointToModel3d,
   unitSystemOf,
   type DrawingUnderlay,
@@ -44,9 +45,14 @@ export function planUnderlay(model: ModelState, ref: string, layers: readonly st
   // An exact id wins over a drawing whose source name happens to equal it.
   const u = linked.find((d) => d.id === ref) ?? linked.find((d) => d.source.name.trim().toLowerCase() === want);
   if (!u) throw new ScriptRunError(`${helper}: no linked drawing is called "${ref}". documents.underlays(ctx) lists them; link one with documents.linkCad.`);
-  if (u.source.format === "image" || !u.vectors) {
+  const resolved = resolveUnderlayVectors(model.elements, u);
+  if (resolved.status === "missing") {
+    throw new ScriptRunError(`${helper}: ${resolved.reason}`);
+  }
+  if (u.source.format === "image" || resolved.status === "none") {
     throw new ScriptRunError(`${helper}: "${u.source.name}" is a picture, not linework. Link the vector PDF or the CAD file instead.`);
   }
+  const vectors = resolved.vectors;
   if (!u.calibration) {
     throw new ScriptRunError(`${helper}: "${u.source.name}" has no scale yet. Calibrate it, or link it with a paperScale, before reading positions from it.`);
   }
@@ -58,7 +64,6 @@ export function planUnderlay(model: ModelState, ref: string, layers: readonly st
   if (!frame || model.elements[levelId]?.kind !== "level") {
     throw new ScriptRunError(`${helper}: the level "${u.source.name}" sits on is not in this script's reads. Add levels: true to the script's reads.`);
   }
-  const vectors = u.vectors;
   const names = vectors.layers.map((l) => l.name);
   let wanted: ReadonlySet<number> | null = null;
   if (layers && layers.length > 0) {

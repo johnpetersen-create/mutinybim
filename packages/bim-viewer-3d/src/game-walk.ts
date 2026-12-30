@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { DEFAULT_WALKER_BODY, walkerBody, type WalkerAbility, type WalkerBody, type WalkProfile } from "@permitzip/bim-kernel";
 import { ColliderSpatialIndex, interactionHit } from "./collider-index";
-import { firstKeptHit } from "./crop-box";
+import { keptByPlanes } from "./crop-box";
 import { standsAcross, supportAcross } from "./footing";
 import { placeOfHit } from "./solid-batch";
 import type { HandHold } from "./walk-grip";
@@ -674,7 +674,12 @@ export class GameWalkController {
   }
 
   /** The nearest surface this way from the eye, against the same visible geometry as movement. Looks at the stretches of building along the way, nearest first, never the whole of it. */
-  firstHit(direction: THREE.Vector3, distance: number, view?: { readonly near: number; readonly planes: readonly THREE.Plane[] }): THREE.Intersection | undefined {
+  firstHit(direction: THREE.Vector3, distance: number, view?: {
+    readonly near: number;
+    readonly planes: readonly THREE.Plane[];
+    /** A visible drawing may replace a collider, as when looking inside a wall. */
+    readonly accept?: (hit: THREE.Intersection) => boolean;
+  }): THREE.Intersection | undefined {
     if (!this.camera || !this.getColliders || !distance) return;
     if (this.collidersDirty) {
       this.spatialIndex.rebuild(this.getColliders());
@@ -688,8 +693,11 @@ export class GameWalkController {
       ray.far = Math.min(distance, from + LOOK_STRETCH_M);
       ray.ray.at((from + ray.far) / 2, middle);
       const hits = ray.intersectObjects(this.spatialIndex.forRays(middle.x, middle.z, (ray.far - from) / 2), false);
-      const hit = view?.planes.length ? firstKeptHit(hits, view.planes) : hits[0];
-      if (hit) return interactionHit(hit);
+      for (const hit of hits) {
+        if (view?.planes.length && !keptByPlanes(view.planes, hit.point)) continue;
+        const drawn = interactionHit(hit);
+        if (drawn && (!view?.accept || view.accept(drawn))) return drawn;
+      }
     }
     return undefined;
   }

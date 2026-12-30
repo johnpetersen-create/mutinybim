@@ -158,7 +158,7 @@ function designOf(set: CfsTrussSet, { fits, gaps, findings }: TrussFits, roof: b
     below.set(b.on, { id: b.on, mostLb: Math.max(was.mostLb, (own.downN ?? 0) / LB), upliftLb: Math.max(was.upliftLb, (own.upliftN ?? 0) / LB), places: was.places + 1, steadyLb: was.steadyLb === null || dead === undefined ? null : was.steadyLb + dead / LB });
   });
   return {
-    rows, items, coverage: [], orphans: [], supportLoads: [...below.values()].sort((a, b) => (a.id < b.id ? -1 : 1)),
+    rows, items, coverage: [], orphans: [], braceForces: [], supportLoads: [...below.values()].sort((a, b) => (a.id < b.id ? -1 : 1)),
     engineering: rows.some((r) => r.status === "over") ? "over" : overlap || !fits.length || rows.some((r) => r.status !== "ok") || items.some((i) => i.status === "open") ? "open" : "complete",
   };
 }

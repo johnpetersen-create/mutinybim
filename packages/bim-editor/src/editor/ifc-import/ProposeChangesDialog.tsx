@@ -20,6 +20,7 @@ import { PROPOSE_WORDS, type ImportReportView, type ProposeProgress, type Propos
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { fetchProposalProgressFrom, fetchProposeStateFrom, startProposalFrom, stopProposalFrom } from './propose-api'
 import { ImportPreview } from './ImportPreview'
+import { rememberImportUndo } from '../model-session'
 import { ImportObjectEvidence } from './ImportObjectEvidence'
 import { PipeMaterialChoices } from './PipeMaterialChoices'
 import type { ProposalObjectFocus } from './proposal-object-focus'
@@ -69,7 +70,7 @@ export function ProposeChangesDialog({
 }
 
 function ProposeFlow({ projectId, reference, set, onClose, onInspectObject }: { readonly projectId: string; readonly reference: { readonly id: string; readonly label: string }; readonly set?: PackSet; readonly onClose: () => void; readonly onInspectObject?: (target: ProposalObjectFocus) => void }) {
-  const ifcImport = useEditorHost().data.ifcImport
+  const { data: { ifcImport }, identity: { userId } } = useEditorHost()
   const { router, pathname, searchParams } = useEditorNavigation()
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' })
   const [accepted, setAccepted] = useState(false)
@@ -113,6 +114,7 @@ function ProposeFlow({ projectId, reference, set, onClose, onInspectObject }: { 
         .then((progress) => {
           if (cancelled) return
           setPollError(null)
+          if (progress.status === 'done' && progress.report?.firstSave) rememberImportUndo(progress.report.firstSave, userId, progress.report.source.label)
           setPhase((p) => {
             if (p.kind !== 'running' || p.runId !== runId) return p
             if (p.offers && progress.report && p.offers.source.id !== progress.report.source.id) {
@@ -134,7 +136,7 @@ function ProposeFlow({ projectId, reference, set, onClose, onInspectObject }: { 
       cancelled = true
       clearTimeout(timer)
     }
-  }, [ifcImport, live, tick, projectId, reference.id, runId, jobId])
+  }, [ifcImport, live, tick, projectId, reference.id, runId, jobId, userId])
 
   async function start(state: ProposeState, retry?: ReviewSelection) {
     const report = running?.progress?.report

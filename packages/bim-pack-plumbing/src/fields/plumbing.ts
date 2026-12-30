@@ -1,5 +1,6 @@
-import { connectionTypeOf, connectionTypeOfLoadPoint, loadPointQuantities, loadPointsOfPart, partConnectionTypeName, primaryQuantity, CONNECTION_SIZE_KEYS, isQuantityKey, mergeBags, type QuantityBag, type QuantityKey } from "@permitzip/bim-kernel";
+import { connectionTypeOf, connectionTypeOfLoadPoint, loadPointQuantities, loadPointsOfPart, partConnectionTypeName, primaryQuantity, CONNECTION_SIZE_KEYS, isQuantityKey, mergeBags, type QuantityBag, type QuantityKey, QUANTITIES } from "@permitzip/bim-kernel";
 import { PlumbingNetworkEngine } from "../load-points/engine";
+import { FIXTURE_UNIT_KEYS, fixtureUnitBasisOf, isFixtureUnitKey } from "./fixture-unit-basis";
 import type { ModelState, BimElement, FieldPathInfo } from "@permitzip/bim-kernel";
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -10,6 +11,7 @@ type Elements = Readonly<Record<string, BimElement>>;
  *
  * - On a load point, or a fixture attached to one (or naming a connection
  *   type): `load.<quantity>` (`load.wsfu_total`, `load.dfu`, `load.mbh`…),
+ *   `load.basis.<wsfu_cold|wsfu_hot|wsfu_total|dfu>` (where that value comes from),
  *   `load.size.<cw|hw|w|v|g>`, `load.custom.<name>`, `connection_type.mark`,
  *   `connection_type.description`.
  * - On a pipe (segment or fitting): `pipe.carries.<quantity>`, what it carries
@@ -78,6 +80,7 @@ export const PLUMBING_FIELD_PATHS: readonly FieldPathInfo[] = [
   { path: "load.wsfu_hot", label: "Hot water fixture units", on: "load_point", example: "1.5" },
   { path: "load.wsfu_total", label: "Total water fixture units", on: "load_point", example: "2" },
   { path: "load.dfu", label: "Drainage fixture units", on: "load_point", example: "3" },
+  ...FIXTURE_UNIT_KEYS.map((q): FieldPathInfo => ({ path: `load.basis.${q}`, label: `${QUANTITIES[q].label}: source`, on: "load_point", example: "Not stated" })),
   { path: "load.gph_demand", label: "Hot water demand (gal/h)", on: "load_point", example: "5" },
   { path: "load.mbh", label: "Gas input (MBH)", on: "load_point", example: "90" },
   { path: "load.cfm", label: "Airflow (CFM)", on: "load_point", example: "150" },
@@ -102,6 +105,7 @@ export function resolvePlumbingField(elements: Elements, elementId: string, path
   if (!el) return { value: null, text: "" };
   const segs = path.split(".");
   if (segs[0] === "load") {
+    if (segs[1] === "basis") return textField(segs[2] && isFixtureUnitKey(segs[2]) ? fixtureUnitBasisOf(elements, el, segs[2])?.text : null);
     const from = bagOf(elements, el);
     if (!from) return { value: null, text: "" };
     if (segs[1] === "size" && segs[2] && (CONNECTION_SIZE_KEYS as readonly string[]).includes(segs[2])) return textField(from.bag.sizes?.[segs[2] as (typeof CONNECTION_SIZE_KEYS)[number]]);

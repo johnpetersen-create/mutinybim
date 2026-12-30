@@ -4,3 +4,4 @@ export { fireAlarmRules } from "./lint";
 export * from "./power";
 export { FIRE_ALARM_READS } from "./reads";
 export * from "./notification";
+export * from "./detection";

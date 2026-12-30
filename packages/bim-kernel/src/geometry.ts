@@ -10,6 +10,16 @@ export const cross = (a: Vec2, b: Vec2): number => a.x * b.y - a.y * b.x;
 export const length = (a: Vec2): number => Math.hypot(a.x, a.y);
 export const distance = (a: Vec2, b: Vec2): number => length(sub(a, b));
 
+type DirectedLine = { readonly start: Vec2; readonly end: Vec2 };
+
+/** Whether a fixed station from the start moves. Changing only the far end along the same ray leaves it in place. */
+export function stationAxisMoved(from: DirectedLine, to: DirectedLine): boolean {
+  if (from.start.x !== to.start.x || from.start.y !== to.start.y) return true;
+  const a = sub(from.end, from.start);
+  const b = sub(to.end, to.start);
+  return dot(a, b) <= 0 || Math.abs(cross(unit(a), unit(b))) > 1e-12;
+}
+
 function turn(o: Vec2, a: Vec2, b: Vec2): number {
   return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
 }

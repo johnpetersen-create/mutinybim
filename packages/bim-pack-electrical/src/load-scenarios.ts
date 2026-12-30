@@ -107,13 +107,13 @@ export function loadScenarioScopeProblem(scope: PackReadScope | undefined): stri
 }
 
 /** A panel by exact id, else by name (any case); refused when the name is ambiguous or names nothing. */
-export function scenarioPanelId(model: Pick<ModelState, "elements">, key: string): { readonly id: string } | { readonly refused: string } {
+export function scenarioPanelId(model: Pick<ModelState, "elements">, key: string, purpose = "the scenario"): { readonly id: string } | { readonly refused: string } {
   const k = key.trim();
   const equipment = distributionEquipment(model.elements);
   const direct = equipment.find((d) => d.id === k);
   if (direct) return { id: direct.id };
   const named = equipment.filter((d) => d.name.trim().toLowerCase() === k.toLowerCase());
-  if (named.length > 1) return { refused: `More than one distribution item is named "${k}" (${named.map((d) => d.id).join(", ")}). Give its exact id for the scenario.` };
+  if (named.length > 1) return { refused: `More than one distribution item is named "${k}" (${named.map((d) => d.id).join(", ")}). Give its exact id for ${purpose}.` };
   if (named[0]) return { id: named[0].id };
   return { refused: `No panel "${k}". Distribution equipment here: ${equipment.map((d) => d.name).join(", ") || "none yet"}.` };
 }

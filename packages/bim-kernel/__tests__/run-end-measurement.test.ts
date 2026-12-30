@@ -1,4 +1,4 @@
-import { asElementId, measureRunEnds, type Level, type RunEndAnchor, type ModelState, type RunSegment } from "../src";
+import { asElementId, measurePoints, measureRunEnds, type Level, type RunEndAnchor, type ModelState, type RunSegment } from "../src";
 import { to } from "@permitzip/bim-units";
 
 const id = asElementId;
@@ -16,6 +16,24 @@ const b = run("b", two, 3000, 500);
 const startA = { elementId: a.id, end: "start" } as const;
 const startB = { elementId: b.id, end: "start" } as const;
 const model: ModelState["elements"] = { [one.id]: one, [two.id]: two, [a.id]: a, [b.id]: b };
+
+it("measures 3D, plan and vertical lengths between model points in either order", () => {
+  const low = { x: -2000, y: 500, z: 3500 }, high = { x: 1000, y: 4500, z: 15500 };
+  const lengths = measurePoints(low, high);
+  if (!lengths) throw new Error("Expected finite lengths");
+  expect(to(lengths.distance, "mm")).toBe(13000);
+  expect(to(lengths.inPlan, "mm")).toBe(5000);
+  expect(to(lengths.elevationDifference, "mm")).toBe(12000);
+  expect(measurePoints(high, low)).toEqual(lengths);
+});
+
+it("does not report a length for non-finite points or an overflowing separation", () => {
+  expect(measurePoints(a.start, { ...a.end, z: NaN })).toBeNull();
+  const left = run("a", one, -Number.MAX_VALUE, 0), right = run("b", two, Number.MAX_VALUE, 0);
+  expect(measurePoints(left.start, right.start)).toBeNull();
+  expect(measureRunEnds({ ...model, [left.id]: left, [right.id]: right }, startA, startB))
+    .toEqual({ kind: "unavailable", reason: "missing_position" });
+});
 
 it("combines measured plan distance with absolute elevation across storeys without edits", () => {
   const before = JSON.stringify(model);

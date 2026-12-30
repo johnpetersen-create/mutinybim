@@ -18,6 +18,7 @@
     ".": "./src/index.ts",
     "./ifc-plan": "./src/ifc-plan.ts",
     "./pdf-core": "./src/pdf-core.ts",
+    "./set-pdf": "./src/set-pdf.ts",
     "./qr": "./src/qr.ts",
     "./reissue-check": "./src/reissue-check.ts",
     "./ifc-cut-version": "./src/ifc-cut-version.ts"

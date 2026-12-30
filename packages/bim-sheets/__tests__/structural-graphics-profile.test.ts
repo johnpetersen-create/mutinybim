@@ -5,11 +5,13 @@
  * and that the screen, SVG and PDF agree.
  */
 import { inflateSync } from "node:zlib";
-import { asElementId, asRevision, buildSheetSceneFor, buildViewScene, commandSchema, DEFAULT_SETTINGS, executeCommand, GRAPHICS_PROFILE_POINT, sceneToSvg, withUpgradePolicy, type ModelState, type Primitive, type SheetScene } from "@permitzip/bim-kernel";
+import { asElementId, asRevision, buildSheetSceneFor, buildViewScene, commandSchema, DEFAULT_SETTINGS, executeCommand, graphicsProfileRowProblems, GRAPHICS_PROFILE_POINT, sceneToSvg, sheetProof, withUpgradePolicy, type ModelState, type Primitive, type SheetScene } from "@permitzip/bim-kernel";
 import { contribute, definePack, PACK_CONTRACT_VERSION, PackSet, setModelStateBinder, withPackSet } from "@permitzip/bim-kernel/packs";
 import { renderSheetPdf } from "@permitzip/bim-sheets";
 import { STRUCTURAL_GRAPHICS_PROFILE, STRUCTURAL_GRAPHICS_PROFILE_ID as ID } from "@permitzip/bim-pack-structural";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+
+import { showcaseStructuralGraphics, STRUCTURAL_GRAPHICS_SHEET } from "../../bim-first-party/src/seed/showcase-structural-graphics";
 
 beforeAll(() => installFirstPartyAddOns());
 
@@ -53,6 +55,20 @@ const widths = (m: ModelState, itemId: string): number[] => [...new Set(strokes(
 const shapeOnly = (s: SheetScene): string => JSON.stringify({ ...s, revision: 0, primitives: s.primitives.map((p) => ({ ...p, widthMm: undefined })) });
 
 describe("the structural graphics profile", () => {
+  it("refuses incomplete sizes or misplaced switches before laying out a detail", () => {
+    const profile = STRUCTURAL_GRAPHICS_PROFILE;
+    expect(graphicsProfileRowProblems([profile, { ...profile, symbols: undefined, viewTitle: undefined }])).toEqual([]);
+    const broken = {
+      ...profile,
+      symbols: { ...profile.symbols, tickLengthMm: false, arrowLengthMm: undefined, inchesUnderOneFoot: 1 },
+      viewTitle: { ...profile.viewTitle, scaleCapMm: NaN, ruleMm: false, bold: 1 },
+    } as unknown as typeof profile;
+    const problems = graphicsProfileRowProblems([broken]);
+    for (const key of ["symbols.tickLengthMm", "symbols.arrowLengthMm", "symbols.inchesUnderOneFoot", "viewTitle.scaleCapMm", "viewTitle.ruleMm", "viewTitle.bold"]) {
+      expect(problems).toContainEqual(expect.stringContaining(key));
+    }
+  });
+
   it("measures authored pens, named roles, annotation and hatch", () => {
     const m = detail(ID);
     expect(["ln-thin", "ln-medium", "ln-wide", "ln-heavy"].map((id) => widths(m, id))).toEqual([[0.25], [0.35], [0.5], [0.5]]);
@@ -75,10 +91,14 @@ describe("the structural graphics profile", () => {
     expect(strokes(only(m, "cut")).map((p) => p.pen)).toContain("heavy");
   });
 
-  it("changes widths only: same primitives, places, words and stored items", () => {
+  it("changes widths and the ends of dimensions and leaders only: same linework, words and stored items", () => {
     const off = detail();
     const on = run(off, { type: "set_view_properties", viewId: "v", props: { graphicsProfile: ID } });
-    expect(shapeOnly(scene(on))).toBe(shapeOnly(scene(off)));
+    // A dimension's ticks and extension lines and a leader's arrowhead take the profile's sizes (bim-script's structural-vocabulary.test.ts).
+    const linework = (m: ModelState): ModelState => ({ ...m, elements: Object.fromEntries(Object.entries(m.elements).filter(([id, e]) => id !== "dim" && id !== "note" && !(e.kind === "drawing_item" && e.fill?.pattern === "earth"))) as ModelState["elements"] });
+    expect(shapeOnly(scene(linework(on)))).toBe(shapeOnly(scene(linework(off))));
+    const words = (m: ModelState) => scene(m).primitives.flatMap((p) => (p.kind === "text" ? [p.text] : []));
+    expect(words(on)).toEqual(words(off));
     const items = (m: ModelState) => Object.values(m.elements).filter((e) => e.kind !== "view");
     expect(items(on)).toEqual(items(off));
     const cleared = run(on, { type: "set_view_properties", viewId: "v", props: { graphicsProfile: null } });
@@ -177,4 +197,26 @@ describe("the structural graphics profile", () => {
   it("is one set of values", () => {
     expect(STRUCTURAL_GRAPHICS_PROFILE).toMatchObject({ penMm: { thin: 0.25, medium: 0.35, wide: 0.5, heavy: 0.5 }, annotationMm: 0.13, patternMm: 0.09 });
   });
+});
+
+it("prints the stated height in the model units on both S-543 details and preserves an edited spot", () => {
+  const base = showcaseStructuralGraphics().reduce<ModelState>(run, EMPTY);
+  const metric = run(base, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
+  const opts = { projectName: "Showcase" };
+  const captions = (model: ModelState) => buildSheetSceneFor(model, STRUCTURAL_GRAPHICS_SHEET, opts).primitives
+    .flatMap(p => p.kind === "text" && /T\.O\. PEDESTAL|^EL\. |^SEE PLAN/.test(p.text) ? [p.text.replace(/\s/g, " ")] : [])
+    .sort();
+  // The profiled detail draws the datum as two rows, description over value; the plain one as a single caption.
+  const rows = (value: string) => ["T.O. PEDESTAL", value, `T.O. PEDESTAL ${value}`].sort();
+  const feet = "EL. 102'-6\"";
+  const mm = "EL. 31 242 mm";
+  expect(captions(base)).toEqual(rows(feet));
+  expect(captions(metric)).toEqual(rows(mm));
+  expect(sheetProof(metric, STRUCTURAL_GRAPHICS_SHEET, opts).findings).toEqual([]);
+  const dim = { kind: "spot_elevation", offsetMm: 0, textOverride: "T.O. PEDESTAL SEE PLAN" };
+  const edited = run(metric, { type: "update_drawing_item", itemId: "it-s543-spot", dim });
+  // The edited datum keeps the typed words; the other detail keeps its measured value.
+  expect(captions(edited)).toEqual(["T.O. PEDESTAL", "SEE PLAN", `T.O. PEDESTAL ${mm}`].sort());
+  const spot = showcaseStructuralGraphics().find(c => c.type === "add_drawing_item" && c.itemId === "it-s543-spot");
+  expect(attempt(metric, { ...spot, itemId: "mismatched", dim }).ok).toBe(false);
 });

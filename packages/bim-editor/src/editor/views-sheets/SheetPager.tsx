@@ -43,8 +43,9 @@ export function useSheetPager(sheets: readonly Sheet[] | undefined, current: She
   function button(sheet: Sheet | undefined, back: boolean) {
     const label = back ? 'Previous sheet' : 'Next sheet'
     const keys = back ? 'ArrowLeft PageUp' : 'ArrowRight PageDown'
+    const scope = sheet?.props?.numberingScope?.trim()
     const hint = sheet
-      ? `${label} · ${sheet.number} ${sheet.title} (${back ? '← or Page Up' : '→ or Page Down'})`
+      ? `${label} · ${sheet.number}${scope ? ` [${scope}]` : ''} ${sheet.title} (${back ? '← or Page Up' : '→ or Page Down'})`
       : back ? 'First sheet' : 'Last sheet'
     const Icon = back ? ChevronLeft : ChevronRight
     return (

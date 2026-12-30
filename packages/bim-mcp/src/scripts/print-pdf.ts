@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { solidEngineFor } from "../render/solid-engine";
 import { createHash } from "node:crypto";
-import { buildSheetSceneFor, buildViewScene, sheetViewports, type ModelState, type Sheet, type SheetImage, type ViewBackgrounds, type ViewElement } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, buildViewScene, duplicatePrintedSheetNumberMessage, sheetExportFileStem, sheetNumberingScopeOf, sheetViewports, type ModelState, type Sheet, type SheetImage, type ViewBackgrounds, type ViewElement } from "@permitzip/bim-kernel";
 import { describeExport, type ExportTargetInput, type ExportedArtifact } from "@permitzip/bim-kernel/formats";
 
 /**
@@ -107,6 +107,13 @@ type Counts = Readonly<Record<string, number>>;
 /** Reuse the drawing-set printer, with only the explicitly requested saved sheets and their authorized cuts. */
 async function printSheetSet(input: ExportTargetInput, ids: readonly string[], backgrounds: ViewBackgrounds | undefined, counts: Counts): Promise<ExportedArtifact> {
   const { model, project } = input;
+  const dup = duplicatePrintedSheetNumberMessage(
+    ids.flatMap((id) => {
+      const el = model.elements[id];
+      return el?.kind === "sheet" && !el.deleted ? [el] : [];
+    }),
+  );
+  if (dup) throw new Error(`${dup} Nothing was written.`);
   const { renderDrawingSet, nodeNoteFonts } = await import("@permitzip/bim-sheets");
   const set = await renderDrawingSet(model, {
     sheets: ids, projectName: project.name, projectNumber: project.number, backgrounds,
@@ -132,12 +139,15 @@ async function printSheet(input: ExportTargetInput, sheet: Sheet, backgrounds: V
   });
   const { renderSheetPdf, modelPrintOptions, sheetPrintNotes } = await import("@permitzip/bim-sheets");
   const snapshotSha256 = createHash("sha256").update(JSON.stringify(scene)).digest("hex");
+  const scope = sheetNumberingScopeOf(sheet);
+  const title = scope ? `${sheet.number} [${scope}] ${sheet.title}` : `${sheet.number} ${sheet.title}`;
+  const defaultName = `${sheetExportFileStem(sheet, model)}.pdf`;
   const pdf = await renderSheetPdf(scene, {
-    title: sheet.number + " " + sheet.title, modelRevision: model.revision, snapshotSha256, renderer: "mutinybim-mcp",
+    title, modelRevision: model.revision, snapshotSha256, renderer: "mutinybim-mcp",
   }, undefined, null, modelPrintOptions(model));
   return describeExport({ id: "pdf", label: "Sheet PDF", mediaType: "application/pdf" }, input, {
-    bytes: pdf.bytes, fileName: input.fileName ?? sheet.number + ".pdf",
-    summary: "Review print of sheet " + sheet.number + " at revision " + model.revision + ".",
+    bytes: pdf.bytes, fileName: input.fileName ?? defaultName,
+    summary: `Review print of sheet ${sheet.number}${scope ? ` (${scope})` : ""} at revision ${model.revision}.`,
     warnings: sheetPrintNotes(model, sheet.id, sheet.number, pdf),
     counts,
   });

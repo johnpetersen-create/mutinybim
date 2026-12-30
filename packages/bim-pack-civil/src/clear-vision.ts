@@ -281,7 +281,7 @@ export function reviewClearVision(model: ModelState, query: ClearVisionQuery): C
   };
 }
 
-interface PlantSizes {
+export interface PlantSizes {
   readonly at: Vec2;
   readonly heightMm: number | null;
   readonly spreadMm: number | null;
@@ -291,7 +291,7 @@ interface PlantSizes {
 }
 
 /** A plant's stored sizes, or null for anything that isn't a site plant. */
-function plantSizes(el: BimElement): PlantSizes | null {
+export function plantSizes(el: BimElement): PlantSizes | null {
   if (el.kind !== "part") return null;
   const drawnAsSymbol = standardPlantCategory(el.typeId) !== null;
   if (el.classId !== SITE_LAYOUT_CLASS.plant && !drawnAsSymbol) return null;

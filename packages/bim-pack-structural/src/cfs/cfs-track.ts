@@ -164,7 +164,7 @@ export function checkCfsUplift(i: z.output<typeof cfsUpliftSchema>): CfsUplift |
   const c = i.screws;
   const joint = checkCfsScrews({
     head: { thicknessIn: track.shape.thicknessIn, fuKsi: i.track.fuKsi }, far: { thicknessIn: stud.shape.thicknessIn, fuKsi: i.stud.fuKsi, fyKsi: i.stud.fyKsi },
-    screw: { size: c.size, diameterIn: c.diameterIn, nominalShearLb: c.nominalShearLb, source: c.source }, count: c.count, shearLb: i.upliftLb, tensionLb: 0, edgeIn: c.edgeIn, loadSource: i.loadSource, method: i.method, ...(c.count > 2 ? { spacingIn: c.spacingIn } : { spacingIn: stud.shape.depthIn }),
+    screw: { size: c.size, diameterIn: c.diameterIn, nominalShearLb: c.nominalShearLb, source: c.source }, count: c.count, shearLb: i.upliftLb, tensionLb: 0, edgeIn: c.edgeIn, loadSource: i.loadSource, method: i.method, spacingRule: "s100", ...(c.count > 2 ? { spacingIn: c.spacingIn } : { spacingIn: stud.shape.depthIn }),
   });
   // Tearing out is below, under its own name.
   for (const x of joint.joint) if (x.key !== "tear_out") list.checks.push({ ...x, key: `screws_${x.key}`, label: `Stud to track: ${x.label.toLowerCase()}` });

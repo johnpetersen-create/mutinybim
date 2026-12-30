@@ -9,6 +9,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.importLandXml`](#civilimportlandxml): Imports LandXML 1.2 TIN surfaces into the model as `civil.grading_surface` elements (`civil.import_landxml_surfaces`).
 - [`civil.safetyZones`](#civilsafetyzones): Site safety zones for a worker or equipment tracking system: every zone, space or slab marked with the value `site_safety.zone` (restricted, hazard, muster or level_boundary; civil.markSafetyZone), with its outlines in model millimetres, its level, its floor range (a zone outline's own bottom and top, otherwise the level's floor up to the next storey level, null when there is none) and its time window (`site_safety.from` / `site_safety.to`, ISO 8601, or the planned start and finish of the construction stage it follows, `site_safety.stage`, named in `stage`).
 - [`civil.safetyZoneSeries`](#civilsafetyzoneseries): The site safety zones in force period by period, as the 4D schedule plans them, for a tracking system that loads one zone file per period.
+- [`civil.createSafetyZone`](#civilcreatesafetyzone): Creates an operational site-safety zone (`gen.zone`) carrying a kind (`exclusion`, `pedestrian_route`, `swing_sector`, `fall_zone`, or `reversing_path`), a polygon `outline` or circular `circle` footprint (`{ center, radius, segments? }`, circumscribed so points at exact radius lie safely inside), vertical range (`bottom`, `top`), an active time window (`from`/`to` ISO 8601 dates or date-times) or linked 4D construction `stage` id, audience `rules` (`machines`, `people`, or a named role such as `signaller` with policy `exclude`, `warn`, or `permit`), and an optional motion `trigger` (`always`, `moving`, `slewing`, or `reversing`).
 - [`civil.markSafetyZone`](#civilmarksafetyzone): Marks zones, spaces or slabs as site safety zones for civil.safetyZones: sets `site_safety.zone` to restricted, hazard, muster or level_boundary (a slab only marks a level boundary), and either an optional time window `from` / `to` (ISO 8601 date or date-time, from before to) or a construction `stage` to follow (`site_safety.stage`: the zone is in force from the stage's planned start to its planned finish, and moves when they move; the stage needs both dates).
 - [`civil.featureLine`](#civilfeatureline): Authors a 3D grading feature line (`civil.feature_line`) with absolute elevations, grade-from-previous vertices, or surface-relative offsets.
 - [`civil.spotElevation`](#civilspotelevation): Places a spot elevation (`civil.spot_elevation`): finished grade, meet existing or top of curb, with its elevation, where it came from (survey shot or design) and a label (FG, ME or TC by default).
@@ -44,6 +45,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.plant`](#civilplant): Places a built-in planting part: royal, sabal (cabbage), foxtail or Medjool date palm (trunkHeight, frondLength), clipped hedge (length, width, plantHeight), clumping ornamental grass or tropical broadleaf shrub (plantHeight).
 - [`civil.plantList`](#civilplantlist): Counts the plants placed in the model by key, botanical and common name, size and container, with the ids of the plants behind each count and the beds they stand in.
 - [`civil.plantingLayout`](#civilplantinglayout): Fills one planting bed (a zone whose purpose is civil.landscape_bed, or a slab such as civil.groundcover) with one plant, or a mix of several, at the spacing, edge setback and square or triangular pattern you give, clear of the bed's holes and any exclusions. scatter: { distance, seed } moves each plant off the grid by up to that distance (at most a quarter of the spacing), the same way every time for one seed, with the same places and setback; neighbours are then at least the spacing less twice the distance apart.
+- [`civil.plantingAlong`](#civilplantingalong): Plants beside a path, on its left, right or both sides, at the spacing and offset you give: one plant, or a mix by weight. ground is "level", or { surface } to stand each plant on that surface.
+- [`civil.mulch`](#civilmulch): How much mulch beds take at the depth you give: each bed's plan area, less a slab's holes, times the depth, with a total and an optional extra.
 - [`civil.groundcover`](#civilgroundcover): A groundcover planting as an area fill: a civil.site_surface of civil.groundcover, depth thick (default 6 in.) on the level.
 - [`civil.amenity`](#civilamenity): Places a built-in amenity: sling chaise lounge, 9 ft market umbrella (open: false furls it), 10 ft freestanding cabana, or round fire pit in a curved bench (its fire glows at dusk).
 - [`civil.scaleFigure`](#civilscalefigure): Places a scale figure: standing adult 1750 mm tall, or seated with hips on an 18 in. seat (on a bench or chair).
@@ -165,6 +168,45 @@ export default defineScript({
     ctx.report("Zones by period", periods.map((p) => ({ from: p.from ?? "start", until: p.until ?? "on", stages: p.stages.map((s) => s.name), zones: p.items.map((z) => z.name) })));
     const now = periods.find((p) => (p.from ?? "") <= "2026-05-01" && (p.until === null || "2026-05-01" <= p.until));
     if (now && now.items.length && !series.zones.basisProblem) documents.exportModel(ctx, { format: "site-zones-geojson", zones: now, fileName: `site-zones-${now.from ?? "start"}.geojson` });
+  },
+});
+```
+
+</details>
+
+## civil.createSafetyZone
+
+Creates an operational site-safety zone (`gen.zone`) carrying a kind (`exclusion`, `pedestrian_route`, `swing_sector`, `fall_zone`, or `reversing_path`), a polygon `outline` or circular `circle` footprint (`{ center, radius, segments? }`, circumscribed so points at exact radius lie safely inside), vertical range (`bottom`, `top`), an active time window (`from`/`to` ISO 8601 dates or date-times) or linked 4D construction `stage` id, audience `rules` (`machines`, `people`, or a named role such as `signaller` with policy `exclude`, `warn`, or `permit`), and an optional motion `trigger` (`always`, `moving`, `slewing`, or `reversing`). Checked against moves by `checks.safetyZones` and exported to IFC 4.3 as `IfcSpatialZone` (`PredefinedType = USERDEFINED`, `ObjectType`) with `Pset_Risk` and `IfcTask`/`IfcTaskTime` linkage. See `site-safety-zone-moves`.
+
+```ts
+createSafetyZone(ctx: ScriptContext, spec: CreateSafetyZoneSpec): CreatedSafetyZone
+```
+
+Topics: site safety, safety zones, exclusion zone, pedestrian route, swing sector, tail swing, excavator, fall zone, reversing path, signaller, time window, 4d, construction stage, Pset_Risk, IfcSpatialZone, IfcTask, site logistics
+
+Search phrases: create site safety zone, excavator tail swing circle, add exclusion zone with time window, add pedestrian route safety zone, reversing path zone, swing sector zone, fall zone, zone that keeps people or machines out
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["zone", "construction_stage"] },
+  parameters: {},
+  run(ctx) {
+    civil.createSafetyZone(ctx, {
+      id: "zone-excavator-tail-swing",
+      name: "22t excavator tail-swing circle",
+      kind: "swing_sector",
+      level: "L1",
+      circle: { center: { x: units.m(10), y: units.m(10) }, radius: units.m(2.83) },
+      top: units.m(3.2),
+      from: "2027-04-01T07:00Z",
+      to: "2027-04-01T17:00Z",
+      rules: [{ subject: "people", policy: "exclude" }, { subject: "signaller", policy: "permit" }],
+      trigger: "slewing",
+    });
   },
 });
 ```
@@ -1296,6 +1338,128 @@ export default defineScript({
     const planted = civil.plantingLayout(ctx, { ...layout, create: true });
     const again = civil.plantingLayout(ctx, { ...layout, create: true });
     ctx.report("Planted", { placed: planted.created.length, placedByASecondRun: again.created.length, open: again.open });
+  },
+});
+```
+
+</details>
+
+## civil.plantingAlong
+
+Plants beside a path, on its left, right or both sides, at the spacing and offset you give: one plant, or a mix by weight. ground is "level", or { surface } to stand each plant on that surface. By default it only returns the places; create: true plants them, with plant schedule values. Each place says why it is empty: excluded, near_path or crowded (a bend), taken by another plant, or no_ground. Whatever length is left over is shared between the ends, so the path walked the other way with its sides swapped gives the same places. The same name always gives the same ids: a second run plants nothing twice. outOfPlace lists this row's plants that are no longer on a place of it, because someone moved them or the path, ground or spacing changed; create refuses while there are any, so nobody's edit is overwritten. Needs reads: { all: true }.
+
+```ts
+plantingAlong(ctx: ScriptContext, spec: CivilPlantingAlongSpec): CivilPlantingAlong
+```
+
+Topics: civil, landscape, path planting, plants along a path, row of plants, street trees, hedge row, walkway planting, plant on slope, terrain, planting mix, moved plants, C-142
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- planting-along
+ * Plants a row on each side of a bent path, on ground that slopes, then works out the mulch for a bed beside it.
+ * The spacing, offsets, mix and depth are the script's own. Nothing here knows which plants suit a site.
+ */
+import { building, civil, defineScript, units, type CivilPlantingAlongSpec } from "@permitzip/bim-script";
+
+const { ft, in: inch } = units;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Plant both sides of a sample path on sloping ground, and measure the mulch for one bed." });
+    const level = building.level(ctx, { name: "Path planting level", elevation: ft(0), buildingStory: false });
+    // Ground that rises 4 ft from west to east. It stops at x = 90 ft, short of the path's end.
+    const spots = [[-10, -30, 0], [90, -30, 4], [90, 50, 4], [-10, 50, 0]].map(([x = 0, y = 0, z = 0], i) =>
+      civil.spotElevation(ctx, { id: ctx.id(`spot-${i}`), role: "grade", basis: "design", level, x: ft(x), y: ft(y), elevation: ft(z) }));
+    const ground = civil.buildGradingSurface(ctx, { name: "Path ground", role: "proposed", level, featureLineIds: [], spotElevationIds: spots });
+
+    const row: CivilPlantingAlongSpec = {
+      name: "path-row", level, path: [at(0, 0), at(60, 0), at(100, 30)], side: "both", offset: ft(5), spacing: ft(10), endSetback: ft(5), ground: { surface: ground },
+      mix: [
+        { plant: { species: "ornamental_grass", plantHeight: ft(3), mark: "PG" }, weight: 2 },
+        { plant: { species: "tropical_shrub", plantHeight: ft(4), mark: "PS" }, weight: 1 },
+      ],
+      // A bench stands here.
+      exclusions: [[at(22, -8), at(30, -8), at(30, -2), at(22, -2)]],
+    };
+    const preview = civil.plantingAlong(ctx, row);
+    ctx.report("Places left empty", preview.places.filter((p) => p.status !== "open").map((p) => `${p.id}: ${p.status}`));
+    const planted = civil.plantingAlong(ctx, { ...row, create: true });
+    const again = civil.plantingAlong(ctx, { ...row, create: true });
+    ctx.report("Planted", { placed: planted.created.length, mix: planted.mix?.map((m) => `${m.count} ${m.plant}`), placedByASecondRun: again.created.length });
+
+    const bed = civil.groundcover(ctx, { level, id: ctx.id("bed"), species: "Mulch", points: [at(0, 10), at(20, 10), at(20, 19), at(0, 19)] });
+    const mulch = civil.mulch(ctx, { beds: [bed], depth: inch(3), extra: 0.1 });
+    ctx.report("Mulch", { cubicYards: Number((mulch.volumeM3 / 0.764554857984).toFixed(2)), toOrder: Number((mulch.withExtraM3 / 0.764554857984).toFixed(2)) });
+    ctx.label("Path planted on both sides");
+  },
+});
+```
+
+</details>
+
+## civil.mulch
+
+How much mulch beds take at the depth you give: each bed's plan area, less a slab's holes, times the depth, with a total and an optional extra. Beds are landscape bed zones or slabs such as civil.groundcover. Overlapping beds are counted twice; nothing is taken off for plants or added for a slope or settling. Changes nothing. Needs reads: { all: true }.
+
+```ts
+mulch(ctx: ScriptContext, spec: CivilMulchSpec): CivilMulch
+```
+
+Topics: mulch, mulch volume, cubic yards, bark, landscape quantity, bed depth, topsoil, C-142
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- planting-along
+ * Plants a row on each side of a bent path, on ground that slopes, then works out the mulch for a bed beside it.
+ * The spacing, offsets, mix and depth are the script's own. Nothing here knows which plants suit a site.
+ */
+import { building, civil, defineScript, units, type CivilPlantingAlongSpec } from "@permitzip/bim-script";
+
+const { ft, in: inch } = units;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Plant both sides of a sample path on sloping ground, and measure the mulch for one bed." });
+    const level = building.level(ctx, { name: "Path planting level", elevation: ft(0), buildingStory: false });
+    // Ground that rises 4 ft from west to east. It stops at x = 90 ft, short of the path's end.
+    const spots = [[-10, -30, 0], [90, -30, 4], [90, 50, 4], [-10, 50, 0]].map(([x = 0, y = 0, z = 0], i) =>
+      civil.spotElevation(ctx, { id: ctx.id(`spot-${i}`), role: "grade", basis: "design", level, x: ft(x), y: ft(y), elevation: ft(z) }));
+    const ground = civil.buildGradingSurface(ctx, { name: "Path ground", role: "proposed", level, featureLineIds: [], spotElevationIds: spots });
+
+    const row: CivilPlantingAlongSpec = {
+      name: "path-row", level, path: [at(0, 0), at(60, 0), at(100, 30)], side: "both", offset: ft(5), spacing: ft(10), endSetback: ft(5), ground: { surface: ground },
+      mix: [
+        { plant: { species: "ornamental_grass", plantHeight: ft(3), mark: "PG" }, weight: 2 },
+        { plant: { species: "tropical_shrub", plantHeight: ft(4), mark: "PS" }, weight: 1 },
+      ],
+      // A bench stands here.
+      exclusions: [[at(22, -8), at(30, -8), at(30, -2), at(22, -2)]],
+    };
+    const preview = civil.plantingAlong(ctx, row);
+    ctx.report("Places left empty", preview.places.filter((p) => p.status !== "open").map((p) => `${p.id}: ${p.status}`));
+    const planted = civil.plantingAlong(ctx, { ...row, create: true });
+    const again = civil.plantingAlong(ctx, { ...row, create: true });
+    ctx.report("Planted", { placed: planted.created.length, mix: planted.mix?.map((m) => `${m.count} ${m.plant}`), placedByASecondRun: again.created.length });
+
+    const bed = civil.groundcover(ctx, { level, id: ctx.id("bed"), species: "Mulch", points: [at(0, 10), at(20, 10), at(20, 19), at(0, 19)] });
+    const mulch = civil.mulch(ctx, { beds: [bed], depth: inch(3), extra: 0.1 });
+    ctx.report("Mulch", { cubicYards: Number((mulch.volumeM3 / 0.764554857984).toFixed(2)), toOrder: Number((mulch.withExtraM3 / 0.764554857984).toFixed(2)) });
+    ctx.label("Path planted on both sides");
   },
 });
 ```

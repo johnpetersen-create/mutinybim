@@ -7,6 +7,7 @@ import { BUILD_TOOLS, DATUM_TOOLS, type ArchitectureTool, type ArchitectureToolI
 /** What the Architecture tab reads from its workflow: the armed tool, how to arm one, and why it can't. */
 export interface ArchitectureRibbon {
   readonly reflections?: { pressed: boolean; toggle: () => void; blocked: string | null }
+  readonly finishCoverage?: { pressed: boolean; toggle: () => void; blocked: string | null }
   readonly tool: ArchitectureToolId | null
   readonly setTool: (id: ArchitectureToolId | null) => void
   /** Why nothing can be drawn (editing off, no plan open); null when it can. */
@@ -78,10 +79,16 @@ function architectureTab(r: ArchitectureRibbon, select: RibbonGroup): RibbonTab 
   }
   const analyze: RibbonGroup = {
     id: 'architecture.analyze', label: 'Analyze',
-    commands: [{ id: 'architecture.reflections', label: 'Reflection paths', icon: AudioLines, testId: 'architecture-reflections',
-      description: 'Follow a direct path and first reflections off the selected treatment panels between two seats.',
-      disabledReason: r.reflections ? r.reflections.blocked : r.blocked,
-      ...(r.reflections ? { pressed: r.reflections.pressed, run: r.reflections.toggle } : {}) }],
+    commands: [
+      { id: 'architecture.reflections', label: 'Reflection paths', icon: AudioLines, testId: 'architecture-reflections',
+        description: 'Follow a direct path and first reflections off the selected treatment panels between two seats.',
+        disabledReason: r.reflections ? r.reflections.blocked : r.blocked,
+        ...(r.reflections ? { pressed: r.reflections.pressed, run: r.reflections.toggle } : {}) },
+      { id: 'architecture.finish_coverage', label: 'Finish coverage', icon: Grid3x3, testId: 'architecture-finish-coverage',
+        description: 'Validate floor-finish coverage against an explicitly confirmed room or zone and highlight uncovered strips in plan preview.',
+        disabledReason: r.finishCoverage ? r.finishCoverage.blocked : r.blocked,
+        ...(r.finishCoverage ? { pressed: r.finishCoverage.pressed, run: r.finishCoverage.toggle } : {}) },
+    ],
   }
   return tradeTab({ id: 'architecture', label: 'Architecture', select, create: [datums, build], analyze, design: types })
 }

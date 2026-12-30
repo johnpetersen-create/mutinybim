@@ -1,6 +1,6 @@
 import { convert } from "@permitzip/bim-units";
 import { KNOWN_MATERIAL_LAYER_FUNCTIONS, type BimElement, type MaterialLayer, type MaterialLayerSet } from "../types";
-import { MATERIAL_EXTERIOR_SIDE_KEY, layerSetIn, materialIn, materialLayerSetCatalogue } from "../materials";
+import { MATERIAL_EXTERIOR_SIDE_KEY, PROJECT_LAYER_SET_ENTRY_TYPE, PROJECT_MATERIAL_ENTRY_TYPE, layerSetIn, materialIn, materialLayerSetCatalogue, projectLayerSetRecordId, projectMaterialRecordId } from "../materials";
 import { isCoreElement } from "./feature";
 import { elementTypeValue } from "./types";
 
@@ -76,7 +76,39 @@ const LEAST_STUD_MM = 38;
  * category is `framing` is. A layer's function says nothing of it: masonry, concrete and sheathing are `structure` too.
  */
 export function isStudSpaceLayer(elements: Readonly<Record<string, BimElement>>, layer: MaterialLayer): boolean {
-  return layer.studSpace ?? (layer.thicknessMm >= LEAST_STUD_MM && materialIn(elements, layer.materialId)?.category?.trim().toLowerCase() === FRAMING_MATERIAL_CATEGORY);
+  return layer.studSpace ?? (layer.thicknessMm >= LEAST_STUD_MM && isFraming(elements, layer.materialId));
+}
+
+const isFraming = (elements: Readonly<Record<string, BimElement>>, materialId: string): boolean => materialIn(elements, materialId)?.category?.trim().toLowerCase() === FRAMING_MATERIAL_CATEGORY;
+
+/** The project records that decide whether an element's layers hold stud space: its layer set, and the material of each layer that doesn't say so itself. */
+export function studSpaceRecordIds(elements: Readonly<Record<string, BimElement>>, el: BimElement): readonly string[] {
+  const set = layerSetOf(elements, el);
+  if (!set) return [];
+  const asked = set.layers.filter((layer) => layer.studSpace === undefined && layer.thicknessMm >= LEAST_STUD_MM);
+  return [projectLayerSetRecordId(set.id), ...asked.map((layer) => projectMaterialRecordId(layer.materialId))];
+}
+
+/** Only these catalog entries can alter a wall's recesses or stud space. */
+export function wallMaterialKey(record: BimElement | undefined): { type: typeof PROJECT_MATERIAL_ENTRY_TYPE | typeof PROJECT_LAYER_SET_ENTRY_TYPE; id: string } | null {
+  const entry: object | null = record?.kind === "service_catalog" ? record.entry : null;
+  if (!entry || !("type" in entry) || !("id" in entry) || typeof entry.id !== "string") return null;
+  return entry.type === PROJECT_MATERIAL_ENTRY_TYPE || entry.type === PROJECT_LAYER_SET_ENTRY_TYPE
+    ? { type: entry.type, id: entry.id }
+    : null;
+}
+
+/** What a project material or layer set says of stud space: whether it is framing, or how deep each layer is and whether that is stud space. */
+function studSpaceSaid(elements: Readonly<Record<string, BimElement>>, id: string): string | null {
+  const entry = wallMaterialKey(elements[id]);
+  if (!entry) return null;
+  if (entry.type === PROJECT_MATERIAL_ENTRY_TYPE) return String(isFraming(elements, entry.id));
+  return JSON.stringify(layerSetIn(elements, entry.id)?.layers.map((layer) => [layer.thicknessMm, isStudSpaceLayer(elements, layer)]));
+}
+
+/** Those of `ids` that say something else of stud space after an edit than before it. A new colour or name doesn't. */
+export function studSpaceChanges(before: Readonly<Record<string, BimElement>>, after: Readonly<Record<string, BimElement>>, ids: readonly string[]): readonly string[] {
+  return ids.filter((id) => studSpaceSaid(before, id) !== studSpaceSaid(after, id));
 }
 
 /** Layers fit an element when they and it differ by at most this, mm… */

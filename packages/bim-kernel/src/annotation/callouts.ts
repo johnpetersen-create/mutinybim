@@ -5,6 +5,7 @@ import { BUILDING_VIEW_DISCIPLINE } from "../categories/registry";
 import { documentIndex, viewPlacement, type ViewCommand } from "../commands/views";
 import { disciplineListCovers } from "../disciplines/registry";
 import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, dualScaleLabel, resolveViewElement, scaleLabel, viewportHasTitle, viewportTitleShows, type CalloutSpec, type DrawingItem, type ViewProps, type Viewport, type ViewportTitle } from "../documents";
+import { graphicsProfileOf } from "../drawing/graphics-profile";
 import { cleanPolygon, isAxisAlignedRectPolygon, polygonBounds } from "../drawing/polygon-clip";
 import { NORTH_ARROW_RADIUS_MM, drawNorthArrow, viewportNorthArrow } from "../drawing/north";
 import { STANDARD_SHEET_CAP_RATIO, printedTextBox, textMaskReach, usesCourier } from "../drawing/printed-text";
@@ -780,13 +781,18 @@ export interface ViewTitleLook {
   readonly mask: boolean;
   readonly fontFamily?: string;
   readonly color?: string;
+  /** A graphics profile's title shape: a number circle on every title and a rule fitted to the words. */
+  readonly form?: { readonly ruleMm: number; readonly circleRadiusMm: number };
 }
 
 const STANDARD_VIEW_TITLE: ViewTitleLook = { nameSizeMm: 3.5, scaleSizeMm: 2.2, bold: true, italic: false, uppercase: true, mask: false };
 
-/** The model's view title look: its text style for view titles, else the standard one. The scale line keeps its proportion to the name. */
-export function viewTitleLook(model: Pick<ModelState, "elements" | "connections">): ViewTitleLook {
-  return viewTitleLookOf(resolveTextStyle(model, "view_title"));
+/** A view's title look: the project's text style for view titles, else the view's graphics profile's, else the standard one. The scale line keeps its proportion to the name. */
+export function viewTitleLook(model: Pick<ModelState, "elements" | "connections">, view?: ViewElement): ViewTitleLook {
+  const style = resolveTextStyle(model, "view_title");
+  const title = !style && view ? graphicsProfileOf(model, view)?.viewTitle : undefined;
+  if (!title) return viewTitleLookOf(style);
+  return { ...STANDARD_VIEW_TITLE, nameSizeMm: title.capMm, scaleSizeMm: title.scaleCapMm, bold: title.bold, form: { ruleMm: title.ruleMm, circleRadiusMm: title.circleDiameterMm / 2 } };
 }
 
 /** How a view title prints in one text style. */
@@ -821,7 +827,15 @@ const titleDropMm = (look: ViewTitleLook): number => Math.max(0, look.nameSizeMm
 const titleRuleGapMm = (look: ViewTitleLook): number => 1.5 * Math.max(1, look.nameSizeMm / STANDARD_VIEW_TITLE.nameSizeMm);
 
 /** Where the text starts after a number bubble, clear of an opaque background. */
-const bubbleTextOffsetMm = (look: ViewTitleLook): number => HEAD_RADIUS_MM * 2 + Math.max(2.5, look.nameSizeMm * 0.22 + 0.5);
+const bubbleTextOffsetMm = (look: ViewTitleLook): number => titleCircleRadiusMm(look) * 2 + Math.max(2.5, look.nameSizeMm * 0.22 + 0.5);
+
+const titleCircleRadiusMm = (look: ViewTitleLook): number => look.form?.circleRadiusMm ?? HEAD_RADIUS_MM;
+
+/** Whether the title carries its number in a circle: one that refers back to another sheet, or any under a profile's form. */
+const titleHasBubble = (look: ViewTitleLook, numberShown: boolean, hasBackRef: boolean): boolean => numberShown && (hasBackRef || look.form !== undefined);
+
+/** The scale line as this look words it. A profile's form leaves out "SCALE:" and says NTS where there is none. */
+const titleScaleWords = (look: ViewTitleLook, text: string): string => (look.form ? text.replace(/^SCALE: NONE$/, "NTS").replace(/^SCALE: /, "") : text);
 
 /** Whether a title in this look can take more room than the standard one: larger or wider letters, or an opaque background. */
 export const viewTitleNeedsRoom = (look: ViewTitleLook): boolean => look.mask || look.nameSizeMm > STANDARD_VIEW_TITLE.nameSizeMm || usesCourier(look.fontFamily);
@@ -830,7 +844,7 @@ export const viewTitleNeedsRoom = (look: ViewTitleLook): boolean => look.mask ||
 function viewTitleWidthMm(look: ViewTitleLook, title: ViewportTitle | undefined, viewName: string, hasBackRef: boolean, scaleText: string): number {
   if (!viewportHasTitle(title)) return 0;
   const shown = viewportTitleShows(title);
-  const bubble = hasBackRef && shown.number;
+  const bubble = titleHasBubble(look, shown.number, hasBackRef);
   const measured = (text: string, size: number, bold: boolean) => {
     const width = paperTextWidth(text, size, bold);
     if (!look.mask) return Math.max(width, usesCourier(look.fontFamily) ? (text.length * 0.6 * size) / STANDARD_SHEET_CAP_RATIO : 0);
@@ -840,7 +854,7 @@ function viewTitleWidthMm(look: ViewTitleLook, title: ViewportTitle | undefined,
   };
   const name = shown.name ? (look.uppercase ? drawingCaps(viewName) : viewName) : "";
   const heading = `${shown.number && !bubble ? "00  " : ""}${name}`;
-  return (bubble ? bubbleTextOffsetMm(look) : 0) + Math.max(measured(heading, look.nameSizeMm, look.bold), shown.scale ? measured(scaleText, look.scaleSizeMm, false) : 0);
+  return (bubble ? bubbleTextOffsetMm(look) : 0) + Math.max(measured(heading, look.nameSizeMm, look.bold), shown.scale ? measured(titleScaleWords(look, scaleText), look.scaleSizeMm, false) : 0);
 }
 
 /** Paper-mm layout of a sheet viewport's title block (single source of truth for rendering, moving, resizing rule, and clicking back-reference bubbles). */
@@ -877,7 +891,8 @@ export function viewportTitleLayout(
   // With no title printed, its text style moves nothing (the north arrow stays put).
   const look = viewportHasTitle(viewport.title) ? titleLook : STANDARD_VIEW_TITLE;
   const shown = viewportTitleShows(viewport.title);
-  const bubble = hasBackRef && shown.number;
+  const bubble = titleHasBubble(look, shown.number, hasBackRef);
+  const radius = titleCircleRadiusMm(look);
   const shownName = shown.name ? viewName : "";
   const titleOffsetMm = viewport.titleOffsetMm ?? frame.defaultTitleOffsetMm ?? { x: 0, y: 0 };
   const left = frame.center.x - frame.size.x / 2 + titleOffsetMm.x;
@@ -885,20 +900,20 @@ export function viewportTitleLayout(
   const ruleY = titleY + titleRuleGapMm(look);
   const scaleY = ruleY + (1.8 + look.scaleSizeMm);
   const defaultRuleLen = Math.min(frame.size.x, 120);
-  const bubbleCenter = { x: left + HEAD_RADIUS_MM, y: ruleY };
+  const bubbleCenter = { x: left + radius, y: ruleY };
   const textX = bubble ? left + bubbleTextOffsetMm(look) : left;
   // Keep standard rule lengths stable. The arrow and pick area must clear even a heading that runs past its rule.
   const textEndX = Math.max(left, left + viewTitleWidthMm(look, viewport.title, viewName, hasBackRef, scaleText));
-  const ruleStartX = bubble ? left + HEAD_RADIUS_MM * 2 : left;
+  const ruleStartX = bubble ? left + radius * 2 : left;
   const autoRuleEnd = bubble ? Math.max(left + defaultRuleLen, textX + Math.max(shownName.length * 2.2, 48)) : Math.max(left + defaultRuleLen, left + Math.max((shownName.length + 3) * 2.2, 48));
-  const ruleEndX = viewport.titleRuleMm !== undefined ? ruleStartX + Math.max(20, viewport.titleRuleMm) : viewTitleNeedsRoom(look) ? Math.max(autoRuleEnd, textEndX) : autoRuleEnd;
+  const ruleEndX = viewport.titleRuleMm !== undefined ? ruleStartX + Math.max(20, viewport.titleRuleMm) : look.form ? Math.max(ruleStartX + 20, textEndX) : viewTitleNeedsRoom(look) ? Math.max(autoRuleEnd, textEndX) : autoRuleEnd;
   const titleEndX = Math.max(ruleEndX, textEndX);
   const mask = look.mask ? textMaskReach(look.nameSizeMm) : undefined;
   const leftPad = bubble ? 1.5 : Math.max(1.5, mask?.side ?? 0);
   const textTop = titleY - (look.nameSizeMm + Math.max(1, mask?.above ?? 0));
   const textBot = shown.scale ? scaleY + (look.mask ? Math.max(2, textMaskReach(look.scaleSizeMm).below) : 2) : ruleY + 2;
-  const hitTop = bubble ? Math.min(textTop, ruleY - HEAD_RADIUS_MM - 1) : textTop;
-  const hitBot = bubble ? Math.max(textBot, ruleY + HEAD_RADIUS_MM + 1) : textBot;
+  const hitTop = bubble ? Math.min(textTop, ruleY - radius - 1) : textTop;
+  const hitBot = bubble ? Math.max(textBot, ruleY + radius + 1) : textBot;
   return {
     titleOffsetMm,
     // Leave room for the N above the arrow regardless of the plan's rotation.
@@ -933,9 +948,9 @@ export function drawViewTitle(prims: Primitive[], title: {
   const shown = viewportTitleShows(viewport.title);
   const layout = viewportTitleLayout(title.frame, viewport, title.name, backRefSheet !== undefined, look, title.scaleText);
   if (!viewportHasTitle(viewport.title)) return layout;
-  const bubble = backRefSheet !== undefined && shown.number;
+  const bubble = titleHasBubble(look, shown.number, backRefSheet !== undefined);
   // NCS / Revit back-referenced view title: split circle (detail# / referencing sheet) + rule + title/scale.
-  if (bubble) drawViewTitleBubble(layout.bubbleCenter, String(title.number), backRefSheet, prims);
+  if (bubble) drawViewTitleBubble(layout.bubbleCenter, String(title.number), backRefSheet, prims, titleCircleRadiusMm(look));
   const type = {
     anchor: "start" as const,
     ...(look.italic ? { italic: true } : {}),
@@ -943,14 +958,14 @@ export function drawViewTitle(prims: Primitive[], title: {
     ...(look.mask ? { mask: true } : {}),
     ...(look.color ? { color: look.color } : {}),
   };
-  const rule: Primitive | null = shown.rule ? { kind: "line", a: { x: layout.ruleStartX, y: layout.ruleY }, b: { x: layout.ruleEndX, y: layout.ruleY }, pen: "wide" } : null;
+  const rule: Primitive | null = shown.rule ? { kind: "line", a: { x: layout.ruleStartX, y: layout.ruleY }, b: { x: layout.ruleEndX, y: layout.ruleY }, pen: "wide", ...(look.form ? { widthMm: look.form.ruleMm } : {}) } : null;
   // An opaque background must not paint over the rule, so then the rule goes over it.
   if (rule && !look.mask) prims.push(rule);
   const name = shown.name ? (look.uppercase ? drawingCaps(title.name) : title.name) : "";
   // The bubble carries the number when there is one.
   const heading = [shown.number && !bubble ? String(title.number) : "", name].filter((part) => part.length > 0).join("  ");
   if (heading) prims.push({ kind: "text", at: { x: layout.textX, y: layout.titleY }, text: heading, size: look.nameSizeMm, ...(look.bold ? { bold: true } : {}), ...type });
-  if (shown.scale && title.scaleText) prims.push({ kind: "text", at: { x: layout.textX, y: layout.scaleY }, text: title.scaleText, size: look.scaleSizeMm, ...type });
+  if (shown.scale && title.scaleText) prims.push({ kind: "text", at: { x: layout.textX, y: layout.scaleY }, text: titleScaleWords(look, title.scaleText), size: look.scaleSizeMm, ...type });
   if (rule && look.mask) prims.push(rule);
   return layout;
 }
@@ -967,7 +982,7 @@ export function viewTitleInk(
   if (view.viewType === "schedule") return [];
   const start = prims.length;
   const layout = drawViewTitle(prims, {
-    frame, viewport, number, name: view.name, look: viewTitleLook(model),
+    frame, viewport, number, name: view.name, look: viewTitleLook(model, view),
     scaleText: viewScaleText(model, viewport, view),
     backRefSheet: referencingSheet(model, view)?.sheetNumber,
   });
@@ -1078,9 +1093,16 @@ export function gridBubbleEndpoints(
  * Draw an NCS / Revit back-referenced view title bubble at `center` (paper mm):
  * top half = this viewport's detail number, bottom half = referencing sheet number.
  */
-export function drawViewTitleBubble(center: Vec2, detailNumber: string, refSheetNumber: string, prims: Primitive[]): number {
-  drawSplitBubble(center, HEAD_RADIUS_MM, { top: detailNumber, bottom: refSheetNumber, viewName: "", sheetId: null, resolved: true }, prims);
-  return HEAD_RADIUS_MM;
+export function drawViewTitleBubble(center: Vec2, detailNumber: string, refSheetNumber: string | undefined, prims: Primitive[], radius: number = HEAD_RADIUS_MM): number {
+  if (refSheetNumber !== undefined) {
+    drawSplitBubble(center, radius, { top: detailNumber, bottom: refSheetNumber, viewName: "", sheetId: null, resolved: true }, prims);
+    return radius;
+  }
+  // Nothing refers to it: one circle with the number, centred.
+  const size = fitBubbleText(detailNumber, radius);
+  prims.push({ kind: "circle", at: center, r: radius, pen: "medium" });
+  prims.push({ kind: "text", at: { x: center.x, y: center.y + size * 0.5 }, text: detailNumber, size, anchor: "middle" });
+  return radius;
 }
 
 export interface EnlargedPlanCommandInput {

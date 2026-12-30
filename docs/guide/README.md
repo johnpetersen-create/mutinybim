@@ -11,6 +11,7 @@ For building, running or extending MutinyBIM, see the developer docs in
 | Page | What it covers |
 | --- | --- |
 | [Getting started](getting-started.md) | Making an account, My models, opening and sharing a model, Settings and Ask AI. |
+| [Use an organization library](organization-library.md) | Preview, publish and select private revisions of sheet layouts and part types. |
 | [A tour of the editor](editor-tour.md) | The Building Model editor: views, levels, placing, routing and sizing, spaces, schedules, notes, sheets, branches and versions. |
 | [Distinguishing a ceiling assembly from an assumed outline](ceiling-assembly-vs-outline.md) | Separating what a named ceiling assembly specifies from an unverified plan outline so assumed area is never presented as measured. |
 | [Review a model pull request](review-a-pull-request.md) | Follow commits and comments, compare sheets and models, and check which revisions are ready for approval. |

@@ -1,13 +1,19 @@
 import { refuse, type AuthoredWrite } from "../command-core";
 import { lockedRefusal } from "../elements/lock-words";
-import { cross, dot, length, round, sub, unit } from "../geometry";
+import { length, round, stationAxisMoved, sub } from "../geometry";
 import { hostLineOf, openingCutOf, openingHoleSpan } from "../hosting/rows";
 import { kindRowOf } from "../kinds/rows";
 import type { TrackedReader } from "../model";
-import { lockRefusal, organizationLocksForWrite, organizationLockWords } from "../organization/rules";
+import { organizationLocksForWrite, organizationLockWords } from "../organization/rules";
 import { hostedIds } from "../qto/hosted";
 import { asElementId, type BimElement, type ElementId, type Opening } from "../types";
 import { slidLines } from "./slid-lines";
+
+/** Ask only about the item itself here. A locked child needs its own motion check and advice below. */
+function directLock(elements: Readonly<Record<string, BimElement>>, id: ElementId): string | undefined {
+  const lock = organizationLocksForWrite(elements, [id])[0];
+  return lockedRefusal(elements[id]) ?? (lock && organizationLockWords(lock));
+}
 
 /** Keep the full hole inside the wall. Centre it when both 50 mm margins cannot fit. */
 export function movedOpeningOffset(o: Opening, elements: Readonly<Record<string, BimElement>>, requested: number, span: number): number {
@@ -58,7 +64,7 @@ export function keepOpeningsInPlace(
   const base = reader.model.elements;
   const slides = slidLines(base, working, followed, moved);
   if (slides.size === 0) return;
-  const lockOn = (id: ElementId): string | null | undefined => (working[id] === base[id] ? null : (lockedRefusal(base[id]) ?? lockRefusal(reader.model, working, [id])?.message));
+  const lockOn = (id: ElementId): string | null | undefined => (working[id] === base[id] ? null : directLock(base, id));
   // A locked wall refuses the move itself, in `finish`, before anything about its doors.
   if (Array.from(moved?.keys() ?? [], asElementId).some(lockOn)) return;
   /** Where the command already wrote an opening's offset (a door selected with the neighbour): one value stands. */
@@ -116,18 +122,16 @@ export function checkHostedMotion(reader: TrackedReader, working: Record<string,
     const newLine = sub(to.end, to.start);
     const span = length(newLine);
     const shorter = span < length(oldLine);
-    const moved = from.start.x !== to.start.x || from.start.y !== to.start.y ||
-      Math.abs(cross(unit(oldLine), unit(newLine))) > 1e-12 || dot(oldLine, newLine) <= 0;
+    const moved = stationAxisMoved(from, to);
     if (!moved && !shorter) continue;
     // Leave a refusal on the wall itself to finish, before checking its openings.
-    if (lockedRefusal(before) || lockRefusal(reader.model, working, [id])) return;
+    if (directLock(base, id)) return;
     for (const raw of hostedIds(base, id)) {
       const o = working[raw];
       if (o?.kind !== "opening" || o.hostId !== id) continue;
       reader.get(o.id);
       if (moved && base[raw] === o) {
-        const lock = organizationLocksForWrite(base, [o.id])[0];
-        const why = lockedRefusal(o) ?? (lock && organizationLockWords(lock));
+        const why = directLock(base, o.id);
         if (why) refuse("locked", `Moving ${lineNameOf(host)} would move ${openingNameOf(o)}. ${why}`, [o.id, id]);
       }
       if (shorter && o.offset + o.width / 2 <= span) {

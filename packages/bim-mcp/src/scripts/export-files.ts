@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { asElementId, documentIndex, type LinkedSurfaceSource, type ModelState, type ViewBackgrounds, type ViewElement } from "@permitzip/bim-kernel";
+import { asElementId, documentIndex, sheetExportFileStem, type LinkedSurfaceSource, type ModelState, type ViewBackgrounds, type ViewElement } from "@permitzip/bim-kernel";
 import {
   describeExport,
   projectModelForExport,
@@ -144,7 +144,7 @@ function defaultFileStem(model: ModelState, req: ScriptExportRequest): string {
   if (req.render) return `${modelPart}-${req.render.kind}`;
   if (req.scope.kind === "sheet") {
     const s = model.elements[req.scope.sheetId];
-    const name = s && s.kind === "sheet" ? s.number : req.scope.sheetId;
+    const name = s && s.kind === "sheet" ? sheetExportFileStem(s, model) : req.scope.sheetId;
     return `${modelPart}-${name}`;
   }
   return modelPart;
@@ -453,12 +453,40 @@ export async function exportScriptRequests(
       : artifact,
     render,
   }));
+  const usedFileNames = new Set<string>();
+  const uniqueBatchFileName = (candidate: string, req: ScriptExportRequest): string => {
+    if (!usedFileNames.has(candidate.toLowerCase())) {
+      usedFileNames.add(candidate.toLowerCase());
+      return candidate;
+    }
+    const dot = candidate.lastIndexOf(".");
+    const stem = dot > 0 ? candidate.slice(0, dot) : candidate;
+    const ext = dot > 0 ? candidate.slice(dot) : "";
+    const tag = req.scope.kind === "sheet" ? req.scope.sheetId.replace(/[^A-Za-z0-9._-]+/g, "_") : "";
+    if (tag) {
+      const tagged = `${stem}-${tag}${ext}`;
+      if (!usedFileNames.has(tagged.toLowerCase())) {
+        usedFileNames.add(tagged.toLowerCase());
+        return tagged;
+      }
+    }
+    for (let i = 2; ; i++) {
+      const next = `${stem}-${i}${ext}`;
+      if (!usedFileNames.has(next.toLowerCase())) {
+        usedFileNames.add(next.toLowerCase());
+        return next;
+      }
+    }
+  };
   for (const { req, artifact, render } of ready) {
     const bytes = artifact.bytes;
     const mime = artifact.row.mediaType;
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     const fallbackStem = defaultFileStem(model, req);
-    const fileName = sanitizeFileName(req.zip ? artifact.row.fileName : req.fileName ?? artifact.row.fileName ?? fallbackStem, fallbackStem, mime);
+    const fileName = uniqueBatchFileName(
+      sanitizeFileName(req.zip ? artifact.row.fileName : req.fileName ?? artifact.row.fileName ?? fallbackStem, fallbackStem, mime),
+      req,
+    );
     const persisted = opts.persist
       ? await opts.persist({
           request: req,

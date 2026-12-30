@@ -262,6 +262,8 @@ interface UndoEntry {
   readonly seq: number
   /** The request key of the edit itself, kept through its undo and redo. Lists saved by older pages have none. */
   readonly edit?: string
+  /** A linked model's import, by its first save: Undo takes back every save of it at once. */
+  readonly wholeImport?: true
 }
 
 /** One edit you made, and the model or branch it was made in. */
@@ -551,6 +553,7 @@ export function modelForWallPull(id: string | null, session: Pick<ModelSession, 
 export type Settled = (refused: string | null) => void
 /** An edit joins the undo list when the server has it. Before that, undo would take back the one before it. */
 const STILL_SAVING = 'Your last change is still saving. Try again in a moment.'
+const UNDOING_IMPORT = 'Still undoing the import. This can take a moment for a large file.'
 
 /** Put an entry in the order the edits were sent: one the server had to store twice can be saved after a newer one. */
 function addInOrder(entries: UndoEntry[], entry: UndoEntry) {
@@ -725,6 +728,8 @@ export class ModelSession {
   private selectionToken = 0
   private undoStack: UndoEntry[] = []
   private redoStack: UndoEntry[] = []
+  /** The import whose saves are being read before its undo is sent. */
+  private readingImport: UndoEntry | null = null
   /** Undo / redo requests in flight, by request key. */
   private readonly undoing = new Map<string, { readonly direction: 'undo' | 'redo'; readonly entry: UndoEntry }>()
   /** Those of `undoing` the server has no record of: their entries are back on the list they came from. */
@@ -765,7 +770,7 @@ export class ModelSession {
   private routeSpec: RouteSpec | null = null
   /** The route being drawn: where it started and the points clicked since. */
   /** The route being drawn. `startElevationMm` (above the level): the height of the trunk, open end or surface it started on, else the typed height. */
-  private routing: { from: RouteTarget | null; points: Array<Vec2 & { elevationMm?: number }>; startElevationMm?: number } | null = null
+  private routing: { from: RouteTarget | null; points: Array<Vec2 & { elevationMm?: number; riseStyle?: RiseStyle }>; startElevationMm?: number } | null = null
   /** The Route panel's Height as last armed (above the level), so only a change to it rises or drops the route. */
   private routePanelElevationMm: number | null = null
   private axisLock: AxisLock = 'auto'
@@ -1446,6 +1451,7 @@ export class ModelSession {
     this.documentUndoStack.length = 0
     this.documentRedoStack.length = 0
     this.undoing.clear()
+    this.readingImport = null
     this.putBack.clear()
     this.unsaved.clear()
     for (const key of this.noted) this.events.onEditNoteOver?.(key)
@@ -3526,7 +3532,9 @@ export class ModelSession {
       // It was saved after all, so the entry leaves the list it was put back on.
       if (putBack && undo.direction === 'undo') this.undoStack = this.undoStack.filter((e) => e.revision !== undo.entry.revision)
       else if (putBack) this.redoStack = this.redoStack.filter((e) => e.revision !== undo.entry.revision)
-      const entry = { ...undo.entry, revision: outcome.revision, seq }
+      // An import's undo is saved as one revision, so from there on it is undone and redone like any other.
+      const { wholeImport: _wholeImport, ...undone } = undo.entry
+      const entry: UndoEntry = { ...undone, revision: outcome.revision, seq }
       if (undo.direction === 'undo') this.addRedo(entry)
       else addInOrder(this.undoStack, entry)
     } else {
@@ -3593,6 +3601,8 @@ export class ModelSession {
       return entry ? new Set(Object.keys(entry.before)) : null
     }
     const entry = (direction === 'undo' ? this.undoStack : this.redoStack).at(-1)
+    // Its revision is the first of several saves.
+    if (entry?.wholeImport) return null
     const saved = entry && this.client?.committed(entry.revision)
     return saved ? new Set<string>(touchedIds(saved.elements.map((e) => e.id), saved)) : null
   }
@@ -3722,12 +3732,18 @@ export class ModelSession {
     const stack = direction === 'undo' ? this.undoStack : this.redoStack
     const entry = stack[stack.length - 1]
     if (!entry || !this.client) return direction === 'undo' ? 'Nothing to undo.' : 'Nothing to redo.'
+    if (this.readingImport === entry) return UNDOING_IMPORT
+    // The server made these saves before this page opened the branch, so the page hasn't seen them.
+    if (entry.wholeImport && this.client.importUndoAvailable() && !this.client.committed(entry.revision)) {
+      this.undoImport(this.client, entry)
+      return null
+    }
     // An undo puts back what that revision changed.
-    const undone = this.client.committed(entry.revision)
+    const undone = entry.wholeImport ? null : this.client.committed(entry.revision)
     this.stepping = direction
     let res: ReturnType<SyncClient['submit']>
     try {
-      res = this.sendToClient(this.client, { type: 'undo', revision: entry.revision }, undone ? touchedIds(undone.elements.map((e) => e.id), undone) : null, { direction, edit: entry.edit })
+      res = this.sendToClient(this.client, { type: 'undo', revision: entry.revision, ...(entry.wholeImport ? { wholeImport: true } : {}) }, undone ? touchedIds(undone.elements.map((e) => e.id), undone) : null, { direction, edit: entry.edit })
     } finally {
       this.stepping = null
     }
@@ -3741,6 +3757,32 @@ export class ModelSession {
     this.persistUndoHistory()
     this.emitUndoState()
     return null
+  }
+
+  /** Read the import's saves, then undo it, unless something else is your newest edit by then. */
+  private undoImport(client: SyncClient, entry: UndoEntry): void {
+    this.readingImport = entry
+    this.events.onActivity('Undoing the import…')
+    const refused = (why: string) => {
+      if (client === this.client) this.events.onRefused?.(why)
+    }
+    client.readUndoHistory(entry.revision)
+      .then((unread) => {
+        if (client !== this.client) return
+        this.readingImport = null
+        if (unread) refused(unread)
+        else if (this.undoStack[this.undoStack.length - 1] !== entry || this.newestUndo()?.kind === 'document') refused('You changed something else meanwhile. The import was not undone.')
+        else if (!client.committed(entry.revision)) refused("This import's history couldn't be read, so it can't be undone here.")
+        else {
+          const why = this.undo()
+          if (why) refused(why)
+        }
+      })
+      .catch((err: unknown) => {
+        if (client === this.client) this.readingImport = null
+        console.error('[model-session] reading the import to undo failed', err)
+        refused(err instanceof Error ? err.message : "The import couldn't be undone. Try again.")
+      })
   }
 
   createLevel(name: string, elevationMm: number): string | null {
@@ -4180,7 +4222,7 @@ export class ModelSession {
     if (spec && old && this.routing && heightTyped && Math.abs(spec.elevationMm - fromMm) > 0.5) {
       const last = this.routing.points[this.routing.points.length - 1]
       if (last) {
-        this.routing.points[this.routing.points.length - 1] = { ...last, elevationMm: spec.elevationMm }
+        this.routing.points[this.routing.points.length - 1] = { ...last, elevationMm: spec.elevationMm, riseStyle: spec.riseStyle }
         hint = `${spec.elevationMm > fromMm ? 'Rises' : 'Drops'} to ${feetInches(spec.elevationMm)} at the last point (${riseHint(spec.riseStyle)}).`
       } else {
         hint = 'Click a first point along the run before changing its height; the run leaves a connector at the connector\'s height.'
@@ -4188,7 +4230,13 @@ export class ModelSession {
       // The route keeps the height it started at; the change is the rise just added.
       this.routeSpec = { ...spec, elevationMm: old.elevationMm }
     } else {
-      this.routeSpec = spec
+      if (spec && old && this.routing && spec.riseStyle !== old.riseStyle) {
+        const last = this.routing.points[this.routing.points.length - 1]
+        if (last && last.elevationMm !== undefined) {
+          this.routing.points[this.routing.points.length - 1] = { ...last, riseStyle: spec.riseStyle }
+        }
+      }
+      this.routeSpec = spec && old && this.routing ? { ...spec, elevationMm: old.elevationMm } : spec
     }
     if (!spec) this.clearRoutePreview()
     return hint
@@ -5070,7 +5118,13 @@ export class ModelSession {
         ? [{ x: from.point.x, y: from.point.y, elevationMm: resolved.elevationMm }]
         : [{ x: from.point.x, y: from.point.y, elevationMm: resolved.elevationMm }, ...resolved.points]
     }
-    const points = [...(from?.endpoint.kind === 'run_branch' ? [from.point] : []), ...effectiveDrawn]
+    const points: Array<Vec2 & { elevationMm?: number; riseStyle?: RiseStyle }> = [
+      ...(from?.endpoint.kind === 'run_branch' ? [from.point] : []),
+      ...effectiveDrawn.map((pt) => {
+        const { riseStyle, ...base } = pt
+        return pt.elevationMm !== undefined && riseStyle !== undefined && riseStyle !== spec.riseStyle ? { ...base, riseStyle } : base
+      }),
+    ]
     if (to?.endpoint.kind === 'run_branch') points.push(to.point)
     const system = effectiveRouteSystem(this.view, spec, from?.systemId, to?.systemId)
     if (!from && !to && points.length < 2) return null
@@ -5618,15 +5672,18 @@ export class ModelSession {
     return pts && pts.length > 0 ? this.addRoutePoints(pts) : null
   }
 
-  private addRoutePoints(points: readonly (Vec2 & { elevationMm?: number })[]): string {
+  private addRoutePoints(points: readonly (Vec2 & { elevationMm?: number; riseStyle?: RiseStyle })[]): string {
     const r = this.routing
     if (!r) return 'Click where the route starts first.'
+    const style = this.routeSpec?.riseStyle
     let lastHint = 'Click the next point, a connector or a run to finish there, or press Enter to finish here.'
     for (const point of points) {
       if (point.elevationMm !== undefined) {
+        const riseStyle = point.riseStyle ?? style
+        const stamped = riseStyle ? { ...point, riseStyle } : point
         const last = r.points[r.points.length - 1]
-        if (last && Math.hypot(last.x - point.x, last.y - point.y) < 1) r.points[r.points.length - 1] = { ...last, elevationMm: point.elevationMm }
-        else r.points.push(point)
+        if (last && Math.hypot(last.x - point.x, last.y - point.y) < 1) r.points[r.points.length - 1] = { ...last, elevationMm: stamped.elevationMm, ...(stamped.riseStyle ? { riseStyle: stamped.riseStyle } : {}) }
+        else r.points.push(stamped)
         lastHint = `${feetInches(point.elevationMm)} at this point. Click the next point along, or Enter to finish here.`
       } else {
         const prev = r.points[r.points.length - 1] ?? r.from?.point ?? null
@@ -6412,13 +6469,13 @@ export function buildRouteFallbackGhost(
  * - Dragging horizontally automatically drops (for downward ends) or rises (for upward ends)
  *   to at least `verticalStubElevationMm(...)` so the 90° elbow takeoff succeeds on the first click.
  */
-export function resolveVerticalOpenEndRoute(
+export function resolveVerticalOpenEndRoute<T extends Vec2 & { elevationMm?: number }>(
   end: { readonly position: RunPoint; readonly direction: RunPoint },
   size: RunSize,
   rawElevationMm: number,
-  drawnPoints: readonly (Vec2 & { elevationMm?: number })[],
+  drawnPoints: readonly T[],
   minStraightMm = 152.4,
-): { readonly elevationMm: number; readonly points: Array<Vec2 & { elevationMm?: number }>; readonly extendedAlongZ: boolean } {
+): { readonly elevationMm: number; readonly points: Array<Vec2 & { elevationMm?: number; riseStyle?: RiseStyle }>; readonly extendedAlongZ: boolean } {
   const dirZ = end.direction.z < 0 ? -1 : 1
   const first = drawnPoints[0]
   if (
@@ -6515,7 +6572,7 @@ function isUndoEntry(value: unknown): value is UndoEntry {
   if (typeof value !== 'object' || value === null) return false
   const rec = value as Record<string, unknown>
   return typeof rec.revision === 'number' && Number.isFinite(rec.revision) && typeof rec.label === 'string' && typeof rec.seq === 'number' && Number.isFinite(rec.seq) &&
-    (rec.edit === undefined || typeof rec.edit === 'string')
+    (rec.edit === undefined || typeof rec.edit === 'string') && (rec.wholeImport === undefined || rec.wholeImport === true)
 }
 
 /** Read persisted model undo/redo history for `(modelId, actorId)` from `sessionStorage` so Undo survives view/sheet navigation and remounts. */
@@ -6553,6 +6610,13 @@ export function writePersistedUndoHistory(modelId: string, actorId: string, hist
   } catch {
     // Private browsing or quota exceeded: keep in-memory stack only.
   }
+}
+
+/** Put a finished import on the branch's undo list, so Undo there takes back all of it. Does nothing once the person has a list of their own there. */
+export function rememberImportUndo(firstSave: { readonly modelId: string; readonly revision: number }, actorId: string, label: string): void {
+  const { undoStack, redoStack } = readPersistedUndoHistory(firstSave.modelId, actorId)
+  if (undoStack.length > 0 || redoStack.length > 0) return
+  writePersistedUndoHistory(firstSave.modelId, actorId, { undoStack: [{ revision: firstSave.revision, label: `convert ${label}`, seq: 1, wholeImport: true }], redoStack: [], undoSeq: 1 })
 }
 
 /** Clear persisted undo/redo history for `(modelId, actorId)`. */

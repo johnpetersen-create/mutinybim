@@ -15,7 +15,10 @@ import { familyMismatch, fittingFamily, paramIssue, resolveParams } from "./fitt
 import { fittingBody, hostedBranchFitTarget, segmentCutback, straightPiece, takeoffRimSpan } from "./fittings/geometry";
 import { isBranchTakeoff } from "./topology";
 import { add3, angleBetween, connectorRunFit, dot3, len3, partConnector, p3, round3, scale3, segmentAxis, sub3, withLink } from "./geometry";
+import { branchSizeAdvice } from "./pipe/branch-size-advice";
+import { isGravity } from "./pipe/design";
 import { shortestStraightMm } from "./pipe/geometry";
+import { isPumpedSegment } from "./pipe/gravity";
 import { RunPropagator, settleTransitionShifts, settledShiftWords } from "./propagate";
 import { branchFitMessage, systemRules, domainWord, fittingLabel, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
 import { branchClearance, partLabelOf, runLabel } from "./validate";
@@ -513,7 +516,7 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
         const host = current(ctx, other.host.segmentId);
         if (host.kind === "run_segment") {
           const issue = branchTooBig(ctx, systemOf(ctx, seg), size, host, other.host);
-          if (issue) refuse("profile_incompatible", `The ${runLabel(ctx.working, seg)} can't be ${sizeLabel(size)}: ${issue}; make the branch smaller or the trunk bigger`, [seg.id, host.id]);
+          if (issue) refuse("profile_incompatible", `The ${runLabel(ctx.working, seg)} can't be ${sizeLabel(size)}: ${issue}; ${branchSizeAdvice(size, host.size, isGravity(systemOf(ctx, seg).systemKind) && !isPumpedSegment(seg), "make the branch smaller or the trunk bigger")}`, [seg.id, host.id]);
         }
         put(ctx, follow({ ...other, ports: other.ports.map((p) => (p.id === link.port ? { ...p, size } : p)) }, host.kind === "run_segment" ? host.size : undefined));
         continue;

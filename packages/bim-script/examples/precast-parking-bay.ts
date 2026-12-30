@@ -72,10 +72,10 @@ export default defineScript({
     const l1 = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
     const l2 = named("Level 2") ?? building.level(ctx, { name: "Level 2", elevation: ft(DECK) });
 
-    // Columns on pad footings; their tops stop under the 42 in. beams.
+    // Columns on pad footings, rising to Level 2 behind the face-hung spandrels.
     for (const [x, y, mark] of [[0, 0, "C1"], [BAY, 0, "C2"], [0, SPAN, "C3"], [BAY, SPAN, "C4"]] as const) {
       building.footing(ctx, { level: l1, at: at(x, y), width: ft(8), thickness: inch(30), mark: `F${mark.slice(1)}` });
-      building.column(ctx, { level: l1, at: at(x, y), topLevel: l2, topOffset: inch(-42), section: "PC24X24", mark });
+      building.column(ctx, { level: l1, at: at(x, y), topLevel: l2, section: "PC24X24", mark });
     }
 
     // Exterior L-beam: drawn west to east, its ledge is on its left (north), under the tees.

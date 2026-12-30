@@ -13,6 +13,7 @@ import {
   modelToPaper,
   projectMarkupToPaper,
   sceneToSvg,
+  sheetNumberingScopeOf,
   sheetViewports,
   viewMapping,
   type DrawingItem,
@@ -491,12 +492,13 @@ export async function renderScriptRequests(
       for (const { pdf, at, size } of scene.images ?? []) {
         if (pdf && at.x < max.x && at.y < max.y && at.x + size.x > min.x && at.y + size.y > min.y) pdfPlaceholderCount++;
       }
+      const scope = sheetNumberingScopeOf(sheet);
       out.push({
         ...(pdfPlaceholderCount ? { pdfPlaceholderCount } : {}),
         label: req.label,
         kind: "sheet",
         targetId: sheet.id,
-        targetName: `${sheet.number} — ${sheet.title}`,
+        targetName: scope ? `${sheet.number} [${scope}] — ${sheet.title}` : `${sheet.number} — ${sheet.title}`,
         revision: scene.revision,
         widthPx: rendered.widthPx,
         heightPx: rendered.heightPx,

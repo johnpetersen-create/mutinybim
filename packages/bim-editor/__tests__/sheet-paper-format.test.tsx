@@ -112,3 +112,24 @@ it('starts on the built-in size the set uses, and never changes the title block 
   show(<SheetDialog sheet={sheet} suggestedNumber="A-202" titleBlocksInUse={inUse} onCancel={jest.fn()} onSave={save} />, 'light')
   expect(screen.getByLabelText('Title block')).toHaveTextContent(isoOptions[1])
 })
+
+it.each([false, true])('only replaces a saved library snapshot on request (update %s)', async (update) => {
+  const host = createLocalEditorHost({ authorityUrl: 'ws://127.0.0.1:3095/sync' })
+  const kept = { id: 'studio:strip', name: 'Sample strip', revision: 1, definition: createStarterGraphicTitleBlock('right') }
+  const row = { ...kept, revision: 2, definition: { ...kept.definition, projectFields: [{ key: 'use', label: 'Use' }] } }
+  const choices = [{ id: row.id, name: row.name, paperName: row.definition.paperName, row, isDefault: true }]
+  const titleBlocks = {
+    list: async () => ({ ok: true, status: 200, json: async () => ({ choices, defaultId: row.id, canWrite: false }), text: async () => '' }),
+    makeDefault: jest.fn(),
+  }
+  const save = jest.fn(() => null)
+  render(<MutinyThemeProvider colorScheme="light">
+    <EditorHostProvider host={{ ...host, data: { ...host.data, titleBlocks } }}>
+      <SheetDialog sheet={{ ...sheet, props: { titleBlockRow: kept } }} suggestedNumber="A-202" onCancel={jest.fn()} onSave={save} />
+    </EditorHostProvider>
+  </MutinyThemeProvider>)
+  const button = await screen.findByRole('button', { name: 'Use library revision 2' })
+  if (update) fireEvent.click(button)
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ titleBlockRow: update ? row : kept })))
+})

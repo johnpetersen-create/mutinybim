@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { isSteelJoist } from "./steel-joist";
 import { memberSectionOutline, statedBeamDimensions, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import type { BlockDependencyDef } from "@permitzip/bim-pack/runtime";
 import type { CalcSheetBuildRequest, CalcSheetInput, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
@@ -30,7 +31,7 @@ function fromBeam(model: ModelState, el: BimElement | undefined, plies: number):
   if (place && Math.abs(place.startOffsetMm - place.endOffsetMm) > 1) return { refused: `${mark} slopes. This check is for horizontal members.` };
   if (place && (place.rollDeg ?? 0) % 180 !== 0) return { refused: `${mark} is turned about its own length. This check is for loads on the narrow face.` };
   // A steel or precast section's width and depth are only its outer box, so they must never be checked as solid wood.
-  if (el.classId === "struct.beam_steel" || memberSectionOf(model.elements, el)) return { refused: `${mark} is a steel or precast member in the model. Pick a wood beam with a rectangular width and depth.` };
+  if (isSteelJoist(el.classId) || el.classId === "struct.beam_steel" || memberSectionOf(model.elements, el)) return { refused: `${mark} is a steel or precast member in the model. Pick a wood beam with a rectangular width and depth.` };
   const size = memberSectionOutline(el) ? null : statedBeamDimensions(model.elements, el);
   if (!size) return { refused: `Give ${mark} a rectangular width and depth: this check reads its actual size from the model.` };
   return {

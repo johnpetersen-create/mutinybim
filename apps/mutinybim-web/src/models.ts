@@ -31,7 +31,8 @@ import { inMiB, ModelsBusy, OPEN_MODEL_LIMITS, type OpenModelLimits } from "./op
 import { adoptStarterTemplate } from "./starter-template";
 import { findSavedVersion, readSavedVersionSummary, type SavedVersionSummary } from "./saved-version-summary";
 import { SummaryReader } from "./summary-reader";
-import { canonicalJson, DEFAULT_SETTINGS, executeCommand, parseBranchModelId, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
+import { canonicalJson, DEFAULT_SETTINGS, executeCommand, ForkHistoryError, forkState, parseBranchModelId, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
+import type { PortableExportBranchTarget, PortableExportTargets, PortableRevisionReadOutcome } from "./portable-package";
 import { lineageChain, lineageModelId, lineageRole, mergeTarget, type Lineage } from "@permitzip/bim-kernel/lineages";
 import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
 import { copyOfShowcase, prepareShowcaseCopies, SHOWCASE_OUTLINE, starterOutlineOf, type StarterOutline } from "@permitzip/bim-first-party/seed";
@@ -534,6 +535,7 @@ export class ModelStore {
     // An edit is durable, and its author answered, once the write that holds it has landed (#519).
     const host = await InMemoryBranchHost.start(saved.head, { meetingVoice: this.meetingVoice }, merges?.bind ?? null, {
       pullRules: () => opened.records.protection,
+      ...(merges ? { reopenReview: merges.reopenReview } : {}),
       bringFiles: (...args) => this.bringFiles(...args),
     }, saved.host ?? undefined, { save: () => saver.save() });
     const opened: Open = { host, saver, merges, records: saved.records ?? { sequence: 0, reviews: [] }, copyShares: saved.copyShares, saving: Promise.resolve(), bytes: new ModelFileBytes(), written: null, stamp: saved.stamp, fileBytes: Number(saved.stamp.size), removed: false, closing: false };
@@ -676,19 +678,35 @@ export class ModelStore {
     const opened = await this.served(baseModelId);
     const rows = new Map((await opened.host.registry.rows(baseModelId)).map(row => [row.lineage.id, row]));
     const merged = (lineage: Lineage) => opened.host.registry.stateOf(lineageModelId(baseModelId, lineage)) === "merged";
-    return (branchId: string, userId: string) => {
-      if (!rows.has(branchId)) return null;
-      const links = lineageChain(id => rows.get(id)?.lineage, branchId);
+    const chainOf = (id: string) => {
+      const links = lineageChain(key => rows.get(key)?.lineage, id);
       const chain = links.map(({ lineage }) => {
         const row = rows.get(lineage.id);
         if (!row) throw new Error(`Copy ${lineage.id} is missing from this model's own list of copies.`);
         return row;
       });
+      return { links, chain };
+    };
+    return (branchId: string, userId: string, requestedTargetId?: string | null) => {
+      if (!rows.has(branchId)) return null;
+      const { links, chain } = chainOf(branchId);
       const rights = lineageRights({ userId, model: { read: true, edit: true }, chain, grants: opened.copyShares });
       const source = chain[0]?.lineage;
+      const parent = chain[1]?.lineage;
+      const ancestors = chain.slice(1).map(row => row.lineage);
       // An open branch whose parent already merged goes where the parent went (re-parent on merge).
-      const target = source?.state === "open" ? mergeTarget(links, merged)?.lineage : chain[1]?.lineage;
-      return { source, parent: chain[1]?.lineage, target: target ?? chain[1]?.lineage, ancestors: chain.slice(1).map(row => row.lineage), rights };
+      const target = (source?.state === "open" ? mergeTarget(links, merged)?.lineage : parent) ?? parent;
+      if (typeof requestedTargetId === "string" && !ancestors.some(l => l.id === requestedTargetId)) {
+        const targetRow = rows.get(requestedTargetId);
+        if (!source || !targetRow || targetRow.lineage.parent === null || targetRow.lineage.id === source.id) {
+          return { source, parent, target, ancestors, rights, targetRights: rights, siblingTarget: undefined, sameParent: false };
+        }
+        const { chain: targetChain } = chainOf(requestedTargetId);
+        const targetRights = lineageRights({ userId, model: { read: true, edit: true }, chain: targetChain, grants: opened.copyShares });
+        const sameParent = !!source.parent && source.parent.lineageId === targetRow.lineage.parent.lineageId;
+        return { source, parent, target, ancestors, rights, targetRights, siblingTarget: targetRow.lineage, sameParent };
+      }
+      return { source, parent, target, ancestors, rights, targetRights: rights, siblingTarget: undefined, sameParent: true };
     };
   }
 
@@ -811,6 +829,77 @@ export class ModelStore {
   /** Main, its branches and saved versions for one model, opened if it isn't already. */
   async host(modelId: string): Promise<InMemoryBranchHost> {
     return (await this.served(modelId)).host;
+  }
+
+  /**
+   * Selectable saved targets for portable native export (#1000): Main's saved head,
+   * Main's saved versions, and every branch the calling owner is admitted to read.
+   */
+  async exportTargets(baseModelId: string, personId: string): Promise<PortableExportTargets> {
+    const host = await this.host(baseModelId);
+    const [mainHead, savedVersions, refs] = await Promise.all([
+      host.main.sequencer.head(),
+      host.registry.versions(baseModelId),
+      host.registry.list(baseModelId),
+    ]);
+    const branches: PortableExportBranchTarget[] = [];
+    for (const ref of refs) {
+      const admitted = await this.copyAdmission(baseModelId, ref.modelId, personId, true);
+      if (!admitted) continue;
+      const served = await host.open(ref.modelId);
+      if (!served) continue;
+      const head = await served.sequencer.head();
+      branches.push({
+        branchId: ref.branchId,
+        modelId: ref.modelId,
+        name: ref.name,
+        state: ref.state,
+        headRevision: head.revision,
+        baseRevision: ref.baseRevision,
+        parentBranchId: ref.parentBranchId ?? null,
+      });
+    }
+    return { mainRevision: mainHead.revision, savedVersions, branches };
+  }
+
+  /**
+   * Reads an exact saved Main or branch revision for portable native export (#1000).
+   * Rebuilds earlier revisions via `forkState` without mutating the source model.
+   */
+  async readRevision(baseModelId: string, branchId: string | null, revision: number | null, personId: string): Promise<PortableRevisionReadOutcome> {
+    const host = await this.host(baseModelId);
+    if (branchId === null) {
+      const head = await host.main.sequencer.head();
+      const wanted = revision ?? head.revision;
+      if (!Number.isSafeInteger(wanted) || wanted < 0 || wanted > head.revision) return "revision_unavailable";
+      if (wanted === head.revision) return { scope: "main", revision: head.revision, model: head };
+      try {
+        const changes = await host.main.store.changesSince(wanted);
+        const past = forkState(head, wanted, changes);
+        return past.revision === wanted ? { scope: "main", revision: past.revision, model: past } : "history_unavailable";
+      } catch (err) {
+        if (err instanceof ForkHistoryError) return "history_unavailable";
+        throw err;
+      }
+    }
+    const ref = (await host.registry.list(baseModelId)).find((row) => row.branchId === branchId);
+    if (!ref) return "not_found";
+    const admitted = await this.copyAdmission(baseModelId, ref.modelId, personId, true);
+    if (!admitted) return "not_found";
+    const served = await host.open(ref.modelId);
+    if (!served) return "not_found";
+    const head = await served.sequencer.head();
+    const wanted = revision ?? head.revision;
+    if (!Number.isSafeInteger(wanted) || wanted < ref.baseRevision || wanted > head.revision) return "revision_unavailable";
+    if (wanted === head.revision) return { scope: "branch", branchName: ref.name, revision: head.revision, model: head };
+    try {
+      const changes = await served.store.changesSince(wanted);
+      const past = forkState(head, wanted, changes);
+      return past.revision === wanted ? { scope: "branch", branchName: ref.name, revision: past.revision, model: past } : "history_unavailable";
+    } catch (err) {
+      if (err instanceof ForkHistoryError) return "history_unavailable";
+      throw err;
+    }
   }
 
   /**

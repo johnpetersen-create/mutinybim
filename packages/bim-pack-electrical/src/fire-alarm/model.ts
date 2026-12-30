@@ -1,4 +1,4 @@
-import { elementsOfKind, linkAdapterId, linkDesign, paramValue, type BimElement, type ElementId, type PartInstance, type PartTypeElement, type ServiceLink } from "@permitzip/bim-kernel";
+import { elementsOfKind, linkAdapterId, linkDesign, livePartType, paramValue, type BimElement, type ElementId, type PartInstance, type ServiceLink } from "@permitzip/bim-kernel";
 
 /**
  * Fire-alarm connectivity, read from what the kernel already stores.
@@ -18,7 +18,7 @@ export const FIRE_ALARM_ADAPTER = "fire_alarm";
 export const FIRE_ALARM_CIRCUIT_TYPES = ["SLC", "NAC", "IDC"] as const;
 export type FireAlarmCircuitType = (typeof FIRE_ALARM_CIRCUIT_TYPES)[number];
 
-export const FIRE_ALARM_DEVICE_ROLES = ["panel", "smoke_detector", "pull_station", "horn_strobe"] as const;
+export const FIRE_ALARM_DEVICE_ROLES = ["panel", "smoke_detector", "co_detector", "pull_station", "horn_strobe"] as const;
 export type FireAlarmDeviceRole = (typeof FIRE_ALARM_DEVICE_ROLES)[number];
 
 /** Part type values that carry the metadata (type parameters, so a type's author states them once). */
@@ -43,6 +43,11 @@ export const FIRE_ALARM_BATTERY_AH_PARAM = "fire_alarm_battery_ah";
 export const FIRE_ALARM_VISUAL_CD_PARAM = "fire_alarm_visual_cd";
 export const FIRE_ALARM_AUDIBLE_DBA_PARAM = "fire_alarm_audible_dba";
 
+/** What a detection device senses ("smoke", "co" or "smoke, co"), when its role doesn't say: a combination device, or a standalone alarm that is on no panel. */
+export const FIRE_ALARM_SENSES_PARAM = "fire_alarm_senses";
+/** The listing the product states, as written. Never looked up, and never assumed. */
+export const FIRE_ALARM_LISTING_PARAM = "fire_alarm_listing";
+
 /** The connector id a fire-alarm device is served on: a logical link's default member connector. */
 export const FIRE_ALARM_MEMBER_CONNECTOR = "in";
 
@@ -51,16 +56,11 @@ type Elements = Readonly<Record<string, BimElement>>;
 const isCircuitType = (v: unknown): v is FireAlarmCircuitType => (FIRE_ALARM_CIRCUIT_TYPES as readonly unknown[]).includes(v);
 const isRole = (v: unknown): v is FireAlarmDeviceRole => (FIRE_ALARM_DEVICE_ROLES as readonly unknown[]).includes(v);
 
-function typeOf(elements: Elements, part: PartInstance): PartTypeElement | null {
-  const t = elements[part.typeId];
-  return t?.kind === "part_type" ? t : null;
-}
-
 /** Output capabilities live on the connector, so custom panel types can declare them too. */
 export const FIRE_ALARM_OUTPUT_TYPE = "fire_alarm.circuit_type";
 
 export function panelOutputIssue(elements: Elements, panel: PartInstance, id: string, circuit: FireAlarmCircuitType): string | null {
-  const type = typeOf(elements, panel);
+  const type = livePartType(elements, panel);
   const port = type?.definition.connectors.find(c => c.id === id);
   // The kernel's logical source is valid without a physical terminal selection.
   if (!port && id === "out") return null;
@@ -74,7 +74,7 @@ export function panelOutputIssue(elements: Elements, panel: PartInstance, id: st
 
 /** What a placed part says it is in the fire-alarm system, or null when it declares no role (it is not a fire-alarm part). */
 export function fireAlarmRoleOf(elements: Elements, part: PartInstance): FireAlarmDeviceRole | null {
-  const type = typeOf(elements, part);
+  const type = livePartType(elements, part);
   if (!type) return null;
   const v = paramValue(type.definition, part.values, FIRE_ALARM_ROLE_PARAM);
   return isRole(v) ? v : null;
@@ -85,7 +85,7 @@ export function fireAlarmRoleOf(elements: Elements, part: PartInstance): FireAla
  * that declares none is never found incompatible: nothing established it.
  */
 export function acceptedCircuitTypes(elements: Elements, part: PartInstance): readonly FireAlarmCircuitType[] | null {
-  const type = typeOf(elements, part);
+  const type = livePartType(elements, part);
   if (!type) return null;
   const v = paramValue(type.definition, part.values, FIRE_ALARM_CIRCUIT_TYPES_PARAM);
   if (typeof v !== "string" || v.trim() === "") return null;
@@ -117,7 +117,7 @@ export function servedBy(part: PartInstance): readonly ElementId[] {
 
 /** A part's declared number, or null when it states none (or states one that is not a finite, non-negative number). */
 export function declaredNumber(elements: Elements, part: PartInstance, param: string): number | null {
-  const type = typeOf(elements, part);
+  const type = livePartType(elements, part);
   if (!type) return null;
   const v = paramValue(type.definition, part.values, param);
   const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;

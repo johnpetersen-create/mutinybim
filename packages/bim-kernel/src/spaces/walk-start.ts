@@ -1,5 +1,6 @@
 import { elementsOfKind } from "../store";
 import type { BimElement, ElementId, Vec2 } from "../types";
+import { DEFAULT_WALKER_BODY } from "../walk/body";
 import { boxOf, containsPoint, outlineAreaMm2, spaceOutlines } from "./space-geometry";
 
 /** Where someone entering the model on foot stands, and the way they face. Plan mm; `floorMm` is the floor's elevation. */
@@ -17,6 +18,8 @@ export interface WalkStartOptions {
   readonly near?: Vec2;
   /** Spreads people who start together over the room: 0 is its middle. */
   readonly place?: number;
+  /** Half the width needed for the first steps. Defaults to the standard walker. */
+  readonly radiusMm?: number | undefined;
   /** Whether the open view draws an element. Absent: everything is drawn. */
   readonly shown?: (id: ElementId) => boolean;
   /** Whether the open view's crop leaves a place on a floor drawn. Absent: nothing is cropped. */
@@ -88,8 +91,10 @@ export function roomiestPoint(outline: readonly Vec2[], allowed: (p: Vec2) => bo
   return best;
 }
 
-/** The far end of the longest straight line from `p` that stays inside the outline. */
-function longestView(outline: readonly Vec2[], p: Vec2): Vec2 {
+/** Look along the longest clear strip from this person's spot. A single ray can graze a corner the shoulders hit. */
+function longestView(outline: readonly Vec2[], p: Vec2, radiusMm = DEFAULT_WALKER_BODY.radiusMm): Vec2 {
+  // A tight space or crop can leave less room than the body needs. Still find a direction from inside it.
+  const radius = Math.min(radiusMm, Math.max(0, edgeDistance(outline, p) - 1e-6));
   let far = 0;
   let toward = { x: p.x, y: p.y + 1000 };
   for (let i = 0; i < DIRECTIONS; i++) {
@@ -99,13 +104,18 @@ function longestView(outline: readonly Vec2[], p: Vec2): Vec2 {
     let reach = Infinity;
     outline.forEach((a, n) => {
       const b = outline[(n + 1) % outline.length] ?? a;
-      const ex = b.x - a.x;
-      const ey = b.y - a.y;
-      const cross = ux * ey - uy * ex;
-      if (Math.abs(cross) < 1e-9) return;
-      const t = ((a.x - p.x) * ey - (a.y - p.y) * ex) / cross;
-      const s = ((a.x - p.x) * uy - (a.y - p.y) * ux) / cross;
-      if (t > 1e-6 && s >= 0 && s <= 1) reach = Math.min(reach, t);
+      // Clip each edge to the strip in local (forward, sideways) coordinates.
+      const sideA = (a.y - p.y) * ux - (a.x - p.x) * uy;
+      const sideB = (b.y - p.y) * ux - (b.x - p.x) * uy;
+      if (Math.min(sideA, sideB) > radius || Math.max(sideA, sideB) < -radius) return;
+      const alongA = (a.x - p.x) * ux + (a.y - p.y) * uy;
+      const alongB = (b.x - p.x) * ux + (b.y - p.y) * uy;
+      if (Math.max(alongA, alongB) <= 0) return;
+      const slope = sideB === sideA ? 0 : (alongB - alongA) / (sideB - sideA);
+      const clippedA = alongA + (Math.max(-radius, Math.min(radius, sideA)) - sideA) * slope;
+      const clippedB = alongB + (Math.max(-radius, Math.min(radius, sideB)) - sideB) * slope;
+      const first = Math.min(clippedA, clippedB);
+      if (first > 1e-6) reach = Math.min(reach, first);
     });
     if (Number.isFinite(reach) && reach > far + 1e-6) {
       far = reach;
@@ -135,20 +145,20 @@ export function standAt(center: Vec2, place: number, clear: (p: Vec2) => boolean
  * rooms drawn, the same rule over the floors. In a cropped view all of it is what the crop leaves drawn, on the ground
  * floor or else the nearest level above it, then below. Null when the open view shows none of them.
  */
-export function walkStart(elements: Readonly<Record<string, BimElement>>, { near, place = 0, shown, drawnAt }: WalkStartOptions = {}): WalkStart | null {
+export function walkStart(elements: Readonly<Record<string, BimElement>>, options: WalkStartOptions = {}): WalkStart | null {
   const levels = elementsOfKind(elements, "level").sort((a, b) => a.elevationMm - b.elevationMm);
   const grade = Math.max(0, levels.findIndex((level) => level.elevationMm >= -GROUND_TOLERANCE_MM));
   const [ground] = levels.slice(grade);
-  if (!drawnAt) return startOn(ground, levels, elements, { near, place, shown });
+  if (!options.drawnAt) return startOn(ground, levels, elements, options);
   for (const level of [...levels.slice(grade), ...levels.slice(0, grade).reverse()]) {
-    const start = startOn(level, levels, elements, { near, place, shown, drawnAt });
+    const start = startOn(level, levels, elements, options);
     if (start) return start;
   }
   return null;
 }
 
 /** `walkStart` on one level. What is on no level is on it. */
-function startOn(ground: Level | undefined, levels: readonly Level[], elements: Readonly<Record<string, BimElement>>, { near, place = 0, shown, drawnAt }: WalkStartOptions): WalkStart | null {
+function startOn(ground: Level | undefined, levels: readonly Level[], elements: Readonly<Record<string, BimElement>>, { near, place = 0, radiusMm, shown, drawnAt }: WalkStartOptions): WalkStart | null {
   const levelOf = new Map(levels.flatMap((level) => [[level.id as string, level], [level.name, level]] as const));
 
   const floorsOf = (items: ReadonlyArray<{ readonly id: ElementId; readonly level?: string; readonly outlines: ReadonlyArray<readonly Vec2[]> }>): Floor[] =>
@@ -173,7 +183,7 @@ function startOn(ground: Level | undefined, levels: readonly Level[], elements: 
       const middle = roomiestPoint(floor.outline, allowed) ?? (near && isUnder(floor) && allowed(near) ? near : null);
       if (!middle) continue;
       const at = standAt(middle, place, (p) => containsPoint(floor.outline, p) && edgeDistance(floor.outline, p) >= CLEAR_MM && allowed(p));
-      const start = { at, floorMm: floor.floorMm, toward: longestView(floor.outline, middle), elementId: floor.elementId };
+      const start = { at, floorMm: floor.floorMm, toward: longestView(floor.outline, at, radiusMm), elementId: floor.elementId };
       if (slabs.some((slab) => containsPoint(slab.outline, middle))) return start;
       bare ??= start;
     }

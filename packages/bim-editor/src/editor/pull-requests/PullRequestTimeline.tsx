@@ -251,7 +251,7 @@ export function PullRequestTimeline({ anchor, clearAnchor, ...actions }: Actions
           <CircleDot aria-hidden className="absolute top-1.5 -left-7 size-4 bg-background text-muted-foreground" />
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <Author {...event} /><span>{eventLabel(event.kind)}</span>
-            <span>Rev {event.branchHead}</span><DateLabel at={event.createdAt} />
+            <span>Rev {event.branchHead} → <bdi>{pull.targetName}</bdi> Rev {event.mainHead}</span><DateLabel at={event.createdAt} />
           </div>
           {event.body && ['approved', 'changes_requested', 'refreshed', 'merged'].includes(event.kind) &&
             <ReviewMarkdown body={event.body} />}

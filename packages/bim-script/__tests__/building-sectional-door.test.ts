@@ -6,10 +6,11 @@
  * hid the type's edit. Doors made then keep their copies until those are cleared.
  */
 import {
-  activeClassRegistry, classSolidsOf, DEFAULT_SETTINGS, ELEMENT_TYPES_FEATURE, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, elementTypeValue, executeCommand,
+  activeClassRegistry, classSolidsOf, DEFAULT_SETTINGS, ELEMENT_TYPES_FEATURE, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, elementTypeValue, executeCommand, openingKeepOutZones, usablesOf,
   withUpgradePolicy, type Command, type ModelState, type Opening, type Revision,
 } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { DOOR_PLAN_GRAPHICS } from "@permitzip/bim-pack-architecture";
 import { building, defineScript, runScript, sliceModel, units, workcells, type SectionalDoorSpec } from "../src";
 
 beforeAll(() => { installFirstPartyAddOns(); });
@@ -29,7 +30,7 @@ function apply(start: ModelState, commands: readonly Command[]): ModelState {
 }
 
 const spec = { width: units.mm(3000), height: units.mm(2400), trackRadiusIn: 15, liftType: "high_lift", highLift: units.mm(457), sections: 6, operator: "jackshaft" } as const;
-async function twoDoors(values?: Record<string, number | string>, given: Partial<Pick<SectionalDoorSpec, "sections" | "height" | "trackRadiusIn">> = {}, existingBackroom?: number): Promise<ModelState> {
+async function twoDoors(values?: Record<string, number | string>, given: Partial<SectionalDoorSpec> = {}, existingBackroom?: number): Promise<ModelState> {
   const script = defineScript({
     kind: "layout",
     reads: { levels: true, kinds: ["wall", "opening", "element_type"] },
@@ -49,6 +50,67 @@ async function twoDoors(values?: Record<string, number | string>, given: Partial
   if (out.kind !== "edits") throw new Error(JSON.stringify(out));
   return apply(EMPTY, out.batches.flatMap((batch) => batch.commands));
 }
+
+const straight = { liftType: "vertical_lift", operator: "manual", trackRadiusIn: undefined, highLift: undefined, trackSize: units.in(3) } as const;
+
+it.each([1, -1] as const)("keeps the manual sections and two straight tracks on the inside (side %s)", async side => {
+  const model = await twoDoors(undefined, { ...straight, side });
+  const door = model.elements.b;
+  if (door?.kind !== "opening") throw new Error("Expected a door");
+  expect(elementTypeValue(model.elements, door, "architecture.sectional_operator")).toBe("manual");
+  expect(elementTypeValue(model.elements, door, "architecture.sectional_track_radius_mm")).toBeUndefined();
+  expect(elementTypeValue(model.elements, door, "architecture.keep_out_operator_service_mm")).toBeUndefined();
+  expect(usablesOf(model.elements, door.id)[0]?.how).toMatchObject({ straightLiftMm: 2400 });
+  const zones = openingKeepOutZones(model, door);
+  expect(zones.map(z => z.id)).toEqual(["headroom", "sideroom-left", "sideroom-right"]);
+  expect(zones[0]).toMatchObject({ bottomMm: 2400, topMm: 5257 });
+  expect(Math.max(...zones[0]!.corners.map(p => p.y * side))).toBe(700);
+  const body = classSolidsOf(door, { elements: model.elements, floorMm: 0 }, activeClassRegistry()) ?? [];
+  expect(body).toHaveLength(8);
+  for (const [i, { shape, openMotion }] of body.entries()) {
+    if (shape.form !== "prism") throw new Error("Expected a prism");
+    const y = shape.outline.map(p => side * p.y);
+    expect(Math.min(...y)).toBeGreaterThanOrEqual(100);
+    expect(Math.max(...y)).toBeLessThan(196);
+    if (i < 6) {
+      expect(openMotion).toEqual({ shiftMm: { x: 0, y: 0, z: 2400 } });
+    } else {
+      const xs = shape.outline.map(p => p.x);
+      expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(76.2);
+      expect([shape.z0, shape.z1]).toEqual([0, 5105]);
+      expect(openMotion).toBeUndefined();
+    }
+  }
+  const plan = DOOR_PLAN_GRAPHICS.planGraphics(door, { elements: model.elements, scale: 24, levelId: "L1", detail: "medium", drawing: "view", lookingUp: false, connectedTo: () => null });
+  expect(plan?.some(g => g.form === "line" && g.dash === "dashed")).toBe(false);
+  expect(plan?.filter(g => g.form === "polyline" && g.pen === "medium" && g.points.every(p => p.y * side >= 100))).toHaveLength(3);
+});
+
+it("keeps the whole straight track inside the reservation after a type edit", async () => {
+  const model = apply(await twoDoors(undefined, { ...straight, side: -1 }), [{
+    type: "set_element_values", elementIds: ["high-lift"], values: {
+      "architecture.sectional_track_size_mm": 180,
+      "architecture.keep_out_backroom_mm": 150,
+      "architecture.keep_out_sideroom_right_mm": 250,
+    },
+  }]);
+  const door = model.elements.b as Opening;
+  const [head, left, right] = openingKeepOutZones(model, door);
+  // 180 mm channels extend 225 mm from the wall. A larger right reservation stays in force.
+  expect(Math.min(...head!.corners.map(p => p.y))).toBe(-325);
+  expect(Math.min(...head!.corners.map(p => p.x))).toBe(7320);
+  expect(Math.min(...left!.corners.map(p => p.x))).toBe(7320);
+  expect(Math.max(...right!.corners.map(p => p.x))).toBe(10750);
+});
+
+it("rejects curved tracks and powered options on a manual straight lift", async () => {
+  await expect(twoDoors(undefined, { ...straight, trackRadiusIn: 12 })).rejects.toThrow(/trackRadiusIn/);
+  await expect(twoDoors(undefined, { ...straight, highLift: units.mm(200) })).rejects.toThrow(/highLift/);
+  await expect(twoDoors(undefined, { ...straight, operator: "trolley" })).rejects.toThrow(/trolley/);
+  await expect(twoDoors(undefined, { ...straight, operatorSide: "right" })).rejects.toThrow(/operatorSide/);
+  await expect(twoDoors(undefined, { ...straight, trackSize: units.mm(0) })).rejects.toThrow(/Track width/);
+  await expect(twoDoors(undefined, { trackRadiusIn: undefined })).rejects.toThrow(/Track radius/);
+});
 
 it.each([
   { radius: 12 as const, rise: units.in(6), clearance: 14.6 },

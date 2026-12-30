@@ -266,3 +266,54 @@ describe("cleanout access follows the connected drain", () => {
     expect(proposeCleanouts(b.head, { roomIds: ids })).toMatchObject({ passes: false });
   });
 });
+
+describe("IPC and VPC 2021 horizontal cleanouts (708.1.1, 708.1.4)", () => {
+  function drain(points: [number, number][], rules?: Record<string, unknown>) {
+    const b = new TestBuilding();
+    if (rules) code(b, rules);
+    b.ok({
+      type: "route_run", idPrefix: "branch", levelId: "lvl-1", domain: "pipe", size: PVC(3), elevationMm: -FT,
+      system: SAN, points: points.map(([x, y]) => ({ x: x * FT, y: y * FT })),
+    });
+    return b;
+  }
+
+  it.each(["IPC 2021", "Virginia VPC 2021", "2021 Virginia Plumbing Code"])("%s has a 100 ft boundary even at 3 inches", (codeBasis) => {
+    // At the default ¼ inch per foot, 100 ft in plan exceeds 100 ft developed. Project the limits onto plan.
+    for (const ft of [51, 100, 101]) {
+      const b = drain([[0, 0], [ft / Math.hypot(1, 1 / 48), 0]], { codeBasis });
+      expect(reasons(b.head)).toEqual(ft > 100 ? ["spacing"] : []);
+      expectAgree(b);
+    }
+  });
+
+  it.each(["IPC 2018 / local amendment 2021", "2021 UPC (compare IPC)", "Other Plumbing Code 2021"])(
+    "does not infer IPC 2021 from a mixed or unrelated basis %s", (codeBasis) => {
+      const b = drain([[0, 0], [51, 0]], { codeBasis });
+      expect(reasons(b.head)).toContain("spacing");
+      const finding = missingCleanoutFindings(b.head.elements, asElementId(SAN.id)).find((f) => f.reason === "spacing");
+      expect(finding?.message).toContain("project spacing limit");
+      expectAgree(b);
+    },
+  );
+
+  it("does not add the two turns of a 45 degree offset, but flags the next 90", () => {
+    const b = drain([[0, 0], [10, 0], [14, 4], [24, 4], [24, 14]]);
+    expect(reasons(b.head)).toEqual(["direction_change"]);
+    expect(proposal(b.head).ghosts.map((g) => g.segmentId)).toEqual(["branch-s3"]);
+    expectAgree(b);
+    const offset = drain([[0, 0], [10, 0], [14, 4], [24, 4]], { codeBasis: "VPC 2021" });
+    expect(reasons(offset.head)).toEqual([]);
+    expectAgree(offset);
+  });
+
+  it("keeps a project's cumulative turn and small drain overrides, including an explicit 45", () => {
+    const b = drain([[0, 0], [10, 0], [14, 4], [24, 4]], { cleanouts: { maxDirectionChangeDeg: 45 } });
+    expect(reasons(b.head)).toEqual(["direction_change"]);
+    expect(missingCleanoutFindings(b.head.elements, asElementId(SAN.id))[0]?.message).toContain("project cumulative turn limit");
+    const short = drain([[0, 0], [51, 0]], { cleanouts: { maxSpacingSmallDrainFt: 50 } });
+    expect(reasons(short.head)).toEqual(["spacing"]);
+    const other = drain([[0, 0], [51, 0]], { codeBasis: "IPC 2015" });
+    expect(reasons(other.head)).toEqual(["spacing"]);
+  });
+});

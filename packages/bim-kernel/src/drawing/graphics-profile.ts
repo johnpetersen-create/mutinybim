@@ -21,7 +21,7 @@
 import { detailComponent } from "../annotation/detailing";
 import type { DrawingItem, ViewProps } from "../documents";
 import { resolveViewProps } from "../documents";
-import { organizationOf } from "../organization/model";
+import { organizationOf, setPackGraphicStyleDefaults, type GraphicStyleEntry, type PackGraphicStyleDefaults } from "../organization/model";
 import { elementsOfKind } from "../store";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
@@ -30,6 +30,62 @@ import type { Pen, Primitive } from "./sheet";
 
 /** Peers that store `ViewProps.graphicsProfile` and a graphic style's `lineRole`. */
 export const DRAFTING_GRAPHICS_PROFILE_FEATURE = "drafting:graphics_profile";
+
+/** The shapes of dimension and leader ends on paper, mm. */
+export interface GraphicsSymbols {
+  /** A 45 degree dimension tick, end to end. */
+  readonly tickLengthMm: number;
+  /** A filled arrowhead: how long, and how wide at its back. */
+  readonly arrowLengthMm: number;
+  readonly arrowWidthMm: number;
+  /** How far an extension line starts clear of its point, and runs past the dimension line. */
+  readonly extensionGapMm: number;
+  readonly extensionOverrunMm: number;
+  /** A length under one foot prints in inches, unless the dimension names its units. */
+  readonly inchesUnderOneFoot: boolean;
+}
+
+/** How the title of a placed view prints, paper mm. A project text style for view titles wins over it. */
+export interface GraphicsViewTitle {
+  readonly capMm: number;
+  readonly scaleCapMm: number;
+  readonly bold: boolean;
+  readonly ruleMm: number;
+  /** The circle that carries the view's number. */
+  readonly circleDiameterMm: number;
+}
+
+/**
+ * An elevation datum, paper mm: a level line from just off the object to a circle with opposite quarters filled, the
+ * description over the line and the value under it, both ending short of the circle.
+ */
+export interface GraphicsElevationMark {
+  readonly diameterMm: number;
+  /** Cap height of the description and the value. */
+  readonly textMm: number;
+  /** Between the words and the circle. */
+  readonly textGapMm: number;
+  /** Between the line and the words over and under it. */
+  readonly lineGapMm: number;
+  /** How far the line starts clear of the point it marks. */
+  readonly clearanceMm: number;
+}
+
+/** An earth band: groups of three strokes along the faces an earth region touches, paper mm. */
+export interface GraphicsEarthBand {
+  readonly groupPitchMm: number;
+  readonly strokeGapMm: number;
+  readonly depthMm: number;
+}
+
+/** A stipple (concrete, or sand and grout), paper mm. */
+export interface GraphicsConcreteStipple {
+  readonly spacingMm: number;
+  readonly dotRadiusMm: number;
+  /** Side of the occasional triangle, and about one mark in how many is one. Absent: dots only. */
+  readonly triangleMm?: number;
+  readonly triangleEvery?: number;
+}
 
 export interface GraphicsProfile {
   /** `<add-on>.<name>`, carrying its major version: a change that moves existing drawings is a new id. */
@@ -45,6 +101,14 @@ export interface GraphicsProfile {
   /** Dimension ticks: the annotation strokes a painter draws heavier than thin. */
   readonly tickMm: number;
   readonly patternMm: number;
+  /** Absent: dimension and leader ends draw as they do without a profile. */
+  readonly symbols?: GraphicsSymbols;
+  /** Absent: view titles draw as they do without a profile, and the scale keeps its "SCALE:" wording. */
+  readonly viewTitle?: GraphicsViewTitle;
+  /** Absent: spot elevations and elevation markers draw as they do without a profile. */
+  readonly elevationMark?: GraphicsElevationMark;
+  /** How the `earth` and `concrete` region fills draw. Absent: as their all-over hatches. */
+  readonly materials?: { readonly earth?: GraphicsEarthBand; readonly concrete?: GraphicsConcreteStipple; readonly sand?: GraphicsConcreteStipple };
 }
 
 export const GRAPHICS_PROFILE_POINT = defineExtensionPoint<GraphicsProfile>({
@@ -63,9 +127,82 @@ export function graphicsProfileRowProblems(rows: readonly GraphicsProfile[]): st
     for (const pen of ["thin", "medium", "wide", "heavy"] as const) if (!width(row.penMm[pen])) out.push(`graphics profile ${row.id}: penMm.${pen} must be a width in mm`);
     for (const [role, mm] of Object.entries(row.roleMm)) if (!width(mm)) out.push(`graphics profile ${row.id}: roleMm.${role} must be a width in mm`);
     for (const key of ["annotationMm", "tickMm", "patternMm"] as const) if (!width(row[key])) out.push(`graphics profile ${row.id}: ${key} must be a width in mm`);
+    const size = (v: unknown): boolean => typeof v === "number" && Number.isFinite(v) && v > 0 && v <= 30;
+    if (row.symbols !== undefined) {
+      for (const key of ["tickLengthMm", "arrowLengthMm", "arrowWidthMm", "extensionGapMm", "extensionOverrunMm"] as const) {
+        if (!size(row.symbols?.[key])) out.push(`graphics profile ${row.id}: symbols.${key} must be a size in mm`);
+      }
+      if (typeof row.symbols?.inchesUnderOneFoot !== "boolean") out.push(`graphics profile ${row.id}: symbols.inchesUnderOneFoot must be true or false`);
+    }
+    if (row.viewTitle !== undefined) {
+      for (const key of ["capMm", "scaleCapMm", "circleDiameterMm"] as const) {
+        if (!size(row.viewTitle?.[key])) out.push(`graphics profile ${row.id}: viewTitle.${key} must be a size in mm`);
+      }
+      if (!width(row.viewTitle?.ruleMm)) out.push(`graphics profile ${row.id}: viewTitle.ruleMm must be a width in mm`);
+      if (typeof row.viewTitle?.bold !== "boolean") out.push(`graphics profile ${row.id}: viewTitle.bold must be true or false`);
+    }
+    if (row.elevationMark !== undefined) {
+      for (const key of ["diameterMm", "textMm", "textGapMm", "lineGapMm", "clearanceMm"] as const) {
+        if (!size(row.elevationMark?.[key])) out.push(`graphics profile ${row.id}: elevationMark.${key} must be a size in mm`);
+      }
+    }
+    for (const [name, band] of [["earth", row.materials?.earth]] as const) {
+      if (band === undefined) continue;
+      for (const key of ["groupPitchMm", "strokeGapMm", "depthMm"] as const) {
+        if (!size(band?.[key])) out.push(`graphics profile ${row.id}: materials.${name}.${key} must be a size in mm`);
+      }
+    }
+    for (const [name, stipple] of [["concrete", row.materials?.concrete], ["sand", row.materials?.sand]] as const) {
+      if (stipple === undefined) continue;
+      for (const key of ["spacingMm", "dotRadiusMm"] as const) {
+        if (!size(stipple?.[key])) out.push(`graphics profile ${row.id}: materials.${name}.${key} must be a size in mm`);
+      }
+      if (stipple.triangleMm !== undefined && !size(stipple.triangleMm)) out.push(`graphics profile ${row.id}: materials.${name}.triangleMm must be a size in mm`);
+      if (stipple.triangleEvery !== undefined && (!Number.isInteger(stipple.triangleEvery) || stipple.triangleEvery < 1)) out.push(`graphics profile ${row.id}: materials.${name}.triangleEvery must be a positive integer`);
+    }
   }
   return out;
 }
+
+/** A ready-made graphic style an add-on builds in, so nobody has to create one to say what an item is. */
+export interface GraphicStylePresetRow {
+  /** `<add-on>.<name>`, the style id drawing items name. */
+  readonly id: string;
+  readonly name: string;
+  /** The line role it names. A preset says nothing else, so it changes nothing on a view without a profile. */
+  readonly lineRole: string;
+}
+
+export const GRAPHIC_STYLE_PRESET_POINT = defineExtensionPoint<GraphicStylePresetRow>({
+  id: "kernel.graphic_style_preset",
+  version: 1,
+  label: "Built-in graphic styles",
+  idOf: (row) => row.id,
+});
+
+export function graphicStylePresetRowProblems(rows: readonly GraphicStylePresetRow[]): string[] {
+  return rows.flatMap((row) => [
+    ...(row.name.trim().length === 0 ? [`built-in graphic style ${row.id} has no name`] : []),
+    ...(row.lineRole.trim().length === 0 ? [`built-in graphic style ${row.id} names no line role`] : []),
+  ]);
+}
+
+export function graphicStylePresets(): readonly GraphicStylePresetRow[] {
+  return activePackSet().items(GRAPHIC_STYLE_PRESET_POINT);
+}
+
+export const isBuiltInGraphicStyle = (styleId: string): boolean => graphicStylePresets().some((p) => p.id === styleId);
+
+setPackGraphicStyleDefaults((): PackGraphicStyleDefaults => {
+  const set = activePackSet();
+  return set.memo("kernel.graphic_style_preset#defaults", () => ({
+    key: set,
+    styles: set.items(GRAPHIC_STYLE_PRESET_POINT).map((row, i): { id: string; entry: GraphicStyleEntry } => ({
+      id: row.id,
+      entry: { type: "graphic_style", name: row.name, lineRole: row.lineRole, order: i },
+    })),
+  }));
+});
 
 export function graphicsProfiles(): readonly GraphicsProfile[] {
   return activePackSet().items(GRAPHICS_PROFILE_POINT);

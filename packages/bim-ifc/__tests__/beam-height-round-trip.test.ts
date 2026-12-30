@@ -18,8 +18,9 @@
  * showcase. It now reads them. A beam with an unknown section or a verified
  * depth different from the file's stays linked.
  */
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { DEFAULT_SETTINGS, asRevision, elementTypeValue, elementsAabb, landImport, planIfcImport, type Beam, type BimElement, type ImportProduct, type ImportSource, type Level, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, elementTypeValue, elementsAabb, landImport, measureElement, planIfcImport, quantityValues, type Beam, type BimElement, type ImportProduct, type ImportSource, type Level, type ModelState } from "@permitzip/bim-kernel";
 import { exportIfc, importIfc, readIfcSource } from "../src";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { showcaseBeamInventory } from "./showcase-beams-support";
@@ -179,19 +180,31 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     expect(line?.linked).toEqual([{ reason: "its drawn section does not match the stated catalogue profile", count: 1 }]);
   });
 
-  it("lands each level showcase beam at its original heights and keeps the sloped edge linked", () => {
+  it("lands each level showcase beam (including unblocked precast members) at its original heights and keeps sloped and blocked-out beams linked", () => {
     const showcase = createShowcaseDemoModel("beam-height-showcase");
-    // Sixteen precast beams keep their profiles as linked meshes (#1217), including the S-507 tee and S-601 pocket girder.
-    const originals = Object.values(showcase.elements).filter((e): e is Beam => e.kind === "beam" && e.classId !== "struct.beam_precast");
-    // S-503's two RB24/16 tie beams are plain beams whose type names the section; they go out as boxes and come back
-    // as precast beams, since the importer reads the catalogue section they name.
-    const { steelCount, moved, stretched, connectivity, shell, feedback, plates, rafters, bay, timber, statedBay } = showcaseBeamInventory(originals);
+    // Showcase has 16 classed precast beams (#1217): 10 level unblocked members round-trip natively;
+    // 4 sloped ramp precast members stay linked ("it slopes"); 2 blocked-out S-603 tees stay linked ("its shape is a mesh").
+    const allBeams = Object.values(showcase.elements).filter((e): e is Beam => e.kind === "beam");
+    const originals = allBeams.filter((e) => e.classId !== "struct.beam_precast");
+    const precast = allBeams.filter((e) => e.classId === "struct.beam_precast");
+    const blockedOutPrecast = precast.filter((b) => b.id === "s603-dt-a" || b.id === "s603-dt-b");
+    const slopedPrecast = precast.filter((b) => b.id.startsWith("ramp-"));
+    const levelPrecast = precast.filter((b) => !blockedOutPrecast.includes(b) && !slopedPrecast.includes(b));
+    // S-503's two RB24/16 tie beams are plain beams whose type names the section; they come back as precast beams.
+    const { steelCount, envelopes, moved, stretched, connectivity, shell, feedback, plates, rafters, bay, timber, statedBay } = showcaseBeamInventory(originals);
     const { back, after, of, isLinked } = landed(showcase, exported(showcase));
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: steelCount, linked: [] });
-    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }] });
+    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({
+      converted: levelPrecast.length + 2,
+      linked: [
+        { reason: "it slopes", count: slopedPrecast.length },
+        { reason: "its shape is a mesh", count: blockedOutPrecast.length },
+      ],
+    });
     // The plain sloped edge and the two wood rafters have no declared precast section.
     expect(back.report.classes.find((c) => c.label === "Beams")).toMatchObject({ linked: [{ reason: "it slopes", count: 3 }] });
-    for (const before of originals) {
+    for (const before of [...slopedPrecast, ...blockedOutPrecast]) expect(isLinked(before.id)).toBe(true);
+    for (const before of [...originals, ...levelPrecast]) {
       if (rafters.includes(before)) {
         const { start, end } = line3d(showcase, before);
         expect(end.z - start.z).toBeCloseTo((end.y - start.y) / 3, 3);
@@ -237,7 +250,13 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
           for (const axis of ["x", "y", "z"] as const) expect(actual[end][axis]).toBe(Math.round(expected[end][axis] * 10) / 10);
         }
       }
-      if (shell.includes(before) || feedback.includes(before)) {
+      if (envelopes.includes(before)) {
+        expect(got.classId).toBe("struct.steel_joist");
+        for (const key of ["struct.joist_total", "struct.joist_live"]) {
+          expect(got.values?.[key]).toBeCloseTo(Number(before.values?.[key]), 3);
+        }
+      }
+      if (shell.includes(before) || feedback.includes(before) || envelopes.includes(before)) {
         expect([got.widthMm, got.depthMm]).toEqual([before.widthMm, before.depthMm]);
         expect(line3d(after, got)).toEqual(line3d(showcase, before));
       }
@@ -254,9 +273,19 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
         expect([got.widthMm, got.depthMm]).toEqual([190.5, 285.8]);
       }
       if (before.id.startsWith("s501-tb")) {
-        // Plain tie beams return as catalogue meshes. Verify placement as well as both body heights.
+        // Plain tie beams return as catalogue precast beams. Verify placement as well as both body heights.
         expect(got.placement).toMatchObject({ kind: "line", startOffsetMm: expect.closeTo(3 * 304.8, 3), endOffsetMm: expect.closeTo(3 * 304.8, 3) });
         expect(elementTypeValue(after.elements, got, "struct.section")).toBe("RB24/16");
+      }
+      if (levelPrecast.includes(before)) {
+        expect(got.classId).toBe("struct.beam_precast");
+        expect(got.sectionOutline).toBeUndefined();
+        const actual = line3d(after, got);
+        const want = line3d(showcase, before);
+        expect(actual.vertical).toBe(want.vertical);
+        for (const end of ["start", "end"] as const) {
+          for (const axis of ["x", "y", "z"] as const) expect(Math.abs(actual[end][axis] - want[end][axis])).toBeLessThan(1);
+        }
       }
       expect(elementTypeValue(after.elements, got, "struct.section")).toBe(elementTypeValue(showcase.elements, before, "struct.section"));
       expect(Math.abs(bodyHeights(after, got).top - bodyHeights(showcase, before).top)).toBeLessThan(1);
@@ -288,4 +317,37 @@ describe("sloped beam IFC geometry", () => {
     expect(Math.max(...z)).toBeCloseTo(4100, 3);
     expect(extrusion.along.z).toBeCloseTo(rise, 3);
   });
+});
+
+it("keeps a stated joist and girder as coordination envelopes after IFC import", () => {
+  installFirstPartyAddOns();
+  const log = twoLevels("joist-envelopes");
+  const cases = [
+    { id: "J", role: "struct.steel_joist", key: "struct.joist", value: 3500, unit: "N/m", y: 0 },
+    { id: "JG", role: "struct.joist_girder", key: "struct.panel", value: 22000, unit: "N", y: 2000 },
+  ] as const;
+  for (const { id, role, key, value, unit, y } of cases) {
+    log.ok({
+      type: "create_element", elementId: id, levelId: "L2", kind: "beam", classId: role,
+      placement: { kind: "line", start: { x: 0, y }, end: { x: 6000, y } },
+      size: { widthMm: 150, depthMm: 600 },
+      values: { mark: id, ...quantityValues(key + "_total", value, unit), ...quantityValues(key + "_live", 0, unit) },
+    });
+  }
+  const file = exported(log.head);
+  const { after, of } = landed(log.head, file);
+  for (const { id, role, key, value } of cases) {
+    const got = of(id);
+    expect(got).toMatchObject({ classId: role, widthMm: 150, depthMm: 600, values: { [key + "_total"]: value, [key + "_live"]: 0 } });
+    expect(measureElement(after.elements, got)?.values).toEqual({ "qto.length": 6, "qto.count": 1 });
+  }
+  // A mismatched measure or an explicit length unit cannot supply a load.
+  const length = file.match(/(#\d+)=IFCSIUNIT\(\*,\.LENGTHUNIT\./)?.[1];
+  expect(length).toBeDefined();
+  const malformed = file.replace("IFCLINEARFORCEMEASURE(3500.)", "IFCFORCEMEASURE(3500.)")
+    .replace("IFCFORCEMEASURE(22000.),$", "IFCFORCEMEASURE(22000.)," + length);
+  const invalid = landed(log.head, malformed);
+  expect(invalid.of("J").values?.["struct.joist_total"]).toBeUndefined();
+  expect(invalid.of("JG").values?.["struct.panel_total"]).toBeUndefined();
+  expect(invalid.of("J").values?.["struct.joist_live"]).toBe(0);
 });

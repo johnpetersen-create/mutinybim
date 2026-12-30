@@ -20,7 +20,7 @@ export const MERGE_FEATURE = "branches:merge";
 const requestId = z.string().min(1).max(100);
 
 export const mergeClientMessageSchemas = [
-  z.object({ type: z.literal("merge_preview"), requestId }).strict(),
+  z.object({ type: z.literal("merge_preview"), requestId, targetId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional() }).strict(),
   z.object({ type: z.literal("merge_apply"), requestId, proposalId: z.string().uuid() }).strict(),
 ] as const;
 

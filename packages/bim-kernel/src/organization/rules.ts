@@ -3,6 +3,7 @@ import { elementViewCategory } from "../categories/element";
 import { activeCategoryRegistry } from "../categories/registry";
 import { storedField } from "../kinds";
 import { elementKindTable } from "../registry/element-kind-point";
+import { discoverIndirectWrites, type IndirectWrite } from "../policy/indirect-writes";
 import { existingConditionsTest } from "./existing-conditions";
 import { DEFAULT_GROUP_ID, DEFAULT_PHASE_ID, groupOf, isOrganized, organizationOf, type Organization } from "./model";
 
@@ -98,6 +99,8 @@ export interface OrganizationLock {
   readonly subject: BimElement;
   /** The edit creates the element (it isn't in the model before). */
   readonly created: boolean;
+  /** Present when an edit to another record (shared type, level, system, host) indirectly affects this locked element. */
+  readonly indirectVia?: Pick<IndirectWrite, "triggerElementId" | "via" | "detail">;
 }
 
 /**
@@ -124,6 +127,12 @@ function locksForEdit(base: Pick<ModelState, "elements" | "connections">, ids: r
   const hasCategoryLock = org.lockedCategories.size > 0;
   if (!hasGroupLock && !hasElementLock && !hasCategoryLock) return [];
   const out: OrganizationLock[] = [];
+  const seenIds = new Set<ElementId>();
+  const recordHit = (hit: OrganizationLock) => {
+    if (seenIds.has(hit.elementId)) return;
+    seenIds.add(hit.elementId);
+    out.push(hit);
+  };
   for (const id of ids) {
     const before = base.elements[id];
     const after = working?.[id];
@@ -133,17 +142,42 @@ function locksForEdit(base: Pick<ModelState, "elements" | "connections">, ids: r
     if (hasGroupLock) {
       const group = lockedName(org, before) ?? lockedName(org, after);
       if (group !== null) {
-        out.push({ elementId: id, reason: "group", label: group, subject, created });
+        recordHit({ elementId: id, reason: "group", label: group, subject, created });
         continue;
       }
     }
     if (hasElementLock && org.lockedElementIds.has(id)) {
-      out.push({ elementId: id, reason: "element", label: describe(subject), subject, created });
+      recordHit({ elementId: id, reason: "element", label: describe(subject), subject, created });
       continue;
     }
     if (hasCategoryLock && isOrganized(subject)) {
       const cat = elementViewCategory(before || !working ? base.elements : working, subject);
-      if (cat && org.lockedCategories.has(cat)) out.push({ elementId: id, reason: "category", label: activeCategoryRegistry().get(cat)?.label ?? cat, subject, created });
+      if (cat && org.lockedCategories.has(cat)) recordHit({ elementId: id, reason: "category", label: activeCategoryRegistry().get(cat)?.label ?? cat, subject, created });
+    }
+  }
+  if (working) {
+    for (const indirect of discoverIndirectWrites(base, working, ids)) {
+      if (seenIds.has(indirect.protectedElementId)) continue;
+      const before = base.elements[indirect.protectedElementId];
+      if (!before) continue;
+      const indirectVia = { triggerElementId: indirect.triggerElementId, via: indirect.via, detail: indirect.detail };
+      if (hasGroupLock) {
+        const group = lockedName(org, before);
+        if (group !== null) {
+          recordHit({ elementId: indirect.protectedElementId, reason: "group", label: group, subject: before, created: false, indirectVia });
+          continue;
+        }
+      }
+      if (hasElementLock && org.lockedElementIds.has(indirect.protectedElementId)) {
+        recordHit({ elementId: indirect.protectedElementId, reason: "element", label: describe(before), subject: before, created: false, indirectVia });
+        continue;
+      }
+      if (hasCategoryLock && isOrganized(before)) {
+        const cat = elementViewCategory(base.elements, before);
+        if (cat && org.lockedCategories.has(cat)) {
+          recordHit({ elementId: indirect.protectedElementId, reason: "category", label: activeCategoryRegistry().get(cat)?.label ?? cat, subject: before, created: false, indirectVia });
+        }
+      }
     }
   }
   return out;
@@ -152,15 +186,18 @@ function locksForEdit(base: Pick<ModelState, "elements" | "connections">, ids: r
 /** The plain refusal for one organization lock; `more` counts the other locked elements the same edit touches. */
 export function organizationLockWords(lock: OrganizationLock, more = 0): string {
   const also = more > 0 ? ` (and ${more} more)` : "";
-  if (lock.reason === "element") return `${describe(lock.subject)}${also} is locked, so it can't be changed. Right-click and choose Unlock element first.`;
+  const prefix = lock.indirectVia
+    ? `Editing ${lock.indirectVia.triggerElementId} would indirectly modify ${describe(lock.subject)} (${lock.indirectVia.detail}): `
+    : "";
+  if (lock.reason === "element") return `${prefix}${describe(lock.subject)}${also} is locked, so it can't be changed. Right-click and choose Unlock element first.`;
   if (lock.reason === "category") {
     return lock.created
       ? `Category "${lock.label}" is locked, so new ${lock.label.toLowerCase()} elements can't be added. Unlock the category first.`
-      : `${describe(lock.subject)}${also} is in the locked category "${lock.label}", so it can't be changed. Unlock the category first.`;
+      : `${prefix}${describe(lock.subject)}${also} is in the locked category "${lock.label}", so it can't be changed. Unlock the category first.`;
   }
   return lock.created
     ? `New elements go in "${lock.label}", which is locked. Make another group active, or unlock "${lock.label}" (Manage › Groups & phases).`
-    : `${describe(lock.subject)}${also} is in the locked group "${lock.label}", so it can't be changed. Unlock the group first (Manage › Groups & phases).`;
+    : `${prefix}${describe(lock.subject)}${also} is in the locked group "${lock.label}", so it can't be changed. Unlock the group first (Manage › Groups & phases).`;
 }
 
 /**
@@ -171,5 +208,10 @@ export function lockRefusal(base: ModelState, working: Readonly<Record<string, B
   const locks = organizationLocksOn(base, working, ids);
   const first = locks[0];
   if (!first) return null;
-  return { message: organizationLockWords(first, locks.length - 1), elementIds: locks.map((l) => l.elementId) };
+  const elementIds = new Set<ElementId>();
+  for (const l of locks) {
+    elementIds.add(l.elementId);
+    if (l.indirectVia) elementIds.add(l.indirectVia.triggerElementId);
+  }
+  return { message: organizationLockWords(first, locks.length - 1), elementIds: [...elementIds] };
 }

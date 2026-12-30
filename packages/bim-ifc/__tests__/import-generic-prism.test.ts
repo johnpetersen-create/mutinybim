@@ -334,10 +334,6 @@ describe("importIfc: what isn't exactly an upright prism or cylinder stays linke
     proxy(t, [0, 0, 0], t.body([t.extrude(t.circle(50), 1000)]), [1, 0, 0], [0, 0, 1]);
   }, "it is a cylinder lying on its side, and a generic model here only stands a cylinder upright"));
 
-  it("a member lying level, left for steel framing", () => linked((t) => {
-    placed(t, "IFCMEMBER", [0, 0, 3000], [1, 0, 0], [0, 0, 1], t.body([t.extrude(t.polygon(L_SHAPE), 4000)]), ".MEMBER.");
-  }, "it is a beam, column or member lying on its side, and a generic model here keeps those only upright"));
-
   it("an extrusion pushed at a slant", () => linked((t) => {
     proxy(t, [0, 0, 0], t.body([t.extrude(t.polygon(L_SHAPE), 1000, null, [0.1, 0, 1])]));
   }, TILTED));

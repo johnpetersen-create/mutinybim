@@ -131,7 +131,9 @@ export async function solveWindow({model,weather,dimensionsM,spec},signal = Abor
       room.accept(air);
       accepted.push(envelope);
       loads.push(rates);
-      steps.push({stepId,durationS,history:outcome.history,air,envelope});
+      // The predictor gain was actually applied to this air solve. The envelope
+      // replay checks that rate independently, with a tolerance expressed in watts.
+      steps.push({stepId,durationS,appliedGainsJ:gains*durationS,history:outcome.history,air,envelope});
     }
     return {mode:"two-way",qualified:false,parent,counts:room.counts,steps};
   } catch {

@@ -177,6 +177,11 @@ export class WalkInside {
     return null;
   }
 
+  /** The cut mesh in this group is what a measurement can reach. The walker still meets the whole body. */
+  isOpen(id: string | null): boolean {
+    return id !== null && this.opened.has(id);
+  }
+
   /** What someone else looks into, or null once they stop. */
   hear(connection: string, person: { readonly name: string; readonly color: THREE.Color } | null, aim: InsideAim | null): void {
     if (person && aim) this.others.set(connection, { name: person.name, color: person.color, spot: { at: new THREE.Vector3(aim.x, aim.y, aim.z), way: new THREE.Vector3(aim.dx, aim.dy, aim.dz).normalize() } });
@@ -269,8 +274,8 @@ export class WalkInside {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.copy(hole.at);
       mesh.receiveShadow = true;
-      mesh.raycast = () => {};
       into.add(mesh);
+      return mesh;
     };
     let radius = hole.radius;
     for (const [i, step] of steps.entries()) {
@@ -286,7 +291,17 @@ export class WalkInside {
       }
       add(windowSide(hole, radius, from, Math.min(step.toMm * MM, deep)), material);
     }
-    if (!closes && !through && last) add(windowFace(hole, 0, radius, deep - 2 * LIFT), this.look(last));
+    if (!closes && !through && last) {
+      // Only the drawing stands off the back to avoid flicker. A measurement
+      // must land on the model face even when looking at it on a slant.
+      const cap = add(windowFace(hole, 0, radius, deep), this.look(last));
+      cap.position.addScaledVector(hole.axis, -2 * LIFT);
+      cap.raycast = (ray, hits) => {
+        const face = new THREE.Mesh(cap.geometry, cap.material);
+        face.matrixWorld.makeTranslation(hole.at);
+        face.raycast(ray, hits);
+      };
+    }
     const rim = windowFace(hole, hole.radius, hole.radius + RIM_M, -2 * LIFT);
     const ring = new THREE.Mesh(rim, this.rimOf(color));
     ring.position.copy(hole.at);
@@ -314,7 +329,6 @@ export class WalkInside {
     const shapes = drawing.shapes.map(({ source, material }) => {
       const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
       mesh.castShadow = mesh.receiveShadow = true;
-      mesh.raycast = () => {};
       this.group.add(mesh);
       const standIn = new THREE.Mesh(source.cut([]), material);
       mesh.position.copy(source.origin);

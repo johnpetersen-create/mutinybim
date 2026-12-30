@@ -107,6 +107,8 @@ export function childMemoryLimitMb(totalMb = Math.min(totalmem(), process.constr
 export interface MemoryAsk {
   readonly startMb: number;
   readonly mostMb: number;
+  /** Background work can wait up to yieldMs for room to grow before starting. Only startMb is charged until it grows. */
+  readonly waitForGrowth?: boolean | undefined;
   /** Nobody is waiting for it: it goes after everyone's requests, and stops when one of them needs its memory. */
   readonly background?: boolean | undefined;
   /** How long it may wait for its share. Absent: as long as it takes. */
@@ -157,6 +159,7 @@ export class MemoryShare {
 
 interface Waiting {
   readonly ask: MemoryAsk;
+  neededMb: number;
   /** A warm process this job would like: its share becomes the job's, unless others need that memory first. */
   readonly warm: MemoryShare | null;
   readonly start: (share: MemoryShare) => void;
@@ -194,10 +197,13 @@ export class ChildMemory {
 
   /** A share for one process, when there is room: `warm` itself when its process is still there, else a new one. Rejects with `ShortOfMemoryError` past `waitMs`, and with an `AbortError` when `signal` aborts. */
   take(ask: MemoryAsk, warm: MemoryShare | null = null): Promise<MemoryShare> {
+    const neededMb = ask.background && ask.waitForGrowth ? Math.max(ask.startMb, ask.mostMb) : ask.startMb;
     return new Promise((resolve, reject) => {
       let timer: NodeJS.Timeout | undefined;
+      let growth: NodeJS.Timeout | undefined;
       const settle = (done: () => void) => {
         clearTimeout(timer);
+        clearTimeout(growth);
         ask.signal?.removeEventListener("abort", onAbort);
         const at = this.waiting.indexOf(entry);
         if (at >= 0) this.waiting.splice(at, 1);
@@ -208,13 +214,21 @@ export class ChildMemory {
         this.changed();
       };
       const onAbort = () => giveUp(new DOMException("Nobody is waiting for this any more.", "AbortError"));
-      const entry: Waiting = { ask, warm, start: (share) => settle(() => resolve(share)) };
+      const entry: Waiting = { ask, neededMb, warm, start: (share) => settle(() => resolve(share)) };
       this.waiting.push(entry);
       if (ask.signal?.aborted) return onAbort();
       ask.signal?.addEventListener("abort", onAbort, { once: true });
+      // Allow a running job to finish, but don't keep the print queue waiting
+      // for a worst case. After the grace period the usual starting share applies.
+      if (neededMb > ask.startMb && this.yieldMs < (ask.waitMs ?? Infinity)) {
+        growth = setTimeout(() => {
+          entry.neededMb = ask.startMb;
+          this.changed();
+        }, this.yieldMs);
+      }
       if (ask.waitMs !== undefined) {
         timer = setTimeout(() => {
-          this.say("a job waited and wasn't started", { neededMb: ask.startMb });
+          this.say("a job waited and wasn't started", { neededMb: entry.neededMb });
           giveUp(new ShortOfMemoryError(SHORT_FOR_NOW));
         }, Math.max(0, ask.waitMs));
       }
@@ -229,12 +243,12 @@ export class ChildMemory {
   /** Lets in whoever fits now. Nothing passes the one that is next: small jobs would keep a large one waiting for good. */
   changed(): void {
     for (let next = this.next(); next; next = this.next()) {
-      const { ask, warm } = next;
+      const { ask, neededMb, warm } = next;
       const kept = warm && this.shares.has(warm) && !warm.stop.aborted ? warm : null;
       const keptMb = kept?.heldMb ?? 0;
       const others = this.heldMb - keptMb;
       // Alone, a job always gets its turn, however small the budget.
-      if (others <= 0 || others + ask.startMb <= this.limitMb) {
+      if (others <= 0 || others + neededMb <= this.limitMb) {
         const share = kept ?? new MemoryShare(this);
         this.shares.delete(share);
         share.onNeeded = null;
@@ -244,7 +258,7 @@ export class ChildMemory {
         share.givesWay = ask.givesWay;
         this.shares.add(share);
         next.start(share);
-      } else if (this.stayingMb - keptMb + ask.startMb <= this.limitMb) {
+      } else if (this.stayingMb - keptMb + neededMb <= this.limitMb) {
         // It fits once those being stopped have ended, and each of them asks here again.
         return;
       } else if (!this.endOneIdle(kept)) {

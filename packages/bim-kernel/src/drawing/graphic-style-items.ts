@@ -26,6 +26,18 @@ const PENS: ReadonlySet<string> = new Set(["thin", "medium", "wide", "heavy"]);
 /** A style's pen name as a pen. A name the painters can't draw never reaches here (printing refuses it), so it reads as unset. */
 export const penNamed = (name: string | undefined): Pen | undefined => (name !== undefined && PENS.has(name) ? (name as Pen) : undefined);
 
+export const setsAppearance = (style: GraphicStyleEntry): boolean => Object.keys(layerGraphicStyle(style, undefined).fields).length > 0;
+
+/** True when a region states neither a fill kind nor a pattern of its own. */
+export const choosesNoFill = (fill: RegionFill | undefined): boolean => !fill || fill.fromStyle === true;
+
+/** A region whose style only says what its outline is: the outline, with no fill and no hatch behind it. */
+function outlineOnly(item: DrawingItem): StyledItemPlan | null {
+  if (item.fill?.boundary === false) return {};
+  const tone = item.fill?.tone ?? item.lineStyle?.tone;
+  return { outline: { ...item, shape: "polyline", closed: true, fill: undefined, lineStyle: { ...item.lineStyle, weight: item.lineStyle?.weight ?? "thin", ...(tone ? { tone } : {}) } } as DrawingItem };
+}
+
 /** Shapes a detail draws as annotation: they go on top of the styled drawing, never under it. */
 const ANNOTATION_SHAPES: ReadonlySet<string> = new Set(["text", "dimension", "tag", "callout", "cloud", "figure", "field_block", "markup"]);
 export const isAnnotationShape = (shape: DrawingItem["shape"]): boolean => ANNOTATION_SHAPES.has(shape);
@@ -48,6 +60,8 @@ function ownFillFields(fill: RegionFill | undefined): GraphicStyleFields {
  * over the style's.
  */
 export function styledItemPlan(item: DrawingItem, style: GraphicStyleEntry): StyledItemPlan | null {
+  // A style that sets only a line role leaves the item drawn as it is; a graphics profile reads the role itself.
+  if (!setsAppearance(style)) return item.shape === "region" && !item.fill?.masking && choosesNoFill(item.fill) ? outlineOnly(item) : null;
   if (item.shape === "region") {
     if (item.fill?.masking) return null;
     const own = ownFillFields(item.fill);

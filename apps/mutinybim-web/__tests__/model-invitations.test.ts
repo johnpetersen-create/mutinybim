@@ -857,6 +857,31 @@ test("an invitation email keeps names out of the subject and on one line in the 
 });
 
 describe("organization membership and model access", () => {
+  test("the private catalog checks the session, origin and organization even for a model editor", async () => {
+    const { db } = await start({}, { mailer: recordingMailer() });
+    const owner = await signUpOwner("owner@example.test", "Owner");
+    const guest = await signUpOwner("guest@example.test", "Guest");
+    const ownerId = await idOf("owner@example.test");
+    const guestId = await idOf("guest@example.test");
+    await post("/organizations", { action: "create", name: "Studio" }, owner);
+    const team = (await db.organizations.read(ownerId)).groups[0]!.id;
+    await post("/models", { name: "Studio plan", creation_key: randomUUID(), audience: `edit:${team}` }, owner);
+    const model = (await db.modelsOf(ownerId))[0]!.id;
+    await db.share({ modelId: model, userId: guestId, role: "edit", invitedBy: ownerId });
+    expect(await db.accessTo(guestId, model)).toMatchObject({ access: "edit" });
+    const catalog = (cookie: string, actor: string, origin = base) => fetch(base + "/api/organization-library", {
+      method: "POST", headers: { cookie, origin, "content-type": "application/json", "x-library-user": actor },
+      body: JSON.stringify({ action: "catalog", team }),
+    });
+    expect((await catalog("", ownerId)).status).toBe(401);
+    expect((await catalog(owner, ownerId, "https://other.example.test")).status).toBe(403);
+    expect((await catalog(guest, ownerId)).status).toBe(403);
+    expect((await catalog(guest, guestId)).status).toBe(403);
+    const response = await catalog(owner, ownerId);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toMatchObject({ canPublish: true, entries: [] });
+  });
+
   test("one batch, confirmed recipients only, dynamic access and independent personal shares", async () => {
     const mailer = recordingMailer();
     const { db } = await start({}, { mailer });

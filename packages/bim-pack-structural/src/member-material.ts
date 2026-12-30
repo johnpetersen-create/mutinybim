@@ -1,3 +1,4 @@
+import { isSteelJoist } from "./steel-joist";
 import { assignedMaterialId, materialIn, type MaterialDef } from "@permitzip/bim-kernel";
 import type { BimElement, ModelState } from "@permitzip/bim-kernel/types";
 import { memberSectionOf, sectionNameOf } from "./frame";
@@ -72,7 +73,7 @@ function statedMaterial(elements: ModelState["elements"], el: BimElement): { rea
 export function memberMaterial(model: Pick<ModelState, "elements">, el: BimElement): MaterialReading {
   const found: { family: Family; precast: boolean; cast: boolean; says: string }[] = [];
   const classId = "classId" in el && typeof el.classId === "string" ? el.classId : "";
-  if (classId === "struct.beam_steel" || classId === "struct.column_steel") found.push({ family: "steel", precast: false, cast: false, says: `class ${classId}` });
+  if (isSteelJoist(classId) || classId === "struct.beam_steel" || classId === "struct.column_steel") found.push({ family: "steel", precast: false, cast: false, says: `class ${classId}` });
   if (classId === "struct.beam_precast" || classId === "struct.column_precast") found.push({ family: "concrete", precast: true, cast: false, says: `class ${classId}` });
 
   const section = sectionNameOf(model.elements, el);

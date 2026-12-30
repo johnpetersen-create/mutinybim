@@ -1,5 +1,5 @@
 import {
-  activeClassRegistry, canonicalJson, ceilingThicknessMm, classSolidsFace, classSolidsOf, elementClass, elementTypeValue, hostSolidBlocks, hostVoidRow, hostVoidsOf, kindRowOf, levelElevationIn, levelOf, lineJoinsOf, nextStoryLevel, resolveBoundBody, surfaceBoundPlacement, tiedHeightMm, topTieOf, typicalOf, withBoundBody,
+  activeClassRegistry, canonicalJson, ceilingThicknessMm, classSolidsFace, classSolidsOf, elementClass, elementTypeValue, hostSolidBlocks, hostVoidRow, hostVoidsOf, kindRowOf, levelElevationIn, levelOf, lineJoinsOf, nextStoryLevel, resolveBoundBody, surfaceBoundPlacement, tiedHeightMm, topTieOf, typicalOf, withBoundBody, withTiedHeight,
   wallBaseAtMm, wallBodyProfile, type BimElement, type KindSolidShape, type ModelState, type Tilt, type Vec2,
 } from "@permitzip/bim-kernel";
 import { moveEnvelopePad, movePrismCorners, movePrismOuter, moveTiltedPrism, type MovePrism } from "./move-oriented-envelope";
@@ -47,8 +47,9 @@ export function moveWallBinding(m: ModelState, e: Extract<BimElement, {kind:"wal
     return body?.ok && Number.isFinite(body.heightMm) && !withBoundBody(e,body) ? "resolved" : "unresolved";
   }
   if (tie) {
-    const height = tiedHeightMm(tie,levelElevationIn(m.elements));
-    return height !== null && Number.isFinite(height) && height === e.height ? "resolved" : "unresolved";
+    const elevation = levelElevationIn(m.elements);
+    const height = tiedHeightMm(tie, elevation);
+    return height !== null && Number.isFinite(height) && !withTiedHeight(e, elevation) ? "resolved" : "unresolved";
   }
   return "unbound";
 }

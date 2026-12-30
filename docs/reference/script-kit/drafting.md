@@ -23,7 +23,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`drafting.elevationMarker`](#draftingelevationmarker): An elevation marker: a `glyph` (`triangle` or `target`) at a point, an optional reference line (`lineLength`) and a note: `label` then `EL.` and the elevation in the project's units.
 - [`drafting.groups`](#draftinggroups): Lists the detail groups in a view: each group's item count, shapes and extent.
 - [`drafting.graphicStyle`](#draftinggraphicstyle): Stores a reusable graphic style (an organization entry) and returns its id.
-- [`drafting.graphicsProfile`](#draftinggraphicsprofile): Sets or clears the graphics profile of a detail view, which fixes the paper line widths it prints: authored linework by its pen, notes, dimensions, leaders and callouts at annotation width, hatch at pattern width. `struct.usgs-1` (structural): thin 0.25, medium 0.35, wide and heavy 0.50, annotation 0.13, hatch 0.09 mm.
+- [`drafting.graphicsProfile`](#draftinggraphicsprofile): Sets or clears the graphics profile of a detail view, which fixes the paper line widths it prints: authored linework by its pen, notes, dimensions, leaders and callouts at annotation width, hatch at pattern width.
 - [`drafting.region`](#draftingregion): Draws a CAD hatched/filled or opaque white masking region (`points` or `rect` shorthand), supporting all CAD hatch patterns, independent outline (`colour`, `#rrggbb`) and hatch/fill (`fillColour`, `#rrggbb`) colours, and `tone: "ink" | "halftone" | "screened"`.
 - [`drafting.structuralSymbol`](#draftingstructuralsymbol): Place a bare_deck, composite_deck or negative_moment annotation.
 - [`drafting.structuralSymbolLinks`](#draftingstructuralsymbollinks): Check each linked composite deck note against its slab's current top elevation.
@@ -31,12 +31,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`drafting.component`](#draftingcomponent): Places a 2D detail component from the kernel or active discipline packs (`mechanical.hooded_louver`, `mechanical.volume_damper`, `structural.bearing_pad`, `structural.weld_symbol`, `structural.embed_plate`, `structural.rebar_hook`, `structural.step_symbol` (a footing step symbol for drawings, with geometry modeled separately by `building.footingStep`), `break_line`, `flow_arrow`, …).
 - [`drafting.repeat`](#draftingrepeat): Repeats a 2D detail component evenly along `from -> to` (studs, decking, hangers, masonry courses).
 - [`drafting.batt`](#draftingbatt): Draws a standard CAD batt insulation zig-zag strip of `thickness` between `from` and `to`.
-- [`drafting.breakLine`](#draftingbreakline): Places an architectural/mechanical zig-zag break line along `from -> to`, with an optional masking strip on the cut-off side.
+- [`drafting.breakLine`](#draftingbreakline): Places a zig-zag break line along `from -> to`.
+- [`drafting.groutBed`](#draftinggroutbed): Draws a grout bed under a base plate or bearing as a trapezoid with a sand fill: placed grout spreads past what bears on it, so it is not drawn as a rectangle. `from` to `to` is the underside of the plate; the bed lies below it going left to right. `projection` is how far each sloped side runs out at the bottom (default: the thickness, 45 degrees).
 - [`drafting.note`](#draftingnote): Places a CAD rich-text note (`create_text_note`) on a view or sheet with word wrap, opaque paper-white background mask (on by default when supported), and auto-elbowed horizontal-shoulder leaders with filled NCS arrowheads. `at` is the note box's top-left: view coordinates in a view; on a sheet, paper mm from the sheet's top-left corner (y down).
 - [`drafting.editNote`](#draftingeditnote): Changes or patches a text note (`edit_text_note`) on a view or sheet: full `text`/`paragraphs`, targeted `replace: [{ old, new, all? }]`, `append`, `insertAt`, `removeParagraphs` (preserving bold/italic/size/list formatting without resending the whole note), or replacing/clearing the `about` element list (`about: [...]` or `about: []` / `null`).
 - [`drafting.calloutStack`](#draftingcalloutstack): Places a vertically aligned left or right margin column of callout notes auto-spaced by wrapped line height with horizontal-shoulder leaders to each target.
 - [`drafting.detailTitle`](#draftingdetailtitle): Draws an NCS-standard detail subtitle heading (bold title + heavy underline rule + optional scale/subtitle) inside a drafting view.
-- [`drafting.dimension`](#draftingdimension): Draws a CAD dimension in a view (two-point `from`/`to`, or `points`) with typed paper offset, prefix, suffix, text override, and style.
+- [`drafting.dimension`](#draftingdimension): Draws a CAD dimension in a view (two-point `from`/`to`, or `points`) with typed paper offset, prefix, suffix, text override, and style. `kind: "spot_elevation"` draws a native spot elevation: `from` is the point, `to` where the text sits, and the value is `textOverride` (or read through `refs`).
 - [`drafting.modify`](#draftingmodify): Runs any CAD Modify operation (move, copy, rotate, scale, mirror, arrays, align, offset, trim/extend, split, fillet, chamfer, pin, match_type, delete) on drafted items.
 - [`drafting.group`](#draftinggroup): Assigns drafted items to a named detail group so they select, move, and copy together.
 - [`drafting.catalog`](#draftingcatalog): Lists all available 2D detail components (kernel + active discipline packs, with each parametric component's options), hatch patterns, region tones, line styles, line patterns, line weights, and leader arrows.
@@ -436,7 +437,7 @@ export default defineScript({
 
 ## drafting.elevationMarker
 
-An elevation marker: a `glyph` (`triangle` or `target`) at a point, an optional reference line (`lineLength`) and a note: `label` then `EL.` and the elevation in the project's units. The elevation is the stated `elevation` or a model `level` (id or name): one, never both, never neither; it is never read from where the marker sits. The wording (`label`) and sizes on the sheet (`size`, `textHeight`) are yours. The marker, its line and its note share one detail group.
+An elevation marker: a `glyph` (`triangle` or `target`) at a point, an optional reference line (`lineLength`) and a note: `label` then `EL.` and the elevation in the project's units. Give one of `elevation`, a model `level` (id or name) or `valueText` (words for an elevation this drawing doesn't set: "REF. CIVIL", "REF. ARCH", "REF. PLAN"); it is never read from where the marker sits. The marker, its line and its note share one detail group. On a view with a graphics profile give only `label` and the value: the profile draws a level line from just off the point to a quartered circle at its far end, the `label` over the line and the value under it, without `EL.`, at annotation width. `lineLength` sets how far out the circle stands. Without a profile `glyph`, `size` and `textHeight` are required.
 
 ```ts
 elevationMarker(ctx: ScriptContext, spec: DraftElevationMarkerSpec): DraftPlaced
@@ -455,7 +456,8 @@ export default defineScript({
   run(ctx) {
     const detail = drafting.view(ctx, { name: "Footing", scale: 24, discipline: "structure" });
     const p = (x: number, y: number) => ({ x: units.in(x), y: units.in(y) });
-    drafting.elevationMarker(ctx, { view: detail, at: p(0, 0), glyph: "triangle", label: "T.O. CONC.", elevation: units.ft(100), side: "right", lineLength: units.in(40), size: units.in(0.1875), textHeight: units.in(0.09375) });
+    drafting.elevationMarker(ctx, { view: detail, at: p(0, 0), label: "T.O. CONC.", elevation: units.ft(100), side: "right", lineLength: units.in(40) });
+    drafting.elevationMarker(ctx, { view: detail, at: p(0, -18), label: "FINISHED GRADE", valueText: "REF. CIVIL", side: "left" });
   },
 });
 ```
@@ -493,7 +495,7 @@ export default defineScript({
 
 ## drafting.graphicStyle
 
-Stores a reusable graphic style (an organization entry) and returns its id. Pass the id as `style` on `drafting.region` (fill, hatch, grey, `cutPen` outline), or on `line`, `rect`, `circle`, `arc`, `polyline` and `spline` (`projectionPen`, `linePattern`, `tone`). An item's own weight, pattern, tone or fill wins over the style; an item with no `style` draws as before. A style can't be edited: store another for a different look. Each element keeps its own outline: nothing here treats two items of one style as one pour. A printed sheet is refused when a style sets something its item can't draw (a fill on a line, a projection pen on a region), or names a missing style.
+Stores a reusable graphic style (an organization entry) and returns its id. Pass the id as `style` on `drafting.region` (fill, hatch, grey, `cutPen` outline), or on `line`, `rect`, `circle`, `arc`, `polyline` and `spline` (`projectionPen`, `linePattern`, `tone`). An item's own weight, pattern, tone or fill wins over the style; an item with no `style` draws as before. A style can't be edited: store another for a different look. Each element keeps its own outline: nothing here treats two items of one style as one pour. A printed sheet is refused when a style sets something its item can't draw (a fill on a line, a projection pen on a region), or names a missing style. **Built-in styles need no `graphicStyle` call:** with the structural add-on, pass `style: "struct.cut-outline"`, `"struct.reinforcement"`, `"struct.primary-member"`, `"struct.secondary"`, `"struct.finished-grade"`, `"struct.annotation"` (hand-drawn annotation linework) or `"struct.material"` (hand-drawn material strokes). Each sets only its line role: on a view with a graphics profile it takes that role's width, elsewhere the item draws as usual. A region with one of them and no `hatch` draws its outline only, for unhatched concrete; give `hatch` to fill it.
 
 ```ts
 graphicStyle(ctx: ScriptContext, spec: { name: string; fill?: "opaque" | "transparent" | "hatch" | "solid"; hatch?: HatchPattern; spacing?: Measure; grey?: number; tone?: RegionTone; cutPen?: LineWeight2D; projectionPen?: LineWeight2D; linePattern?: LinePattern2D; lineRole?: string; id?: string }): string
@@ -501,19 +503,19 @@ graphicStyle(ctx: ScriptContext, spec: { name: string; fill?: "opaque" | "transp
 
 Topics: graphic style, style, concrete, poche, cut pen, projection pen, hatch, structural details, region style
 
-Search phrases: graphic style, opaque white concrete, cast-in-place concrete detail, cut outline pen, style a detail region
+Search phrases: graphic style, opaque white concrete, cast-in-place concrete detail, cut outline pen, style a detail region, built-in structural styles, reinforcement line style, finished grade line
 
 <details><summary>Example script</summary>
 
 ```ts
 /**
- * Structural details under graphic styles: a pad footing, a wall on a strip footing, and a slab on grade, each drawn as
- * native regions that name a stored graphic style, placed on sheet S-501.
+ * Structural details under graphic styles: a pad footing, a wall on a strip footing, and a slab on grade, placed on
+ * sheet S-501. Each item names a style that says what it is, and no line width is given.
  *
- * `drafting.graphicStyle` stores two styles once: cast-in-place concrete (opaque white under a heavy cut outline)
- * and earth fill (a hatch under a medium outline). Items name a style with `style`. An item's own `weight`, `pattern`,
- * `tone` or fill still wins over the style; an item that names no style draws as it always did. The projection pen
- * styles the grade line and the centerline. Run with `npm run example -- structural-detail-styles`.
+ * The built-in structural styles (`struct.cut-outline`, `struct.finished-grade`, `struct.secondary`, ...) need no
+ * `drafting.graphicStyle` call. Store a style only for a look they don't have, such as the centerline here, and give
+ * it a `lineRole` so it still takes a profile width. An item's own `weight`, `pattern`, `tone` or fill wins over its
+ * style. Run with `npm run example -- structural-detail-styles`.
  */
 import { defineScript, units, documents, drafting } from "@permitzip/bim-script";
 
@@ -525,30 +527,31 @@ export default defineScript({
   reads: {},
   parameters: {},
   run(ctx) {
-    const concrete = drafting.graphicStyle(ctx, { name: "Cast-in-place concrete", fill: "opaque", cutPen: "heavy" });
-    const earth = drafting.graphicStyle(ctx, { name: "Earth", fill: "hatch", hatch: "earth", cutPen: "medium", tone: "halftone" });
-    const grade = drafting.graphicStyle(ctx, { name: "Grade line", projectionPen: "wide" });
-    const center = drafting.graphicStyle(ctx, { name: "Centerline", projectionPen: "thin", linePattern: "center" });
+    const center = drafting.graphicStyle(ctx, { name: "Centerline", projectionPen: "thin", linePattern: "center", lineRole: "annotation" });
+    // Cast-in-place concrete: the built-in cut outline over an opaque white fill the region states itself.
+    const concrete = { style: "struct.cut-outline", hatch: "solid", grey: 1 } as const;
+    const earth = { style: "struct.secondary", hatch: "earth", tone: "halftone" } as const;
+    const grade = "struct.finished-grade";
 
     // 1. Pad footing with a pedestal: two regions, each its own outline.
     const pad = drafting.view(ctx, { name: "PAD FOOTING WITH PEDESTAL", scale: 24, discipline: "structure" });
-    drafting.region(ctx, { view: pad, rect: { at: pt(-30, -30), width: inch(60), height: inch(30) }, style: earth });
-    drafting.region(ctx, { view: pad, rect: { at: pt(-24, -18), width: inch(48), height: inch(18) }, style: concrete });
-    drafting.region(ctx, { view: pad, rect: { at: pt(-9, 0), width: inch(18), height: inch(30) }, style: concrete });
+    drafting.region(ctx, { view: pad, rect: { at: pt(-30, -30), width: inch(60), height: inch(30) }, ...earth });
+    drafting.region(ctx, { view: pad, rect: { at: pt(-24, -18), width: inch(48), height: inch(18) }, ...concrete });
+    drafting.region(ctx, { view: pad, rect: { at: pt(-9, 0), width: inch(18), height: inch(30) }, ...concrete });
     drafting.line(ctx, { view: pad, from: pt(-40, 0), to: pt(-9, 0), style: grade });
     drafting.line(ctx, { view: pad, from: pt(0, -34), to: pt(0, 36), style: center });
 
     // 2. Wall on a strip footing: the wall and footing keep their own outlines at the interface.
     const wall = drafting.view(ctx, { name: "WALL ON STRIP FOOTING", scale: 24, discipline: "structure" });
-    drafting.region(ctx, { view: wall, rect: { at: pt(-18, -12), width: inch(36), height: inch(12) }, style: concrete });
-    drafting.region(ctx, { view: wall, rect: { at: pt(-6, 0), width: inch(12), height: inch(36) }, style: concrete });
+    drafting.region(ctx, { view: wall, rect: { at: pt(-18, -12), width: inch(36), height: inch(12) }, ...concrete });
+    drafting.region(ctx, { view: wall, rect: { at: pt(-6, 0), width: inch(12), height: inch(36) }, ...concrete });
     drafting.line(ctx, { view: wall, from: pt(-30, 0), to: pt(-6, 0), style: grade });
     drafting.line(ctx, { view: wall, from: pt(6, 0), to: pt(30, 0), style: grade });
 
     // 3. Slab on grade over compacted fill, with one explicit override: this slab edge is drawn at the item's own weight.
     const slab = drafting.view(ctx, { name: "SLAB ON GRADE", scale: 12, discipline: "structure" });
-    drafting.region(ctx, { view: slab, rect: { at: pt(-36, -12), width: inch(72), height: inch(8) }, style: earth });
-    drafting.region(ctx, { view: slab, rect: { at: pt(-36, -4), width: inch(72), height: inch(5) }, style: concrete, weight: "wide" });
+    drafting.region(ctx, { view: slab, rect: { at: pt(-36, -12), width: inch(72), height: inch(8) }, ...earth });
+    drafting.region(ctx, { view: slab, rect: { at: pt(-36, -4), width: inch(72), height: inch(5) }, ...concrete, weight: "wide" });
 
     for (const view of [pad, wall, slab]) drafting.fitCrop(ctx, view, { margin: inch(0.35) });
 
@@ -565,7 +568,7 @@ export default defineScript({
 
 ## drafting.graphicsProfile
 
-Sets or clears the graphics profile of a detail view, which fixes the paper line widths it prints: authored linework by its pen, notes, dimensions, leaders and callouts at annotation width, hatch at pattern width. `struct.usgs-1` (structural): thin 0.25, medium 0.35, wide and heavy 0.50, annotation 0.13, hatch 0.09 mm. A `drafting.graphicStyle` with a `lineRole` (`reinforcement`, `primary_member`, `cut_outline`, `finished_grade`, `secondary`, `annotation`, `material`) gives its items that role's width; an item's own `weight` wins. Widths only: geometry, wording, symbol sizes and text stay as they are. A new detail view with `discipline: "structure"` takes `struct.usgs-1` by default; pass `graphicsProfile: null` to `drafting.view` to decline it. Existing views keep what they have, and a view without a profile draws as before. Detail views only for now.
+Sets or clears the graphics profile of a detail view, which fixes the paper line widths it prints: authored linework by its pen, notes, dimensions, leaders and callouts at annotation width, hatch at pattern width. The profile also sizes dimension ticks, extension lines and filled leader arrowheads, prints lengths under a foot in inches, and gives the placed view a numbered title. `struct.usgs-1` (structural): thin 0.25, medium 0.35, wide and heavy 0.50, annotation 0.13, hatch 0.09 mm. Say what an item is with a built-in style, not a weight: `style: "struct.reinforcement"`, `struct.cut-outline`, `struct.primary-member`, `struct.secondary`, `struct.finished-grade`, `struct.annotation`, `struct.material`. A `drafting.graphicStyle` with a `lineRole` of your own does the same. The item then takes that role's width; an item's own `weight` wins. A style's role sets line width, and an item's own weight wins. A new detail view with `discipline: "structure"` takes `struct.usgs-1` by default; pass `graphicsProfile: null` to `drafting.view` to decline it. Existing views keep what they have, and a view without a profile draws as before. Detail views only for now.
 
 ```ts
 graphicsProfile(ctx: ScriptContext, spec: { view: string; profile: string | null }): void
@@ -579,12 +582,13 @@ Search phrases: structural drawing line weights, graphics profile, USGS profile,
 
 ```ts
 /**
- * A pad footing drawn with the structural graphics profile: a new structural detail view takes `struct.usgs-1`, and each graphic
- * style says what its items are with `lineRole`, so the paper widths come from the profile.
+ * A pad footing drawn with the structural graphics profile: a new structural detail view takes `struct.usgs-1`, and
+ * each item names a built-in style that says what it is (`struct.cut-outline`, `struct.reinforcement`, ...), so the
+ * paper widths come from the profile. No style is created and no width is given.
  *
  * With the profile, bars print 0.50, cut concrete 0.35, finished grade 0.35, the dimension and leaders 0.13 and the
  * earth hatch 0.09 mm. Without it (`drafting.graphicsProfile(ctx, { view, profile: null })`) the same items print at
- * their styles' pens. The profile changes widths only. The sizes drawn are illustrations, not a design.
+ * their usual pens. The profile changes widths only. The sizes drawn are illustrations, not a design.
  * Run with `npm run example -- structural-graphics-profile`.
  */
 import { defineScript, units, documents, drafting } from "@permitzip/bim-script";
@@ -597,19 +601,14 @@ export default defineScript({
   reads: {},
   parameters: {},
   run(ctx) {
-    const concrete = drafting.graphicStyle(ctx, { name: "Cut concrete", fill: "opaque", cutPen: "medium", lineRole: "cut_outline" });
-    const earth = drafting.graphicStyle(ctx, { name: "Earth under footing", fill: "hatch", hatch: "earth", cutPen: "thin", tone: "halftone", lineRole: "secondary" });
-    const bar = drafting.graphicStyle(ctx, { name: "Footing bar", projectionPen: "wide", lineRole: "reinforcement" });
-    const grade = drafting.graphicStyle(ctx, { name: "Grade", projectionPen: "medium", lineRole: "finished_grade" });
-
     const view = drafting.view(ctx, { name: "PAD FOOTING ON PROFILE", scale: 24, discipline: "structure" });
-    drafting.region(ctx, { view, rect: { at: pt(-48, -30), width: inch(96), height: inch(30) }, style: earth });
-    drafting.region(ctx, { view, rect: { at: pt(-36, -18), width: inch(72), height: inch(18) }, style: concrete });
-    drafting.region(ctx, { view, rect: { at: pt(-12, 0), width: inch(24), height: inch(30) }, style: concrete });
-    drafting.line(ctx, { view, from: pt(-60, 0), to: pt(-12, 0), style: grade });
-    drafting.line(ctx, { view, from: pt(12, 0), to: pt(60, 0), style: grade });
-    drafting.path(ctx, { view, points: [pt(-33, -15), pt(33, -15)], style: bar });
-    for (const x of [-9, 9]) drafting.path(ctx, { view, points: [pt(x, 27), pt(x, -13), pt(x < 0 ? -24 : 24, -13)], bendRadius: inch(3), style: bar });
+    drafting.region(ctx, { view, rect: { at: pt(-48, -30), width: inch(96), height: inch(30) }, hatch: "earth", tone: "halftone", style: "struct.secondary" });
+    drafting.region(ctx, { view, rect: { at: pt(-36, -18), width: inch(72), height: inch(18) }, style: "struct.cut-outline" });
+    drafting.region(ctx, { view, rect: { at: pt(-12, 0), width: inch(24), height: inch(30) }, style: "struct.cut-outline" });
+    drafting.line(ctx, { view, from: pt(-60, 0), to: pt(-12, 0), style: "struct.finished-grade" });
+    drafting.line(ctx, { view, from: pt(12, 0), to: pt(60, 0), style: "struct.finished-grade" });
+    drafting.path(ctx, { view, points: [pt(-33, -15), pt(33, -15)], style: "struct.reinforcement" });
+    for (const x of [-9, 9]) drafting.path(ctx, { view, points: [pt(x, 27), pt(x, -13), pt(x < 0 ? -24 : 24, -13)], bendRadius: inch(3), style: "struct.reinforcement" });
     drafting.dimension(ctx, { view, from: pt(-36, -30), to: pt(36, -30), offset: inch(0.4), kind: "linear" });
     drafting.note(ctx, { view, at: pt(84, 24), width: inch(1.6), text: "CAST-IN-PLACE CONCRETE PEDESTAL", leaders: [{ to: pt(12, 21), arrow: "filled_arrow" }] });
     drafting.note(ctx, { view, at: pt(84, -6), width: inch(1.6), text: "BOTTOM BARS, SEE SCHEDULE", leaders: [{ to: pt(27, -15), arrow: "filled_arrow" }] });
@@ -867,10 +866,10 @@ export default defineScript({
 
 ## drafting.breakLine
 
-Places an architectural/mechanical zig-zag break line along `from -> to`, with an optional masking strip on the cut-off side.
+Places a zig-zag break line along `from -> to`. With `cuts` (ids of lines, regions and circles, or what `drafting.path` returned) the linework that crosses it is not drawn past it (left of `from` to `to`, or right with `maskSide: "right"`); nothing is masked and geometry is kept. Without `cuts`, an optional masking strip covers the cut-off side.
 
 ```ts
-breakLine(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; from: PlanPoint; to: PlanPoint; maskSide?: "left" | "right" | "none"; maskDepth?: Measure; id?: string }): { readonly breakLineId: string; readonly maskId?: string }
+breakLine(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; from: PlanPoint; to: PlanPoint; maskSide?: "left" | "right" | "none"; maskDepth?: Measure; cuts?: readonly (string | DraftPlaced)[]; id?: string }): { readonly breakLineId: string; readonly maskId?: string }
 ```
 
 Topics: break line, cut line, masking break, wall break, duct break
@@ -886,6 +885,33 @@ export default defineScript({
   run(ctx) {
     const detail = drafting.view(ctx, { name: "Wall Cut", scale: 16 });
     drafting.breakLine(ctx, { view: detail, from: { x: units.in(0), y: units.in(0) }, to: { x: units.in(0), y: units.in(24) }, maskSide: "left" });
+  },
+});
+```
+
+</details>
+
+## drafting.groutBed
+
+Draws a grout bed under a base plate or bearing as a trapezoid with a sand fill: placed grout spreads past what bears on it, so it is not drawn as a rectangle. `from` to `to` is the underside of the plate; the bed lies below it going left to right. `projection` is how far each sloped side runs out at the bottom (default: the thickness, 45 degrees). Give the thickness and projection the project specifies; the default is a drawing shape, not a requirement. The result is an ordinary region.
+
+```ts
+groutBed(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; from: PlanPoint; to: PlanPoint; thickness: Measure; projection?: Measure; id?: string }): string
+```
+
+Topics: grout, grout bed, base plate, bearing, non-shrink grout
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const detail = drafting.view(ctx, { name: "Base Plate Grout", scale: 16, discipline: "structure" });
+    drafting.groutBed(ctx, { view: detail, from: { x: units.in(-9), y: units.in(0) }, to: { x: units.in(9), y: units.in(0) }, thickness: units.in(2) });
   },
 });
 ```
@@ -978,7 +1004,7 @@ export default defineScript({
 
 ## drafting.detailTitle
 
-Draws an NCS-standard detail subtitle heading (bold title + heavy underline rule + optional scale/subtitle) inside a drafting view.
+Draws an NCS-standard detail subtitle heading (bold title + heavy underline rule + optional scale/subtitle) inside a drafting view. On a view with a graphics profile the title is regular weight and its rule is fitted to the words.
 
 ```ts
 detailTitle(ctx: ScriptContext, spec: { view: string; at: PlanPoint; title: string; subtitle?: string; width?: Measure; ruleLength?: Measure; textHeight?: Measure; underline?: boolean; id?: string }): { readonly titleId: string; readonly ruleId?: string; readonly subtitleId?: string }
@@ -1005,10 +1031,10 @@ export default defineScript({
 
 ## drafting.dimension
 
-Draws a CAD dimension in a view (two-point `from`/`to`, or `points`) with typed paper offset, prefix, suffix, text override, and style. Three or more `points` (at most 50) draw one continuous chain, a dimension between each neighbouring pair; `chain: "baseline"` measures each from the first instead. `refs` (one per point) make the points follow elements, e.g. each grid line's end. It prints in the model's own units; `style: { units: "mm", roundTo: 0.1, fixedUnits: true }` keeps it in millimeters on a model in feet and inches, still measured. `kind: "angular"` with `points: [vertex, onFirstArm, onSecondArm]` prints the angle between the two arms (at most 180°), its arc `offset` from the vertex on paper; it takes no chain or direction (example run-end-measure).
+Draws a CAD dimension in a view (two-point `from`/`to`, or `points`) with typed paper offset, prefix, suffix, text override, and style. `kind: "spot_elevation"` draws a native spot elevation: `from` is the point, `to` where the text sits, and the value is `textOverride` (or read through `refs`). Three or more `points` (at most 50) draw one continuous chain, a dimension between each neighbouring pair; `chain: "baseline"` measures each from the first instead. `refs` (one per point) make the points follow elements, e.g. each grid line's end. It prints in the model's own units; `style: { units: "mm", roundTo: 0.1, fixedUnits: true }` keeps it in millimeters on a model in feet and inches, still measured. `kind: "angular"` with `points: [vertex, onFirstArm, onSecondArm]` prints the angle between the two arms (at most 180°), its arc `offset` from the vertex on paper; it takes no chain or direction (example run-end-measure).
 
 ```ts
-dimension(ctx: ScriptContext, spec: { view: string; from?: PlanPoint; to?: PlanPoint; points?: readonly PlanPoint[]; chain?: "continuous" | "baseline"; offset?: Measure; kind?: "linear" | "aligned" | "angular"; direction?: "horizontal" | "vertical"; prefix?: string; suffix?: string; textOverride?: string; refs?: unknown; style?: unknown; textMove?: DimensionTextMove | readonly (DimensionTextMove | null)[]; mask?: boolean; id?: string }): string
+dimension(ctx: ScriptContext, spec: { view: string; from?: PlanPoint; to?: PlanPoint; points?: readonly PlanPoint[]; chain?: "continuous" | "baseline"; offset?: Measure; kind?: "linear" | "aligned" | "angular" | "spot_elevation"; direction?: "horizontal" | "vertical"; prefix?: string; suffix?: string; textOverride?: string; refs?: unknown; style?: unknown; textMove?: DimensionTextMove | readonly (DimensionTextMove | null)[]; mask?: boolean; id?: string }): string
 ```
 
 Topics: dimension, detail dimension, chain dimension, clearance dimension, linear dimension, continuous dimension, baseline dimension, dimension string, multi-point dimension, angular dimension, angle dimension, plan angle
@@ -1333,7 +1359,7 @@ export default defineScript({
 
 ## drafting.composeNotes
 
-Read-only: a proposal for where a view's notes should sit so their words and routed leaders stay clear of each other and of the view's other annotation. Changes nothing. Only notes whose leaders all route automatically (`route: "auto"`) may move; a note with a leader placed by hand, a note with no leader, one in `lock` or one left out of `only` stays where it is, and tags, dimensions and symbols never move. Tips and what each leader follows never change. Each note that may move and has a problem tries a fixed set of nearby positions (within `maxMoveMm`, default 30 paper mm, inside the view's window) and moves only if that is better on, in order: words over other text or a leader or dimension through its words; leaders that can't get past; words closer than 1 mm to other text; tight leaders; linework through its words. Ties go to the smaller move, then shorter leaders. A note that is clear in the drawing at the start is never moved and stays clear. Nothing that stays put (a fixed note, tag, dimension or symbol) and had no definite conflict gains one. A note that can't be improved without breaking that stays put, and the result says `unresolved` when something still collides. The proposal is checked by drawing the view with the moves made: `before`/`after` count routes and definite annotation conflicts as drawn, and each note's `outcome` (`kept`, `moved`, `compromise`, `unresolved` with a `reason`, `fixed`, `unsupported`) is read from that drawing. Use `reads: { all: true }` on the full model unless the script creates the drafting detail in this run. Apply it with `drafting.applyComposition`.
+Read-only: a proposal for where a view's notes should sit so their words and routed leaders stay clear of each other and of the view's other annotation. Changes nothing. Only notes whose leaders all route automatically (`route: "auto"`) may move; a note with a leader placed by hand, a note with no leader, one in `lock` or one left out of `only` stays where it is, and tags, dimensions and symbols never move. Tips and what each leader follows never change. Each note that may move and has a problem tries a fixed set of nearby positions (within `maxMoveMm`, default 30 paper mm, inside the view's window) and moves only if that is better on, in order: words over other text or a leader or dimension through its words; leaders that can't get past; words closer than 1 mm to other text; tight leaders; linework through its words. Ties go to the smaller move, then shorter leaders. A note that is clear in the drawing at the start is never moved and stays clear. Nothing that stays put (a fixed note, tag, dimension or symbol) and had no definite conflict gains one. A note that can't be improved without breaking that stays put, and the result says `unresolved` when something still collides. The proposal is checked by drawing the view with the moves made: `before`/`after` count routes and definite annotation conflicts as drawn, and each note's `outcome` (`kept`, `moved`, `compromise`, `unresolved` with a `reason`, `fixed`, `unsupported`) is read from that drawing. Use `reads: { all: true }` on the full model unless the script creates the drafting detail in this run.  On a detail view with the structural graphics profile the rules are stricter and all notes are laid out together: each goes to the side of the structure its tip is on, notes on a side stack in the order of their tips, every leader is a level landing and one angled leg of readable length, and no note hides structure or a drawn line (earth marks may be crossed). `drafting.note` leaders there are automatic without `route`. Notes stay inside the view's crop, so give it room first: `drafting.fitCrop` with a wide margin, compose, apply, then fit it again. Apply it with `drafting.applyComposition`.
 
 ```ts
 composeNotes(ctx: ScriptContext, spec: { view: string; lock?: string[]; only?: string[]; maxMoveMm?: number }): ViewComposition

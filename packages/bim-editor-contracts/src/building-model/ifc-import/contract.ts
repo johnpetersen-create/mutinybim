@@ -104,6 +104,8 @@ export const importReportSchema = z.object({
   stayLinked: z.number(),
   levelsAdded: z.array(z.string()),
   floorPlans: z.array(z.string()).optional(),
+  /** The branch and the revision the import starts at there, for one Undo of all of it. */
+  firstSave: z.object({ modelId: z.string().min(1), revision: z.number().int().positive() }).optional(),
   classes: z.array(classLineSchema),
   notes: z.array(z.string()),
   summary: z.string(),
