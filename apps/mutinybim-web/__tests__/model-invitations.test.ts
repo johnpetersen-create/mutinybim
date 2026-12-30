@@ -912,6 +912,71 @@ describe("organization membership and model access", () => {
     expect(await db.modelsOf(ownerId)).toHaveLength(1);
   }, 30_000);
 
+  test("admin delegation is scoped, versioned and independent of the model owner's consent", async () => {
+    const { db } = await start();
+    const owner = await signUpOwner("owner@example.test", "Owner");
+    const bea = await signUpOwner("bea@example.test", "Bea");
+    const cam = await signUpOwner("cam@example.test", "Cam");
+    const ownerId = await idOf("owner@example.test");
+    const beaId = await idOf("bea@example.test");
+    const camId = await idOf("cam@example.test");
+    const org = async (cookie: string, form: Record<string, string>) => (await post("/organizations", form, cookie)).status;
+    const roster = (actor: string) => db.organizations.read(actor, undefined, true);
+    expect(await org(owner, { action: "create", name: "Studio" })).toBe(303);
+    const team = (await roster(ownerId)).groups[0]!.id;
+    expect(await org(owner, { action: "invite", team, emails: "bea@example.test,cam@example.test" })).toBe(303);
+    for (const [cookie, actor] of [[bea, beaId], [cam, camId]] as const) {
+      expect(await org(cookie, { action: "accept", id: (await roster(actor)).inbox[0]!.id })).toBe(303);
+    }
+    const members = (await roster(ownerId)).members;
+    const fields = (person: string) => ({ action: "permissions", team, person, previous: "member:",
+      since: members.find((m) => m.id === person)!.since });
+    const admin = { ...fields(beaId), permission: "admin" };
+    expect(await org(bea, admin)).toBe(409);
+    expect(await org(owner, { ...admin, permission: "owner" })).toBe(400);
+    expect(await org(owner, admin)).toBe(303);
+    expect(await org(owner, { ...admin, action: "promote" })).toBe(409);
+    expect(await org(bea, { ...fields(camId), permission: "admin" })).toBe(409);
+    expect(await org(bea, { ...fields(ownerId), previous: "owner:", permission: "invite" })).toBe(409);
+    expect(await org(bea, { ...fields(camId), permission: "invite" })).toBe(303);
+    expect(await org(owner, { ...fields(camId), permission: "share" })).toBe(409);
+    expect(await org(cam, { ...fields(beaId), action: "remove" })).toBe(409);
+    expect(await org(cam, { action: "invite", team, emails: "test@example.test" })).toBe(303);
+    expect((await roster(camId)).pending).toHaveLength(1);
+    const model = await makeModel(owner, "Plan");
+    const route = `/models/${model}/organizations`;
+    const delegate = { team, action: "delegate", previous: "view" };
+    expect((await post(route, delegate, owner)).status).toBe(409);
+    expect((await post(route, { team, previous: "", grant: "view" }, owner)).status).toBe(303);
+    expect((await post(route, delegate, bea)).status).toBe(403);
+    expect((await roster(beaId)).delegated).toEqual([]);
+    expect((await post(route, delegate, owner)).status).toBe(303);
+    expect((await roster(camId)).delegated).toEqual([]);
+    const id = (await roster(beaId)).delegated[0]!.id;
+    const upgrade = { action: "manageShare", team, model, id, previous: "view", grant: "edit" };
+    expect(await org(cam, upgrade)).toBe(409);
+    expect(await org(bea, { ...fields(camId), previous: "member:invite", permission: "share" })).toBe(303);
+    expect((await roster(ownerId)).pending).toEqual([]);
+    expect(await org(cam, { action: "invite", team, emails: "guest@example.test" })).toBe(409);
+    expect(await org(cam, { ...upgrade, team: "other" })).toBe(409);
+    expect(await org(cam, upgrade)).toBe(303);
+    expect(await org(bea, upgrade)).toBe(409);
+    expect(await db.accessTo(beaId, model)).toMatchObject({ access: "edit" });
+    expect(await db.accessTo(ownerId, model)).toMatchObject({ access: "owner" });
+    const downgrade = { ...upgrade, grant: "view", previous: "edit" };
+    expect(await org(owner, { ...fields(camId), previous: "member:share" })).toBe(303);
+    expect(await org(cam, downgrade)).toBe(409);
+    expect((await post(route, { team, id, action: "revoke", previous: "edit" }, owner)).status).toBe(303);
+    expect(await org(bea, downgrade)).toBe(409);
+    expect((await post(route, { ...delegate, previous: "edit" }, owner)).status).toBe(303);
+    expect(await org(bea, downgrade)).toBe(409);
+    expect(await org(bea, { ...downgrade, id: (await roster(beaId)).delegated[0]!.id, grant: "remove" })).toBe(303);
+    expect(await db.accessTo(camId, model)).toBeNull();
+    expect((await roster(beaId)).delegated).toEqual([]);
+    expect(await org(owner, { ...fields(beaId), previous: "member:admin" })).toBe(303);
+    expect(await org(bea, { ...fields(camId), permission: "remove" })).toBe(409);
+  }, 30_000);
+
   test("a cancelled, replaced, declined or expired invitation cannot add a member", async () => {
     const { db } = await start();
     const owner = await signUpOwner("alex@example.test", "Alex");

@@ -58,6 +58,7 @@ import {
   VIEW_3D_ANNOTATIONS_FEATURE,
   VIEW_CUT_FILL_FEATURE,
   VIEW_EMBEDDED_BEYOND_FEATURE,
+  VIEW_PART_MARK_FILTER_FEATURE,
   VIEW_TYPE_MARK_FALLBACK_FEATURE,
   VIEW_RUN_LABEL_MOVES_FEATURE,
   VIEW_GRID_HEADS_FEATURE,
@@ -431,6 +432,8 @@ const MAX_CATEGORY_OVERRIDES = 500;
 const siteImagerySchema = z.object({ show: z.boolean(), opacityPct: z.number().finite().min(10).max(100).optional(), halftone: z.boolean().optional() }).strict();
 
 /** How a plan prints its grid heads: automatic jogging on or off, and heads placed by hand (paper mm from the grid line, within the sheet's reach). */
+const partMarkFilterSchema = z.object({ disciplines: z.array(disciplineSchema).min(1).max(20).optional(), categories: z.array(categoryIdSchema).min(1).max(40).optional() })
+  .refine((f) => f.disciplines !== undefined || f.categories !== undefined, "Give disciplines, categories or both. To mark every part, clear the filter");
 const gridHeadsSchema = z
   .object({
     auto: z.boolean().optional(),
@@ -474,6 +477,8 @@ const viewPropsPatchObject = z
     showClearanceOutlines: z.boolean(),
     showClearanceLabels: z.boolean(),
     hideDeviceMarks: z.boolean(),
+    /** null: mark every part again. */
+    partMarkFilter: partMarkFilterSchema.nullable(),
     typeMarkFallback: z.boolean(),
     /** Grid head jogging and hand-placed heads; `null` returns to automatic jogging. Offsets are paper mm from the grid line. */
     gridHeads: gridHeadsSchema.nullable(),
@@ -595,6 +600,7 @@ function checkGridHeadsPatch(gridHeads: unknown, viewId: string): void {
 
 const CUT_FILL_UNREAD = "Cut fills by material can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 
+const PART_MARK_FILTER_UNREAD = "A part mark filter can't be saved on a view yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 const TYPE_MARK_FALLBACK_UNREAD = "Turning off the type mark fallback can't be saved on a view yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 const RUN_LABEL_MOVES_UNREAD = "A moved run label can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
 const EMBEDDED_BEYOND_UNREAD = "Embedded parts past the cut can't be saved on a view yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
@@ -685,6 +691,7 @@ export function documentRestoreRefusal(restored: BimElement, current: BimElement
     if (!existing?.gridHeads || canonicalJson(existing.gridHeads) !== canonicalJson(restored.props.gridHeads)) return GRID_HEADS_UNREAD;
   }
   if (restored.props?.cutFill !== undefined && restored.props.cutFill !== existing?.cutFill && !peersReadStoredFeature(VIEW_CUT_FILL_FEATURE)) return CUT_FILL_UNREAD;
+  if (restored.props?.partMarkFilter !== undefined && canonicalJson(restored.props.partMarkFilter) !== canonicalJson(existing?.partMarkFilter ?? null) && !peersReadStoredFeature(VIEW_PART_MARK_FILTER_FEATURE)) return PART_MARK_FILTER_UNREAD;
   if (restored.props?.typeMarkFallback !== undefined && restored.props.typeMarkFallback !== existing?.typeMarkFallback && !peersReadStoredFeature(VIEW_TYPE_MARK_FALLBACK_FEATURE)) return TYPE_MARK_FALLBACK_UNREAD;
   if (restored.props?.runLabelMoves !== undefined && !peersReadStoredFeature(VIEW_RUN_LABEL_MOVES_FEATURE) && canonicalJson(existing?.runLabelMoves ?? null) !== canonicalJson(restored.props.runLabelMoves)) return RUN_LABEL_MOVES_UNREAD;
   if (restored.props?.embeddedBeyond !== undefined && restored.props.embeddedBeyond !== existing?.embeddedBeyond && !peersReadStoredFeature(VIEW_EMBEDDED_BEYOND_FEATURE)) return EMBEDDED_BEYOND_UNREAD;
@@ -721,6 +728,7 @@ function checkColumnAlign(next: ScheduleDefinitionV2 | null | undefined, stored:
 function checkViewGraphicsPatch(viewType: ViewElement["viewType"], patch: Readonly<Record<string, unknown>> | undefined, viewId: string): void {
   checkGridHeadsPatch(patch?.gridHeads, viewId);
   if (patch?.cutFill !== undefined && !peerReads(VIEW_CUT_FILL_FEATURE)) fail(CUT_FILL_UNREAD, [viewId]);
+  if (patch?.partMarkFilter != null && !peerReads(VIEW_PART_MARK_FILTER_FEATURE)) fail(PART_MARK_FILTER_UNREAD, [viewId]);
   if (patch?.typeMarkFallback !== undefined && !peerReads(VIEW_TYPE_MARK_FALLBACK_FEATURE)) fail(TYPE_MARK_FALLBACK_UNREAD, [viewId]);
   if (patch?.runLabelMoves !== undefined && !peerReads(VIEW_RUN_LABEL_MOVES_FEATURE)) fail(RUN_LABEL_MOVES_UNREAD, [viewId]);
   if (patch?.embeddedBeyond !== undefined && !peerReads(VIEW_EMBEDDED_BEYOND_FEATURE)) fail(EMBEDDED_BEYOND_UNREAD, [viewId]);
@@ -763,7 +771,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     viewType: z.enum(["floor_plan", "ceiling_plan", "section", "elevation", "three_d", "schedule", "detail", "profile", "chart"]),
     cropMin: vec2,
     cropMax: vec2,
-    props: viewPropsPatchObject.extend({ level: z.string().min(1).max(40), markerLevelId: id, detailSource: detailSourceSchema, discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), viewTemplateId: id.transform(asElementId), graphicStyleSetId: id, graphicsProfile: graphicsProfileIdSchema, cropPolygon: z.array(vec2).min(3).max(200).readonly(), linkedElementIds: z.array(id.transform(asElementId)).max(500).readonly(), linkedSystemIds: z.array(id.transform(asElementId)).max(200).readonly(), lastReviewedRevision: z.number().int().min(0), atmosphere: viewAtmosphereSchema, flythrough: flythroughSchema, siteImagery: siteImagerySchema, gridHeads: gridHeadsSchema, ...view3dPropsShape }).partial().optional(),
+    props: viewPropsPatchObject.extend({ level: z.string().min(1).max(40), markerLevelId: id, partMarkFilter: partMarkFilterSchema, detailSource: detailSourceSchema, discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), viewTemplateId: id.transform(asElementId), graphicStyleSetId: id, graphicsProfile: graphicsProfileIdSchema, cropPolygon: z.array(vec2).min(3).max(200).readonly(), linkedElementIds: z.array(id.transform(asElementId)).max(500).readonly(), linkedSystemIds: z.array(id.transform(asElementId)).max(200).readonly(), lastReviewedRevision: z.number().int().min(0), atmosphere: viewAtmosphereSchema, flythrough: flythroughSchema, siteImagery: siteImagerySchema, gridHeads: gridHeadsSchema, ...view3dPropsShape }).partial().optional(),
   }),
   z.object({
     ...base,
@@ -772,7 +780,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     description: z.string().max(400).optional(),
     viewTypes: z.array(z.enum(["floor_plan", "ceiling_plan", "section", "elevation", "three_d", "detail", "schedule", "profile", "chart"])).max(9).optional(),
     locks: z.array(z.enum(VIEW_TEMPLATE_LOCK_KEYS)).max(VIEW_TEMPLATE_LOCK_KEYS.length),
-    props: viewPropsPatchObject.extend({ level: z.string().min(1).max(40), markerLevelId: id, detailSource: detailSourceSchema, discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), graphicStyleSetId: id, graphicsProfile: graphicsProfileIdSchema, atmosphere: viewAtmosphereSchema, siteImagery: siteImagerySchema, gridHeads: gridHeadsSchema }).partial(),
+    props: viewPropsPatchObject.extend({ level: z.string().min(1).max(40), markerLevelId: id, partMarkFilter: partMarkFilterSchema, detailSource: detailSourceSchema, discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), graphicStyleSetId: id, graphicsProfile: graphicsProfileIdSchema, atmosphere: viewAtmosphereSchema, siteImagery: siteImagerySchema, gridHeads: gridHeadsSchema }).partial(),
     sourceLibraryId: z.string().min(1).max(200).optional(),
   }),
   z.object({
@@ -1369,7 +1377,7 @@ function replacedScheduleKinds(current: ViewProps | undefined, patch: z.infer<ty
 
 /** Patch fields replace; `discipline: null` clears the discipline (everything prints in ink). `diagramHints` merges into `diagram.hints`. */
 function mergeProps(current: ViewProps | undefined, patch: z.infer<typeof viewPropsPatch>): ViewProps {
-  const { level, markerLevelId, gridHeads, discipline, workingAngleDeg, viewBottomMm, viewTopMm, viewTopRef, viewTemplateId, browserGroup, sortOrder, graphicStyleSetId, graphicsProfile, categoryOverrides, cropPolygon, runLabelMoves, hiddenElementIds, halftoneElementIds, hatchedElementIds, detailSource, linkedElementIds, linkedSystemIds, lastReviewedRevision, atmosphere, flythrough, walkGame, diagramHints, hiddenDrafting, hideDrafting, siteImagery, ...rest } = patch;
+  const { level, markerLevelId, gridHeads, discipline, workingAngleDeg, viewBottomMm, viewTopMm, viewTopRef, viewTemplateId, browserGroup, sortOrder, graphicStyleSetId, graphicsProfile, categoryOverrides, cropPolygon, runLabelMoves, hiddenElementIds, halftoneElementIds, hatchedElementIds, detailSource, linkedElementIds, linkedSystemIds, lastReviewedRevision, atmosphere, flythrough, walkGame, diagramHints, hiddenDrafting, hideDrafting, siteImagery, partMarkFilter, ...rest } = patch;
   let merged: ViewProps = { ...current, ...rest };
   if (level !== undefined) {
     const { level: _old, ...without } = merged;
@@ -1512,7 +1520,7 @@ function mergeProps(current: ViewProps | undefined, patch: z.infer<typeof viewPr
     const { [key]: _replaced, ...without } = merged;
     merged = without;
   }
-  for (const [key, value] of [["viewBottomMm", viewBottomMm], ["viewTopMm", viewTopMm], ["viewTopRef", viewTopRef], ["viewTemplateId", viewTemplateId], ["browserGroup", browserGroup], ["sortOrder", sortOrder], ["graphicStyleSetId", graphicStyleSetId], ["graphicsProfile", graphicsProfile]] as const) {
+  for (const [key, value] of [["viewBottomMm", viewBottomMm], ["viewTopMm", viewTopMm], ["viewTopRef", viewTopRef], ["viewTemplateId", viewTemplateId], ["browserGroup", browserGroup], ["sortOrder", sortOrder], ["graphicStyleSetId", graphicStyleSetId], ["graphicsProfile", graphicsProfile], ["partMarkFilter", partMarkFilter]] as const) {
     if (value === undefined) continue;
     const { [key]: _old, ...without } = merged;
     merged = value === null ? without : { ...without, [key]: key === "viewTemplateId" ? asElementId(String(value)) : value };

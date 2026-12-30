@@ -23,6 +23,8 @@ import {
   authorizeConnection,
   branchHistory,
   computeBranchRebase,
+  requireInstalledAddOns,
+  touchesModelSetup,
   storeHistory,
   kernelScheduleEvaluator,
   mergeSessionHandler,
@@ -51,7 +53,7 @@ import { LineageError, lineageModelId } from "@permitzip/bim-kernel/lineages";
 import { ForkHistoryError, branchAcceptsEdits, branchClosedMessage, branchModelId, parseBranchModelId, warmModel, type Actor, type BranchRef, type Changeset, type ModelState, type WarmTimings } from "@permitzip/bim-kernel";
 import { MissingAddOnsError, unbindModelPacks, withModelPacks } from "@permitzip/bim-kernel/packs";
 import { authorityProtocol } from "./authority-protocol";
-import { bindServedModelState, ensureFirstPartyAddOns, setInstalledPacks, setMissingAddOnsPolicy, touchesModelSetup } from "./packs";
+import { bindServedModelState, ensureFirstPartyAddOns, setInstalledPacks, setMissingAddOnsPolicy } from "./packs";
 import { loadOptInAddOns } from "./opt-in";
 import { loadConfig, servedModelId, type ServedModels } from "./config";
 import { OPENING_ELSEWHERE, RECONNECTING, REFRESHING_SIGN_IN, REVOKED, WRONG_MODEL } from "./messages";
@@ -85,6 +87,7 @@ const config = loadConfig(process.env, { forbiddenDbRefDigests: hostModule?.forb
 const optIn = await loadOptInAddOns(process.env);
 setInstalledPacks(optIn.packs);
 setMissingAddOnsPolicy(config.missingAddOns);
+const modelSetupGate = config.missingAddOns === "refuse" ? requireInstalledAddOns(optIn.packs) : undefined;
 if (optIn.carried.length > 0) console.log(`[bim-authority] opt-in add-ons available (on only where a model pins them): ${optIn.carried.map((a) => `${a.id} ${a.version} (${a.package})`).join(", ")}${optIn.comparedWith ? `; matches the script runner's ${optIn.comparedWith}` : ""}`);
 const sql = connect(config.dbUrl, 8);
 const nativeBrowser = config.authMode === "native" ? nativeBrowserRoutes(sql, process.env, config.local) : null;
@@ -437,6 +440,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
   });
   const t0 = performance.now();
   const sequencer = await Sequencer.start(store, config.groupCommit); // throws LeaseHeldError while another process owns the model
+  if (modelSetupGate) sequencer.setModelSetupGate(modelSetupGate);
   const baseModelId = branchRef?.baseModelId ?? modelId;
   const mainHistory = baseSource ? storeHistory(baseSource) : null;
   const ownHistory = branchRef && mainHistory ? branchHistory(() => branchService?.current()?.baseRevision ?? branchRef.baseRevision, store, mainHistory) : storeHistory(store);
@@ -549,6 +553,8 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
                   message: computed.message,
                 };
               }
+              const setupRefusal = modelSetupGate?.(computed.model);
+              if (setupRefusal) throw new BranchRefusal(setupRefusal);
               await store.rebaseBranch({
                 parentModelId,
                 newBaseRevision: computed.baseRevision,
@@ -598,7 +604,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
   const t2 = performance.now();
   // Commands already resolve a switch from the model itself; this keeps reads by id (graph, schedules, warm-up) in step.
   sequencer.onCommit((changeset) => {
-    if (!touchesModelSetup(changeset.elements.map((element) => element.id))) return;
+    if (!touchesModelSetup(changeset)) return;
     sequencer
       .head()
       .then((next) => bindServedModelState(next))

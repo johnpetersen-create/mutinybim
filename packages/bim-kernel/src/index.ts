@@ -138,6 +138,7 @@ export * from "./commands/view3d";
 export * from "./levels";
 export * from "./linked-levels";
 export * from "./reference-geometry";
+export { OutlineGrid } from "./outline-grid";
 export * from "./commands/levels";
 export * from "./routing/types";
 export * from "./routing/rules";

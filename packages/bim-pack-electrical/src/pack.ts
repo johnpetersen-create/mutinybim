@@ -67,7 +67,8 @@ import { TRANSFORMER_PARAMETERS } from "./diagrams/transformer";
 import { CLASS_POINT } from "@permitzip/bim-pack/runtime";
 import { ELECTRICAL_KEYNOTE_TABLES } from "./keynotes";
 import { LIBRARY_ROWS_POINT, PARAMETER_SET_POINT, type PackParameterSet } from "@permitzip/bim-kernel";
-import { ELECTRICAL_LAMPS, ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, PHOTOMETRIC_GRID_ROW } from "./photometrics";
+import { ELECTRICAL_LAMPS, ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, ELECTRICAL_RADIANCE_EXPORT_TARGET, PHOTOMETRIC_GRID_ROW } from "./photometrics";
+import { EXPORT_TARGET_POINT } from "@permitzip/bim-kernel/formats";
 import { LIGHTING_SHEET_CHECK } from "./photometrics/sheet-check";
 import { CALC_SHEET_POINT } from "@permitzip/bim-kernel/calc-sheets";
 import { STANDBY_ROLE_PARAMETERS } from "./connections/standby-role";
@@ -413,6 +414,7 @@ export const ELECTRICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(LINT_RULE_POINT, ELECTRICAL_LINT_RULES),
   contribute(AGENT_TOOL_POINT, ELECTRICAL_AGENT_TOOLS),
   contribute(PACK_READ_POINT, [...ELECTRICAL_PACK_READS, ELECTRICAL_PLANNED_ROW_FACTS, ELECTRICAL_ELEMENT_ROW_FACTS, ...ELECTRICAL_SCRIPT_READS, ...FIRE_ALARM_READS, MODELED_CONDUIT_FILL_READ, RACEWAY_COST_READ]),
+  contribute(EXPORT_TARGET_POINT, [ELECTRICAL_RADIANCE_EXPORT_TARGET]),
   contribute(MEASURE_RULE_POINT, [ELECTRICAL_MEASURE_RULE]),
   contribute(PROPOSER_POINT, [RECEPTACLE_PROPOSER]),
   contribute(LIBRARY_ROWS_POINT, [...ELECTRICAL_SCHEDULE_TEMPLATES, ...ELECTRICAL_KEYNOTE_TABLES]),

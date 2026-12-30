@@ -25,6 +25,7 @@ describe("Showcase P-109: pipes and fixtures in front of doors", () => {
     found = all.filter((f) => DOOR_CLEARANCE_RULES.includes(f.rule));
   });
   const on = (id: string) => found.filter((f) => f.elementIds.includes(id));
+  const involvesWall = (f: Finding) => f.elementIds.some((id) => m.elements[id]?.kind === "wall");
 
   it("keeps the entry door's footing and bars out of every schedule and takeoff", () => {
     const parts: string[] = [DOOR_CLEARANCE_IDS.footing, ...DOOR_CLEARANCE_IDS.bars];
@@ -94,8 +95,17 @@ describe("Showcase P-109: pipes and fixtures in front of doors", () => {
     ["d-102", "sd-1e"], ["d-102", "sd-2d"], ["d-103", "vanity-l1"], ["d-106", "tbl-studio-4"],
     ["d-203", "vanity-l2"], ["d-dh-103", "site-bol-4"], ["d-dh-106", "dc-rack-dh2-F1"],
   ];
+  it("finds the core wall shown at D105 on A-1099 and no other wall obstructions", () => {
+    // The 203 mm core wall reaches 9.5 mm into the landing at the left jamb.
+    const walls = found.filter(involvesWall);
+    expect(walls).toEqual([expect.objectContaining({
+      rule: DOOR_CLEARANCE_RULE, severity: "warning", elementIds: ["d-105", "w-l1-core"],
+      message: expect.stringContaining("landing below the head"),
+    })]);
+  });
+
   it("reports nothing else on the Showcase beyond the known obstructions", () => {
-    const others = found.filter((f) => !/P109-/.test(f.message)).map((f) => [...f.elementIds].sort().join(" + "));
+    const others = found.filter((f) => !/P109-/.test(f.message) && !involvesWall(f)).map((f) => [...f.elementIds].sort().join(" + "));
     const known = KNOWN.map((pair) => [...pair].sort().join(" + "));
     expect(others.filter((pair) => !known.includes(pair))).toEqual([]);
     // Wall-mounted items allowed as protruding objects (a dimmer beside D201) and a wall light above 80 in. are not among them.

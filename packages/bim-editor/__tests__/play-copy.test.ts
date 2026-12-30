@@ -53,8 +53,8 @@ function withMore(from: ModelState): ModelState {
     // Give the test finishes their own names. The first material in Showcase can itself be glass.
     { ...material, id: "private-glazing", entry: { ...material.entry, id: "project.glazing", name: "Behind the bar glass", category: "glazing", textures: undefined } },
     { ...material, id: "pictured", entry: { ...material.entry, id: "project.pictured", name: "Behind the bar", category: "Vinyl", textures: { albedo: "https://pictures.example/a.png", normal: "/api/files/7", roughness: "preset:brushed" } } },
-    { ...material, id: "painted", entry: { ...material.entry, id: "project.painted", name: "Behind the bar", category: "Vinyl", textures: PAINTED } },
-    { ...type, id: "painted-type", definition: { ...type.definition, materials: [{ id: "part.seat", name: "Behind the bar", category: "Vinyl", color: "#223344", textures: PAINTED }] } },
+    { ...material, id: "painted", entry: { ...material.entry, id: "project.painted", emissive: "#ffa144", emissiveIntensity: 2, name: "Behind the bar", category: "Vinyl", textures: PAINTED } },
+    { ...type, id: "painted-type", definition: { ...type.definition, materials: [{ id: "part.seat", name: "Behind the bar", category: "Vinyl", color: "#223344", emissive: "#ffaa00", emissiveIntensity: 0, textures: PAINTED }] } },
     { ...seat, id: "painted-part", typeId: "painted-type" },
     // One whose poses and small movements say what they are called.
     { ...animal, id: "named-animal", definition: { ...animal.definition, behaviors: [{
@@ -175,6 +175,7 @@ test("a finish that looks different is seen to be different, and never shares it
   // Two that differ in name alone are one to a guest.
   expect(guests((m) => ({ ...m, name: "Behind the bar" }))).toEqual(asMade);
   const looks: readonly Partial<PartMaterial>[] = [
+    { emissive: "#ffb46b" }, { emissive: "#ffb46b", emissiveIntensity: 2.4 },
     { color: "#123456" }, { roughness: 0.123 }, { metalness: 0.123 }, { opacity: 0.123 }, { clearcoat: 0.123 }, { clearcoatRoughness: 0.123 }, { ior: 1.123 }, { transmission: 0.123 }, { reflectance: 0.123 },
     { pattern: "metal" }, { textures: { tileWidthMm: 123 } }, { textures: PAINT_FOR_GUESTS as PartMaterial["textures"] },
     { textures: { ...(PAINT_FOR_GUESTS as PartMaterial["textures"]), faces: ["left"] } }, { textures: { paint: PAINT_FOR_GUESTS.paint } as PartMaterial["textures"] },
@@ -298,6 +299,7 @@ const SHARED: readonly RegExp[] = [
   /^mep_system\.(?:systemKind|domain|graphics\.colour)$/, /^run_\w+\.(?:domain|size\.\w+|family|fittingType|params\.\w+|widthAxis)\b/, /^riser_segment\.(?:service|profile)\b/,
   /^element_type\.forKinds/, /^part\.(?:mount|positionId)$/,
   /^organization\.entry\.(?:type|color|defaultVisibility|activeGroupId|activePhaseId|statuses\.\w+|packId|version)$/,
+  // Plant text in emission colours, too. Guest copies must reject malformed values.
   /^service_catalog\.entry\.(?:type|id|color|pattern|ripples|layers.*)$/,
   // What is painted on a finish, words and all. Its picture files never go: the test on pictures says so.
   /^(?:service_catalog\.entry|part_type\.definition\.materials\[\])\.textures\.(?:fit|faces|paint)\b/, /^part_type\.definition\.materials\[\]\.(?:id|color|pattern|ripples)$/,
@@ -545,7 +547,7 @@ const PART_TEXTS = {
   "interactions[].level": "unit",
   "interactions[].states[]": "action name values{}",
   "interactions[].turns": "off",
-  "materials[]": "category color id name planCutFill",
+  "materials[]": "category color emissive id name planCutFill",
   ...Object.fromEntries(["color", "relief", "roughness", "glow", "normal", "shine"].flatMap((layer) => ["marks[]", "marks[].marks[]"].flatMap((marks) => {
     const at = `materials[].textures.paint.${layer}.${marks}`;
     return [[at, "colors[] fill stroke text"], [`${at}.fill`, "from to"], [`${at}.picture`, "contentHash fileId"]];
@@ -642,8 +644,8 @@ test("the project's words about its own site, groups, levels and pictures stay b
   expect(own("private-glazing")).toMatchObject({ entry: { id: "project.glazing", name: "glass", category: "glazing" } });
   expect(own("pictured")).toMatchObject({ entry: { id: "project.pictured", name: "Material" } });
   // A painting goes without its picture files, wherever in it they are.
-  expect(own("painted")).toMatchObject({ entry: { id: "project.painted", name: "Material", textures: PAINT_FOR_GUESTS } });
-  expect(own("painted-type")).toMatchObject({ definition: { materials: [{ id: "part.seat", name: "Material", color: "#223344", textures: PAINT_FOR_GUESTS }] } });
+  expect(own("painted")).toMatchObject({ entry: { id: "project.painted", emissive: "#ffa144", emissiveIntensity: 2, name: "Material", textures: PAINT_FOR_GUESTS } });
+  expect(own("painted-type")).toMatchObject({ definition: { materials: [{ id: "part.seat", name: "Material", color: "#223344", emissive: "#ffaa00", emissiveIntensity: 0, textures: PAINT_FOR_GUESTS }] } });
   expect(own("unplaced-type")).toBeUndefined();
   // Two on the first finish, three on each of the others. What the newt's own file brings comes along with that file.
   expect(copy.leftOut.pictures).toBe(8);

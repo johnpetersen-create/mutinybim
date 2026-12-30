@@ -334,6 +334,11 @@ import {
   storedScheduleFields,
   stageScheduleCsvFill,
   checkScheduleCsv,
+  scheduleCsvDefinitionOf,
+  scheduleCsvFillMap,
+  writeScheduleCsv,
+  ScheduleCsvExportError,
+  type ScheduleCsvExport,
   SCHEDULE_CSV_MAX_COLUMNS,
   ScheduleCsvError,
   type ScheduleCsvCheck,
@@ -350,6 +355,7 @@ import {
   type ScheduleRebasePreview,
   type StyledGanttReview,
 } from "@permitzip/bim-kernel/schedules";
+export type { ScheduleCsvExport, ScheduleCsvExportColumn, ScheduleCsvProtectedCell, ScheduleCsvSkippedColumn } from "@permitzip/bim-kernel/schedules";
 export type { ScheduleCsvCell, ScheduleCsvCheck, ScheduleCsvCheckLine, ScheduleCsvCheckSpec, ScheduleCsvCheckStatus, ScheduleCsvColumnMap, ScheduleCsvFillSpec, ScheduleCsvLine, ScheduleCsvLineStatus, ScheduleCsvReceipt } from "@permitzip/bim-kernel/schedules";
 export type { PhaseBlocker, PhaseDeliverable, PhaseFreezeReceipt, PhaseHandoffReceipt, PhaseParty, PhaseReadinessEvidence, PhaseReadinessPlan,
   PhaseReadinessReport, PhaseReadinessRow, PhaseWaiverWindow, ReadinessPhase } from "@permitzip/bim-kernel";
@@ -1852,6 +1858,8 @@ export interface PlanViewSpec {
   readonly showClearanceLabels?: boolean;
   /** Plans: hide automatic per-instance marks on repetitive devices (receptacles, switches, fixtures) while keeping equipment & manual tags visible. Default false. */
   readonly hideDeviceMarks?: boolean;
+  /** Plans: print automatic marks only on these parts, by discipline, category or both (both must match). The other parts still draw, and placed tags stay. Default: every part. */
+  readonly partMarkFilter?: ViewProps["partMarkFilter"];
   /** Plans: false leaves a part with a blank mark unmarked, instead of printing its type mark. Marks of its own and placed tags still print. Default true. */
   readonly typeMarkFallback?: boolean;
   /**
@@ -1974,6 +1982,8 @@ export interface ViewChanges {
   readonly showClearanceLabels?: boolean;
   /** Plans: hide automatic per-instance marks on repetitive devices (receptacles, switches, fixtures) while keeping equipment & manual tags visible. */
   readonly hideDeviceMarks?: boolean;
+  /** Plans: print automatic marks only on these parts, by discipline, category or both (both must match). The other parts still draw, and placed tags stay. Default: every part. null marks every part again. */
+  readonly partMarkFilter?: ViewProps["partMarkFilter"] | null;
   /** Plans: false leaves a part with a blank mark unmarked, instead of printing its type mark. Marks of its own and placed tags still print. Default true. */
   readonly typeMarkFallback?: boolean;
   /**
@@ -2014,7 +2024,7 @@ const VIEW_CHANGE_OPTIONS = knownOptionKeys<ViewChanges>({
   viewTemplate: true, discipline: true, scale: true, cutHeight: true, viewTop: true, viewTopRef: true, browserGroup: true, sortOrder: true,
   viewBottom: true, viewDepth: true, showFloorUnderlay: true, cutFill: true, embeddedBeyond: true, siteImagery: true, detailLevel: true, visualStyle: true, surfaceColors: true, showLineCodes: true,
   offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, symbolScale: true, hide: true,
-  hideElements: true, halftoneElements: true, hatchedElements: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
+  hideElements: true, halftoneElements: true, hatchedElements: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, partMarkFilter: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
   diagramHints: true, locked: true, references: true,
 });
 
@@ -2358,6 +2368,8 @@ export interface ViewTemplateSpec {
   readonly showClearanceOutlines?: boolean;
   readonly showClearanceLabels?: boolean;
   readonly hideDeviceMarks?: boolean;
+  /** Plans: print automatic marks only on these parts, by discipline, category or both (both must match). The other parts still draw, and placed tags stay. Default: every part. null marks every part again. */
+  readonly partMarkFilter?: ViewProps["partMarkFilter"] | null;
   /** Plans: false leaves a part with a blank mark unmarked, instead of printing its type mark. Marks of its own and placed tags still print. Default true. */
   readonly typeMarkFallback?: boolean;
   /** Drafting categories this template hides. tags hides every tag, placed ones included (explicit_tags hides only the placed ones); callouts stay until callouts is listed. Granular toggles (`run_labels`, `run_insulation`, `part_marks`, `space_labels`, `explicit_tags`) apply too. Applied when category_overrides is locked. */
@@ -2411,6 +2423,7 @@ function toTemplateProps(spec: Omit<ViewTemplateSpec, "id" | "name" | "descripti
     ...(spec.showClearanceOutlines !== undefined ? { showClearanceOutlines: spec.showClearanceOutlines } : {}),
     ...(spec.showClearanceLabels !== undefined ? { showClearanceLabels: spec.showClearanceLabels } : {}),
     ...(spec.hideDeviceMarks !== undefined ? { hideDeviceMarks: spec.hideDeviceMarks } : {}),
+    ...(spec.partMarkFilter !== undefined ? { partMarkFilter: spec.partMarkFilter } : {}),
     ...(spec.typeMarkFallback !== undefined ? { typeMarkFallback: spec.typeMarkFallback } : {}),
     ...(spec.hideDrafting !== undefined ? { hideDrafting: [...spec.hideDrafting] } : {}),
     ...(spec.categoryOverrides !== undefined ? { categoryOverrides: toCategoryOverrides(spec.categoryOverrides) } : {}),
@@ -2421,7 +2434,7 @@ const PLAN_VIEW_KEYS = {
   level: true, name: true, discipline: true, scale: true, cutHeight: true, viewTop: true, viewTopRef: true, browserGroup: true, sortOrder: true,
   viewBottom: true, viewDepth: true, detailLevel: true, visualStyle: true, surfaceColors: true, showLineCodes: true, offsetStackedRuns: true,
   stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, symbolScale: true, hide: true, hideElements: true,
-  showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, crop: true, cropPolygon: true, viewTemplate: true,
+  showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, partMarkFilter: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, crop: true, cropPolygon: true, viewTemplate: true,
   id: true,
 } as const;
 const PLAN_VIEW_OPTIONS = knownOptionKeys<PlanViewSpec>(PLAN_VIEW_KEYS);
@@ -2457,7 +2470,7 @@ const VIEW_TEMPLATE_OPTIONS = knownOptionKeys<ViewTemplateSpec>({
   viewTop: true, viewTopRef: true, viewBottom: true, viewDepth: true, showFloorUnderlay: true, detailLevel: true, visualStyle: true,
   surfaceColors: true, showHiddenLines: true, hiddenLineCategories: true, cutPattern: true, cutFill: true, embeddedBeyond: true, lineWeights: true,
   showLineCodes: true, offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true,
-  symbolScale: true, hide: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, packProps: true,
+  symbolScale: true, hide: true, showClearanceOutlines: true, showClearanceLabels: true, hideDeviceMarks: true, partMarkFilter: true, typeMarkFallback: true, hideDrafting: true, categoryOverrides: true, packProps: true,
   sourceLibraryId: true,
 });
 const SHEET_OPTIONS = knownOptionKeys<SheetSpec>({
@@ -2521,6 +2534,7 @@ function view(ctx: ScriptContext, viewType: CreateView["viewType"], spec: Ceilin
     ...(spec.showClearanceOutlines !== undefined ? { showClearanceOutlines: spec.showClearanceOutlines } : {}),
     ...(spec.showClearanceLabels !== undefined ? { showClearanceLabels: spec.showClearanceLabels } : {}),
     ...(spec.hideDeviceMarks !== undefined ? { hideDeviceMarks: spec.hideDeviceMarks } : {}),
+    ...(spec.partMarkFilter !== undefined ? { partMarkFilter: spec.partMarkFilter } : {}),
     ...(spec.typeMarkFallback !== undefined ? { typeMarkFallback: spec.typeMarkFallback } : {}),
     ...(spec.categoryOverrides ? { categoryOverrides: toCategoryOverrides(spec.categoryOverrides) } : {}),
     ...(cropPolygon ? { cropPolygon } : {}),
@@ -2716,7 +2730,7 @@ const REVISION_DOCUMENT_OPTIONS = knownOptionKeys<NonNullable<SubmittalRevisionC
 
 const EXPORT_MODEL_OPTIONS = knownOptionKeys<ExportModelSpec>({
   format: true, scope: true, label: true, fileName: true, detail: true, centerAtOrigin: true, unit: true,
-  upAxis: true, version: true, mode: true, points: true, columns: true, zip: true, questions: true, findings: true, metrics: true, recordEvidenceIds: true, schema: true, include4d: true, zones: true,
+  upAxis: true, version: true, mode: true, points: true, columns: true, zip: true, questions: true, findings: true, metrics: true, recordEvidenceIds: true, schema: true, include4d: true, zones: true, options: true,
 });
 const BCF_TOPIC_OPTIONS = knownOptionKeys<Pick<ExportModelSpec, "questions">>({ questions: true });
 const BCF_IMPORT_PREVIEW_OPTIONS = knownOptionKeys<Pick<BcfImportScriptOptions, "projectId">>({ projectId: true });
@@ -2941,6 +2955,33 @@ function scheduleCellsFromCsv(ctx: ScriptContext, schedule: string, spec: Schedu
   const staged = onCsvSchedule(ctx, "documents.editScheduleCells", schedule, (session) => stageScheduleCsvFill(session, spec, sliceOf(ctx)?.scheduleLockedIds));
   applyScheduleCells(ctx, staged.commands);
   return { edited: staged.receipt.counts.applied, affectedElementIds: staged.affectedElementIds, scopes: staged.commands.length ? ["instance"] : [], confirm: [], csv: staged.receipt };
+}
+
+export interface ScheduleCsvOptions {
+  /** The column (id or heading) lines match on when the file is read back, such as "mark". Gives `fill`. */
+  readonly key?: string;
+}
+
+/** `documents.scheduleCsv`: the file, and with `key` the map that reads it back. */
+export interface ScheduleCsvText extends ScheduleCsvExport {
+  /** With `key`: `{ match, columns }` for `documents.previewScheduleCsv` or `documents.editScheduleCells` (every column a row can be typed into). */
+  readonly fill?: { readonly match: { readonly csv: string; readonly column: string }; readonly columns: readonly ScheduleCsvFillSpec["columns"][number][] };
+}
+
+const SCHEDULE_CSV_OPTIONS = knownOptionKeys<ScheduleCsvOptions>({ key: true });
+
+/** A schedule view's CSV as the `csv` export target writes it, with script errors in words. */
+function scheduleCsvOfView(model: ModelState, view: ViewElement, slice: ModelSlice | undefined): ScheduleCsvExport {
+  try {
+    const def = scheduleCsvDefinitionOf(view);
+    if (slice) openRows(model, def, view.id, slice);
+    const phase = { ...(view.props?.phaseId ? { phaseId: view.props.phaseId } : {}), ...(view.props?.phaseFilterId ? { phaseFilterId: view.props.phaseFilterId } : {}) };
+    return writeScheduleCsv(model, def, { viewId: view.id, phase });
+  } catch (err) {
+    if (err instanceof ScheduleCsvExportError) throw new ScriptRunError(err.message);
+    if (err instanceof ScheduleDefinitionError) throw new ScriptRunError(`This schedule can't be built: ${err.problems.map((p) => p.message).join(" ")}`);
+    throw err;
+  }
 }
 
 function storedDefinition(view: ViewElement): ScheduleDefinitionV2 {
@@ -3331,7 +3372,7 @@ export interface BcfFindingLike {
 }
 
 export interface ExportModelSpec {
-  /** Registered export format id: `"glb"` (glTF 2.0 binary, default), `"obj"` (Wavefront OBJ), `"stl"` (Binary STL), `"ifc"` (IFC 4.3, the whole model or selected elements; `metadata.skipped` lists what it left out and why), `"dwg"` (DWG), `"dxf"` (DXF), `"pdf"` (sheet review), or `"<pack>.<name>"`. */
+  /** Registered export format id: `"glb"` (glTF 2.0 binary, default), `"obj"` (Wavefront OBJ), `"stl"` (Binary STL), `"ifc"` (IFC 4.3, the whole model or selected elements; `metadata.skipped` lists what it left out and why), `"dwg"` (DWG), `"dxf"` (DXF), `"pdf"` (sheet review), `"csv"` (one schedule's rows, with `scope: { view }`), or `"<pack>.<name>"`. */
   readonly format?: string;
   /** What to export: `"model"` (default), `{ level: "<id or name>" }`, `{ elements: ["<id, type, or mark>", ...] }`, `{ view: "<id or name>" }` (DWG/DXF at full size in model space), or `{ sheet: "<id or number>" }` (DWG/DXF as a layout with a viewport to scale for each view, or a review PDF), or an ordered list of sheet ids or numbers in `{ sheets }` (one review PDF). */
   readonly scope?: "model" | { readonly level: string } | { readonly elements: readonly string[] } | { readonly view: string } | { readonly sheet: string } | { readonly sheets: readonly string[] };
@@ -3371,6 +3412,8 @@ export interface ExportModelSpec {
   readonly findings?: readonly BcfFindingLike[];
   /** `metrics-json` only (and required there): the metric set the file computes on the saved revision, as `documents.metricsPackage` takes it. */
   readonly metrics?: MetricSet;
+  /** Optional format-specific settings passed through to `EXPORT_TARGET_POINT` writers (for example LandXML `linearUnit`/`includeSurfaces`/`includeAlignments` or Radiance `skyModel`/`sunAzimuthDeg`/`sunElevationDeg`/`includeLuminaires`/`gridSpacingFt`/`workplaneHeightIn`). */
+  readonly options?: Readonly<Record<string, unknown>>;
 }
 
 /** Where a linked CAD (`.dwg` / `.dxf`) or scaled vector PDF underlay sits in 3D model space. */
@@ -4710,6 +4753,7 @@ export const documents = {
         ...(changes.showClearanceOutlines !== undefined ? { showClearanceOutlines: changes.showClearanceOutlines } : {}),
         ...(changes.showClearanceLabels !== undefined ? { showClearanceLabels: changes.showClearanceLabels } : {}),
         ...(changes.hideDeviceMarks !== undefined ? { hideDeviceMarks: changes.hideDeviceMarks } : {}),
+        ...(changes.partMarkFilter !== undefined ? { partMarkFilter: changes.partMarkFilter } : {}),
         ...(changes.typeMarkFallback !== undefined ? { typeMarkFallback: changes.typeMarkFallback } : {}),
         ...(changes.hideDrafting !== undefined ? { hideDrafting: [...changes.hideDrafting] } : {}),
         ...(changes.categoryOverrides !== undefined ? { categoryOverrides: toCategoryOverrides(changes.categoryOverrides) } : {}),
@@ -5219,6 +5263,29 @@ export const documents = {
         model.settings?.unitSystem,
         window.units ?? "si",
       );
+    });
+  },
+  /**
+   * A schedule's rows as CSV text, the same file `documents.exportModel(ctx, { format: "csv", scope: { view } })`
+   * writes: a heading line from the columns (units in the headings), then one line per row in the schedule's
+   * order, RFC 4180 quoting, UTF-8 with no byte-order mark. Quantities are plain numbers in the heading's unit.
+   * A text value a spreadsheet would run as a formula gets a leading apostrophe and is listed in `protectedCells`.
+   * Pass `{ key: "mark" }` for `fill`, the `{ match, columns }` that reads the file back with
+   * `documents.previewScheduleCsv` or `documents.editScheduleCells`.
+   */
+  scheduleCsv(ctx: ScriptContext, schedule: string, opts: ScheduleCsvOptions = {}): ScheduleCsvText {
+    assertKnownOptions(opts, SCHEDULE_CSV_OPTIONS, "documents.scheduleCsv");
+    if (opts.key !== undefined && (typeof opts.key !== "string" || !opts.key.trim())) throw new ScriptRunError("documents.scheduleCsv key is the id or heading of the column lines match on, such as \"mark\".");
+    return onWorking(ctx, "documents.scheduleCsv", (model) => {
+      const view = viewIn(model, schedule, "schedule view");
+      const file = scheduleCsvOfView(model, view, sliceOf(ctx));
+      if (opts.key === undefined) return file;
+      try {
+        return { ...file, fill: scheduleCsvFillMap(file, opts.key) };
+      } catch (err) {
+        if (err instanceof ScheduleCsvExportError) throw new ScriptRunError(err.message);
+        throw err;
+      }
     });
   },
   /**
@@ -7868,6 +7935,8 @@ export const documents = {
     if (isBcf && spec.questions !== undefined && spec.findings !== undefined) throw new ScriptRunError("A BCF file carries questions or findings, not both. Export two files.");
     const findings = isBcf && spec.findings !== undefined ? bcfFindingsForExport(ctx, spec.findings) : undefined;
     const questions = isBcf && findings === undefined ? bcfQuestionsForExport(ctx, spec.questions) : undefined;
+    const isScheduleCsv = target === "csv";
+    if (isScheduleCsv && (!spec.scope || spec.scope === "model" || !("view" in spec.scope))) throw new ScriptRunError('A CSV is written from one schedule: documents.exportModel(ctx, { format: "csv", scope: { view: "<schedule id or name>" } }).');
     const isMetrics = target === "metrics-json";
     if (!isMetrics && spec.metrics !== undefined) throw new ScriptRunError('metrics is for format "metrics-json" only.');
     if (isMetrics && spec.scope !== undefined && spec.scope !== "model") throw new ScriptRunError('A metrics package is computed on the whole saved revision: leave scope out.');
@@ -7897,6 +7966,8 @@ export const documents = {
         defaultLabel = `${level.name} (${target.toUpperCase()})`;
       } else if ("view" in rawScope) {
         const v = viewIn(model, rawScope.view, "exportModel");
+        // Build it now, so a view that isn't a list schedule is refused before anyone approves the run.
+        if (isScheduleCsv) scheduleCsvOfView(model, v, sliceOf(ctx));
         scope = { kind: "view", viewId: v.id };
         defaultLabel = `${v.name} (${target.toUpperCase()})`;
       } else if ("sheets" in rawScope) {
@@ -7978,6 +8049,7 @@ export const documents = {
         ...(questions ? { questions } : {}),
         ...(findings ? { findings } : {}),
         ...(metrics ? { metrics } : {}),
+        ...(spec.options !== undefined ? { options: spec.options } : {}),
       };
     });
     ctx.export(req);

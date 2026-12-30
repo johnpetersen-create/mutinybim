@@ -99,12 +99,13 @@ function joined(pieces: readonly Placed[]): JointShape {
   return { fixed: merge(pieces.filter((p) => p.tone !== "own")), own: merge(pieces.filter((p) => p.tone === "own")) };
 }
 
-const ball = (r: number) => new THREE.SphereGeometry(r, 24, 16);
-const limb = (r: number, length: number) => new THREE.CapsuleGeometry(r, length, 6, 16);
-/** A tube of revolution through [radius, height] points. */
-const turned = (points: readonly (readonly [number, number])[], from = 0, sweep = 2 * Math.PI) => new THREE.LatheGeometry(points.map(([r, y]) => new THREE.Vector2(r, y)), Math.max(3, Math.round((32 * sweep) / (2 * Math.PI))), from, sweep);
-
-function makeShapes(): PersonShapes {
+function makeShapes(software: boolean): PersonShapes {
+  // At software walk resolution a round limb spans only a few pixels. Keep
+  // every piece, its placement and its colours, with fewer sides on curves.
+  const ball = (r: number) => new THREE.SphereGeometry(r, software ? 10 : 24, software ? 6 : 16);
+  const limb = (r: number, length: number) => new THREE.CapsuleGeometry(r, length, software ? 2 : 6, software ? 8 : 16);
+  /** A tube of revolution through [radius, height] points. */
+  const turned = (points: readonly (readonly [number, number])[], from = 0, sweep = 2 * Math.PI) => new THREE.LatheGeometry(points.map(([r, y]) => new THREE.Vector2(r, y)), Math.max(3, Math.round(((software ? 10 : 32) * sweep) / (2 * Math.PI))), from, sweep);
   const flat = [1, 1, 0.66] as const;
   // The vest, 4 mm proud of itself at each reflective band.
   const vest = [[0.165, 0.02], [0.188, 0.06], [0.194, 0.2], [0.212, 0.36], [0.212, 0.44], [0.185, 0.5], [0.13, 0.55], [0.07, 0.575]] as const;
@@ -116,27 +117,27 @@ function makeShapes(): PersonShapes {
     torso: joined([
       piece(limb(0.15, 0.06), NAVY, [0, 0.02, 0], [1.12, 0.85, 0.82]),
       piece(turned([[0.176, 0.015], [0.182, 0.02], [0.182, 0.055], [0.176, 0.06]]), SOLE, [0, 0, 0], flat),
-      piece(new RoundedBoxGeometry(0.055, 0.04, 0.02, 2, 0.006), REFLECTIVE, [0, 0.038, -0.122]),
+      piece(new RoundedBoxGeometry(0.055, 0.04, 0.02, software ? 1 : 2, 0.006), REFLECTIVE, [0, 0.038, -0.122]),
       piece(turned(vest), "own", [0, 0, 0], flat),
       band(0.15, 0.192),
       band(0.27, 0.203),
       ...[0.5, -0.5, Math.PI - 0.5, Math.PI + 0.5].map((turn) => piece(turned([[0.204, 0.28], ...brace], turn - 0.11, 0.22), REFLECTIVE, [0, 0, 0], flat)),
       piece(turned(vest.slice(1, -1).map(([r, y]) => [r + 0.007, y] as const), Math.PI - 0.022, 0.044), SOLE, [0, 0, 0], flat),
-      piece(new RoundedBoxGeometry(0.07, 0.09, 0.02, 2, 0.008), SOLE, [0.1, 0.355, -0.131], [1, 1, 1], [0.05, 0, 0]),
-      piece(new THREE.CylinderGeometry(0.052, 0.06, 0.1, 20), SKIN, [0, 0.6, 0.005]),
-      piece(new THREE.TorusGeometry(0.062, 0.014, 10, 24), SHIRT, [0, 0.572, 0.005], [1, 1, 1], [Math.PI / 2, 0, 0]),
+      piece(new RoundedBoxGeometry(0.07, 0.09, 0.02, software ? 1 : 2, 0.008), SOLE, [0.1, 0.355, -0.131], [1, 1, 1], [0.05, 0, 0]),
+      piece(new THREE.CylinderGeometry(0.052, 0.06, 0.1, software ? 8 : 20), SKIN, [0, 0.6, 0.005]),
+      piece(new THREE.TorusGeometry(0.062, 0.014, software ? 4 : 10, software ? 10 : 24), SHIRT, [0, 0.572, 0.005], [1, 1, 1], [Math.PI / 2, 0, 0]),
     ]),
     // From the neck up; the eyes are 0.105 above it.
     head: joined([
       piece(ball(0.115), SKIN, [0, 0.105, 0], [0.92, 1.14, 1]),
       ...[-1, 1].map((side) => piece(ball(0.026), SKIN, [side * 0.108, 0.1, 0.012], [0.45, 1.2, 0.8])),
       // A hard hat: crown, ridge, brim and peak.
-      piece(new THREE.SphereGeometry(0.138, 32, 14, 0, 2 * Math.PI, 0, Math.PI / 2), "own", [0, 0.165, 0.004], [0.97, 0.86, 1.1]),
-      piece(new THREE.TorusGeometry(0.139, 0.007, 8, 32), "own", [0, 0.168, 0.004], [0.97, 1.1, 1], [Math.PI / 2, 0, 0]),
-      piece(new THREE.CylinderGeometry(0.128, 0.142, 0.012, 32, 1, false, Math.PI * 0.68, Math.PI * 0.64), "own", [0, 0.166, -0.05], [0.95, 1, 1.05], [0.1, 0, 0]),
-      ...[-0.032, 0, 0.032].map((x) => piece(new THREE.TorusGeometry(0.122, 0.006, 8, 24, Math.PI * 0.8), "own", [x, 0.166, 0.004], [1.06, 0.98, 1], [0, Math.PI / 2, Math.PI * 0.1])),
+      piece(new THREE.SphereGeometry(0.138, software ? 12 : 32, software ? 6 : 14, 0, 2 * Math.PI, 0, Math.PI / 2), "own", [0, 0.165, 0.004], [0.97, 0.86, 1.1]),
+      piece(new THREE.TorusGeometry(0.139, 0.007, software ? 4 : 8, software ? 12 : 32), "own", [0, 0.168, 0.004], [0.97, 1.1, 1], [Math.PI / 2, 0, 0]),
+      piece(new THREE.CylinderGeometry(0.128, 0.142, 0.012, software ? 12 : 32, 1, false, Math.PI * 0.68, Math.PI * 0.64), "own", [0, 0.166, -0.05], [0.95, 1, 1.05], [0.1, 0, 0]),
+      ...[-0.032, 0, 0.032].map((x) => piece(new THREE.TorusGeometry(0.122, 0.006, software ? 4 : 8, software ? 10 : 24, Math.PI * 0.8), "own", [x, 0.166, 0.004], [1.06, 0.98, 1], [0, Math.PI / 2, Math.PI * 0.1])),
       // Hair under it, at the back and sides.
-      piece(new THREE.SphereGeometry(0.119, 28, 14, Math.PI / 2 - 1.45, 2.9, 0, Math.PI * 0.6), SOLE, [0, 0.105, 0.002], [0.93, 1.14, 1]),
+      piece(new THREE.SphereGeometry(0.119, software ? 12 : 28, software ? 6 : 14, Math.PI / 2 - 1.45, 2.9, 0, Math.PI * 0.6), SOLE, [0, 0.105, 0.002], [0.93, 1.14, 1]),
     ]),
     upperArm: joined([
       piece(turned([[0.05, -0.065], [0.063, -0.06], [0.064, 0], [0.052, 0.036], [0.028, 0.054], [0, 0.06]]), "own", [0, 0, 0]),
@@ -147,41 +148,47 @@ function makeShapes(): PersonShapes {
     ]),
     // A glove in the person's own colour, as they see their own hands (walk-hands.ts).
     hand: joined([
-      piece(new THREE.CylinderGeometry(0.046, 0.042, 0.05, 16), "own", [0, 0.047, 0]),
-      piece(new RoundedBoxGeometry(0.045, 0.1, 0.082, 3, 0.02), "own", [0, -0.018, 0]),
+      piece(new THREE.CylinderGeometry(0.046, 0.042, 0.05, software ? 8 : 16), "own", [0, 0.047, 0]),
+      piece(new RoundedBoxGeometry(0.045, 0.1, 0.082, software ? 1 : 3, 0.02), "own", [0, -0.018, 0]),
       piece(limb(0.014, 0.035), "own", [0, 0, -0.048], [1, 1, 1], [-0.5, 0, 0]),
     ]),
     thigh: joined([piece(turned([[0, -0.49], [0.045, -0.475], [0.061, -0.43], [0.066, -0.34], [0.084, -0.1], [0.088, 0], [0.06, 0.07], [0, 0.09]]), NAVY, [0, 0, 0], [1, 1, 1.05])]),
     shin: joined([
       piece(turned([[0.054, -0.33], [0.056, -0.24], [0.064, -0.11], [0.061, 0], [0.04, 0.045], [0, 0.06]]), NAVY, [0, 0, 0], [1, 1, 1.05]),
-      piece(new THREE.CylinderGeometry(0.063, 0.06, 0.045, 20), REFLECTIVE, [0, -0.2, 0], [1, 1, 1.05]),
-      piece(new THREE.CylinderGeometry(0.064, 0.06, 0.12, 20), BOOT, [0, -0.36, 0]),
+      piece(new THREE.CylinderGeometry(0.063, 0.06, 0.045, software ? 8 : 20), REFLECTIVE, [0, -0.2, 0], [1, 1, 1.05]),
+      piece(new THREE.CylinderGeometry(0.064, 0.06, 0.12, software ? 8 : 20), BOOT, [0, -0.36, 0]),
     ]),
     foot: joined([
       piece(ball(0.06), BOOT, [0, 0.005, 0.005], [0.95, 0.85, 1.05]),
       piece(ball(0.062), BOOT, [0, -0.022, -0.1], [0.92, 0.72, 1.5]),
-      piece(new RoundedBoxGeometry(0.112, 0.028, 0.27, 2, 0.012), SOLE, [0, -0.064, -0.065]),
+      piece(new RoundedBoxGeometry(0.112, 0.028, 0.27, software ? 1 : 2, 0.012), SOLE, [0, -0.064, -0.065]),
     ]),
   };
 }
 
-// Everyone in the default figure shares one set of buffers, freed with the last of them.
-let shapes: PersonShapes | null = null;
-let people = 0;
+/** One set of buffers per detail level, freed with its last person. */
+class PersonBuffers {
+  private shapes: PersonShapes | null = null;
+  private people = 0;
+  constructor(readonly software: boolean) {}
 
-function takeShapes(): PersonShapes {
-  people++;
-  return (shapes ??= makeShapes());
-}
-
-function leaveShapes(): void {
-  if (--people > 0 || !shapes) return;
-  for (const { fixed, own } of Object.values(shapes)) {
-    fixed?.dispose();
-    own?.dispose();
+  take(): PersonShapes {
+    this.people++;
+    return (this.shapes ??= makeShapes(this.software));
   }
-  shapes = null;
+
+  leave(): void {
+    if (--this.people > 0 || !this.shapes) return;
+    for (const { fixed, own } of Object.values(this.shapes)) {
+      fixed?.dispose();
+      own?.dispose();
+    }
+    this.shapes = null;
+  }
 }
+
+const fullBuffers = new PersonBuffers(false);
+const softwareBuffers = new PersonBuffers(true);
 
 /** At most two letters: the first of the first and last words. */
 export function initialsOf(name: string): string {
@@ -191,7 +198,7 @@ export function initialsOf(name: string): string {
 }
 
 /** A round picture of the person for the front of the head. The picture is one the host already holds: nothing is fetched here. */
-function faceOf(name: string, color: THREE.Color, picture: CanvasImageSource | undefined): THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> | null {
+function faceOf(name: string, color: THREE.Color, picture: CanvasImageSource | undefined, software: boolean): THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> | null {
   if (typeof document === "undefined") return null;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = FACE_PX;
@@ -218,7 +225,7 @@ function faceOf(name: string, color: THREE.Color, picture: CanvasImageSource | u
   map.colorSpace = THREE.SRGBColorSpace;
   // A patch of the head's own oval, just outside it, from brow to chin.
   const wide = 1.5, tall = 1.3;
-  const patch = new THREE.SphereGeometry(0.118, 20, 20, 1.5 * Math.PI - wide / 2, wide, Math.PI / 2 + 0.18 - tall / 2, tall);
+  const patch = new THREE.SphereGeometry(0.118, software ? 10 : 20, software ? 10 : 20, 1.5 * Math.PI - wide / 2, wide, Math.PI / 2 + 0.18 - tall / 2, tall);
   const face = new THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>(patch, new THREE.MeshBasicMaterial({ map, transparent: true, toneMapped: false }));
   face.position.set(0, 0.105, 0);
   face.scale.set(0.92, 1.14, 1);
@@ -297,6 +304,7 @@ export class PersonFigure implements Figure {
   private readonly own: THREE.MeshStandardMaterial;
   private readonly leaveCrowd?: () => void;
   private readonly face: ReturnType<typeof faceOf>;
+  private readonly buffers: PersonBuffers;
   private phase = 0;
   private clock = 0;
   private stride = 0;
@@ -319,7 +327,8 @@ export class PersonFigure implements Figure {
   constructor({ name, color, picture }: Person, crowd?: WalkCrowd) {
     const pieces: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
     this.own = new THREE.MeshStandardMaterial({ color, vertexColors: true, roughness: 0.55 });
-    const from = takeShapes();
+    this.buffers = crowd?.softwareGpu ? softwareBuffers : fullBuffers;
+    const from = this.buffers.take();
     const joint = (parent: THREE.Object3D, shape: Joint, x: number, y: number, z = 0, ownName = "") => {
       const group = new THREE.Group();
       group.position.set(x, y, z);
@@ -338,7 +347,7 @@ export class PersonFigure implements Figure {
     this.hips.position.y = HIP_M;
     const torso = this.torso = joint(this.hips, "torso", 0, 0, 0, "Vest");
     this.head = joint(torso, "head", 0, STANDING_EYE_M - HIP_M - 0.105);
-    this.face = faceOf(name, color, picture);
+    this.face = faceOf(name, color, picture, this.buffers.software);
     if (this.face) this.head.add(this.face);
     this.limbs = [-1, 1].map((side) => {
       const upperArm = joint(torso, "upperArm", side * SHOULDER.x, SHOULDER.y);
@@ -501,6 +510,6 @@ export class PersonFigure implements Figure {
     this.face?.geometry.dispose();
     this.face?.material.map?.dispose();
     this.face?.material.dispose();
-    leaveShapes();
+    this.buffers.leave();
   }
 }

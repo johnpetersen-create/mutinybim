@@ -145,6 +145,8 @@ export interface ScriptExportRequest {
   readonly findings?: readonly BcfFindingInput[];
   /** The metric set a `metrics-json` file computes on the saved revision (`documents.exportModel` format `"metrics-json"`, `documents.metricsPackage`). */
   readonly metrics?: MetricSet;
+  /** Optional format-specific settings passed to `EXPORT_TARGET_POINT` writers (for example LandXML unit/surface flags or Radiance sky/grid settings). */
+  readonly options?: Readonly<Record<string, unknown>>;
   /**
    * A presentation render instead of a model file (`target` `"still"` or `"flythrough"`):
    * the host path traces the saved revision in a render job (`rendering.renderStill`,
@@ -364,6 +366,20 @@ export function acceptsWorkSchedule(target: string, scope: string, schema?: stri
   return target === "ifc" && scope === "model" && schema !== "IFC4";
 }
 
+const exportOptionPrimitiveSchema = z.union([
+  z.string().max(200),
+  z.number().finite(),
+  z.boolean(),
+  z.null(),
+]);
+const exportOptionValueSchema = z.union([
+  exportOptionPrimitiveSchema,
+  z.array(exportOptionPrimitiveSchema).max(100),
+]);
+export const exportOptionsSchema = z
+  .record(z.string().min(1).max(80), exportOptionValueSchema)
+  .refine((obj) => Object.keys(obj).length <= 32, { message: "At most 32 format options are allowed per export request." });
+
 const exportRequestSchema = z
   .object({
     target: z.string().trim().min(1).max(80),
@@ -406,6 +422,7 @@ const exportRequestSchema = z
     findings: bcfFindingInputsSchema.optional(),
     // Checked in full by metricSetProblem where the add-ons are in force; here only its outer shape and size.
     metrics: z.custom<MetricSet>((v) => metricSetShape.safeParse(v).success, "Give the metric set as { id, metrics: [{ id, read, ... }] }").optional(),
+    options: exportOptionsSchema.optional(),
     render: presentationRenderSchema.optional(),
   })
   .strict()

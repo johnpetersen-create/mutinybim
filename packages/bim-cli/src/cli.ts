@@ -509,6 +509,7 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
       packed = await makeQuantityPackage(model, { ...snapshot, ...source });
       contents = `quantity workbook, drawing and report for ${source.sheet}, revision ${model.revision}`;
     }
+    for (const warning of packed.receipt.warnings ?? []) io.stderr(warning);
     if (!await io.writeNewFile(target, packed.bytes)) throw new Refusal(`${target} is already there. Choose another filename.`);
     out({ status: "written", file: target, receipt: packed.receipt }, `Wrote ${target}: ${contents}.`);
     return 0;

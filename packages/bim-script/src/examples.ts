@@ -24,6 +24,12 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "export-landxml", title: "Export LandXML 1.2 as a downloadable file", fixture: "showcase",
+    builds: "Queues a host-written LandXML 1.2 .xml file export (civil.exportLandXmlFile) covering the saved model's grading TIN surfaces, alignments, and civil pipe networks without overflowing ctx.report.",
+    topics: ["civil", "landxml", "export", "file", "civil 3d", "surface", "pipe network", "alignment", "civil.exportLandXmlFile", "documents.exportModel"] },
+  { name: "export-radiance", title: "Export a Radiance scene ZIP archive", fixture: "showcase",
+    builds: "Queues a host-written LBNL Radiance .zip archive (electrical.exportRadianceFile) containing sky.rad, materials.rad, geometry.rad, luminaires.rad, sensors.pts, commands.txt, and ies/*.ies ready for oconv and rtrace.",
+    topics: ["electrical", "radiance", "photometrics", "daylight", "lighting", "ies", "zip", "oconv", "rtrace", "export", "electrical.exportRadianceFile", "documents.exportModel"] },
   { name: "pipe-plan-headings", title: "Straight pipe in a skewed plan",
     builds: "Draws 10, 15 and 21.3 degree straight cold-water spokes on one opted-in pipe system, shows resetting and restoring its policy, and reports unchanged discrete elbow turn rules. The matching synthetic saved pipes are on Showcase P-140; no connected network or sizing claim.",
     topics: ["pipe", "routing", "plan headings", "working angle", "skewed", "spokes", "P-140"] },
@@ -514,6 +520,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "schedule-csv-dry-run", title: "Check a pasted CSV before choosing lines",
     builds: "Checks a supplier's CSV against a schedule with documents.previewScheduleCsv, which writes nothing: each line gets a status (ready, invalid, no_row and so on) and `ready` lists the lines that would write. It then fills only those lines with documents.editScheduleCells. A length with no unit and a mark with no row are reported and never chosen. On Showcase it uses sheet G-467's schedule; on a new model it places four markers first.",
     topics: ["csv", "paste csv", "dry run", "preview csv", "check csv", "line status", "ready lines", "choose lines", "previewScheduleCsv", "editScheduleCells", "supplier list", "fill schedule"] },
+  { name: "schedule-csv-export", title: "A schedule written as a CSV file",
+    builds: "Writes an equipment schedule as CSV with documents.scheduleCsv: a heading line with the unit in brackets for a quantity, one line per row in the schedule's order, RFC 4180 quoting, UTF-8 with no byte-order mark, and formula text made inert. It reads the file straight back through documents.previewScheduleCsv by mark, checks that no value changes, then asks the host for the file with documents.exportModel(ctx, { format: \"csv\", scope: { view } }). On Showcase it writes sheet G-467's schedule (G-475 prints the file); on a new model it places four markers first.",
+    topics: ["csv", "export csv", "csv export", "schedule export", "export schedule", "download schedule", "spreadsheet", "excel", "dealer", "ff&e", "round trip", "scheduleCsv", "exportModel", "previewScheduleCsv", "formula injection", "units in headings"] },
   { name: "drawing-index", title: "Live drawing index by discipline",
     builds: "A cover sheet with a live list of the model's sheets, in the order the set prints (`set_order`), under a heading for each discipline. The titles and numbers line up on the left (`align` on a column, or the `align_column` step on a schedule that exists); a column without it prints centered. The setting works on every schedule.",
     topics: ["drawing index", "sheet index", "sheet list", "list of drawings", "cover sheet", "doc.sheet", "set order", "set_order", "sheet order", "discipline headings", "sort sheets", "group by discipline", "align", "alignment", "left align", "right align", "centered", "align_column", "schedule column"] },
@@ -975,8 +984,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "track-supply",
     title: "Supply two track heads through their rail",
-    builds: "Circuit one powered rail and report the 100 VA contributed by two mounted heads.",
-    topics: ["supply from host", "powered rail", "track lighting", "track head", "inherited circuit", "host supply", "supplyFromHost", "uncircuited"],
+    builds: "Circuit one powered rail, check the two heads still contribute 100 VA, and optionally render their glowing lenses at dusk.",
+    topics: ["supply from host", "powered rail", "track lighting", "track head", "glowing lens", "emissive material", "rendering.defineMaterial", "inherited circuit", "host supply", "supplyFromHost", "uncircuited"],
   },
   {
     name: "bollard-reader",
@@ -1707,6 +1716,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "egress-designated-exits", title: "Egress lighting at designated exits",
     builds: "Compare automatic exit discharge with two single-door checks. The projecting exit discharges above a buried slab.",
     topics: ["egress lighting", "designated exit", "exit discharge", "exit door", "emergency lighting", "projecting exit", "buried slab", "exit over footing", "door setback", "exit_door_not_exterior"] },
+  { name: "mark-one-trade", title: "Mark only one trade's parts on a plan",
+    builds: "Two plans of a small room with a floor drain, a lavatory and a panel. The plumbing plan sets partMarkFilter: { disciplines: [\"plumbing\"] }, so the panel still draws but prints no mark. The second plan has no filter and marks all three.",
+    topics: ["partMarkFilter", "part marks", "filter marks", "marks by trade", "marks by discipline", "marks by category", "hide background marks", "equipment marks", "documents.setView", "plumbing plan"] },
   { name: "leave-blank-marks", title: "Leave a blank mark blank instead of printing the type mark",
     builds: "Two unit heaters of one type marked UH: one is UH-1, the other has no mark of its own. One plan sets typeMarkFallback: false and prints only UH-1. A second plan keeps the default and prints UH on the unmarked heater.",
     topics: ["typeMarkFallback", "blank mark", "type mark", "suppress mark", "empty mark", "hide type mark", "part marks", "documents.setView"] },
@@ -3515,6 +3527,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Compares the five imported objects on Showcase G-934 with what their file says: a wall keeps IfcWall (Preserved), an IfcWallStandardCase lands as IfcWall (Changed) and states no storey (Unread), the walls' storey isn't carried by a level matched by name, both slabs keep their bottom and thickness, and the duct keeps its system. Makes no edits.",
     fixture: "showcase",
     topics: ["ifc", "import", "imported", "import report", "receipt", "fidelity", "class", "storey", "system", "slab", "IfcWall", "round trip"],
+  },
+  {
+    name: "ifc-member-clash",
+    title: "Read the clashes on a rafter brought in from an IFC file",
+    builds: "Lists what the clash check reports on rafter RA-1 on Showcase S-604, a generic part that keeps its IFC class (IfcMember): clear of the two walls it is let into, and a hard clash with supply duct SA-HIGH run through it, without anyone classing it. Makes no edits.",
+    fixture: "showcase",
+    topics: ["ifc", "import", "imported", "IfcMember", "member", "rafter", "mullion", "stringer", "clash", "clash check", "generic part", "building fabric", "part in wall"],
   },
   {
     name: "casework-runs",

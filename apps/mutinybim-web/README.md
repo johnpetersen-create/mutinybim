@@ -585,8 +585,8 @@ internal-note access to ordinary shared roles or publish notes from copies.
 The hosted stores resolve personal and team grants together. A person with
 personal view and team edit can edit. Shared models appear once in **My
 models** and the assistant's model list, with the names of the teams through
-which the person has access. Team owners, managers and ordinary members use
-the role granted to their team. Each model counts toward its individual
+which the person has access. Everyone on the team uses the model access
+granted to that team. Each model counts toward its individual
 owner's limit.
 
 ### Organizations
@@ -595,8 +595,19 @@ Choose **Organizations** in My models or the account menu. With a confirmed
 email you can create an organization and paste up to 30 email addresses at
 once. People join from My models using the invited, confirmed email address.
 They have seven days to accept. With email off, tell them to check My models.
-The owner can name managers. Managers can invite people and remove ordinary
-members. Only owners and managers can see pending addresses.
+
+Open **Permissions** next to a member to delegate any combination of these tasks.
+
+- **Invite people** includes viewing pending addresses and cancelling invitations.
+  Losing this permission cancels outstanding invitations sent by that person.
+- **Remove ordinary members** applies only to members without delegated powers.
+  Selecting just this permission and invitations gives the existing manager role.
+- **Manage delegated model shares** applies only to the shares described below.
+
+The organization owner can also choose **Make admin**. Admins have all three
+powers and may assign individual permissions or remove non-admin members.
+Only the owner can appoint, demote or remove an admin. Returning an admin to
+ordinary membership clears all permissions. Leaving clears delegated rights.
 
 In **New model**, leave **Only me** selected for a personal model, or select
 an organization and its access level. On an existing model, use **Share** to
@@ -606,8 +617,20 @@ to find shared work. Joining gives access to existing organization shares.
 Leaving removes only the access you got that way. Models you shared with the
 organization remain shared until you stop sharing them.
 
+To let someone else adjust an existing organization share, the model owner
+chooses **Share → Delegate sharing** for that organization. Its owner, admins
+and sharing delegates can then use **Organizations → Delegated model shares**
+to allow editing, limit everyone to viewing, or stop the share. These controls
+apply to current and future members. **Revoke delegation** keeps current model
+access in place. Stopping the share, leaving the organization as model owner,
+or transferring the model ends the delegation. Private models stay private.
+
+See the [owner’s permission controls](docs/organization-permissions-light.png)
+and [a delegate’s sharing controls](docs/organization-delegation-dark.png).
+
 Each organization uses one team roster. For Supabase, apply
-`20261229000000_organizations.sql` before updating the web server. SQLite
+`20261229000000_organizations.sql` and then
+`20261229220000_organization_permissions.sql` before updating the web server. SQLite
 upgrades on startup. Run `db/tests/organizations.sql` on a disposable
 PostgreSQL database after the migrations.
 

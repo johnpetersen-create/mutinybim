@@ -33,6 +33,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Diagram layouts | 2 |
 | Disciplines | 1 |
 | Element classes | 6 |
+| Export formats | 1 |
 | Field providers | 1 |
 | Field resolvers | 1 |
 | Fitting families | 5 |
@@ -290,6 +291,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | Element classes | 56 |
 | Element kinds | 10 |
 | Existing conditions | 2 |
+| Export formats | 1 |
 | Field providers | 1 |
 | Form schedules | 5 |
 | Lint rules | 31 |

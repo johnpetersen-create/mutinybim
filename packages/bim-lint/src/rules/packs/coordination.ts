@@ -5,6 +5,7 @@ import { linkedFaceCrossing } from "../../geometry/linked-faces";
 import { extrusionFootprint, footprintArea, sharedFootprintArea, type Footprint } from "../../geometry/footprint-overlap";
 import { slabOpeningPieces, standsInOpening } from "../../geometry/slab-overlap";
 import { middleBase, voidBase, voidBox } from "../../geometry/wall-cuts";
+import { heldToStructure, isMemberPart } from "../../body-pairs";
 import { boxGap, depthText, enoughDepthMm, leastNeighborGapMm, measureNeighborPair, moveOutText } from "../../measure-bodies";
 import { nearPlumb, type BodyRecord } from "../../index-state";
 import { clashSize, boreEntries, convexHull2, isHollowBody, isHollowPart, measuredFinding, measuredOnOutline, partMaterialPieces, levelElevation, roofOpeningPieces, wallHeightsAt } from "../../shapes";
@@ -61,6 +62,13 @@ import { CLASH_OUTLINE, framingThroughShell, crossesRoofFace } from "./shell-cro
  * It starts one thing: running out through a roof or an exterior wall
  * (`framingThroughShell`), which is clash-hard too. So is a native beam that
  * runs into a roof.
+ * A part brought in from IFC as a slab or a member (`partTypeIsFabric`) is
+ * building fabric: an obstacle too, held to the same clearance. A rafter on
+ * its beam or a mullion against its wall is no clash. It starts nothing of
+ * ours. A linked duct or pipe can't start a pair, so a member starts that one;
+ * a slab doesn't, as linked pipes pass through floors by design. Another
+ * generic part (a panel in its mullions) keeps the clearance and tolerance
+ * between parts there: near its member is where it belongs.
  * Structure against structure belongs to the structural add-on
  * (`struct.member_clash`), which reads members with an axis and ends.
  *
@@ -681,13 +689,16 @@ function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
   const checkDeck = el.kind === "component" || el.kind === "slab";
   if (checkDeck && ctx.linked.length === 0) return out;
   const body = ctx.body(el.id);
-  if (!body || (checkDeck ? body.kind !== "structure" : !INITIATORS.has(body.kind))) return out;
+  // A member speaks for the linked services through it.
+  const isMember = body !== undefined && isMemberPart(ctx.model.elements, { el, role: body.kind });
+  if (!body || (checkDeck ? body.kind !== "structure" : isMember ? ctx.linked.length === 0 : !INITIATORS.has(body.kind))) return out;
   const soft = ctx.config.soft_clearance_in * MM_PER_IN;
   const structure = ctx.config.structure_clearance_in * MM_PER_IN;
   const far = Math.max(soft, structure, 1);
   const isPart = el.kind === "part";
   for (const other of ctx.obstaclesNear(checkDeck ? body.box : growAabb(body.box, far))) {
     if (checkDeck && !isLinkedDeck(other)) continue;
+    if (isMember && other.linkedKind !== "mep") continue;
     if (other.key === body.key) continue;
     // Two elements whose heights are both assumed from different level names can't be compared in height.
     if (body.layer !== null && other.layer !== null && body.layer !== other.layer) continue;
@@ -715,7 +726,7 @@ function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
     // The native penetration rule can only pick up a native slab. A linked
     // deck has no native void record. Never discard a riser just for being plumb.
     if (surface && plumb && other.elementId && (floor?.kind !== "slab" || floor.placement?.kind !== "area" || !floor.placement.holes?.length)) continue;
-    const isStructure = other.kind === "roof" || other.kind === "architecture" || other.kind === "structure" || (other.kind === "linked_obstacle" && other.linkedKind !== "mep");
+    const isStructure = (other.kind === "linked_obstacle" && other.linkedKind !== "mep") || heldToStructure(ctx.model.elements, { el, role: body.kind }, { el: obstacle, role: other.kind });
     const clearanceMm = isStructure ? structure : soft;
     // Boxes farther apart than the clearance can't hold solids closer than it (overlapping boxes have gap 0 and must still be tested when clearance is 0).
     const gap = boxGap(body.box, other.box);
@@ -1278,7 +1289,7 @@ export const coordinationRules: readonly RuleDef[] = [
   },
   {
     id: "clash-hard",
-    version: 13,
+    version: 14,
     pack: "coordination",
     pairsOnly: true,
     severity: "error",
@@ -1298,7 +1309,7 @@ export const coordinationRules: readonly RuleDef[] = [
     // overlap with those may be with a hole. It is a place to look, with an id of its own: accepted here, the same
     // pair still comes up under clash-hard once its real shape is measured.
     id: CLASH_OUTLINE,
-    version: 4,
+    version: 5,
     pack: "coordination",
     hardClash: true,
     softens: "clash-hard",
@@ -1362,7 +1373,7 @@ export const coordinationRules: readonly RuleDef[] = [
   },
   {
     id: "clash-soft",
-    version: 13,
+    version: 14,
     pack: "coordination",
     pairsOnly: true,
     severity: "warning",

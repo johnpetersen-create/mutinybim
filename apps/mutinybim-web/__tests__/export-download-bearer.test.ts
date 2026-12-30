@@ -79,8 +79,8 @@ async function signUp(email: string, name: string): Promise<string> {
   return cookie;
 }
 
-async function makeModel(cookie: string, name: string, start: "blank" | "sample" = "blank"): Promise<string> {
-  const response = await post("/models", { name, start }, cookie);
+async function makeModel(cookie: string, name: string): Promise<string> {
+  const response = await post("/models", { name, start: "blank" }, cookie);
   const id = response.headers.get("location")?.match(/\/m\/([a-z0-9-]+)/)?.[1];
   if (!id) throw new Error("no model id");
   return id;
@@ -105,6 +105,9 @@ type Row = { target: string; download_url: string; download_auth?: string; sha25
 
 /** Run all formats together to verify each link gets its own download policy. */
 async function exportWith(access: string, modelId: string) {
+  // Build the local script bundle once, within the test budget and before
+  // starting the MCP request clock. Later calls reuse the same runner.
+  expect(await runner.availability()).toEqual({ ok: true });
   const client = new Client({ name: "test-assistant", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", base), { requestInit: { headers: { authorization: `Bearer ${access}` } } }));
   try {
@@ -273,13 +276,27 @@ export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx
 } });`;
 
 test("a script's render is saved as a Render file the signed-in browser downloads and a model token can't", async () => {
-  const owner = await signUp("render-owner@example.test", "Render Owner");
+  const ownerEmail = "render-owner@example.test";
+  const owner = await signUp(ownerEmail, "Render Owner");
   const stranger = await signUp("render-stranger@example.test", "Render Stranger");
-  const modelId = await makeModel(owner, "Example Pavilion", "sample");
+  const modelId = await makeModel(owner, "Example Pavilion");
+  // Give both cameras real geometry without building and tracing the entire
+  // Showcase inside a test of the resulting files' download permissions.
+  const { main } = await app!.models.host(modelId);
+  const author = (await app!.db.userByEmail(ownerEmail))!;
+  expect(await main.sequencer.submit({
+    idempotencyKey: "pavilion-wall", baseRevision: 0,
+    actor: { id: author.id, name: author.display_name, kind: "human" },
+    command: {
+      type: "create_element", kind: "wall", elementId: "pavilion-wall", levelId: "level-1",
+      placement: { kind: "line", start: { x: -9000, y: 0 }, end: { x: 9000, y: 0 } },
+      size: { thicknessMm: 200, heightMm: 6000 },
+    },
+  })).toMatchObject({ status: "committed" });
   const ownerToken = await token(owner);
   const client = new Client({ name: "test-assistant", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", base), { requestInit: { headers: { authorization: `Bearer ${ownerToken}` } } }));
-  let rows: (Row & { mime: string; file_name: string; metadata?: { render?: { quality_tier?: string; frames?: number } } })[] = [];
+  let rows: (Row & { mime: string; file_name: string; metadata?: { render?: { quality_tier?: string; frames?: number; triangles?: number } } })[] = [];
   try {
     const request = { name: "bim_run_script", arguments: { project_id: HOSTED_PROJECT_ID, model_id: modelId, script: { source: RENDER, reads: {} } } };
     const deadline = Date.now() + 180_000;
@@ -306,6 +323,7 @@ test("a script's render is saved as a Render file the signed-in browser download
   expect([still?.target, still?.mime, still?.file_name, frames?.target, frames?.mime]).toEqual(["still", "image/png", "overview.png", "flythrough", "application/zip"]);
   expect([still?.metadata?.render?.quality_tier, frames?.metadata?.render?.frames]).toEqual(["cpu_path_traced", 2]);
   for (const row of [still!, frames!]) {
+    expect(row.metadata?.render?.triangles).toBeGreaterThan(0);
     expect(new URL(row.download_url).pathname).toMatch(/^\/files\/f-[0-9a-f]{32}$/);
     expect(row.download_auth).toBeUndefined();
     // The token that made it, even beside the owner's cookie, gets the missing-file answer.

@@ -32,6 +32,7 @@ export * from "./utility-catalog";
 export * from "./utility-calcs";
 export * from "./utility-checks";
 export * from "./landxml-networks";
+export * from "./landxml-export-target";
 export * from "./materials";
 export * from "./site-layout";
 export * from "./landscape-library";

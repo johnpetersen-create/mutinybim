@@ -19,9 +19,9 @@ describe("Showcase A-1099 path of travel", () => {
     // The restroom's stalls and the studio's tables leave less than 36 in.
     expect(by["102"]?.status).toBe("not_found");
     expect(by["105"]?.status).toBe("not_found");
-    // Two fused disconnects stand in front of D102; D105 is cut beside a column.
+    // Two fused disconnects stand in front of D102; the column and core wall both reach into D105.
     expect(study.obstructed.find((d) => d.opening === "d-102")?.by).toEqual(["sd-1e", "sd-2d"]);
-    expect(study.obstructed.find((d) => d.opening === "d-105")?.by).toContain("col-l1-2c");
+    expect(study.obstructed.find((d) => d.opening === "d-105")?.by).toEqual(["col-l1-2c", "w-l1-core"]);
   });
 
   it("keeps every piece of every route 18 in. clear, or 16 in. in a doorway, of everything in the band", () => {

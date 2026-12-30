@@ -362,6 +362,31 @@ describe("aimed throws", () => {
     expect(play.status().score).toBe(1);
     expect(play.itemAt("ball")).toEqual(at(0));
   });
+  it("sends orientation to spectators, including spin-only frames and reset", () => {
+    const runner = playOf(game, { people: ["me"] });
+    runner.step(0, feet("me", 0));
+    runner.pickUp("me", "ball");
+    runner.toss("me", "ball", 0, 59);
+    const first = runner.step(0.2, feet("me", 0)).filter(e => e.type === "drop").at(-1);
+    const frame = runner.save();
+    expect(frame["spin:ball"]).toBeDefined();
+    expect(readWalkState(frame)).toEqual(frame);
+    expect(JSON.stringify(frame).length).toBeLessThan(walkStateSize(game).bytes);
+    const guest = playOf(game, { people: ["me"] });
+    guest.restore(frame, 0.2);
+    const shown = guest.follow(0).filter(e => e.type === "drop").at(-1);
+    expect(shown?.spin?.[1]).toBeCloseTo(first?.spin?.[1] ?? 10, 3);
+    guest.apply({ set: { "spin:ball": [0, 10000, 0, 0] }, gone: [] }, 0.21);
+    expect(guest.follow(0)).toContainEqual(expect.objectContaining({ type: "drop", spin: [0, 1, 0, 0] }));
+    guest.apply({ set: {}, gone: ["spin:ball"] }, 0.22);
+    const reset = guest.follow(0).filter(e => e.type === "drop");
+    expect(reset).toHaveLength(1);
+    expect(reset[0]?.spin).toBeUndefined();
+    runner.step(3, feet("me", 0));
+    expect(runner.save()["spin:ball"]).toBeUndefined();
+    expect(readWalkState({ "spin:ball": [0, 0, 0, 0] })).toBeNull();
+    expect(readWalkState({ "spin:ball": [10000, 10000, 0, 0] })).toBeNull();
+  });
   it("discards an old shot when another runner takes over", () => {
     const play = playOf(game, { people: ["me"] });
     play.step(0, feet("me", 0));

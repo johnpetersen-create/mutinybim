@@ -77,6 +77,7 @@ import { approvalPlanMode } from "./approval-plan-view";
 import { approvalPlanEvidence, approvalStanding, outdatedWords, type ApprovalPlanEvidence, type ApprovalStanding } from "./approval-plan";
 import type { LargeModelFile } from "./model-file-size";
 import { organizationsPage, hostedApprovalUnavailablePage, hostedApprovalPage, approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, filesPage, forgotPage, forkPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, notePublicationPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedSwitch, type MeetRow, meetPage } from "./pages";
+import { permissions } from "./organization-permissions";
 import type { Audience, OrganizationChange } from "./organizations";
 import { modelsPage, type LinkedModelsView } from "./my-models";
 import { openingSheet, openHref } from "./model-opening";
@@ -1983,15 +1984,27 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           change = { action, team, invitations: emails.map((email) => ({ id: randomUUID(), email })) };
         } else if (action === "accept" || action === "decline" || action === "cancel") {
           change = { action, id };
-        } else if (action === "remove" || action === "promote" || action === "demote") {
+        } else if (action === "manageShare") {
+          const model = form.get("model");
+          const grant = form.get("grant");
+          const previous = form.get("previous");
+          if (!model || !team || !id || (grant !== "view" && grant !== "edit" && grant !== "remove") ||
+              (previous !== "view" && previous !== "edit")) throw new Refusal(400, "Check the model and access level.");
+          change = { action, team, model, id, grant: grant === "remove" ? null : grant, previous };
+        } else if (action === "permissions" || action === "remove" || action === "promote" || action === "demote") {
           const person = form.get("person") ?? "";
           const since = form.get("since") ?? "";
           if (!person || !Number.isFinite(Date.parse(since))) throw new Refusal(400, "Reload the organization and try again.");
-          change = { action, team, person, since };
+          if (action === "permissions") {
+            const rights = permissions.safeParse(form.getAll("permission"));
+            if (!rights.success) throw new Refusal(400, "Choose valid organization permissions.");
+            change = { action, team, person, since, previous: form.get("previous") ?? "", rights: rights.data };
+          } else change = { action, team, person, since };
         } else throw new Refusal(400, "Choose an organization action.");
         if (!await db.organizations.change(user.id, change)) {
-          throw new Refusal(409, "This invitation or membership is unavailable. Check your confirmed email and reopen Organizations.");
+          throw new Refusal(409, "Access is unavailable or has changed. Check your confirmed email and reopen Organizations.");
         }
+        if (change.action === "manageShare") await refreshOrganizationAccess(undefined, change.model);
         if (change.action === "accept" || change.action === "remove") {
           await refreshOrganizationAccess(change.action === "remove" ? change.person : user.id);
         }
@@ -2018,6 +2031,15 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       const team = form.get("team") ?? "";
       const grant = form.get("grant");
       const previous = form.get("previous");
+      const action = form.get("action");
+      if (action === "delegate" || action === "revoke") {
+        const id = action === "delegate" ? randomUUID() : form.get("id");
+        if (!team || !id || (previous !== "view" && previous !== "edit")) throw new Refusal(400, "Check the current share.");
+        if (!await db.organizations.change(user.id, { action, model: model.id, team, id, previous })) {
+          throw new Refusal(409, "Could not change delegation. Reopen Share to check the current permissions.");
+        }
+        return redirect(res, `/models/${model.id}/share`);
+      }
       if (!team || (grant !== "view" && grant !== "edit" && grant !== "remove") ||
           (previous !== "view" && previous !== "edit" && previous !== "")) throw new Refusal(400, "Check the organization and access level.");
       const saved = await db.organizations.change(user.id, { action: "share", team, model: model.id,

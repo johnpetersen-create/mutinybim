@@ -8,6 +8,7 @@ import {
   LAYER_JOINT_MAX_SCALE,
   SURFACE_COLORS,
   VISUAL_STYLES,
+  activeCategoryRegistry,
   disciplineLabel,
   fillsFaces,
   graphicsProfiles,
@@ -122,6 +123,7 @@ export type QuickProps = Partial<
     | 'showClearanceOutlines'
     | 'showClearanceLabels'
     | 'hideDeviceMarks'
+    | 'partMarkFilter'
     | 'typeMarkFallback'
     | 'embeddedBeyond'
     | 'hiddenDraftingCategories'
@@ -731,6 +733,14 @@ export function HeightRangeFields({
   )
 }
 
+/** The parts a view's mark filter names, in words: "Plumbing parts", or the view's own discipline before one is set. */
+function partMarkFilterText(props: ViewProps): string {
+  const { disciplines = props.partMarkFilter == null && props.discipline ? [props.discipline] : [], categories = [] } = props.partMarkFilter ?? {}
+  const trades = disciplines.map((d) => disciplineLabel(d)).join(' and ')
+  const kinds = categories.map((id) => activeCategoryRegistry().get(id)?.label ?? id).join(', ')
+  return [trades && `${trades} parts`, kinds && (trades ? `in ${kinds}` : kinds)].filter(Boolean).join(' ')
+}
+
 /** Shared annotation toggles (clearance labels and repetitive device marks) used by ViewPropertiesPanel and ViewTemplateSection. */
 export function AnnotationsFields({
   showDeviceMarks = true,
@@ -792,6 +802,23 @@ export function AnnotationsFields({
               Hide repetitive device marks
             </FieldLabel>
             <FieldDescription className="text-xs">Suppresses auto marks on repetitive wall/ceiling devices while keeping major equipment tags.</FieldDescription>
+          </FieldContent>
+        </Field>
+      )}
+      {showDeviceMarks && (props.partMarkFilter != null || props.discipline !== undefined) && (
+        <Field orientation="horizontal">
+          <Checkbox
+            id={`${idPrefix}-part-mark-filter`}
+            checked={props.partMarkFilter != null}
+            disabled={!canEdit}
+            data-testid={`${idPrefix}-part-mark-filter`}
+            onCheckedChange={(v) => setQuick({ partMarkFilter: v === true && props.discipline !== undefined ? { disciplines: [props.discipline] } : null }, v === true ? 'mark only this discipline' : 'mark every part')}
+          />
+          <FieldContent>
+            <FieldLabel htmlFor={`${idPrefix}-part-mark-filter`} className="font-normal">
+              Mark only {partMarkFilterText(props)}
+            </FieldLabel>
+            <FieldDescription className="text-xs">Other parts still draw, without their automatic marks. Placed tags stay.</FieldDescription>
           </FieldContent>
         </Field>
       )}

@@ -1,6 +1,7 @@
 import { refuse, registerEditHook } from "../command-core";
 import { decidingUndo, peerReads } from "../elements/feature";
 import type { BimElement, ElementId } from "../types";
+import { hasEmissionFields, MATERIALS_EMISSION_FEATURE } from "./material-fields";
 import { MATERIALS_PAINT_2_FEATURE, MATERIALS_PAINT_FEATURE } from "./painting";
 import { partBodyMaterials, partOwnMaterial } from "./part-materials";
 import { PROJECT_LAYER_SET_ENTRY_TYPE, PROJECT_MATERIAL_ENTRY_TYPE } from "./project";
@@ -61,6 +62,9 @@ function checkProjectRecord(working: Elements, next: Extract<BimElement, { kind:
     const lower = id.toLowerCase();
     if (lower && allMaterials().some((m) => m.id.toLowerCase() === lower)) {
       refuse("already_exists", `${id} is already an add-on's material: use it as it is, or give the project material another id`, [next.id]);
+    }
+    if (hasEmissionFields(entry) && !peerReads(MATERIALS_EMISSION_FEATURE)) {
+      refuse("invalid_value", `${id} can't glow yet. Update the model server to store light emitted by materials.`, [next.id]);
     }
     if (paintOf(entry) && !peerReads(MATERIALS_PAINT_FEATURE)) {
       refuse("invalid_value", `${id} can't be painted yet: the model server this model is open on is an older version that doesn't store paintings. Try again once the server is updated`, [next.id]);

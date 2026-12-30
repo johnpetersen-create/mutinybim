@@ -15,6 +15,7 @@ import { BUILTIN_LIBRARY_VERSION } from "../library/builtin";
 import { GEOMETRY_PART_SKIN_1_FEATURE, GEOMETRY_PART_SKIN_2_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE } from "../part-model/schema-2";
 import { GEOMETRY_PART_MECHANISM_1_FEATURE, isPartModel3, isSolidProgramModel, partModelHasFileSkins, partModelHasSkins } from "../part-model/schema-3";
 import { PARTS_POSITION_VALUES_FEATURE } from "../part-model/clearance";
+import { hasEmissionFields, MATERIALS_EMISSION_FEATURE } from "../materials/material-fields";
 import { MATERIALS_PAINT_2_FEATURE } from "../materials/painting";
 import { materialsNeedPaint2, PARTS_MATERIALS_FEATURE } from "../materials/part-materials";
 import { PARTS_INTERACTION_GRIPS_FEATURE } from "../part-model/grips";
@@ -443,6 +444,12 @@ const PART_FEATURE_GATES: readonly PartFeatureGate[] = [
     needed: (d) => d.materials !== undefined,
     unchanged: (n, p) => sameCanonicalJson(p.materials, n.materials),
     cant: "doesn't store parts with materials of their own",
+  },
+  {
+    feature: MATERIALS_EMISSION_FEATURE,
+    needed: (d) => d.materials?.some(hasEmissionFields) ?? false,
+    unchanged: (n, p) => sameCanonicalJson(p.materials, n.materials),
+    cant: "doesn't store light emitted by materials",
   },
   {
     feature: MATERIALS_PAINT_2_FEATURE,

@@ -233,12 +233,12 @@ describe("c6x-lint-order", () => {
       // Then parts with cuts, slopes and bends measured as their real shape, and what lies along a slope inside a roof.
       // Circular sections at square ends and parallel barrels use the actual outside radius.
       // Round and oval sections near the clearance are read as a range between what holds them and their sampled corners.
-      // A slab part read by its body, a solid part through one no clash.
-      if (row[0] === "clash-hard") return [row[0], row[1], row[2], 13, row[4], row[5]];
+      // A slab part read by its body, a solid part through one no clash. A member part starts none.
+      if (row[0] === "clash-hard") return [row[0], row[1], row[2], 14, row[4], row[5]];
       if (row[0] === "clash-self") return [row[0], row[1], row[2], 3, row[4], row[5]];
-      if (row[0] === "clash-soft") return [row[0], row[1], row[2], 13, row[4], row[5]];
+      if (row[0] === "clash-soft") return [row[0], row[1], row[2], 14, row[4], row[5]];
       if (row[0] === "clearance-intrusion") return [row[0], row[1], row[2], 4, row[4], "Something inside a part's clearance or an opening's fixed keep-out zone"];
-      if (row[0] === "outside-building") return [row[0], row[1], row[2], 11, ["wall", "room", "space"], row[5]];
+      if (row[0] === "outside-building") return [row[0], row[1], row[2], 12, ["wall", "room", "space"], row[5]];
       if (row[0] === "no-host") return [row[0], row[1], row[2], 4, ["ceiling", "organization"], "A device made for a ceiling, or an air terminal, that is above the ceiling or has no ceiling, slab or roof at its height"];
       if (row[0] === "floating-equipment") return [row[0], row[1], row[2], 9, ["space"], row[5]];
       if (row[0] === "buried-equipment") return [row[0], row[1], row[2], 4, row[4], row[5]];
@@ -361,8 +361,8 @@ describe("c6x-lint-order", () => {
     const rules = activeLintRules();
     const door = rules.filter((r) => ADDED_DOOR_CLEARANCE.includes(r.id));
     expect(door.map((r) => [r.id, r.severity, r.pack, r.version, lintRuleRank(r)])).toEqual([
-      ["architecture.door_clearance", "warning", "architecture", 8, 1296],
-      ["architecture.exterior_door_landing", "error", "architecture", 7, 1296],
+      ["architecture.door_clearance", "warning", "architecture", 9, 1296],
+      ["architecture.exterior_door_landing", "error", "architecture", 8, 1296],
       ["architecture.door_landing_side", "info", "architecture", 2, 1296],
     ]);
     expect(rules.findIndex((r) => r.id === "architecture.stair_arrival")).toBeLessThan(rules.indexOf(door[0]!));

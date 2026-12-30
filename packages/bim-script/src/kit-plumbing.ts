@@ -3483,7 +3483,7 @@ export const plumbing = {
         : (outfallOrOpts ?? {});
     const res = ctx.calc({
       calc: "plumbing.outfall_audit",
-      inputs: opts.outfall ? { outfall_id: opts.outfall } : {},
+      inputs: opts.outfall !== undefined ? { outfall_id: opts.outfall } : {},
       ...codeEditions(opts),
     });
     const detail = res.ok ? asRecord(res.run.detail) : null;
@@ -3547,7 +3547,7 @@ export const plumbing = {
     const totalBranches = outfalls.reduce((sum, o) => sum + o.branches.length, 0);
     const issues = res.ok ? res.run.issues.map((i) => i.message) : [res.reason];
     return {
-      ok: res.ok && allFindings.length === 0,
+      ok: res.ok && outfalls.length > 0 && allFindings.length === 0,
       outfalls,
       totalBranches,
       findingCount: allFindings.length,

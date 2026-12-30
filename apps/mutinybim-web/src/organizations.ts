@@ -3,19 +3,24 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { ShareRole } from "./db";
+import { authority, can, canAssign, canRemove, permissions, version } from "./organization-permissions";
 
-const role = z.enum(["owner", "manager", "member"]);
 const access = z.enum(["view", "edit"]);
 const directory = z.looseObject({
   groups: z.array(z.looseObject({
     id: z.string(), name: z.string(), owner: z.string(), size: z.number(),
-    role: role.nullable(), grant: access.nullable(),
+    // A pre-migration hosted server omits delegation. Keep existing controls
+    // usable during an upgrade without offering any new authority.
+    ...authority.shape, grant: access.nullable(), delegation: z.string().nullable().optional(),
   })),
   owned: z.array(z.looseObject({ model: z.string(), name: z.string() })),
   inbox: z.array(z.looseObject({ id: z.string(), name: z.string(), owner: z.string() })),
   members: z.array(z.looseObject({
-    team: z.string(), id: z.string(), name: z.string(), role, since: z.string(),
+    team: z.string(), id: z.string(), name: z.string(), ...authority.shape, role: authority.shape.role.unwrap(), since: z.string(),
   })),
+  delegated: z.array(z.object({
+    team: z.string(), model: z.string(), name: z.string(), owner: z.string(), grant: access, id: z.string(),
+  })).default([]),
   pending: z.array(z.looseObject({ team: z.string(), id: z.string(), email: z.string() })),
 });
 export type Directory = z.infer<typeof directory>;
@@ -26,6 +31,9 @@ export type OrganizationChange =
   | { action: "invite"; team: string; invitations: { id: string; email: string }[] }
   | { action: "accept" | "decline" | "cancel"; id: string }
   | { action: "remove" | "promote" | "demote"; team: string; person: string; since: string }
+  | { action: "permissions"; team: string; person: string; since: string; previous: string; rights: z.infer<typeof permissions> }
+  | { action: "delegate" | "revoke"; team: string; model: string; id: string; previous: ShareRole }
+  | { action: "manageShare"; team: string; model: string; id: string; grant: ShareRole | null; previous: ShareRole }
   | { action: "share"; team: string; model: string; grant: ShareRole | null; previous: ShareRole | null };
 
 export interface Organizations {
@@ -59,20 +67,42 @@ CREATE INDEX IF NOT EXISTS organization_inbox ON organization_invitations(email,
 CREATE VIEW IF NOT EXISTS organization_roster AS
   SELECT id AS team_id, owner_id AS user_id, 'owner' AS role, created_at FROM teams
   UNION ALL SELECT team_id, user_id, role, created_at FROM team_members;
+CREATE TABLE IF NOT EXISTS organization_permissions (
+  team_id TEXT NOT NULL, user_id TEXT NOT NULL,
+  permission TEXT NOT NULL CHECK (permission IN ('admin','invite','remove','share')),
+  PRIMARY KEY(team_id,user_id,permission),
+  FOREIGN KEY(team_id,user_id) REFERENCES team_members(team_id,user_id) ON DELETE CASCADE
+);
+CREATE VIEW IF NOT EXISTS organization_authority AS
+  SELECT r.*, COALESCE((SELECT group_concat(permission, ',' ORDER BY permission)
+    FROM organization_permissions p WHERE p.team_id=r.team_id AND p.user_id=r.user_id), '') AS rights
+  FROM organization_roster r;
+CREATE TABLE IF NOT EXISTS organization_delegations (
+  model_id TEXT NOT NULL, team_id TEXT NOT NULL, id TEXT NOT NULL,
+  PRIMARY KEY(model_id,team_id),
+  FOREIGN KEY(model_id,team_id) REFERENCES team_shares(model_id,team_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS delegated_by_team ON organization_delegations(team_id,model_id);
+CREATE TRIGGER IF NOT EXISTS reset_model_delegation AFTER UPDATE OF owner_id,is_template ON models
+WHEN OLD.owner_id IS NOT NEW.owner_id OR NEW.is_template = 1
+BEGIN
+  DELETE FROM organization_delegations WHERE model_id = NEW.id;
+END;
 `;
 
 export function sqliteOrganizations(db: DatabaseSync, write: <T>(body: () => T) => T): Organizations {
   function position(actor: string, team: string) {
-    return db.prepare("SELECT role FROM organization_roster WHERE user_id = ? AND team_id = ?").get(actor, team)?.role;
+    const row = db.prepare("SELECT role, rights, created_at FROM organization_authority WHERE user_id = ? AND team_id = ?").get(actor, team);
+    return row && { ...authority.parse(row), since: row.created_at };
   }
   return {
     async read(actor, model, roster = false) {
       const now = new Date().toISOString();
-      const groups = db.prepare(`WITH mine AS (SELECT team_id, role FROM organization_roster WHERE user_id = ?),
-        shared AS (SELECT s.team_id, s.role FROM team_shares s JOIN models m ON s.model_id = m.id
+      const groups = db.prepare(`WITH mine AS (SELECT team_id, role, rights FROM organization_authority WHERE user_id = ?),
+        shared AS (SELECT s.team_id, s.role, d.id AS delegation FROM team_shares s LEFT JOIN organization_delegations d USING(model_id,team_id) JOIN models m ON s.model_id = m.id
           WHERE m.id = ? AND m.owner_id = ?),
         visible AS (SELECT team_id FROM mine UNION SELECT team_id FROM shared)
-        SELECT t.id, t.name, u.display_name AS owner, r.role, s.role AS grant,
+        SELECT t.id, t.name, u.display_name AS owner, r.role, COALESCE(r.rights,'') AS rights, s.role AS grant, s.delegation,
         (SELECT count(*) FROM team_members WHERE team_id = t.id) + 1 AS size
         FROM visible v JOIN teams t ON t.id = v.team_id JOIN users u ON u.id = t.owner_id
         LEFT JOIN mine r ON r.team_id = t.id LEFT JOIN shared s ON s.team_id = t.id
@@ -84,12 +114,18 @@ export function sqliteOrganizations(db: DatabaseSync, write: <T>(body: () => T) 
         JOIN teams t ON t.id = i.team_id JOIN users o ON o.id = t.owner_id
         JOIN users u ON i.email = lower(u.email) WHERE u.id = ? AND u.email_confirmed_at IS NOT NULL AND i.expires_at > ?`).all(actor, now);
       const members = roster ? db.prepare(`SELECT r.team_id AS team, r.user_id AS id, u.display_name AS name,
-        r.role, r.created_at AS since FROM organization_roster me JOIN organization_roster r ON me.team_id = r.team_id
+        r.role, r.rights, r.created_at AS since FROM organization_roster me JOIN organization_authority r ON me.team_id = r.team_id
         JOIN users u ON u.id = r.user_id WHERE me.user_id = ? ORDER BY u.display_name`).all(actor) : [];
-      const pending = roster ? db.prepare(`SELECT i.team_id AS team, i.id, i.email FROM organization_invitations i
-        JOIN organization_roster me ON me.team_id = i.team_id WHERE me.user_id = ?
-        AND me.role IN ('owner','manager') AND i.expires_at > ? ORDER BY i.email`).all(actor, now) : [];
-      return directory.parse({ groups, owned, inbox, members, pending });
+      const allowed = (task: "invite" | "share") => groups.filter((g) => can(authority.parse(g), task)).map((g) => g.id);
+      const pending = roster ? db.prepare(`SELECT team_id AS team, id, email FROM organization_invitations
+        WHERE team_id IN (SELECT value FROM json_each(?)) AND expires_at > ? ORDER BY email`)
+        .all(JSON.stringify(allowed("invite")), now) : [];
+      const delegated = roster ? db.prepare(`SELECT d.team_id AS team, d.model_id AS model, d.id, m.name,
+        u.display_name AS owner, s.role AS grant FROM organization_delegations d
+        JOIN team_shares s USING(model_id,team_id) JOIN models m ON m.id=d.model_id JOIN users u ON u.id=m.owner_id
+        WHERE d.team_id IN (SELECT value FROM json_each(?)) AND m.is_template=0 ORDER BY m.name`)
+        .all(JSON.stringify(allowed("share"))) : [];
+      return directory.parse({ groups, owned, inbox, members, pending, delegated });
     },
     async change(actor, c) {
       return write(() => {
@@ -99,7 +135,7 @@ export function sqliteOrganizations(db: DatabaseSync, write: <T>(body: () => T) 
           const i = db.prepare("SELECT * FROM organization_invitations WHERE id = ? AND expires_at > ?").get(c.id, now);
           if (!i || typeof i.team_id !== "string") return false;
           const mine = position(actor, i.team_id);
-          if (c.action === "cancel" ? mine !== "owner" && mine !== "manager" : email !== i.email) return false;
+          if (c.action === "cancel" ? (!mine || !can(mine, "invite")) : email !== i.email) return false;
           if (c.action === "accept" && !mine) {
             db.prepare(`INSERT INTO team_members(team_id,user_id,role,added_by,created_at)
               SELECT team_id, ?, 'member', invited_by, ? FROM organization_invitations WHERE id = ?`).run(actor, now, c.id);
@@ -114,10 +150,24 @@ export function sqliteOrganizations(db: DatabaseSync, write: <T>(body: () => T) 
           return true;
         }
         const mine = position(actor, c.team);
-        if (c.action === "share") {
-          if (!db.prepare("SELECT 1 FROM models WHERE id = ? AND owner_id = ? AND is_template = 0").get(c.model, actor)) return false;
-          const previous = db.prepare("SELECT role FROM team_shares WHERE model_id = ? AND team_id = ?").get(c.model, c.team)?.role ?? null;
-          if (previous !== c.previous) return false;
+        if ("model" in c) {
+          const model = db.prepare("SELECT owner_id FROM models WHERE id = ? AND is_template = 0").get(c.model);
+          if (!model) return false;
+          const current = db.prepare(`SELECT role, d.id FROM team_shares LEFT JOIN organization_delegations d USING(model_id,team_id)
+            WHERE model_id = ? AND team_id = ?`).get(c.model, c.team);
+          if ((current?.role ?? null) !== c.previous) return false;
+          if (c.action === "manageShare") {
+            if (!email || !mine || !can(mine, "share") || !c.id || current?.id !== c.id) return false;
+          } else if (model.owner_id !== actor) return false;
+          if (c.action === "delegate" || c.action === "revoke") {
+            if (!current || !c.id) return false;
+            if (c.action === "revoke") return db.prepare("DELETE FROM organization_delegations WHERE model_id=? AND team_id=? AND id=?")
+              .run(c.model, c.team, c.id).changes === 1;
+            if (current.id || !mine || !email) return false;
+            db.prepare("INSERT INTO organization_delegations(model_id,team_id,id) VALUES (?,?,?)").run(c.model, c.team, c.id);
+            return true;
+          }
+          if (!("grant" in c)) return false;
           if (!c.grant) return db.prepare("DELETE FROM team_shares WHERE model_id = ? AND team_id = ?").run(c.model, c.team).changes === 1;
           if (!mine || !email) return false;
           db.prepare(`INSERT INTO team_shares(model_id,team_id,role,shared_by,created_at) VALUES (?,?,?,?,?)
@@ -126,7 +176,7 @@ export function sqliteOrganizations(db: DatabaseSync, write: <T>(body: () => T) 
           return true;
         }
         if (c.action === "invite") {
-          if (!email || (mine !== "owner" && mine !== "manager")) return false;
+          if (!email || !mine || !can(mine, "invite")) return false;
           const expires = new Date(Date.now() + 7 * 86400_000).toISOString();
           const add = db.prepare(`INSERT INTO organization_invitations(id,team_id,email,invited_by,expires_at) VALUES (?,?,?,?,?)
             ON CONFLICT(team_id,email) DO UPDATE SET id=excluded.id,invited_by=excluded.invited_by,expires_at=excluded.expires_at`);
@@ -134,18 +184,38 @@ export function sqliteOrganizations(db: DatabaseSync, write: <T>(body: () => T) 
           return true;
         }
         const target = position(c.person, c.team);
-        if (target !== "member" && target !== "manager") return false;
+        if (!mine || !target || target.role === "owner" || target.since !== c.since) return false;
         if (c.action === "remove") {
-          if (actor !== c.person && mine !== "owner" && !(mine === "manager" && target === "member")) return false;
+          if (actor !== c.person && !canRemove(mine, target)) return false;
+          db.prepare(`DELETE FROM organization_delegations WHERE team_id = ? AND model_id IN
+            (SELECT id FROM models WHERE owner_id = ?)`).run(c.team, c.person);
           if (!db.prepare("DELETE FROM team_members WHERE team_id = ? AND user_id = ? AND created_at = ?").run(c.team, c.person, c.since).changes) return false;
           db.prepare(`DELETE FROM organization_invitations WHERE team_id = ? AND (invited_by = ?
             OR email = (SELECT lower(email) FROM users WHERE id = ?))`).run(c.team, c.person, c.person);
           return true;
         }
-        if (mine !== "owner") return false;
-        const next = c.action === "promote" ? "manager" : "member";
-        return db.prepare("UPDATE team_members SET role = ? WHERE team_id = ? AND user_id = ? AND created_at = ? AND role <> ?")
-          .run(next, c.team, c.person, c.since, next).changes === 1;
+        if (!email || actor === c.person || !canAssign(mine, target)) return false;
+        let rights: z.infer<typeof permissions> = [];
+        let next: "member" | "manager" = "member";
+        if (c.action === "permissions") {
+          if (version(target) !== c.previous || !permissions.safeParse(c.rights).success) return false;
+          if (c.rights.includes("admin") && mine.role !== "owner") return false;
+          if (c.rights.length === 2 && c.rights.includes("invite") && c.rights.includes("remove")) next = "manager";
+          else rights = c.rights;
+        } else {
+          // Pre-upgrade forms cannot overwrite custom grants.
+          if (mine.role !== "owner" || target.rights.length) return false;
+          next = c.action === "promote" ? "manager" : "member";
+          if (target.role === next) return false;
+        }
+        db.prepare("UPDATE team_members SET role = ? WHERE team_id = ? AND user_id = ?").run(next, c.team, c.person);
+        db.prepare("DELETE FROM organization_permissions WHERE team_id = ? AND user_id = ?").run(c.team, c.person);
+        for (const right of rights) db.prepare("INSERT INTO organization_permissions(team_id,user_id,permission) VALUES (?,?,?)")
+          .run(c.team, c.person, right);
+        if (!can({ role: next, rights }, "invite")) {
+          db.prepare("DELETE FROM organization_invitations WHERE team_id = ? AND invited_by = ?").run(c.team, c.person);
+        }
+        return true;
       });
     },
   };

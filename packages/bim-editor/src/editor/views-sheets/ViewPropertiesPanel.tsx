@@ -112,6 +112,7 @@ type QuickSet = (patch: QuickProps, send: () => string | null) => void
 
 function sameValue(a: unknown, b: unknown): boolean {
   if (isReadonlyArray(a) && isReadonlyArray(b)) return a.length === b.length && [...a].map(String).sort().join('\u0000') === [...b].map(String).sort().join('\u0000')
+  if (a !== null && b !== null && typeof a === 'object' && typeof b === 'object') return JSON.stringify(a) === JSON.stringify(b)
   return (a ?? null) === (b ?? null)
 }
 
@@ -160,7 +161,12 @@ export function useQuickViewProps(view: ViewElement, onRefused: (message: string
     },
     [onRefused],
   )
-  const shown = useMemo<ViewElement>(() => (Object.keys(pending).length === 0 ? view : { ...view, props: { ...(view.props ?? {}), ...pending } }), [view, pending])
+  const shown = useMemo<ViewElement>(() => {
+    if (Object.keys(pending).length === 0) return view
+    const { partMarkFilter = view.props?.partMarkFilter, ...rest } = pending
+    // null clears the filter.
+    return { ...view, props: { ...(view.props ?? {}), ...rest, partMarkFilter: partMarkFilter ?? undefined } }
+  }, [view, pending])
   return { view: shown, updating: Object.keys(pending).length > 0, setQuick }
 }
 

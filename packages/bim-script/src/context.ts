@@ -78,6 +78,7 @@ import {
   scriptSiteZoneCopy,
   MAX_SCRIPT_BCF_TOPICS,
   pdfExportIssue,
+  exportOptionsSchema,
   MAX_SCRIPT_RENDERS,
   MAX_SCRIPT_REPORT_BYTES,
   MAX_SCRIPT_REPORTS,
@@ -978,6 +979,11 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         }
         findings = parsed.data;
       }
+      if (target === "csv") {
+        if (cleanScope.kind !== "view") throw new ScriptRunError('A CSV export is one schedule\'s rows: ctx.export({ target: "csv", scope: { kind: "view", viewId: "<schedule id>" } }).');
+        const v = working.elements[cleanScope.viewId];
+        if (v && (v.kind !== "view" || v.viewType !== "schedule")) throw new ScriptRunError(`A CSV export is written from a schedule view; ${cleanScope.viewId} is not one.`);
+      }
       if (target === "metrics-json" && scope.kind !== "model") throw new ScriptRunError("A metrics package export requires model scope.");
       if (target === "metrics-json" && request.metrics === undefined) {
         throw new ScriptRunError('A metrics package needs its metric set: ctx.export({ target: "metrics-json", scope: { kind: "model" }, metrics: { id, metrics } }).');
@@ -1009,6 +1015,16 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
           throw new ScriptRunError("IFC record evidence needs 1 to 32 exact record IDs, at most 200 characters each.");
         }
       }
+      let options: Readonly<Record<string, unknown>> | undefined;
+      if (request.options !== undefined) {
+        const parsedOptions = exportOptionsSchema.safeParse(request.options);
+        if (!parsedOptions.success) {
+          throw new ScriptRunError(
+            `ctx.export options: ${parsedOptions.error.issues.map((i) => `${i.path.join(".") || "options"}: ${i.message}`).join("; ")}.`,
+          );
+        }
+        options = parsedOptions.data;
+      }
       exportsList.push({
         target,
         scope: cleanScope,
@@ -1031,6 +1047,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         ...(request.questions !== undefined ? { questions: request.questions.map((q) => q.trim()) } : {}),
         ...(findings !== undefined ? { findings: structuredClone(findings) } : {}),
         ...(request.metrics !== undefined ? { metrics: structuredClone(request.metrics) } : {}),
+        ...(options !== undefined ? { options: structuredClone(options) } : {}),
         ...(render ? { render } : {}),
       });
     },

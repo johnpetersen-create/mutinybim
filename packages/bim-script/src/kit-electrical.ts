@@ -6,7 +6,7 @@ import { DEMAND_FACT_NAME, type RunResult } from "@permitzip/bim-calc";
 import { schoolLightingMinimum2020 } from "@permitzip/bim-library/bim-calc";
 import { officeReceptacleMinimum2020, type DemandProfileItem } from "@permitzip/bim-library";
 import { ScriptRunError, type ScriptContext } from "./context";
-import { editElementValues } from "./output";
+import { editElementValues, type ScriptExportRequest } from "./output";
 import type { PlacedPart } from "./kit-building";
 import { onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { reviewEquipmentSupply } from "./kit-equipment-supply";
@@ -203,6 +203,13 @@ export interface RadianceExportSpec {
   readonly gridSpacing?: Measure | number;
   /** Workplane elevation AFF for `sensors.pts` (length Measure or inches number; default 30"). */
   readonly workplaneHeight?: Measure | number;
+}
+
+export interface RadianceExportFileSpec extends RadianceExportSpec {
+  /** Optional download file name (`.zip` appended if omitted). */
+  readonly fileName?: string;
+  /** Optional label shown in `exported_files`. */
+  readonly label?: string;
 }
 
 export interface EgressLightingCheckSpec {
@@ -413,6 +420,10 @@ export interface BoxFillSpec {
   readonly necEdition?: "2020" | "2023";
 }
 
+const RADIANCE_FILE_OPTIONS = knownOptionKeys<RadianceExportFileSpec>({
+  skyModel: true, sunAzimuthDeg: true, sunElevationDeg: true, includeLuminaires: true,
+  gridSpacing: true, workplaneHeight: true, fileName: true, label: true,
+});
 const WIREWAY_OPTIONS = knownOptionKeys<WirewayFillSpec>({
   necEdition: true, enclosure: true, clearHeight: true, clearDepth: true, conductors: true, currentCarrying: true, additionalSpliceArea: true, targetPct: true,
 });
@@ -1061,6 +1072,32 @@ export const electrical = {
       ...(spec.includeLuminaires !== undefined ? { includeLuminaires: spec.includeLuminaires } : {}),
       ...(gridSpacingFt !== undefined ? { gridSpacingFt } : {}),
       ...(workplaneHeightIn !== undefined ? { workplaneHeightIn } : {}),
+    });
+  },
+
+  /**
+   * Queues a downloadable LBNL Radiance scene `.zip` archive (`target: "radiance"`) through
+   * `EXPORT_TARGET_POINT` containing `sky.rad`, `materials.rad`, `geometry.rad`,
+   * `luminaires.rad`, `sensors.pts`, `commands.txt`, and `ies/*.ies` ready for `oconv` and `rtrace`.
+   */
+  exportRadianceFile(ctx: ScriptContext, spec: RadianceExportFileSpec = {}): ScriptExportRequest {
+    assertKnownOptions(spec, RADIANCE_FILE_OPTIONS, "electrical.exportRadianceFile");
+    const gridSpacingFt = asFt(spec.gridSpacing);
+    const workplaneHeightIn = asIn(spec.workplaneHeight);
+    const options: Record<string, unknown> = {
+      ...(spec.skyModel !== undefined ? { skyModel: spec.skyModel } : {}),
+      ...(spec.sunAzimuthDeg !== undefined ? { sunAzimuthDeg: spec.sunAzimuthDeg } : {}),
+      ...(spec.sunElevationDeg !== undefined ? { sunElevationDeg: spec.sunElevationDeg } : {}),
+      ...(spec.includeLuminaires !== undefined ? { includeLuminaires: spec.includeLuminaires } : {}),
+      ...(gridSpacingFt !== undefined ? { gridSpacingFt } : {}),
+      ...(workplaneHeightIn !== undefined ? { workplaneHeightIn } : {}),
+    };
+    return documents.exportModel(ctx, {
+      format: "radiance",
+      scope: "model",
+      label: spec.label?.trim() || "LBNL Radiance scene (ZIP)",
+      ...(spec.fileName !== undefined ? { fileName: spec.fileName } : {}),
+      ...(Object.keys(options).length > 0 ? { options } : {}),
     });
   },
 

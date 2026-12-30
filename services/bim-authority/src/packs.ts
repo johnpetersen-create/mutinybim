@@ -1,5 +1,5 @@
 import { bindModelPacks, MissingAddOnsError, PackSet, type MissingAddOnsPolicy, type Pack } from "@permitzip/bim-kernel/packs";
-import { installModelSetupHost, isModelSetupRecordId, modelSetupOf, pinnedPacks, resolveModelSetup, type ModelSettings, type ModelState } from "@permitzip/bim-kernel";
+import { installModelSetupHost, modelSetupOf, pinnedPacks, resolveModelSetup, type ModelSettings, type ModelState } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 
 /**
@@ -92,10 +92,4 @@ export function bindServedModelState(
   if (missing.length > 0 && policy === "refuse") throw new MissingAddOnsError(missing);
   if (missing.length > 0 || firmProblems.length > 0) console.error("[bim-authority] model uses add-ons this server doesn't have; opening it without them", { modelId: head.modelId, missing, firmProblems });
   bindModelPacks(head.modelId, set);
-}
-
-/** Whether a committed change touched a model's setup (so the server rebinds it). */
-export function touchesModelSetup(changedIds: Iterable<string>): boolean {
-  for (const id of changedIds) if (isModelSetupRecordId(id)) return true;
-  return false;
 }

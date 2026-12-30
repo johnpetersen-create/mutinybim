@@ -1202,6 +1202,15 @@ function partMarksShown(view: ViewElement): boolean {
   return generatedTagsShown(view) && categoryLook(view, "part_marks").visible;
 }
 
+/** Which parts the view marks on its own (`partMarkFilter`): the discipline test is the one that greys background trades. */
+function partMarkedIn(model: ModelState, view: ViewElement): (part: PartInstance) => boolean {
+  const { disciplines, categories } = view.props?.partMarkFilter ?? {};
+  if (!disciplines && !categories) return () => true;
+  return (part) =>
+    (!disciplines || disciplineListCovers(disciplines, partitionOf(part).discipline)) &&
+    (!categories || elementCategoryChain(model.elements, part).some((id) => categories.includes(id)));
+}
+
 function spaceLabelsShown(view: ViewElement): boolean {
   return generatedTagsShown(view) && categoryLook(view, "space_labels").visible;
 }
@@ -1329,6 +1338,7 @@ function drawPlan(
   const tagsShown = generatedTagsShown(view);
   const runsLabeled = runLabelsShown(view);
   const marksShown = partMarksShown(view);
+  const marked = partMarkedIn(model, view);
   const spacesLabeled = spaceLabelsShown(view);
   const openingTagsShown = openingMarksShown(view);
   // An element tagged in this view shows its tag, not the plan's own size label as well.
@@ -1476,7 +1486,7 @@ function drawPlan(
         textIn(p, at, text, size, anchor ?? "middle", dp.tone, style);
       const partType = model.elements[dp.el.typeId];
       const isRepetitiveDevice = partType?.kind === "part_type" && isRepetitiveDevicePartCategory(partType.definition.category);
-      const showPartMark = marksShown && partAnchorVisible(p, dp.el.position) && !taggedHere.has(dp.el.id) && !(view.props?.hideDeviceMarks === true && isRepetitiveDevice);
+      const showPartMark = marksShown && partAnchorVisible(p, dp.el.position) && !taggedHere.has(dp.el.id) && !(view.props?.hideDeviceMarks === true && isRepetitiveDevice) && marked(dp.el);
       drawPartSymbol(
         model,
         dp.el,
@@ -1579,7 +1589,7 @@ function drawPlan(
     if (el.kind !== "part") return false;
     const t = model.elements[el.typeId];
     const displayMark = autoPartMark(model, el, view.props?.typeMarkFallback);
-    if (marksShown && Boolean(displayMark) && !taggedHere.has(el.id)) return true;
+    if (marksShown && Boolean(displayMark) && !taggedHere.has(el.id) && marked(el)) return true;
     return view.props?.showClearanceOutlines !== false && t?.kind === "part_type" && (t.definition.clearances?.length ?? 0) > 0;
   });
   if (hasPartLabels) {
@@ -2293,6 +2303,7 @@ function drawPlanConnections(
   firstPartIdx: number,
 ): void {
   const marksShown = partMarksShown(view);
+  const marked = partMarkedIn(model, view);
   const symScale = view.props?.symbolScale ?? 1;
   for (const copy of typicalCopiesOf(model, shownParts.values())) {
     const look = elementLook(model, view, copy);
@@ -2301,7 +2312,7 @@ function drawPlanConnections(
     drawPartSymbol(model, copy, (a, b, pen) => lineIn(p, a, b, pen, tone), (at, text, size, anchor, style) => textIn(p, at, text, size, anchor ?? "middle", tone, style), look.planSymbol, display.detail, {
       scale: p.scale,
       symbolScale: symScale,
-      showMark: marksShown,
+      showMark: marksShown && marked(copy),
       typeMarkFallback: view.props?.typeMarkFallback,
       fill: (pts, grey) => {
         for (const piece of clipFillToPainter(p, pts)) {
@@ -6427,6 +6438,7 @@ function planLabelHits(model: ModelState, rawView: ViewElement, frame: ViewFrame
   if (view.viewType !== "floor_plan" && view.viewType !== "ceiling_plan") return [];
   const runsLabeled = !centersOnly && runLabelsShown(view);
   const marksShown = !centersOnly && partMarksShown(view);
+  const marked = partMarkedIn(model, view);
   const spacesShown = spaceLabelsShown(view) && categoryLook(view, "rooms").visible;
   const needCandidates = runsLabeled || marksShown || !!centersOnly;
   if (!needCandidates && !spacesShown) return [];
@@ -6456,7 +6468,7 @@ function planLabelHits(model: ModelState, rawView: ViewElement, frame: ViewFrame
     if (!marksShown || !partAnchorVisible(p, el.position)) return;
     const pt = model.elements[el.typeId];
     const displayMark = autoPartMark(model, el, view.props?.typeMarkFallback);
-    if (!displayMark || taggedHere.has(el.id)) return;
+    if (!displayMark || taggedHere.has(el.id) || !marked(el)) return;
     if (view.props?.hideDeviceMarks === true) {
       if (pt?.kind === "part_type" && isRepetitiveDevicePartCategory(pt.definition.category)) return;
     }

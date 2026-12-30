@@ -53,6 +53,8 @@ export function projectMaterialIdForLibraryItem(itemId: string): string {
 /** Fields a project material record takes, in the order the record lists them. */
 const COPIED_FIELDS = [
   "category",
+  "emissive",
+  "emissiveIntensity",
   "roughness",
   "metalness",
   "opacity",
