@@ -6,8 +6,9 @@
  * reader made two systems from that, so each elbow stayed linked: "the file puts it in a different system from the run
  * it joins". Now the pipes decide what their system carries, and a piece of the same name and type goes with them.
  *
- * It goes nowhere when its system type isn't theirs, when it or they give none, when the pipes themselves disagree,
- * or when it is joined to something that stays in the system it would leave, straight or through other pieces. The file's own words stay on it either way.
+ * It moves only onto the pipes it is on. It goes nowhere when its system type isn't theirs, when it or they give none,
+ * when the pipes themselves disagree, or when anything else it is joined to is outside their system: that may come in
+ * joined to it as it is. The file's own words stay on it either way.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { elementsOfKind, ifcImportRecord, landImport, landImportChunk, planIfcImport, type ImportSource, type MepSystem, type ModelState } from "@permitzip/bim-kernel";
@@ -26,6 +27,7 @@ const HOT: Words = ["DHW 1", "Domestic Hot Water", "Domestic Hot Water"];
 /** In the hot water system by name and type, but classed as cold. */
 const MISCLASSED: Words = ["DHW 1", "Domestic Cold Water", "Domestic Hot Water"];
 const COLD: Words = ["DCW 1", "Domestic Cold Water", "Domestic Cold Water"];
+const NO_SYSTEM: Words = ["", null, null];
 const DIFFERENT_SYSTEM = "the file puts it in a different system from the run it joins";
 
 function say(t: IfcText, piece: Piece, [name, classification, type]: Words): void {
@@ -58,17 +60,82 @@ function bend(t: IfcText, a: Words, b: Words, elbow: Words, y = 0, reversed = fa
   for (const [far, near] of [[p.ports[1], e.ports[0]], [q.ports[0], e.ports[1]]] as const) reversed ? join(t, far!, near!) : join(t, near!, far!);
   return { a: p, b: q, elbow: e };
 }
+/** Two hot pipes with a misclassed valve between them. */
+function valveOnHotPipes(): IfcText {
+  const t = start();
+  const a = pipe(t, "Pipe A", [0, 0, 3000], [3000, 0, 3000], HOT), v = valve(t, "Valve", 3000, 0, 3000, MISCLASSED), b = pipe(t, "Pipe B", [3100, 0, 3000], [6000, 0, 3000], HOT);
+  join(t, a.ports[1]!, v.ports[0]!);
+  join(t, v.ports[1]!, b.ports[0]!);
+  return t;
+}
 const oneBend = (a: Words, b: Words, elbow: Words, reversed = false): IfcText => {
   const t = start();
   bend(t, a, b, elbow, 0, reversed);
   return t;
 };
 
+/** A part 100 long along x from `x`, with a sized port at each end. */
+function valve(t: IfcText, name: string, x: number, y: number, z: number, words: Words): Piece {
+  const id = t.product("Level 1", "IFCVALVE", name, [0, 0, 0], t.body([t.extrude(t.rect(100, 60), 60, t.axis3([x + 50, y, z - 30]))]), "$");
+  const made = { id, ports: [port(t, id, "In", [x, y, z], [-1, 0, 0]), port(t, id, "Out", [x + 100, y, z], [1, 0, 0])] };
+  sized(t, made.ports);
+  say(t, made, words);
+  return made;
+}
+
+/** A box whose one port says it is for cold water. With no words, that port is all that says so. */
+function coldInlet(t: IfcText, name: string, at: P3, facing: P3, words: Words = NO_SYSTEM): Piece {
+  const id = t.product("Level 1", "IFCSANITARYTERMINAL", name, [0, 0, 0], t.body([t.extrude(t.rect(200, 200), 200, t.axis3([at[0] - facing[0] * 100, at[1] - facing[1] * 100, at[2] - 100]))]), "$");
+  const place = t.place(t.storeyPlacements.get("Level 1") ?? null, t.axis3(at, facing, [-facing[1], facing[0], 0]));
+  const inlet = t.add("IFCDISTRIBUTIONPORT", `${t.guid()},$,'CW',$,$,#${place},$,.SINK.,.PIPE.,.DOMESTICCOLDWATER.`);
+  t.add("IFCRELCONNECTSPORTTOELEMENT", `${t.guid()},$,$,$,#${inlet},#${id}`);
+  sized(t, [inlet]);
+  say(t, { id, ports: [inlet] }, words);
+  return { id, ports: [inlet] };
+}
+
+function sized(t: IfcText, ports: readonly number[]): void {
+  const size = t.add("IFCPROPERTYSINGLEVALUE", "'NominalDiameter',$,IFCPOSITIVELENGTHMEASURE(38.1),$");
+  const set = t.add("IFCPROPERTYSET", `${t.guid()},$,'Pset_DistributionPortTypePipe',$,(#${size})`);
+  t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(${ports.map((p) => `#${p}`).join(",")}),#${set}`);
+}
+
 const systems = (p: ReturnType<typeof plan>) => p.records.filter((r): r is MepSystem => r.kind === "mep_system").map((s) => `${s.name}: ${s.systemKind}`);
 const count = (p: ReturnType<typeof plan>, kind: "run_segment" | "run_fitting") => p.records.filter((r) => r.kind === kind).length;
 const read = (text: string): ImportSource => readIfcSource(text, READ);
 /** Each product's system words by its name, as the reader made its group. */
 const groupsByName = (source: ImportSource) => Object.fromEntries(source.products.map((p) => [p.name, p.groupIds]));
+
+/** The source as the reader gave it before: each product in the system its own words make. */
+function before(source: ImportSource): ImportSource {
+  const groups = new Map<string, ImportSource["groups"][number] & { memberIds: string[] }>();
+  const products = source.products.map((p) => {
+    const [made] = source.groups.filter((g) => g.madeFrom && p.groupIds.includes(g.sourceId));
+    if (!made) return p;
+    const said = p.properties.Mechanical ?? {};
+    const classification = String(said["System Classification"] ?? String(said["System Type"]).replace("Piping System: ", ""));
+    const sourceId = `revit system: ${classification} / ${said["System Name"]}`;
+    const group = groups.get(sourceId) ?? { ...made, sourceId, objectType: classification, memberIds: [] };
+    group.memberIds.push(p.sourceId);
+    groups.set(sourceId, group);
+    return { ...p, groupIds: p.groupIds.map((id) => (id === made.sourceId ? sourceId : id)) };
+  });
+  return { ...source, products, groups: [...source.groups.filter((g) => !g.madeFrom), ...groups.values()] };
+}
+
+/** What comes in of a source, by name, and which pieces are joined. */
+function landedOf(source: ImportSource): { readonly pieces: readonly string[]; readonly joins: readonly string[] } {
+  const { records } = planIfcImport(source, { model: hostModel(), referenceId: "ref", sourceKey: "v1" });
+  const { elements } = all(() => landImport(hostModel(), records)).model;
+  const names = new Map(source.products.map((p) => [p.sourceId, p.name]));
+  const pieces = [...elementsOfKind(elements, "run_segment"), ...elementsOfKind(elements, "run_fitting"), ...elementsOfKind(elements, "part")];
+  const nameOf = new Map<string, string>(pieces.map((e) => [e.id, names.get(e.provenance?.ifcGlobalId ?? "") ?? e.id]));
+  const links = (e: (typeof pieces)[number]) => (e.kind === "run_fitting" ? e.ports.map((p) => p.link) : Object.values(e.links ?? {}));
+  return {
+    pieces: [...nameOf.values()].sort(),
+    joins: pieces.flatMap((e) => links(e).flatMap((link) => (link ? [`${nameOf.get(e.id)} > ${nameOf.get(link.elementId) ?? link.elementId}`] : []))).sort(),
+  };
+}
 
 describe("a piece Revit classes otherwise than the pipes of its system", () => {
   it.each([false, true])("comes in on those pipes, in their one system (joins written from the pipes' side: %s)", (reversed) => {
@@ -98,11 +165,12 @@ describe("a piece Revit classes otherwise than the pipes of its system", () => {
   });
 
   it("moves a valve as it does a fitting", () => {
-    const t = oneBend(HOT, HOT, HOT);
-    const id = t.product("Level 1", "IFCVALVE", "Valve", [0, 0, 0], t.body([t.extrude(t.rect(50, 50), 50, t.axis3([1000, 0, 3000]))]), "$");
-    say(t, { id, ports: [] }, MISCLASSED);
-    const groups = groupsByName(read(t.text()));
-    expect(groups.Valve).toEqual(groups["Pipe A0"]);
+    const t = valveOnHotPipes();
+    const source = read(t.text()), groups = groupsByName(source);
+    expect(groups.Valve).toEqual(groups["Pipe A"]);
+    // Its connection points carry what its system does, so the pipes join it now.
+    expect(landedOf(before(source)).joins).toEqual([]);
+    expect(landedOf(source).joins).toEqual(["Pipe A > Valve", "Pipe B > Valve", "Valve > Pipe A", "Valve > Pipe B"]);
   });
 
   it("moves a duct's fitting as it does a pipe's", () => {
@@ -112,6 +180,7 @@ describe("a piece Revit classes otherwise than the pipes of its system", () => {
     const cap = fitting(t, "IFCDUCTFITTING", "Cap", [3000, 0, 3000], [[3000, 0, 3000.001]]);
     say(t, duct, words);
     say(t, cap, ["Air 1", "Exhaust Air", "Supply Air"]);
+    join(t, duct.ports[1]!, cap.ports[0]!);
     const groups = groupsByName(read(t.text()));
     expect(groups.Cap).toEqual(groups.Duct);
   });
@@ -172,142 +241,98 @@ describe("a piece stays in the system its own words make", () => {
     expect(systems(p)).toEqual(["DHW 1: domestic_cold_water", "DHW 1: domestic_hot_water"]);
   });
 
-  /** Cold pipes with no system type: a misclassed elbow on them would be drawn away by the typed hot pipe elsewhere. */
-  const STAYS: Words = ["DHW 1", "Domestic Cold Water", null];
-  const NO_SYSTEM: Words = ["", null, null];
   const hotElsewhere = (t: IfcText) => pipe(t, "Hot pipe", [0, 9000, 3000], [3000, 9000, 3000], HOT);
-  /** A run along x at y 0, turned up at 3000 by the elbow: the pipe after it, and one more straight on from that. */
-  const threePipes = (first: Words, elbow: Words, second: Words, third: Words) => {
-    const t = start();
-    const { b } = bend(t, first, second, elbow);
-    const c = pipe(t, "Pipe C", [3000, 3000, 3000], [3000, 6000, 3000], third);
-    join(t, b.ports[1]!, c.ports[0]!);
-    return t;
+  /** Nothing about the file's import differs from before. */
+  const asBefore = (t: IfcText) => {
+    const source = read(t.text()), was = before(source);
+    expect(groupsByName(source)).toEqual(groupsByName(was));
+    expect(landedOf(source)).toEqual(landedOf(was));
+    return landedOf(source);
   };
-  const systemOf = (p: ReturnType<typeof plan>) => {
-    const names = new Map(p.records.flatMap((r) => (r.kind === "mep_system" ? [[r.id, `${r.name}: ${r.systemKind}`] as const] : [])));
-    return p.records.flatMap((r) => (r.kind === "run_segment" || r.kind === "run_fitting" ? [names.get(r.systemId)] : [])).sort();
-  };
-  const COLD_KIND = "DHW 1: domestic_cold_water", HOT_KIND = "DHW 1: domestic_hot_water";
 
-  it("when a pipe in no system joins it to a pipe that stays: all of it still comes in together", () => {
-    const parts = [NO_SYSTEM, MISCLASSED, NO_SYSTEM, STAYS] as const;
-    const without = plan(threePipes(...parts));
-    const t = threePipes(...parts);
+  it("when the pipes it is on are in no system, and take theirs from it", () => {
+    const t = oneBend(NO_SYSTEM, NO_SYSTEM, MISCLASSED);
     hotElsewhere(t);
-    const p = plan(t);
-    expect(linkedReasons(p)).toEqual([]);
-    expect(systemOf(p)).toEqual([...systemOf(without), HOT_KIND]);
-    expect(systemOf(p).filter((name) => name === COLD_KIND)).toHaveLength(4);
+    expect(asBefore(t).pieces).toEqual(["Elbow 0", "Hot pipe", "Pipe A0", "Pipe B0"]);
+    expect(systems(plan(t))).toEqual(["DHW 1: domestic_cold_water", "DHW 1: domestic_hot_water"]);
   });
 
-  it("when two pipes in no system, one after the other, are between them", () => {
+  it("when such pipes would be drains in the other system, too level to land", () => {
+    const t = oneBend(NO_SYSTEM, NO_SYSTEM, ["S 1", "Vent", "Sanitary"]);
+    pipe(t, "Drain", [0, 9000, 3000], [3000, 9000, 2900], ["S 1", "Sanitary", "Sanitary"]);
+    expect(asBefore(t).pieces).toEqual(["Drain", "Elbow 0", "Pipe A0", "Pipe B0"]);
+  });
+
+  it("when it is a valve on cold pipes of another name, which join it as it is", () => {
     const t = start();
-    const { b } = bend(t, NO_SYSTEM, NO_SYSTEM, MISCLASSED);
-    const c = pipe(t, "Pipe C", [3000, 3000, 3000], [3000, 6000, 3000], NO_SYSTEM);
-    const d = pipe(t, "Pipe D", [3000, 6000, 3000], [3000, 9000, 3000], STAYS);
-    join(t, b.ports[1]!, c.ports[0]!);
+    const a = pipe(t, "Pipe A", [0, 0, 3000], [3000, 0, 3000], COLD), v = valve(t, "Valve", 3000, 0, 3000, MISCLASSED), b = pipe(t, "Pipe B", [3100, 0, 3000], [6000, 0, 3000], COLD);
+    join(t, a.ports[1]!, v.ports[0]!);
+    join(t, v.ports[1]!, b.ports[0]!);
     hotElsewhere(t);
-    const elbowAndEnds = () => {
-      const groups = groupsByName(read(t.text()));
-      return [groups["Elbow 0"], groups["Pipe D"], groups["Hot pipe"]].map((g) => g?.[0]);
-    };
-    // Until the last join is there, nothing holds the elbow.
-    const [free, , hot] = elbowAndEnds();
-    expect(free).toBe(hot);
-    join(t, c.ports[1]!, d.ports[0]!);
-    const [held, cold] = elbowAndEnds();
-    expect(held).toBe(cold);
+    expect(asBefore(t).joins).toHaveLength(4);
   });
 
-  it.each(["IFCVALVE", "IFCPIPEFITTING"] as const)("when it joins an %s that stays, or another piece that does", (entity) => {
+  it("when a part beside it says only at its port what it carries", () => {
     const t = start();
-    const piece = (kind: typeof entity, name: string, x: number, words: Words) => {
-      const id = t.product("Level 1", kind, name, [0, 0, 0], t.body([t.extrude(t.rect(50, 50), 50, t.axis3([x, 0, 3000]))]), "$");
-      const made = { id, ports: [port(t, id, "In", [x - 25, 0, 3000], [-1, 0, 0]), port(t, id, "Out", [x + 25, 0, 3000], [1, 0, 0])] };
-      say(t, made, words);
-      return made;
-    };
+    const a = pipe(t, "Pipe A", [0, 0, 3000], [3000, 0, 3000], NO_SYSTEM), e = bendAt(t, "Elbow", [3000, 0, 3000], [-1, 0, 0], [0, 1, 0]), sink = coldInlet(t, "Sink", [3000, 0, 3000], [0, -1, 0]);
+    say(t, e, MISCLASSED);
+    join(t, a.ports[1]!, e.ports[0]!);
+    join(t, e.ports[1]!, sink.ports[0]!);
     hotElsewhere(t);
-    const stays = piece(entity, "Stays", 0, STAYS), next = piece("IFCPIPEFITTING", "Next", 50, MISCLASSED), last = piece(entity, "Last", 100, MISCLASSED);
-    piece("IFCPIPEFITTING", "Alone", 5000, MISCLASSED);
-    join(t, next.ports[0]!, stays.ports[1]!);
-    join(t, next.ports[1]!, last.ports[0]!);
-    const groups = groupsByName(read(t.text()));
-    expect(groups.Next).toEqual(groups.Stays);
-    expect(groups.Last).toEqual(groups.Stays);
-    expect(groups.Alone).toEqual(groups["Hot pipe"]);
-    expect(groups.Stays).not.toEqual(groups["Hot pipe"]);
+    expect(asBefore(t).joins).toContain("Sink > Elbow");
   });
 
-  /** Each product's group, by name, with the file written forwards and backwards; they must agree. */
-  const groupsEitherWay = (write: (t: IfcText, backwards: boolean) => void) => {
-    const [forwards, backwards] = [false, true].map((back) => {
-      const t = start();
-      write(t, back);
-      return Object.fromEntries(Object.entries(groupsByName(read(t.text()))).sort(([a], [b]) => a.localeCompare(b)));
-    });
-    expect(backwards).toEqual(forwards);
-    return forwards!;
-  };
-  /** Pieces in a line along x, each joined to the next, and the last to the first in a loop; written last first when `backwards`. */
-  const line = (t: IfcText, words: readonly Words[], { backwards = false, loop = false, y = 0 } = {}) => {
-    const order = words.map((_, i) => i);
-    const made = new Map<number, Piece>();
-    for (const i of backwards ? order.reverse() : order) {
-      made.set(i, pieceAt(t, `P${i}`, i, y, words[i]!));
-    }
-    for (const i of made.keys()) {
-      const next = made.get(i + 1) ?? (loop ? made.get(0) : undefined);
-      if (next) join(t, made.get(i)!.ports[1]!, next.ports[0]!);
-    }
-  };
-  /** A pipe for words of no system or of hot or staying pipes; a fitting for the rest. */
-  const pieceAt = (t: IfcText, name: string, i: number, y: number, words: Words): Piece => {
-    if (words === NO_SYSTEM || words === STAYS || words === HOT) return pipe(t, name, [i * 1000, y, 3000], [i * 1000 + 1000, y, 3000], words);
-    const piece = fitting(t, "IFCPIPEFITTING", name, [i * 1000 + 500, y, 3000], [[i * 1000, y, 3000], [i * 1000 + 1000, y, 3000]]);
-    say(t, piece, words);
-    return piece;
-  };
-
-  it("in a chain of any length, whichever end the file writes first", () => {
-    const chain = [STAYS, ...Array.from({ length: 6 }, () => [MISCLASSED, NO_SYSTEM]).flat()];
-    const held = groupsEitherWay((t, backwards) => { line(t, chain, { backwards }); pipe(t, "Hot pipe", [0, 9000, 3000], [3000, 9000, 3000], HOT); });
-    for (let i = 1; i < chain.length; i += 2) expect(held[`P${i}`]).toEqual(held.P0);
-    const free = groupsEitherWay((t, backwards) => { line(t, chain.slice(1), { backwards }); pipe(t, "Hot pipe", [0, 9000, 3000], [3000, 9000, 3000], HOT); });
-    for (let i = 0; i < chain.length - 1; i += 2) expect(free[`P${i}`]).toEqual(free["Hot pipe"]);
-  });
-
-  it("in a loop: all of it stays with one piece that does, and all of it moves without one", () => {
-    const loop = [MISCLASSED, NO_SYSTEM, MISCLASSED, NO_SYSTEM];
-    const groups = (words: readonly Words[]) => groupsEitherWay((t, backwards) => { line(t, words, { backwards, loop: true }); hotElsewhere(t); });
-    const held = groups([...loop, STAYS]);
-    expect([held.P0, held.P2]).toEqual([held.P4, held.P4]);
-    const free = groups(loop);
-    expect([free.P0, free.P2]).toEqual([free["Hot pipe"], free["Hot pipe"]]);
-  });
-
-  it("when a pipe in no system is between it and a piece that would go to another system, so that pipe still comes in", () => {
-    const RETURN: Words = ["DHW 1", "Domestic Hot Water Return", "Return"];
-    const words = [MISCLASSED, NO_SYSTEM, ["DHW 1", "Domestic Cold Water", "Return"]] as const;
-    const write = (t: IfcText, backwards: boolean) => {
-      line(t, words, { backwards });
-      hotElsewhere(t);
-      pipe(t, "Return pipe", [0, 12_000, 3000], [3000, 12_000, 3000], RETURN);
-    };
-    const groups = groupsEitherWay(write);
-    expect(groups.P0).toEqual(["revit system: Domestic Cold Water / DHW 1"]);
-    expect(groups.P2).toEqual(groups.P0);
+  it("when it is joined to nothing", () => {
     const t = start();
-    write(t, false);
-    expect(systemOf(plan(t))).toContain(COLD_KIND);
+    valve(t, "Valve", 3000, 0, 3000, MISCLASSED);
+    hotElsewhere(t);
+    asBefore(t);
   });
 
-  it("but a pipe in no system that joins only pieces that move goes with them", () => {
-    const t = threePipes(NO_SYSTEM, MISCLASSED, NO_SYSTEM, HOT);
-    const p = plan(t);
-    expect(linkedReasons(p)).toEqual([]);
-    expect(systemOf(p)).toEqual([HOT_KIND, HOT_KIND, HOT_KIND, HOT_KIND]);
+  it("when another product has its id: which of them is meant can't be told", () => {
+    const t = oneBend(HOT, HOT, MISCLASSED);
+    bend(t, HOT, HOT, MISCLASSED, 6000);
+    const text = t.text();
+    const [first, second] = ["Elbow 0", "Elbow 6000"].map((name) => text.match(new RegExp(`IFCPIPEFITTING\\('([^']+)',[^\n]*'${name}'`))?.[1]);
+    if (!first || !second) throw new Error("the file has two elbows");
+    const same = read(text.replace(`'${second}'`, `'${first}'`));
+    expect(same.products.filter((p) => p.sourceId === first)).toHaveLength(2);
+    expect(groupsByName(same)).toEqual(groupsByName(before(same)));
+    expect(groupsByName(read(text))["Elbow 0"]).toEqual(groupsByName(read(text))["Pipe A0"]);
+  });
+
+  /** Fittings in a line, each joined to the next, then a hot pipe at the end; `ring` joins the first and last fitting too. Written last first when `backwards`. */
+  const chain = (words: readonly Words[], backwards: boolean, ring = false): Readonly<Record<string, readonly string[]>> => {
+    const t = start();
+    const make = [...words.map((w, i) => () => {
+      const piece = fitting(t, "IFCPIPEFITTING", `P${i}`, [i * 1000 + 500, 0, 3000], [[i * 1000, 0, 3000], [i * 1000 + 1000, 0, 3000], [i * 1000 + 500, 500, 3000]]);
+      say(t, piece, w);
+      return piece;
+    }), () => pipe(t, "End", [words.length * 1000, 0, 3000], [words.length * 1000 + 1000, 0, 3000], HOT)];
+    const made: Piece[] = [];
+    for (const i of backwards ? [...make.keys()].reverse() : make.keys()) made[i] = make[i]!();
+    for (const i of made.keys()) if (made[i + 1]) backwards ? join(t, made[i + 1]!.ports[0]!, made[i]!.ports[1]!) : join(t, made[i]!.ports[1]!, made[i + 1]!.ports[0]!);
+    if (ring) join(t, made[0]!.ports[2]!, made[words.length - 1]!.ports[2]!);
+    return groupsByName(read(t.text()));
+  };
+
+  it.each([[false, false], [true, false], [false, true], [true, true]])("all of a joined group or none of it, whatever the order of the file (backwards: %s, in a ring: %s)", (backwards, ring) => {
+    const five = Array.from({ length: 5 }, () => MISCLASSED);
+    const free = chain(five, backwards, ring);
+    for (const i of five.keys()) expect(free[`P${i}`]).toEqual(free.End);
+    const held = chain([["DHW 1", "Domestic Cold Water", null], ...five], backwards, ring);
+    for (const i of five.keys()) expect(held[`P${i + 1}`]).toEqual(held.P0);
+    expect(held.P0).not.toEqual(held.End);
+  });
+
+  it("when the pipes give no classification: their system type, read as one, decides for no other piece", () => {
+    const custom: Words = ["DHW 1", null, "DHW custom"];
+    const elbow: Words = ["DHW 1", "Domestic Cold Water", "DHW custom"];
+    const t = oneBend(["DHW 1", "Domestic Hot Water", "DHW custom"], ["DHW 1", "Domestic Hot Water", "DHW custom"], elbow);
+    pipe(t, "Unsaid", [0, 9000, 3000], [3000, 9000, 3000], custom);
+    expect(count(plan(t), "run_fitting")).toBe(1);
+    const only = oneBend(custom, custom, elbow);
+    expect(groupsByName(read(only.text()))).toEqual(groupsByName(before(read(only.text()))));
   });
 
   it("when no pipe states a classification; a pipe that states none doesn't count against those that do", () => {
@@ -335,21 +360,87 @@ describe("a piece stays in the system its own words make", () => {
   });
 });
 
-/** The source as the reader gave it before: the elbow in a system of its own words. */
-function before(source: ImportSource): ImportSource {
-  const [hot] = source.groups;
-  const elbow = source.products.find((p) => p.name === "Elbow 0");
-  if (!hot || !elbow) throw new Error("the file has one system and an elbow");
-  const cold = { ...hot, sourceId: "revit system: Domestic Cold Water / DHW 1", objectType: "Domestic Cold Water", memberIds: [elbow.sourceId] };
-  return {
-    ...source,
-    groups: [{ ...hot, memberIds: (hot.memberIds ?? []).filter((id) => id !== elbow.sourceId) }, cold],
-    products: source.products.map((p) => (p === elbow ? { ...p, groupIds: [cold.sourceId] } : p)),
-  };
-}
+describe("made-up lines of pipes, elbows, valves and inlets with words of every kind", () => {
+  const POOL: readonly Words[] = [NO_SYSTEM, NO_SYSTEM, HOT, HOT, HOT, MISCLASSED, MISCLASSED, MISCLASSED, ["DHW 1", "Domestic Cold Water", null], COLD, ["DHW 1", "Domestic Cold Water", "Return"],
+    ["DHW 1", null, null], ["DHW 1", null, "Domestic Hot Water"], ["DHW 1,DCW 1", "Domestic Hot Water,Domestic Cold Water", null], ["S 1", "Sanitary", "Sanitary"], ["S 1", "Vent", "Sanitary"], ["S 1", "Vent", "Sanitary"]];
+
+  /** A line that turns between x and y, on one grade, level or steep enough for a drain. */
+  function lineOf(seed: number): IfcText {
+    let state = seed + 1;
+    const pick = (n: number) => { state = (Math.imul(state, 1103515245) + 12345) >>> 0; return (state >>> 16) % n; };
+    const t = start();
+    pipe(t, "Hot pipe", [0, 9000, 3000], [3000, 9000, 3000], HOT);
+    pipe(t, "Drain", [0, 12_000, 3000], [3000, 12_000, 2900], ["S 1", "Sanitary", "Sanitary"]);
+    pipe(t, "Return pipe", [0, 15_000, 3000], [3000, 15_000, 3000], ["DHW 1", "Domestic Hot Water Return", "Return"]);
+    const drop = pick(2) * 50, back = pick(2) === 1, length = 3 + pick(7), usual = POOL[pick(POOL.length)]!;
+    let at: P3 = [0, 0, 3000], alongY = false, last: number | undefined;
+    for (let i = 0; i < length; i++) {
+      const words = pick(3) === 0 ? POOL[pick(POOL.length)]! : pick(3) === 0 ? MISCLASSED : usual, facing: P3 = alongY ? [0, -1, 0] : [1, 0, 0], kind = i % 2 === 0 ? "pipe" : ["bend", "bend", "valve"][pick(3)];
+      let piece: Piece;
+      if (kind === "bend") {
+        alongY = !alongY;
+        piece = bendAt(t, `Elbow ${i}`, at, [-facing[0], -facing[1], 0], alongY ? [0, -1, 0] : [1, 0, 0]);
+        say(t, piece, words);
+      } else if (kind === "valve" && !alongY) {
+        piece = valve(t, `Valve ${i}`, at[0], at[1], at[2], words);
+        at = [at[0] + 100, at[1], at[2]];
+      } else {
+        const to: P3 = [at[0] + facing[0] * 2000, at[1] + facing[1] * 2000, at[2] - drop];
+        piece = pipe(t, `Pipe ${i}`, at, to, words);
+        at = to;
+      }
+      if (last !== undefined) back ? join(t, piece.ports[0]!, last) : join(t, last, piece.ports[0]!);
+      last = piece.ports[1];
+    }
+    if (pick(3) === 0 && last !== undefined) join(t, last, coldInlet(t, "Inlet", at, alongY ? [0, 1, 0] : [-1, 0, 0], pick(2) === 0 ? NO_SYSTEM : MISCLASSED).ports[0]!);
+    return t;
+  }
+
+  it("bring in and join all they did before, and more", () => {
+    const lost: unknown[] = [];
+    let moved = 0, gained = 0, inlets = 0, drains = 0;
+    for (let seed = 0; seed < 300; seed++) {
+      const source = read(lineOf(seed).text()), was = before(source), then = landedOf(was), now = landedOf(source);
+      const missing = [...then.pieces.filter((name) => !now.pieces.includes(name)), ...then.joins.filter((name) => !now.joins.includes(name))];
+      if (missing.length > 0) lost.push({ seed, missing });
+      moved += source.products.filter((p, i) => p.groupIds[0] !== was.products[i]?.groupIds[0]).length;
+      gained += now.pieces.length - then.pieces.length + now.joins.length - then.joins.length;
+      inlets += then.joins.filter((name) => name.startsWith("Inlet")).length;
+      drains += then.joins.filter((name) => name.startsWith("Pipe")).length;
+    }
+    expect(lost).toEqual([]);
+    // The lines hold what they are meant to compare.
+    for (const n of [moved, gained, inlets, drains]) expect(n).toBeGreaterThan(5);
+  });
+});
 
 describe("a model that holds an import made before", () => {
   const text = oneBend(HOT, HOT, MISCLASSED).text();
+  const withValve = valveOnHotPipes().text();
+
+  /** A model with the import of `file` as it was made before, and its import record unless `record` is false. */
+  function olderOf(file: string, record: boolean): ModelState {
+    const source = before(readIfcFile(file, sha384(file), { sourceId: "ver-v1", label: "Sample shell", disciplines: ["architecture"] }));
+    return all(() => {
+      const host = hostModel();
+      const { records } = planIfcImport(source, { model: host, referenceId: "ref", sourceKey: "v1" });
+      const landed = landImport(host, records).model;
+      if (!record) return landed;
+      const stored = landImportChunk(landed, [ifcImportRecord({ main: host, landed, source, referenceId: "ref", sourceKey: "v1", planned: records })!]);
+      if (!stored.ok) throw new Error(stored.error.message);
+      return stored.model;
+    });
+  }
+
+  it.each([[true, false], [true, true], [false, true]])("a misclassed valve on hot pipes writes back byte for byte (import record: %s, keepOriginal: %s)", (record, keepOriginal) => {
+    const model = olderOf(withValve, record);
+    expect(elementsOfKind(model.elements, "part")).toHaveLength(1);
+    expect(textOfBytes(exportIfcOntoBase({ model, base: bytesOfText(withValve), ...(keepOriginal ? { keepOriginal } : {}) }).bytes)).toBe(withValve);
+  });
+
+  it("without its import record such a valve needs keepOriginal: its connection points carry something else now, which can't be told from an edit", () => {
+    expect(() => exportIfcOntoBase({ model: olderOf(withValve, false), base: bytesOfText(withValve) })).toThrow("--keep-original");
+  });
   const older = (): ModelState => all(() => landImport(hostModel(), planIfcImport(before(read(text)), { model: hostModel(), referenceId: "ref", sourceKey: "v1" }).records).model);
 
   it("keeps what it has when the file comes in again beside it, elbow and all", () => {
@@ -367,17 +458,7 @@ describe("a model that holds an import made before", () => {
   });
 
   it.each([false, true])("writes back to its file byte for byte (keepOriginal: %s)", (keepOriginal) => {
-    const source = before(readIfcFile(text, sha384(text), { sourceId: "ver-v1", label: "Sample shell", disciplines: ["architecture"] }));
-    const model = all(() => {
-      const host = hostModel();
-      const { records } = planIfcImport(source, { model: host, referenceId: "ref", sourceKey: "v1" });
-      const landed = landImport(host, records).model;
-      const record = ifcImportRecord({ main: host, landed, source, referenceId: "ref", sourceKey: "v1", planned: records });
-      if (!record) throw new Error("no record");
-      const stored = landImportChunk(landed, [record]);
-      if (!stored.ok) throw new Error(stored.error.message);
-      return stored.model;
-    });
+    const model = olderOf(text, true);
     expect(elementsOfKind(model.elements, "run_fitting")).toEqual([]);
     expect(textOfBytes(exportIfcOntoBase({ model, base: bytesOfText(text), ...(keepOriginal ? { keepOriginal } : {}) }).bytes)).toBe(text);
   });
