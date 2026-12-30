@@ -11,7 +11,7 @@ import type { ViewProps } from "../documents";
 import { kindRowOf } from "../kinds/rows";
 import { activePackSet } from "../packs/scope";
 import { partitionOf } from "../partition";
-import type { PackSet } from "../packs/set";
+import { packSetReadsRecorded, type PackSet } from "../packs/set";
 import { kindNatureOf } from "../registry/element-kind-point";
 import { readonlyElementValues } from "../store";
 import { storedField } from "../stored-record";
@@ -58,7 +58,7 @@ function recordAt(elements: Elements, el: BimElement, field: "typeId" | "systemI
 function ownersOf(elements: Elements, el: BimElement): Owners {
   const set = activePackSet(), categories = activeCategoryRegistry(), type = recordAt(elements, el, "typeId"), system = recordAt(elements, el, "systemId");
   const had = known.get(el);
-  if (had && had.set === set && had.categories === categories && had.type === type && had.system === system) return had.owners;
+  if (had && had.set === set && !packSetReadsRecorded() && had.categories === categories && had.type === type && had.system === system) return had.owners;
   const row = kindRowOf(el.kind);
   const owners = (row && kindNatureOf(row) !== "physical") || datumRow(el.kind) ? shared(EVERY, false, true) : shared(shownDisciplinesOf(elements, el), isFromIfc(elements, el));
   known.set(el, { set, categories, type, system, owners });
@@ -82,14 +82,14 @@ const answersOf = new WeakMap<readonly string[], Answers>();
 
 /** Whether a list names any of the owners' disciplines: itself, its parent or, for what a file only told the parent of, its child. */
 function names(only: readonly string[], owners: Owners): boolean {
-  const set = activePackSet();
-  let answers = answersOf.get(only);
-  if (answers?.set !== set) answersOf.set(only, (answers = { set, byOwners: new Map() }));
-  let found = answers.byOwners.get(owners);
+  const set = activePackSet(), last = answersOf.get(only);
+  const byOwners = last && last.set === set && !packSetReadsRecorded() ? last.byOwners : new Map<Owners, boolean>();
+  if (byOwners !== last?.byOwners) answersOf.set(only, { set, byOwners });
+  let found = byOwners.get(owners);
   if (found === undefined) {
     const own = owners.disciplines.filter((id) => id !== "all");
     found = owners.read ? only.some((wanted) => mayBeDisciplines(wanted, own)) : own.some((id) => disciplineListCovers(only, id));
-    answers.byOwners.set(owners, found);
+    byOwners.set(owners, found);
   }
   return found;
 }
