@@ -85,6 +85,30 @@ describe("a pipe in a system whose name was misread", () => {
   });
 });
 
+/**
+ * On main "Venting" and "Vented" held a "vent", on pipes too. They can say either air or a plumbing vent, and the rule
+ * hears only of the run that asks first, so in a system of pipes and ducts the file's order would decide.
+ */
+describe.each(["Venting", "Vented", "Ventilation"])("a system named %s says no kind", (name) => {
+  it("on pipes and on ducts", () => {
+    expect(kindsOf("pipe", [{ name }, { name, words: true }])).toEqual(["other", "linked"]);
+    expect(kindsOf("duct", [{ name }, { name, words: true }])).toEqual(["linked", "linked"]);
+  });
+
+  it.each([true, false])("on pipes and ducts together, the pipe first: %s", (pipeFirst) => {
+    const t = start();
+    const pipe = () => segment(t, "IFCPIPESEGMENT", "Pipe", [0, 0, 3000], [3000, 0, 3000], { r: 24.13 }).id, duct = () => segment(t, "IFCDUCTSEGMENT", "Duct", [0, 2000, 3000], [3000, 2000, 3000], { w: 400, h: 300 }).id;
+    const pieces = pipeFirst ? [pipe(), duct()] : [duct(), pipe()];
+    material(t, "PVC", [pieces[pipeFirst ? 0 : 1]!]);
+    t.add("IFCRELASSIGNSTOGROUP", `${t.guid()},$,$,$,(${pieces.map((id) => `#${id}`).join(",")}),$,#${t.add("IFCDISTRIBUTIONSYSTEM", `${t.guid()},$,'${name}',$,$,$,.NOTDEFINED.`)}`);
+    expect(plan(t).records.flatMap((r) => (r.kind === "mep_system" ? [r.systemKind] : []))).not.toContain("vent");
+  });
+
+  it("is a vent where the file's IFC type says so", () => {
+    expect(kindsOf("pipe", [{ name, type: "VENT" }])).toEqual(["vent"]);
+  });
+});
+
 it("names that were read right before still are", () => {
   const right: readonly (readonly [string, string])[] = [
     ["Vents", "vent"], ["Storms", "storm"], ["Stormwater", "storm"], ["Stormdrain 2", "storm"], ["Ventstack", "vent"], ["Sanitary drainage", "sanitary"], ["SAN_VENT", "vent"], ["Vent1", "vent"], ["Greasewaste", "grease_waste"],
@@ -96,6 +120,8 @@ it("names that were read right before still are", () => {
 
 it("splits a name only into words it is wholly made of", () => {
   expect(["Stormwater", "Coldwater", "Battery DCbus", "Ventilation", "Event", "Repair", "Prevention"].map(systemWords)).toEqual([["storm", "water"], ["cold", "water"], ["battery", "dc", "bus"], ["ventilation"], ["event"], ["repair"], ["prevention"]]);
+  // No name holds a word this long, so it isn't taken apart.
+  expect(systemWords("pipe".repeat(20))).toEqual(["pipe".repeat(20)]);
   for (const { label } of services) for (const way of waysToWrite(label)) expect([way, systemWords(label).filter((word) => !systemWords(way).includes(word))]).toEqual([way, []]);
 });
 

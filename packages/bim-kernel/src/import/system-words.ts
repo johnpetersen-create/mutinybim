@@ -13,6 +13,9 @@ const known = (): ReadonlySet<string> => activePackSet().memo("kernel.service#sy
   ...activePackSet().items(SYSTEM_NAME_WORDS_POINT).flatMap((row) => row.words),
 ]));
 
+/** A longer word is left whole: no name holds one, and taking it apart would take long. */
+const LONGEST = 60;
+
 /** The known words that `word` is made of end to end ("stormwater": storm, water), or null. */
 function parts(word: string, words: ReadonlySet<string>): readonly string[] | null {
   for (let at = 2; at <= word.length - 2; at++) {
@@ -30,5 +33,5 @@ function parts(word: string, words: ReadonlySet<string>): readonly string[] | nu
  */
 export function systemWords(text: string): readonly string[] {
   const words = known();
-  return wordsOf(text).flatMap((word) => parts(word, words) ?? [word]);
+  return wordsOf(text).flatMap((word) => (word.length > LONGEST ? null : parts(word, words)) ?? [word]);
 }
