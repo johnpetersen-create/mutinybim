@@ -9,6 +9,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.importLandXml`](#civilimportlandxml): Imports LandXML 1.2 TIN surfaces into the model as `civil.grading_surface` elements (`civil.import_landxml_surfaces`).
 - [`civil.safetyZones`](#civilsafetyzones): Site safety zones for a worker or equipment tracking system: every zone, space or slab marked with the value `site_safety.zone` (restricted, hazard, muster or level_boundary; civil.markSafetyZone), with its outlines in model millimetres, its level, its floor range (a zone outline's own bottom and top, otherwise the level's floor up to the next storey level, null when there is none) and its time window (`site_safety.from` / `site_safety.to`, ISO 8601, or the planned start and finish of the construction stage it follows, `site_safety.stage`, named in `stage`).
 - [`civil.safetyZoneSeries`](#civilsafetyzoneseries): The site safety zones in force period by period, as the 4D schedule plans them, for a tracking system that loads one zone file per period.
+- [`civil.createSafetyZone`](#civilcreatesafetyzone): Creates an operational site-safety zone (`gen.zone`) carrying a kind (`exclusion`, `pedestrian_route`, `swing_sector`, `fall_zone`, or `reversing_path`), a polygon `outline` or circular `circle` footprint (`{ center, radius, segments? }`, circumscribed so points at exact radius lie safely inside), vertical range (`bottom`, `top`), an active time window (`from`/`to` ISO 8601 dates or date-times) or linked 4D construction `stage` id, audience `rules` (`machines`, `people`, or a named role such as `signaller` with policy `exclude`, `warn`, or `permit`), and an optional motion `trigger` (`always`, `moving`, `slewing`, or `reversing`).
 - [`civil.markSafetyZone`](#civilmarksafetyzone): Marks zones, spaces or slabs as site safety zones for civil.safetyZones: sets `site_safety.zone` to restricted, hazard, muster or level_boundary (a slab only marks a level boundary), and either an optional time window `from` / `to` (ISO 8601 date or date-time, from before to) or a construction `stage` to follow (`site_safety.stage`: the zone is in force from the stage's planned start to its planned finish, and moves when they move; the stage needs both dates).
 - [`civil.featureLine`](#civilfeatureline): Authors a 3D grading feature line (`civil.feature_line`) with absolute elevations, grade-from-previous vertices, or surface-relative offsets.
 - [`civil.spotElevation`](#civilspotelevation): Places a spot elevation (`civil.spot_elevation`): finished grade, meet existing or top of curb, with its elevation, where it came from (survey shot or design) and a label (FG, ME or TC by default).
@@ -167,6 +168,45 @@ export default defineScript({
     ctx.report("Zones by period", periods.map((p) => ({ from: p.from ?? "start", until: p.until ?? "on", stages: p.stages.map((s) => s.name), zones: p.items.map((z) => z.name) })));
     const now = periods.find((p) => (p.from ?? "") <= "2026-05-01" && (p.until === null || "2026-05-01" <= p.until));
     if (now && now.items.length && !series.zones.basisProblem) documents.exportModel(ctx, { format: "site-zones-geojson", zones: now, fileName: `site-zones-${now.from ?? "start"}.geojson` });
+  },
+});
+```
+
+</details>
+
+## civil.createSafetyZone
+
+Creates an operational site-safety zone (`gen.zone`) carrying a kind (`exclusion`, `pedestrian_route`, `swing_sector`, `fall_zone`, or `reversing_path`), a polygon `outline` or circular `circle` footprint (`{ center, radius, segments? }`, circumscribed so points at exact radius lie safely inside), vertical range (`bottom`, `top`), an active time window (`from`/`to` ISO 8601 dates or date-times) or linked 4D construction `stage` id, audience `rules` (`machines`, `people`, or a named role such as `signaller` with policy `exclude`, `warn`, or `permit`), and an optional motion `trigger` (`always`, `moving`, `slewing`, or `reversing`). Checked against moves by `checks.safetyZones` and exported to IFC 4.3 as `IfcSpatialZone` (`PredefinedType = USERDEFINED`, `ObjectType`) with `Pset_Risk` and `IfcTask`/`IfcTaskTime` linkage. See `site-safety-zone-moves`.
+
+```ts
+createSafetyZone(ctx: ScriptContext, spec: CreateSafetyZoneSpec): CreatedSafetyZone
+```
+
+Topics: site safety, safety zones, exclusion zone, pedestrian route, swing sector, tail swing, excavator, fall zone, reversing path, signaller, time window, 4d, construction stage, Pset_Risk, IfcSpatialZone, IfcTask, site logistics
+
+Search phrases: create site safety zone, excavator tail swing circle, add exclusion zone with time window, add pedestrian route safety zone, reversing path zone, swing sector zone, fall zone, zone that keeps people or machines out
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["zone", "construction_stage"] },
+  parameters: {},
+  run(ctx) {
+    civil.createSafetyZone(ctx, {
+      id: "zone-excavator-tail-swing",
+      name: "22t excavator tail-swing circle",
+      kind: "swing_sector",
+      level: "L1",
+      circle: { center: { x: units.m(10), y: units.m(10) }, radius: units.m(2.83) },
+      top: units.m(3.2),
+      from: "2027-04-01T07:00Z",
+      to: "2027-04-01T17:00Z",
+      rules: [{ subject: "people", policy: "exclude" }, { subject: "signaller", policy: "permit" }],
+      trigger: "slewing",
+    });
   },
 });
 ```

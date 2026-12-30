@@ -947,8 +947,8 @@ function circleAt(c: Vec2, r: number, line: (a: Vec2, b: Vec2, pen: Pen) => void
 
 /**
  * A load point on a run element's open end: a small circle at the end and its designator beside it (the "nub").
- * The view hides one like any other element: by id (`hiddenElementIds`) or by its class, Load points
- * (`categoryOverrides["mep.load_point"]`, the view's or its template's) (#1119).
+ * The view hides one like any other element: by id (`hiddenElementIds`), by its view category (`hiddenCategories: ["load_point"]`
+ * or `categoryOverrides.load_point`), or by its class (`categoryOverrides["mep.load_point"]`), on the view or its template (#1119).
  */
 function* planLoadPoints(model: ModelState, view: ViewElement, hostId: string, shownAs: DisplayResolver, scaleMm: number) {
   for (const lp of loadPointsOnHost(model.elements, hostId)) {

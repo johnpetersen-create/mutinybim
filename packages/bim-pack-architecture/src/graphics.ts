@@ -2,7 +2,7 @@ import { openingFillOffsetMm, hostLineOf, openingCutOf, type BimElement, type Cl
 import { storefrontOf } from "./curtain-wall";
 import { leafSizes, MIN_PANE_MM } from "./glazing-dividers";
 import { BOTTOM_RAIL_KEY, FRAME_DEPTH_KEY, GLAZED_LEAF_KEY, DOOR_HANDING_KEY, DOOR_OPERATION_KEY, DOOR_POCKET_KEY, POCKET_OPERATIONS, DOOR_SWING_KEY, STILE_KEY, WINDOW_PARTITIONING_KEY } from "./parameters";
-import { FRAME_FACE_MM, LEAF_GAP_MM, LEAF_MM, sectionalBackroomMm, SECTIONAL_TRACK_WIDTH_MM } from "./opening-dimensions";
+import { FRAME_FACE_MM, LEAF_GAP_MM, LEAF_MM, sectionalBackroomMm, SECTIONAL_TRACK_WIDTH_MM, verticalSectionalTrack } from "./opening-dimensions";
 import { valueOf } from "./values";
 
 /**
@@ -383,6 +383,18 @@ export const DOOR_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     } else if (op === "ROLLINGUP") {
       // Overhead / garage sectional door: closed leaf across threshold + dashed overhead track guidelines inside
       const sectional = el.kind === "opening" && el.classId === "arch.sectional_door";
+      const vertical = verticalSectionalTrack(el, ctx.elements);
+      if (vertical) {
+        // Cut the leaf and two jamb channels. There is no overhead return to dash in.
+        const rect = (a: number, b: number, near: number, far: number) => {
+          out.push({ form: "polyline", points: boxPoly(onFace(f.a), f.u, f.n, a, b, near, far), closed: true, pen: "medium", fill: "#ffffff" });
+        };
+        rect(0, f.width, vertical.near, vertical.far);
+        rect(-vertical.width, 0, 0, vertical.depth);
+        rect(f.width, f.width + vertical.width, 0, vertical.depth);
+        mark(f, ctx.elements, el.id, out);
+        return out;
+      }
       const trackDepth = sectional ? sectionalBackroomMm(el, ctx.elements) : Math.min(clearW * 0.85, 2200);
       const left = onFace(sectional ? add(f.a, mul(f.u, -SECTIONAL_TRACK_WIDTH_MM / 2)) : innerA);
       const right = onFace(sectional ? add(f.b, mul(f.u, SECTIONAL_TRACK_WIDTH_MM / 2)) : innerB);

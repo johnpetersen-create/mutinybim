@@ -79,9 +79,10 @@ import { reloadPage, STALE_CHUNK_RELOAD_ACTION } from './contributions/chunk-err
 import { useDocumentIndex, useDocumentsModel } from './state/use-canvas-model'
 import { useStableHandlers } from './stable-props'
 import type { QuestionCommand } from '../contracts/bim/questions/kernel'
-import { PdfCutsheetAction } from './questions/PdfCutsheetAction'
+import { PdfCutsheetAction, PdfFileReview } from './questions/PdfCutsheetAction'
 import { selectionLabel as questionSelectionLabel } from './questions/question-rows'
-import { ask as askBranch, branchParent, type BranchChannel } from './branches/useBranches'
+import { ask as askBranch, branchParent, withBranch as upsertBranch, type BranchChannel, type BranchReverseMergeReply } from './branches/useBranches'
+import type { PullRequestDraftPrefill } from './pull-requests/PullRequestDesk'
 import { placementHint, catalogTarget, isCatalogPlan } from './parts-list/placement-target'
 import { useFirmPartLibrary } from './part-editor/use-firm-part-library'
 import { BranchHeader, CANT_START_BRANCHES } from './branches/BranchHeader'
@@ -792,6 +793,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const questionMe = useMemo<AuthorRef>(() => ({ provider: 'unsigned', subject: userId, kind: 'person', displayName: userName }), [userId, userName])
   // Round 9 lane Q9: the bell's "Questions for you" opens a thread by `?question=<id>`.
   const pageQuestion = searchParams.get('question')
+  const pdfId = searchParams.getAll('pdf').length === 1 ? searchParams.get('pdf') : null
   const [seenPageQuestion, setSeenPageQuestion] = useState<string | null>(null)
   if (pageQuestion && pageQuestion !== seenPageQuestion && /^[A-Za-z0-9._:-]{1,200}$/.test(pageQuestion)) {
     setSeenPageQuestion(pageQuestion)
@@ -1624,6 +1626,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   // The desk has its own Back and list navigation. Re-selecting a badge is
   // a new navigation even when the requested discussion id hasn't changed.
   const [pullNavigation, setPullNavigation] = useState(0)
+  const [pullDraftPrefill, setPullDraftPrefill] = useState<PullRequestDraftPrefill | null>(null)
   const openPullRequest = (id: string) => {
     setHubFocusRecordId(id)
     setPullNavigation(n => n + 1)
@@ -5504,6 +5507,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                       openItem({ kind: 'model', mode: '3d' })
                     }}
                     requestMergePreview={requestMergePreview}
+                    draftPrefill={pullDraftPrefill}
                     onOpenPullRequestBranch={(branchId, pullId) => {
                       personChose(branchId)
                       setHubFocusRecordId(pullId ?? null)
@@ -5544,6 +5548,38 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     onCreateBranchFrom={(revision) => {
                       // A graph node is a concrete snapshot even if nobody saved a named version.
                       setStartFrom({ key: `history:${revision}`, nonce: Date.now() })
+                    }}
+                    onReversalBranchCreated={(reply: BranchReverseMergeReply) => {
+                      const created = reply.branch
+                      if (!created) return
+                      setKnownBranches((prev) => upsertBranch(prev, created))
+                      personChose(created.branchId)
+                      openBranch(created.branchId)
+                      if (host.data.pullRequests) {
+                        const sourceDesc = reply.sourceBranchName
+                          ? `${reply.sourceBranchName} (merge Rev ${reply.target.revision})`
+                          : `merge Rev ${reply.target.revision}`
+                        const keptLines = reply.keptLaterRevisions.length > 0
+                          ? [
+                              '',
+                              'Later work kept untouched:',
+                              ...reply.keptLaterRevisions.slice(0, 12).map((k) => `- Rev ${k.revision}: ${k.summary} (${k.actorName})`),
+                            ]
+                          : []
+                        const body = [
+                          `Reverses ${sourceDesc} originally merged by ${reply.target.actorName}.`,
+                          `Changes on Main: ${reply.deletes.length} removed, ${reply.edits.length} reverted, ${reply.creates.length} restored.`,
+                          ...keptLines,
+                        ].join('\n')
+                        setPullDraftPrefill({ branchId: created.branchId, title: created.name, body })
+                        openPullRequest('branch:' + created.branchId)
+                      } else {
+                        setPinnedComparison(null)
+                        setCompareBranchSeed(created.branchId)
+                        openItem({ kind: 'model', mode: '3d' })
+                        setReviewDrawer('branch_diff')
+                        setReviewRailExpandNonce((n) => n + 1)
+                      }
                     }}
                   />
                 )}
@@ -6514,6 +6550,17 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       )}
       {projectInfoOpen && model && (
         <ProjectInfoDialog model={model} host={{ projectName, ...(projectNumber ? { projectNumber } : {}) }} canEdit={canEdit} blockedReason={blockedReason} submit={submitWithUndo} onClose={() => setProjectInfoOpen(false)} />
+      )}
+      {pdfId && host.data.drawingFiles?.lookupPdf && socketLive && !loadError && !problem &&
+        model?.modelId === authorityModelId && (onBranch?.branchId ?? null) === pageBranch && (
+        <PdfFileReview key={JSON.stringify([assistantScope, pdfId])} fileId={pdfId} branchName={onBranch?.name ?? 'Main'}
+          files={host.data.drawingFiles} projectId={projectId} store={modelStore}
+          canEdit={canEdit && !sessionChrome.viewOnly && connection === 'live'} submit={submitWithUndo}
+          close={() => {
+            const rest = new URLSearchParams(searchParams)
+            rest.delete('pdf')
+            router.replace(`${pathname}${rest.size ? `?${rest}` : ''}`)
+          }} />
       )}
       {figureDialog === 'pdf' && openSheet && (
         <SheetPdfDialog sheet={openSheet} projectId={projectId} files={host.data.drawingFiles}

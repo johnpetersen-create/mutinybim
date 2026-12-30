@@ -78,6 +78,8 @@ type SubmissionContext = ServerCommandContext & {
   /** Only the trusted pull request handler can attest to a reviewed landing.
    * Other internal landers may also supply records for merge_branch_part. */
   readonly reviewedMerge?: true;
+  /** Server-only initialization of a brand-new proposed reversal branch (#1488): never set on Main. */
+  readonly reversalBranchInit?: true;
   /** The person does not hold the manager role: an edit touching a manager-only record is refused, whatever command made it. */
   readonly managerRequired?: true;
   /** The host projects notes out of this editor's reads. Never accept blind replacements. */
@@ -98,8 +100,11 @@ type SubmissionContext = ServerCommandContext & {
 const UNKNOWN_WRITER: UpgradePolicy = () => false;
 
 /** What kind of write this is, for the gate. */
-const writeOf = (request: CommandRequest, server: SubmissionContext): BranchWrite => (request.command.type !== "merge_branch_part" ? "direct"
-  : server.reviewedMerge && server.mergeLanding && server.recheck ? "reviewed_merge" : "unreviewed_merge");
+const writeOf = (request: CommandRequest, server: SubmissionContext): BranchWrite => (
+  request.command.type !== "merge_branch_part" || (server.reversalBranchInit && request.command.reversesRevision !== undefined)
+    ? "direct"
+    : server.reviewedMerge && server.mergeLanding && server.recheck ? "reviewed_merge" : "unreviewed_merge"
+);
 
 /** How long an edit, and its sender's later ones, wait for a file to be put beside the model. */
 const FILE_WAIT_MS = 30_000;

@@ -442,6 +442,8 @@ export const serverCommandSchemas = strictCommands([
       baseRevision: z.number().int().min(0),
       parentBranchId: z.string().min(1).max(64).optional(),
     }).optional(),
+    /** Reviewed merge reversal (#1488): the historical Main merge revision this reversal branch commit undoes. */
+    reversesRevision: z.number().int().min(1).optional(),
   }),
   /** Publish approved wording for an internal determination note, on the host's exact reviewed revision. */
   z.object({

@@ -162,6 +162,27 @@ const slotBase = {
   widthMm: mm(3000).optional(),
 };
 
+export const TITLE_BLOCK_BINDINGS_FEATURE = "documents:title_block_bindings";
+
+// The default artwork remains visible on sheets without a matching assignment.
+// Only the lines and text vary. Paper, slot geometry and pictures are shared.
+const variants = z.array(z.object({
+  discipline: z.string().regex(/^[a-z][a-z0-9_-]{0,62}$/),
+  numberPrefix: z.string().regex(/^[A-Z]{1,8}$/).optional(),
+  lines: z.array(titleBlockGraphicLineSchema).max(40).optional(),
+  texts: z.array(titleBlockGraphicTextSchema).max(80),
+}).strict()).min(1).max(16).refine(rows => {
+  const prefixes = rows.flatMap(r => r.numberPrefix ? [r.numberPrefix] : []);
+  return new Set(rows.map(r => r.discipline)).size === rows.length && new Set(prefixes).size === prefixes.length;
+}, "Use each discipline and sheet prefix once per graphic slot.");
+
+const projectFields = z.array(z.object({
+  key: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/),
+  label: z.string().trim().min(1).max(80),
+  choices: z.array(z.string().trim().min(1).max(80)).min(1).max(40).optional(),
+  source: z.enum(["latitude", "elevation_ft", "climate_zone", "summer_db_wb_f", "winter_db_f"]).optional(),
+}).strict()).min(1).max(40).refine(rows => new Set(rows.map(r => r.key)).size === rows.length, "Use each project field once.");
+
 export const titleBlockSlotSchema = z.discriminatedUnion("kind", [
   z
     .object({
@@ -214,6 +235,7 @@ export const titleBlockSlotSchema = z.discriminatedUnion("kind", [
       rects: z.array(titleBlockGraphicRectSchema).max(200).optional(),
       polygons: z.array(titleBlockGraphicPolygonSchema).max(100).optional(),
       texts: z.array(titleBlockGraphicTextSchema).max(200).optional(),
+      variants: variants.optional(),
       /** Pictures (PNG or JPEG kept in the model), drawn under the slot's linework. */
       images: z.array(titleBlockGraphicImageSchema).max(TITLE_BLOCK_SLOT_IMAGES_MAX).optional(),
     })
@@ -241,6 +263,7 @@ export const titleBlockDefinitionSchema = z
     schema: z.literal(1),
     /** The four frame edges and the rule separating the title strip. Omitted edges print solid. */
     borderStyles: borderStyles.optional(),
+    projectFields: projectFields.optional(),
     alignmentGuides: alignmentGuidesSchema.optional(),
     /** As sheets name it (`ARCH E1`, `ARCH D`). */
     paperName: z.string().trim().min(1).max(40),

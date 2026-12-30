@@ -54,6 +54,9 @@ export default defineScript({
         notes: [...(words?.notes ?? [])],
       });
     }
+    // Measure the same pipe from end to end. In Walk, aim at each end and press 5.
+    const span = building.measureDistance({ ...beside, z: ft(1) }, { ...beside, z: ft(7) });
+    ctx.report("Pipe height", span.height);
     ctx.label("Look inside a framed wall and a bare one");
   },
 });

@@ -7,7 +7,8 @@
  * locks `category_overrides`, changed nothing. The plan now hides it like
  * any other element, and Visibility/Graphics lists Load points.
  */
-import { DEFAULT_SETTINGS, buildViewScene, drawnCategories, builtinCategoryRegistry, planCommit, sceneToSvg, withUpgradePolicy, type Command, type ModelState } from "../src";
+import { DEFAULT_SETTINGS, VIEW_CATEGORIES, buildSheetSceneFor, buildViewScene, drawnCategories, builtinCategoryRegistry, elementCategoryChain, elementViewCategory, planCommit, sceneToSvg, withUpgradePolicy, type Command, type ModelState } from "../src";
+import { elementSolid } from "../src/drawing/solids";
 import "@permitzip/bim-pack-plumbing";
 
 const FT = 304.8;
@@ -98,6 +99,58 @@ describe("#1119 a plan hides load point markers like any other element", () => {
     expect(svg(hidden)).not.toContain("FD3-1");
   });
 
+  it("hides every load point by the load_point view category in hiddenCategories and categoryOverrides", () => {
+    expect(VIEW_CATEGORIES).toContain("load_point");
+    const lp = m.elements[lpId(m)]!;
+    expect(elementViewCategory(m.elements, lp)).toBe("load_point");
+    expect(elementCategoryChain(m.elements, lp)).toEqual(["mep.load_point", "load_point"]);
+    expect(elementSolid(m, lp, 0)?.category).toBe("load_point");
+
+    const byHidden = commit(m, { type: "set_view_properties", viewId: "v-plan", props: { hiddenCategories: ["load_point"] } } as Command);
+    expect(svg(byHidden)).not.toContain("FD3-1");
+    expect(traced(byHidden).some((p) => p.source?.elementId === lpId(byHidden))).toBe(false);
+    expect(hostInk(byHidden)).toBe(true);
+
+    const byOverride = commit(m, { type: "set_view_properties", viewId: "v-plan", props: { categoryOverrides: { load_point: { visible: false } } } } as Command);
+    expect(svg(byOverride)).not.toContain("FD3-1");
+    expect(traced(byOverride).some((p) => p.source?.elementId === lpId(byOverride))).toBe(false);
+    expect(hostInk(byOverride)).toBe(true);
+  });
+
+  it("honors load_point on a view template locking category_overrides via both hiddenCategories and categoryOverrides and on sheets", () => {
+    const withSheet = commit(
+      commit(m, { type: "create_sheet", sheetId: "sh-1", number: "P-101", name: "Plumbing Plan" } as Command),
+      { type: "place_viewport", viewportId: "vp-1", sheetId: "sh-1", viewId: "v-plan", center: { x: 400, y: 300 } } as Command,
+    );
+    expect(sceneToSvg(buildSheetSceneFor(withSheet, "sh-1", { projectName: "Test" }))).toContain("FD3-1");
+
+    const tplOverride = commit(withSheet, {
+      type: "create_view_template",
+      viewTemplateId: "tpl-lp-ov",
+      name: "Hide load points override",
+      viewTypes: ["floor_plan"],
+      locks: ["category_overrides"],
+      props: { categoryOverrides: { load_point: { visible: false } } },
+    });
+    const boundOverride = commit(tplOverride, { type: "set_view_properties", viewId: "v-plan", props: { viewTemplateId: "tpl-lp-ov" } });
+    expect(svg(boundOverride)).not.toContain("FD3-1");
+    expect(sceneToSvg(buildSheetSceneFor(boundOverride, "sh-1", { projectName: "Test" }))).not.toContain("FD3-1");
+    expect(hostInk(boundOverride)).toBe(true);
+
+    const tplHidden = commit(withSheet, {
+      type: "create_view_template",
+      viewTemplateId: "tpl-lp-hide",
+      name: "Hide load points category",
+      viewTypes: ["floor_plan"],
+      locks: ["category_overrides"],
+      props: { hiddenCategories: ["load_point"] },
+    });
+    const boundHidden = commit(tplHidden, { type: "set_view_properties", viewId: "v-plan", props: { viewTemplateId: "tpl-lp-hide" } });
+    expect(svg(boundHidden)).not.toContain("FD3-1");
+    expect(sceneToSvg(buildSheetSceneFor(boundHidden, "sh-1", { projectName: "Test" }))).not.toContain("FD3-1");
+    expect(hostInk(boundHidden)).toBe(true);
+  });
+
   it.each(["segment", "fitting"])("draws a %s load point in its own halftone without screening the pipe", (host) => {
     const initial = withLoadPoint(host === "fitting");
     const half = commit(initial, { type: "set_view_properties", viewId: "v-plan", props: {
@@ -127,7 +180,9 @@ describe("#1119 a plan hides load point markers like any other element", () => {
     expect(hostInk(bound)).toBe(true);
   });
 
-  it("lists Load points among the categories a view can show and restyle", () => {
-    expect(drawnCategories(builtinCategoryRegistry()).map((c) => c.id)).toContain("mep.load_point");
+  it("lists Load points once among the categories a view can show and restyle", () => {
+    const drawn = drawnCategories(builtinCategoryRegistry());
+    expect(drawn.map((c) => c.id)).toContain("load_point");
+    expect(drawn.filter((c) => c.label === "Load points")).toHaveLength(1);
   });
 });

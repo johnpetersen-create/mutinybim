@@ -449,7 +449,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
       const z = levelElevation(model, at.levelId) + at.point.z;
       const r = 60;
       const outline = Array.from({ length: 8 }, (_, i) => ({ x: at.point.x + r * Math.cos((i * Math.PI) / 4), y: at.point.y + r * Math.sin((i * Math.PI) / 4) }));
-      return { owner: el.id, category: "pipe", role: "mep", pieces: [prism(outline, z - r, z + r)] };
+      return { owner: el.id, category: "load_point", role: "mep", pieces: [prism(outline, z - r, z + r)] };
     }
     default:
       return null;

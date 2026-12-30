@@ -1,5 +1,6 @@
 import { ifgcEdition } from "@permitzip/bim-calc";
 import {
+  declaredConnectionType,
   connectionTypeOfLoadPoint,
   elementsOfKind,
   isPlaced,
@@ -174,6 +175,7 @@ const PART_DESIGNATOR_CLASS: Readonly<Record<string, GreaseFixtureClass>> = {
   FD: "floor_drain",
   TD: "floor_drain",
   "WC-FT": "restroom",
+  "WC-FT-PRIV": "restroom",
   "WC-FV": "restroom",
   UR: "restroom",
   LAV: "restroom",
@@ -227,7 +229,7 @@ function isClearWaterPart(els: Elements, part: PartInstance): boolean {
     const v = readStringParam(def, part, k);
     if (v && /clear[-_ ]?water|indirect[-_ ]?clear|condensate/i.test(v)) return true;
   }
-  const starter = readStringParam(def, part, "default_connection_type").toUpperCase();
+  const starter = declaredConnectionType(part.values.connection_type, readStringParam(def, part, "default_connection_type"))?.trim().toUpperCase() ?? "";
   if (CLEAR_WATER_STARTERS.has(starter)) return true;
   return CLEAR_WATER_REGEX.test(partWords(def, part));
 }
@@ -249,7 +251,7 @@ function partGreaseClassOf(els: Elements, part: PartInstance): GreaseFixtureClas
   if (!def) return null;
   if (plumbingSourceRole(els, part) !== null) return null;
   if (isClearWaterPart(els, part)) return null;
-  const starter = readStringParam(def, part, "default_connection_type").toUpperCase();
+  const starter = declaredConnectionType(part.values.connection_type, readStringParam(def, part, "default_connection_type"))?.trim().toUpperCase() ?? "";
   if (NON_GREASE_STARTERS.has(starter)) return null;
   const byStarter = PART_DESIGNATOR_CLASS[starter];
   if (byStarter) return byStarter;
@@ -365,7 +367,7 @@ const VTR_CLEARANCE_VERSION = 2;
 function isVtrPart(els: Elements, part: PartInstance): boolean {
   const def = partDef(els, part);
   if (!def) return false;
-  const starter = readStringParam(def, part, "default_connection_type").toUpperCase();
+  const starter = declaredConnectionType(part.values.connection_type, readStringParam(def, part, "default_connection_type"))?.trim().toUpperCase() ?? "";
   if (starter === "VTR") return true;
   if (/\b(vtr|vent through roof|roof vent|vent terminal|vent stack termination)\b/i.test(`${def.familyName} ${def.typeName} ${part.mark}`)) return true;
   if (def.category === "pipe_accessory") {
@@ -460,7 +462,7 @@ function intakeTargetsInModel(ctx: RuleContext, vtrId: ElementId): IntakeTarget[
 // ------------------------------------------------------------------ gas water heater / appliance helpers
 
 export function isGasFiredPart(part: PartInstance, def: PartTypeDefinition): boolean {
-  const starter = readStringParam(def, part, "default_connection_type").toUpperCase();
+  const starter = declaredConnectionType(part.values.connection_type, readStringParam(def, part, "default_connection_type"))?.trim().toUpperCase() ?? "";
   if (starter === "WH-E" || starter === "WH-ET") return false;
   const heaterKind = readStringParam(def, part, "heater_kind").toLowerCase();
   if (heaterKind === "electric_tankless" || heaterKind === "electric" || heaterKind === "electric_tank") return false;
@@ -479,7 +481,7 @@ export function isGasFiredPart(part: PartInstance, def: PartTypeDefinition): boo
 export function isWaterHeaterPart(els: Elements, part: PartInstance, def: PartTypeDefinition): boolean {
   if (plumbingSourceRole(els, part) === "water_heater") return true;
   if (readStringParam(def, part, "heater_kind") !== "") return true;
-  const starter = readStringParam(def, part, "default_connection_type").toUpperCase();
+  const starter = declaredConnectionType(part.values.connection_type, readStringParam(def, part, "default_connection_type"))?.trim().toUpperCase() ?? "";
   if (starter === "WH-T" || starter === "WH-E" || starter === "WH-GT" || starter === "WH-ET") return true;
   return /\bwater[- ]?heater\b/i.test(partWords(def, part));
 }

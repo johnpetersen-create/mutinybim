@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { formScheduleKindLabel, formScheduleRow, type FormScheduleDefinition, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
-import { distributionEquipment } from '@permitzip/bim-pack-electrical'
+import { distributionEquipment, electricalRulesById, modelElectricalCodeContext } from '@permitzip/bim-pack-electrical'
 import { Button } from '../../../ui/button'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '../../../ui/field'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../../ui/select'
@@ -118,7 +118,17 @@ export function ScheduleProperties({
                 </SelectGroup>
               </SelectContent>
             </Select>
-            <FieldDescription className="text-xs">The printed schedule names the code it used.</FieldDescription>
+            <FieldDescription className="text-xs" data-testid="schedule-props-rules-note">
+              {(() => {
+                const codeCtx = modelElectricalCodeContext(model)
+                if (!def.rules) return "Follows the project's recorded electrical code."
+                const pinned = electricalRulesById(def.rules, model)
+                if (!pinned.placeholder && pinned.necEdition && codeCtx.necEdition && pinned.necEdition !== codeCtx.necEdition) {
+                  return `Pinned to NEC ${pinned.necEdition} (project is NEC ${codeCtx.necEdition}). Choose Follow project code to track project changes.`
+                }
+                return 'Pinned to this rule set. The printed schedule names the code it used.'
+              })()}
+            </FieldDescription>
           </Field>
         )}
         <Field>

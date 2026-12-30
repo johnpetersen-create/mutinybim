@@ -49,3 +49,9 @@ export const WALK_VIEW_KEY = { code: "Digit2", label: "2" } as const;
 
 /** Held, it opens a round window in whatever is in front of the walker and shows what the model has inside it. Let go, it closes. */
 export const WALK_INSIDE_KEY = { code: "Digit3", label: "3" } as const;
+
+/** Save the current Walk view with any completed measurement. */
+export const WALK_PHOTO_KEY = { code: "Digit4", label: "4" } as const;
+
+/** Pick an endpoint at the center of the view. */
+export const WALK_MEASURE_KEY = { code: "Digit5", label: "5" } as const;

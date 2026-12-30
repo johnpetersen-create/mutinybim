@@ -7,6 +7,7 @@ import type { ApprovalGate, ApprovalIo } from "./approvals";
 import type { BranchActions, BranchProposalPlan } from "./branches";
 import type { ApplyLedger } from "./scripts/apply-ledger";
 import type { ScriptPreviewStore } from "./scripts/previews";
+import type { ScriptApprovalPolicy } from "./scripts/tier";
 
 /**
  * What a host gives the MutinyBIM tool server. The tools are the same
@@ -294,6 +295,13 @@ export interface ScriptToolHost {
   /** Asked right before a script runs. */
   authorize(extra: unknown, ask: AuthorizeAsk): Promise<AuthorizeAnswer>;
   readonly approvals: ApprovalGate;
+  /**
+   * Optional host-supplied session-approval policy for a target model or branch
+   * (e.g. a per-branch additive create limit set by a person, #1117). Never
+   * supplied by an agent or script, ignored on Main, and re-read on both
+   * preview and apply so the two always agree.
+   */
+  approvalPolicy?(extra: unknown, projectId: string, modelId: string): ScriptApprovalPolicy | undefined | Promise<ScriptApprovalPolicy | undefined>;
   /** Builds optional visual review from the exact models the kernel just checked. */
   readonly reviewScriptPlan?: (before: ModelState, after: ModelState, changedIds: readonly string[]) => import("./approvals").ScriptApprovalPlan | undefined;
   /**

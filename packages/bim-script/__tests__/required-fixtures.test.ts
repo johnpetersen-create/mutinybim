@@ -37,7 +37,7 @@ const TABLE: RequiredFixturesSpec["table"] = {
   ],
 };
 
-async function check(model: ModelState, spec: RequiredFixturesSpec, place = true): Promise<RequiredFixturesResult> {
+async function check(model: ModelState, spec: RequiredFixturesSpec, place = true, toilet = "builtin:plumbing-wc-flush-tank@1"): Promise<RequiredFixturesResult> {
   let got: RequiredFixturesResult | null = null;
   const def = defineScript({
     kind: "layout",
@@ -45,7 +45,7 @@ async function check(model: ModelState, spec: RequiredFixturesSpec, place = true
     parameters: {},
     run(ctx) {
       if (place) {
-        equipment.place(ctx, { level: "L1", type: "builtin:plumbing-wc-flush-tank@1", at: { x: units.ft(2), y: units.ft(2) }, mark: "WC-1" });
+        equipment.place(ctx, { level: "L1", type: toilet, at: { x: units.ft(2), y: units.ft(2) }, mark: "WC-1" });
         equipment.place(ctx, { level: "L1", type: "builtin:plumbing-lavatory@1", at: { x: units.ft(6), y: units.ft(2) }, mark: "L-1" });
       }
       got = plumbing.requiredFixtures(ctx, spec);
@@ -58,12 +58,21 @@ async function check(model: ModelState, spec: RequiredFixturesSpec, place = true
 }
 
 describe("plumbing.requiredFixtures (idea 52)", () => {
+  it("counts a private product once as a WC, retaining its exact designator for custom groups", async () => {
+    const type = "builtin:plumbing-wc-flush-tank-private-kohler-k-3999@1";
+    const spec = { occupantLoad: 20, occupantLoadSource: "test", table: TABLE };
+    const group = async (wc?: string[]) => (await check(station(), { ...spec, ...(wc ? { groups: { wc } } : {}) }, true, type)).groups[0]?.modelled;
+    expect(await group()).toBe(1);
+    expect(await group(["WC-FT"])).toBe(0);
+    expect(await group(["WC-3999-PRIV"])).toBe(1);
+  });
+
   it("a load of 20 with one WC, against a table needing two: one finding, the table's source repeated", async () => {
     const r = await check(station(), { occupantLoad: 20, occupantLoadSource: "Synthetic code analysis, sheet G-001", table: TABLE });
     expect(r.status).toBe("short");
     expect(r.row).toBe(16);
     expect(r.groups).toEqual([
-      { group: "wc", required: 2, modelled: 1, designators: ["WC-FT", "WC-FV"], status: "short" },
+      { group: "wc", required: 2, modelled: 1, designators: ["WC-FT", "WC-FT-PRIV", "WC-FV"], status: "short" },
       { group: "lavatory", required: 1, modelled: 1, designators: ["LAV", "HS"], status: "meets" },
     ]);
     expect(r.findings).toEqual(["2 wc required for an occupant load of 20 (table: Synthetic test table (not a code table)); 1 modelled, 1 short."]);

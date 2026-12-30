@@ -96,7 +96,10 @@ function tallWords(el: BimElement, units: UnitSystem): string {
   if (el.kind !== 'wall') return ''
   const profile = el.bodyProfile
   if (!profile || profile.length < 2) return `${feetInches(el.height, units)} tall`
-  const spans = profile.map((q) => q.topMm - q.baseMm)
+  const spans = profile.flatMap((q) => [
+    (q.leftTopMm ?? q.topMm) - q.baseMm,
+    (q.rightTopMm ?? q.topMm) - q.baseMm,
+  ])
   return `${feetInches(Math.min(...spans), units)} to ${feetInches(Math.max(...spans), units)} tall`
 }
 

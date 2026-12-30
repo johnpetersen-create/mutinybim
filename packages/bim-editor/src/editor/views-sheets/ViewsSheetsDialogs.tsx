@@ -320,10 +320,13 @@ export function SheetDialog({
   // Title blocks other sheets carry that neither the library nor this sheet already lists.
   const setRows = titleBlocksInUse.flatMap(({ titleBlockRow, sheetNumbers }) =>
     titleBlockRow && titleBlockRow.id !== keptRow?.id && !library.choices.some((c) => c.id === titleBlockRow.id) ? [{ row: titleBlockRow, sheetNumbers }] : [])
-  // The sheet's own copy stays as it was unless another title block is picked.
+  // Keep the saved snapshot until the user explicitly chooses the new revision.
+  const [refreshRow, setRefreshRow] = useState(false)
+  const newerRow = keptRow && libraryChoice?.row.id === keptRow.id && libraryChoice.row.revision > keptRow.revision
+    ? libraryChoice.row : null
   const [graphic, setGraphic] = useState<TitleBlockRow | null>(null)
   const [editing, setEditing] = useState<Pick<TitleBlockRow, 'name' | 'definition'> | null>(null)
-  const row = choice === SHEET_GRAPHIC ? graphic
+  const row = refreshRow && newerRow ? newerRow : choice === SHEET_GRAPHIC ? graphic
     : choice?.startsWith(LIBRARY) ? (keptRow && choice === `${LIBRARY}${keptRow.id}` ? keptRow
       : (libraryChoice?.row ?? setRows.find((r) => `${LIBRARY}${r.row.id}` === choice)?.row ?? null)) : null
   const [fields, setFields] = useState<Record<string, string>>(() => ({ ...(sheet?.props?.fields ?? {}) }))
@@ -355,6 +358,7 @@ export function SheetDialog({
     // In a form, the dropdown reports an empty pick when its value moves to an option that has not rendered
     // yet (the firm default, as the library answers). Nobody can pick "nothing" here.
     if (value === '') return
+    setRefreshRow(false)
     setPicked(value)
     const builtIn = TITLE_BLOCK_TYPES.find((t) => `${BUILT_IN}${t}` === value)
     if (builtIn) setTitleBlock(builtIn)
@@ -478,6 +482,11 @@ export function SheetDialog({
                   </SelectGroup>
                 </SelectContent>
               </Select>
+              {newerRow && keptRow && (
+                <Button type="button" variant="outline" disabled={busy} onClick={() => setRefreshRow(!refreshRow)}>
+                  {refreshRow ? `Keep saved revision ${keptRow.revision}` : `Use library revision ${newerRow.revision}`}
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="outline"

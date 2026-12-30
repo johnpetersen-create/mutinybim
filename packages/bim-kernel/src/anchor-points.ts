@@ -3,6 +3,7 @@ import { distanceToOutline, pointInOutline } from "./geometry";
 import { OutlineGrid } from "./outline-grid";
 import { organizationOf, phaseCreatedOf, phaseStatusAt } from "./organization/model";
 import { beamVerticalDepthMm } from "./elements/beam-depth";
+import { beamPlanOutline, hasBeamEndCuts } from "./elements/beam-prism";
 import { beamDimensions } from "./elements/read";
 import { beamTopZ } from "./elements/member-section";
 import { resolveGeometry } from "./parts";
@@ -109,6 +110,7 @@ interface BeamLine {
   readonly halfWidth: number;
   readonly depth: number;
   readonly top: { readonly start: number; readonly end: number };
+  readonly outline?: readonly Vec2[];
 }
 
 const round = (v: number) => Math.round(v);
@@ -118,16 +120,21 @@ function beamLines(model: ModelState): BeamLine[] {
     const line = beam.placement?.kind === "line" ? beam.placement : null;
     const { widthMm, depthMm } = beamDimensions(model.elements, beam);
     const floor = storeyElevationMm(model, line?.levelId, beam.partition?.level);
-    return { beam, a: line?.start ?? beam.start, b: line?.end ?? beam.end, halfWidth: widthMm / 2, depth: beamVerticalDepthMm(beam, depthMm), top: beamTopZ(beam, floor, depthMm) };
+    const outline = hasBeamEndCuts(beam) ? (beamPlanOutline(beam, model.elements) ?? undefined) : undefined;
+    return { beam, a: line?.start ?? beam.start, b: line?.end ?? beam.end, halfWidth: widthMm / 2, depth: beamVerticalDepthMm(beam, depthMm), top: beamTopZ(beam, floor, depthMm), ...(outline ? { outline } : {}) };
   });
 }
 
 /**
- * Signed plan distance from the point to the beam's square-ended footprint
- * (`rectangularBeamPrism`): negative inside, by how far to the nearest face;
+ * Signed plan distance from the point to the beam's footprint
+ * (`rectangularBeamPrism`, including plan-mitred ends): negative inside, by how far to the nearest face;
  * positive outside, the distance to the footprint.
  */
 function beamFootprintDistance(line: BeamLine, p: Vec2): number {
+  if (line.outline) {
+    const d = distanceToOutline(p, line.outline);
+    return pointInOutline(p, line.outline) ? -d : d;
+  }
   const dx = line.b.x - line.a.x;
   const dy = line.b.y - line.a.y;
   const len = Math.hypot(dx, dy);

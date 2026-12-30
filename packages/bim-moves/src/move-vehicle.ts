@@ -73,7 +73,7 @@ const wider = ([lo, hi]: Span, by: number): Span => [lo - by, hi + by];
 const isSpan = ([lo, hi]: Span) => usable(lo, hi) && lo < hi;
 
 /** Why the vehicle, its start or a declared obstacle can't be used, if so. */
-function badInput(spec: VehicleMove, floorMm: number | null): string | null {
+export function invalidVehicleInput(spec: VehicleMove, floorMm: number | null): string | null {
   const { vehicle, start, segments, obstacles = [] } = spec;
   if (floorMm === null) return "The level isn't in the model.";
   if (!(usable(vehicle.wheelbaseMm) && vehicle.wheelbaseMm > 0)) return "The wheelbase must be more than zero.";
@@ -91,7 +91,7 @@ function badInput(spec: VehicleMove, floorMm: number | null): string | null {
 const isKind = (kind: string, ...known: string[]) => known.includes(kind);
 
 /** The first segment that can't be driven. A radius at the steering lock is allowed. */
-function undrivable({ vehicle, segments }: VehicleMove): Halt {
+export function undrivable({ vehicle, segments }: VehicleMove): Halt {
   const tightest = vehicle.wheelbaseMm / Math.tan(vehicle.maxSteerDeg * Math.PI / 180);
   let lengthMm = 0;
   for (const [segment, s] of segments.entries()) {
@@ -180,7 +180,7 @@ function evaluateVehicle(model: ModelState, spec: VehicleMove, links: readonly M
   const context = shared ? scene.context.map(row => ({ ...row })) : scene.context;
   const coverage: MoveAnswer["coverage"] = [];
   if (partId !== undefined) coverage.push({ id: partId, grade: "reference", reason: "the-vehicle-itself" });
-  let bad = partId !== undefined && own?.kind !== "part" ? "The vehicle's part isn't in the model." : badInput(spec, floorMm);
+  let bad = partId !== undefined && own?.kind !== "part" ? "The vehicle's part isn't in the model." : invalidVehicleInput(spec, floorMm);
   // An excused part is never looked at again, so the wrong one would hide a real hit.
   if (bad === null && own?.kind === "part" && !standsAtStart(spec, own, moving.pieces, floorMm ?? 0)) bad = `Part ${own.id} doesn't stand where the drive starts, so it can't be the vehicle.`;
   const taken = new Set([...coverage.map((c) => c.id), ...obstacleBodies.map(([id]) => id)]);

@@ -27,11 +27,25 @@ export function resolveRunEndAnchor(elements: Elements, anchor: RunEndAnchor): U
   return { kind: "point", worldMm: { x, y, z } };
 }
 
-export type RunEndMeasurement = Unavailable | {
-  readonly kind: "measured";
+export interface PointMeasurement {
   readonly distance: Quantity<"length">;
   readonly inPlan: Quantity<"length">;
   readonly elevationDifference: Quantity<"length">;
+}
+
+/** Unsigned lengths between model points in millimetres. Null when the separation is not finite. */
+export function measurePoints(a: RunPoint, b: RunPoint): PointMeasurement | null {
+  const distance = dist3(a, b);
+  if (!Number.isFinite(distance)) return null;
+  return {
+    distance: qty("length", distance, "mm"),
+    inPlan: qty("length", Math.hypot(a.x - b.x, a.y - b.y), "mm"),
+    elevationDifference: qty("length", Math.abs(a.z - b.z), "mm"),
+  };
+}
+
+export type RunEndMeasurement = Unavailable | (PointMeasurement & {
+  readonly kind: "measured";
   /**
    * Angle between the directions from each chosen end into its own run, for two straight runs: 180 degrees across
    * a gap between two runs on one line. Not a fitting angle. Null when either run is flexible or has no length;
@@ -39,7 +53,7 @@ export type RunEndMeasurement = Unavailable | {
    */
   readonly angleIntoRuns: Quantity<"angle"> | null;
   readonly noAngle?: "flexible_run" | "zero_length";
-};
+});
 
 /** Straight point-to-point distance, not routed length, body clearance or a new dimension. */
 export function measureRunEnds(elements: Elements, first: RunEndAnchor, second: RunEndAnchor): RunEndMeasurement {
@@ -48,17 +62,15 @@ export function measureRunEnds(elements: Elements, first: RunEndAnchor, second: 
   const b = resolveRunEndAnchor(elements, second);
   if (b.kind === "unavailable") return b;
   if (first.elementId === second.elementId && first.end === second.end) return { kind: "unavailable", reason: "same_anchor" };
-  const distance = dist3(a.worldMm, b.worldMm);
-  if (!Number.isFinite(distance)) return { kind: "unavailable", reason: "missing_position" };
+  const lengths = measurePoints(a.worldMm, b.worldMm);
+  if (!lengths) return { kind: "unavailable", reason: "missing_position" };
   const u = directionIntoRun(elements, first, a.worldMm);
   const v = directionIntoRun(elements, second, b.worldMm);
   const angle = typeof u === "string" || typeof v === "string" ? null : Math.acos(Math.min(1, Math.max(-1, u.x * v.x + u.y * v.y + u.z * v.z)));
   const noAngle = typeof u === "string" ? u : typeof v === "string" ? v : undefined;
   return {
     kind: "measured",
-    distance: qty("length", distance, "mm"),
-    inPlan: qty("length", Math.hypot(a.worldMm.x - b.worldMm.x, a.worldMm.y - b.worldMm.y), "mm"),
-    elevationDifference: qty("length", Math.abs(a.worldMm.z - b.worldMm.z), "mm"),
+    ...lengths,
     angleIntoRuns: angle === null ? null : qty("angle", (angle * 180) / Math.PI, "deg"),
     ...(noAngle ? { noAngle } : {}),
   };

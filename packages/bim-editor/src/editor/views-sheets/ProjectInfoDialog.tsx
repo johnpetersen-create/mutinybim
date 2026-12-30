@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { PROJECT_PARAMETER_GROUPS, projectParametersOf, type ModelState, type ProjectParameterGroup } from '@permitzip/bim-kernel'
+import { PROJECT_PARAMETER_GROUPS, documentIndex, titleBlockProjectFields, projectFieldsEdit, type ModelState, type ProjectParameterGroup } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../ui/dialog'
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '../../ui/field'
@@ -24,7 +24,7 @@ export interface HostProjectFacts {
  * edit, so Undo takes it back.
  */
 export function ProjectInfoDialog({ model, host, canEdit, blockedReason, submit, onClose }: { model: ModelState; host: HostProjectFacts; canEdit: boolean; blockedReason: string; submit: SubmitCommand; onClose: () => void }) {
-  const params = useMemo(() => projectParametersOf(model), [model])
+  const params = useMemo(() => titleBlockProjectFields(model, documentIndex(model).sheets), [model])
   const [values, setValues] = useState<Record<string, string>>(() => ({ ...params.values }))
   const [error, setError] = useState<string | null>(null)
   const changed = params.defs.filter((d) => (values[d.key] ?? '') !== (params.values[d.key] ?? ''))
@@ -40,7 +40,7 @@ export function ProjectInfoDialog({ model, host, canEdit, blockedReason, submit,
       onClose()
       return
     }
-    const refusal = submit({ type: 'set_project_parameters', values: Object.fromEntries(changed.map((d) => [d.key, values[d.key]?.trim() ? (values[d.key] ?? '') : null])) }, 'update the project information')
+    const refusal = submit(projectFieldsEdit(params, Object.fromEntries(changed.map((d) => [d.key, values[d.key]?.trim() ? (values[d.key] ?? '') : null]))), 'update the project information')
     if (refusal) {
       setError(refusal)
       return
@@ -67,7 +67,7 @@ export function ProjectInfoDialog({ model, host, canEdit, blockedReason, submit,
                   {defs.map((d) => (
                     <Field key={d.key}>
                       <FieldLabel htmlFor={`pi-${d.key}`}>{d.label}</FieldLabel>
-                      <ParameterInput def={d} id={`pi-${d.key}`} value={values[d.key] ?? ''} fallback={hostFallback[d.key]} disabled={!canEdit} onChange={(v) => setValues((prev) => ({ ...prev, [d.key]: v }))} />
+                      <ParameterInput def={d} id={`pi-${d.key}`} value={values[d.key] ?? ''} fallback={params.fallback[d.key] ?? hostFallback[d.key]} disabled={!canEdit} onChange={(v) => setValues((prev) => ({ ...prev, [d.key]: v }))} />
                       {d.hint && <FieldDescription>{d.hint}</FieldDescription>}
                     </Field>
                   ))}

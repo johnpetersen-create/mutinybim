@@ -28,7 +28,7 @@ it("lands the trunk at its joint, with its two takeoffs set off the centre of th
   ]);
 });
 
-it("lands the round duct at its joint and the cap at its far face", () => {
+it("lands the round duct at its joint, level though the file draws it rising 0.05 mm, and the cap at its far face", () => {
   const round = model.elements[IFC_FITTINGS_ROUND_ID] as RunSegment | undefined;
   expect([round?.start, round?.end]).toEqual([{ x: X0 + 1000, y: Y0 - 3000, z: 3150 }, { x: X0 + 6000, y: Y0 - 3000, z: 3150 }]);
   expect(fitting(round?.links.end?.elementId)).toMatchObject({ fittingType: "cap", position: { x: X0 + 6020, y: Y0 - 3000, z: 3150 } });

@@ -70,7 +70,7 @@ export interface RunCoverDepthResult {
   readonly uncoveredLengthMm: number;
   /** `false` if the cover is below the threshold anywhere it is known; else `null` if there is no threshold or any required height is unknown; else `true`. */
   readonly meetsMinCover: boolean | null;
-  /** The even steps, or with a profile each change of slope and the middle of each stretch without a surface. */
+  /** The even steps (a vertical pipe: its two ends), or with a profile each change of slope and the middle of each stretch without a surface. */
   readonly samples: readonly CoverDepthSample[];
 }
 
@@ -164,7 +164,9 @@ export function evaluateRunCoverDepth(
     gapUntil(lengthMm);
   } else {
     const stepMm = opts.sampleStepMm !== undefined && opts.sampleStepMm > 0 ? opts.sampleStepMm : DEFAULT_SAMPLE_STEP_MM;
-    const intervals = lengthMm <= EPS ? 0 : Math.max(1, Math.ceil(lengthMm / stepMm));
+    // A vertical pipe has no length in plan, but its two ends are at different depths.
+    const vertical = lengthMm <= EPS && invertAt(0) !== invertAt(1);
+    const intervals = vertical ? 1 : lengthMm <= EPS ? 0 : Math.max(1, Math.ceil(lengthMm / stepMm));
     for (let i = 0; i <= intervals; i++) {
       const t = intervals === 0 ? 0 : i / intervals;
       read(t, surfaceElevationAt(segment.start.x + t * dx, segment.start.y + t * dy));

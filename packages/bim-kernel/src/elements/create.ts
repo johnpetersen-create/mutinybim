@@ -36,7 +36,8 @@ import { ELEMENT_TYPES_FEATURE, isCoreElement, peerReads, type CoreElement } fro
 import { completionTypeRecord, elementCompletionRows } from "./completion";
 import { elementTypeSize, starterElementType, starterTypeRecord } from "./starter-types";
 import { componentHeightRefusal, keepsOwnHeight, roundedComponentHeightMm } from "./component-box";
-import { WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
+import { BEAMS_END_CUTS_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
+import { BEAM_END_CUT_MAX_DEG, beamEndCutProblem, roundBeamEndCutDeg } from "./beam-prism";
 import { upgradeToElementCore } from "./upgrade";
 import { incompatibleSection } from "./member-catalogue";
 import { counterClockwise, SECTION_BOX_MATCH_MM, SECTION_OUTLINE_MAX_POINTS, sectionHoleProblem, sectionOutlineBox, sectionOutlineProblem } from "./member-section";
@@ -69,13 +70,15 @@ const MAX_POINTS = 500;
 /** Most points a `polyline` placement carries. The kind may take fewer (a sweep: `SWEEP_PATH_MAX_POINTS`). */
 export const POLYLINE_MAX_POINTS = 2000;
 
+const PLAN_SIZE_MAX_MM = 100_000;
+
 /** Sizes a drawn element takes, in mm. Which apply depends on the kind (a wall's thickness and height, a column's width and depth). */
 const sizeSchema = z
   .object({
     thicknessMm: z.number().positive().max(10_000).optional(),
     heightMm: z.number().positive().max(100_000).optional(),
-    widthMm: z.number().positive().max(100_000).optional(),
-    depthMm: z.number().positive().max(100_000).optional(),
+    widthMm: z.number().positive().max(PLAN_SIZE_MAX_MM).optional(),
+    depthMm: z.number().positive().max(PLAN_SIZE_MAX_MM).optional(),
   })
   .strict();
 
@@ -170,7 +173,15 @@ const common = {
   sectionHole: z.array(vec2Schema).min(3).max(SECTION_OUTLINE_MAX_POINTS).optional(),
   /** Beams: which way the depth is measured when the beam slopes, `square` to the member (as its size is sold) or `vertical`. Absent: vertical. */
   depthMeasured: z.enum(BEAM_DEPTH_MEASURES).optional(),
+  /** Beams: plan mitre angle at the start end, degrees from square ([-60, 60]; 0 or absent: square). */
+  startCutDeg: z.number().finite().min(-BEAM_END_CUT_MAX_DEG).max(BEAM_END_CUT_MAX_DEG).optional(),
+  /** Beams: plan mitre angle at the end, degrees from square ([-60, 60]; 0 or absent: square). */
+  endCutDeg: z.number().finite().min(-BEAM_END_CUT_MAX_DEG).max(BEAM_END_CUT_MAX_DEG).optional(),
 };
+
+// Only single point components can opt into a longer span. Chain and hosted sizes keep their own schema.
+const span = z.number().positive().max(1_000_000).optional();
+const singleSize = sizeSchema.extend({ widthMm: span, depthMm: span });
 
 export const createCommandSchemas = [
   z.object({
@@ -180,6 +191,16 @@ export const createCommandSchemas = [
     levelId: idSchema,
     placement: drawPlacementSchema,
     ...common,
+    size: singleSize.optional(),
+  }).superRefine(({ kind, placement, category, classId, size }, ctx) => {
+    const width = size?.widthMm ?? 0;
+    // A width without a depth makes a square component.
+    const depth = size?.depthMm ?? width;
+    if (Math.max(width, depth) <= PLAN_SIZE_MAX_MM) return;
+    if (kind === "component" && placement.kind === "point" && category && classId &&
+        Math.min(width, depth) <= PLAN_SIZE_MAX_MM && activeClassRegistry().getClass(classId)?.longAxisCategory === category) return;
+    const axis = width > PLAN_SIZE_MAX_MM ? "widthMm" : "depthMm";
+    ctx.addIssue({ code: "custom", path: ["size", axis], message: "Use a plan dimension of 100 m or less here. Only a class with a long axis can exceed it in one direction." });
   }),
   z.object({
     type: z.literal("create_elements"),
@@ -218,7 +239,7 @@ export type CreateCommand = CreateElement | CreateElements | CreateHosted;
 export const CREATE_COMMAND_TYPES: readonly string[] = createCommandSchemas.map(schema => schema.shape.type.value);
 
 type DrawPlacement = CreateElement["placement"];
-type Common = Pick<CreateElement, "kind" | "classId" | "typeId" | "values" | "size" | "label" | "category" | "material" | "topLevelId" | "topOffsetMm" | "topSurface" | "baseSurface" | "baseOffsetMm" | "endOffsetMm" | "sectionOutline" | "sectionHole" | "depthMeasured">;
+type Common = Pick<CreateElement, "kind" | "classId" | "typeId" | "values" | "size" | "label" | "category" | "material" | "topLevelId" | "topOffsetMm" | "topSurface" | "baseSurface" | "baseOffsetMm" | "endOffsetMm" | "sectionOutline" | "sectionHole" | "depthMeasured" | "startCutDeg" | "endCutDeg">;
 
 /** How each kernel kind is drawn: on a line, an area or a point. Kinds missing here are made by their own commands. */
 const DRAWN: Readonly<Record<string, "line" | "area" | "point">> = {
@@ -512,6 +533,12 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
   if (input.sectionOutline !== undefined && input.kind !== "beam" && input.kind !== "column") refuse("invalid_value", `Only a beam or a column takes a section outline; leave sectionOutline out of ${article(words(input.kind)).toLowerCase()}`, [eid]);
   if (input.depthMeasured !== undefined && input.kind !== "beam") refuse("invalid_value", `Only a beam's depth can be measured square to it or vertically; leave depthMeasured out of ${article(words(input.kind)).toLowerCase()}`, [eid]);
   if (input.depthMeasured === "square" && !peerReads(BEAMS_DEPTH_SQUARE_FEATURE)) refuse("invalid_value", SQUARE_DEPTH_OLDER_PEER, [eid]);
+  if ((input.startCutDeg !== undefined || input.endCutDeg !== undefined) && input.kind !== "beam") refuse("invalid_value", `Only a beam takes plan end cuts; leave startCutDeg and endCutDeg out of ${article(words(input.kind)).toLowerCase()}`, [eid]);
+  const startCutDeg = roundBeamEndCutDeg(input.startCutDeg);
+  const endCutDeg = roundBeamEndCutDeg(input.endCutDeg);
+  if ((startCutDeg !== undefined || endCutDeg !== undefined) && !peerReads(BEAMS_END_CUTS_FEATURE)) {
+    refuse("invalid_value", "Beam plan end cuts require every connected peer to support beams:end_cuts. Nothing changed.", [eid]);
+  }
   const type = typeFor(d, input.typeId, input.kind);
   if (input.classId !== undefined) checkClassId(input.classId, input.kind);
   const base = { id: eid, version: 0, authoredRev: {} };
@@ -584,8 +611,14 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
           ...(!outline && size.widthMm !== undefined ? { widthMm: size.widthMm } : {}),
           ...(!outline && size.depthMm !== undefined ? { depthMm: size.depthMm } : {}),
           ...(input.depthMeasured === "square" ? { depthMeasured: "square" } : {}),
+          ...(startCutDeg !== undefined ? { startCutDeg } : {}),
+          ...(endCutDeg !== undefined ? { endCutDeg } : {}),
           placement: p,
         };
+        if (startCutDeg !== undefined || endCutDeg !== undefined) {
+          const cutProblem = beamEndCutProblem(beam, d.working, startCutDeg, endCutDeg);
+          if (cutProblem) refuse("invalid_value", cutProblem, [eid]);
+        }
         el = finished(beam, level);
         break;
       }
@@ -927,10 +960,16 @@ function createHosted(d: Draft, c: CreateHosted): string {
     const its = OPENING_VOID_ROW.voidOf(other, host, d.working)?.profile;
     if (profile && its) refuseNeedless(what, profile, other, its);
   }
-  // Its head past the wall's own top there, which may be sloped.
-  if (openingRunsPastTop(opening) && host.kind === "wall") {
+  // Its head past the wall's own top there, which may be sloped along its length or across its thickness.
+  if (host.kind === "wall") {
     const cutVoid = OPENING_VOID_ROW.voidOf(opening, host, d.working);
-    if (cutVoid && voidAboveWallTop(host, cutVoid)) d.notes.push(`It runs past the top of ${words(host.kind).toLowerCase()} ${host.id}, so only the wall below is cut. The wall's top edge is cut through there: check what sits on it, and its fire rating if it has one`);
+    if (cutVoid && voidAboveWallTop(host, cutVoid)) {
+      if (openingRunsPastTop(opening)) {
+        d.notes.push(`It runs past the top of ${words(host.kind).toLowerCase()} ${host.id}, so only the wall below is cut. The wall's top edge is cut through there: check what sits on it, and its fire rating if it has one`);
+      } else {
+        refuse("invalid_value", `The ${what} would reach above the top of ${words(host.kind).toLowerCase()} ${host.id}; lower the sill or make the ${what} shorter`, [host.id]);
+      }
+    }
   }
   const upgraded = upgradeToElementCore(opening);
   d.working[eid] = { ...(upgraded.kind === "opening" ? upgraded : opening), schemaVersion: currentSchemaVersion("opening") };

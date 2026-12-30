@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { isSteelJoist } from "./steel-joist";
 import type { SectionParameterRow } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
 import { blockoutsProblem, parseBlockouts } from "./blockouts";
@@ -26,6 +27,7 @@ export const STRUCT_SECTION_PARAMETER: SectionParameterRow = {
   label: "Member section",
   detailKeys: [STRUCT_KEYS.sectionDefinition],
   resolve({ kind, classId, value, values, name }) {
+    if (isSteelJoist(classId)) return `${name} is an open-web steel envelope. Place a separate beam for a catalogue section.`;
     if (typeof value !== "string" || value.trim() === "") return `${name}: a section is a designation such as "W16X26", "PC24X36" or "12DT30".`;
     const hss = parseHssDesignation(value);
     if (hss) {

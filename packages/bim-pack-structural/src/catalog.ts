@@ -1,3 +1,4 @@
+import { STEEL_JOIST_CLASSES, STEEL_JOIST_PARAMETERS } from "./steel-joist";
 import type { PackClass, PackParameterSet, ServiceRow } from "@permitzip/bim-pack/runtime";
 import { FOOTING_BUTTS_KEY } from "./footing-butt";
 import { FOOTING_JOINED_KEY, FOOTING_OUTLINE_KEY, FOOTING_STEPS_KEY, OUTLINE_MAX_VERTICES, STEPS_MAX_CORNERS } from "./footing-outline";
@@ -60,6 +61,7 @@ export const METAL_DECK_CLASS = "struct.metal_deck";
 export const CAST_IN_PART_CLASS_ID = "struct.cast_in_part";
 
 export const STRUCT_CLASSES: readonly PackClass[] = [
+  ...STEEL_JOIST_CLASSES,
   { id: "struct.beam_steel", label: "Steel beams", discipline: "structure", parent: "struct.beam", ifc: { entity: "IfcBeam", predefinedType: "BEAM", typeEntity: "IfcBeamType", import: { rule: "kernel.beam", options: { sectionNameField: "struct.section" } } }, description: "A rolled steel beam placed along a line, with a section from the catalogue." },
   { id: "struct.column_steel", label: "Steel columns", discipline: "structure", parent: "struct.column", ifc: { entity: "IfcColumn", predefinedType: "COLUMN", typeEntity: "IfcColumnType", import: { rule: "kernel.column", options: { sectionNameField: "struct.section" } } }, description: "A rolled steel column placed along a vertical line from its base to its top." },
   { id: "struct.beam_precast", label: "Precast concrete beams", discipline: "structure", parent: "struct.beam", description: "A precast concrete member placed along a line (double tee, inverted tee, L-beam, rectangular beam or spandrel), with its section from the precast catalogue." },
@@ -184,6 +186,7 @@ export const STRUCT_PARAMETER_SET: PackParameterSet = {
   id: "struct.framing",
   label: "Structural framing",
   parameters: [
+    ...STEEL_JOIST_PARAMETERS,
     { key: "struct.section", label: "Section", classes: SECTIONED, valueType: "choice", choices: [...WIDE_FLANGE_SECTIONS.map((s) => s.id), ...PRECAST_SECTIONS.map((s) => s.id)], group: "Structural", description: "A wide-flange steel or precast concrete section from the Structural pack's catalogues, or the name of a wide flange given with its own dimensions.", ifc: { pset: "MutinyBIM_Structural", property: "Section" } },
     { key: SECTION_DEFINITION_KEY, label: "Section dimensions", classes: MEMBERS, valueType: "text", maxLength: SECTION_DEFINITION_MAX_LENGTH, group: "Structural", description: "The published dimensions, weight and source of a wide flange the catalogue lacks, as compact JSON in mm, N/m, mm², mm⁴ and mm³. It counts only for the section name it carries. Set with building.column, building.beam or building.setSection by giving section as an object.", ifc: { pset: "MutinyBIM_Structural", property: "SectionDefinition" } },
     { key: "struct.flange_width", label: "Flange width", classes: ["struct.beam_precast"], valueType: "quantity", kind: "length", unit: "mm", group: "Structural", description: "A double tee's flange width where it is cut down or cast wider than its section's nominal width; the stems stay where they are.", ifc: { pset: "MutinyBIM_Structural", property: "FlangeWidth" } },

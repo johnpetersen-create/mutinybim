@@ -1,7 +1,9 @@
-import { areaRingsProblem, asElementId, IFC_IMPORT_RULE_POINT, joinPlanPieces, rectangleAxis, roundPlan, OUTLINE_WITH_HOLES, signedPolygonArea, verticalPrism, withoutPointsOnEdges, type BimElement, type ImportExtrusion, type ImportProduct, type ImportRuleContext, type ImportRuleDef, type ImportRuleResult, type Level, type Vec2 } from "@permitzip/bim-kernel";
+import { areaRingsProblem, asElementId, IFC_IMPORT_RULE_POINT, isMeshOnlyBody, joinPlanPieces, rectangleAxis, roundPlan, OUTLINE_WITH_HOLES, signedPolygonArea, verticalPrism, withoutPointsOnEdges, type BimElement, type ImportExtrusion, type ImportProduct, type ImportRuleContext, type ImportRuleDef, type ImportRuleResult, type Level, type Vec2 } from "@permitzip/bim-kernel";
 import { measureIn } from "@permitzip/bim-units";
+import type { ImportSource } from "@permitzip/bim-kernel";
 import { RAILING_KIND } from "./railing";
 import { ROOF_KIND, roofBlocks, roofFacets, STAIR_KIND, stairGeometry, stairLayout, stairTread, type RoofFacet, type RoofRecord, type StairRecord } from "./kinds";
+import { readStairMeshTreads, straightFlightFromTreads } from "./stair-brep";
 
 /**
  * Roofs and stairs from a linked model (`kernel.ifc_import_rule`): an
@@ -11,12 +13,14 @@ import { ROOF_KIND, roofBlocks, roofFacets, STAIR_KIND, stairGeometry, stairLayo
  * plumb edges become one shed, gable or hip roof when together they are
  * exactly one, else a roof per plate; its slabs come in with it. Holes cut
  * plumb through the plates are the roof's openings, across a ridge too. An
- * `IfcStair` becomes one straight run from its steps (its flight's risers
- * and treads), rising to the level above. A stair written as its flights
- * (no shape of its own) becomes one stair from them: one flight a straight
- * run; two flights at one going and rise a straight run with a landing, an
- * L or a U, as the second sits to the first. Anything else stays linked with
- * its reason.
+ * `IfcStair` becomes one straight run from its steps (extruded blocks, or the
+ * rising level treads of a closed faceted brep or face set), rising to the
+ * level above; a flat landing written as `IfcStair` stays linked saying it is
+ * a flat landing with no steps. A stair written as its flights (no shape of
+ * its own) becomes one stair from them (extruded or faceted brep flights): one
+ * flight a straight run; two flights at one going and rise a straight run with
+ * a landing, an L or a U, as the second sits to the first. Anything else stays
+ * linked with its reason.
  */
 
 const round = (n: number): number => Math.round(n * 10) / 10;
@@ -27,15 +31,16 @@ function needLevel(ctx: ImportRuleContext, p: ImportProduct): Level | string {
   return ctx.level(p) ?? "it isn't on a storey this model has a level for";
 }
 
-function base(ctx: ImportRuleContext, p: ImportProduct, level: Level) {
-  const values = ctx.values(p);
+function base(ctx: ImportRuleContext, p: ImportProduct, level: Level, fallbackRoof = false) {
+  const raw = ctx.values(p);
+  const values = fallbackRoof ? Object.fromEntries(Object.entries(raw).filter(([k]) => k !== "architecture.slab_function")) : raw;
   return {
     id: ctx.idFor(p.sourceId),
     version: 0,
     authoredRev: {},
-    partition: ctx.partition(level),
+    partition: fallbackRoof ? { ...ctx.partition(level), discipline: "architecture" } : ctx.partition(level),
     provenance: ctx.provenance(p),
-    ...(ctx.cls.source === "builtin" ? {} : { classId: ctx.cls.id }),
+    ...(fallbackRoof || ctx.cls.source === "builtin" ? {} : { classId: ctx.cls.id }),
     ...(Object.keys(values).length > 0 ? { values } : {}),
   };
 }
@@ -269,8 +274,40 @@ function platesOf(extrusions: readonly ImportExtrusion[]): Plate[] | string {
   return plates;
 }
 
+/** The forms a roof here is drawn in, by the predefined type a file says for each. */
+const ROOF_FORM_OF: Readonly<Record<string, NonNullable<RoofRecord["form"]>>> = {
+  FLAT_ROOF: "flat",
+  SHED_ROOF: "shed",
+  GABLE_ROOF: "gable",
+  HIP_ROOF: "hip",
+};
+const ROOF_FORM_WORDS: Readonly<Record<NonNullable<RoofRecord["form"]>, string>> = {
+  flat: "a flat roof",
+  shed: "a shed roof",
+  gable: "a gable roof",
+  hip: "a hip roof",
+};
+
+/** Cached per-source roof ownership so fallback checks on slabs stay O(1) instead of rescanning every product. */
+const roofOwnershipCache = new WeakMap<ImportSource, { readonly roofParts: ReadonlySet<string>; readonly roofIds: ReadonlySet<string> }>();
+
+function roofOwnershipOf(source: ImportSource) {
+  let cached = roofOwnershipCache.get(source);
+  if (!cached) {
+    const roofParts = new Set<string>();
+    const roofIds = new Set<string>();
+    for (const product of source.products) {
+      if (product.entity === "IfcRoof") roofIds.add(product.sourceId);
+      for (const part of product.parts ?? []) roofParts.add(part);
+    }
+    cached = { roofParts, roofIds };
+    roofOwnershipCache.set(source, cached);
+  }
+  return cached;
+}
+
 /** A roof with no body of its own, from the slabs it is made of. */
-function fromParts(p: ImportProduct, parts: readonly string[], ctx: ImportRuleContext, level: Level): ImportRuleResult {
+function fromParts(p: ImportProduct, parts: readonly string[], ctx: ImportRuleContext, level: Level, said: string | null): ImportRuleResult {
   const slabs: ImportProduct[] = [];
   for (const id of parts) {
     const part = ctx.product?.(id) ?? null;
@@ -292,8 +329,13 @@ function fromParts(p: ImportProduct, parts: readonly string[], ctx: ImportRuleCo
   if ((p.openings ?? 0) > 0 || slabs.some((s) => (s.openings ?? 0) > 0)) return fail(SLOPED_OPENING);
   const madeOf = slabs.map((s) => s.sourceId);
   const roof = oneRoof(plates, level, ctx.idFor(p.sourceId));
-  if (roof) return { ok: true, records: [{ ...base(ctx, p, level), ...roof, id: asElementId(roof.id) }], madeOf };
+  if (roof) {
+    const actualForm = roof.form ?? "flat";
+    if (said !== null && ROOF_FORM_OF[said] !== actualForm) return fail(`the file calls it ${said}, but its parts make ${ROOF_FORM_WORDS[actualForm]}`);
+    return { ok: true, records: [{ ...base(ctx, p, level), ...roof, id: asElementId(roof.id) }], madeOf };
+  }
   if (plates.length !== slabs.length) return fail("a part it is made of is several solids (layers or pieces)");
+  if (said === "FLAT_ROOF") return fail("the file calls it FLAT_ROOF, but its parts are sloped");
   // Not one roof: each plate is a roof of its own, as its slab.
   const records: BimElement[] = [];
   for (const [i, slab] of slabs.entries()) {
@@ -307,12 +349,39 @@ function fromParts(p: ImportProduct, parts: readonly string[], ctx: ImportRuleCo
 
 export const ROOF_IMPORT_RULE: ImportRuleDef = {
   id: "architecture.roof",
-  label: "Flat roofs",
+  label: "Roofs",
   forKinds: [ROOF_KIND],
+  fallbackForEntities: ["IfcSlab"],
+  canFallback(product, _reason, source) {
+    if (product.predefinedType?.toUpperCase() !== "ROOF") return false;
+    // Standalone roof slabs belong to a building storey; an uncontained slab is an orphaned aggregate part.
+    if (!product.storeyId) return false;
+    const { roofParts, roofIds } = roofOwnershipOf(source);
+    if (roofParts.has(product.sourceId)) return false;
+    if (product.aggregateParentId && roofIds.has(product.aggregateParentId)) return false;
+    if ((product.openings ?? 0) > 0) return false;
+    if (product.geometry.unread && product.geometry.unread !== OUTLINE_WITH_HOLES) return false;
+    if (product.geometry.extrusions.length !== 1) return false;
+    const plate = plateOf(product.geometry.extrusions[0] as ImportExtrusion);
+    if (typeof plate === "string") return false;
+    return Math.hypot(plate.rise.x, plate.rise.y) >= FLAT_RISE;
+  },
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
-    if (p.geometry.extrusions.length === 0 && !p.geometry.unread && p.parts && p.parts.length > 0) return fromParts(p, p.parts, ctx, level);
+    // Standalone sloped IfcSlab .ROOF. (fallback from kernel.slab): one plumb-edged sloped plate becomes a shed roof.
+    if (p.entity !== "IfcRoof") {
+      if ((p.openings ?? 0) > 0) return fail(SLOPED_OPENING);
+      const plates = platesOf(p.geometry.extrusions);
+      if (typeof plates === "string") return fail(plates);
+      if (plates.length !== 1 || Math.hypot((plates[0] as Plate).rise.x, (plates[0] as Plate).rise.y) < FLAT_RISE) return fail("its sloped plates aren't one shed, gable or hip roof here");
+      const roof = oneRoof(plates, level, ctx.idFor(p.sourceId));
+      if (!roof) return fail("its sloped plates aren't one shed, gable or hip roof here");
+      return { ok: true, records: [{ ...base(ctx, p, level, true), ...roof, id: asElementId(roof.id) }] };
+    }
+    const said = p.predefinedType && !["NOTDEFINED", "USERDEFINED"].includes(p.predefinedType.toUpperCase()) ? p.predefinedType.toUpperCase() : null;
+    if (said !== null && !(said in ROOF_FORM_OF)) return fail(`the file calls it ${said}, and a roof here is flat, shed, gable or hip`);
+    if (p.geometry.extrusions.length === 0 && !p.geometry.unread && p.parts && p.parts.length > 0) return fromParts(p, p.parts, ctx, level, said);
     const blocks = blocksOf(p, "roof");
     const sloped = blocks === SLOPED_ROOF;
     if (typeof blocks === "string" && !sloped) return fail(blocks);
@@ -323,8 +392,11 @@ export const ROOF_IMPORT_RULE: ImportRuleDef = {
       if (typeof plates === "string") return fail(plates);
       const roof = oneRoof(plates, level, ctx.idFor(p.sourceId));
       if (!roof) return fail(sloped ? "its sloped plates aren't one shed, gable or hip roof here" : "its plates have openings through them and aren't one roof here");
+      const actualForm = roof.form ?? "flat";
+      if (said !== null && ROOF_FORM_OF[said] !== actualForm) return fail(`the file calls it ${said}, but its body makes ${ROOF_FORM_WORDS[actualForm]}`);
       return { ok: true, records: [{ ...base(ctx, p, level), ...roof, id: asElementId(roof.id) }] };
     }
+    if (said !== null && ROOF_FORM_OF[said] !== "flat") return fail(`the file calls it ${said}, but its body makes a flat roof`);
     const outline = hull(blocks.flatMap((b) => b.outline)).map(roundPlan);
     if (outline.length < 3) return fail("its footprint has no area");
     const bottom = Math.min(...blocks.map((b) => b.bottom));
@@ -424,10 +496,31 @@ function dimensionMismatch(f: ImportProduct, riseMm: number, goingMm: number): s
   return "a flight's stated rise and going use inconsistent units";
 }
 
+/** Check stated IFC riser/tread counts and dimensions on a flight against its read geometry. */
+function flightMetadataProblem(f: ImportProduct, risers: number, treadCount: number, riseMm: number, goingMm: number): string | null {
+  const attrs = f.measuredAttributes;
+  for (const stated of [numberIn(f, "Pset_StairFlightCommon", "NumberOfRiser"), attrs?.NumberOfRisers?.value]) {
+    if (stated != null && stated !== risers) return `a flight of it says ${stated} risers but has ${treadCount} treads`;
+  }
+  const count = attrs?.NumberOfTreads?.value;
+  if (count !== undefined && count !== treadCount) return `a flight of it says ${count} treads but has ${treadCount}`;
+  return dimensionMismatch(f, riseMm, goingMm);
+}
+
 /** A flight from its treads (one per rise, climbing in one straight line at one going), or why it can't be read so. */
 function flightOf(f: ImportProduct): Flight | string {
   if (f.predefinedType && !["STRAIGHT", "NOTDEFINED", "USERDEFINED"].includes(f.predefinedType)) return `the file calls a flight ${f.predefinedType}, and a stair here has straight flights`;
   if ((f.openings ?? 0) > 0) return "a flight of it has openings cut through it";
+  if (isMeshOnlyBody(f) && f.geometry.meshes) {
+    const read = readStairMeshTreads(f.geometry.meshes);
+    if (read.kind === "landing") return "a flight of it is a flat landing with no steps";
+    if (read.kind === "invalid") return `a flight of it can't be read: ${read.reason}`;
+    const flight = straightFlightFromTreads(read.treads);
+    if (typeof flight === "string") return `a flight of it can't be read: ${flight}`;
+    const mismatch = flightMetadataProblem(f, flight.risers, flight.treads.length, flight.riseMm, flight.goingMm);
+    if (mismatch) return mismatch;
+    return flight;
+  }
   if (f.geometry.unread) return `a flight's shape is ${f.geometry.unread}`;
   const blocks = f.geometry.extrusions.map(stairPlate);
   if (blocks.length === 0) return "a flight of it has no shape to read";
@@ -460,13 +553,7 @@ function flightOf(f: ImportProduct): Flight | string {
     if (Math.min(...own) - c0 > STEP_MM || c1 - Math.max(...own) > STEP_MM) return "a flight of it has treads of different widths";
   }
   const risers = treads.length + 1;
-  const attrs = f.measuredAttributes;
-  for (const stated of [numberIn(f, "Pset_StairFlightCommon", "NumberOfRiser"), attrs?.NumberOfRisers?.value]) {
-    if (stated != null && stated !== risers) return `a flight of it says ${stated} risers but has ${treads.length} treads`;
-  }
-  const count = attrs?.NumberOfTreads?.value;
-  if (count !== undefined && count !== treads.length) return `a flight of it says ${count} treads but has ${treads.length}`;
-  const mismatch = dimensionMismatch(f, riseMm, goingMm);
+  const mismatch = flightMetadataProblem(f, risers, treads.length, riseMm, goingMm);
   if (mismatch) return mismatch;
   // Centred across the treads, from the first riser to the last.
   const side = { x: n.x * ((c0 + c1) / 2 - dot(lo, n)), y: n.y * ((c0 + c1) / 2 - dot(lo, n)) };
@@ -601,6 +688,27 @@ export const STAIR_IMPORT_RULE: ImportRuleDef = {
       const form = stair.form ?? (stair.landingDepthMm ? "straight_landing" : "straight");
       if (said !== null && FORM_OF[said] !== form) return fail(`the file calls it ${said}, but its flights make ${FORM_WORDS[form]}`);
       return { ok: true, records: [{ ...base(ctx, p, level), ...stair, id: asElementId(stair.id) }], madeOf };
+    }
+    if (p.geometry.meshes?.length && (p.openings ?? 0) > 0) return fail("it has openings cut through it");
+    if (isMeshOnlyBody(p) && p.geometry.meshes) {
+      if (said !== null && said !== "STRAIGHT_RUN_STAIR") return fail(`the file calls it ${said}, and a stair here is read from its body only as one straight run`);
+      const read = readStairMeshTreads(p.geometry.meshes);
+      if (read.kind === "landing") return fail("it is a flat landing with no steps");
+      if (read.kind === "invalid") return fail(read.reason);
+      const flight = straightFlightFromTreads(read.treads);
+      if (typeof flight === "string") return fail(flight);
+      const stated = numberIn(p, "Pset_StairCommon", "NumberOfRiser");
+      if (stated != null && stated !== flight.risers) return fail(`it says ${stated} risers but has ${read.treads.length} treads`);
+      const stair: StairRecord = {
+        id: ctx.idFor(p.sourceId),
+        kind: STAIR_KIND,
+        levelId: level.id,
+        start: roundPlan(flight.start),
+        end: roundPlan(flight.end),
+        widthMm: round(flight.widthMm),
+        risers: flight.risers,
+      };
+      return { ok: true, records: [{ ...base(ctx, p, level), ...stair, id: asElementId(stair.id) }] };
     }
     if (p.geometry.unread) return fail(`its shape is ${p.geometry.unread}`);
     // A body of steps reads as one straight run only.

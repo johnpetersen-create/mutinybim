@@ -24,7 +24,7 @@ import { onCompleteWorking, onWorking, sliceOf } from "./working";
 import { layPool, reportPool, type PoolReport, type PoolReportSpec, type PoolSpec } from "./kit-pools";
 import { pointsBesideRoad, type RoadPoints, type RoadPointsSpec } from "./kit-road-points";
 import { compareRoadWithGround, drawAlignment, gradeRoadSurface, layRoad, reportRoad, type AlignmentSpec, type GradeRoadSpec, type RoadGroundReport, type RoadGroundSpec, type RoadReport, type RoadReportSpec, type RoadSpec, joinRoads, type JunctionSpec, type RoadJunctionReport, type RoadNetwork } from "./kit-roads";
-import { markSafetyZone, safetyZoneSeries, safetyZones, type MarkSafetyZoneSpec, type SafetyZoneSeries, type SafetyZoneSeriesSpec, type SafetyZoneSet, type SafetyZonesSpec } from "./kit-site-zones";
+import { createSafetyZone, markSafetyZone, safetyZoneSeries, safetyZones, type CreateSafetyZoneSpec, type CreatedSafetyZone, type MarkSafetyZoneSpec, type SafetyZoneSeries, type SafetyZoneSeriesSpec, type SafetyZoneSet, type SafetyZonesSpec } from "./kit-site-zones";
 
 /**
  * `civil`: site engineering, grading authoring, earthwork, hydrology,
@@ -1458,6 +1458,16 @@ export const civil = {
   /** Mark zones, spaces or slabs as site safety zones, with an optional time window or a construction stage to follow. A different kind, window or stage already stored is refused unless `replace: true`. */
   markSafetyZone(ctx: ScriptContext, spec: MarkSafetyZoneSpec): readonly string[] {
     return markSafetyZone(ctx, spec);
+  },
+  /**
+   * Create an operational site-safety zone (`exclusion`, `pedestrian_route`, `swing_sector`, `fall_zone`, or
+   * `reversing_path`) with an active time window or linked 4D construction stage, audience rules (`machines`,
+   * `people`, or a named role such as `signaller` as `exclude`, `warn`, or `permit`), and an optional motion
+   * trigger (`always`, `moving`, `slewing`, `reversing`). Checked against moves by `checks.safetyZones` and
+   * exported to IFC 4.3 as `IfcSpatialZone` + `Pset_Risk` + `IfcTask`/`IfcTaskTime`.
+   */
+  createSafetyZone(ctx: ScriptContext, spec: CreateSafetyZoneSpec): CreatedSafetyZone {
+    return createSafetyZone(ctx, spec);
   },
   /** Lay out straight RCP reaches at surveyed coordinates. Elevations use the model datum, bare lengths are mm. */
   layoutStorm(ctx: ScriptContext, spec: CivilStormLayoutSpec): void {

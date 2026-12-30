@@ -37,6 +37,7 @@ import { carryingBranches, receivedReader } from "./received";
 import { BranchRefusal, InMemoryBranchRegistry, type InMemoryRegistrySnapshot } from "./registry";
 import { BranchService, type ReopenReview } from "./service";
 import type { BranchMergeIntoHost } from "./merge-into";
+import type { BranchReverseMergeHost } from "./reverse-merge";
 import type { MergeApprovalSource, MergeSides } from "../merge/engine";
 import { sequencerLander } from "../merge/lander";
 import { mergeSessionHandler } from "../merge/session";
@@ -188,7 +189,7 @@ export class InMemoryBranchHost {
       return { history: opened.history, branch };
     };
     const service = new BranchService({
-      modelId, registry, history: storeHistory(store), historyOfBranch, head: () => sequencer.head(), mergeInto: InMemoryBranchHost.mergeIntoVia(served),
+      modelId, registry, history: storeHistory(store), historyOfBranch, head: () => sequencer.head(), mergeInto: InMemoryBranchHost.mergeIntoVia(served), reverseMerge: InMemoryBranchHost.reverseMergeVia(served),
       // A separate review book must retire stale approvals or refuse to reopen.
       ...(mergeSource || lineageOptions.reopenReview ? { reopenReview: lineageOptions.reopenReview ?? null } : {}),
     });
@@ -302,6 +303,57 @@ export class InMemoryBranchHost {
           mainHead: targetHead,
           sourceRevision,
         });
+      },
+    };
+  }
+
+  /** #1488: reviewed merge reversal creates a new open branch forked from Main and lands the reversal commit on that branch only. */
+  private static reverseMergeVia(served: { host: InMemoryBranchHost | null }): BranchReverseMergeHost {
+    const hostOf = (): InMemoryBranchHost => {
+      if (!served.host) throw new Error("The copy host isn't started yet.");
+      return served.host;
+    };
+    return {
+      mainLine: () => hostOf().line(ROOT_LINEAGE_ID),
+      createReversalBranch: async ({ name, baseRevision, settings, actor, managerRequired, plan, label, recheck }) => {
+        const host = hostOf();
+        const refused = await recheck();
+        if (refused) return { ok: false, message: refused };
+        const base = await host.baseModelId();
+        const branch = await host.registry.create({
+          baseModelId: base,
+          name,
+          baseRevision,
+          createdBy: actor.id,
+          ...(settings ? { settings } : {}),
+        });
+        const opened = await host.open(branch.modelId);
+        if (!opened) {
+          await host.registry.close(branch.modelId).catch(() => {});
+          return { ok: false, message: `Reversal branch "${branch.name}" couldn't be opened right now. Try again.` };
+        }
+        const landed = await sequencerLander({
+          sequencer: opened.sequencer,
+          actor,
+          managerRequired,
+          branchModelId: base,
+          recheck,
+          reversalBranchInit: true,
+        }).land({
+          writes: plan.writes,
+          add: plan.addConnections,
+          remove: plan.removeConnections,
+          label,
+          discipline: "branch",
+          ...(plan.settings ? { settings: plan.settings } : {}),
+          mainHead: baseRevision,
+          reversesRevision: plan.target.revision,
+        });
+        if (!landed.ok) {
+          await host.registry.close(branch.modelId).catch(() => {});
+          return { ok: false, message: landed.message };
+        }
+        return { ok: true, branch, branchHead: landed.revision };
       },
     };
   }
@@ -543,6 +595,7 @@ export class InMemoryBranchHost {
       head: () => sequencer.head(),
       mainHead: () => this.main.sequencer.head(),
       mergeInto: InMemoryBranchHost.mergeIntoVia({ host: this }),
+      reverseMerge: InMemoryBranchHost.reverseMergeVia({ host: this }),
       rebaseReparents: true,
       rebase: (who, resolutions) =>
         sequencer.serialize(async () => {

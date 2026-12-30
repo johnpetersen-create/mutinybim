@@ -52,6 +52,45 @@ function pendingCut() {
   return { pending, release }
 }
 
+it('keeps a busy sheet loading and shares one automatic retry with the other callers', async () => {
+  jest.useFakeTimers()
+  const busy = { ok: false, status: 409, json: async () => ({ error: 'Occupied', code: 'plan_busy' }) }
+  const cut = jest.fn().mockResolvedValueOnce(busy).mockResolvedValue(answer('recovered'))
+  const port = { cut }
+  const views = [plan(1200)]
+  try {
+    const first = renderHook(() => useViewBackgroundsFrom(port, 'project', views))
+    const second = renderHook(() => useViewBackgroundsFrom(port, 'project', views))
+    await act(async () => { await jest.advanceTimersByTimeAsync(0) })
+    expect(first.result.current.states.plan?.state).toBe('loading')
+    expect(cut).toHaveBeenCalledTimes(1)
+    await act(async () => { await jest.advanceTimersByTimeAsync(2_000) })
+    for (const hook of [first, second]) {
+      expect(hook.result.current.states.plan).toMatchObject({ state: 'ready', drawn: ['recovered'] })
+    }
+    expect(cut).toHaveBeenCalledTimes(2)
+    expect(cut.mock.calls[1]).toEqual(cut.mock.calls[0])
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+it('stops after one retry and never retries an ordinary linked plan error', async () => {
+  jest.useFakeTimers()
+  try {
+    for (const code of ['plan_busy', undefined]) {
+      const cut = jest.fn().mockResolvedValue({ ok: false, status: 409, json: async () => ({ error: 'Refused', code }) })
+      const result = backgroundForFrom({ cut }, 'project', { kind: 'plan', level: 'Level 1', cutHeightMm: 1200 }, 'key')
+      const refused = expect(result).rejects.toThrow('Refused')
+      await jest.advanceTimersByTimeAsync(10_000)
+      await refused
+      expect(cut).toHaveBeenCalledTimes(code ? 2 : 1)
+    }
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
 it('does not paint a late cut after switching projects or replacing the link', async () => {
   const east = pendingCut()
   const west = pendingCut()

@@ -21,6 +21,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`rendering.realisticView`](#renderingrealisticview): Creates a saved perspective 3D view with `visualStyle: "realistic"`, exact eye/target camera coordinates, and optional persisted lighting/atmosphere (lightingPreset, localTimeHours, dayOfYear, exposureOffset, or full ViewAtmosphere).
 - [`rendering.showcaseRelease`](#renderingshowcaserelease): On hosted Main, the owner can inspect status, save a private snapshot, publish or unpublish it.
 - [`rendering.showcaseSnapshot`](#renderingshowcasesnapshot): Prepare the read-only walk for a showcase release from the whole working model.
+- [`rendering.walkStart`](#renderingwalkstart): Preview where Walk starts and which way it faces in the whole building.
 - [`rendering.walkMap`](#renderingwalkmap): Read the floor plan on the Walk minimap at a foot elevation above project zero.
 - [`rendering.walkthroughPreset`](#renderingwalkthroughpreset): Creates a saved realistic eye-level walkthrough 3D view centered inside a room or space (default 1.68 m eye height) ready for first-person Game Walk.
 - [`rendering.exportGlbSummary`](#renderingexportglbsummary): Builds a kernel glTF 2.0 binary (.glb) mesh scene for the model, level, or element subset and returns byte/node/material/triangle counts and optional capped base64.
@@ -33,7 +34,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`rendering.setViewAtmosphere`](#renderingsetviewatmosphere): Persists or clears saved 3D lighting, solar date/time, HDRI environment, exposure offset, emitter dimmer/CCT, and site-context visibility (`ViewAtmosphere`) on an existing saved 3D view.
 - [`rendering.stillSpec`](#renderingstillspec): Validates and builds a deterministic high-resolution still render specification (1080p/1440p/4K UHD, PNG/JPEG/WebP or 16-bit HDR EXR, realtime or progressive studio/path-traced samples).
 - [`rendering.cameraPath`](#renderingcamerapath): Validates and builds a smooth multi-keyframe Catmull-Rom `CameraPath` with typed eye/target coordinates, FOV, easing, and optional solar/atmosphere transitions for flythrough previews and video export.
-- [`rendering.renderStill`](#renderingrenderstill): Renders a final still on the server from the saved revision: path traced on the CPU (sun, sky, soft shadows, indirect light; glowing emissive materials draw bright and light the scene, so a dusk or night still shows its lights), saved as a PNG export row with `download_url` like a GLB.
+- [`rendering.renderStill`](#renderingrenderstill): For a local screenshot in Walk, press 4 to save the current view with its cutaway and measurement.
 - [`rendering.renderFlythrough`](#renderingrenderflythrough): Renders a camera path on the server as a ZIP of path-traced PNG frames (with `flythrough.json` and an ffmpeg line), saved as an export row with `download_url`.
 - [`rendering.saveFlythrough`](#renderingsaveflythrough): Saves a presentation flythrough video in the model: shots (saved 3D views or eye/target), travel and hold seconds, a caption per shot, full-frame title cards and a soundtrack address.
 - [`rendering.flythroughs`](#renderingflythroughs): Lists the model's saved presentation flythroughs with their video length, shots (label, caption, time, hold, camera), title cards and soundtrack.
@@ -723,6 +724,42 @@ export default defineScript({
 
 </details>
 
+## rendering.walkStart
+
+Preview where Walk starts and which way it faces in the whole building. Place 0 is the central spot. Try 0 through 15 for the usual entry positions. Returns the room or floor id, elevation and plan points at and toward in millimetres, or null without a room or slab. Checks the standard body width against the outline. Furniture, view crops and saved cameras are outside this preview. Needs reads: { all: true }.
+
+```ts
+walkStart(ctx: ScriptContext, place?: number): RenderingWalkStart | null
+```
+
+Topics: walk start, starting position, walk direction, walk heading, walk entry, walk together, walkthrough
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Inspect the floor plan shown in the corner during Walk. Run with npm run example -- walk-map --showcase. */
+import { defineScript, rendering, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    height: { type: "number", default: 0, label: "Elevation at your feet above project zero (m)" },
+  },
+  run(ctx, { height }) {
+    ctx.report("Whole-building Walk starts (mm)", [0, 1].map(place => rendering.walkStart(ctx, place)));
+    const plan = rendering.walkMap(ctx, units.m(height));
+    ctx.report("Walk map", plan ? {
+      floor: plan.name, elevationMm: plan.elevationMm, boundsMm: plan.bounds,
+      slabs: plan.floors.length, rooms: plan.rooms.length, wallRuns: plan.walls.length,
+    } : "No floor plan in this model.");
+  },
+});
+```
+
+</details>
+
 ## rendering.walkMap
 
 Read the floor plan on the Walk minimap at a foot elevation above project zero. Returns slab and room outlines, wall segments with door gaps and bounds in project millimetres (x east, y north), or null without plan geometry. Needs reads: { all: true }. Only the live viewer adds your heading and other walkers’ initials during a meeting.
@@ -747,6 +784,7 @@ export default defineScript({
     height: { type: "number", default: 0, label: "Elevation at your feet above project zero (m)" },
   },
   run(ctx, { height }) {
+    ctx.report("Whole-building Walk starts (mm)", [0, 1].map(place => rendering.walkStart(ctx, place)));
     const plan = rendering.walkMap(ctx, units.m(height));
     ctx.report("Walk map", plan ? {
       floor: plan.name, elevationMm: plan.elevationMm, boundsMm: plan.bounds,
@@ -1158,13 +1196,13 @@ export default defineScript({
 
 ## rendering.renderStill
 
-Renders a final still on the server from the saved revision: path traced on the CPU (sun, sky, soft shadows, indirect light; glowing emissive materials draw bright and light the scene, so a dusk or night still shows its lights), saved as a PNG export row with `download_url` like a GLB. On a read-only run, the app and local MCP server also attach the first still up to 768 KiB and 1280 pixels per side. `still_preview` gives the one-based image and file indices. Try 640 by 360 for a visual check. Name a saved 3D view, give eye and target, or pass `stillSpec`'s result; set time of day, preset and exposure. `timeOfDay` reads on `dayOfYear` (default the view's, else 172, June 21, when 18:00 is still daylight at most sites): for a winter dusk give both, such as `timeOfDay: 16.5, dayOfYear: 355`. Over a size, samples or time limit it is refused in words. A render still running after about 40 s answers `status: "pending"`: send the same call again to read the file. The trace runs at the server's lowest processor priority, so other runs on the server stay quick; when the server gives it less than half the processor time its threads ask (a busy or throttled machine), the file's warnings, and a render stopped at the time limit, say so. A host that renders on a render machine of its own refuses in words when that machine is busy or out of reach: nothing is saved; send the call again in a minute. Shows physical finishes on services and repeats built-in scans such as brick and wood at their real scale. Only the bundled opaque color maps are sampled. No remote or project images are loaded. Modeled parts are traced from their solids, as the 3D viewer draws them; if the server can't load its solid geometry engine, the file's warnings say so.
+For a local screenshot in Walk, press 4 to save the current view with its cutaway and measurement. Scripts can render a saved view or camera position without accessing anyone’s live screen. Renders a final still on the server from the saved revision: path traced on the CPU (sun, sky, soft shadows, indirect light; glowing emissive materials draw bright and light the scene, so a dusk or night still shows its lights), saved as a PNG export row with `download_url` like a GLB. On a read-only run, the app and local MCP server also attach the first still up to 768 KiB and 1280 pixels per side. `still_preview` gives the one-based image and file indices. Try 640 by 360 for a visual check. Name a saved 3D view, give eye and target, or pass `stillSpec`'s result; set time of day, preset and exposure. `timeOfDay` reads on `dayOfYear` (default the view's, else 172, June 21, when 18:00 is still daylight at most sites): for a winter dusk give both, such as `timeOfDay: 16.5, dayOfYear: 355`. Over a size, samples or time limit it is refused in words. A render still running after about 40 s answers `status: "pending"`: send the same call again to read the file. The trace runs at the server's lowest processor priority, so other runs on the server stay quick; when the server gives it less than half the processor time its threads ask (a busy or throttled machine), the file's warnings, and a render stopped at the time limit, say so. A host that renders on a render machine of its own refuses in words when that machine is busy or out of reach: nothing is saved; send the call again in a minute. Shows physical finishes on services and repeats built-in scans such as brick and wood at their real scale. Only the bundled opaque color maps are sampled. No remote or project images are loaded. Modeled parts are traced from their solids, as the 3D viewer draws them; if the server can't load its solid geometry engine, the file's warnings say so.
 
 ```ts
 renderStill(ctx: ScriptContext, spec?: RenderStillSpec): RenderJobInfo
 ```
 
-Topics: rendering, render, still, final render, presentation render, path tracing, pathtracer, path traced, photorealistic, image, png, picture, hero shot, time of day, sun, exposure, download, export image, dusk, night, emissive, glow, lights, pending
+Topics: rendering, render, still, final render, presentation render, path tracing, pathtracer, path traced, photorealistic, image, png, picture, screenshot, walk photo, hero shot, time of day, sun, exposure, download, export image, dusk, night, emissive, glow, lights, pending
 
 Search phrases: render a still, final quality render, path traced still, presentation render, dusk render with lights, long render pending, glass refraction, sun through windows, render brick texture, physical duct finish, render wood grain
 

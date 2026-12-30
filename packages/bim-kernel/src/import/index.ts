@@ -6,7 +6,7 @@ export * from "./rules";
 export * from "./links";
 export * from "./values";
 export * from "./reverse-map";
-export * from "./plan";
+export { importSummary, planIfcImport, type PlanImportOptions } from "./plan";
 export * from "./apply";
 export { importSourceOf } from "./source-of";
 export { disciplineDraws, drawnDisciplinesOf, importedDisciplinesOf } from "./imported-disciplines";

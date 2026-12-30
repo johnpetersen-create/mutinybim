@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // Answers from this app's own server that an older or newer page can't read.
 import { fetchSummary } from "../client/ask-model";
-import { listDrawingFiles } from "../client/drawing-files";
+import { listDrawingFiles, lookupPdf } from "../client/drawing-files";
 import { hostedReferences } from "../client/ifc-references";
 
 jest.mock("sonner", () => ({ toast: { warning: jest.fn() } }));
@@ -50,4 +50,20 @@ it("reports linked models it can't read instead of loading one with no placement
     await expect(sessionReferences("p")).resolves.toEqual([]);
     expect(toast.warning).toHaveBeenCalledTimes(1);
   }
+});
+
+
+it("resolves a Files link through current metadata only for the exact PDF within the evidence budget", async () => {
+  const id = "48821acc-23ca-4db4-980f-336972cc63ab";
+  const pdf = { ...file(id), audience: "editors" };
+  const signal = new AbortController().signal;
+  answers(pdf, { ...pdf, category: "brief" }, { ...pdf, id: "other" }, { ...pdf, name: "x.dwg" },
+    { ...pdf, sizeBytes: 32 * 1024 ** 2 + 1 }, { ...pdf, audience: undefined });
+  await expect(lookupPdf("/uploads/", "../escape", signal)).resolves.toBeNull();
+  expect(fetch).not.toHaveBeenCalled();
+  await expect(lookupPdf("/uploads/", id, signal)).resolves.toEqual({ name: pdf.name, audience: "editors" });
+  expect(fetch).toHaveBeenCalledWith(`/uploads/${id}?metadata`, { signal, cache: "no-store" });
+  for (let i = 0; i < 5; i++) await expect(lookupPdf("/uploads/", id, signal)).resolves.toBeNull();
+  globalThis.fetch = jest.fn(async () => new Response(null, { status: 404 }));
+  await expect(lookupPdf("/uploads/", id, signal)).resolves.toBeNull();
 });

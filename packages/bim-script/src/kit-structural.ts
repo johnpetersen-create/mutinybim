@@ -1,10 +1,13 @@
 import {
+  steelJoistProperties,
   equipmentOperatingMass,
   equipmentWeight,
   metalDeckChecks as checkMetalDecks,
   simpleBeamReactionBounds,
   type MetalDeckCheck,
 } from "@permitzip/bim-pack-structural";
+import { building, type PlanPoint } from "./kit-building";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { onWorking } from "./working";
 export type {
   AuthoredForce,
@@ -270,5 +273,37 @@ function metalDeckChecks(ctx: ScriptContext, deckIds?: string | readonly string[
   return onWorking(ctx, "structural.metalDeckChecks", (model) => checkMetalDecks(model, ids));
 }
 
+export interface SteelJoistSpec {
+  readonly role: "joist" | "girder";
+  readonly level: string;
+  readonly from: PlanPoint;
+  readonly to: PlanPoint;
+  readonly mark: string;
+  readonly width: Measure;
+  readonly depth: Measure;
+  /** Uniform line loads for a joist, forces per panel point for a girder. */
+  readonly totalLoad: Measure;
+  readonly liveLoad: Measure;
+  readonly startOffset?: Measure;
+  readonly endOffset?: Measure;
+  readonly id?: string;
+}
+
+const JOIST_KEYS = knownOptionKeys<SteelJoistSpec>({
+  role: true, level: true, from: true, to: true, mark: true, width: true, depth: true,
+  totalLoad: true, liveLoad: true, startOffset: true, endOffset: true, id: true,
+});
+
+/** Place one coordination envelope with the same top line and offsets as a beam. */
+function steelJoist(ctx: ScriptContext, spec: SteelJoistSpec): string {
+  assertKnownOptions(spec, JOIST_KEYS, "structural.steelJoist");
+  const { role, totalLoad, liveLoad, mark, ...placement } = spec;
+  if (typeof mark !== "string" || !mark.trim()) throw new Error("Give the steel joist or girder a mark.");
+  for (const size of [spec.width, spec.depth]) {
+    if (size?.kind !== "length" || !Number.isFinite(size.value) || size.value <= 0) throw new Error("Give positive lengths for the envelope width and depth.");
+  }
+  return building.beam(ctx, { ...placement, mark: mark.trim(), ...steelJoistProperties(role, totalLoad, liveLoad) });
+}
+
 /** Structural script kit. Reads are subject to the script's declared model slice. */
-export const structural = Object.freeze({ loadCriteria, simpleBeamFromCriteria, simpleBeamReactionBounds, equipmentMass, equipmentWeight, metalDeckChecks, ...padFooting, ...serviceNetworks, ...woodHouse, ...woodPurchase, ...woodFabrication, ...woodEngineering, ...wallFraming, ...woodDesign, ...woodMembers, ...woodProducts, ...floorFraming, ...roofFraming, ...gravityTransfer, ...lateralSystem, ...connectors, ...roofUplift, ...connectorCatalog, ...fireBlocking, ...lumberOrder, ...wallBracing, ...framingCuts, ...serviceRoutes, ...woodOrder, ...houseFraming, ...steelFraming, ...steelDecks, ...foundationLayout, ...foundationDepth, ...masonry, ...structuralSheetSet });
+export const structural = Object.freeze({ loadCriteria, simpleBeamFromCriteria, simpleBeamReactionBounds, equipmentMass, equipmentWeight, metalDeckChecks, steelJoist, ...padFooting, ...serviceNetworks, ...woodHouse, ...woodPurchase, ...woodFabrication, ...woodEngineering, ...wallFraming, ...woodDesign, ...woodMembers, ...woodProducts, ...floorFraming, ...roofFraming, ...gravityTransfer, ...lateralSystem, ...connectors, ...roofUplift, ...connectorCatalog, ...fireBlocking, ...lumberOrder, ...wallBracing, ...framingCuts, ...serviceRoutes, ...woodOrder, ...houseFraming, ...steelFraming, ...steelDecks, ...foundationLayout, ...foundationDepth, ...masonry, ...structuralSheetSet });

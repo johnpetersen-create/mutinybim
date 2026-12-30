@@ -2,7 +2,7 @@
 
 # pullRequests
 
-Read hosted model reviews and preview comments, replies, findings or requests for human review. A person confirms each assistant post. Only people can approve or merge.
+Read hosted model reviews and preview comments, replies, findings or requests for human review. On the review’s own development branch, check lands_without_approval for unattended posts with or without pictures. Main and requests for review always ask.
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
@@ -106,7 +106,7 @@ export default defineScript({
 
 ## pullRequests.comment
 
-Start a discussion on one model pull request. Set reads.pullRequests to its id. Supply a body and optionally an element, view, sheet or revision anchor at the reviewed branch head. A person confirms each assistant post. Use one action per script without edits. The body supports Markdown. To attach a plan crop, detail or 3D render, provide image.alt (1–240 characters) and image.dataUrl (a PNG or JPEG data URI up to 160,000 characters, 4 megapixels and 4,096 pixels per side).
+Start a discussion on one model pull request. Set reads.pullRequests to its id. Supply a body and optionally an element, view, sheet or revision anchor at the reviewed branch head. For unattended posts, run on the review’s own development branch and check lands_without_approval. Main always asks. Use one action per script without edits. The body supports Markdown. To attach a plan crop, detail or 3D render, provide image.alt (1–240 characters) and image.dataUrl (a PNG or JPEG data URI up to 160,000 characters, 4 megapixels and 4,096 pixels per side).
 
 ```ts
 comment(ctx: ScriptContext, spec: { image?: { alt: string; dataUrl: string }; body: string; anchor?: ScriptPullAnchor }): void
@@ -136,7 +136,7 @@ export default defineScript({
 
 ## pullRequests.reply
 
-Reply as the assistant to one open thread in the model pull request named by reads.pullRequests. Use the thread id from pullRequests.get. The person confirms the reply. The body supports Markdown. To attach a plan crop, detail or 3D render, provide image.alt (1–240 characters) and image.dataUrl (a PNG or JPEG data URI up to 160,000 characters, 4 megapixels and 4,096 pixels per side).
+Reply as the assistant to one open thread in the model pull request named by reads.pullRequests. Use the thread id from pullRequests.get. For unattended posts, run on the review’s own development branch and check lands_without_approval. Main always asks. The body supports Markdown. To attach a plan crop, detail or 3D render, provide image.alt (1–240 characters) and image.dataUrl (a PNG or JPEG data URI up to 160,000 characters, 4 megapixels and 4,096 pixels per side).
 
 ```ts
 reply(ctx: ScriptContext, spec: { image?: { alt: string; dataUrl: string }; threadId: string; body: string }): void
@@ -167,7 +167,7 @@ export default defineScript({
 
 ## pullRequests.finding
 
-Record a finding as an assistant comment anchored to the reviewed revision or an element, view or sheet. Use the pull request id in reads.pullRequests and its branchHead as revision. The person confirms the post. Findings do not change automated checks or review decisions. The body supports Markdown. To attach a plan crop, detail or 3D render, provide image.alt (1–240 characters) and image.dataUrl (a PNG or JPEG data URI up to 160,000 characters, 4 megapixels and 4,096 pixels per side).
+Record a finding as an assistant comment anchored to the reviewed revision or an element, view or sheet. Use the pull request id in reads.pullRequests and its branchHead as revision. For unattended posts, run on the review’s own development branch and check lands_without_approval. Main always asks. Findings do not change automated checks or review decisions. The body supports Markdown. To attach a plan crop, detail or 3D render, provide image.alt (1–240 characters) and image.dataUrl (a PNG or JPEG data URI up to 160,000 characters, 4 megapixels and 4,096 pixels per side).
 
 ```ts
 finding(ctx: ScriptContext, spec: { image?: { alt: string; dataUrl: string }; anchor: ScriptPullAnchor; body: string }): void

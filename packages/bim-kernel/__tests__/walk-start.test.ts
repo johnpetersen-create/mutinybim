@@ -38,6 +38,37 @@ describe("where a walk starts", () => {
     expect(Math.hypot(start.toward.x - start.at.x, start.toward.y - start.at.y)).toBeGreaterThan(9000);
   });
 
+  it("faces down the corridor from each starting spot, even across a T junction", () => {
+    const hall = [
+      { x: 0, y: 0 }, { x: 12000, y: 0 }, { x: 12000, y: 2000 }, { x: 7000, y: 2000 },
+      { x: 7000, y: 14000 }, { x: 5000, y: 14000 }, { x: 5000, y: 2000 }, { x: 0, y: 2000 },
+    ];
+    const m = model(...levels, space("hall", "l1", hall));
+    for (let place = 0; place < 16; place++) {
+      const start = walkStart(m, { place });
+      if (!start) throw new Error("no start");
+      const { at, toward } = start;
+      const dx = toward.x - at.x, dy = toward.y - at.y;
+      // Even the middle of either run has at least six metres of clear corridor.
+      expect(Math.hypot(dx, dy)).toBeGreaterThanOrEqual(6000 - 1e-6);
+      for (let i = 1; i < 20; i++) {
+        expect(containsPoint(hall, { x: at.x + dx * i / 20, y: at.y + dy * i / 20 })).toBe(true);
+      }
+    }
+  });
+
+  it("allows a smaller body to face past a corner and stays finite in a narrow room", () => {
+    const bend = [
+      { x: 0, y: 0 }, { x: 12000, y: 0 }, { x: 12000, y: 4000 },
+      { x: 2200, y: 4000 }, { x: 2200, y: 24000 }, { x: 0, y: 24000 },
+    ];
+    const m = model(...levels, space("bend", "l1", bend));
+    expect(walkStart(m)?.toward.x).toBeCloseTo(12000);
+    expect(walkStart(m, { radiusMm: 50 })?.toward.y).toBeGreaterThan(12000);
+    const narrow = model(...levels, space("narrow", "l1", rect(0, 0, 10000, 400)));
+    expect(walkStart(narrow)?.toward.x).toBeCloseTo(10000);
+  });
+
   it("prefers a room with a floor drawn under it, and takes any room when none has one", () => {
     const yard = space("yard", "l1", rect(50000, 0, 40000, 40000));
     const hall = space("hall", "l1", rect(0, 0, 9000, 6000));

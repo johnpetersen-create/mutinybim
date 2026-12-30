@@ -17,6 +17,7 @@ import { ROUND_CLEARANCE_BEAM } from "../src/seed/showcase-round-clearance";
 import { FEEDBACK_LOG_COLUMNS } from "../src/seed/showcase-finding-trace";
 import { MEMBER_COPY_IDS, MEMBER_MOVE_IDS } from "../src/seed/showcase-member-move-copy";
 import { TAG_AUDIT } from "../src/seed/showcase-tag-audit";
+import { CAD_REVISION_PAIR_SHOWCASE_SHEET, showcaseCadRevisionPairRows } from "../src/seed/showcase-cad-revision-pair";
 import { SET_PROOF } from "../src/seed/showcase-set-proof";
 import { LINKED_ADVICE_SHOWCASE_SHEET, LINKED_ADVICE_SHOWCASE_TABLE, showcaseLinkedAdviceRows } from "../src/seed/showcase-linked-properties-advice";
 import { IFC_CHOSEN_SHOWCASE_PLAN, IFC_CHOSEN_SHOWCASE_SHEET, IFC_CHOSEN_SHOWCASE_TABLE, showcaseIfcChosenRows } from "../src/seed/showcase-ifc-chosen";
@@ -29,7 +30,7 @@ import { OWN_SECTION_IDS } from "../src/seed/showcase-own-sections";
 import { SHELL_CROSSINGS_IDS } from "../src/seed/showcase-shell-crossings";
 import { STUD_SPACE_IDS } from "../src/seed/showcase-stud-space";
 import { HUNG_PANELS_IDS } from "../src/seed/showcase-hung-panels";
-import { fittingBody, drawingCaps, activeClassRegistry, spaceRoleOf, classSolidsOf, asElementId, buildSheetSceneFor, builtinFormTemplate, evaluateFormSchedule, hostedPipeLayout, hostedSlidePlan, straightPiece, openEndsOf, projectIssueVariant, sheetProof, setProof, buildViewScene, planReferenceViews, calloutHead, ceilingGridCellCenter, checkDetailView, clipSegment, columnVerticalSpan, documentIndex, elementsAabb, insideBox, executeCommand, withUpgradePolicy, viewPlacement, elementValues, frameForViewport, openingCutOf, openingKeepOutZones, hostVoidsOf, evaluateDiagram, orphanedFittingReason, paperTextWidth, planAutoPartMarks, pointInPolygon, resolveElementMaterial, resolveGeometry, resolveSymbol, planSymbolResize, resolveViewProps, sceneToSvg, scheduleV2Paper, sheetPaper, sheetViewports, sliceModel, tagLines, TILE_2FT_MM, TILE_4FT_MM, unitSystemOf, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
+import { fittingBody, drawingCaps, activeClassRegistry, crossCheckUnderlayPair, spaceRoleOf, classSolidsOf, asElementId, buildSheetSceneFor, builtinFormTemplate, evaluateFormSchedule, hostedPipeLayout, hostedSlidePlan, straightPiece, openEndsOf, projectIssueVariant, sheetProof, setProof, buildViewScene, planReferenceViews, calloutHead, ceilingGridCellCenter, checkDetailView, clipSegment, columnVerticalSpan, documentIndex, elementsAabb, insideBox, executeCommand, withUpgradePolicy, viewPlacement, elementValues, frameForViewport, openingCutOf, openingKeepOutZones, hostVoidsOf, evaluateDiagram, orphanedFittingReason, paperTextWidth, planAutoPartMarks, pointInPolygon, resolveElementMaterial, resolveGeometry, resolveSymbol, planSymbolResize, resolveViewProps, sceneToSvg, scheduleV2Paper, sheetPaper, sheetViewports, sliceModel, tagLines, TILE_2FT_MM, TILE_4FT_MM, unitSystemOf, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
 import { asRailing, asStair, railingCompliance, railingSpec, stairGeometry, stairLayout } from "@permitzip/bim-pack-architecture";
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { decodeFeatureLineRecord, discoverBuildingGeometry, readSurfacePonding } from "@permitzip/bim-pack-civil";
@@ -381,6 +382,34 @@ describe("createShowcaseDemoModel", () => {
     const [owner, submission] = showcaseIssueVariantSelections().map((selection) => projectIssueVariant(model, selection).plan);
     expect(owner?.sheets.map((sheet) => [sheet.number, sheet.wallCount, sheet.noteCount])).toEqual([["G-903", 2, 2], ["G-904", 0, 1]]);
     expect(submission?.sheets.map((sheet) => [sheet.number, sheet.wallCount, sheet.noteCount])).toEqual([["G-903", 1, 1]]);
+  });
+
+  it("links A-101 as a hidden DWG + PDF revision pair whose reissued sheet is missing the new partition", () => {
+    const ids = ["cad-arch-plan-l1-pdf", "cad-arch-plan-l1-rev-b", "cad-arch-plan-l1-rev-b-pdf"];
+    expect(ids.map((id) => { const u = model.elements[id]; return u?.kind === "drawing_underlay" ? u.hidden : undefined; })).toEqual([true, true, true]);
+    const pair = crossCheckUnderlayPair(model, {
+      before: { cad: "cad-arch-plan-l1", sheet: "cad-arch-plan-l1-pdf" },
+      after: { cad: "cad-arch-plan-l1-rev-b", sheet: "cad-arch-plan-l1-rev-b-pdf" },
+    }, 1, 50);
+    // Grid C moves in both files; the partition is only in the DWG.
+    expect([pair.cad.addedCount, pair.cad.removedCount, pair.sheet.addedCount, pair.sheet.removedCount]).toEqual([2, 1, 1, 1]);
+    expect(pair).toMatchObject({ agreedCount: 2, cadOnlyCount: 1, sheetOnlyCount: 0 });
+    expect(pair.cadOnly[0]).toMatchObject({ change: "added", layer: "A-WALL" });
+    expect(pair.cadOnly[0]?.startMm.x).toBe(Math.round(25 * 304.8));
+    // G-948 prints that answer: the two grid C rows shown on the PDF, the partition not.
+    const rows = showcaseCadRevisionPairRows(model);
+    expect(rows.map((row) => [row.change, row.file, row.layer, row.other])).toEqual([
+      ["removed", "DWG", "A-GRID", "PDF shows it"],
+      ["added", "DWG", "A-GRID", "PDF shows it"],
+      ["added", "DWG", "A-WALL", "NOT ON THE PDF"],
+    ]);
+    const sheet = model.elements[CAD_REVISION_PAIR_SHOWCASE_SHEET];
+    expect(sheet?.kind === "sheet" ? sheet.number : undefined).toBe("G-948");
+    for (const drawing of [model, showcaseInUnits(model, "metric")]) {
+      const scene = buildSheetSceneFor(drawing, CAD_REVISION_PAIR_SHOWCASE_SHEET, { projectName: "Showcase" });
+      expect(scene.textBlocks?.some((block) => block.itemId === "note-g948-cad-revision-pair")).toBe(true);
+      expect(sheetProof(drawing, CAD_REVISION_PAIR_SHOWCASE_SHEET).findings).toEqual([]);
+    }
   });
 
   it("prints the atan2 formula markers from their stored part geometry and parameter tags", () => {
@@ -1437,6 +1466,12 @@ describe("createShowcaseDemoModel", () => {
     expect(openingCutOf(control, model.elements)).toEqual({ start: 0, end: 0, below: 0, above: 0 });
     expect(openingCutOf(door, model.elements)).toEqual({ start: 40, end: 75, below: 0, above: 90 });
     expect(control.values?.["architecture.sectional_section_count"]).toBeUndefined();
+    const manual = model.elements["showcase-ohdoor-manual"];
+    if (manual?.kind !== "opening") throw new Error("A-109 needs the OH-3 manual door");
+    const parts = classSolidsOf(manual, { elements: model.elements, floorMm: 0 }, activeClassRegistry());
+    expect(parts?.filter(p => p.openMotion)).toHaveLength(5);
+    expect(parts?.filter(p => p.shape.form === "prism" && p.shape.z1 === 4505)).toHaveLength(2);
+    expect(openingKeepOutZones(model, manual).map(z => z.id)).toEqual(["headroom", "sideroom-left", "sideroom-right"]);
     // The A-109 trial duct is isolated from the building's air systems.
     for (const id of ["view-diag-air", "view-diag-hvac-system"]) {
       const view = model.elements[id];
@@ -1468,9 +1503,9 @@ describe("createShowcaseDemoModel", () => {
       buildViewScene(model, viewId).scene.primitives.filter(p => p.kind === "line"
         && Math.abs(Math.abs(p.a.x - p.b.x) * scale - width) < 0.1
         && Math.abs(Math.abs(p.a.y - p.b.y) * scale - height) < 0.1);
-    expect(edges("view-ohdoor-high-lift", 24, 2860, 0)).toHaveLength(2);
+    expect(edges("view-ohdoor-high-lift", 32, 2860, 0)).toHaveLength(2);
     // Both pairs of plan guides run to the same depth as the 3D tracks, regardless of the hole.
-    expect(edges("view-ohdoor-high-lift", 24, 0, 2819)).toHaveLength(4);
+    expect(edges("view-ohdoor-high-lift", 32, 0, 2819)).toHaveLength(4);
     expect(edges("view-ohdoor-track-section", 12, duct.size.width, duct.size.height)).toHaveLength(2);
   });
 
@@ -1649,6 +1684,27 @@ describe("createShowcaseDemoModel", () => {
     expect(scene.primitives.some((p) => p.kind === "text" && p.text.includes("Inventory only"))).toBe(true);
     expect(scene.primitives.some((p) => p.kind === "text" && p.text.includes("INVENTORY SUBTOTAL"))).toBe(true);
     expect(noteText).not.toContain("Both schedules");
+
+    // Sheet E-210 compares a schedule following the model's recorded NEC 2023 with one pinned to NEC 2020 (#1098).
+    expect(rulesOf("view-sched-hp1-following")).toMatchObject({ elementId: "hp-1" });
+    expect(rulesOf("view-sched-hp1-following")?.rules).toBeUndefined();
+    expect(rulesOf("view-sched-hp1-pinned-2020")).toMatchObject({ elementId: "hp-1", rules: "nec-2020" });
+    const following = evaluateFormSchedule(model, { kind: "panel", elementId: "hp-1", template: builtinFormTemplate("panel") });
+    const pinned2020 = evaluateFormSchedule(model, { kind: "panel", elementId: "hp-1", template: builtinFormTemplate("panel"), rules: "nec-2020" });
+    expect(following.footer).toBe("Demand: NEC 2023 Article 220");
+    expect(pinned2020.footer).toBe("Demand: NEC 2020 Article 220. Run under NEC 2020. The project is NEC 2023.");
+    const e210Scene = buildSheetSceneFor(model, "sheet-e210-demand-code-follow", { projectName: "MutinyBIM Showcase" });
+    const e210DemandLines = printedDemandLines(e210Scene);
+    expect(e210DemandLines.map((p) => p.text).sort()).toEqual([
+      "Demand: NEC 2020 Article 220. Run under NEC 2020. The project is NEC 2023.",
+      "Demand: NEC 2023 Article 220",
+    ]);
+    for (const line of e210DemandLines) {
+      expect(line.at.x).toBeGreaterThan(0);
+      expect(line.at.x).toBeLessThan(e210Scene.paper.x);
+      expect(line.at.y).toBeGreaterThan(0);
+      expect(line.at.y).toBeLessThan(e210Scene.paper.y);
+    }
   });
 
   it("places A-1263's wall opening from the DXF line on A-OPENING and refuses the wall face and the arc", () => {
@@ -1738,6 +1794,7 @@ describe("createShowcaseDemoModel", () => {
       "A-1172",
       "A-1173",
       "A-1176",
+      "A-1181",
       "A-1185",
       "A-1260",
       "A-1263",
@@ -1821,6 +1878,7 @@ describe("createShowcaseDemoModel", () => {
       "E-207",
       "E-208",
       "E-209",
+      "E-210",
       "E-943",
       "FP-601",
       "FP-602",
@@ -1950,6 +2008,7 @@ describe("createShowcaseDemoModel", () => {
       "G-945",
       "G-946",
       "G-947",
+      "G-948",
       "G-949",
       "G-950",
       "G-951",
@@ -2082,6 +2141,7 @@ describe("createShowcaseDemoModel", () => {
       "P-140",
       "P-146",
       "P-147",
+      "P-148",
       "P-149",
       "P-150",
       "P-151",
@@ -2764,7 +2824,7 @@ describe("createShowcaseDemoModel", () => {
         // One small table of every place one decision cites (documents.recordEvidence), plus the note. The two schedule cells disagree.
         expect(scene.primitives.length).toBeGreaterThanOrEqual(40);
         const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
-        for (const words of ["SUPPORTS", "schedule.clearance = 900 mm", "schedule.clearance = 925 mm", "Clearances!B3", "g19-synthetic-clearance-schedule.csv"]) expect(text).toContain(drawingCaps(words));
+        for (const words of ["SUPPORTS", "OPEN PDF", "schedule.clearance = 900 mm", "schedule.clearance = 925 mm", "Clearances!B3", "g19-synthetic-clearance-schedule.csv"]) expect(text).toContain(drawingCaps(words));
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g019-record-evidence")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-112") {
@@ -3224,6 +3284,10 @@ describe("createShowcaseDemoModel", () => {
         const printed = flat(sceneToSvg(scene));
         for (const words of ["TERRACE FINISH RECIPE PLAN", "6 SHEETS WITH WASTE", "NOBODY HAS SAID WHAT A PACKAGE COVERS", "TERRACE TILE, REVISION B", "86 BOXES WITH WASTE"]) expect(printed).toContain(words);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "A-1181") {
+        const svg = flat(sceneToSvg(scene));
+        expect(svg).toContain(drawingCaps("The building alone"));
+        expect(svg).toContain(drawingCaps("With its surroundings"));
       } else if (sh.number === "A-1185") {
         expect(scene.textBlocks?.some((block) => block.itemId === "note-a1185-records-basis")).toBe(true);
         expect(flat(sceneToSvg(scene))).toContain(drawingCaps("Hot water port lost"));
@@ -3484,6 +3548,13 @@ describe("createShowcaseDemoModel", () => {
         for (const text of ["3 FINDINGS", "2 CHANGED", "NO FINDINGS", "1 CHANGED"]) expect(printed).toContain(text);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-g947-risk-changes")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "G-948") {
+        // The A-101 DWG against its reissued PDF: a note and the live cross-check table, no plan.
+        expect(scene.primitives.length).toBeGreaterThan(30);
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const text of ["A-101 REVISION B: DWG AGAINST ITS PDF", "NOT ON THE PDF", "PDF shows it"]) expect(printed).toContain(drawingCaps(text));
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-g948-cad-revision-pair")).toBe(true);
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-949") {
         // The linked programme page and the review of its bands (showcase-pdf-gantt.test.ts).
         expect(scene.primitives.length).toBeGreaterThan(30);
@@ -3517,6 +3588,9 @@ describe("createShowcaseDemoModel", () => {
         for (const text of ["MATCHES", "DIFFERS", "NEW POINT", "NOT COMPARABLE", "BM-4"]) expect(printed).toContain(text);
         expect(scene.textBlocks?.some((block) => block.itemId === "c134-review")).toBe(true);
         expect(sheetProof(model, sh.id).findings).toEqual([]);
+      } else if (sh.number === "P-148") {
+        // One live block of fixture units and their sources, no views (showcase-fixture-unit-sources.test.ts).
+        expect(scene.primitives.length).toBeGreaterThan(100);
       } else if (sh.number === "G-944") {
         // This sheet is a text report. Check the three IDS outcomes and their evidence on paper.
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
@@ -3944,6 +4018,8 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("SITE UTILITY PIPE SCHEDULE");
         expect(plainSvg).toContain("SITE UTILITY APPURTENANCE SCHEDULE");
         expect(plainSvg).toContain("SITE UTILITIES DESIGN BASIS");
+        expect(plainSvg).toContain("COVER TO PROPOSED GRADE AT BOTH ENDS");
+        expect(plainSvg).toContain("/ BOTTOM");
         expect(plainSvg).toContain("FH-1");
         expect(plainSvg).toContain("PIV-1");
         expect(plainSvg).toContain("FDC-1");

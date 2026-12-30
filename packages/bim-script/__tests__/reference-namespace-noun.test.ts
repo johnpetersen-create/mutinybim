@@ -29,7 +29,7 @@ describe("search: a namespace's own name finds its functions", () => {
     expect(names("branch", 3)).toHaveLength(3);
     expect(names("branches", 3)).toHaveLength(3);
     expect(names("branches.*", 3).sort()).toEqual([
-      "branches.create", "branches.checkout", "branches.proposeMerge", "branches.approveMerge", "branches.reopen", "branches.close",
+      "branches.create", "branches.checkout", "branches.proposeMerge", "branches.approveMerge", "branches.reverseMerge", "branches.reopen", "branches.close",
       "branches.list", "branches.current", "branches.rebaseFromMain", "branches.rebase",
       "branches.mergeInto", "branches.ownRevisions", "branches.undo", "branches.discardChanges",
       "branches.modelAccess",

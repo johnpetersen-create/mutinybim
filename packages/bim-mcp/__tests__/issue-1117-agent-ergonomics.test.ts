@@ -16,14 +16,19 @@
  * preview of more than 50 changes still asks every time.
  */
 import { DEFAULT_DECISION_IMPACT_LIMIT, executeCommand, withUpgradePolicy } from "@permitzip/bim-kernel";
-import { compactDecisionImpacts, compactGovernance } from "../src/scripts/governance-summary";
+import { compactDecisionImpacts, compactGovernance, fullGovernance } from "../src/scripts/governance-summary";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { createBimToolServer, LOCAL_SCHEMAS } from "../src/index";
-import { createLocalHost, LOCAL_RUNS_WHERE, startInMemoryModelServer } from "../src/local/index";
-import { SESSION_APPROVAL_MAX_CHANGES, scriptApprovalTier } from "../src/scripts/tier";
+import { createBimToolServer, LOCAL_SCHEMAS, type ScriptApprovalPolicy } from "../src/index";
+import { createLocalHost, LOCAL_RUNS_WHERE, startInMemoryModelServer, starterModel } from "../src/local/index";
+import {
+  SESSION_APPROVAL_MAX_BRANCH_CREATES_CAP,
+  SESSION_APPROVAL_MAX_CHANGES,
+  SESSION_APPROVAL_MAX_ROUTING_CHANGES,
+  scriptApprovalTier,
+} from "../src/scripts/tier";
 
 installFirstPartyAddOns();
 
@@ -200,9 +205,34 @@ describe("agent ergonomics on a large model (#1117)", () => {
         expect(titled.not_superseded_titles?.every((d) => d.title.length > 0 && governance.decisions.not_superseded_ids.includes(d.id))).toBe(true);
         expect(titled.more_not_superseded_titles).toBe(governance.decisions.not_superseded_ids.length - 10);
         expect(governance.decisions.subject_ids).toContain("rpz-1");
+        expect(governance.full_with).toContain('governance: "full"');
         expect(governance.full_with).toContain("ctx.decisions.query({ elementIds: subject_ids })");
         expect(preview.text).not.toContain("Synthetic public note");
         expect(preview.text).not.toContain("High-hazard commercial service protection");
+
+        // Opt-in full detail on bim_run_script: returns every impacted decision record and notice in one call,
+        // without changing apply_with.args or leaking private notes.
+        const fullPreview = await call(env.client, "bim_run_script", {
+          model_id: env.modelId,
+          governance: "full",
+          script: { reads: { levels: true, kinds: KINDS }, source: editRpz },
+        });
+        expect(fullPreview.body.status).toBe("previewed");
+        const fullGov = fullPreview.body.governance as {
+          decisions: typeof governance.decisions;
+          decision_impacts: { id: string; title: string; publicNote?: string; superseded: boolean; privateNote?: string }[];
+          notices: string[];
+          full_with?: string;
+        };
+        expect(fullGov.decisions).toEqual(governance.decisions);
+        expect(fullGov.full_with).toBeUndefined();
+        expect(fullGov.decision_impacts).toHaveLength(governance.decisions.total);
+        expect(fullGov.decision_impacts.some((d) => d.id === "det-many-0" && d.publicNote?.includes("Synthetic public note 0"))).toBe(true);
+        expect(fullGov.decision_impacts.every((d) => !("privateNote" in d))).toBe(true);
+        expect(fullGov.notices).toHaveLength(governance.decisions.total);
+        expect(fullGov.notices.every((n) => n.startsWith("[decision:"))).toBe(true);
+        expect(fullPreview.text.length).toBeGreaterThan(preview.text.length * 2);
+        expect((fullPreview.body.apply_with as { args: JsonObject }).args).not.toHaveProperty("governance");
 
         // The detail on request: the script read the preview names returns each of those decisions whole.
         const readDetail = `import { defineScript } from "@permitzip/bim-script";
@@ -367,10 +397,25 @@ export default defineScript({
         expect(preview.body.status).toBe("previewed");
         expect(preview.body.governance).toBeUndefined();
         expect(preview.body.decision_impacts).toBeUndefined();
+
+        const fullNone = await call(env.client, "bim_run_script", { model_id: env.modelId, governance: "full", script: { reads: { levels: true }, source } });
+        expect(fullNone.body.status).toBe("previewed");
+        expect(fullNone.body.governance).toBeUndefined();
       } finally {
         await env.close();
       }
     }, 120_000);
+  });
+
+  it("fullGovernance keeps decision notices only and omits governance when there are no decision impacts", () => {
+    expect(fullGovernance({ decisionImpacts: [], notices: ["[detail:v-1] stale"] })).toEqual({});
+    const full = fullGovernance({
+      decisionImpacts: [{ id: "det-1", kind: "determination", subjectId: "rpz-1", key: "k", title: "RPZ basis", status: "recorded", publicNote: "Public reason", superseded: false }],
+      notices: ["[decision:det-1] RPZ basis (rpz-1, NOT superseded — review or supersede) — Public reason", "[detail:v-1] stale"],
+    });
+    expect(full.governance?.decisions).toMatchObject({ total: 1, not_superseded: 1, not_superseded_ids: ["det-1"] });
+    expect(full.governance?.decision_impacts).toHaveLength(1);
+    expect(full.governance?.notices).toEqual(["[decision:det-1] RPZ basis (rpz-1, NOT superseded — review or supersede) — Public reason"]);
   });
 
   it("keeps exact 200-character ids and avoids silently trimming a stored rule id", () => {
@@ -408,10 +453,225 @@ export default defineScript({
     expect(compactDecisionImpacts(replaced)).not.toHaveProperty("not_superseded_titles");
   });
 
-  it("the approval rule is unchanged: more than 50 changes in one result asks every time", () => {
-    expect(SESSION_APPROVAL_MAX_CHANGES).toBe(50);
+  describe("approval count limit accounts for change kind and per-branch policy (#1117)", () => {
     const base = { edits: 0, deletes: 0, crossSystem: false, touchesSignoffs: false, insidePreviewedScope: true };
-    expect(scriptApprovalTier({ ...base, creates: 50 })).toEqual({ tier: "session_allowed" });
-    expect(scriptApprovalTier({ ...base, creates: 51 })).toEqual({ tier: "ask_every_time", reasons: ["It changes 51 things at once (more than 50)."] });
+
+    it("keeps the 50-change threshold for general non-routing changes on Main", () => {
+      expect(SESSION_APPROVAL_MAX_CHANGES).toBe(50);
+      expect(scriptApprovalTier({ ...base, creates: 50 })).toEqual({ tier: "session_allowed" });
+      expect(scriptApprovalTier({ ...base, creates: 51 })).toEqual({ tier: "ask_every_time", reasons: ["It changes 51 things at once (more than 50)."] });
+    });
+
+    it("allows additive run-routing creates up to SESSION_APPROVAL_MAX_ROUTING_CHANGES without weakening delete or edit gates", () => {
+      expect(SESSION_APPROVAL_MAX_ROUTING_CHANGES).toBe(250);
+      // Routine single-apartment routing: 90 new segments+fittings + 4 edits to tie into an existing stack, 0 deletes.
+      expect(scriptApprovalTier({ ...base, creates: 90, additiveRunCreates: 90, edits: 4 })).toEqual({ tier: "session_allowed" });
+      expect(scriptApprovalTier({ ...base, creates: 250, additiveRunCreates: 250 })).toEqual({ tier: "session_allowed" });
+      // Past the routing ceiling still asks.
+      expect(scriptApprovalTier({ ...base, creates: 251, additiveRunCreates: 251 })).toEqual({
+        tier: "ask_every_time",
+        reasons: ["It changes 251 things at once (more than 250)."],
+      });
+      // Smuggling > 50 non-routing creates or > 50 edits alongside routing creates still asks.
+      expect(scriptApprovalTier({ ...base, creates: 80, additiveRunCreates: 20 })).toEqual({
+        tier: "ask_every_time",
+        reasons: ["It changes 60 non-routing things at once (more than 50)."],
+      });
+      expect(scriptApprovalTier({ ...base, creates: 80, additiveRunCreates: 80, edits: 51 })).toEqual({
+        tier: "ask_every_time",
+        reasons: ["It changes 51 non-routing things at once (more than 50)."],
+      });
+      // Any delete, sign-off, cross-system write, or out-of-scope change still asks every time.
+      expect(scriptApprovalTier({ ...base, creates: 80, additiveRunCreates: 80, deletes: 1 }).tier).toBe("ask_every_time");
+      expect(scriptApprovalTier({ ...base, creates: 80, additiveRunCreates: 80, touchesSignoffs: true }).tier).toBe("ask_every_time");
+      expect(scriptApprovalTier({ ...base, creates: 80, additiveRunCreates: 80, crossSystem: true }).tier).toBe("ask_every_time");
+      expect(scriptApprovalTier({ ...base, creates: 80, additiveRunCreates: 80, insidePreviewedScope: false }).tier).toBe("ask_every_time");
+    });
+
+    it("honors a host-configured branchMaxCreates only on isolated branches, never on Main, never for deletes or >50 edits, and capped at 500", () => {
+      expect(SESSION_APPROVAL_MAX_BRANCH_CREATES_CAP).toBe(500);
+      // Ignored on Main (`onBranch` absent or false).
+      expect(scriptApprovalTier({ ...base, creates: 80 }, { branchMaxCreates: 150 }).tier).toBe("ask_every_time");
+      expect(scriptApprovalTier({ ...base, creates: 80, onBranch: false }, { branchMaxCreates: 150 }).tier).toBe("ask_every_time");
+      // Honored on an isolated branch for additive creates.
+      expect(scriptApprovalTier({ ...base, creates: 120, onBranch: true }, { branchMaxCreates: 150 })).toEqual({ tier: "session_allowed" });
+      expect(scriptApprovalTier({ ...base, creates: 151, onBranch: true }, { branchMaxCreates: 150 })).toEqual({
+        tier: "ask_every_time",
+        reasons: ["It changes 151 things at once (more than 150)."],
+      });
+      // Never raises the 50-element cap on edits to existing elements, and never permits deletes.
+      expect(scriptApprovalTier({ ...base, creates: 20, edits: 51, onBranch: true }, { branchMaxCreates: 150 })).toEqual({
+        tier: "ask_every_time",
+        reasons: ["It edits 51 existing things at once (more than 50)."],
+      });
+      expect(scriptApprovalTier({ ...base, creates: 80, deletes: 1, onBranch: true }, { branchMaxCreates: 150 }).tier).toBe("ask_every_time");
+      // Clamped at the batch ceiling (500) and fail-closed on non-finite / small values.
+      expect(scriptApprovalTier({ ...base, creates: 500, onBranch: true }, { branchMaxCreates: 9999 })).toEqual({ tier: "session_allowed" });
+      expect(scriptApprovalTier({ ...base, creates: 501, onBranch: true }, { branchMaxCreates: 9999 }).tier).toBe("ask_every_time");
+      expect(scriptApprovalTier({ ...base, creates: 51, onBranch: true }, { branchMaxCreates: Number.NaN }).tier).toBe("ask_every_time");
+      expect(scriptApprovalTier({ ...base, creates: 51, onBranch: true }, { branchMaxCreates: 30 }).tier).toBe("ask_every_time");
+    });
+
+    it("MCP round trip: routing >50 additive run segments+fittings is session_allowed and applies; adding a delete forces ask_every_time and refuses spoofing", async () => {
+      const models = startInMemoryModelServer();
+      await models.seed(starterModel("routing-ergonomics"));
+      const host = createLocalHost({ server: models, repoRoot: process.cwd(), approve: "auto" });
+      const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "issue-1117-routing", version: "1.0.0" });
+      await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+      try {
+        // Orthogonal serpentine drain run: 40 segments + 39 elbows = 79 additive run_segment/run_fitting creates (> 50).
+        const routeMany = `import { defineScript, routes, units } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0]!.id;
+    const pts = [{ x: units.m(0), y: units.m(0) }];
+    for (let i = 0; i < 20; i++) {
+      const x = (i + 1) * 1.5;
+      pts.push({ x: units.m(x), y: units.m(i % 2 === 0 ? 0 : 1.5) });
+      pts.push({ x: units.m(x), y: units.m(i % 2 === 0 ? 1.5 : 0) });
+    }
+    routes.along(ctx, {
+      domain: "pipe",
+      system: { id: "apt-san", kind: "sanitary", name: "Apartment Sanitary" },
+      level,
+      height: units.m(2.6),
+      size: routes.pipe(units.in(3), "pvc"),
+      points: pts,
+    });
+    ctx.label("Route apartment sanitary drains");
+  },
+});`;
+        const preview = await call(client, "bim_run_script", {
+          model_id: "routing-ergonomics",
+          script: { reads: { levels: true, kinds: ["run_segment", "run_fitting", "mep_system"] }, source: routeMany },
+        });
+        expect(preview.body.status).toBe("previewed");
+        const changes = preview.body.changes as { creates: number; edits: number; deletes: number };
+        expect(changes.creates).toBeGreaterThan(50);
+        expect(changes.deletes).toBe(0);
+        expect(preview.body.approval).toBe("session_allowed");
+        const landed = await apply(client, (preview.body.apply_with as { args: JsonObject }).args);
+        expect(landed.body.status).toBe("saved");
+
+        // Now route >50 new segments/fittings AND delete 1 existing segment -> MUST ask_every_time!
+        const head = (await models.head("routing-ergonomics"))!;
+        const existingSeg = Object.values(head.elements).find((el) => el.kind === "run_segment")!.id;
+        const routeWithDelete = `import { defineScript, routes, units } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0]!.id;
+    ctx.edit({ type: "delete_elements", ids: [${JSON.stringify(existingSeg)}], policy: "disconnect" });
+    const pts = [{ x: units.m(0), y: units.m(5) }];
+    for (let i = 0; i < 20; i++) {
+      const x = (i + 1) * 1.5;
+      pts.push({ x: units.m(x), y: units.m(i % 2 === 0 ? 5 : 6.5) });
+      pts.push({ x: units.m(x), y: units.m(i % 2 === 0 ? 6.5 : 5) });
+    }
+    routes.along(ctx, {
+      domain: "pipe",
+      system: { id: "apt-san", kind: "sanitary", name: "Apartment Sanitary" },
+      level,
+      height: units.m(2.6),
+      size: routes.pipe(units.in(3), "pvc"),
+      points: pts,
+    });
+    ctx.label("Route drains and delete one segment");
+  },
+});`;
+        const delPreview = await call(client, "bim_run_script", {
+          model_id: "routing-ergonomics",
+          script: { reads: { levels: true, kinds: ["run_segment", "run_fitting", "mep_system"] }, source: routeWithDelete },
+        });
+        expect(delPreview.body.status).toBe("previewed");
+        expect(delPreview.body.approval).toBe("ask_every_time");
+        expect(delPreview.body.approval_reasons).toEqual(expect.arrayContaining([expect.stringContaining("deletes 1 element")]));
+        // Spoofing approval: "session_allowed" on bim_apply_output is refused.
+        const applyArgs = (delPreview.body.apply_with as { args: JsonObject }).args;
+        const spoofed = await call(client, "bim_apply_output", { ...applyArgs, approval: "session_allowed" });
+        expect(spoofed.body.status).toBe("refused");
+      } finally {
+        host.dispose();
+        await client.close();
+        await models.close();
+      }
+    }, 120_000);
+
+    it("MCP round trip: host branch approvalPolicy raises additive create limit on a branch only, and revocation before apply refuses stale session_allowed", async () => {
+      const models = startInMemoryModelServer({ branches: true, seededModelsOnly: true });
+      await models.seed(starterModel("branch-policy-demo"));
+      let policy: ScriptApprovalPolicy | undefined = { branchMaxCreates: 150 };
+      const local = createLocalHost({ server: models, repoRoot: process.cwd(), approve: "auto" });
+      const host = { ...local, approvalPolicy: () => policy };
+      const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "issue-1117-branch-policy", version: "1.0.0" });
+      await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+      try {
+        const makeLevels = (prefix: string, count: number) => `import { defineScript } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    for (let i = 0; i < ${count}; i++) ctx.edit({ type: "create_level", levelId: \`${prefix}-\${i}\`, name: \`${prefix} \${i}\`, elevationMm: 10000 + i * 100 });
+    ctx.label("Create ${count} levels");
+  },
+});`;
+        // On Main: host policy with branchMaxCreates: 150 is IGNORED -> 60 levels still ask_every_time!
+        const onMain = await call(client, "bim_run_script", {
+          model_id: "branch-policy-demo",
+          branch: "main",
+          script: { reads: { levels: true }, source: makeLevels("main-lvl", 60) },
+        });
+        expect(onMain.body.status).toBe("previewed");
+        expect(onMain.body.approval).toBe("ask_every_time");
+
+        // Create an isolated branch.
+        const startBranch = await call(client, "bim_run_script", {
+          model_id: "branch-policy-demo",
+          branch: "main",
+          script: { reads: {}, source: 'import { defineScript, branches } from "@permitzip/bim-script"; export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) { branches.create(ctx, { name: "Drain Layout" }); } });' },
+        });
+        expect(startBranch.body.status).toBe("previewed");
+        const created = await apply(client, (startBranch.body.apply_with as { args: JsonObject }).args);
+        expect(created.body.status).toBe("saved");
+
+        // On the branch: 60 additive creates are session_allowed under branchMaxCreates: 150 and save cleanly.
+        const onBranch = await call(client, "bim_run_script", {
+          model_id: "branch-policy-demo",
+          branch: "Drain Layout",
+          script: { reads: { levels: true }, source: makeLevels("br-lvl", 60) },
+        });
+        expect(onBranch.body.status).toBe("previewed");
+        expect(onBranch.body.approval).toBe("session_allowed");
+        const savedBranch = await apply(client, (onBranch.body.apply_with as { args: JsonObject }).args);
+        expect(savedBranch.body.status).toBe("saved");
+
+        // Preview another 60 creates while policy is raised, then revoke the policy before apply -> MUST REFUSE!
+        const pendingRevoke = await call(client, "bim_run_script", {
+          model_id: "branch-policy-demo",
+          branch: "Drain Layout",
+          script: { reads: { levels: true }, source: makeLevels("revoked-lvl", 60) },
+        });
+        expect(pendingRevoke.body.status).toBe("previewed");
+        expect(pendingRevoke.body.approval).toBe("session_allowed");
+        policy = undefined;
+        const refusedAfterRevoke = await call(client, "bim_apply_output", (pendingRevoke.body.apply_with as { args: JsonObject }).args);
+        expect(refusedAfterRevoke.body.status).toBe("refused");
+        expect(String(refusedAfterRevoke.body.message)).toContain("ask_every_time");
+      } finally {
+        local.dispose();
+        await client.close();
+        await models.close();
+      }
+    }, 120_000);
   });
 });

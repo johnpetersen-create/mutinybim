@@ -1,6 +1,6 @@
 import { lineLevelId } from "../joins/rows";
 import { elementsOfKind } from "../store";
-import type { BimElement, Column, ElementId, Level } from "../types";
+import type { BimElement, Column, ElementId, Level, Wall, WallBodyPoint } from "../types";
 import type { LinePlacement, PointPlacement, SurfaceBinding } from "./geometric";
 
 /**
@@ -43,6 +43,8 @@ export function topTieRow(kind: string): TopTieRow | undefined {
 
 /** Lowest body a tie may give: below this the top level is at or under the base. */
 export const MIN_TIED_HEIGHT_MM = 1;
+/** Base offsets this close count as level (no body profile for sub-mm rounding), mm. */
+const SAME_MM = 0.5;
 
 /** The element's placement when its top is tied to a level, else null. */
 export function topTieOf(el: BimElement): TopTiePlacement | null {
@@ -60,8 +62,19 @@ export function tiedHeightMm(p: TopTiePlacement, elevation: (levelId: ElementId)
   const base = elevation(p.levelId);
   const top = elevation(p.topLevelId);
   if (base === null || top === null) return null;
-  const baseOffset = p.kind === "line" ? p.startOffsetMm : p.offsetMm;
-  const height = Math.round(top + (p.topOffsetMm ?? 0) - (base + baseOffset));
+  const topZ = top + (p.topOffsetMm ?? 0);
+  if (p.kind === "line") {
+    if (Math.abs(p.startOffsetMm - p.endOffsetMm) >= SAME_MM) {
+      const topRel = Math.round(topZ - base);
+      const startH = topRel - Math.round(p.startOffsetMm);
+      const endH = topRel - Math.round(p.endOffsetMm);
+      if (Math.min(startH, endH) < MIN_TIED_HEIGHT_MM) return null;
+      return Math.max(startH, endH);
+    }
+    const height = Math.round(topZ - (base + p.startOffsetMm));
+    return height >= MIN_TIED_HEIGHT_MM ? height : null;
+  }
+  const height = Math.round(topZ - (base + p.offsetMm));
   return height >= MIN_TIED_HEIGHT_MM ? height : null;
 }
 
@@ -126,13 +139,43 @@ export function levelElevationIn(elements: Elements): (levelId: ElementId) => nu
   };
 }
 
-/** The element with its tied height written, or null when nothing changes (not tied, no row, same height, or no valid height). */
+const sameProfile = (a: readonly WallBodyPoint[] | undefined, b: readonly WallBodyPoint[] | null): boolean =>
+  (a === undefined || a.length === 0) && b === null
+    ? true
+    : a !== undefined && b !== null && a.length === b.length && a.every((q, i) => q.atMm === b[i]?.atMm && q.baseMm === b[i]?.baseMm && q.topMm === b[i]?.topMm);
+
+function tiedWallProfile(el: Wall, p: LinePlacement, elevation: (levelId: ElementId) => number | null): readonly WallBodyPoint[] | null {
+  if (p.topLevelId === undefined || p.baseSurface !== undefined || p.topSurface !== undefined) return null;
+  if (Math.abs(p.startOffsetMm - p.endOffsetMm) < SAME_MM) return null;
+  const base = elevation(p.levelId);
+  const top = elevation(p.topLevelId);
+  if (base === null || top === null) return null;
+  const length = Math.round(Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y));
+  if (length < 1) return null;
+  const startBase = Math.round(p.startOffsetMm);
+  const endBase = Math.round(p.endOffsetMm);
+  if (startBase === endBase) return null;
+  const topRel = Math.round(top + (p.topOffsetMm ?? 0) - base);
+  return [
+    { atMm: 0, baseMm: startBase, topMm: topRel },
+    { atMm: length, baseMm: endBase, topMm: topRel },
+  ];
+}
+
+/** The element with its tied height (and derived wall body profile when the base slopes) written, or null when nothing changes (not tied, no row, same height/profile, or no valid height). */
 export function withTiedHeight(el: BimElement, elevation: (levelId: ElementId) => number | null): BimElement | null {
   const p = topTieOf(el);
   const row = p ? ROWS.get(el.kind) : undefined;
   if (!p || !row) return null;
   const h = tiedHeightMm(p, elevation);
-  if (h === null || row.height(el) === h) return null;
+  if (h === null) return null;
+  if (el.kind === "wall" && p.kind === "line" && p.baseSurface === undefined && p.topSurface === undefined) {
+    const profile = tiedWallProfile(el, p, elevation);
+    if (row.height(el) === h && sameProfile(el.bodyProfile, profile)) return null;
+    const { bodyProfile: _old, ...rest } = row.withHeight(el, h) as Wall;
+    return { ...rest, ...(profile ? { bodyProfile: profile } : {}) };
+  }
+  if (row.height(el) === h) return null;
   return row.withHeight(el, h);
 }
 

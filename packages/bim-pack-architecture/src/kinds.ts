@@ -657,6 +657,14 @@ export const ROOF_KIND_ROW: ElementKindItem = {
     return { ...el, thicknessMm: size.thicknessMm } as BimElement;
   },
   nature: "physical",
+  ifcPredefinedType(el, cls) {
+    if (cls.id !== "arch.roof" || cls.source !== "builtin") return null;
+    const r = asRoof(el);
+    if (!r) return null;
+    const form = roofFormOf(r);
+    const predefinedType = r.zones ? "FREEFORM" : form === "gable" ? "GABLE_ROOF" : form === "hip" ? "HIP_ROOF" : form === "shed" ? "SHED_ROOF" : "FLAT_ROOF";
+    return { entity: "IfcRoof", predefinedType };
+  },
   play: { fields: ["levelId", "outline", "holes", "thicknessMm", "baseOffsetMm", "form", "slope", "zones"] },
   newForOlderPeers: true,
   hiddenAboveCut: true,

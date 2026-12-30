@@ -158,9 +158,9 @@ it("keeps the plain all-items question when nothing on the row is locked", () =>
   expect(plan.ok && plan.affectedElementIds).toEqual(["sd-1", "sd-2", "sd-3"]);
 });
 
-it("shows every instance for a shared type edit even with all three instances locked", () => {
+it("shows every instance for a shared type edit and refuses if any become locked", () => {
   const ids = ["sd-1", "sd-2", "sd-3"];
-  const base = ok(seed(), { type: "set_element_locks", ids, locked: true } as Command).model;
+  const base = seed();
   const session = openSchedule(base, grouped, { registry: builtinRegistryBuilder().build(), viewId: "grouped", revision: base.revision });
   const plan = session.planEdit({ rowKey: session.rows().rowKeys[0]!, columnId: "finish", value: "Grey" });
   if (!plan.ok) throw new Error(plan.reason);
@@ -170,4 +170,15 @@ it("shows every instance for a shared type edit even with all three instances lo
   expect(plan.commands).toHaveLength(1);
   const type = ok(base, plan.commands[0]!).model.elements["pt-sd-24"];
   expect(type?.kind === "part_type" && type.definition.typeValues.finish).toBe("Grey");
+
+  for (const held of [["sd-1"], ids]) {
+    const locked = ok(base, { type: "set_element_locks", ids: held, locked: true } as Command).model;
+    const preview = openSchedule(locked, grouped, { registry: builtinRegistryBuilder().build(), viewId: "grouped", revision: locked.revision });
+    const blocked = preview.planEdit({ rowKey: preview.rows().rowKeys[0]!, columnId: "finish", value: "Grey" });
+    expect(blocked).toMatchObject({ ok: false, writeRefusal: true, reason: expect.stringContaining(`3 instances. ${held.length} `) });
+    const stale = submit(locked, plan.commands[0]!);
+    expect(stale).toMatchObject({ ok: false, error: { code: "locked", elementIds: expect.arrayContaining([...held, "pt-sd-24"]) } });
+    const original = locked.elements["pt-sd-24"];
+    expect(original?.kind === "part_type" && original.definition.typeValues.finish).toBe("White");
+  }
 });

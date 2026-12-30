@@ -1,3 +1,4 @@
+import { isSteelJoist } from "./steel-joist";
 import { CONTACT_MM, extendChain, lastsAsLongAs, momentsOf, NEAR_MISS_MM, sameStructureAs, type StructureModel, type SupportChain } from "./support-chain";
 import { plateShares, type ColumnShare, type PlateShares } from "./plate-shares";
 import { containsPoint, toLocal } from "./footing-outline";
@@ -173,7 +174,7 @@ export const LOAD_PATH_DEAD_LOAD_COMPLETE: boolean = false;
 /** What a preliminary check says about the load path's dead load. */
 export const LOAD_PATH_DEAD_LOAD_GAP = "Dead load from the gravity load path is incomplete: deck self-weight and superimposed dead load count where stated. Verify missing loads and foundation weights.";
 
-export const LOAD_PATH_BASIS = "One service-level case (dead + live + equipment, unfactored). Dead load includes member self-weight only for beams and columns with catalogue sections or sections given with their own weight. It also includes stated deck self-weight and superimposed dead load. Unstated loads are omitted. Footing and pedestal self-weight are excluded. Live load by use from ASCE 7-22 Table 4.3-1, unreduced. Only equipment with a modeled weight and a load path contributes. Load combinations are not applied. A beam end on a wood plate between two studs is shared between them by distance, with the plate as a simple span. Whether the plate can carry it is not checked. Check the loads and supports before using them in a design.";
+export const LOAD_PATH_BASIS = "One service-level case (dead + live + equipment, unfactored). Dead load includes member self-weight only for beams and columns with catalogue sections or sections given with their own weight. It also includes stated deck self-weight and superimposed dead load. Unstated loads are omitted. Open-web steel joist and joist girder envelopes and their specified loads are excluded. Footing and pedestal self-weight are excluded. Live load by use from ASCE 7-22 Table 4.3-1, unreduced. Only equipment with a modeled weight and a load path contributes. Load combinations are not applied. A beam end on a wood plate between two studs is shared between them by distance, with the plate as a simple span. Whether the plate can carry it is not checked. Check the loads and supports before using them in a design.";
 
 /** A supported beam end and the exact receiving station when it frames into a girder. */
 export type MemberSupport =
@@ -644,6 +645,8 @@ function beamBodiesNear(elements: ModelState["elements"]): (p: Vec2) => LinkedBe
 }
 
 function placedBody(elements: ModelState["elements"], el: BeamElement): LinkedBeam | null {
+  // Keep the point support lookup consistent with the whole-frame analysis.
+  if (isSteelJoist(el.classId)) return null;
   const view = elementPlacementOf(elements, el);
   const p = view?.placement;
   const level = p ? elements[p.levelId] : undefined;

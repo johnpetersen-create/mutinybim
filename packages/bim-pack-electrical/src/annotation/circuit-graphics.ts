@@ -1,4 +1,5 @@
 import { parseConductorSize, sizeLabel } from "@permitzip/bim-calc";
+import { isPlanSwitchLoad } from "../controls/plan-switch-load";
 import { electricalLinkDesign } from "../catalog/feeder-types";
 import { readBranchWireSettings, DEFAULT_BRANCH_WIRE_SETTINGS } from "../circuiting/wire-settings";
 import {
@@ -42,7 +43,7 @@ import { categoryLook, hiddenById } from "@permitzip/bim-kernel/categories";
 import { DEFAULT_TYP_LABEL_TEMPLATE, typLabelFrom, typLabelTemplateOf } from "../catalog/drafting-standard";
 import { distributionKindOf, distributionOf, distributionSupplyLink, electricalConnectorOf } from "../connections/systems";
 import { isLightingController, isLowVoltageControl, switchGroups } from "../controls/switch-groups";
-import { readControlEmergencyMode, readSwitchLeg } from "../controls/values";
+import { readSwitchLeg, switchedLegOf } from "../controls/values";
 import {
   HASH_MARK_LOCATIONS,
   HASH_MARK_STYLES,
@@ -1383,10 +1384,10 @@ function linkGraphic(model: ModelState, view: ViewElement, link: ServiceLink, sh
   for (const m of link.members) {
     const part = shown.get(m.elementId);
     if (!part) continue;
-    const leg = legs.size ? legOf(part) : "";
     const type = model.elements[part.typeId];
+    const leg = legs.size && type?.kind === "part_type" ? switchedLegOf(part, type) : "";
     if (legs.has(leg) && type?.kind === "part_type" && type.definition.category === "lighting_fixture" &&
-        m.connector !== "unswitched" && readControlEmergencyMode(part, type) !== "unswitched") {
+        m.connector !== "unswitched") {
       switched.add(leg);
       // Honor a manually placed arrow without reintroducing solid spans to that fixture.
       if (hrHint?.memberId === part.id) pinned = nodeOf(model, part, m.connector, scale, detail, symbolScale);
@@ -1570,13 +1571,13 @@ function switchLegs(model: ModelState, shown: ReadonlyMap<string, PartInstance>,
   const controllersByLeg = new Map<string, PartInstance[]>();
   const loadsByLeg = new Map<string, PartInstance[]>();
   for (const part of shown.values()) {
-    const leg = legOf(part);
-    if (!leg) continue;
     const type = model.elements[part.typeId];
     if (type?.kind !== "part_type") continue;
+    const leg = switchedLegOf(part, type);
+    if (!leg) continue;
     if (isLightingController(part, type)) {
       pushTo(controllersByLeg, leg, part);
-    } else if (type.definition.category === "lighting_fixture" || type.definition.category === "electrical_device") {
+    } else if (isPlanSwitchLoad(model.elements, part, type)) {
       pushTo(loadsByLeg, leg, part);
     }
   }
@@ -1605,7 +1606,9 @@ function switchLegs(model: ModelState, shown: ReadonlyMap<string, PartInstance>,
       const link = model.elements[branch];
       if (link?.kind === "service_link") for (const m of link.members) {
         const p = model.elements[m.elementId];
-        if (p?.kind === "part" && !shown.has(p.id)) letters.add(legOf(p));
+        if (p?.kind !== "part" || shown.has(p.id)) continue;
+        const type = model.elements[p.typeId];
+        if (type?.kind === "part_type") letters.add(switchedLegOf(p, type));
       }
       hiddenLegs.set(branch, letters);
     }

@@ -9,6 +9,7 @@ export * from "./merge-conflict-summary";
 export * from "./merge";
 export * from "./merge-deps";
 export * from "./merge-into";
+export * from "./merge-reversal";
 export * from "./merge-locks";
 export * from "./merge-refs";
 export * from "./protection";

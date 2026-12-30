@@ -137,6 +137,11 @@ describe("the branch approval rule: unattended work only after owner opt-in", ()
     expect(branchRuleApplies({ ...approved, modelId: "elsewhere~" + approved.branchRule!.branchId })).toBe(false);
     expect(branchRuleApplies({ ...approved, projectId: "different-project" })).toBe(false);
     expect(branchRuleApplies({ ...approved, pullComment: true })).toBe(false);
+    const ownReview = { ...approved, pullComment: true as const, pullSourceBranchId: approved.branchRule!.branchId };
+    expect(branchRuleApplies(ownReview)).toBe(true);
+    expect(branchRuleApplies({ ...ownReview, pullSourceBranchId: "another" })).toBe(false);
+    expect(branchRuleApplies({ ...ownReview, approvesBranchMerge: true })).toBe(false);
+    expect(branchRuleApplies({ ...ownReview, exportDetails: ["file"] })).toBe(false);
     expect(branchRuleApplies({ ...approved, exportDetails: ["file"] })).toBe(false);
 
     const removal = await preview(script('ctx.edit({ type: "delete_elements", ids: ["lvl-a-0"], policy: "disconnect" });', "{ levels: true }"), { branch: "Architect A" });

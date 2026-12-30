@@ -21,6 +21,10 @@ const PdfCutsheets = clientOnly(() => import('./PdfCutsheets').then(m => m.PdfCu
   loading: () => <span role="status">Opening PDF cutsheets…</span>,
 })
 
+export const PdfFileReview = clientOnly(() => import('./PdfCutsheets').then(m => m.PdfFileReview), {
+  loading: () => <span role="status">Opening PDF…</span>,
+})
+
 export function PdfCutsheetAction(props: CutsheetProps) {
   const [open, setOpen] = useState(false)
   return <>

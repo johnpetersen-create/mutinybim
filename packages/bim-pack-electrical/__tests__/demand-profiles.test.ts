@@ -7,11 +7,11 @@
  * are registered under stable ids, and a read can ask for them.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { NEC_EDITIONS, NEC_LIGHTING_OCCUPANCIES, evaluateDemandProfile, type DemandRule, necDemandProfile, necDwellingOptionalProfile, necEdition } from "@permitzip/bim-calc";
-import { DEMAND_PROFILE_ROW, demandProfileEntryFromLibrary, type LibraryDemandProfile, ELECTRICAL_LINT_RULES, ELECTRICAL_NODE_DEMAND_PARAMETER_SET, ELECTRICAL_SCRIPT_READS, ElectricalLoadEngine, electricalDiagramGraph, electricalEngineForNode, electricalNodeDisplayReport, registeredElectricalRules, demandLoad, necElectricalRules, necRuleSets, necRulesFor, profileElectricalRules, resolveModelElectricalRules, type LoadClass } from "@permitzip/bim-pack-electrical";
+import { NEC_EDITIONS, NEC_LIGHTING_OCCUPANCIES, evaluateDemandProfile, type DemandRule, necDemandProfile, necDwellingOptionalProfile, necDwellingStandardProfile, necEdition } from "@permitzip/bim-calc";
+import { DEMAND_PROFILE_ROW, demandProfileEntryFromLibrary, type LibraryDemandProfile, ELECTRICAL_LINT_RULES, ELECTRICAL_NODE_DEMAND_PARAMETER_SET, ELECTRICAL_SCRIPT_READS, ElectricalLoadEngine, electricalDiagramGraph, electricalEngineForNode, electricalNodeDisplayReport, electricalRulesById, modelDefaultRulesId, registeredElectricalRules, demandLoad, necElectricalRules, necRuleSets, necRulesFor, profileElectricalRules, resolveModelElectricalRules, type LoadClass } from "@permitzip/bim-pack-electrical";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { electrical } from "@permitzip/bim-script";
-import { asElementId, type BimElement, builtinFormTemplate, catalogElementId, commandSchema, evaluateFormSchedule, fieldText, renderFieldBlock, withUpgradePolicy } from "@permitzip/bim-kernel";
+import { GLOBAL_PARTITION, asElementId, type BimElement, builtinFormTemplate, catalogElementId, codeOfRecordDecision, commandSchema, evaluateFormSchedule, fieldText, renderFieldBlock, withUpgradePolicy, type DeterminationElement, type ModelState } from "@permitzip/bim-kernel";
 import { Building, distributionType, loadType, referenceBuilding, referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 // A class is an open id: the eight the standard method has a row for, or one another add-on registers.
@@ -1385,5 +1385,122 @@ describe("load evidence in printed demand schedules", () => {
     b.place("unrated", "receptacle", { voltage: 120 });
     b.ok({ type: "create_service_link", linkId: "unknown", sourceId: "l1", positions: [1], members: [{ elementId: "unrated" }], electrical: { ratingA: 20 } });
     expect(feeder().incomplete).toBe(true);
+  });
+});
+
+describe("following the model recorded code vs pinning a schedule (#1098)", () => {
+  const base = referenceBuilding().head;
+  const det = (id: string, value: Partial<DeterminationElement["determination"]> & { key: string; value: string }): DeterminationElement => ({
+    id: asElementId(id),
+    kind: "determination",
+    version: 1,
+    authoredRev: {},
+    partition: GLOBAL_PARTITION,
+    determination: { subject: { kind: "model" }, reasoning: "Test", decidedBy: "Test", confidence: "high", status: "recorded", inputs: [], ...value },
+  });
+  const withCode = (instrument: string, edition: string): ModelState => ({
+    ...base,
+    elements: { ...base.elements, [asElementId("code")]: det("code", codeOfRecordDecision({ discipline: "electrical", instrument, edition })) },
+  });
+  const withJurisdiction = (jurisdiction: string): ModelState => ({
+    ...base,
+    elements: { ...base.elements, [asElementId("jur")]: det("jur", { key: "jurisdiction", value: jurisdiction }) },
+  });
+  const schedule = (model: ModelState, rules?: string) =>
+    evaluateFormSchedule(model, { kind: "panel", elementId: "l1", template: builtinFormTemplate("panel"), ...(rules !== undefined ? { rules } : {}) });
+  const readLoads = (model: ModelState, input: Record<string, unknown>) =>
+    ELECTRICAL_SCRIPT_READS.find((e) => e.id === "electrical.loads")!.run(model, input) as { rules: { id: string }; demand: { demandVa: number } };
+
+  it("a schedule without stored rules follows the model recorded NEC edition and matches electrical.loads", () => {
+    const m2023 = withCode("NEC", "2023");
+    const m2020 = withCode("NEC", "2020");
+    expect(modelDefaultRulesId(m2023)).toBe("nec-2023");
+    expect(modelDefaultRulesId(m2020)).toBe("nec-2020");
+    expect(modelDefaultRulesId(base)).toBeNull();
+
+    expect(schedule(m2023).footer).toBe("Demand: NEC 2023 Article 220");
+    expect(schedule(m2023).totals).toEqual(schedule(m2023, "nec-2023").totals);
+    expect(schedule(m2020).footer).toBe("Demand: NEC 2020 Article 220");
+    expect(schedule(m2020).totals).toEqual(schedule(m2020, "nec-2020").totals);
+
+    // Jurisdiction adoption also drives a following schedule when code_of_record.electrical is absent.
+    const mVa = withJurisdiction("US-VA");
+    expect(schedule(mVa).footer).toBe("Demand: NEC 2020 Article 220");
+    expect(readLoads(mVa, { panel: "L1" }).rules.id).toBe("nec-2020");
+
+    // Model with no recorded code keeps connected-loads-only behavior unchanged.
+    expect(schedule(base).footer).toBe("Connected loads only: no code edition chosen for demand factors");
+  });
+
+  it("a schedule with a stored edition keeps it as a pin and prints a mismatch sentence when it differs from the project", () => {
+    const m2020 = withCode("NEC", "2020");
+    const m2023 = withCode("NEC", "2023");
+    expect(schedule(m2020, "nec-2023").footer).toBe("Demand: NEC 2023 Article 220. Run under NEC 2023. The project is NEC 2020.");
+    expect(schedule(m2023, "nec-2020").footer).toBe("Demand: NEC 2020 Article 220. Run under NEC 2020. The project is NEC 2023.");
+    expect(schedule(m2020, "nec-2023-hospital").footer).toBe("Demand: NEC 2023 Article 220 (hospital lighting). Run under NEC 2023. The project is NEC 2020.");
+    // Matching pin adds no mismatch sentence.
+    expect(schedule(m2023, "nec-2023").footer).toBe("Demand: NEC 2023 Article 220");
+  });
+
+  it("handles an unsupported recorded NEC year and never substitutes the model code for an explicit unknown id", () => {
+    const m2017 = withCode("NEC", "2017");
+    expect(schedule(m2017).footer).toBe("Connected loads only. This project's electrical code is NEC 2017. MutinyBIM has no tables for it.");
+    expect(schedule(m2017, "nec-2023").footer).toBe("Demand: NEC 2023 Article 220. Run under NEC 2023. The project is NEC 2017.");
+    // An explicit unknown rules id falls back to connected loads only even when the model records NEC 2023.
+    const m2023 = withCode("NEC", "2023");
+    expect(electricalRulesById("nec-1999", m2023).id).toBe("connected-only");
+    expect(schedule(m2023, "nec-1999").footer).toBe("Connected loads only: no code edition chosen for demand factors");
+  });
+});
+
+describe("dwelling standard method (NEC 220.52-220.55, UNVERIFIED) (#1098)", () => {
+  it("is registered per edition, marked unverified, and evaluates 220.52-220.55 rules declaratively", () => {
+    const ids = necRuleSets().map((r) => r.id);
+    expect(ids).toEqual(expect.arrayContaining(["nec-2020-dwelling-standard", "nec-2023-dwelling-standard"]));
+    const profile = necDwellingStandardProfile(necEdition("2023"));
+    expect(profile.verification.status).toBe("unverified");
+
+    const rules = necRulesFor("2023", { method: "dwelling_standard" });
+    expect(rules.id).toBe("nec-2023-dwelling-standard");
+    expect(rules.label).toBe("NEC 2023 Article 220 Part III standard method, dwelling unit (UNVERIFIED)");
+    expect(rules.placeholder).toBe(false);
+
+    // Worked single-family dwelling:
+    // Floor area 100 m2 * 33 = 3,300 VA + 2*1500 small appliance + 1*1500 laundry = 7,800 VA
+    //   -> first 3,000 @ 100% + 4,800 @ 35% = 4,680 VA
+    // 4 fastened-in-place appliances @ 1,200 VA = 4,800 VA -> 4+ @ 75% = 3,600 VA
+    // 1 dryer @ 5,000 VA -> 100% = 5,000 VA
+    // 1 range @ 12,000 VA -> Table 220.55 Col C (1 unit) = 8,000 VA
+    // Cooling 5,000 VA vs Heating 4,000 VA -> noncoincident: Cooling 5,000 VA wins, +25% largest motor = 1,250 VA
+    const out = evaluateDemandProfile(profile, {
+      facts: { floor_area: 100 },
+      loads: [
+        { class: "appliance", value: 1_200, quantity: 4, label: "Appliance" },
+        { class: "dryer", value: 5_000, quantity: 1, label: "Dryer" },
+        { class: "range", value: 12_000, quantity: 1, label: "Range" },
+        { class: "cooling", value: 5_000, quantity: 1, label: "AC" },
+        { class: "heating", value: 4_000, quantity: 1, label: "Heater" },
+      ],
+    });
+    expect(out.unverified).toBe(true);
+    expect(out.rows.find((r) => r.key === "general_lighting")?.demand).toBeCloseTo(4_680, 6);
+    expect(out.rows.find((r) => r.key === "appliances")?.demand).toBeCloseTo(3_600, 6);
+    expect(out.rows.find((r) => r.key === "dryers")?.demand).toBeCloseTo(5_000, 6);
+    expect(out.rows.find((r) => r.key === "ranges")?.demand).toBeCloseTo(8_000, 6);
+    expect(out.rows.find((r) => r.key === "cooling")?.demand).toBeCloseTo(5_000, 6);
+    expect(out.rows.find((r) => r.key === "largest_motor")?.demand).toBeCloseTo(1_250, 6);
+    expect(out.demand).toBeCloseTo(4_680 + 3_600 + 5_000 + 8_000 + 5_000 + 1_250, 6);
+  });
+
+  it("works through electrical.loads with facts and refuses contradictory occupancy", () => {
+    const b = referenceBuilding();
+    const read = (input: unknown) => ELECTRICAL_SCRIPT_READS.find((e) => e.id === "electrical.loads")!.run(b.head, input) as { refused?: string; rules?: { id: string; label: string }; demand?: { demandVa: number } };
+    expect(read({ panel: "H1", nec_edition: "2023", method: "dwelling_standard", occupancy: "hospital" })).toMatchObject({
+      refused: expect.stringContaining("hospital occupancy"),
+    });
+    const ok = read({ panel: "H1", nec_edition: "2023", method: "dwelling_standard", facts: { floor_area: 150 } });
+    expect(ok.refused).toBeUndefined();
+    expect(ok.rules).toMatchObject({ id: "nec-2023-dwelling-standard", label: expect.stringContaining("UNVERIFIED") });
+    expect(ok.demand!.demandVa).toBeGreaterThan(0);
   });
 });

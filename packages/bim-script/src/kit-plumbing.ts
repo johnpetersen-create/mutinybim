@@ -1,4 +1,6 @@
 import { resolveStationMm, runPiece, type RunPieceRef } from "./run-piece";
+import { fixtureUnitSources, setFixtureUnits } from "./kit-fixture-units";
+export type { FixtureUnitReading, FixtureUnitSourceSpec, FixtureUnitSourcesReport, FixtureUnitsSpec, FixtureUnitStatus } from "./kit-fixture-units";
 import { isIpc2021Basis, requiredFixturesOf, type RequiredFixturesSpec, type RequiredFixturesResult } from "@permitzip/bim-calc";
 export type { FixtureTableRow, RequiredFixtureGroup, RequiredFixturesResult, RequiredFixturesSpec } from "@permitzip/bim-calc";
 import {
@@ -1802,6 +1804,9 @@ export interface WetTreeReport {
 }
 
 export const plumbing = {
+  setFixtureUnits,
+  fixtureUnitSources,
+
   /** Balance a single dry compressed-air ring and its laterals for the concurrent loads supplied. */
   compressedAirLoop(ctx: ScriptContext, spec: CompressedAirLoopSpec): CompressedAirLoopReport {
     assertKnownOptions(spec, AIR_LOOP_OPTIONS, "plumbing.compressedAirLoop");

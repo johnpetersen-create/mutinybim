@@ -6,3 +6,6 @@ export * from "./findings";
 export * from "./lookup-tables";
 // Spatial containment and routing-zone policy rules.
 export * from "./routing-zones";
+// Inherited edit-lock policy, indirect write validation, and checkpoint feasibility evaluation.
+export * from "./edit-locks";
+export * from "./feasibility";

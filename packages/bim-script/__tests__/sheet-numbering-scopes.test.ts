@@ -40,7 +40,22 @@ function applyBatches(model: ModelState, batches: readonly Command[]): ModelStat
 }
 
 describe("script kit sheet numbering scopes (#4238)", () => {
-  it("reproduces the legacy duplicate refusal without numberingScope and succeeds with explicit numberingScope", async () => {
+  it("keeps a reused sheet ID distinct from a reused printed number", async () => {
+    const script = defineScript({
+      kind: "layout",
+      reads: { all: true },
+      parameters: {},
+      run(ctx) {
+        documents.sheet(ctx, { id: "same-id", number: "X1", name: "First" });
+        documents.sheet(ctx, { id: "same-id", number: "X1", name: "Second" });
+      },
+    });
+    await expect(runScript(script, {
+      slice: sliceModel(emptyModel(), script.manifest.reads, [], FEATURES), values: {}, scriptHash: "duplicate-sheet-id",
+    })).rejects.toThrow(/same-id is already used by another element\.?$/);
+  });
+
+  it("explains independent numbering only when supported and accepts distinct scopes", async () => {
     const base = emptyModel();
 
     // Without numberingScope: exact issue reproduction refuses step 2.
@@ -54,9 +69,12 @@ describe("script kit sheet numbering scopes (#4238)", () => {
         }
       },
     });
-    await expect(
-      runScript(unscopedScript, { slice: sliceModel(base, unscopedScript.manifest.reads, [], FEATURES), values: {}, scriptHash: "repro-unscoped" }),
-    ).rejects.toThrow("Sheet X1 already exists. Pick another number.");
+    const preview = (features: readonly string[]) => runScript(unscopedScript, {
+      slice: { ...sliceModel(base, unscopedScript.manifest.reads, [], features), addOns: [] }, values: {}, scriptHash: "repro-unscoped",
+    });
+    await expect(preview(FEATURES)).rejects.toThrow(/Sheet X1 already exists.*numberingScope.*group.*sheet sets do not change numbering\.$/i);
+    // Older servers only support the original remedy.
+    await expect(preview([])).rejects.toThrow(/Sheet X1 already exists\. Pick another number\.$/);
 
     // With explicit numberingScope: both packages create X1 and X2 with unique IDs and independent display groups.
     const scopedScript = defineScript({

@@ -13,6 +13,7 @@ export const ADDON_UI = {
     { key: "plumbing_fixture_schedule", name: "Plumbing fixture schedule" },
     { key: "water_heater_schedule", name: "Water heater schedule" },
     { key: "pump_schedule", name: "Pump schedule" },
+    { key: "fixture_unit_source_schedule", name: "Fixture units and their sources" },
   ],
   commands: [{ id: "sheet-gas-schedule", order: 30, label: "Gas schedule", icon: "Flame", testId: "ribbon-sheet-gas-schedule", target: "sheet-live-table" }],
   slots: [

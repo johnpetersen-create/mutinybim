@@ -4,8 +4,8 @@
  * A linked model's import is saved in chunks, then its record, then its floor plans, and one undo (`wholeImport`)
  * takes all of them back as one revision. Fails without it: each undo takes back one save, and the later ones object.
  */
-import { asElementId, canonicalJson, elementValues, undoneRevisions, type Actor, type Command, type ModelState } from "@permitzip/bim-kernel";
-import { InMemoryBranchHost } from "@permitzip/bim-sync";
+import { asElementId, canonicalJson, elementValues, executeCommand, undoneRevisions, type Actor, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { commandDigest, InMemoryBranchHost, PROTOCOL_FEATURES, serverProtocol, SyncClient, type ClientMessage } from "@permitzip/bim-sync";
 import { previewImport } from "@permitzip/bim-sync/import-land";
 import { readIfcSource } from "@permitzip/bim-ifc";
 import { architectureAndStructure, hostModel } from "../../../../packages/bim-ifc/__tests__/i9-fixtures";
@@ -131,4 +131,60 @@ it("a preview saves nothing, so its report names no save to undo", async () => {
   const preview = await previewImport({ main: { ...hostModel(), modelId: "site-1" }, source: file, referenceId: "ref-1", sourceKey: "v1", actor: rao, meshFiles: false });
   if (preview.status !== "done") throw new Error(preview.status);
   expect(preview.report.firstSave).toBeUndefined();
+});
+
+it("a whole import retry waits for a compatible server and checks for an earlier save", async () => {
+  const p = await land();
+  const model = await p.head();
+  const sent: ClientMessage[] = [];
+  const client = new SyncClient({ send: wire => { sent.push(JSON.parse(wire) as ClientMessage); }, close: () => {} }, rao, {}, 60_000, { modelId: model.modelId, meter: null });
+  const key = "retry-conversion";
+  const command = { type: "undo", revision: p.first.revision, wholeImport: true } as const;
+  const welcome = (supports: boolean) => {
+    const protocol = serverProtocol([PROTOCOL_FEATURES.saveReceipts, ...(supports ? [PROTOCOL_FEATURES.historyUndoImport] : [])]);
+    client.receive(JSON.stringify({ type: "welcome", protocol, canWrite: true, branch: p.result.branch, model }));
+    expect(client.branch()?.modelId).toBe(model.modelId);
+    expect(client.confirmedModel()?.revision).toBe(model.revision);
+    expect(client.importUndoAvailable()).toBe(supports);
+  };
+  const commands = () => sent.filter((m) => m.type === "command");
+  try {
+    client.opened();
+    welcome(true);
+    client.rememberHistory(await p.store.changesSince(p.result.branch.baseRevision));
+    expect(client.submit(command, { idempotencyKey: key })).toMatchObject({ ok: true });
+    expect(commands()).toHaveLength(1);
+    client.closed();
+    client.opened();
+    client.resendPending();
+    welcome(false);
+    client.resendPending();
+    expect(commands()).toHaveLength(1);
+    expect(client.view()).toBe(client.confirmedModel());
+    expect(client.saveState()).toMatchObject({ pending: 1, unconfirmed: true, message: expect.stringMatching(/import/) });
+    expect(sent.filter((m) => m.type === "read_save_receipt")).toEqual([{ type: "read_save_receipt", idempotencyKey: key, commandDigest: commandDigest(command) }]);
+    client.receive(JSON.stringify({ type: "save_receipt", idempotencyKey: key, outcome: null }));
+    expect(client.saveState().pending).toBe(1);
+    client.closed();
+    client.opened();
+    welcome(true);
+    expect(commands()).toHaveLength(2);
+    expect(commands()[1]).toEqual(commands()[0]);
+  } finally {
+    client.dispose();
+  }
+});
+
+it("accepts the first actual save when the preceding input chunk was entirely set aside", async () => {
+  const p = await land();
+  const model = await p.head();
+  const saves = await p.store.changesSince(p.result.branch.baseRevision);
+  const [first, ...rest] = saves;
+  if (!first?.clientSessionId || first.command.type !== "import_elements") throw new Error("missing first chunk");
+  const undo = { type: "undo", revision: first.revision, wholeImport: true } as const;
+  const shifted = { ...first, command: { ...first.command, chunk: 2, of: first.command.of + 1 } };
+  expect(first.command.startsImport).toBe(true);
+  const restored = executeCommand(model, undo, { actorId: rao.id, history: [shifted, ...rest] });
+  if (!restored.ok) throw new Error(restored.error.message);
+  expect(holds(restored.model)).toBe(holds(p.main));
 });

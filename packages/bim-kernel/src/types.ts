@@ -429,11 +429,12 @@ export interface Wall extends ModelElementBase, ElementCore {
   readonly endAttachments?: Readonly<Partial<Record<"start" | "end", WallEndAttachment>>>;
   /**
    * Non-level wall base/top along its length, in mm above its level at stations
-   * from its start: either derived from a non-level top/base surface binding (a
-   * sloped roof over it, two slabs of different depth) or preserved from an
-   * imported sloped, stepped, or gable wall body. Absent: flat. `height` is
-   * then the tallest stretch. Editing placement/height on an unbound wall
-   * without a surface binding flattens `bodyProfile` back to `height`.
+   * from its start: either derived from a non-level top/base binding (a
+   * sloped roof over it, two slabs of different depth, or a sloped base under a
+   * level- or surface-bound top) or preserved from an imported sloped, stepped,
+   * or gable wall body. Absent: flat. `height` is then the tallest stretch.
+   * Editing placement/height on an unbound wall flattens `bodyProfile` back to
+   * `height`.
    */
   readonly bodyProfile?: readonly WallBodyPoint[];
   /** Cuts part way through the wall. Absent: none. Read them with `wallCutsOf` (`hosting/wall-cuts.ts`), which never trusts them to fit. */
@@ -459,11 +460,17 @@ export interface WallRecess {
 /** A cut, by `kind`. A kind this version doesn't know is kept as it is and reported, never drawn. */
 export type WallCut = WallRecess | { readonly id: string; readonly kind: string & {} };
 
-/** One station of a wall's body profile, mm: distance from its start, its base and top above its level. */
+/**
+ * One station of a wall's body profile, mm: distance from its start, its base and top above its level.
+ * When the top slopes linearly across the thickness, `leftTopMm` and `rightTopMm` hold the top heights on the
+ * left (`+n`) and right (`-n`) faces looking from `start` to `end`, and `topMm` is the centreline average.
+ */
 export interface WallBodyPoint {
   readonly atMm: number;
   readonly baseMm: number;
   readonly topMm: number;
+  readonly leftTopMm?: number;
+  readonly rightTopMm?: number;
 }
 
 export interface Slab extends ModelElementBase, ElementCore {
@@ -641,6 +648,15 @@ export interface Beam extends ModelElementBase, ElementCore {
   readonly sectionOutline?: readonly SectionPoint[];
   /** A void inside the outline: one closed ring, in the same frame. Its interior contributes no material. */
   readonly sectionHole?: readonly SectionPoint[];
+  /**
+   * Plan mitre angle at the start end, degrees from square (0 or absent: square).
+   * Positive rotates the end face counter-clockwise in plan (pulling the left side back and extending the right side);
+   * the same sign convention at both ends means reversing a beam swaps `startCutDeg` and `endCutDeg` without negating.
+   * Bounded to [-60, 60] (no sharper than 30° to the beam's length).
+   */
+  readonly startCutDeg?: number;
+  /** Plan mitre angle at the end, degrees from square (0 or absent: square). See `startCutDeg`. */
+  readonly endCutDeg?: number;
 }
 
 /** One level's piece of a vertical riser. All pieces sharing `riserId` are one riser through the building. */

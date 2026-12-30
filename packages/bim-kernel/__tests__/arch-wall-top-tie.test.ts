@@ -9,7 +9,7 @@
  * Fails on the previous code: create_element took no top level, update_level
  * only moved parts and runs, and set_element_placement wrote no height.
  */
-import { asElementId, tiedHeightMm, topLevelOf, type BimElement } from "../src";
+import { asElementId, sampleWallProfileMm, tiedHeightMm, topLevelOf, type BimElement, type Wall } from "../src";
 import type { LinePlacement } from "../src/placement/geometric";
 import { element, twoLevels } from "./a13a-fixtures";
 
@@ -90,5 +90,69 @@ describe("arch wall top tied to a level", () => {
     const w = element(m.head, "w");
     expect(heightOf(w)).toBe(4000);
     expect(topLevelOf(w, m.head.elements)).toBeNull();
+  });
+
+  it("keeps a level-bound wall head pinned when its base slopes, follows level moves and resizes, and refuses inverted bases", () => {
+    const m = twoLevels("sloped-base-level-tie");
+    m.ok({ type: "create_element", elementId: "w", kind: "wall", levelId: "L1", placement: LINE, topLevelId: "L2", topOffsetMm: -200 });
+    const wallOf = () => element(m.head, "w") as Wall;
+    const p = wallOf().placement;
+    if (p?.kind !== "line") throw new Error("Expected a line");
+    m.ok({ type: "set_element_placement", elementId: "w", placement: { ...p, startOffsetMm: 200, endOffsetMm: 800 } });
+    let w = wallOf();
+    expect(w.height).toBe(3600);
+    expect(w.bodyProfile).toEqual([
+      { atMm: 0, baseMm: 200, topMm: 3800 },
+      { atMm: 6000, baseMm: 800, topMm: 3800 },
+    ]);
+    expect([0, 3000, 6000].map((s) => sampleWallProfileMm(w, s, w.height))).toEqual([
+      { baseMm: 200, topMm: 3800 },
+      { baseMm: 500, topMm: 3800 },
+      { baseMm: 800, topMm: 3800 },
+    ]);
+    // Reversed slope (high at start, low at end) keeps the tallest stretch as height and pins top at 3800.
+    m.ok({ type: "set_element_placement", elementId: "w", placement: { ...p, startOffsetMm: 800, endOffsetMm: 200 } });
+    w = wallOf();
+    expect(w.height).toBe(3600);
+    expect(w.bodyProfile).toEqual([
+      { atMm: 0, baseMm: 800, topMm: 3800 },
+      { atMm: 6000, baseMm: 200, topMm: 3800 },
+    ]);
+    // Level moves update both height and bodyProfile; lowering L2 to the higher base end is refused.
+    m.ok({ type: "update_level", levelId: "L2", elevationMm: 4500 });
+    w = wallOf();
+    expect(w.height).toBe(4100);
+    expect(w.bodyProfile).toEqual([
+      { atMm: 0, baseMm: 800, topMm: 4300 },
+      { atMm: 6000, baseMm: 200, topMm: 4300 },
+    ]);
+    expect(m.refused({ type: "update_level", levelId: "L2", elevationMm: 1000 })).toMatch(/put its top at or below its base/);
+    // Dragging an end resizes the wall and updates bodyProfile stations in the same change.
+    m.ok({ type: "move_line_end", elementId: "w", end: "end", to: { x: 8000, y: 0 } });
+    w = wallOf();
+    expect(w.bodyProfile).toEqual([
+      { atMm: 0, baseMm: 800, topMm: 4300 },
+      { atMm: 8000, baseMm: 200, topMm: 4300 },
+    ]);
+    // Refuses sloping either end to or above the tied top.
+    const currentP = w.placement;
+    if (currentP?.kind !== "line") throw new Error("Expected a line");
+    expect(m.refused({ type: "set_element_placement", elementId: "w", placement: { ...currentP, startOffsetMm: 200, endOffsetMm: 4300 } })).toMatch(/would have no height/);
+    // Flattening the base clears bodyProfile (Control 1).
+    m.ok({ type: "set_element_placement", elementId: "w", placement: { ...currentP, startOffsetMm: 200, endOffsetMm: 200 } });
+    w = wallOf();
+    expect(w.bodyProfile).toBeUndefined();
+    expect(w.height).toBe(4100);
+    // Untying the top on a sloped-base wall clears bodyProfile so the top slopes parallel with the base (Control 2).
+    m.ok({ type: "set_element_placement", elementId: "w", placement: { ...currentP, startOffsetMm: 200, endOffsetMm: 800 } });
+    const { topLevelId: _tl, topOffsetMm: _to, ...untied } = currentP;
+    m.ok({ type: "set_element_placement", elementId: "w", placement: { ...untied, startOffsetMm: 200, endOffsetMm: 800 }, heightMm: 3800 });
+    w = wallOf();
+    expect(w.bodyProfile).toBeUndefined();
+    expect([0, 4000, 8000].map((s) => sampleWallProfileMm(w, s, w.height))).toEqual([
+      { baseMm: 200, topMm: 4000 },
+      { baseMm: 500, topMm: 4300 },
+      { baseMm: 800, topMm: 4600 },
+    ]);
   });
 });

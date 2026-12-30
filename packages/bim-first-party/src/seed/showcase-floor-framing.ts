@@ -7,8 +7,8 @@ import {
 
 /**
  * S-609: wood floor framing worked out from a Level 2 floor (structural.frameFloor in a script). A 16 ft x 12 ft deck
- * with a 4 ft x 3 ft stair hole, bearing on two 2x6 walls on Level 1 and a 3-2x10 girder on three 4x4 posts at
- * mid-span. The framing set stores only the engineer's stated stock, spacing, direction, supports, girder and plies;
+ * with a 4 ft x 3 ft stair hole, bearing on two 2x6 walls on Level 1 and a 3-2x10 girder on two 4x4 posts and
+ * a lowered wall at its north end. The framing set stores only the engineer's stated stock, spacing, direction, supports, girder and plies;
  * rims, bands, joists, the hole's doubled headers and trimmers, the tail joists, the girder plies, the posts and the
  * blocking over the girder are derived on every read. A joist and the hole's header are designed with
  * struct.wood_floor_member under the Showcase's NDS 2018 Code of Record. Plan, a section through the hole, 3D, the
@@ -29,7 +29,7 @@ export const FLOOR_FRAMING_SHEET = "sheet-s609-floor-framing";
 export const FLOOR_FRAMING_GROUP = "group-s609-floor-framing";
 export const FLOOR_FRAMING_IDS = {
   floor: "s609-floor",
-  walls: ["s609-w-west", "s609-w-east"],
+  walls: ["s609-w-west", "s609-w-east", "s609-w-north"],
   framing: "s609-floor-framing",
   plan: "view-s609-plan",
   section: "view-s609-section",
@@ -68,10 +68,10 @@ export const S609_HEADER_LOADS = {
 /** The floor, its walls and its framing set. */
 export function showcaseFloorFraming(): readonly Command[] {
   const ids = FLOOR_FRAMING_IDS;
-  const [west = "", east = ""] = ids.walls;
+  const [west, east, north] = ids.walls;
   const encoded = floorSettingValues({
-    floorId: ids.floor, joistSize: "2x10", spacingMm: 16 * IN, directionDeg: 0, supports: [west, east],
-    girders: [{ id: "G1", x: at(8, 6).x, y: at(8, 6).y, size: "3-2x10", postsMm: [0, 6 * FT, 12 * FT], postSize: "4x4", postBaseMm: -(LEVEL2 - 0.75 * IN) }],
+    floorId: ids.floor, joistSize: "2x10", spacingMm: 16 * IN, directionDeg: 0, supports: [west, east, north],
+    girders: [{ id: "G1", x: at(8, 6).x, y: at(8, 6).y, size: "3-2x10", postsMm: [0, 6 * FT], postSize: "4x4", postBaseMm: -(LEVEL2 - 0.75 * IN) }],
     headerPlies: 2, trimmerPlies: 2, blockingAtSupports: true,
   });
   if ("refused" in encoded) throw new Error(`S-609: ${encoded.refused}`);
@@ -90,6 +90,13 @@ export function showcaseFloorFraming(): readonly Command[] {
     } as Command,
     wall(west, 2.75),
     wall(east, 192 - 2.75),
+    {
+      // Eight inches of wall directly below the north end of the dropped girder.
+      type: "create_element", elementId: north, levelId: "L1", kind: "wall",
+      placement: { kind: "line", start: at(6, 12 - 4 / 12), end: at(10, 12 - 4 / 12) },
+      topSurface: { to: "structure", elementId: ids.floor, offsetMm: -2 * JOIST_DEPTH },
+      size: { thicknessMm: 8 * IN },
+    },
     {
       type: "create_element", elementId: ids.framing, levelId: "L2", kind: "component", category: FLOOR_FRAMING_CATEGORY, classId: FLOOR_FRAMING_CLASS,
       placement: { kind: "point", position: at(8, 6), rotationDeg: 0 }, size: { widthMm: Math.round(16 * FT), depthMm: Math.round(12 * FT) },
@@ -146,7 +153,7 @@ export function showcaseFloorFramingSheet(model: ModelState): readonly Command[]
       type: "create_text_note", itemId: "note-s609-basis", ownerId: FLOOR_FRAMING_SHEET, at: { x: 30, y: 450 }, width: 290, textSize: 2.3,
       paragraphs: [
         { runs: [{ text: "WOOD FLOOR FRAMING WORKED OUT FROM THE FLOOR", bold: true }] },
-        { runs: [{ text: "1. THE FRAMING SET STORES ONLY THE ENGINEER'S INPUTS: 2x10 JOISTS AT 16 IN. RUNNING EAST-WEST, THE TWO WALLS THEY BEAR ON, A 3-2x10 GIRDER ON 4x4 POSTS AT 0, 6 AND 12 FT, DOUBLE HEADERS AND TRIMMERS AT HOLES, BLOCKING OVER SUPPORTS. NOTHING IS INFERRED." }] },
+        { runs: [{ text: "1. THE FRAMING SET STORES ONLY THE ENGINEER'S INPUTS: 2x10 JOISTS AT 16 IN. RUNNING EAST-WEST, THE TWO WALLS THEY BEAR ON, A 3-2x10 GIRDER ON 4x4 POSTS AT 0 AND 6 FT AND AN 8 IN. WALL AT ITS NORTH END, DOUBLE HEADERS AND TRIMMERS AT HOLES, BLOCKING OVER SUPPORTS. NOTHING IS INFERRED." }] },
         { runs: [{ text: "2. RIMS, BANDS, JOISTS, HEADERS, TRIMMERS, TAIL JOISTS, GIRDER PLIES, POSTS AND BLOCKING ARE DERIVED ON EVERY READ: MOVE THE HOLE AND ITS FRAMING MOVES, EVERY OTHER MEMBER KEEPS ITS ID. A JOIST END OVER NO SUPPORT, A CURVED EDGE OR A SLOPED FLOOR IS REPORTED, NEVER GUESSED." }] },
         { runs: [{ text: "3. THE FRAMING IS CHECKED FOR CLASHES WITH STRUCTURE, WALLS AND SERVICES, NOT WITH ITS OWN DECK, SUPPORTS OR PARTS. CLASHES ARE REPORTED; NOTHING IS CUT OR MOVED." }] },
         { runs: [{ text: "4. J1 AND ONE PLY OF THE HOLE'S HEADER ARE CHECKED WITH struct.wood_floor_member UNDER THE PROJECT'S NDS 2018 CODE OF RECORD: SPAN AND BEARING FROM THE FRAMING, LOADS AND VALUES AS STATED. THE HEADER HANGS IN HANGERS: ITS 1.5 IN. SEAT IS STATED, AND THE HANGERS ARE NOT DESIGNED. ENGINEERED JOISTS ARE DRAWN BUT NEVER DESIGNED HERE." }] },

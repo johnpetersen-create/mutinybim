@@ -10,7 +10,7 @@
  * wall's whole placement into a raw `set_element_placement`.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DEFAULT_SETTINGS, asRevision, executeCommand, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, executeCommand, sampleWallProfileMm, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { building, defineScript, runScript, sliceModel, units, type ScriptContext, type ScriptOutput } from "../src";
 
@@ -168,5 +168,37 @@ describe("building.setWallBase", () => {
     await expect(run(m, (ctx) => building.setWallBase(ctx, "p-1", "floor" as never))).rejects.toThrow(`A wall's base is { offset }, "slab below" or { to: "slab below", offset }; "floor" isn't one.`);
     await expect(run(m, (ctx) => building.setWallBase(ctx, "p-1", { to: "slab above" } as never))).rejects.toThrow(`A wall's base stands on "slab below"; "slab above" isn't one.`);
     await expect(run(m, (ctx) => building.setWallBase(ctx, "slab-l1", "slab below"))).rejects.toThrow(`"slab-l1" is a slab, not a wall; building.setWallBase changes walls only.`);
+  });
+
+  it("sloping a wall base keeps a roof- or level-bound head pinned, while a fixed-height wall slopes parallel", async () => {
+    let m = fixture();
+    const outline = [{ x: -1000, y: -1000 }, { x: 9000, y: -1000 }, { x: 9000, y: 9000 }, { x: -1000, y: 9000 }];
+    m = apply(m, { type: "create_element", elementId: "roof-1", kind: "architecture.roof", levelId: "L2", placement: { kind: "area", outline } } as Command);
+    m = apply(m, { type: "create_element", elementId: "w-roof", kind: "wall", levelId: "L1", size: { thicknessMm: 150 }, topSurface: { to: "roof", elementId: "roof-1" }, placement: { kind: "line", start: { x: 0, y: 1500 }, end: { x: 6000, y: 1500 } } } as Command);
+    const { after } = await run(m, (ctx) => {
+      building.setWallBase(ctx, ["w-roof", "p-2", "w-set"], { offset: units.mm(200), endOffset: units.mm(800) });
+    });
+    const roofTop = Math.round(L2_MM);
+    const roofWall = wall(after, "w-roof");
+    expect([0, 3000, 6000].map((s) => sampleWallProfileMm(roofWall, s, roofWall.height))).toEqual([
+      { baseMm: 200, topMm: roofTop },
+      { baseMm: 500, topMm: roofTop },
+      { baseMm: 800, topMm: roofTop },
+    ]);
+    const levelTop = Math.round(L2_MM - 10 * IN);
+    const levelWall = wall(after, "p-2");
+    expect([0, 3000, 6000].map((s) => sampleWallProfileMm(levelWall, s, levelWall.height))).toEqual([
+      { baseMm: 200, topMm: levelTop },
+      { baseMm: 500, topMm: levelTop },
+      { baseMm: 800, topMm: levelTop },
+    ]);
+    // Control: fixed-height wall slopes its top parallel with its base.
+    const freeWall = wall(after, "w-set");
+    expect(freeWall.bodyProfile).toBeUndefined();
+    expect([0, 3000, 6000].map((s) => sampleWallProfileMm(freeWall, s, freeWall.height))).toEqual([
+      { baseMm: 200, topMm: 2600 },
+      { baseMm: 500, topMm: 2900 },
+      { baseMm: 800, topMm: 3200 },
+    ]);
   });
 });

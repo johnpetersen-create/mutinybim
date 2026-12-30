@@ -4,7 +4,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { pdfjs } from 'react-pdf'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
-import { pdfMarkupOf, type PdfMarkup } from '@permitzip/bim-kernel'
+import { NativeSelect } from '@permitzip/bim-ui'
+import { contentDigestOf, pdfMarkupOf, type PdfMarkup } from '@permitzip/bim-kernel'
 import { PDF_DOCUMENT_OPTIONS, PDF_WORKER_SRC } from '@permitzip/bim-editor/assets/pdf-worker'
 import { Button } from '../../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../ui/dialog'
@@ -19,6 +20,41 @@ import { selectionLabel } from './question-rows'
 
 type Drawing = { id: string; name: string; audience?: 'all' | 'editors' }
 type Source = Drawing & { pin?: string; page: number }
+
+type FileReviewProps = Omit<CutsheetProps, 'ids'> & { fileId: string; branchName: string; close: () => void }
+
+/** The address names one upload. Never use its id to disclose a note, file name or page before checking access and bytes. */
+export function PdfFileReview({ fileId, branchName, close, ...props }: FileReviewProps) {
+  const { files, projectId, store } = props
+  const [source, setSource] = useState<Source | null>()
+  const [questions] = useState(() => selectElementsOfKinds(new Set(['question'])))
+  const rows = useModelSelector(store, questions, shallowArrayEqual)
+  const linked = useMemo(() => rows.flatMap(row => {
+    const mark = pdfMarkupOf(row)
+    return mark?.evidence.assetRef === fileId ? [mark] : []
+  }), [rows, fileId])
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    async function lookup() {
+      const file = await files.lookupPdf?.(projectId, fileId, signal)
+      if (!signal.aborted) setSource(file ? { ...file, id: fileId, page: 1 } : null)
+    }
+    void lookup().catch(() => { if (!signal.aborted) setSource(null) })
+    return () => controller.abort()
+  }, [files, projectId, fileId])
+  return <Dialog open onOpenChange={open => { if (!open) close() }}>
+    <DialogContent className="max-h-[94dvh] max-w-[96vw] overflow-auto" onKeyDown={event => event.stopPropagation()}>
+      <DialogHeader>
+        <DialogTitle>PDF review</DialogTitle>
+        <DialogDescription>{branchName} · Files are shared across branches. Markups are review questions on this branch.{!props.canEdit && ' View only.'}</DialogDescription>
+      </DialogHeader>
+      {source === undefined ? <p role="status">Opening PDF…</p> : !source || source.id !== fileId
+        ? <p role="alert">This PDF is unavailable. Check your access in Files.</p>
+        : <CutsheetDocument key={fileId} source={source} linked={linked} ids={[]} {...props} />}
+    </DialogContent>
+  </Dialog>
+}
 
 export function PdfCutsheets({ close, ...props }: CutsheetProps & { close: () => void }) {
   const { files, projectId, canEdit, ids, store } = props
@@ -133,7 +169,9 @@ export function PdfCutsheets({ close, ...props }: CutsheetProps & { close: () =>
 
 function CutsheetDocument({ source, linked, ...props }: CutsheetProps & { source: Source; linked: PdfMarkup[] }) {
   const { files, projectId } = props
-  const [doc, setDoc] = useState<{ pdf: PDFDocumentProxy; digest: string }>()
+  const [doc, setDoc] = useState<{ pdf: PDFDocumentProxy; digest: string; pins: Set<string> }>()
+  // A script may have pinned this PDF before the current default algorithm. Check once per algorithm, never per mark.
+  const fromFiles = !props.ids.length
   const [error, setError] = useState('')
   const [page, setPage] = useState(source.page)
   useEffect(() => {
@@ -145,11 +183,15 @@ function CutsheetDocument({ source, linked, ...props }: CutsheetProps & { source
       signal.throwIfAborted()
       const { data, digest } = await checkCutsheet(file, source.pin)
       signal.throwIfAborted()
+      const pins = new Set([digest])
+      if (fromFiles) pins.add(await contentDigestOf(data, 'sha256'))
+      if (fromFiles) pins.add(await contentDigestOf(data, 'sha384'))
+      signal.throwIfAborted()
       pdfjs.GlobalWorkerOptions.workerSrc = PDF_WORKER_SRC
       task = pdfjs.getDocument({ ...PDF_DOCUMENT_OPTIONS, data })
       const pdf = await task.promise
       if (source.page > pdf.numPages) throw new Error('This PDF does not contain the linked page.')
-      if (!signal.aborted) setDoc({ pdf, digest })
+      if (!signal.aborted) setDoc({ pdf, digest, pins })
     }
     void open().catch(e => {
       if (!signal.aborted) setError(e instanceof Error ? e.message : 'Could not open this PDF.')
@@ -158,14 +200,23 @@ function CutsheetDocument({ source, linked, ...props }: CutsheetProps & { source
       controller.abort()
       void task?.destroy()
     }
-  }, [projectId, files, source])
+  }, [projectId, files, source, fromFiles])
   if (error) return <p role="alert" className="text-sm text-destructive">{error}</p>
   if (!doc) return <p role="status">Checking PDF…</p>
   const pages = doc.pdf.numPages
-  const marks = linked.filter(({ evidence }) => evidence.assetRef === source.id && evidence.digest === doc.digest && evidence.locator.page === page)
+  const matching = linked.filter(({ evidence }) => evidence.assetRef === source.id && doc.pins.has(evidence.digest) && evidence.locator.page <= pages)
+  const marks = matching.filter(({ evidence }) => evidence.locator.page === page)
+  const markedPages = [...new Set(matching.map(mark => mark.evidence.locator.page))].sort((a, b) => a - b)
   return <section className="min-w-0">
     <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
       <h3 className="mr-auto min-w-0 truncate font-medium">{source.name}</h3>
+      {fromFiles && markedPages.length > 0 && <label className="flex items-center gap-2 whitespace-nowrap">
+        Marked pages
+        <NativeSelect value={markedPages.includes(page) ? String(page) : ''} onChange={event => setPage(Number(event.target.value))}>
+          <option value="" disabled>Go to…</option>
+          {markedPages.map(n => <option key={n} value={n}>Page {n}</option>)}
+        </NativeSelect>
+      </label>}
       <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>
       <span>Page {page} of {pages}</span>
       <Button variant="outline" size="sm" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</Button>

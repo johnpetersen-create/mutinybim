@@ -270,3 +270,45 @@ describe("a wall cut back from the side", () => {
     expect([walls, linked]).toEqual([[], [blocked]]);
   });
 });
+
+describe("a wall whose top slopes across its thickness, cut back as well", () => {
+  // 300 mm in 1,000 across: 2,800 high at its right face, 2,740 at its left.
+  const SLOPE: Cut = { at: [0, -T / 2, H], n: [0, 0.3 / Math.hypot(0.3, 1), 1 / Math.hypot(0.3, 1)] };
+  const LOW = H - 0.3 * T;
+  /** Taken off its foot up to `top`, under its left face. */
+  const foot = (from: number, to: number, top: number): Cut => ({ at: [0, 0, top], n: [0, 0, -1], boundZ: [0, 0, 1], ring: [[43, -from], [110, -from], [110, -to], [43, -to]] });
+  const FOOT_WHY = "its foot is cut under part of its thickness, and that isn't a recess a wall here can hold: its wall's top or foot isn't level";
+
+  it("comes in with that top when nothing else is cut", () => {
+    const { linked, wall } = imported(file([SLOPE]));
+    expect([linked, wall?.height, wall?.cuts]).toEqual([[], H, undefined]);
+    expect(wall?.bodyProfile?.map((s) => [Math.round(s.leftTopMm ?? NaN), Math.round(s.rightTopMm ?? NaN)])).toEqual([[LOW, H], [LOW, H]]);
+  });
+
+  it.each<[string, Cut, string]>([
+    ["a cut from the side over part of a face", left(57, box(1500, 4200, 0, 1500)), NOT_READ],
+    ["one up to the top of the lower face", left(57, box(1500, 4200, 0, LOW)), NOT_READ],
+    ["one over the whole of the lower face and no higher", left(57, box(0, L, 0, LOW)), NOT_READ],
+    ["one in the taller face", right(57, FULL), NOT_READ],
+    ["a cut in its foot", foot(1500, 4200, 400), FOOT_WHY],
+    ["one up to the top of the lower face, from the foot", foot(1500, 4200, LOW), FOOT_WHY],
+    ["one over the whole face, from the foot", foot(-10, L + 10, H + 10), FOOT_WHY],
+  ])("stays linked with %s, in either order", (_what, cut, why) => {
+    for (const cuts of [[SLOPE, cut], [cut, SLOPE]]) {
+      const { walls, linked } = imported(file(cuts));
+      expect([walls, linked]).toEqual([[], [why]]);
+    }
+  });
+
+  it("comes in thinner, with the top the file has, when a whole face is cut back from the side", () => {
+    for (const cuts of [[SLOPE, left(57, box(0, L, 0, H))], [left(57, box(0, L, 0, H)), SLOPE]]) {
+      const { linked, wall, model } = imported(file(cuts));
+      // A wall's top is kept to the whole millimetre.
+      const low = Math.round(H - 0.3 * 143);
+      expect([linked, wall?.height, wall?.cuts]).toEqual([[], H, undefined]);
+      expect(wall?.thickness).toBeCloseTo(143, 6);
+      expect(wall?.bodyProfile?.map((s) => [s.leftTopMm, s.rightTopMm])).toEqual([[low, H], [low, H]]);
+      expect(volume(model, wall) / 1e6).toBeCloseTo((L * 143 * ((H + low) / 2)) / 1e6, 0);
+    }
+  });
+});

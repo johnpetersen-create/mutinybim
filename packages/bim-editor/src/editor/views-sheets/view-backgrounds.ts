@@ -64,10 +64,19 @@ type ViewBackgroundsPort = EditorDataHost['viewBackgrounds']
 /** A host with no linked-model cuts draws no linked models under any view (it serves no linked models to cut). */
 const NO_BACKGROUND: Answer = { references: [], drawn: [], notes: [] }
 
-async function fetchBackgrounds(port: ViewBackgroundsPort, projectId: string, req: ViewBackgroundCut): Promise<Answer> {
+async function fetchBackgrounds(port: ViewBackgroundsPort, projectId: string, req: ViewBackgroundCut, canRetry: () => boolean): Promise<Answer> {
   if (!port) return NO_BACKGROUND
-  const res = await port.cut({ projectId, request: req })
-  const body: unknown = await res.json()
+  const input = { projectId, request: req }
+  let res = await port.cut(input)
+  let body: unknown = await res.json()
+  // Share one delayed retry across the canvas and print. Other 409s need user action.
+  if (res.status === 409 && typeof body === 'object' && body !== null && 'code' in body && body.code === 'plan_busy') {
+    await new Promise(resolve => setTimeout(resolve, 2_000))
+    if (canRetry()) {
+      res = await port.cut(input)
+      body = await res.json()
+    }
+  }
   if (!res.ok) {
     const message = typeof body === 'object' && body !== null && 'error' in body ? String(body.error) : `HTTP ${res.status}`
     throw new Error(message)
@@ -145,7 +154,7 @@ export function backgroundForFrom(
   // neither repopulate the cache nor delete a replacement for the same cut.
   const entry: CachedCut = {
     keepKey: `${projectId}|${key}`,
-    pending: fetchBackgrounds(port, projectId, req).then(
+    pending: fetchBackgrounds(port, projectId, req, () => cache.get(k) === entry).then(
       (answer) => {
         if (cache.get(k) !== entry) return answer
         // A partial HTTP 200 can still explain a failed cut on the canvas.

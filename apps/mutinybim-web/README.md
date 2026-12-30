@@ -874,6 +874,59 @@ copies and persists through **Update file** on the same link. Check alignment
 again if the replacement has a different origin. To revert, preview the old
 values against the current link revision and request approval again.
 
+#### Organize source documents
+
+On an upload-enabled host, open **My models → Files** on Main. **All files**
+shows the location of each original. **Unfiled** includes older uploads.
+Create a folder such as Architecture, then open it to make subfolders, choose
+several files, or drop PDFs from your computer. Select a folder to rename,
+move or delete it. Delete works only on empty folders. Drag a file or folder
+onto a destination or use **Move** and choose the full path. The limit is
+200 folders per model and eight levels including the top folder.
+
+The owner and editors organize uploads. Each top-level folder is visible
+to all model readers or only to the owner and editors. Subfolders and files
+must match. To widen access to one file, use the separate sharing control and
+confirm. Changing access returns the file to **Unfiled**. Viewers can browse
+and download shared files. Folder access does not hide text or geometry that
+someone has copied into the model.
+
+Folder names and parent IDs live in the database. Renaming or moving an item
+keeps the same upload ID, object key, backend, quota charge and content, even
+after a storage provider change. The original upload finishes before filing.
+If filing fails, check **All files** before retrying. Apply the migration
+`20261231000000_upload_folders.sql` to enable folders. Older databases still
+show the flat list.
+
+To organize uploaded files, call `bim_script_reference({topic:"upload-folders"})`.
+The hosted script lists the same uploads and folders as **Files**. Run it
+on Main, since the result applies to all branches.
+
+```js
+const target = {
+  model_id, branch: "main", script: { key: "host.upload-folders", version: "1" },
+};
+await bim_check_output(target);
+const list = await bim_run_script(target);
+const preview = await bim_run_script({
+  ...target,
+  values: { action: "create", name: "Drawings", parentId: "root", audience: "all" },
+});
+// Show preview.summary and preview.reasons before requesting approval.
+const saved = await bim_apply_output(preview.apply_with.args);
+const contents = await bim_run_script({ ...target, values: { folderId: saved.id } });
+```
+
+Omit `folderId` to list all visible items, set it to `"root"` for the top
+level, or supply a folder ID to list direct children. If `nextPage` is a
+number, repeat with that number in `values.page` and the same filter. Each
+page returns up to 100 folders and 100 files. Only editors can make changes.
+For `rename` and `remove`, supply the folder `id` and current `expectedName`.
+For `move` (folder) or `file` (upload), supply `id`, `expectedParentId` and
+destination `parentId`. Use `"root"` where the listing reports a null parent.
+Moves preserve the audience, which must match the destination folder.
+Only empty folders can be removed. Each change requires approval.
+
 To link an IFC file that is already on the model's **Files** page without
 re-uploading it, use the built-in `host.ifc-link` script on Main. Get examples
 with `bim_script_reference({topic:"ifc-link"})`:
@@ -994,6 +1047,7 @@ applied, from the repository root:
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 -f apps/mutinybim-web/db/tests/hosted-uploads.sql
+psql -X -v ON_ERROR_STOP=1 -f apps/mutinybim-web/db/tests/upload-folders.sql
 psql -X -v ON_ERROR_STOP=1 -f apps/mutinybim-web/db/tests/model-mesh-files.sql
 ```
 

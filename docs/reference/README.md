@@ -46,7 +46,7 @@ Generated from the code on every change, for people and for agents. For guides a
   - [effects](script-kit/effects.md): What the model's own links turn on and off: which parts follow a breaker, a switch or a thermostat, and what changes when one is thrown.
   - [ifc](script-kit/ifc.md): Data an imported IFC object kept when it became a native element: every property set and quantity set its file gave, with lists, ranges, enumerations and tables as the file wrote them, and whether its quantities still describe the element.
   - [branches](script-kit/branches.md): Hosted model branches: inspect the active branch and branch list, create an isolated branch, switch target branches, propose merges back to Main, and close finished branches (read-only, history kept).
-  - [pullRequests](script-kit/pull-requests.md): Read hosted model reviews and preview comments, replies, findings or requests for human review. A person confirms each assistant post. Only people can approve or merge.
+  - [pullRequests](script-kit/pull-requests.md): Read hosted model reviews and preview comments, replies, findings or requests for human review. On the review’s own development branch, check lands_without_approval for unattended posts with or without pictures. Main and requests for review always ask.
   - [defineScript](script-kit/define-script.md): The one top-level function: a script's kind, what it reads, its parameters and its `run`.
 - [Edit commands](commands.md): every command `ctx.edit` takes
 - [Calcs](calcs.md): every calculation `ctx.calc` runs
