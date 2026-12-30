@@ -8667,6 +8667,7 @@ function buildShowcase(modelId: string): ModelState {
         body: { family: "Liberation Sans", weight: 400, file: "/mutinybim/fonts/LiberationSans-Regular.ttf", capHeight: 0.716 },
       },
       lines: { borderMm: 0.7, dividerMm: 0.35, ruleMm: 0.18, accentRuleMm: 0.55 },
+      projectFields: [{ key: "drawing_package", label: "Drawing package" }],
       slots: [
         {
           kind: "graphic",
@@ -8699,6 +8700,12 @@ function buildShowcase(modelId: string): ModelState {
             { template: "STATUS: {issue_purpose}", x: 6, y: 44.5, capMm: 2.1, font: "display", color: "#1C1E1B", maxWidthMm: 64 },
             { field: "date", text: "DRAFT ISSUE", x: 6, y: 53, capMm: 2.0, font: "body", color: "#5B6157", maxWidthMm: 64 },
           ],
+        },
+        { kind: "graphic", heightMm: 12,
+          variants: [{ discipline: "general", texts: [
+            { text: "GENERAL", x: 4, y: 7, capMm: 2, font: "displayBold" },
+            { field: "drawing_package", text: "INDEX", x: 72, y: 7, anchor: "end", capMm: 2, maxWidthMm: 40 },
+          ] }],
         },
         { kind: "revisions" },
         { kind: "sheet_data", heightMm: 30 },

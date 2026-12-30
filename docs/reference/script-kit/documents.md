@@ -46,6 +46,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.pictureInfo`](#documentspictureinfo): A `data:` URI picture's format and pixel size (`{ mime, widthPx, heightPx, bytes }`), or a refusal in words saying why a sheet can't print it (SVG, not PNG/JPEG, damaged, a link, over 200,000 characters).
 - [`documents.titleBlockFonts`](#documentstitleblockfonts): The font faces this MutinyBIM serves for title blocks, each `{ family, weight, file, capHeight }` ready for a title block definition's `fonts` (`display`, `displayBold`, `body`): Liberation Sans 400 and 700 (the default), Jost 500 and 700, Questrial 400 (all SIL Open Font License).
 - [`documents.alignmentGuides`](#documentsalignmentguides): Get visible title block alignment guides for snapping on a sheet in paper mm.
+- [`documents.setProjectParameters`](#documentssetprojectparameters): Set project information once for every sheet.
 - [`documents.titleBlocksInUse`](#documentstitleblocksinuse): The title blocks this model's sheets print with, most used first, each with the `sheetNumbers` that carry it.
 - [`documents.sheet`](#documentssheet): Creates a sheet (number, name, `titleBlock` or `titleBlockRow`, title block `fields`, optional `discipline`, `group`, `numberingScope`, `sortOrder`); returns its unique id.
 - [`documents.setSheet`](#documentssetsheet): Renumbering requires reads.all and updates explicit citations like `Sheet A-1` or `See A-1 note 4` in editable part instance text.
@@ -236,7 +237,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.audienceWithheld`](#documentsaudiencewithheld): Before sharing, issuing or exporting, counts the private notes a reader would not see: every legacy `privateNote` and every other firm's `privateNotes`, across all record kinds.
 - [`documents.impactedSheets`](#documentsimpactedsheets): Lists every drawing sheet impacted by the script's staged edits (or a specific list of element ids), with paper-space highlight boxes (mm) for affected viewports, schedules, and sheet notes.
 - [`documents.codeReferences`](#documentscodereferences): List project Code References / Studies from both local `rule` records and any bound external `kernel.requirements_source` code library snapshots, optionally filtered by discipline or element id.
-- [`documents.scheduleFields`](#documentsschedulefields): Lists registered schedule classes (`mep.system`, `mep.pipe`, `mep.riser`, `mep.load_point`) with populated `fields` (incl. `stack.level_range`, `stack.wsfu`, `stack.dfu`) and `relationships`.
+- [`documents.scheduleFields`](#documentsschedulefields): Lists registered schedule classes (`mep.system`, `mep.pipe`, `mep.riser`, `mep.pipe_accessory`, `mep.load_point`) with populated `fields` (incl. `stack.level_range`, `stack.wsfu`, `stack.dfu`, `stack.vented_dfu`) and `relationships` (incl. `vents_stacks` / `vented_by` from vent stacks, 904.5 vent headers and VTRs to the drainage stacks they serve).
 - [`documents.autoTag`](#documentsautotag): Tag every untagged element of `categories` (`duct`, `pipe`, `air_terminal`, `equipment`, `fixture`, `part`, `room`, `space`, `opening`, and members tagged by mark: `beam`, `column`, `wall`, `slab`, `footing`) in a view as movable `DrawingItem` tags placed clear of linework, section cuts and other tags, and on a plan clear of the words the plan prints on its own (an equipment mark, a panel's NEC 110.26 working space name, a member's or a run's size, a room name, a grid bubble): a tag that would sit on them moves to the next clear spot, and with a leader (`leaders` "always" or "when_away") further off on its leader; one with nowhere clear to go stays and lists the words in `crossing`.
 - [`documents.autoDimension`](#documentsautodimension): Dimensions runs, walls or grid lines in a plan or section as one edit: each (one dimension along every element) or chain (one string across them).
 - [`documents.packSheet`](#documentspacksheet): Arranges a sheet's viewports in its drawing area (the editor's Arrange): packed or a grid, optionally shrinking views to a standard architect's scale that fits (1/8", then 3/32", then 1/16" = 1'-0"; minScale 384 also allows 1/32"), as one edit.
@@ -3099,6 +3100,48 @@ export default defineScript({
     ctx.report("Clear columns (mm)", grid.clearColumns);
     ctx.note({ publicNote: "Demonstrate the sheet layout on a synthetic example." });
     ctx.label("Place a note across two columns");
+  },
+});
+```
+
+</details>
+
+## documents.setProjectParameters
+
+Set project information once for every sheet. Read sheet and organization. Use standard keys or the active title block's projectFields (key, label, optional choices or site source). A nonblank sheet field wins. Pass null to clear a project value. Graphic slot variants replace lines and texts by sheet discipline, with numberPrefix only on unassigned sheets. Variant dimensions are numeric paper mm.
+
+```ts
+setProjectParameters(ctx: ScriptContext, values: Record<string, string | null>): void
+```
+
+Topics: project parameters, project information, building data, design conditions, shared title block fields, discipline variants, set project facts, project fields
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet", "organization"] },
+  parameters: {},
+  run(ctx) {
+    const titleBlockRow = documents.titleBlockDefinition({
+      projectFields: [{ key: "building_use", label: "Building use" }],
+      slots: [
+        { kind: "graphic", heightMm: 18, texts: [{ field: "building_use", text: "TBD", x: 4, y: 9, capMm: 3 }] },
+        { kind: "graphic", heightMm: 18, variants: [
+          { discipline: "architecture", texts: [{ text: "ARCHITECTURAL", x: 4, y: 9, capMm: 3 }] },
+          { discipline: "structure", texts: [{ text: "STRUCTURAL", x: 4, y: 9, capMm: 3 }] },
+        ] },
+        { kind: "revisions" }, { kind: "sheet_id", heightMm: 35, titleCapMm: 3, numberCapMm: 9 },
+      ],
+    });
+    documents.sheet(ctx, { number: "A-DEMO", name: "Floor plan", discipline: "architecture", titleBlockRow });
+    documents.sheet(ctx, { number: "S-DEMO", name: "Framing", discipline: "structure", titleBlockRow });
+    documents.setProjectParameters(ctx, { building_use: "OFFICE" });
+    ctx.note({ publicNote: "Show shared project information on two sheets." });
+    ctx.label("Add two sheets with shared building use");
   },
 });
 ```
@@ -10221,7 +10264,7 @@ export default defineScript({
 
 ## documents.scheduleFields
 
-Lists registered schedule classes (`mep.system`, `mep.pipe`, `mep.riser`, `mep.load_point`) with populated `fields` (incl. `stack.level_range`, `stack.wsfu`, `stack.dfu`) and `relationships`. Field totals include quantity defaults unless overridden by the field. Also lists values stored on the elements this script reads under names of their own (`demo.source`).
+Lists registered schedule classes (`mep.system`, `mep.pipe`, `mep.riser`, `mep.pipe_accessory`, `mep.load_point`) with populated `fields` (incl. `stack.level_range`, `stack.wsfu`, `stack.dfu`, `stack.vented_dfu`) and `relationships` (incl. `vents_stacks` / `vented_by` from vent stacks, 904.5 vent headers and VTRs to the drainage stacks they serve). Field totals include quantity defaults unless overridden by the field. Also lists values stored on the elements this script reads under names of their own (`demo.source`).
 
 ```ts
 scheduleFields(ctx: ScriptContext, classes?: string | readonly string[]): readonly ScheduleClassFields[]

@@ -10,7 +10,7 @@ export * from "./plan";
 export * from "./apply";
 export { importSourceOf } from "./source-of";
 export { disciplineDraws, drawnDisciplinesOf, importedDisciplinesOf } from "./imported-disciplines";
-export { linkedObjectDisciplines, shownDisciplinesOf } from "./shown-disciplines";
+export { linkedDisciplinesAndSystems, linkedObjectDisciplines, shownDisciplinesOf } from "./shown-disciplines";
 export { statedSystemDisciplines, systemsOfLinked } from "./system-disciplines";
 export { IMPORT_CLASSIFICATION_LEFT_OUT_NAMED, importedClassificationSystem, type ImportedClassification } from "./classification-codes";
 export * from "./replaced-links";

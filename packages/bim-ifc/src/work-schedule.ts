@@ -68,6 +68,8 @@ export interface WorkScheduleSink {
   /** Runs one stage's writer all or nothing; false when it threw and the stage was left out (and named). */
   readonly guarded: (el: ConstructionStageElement, write: (el: ConstructionStageElement) => void) => boolean;
   readonly tally: (entity: string) => void;
+  /** Optional notification for each written stage task (used to link safety zones following that stage). */
+  readonly onTask?: (stageId: string, task: { readonly ref: StepRef; readonly guid: string }) => void;
 }
 
 const DAY_MS = 86_400_000;
@@ -85,6 +87,23 @@ export function isoDays(days: number): string {
 /** The start of a calendar day as an IfcDateTime. */
 function dayTime(date: string): string {
   return `${date}T00:00:00`;
+}
+
+/** A date-only safety window includes its final day. Express the finish as
+ * the following midnight so that a single-day task lasts a full day. Keep
+ * timestamp bounds at the exact instant used by the kernel's move check. */
+export function ifcTaskWindow(window: { readonly from?: string; readonly to?: string; readonly startMs: number; readonly endMs: number }) {
+  const { from, to, startMs, endMs } = window;
+  const startsOnDay = from !== undefined && isPlannedDate(from);
+  const endsOnDay = to !== undefined && isPlannedDate(to);
+  const finishMs = endsOnDay ? endMs + 1 : endMs;
+  const instant = (ms: number) => Number.isFinite(ms) ? new Date(ms).toISOString().replace(".000Z", "Z") : null;
+  const start = instant(startMs);
+  const finish = instant(finishMs);
+  const duration = !start || !finish ? null : startsOnDay && endsOnDay
+    ? isoDays((finishMs - startMs) / DAY_MS)
+    : `PT${(finishMs - startMs) / 1000}S`;
+  return { start, finish, duration };
 }
 
 /** The export's time stamp as an IfcDateTime (seconds, the zone kept when it says one). */
@@ -139,6 +158,7 @@ export function writeWorkSchedule(elements: Readonly<Record<string, BimElement>>
     const ref = g.add("IFCTASK", [str(guid), $, str255(name), $, $, str255(stage.id), $, $, $, bool(milestone), $, time, en("CONSTRUCTION")]);
     sink.tally("IfcTask");
     tasks.set(stage.id, { ref, guid });
+    sink.onTask?.(stage.id, { ref, guid });
     if (milestone) milestones++;
     if ("start" in window) {
       if (first === null || window.start < first) first = window.start;

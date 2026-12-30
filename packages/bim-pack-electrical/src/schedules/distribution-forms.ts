@@ -12,7 +12,7 @@ import { electricalEngineForNode, electricalNodeDisplayReport } from "../fields/
 import { CONNECTION_TYPES_TEMPLATE, EQUIPMENT_CONNECTIONS_TEMPLATE, FEEDER_TEMPLATE, LIGHTING_CONTROLS_TEMPLATE, PANEL_TEMPLATE, SWITCHBOARD_TEMPLATE } from "./distribution-templates";
 import { PHOTOMETRIC_FORM_ROWS } from "../photometrics/schedules";
 import { isLightingController } from "../controls/switch-groups";
-import { preferZoneProtocol, readControlEmergencyMode, readControlProtocol, readSwitchLeg } from "../controls/values";
+import { preferZoneProtocol, readControlEmergencyMode, readControlProtocol, switchedLegOf } from "../controls/values";
 
 const { COLLATOR, cell, empty, headerOf, listForm, options, partOf, titleOf, typeOf } = formScheduleSupport;
 
@@ -351,7 +351,7 @@ function evaluateLightingControls(model: Pick<ModelState, "elements">, def: Form
     if (!t) continue;
     const cat = t.definition.category;
     if (cat !== "lighting_fixture" && cat !== "electrical_device") continue;
-    const leg = readSwitchLeg(el);
+    const leg = switchedLegOf(el, t);
     if (leg) {
       const bucket = byLeg.get(leg) ?? { controllers: [], loads: [] };
       if (isLightingController(el, t)) bucket.controllers.push(el);

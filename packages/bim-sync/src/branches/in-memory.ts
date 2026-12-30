@@ -189,7 +189,8 @@ export class InMemoryBranchHost {
     };
     const service = new BranchService({
       modelId, registry, history: storeHistory(store), historyOfBranch, head: () => sequencer.head(), mergeInto: InMemoryBranchHost.mergeIntoVia(served),
-      ...(lineageOptions.reopenReview ? { reopenReview: lineageOptions.reopenReview } : {}),
+      // A separate review book must retire stale approvals or refuse to reopen.
+      ...(mergeSource || lineageOptions.reopenReview ? { reopenReview: lineageOptions.reopenReview ?? null } : {}),
     });
     const lineages = InMemoryBranchHost.lineageService(modelId, ROOT_LINEAGE_ID, registry, served, lineageOptions);
     const hub = new SyncHub(sequencer, { ...hubOptions, branches: service, lineages });

@@ -24,7 +24,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { distributionOf } from "../connections/systems";
 import { isLightingController } from "../controls/switch-groups";
-import { preferZoneProtocol, readControlEmergencyMode, readControlProtocol, readSwitchLeg } from "../controls/values";
+import { preferZoneProtocol, readControlEmergencyMode, readControlProtocol, switchedLegOf } from "../controls/values";
 
 /**
  * Live Lighting Controls Diagram (`kind: "electrical.controls_diagram"`):
@@ -71,10 +71,6 @@ function partMark(part: PartInstance): string {
   return typeof v === "string" && v.trim() ? v.trim() : part.id;
 }
 
-function normalizedLeg(part: PartInstance): string {
-  return readSwitchLeg(part);
-}
-
 function emergencyModeOf(part: PartInstance, type: PartTypeElement | null): "none" | "unswitched" | "switched" {
   return readControlEmergencyMode(part, type);
 }
@@ -115,7 +111,7 @@ function collectControlZones(elements: Elements, hints: DiagramHints): {
     if (!type) continue;
     const cat = type.definition.category;
     if (cat !== "lighting_fixture" && cat !== "electrical_device") continue;
-    const leg = normalizedLeg(el);
+    const leg = switchedLegOf(el, type);
     if (leg) {
       reads.add(el.id);
       reads.add(el.typeId);

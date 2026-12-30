@@ -13,7 +13,7 @@ import { cliGrant } from "./cli-grant";
 import { requestedPlanReview, returnedPlanReview } from "./approval-feedback";
 import { ApprovalPlanView, type ApprovalPlanMode } from "./approval-plan-view";
 import { approvalPlanEvidence, outdatedWords, type ApprovalStanding } from "./approval-plan";
-import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, Field, FieldHint, Input, Label, NativeSelect, Separator, Textarea } from "@permitzip/bim-ui";
+import { Alert, AlertDescription, AlertTitle, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, Field, FieldHint, Input, Label, NativeSelect, Separator, Textarea } from "@permitzip/bim-ui";
 import type { OAuthProviderConfig, QuoteConfig, WebConfig } from "./config";
 import { approvalPicture, approvalTitle, hasPullPicture, type PendingApproval } from "./assistant-approvals";
 import { savedByNewer } from "./approval-work";
@@ -24,7 +24,8 @@ import type { LinkedProvider } from "./linked-hosts";
 import { isLinkedAlias } from "./linked-alias";
 import type { PrivateCopySharing } from "./models";
 import type { ModelSummary } from "./model-summary";
-import type { SavedVersion } from "@permitzip/bim-kernel";
+import type { PortableAssetIssue, PortablePackageSource, SavedVersion } from "@permitzip/bim-kernel";
+import type { PortableExportTargets } from "./portable-package";
 import { fileGroups, fileKindHint, fileKindLabel, formatBytes, laterIssues, type ModelFile, type ModelFileDetail } from "./model-files";
 import { IssuedSheetSharesSection, type FilesIssuedSheetSharesProps } from "./issued-sheet-share-views";
 import { showcaseEmbed, type Release } from "./showcases";
@@ -616,6 +617,202 @@ export function forkPage(config: WebConfig, user: UserRow, model: ModelRow, revi
       </CardContent>
     </Card>,
     { title: "Fork model", user: frameUser(user), quote: config.quote, flash: null, narrow: true },
+  );
+}
+
+export function exportModelPage(
+  config: WebConfig,
+  user: UserRow,
+  model: ModelRow,
+  targets: PortableExportTargets,
+  flash: Flash = null,
+): string {
+  return page(
+    <Card>
+      <CardHeader>
+        <CardTitle>Export native package for “{model.name}”</CardTitle>
+        <CardDescription>
+          Download a versioned portable MutinyBIM package (.mutinybim.json) for a selected saved Main or branch revision.
+          Source accounts, credentials, sharing grants, internal notes, and revision history are excluded. The original model is not changed.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form method="post" action={`/models/${model.id}/export`} className="flex flex-col gap-4" data-testid="export-package-form">
+          <Field>
+            <Label htmlFor="export-target">Saved Main or branch</Label>
+            <NativeSelect id="export-target" name="target" defaultValue="main">
+              <option value="main">Main — saved Rev {targets.mainRevision}</option>
+              {targets.branches.map((branch) => (
+                <option key={branch.branchId} value={`branch:${branch.branchId}`}>
+                  Branch: {branch.name} ({branch.state}) — saved Rev {branch.headRevision}
+                </option>
+              ))}
+              {targets.savedVersions.map((version) => (
+                <option key={`${version.versionId}:${version.revision}`} value={`version:${version.revision}`}>
+                  Saved version: {version.name} — Main Rev {version.revision}
+                </option>
+              ))}
+            </NativeSelect>
+            <FieldHint>
+              Choose Main, any saved branch, or a named saved version. Portable packages preserve native rooms, walls, openings, parts, views, sheets, and embedded mesh assets.
+            </FieldHint>
+          </Field>
+          <Field>
+            <Label htmlFor="export-revision">Specific saved revision (optional)</Label>
+            <Input
+              id="export-revision"
+              name="revision"
+              type="number"
+              min="0"
+              step="1"
+              inputMode="numeric"
+              placeholder="Leave blank for the selected target's saved head"
+            />
+            <FieldHint>
+              Leave blank to export the selected target&apos;s current saved head, or enter an earlier saved revision number on that line.
+            </FieldHint>
+          </Field>
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" data-testid="export-package-submit">Download native package</Button>
+            <Button asChild variant="outline"><a href="/models">Cancel</a></Button>
+          </div>
+        </form>
+      </CardContent>
+    </Card>,
+    { title: "Export native package", user: frameUser(user), quote: config.quote, current: "models", flash, narrow: true },
+  );
+}
+
+export function importModelPage(
+  config: WebConfig,
+  user: UserRow,
+  options: {
+    readonly atLimit: boolean;
+    readonly modelLimit: number;
+    readonly flash?: Flash;
+    readonly defaultName?: string;
+  },
+): string {
+  return page(
+    <Card>
+      <CardHeader>
+        <CardTitle>Import native model package</CardTitle>
+        <CardDescription>
+          Restore a versioned MutinyBIM package (.mutinybim.json) as a new, private, editable model owned only by your account.
+          Source accounts, credentials, sharing grants, and internal notes are never carried over.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {options.atLimit ? (
+          <Alert role="status" data-testid="import-slots-full">
+            <AlertTitle>Model slots full</AlertTitle>
+            <AlertDescription>
+              {options.modelLimit === 1
+                ? "Your model slot is in use."
+                : `All ${options.modelLimit} of your model slots are in use.`}{" "}
+              Delete a model or template under My models to free a slot before importing.
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <form
+            method="post"
+            action="/models/import"
+            encType="multipart/form-data"
+            className="flex flex-col gap-4"
+            data-testid="import-package-form"
+          >
+            <input type="hidden" name="creation_key" value={randomUUID()} />
+            <Field>
+              <Label htmlFor="import-package-file">Portable native package (.mutinybim.json)</Label>
+              <Input
+                id="import-package-file"
+                name="package"
+                type="file"
+                accept=".json,.mutinybim.json,application/json"
+                required
+              />
+              <FieldHint>
+                Select a package downloaded from another MutinyBIM instance. Its SHA-384/SHA-512 digest is verified before anything is created.
+              </FieldHint>
+            </Field>
+            <Field>
+              <Label htmlFor="import-model-name">New model name (optional)</Label>
+              <Input
+                id="import-model-name"
+                name="name"
+                maxLength={120}
+                defaultValue={options.defaultName ?? ""}
+                placeholder="Leave blank to use the package label"
+              />
+              <FieldHint>
+                The imported model starts at revision 0 as a private model visible only to you until you share it.
+              </FieldHint>
+            </Field>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" data-testid="import-package-submit">Import as private model</Button>
+              <Button asChild variant="outline"><a href="/models">Cancel</a></Button>
+            </div>
+          </form>
+        )}
+      </CardContent>
+    </Card>,
+    { title: "Import native package", user: frameUser(user), quote: config.quote, current: "models", flash: options.flash ?? null, narrow: true },
+  );
+}
+
+export function importResultPage(
+  config: WebConfig,
+  user: UserRow,
+  result: {
+    readonly modelId: string;
+    readonly name: string;
+    readonly source: PortablePackageSource;
+    readonly restoredAssets: number;
+    readonly issues: readonly PortableAssetIssue[];
+  },
+): string {
+  const originLine = result.source.scope === "branch"
+    ? `branch “${result.source.branchName ?? "branch"}” (saved Rev ${result.source.revision})`
+    : `Main (saved Rev ${result.source.revision})`;
+  return page(
+    <Card data-testid="import-result-card">
+      <CardHeader>
+        <CardTitle>Imported “{result.name}”</CardTitle>
+        <CardDescription>
+          Created as a new, private, editable model from {originLine}. No source accounts, credentials, or sharing grants were carried over.
+          {result.restoredAssets > 0 ? ` Restored ${result.restoredAssets} embedded native ${result.restoredAssets === 1 ? "asset" : "assets"}.` : ""}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {result.issues.length > 0 && (
+          <Alert role="status" data-testid="import-asset-issues">
+            <AlertTitle>Unsupported or missing assets ({result.issues.length})</AlertTitle>
+            <AlertDescription>
+              <p className="mb-2">
+                The native model was restored and is editable, but the following assets could not be carried over automatically:
+              </p>
+              <ul className="list-disc space-y-1 pl-5 text-sm">
+                {result.issues.map((issue, i) => (
+                  <li key={`${issue.kind}-${issue.assetRef}-${i}`}>
+                    <Badge variant="outline" className="mr-1.5 font-normal">{issue.kind}</Badge>
+                    <span>{issue.reason}</span>
+                  </li>
+                ))}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <Button asChild>
+            <a href={`/m/${result.modelId}?view=plan`} data-testid="open-imported-model">Open in editor</a>
+          </Button>
+          <Button asChild variant="outline">
+            <a href="/models">Back to My models</a>
+          </Button>
+        </div>
+      </CardContent>
+    </Card>,
+    { title: "Import complete", user: frameUser(user), quote: config.quote, current: "models", flash: null, narrow: true },
   );
 }
 
@@ -1593,9 +1790,11 @@ export function assistantConsentPage(_config: WebConfig, user: UserRow, consent:
           It can read your {consent.models} model{consent.models === 1 ? "" : "s"}
           {consent.shared > 0 ? ` and the ${consent.shared} shared with you` : ""}.
         </li>
+        <li>It can see your companies, your roles and how you share models with them.</li>
         <li>It can propose changes. Every change asks you first, and models shared with you to view stay view-only.</li>
+        <li>Only with your approval can it create a model, change company access or publish a public showcase.</li>
         </>}
-        <li>It can’t share or delete models. Your password, settings and AI keys stay private.</li>
+        <li>{cli ? "It can’t share or delete models." : "It can’t delete models."} Your password, settings and AI keys stay private.</li>
         <li>Revoke access under <strong>Connect an assistant</strong>.</li>
       </ul>
       <CardDescription>{cli

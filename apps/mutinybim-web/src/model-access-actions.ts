@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: Apache-2.0
+import { parseBranchModelId } from "@permitzip/bim-kernel";
+import type { ModelAccessRequest } from "@permitzip/bim-script";
+import type { ShareRole, UserRow, WebStore } from "./db";
+import { isLinkedAlias } from "./linked-alias";
+import type { ModelCreator } from "./model-creation";
+import type { Organization } from "./organizations";
+import { canRepresent } from "./showcases";
+
+export class ModelAccessRefusal extends Error {
+  constructor(readonly status: number, readonly words: string) { super(words); }
+}
+
+interface Host {
+  db: WebStore;
+  creator: Pick<ModelCreator, "create">;
+  modelLimit: (owner: string) => number;
+  refresh: (model: string) => Promise<void>;
+  origin: string;
+}
+
+function audience(group: Organization | undefined, grant: ShareRole | "none") {
+  return {
+    company: group?.name ?? null,
+    role: group?.role ?? null,
+    grant,
+    canRepresent: !!group && canRepresent({ ...group, grant: grant === "none" ? null : grant }),
+  };
+}
+
+/** Use the same creation receipt and organization share transaction as My models.
+ * "new" denotes account scope. It never stands for an arbitrary existing model. */
+export function modelAccessActions({ db, creator, modelLimit, refresh, origin }: Host) {
+  return async (user: UserRow, modelId: string, request: ModelAccessRequest,
+    apply: boolean, recheck: () => Promise<void>): Promise<Record<string, unknown>> => {
+    const { action } = request;
+    const unavailable = new ModelAccessRefusal(403, "Choose a Main model you own.");
+    const membership = new ModelAccessRefusal(403, "Check your organization membership before granting access.");
+    const stale = new ModelAccessRefusal(409, "Organization access changed. Check status and preview again.");
+    if (!(await db.userById(user.id))?.email_confirmed_at) throw new ModelAccessRefusal(403, "Confirm your email first.");
+
+    async function owned(id: string) {
+      if (id === "new" || parseBranchModelId(id) || isLinkedAlias(id)) throw unavailable;
+      const access = await db.accessTo(user.id, id);
+      if (access?.access !== "owner" || access.model.id !== id || access.model.is_template) throw unavailable;
+      return access.model;
+    }
+
+    if (action === "status") {
+      const model = modelId === "new" ? null : await owned(modelId);
+      const { groups } = await db.organizations.read(user.id, model?.id);
+      await recheck();
+      return { action, modelId, name: model?.name ?? null, moreOrganizations: groups.length > 100,
+        organizations: groups.slice(0, 100).map(group => ({
+          id: group.id, name: group.name, role: group.role, grant: group.grant ?? "none", canRepresent: canRepresent(group),
+        })) };
+    }
+
+    if (action === "create") {
+      if (modelId !== "new") throw new ModelAccessRefusal(400, 'Use model_id "new" to create a model.');
+      const { name, requestId, start, organization, grant } = request;
+      if (!!organization !== !!grant) throw new ModelAccessRefusal(400, "Choose both an organization and a grant, or leave both out.");
+      const conflict = new ModelAccessRefusal(409, "This request already named a different model or audience. Use a new request ID.");
+      const abandoned = new ModelAccessRefusal(410, "The starter could not be saved. Use a new request ID.");
+      const prior = await db.creationByKey(user.id, requestId);
+      if (prior && (prior.name !== name || prior.starter !== start ||
+        prior.audience?.organization_id !== organization || prior.audience?.organization_role !== grant)) throw conflict;
+      if (prior?.state === "abandoned") throw abandoned;
+
+      const details = { action, requestId, start, organization: organization ?? null, previous: "none", requestedGrant: grant ?? "none" };
+      // An earlier creation must never restore a share removed after the save.
+      async function ready(id: string) {
+        const model = await owned(id);
+        const group = organization ? (await db.organizations.read(user.id, id)).groups.find(g => g.id === organization) : undefined;
+        await recheck();
+        return { ...details, modelId: id, name: model.name, ready: true, url: origin + "/m/" + id + "?view=plan",
+          ...audience(group, group?.grant ?? "none") };
+      }
+      if (prior?.state === "ready") return ready(prior.model_id);
+
+      const group = organization ? (await db.organizations.read(user.id)).groups.find(g => g.id === organization) : undefined;
+      if (organization && !group?.role) throw membership;
+      await recheck();
+      if (!apply) return { ...details, modelId, name, ready: false, ...audience(group, grant ?? "none") };
+      const result = await creator.create(user.id, requestId, name, start, modelLimit(user.id),
+        organization && grant ? { organization_id: organization, organization_role: grant } : undefined);
+      if (result === "quota") throw new ModelAccessRefusal(409, "Free a model slot before creating another model.");
+      if (result === "conflict") throw conflict;
+      if (result === "busy" || result.state === "reserved") throw new ModelAccessRefusal(503, "Creation is in progress. Retry with the same request ID.");
+      if (result.state === "abandoned") throw abandoned;
+      return ready(result.model_id);
+    }
+
+    const model = await owned(modelId);
+    const { organization, previous, grant } = request;
+    const group = (await db.organizations.read(user.id, modelId)).groups.find(g => g.id === organization);
+    // The owner can remove a share even after leaving the organization.
+    if (grant !== "none" && !group?.role) throw membership;
+    if (!group || (group.grant ?? "none") !== previous || previous === grant) throw stale;
+    await recheck();
+    if (apply) {
+      const changed = await db.organizations.change(user.id, {
+        action: "share", model: modelId, team: organization,
+        previous: previous === "none" ? null : previous,
+        grant: grant === "none" ? null : grant,
+      });
+      if (!changed) throw stale;
+      await refresh(modelId);
+    }
+    return { action, modelId, name: model.name, organization, previous, ...audience(group, grant) };
+  };
+}

@@ -15,7 +15,7 @@ import { sampleFinish, type FinishSample } from "./finish-sample";
  *   string-light bulb, a fire's glow. A glowing surface draws at its emissive
  *   radiance (the colour times the intensity the 3D viewer reads) and lights
  *   what it faces: each diffuse hit samples one glowing triangle, picked by
- *   its power, and weighs it against the bounce ray that could also find it
+ *   its power and distance, and weighs it against the bounce ray that could also find it
  *   (multiple importance sampling, power heuristic).
  * - Surfaces: Lambertian diffuse with the base color or built-in scan; metallic
  *   surfaces reflect a roughness-blurred mirror lobe; a see-through material
@@ -863,7 +863,11 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
           }
           // Next-event estimation toward one glowing triangle, picked by power and distance, a point uniform on it.
           if (!specular && lights && emission) {
-            const scale = spatialLight(lights, px0, py0, pz0, rand(), -1, pick);
+            // Nearby lamps are neighbours in the CDF. At the first diffuse surface
+            // seen by the camera, jitter one draw in each of the pixel's equal strata.
+            // Together they cover [0, 1) uniformly, so both MIS densities stay unchanged.
+            const u = depth === 0 ? (s + rand()) / samples : rand();
+            const scale = spatialLight(lights, px0, py0, pz0, u, -1, pick);
             const lt = lights.tris[pick.index] ?? NaN;
             const r1 = rand(), r2 = rand();
             const su = Math.sqrt(r1);

@@ -13,7 +13,7 @@ import { elementClass } from "../categories/element";
 import { ifcObjectDisciplines } from "../disciplines/ifc-object";
 import { importedClassDisciplines } from "../disciplines/registry";
 import { partitionOf } from "../partition";
-import type { LinkedSurfaceElement } from "../surfaces/surfaces-at";
+import type { LinkedSurfaceElement, LinkedSystem } from "../surfaces/surfaces-at";
 import type { BimElement, ModelState } from "../types";
 import { ifcClassOf, importedDisciplinesOf } from "./imported-disciplines";
 import { importSourceOf } from "./source-of";
@@ -81,7 +81,17 @@ export function shownDisciplinesOf(elements: ModelState["elements"], el: BimElem
  * index made before the reader told a type's class, a subtype or a system
  * answers from the object's class alone.
  */
-export function linkedObjectDisciplines(el: Pick<LinkedSurfaceElement, "ifcClass" | "typeClass" | "predefinedType" | "systems" | "revitSystems">): readonly string[] {
+export function linkedObjectDisciplines(el: LinkedFacts): readonly string[] {
+  return linkedDisciplinesAndSystems(el).disciplines;
+}
+
+type LinkedFacts = Pick<LinkedSurfaceElement, "ifcClass" | "typeClass" | "predefinedType" | "systems" | "revitSystems">;
+
+/** Resolve the file's system names once for both the discipline filter and its supporting facts. */
+export function linkedDisciplinesAndSystems(el: LinkedFacts): { readonly disciplines: readonly string[]; readonly systems: readonly LinkedSystem[] | null } {
   const { disciplines, systems, onlyWired } = systemsOfLinked(el);
-  return ifcObjectDisciplines({ entity: el.ifcClass, typeEntity: el.typeClass ?? null, subtype: el.predefinedType ?? null, systems: disciplines, systemsKnown: systems !== null, onlyWired });
+  return {
+    systems,
+    disciplines: ifcObjectDisciplines({ entity: el.ifcClass, typeEntity: el.typeClass ?? null, subtype: el.predefinedType ?? null, systems: disciplines, systemsKnown: systems !== null, onlyWired }),
+  };
 }

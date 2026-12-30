@@ -32,6 +32,7 @@ describe("search: a namespace's own name finds its functions", () => {
       "branches.create", "branches.checkout", "branches.proposeMerge", "branches.approveMerge", "branches.reopen", "branches.close",
       "branches.list", "branches.current", "branches.rebaseFromMain", "branches.rebase",
       "branches.mergeInto", "branches.ownRevisions", "branches.undo", "branches.discardChanges",
+      "branches.modelAccess",
       "branches.approvals", "branches.setApprovals", "branches.questions", "branches.orderedVariants", "branches.compareToBase",
     ].sort());
   });
@@ -59,6 +60,7 @@ describe("search: a namespace's own name finds its functions", () => {
   });
 
   it("keeps a specific query's best match first", () => {
+    expect(names("reopen branch")[0]).toBe("branches.reopen");
     expect(names("close branch")[0]).toBe("branches.close");
     expect(names("merge branch")[0]).toBe("branches.proposeMerge");
     expect(names("rebase from main")[0]).toBe("branches.rebaseFromMain");

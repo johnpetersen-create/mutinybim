@@ -147,11 +147,11 @@ describe("#1147 stack-vent-check: a fixture's drain is not a stack", () => {
 });
 
 /**
- * A stack-vented stack: a sanitary stack at x = 0 from `topFt` down to the building drain 2 ft under the
- * floor, the drain leaving its foot, and (unless `ventIn` is null) a vent going on up from its top.
+ * A stack-vented stack: a sanitary stack at x = 0 from `topFt` down to the building drain `baseFt`
+ * under the floor, the drain leaving its foot, and (unless `ventIn` is null) a vent going on up from its top.
  */
-function stack(b: Builder, { stackIn, ventIn, topFt, ventTopFt = 16 }: { stackIn: number; ventIn: number | null; topFt: number; ventTopFt?: number }): void {
-  b.ok({ type: "route_run", idPrefix: "stk", levelId: "lvl-1", domain: "pipe", size: PVC(stackIn), elevationMm: topFt * FT, flow: "with_points", system: SAN, points: [{ x: 0, y: 0, elevationMm: topFt * FT }, { x: 0, y: 0, elevationMm: -2 * FT }, { x: 20 * FT, y: 0, elevationMm: -2 * FT }] });
+function stack(b: Builder, { stackIn, ventIn, topFt, baseFt = -2, ventTopFt = 16 }: { stackIn: number; ventIn: number | null; topFt: number; baseFt?: number; ventTopFt?: number }): void {
+  b.ok({ type: "route_run", idPrefix: "stk", levelId: "lvl-1", domain: "pipe", size: PVC(stackIn), elevationMm: topFt * FT, flow: "with_points", system: SAN, points: [{ x: 0, y: 0, elevationMm: topFt * FT }, { x: 0, y: 0, elevationMm: baseFt * FT }, { x: 20 * FT, y: 0, elevationMm: baseFt * FT }] });
   if (ventIn !== null) {
     b.ok({ type: "route_run", idPrefix: "sv", levelId: "lvl-1", domain: "pipe", size: PVC(ventIn), elevationMm: topFt * FT, system: VENT, points: [{ x: 0, y: 0, elevationMm: topFt * FT }, { x: 0, y: 0, elevationMm: ventTopFt * FT }] });
   }
@@ -163,10 +163,16 @@ function joinStack(b: Builder, id: string, typeId: string, def: PartTypeDefiniti
   b.ok({ type: "route_run", idPrefix: `${id}-br`, levelId: "lvl-1", domain: "pipe", size: PVC(at.branchIn), elevationMm: at.joinFt * FT, system: SAN, from: { kind: "part", partId: id, connectorId: "waste" }, points: [{ x: at.x * FT, y: at.y * FT, elevationMm: at.joinFt * FT }, { x: 0, y: 0, elevationMm: at.joinFt * FT }], to: { kind: "run_branch", segmentId: "stk-s1" } });
 }
 
-/** Three unvented fixtures on Level 1 draining into a 2" stack that goes on up full size: 2 + 2 + 1 = 5 DFU. */
+/**
+ * Three unvented fixtures across three branch intervals (>= 8 ft apart) draining into a 2" stack
+ * that goes on up full size: 2 + 2 + 1 = 5 DFU total (> 4 DFU), with <= 2 DFU per branch interval
+ * so IPC Table 913.4's per-branch-interval column stays clear and isolates the total-DFU check (#1182).
+ * `ks-1` sits near the top of the stack (no upper-story drainage above it) so circuit-vent checks on
+ * `ks-1`'s branch stay focused on pipe size.
+ */
 function overloadedTwoInchStack(ventMethod?: string): OneStoreyBuilding {
   const b = new OneStoreyBuilding();
-  stack(b, { stackIn: 2, ventIn: 2, topFt: 6 });
+  stack(b, { stackIn: 2, ventIn: 2, topFt: 6, baseFt: -18 });
   const sink = fixtureType("Kitchen Sink", 2, 1.5);
   const tagged: PartTypeDefinition = ventMethod === undefined ? sink : {
     ...sink,
@@ -174,8 +180,8 @@ function overloadedTwoInchStack(ventMethod?: string): OneStoreyBuilding {
     typeValues: { ...sink.typeValues, vent_method: ventMethod },
   };
   joinStack(b, "ks-1", "pt-ks", tagged, { levelId: "lvl-1", x: 0, y: 4, offsetFt: 3, joinFt: 2, branchIn: 1.5 });
-  joinStack(b, "ks-2", "pt-ks", null, { levelId: "lvl-1", x: 0, y: -4, offsetFt: 3, joinFt: 1.5, branchIn: 1.5 });
-  joinStack(b, "lav-1", "pt-lav", fixtureType("Lavatory", 1, 1.25), { levelId: "lvl-1", x: -4, y: 0, offsetFt: 2.5, joinFt: 1, branchIn: 1.5 });
+  joinStack(b, "ks-2", "pt-ks2", sink, { levelId: "lvl-1", x: 0, y: -4, offsetFt: -6, joinFt: -7, branchIn: 1.5 });
+  joinStack(b, "lav-1", "pt-lav", fixtureType("Lavatory", 1, 1.25), { levelId: "lvl-1", x: -4, y: 0, offsetFt: -15, joinFt: -16, branchIn: 1.5 });
   return b;
 }
 
@@ -216,7 +222,7 @@ describe("#1147 stack-vent-check: a real stack-vented stack is still checked", (
     expect(findings[0]!.message).toContain("carries 5 DFU");
   });
 
-  it.each(["side", "bottom", "top"] as const)("the %s takeoff on a horizontal drain gets the same credit in the stack and layout checks", (face) => {
+  it.each(["side", "bottom", "top"] as const)("the %s takeoff on a horizontal drain can vent a trap independently without removing the drainage load", (face) => {
     for (const method of [undefined, "circuit", "island"]) {
       const b = overloadedTwoInchStack(method);
       const arm = Object.values(b.head.elements).find((e) => e.kind === "run_segment" && e.id.startsWith("ks-1-br-") && Math.abs(e.end.y - e.start.y) > 2 * FT);
@@ -233,8 +239,9 @@ describe("#1147 stack-vent-check: a real stack-vented stack is still checked", (
       expect(checkVentConnections(b.head).map((f) => f.code)).toEqual(valid ? [] : ["vent_takeoff_below_centerline"]);
       // A rejected takeoff leaves both sinks and the lavatory on the full-size stack vent.
       const stackFindings = checkStackVenting(b.head);
-      expect(stackFindings.map((f) => f.code)).toEqual(valid ? [] : ["stack_vent_over_dfu"]);
-      if (!valid) expect(stackFindings[0]!.message).toContain("carries 5 DFU, exceeding the 4 DFU limit");
+      expect(stackFindings.map((f) => f.code)).toEqual(["stack_vent_over_dfu"]);
+      expect(stackFindings[0]!.message).toContain(valid ? "2 of 3" : "3 of 3");
+      expect(stackFindings[0]!.message).toContain("carries 5 DFU, exceeding the 4 DFU limit");
       expect(analyzeVentLayout(b.head).fixtures.find((f) => f.fixtureId === "ks-1")?.ventedBy).toBe(valid ? "dry" : "stack");
       if (method === "circuit") {
         // Pipe size is independently checkable even when its connection is invalid.
@@ -256,9 +263,10 @@ describe("#1147 stack-vent-check: a real stack-vented stack is still checked", (
     expect(findings.map((f) => f.code)).toEqual(["stack_vent_over_dfu"]);
     expect(findings[0]!.message).toContain("carries 5 DFU");
     expect(checkCircuitVenting(b.head).filter((f) => f.code === "circuit_vent_undersized")).toEqual([]);
-    // Connecting a vent to KS-1 itself removes its 2 DFU, leaving 3 on the stack vent.
+    // Connecting a vent to KS-1 protects the trap but all 5 DFU still reach the waste stack.
     b.ok({ type: "route_run", idPrefix: "ks-v", levelId: "lvl-1", domain: "pipe", size: PVC(1.25), elevationMm: 6 * FT, system: VENT, from: { kind: "part", partId: "ks-1", connectorId: "v" }, points: [{ x: 0, y: 4 * FT }] });
-    expect(stackCodes(b.head)).toEqual([]);
+    expect(stackCodes(b.head)).toEqual(["stack_vent_over_dfu"]);
+    expect(checkStackVenting(b.head)[0]!.message).toContain("2 of 3");
   });
 
   it.each(["circuit", "island"])("the %s vent foot must land on the fixture's branch, not a parallel drain", (method) => {
@@ -269,8 +277,9 @@ describe("#1147 stack-vent-check: a real stack-vented stack is still checked", (
       b.ok({ type: "route_run", idPrefix: "other-d", levelId: "lvl-1", domain: "pipe", size: PVC(1.5), elevationMm: 2 * FT, system: SAN, points: [{ x: otherX, y: 4 * FT }, { x: otherX, y: 0 }] });
       b.ok({ type: "route_run", idPrefix: "cv", levelId: "lvl-1", domain: "pipe", size: PVC(2), elevationMm: 2 * FT + dz, system: VENT, points: [{ x, y: 3 * FT, elevationMm: 2 * FT + dz }, { x, y: 3 * FT, elevationMm: 6 * FT }] });
       const findings = checkStackVenting(b.head);
-      expect(findings.map((f) => f.code)).toEqual(serves ? [] : ["stack_vent_over_dfu"]);
-      if (!serves) expect(findings[0]!.message).toContain("carries 5 DFU");
+      expect(findings.map((f) => f.code)).toEqual(["stack_vent_over_dfu"]);
+      expect(findings[0]!.message).toContain(serves ? "2 of 3" : "3 of 3");
+      expect(findings[0]!.message).toContain("carries 5 DFU");
     }
   });
 

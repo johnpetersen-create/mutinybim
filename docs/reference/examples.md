@@ -23710,6 +23710,40 @@ export default defineScript({
 });
 ```
 
+## Share project data across disciplines
+
+Two sheets with a shared project parameter and different discipline labels.
+
+Run it: `npm run example -- sheet-project-fields`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/sheet-project-fields.ts`](../../packages/bim-script/examples/sheet-project-fields.ts).
+
+```ts
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet", "organization"] },
+  parameters: {},
+  run(ctx) {
+    const titleBlockRow = documents.titleBlockDefinition({
+      projectFields: [{ key: "building_use", label: "Building use" }],
+      slots: [
+        { kind: "graphic", heightMm: 18, texts: [{ field: "building_use", text: "TBD", x: 4, y: 9, capMm: 3 }] },
+        { kind: "graphic", heightMm: 18, variants: [
+          { discipline: "architecture", texts: [{ text: "ARCHITECTURAL", x: 4, y: 9, capMm: 3 }] },
+          { discipline: "structure", texts: [{ text: "STRUCTURAL", x: 4, y: 9, capMm: 3 }] },
+        ] },
+        { kind: "revisions" }, { kind: "sheet_id", heightMm: 35, titleCapMm: 3, numberCapMm: 9 },
+      ],
+    });
+    documents.sheet(ctx, { number: "A-DEMO", name: "Floor plan", discipline: "architecture", titleBlockRow });
+    documents.sheet(ctx, { number: "S-DEMO", name: "Framing", discipline: "structure", titleBlockRow });
+    documents.setProjectParameters(ctx, { building_use: "OFFICE" });
+    ctx.note({ publicNote: "Show shared project information on two sheets." });
+    ctx.label("Add two sheets with shared building use");
+  },
+});
+```
+
 ## Use a four-column title block grid
 
 Aligns a two-column note to the margins of 7-inch clear columns on ARCH D.
@@ -31246,6 +31280,68 @@ export default defineScript({
     const sheet = documents.sheet(ctx, { number: "G-714", name: "Synthetic action receipt", discipline: "general" });
     drafting.note(ctx, { view: sheet, at: { x: units.mm(90), y: units.mm(102) }, width: units.mm(430), textHeight: units.mm(4),
       text: ["SYNTHETIC ACTION REVIEW", "The preview lists model changes and an excluded IFC export.", "Saving requires the matching receipt, the same reviewed inputs and normal approval."].join("\n") });
+  },
+});
+```
+
+## Prepare a hosted model or company access request
+
+Reports arguments for host.model-access to inspect organizations, create a private or shared model, or change or remove a company's access. Nothing is sent or saved.
+
+Run it: `npm run example -- model-access`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/model-access.ts`](../../packages/bim-script/examples/model-access.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// This script only prepares arguments. To run them, use the hosted connection.
+// With no model yet, start directly at bim_script_reference({ search: "model-access" }).
+// Send the reported arguments to bim_run_script. Review any proposed change
+// and use bim_apply_output with its apply_with.args only after approval.
+// Keep the same requestId and values for a creation retry. Check status again
+// on the returned Main id before changing or removing company access.
+import { branches, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  notes: { publicNote: "Prepare a hosted model request without changing access." },
+  parameters: {
+    action: {
+      type: "choice", label: "Request", default: "status",
+      choices: [
+        { value: "status", label: "List companies or check current access" },
+        { value: "create", label: "Create a model" },
+        { value: "share", label: "Change or remove company access" },
+      ],
+    },
+    modelId: { type: "text", label: "Main model id or new", default: "new", maxLength: 120 },
+    requestId: { type: "text", label: "Unique creation request UUID", default: "", maxLength: 36 },
+    name: { type: "text", label: "New model name", default: "Sample building", maxLength: 120 },
+    sample: { type: "boolean", label: "Start with a sample building", default: false },
+    organization: { type: "text", label: "Company UUID from status", default: "", maxLength: 36 },
+    previous: {
+      type: "choice", label: "Current access from status", default: "none",
+      choices: [{ value: "none", label: "None" }, { value: "view", label: "View" }, { value: "edit", label: "Edit" }],
+    },
+    grant: {
+      type: "choice", label: "Requested access", default: "none",
+      choices: [{ value: "none", label: "None" }, { value: "view", label: "View" }, { value: "edit", label: "Edit" }],
+    },
+  },
+  run(ctx, { action, modelId, requestId, name, sample, organization, previous, grant }) {
+    const label = "Arguments for hosted bim_run_script";
+    if (grant !== "none" && grant !== "view" && grant !== "edit") throw new Error("Choose a grant.");
+    if (action === "create") {
+      if (organization && grant === "none") throw new Error("Choose view or edit to share with this company.");
+      ctx.report(label, branches.modelAccess(ctx, {
+        action, requestId, name, start: sample ? "sample" : "blank",
+        ...(grant === "none" ? {} : { organization, grant }),
+      }, modelId));
+    } else if (action === "share") {
+      if (previous !== "none" && previous !== "view" && previous !== "edit") throw new Error("Check current access.");
+      ctx.report(label, branches.modelAccess(ctx, { action, organization, previous, grant }, modelId));
+    } else {
+      ctx.report(label, branches.modelAccess(ctx, { action: "status" }, modelId));
+    }
   },
 });
 ```
@@ -42029,7 +42125,7 @@ Run it: `npm run example -- wood-floor-framing`, or paste it to an assistant con
  * joist designed under the project's NDS Code of Record.
  *
  * A 16 ft x 12 ft deck on Level 2 (12 ft up) bears on two 2x6 walls and a
- * 3-2x10 girder on 4x4 posts at mid-span. A 4 ft x 3 ft hole is cut in the deck.
+ * 3-2x10 girder on two 4x4 posts and a lower end wall. A 4 ft x 3 ft hole is cut in the deck.
  *
  * 1. Frame the floor (structural.frameFloor). It stores only the joist stock,
  *    spacing and direction, the walls the joists bear on, the girder and its
@@ -42059,7 +42155,7 @@ export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["wall", "slab", "beam", "component", "part", "struct.wood_design_record", "determination"] },
   parameters: {},
-  notes: { publicNote: "Frame a 16 ft x 12 ft upper floor in wood round a stair hole, on two walls and a girder on posts; design one joist under the NDS 2018 Code of Record and save the framing as parts. Sample values; not for construction." },
+  notes: { publicNote: "Frame a 16 ft x 12 ft upper floor in wood round a stair hole, on two walls and a girder on posts and an end wall; design one joist under the NDS 2018 Code of Record and save the framing as parts. Sample values; not for construction." },
   run(ctx) {
     // Away from anything else, so it also runs on a model that already has a building (the Showcase).
     const at = (x: number, y: number) => ({ x: ft(1000 + x), y: ft(-380 + y) });
@@ -42069,6 +42165,8 @@ export default defineScript({
     const wall = (xIn: number) => building.wall(ctx, { level: l1, from: { x: inch(12_000 + xIn), y: ft(-380) }, to: { x: inch(12_000 + xIn), y: ft(-368) }, thickness: inch(5.5), height: inch(134) });
     const west = wall(2.75);
     const east = wall(192 - 2.75);
+    // The north wall sits another 9-1/4 in. down, at the bottom of the dropped girder.
+    const north = building.wall(ctx, { level: l1, from: at(6, 12 - 4 / 12), to: at(10, 12 - 4 / 12), thickness: inch(8), height: inch(124.75) });
     const floor = building.floor(ctx, {
       level: l2, thickness: inch(0.75),
       points: [at(0, 0), at(16, 0), at(16, 12), at(0, 12)],
@@ -42077,8 +42175,8 @@ export default defineScript({
 
     // 1. The engineer's framing.
     const framing = structural.frameFloor(ctx, {
-      floor, joistSize: "2x10", spacing: inch(16), direction: 0, supports: [west, east],
-      girders: [{ id: "G1", through: at(8, 6), size: "3-2x10", posts: [ft(0), ft(6), ft(12)], postSize: "4x4", postBaseBelowJoists: inch(143.25) }],
+      floor, joistSize: "2x10", spacing: inch(16), direction: 0, supports: [west, east, north],
+      girders: [{ id: "G1", through: at(8, 6), size: "3-2x10", posts: [ft(0), ft(6)], postSize: "4x4", postBaseBelowJoists: inch(143.25) }],
       headerPlies: 2, trimmerPlies: 2, blockingAtSupports: true,
     });
 
@@ -51921,7 +52019,7 @@ export default defineScript({
 
 ## Vent header joining three stacks
 
-Three bath stacks whose stack vents join one vent header to a single roof terminal, and plumbing.sizeSystem's vent proposal: each stack vent sized by Table 906.1 on its stack's DFU at the base and its developed length to the open air (906.1), the header on the sum of the stacks and the length from the base of the most distant stack (904.5), each pipe naming its ventKind.
+Three bath stacks whose stack vents join one vent header to a single roof terminal, plumbing.sizeSystem's vent proposal (Table 906.1 on each stack's base DFU and 904.5 on the sum of connected stacks), and a vent schedule reading stack.vented_dfu and the vents_stacks relationship (listing and counting the drainage stacks served).
 
 Run it: `npm run example -- vent-header-stacks`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/vent-header-stacks.ts`](../../packages/bim-script/examples/vent-header-stacks.ts).
 
@@ -51945,10 +52043,14 @@ Run it: `npm run example -- vent-header-stacks`, or paste it to an assistant con
  * relief vent) and the DFU and developed length it read. It only proposes
  * here (`apply` is off), and it never offers a size below 906.1 / 906.2.
  *
+ * A vent schedule reads the same classification live through `stack.vented_dfu`
+ * and the `vents_stacks` relationship (to list, count or sum the drainage stacks
+ * each stack vent, vent header or VTR serves).
+ *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- vent-header-stacks`.
  */
-import { defineScript, units, routes, building, plumbing } from "@permitzip/bim-script";
+import { defineScript, units, routes, building, plumbing, documents } from "@permitzip/bim-script";
 
 const ft = units.ft;
 const inch = units.in;
@@ -51965,7 +52067,7 @@ function piecesOf(ctx: { readonly model: { find(id: string): { readonly kind: st
 export default defineScript({
   kind: "route",
   notes: { publicNote: "Size three stack vents and the vent header that joins them (VPC 906.1, 904.5)." },
-  reads: { levels: true, calc: ["plumbing.size_system"] },
+  reads: { all: true, calc: ["plumbing.size_system"] },
   parameters: {},
   run(ctx) {
     // Reuse the project's floors; only a fresh model needs example ones.
@@ -52012,9 +52114,11 @@ export default defineScript({
         const piece = piecesOf(ctx, s.riser).find((id) => {
           const seg = ctx.model.find(id);
           if (seg?.kind !== "run_segment") return false;
-          const lo = Math.min(seg.start.z as number, seg.end.z as number);
-          const hi = Math.max(seg.start.z as number, seg.end.z as number);
-          return lo < heightMm && heightMm < hi && Math.abs((seg.start.x as number) - (seg.end.x as number)) < 1;
+          const start = seg.start as { x: number; z: number };
+          const end = seg.end as { x: number; z: number };
+          const lo = Math.min(start.z, end.z);
+          const hi = Math.max(start.z, end.z);
+          return lo < heightMm && heightMm < hi && Math.abs(start.x - end.x) < 1;
         });
         if (!piece) throw new Error(`No piece of stack ${s.name} at ${Math.round(heightMm / MM_PER_FT)} ft.`);
         const branch = routes.branch(ctx, { level: ground, domain: "pipe", size: pipe(3), system: sanitary, trunk: piece, height: units.mm(heightMm), slope: { rise: inch(0.25), per: ft(1) }, points: [{ x: ft(s.x), y: ft(s.y) }, { x: ft(s.x + 6), y: ft(s.y) }] });
@@ -52045,10 +52149,31 @@ export default defineScript({
     if (!sized.ok) throw new Error(sized.reason ?? "Vent sizing failed.");
     const header = sized.proposals.filter((p) => p.ventKind === "vent_header");
     const stackVents = sized.proposals.filter((p) => p.ventKind === "stack_vent");
+
+    // Schedule the vent stacks and 904.5 vent header using stack.vented_dfu and the vents_stacks relationship.
+    const ventSchedule = documents.schedule(ctx, {
+      name: "Vent stacks & header",
+      classes: ["mep.pipe"],
+      columns: [
+        { id: "served_stacks", kind: "aggregate", fn: "list", relationship: "vents_stacks", path: "stack.number", heading: "SERVES STACKS" },
+        { id: "stack_count", kind: "aggregate", fn: "count", relationship: "vents_stacks", heading: "STACKS" },
+        { id: "vented_dfu", kind: "field", path: "stack.vented_dfu", heading: "VENTED DFU" },
+      ],
+      filters: [
+        { path: "system", op: "equals", value: vent.name },
+        { path: "stack.vented_dfu", op: "present" },
+      ],
+      sort: [{ path: "stack.vented_dfu", direction: "desc" }],
+      itemize: false,
+      showAutoCount: false,
+    });
+    const scheduled = documents.scheduleRows(ctx, ventSchedule, { units: "display" });
+
     ctx.report("Vent header joining three stacks", {
       dfuVented: sized.totalLoad ?? null,
       errors: sized.issues.filter((i) => i.severity === "error").map((i) => i.message),
       vents: sized.proposals.map((p) => ({ pipe: p.segmentId, kind: p.ventKind, dfu: p.dfu, developedFt: p.developedLengthFt, stacks: p.stacks, drawn: p.currentLabel, needed: p.proposedLabel, change: p.change, governs: p.governs })),
+      schedule: scheduled.rows.map((r) => r.display),
     });
     ctx.label(`Vent header: ${stackVents.length} stack vent pipes and ${header.length} header pipe(s); header sized on ${header[0]?.dfu ?? "?"} DFU from ${header[0]?.stacks?.length ?? 0} stacks.`);
   },
@@ -52770,6 +52895,129 @@ export default defineScript({
       return;
     }
     documents.exportModel(ctx, { format: "site-zones-geojson", zones: period, fileName: `site-safety-zones-${period.from ?? "start"}.geojson`, label: `Site safety zones from ${period.from ?? "the start"} (GeoJSON)` });
+  },
+});
+```
+
+## Site-safety zones with time windows and audience rules checked against moves
+
+Creates a 22 t excavator's 2.83 m tail-swing circle (swing_sector, trigger slewing, excluding people while permitting a signaller) and a yard pedestrian route (excluding machines), then runs checks.safetyZones to report breaches with the zone as witness, permitted roles, and clearances outside the live time window.
+
+Run it: `npm run example -- site-safety-zone-moves`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/site-safety-zone-moves.ts`](../../packages/bim-script/examples/site-safety-zone-moves.ts).
+
+```ts
+/**
+ * Operational site-safety zones checked against moves (#1541):
+ *
+ * 1. A 22 t excavator's 2.83 m tail-swing circle during a dig (`swing_sector`,
+ *    `trigger: "slewing"`): excludes `people`, permits `signaller`, active only
+ *    during the dig window.
+ * 2. A site pedestrian route (`pedestrian_route`, excludes `machines`) checked
+ *    against a reversing haul truck (`vehicle` move with negative length).
+ *
+ * Run it: `npm run example -- site-safety-zone-moves`.
+ */
+import { building, checks, civil, defineScript, units } from "@permitzip/bim-script";
+
+const m = units.m;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  async run(ctx) {
+    const level = ctx.model.levels().find((l) => l.name === "Level 1")?.id ?? building.level(ctx, { id: "L1", name: "Level 1", elevation: m(0) });
+
+    // 1. 22 t excavator tail-swing circle (2.83 m radius), live during the dig shift when slewing.
+    const tailSwing = civil.createSafetyZone(ctx, {
+      id: "zone-excavator-tail-swing",
+      name: "22t excavator tail-swing circle",
+      kind: "swing_sector",
+      level,
+      circle: { center: { x: m(10), y: m(10) }, radius: m(2.83) },
+      top: m(3.2),
+      from: "2027-04-01T07:00Z",
+      to: "2027-04-01T17:00Z",
+      rules: [
+        { subject: "people", policy: "exclude" },
+        { subject: "signaller", policy: "permit" },
+      ],
+      trigger: "slewing",
+    });
+
+    // 2. Pedestrian route across the yard, excluding machines during site hours.
+    const walkway = civil.createSafetyZone(ctx, {
+      id: "zone-yard-walkway",
+      name: "North yard pedestrian route",
+      kind: "pedestrian_route",
+      level,
+      outline: [
+        { x: m(20), y: m(6) },
+        { x: m(23), y: m(6) },
+        { x: m(23), y: m(16) },
+        { x: m(20), y: m(16) },
+      ],
+      top: m(2.5),
+      from: "2027-04-01T07:00Z",
+      to: "2027-04-01T17:00Z",
+      rules: [{ subject: "machines", policy: "exclude" }],
+      trigger: "always",
+    });
+
+    const workerStanding = { kind: "standing" as const, level, at: { x: m(12.1), y: m(10) } };
+
+    // General worker inside the 2.83 m tail-swing circle while slewing during the dig: BREACHED.
+    const workerDuringDig = await checks.safetyZones(ctx, {
+      subject: { category: "people" },
+      motion: workerStanding,
+      when: { at: "2027-04-01T10:00Z" },
+      activeTriggers: ["slewing"],
+    });
+
+    // Signaller at the exact same spot while slewing: PERMITTED.
+    const signallerDuringDig = await checks.safetyZones(ctx, {
+      subject: { category: "people", role: "signaller" },
+      motion: workerStanding,
+      when: { at: "2027-04-01T10:00Z" },
+      activeTriggers: ["slewing"],
+    });
+
+    // Same worker after the dig window closes: CLEAR.
+    const workerAfterDig = await checks.safetyZones(ctx, {
+      subject: { category: "people" },
+      motion: workerStanding,
+      when: { at: "2027-04-01T18:30Z" },
+      activeTriggers: ["slewing"],
+    });
+
+    // Haul truck reversing across the pedestrian route during site hours: BREACHED.
+    const reversingTruck = await checks.safetyZones(ctx, {
+      subject: { category: "machines" },
+      motion: {
+        kind: "vehicle",
+        levelId: level,
+        vehicle: {
+          wheelbase: m(3.8),
+          maxSteerDeg: 35,
+          pieces: [{ id: "body", x: [m(-1.2), m(4.6)], y: [m(-1.25), m(1.25)], z: [m(0.3), m(3.0)] }],
+        },
+        start: { x: m(27), y: m(11), headingDeg: 0 },
+        segments: [{ kind: "straight", length: m(-8) }],
+      },
+      when: { at: "2027-04-01T10:00Z" },
+    });
+
+    ctx.report("Created safety zones", [
+      { id: tailSwing.id, kind: tailSwing.kind, trigger: tailSwing.trigger, rules: tailSwing.rules },
+      { id: walkway.id, kind: walkway.kind, trigger: walkway.trigger, rules: walkway.rules },
+    ]);
+    ctx.report("Safety zone checks", [
+      { case: "Worker in 2.83 m tail-swing (slewing, live)", state: workerDuringDig.state, witness: workerDuringDig.breaches[0]?.zoneId ?? null, summary: workerDuringDig.breaches[0]?.summary ?? "clear" },
+      { case: "Signaller in 2.83 m tail-swing (slewing, live)", state: signallerDuringDig.state, permitted: signallerDuringDig.permitted.map((p) => p.zoneId) },
+      { case: "Worker in 2.83 m tail-swing (after shift)", state: workerAfterDig.state, breaches: workerAfterDig.breaches.length },
+      { case: "Reversing truck across pedestrian route (live)", state: reversingTruck.state, witness: reversingTruck.breaches[0]?.zoneId ?? null, enterMm: reversingTruck.breaches[0]?.witness.enterMm ?? null, summary: reversingTruck.breaches[0]?.summary ?? "clear" },
+    ]);
+    ctx.note({ publicNote: "Add excavator tail-swing and pedestrian route safety zones and verify move checks." });
   },
 });
 ```

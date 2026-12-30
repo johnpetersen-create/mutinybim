@@ -83,6 +83,21 @@ it("moves the LR2522 bowl, faucet and rough-in points together with the countert
   expect(ports.hw).toMatchObject({ position: [-101.6, 8.25 * 25.4, 720], flowDirection: "in" });
 });
 
+it("measures the Highline rough-in from the finished wall and keeps the original ports readable", () => {
+  // Kohler K-3999 specification, p. 3. The body is 756 mm deep with 19 mm behind the lid.
+  const id = "builtin:plumbing-wc-flush-tank-kohler-k-3999@";
+  const tank = fixture("K-3999");
+  const ports = (def: typeof tank) => Object.fromEntries(resolveConnectors(def).map(c => [c.id, c.position]));
+  const wall = 756 / 2 + 19;
+  expect(ports(tank)).toMatchObject({ w: [0, wall - 305, 0], cw: [-114, wall, 127] });
+  const geometry = resolveGeometry(tank);
+  expect(geometry).toContainEqual(expect.objectContaining({ kind: "box", center: [0, 269, 776], size: [460, 218, 36] }));
+  expect(geometry).toContainEqual(expect.objectContaining({ kind: "cylinder", center: [0, wall - 305, 13], radius: 50 }));
+  expect(geometry).toContainEqual(expect.objectContaining({ kind: "cylinder", center: [-114, wall - 35, 127], axis: "y" }));
+  expect(ports(builtinPartType(id + "1")!.definition)).toMatchObject({ w: [0, 73, 0], cw: [-114, 378, 127] });
+  expect(builtinPartTypes().filter(row => row.id.startsWith(id)).map(row => row.id)).toEqual([id + "2"]);
+});
+
 it("offers the regular ZN415B 6 in top with three screws while keeping the original drain readable", () => {
   const id = "builtin:plumbing-floor-drain-zurn-z415b-nh@";
   const drain = fixture("Z415B NH");

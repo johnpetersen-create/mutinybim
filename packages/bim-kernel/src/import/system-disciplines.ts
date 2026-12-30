@@ -50,7 +50,9 @@ interface Said {
 
 /** Every service whose whole label is in the text counts. They settle it when no word is left that might say something else. */
 function saidBy(text: string): Said {
-  const words = wordsOf(text), rows = labels(), exact = rows.filter((row) => row.exact === text.trim().toLowerCase());
+  const phrase = text.trim().toLowerCase();
+  if (!phrase) return { disciplines: [], settled: false, wired: true };
+  const words = wordsOf(phrase), rows = labels(), exact = rows.filter((row) => row.exact === phrase);
   const found = [...exact, ...rows.filter(({ label }) => label.every((word) => words.includes(word)))];
   const leftOver = words.some((word) => !MARK.test(word) && !PLACE.has(word) && !found.some(({ label }) => label.includes(word)));
   return { disciplines: [...new Set(found.flatMap((row) => row.disciplines))], settled: exact.length > 0 || (found.length > 0 && !leftOver), wired: found.every((row) => row.wired) };

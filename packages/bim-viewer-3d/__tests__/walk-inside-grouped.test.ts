@@ -144,6 +144,8 @@ it("opens one of a level's joined walls onto a pipe drawn in a group, and gives 
   // The wall's own triangles are gone from the shared mesh, the cut copy has its hole there, and the pipe is what is seen in it.
   expect(meets(IN_WALL.at, IN_WALL.way)).toBe(pipe);
   expect(cutMeets(IN_WALL.at, IN_WALL.way)).toBe(false);
+  expect(cutMeets(new THREE.Vector3(2.5, 1.5, 0.1), IN_WALL.way)).toBe(false);
+  expect(cutMeets(new THREE.Vector3(2, 2, 0.1), IN_WALL.way)).toBe(false);
   expect(cutMeets(new THREE.Vector3(1, 1.5, 0.1), IN_WALL.way)).toBe(true);
   expect(meets(new THREE.Vector3(3.9, 1.5, -2), new THREE.Vector3(1, 0, 0))).toBe("beside");
   // Only what stands near was asked about.
@@ -196,6 +198,8 @@ it("opens a floor that is itself one piece of a group, and leaves the floor besi
   expect(window?.under?.elementId).toMatch(/^under-floor/);
   expect(meets(DOWN.at, DOWN.way)).toMatch(/^under-floor/);
   expect(cutMeets(DOWN.at, DOWN.way)).toBe(false);
+  expect(cutMeets(new THREE.Vector3(2.5, 0, 2), DOWN.way)).toBe(false);
+  expect(cutMeets(new THREE.Vector3(2, 0, 2.5), DOWN.way)).toBe(false);
   expect(cutMeets(new THREE.Vector3(1, 0, 2), DOWN.way)).toBe(true);
   expect(meets(new THREE.Vector3(7, 0, 2), DOWN.way)).toBe("floor-beside");
   close();

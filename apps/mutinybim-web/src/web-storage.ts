@@ -49,6 +49,9 @@ export interface WebModels extends Pick<ModelStore,
   savedVersions?: ModelStore["savedVersions"];
   /** #2390: a read-only summary of one saved version. Absent: this host can't show saved versions to people it is shared with. */
   savedVersionSummary?: ModelStore["savedVersionSummary"];
+  /** #1000: selectable Main/branch targets and exact saved-revision reads for portable native export. */
+  exportTargets?: ModelStore["exportTargets"];
+  readRevision?: ModelStore["readRevision"];
   hubFor(baseModelId: string, requested: string | null): Promise<WebModelHub | null>;
   /** Set when a model is kept in one file and that file has grown large. Absent: this host keeps models another way. */
   largeFile?: ModelStore["largeFile"];
@@ -63,9 +66,9 @@ export interface WebModels extends Pick<ModelStore,
   changesSinceOn?(baseModelId: string, modelId: string, revision: number): Promise<readonly { readonly revision: number; readonly elements: readonly { readonly id: string }[]; readonly removedIds?: readonly string[] }[] | null>;
 }
 
-/** Hosts that support templates supply both operations and the records marker. */
+/** Hosts that support templates or portable imports supply the corresponding creator hooks. */
 export type WebModelCreator = Pick<ModelCreator, "create" | "fork" | "forkReceipt" | "recover" | "cancel"> &
-  Partial<Pick<ModelCreator, "fromTemplate" | "template">>;
+  Partial<Pick<ModelCreator, "fromTemplate" | "template" | "importPackage" | "importReceipt">>;
 
 /** One cohesive backend. A host must supply every member; no local fallback is mixed in. */
 export interface WebStorage<Models extends WebModels = WebModels> {

@@ -408,6 +408,29 @@ describe("power and switched lighting on the same plan", () => {
     expect(new Set(draw()[0]?.joins.flat())).toEqual(new Set(["sw2", "f1", "f2"]));
   });
 
+  it.each(["emergency_mode", "electrical.control_emergency_mode"])("keeps a constant-hot light with a zone letter off the switch leg (%s)", key => {
+    const m = keypadPlan();
+    const f = m.elements.f2;
+    const peer = m.elements.f1;
+    if (f?.kind !== "part" || peer?.kind !== "part") throw new Error("missing lights");
+    m.elements.f2 = { ...f, values: { ...f.values, [key]: "unswitched" } };
+    m.elements.f1 = { ...peer, values: { ...peer.values, [key]: "switched" } };
+    const shown = shownParts(m);
+    const [power, ...legs] = deriveCircuitGraphics(m, view(m), shown, SCALE);
+    expect(power?.joins.flat()).toContain("f2");
+    expect(legs.map(g => g.joins)).toEqual([[["sw", "f1"]], [["sw2", "f3"]]]);
+    const picked = circuitJoinsOnPaper(m, view(m), shown, SCALE, p => p);
+    expect(picked.filter(j => j.kind === "switch_leg").flatMap(j => [j.a, j.b])).not.toContain("f2");
+    const form = evaluateFormSchedule(m, { kind: "lighting_controls", template: builtinFormTemplate("lighting_controls") });
+    expect(form.grid.rows.map(r => [r[2], r[3], r[6]])).toEqual([
+      ["sw", "f1", "Switched EM (UL 924)"], ["sw2", "f3", "Normal"], ["Unswitched", "f2", "Unswitched EM"],
+    ]);
+    const diagram = lightingControlsDiagramGraph(m.elements, diagramHintsSchema.parse({}));
+    const zones = diagram.roots.flatMap(r => r.children);
+    expect(zones.find(z => z.service === "emergency")?.lines).toContainEqual({ text: "LOAD: f2" });
+    expect(zones.find(z => z.elementId === "sw")?.lines).toContainEqual({ text: "LOAD: f1" });
+  });
+
   it("counts custom controls as controllers in both lighting forms and diagrams", () => {
     const m = keypadPlan("Programmable station", "lighting_control");
     const form = evaluateFormSchedule(m, { kind: "lighting_controls", template: builtinFormTemplate("lighting_controls") });

@@ -110,6 +110,8 @@ describe("a girder on posts and a framed opening", () => {
     // 3 plies x 2 pieces (cut at the 6 ft post): 6 pieces of 6 ft.
     expect(g).toHaveLength(6);
     expect(new Set(g.map((m) => m.lengthMm))).toEqual(new Set([1828.8]));
+    // A full 3.5 in. end post and half the splice post carry each piece.
+    for (const piece of g) near(piece.spanMm!, (72 - 1.75 - 0.875) * IN);
     expect(g.every((m) => m.assembly === "3-2x10" && m.size === "2x10")).toBe(true);
     // Dropped: under the joists, -235 to -470 mm.
     near(g[0]?.z1 ?? 0, -9.25 * IN);
@@ -206,6 +208,53 @@ describe("what is refused or reported", () => {
   it("a girder end with no post and no support is reported", () => {
     const r = frameFloor(base({ girders: [{ id: "G1", atU: 8 * FT, stock: g3x2x10, postsAt: [6 * FT], post: post4x4, postBaseZ: -8 * FT }] }));
     expect(r.findings.find((f) => f.code === "girder-unsupported")?.message).toMatch(/two ends have no post or support/);
+  });
+
+  it("seats a wood girder on girderSupports at its own underside, even with under 50 mm overlap, and marks non-post ends", () => {
+    const stemS = { id: "stemS", bears: true, footprint: [{ x: 0, y: -5 * IN }, { x: 16 * FT, y: -5 * IN }, { x: 16 * FT, y: 1 * IN }, { x: 0, y: 1 * IN }] };
+    const stemN = { id: "stemN", bears: true, footprint: [{ x: 0, y: 12 * FT - 8 * IN }, { x: 16 * FT, y: 12 * FT - 8 * IN }, { x: 16 * FT, y: 12 * FT }, { x: 0, y: 12 * FT }] };
+    const flushBeam = { id: "flushS", bears: true, hangs: true, footprint: [{ x: 0, y: -2 * IN }, { x: 16 * FT, y: -2 * IN }, { x: 16 * FT, y: 2 * IN }, { x: 0, y: 2 * IN }] };
+    const r = frameFloor(base({
+      girders: [{ id: "G1", atU: 8 * FT, stock: g3x2x10, postsAt: [6 * FT], post: post4x4, postBaseZ: -8 * FT }],
+      girderSupports: { G1: [flushBeam, stemS, stemN] },
+    }));
+    expect(r.findings.filter((f) => f.severity === "error" || f.incomplete)).toEqual([]);
+    const p1 = r.members.find((m) => m.key === "G1-p1-1");
+    const p2 = r.members.find((m) => m.key === "G1-p1-2");
+    expect(p1).toMatchObject({ bearsOn: ["stemS", "post"], ends: ["seat", "seat"], bearingMm: [25.4, 44.4], postEnds: [false, true] });
+    expect(p1).toMatchObject({ lengthMm: 1828.8, spanMm: 1793.9 });
+    expect(p2).toMatchObject({ lengthMm: 1828.8, spanMm: 1705, bearsOn: ["post", "stemN"], ends: ["seat", "seat"], bearingMm: [44.4, 203.2], postEnds: [true, false] });
+  });
+
+  it("requires distinct end seats and handles girder ids inherited from Object", () => {
+    const girder = { id: "constructor", atU: 8 * FT, stock: g3x2x10, postsAt: [], post: null, postBaseZ: -8 * FT };
+    const continuous = wall("under", 7 * FT, 9 * FT, 0, 12 * FT);
+    const cases: NonNullable<FloorFramingInput["girderSupports"]>[] = [{}, { constructor: [continuous] }];
+    for (const girderSupports of cases) {
+      const r = frameFloor(base({ girders: [girder], girderSupports }));
+      expect(r.findings.map((f) => f.code)).toContain("girder-unsupported");
+      expect(r.members.find((m) => m.role === "girder")?.ends).toEqual(["none", "none"]);
+    }
+  });
+
+  it("allows a seat up to a splice post's face but never credits the same bearing twice", () => {
+    const first = (depth: number) => frameFloor(base({
+      girders: [{ id: "G1", atU: 8 * FT, stock: g3x2x10, postsAt: [6 * IN, 12 * FT], post: post4x4, postBaseZ: -8 * FT }],
+      girderSupports: { G1: [wall("south", 7 * FT, 9 * FT, 0, depth * IN)] },
+    })).members.find((m) => m.key === "G1-p1-1");
+    expect(first(4.25)?.ends).toEqual(["seat", "seat"]);
+    expect(first(6)?.ends).toEqual(["none", "seat"]);
+  });
+
+  it("still reads steel girder seats supplied through the original layout input", () => {
+    const seat = wall("south", 7 * FT, 9 * FT, 0.5 * IN, 1.5 * IN);
+    const r = frameFloor(base({
+      girders: [{ id: "G1", atU: 8 * FT, stock: g3x2x10, postsAt: [12 * FT], post: post4x4, postBaseZ: -8 * FT }],
+      steel: { rimWebMm: 1, rimRiseMm: 1, continuous: false, girderSupports: { G1: [seat] } },
+    }));
+    const m = r.members.find((x) => x.role === "girder")!;
+    expect(m.bearingMm?.[0]).toBe(25.4);
+    expect(m.bearAtMm?.[0]).toBe(25.4); // Seat starts half an inch in from the cut.
   });
 
   it("skips and doubles joists only by override, keyed by layout index", () => {

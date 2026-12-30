@@ -20,10 +20,9 @@ import {
   elementsOfKind,
   recordsOfKinds,
   isRegisteredDiscipline,
-  linkedObjectDisciplines,
+  linkedDisciplinesAndSystems,
   listDisciplines,
   mayBeDisciplines,
-  systemsOfLinked,
   extractLinkedOpenings,
   extractLinkedSpaces,
   extractLinkedWalls,
@@ -1536,11 +1535,11 @@ export function sliceReader(slice: ModelSlice, current: () => ModelState, packs?
         const said = JSON.stringify([el.ifcClass, el.typeClass, el.predefinedType, el.systems, el.revitSystems]);
         const held = worked.get(said);
         if (held) return held;
-        const disciplines = linkedObjectDisciplines(el);
+        const { disciplines, systems } = linkedDisciplinesAndSystems(el);
         const work = {
           disciplines,
           wanted: wanted === undefined || mayBeDisciplines(wanted, disciplines),
-          systems: systemsOfLinked(el).systems ?? undefined,
+          systems: systems ?? undefined,
         };
         worked.set(said, work);
         return work;

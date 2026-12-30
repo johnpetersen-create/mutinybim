@@ -56,7 +56,7 @@ async function asked<T>(source: LinkedSurfaceSource, body: (ctx: ScriptContext) 
   return value as T;
 }
 
-test("the reader tells an object's type, subtype and system, and the Showcase's copy (sheet G-949) is what it gives", async () => {
+test("the reader tells an object's type, subtype and system, and the Showcase's copy (sheet G-964) is what it gives", async () => {
   const source = await linked(ifc);
   const tidy = source.elements.map(({ trianglesMm: _faces, straight: _axis, box, ...rest }) => ({ ...rest, box: box.map((v) => Math.round(v) + 0) }));
   expect(byName(tidy)).toEqual(byName(LINKED_SERVICES_SHOWCASE_SOURCE.elements));
@@ -191,7 +191,18 @@ test("a very long system name, or a very long list, still opens in a script and 
   });
 }, 60_000);
 
-test("the classes the reader asks nothing more of are the building's or the site's whatever their subtype", () => {
+test("a fire door keeps its explicit system as well as its architectural class", async () => {
+  const source = await linked(ifc
+    .replace("#31=IFCWALL(", "#31=IFCDOOR(")
+    .replace("'Core wall',$,$,#18,#30,$,.STANDARD.", "'Fire door',$,$,#18,#30,$,3.,6.,.DOOR.,.NOTDEFINED.,$")
+    .replace("(#98),$,#103", "(#98,#31),$,#103"));
+  const doors = await asked(source, (ctx) => ctx.model.linkedElements({ discipline: "fire_protection" }));
+  const door = doors.find((element) => element.name === "Fire door");
+  expect(door?.disciplines).toEqual(expect.arrayContaining(["architecture", "fire_protection"]));
+  expect(door?.systems).toEqual([{ name: "FP-1", predefinedType: "FIREPROTECTION" }]);
+}, 60_000);
+
+test("the classes the reader skips subtype checks for are the building's or the site's whatever their subtype", () => {
   const classes = [...new Set(listDisciplines().flatMap((row) => (row.importedClasses ?? []).map((rule) => rule.entity)))].filter((entity) => SETTLED.test(entity.toUpperCase()));
   expect(classes.length).toBeGreaterThan(12);
   const building = new Set(["architecture", "structure", "civil"]);

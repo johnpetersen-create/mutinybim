@@ -6,6 +6,33 @@ export * from "./display-units";
 export { lengthLabelSchema, lengthLabelText, type LengthLabel } from "./length-label";
 export * from "./model";
 export { modelEnvelopeSchema, readModelSnapshot } from "./model-snapshot";
+export {
+  auditModelExternalAssets,
+  createPortableNativePackage,
+  FORBIDDEN_PORTABLE_TOP_LEVEL_KEYS,
+  PORTABLE_NATIVE_PACKAGE_FORMAT,
+  PORTABLE_NATIVE_PACKAGE_SCHEMA_VERSION,
+  PORTABLE_PACKAGE_LIMITS,
+  PORTABLE_PACKAGE_MODEL_ID,
+  portableNativePackageSchema,
+  readPortableNativePackage,
+  serializePortableNativePackage,
+  SUPPORTED_PORTABLE_ASSET_FORMATS,
+  type CreatePortableNativePackageInput,
+  type DecodedPortableAsset,
+  type PortableAssetEntry,
+  type PortableAssetIssue,
+  type PortableAssetIssueKind,
+  type PortableNativePackage,
+  type PortableNativePackagePayload,
+  type PortablePackageAssets,
+  type PortablePackageMeshInput,
+  type PortablePackageReadErrorCode,
+  type PortablePackageReadResult,
+  type PortablePackageScope,
+  type PortablePackageSource,
+  type ReadPortableNativePackageOptions,
+} from "./portable-package";
 export type { StoryRead } from "./story-reads";
 export * from "./topology";
 export * from "./derived";
@@ -104,6 +131,7 @@ export * from "./drawing/printed-items";
 export * from "./drawing/print-hash";
 export { STANDARD_SHEET_CAP_RATIO, sheetTextFamily, usesCourier } from "./drawing/printed-text";
 export * from "./drawing/title-block-definition";
+export * from "./drawing/title-block-bindings";
 export * from "./drawing/inline-picture";
 export * from "./drawing/title-block";
 export * from "./drawing/title-block-fit";
@@ -407,11 +435,13 @@ export * from "./registry/class-plan-graphics-point";
 export * from "./elements/section-parameter-point";
 export * from "./connections/run-faces";
 export * from "./elements/create-feature";
+export * from "./elements/type-reach";
 export * from "./datums/rows";
 export { REFERENCE_PLANE_KIND, isReferencePlane, referencePlaneLabel, type ReferencePlane as DatumReferencePlane } from "./datums/reference-plane";
 export * from "./datums/grid-labels";
 export * from "./datums/layout-points";
 export * from "./datums/site-zones";
+export * from "./datums/safety-zone-policy";
 export * from "./datums/grid-curve";
 export * from "./datums/grid-location";
 export { PLACEMENT_MAX_OFFSET_MM } from "./placement/geometric";

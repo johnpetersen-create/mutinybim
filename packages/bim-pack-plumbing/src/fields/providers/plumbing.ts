@@ -1,8 +1,9 @@
 import { QUANTITY_BINDINGS } from "@permitzip/bim-units";
-import { CONNECTION_SIZE_KEYS, QUANTITIES, QUANTITY_KEYS, quantityParameterKey, type QuantityKey, nominalInOf, segmentLength3, pipeSegmentOf, resolvePipingField, command, finite, locked, resolvedNumber, resolvedText, textOrNull, type BimElement, type ProviderField } from "@permitzip/bim-kernel";
+import { CONNECTION_SIZE_KEYS, QUANTITIES, QUANTITY_KEYS, quantityParameterKey, type QuantityKey, nominalInOf, segmentLength3, pipeSegmentOf, resolvePipingField, command, finite, locked, resolvedNumber, resolvedText, textOrNull, type BimElement, type ProviderField, type RelationshipPair } from "@permitzip/bim-kernel";
 import type { FieldProvider } from "@permitzip/bim-kernel";
 import { pipeCarriesQuantity, plumbingQuantity, systemTotalQuantity } from "../plumbing";
 import { resolveStackField, stackOwnerOf, STACK_FIELD_PATHS } from "../../plumbing/stack-fields";
+import { stackVentedByOf, ventServedStacksOf } from "../../plumbing/vent-stacks";
 import { projectPlumbingSettings } from "../../routing/pipe/plumbing-catalog";
 import { pipeInsulationRValue, scheduledPipeInsulation } from "../../routing/pipe/plumbing-settings";
 
@@ -17,6 +18,7 @@ import { pipeInsulationRValue, scheduledPipeInsulation } from "../../routing/pip
 const LOADED = ["mep.load_point", "mep.plumbing_fixture", "mep.equipment", "mep.pipe_accessory"];
 const PIPE = ["mep.pipe", "mep.run_fitting"];
 const STACK_CLASSES = ["mep.pipe", "mep.run_fitting", "mep.riser"];
+const VENT_STACK_CLASSES = ["mep.pipe", "mep.run_fitting", "mep.riser", "mep.pipe_accessory"];
 const RUN = ["mep.pipe", "mep.duct", "mep.run_fitting"];
 
 const FT = 304.8;
@@ -145,25 +147,26 @@ const STACK_ELEMENT_KINDS = [
   "space",
 ] as const;
 
-/** A stack's fields on each of its pipes, joints, and plumbing risers (plumbing/stack-fields.ts). */
+/** A stack's fields on each of its pipes, joints, plumbing risers, and VTRs (plumbing/stack-fields.ts). */
 const stackFields: ProviderField[] = STACK_FIELD_PATHS.map((p): ProviderField => {
   const isSize = p.path === "stack.size";
   const isDfu = p.path === "stack.dfu";
+  const isVentedDfu = p.path === "stack.vented_dfu";
   const isWsfu = p.path === "stack.wsfu";
-  if (isSize || isDfu || isWsfu) {
-    const kind = isSize ? "length" : isDfu ? QUANTITY_BINDINGS.dfu.kind : QUANTITY_BINDINGS.wsfu_total.kind;
-    const unit = isSize ? "in" : isDfu ? QUANTITY_BINDINGS.dfu.unit : QUANTITY_BINDINGS.wsfu_total.unit;
+  if (isSize || isDfu || isVentedDfu || isWsfu) {
+    const kind = isSize ? "length" : isDfu || isVentedDfu ? QUANTITY_BINDINGS.dfu.kind : QUANTITY_BINDINGS.wsfu_total.kind;
+    const unit = isSize ? "in" : isDfu || isVentedDfu ? QUANTITY_BINDINGS.dfu.unit : QUANTITY_BINDINGS.wsfu_total.unit;
     return {
       path: p.path,
       label: p.label,
-      classes: STACK_CLASSES,
+      classes: isVentedDfu ? VENT_STACK_CLASSES : STACK_CLASSES,
       valueType: "quantity",
       kind,
       unit,
-      // A stack's size doesn't add up; its fixture units do, once per stack: every piece of the stack
-      // carries the stack's own total, so a combined row and a schedule total fold it per stack (#1291).
-      aggregation: isSize ? "none" : "sum",
-      ...(isSize ? {} : { sharedBy: (el: BimElement, ctx: { readonly elements: Readonly<Record<string, BimElement>> }) => stackOwnerOf(ctx.elements, el.id) }),
+      // A stack's size doesn't add up; a drainage stack's DFU/WSFU adds once per stack (#1291);
+      // a vent header's vented_dfu already sums the stacks feeding it, so totalling a column of vents double counts.
+      aggregation: isSize || isVentedDfu ? "none" : "sum",
+      ...(isSize || isVentedDfu ? {} : { sharedBy: (el: BimElement, ctx: { readonly elements: Readonly<Record<string, BimElement>> }) => stackOwnerOf(ctx.elements, el.id) }),
       writer: STACK_WRITER,
       deps: { connections: true, elementKinds: STACK_ELEMENT_KINDS },
       group: "Stack",
@@ -181,6 +184,30 @@ const stackFields: ProviderField[] = STACK_FIELD_PATHS.map((p): ProviderField =>
     read: (el, ctx) => textOrNull(resolveStackField(ctx.elements, el.id, p.path)?.text),
   };
 });
+
+/** Typed relationship between vent stacks / VPC 904.5 vent headers / VTRs and the drainage stacks they serve (#1293). */
+const VENTS_STACKS_RELATIONSHIP: RelationshipPair = {
+  forward: {
+    id: "vents_stacks",
+    label: "Vents stacks",
+    cardinality: "many",
+    from: VENT_STACK_CLASSES,
+    to: ["mep.pipe"],
+    traversal: "direct",
+    description: "Drainage stacks served by this stack vent, vent stack, VPC 904.5 vent header, or VTR.",
+  },
+  inverse: {
+    id: "vented_by",
+    label: "Vented by",
+    cardinality: "many",
+    from: STACK_CLASSES,
+    to: ["mep.pipe", "mep.pipe_accessory"],
+    traversal: "direct",
+    description: "Vent stacks, VPC 904.5 vent headers, and VTRs that vent this drainage stack.",
+  },
+  deps: { connections: true, elementKinds: STACK_ELEMENT_KINDS },
+  description: "Vent stacks, VPC 904.5 vent headers, and VTRs to the drainage stacks they serve.",
+};
 
 /** The water pressure loss numbers on a water pipe (`fields/water.ts`), read from the pressure solve so a schedule cell matches the sheet and the hydraulics panel. */
 const SOLVED = "Read from the domestic water pressure solve.";
@@ -271,4 +298,9 @@ const insulationFields: ProviderField[] = [
 export const PLUMBING_FIELD_PROVIDER: FieldProvider = {
   id: "mep.plumbing",
   fields: [...loadFields, ...sizeFields, ...connectionTypeFields, ...carriesFields, ...pipeFields, ...insulationFields, ...stackFields, ...waterFields],
+  relationships: [VENTS_STACKS_RELATIONSHIP],
+  resolvers: {
+    vents_stacks: (el, ctx) => ventServedStacksOf(ctx.elements, el.id),
+    vented_by: (el, ctx) => stackVentedByOf(ctx.elements, el.id),
+  },
 };

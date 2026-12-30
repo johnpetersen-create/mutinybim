@@ -1563,10 +1563,10 @@ export const plumbingCodeRules: readonly RuleDef[] = [
   },
   {
     id: "stack-vent-check",
-    version: 1,
+    version: 2,
     pack: "systems",
     severity: "error",
-    title: "Waste stack vent smaller than its stack or over its DFU limit, or over a project story limit (IPC 913.3 / Table 913.4)",
+    title: "Waste stack vent (IPC 913.2 / 913.3 / Table 913.4) or single-stack vent system (IPC 917.2 / Table 917.2) violates eligibility, offset, size, water-closet, branch-interval, total DFU, or project story limits",
     scope: "system",
     run: (ctx, el) => {
       if (!isDrainSystem(el)) return;
@@ -1575,6 +1575,7 @@ export const plumbingCodeRules: readonly RuleDef[] = [
         const anchor = els[f.anchorId];
         ctx.emit({
           rule: "stack-vent-check",
+          subject: f.code,
           severity: f.severity,
           elementIds: [...f.elementIds],
           at: anchor ? atElement(ctx, anchor) : atElement(ctx, el),

@@ -39,6 +39,7 @@ it.each(["what is inside this wall here", "is there a stud here", "see inside"])
 it("names the modeled stud under the middle, and counts the pipe and the conduit beside it", async () => {
   const { window, words, crossed } = await look({ wall: walls[0], ...here, face: "right" });
   expect(words).toMatchObject({ name: expect.stringMatching(/framing/i), size: '1 1/2" x 5 1/2"', within: expect.stringContaining("W-1"), behind: null, layers: LAYERS, notes: [] });
+  expect(window?.radiusMm).toBe(600);
   expect(window?.members).toEqual([SHOWCASE_INSIDE.framing]);
   expect(window?.inside.slice().sort()).toEqual(["g461-conduit-s1", SHOWCASE_INSIDE.framing, "g461-pipe-s1"].sort());
   expect(crossed.map((one) => one.elementId)).toEqual([walls[0], SHOWCASE_INSIDE.framing]);

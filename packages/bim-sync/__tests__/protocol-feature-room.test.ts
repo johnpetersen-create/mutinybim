@@ -87,7 +87,7 @@ describe("room in the protocol's feature list", () => {
     // Everything is really switched on: one feature from each optional service, and the model server's own.
     expect(features).toEqual(expect.arrayContaining([
       ...serverProtocol().features, PROTOCOL_FEATURES.pagedBoot, PROTOCOL_FEATURES.branchesImport, PROTOCOL_FEATURES.changesetPatch, PROTOCOL_FEATURES.saveReceipts,
-      BRANCHES_SESSIONS_FEATURE, HISTORY_COVERAGE_READ_FEATURE, BRANCHES_MERGE_INTO_FEATURE, MERGE_FEATURE, QUANTITY_DELTA_FEATURE, LINEAGES_REVIEW_FEATURE, LINEAGES_ACCEPT_BACK_FEATURE,
+      BRANCHES_SESSIONS_FEATURE, HISTORY_COVERAGE_READ_FEATURE, BRANCHES_MERGE_INTO_FEATURE, PROTOCOL_FEATURES.branchesReopen, MERGE_FEATURE, QUANTITY_DELTA_FEATURE, LINEAGES_REVIEW_FEATURE, LINEAGES_ACCEPT_BACK_FEATURE,
     ]));
     expectRoom("A model server that serves everything", features);
   });

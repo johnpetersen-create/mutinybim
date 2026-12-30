@@ -4,7 +4,7 @@
  * Steel floor framing read against a model, built with the script kit: a 16 ft x 12 ft floor on two 5-1/2 in walls,
  * with 1000S162-54 joists at 16 in and a 4 ft x 3 ft hole. Loads, sizes and strengths are synthetic.
  */
-import { asElementId, fieldProviderRegistry, playCopy, type Command } from "@permitzip/bim-kernel";
+import { asElementId, fieldProviderRegistry, playCopy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { building, checks, parts as partKit, routes, structural, units, type SteelFloorSpec } from "@permitzip/bim-script";
 import { houseFramingCommands, proposeHouseFraming, cfsDeckMemberId, cfsGross, floorFramingOf, planCfsDeckSave, savedCfsDeckPartIds, parseCfsDesignation } from "../src";
@@ -136,6 +136,8 @@ describe("layout", () => {
   it("carries the joists on a girder of two sections on posts, cut or continuous over it", async () => {
     const cut = read(await floor({ holes: [], layout: { girders: [GIRDER] } }), "SF");
     expect(errorsOf(cut)).toEqual([]);
+    // Legacy saved steel layouts include the walls read at the girder elevation.
+    expect(cut.signature).toBe("fd096756");
     expect(cut.members.filter((m) => m.key.startsWith("J1:")).map((m) => m.supports.map((s) => s.id))).toEqual([["wW-1", "G1"], ["G1", "wE-1"]]);
     const girder = cut.members.filter((m) => m.role === "girder");
     expect(girder).toHaveLength(4);
@@ -144,6 +146,80 @@ describe("layout", () => {
     expect(cut.members.filter((m) => m.role === "post")).toHaveLength(6);
     const over = read(await floor({ holes: [], layout: { girders: [GIRDER], continuous: true } }), "SF");
     expect(over.members.find((m) => m.key.startsWith("J1:"))!.supports.map((s) => s.id)).toEqual(["wW-1", "G1", "wE-1"]);
+  });
+
+  it("seats a steel girder in a flat stepped wall pocket at its underside, independent of a short step at joist height", async () => {
+    const base = await floor({
+      holes: [],
+      layout: { supports: ["wW-1", "wE-1", "stemS-1"], girders: [{ ...GIRDER, postsMm: [6 * FT, 12 * FT] }] },
+      walls: (ctx) => {
+        wall(ctx, "wW", [2.75, 0], [2.75, 144]);
+        wall(ctx, "wE", [189.25, 0], [189.25, 144]);
+        wall(ctx, "stemS", [0, 4], [192, 4], WALL_TOP);
+      },
+    });
+    const stem = base.elements["stemS-1"];
+    if (stem?.kind !== "wall") throw new Error("stemS-1 is not a wall");
+    const stepped: ModelState = {
+      ...base,
+      elements: {
+        ...base.elements,
+        "stemS-1": {
+          ...stem,
+          bodyProfile: [
+            { atMm: 0, baseMm: 0, topMm: WALL_TOP * IN },
+            { atMm: IN, baseMm: 0, topMm: WALL_TOP * IN },
+            { atMm: IN, baseMm: 0, topMm: (WALL_TOP - 4) * IN },
+            { atMm: 92 * IN, baseMm: 0, topMm: (WALL_TOP - 4) * IN },
+            { atMm: 92 * IN, baseMm: 0, topMm: (WALL_TOP - 10) * IN },
+            { atMm: 100 * IN, baseMm: 0, topMm: (WALL_TOP - 10) * IN },
+            { atMm: 100 * IN, baseMm: 0, topMm: (WALL_TOP - 4) * IN },
+            { atMm: 192 * IN, baseMm: 0, topMm: (WALL_TOP - 4) * IN },
+          ],
+        },
+      },
+    };
+    const r = read(stepped, "SF");
+    expect(errorsOf(r)).toEqual([]);
+    expect(codes(r)).not.toContain("support-not-bearing");
+    expect(r.members.find((m) => m.key === "G1-p1-1")?.supports[0]).toMatchObject({ id: "stemS-1", end: "seat", bearingMm: 139.7 });
+  });
+
+  it("uses the framing post's own bearing even when a beam is named post", async () => {
+    // Dropped beam literally named "post" at girder underside keeps its element id (never rewritten to G1:post).
+    const onNamedBeam = read(await floor({
+      holes: [],
+      layout: { supports: ["wW-1", "wE-1", "post"], girders: [{ ...GIRDER, postsMm: [6 * FT, 12 * FT] }] },
+      walls: (ctx) => {
+        wall(ctx, "wW", [2.75, 0], [2.75, 144]);
+        wall(ctx, "wE", [189.25, 0], [189.25, 144]);
+        building.beam(ctx, { id: "post", level: "L1", from: { x: ft(1), y: inch(1.75) }, to: { x: ft(15), y: inch(1.75) }, width: inch(3.5), depth: inch(10), startOffset: inch(WALL_TOP - 10), endOffset: inch(WALL_TOP - 10) });
+      },
+    }), "SF");
+    expect(errorsOf(onNamedBeam)).toEqual([]);
+    expect(codes(onNamedBeam)).not.toContain("support-not-bearing");
+    expect(onNamedBeam.members.find((m) => m.key === "G1-p1-1")?.supports).toMatchObject([
+      { id: "post", end: "seat", bearingMm: 88.9 },
+      { id: "G1:post", end: "seat", bearingMm: 76.2, atMm: 1790.7 },
+    ]);
+    expect(onNamedBeam.members.find((m) => m.key === "G1-p1-2")?.supports).toMatchObject([
+      { id: "G1:post", end: "seat", bearingMm: 76.2, atMm: 38.1 },
+      { id: "G1:post", end: "seat", bearingMm: 152.4, atMm: 1752.6 },
+    ]);
+  });
+
+  it("reports an unused dropped wall and an unsupported girder when they miss each other", async () => {
+    const missedWall = read(await floor({
+      holes: [],
+      layout: { supports: ["wW-1", "wE-1", "stemMiss-1"], girders: [{ ...GIRDER, postsMm: [6 * FT, 12 * FT] }] },
+      walls: (ctx) => {
+        wall(ctx, "wW", [2.75, 0], [2.75, 144]);
+        wall(ctx, "wE", [189.25, 0], [189.25, 144]);
+        wall(ctx, "stemMiss", [0, -10], [192, -10], WALL_TOP - 10);
+      },
+    }), "SF");
+    expect(missedWall.complete).toBe(false);
+    expect(codes(missedWall)).toEqual(expect.arrayContaining(["girder-unsupported", "support-not-bearing"]));
   });
 
   it("hangs an L-shaped floor's joists on a flush wide flange past its inside corner, and sits them on a dropped one", async () => {

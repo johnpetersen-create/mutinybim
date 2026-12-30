@@ -397,7 +397,11 @@ describe("bim-script branches kit (#672)", () => {
   });
 
   it("surfaces branches kit functions and recipe in reference search and kitDeclarations", () => {
-    const hits = searchReference("branch", 20).map((h) => h.name);
+    // A namespace search lists its functions first. Ask for one more hit for the recipe.
+    const functions = searchReference("branches.*").map(hit => hit.name);
+    const hits = searchReference("branch", functions.length + 1).map(hit => hit.name);
+    expect(hits.slice(0, functions.length).sort()).toEqual(functions.sort());
+    expect(hits[functions.length]).toBe("Hosted model branching");
     expect(hits).toEqual(
       expect.arrayContaining([
         "branches.current",
@@ -406,7 +410,7 @@ describe("bim-script branches kit (#672)", () => {
         "branches.checkout",
         "branches.proposeMerge",
         "branches.rebaseFromMain",
-        "Hosted model branching",
+        "branches.modelAccess",
       ]),
     );
     expect(searchReference("close branch", 3).map((h) => h.name)).toContain("branches.close");

@@ -94,6 +94,10 @@ async function signInAssistant(cookie: string, resource = `${base}/mcp`, scope =
   expect(consent.status).toBe(200);
   const consentHtml = await consent.text();
   expect(consentHtml).toContain("Let “Test Assistant” use your models?");
+  if (scope === "models") {
+    expect(consentHtml).toContain("Only with your approval can it create a model, change company access or publish a public showcase.");
+    expect(consentHtml).not.toContain("can’t share or delete models");
+  }
   // The browser checks form-action on every redirect after Allow, and an assistant's callback can go on to its app scheme.
   expect(consent.headers.get("content-security-policy")).not.toContain("form-action");
   const allowed = await post("/oauth/authorize", { request: params.toString(), decision: "allow" }, cookie);

@@ -28,7 +28,7 @@ import { MERGE_FEATURE } from "./merge/messages";
 import { QUANTITY_DELTA_FEATURE } from "./delta/messages";
 import { REFERENCE_AREA_DEDUCTIONS_FEATURE, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_REGIONS_FEATURE, UNDERLAYS_CAD_3D_FEATURE, UNDERLAYS_VECTOR_RECORDS_FEATURE } from "@permitzip/bim-kernel";
 import { VIEW_FLYTHROUGH_FEATURE, VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE, VIEW_WALK_COURSE_FEATURE, VIEW_WALK_GAME_FEATURE, VIEW_WALKER_FEATURE, VIEW_WALK_BEHIND_FEATURE, VIEW_WALK_WEAR_FEATURE } from "@permitzip/bim-kernel";
-import { SHEET_PDF_FEATURE, SHEET_INLINE_IMAGES_FEATURE, TITLE_BLOCK_BORDERS_FEATURE } from "@permitzip/bim-kernel";
+import { SHEET_PDF_FEATURE, SHEET_INLINE_IMAGES_FEATURE, TITLE_BLOCK_BINDINGS_FEATURE, TITLE_BLOCK_BORDERS_FEATURE } from "@permitzip/bim-kernel";
 import { DIMENSION_FIXED_UNITS_FEATURE, DIMENSION_TEXT_FEATURE, PLACEMENT_ANCHORS_FEATURE, VIEW_LINK_CORNER_RADIUS_FEATURE, VIEW_LINK_LOAD_LINES_FEATURE, LEADER_ROUTING_FEATURE, NOTE_ABOUT_ELEMENTS_FEATURE, VIEW_LINK_SWEEP_FEATURE, NOTE_LEADER_REFS_FEATURE } from "@permitzip/bim-kernel";
 
 /**
@@ -367,6 +367,7 @@ export const PROTOCOL_FEATURES = {
   documentsPrintCapitalsOptOut: DOCUMENTS_PRINT_CAPITALS_OPT_OUT_FEATURE,
   /** Independent printed edges and title strip rule on a reusable title block. */
   documentsTitleBlockBorders: TITLE_BLOCK_BORDERS_FEATURE,
+  documentsTitleBlockBindings: TITLE_BLOCK_BINDINGS_FEATURE,
   /** Reusable title block guide definitions and per-sheet visibility. */
   documentsAlignmentGuides: ALIGNMENT_GUIDES_FEATURE,
   /** Independent sheet numbering scopes (`SheetProps.numberingScope`) allowing identical printed sheet numbers across distinct scopes. */
@@ -650,6 +651,7 @@ export const CLIENT_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.documentsPrintCapitals,
   PROTOCOL_FEATURES.documentsPrintCapitalsOptOut,
   PROTOCOL_FEATURES.documentsTitleBlockBorders,
+  PROTOCOL_FEATURES.documentsTitleBlockBindings,
   PROTOCOL_FEATURES.documentsAlignmentGuides,
   PROTOCOL_FEATURES.documentsSheetNumberingScope,
   PROTOCOL_FEATURES.partsWallFaceHost,
@@ -851,6 +853,7 @@ export const SERVER_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.documentsPrintCapitals,
   PROTOCOL_FEATURES.documentsPrintCapitalsOptOut,
   PROTOCOL_FEATURES.documentsTitleBlockBorders,
+  PROTOCOL_FEATURES.documentsTitleBlockBindings,
   PROTOCOL_FEATURES.documentsAlignmentGuides,
   PROTOCOL_FEATURES.documentsSheetNumberingScope,
   PROTOCOL_FEATURES.partsWallFaceHost,

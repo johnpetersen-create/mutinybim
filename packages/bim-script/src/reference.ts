@@ -144,7 +144,7 @@ const EXTRA_STRUCTURAL_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "structural.frameFloor",
-    summary: "Frame a floor (a slab: the deck) in wood, or change its framing: one framing set per floor, updated in place. Stores only the engineer's inputs: sawn joistSize or an engineered joistProduct (drawn to its maker's stated size; structural.designFloorMember checks it against capacities you state from the maker's report), rimSize, spacing, direction in degrees, layoutFrom, the walls and beams the joists bear on (supports, never inferred), girders (id, a point it passes through, built-up size, post positions, postSize, postBaseBelowJoists), headerPlies and trimmerPlies for the floor's holes (drawn, or cut by what it hosts), per-hole plies, blocking at supports, blocking and bridging rows, cantilevers (each support the joists run over to a free end, with their backspan), and per-joist double or skip. Rims, bands, joists, headers, trimmers, tail joists, girder plies, posts, blocking and bridging are derived on every read. Refused or reported, never guessed: a joist end over no support, a support whose top is not at the joists, a cantilever nobody stated or without its backspan, a hole that reaches an edge, a girder or another hole, an edge in short facets (a curve) with no curvedRim stated, an edge nearly along the joists, a thickened slab. curvedRim \"segments\" cuts the rim in the curve's own straight pieces and each joist to the piece in front of it. A hole that is not a rectangle square to the joists is framed as the smallest one around it, and says so; openings: { hole1: { follow: true } } adds a header along each angled edge and short joists to it. Along an angled edge the rim follows the edge and the joists are cut to it. A sloped floor is framed as a plane, with structural.frameRoof. Nothing is sized. Read slab, wall, beam, component and part.",
+    summary: "Frame a floor (a slab: the deck) in wood, or change its framing: one framing set per floor, updated in place. Stores only the engineer's inputs: sawn joistSize or an engineered joistProduct (drawn to its maker's stated size; structural.designFloorMember checks it against capacities you state from the maker's report), rimSize, spacing, direction in degrees, layoutFrom, the walls and beams the joists or girder ends bear on (supports, never inferred, including flat wall pockets), girders (id, a point it passes through, built-up size, post positions, postSize, postBaseBelowJoists), headerPlies and trimmerPlies for the floor's holes (drawn, or cut by what it hosts), per-hole plies, blocking at supports, blocking and bridging rows, cantilevers (each support the joists run over to a free end, with their backspan), and per-joist double or skip. Rims, bands, joists, headers, trimmers, tail joists, girder plies, posts, blocking and bridging are derived on every read. Refused or reported, never guessed: a joist end over no support, a support whose top is not at the joists, a cantilever nobody stated or without its backspan, a hole that reaches an edge, a girder or another hole, an edge in short facets (a curve) with no curvedRim stated, an edge nearly along the joists, a thickened slab. curvedRim \"segments\" cuts the rim in the curve's own straight pieces and each joist to the piece in front of it. A hole that is not a rectangle square to the joists is framed as the smallest one around it, and says so; openings: { hole1: { follow: true } } adds a header along each angled edge and short joists to it. Along an angled edge the rim follows the edge and the joists are cut to it. A sloped floor is framed as a plane, with structural.frameRoof. Nothing is sized. Read slab, wall, beam, component and part.",
     topics: ["structural", "wood", "floor framing", "joist", "joists", "rim joist", "band joist", "header", "trimmer", "tail joist", "girder", "post", "blocking", "bridging", "opening", "stair opening", "floor opening", "cantilever", "backspan", "overhang", "angled edge", "curved edge", "curved floor", "angled opening", "skewed opening", "sloped floor", "I-joist", "engineered wood", "residential", "derived", "regenerate"],
     signature: "frameFloor(ctx: ScriptContext, spec: FrameFloorSpec): string",
     example: kitExampleSource("wood-floor-framing"),
@@ -5576,6 +5576,16 @@ export interface SliceBranchInfo { readonly mine?: boolean; readonly id: string;
 /** from: "main", or the id or exact name of the branch to start from (absent: the current branch, Main when on Main). */
 export interface BranchCreateSpec { readonly name: string; readonly from?: string; readonly fromRevision?: number }
 export interface BranchCheckoutSpec { readonly target: string }
+/** Values for the hosted script host.model-access. On create, supply both organization and grant or neither. */
+export type ModelAccessRequest =
+  | { action: "status" }
+  | { action: "create"; requestId: string; name: string; start: "blank" | "sample"; organization?: string | undefined; grant?: "view" | "edit" | undefined }
+  | { action: "share"; organization: string; previous: "none" | "view" | "edit"; grant: "none" | "view" | "edit" };
+export interface ModelAccessCall {
+  readonly model_id: string;
+  readonly script: { readonly key: "host.model-access"; readonly version: "1" };
+  readonly values: ModelAccessRequest;
+}
 /** Main (id "main") or a branch. */
 export interface BranchLine { readonly id: string; readonly name: string }
 /** Another branch's question, or one asked here that got replies there. status: where it was read (line). replies: the newest few this branch doesn't have; earlierReplies: older ones left out. */
@@ -11470,7 +11480,7 @@ export interface ClearanceEvidence {
   readonly clearance: Measure | null;
   /** measured: on the solids, the most the real gap can be. broad_phase_only: between boxes or envelopes, the least it can be. */
   readonly gap?: Measure;
-  /** measured: the least the real gap can be; equal to gap when both bodies are exact. */
+  /** measured: the least the real gap can be; equal to gap when both bodies are exact, but less where the check takes the wall at a recess as a little thicker than it is. */
   readonly least?: Measure;
   /** measured: how deep the solids overlap, when they do. */
   readonly overlap?: Measure;
@@ -12099,6 +12109,120 @@ export interface SafetyZoneSeries {
   readonly periods: readonly SafetyZonePeriod[];
   /** Every zone read, in force or not, as civil.safetyZones returns them. */
   readonly zones: SafetyZoneSet;
+}
+export type SafetyZoneKind = "exclusion" | "pedestrian_route" | "swing_sector" | "fall_zone" | "reversing_path";
+export type SafetyZonePolicy = "exclude" | "warn" | "permit";
+export type SafetyZoneTrigger = "always" | "moving" | "slewing" | "reversing";
+export interface SafetyZoneRule {
+  readonly subject: string;
+  readonly policy: SafetyZonePolicy;
+}
+export interface SafetyZoneSubject {
+  readonly category: "machines" | "people";
+  readonly role?: string;
+}
+export interface SafetyZoneCircleSpec {
+  readonly center: { readonly x: Measure | number; readonly y: Measure | number };
+  readonly radius: Measure;
+  readonly segments?: number;
+}
+export interface CreateSafetyZoneSpec {
+  readonly id?: string;
+  readonly name: string;
+  readonly kind: SafetyZoneKind;
+  readonly level?: string;
+  readonly outline?: readonly { readonly x: Measure | number; readonly y: Measure | number }[];
+  readonly circle?: SafetyZoneCircleSpec;
+  readonly bottom?: Measure;
+  readonly top?: Measure;
+  readonly from?: string;
+  readonly to?: string;
+  readonly stage?: string;
+  readonly rules: readonly SafetyZoneRule[];
+  readonly trigger?: SafetyZoneTrigger;
+  readonly trackerKind?: "restricted" | "hazard" | "muster";
+}
+export interface CreatedSafetyZone {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: SafetyZoneKind;
+  readonly levelId: string;
+  readonly bottomMm: number;
+  readonly topMm: number;
+  readonly rules: readonly SafetyZoneRule[];
+  readonly trigger: SafetyZoneTrigger;
+  readonly window?: { readonly from?: string; readonly to?: string };
+  readonly stage?: { readonly id: string; readonly name: string };
+}
+export interface StandingMotionSpec {
+  readonly kind: "standing";
+  readonly level: string;
+  readonly at: { readonly x: Measure; readonly y: Measure; readonly z?: Measure };
+  readonly radius?: Measure;
+  readonly height?: Measure;
+}
+export interface PathMotionSpec {
+  readonly kind: "path";
+  readonly level: string;
+  readonly points: readonly { readonly x: Measure; readonly y: Measure }[];
+  readonly radius?: Measure;
+  readonly bottom?: Measure;
+  readonly height?: Measure;
+  readonly reversing?: boolean;
+}
+export type SafetyZoneMotionSpec =
+  | StandingMotionSpec
+  | PathMotionSpec
+  | VehicleCheckSpec
+  | { readonly partId: string; readonly kind: "slide"; readonly localAxis: readonly [number, number, number]; readonly from: Measure; readonly to: Measure; readonly restsOn?: readonly string[] }
+  | { readonly partId: string; readonly kind: "turn"; readonly localAxis: readonly [number, number, number]; readonly localPivot?: readonly [Measure, Measure, Measure]; readonly from: Measure; readonly to: Measure; readonly restsOn?: readonly string[] };
+export type SafetyZoneWhenSpec =
+  | { readonly at: string }
+  | { readonly from?: string; readonly to?: string }
+  | { readonly stage: string };
+export interface SafetyZoneCheckSpec {
+  readonly subject: SafetyZoneSubject;
+  readonly motion: SafetyZoneMotionSpec;
+  readonly when?: SafetyZoneWhenSpec;
+  readonly activeTriggers?: readonly SafetyZoneTrigger[];
+}
+export interface SafetyZoneWitness {
+  readonly zoneId: string;
+  readonly piece?: string;
+  readonly enterMm?: number;
+  readonly exitMm?: number;
+  readonly enterDeg?: number;
+  readonly exitDeg?: number;
+  readonly atMm: { readonly x: number; readonly y: number; readonly z: number };
+}
+export interface SafetyZoneBreach {
+  readonly zoneId: string;
+  readonly zoneName: string;
+  readonly zoneKind: SafetyZoneKind;
+  readonly severity: "error" | "warning";
+  readonly policy: "exclude" | "warn";
+  readonly matchedRule: SafetyZoneRule;
+  readonly trigger: SafetyZoneTrigger;
+  readonly window: { readonly from?: string; readonly to?: string; readonly stage?: { readonly id: string; readonly name: string } };
+  readonly subject: SafetyZoneSubject;
+  readonly witness: SafetyZoneWitness;
+  readonly summary: string;
+}
+export interface SafetyZonePermitted {
+  readonly zoneId: string;
+  readonly zoneName: string;
+  readonly zoneKind: SafetyZoneKind;
+  readonly matchedRule: SafetyZoneRule;
+  readonly window: { readonly from?: string; readonly to?: string; readonly stage?: { readonly id: string; readonly name: string } };
+}
+export interface SafetyZoneCheckAnswer {
+  readonly state: "clear" | "warn" | "breached" | "not-proven";
+  readonly breaches: readonly SafetyZoneBreach[];
+  readonly warnings: readonly SafetyZoneBreach[];
+  readonly permitted: readonly SafetyZonePermitted[];
+  readonly checkedZones: readonly string[];
+  readonly skipped: readonly string[];
+  readonly basis: { readonly modelId: string; readonly revision: number };
 }
 export interface LayoutPointSet {
   readonly points: readonly LayoutPointRow[];
@@ -13129,6 +13253,8 @@ export interface SheetLayoutInspection {
 }
 export type TitleBlockLength = Measure | number;
 export interface TitleBlockGraphicSlotSpec {
+  /** Coordinates in paper mm. The number prefix applies only if no discipline is set. */
+  readonly variants?: readonly { discipline: string; numberPrefix?: string; texts: TitleBlockGraphicSlotSpec["texts"]; lines?: TitleBlockGraphicSlotSpec["lines"] }[];
   readonly kind: "graphic"; readonly height?: TitleBlockLength; readonly heightMm?: number; readonly width?: TitleBlockLength; readonly widthMm?: number; readonly label?: string;
   readonly lines?: readonly { readonly x1: TitleBlockLength; readonly y1: TitleBlockLength; readonly x2: TitleBlockLength; readonly y2: TitleBlockLength; readonly weightMm?: number; readonly color?: string; readonly dashed?: boolean }[];
   readonly rects?: readonly { readonly x: TitleBlockLength; readonly y: TitleBlockLength; readonly width: TitleBlockLength; readonly height: TitleBlockLength; readonly fill?: string; readonly stroke?: string; readonly weightMm?: number }[];
@@ -13162,6 +13288,7 @@ export interface SheetImageSpec {
 export interface PlacedSheetImage { readonly id: string; readonly widthMm: number; readonly heightMm: number; readonly widthPx: number; readonly heightPx: number; readonly dpi: number }
 export interface PictureInfo { readonly mime: "image/png" | "image/jpeg"; readonly widthPx: number; readonly heightPx: number; readonly bytes: number }
 export interface TitleBlockDefinitionSpec {
+  readonly projectFields?: readonly { key: string; label: string; choices?: readonly string[]; source?: "latitude" | "elevation_ft" | "climate_zone" | "summer_db_wb_f" | "winter_db_f" }[];
   readonly borderStyles?: Partial<Record<"left" | "top" | "right" | "bottom" | "strip", "solid" | "dashed" | "hidden">>;
   readonly alignmentGuides?: { columns: number; rows: number; centerlines: boolean; headerOffsetMm?: number };
   readonly paperName?: string; readonly paper?: { readonly width: TitleBlockLength; readonly height: TitleBlockLength }; readonly paperMm?: { readonly x: number; readonly y: number };
@@ -21464,7 +21591,7 @@ export interface ChartValues {
 }
 /** \`building.lookInside\`: where to look in, from a point toward another or straight at a place on a wall. */
 export type LookInsideSpec = {
-  /** The round window's radius. Default 300 mm, as in a walk. */
+  /** The round window's radius. Default 600 mm, as in a walk. */
   readonly radius?: Measure;
 } & (
   | {

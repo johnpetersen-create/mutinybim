@@ -23,7 +23,7 @@ export interface OwnerIndex {
   readonly of: ReadonlyMap<number, number>;
 }
 
-/** Classes that belong to the same disciplines whatever their subtype, so nothing more is read of them. */
+/** Classes that belong to the same disciplines whatever their subtype, so only explicit system assignments need checking. */
 export const SETTLED = /^IFC(?:WALL|CURTAINWALL|DOOR|WINDOW|ROOF|STAIR|RAMP|RAILING|SPACE(?!HEATER)|OPENING|BEAM|COLUMN|FOOTING|FURNI|SITE|GEOGRAPHIC)/;
 /** Groups that are systems, as the importer has them. */
 const SYSTEM = /^IFC(?:SYSTEM|DISTRIBUTIONSYSTEM|DISTRIBUTIONCIRCUIT|BUILDINGSYSTEM)$/;
@@ -49,6 +49,10 @@ const OWNER: Partial<ItemsDataConfig> = {
   attributes: ["PredefinedType", "Name", "ObjectType"], attributesDefault: false, relationsDefault: NONE,
   relations: { IsDefinedBy: LEAF, IsTypedBy: LEAF, HasAssignments: LEAF },
 };
+
+// A fire door or an electrically operated window still belongs to its
+// system as well as its architectural class. Skip type and property walks.
+const ASSIGNED: Partial<ItemsDataConfig> = { ...OWNER, relations: { HasAssignments: LEAF } };
 
 const TYPE_SETS: Partial<ItemsDataConfig> = { attributes: ["Name"], attributesDefault: false, relationsDefault: NONE, relations: { HasPropertySets: LEAF } };
 const SET_WORDS: Partial<ItemsDataConfig> = { attributes: ["Name", "NominalValue"], attributesDefault: false, relationsDefault: NONE, relations: { HasProperties: LEAF } };
@@ -109,6 +113,15 @@ export function readOwners(read: ReadItems, items: readonly StatedItem[]): Owner
   inChunks(unsettled.map((item) => item.id), (chunk) => {
     const rows = read(chunk, OWNER);
     chunk.forEach((id, i) => found.set(id, foundOf(rows[i], classes.get(id) ?? "")));
+  });
+  inChunks(items.filter((item) => SETTLED.test(item.ifcClass)).map((item) => item.id), (chunk) => {
+    const rows = read(chunk, ASSIGNED);
+    chunk.forEach((id, i) => {
+      const row = rows[i];
+      if (!row || !related(row, "HasAssignments").length) return;
+      const match = foundOf(row, classOf(row));
+      if (match.facts.systems) found.set(id, match);
+    });
   });
   // Always Revit's words too: whether the file's own systems say enough is the kernel's to judge.
   const all = [...found.values()];

@@ -1,5 +1,6 @@
 'use client'
 
+import { OrganizationLibrary } from './OrganizationLibrary'
 import { DrawingScaleSelect } from './DrawingScaleSelect'
 import { useEffect, useState } from 'react'
 import { DEFAULT_UNIT_SYSTEM, type UnitSystem, TITLE_BLOCK_TYPES, disciplineLabel, floorPlanName, formatParameterValue, listDisciplines, sheetPaperSize, standardProjectParameter, type ProjectParameterDef, type Sheet, type TitleBlockRow, type TitleBlockType, type TitleBlockUse, type ViewElement } from '@permitzip/bim-kernel'
@@ -306,6 +307,7 @@ export function SheetDialog({
   const choices = sheetDisciplineChoices(discipline === SHEET_DISCIPLINE_NONE ? [] : [discipline])
   const mostUsed = titleBlocksInUse[0]
   const [titleBlock, setTitleBlock] = useState<TitleBlockType>(sheet ? (sheet.props?.titleBlock ?? 'arch_d_mutinybim') : (mostUsed?.titleBlock ?? 'arch_d_mutinybim'))
+  const organizationLibrary = useEditorHost().data.organizationLibrary
   const library = useLibraryTitleBlocks()
   const [showGuides, setShowGuides] = useState(sheet?.props?.showAlignmentGuides ?? false)
   const keptRow = sheet?.props?.titleBlockRow ?? null
@@ -318,10 +320,13 @@ export function SheetDialog({
   // Title blocks other sheets carry that neither the library nor this sheet already lists.
   const setRows = titleBlocksInUse.flatMap(({ titleBlockRow, sheetNumbers }) =>
     titleBlockRow && titleBlockRow.id !== keptRow?.id && !library.choices.some((c) => c.id === titleBlockRow.id) ? [{ row: titleBlockRow, sheetNumbers }] : [])
-  // The sheet's own copy stays as it was unless another title block is picked.
+  // Keep the saved snapshot until the user explicitly chooses the new revision.
+  const [refreshRow, setRefreshRow] = useState(false)
+  const newerRow = keptRow && libraryChoice?.row.id === keptRow.id && libraryChoice.row.revision > keptRow.revision
+    ? libraryChoice.row : null
   const [graphic, setGraphic] = useState<TitleBlockRow | null>(null)
   const [editing, setEditing] = useState<Pick<TitleBlockRow, 'name' | 'definition'> | null>(null)
-  const row = choice === SHEET_GRAPHIC ? graphic
+  const row = refreshRow && newerRow ? newerRow : choice === SHEET_GRAPHIC ? graphic
     : choice?.startsWith(LIBRARY) ? (keptRow && choice === `${LIBRARY}${keptRow.id}` ? keptRow
       : (libraryChoice?.row ?? setRows.find((r) => `${LIBRARY}${r.row.id}` === choice)?.row ?? null)) : null
   const [fields, setFields] = useState<Record<string, string>>(() => ({ ...(sheet?.props?.fields ?? {}) }))
@@ -353,6 +358,7 @@ export function SheetDialog({
     // In a form, the dropdown reports an empty pick when its value moves to an option that has not rendered
     // yet (the firm default, as the library answers). Nobody can pick "nothing" here.
     if (value === '') return
+    setRefreshRow(false)
     setPicked(value)
     const builtIn = TITLE_BLOCK_TYPES.find((t) => `${BUILT_IN}${t}` === value)
     if (builtIn) setTitleBlock(builtIn)
@@ -476,6 +482,11 @@ export function SheetDialog({
                   </SelectGroup>
                 </SelectContent>
               </Select>
+              {newerRow && keptRow && (
+                <Button type="button" variant="outline" disabled={busy} onClick={() => setRefreshRow(!refreshRow)}>
+                  {refreshRow ? `Keep saved revision ${keptRow.revision}` : `Use library revision ${newerRow.revision}`}
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="outline"
@@ -498,6 +509,10 @@ export function SheetDialog({
               <FieldDescription>Snap to rows and columns on this sheet. Hiding guides leaves placements unchanged.</FieldDescription>
               {library.note ? <FieldDescription>{library.note}</FieldDescription> : <FieldDescription>Firm title blocks and the default: Settings › MutinyBIM library › Title blocks.</FieldDescription>}
             </Field>
+            {organizationLibrary && <OrganizationLibrary port={organizationLibrary} current={row} onUse={selected => {
+              setGraphic(selected)
+              setPicked(SHEET_GRAPHIC)
+            }} />}
             <FieldDescription>
               A blank field prints the project&apos;s information, filled in once for every sheet
               {onProjectInfo ? (

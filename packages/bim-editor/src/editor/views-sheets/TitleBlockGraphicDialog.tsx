@@ -101,21 +101,27 @@ function strokeInk(tone: Tone | undefined, color: string | undefined, monochrome
  */
 export function TitleBlockSvgPreview({
   definition,
+  sample,
+  stripOnly = false,
   monochrome = false,
   showDrawingArea = true,
   compact = false,
   className,
 }: {
   readonly definition: TitleBlockDefinition
+  readonly stripOnly?: boolean
+  readonly sample?: Parameters<typeof buildTitleBlockPreviewScene>[1]
   readonly monochrome?: boolean
   readonly showDrawingArea?: boolean
   readonly compact?: boolean
   readonly className?: string
 }) {
   const scene = useMemo(
-    () => buildTitleBlockPreviewScene(definition, { showDrawingArea }),
-    [definition, showDrawingArea],
+    () => buildTitleBlockPreviewScene(definition, { ...sample, showDrawingArea }),
+    [definition, sample, showDrawingArea],
   )
+  const frame = titleBlockStripFrame(definition)
+  const paper = sample ? 'var(--mutiny-paper)' : 'var(--mutiny-viewer-plan-background)'
   const fontById = useMemo(() => new Map((scene.fonts ?? []).map((f) => [f.id, f])), [scene.fonts])
   const clipBase = useId().replace(/[^a-zA-Z0-9_-]/g, '')
 
@@ -206,11 +212,13 @@ export function TitleBlockSvgPreview({
       <svg
         role="img"
         aria-label={`${definition.paperName} title block preview`}
-        viewBox={`0 0 ${scene.paper.x} ${scene.paper.y}`}
+        viewBox={stripOnly
+          ? `${frame.left - 1} ${frame.top - 1} ${frame.right - frame.left + 2} ${frame.bottom - frame.top + 2}`
+          : `0 0 ${scene.paper.x} ${scene.paper.y}`}
         className="block h-auto w-full border border-(--mutiny-border)"
-        style={{ background: 'var(--mutiny-viewer-plan-background)' }}
+        style={{ background: paper }}
       >
-        <rect x={0} y={0} width={scene.paper.x} height={scene.paper.y} fill="var(--mutiny-viewer-plan-background)" />
+        <rect x={0} y={0} width={scene.paper.x} height={scene.paper.y} fill={paper} />
         {/* Graphic panels' pictures sit under the linework, cut to their slot, as the sheet prints them. */}
         {(scene.images ?? []).map((im, idx) =>
           im.uri ? (

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { disciplineLabel, linkedObjectDisciplines, systemsOfLinked, type Command, type LinkedSurfaceSource } from "@permitzip/bim-kernel";
+import { disciplineLabel, linkedDisciplinesAndSystems, type Command, type LinkedSurfaceSource } from "@permitzip/bim-kernel";
 
 /**
  * G-964: whose work each object of a linked IFC is, as `ctx.model.linkedElements()` tells a script. The file is
@@ -41,13 +41,13 @@ const COLUMNS = [
 /** One row per linked object: what the file says of it and the disciplines that makes it. */
 export function showcaseLinkedTradeRows(source: LinkedSurfaceSource = LINKED_SERVICES_SHOWCASE_SOURCE): Record<string, string>[] {
   return source.elements.map((el) => {
-    const disciplines = linkedObjectDisciplines(el);
+    const { disciplines, systems } = linkedDisciplinesAndSystems(el);
     return {
       name: el.name,
       ifcClass: el.ifcClass,
       typeClass: el.typeClass ?? "",
       subtype: el.predefinedType ?? "",
-      systems: (systemsOfLinked(el).systems ?? []).map((system) => system.predefinedType ?? system.objectType ?? system.name ?? "").join(", "),
+      systems: (systems ?? []).map((system) => system.predefinedType ?? system.objectType ?? system.name ?? "").join(", "),
       disciplines: disciplines.includes("all") ? "Every discipline" : disciplines.map((id) => disciplineLabel(id)).sort().join(", "),
     };
   });

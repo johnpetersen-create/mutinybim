@@ -1,7 +1,7 @@
 'use client'
 
 import { AlignmentGuides } from './AlignmentGuides'
-import { sheetAlignmentGuides, snapSheetDelta, textBlockCorners, viewportFrameSize } from '@permitzip/bim-kernel'
+import { sheetAlignmentGuides, snapSheetAxis, snapSheetDelta, textBlockCorners, viewportFrameSize } from '@permitzip/bim-kernel'
 import { DrawingScaleSelect } from './DrawingScaleSelect'
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -1991,9 +1991,27 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
         setDrag({ ...drag, to: box ? snapTravel(box, drag.from, at) : at })
         break
       }
-      case 'note-size':
-        setDrag({ ...drag, frame: resizeFrame(drag.start, drag.edge, { x: at.x - drag.from.x, y: at.y - drag.from.y }) })
+      case 'note-size': {
+        const { start, edge, from } = drag
+        const delta = { x: at.x - from.x, y: at.y - from.y }
+        let exact = false
+        // Only a note edge parallel to a paper guide can coincide with it.
+        if (grid && !e.altKey && start.rotation % 90 === 0 && dragStarted(from, at, pxPerMm)) {
+          const grip = boxToPaper(start, {
+            x: edge === 'right' ? start.width : 0,
+            y: edge === 'bottom' ? start.height ?? start.contentHeight : 0,
+          })
+          const axis = (edge === 'bottom') === (start.rotation % 180 === 0) ? 'y' : 'x'
+          const snap = snapSheetAxis(grid, axis, [grip[axis]], delta[axis], snapReach)
+          if (snap !== null) {
+            delta[axis] = snap
+            exact = true
+          }
+        }
+        const frame = resizeFrame(start, edge, delta, exact)
+        setDrag({ ...drag, frame })
         break
+      }
       case 'frame': {
         const grip = handlePoint(drag.start, drag.handle, false)
         const delta = snapSheetDelta(e.altKey ? null : grid, { min: grip, max: grip }, { x: at.x - drag.from.x, y: at.y - drag.from.y }, snapReach)
@@ -2220,7 +2238,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
     }
     if (d.kind === 'note-size') {
       const f = d.frame
-      if (Math.abs(f.width - d.start.width) < 0.05 && f.height === d.start.height && f.origin.x === d.start.origin.x) return
+      if (Math.abs(f.width - d.start.width) < 1e-8 && f.height === d.start.height) return
       const moved = Math.hypot(f.origin.x - d.start.origin.x, f.origin.y - d.start.origin.y) > 1e-3
       if (noteEdit && noteEdit.itemId === d.id) {
         setNoteEdit({ ...noteEdit, width: f.width, height: f.height, origin: f.origin, stored: moved ? toStored(f.origin) : noteEdit.stored })
@@ -5339,18 +5357,18 @@ function NoteAboutElements({
 }
 
 /** Width or fixed height of a note box after dragging one edge by `d` paper mm. */
-function resizeFrame(start: NoteFrame, edge: NoteEdge, d: Vec2): NoteFrame {
-  const r = (-start.rotation * Math.PI) / 180
-  const local = { x: d.x * Math.cos(r) - d.y * Math.sin(r), y: d.x * Math.sin(r) + d.y * Math.cos(r) }
+function resizeFrame(start: NoteFrame, edge: NoteEdge, d: Vec2, exact = false): NoteFrame {
+  // ARCH D clear margins can fall between the usual 0.1 mm increments.
+  const size = (mm: number) => exact ? mm : Math.round(mm * 10) / 10
+  const local = paperToBox({ rotation: start.rotation, origin: { x: 0, y: 0 } }, d)
   const min = NOTE_LIMITS.minWidthMm
-  if (edge === 'right') return { ...start, width: Math.max(min, Math.round((start.width + local.x) * 10) / 10) }
+  if (edge === 'right') return { ...start, width: Math.max(min, size(start.width + local.x)) }
   if (edge === 'left') {
-    const width = Math.max(min, Math.round((start.width - local.x) * 10) / 10)
+    const width = Math.max(min, size(start.width - local.x))
     const shift = start.width - width
-    const a = (start.rotation * Math.PI) / 180
-    return { ...start, width, origin: { x: start.origin.x + shift * Math.cos(a), y: start.origin.y + shift * Math.sin(a) } }
+    return { ...start, width, origin: boxToPaper(start, { x: shift, y: 0 }) }
   }
-  const height = Math.max(NOTE_LIMITS.minHeightMm, Math.round(((start.height ?? start.contentHeight) + local.y) * 10) / 10)
+  const height = Math.max(NOTE_LIMITS.minHeightMm, size((start.height ?? start.contentHeight) + local.y))
   return { ...start, height }
 }
 
