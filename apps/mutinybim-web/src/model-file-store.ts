@@ -155,11 +155,16 @@ function sourceOfFolder(segment: string): string {
   return segment.replace("_", "~");
 }
 
+/** Main exports live at the model's exact storage key, never in a copy directory. */
+export function isMainExport(file: ModelFile): boolean {
+  return STORED_EXPORT.exec(file.storage_key)?.[2] === file.model_id;
+}
+
 /** Model file rows also list sets from working copies. A matching revision alone
  * cannot establish that a print was made on Main. Issued sets carry their source
  * in the checked manifest that describe reads. */
 export async function mainDrawing(store: Pick<ModelFileStore, "describe">, file: ModelFile): Promise<boolean> {
-  if (file.kind === "export_pdf") return STORED_EXPORT.exec(file.storage_key)?.[2] === file.model_id;
+  if (file.kind === "export_pdf") return isMainExport(file);
   const stored = STORED_SET.exec(file.storage_key);
   if (!stored?.[1]) return false;
   if (file.kind === "issued_set") return Boolean((await store.describe([file])).get(file.id)?.issueSheetNumbers);

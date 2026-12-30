@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { ReissueCheck } from '@permitzip/bim-sheets'
-import type { IssueCheckResult, IssueSetResult, PrintSetResult, SetHistory, SetSheetPage } from '../../contracts/bim/drawing-set-results'
+import type { IssueCheckResult, IssueSetResult, IssueSourceInfo, IssuedRecordSetReceipt, IssuedSheetFileLink, PrintSetResult, SetHistory, SetSheetPage } from '../../contracts/bim/drawing-set-results'
 
 /**
  * What the Print set and Issue set dialogs and the Versions list read from the
@@ -26,9 +26,47 @@ export const printedSetSchema: z.ZodType<PrintedSetAnswer> = z.discriminatedUnio
   printNotes: z.array(z.string()),
 })])
 
+const issuedSheetFileSchema: z.ZodType<IssuedSheetFileLink> = z.looseObject({
+  sheetId: z.string(),
+  number: z.string(),
+  title: z.string(),
+  file: z.string(),
+  sha256: z.string(),
+  sha512: z.string(),
+  downloadUrl: z.string(),
+})
+
+const issuedDeliverableRowSchema = z.looseObject({
+  phase: z.string(),
+  discipline: z.string(),
+  deliverable: z.string(),
+  label: z.string(),
+  sheetNumber: z.string().nullable(),
+  status: z.enum(['missing', 'waived', 'received', 'reviewed', 'signed']),
+  signerName: z.string().optional(),
+  alg: z.string().optional(),
+  manifestDigest: z.string().optional(),
+})
+
+const issuedRecordSetSchema = z.looseObject({
+  manifestDigest: z.string(),
+  alg: z.string(),
+  signingMode: z.enum(['ml-dsa-87', 'es384+ml-dsa-87']),
+  signer: z.looseObject({ subject: z.string(), displayName: z.string().optional() }),
+  keyId: z.string(),
+  signedAt: z.string(),
+  manifestUrl: z.string(),
+  signatureUrl: z.string(),
+  verified: z.boolean(),
+  deliverableRows: z.array(issuedDeliverableRowSchema),
+})
+
 export type IssuedSet = {
   readonly status: 'issued' | 'already_issued'
   readonly sheets: ReadonlyArray<SetSheetPage & { readonly revision: string | null }>
+  readonly purpose?: 'standard' | 'record' | undefined
+  readonly sheetFiles?: readonly IssuedSheetFileLink[] | undefined
+  readonly recordSet?: Omit<IssuedRecordSetReceipt, 'manifest' | 'signature'> | undefined
 } & With<IssueSetResult, 'issued' | 'already_issued', 'message' | 'issueId' | 'revision' | 'downloadUrl'>
 export type IssuedSetAnswer = IssuedSet | { readonly status: 'refused' | 'not_saved' | 'needs_print'; readonly message: string }
 export const issuedSetSchema: z.ZodType<IssuedSetAnswer> = z.discriminatedUnion('status', [
@@ -40,12 +78,35 @@ export const issuedSetSchema: z.ZodType<IssuedSetAnswer> = z.discriminatedUnion(
     revision: z.number(),
     downloadUrl: z.string(),
     sheets: z.array(z.looseObject({ number: z.string(), title: z.string(), page: z.number(), revision: z.string().nullable() })),
+    purpose: z.enum(['standard', 'record']).optional(),
+    sheetFiles: z.array(issuedSheetFileSchema).optional(),
+    recordSet: issuedRecordSetSchema.optional(),
   }),
 ])
 
+const historyRecordSetSchema = z.looseObject({
+  manifestDigest: z.string(),
+  alg: z.string(),
+  signingMode: z.enum(['ml-dsa-87', 'es384+ml-dsa-87']),
+  signerName: z.string(),
+  signedAt: z.string(),
+  source: z.discriminatedUnion('kind', [
+    z.looseObject({ kind: z.literal('as_built') }),
+    z.looseObject({ kind: z.literal('version'), name: z.string() }),
+  ]),
+  verified: z.boolean(),
+})
+
 export interface SetHistoryAnswer {
   readonly lastPrint: (Pick<NonNullable<SetHistory['lastPrint']>, 'modelRevision' | 'printedAt' | 'downloadUrl'> & { readonly printedByName?: string | undefined }) | null
-  readonly issues: ReadonlyArray<Pick<SetHistory['issues'][number], 'issueId' | 'name' | 'modelRevision' | 'issuedAt' | 'issuedByName' | 'sheets' | 'downloadUrl'>>
+  readonly issues: ReadonlyArray<
+    Pick<SetHistory['issues'][number], 'issueId' | 'name' | 'modelRevision' | 'issuedAt' | 'issuedByName' | 'sheets' | 'downloadUrl'> & {
+      readonly purpose?: 'standard' | 'record' | undefined
+      readonly recordSet?: z.infer<typeof historyRecordSetSchema> | undefined
+      readonly recordSetManifestUrl?: string | undefined
+      readonly recordSetSignatureUrl?: string | undefined
+    }
+  >
 }
 export const setHistorySchema: z.ZodType<SetHistoryAnswer> = z.looseObject({
   lastPrint: z.looseObject({ modelRevision: z.number(), printedAt: z.string(), printedByName: z.string().optional(), downloadUrl: z.string() }).nullable(),
@@ -57,13 +118,26 @@ export const setHistorySchema: z.ZodType<SetHistoryAnswer> = z.looseObject({
     issuedByName: z.string().optional(),
     sheets: z.array(z.looseObject({ number: z.string(), title: z.string(), revision: z.string().nullable() })),
     downloadUrl: z.string(),
+    purpose: z.enum(['standard', 'record']).optional(),
+    recordSet: historyRecordSetSchema.optional(),
+    recordSetManifestUrl: z.string().optional(),
+    recordSetSignatureUrl: z.string().optional(),
   })),
+})
+
+const sourceInfoSchema: z.ZodType<IssueSourceInfo> = z.looseObject({
+  lineageRole: z.string().nullable(),
+  lineageName: z.string().nullable(),
+  isAsBuilt: z.boolean(),
+  savedVersions: z.array(z.looseObject({ name: z.string(), revision: z.number() })),
 })
 
 type ReadyCheck = With<IssueCheckResult, 'ready', 'status' | 'message' | 'revision' | 'nextRevision'> & {
   /** Anything but `matches_print` reads as "differs", so a status this page doesn't know is safe. */
   readonly comparison: { readonly status: string }
   readonly sheets: ReadonlyArray<{ readonly number: string; readonly title: string }>
+  readonly sourceInfo?: IssueSourceInfo | undefined
+  readonly recordSetSigningAvailable?: boolean | undefined
 }
 export interface SetStatus {
   readonly check: ReadyCheck | { readonly status: 'refused'; readonly message: string }
@@ -97,6 +171,8 @@ export const setStatusSchema: z.ZodType<SetStatus> = z.looseObject({
     nextRevision: z.string(),
     comparison: z.looseObject({ status: z.string() }),
     sheets: z.array(z.looseObject({ number: z.string(), title: z.string() })),
+    sourceInfo: sourceInfoSchema.optional(),
+    recordSetSigningAvailable: z.boolean().optional(),
   })]),
   history: setHistorySchema,
   codeCheck: codeCheckSchema.optional(),

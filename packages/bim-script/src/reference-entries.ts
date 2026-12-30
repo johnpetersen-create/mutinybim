@@ -3833,7 +3833,7 @@ export default defineScript({
   },
   {
     name: "ctx.calcs",
-    summary: "The engineering calculations a script can run: code calcs (NEC, plumbing, fuel gas), duct friction and system pressure, pipe system reports, service size, steel beams, prestressed precast members, concrete spread and wall footings and tied columns (ACI 318-19), wood beams (NDS 2018), seismic base shear (ASCE 7-22 equivalent lateral force), and geotechnical shallow-foundation bearing capacity, primary consolidation settlement and immediate elastic settlement. Each has an id, a title, whether it reads the model, and `references`: how many reference cases check it against a value worked out some other way, by kind (`published` worked example, `hand` calculation, `other_tool`), or `{ count: 0, kinds: {} }` when none yet. Tell the person which it is. A reference case shows agreement on one input, not that the calc is right everywhere. Example `calc-reference-cases`.",
+    summary: "The engineering calculations a script can run: code calcs (NEC, plumbing, fuel gas), duct friction and system pressure, pipe system reports, service size, steel beams, prestressed precast members, concrete spread and wall footings and tied columns (ACI 318-19), wood beams (NDS 2018), seismic base shear (ASCE 7-22 equivalent lateral force), wind MWFRS directional pressures (ASCE 7-22 Ch. 27), diaphragm unit shear and chord force, shear wall unit shear and hold-down tension, and geotechnical shallow-foundation bearing capacity, primary consolidation settlement and immediate elastic settlement. Each has an id, a title, whether it reads the model, and `references`: how many reference cases check it against a value worked out some other way, by kind (`published` worked example, `hand` calculation, `other_tool`), or `{ count: 0, kinds: {} }` when none yet. Tell the person which it is. A reference case shows agreement on one input, not that the calc is right everywhere. Example `calc-reference-cases`.",
     signature: "calcs(): readonly { id: string; title: string; domain: string; summary: string; readsModel: boolean; references: { count: number; kinds: { published?: number; hand?: number; other_tool?: number } } }[]",
     example: layout(`    const duct = ctx.calcs().find((c) => c.id === "mech.duct_friction");\n    if (!duct) throw new Error("No duct friction calc here.");\n    ctx.label(duct.references.count > 0 ? \`\${duct.title}: \${duct.references.count} reference cases\` : \`\${duct.title}: no reference case yet\`);\n    building.level(ctx, { name: "Roof", elevation: units.ft(30) });`),
     topics: ["calculation", "calcs", "list calculations", "engineering calc", "code calc", "reference case", "checked against", "hand check", "worked example", "verified calc", "calc references"],
@@ -4187,10 +4187,10 @@ export default defineScript({
   },
   {
     name: "documents.recordSetPlan",
-    summary: "Plan an as-built record set (closeout record drawings): from \"as_built\" or { version: \"<saved version name>\" }, the sheets (ids or numbers in issue order; omitted takes every sheet, an empty list none), each with its title, last revision and sha384 page fingerprint as it prints now. missing names references that match no single sheet; problems says, in words, what stops the issue (no sheets, a sheet listed twice, a sheet that holds a record set check). Reads the whole model. Signs nothing: the responsible person's host signs the issued set with ML-DSA-87.",
+    summary: "Plan an as-built record set (closeout record drawings): from \"as_built\" or { version: \"<saved version name>\" }, the sheets (ids or numbers in issue order; omitted takes every sheet, an empty list none), each with its title, last revision and sha384 page fingerprint as it prints now. When optional host provenance (lineageRole, lineageName, savedVersions) is supplied, verifies that the source really is an as_built copy or matching saved version. missing names references that match no single sheet; problems says, in words, what stops the issue (non-as-built copy, version mismatch, no sheets, a sheet listed twice, a sheet that holds a record set check). Reads the whole model. Signs nothing: the responsible person's host signs the issued set with ML-DSA-87.",
     signature: "recordSetPlan(ctx: ScriptContext, options: RecordSetPlanOptions): RecordSetPlan",
     example: kitExampleSource("record-set"),
-    topics: ["record set", "record drawings", "as built", "as-built", "closeout", "issue", "sign", "seal", "ml-dsa-87", "fingerprint", "drawing set"],
+    topics: ["record set", "record drawings", "as built", "as-built", "closeout", "issue", "sign", "seal", "ml-dsa-87", "fingerprint", "drawing set", "provenance"],
   },
   {
     name: "documents.recordSetCheck",
@@ -4201,10 +4201,10 @@ export default defineScript({
   },
   {
     name: "documents.verifyRecordSet",
-    summary: "Check an issued record set: each PDF digest measured now (sheet id to sha512) against the manifest, and its signature envelope over the manifest's canonical bytes against the ML-DSA-87 public keys you trust. status is signed, unsigned, broken (changedPages names each page that changed, is missing, or was measured with another algorithm) or unverifiable (no trusted keys, or no ML-DSA-87 in this runtime). Ed25519, P-256, RSA-2048 and every algorithm other than ml-dsa-87 read broken, with the reason. Needs no model; await it.",
+    summary: "Check an issued record set: each PDF digest measured now (sheet id to sha512) against the manifest, and its signature envelope over the manifest's canonical bytes against trusted ML-DSA-87 public keys (or interim P-384 trustedInterimKeys paired with a mandatory server-side ML-DSA-87 counter-signature). status is signed, unsigned, broken (changedPages names each page that changed, is missing, or was measured with another algorithm) or unverifiable (no trusted keys, or no ML-DSA-87 in this runtime). signingMode reports ml-dsa-87 or es384+ml-dsa-87. Ed25519, P-256, RSA-2048 and standalone es384 without an ML-DSA-87 counter-signature read broken, with the reason. Needs no model; await it.",
     signature: "verifyRecordSet(manifest: unknown, pdfDigests: Record<string, string>, envelope: unknown, options?: RecordSetVerifyInput): Promise<RecordSetCheck>",
     example: kitExampleSource("record-set"),
-    topics: ["record set", "verify", "signature", "ml-dsa-87", "post-quantum", "pqc", "sha512", "record drawings", "tamper", "changed page"],
+    topics: ["record set", "verify", "signature", "ml-dsa-87", "es384", "counter-signature", "post-quantum", "pqc", "sha512", "record drawings", "tamper", "changed page"],
   },
   {
     name: "documents.deliverableMatrix",
@@ -4247,10 +4247,10 @@ export default defineScript({
   },
   {
     name: "documents.issuedDeliverableReceipt",
-    summary: "Use a retained drawing-set manifest and the digest from its exact issued page to cite receipt of the sheet. Being issued does not mean signed.",
+    summary: "Use a retained drawing-set manifest or record-set manifest and the digest measured from its exact issued page to cite receipt of the sheet in a deliverable matrix. Being issued does not mean signed; the host verifies record-set ML-DSA-87 signatures separately to mark rows Signed.",
     signature: "issuedDeliverableReceipt(scope: DeliverableScope, manifest: IssuedDeliverableSheetManifest, file: { readonly modelId: string; readonly sheetId: string; readonly digest: string }): DeliverableReceipt",
     example: kitExampleSource("deliverable-matrix"),
-    topics: ["deliverable", "issue manifest", "exact sheet receipt", "digest", "drawing set"],
+    topics: ["deliverable", "issue manifest", "record set", "exact sheet receipt", "digest", "drawing set", "signed"],
   },
   {
     name: "documents.technicalRoomFit",
@@ -9709,11 +9709,11 @@ export default defineScript({
   },
   {
     name: "rendering.showcaseRelease",
-    summary: "On hosted Main, the owner can inspect status, save a private snapshot, publish or unpublish it. Use one request per layout script. Save with a fresh requestId UUID (reuse for retries), title and optional description, organization UUID, project slug and same-revision PDF file id. Publish with the release id and explicit consent. Set listed for the Mutiny homepage and portfolio for the credited company feed independently. Both false still makes a public embed. Withdraw with the release id and current public link UUID. Preview saves nothing. Apply only after checking the release, drawings and destinations. See the showcase-release example for each step.",
+    summary: "On hosted Main, the owner can inspect status, save a private snapshot, publish or unpublish it. Use one request per layout script. Save with a fresh requestId UUID (reuse for retries), title and optional description, organization UUID, project slug and same-revision PDF file id. Set a cover with action cover, id, link (null for private) and coverVersion from status. Use source render with a same-revision PNG file id from covers, or auto without a file. Public covers require consent set to true. Publish with the release id and explicit consent. Set listed for the Mutiny homepage and portfolio for the credited company feed independently. Both false still makes a public embed. Withdraw with the release id and current public link UUID. Preview saves nothing. Apply only after checking the release, drawings and destinations. See the showcase-release example for each step.",
     signature: "showcaseRelease(ctx: ScriptContext, request: ShowcaseRequest): void",
     example: layout(`    rendering.showcaseRelease(ctx, { action: "status" });`, "{}"),
     topics: ["publish showcase", "unpublish showcase", "withdraw release", "embed code", "company portfolio", "save private snapshot", "make public", "release status", "walkthrough", "homepage", "iframe", "drawings", "public link"],
-    searchPhrases: ["list on homepage", "show on homepage", "feature on homepage"],
+    searchPhrases: ["list on homepage", "show on homepage", "feature on homepage", "showcase cover", "cover image", "showcase thumbnail", "showcase poster"],
   },
   {
     name: "rendering.showcaseSnapshot",

@@ -217,7 +217,7 @@ test("the script host and browser share one release, recheck authority, and reje
     const { run } = showcaseActions({
       origin: base, db: app.db, models: app.models, releases,
       revisionOf: (id, requested) => app.models.revisionOf(id, requested),
-      fileStore: { describe: async () => new Map() }, meshFiles: async () => null, allowSave: () => true,
+      fileStore: { describe: async () => new Map(), open: async () => { throw new Error("Unexpected render"); } }, meshFiles: async () => null, allowSave: () => true,
     });
     const live = async () => {};
     const revoked = async () => { throw new Error("Grant revoked"); };
@@ -282,4 +282,70 @@ test("the script host and browser share one release, recheck authority, and reje
   } finally {
     releases.close();
   }
+}, 60_000);
+
+test("covers are owner-only, pinned, versioned and revoked with both listings", async () => {
+  const owner = await signUp("Illustrator");
+  await app.db.confirmEmail(owner.id, "illustrator@example.test");
+  const other = await signUp("Bystander");
+  const created = await form("/models", { name: "Covers", start: "blank" }, owner.cookie);
+  const model = created.headers.get("location")?.match(/\/m\/([a-z0-9-]+)/)?.[1];
+  if (!model) throw new Error("No model");
+  const team = randomUUID();
+  const orgs = app.db.organizations;
+  expect(await orgs.change(owner.id, { action: "create", name: "Atelier", team })).toBe(true);
+  expect(await orgs.change(owner.id, { action: "share", model, team, grant: "view", previous: null })).toBe(true);
+  await placeWall(model, owner.id, "pinned", 0, 0, 6000, 0);
+  const revision = (await app.models.head(model)).revision;
+  const route = "/models/" + model + "/releases";
+  const manage = (data: Record<string, string>) => form(route, data, owner.cookie);
+  expect((await manage({ action: "save", revision: String(revision), title: "Gallery", organization: team,
+    description: "", slug: "", file: "" })).status).toBe(303);
+  const releases = new Showcases(path.join(dataDir, "showcases.sqlite"), app.db);
+  try {
+    const latest = () => releases.mine(model, owner.id)[0]!;
+    const first = latest();
+    const original = releases.poster(first);
+    expect(original).toBeTruthy();
+    const change = (item: typeof first, data: Buffer<ArrayBuffer> | null, cookie = owner.cookie, origin = base) =>
+      fetch(base + route + "/" + item.id + "/cover", { method: "POST", body: data, headers: {
+        cookie, origin, "content-type": "application/octet-stream", "x-cover-action": data ? "upload" : "auto",
+        "x-cover-version": item.coverVersion ?? "original", "x-cover-link": item.link ?? "private",
+      } });
+    const pixels = Buffer.alloc(960 * 540 * 3, 120);
+    expect((await change(first, pixels, other.cookie)).status).toBe(404);
+    expect((await change(first, pixels, owner.cookie, "https://elsewhere.test")).status).toBe(403);
+    expect((await change(first, Buffer.from("not pixels"))).status).toBe(400);
+    expect((await change(first, pixels)).status).toBe(204);
+    const draft = latest();
+    expect(draft.id).not.toBe(first.id);
+    expect(draft.customCover).toBe(true);
+    expect((await fetch(base + "/showcase-preview/" + draft.id + "/poster")).status).toBe(404);
+    const publish = { action: "publish", listed: "yes", portfolio: "yes", consent: "yes" };
+    expect((await manage({ ...publish, id: first.id })).status).toBe(409);
+    expect((await manage({ ...publish, id: draft.id })).status).toBe(303);
+    const live = latest();
+    expect((await change(draft, pixels)).status).toBe(409);
+    const url = base + "/showcase/" + live.link;
+    const read = async (suffix: string) => Buffer.from(await (await fetch(url + suffix)).arrayBuffer());
+    const walk = await read("/walk");
+    const uploaded = await read("/poster");
+    expect(uploaded.readUInt32BE(16)).toBe(960);
+    expect(uploaded.readUInt32BE(20)).toBe(540);
+    for (const org of ["", team]) expect(await releases.catalog(org, "")).toContainEqual(
+      expect.objectContaining({ id: live.link, hasPoster: true }));
+    expect((await change(live, pixels.fill(40))).status).toBe(204);
+    expect((await change(live, pixels)).status).toBe(409);
+    expect(await read("/poster")).not.toEqual(uploaded);
+    await placeWall(model, owner.id, "new", 0, 0, 0, 4500);
+    expect((await change(latest(), null)).status).toBe(204);
+    expect(await read("/poster")).toEqual(Buffer.from(original!));
+    expect(await read("/walk")).toEqual(walk);
+    expect(latest().link).toBe(live.link);
+    expect(await orgs.change(owner.id, { action: "share", model, team, grant: null, previous: "view" })).toBe(true);
+    expect((await change(latest(), pixels)).status).toBe(404);
+    expect((await fetch(url + "/poster")).status).toBe(404);
+    expect((await manage({ action: "withdraw", id: live.id, link: live.link! })).status).toBe(303);
+    expect((await fetch(url + "/poster")).status).toBe(404);
+  } finally { releases.close(); }
 }, 60_000);

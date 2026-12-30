@@ -71,6 +71,32 @@ describe("showcase release tool transport", () => {
     await hosted.close();
   });
 
+  it("binds a cover preview to the chosen image, current cover version and publication state", async () => {
+    const writes: ShowcaseRequest[] = [];
+    const hosted = await connect(async (_extra, _model, _revision, request, apply) => {
+      if (apply) writes.push(request);
+      return { action: request.action };
+    });
+    try {
+      const cover = { action: "cover", id, link: null, source: "render", file: "front", coverVersion: "original" } as const;
+      result = output(cover);
+      const preview = await hosted.preview();
+      expect(preview).toMatchObject({ status: "previewed", nothing_changed: true, action: "cover" });
+      const args = z.looseObject({ args: z.record(z.string(), z.unknown()) }).parse(preview.apply_with).args;
+      expect(args.approval).toBe("ask_every_time");
+      for (const changed of [
+        { ...cover, file: "back" }, { ...cover, coverVersion: id }, { ...cover, link: id, consent: true as const },
+      ]) {
+        result = output(changed);
+        expect(await hosted.apply(args)).toMatchObject({ status: "stale_preview" });
+      }
+      expect(writes).toEqual([]);
+      result = output(cover);
+      expect(await hosted.apply(args)).toMatchObject({ status: "saved", action: "cover" });
+      expect(writes).toEqual([cover]);
+    } finally { await hosted.close(); }
+  });
+
   it("keeps status read-only, checks the preview, and asks the host on retries even without a model edit", async () => {
     let allowed = true;
     const writes: ShowcaseRequest[] = [];

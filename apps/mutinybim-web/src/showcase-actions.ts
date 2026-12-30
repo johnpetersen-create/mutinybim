@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ShowcaseRequest } from "@permitzip/bim-script";
+import { encodePng } from "@permitzip/bim-mcp";
+import { eligibleRender, renderCover } from "./showcase-render";
 import type { UserRow, WebStore } from "./db";
 import { mainDrawing, type ModelFileStore } from "./model-file-store";
 import type { ModelMeshFiles } from "./model-mesh-files";
@@ -15,7 +17,7 @@ interface Host {
   db: WebStore;
   models: Pick<WebModels, "head" | "confirmSavedRevision">;
   revisionOf: (base: string, model: string) => Promise<number | null>;
-  fileStore: Pick<ModelFileStore, "describe">;
+  fileStore: Pick<ModelFileStore, "describe" | "open">;
   meshFiles: ModelMeshFiles;
   releases: Showcases;
   allowSave: (user: string) => boolean;
@@ -39,12 +41,17 @@ export function showcaseActions({ origin, db, models, revisionOf, fileStore, mes
     const model = await owner(user, modelId);
     const revision = await revisionOf(modelId, modelId);
     if (revision === null) throw new ReleaseRefusal(404, "This model is unavailable.");
+    const items = releases.mine(modelId, user.id);
+    const revisions = new Set(items.map(item => item.revision));
     const files = [];
+    const covers = [];
     for (const file of await db.files.of(modelId)) {
+      if (file.revision !== null && revisions.has(file.revision) &&
+          await eligibleRender(fileStore, file, modelId, file.revision)) covers.push(file);
       if (drawing(file, modelId, revision) && await mainDrawing(fileStore, file)) files.push(file);
     }
     const groups = (await db.organizations.read(user.id, modelId)).groups.filter(canRepresent);
-    return { model, revision, files, groups, items: releases.mine(modelId, user.id) };
+    return { model, revision, files, groups, items, covers };
   }
 
   // Enumerate fields deliberately: no account IDs, file digests or scene data.
@@ -52,8 +59,48 @@ export function showcaseActions({ origin, db, models, revisionOf, fileStore, mes
     const { id, revision, title, description, organization, company, slug, file, fileName, omissions, link } = item;
     const url = link ? origin + "/showcase/" + link : null;
     return { id, requestId: item.requestId ?? null, revision, title, description, organization, company, slug, file, fileName, omissions,
+      coverVersion: item.coverVersion ?? "original", hasPoster: !!item.hasPoster, customCover: !!item.customCover,
       link, listed: !!item.listed, portfolio: !!item.portfolio, previewUrl: origin + "/showcase-preview/" + id,
       url, embed: url ? showcaseEmbed(url) : null };
+  }
+
+  type Cover = Extract<ShowcaseRequest, { action: "cover" }>;
+  type Upload = Omit<Cover, "source" | "file"> & { source: "upload"; pixels: Uint8Array };
+
+  async function cover(item: Release, request: Cover | Upload, apply: boolean, recheck: () => Promise<void>) {
+    const stale = new ReleaseRefusal(409, "The cover, snapshot or access changed. Reload releases and check again.");
+    if (request.id !== item.id || request.link !== item.link || (item.link && request.consent !== true) ||
+        request.coverVersion !== (item.coverVersion ?? "original") || !await releases.authorized(item)) throw stale;
+    const file = request.source === "render" && request.file ? await db.files.byId(request.file) : null;
+    if (request.source === "render" && (!file || !await eligibleRender(fileStore, file, item.model, item.revision))) throw stale;
+    const current = () => releases.mine(item.model, item.owner).some(r =>
+      r.id === item.id && r.link === item.link && r.details === item.details);
+    if (!apply) {
+      await recheck();
+      if (!current()) throw stale;
+      return { action: "cover", ...describe(item), source: request.source, renderName: file?.name ?? "",
+        renderPreview: file ? origin + "/models/" + item.model + "/releases/" + item.id + "/cover/" + file.id : null };
+    }
+    if (!allowSave(item.owner)) throw new ReleaseRefusal(429, "Wait a minute before saving another cover.");
+    let image: Uint8Array | undefined;
+    if (request.source === "upload") {
+      // Only fixed-size RGB pixels cross the boundary. No uploaded file, EXIF or embedded content.
+      if (request.pixels.byteLength !== 960 * 540 * 3) throw new ReleaseRefusal(400, "Invalid cover size.");
+      image = encodePng(request.pixels, 960, 540);
+    } else if (file) {
+      const rendered = await renderCover(fileStore, file, item.model, item.revision);
+      if (!rendered) throw new ReleaseRefusal(422, "This render is unavailable. Choose a different image.");
+      image = rendered;
+    } else {
+      image = await releases.automaticCover(item);
+      if (!image && !item.customCover) throw new ReleaseRefusal(422, "Cannot generate this cover. Try again or choose an image.");
+    }
+    if (!await releases.authorized(item)) throw stale;
+    await recheck();
+    if (!current()) throw stale;
+    const result = releases.setCover(item, image, request.source !== "auto");
+    if (!result) throw new ReleaseRefusal(409, "Snapshot storage is full. Remove an old snapshot and try again.");
+    return { action: "cover", ...describe(result), source: request.source };
   }
 
   async function run(user: UserRow, model: string, revision: number, request: ShowcaseRequest,
@@ -67,6 +114,8 @@ export function showcaseActions({ origin, db, models, revisionOf, fileStore, mes
       await recheck();
       return { action, revision: info.revision, moreFiles: info.files.length > 100, moreOrganizations: info.groups.length > 100,
         organizations: info.groups.slice(0, 100).map(({ id, name }) => ({ id, name })),
+        covers: info.covers.slice(0, 100).map(({ id, name, revision }) => ({ id, name, revision })),
+        moreCovers: info.covers.length > 100,
         files: info.files.slice(0, 100).map(({ id, name, created_at }) => ({ id, name, createdAt: created_at })),
         releases: releases.mine(model, user.id).map(item => ({ ...describe(item),
           available: !!item.link && confirmed && (!item.organization || companies.get(item.organization) === item.company),
@@ -127,6 +176,7 @@ export function showcaseActions({ origin, db, models, revisionOf, fileStore, mes
     }
     const item = mine().find(r => r.id === request.id);
     if (!item) throw stale;
+    if (action === "cover") return cover(item, request, apply, recheck);
     if (action === "publish") {
       const { listed, portfolio } = request;
       if (request.consent !== true || (portfolio && !item.organization) || !await releases.authorized(item)) throw stale;
@@ -152,5 +202,5 @@ export function showcaseActions({ origin, db, models, revisionOf, fileStore, mes
     return { action, ...describe(privateItem) };
   }
 
-  return { options, owner, run };
+  return { options, owner, run, cover };
 }

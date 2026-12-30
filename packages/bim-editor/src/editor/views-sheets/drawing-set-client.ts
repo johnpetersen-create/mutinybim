@@ -1,7 +1,7 @@
 'use client'
 
 import type { z } from 'zod'
-import type { SheetRevision } from '@permitzip/bim-kernel'
+import type { RecordSetSigningMode, RecordSetSource, SheetRevision } from '@permitzip/bim-kernel'
 import type { EditorDataAnswer, EditorDataHost } from '@permitzip/bim-editor-host'
 import { EditorServiceUnavailableError } from '@permitzip/bim-editor/host/unavailable'
 import { historyInStatusSchema, issuedSetSchema, printedSetSchema, setHistorySchema, setStatusSchema, type IssuedSetAnswer, type PrintedSetAnswer, type SetHistoryAnswer, type SetStatus } from './drawing-set-answers'
@@ -56,7 +56,15 @@ export async function issueSetFrom(
   port: DrawingSetsPort,
   projectId: string,
   modelId: string,
-  input: { name: string; expectedRevision: number; sheets?: readonly string[]; addRevision?: SheetRevision; acceptChangesSincePrint?: boolean },
+  input: {
+    name: string
+    expectedRevision: number
+    sheets?: readonly string[]
+    addRevision?: SheetRevision
+    acceptChangesSincePrint?: boolean
+    purpose?: 'standard' | 'record'
+    recordSet?: { readonly source: RecordSetSource; readonly signingMode?: RecordSetSigningMode }
+  },
 ): Promise<IssuedSetAnswer> {
   const res = await portOf(port).issue({ projectId, modelId, input })
   return answer(res, issuedSetSchema, 'Issuing the set')

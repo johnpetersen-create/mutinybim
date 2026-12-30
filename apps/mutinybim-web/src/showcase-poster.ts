@@ -144,7 +144,7 @@ async function render({ model }: Pick<PlayCopy, "model">) {
 let drawing = false;
 /** Best effort only. A missing add-on, unsupported geometry, or an already
  * busy renderer must not prevent saving the actual walk. */
-export async function showcasePoster(copy: PlayCopy) {
+export async function showcasePoster(copy: Pick<PlayCopy, "model">) {
   if (drawing) return;
   drawing = true;
   try { return await render(copy); }

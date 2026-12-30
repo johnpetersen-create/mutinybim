@@ -10,5 +10,6 @@ export * from "./licence";
 export * from "./test-provider";
 export * from "./webauthn";
 export * from "./ml-dsa";
+export * from "./p384-interim";
 export * from "./key-log";
 export * from "./checkpoint";

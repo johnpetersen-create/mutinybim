@@ -6,6 +6,7 @@
  * One Node process, no framework; see README.md.
  */
 import { mainDrawing } from "./model-file-store";
+import { renderCover } from "./showcase-render";
 import { drawing, Showcases } from "./showcases";
 import { ReleaseRefusal, showcaseActions } from "./showcase-actions";
 import { showcaseRequestSchema } from "@permitzip/bim-script";
@@ -638,7 +639,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         });
 
   const scripts = new Map<string, Promise<string>>();
-  const bundleClient = (name: "my-models" | "settings" | "uploads"): Promise<string> => {
+  const bundleClient = (name: "my-models" | "settings" | "uploads" | "showcase-cover"): Promise<string> => {
     const script = scripts.get(name) ?? build({ entryPoints: [path.join(APP_DIR, `client/${name}.ts`)], bundle: true, write: false, format: "esm", platform: "browser", target: "es2022", minify: true, logLevel: "silent" })
       .then((r) => r.outputFiles[0]?.text ?? "")
       .catch((err: unknown) => {
@@ -1860,6 +1861,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     if (method === "GET" && pathname === "/static/menus.js") return send(res, 200, "text/javascript; charset=utf-8", await readFile(path.join(APP_DIR, "public/menus.js")), { "cache-control": "public, max-age=300" });
     if (method === "GET" && pathname === "/static/approval-feedback.js") return send(res, 200, "text/javascript; charset=utf-8", await readFile(path.join(APP_DIR, "public/approval-feedback.js")), { "cache-control": "public, max-age=300" });
     if (method === "GET" && pathname === "/static/my-models.js") return send(res, 200, "text/javascript; charset=utf-8", await bundleClient("my-models"), { "cache-control": "public, max-age=300" });
+    if (method === "GET" && pathname === "/static/showcase-cover.js") return send(res, 200, "text/javascript; charset=utf-8", await bundleClient("showcase-cover"));
     if (method === "GET" && pathname === "/static/uploads.js") return send(res, 200, "text/javascript; charset=utf-8", await bundleClient("uploads"));
     if (method === "GET" && pathname === "/static/settings.js") return send(res, 200, "text/javascript; charset=utf-8", await bundleClient("settings"), { "cache-control": "public, max-age=300" });
 
@@ -2833,13 +2835,51 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       }
       return redirect(res, action === "cancel" ? `/models/${result.model_id}/share` : "/models");
     }
+    const coverRoute = pathname.match(/^\/models\/([a-z0-9-]+)\/releases\/([a-f0-9-]{36})\/cover(?:\/(f-[a-f0-9]{32}))?$/);
+    if (coverRoute?.[1] && coverRoute[2]) {
+      if (!user) throw new Refusal(401, "Sign in to manage covers.");
+      const model = coverRoute[1], id = coverRoute[2], fileId = coverRoute[3];
+      await releaseActions.owner(user, model);
+      const item = await showcases.resolve(id, user.id);
+      if (!item || item.model !== model) throw new Refusal(404, NO_FILE);
+      if (method === "GET" && fileId) {
+        if (!releaseReads.allow(ipOf(req))) throw new Refusal(429, "Please try again later.");
+        const file = await db.files.byId(fileId);
+        const image = file && await renderCover(fileStore, file, model, item.revision);
+        if (!image || !await showcases.authorized(item) || !showcases.current(item)) throw new Refusal(404, NO_FILE);
+        return send(res, 200, "image/png", image, {
+          "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin",
+        });
+      }
+      if (method !== "POST" || fileId) throw new Refusal(404, NO_FILE);
+      if (req.headers.origin !== config.origin) throw new Refusal(403, "Open releases in this app.");
+      const headers = z.looseObject({
+        "content-type": z.literal("application/octet-stream"),
+        "x-cover-action": z.enum(["upload", "auto", "render"]),
+        "x-cover-version": z.union([z.uuid(), z.literal("original")]),
+        "x-cover-link": z.union([z.uuid(), z.literal("private")]),
+        "x-cover-file": z.string().regex(/^f-[0-9a-f]{32}$/).optional(),
+      }).safeParse(req.headers);
+      if (!headers.success) throw new Refusal(400, "Invalid cover request.");
+      const { "x-cover-action": source, "x-cover-version": coverVersion, "x-cover-link": key, "x-cover-file": file } = headers.data;
+      if ((source === "render") !== !!file) throw new Refusal(400, "Select a render.");
+      const link = key === "private" ? null : key;
+      const change = { action: "cover", id, link, coverVersion, consent: true } as const;
+      const pixels = await readBodyBytes(req, source === "upload" ? 960 * 540 * 3 : 0).catch((error: unknown) => {
+        if (error instanceof BodyTooLargeError) throw new Refusal(413, "Cover exceeds the image limit.");
+        throw error;
+      });
+      await releaseActions.cover(item, source === "upload" ? { ...change, source, pixels } : { ...change, source, file },
+        true, async () => {});
+      return send(res, 204, "text/plain", "");
+    }
     const releaseRoute = pathname.match(/^\/models\/([a-z0-9-]+)\/releases$/);
     if (releaseRoute?.[1] && (method === "GET" || method === "POST")) {
       if (!user) throw new Refusal(401, "Sign in to manage releases.");
       const modelId = releaseRoute[1];
       if (method === "GET") {
-        const { model, revision, files, groups, items } = await releaseActions.options(user, modelId);
-        return html(res, 200, releasesPage(config, user, model, revision, files, groups, items));
+        const { model, revision, files, groups, items, covers } = await releaseActions.options(user, modelId);
+        return html(res, 200, releasesPage(config, user, model, revision, files, groups, items, covers));
       }
       if (req.headers.origin !== config.origin) throw new Refusal(403, "Open releases in this app.");
       const form = await readForm(req);

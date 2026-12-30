@@ -221,7 +221,7 @@ export interface EditorDrawingSetsPort {
   /** Body: `{ check, history, codeCheck? }`. */
   status(input: { readonly projectId: string; readonly modelId: string; readonly sheets?: readonly string[] }): Promise<EditorDataAnswer>
   print(input: { readonly projectId: string; readonly modelId: string; readonly input: { readonly sheets?: readonly string[]; readonly title?: string } }): Promise<EditorDataAnswer>
-  issue(input: { readonly projectId: string; readonly modelId: string; readonly input: { readonly name: string; readonly expectedRevision: number; readonly sheets?: readonly string[]; readonly addRevision?: unknown; readonly acceptChangesSincePrint?: boolean } }): Promise<EditorDataAnswer>
+  issue(input: { readonly projectId: string; readonly modelId: string; readonly input: { readonly name: string; readonly expectedRevision: number; readonly sheets?: readonly string[]; readonly addRevision?: unknown; readonly acceptChangesSincePrint?: boolean; readonly purpose?: 'standard' | 'record'; readonly recordSet?: { readonly source: { readonly kind: 'as_built' } | { readonly kind: 'version'; readonly name: string }; readonly signingMode?: 'ml-dsa-87' | 'es384+ml-dsa-87' } } }): Promise<EditorDataAnswer>
 }
 
 /** Pictures placed on sheets: kept as files of the project, read through a short-lived link. */

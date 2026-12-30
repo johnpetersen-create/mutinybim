@@ -1,0 +1,211 @@
+import { defineCalc, type CalcOutput } from "@permitzip/bim-pack/runtime";
+import { z } from "zod";
+import { CalcRangeError, givenCite, notChecked, roundTo, sourced, type CalcCitation, type CalcIssueRow, type CalcStepRow, type CalcValueRow } from "./calc-inputs";
+import { DIAPHRAGM_SHEAR_CALC_ID, DIAPHRAGM_SHEAR_CALC_VERSION } from "./diaphragm-shear-id";
+import { DIAPHRAGM_SHEAR_REFERENCES } from "./diaphragm-shear-references";
+
+/**
+ * `struct.diaphragm_shear`: simple-span flexible horizontal diaphragm shear
+ * and chord force calculation between two shear-resisting wall/frame lines.
+ *
+ * Given either uniform lateral load w (plf) OR total diaphragm force F (kip)
+ * over span L (ft) and depth B (ft):
+ *   R = w·L / 2000 = F / 2                  (kip, end reaction at each support line)
+ *   v = (1000·R) / B = w·L / (2·B)          (plf, unit shear at ends)
+ *   M = w·L² / 8000 = F·L / 8               (kip·ft, maximum midspan moment)
+ *   T = C = M / B                           (kip, maximum chord force)
+ *
+ * Capacities (v_cap_plf, chord_cap_kip) are optional sourced inputs. When
+ * omitted, utilization is reported as null with a "Not checked" warning,
+ * never as zero or a pass.
+ */
+
+export { DIAPHRAGM_SHEAR_CALC_ID, DIAPHRAGM_SHEAR_CALC_VERSION } from "./diaphragm-shear-id";
+
+const statics = (clause: string, detail: string): CalcCitation => ({
+  source: "method",
+  code: "Simple-span flexible diaphragm statics",
+  edition: null,
+  clause,
+  detail,
+  text: `Simple-span flexible diaphragm statics (${clause}): ${detail}`,
+});
+
+export const DIAPHRAGM_REACTION_CITE = statics("end reaction", "R = w·L / 2 = F / 2 for a uniformly loaded simple-span diaphragm");
+export const DIAPHRAGM_UNIT_SHEAR_CITE = statics("unit shear", "v = R / B = w·L / (2·B) across diaphragm depth B");
+export const DIAPHRAGM_MOMENT_CITE = statics("midspan moment", "M = w·L² / 8 = F·L / 8 for a uniformly loaded simple-span diaphragm");
+export const DIAPHRAGM_CHORD_CITE = statics("chord force", "T = C = M / B assuming chords at the diaphragm edges");
+export const DIAPHRAGM_ASPECT_CITE = statics("aspect ratio", "span-to-depth ratio L / B");
+
+export const DIAPHRAGM_SHEAR_INPUTS_NOTE =
+  "Inputs taken as given: loads, span, depth and any allowable/factored capacities are supplied by the engineer; none are built in. Verify that loads and capacities share the same basis (ASD or LRFD), and compare the result with a hand calculation from the same inputs (the calc's reference cases show three).";
+
+export const DIAPHRAGM_SHEAR_SCOPE_NOTE =
+  "Simple-span flexible diaphragm statics only: rigid-diaphragm torsion, multi-span continuity, collector/drag forces, diaphragm openings, diaphragm deflection, and code aspect-ratio limits are not checked.";
+
+export const diaphragmShearInputSchema = z
+  .object({
+    /** Uniform distributed lateral load along span L, plf. Give either w_plf or f_kip, not both. */
+    w_plf: z.number().finite().positive().max(1e6).optional(),
+    /** Total lateral force on diaphragm span L, kip (equivalent w = 1,000·F/L plf). Give either w_plf or f_kip, not both. */
+    f_kip: z.number().finite().positive().max(1e8).optional(),
+    /** Diaphragm span L between lateral-resisting lines, ft. */
+    span_ft: z.number().finite().positive().max(5000),
+    /** Diaphragm depth B parallel to the lateral load, ft. */
+    depth_ft: z.number().finite().positive().max(5000),
+    /** Optional unit shear capacity (allowable or factored, matching the load basis), plf. */
+    v_cap_plf: sourced(z.number().finite().positive().max(1e6)).optional(),
+    /** Optional chord tension/compression capacity (allowable or factored, matching the load basis), kip. */
+    chord_cap_kip: sourced(z.number().finite().positive().max(1e8)).optional(),
+    /** Optional label recording whether loads and capacities are on an ASD or LRFD basis (informational; no load scaling is applied). */
+    load_basis: z.enum(["ASD", "LRFD"]).optional(),
+  })
+  .strict()
+  .superRefine((i, ctx) => {
+    const hasW = i.w_plf !== undefined;
+    const hasF = i.f_kip !== undefined;
+    if (!hasW && !hasF) {
+      ctx.addIssue({ code: "custom", path: ["w_plf"], message: "Give either w_plf (plf) or f_kip (kip) for the diaphragm lateral load" });
+    }
+    if (hasW && hasF) {
+      ctx.addIssue({ code: "custom", path: ["f_kip"], message: "Give either w_plf or f_kip, not both" });
+    }
+  });
+
+export type DiaphragmShearInput = z.input<typeof diaphragmShearInputSchema>;
+
+export interface DiaphragmShearResult {
+  readonly loadInputKind: "w_plf" | "f_kip";
+  readonly uniformLoadPlf: number;
+  readonly totalForceKip: number;
+  readonly endReactionKip: number;
+  readonly unitShearPlf: number;
+  readonly maxMomentKipFt: number;
+  readonly chordForceKip: number;
+  readonly aspectRatio: number;
+  readonly shearUtilization: number | null;
+  readonly chordUtilization: number | null;
+}
+
+/** Simple-span flexible diaphragm arithmetic on plain numbers (plf, kip, ft). */
+export function diaphragmShear(i: z.output<typeof diaphragmShearInputSchema>): DiaphragmShearResult {
+  const L = i.span_ft;
+  const B = i.depth_ft;
+  const loadInputKind: "w_plf" | "f_kip" = i.w_plf !== undefined ? "w_plf" : "f_kip";
+  const uniformLoadPlf = i.w_plf !== undefined ? i.w_plf : ((i.f_kip ?? 0) * 1000) / L;
+  const totalForceKip = i.f_kip !== undefined ? i.f_kip : ((i.w_plf ?? 0) * L) / 1000;
+  const endReactionKip = totalForceKip / 2;
+  const unitShearPlf = (endReactionKip * 1000) / B;
+  const maxMomentKipFt = (totalForceKip * L) / 8;
+  const chordForceKip = maxMomentKipFt / B;
+  const aspectRatio = L / B;
+  const shearUtilization = i.v_cap_plf ? unitShearPlf / i.v_cap_plf.value : null;
+  const chordUtilization = i.chord_cap_kip ? chordForceKip / i.chord_cap_kip.value : null;
+
+  const requiredPositive = [uniformLoadPlf, totalForceKip, endReactionKip, unitShearPlf, maxMomentKipFt, chordForceKip, aspectRatio];
+  if (shearUtilization !== null) requiredPositive.push(shearUtilization);
+  if (chordUtilization !== null) requiredPositive.push(chordUtilization);
+  if (!requiredPositive.every((n) => Number.isFinite(n) && n > 0)) throw new CalcRangeError();
+
+  return {
+    loadInputKind,
+    uniformLoadPlf,
+    totalForceKip,
+    endReactionKip,
+    unitShearPlf,
+    maxMomentKipFt,
+    chordForceKip,
+    aspectRatio,
+    shearUtilization,
+    chordUtilization,
+  };
+}
+
+type Output = CalcOutput<DiaphragmShearResult>;
+
+export function runDiaphragmShear(i: z.output<typeof diaphragmShearInputSchema>): Output {
+  const r = diaphragmShear(i);
+  const vCapCite = i.v_cap_plf ? givenCite("v_cap", i.v_cap_plf, "design_criteria") : null;
+  const chordCapCite = i.chord_cap_kip ? givenCite("T_cap", i.chord_cap_kip, "design_criteria") : null;
+
+  const values: CalcValueRow[] = [
+    { key: "uniform_load", label: "Uniform lateral load w", value: roundTo(r.uniformLoadPlf, 2), unit: "plf", cite: [DIAPHRAGM_REACTION_CITE] },
+    { key: "total_force", label: "Total diaphragm force F", value: roundTo(r.totalForceKip, 2), unit: "kip", cite: [DIAPHRAGM_REACTION_CITE] },
+    { key: "end_reaction", label: "End reaction R = w·L / 2", value: roundTo(r.endReactionKip, 2), unit: "kip", cite: [DIAPHRAGM_REACTION_CITE] },
+    { key: "unit_shear", label: "End unit shear v = R / B", value: roundTo(r.unitShearPlf, 2), unit: "plf", cite: [DIAPHRAGM_UNIT_SHEAR_CITE] },
+    { key: "max_moment", label: "Maximum diaphragm moment M = w·L² / 8", value: roundTo(r.maxMomentKipFt, 2), unit: "kip.ft", cite: [DIAPHRAGM_MOMENT_CITE] },
+    { key: "chord_force", label: "Maximum chord force T = C = M / B", value: roundTo(r.chordForceKip, 2), unit: "kip", cite: [DIAPHRAGM_CHORD_CITE] },
+    { key: "aspect_ratio", label: "Diaphragm aspect ratio L / B", value: roundTo(r.aspectRatio, 3), unit: "ratio", cite: [DIAPHRAGM_ASPECT_CITE] },
+    {
+      key: "shear_utilization",
+      label: "Unit shear utilization v / v_cap",
+      value: r.shearUtilization !== null ? roundTo(r.shearUtilization, 3) : null,
+      unit: r.shearUtilization !== null ? "ratio" : null,
+      cite: vCapCite ? [DIAPHRAGM_UNIT_SHEAR_CITE, vCapCite] : [DIAPHRAGM_UNIT_SHEAR_CITE],
+    },
+    {
+      key: "chord_utilization",
+      label: "Chord force utilization T / T_cap",
+      value: r.chordUtilization !== null ? roundTo(r.chordUtilization, 3) : null,
+      unit: r.chordUtilization !== null ? "ratio" : null,
+      cite: chordCapCite ? [DIAPHRAGM_CHORD_CITE, chordCapCite] : [DIAPHRAGM_CHORD_CITE],
+    },
+  ];
+
+  const loadLine =
+    r.loadInputKind === "w_plf"
+      ? `Given w = ${i.w_plf} plf over L = ${i.span_ft} ft → F = w·L/1,000 = ${roundTo(r.totalForceKip, 2)} kip`
+      : `Given F = ${i.f_kip} kip over L = ${i.span_ft} ft → equivalent w = 1,000·F/L = ${roundTo(r.uniformLoadPlf, 2)} plf`;
+
+  const steps: CalcStepRow[] = [
+    { label: "Lateral load", detail: loadLine, cite: [DIAPHRAGM_REACTION_CITE] },
+    { label: "End reaction", detail: `R = F / 2 = ${roundTo(r.totalForceKip, 2)} / 2 = ${roundTo(r.endReactionKip, 2)} kip`, cite: [DIAPHRAGM_REACTION_CITE] },
+    { label: "Unit shear", detail: `v = 1,000·R / B = ${roundTo(r.endReactionKip * 1000, 1)} lbf / ${i.depth_ft} ft = ${roundTo(r.unitShearPlf, 2)} plf`, cite: [DIAPHRAGM_UNIT_SHEAR_CITE] },
+    { label: "Moment & chord", detail: `M = F·L / 8 = ${roundTo(r.maxMomentKipFt, 2)} kip·ft; T = C = M / B = ${roundTo(r.maxMomentKipFt, 2)} / ${i.depth_ft} = ${roundTo(r.chordForceKip, 2)} kip`, cite: [DIAPHRAGM_MOMENT_CITE, DIAPHRAGM_CHORD_CITE] },
+  ];
+  if (i.v_cap_plf && r.shearUtilization !== null && vCapCite) {
+    steps.push({ label: "Shear utilization", detail: `v / v_cap = ${roundTo(r.unitShearPlf, 2)} / ${i.v_cap_plf.value} = ${roundTo(r.shearUtilization, 3)}`, cite: [DIAPHRAGM_UNIT_SHEAR_CITE, vCapCite] });
+  }
+  if (i.chord_cap_kip && r.chordUtilization !== null && chordCapCite) {
+    steps.push({ label: "Chord utilization", detail: `T / T_cap = ${roundTo(r.chordForceKip, 2)} / ${i.chord_cap_kip.value} = ${roundTo(r.chordUtilization, 3)}`, cite: [DIAPHRAGM_CHORD_CITE, chordCapCite] });
+  }
+
+  const issues: CalcIssueRow[] = [];
+  if (r.shearUtilization === null) {
+    issues.push(notChecked("Unit shear capacity (v_cap_plf) was not given, so diaphragm shear utilization is not checked. Give v_cap_plf with its source on the same load basis as the demand."));
+  }
+  if (r.chordUtilization === null) {
+    issues.push(notChecked("Chord capacity (chord_cap_kip) was not given, so chord force utilization is not checked. Give chord_cap_kip with its source on the same load basis as the demand."));
+  }
+  if (i.load_basis) {
+    issues.push({ severity: "info", message: `Load basis recorded as ${i.load_basis} (inputs are used as entered; no load-factor conversion is applied).`, cite: [] });
+  }
+  issues.push({ severity: "info", message: DIAPHRAGM_SHEAR_SCOPE_NOTE, cite: [DIAPHRAGM_UNIT_SHEAR_CITE, DIAPHRAGM_CHORD_CITE] });
+  issues.push({ severity: "info", message: DIAPHRAGM_SHEAR_INPUTS_NOTE, cite: [] });
+
+  return { values, steps, issues, detail: r };
+}
+
+export const DIAPHRAGM_SHEAR_EXAMPLE: DiaphragmShearInput = {
+  w_plf: 400,
+  span_ft: 60,
+  depth_ft: 30,
+  v_cap_plf: { value: 500, source: "AWC SDPWS Table 4.2A, blocked wood structural panel diaphragm (example value)" },
+  chord_cap_kip: { value: 10, source: "Project chord splice calculation (example value)" },
+  load_basis: "ASD",
+};
+
+export const DIAPHRAGM_SHEAR_CALC = defineCalc({
+  id: DIAPHRAGM_SHEAR_CALC_ID,
+  version: DIAPHRAGM_SHEAR_CALC_VERSION,
+  domain: "struct",
+  title: "Diaphragm unit shear and chord force",
+  summary:
+    "Simple-span flexible diaphragm statics between wall lines: end reaction R = w·L/2, end unit shear v = R/B, midspan moment M = w·L²/8, chord force T = C = M/B, aspect ratio L/B, and optional utilization against sourced shear and chord capacities (null with a Not checked warning when omitted).",
+  codeFamily: null,
+  needsModel: false,
+  input: diaphragmShearInputSchema,
+  example: DIAPHRAGM_SHEAR_EXAMPLE,
+  references: DIAPHRAGM_SHEAR_REFERENCES,
+  run: (input) => runDiaphragmShear(input),
+});

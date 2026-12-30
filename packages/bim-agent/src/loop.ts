@@ -848,7 +848,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>, recorder: Ru
     const b = answer.body;
     const status = redactSecrets(statusOf(answer) ?? (answer.isError ? "error" : "unknown"));
     // The apply ledger enters rendering only after the edit was saved.
-    const landed = !answer.isError && (status === "saved" || (status === "pending" && b.waiting_for === "rendering"));
+    const landed = !answer.isError && (status === "saved" || (status === "pending" && (b.waiting_for === "rendering" || b.save_confirmed === true)));
     const decision = state.decisions.at(-1);
     const approvedBy = landed && decision?.decision.approved ? `${decision.mode}:${decision.decision.by}` : null;
     const revision = typeof b.revision === "number" ? b.revision : typeof b.saved_revision === "number" ? b.saved_revision : null;

@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rename, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,6 +9,15 @@ import type { IssueSetResult, PrintSetResult } from '@permitzip/bim-editor/contr
 import { createLocalDataHost } from '../../bim-editor/src/host/local-data';
 import { createDemoDrawingSets } from '../../bim-editor/demo/local-drawing-sets';
 import type { SetStatus } from '../../bim-editor/src/editor/views-sheets/drawing-set-client';
+
+const HAS_ML_DSA_87 = (() => {
+  try {
+    generateKeyPairSync('ml-dsa-87' as Parameters<typeof generateKeyPairSync>[0]);
+    return true;
+  } catch {
+    return false;
+  }
+})();
 
 const modelId = 'electrical-plan-demo';
 const target = { modelId, projectId: modelId };
@@ -77,6 +86,38 @@ it('prints and issues from the saved model, keeping the first issue after a late
     expect(wrongProject.status).toBe(404);
     const firstManifest: unknown = await (await server.get(issued.manifestUrl)).json();
     expect(firstManifest).toMatchObject({ modelRevision: issued.revision, snapshotSha256: issued.snapshotSha256, pdfSha256: issued.pdfSha256 });
+    // Per-sheet PDFs are stored and served on local issue with sha256 and sha512 digests.
+    expect(issued.sheetFiles).toHaveLength(1);
+    const sheetFile = issued.sheetFiles![0]!;
+    expect(sheetFile.number).toBe(sheets[0]);
+    const sheetPdfRes = await server.get(sheetFile.downloadUrl);
+    expect(sheetPdfRes.status).toBe(200);
+    expect(sheetPdfRes.headers.get('content-type')).toBe('application/pdf');
+    const sheetPdfBytes = Buffer.from(await sheetPdfRes.arrayBuffer());
+    expect(sheetPdfBytes.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(createHash('sha256').update(sheetPdfBytes).digest('hex')).toBe(sheetFile.sha256);
+    expect(createHash('sha512').update(sheetPdfBytes).digest('hex')).toBe(sheetFile.sha512);
+
+    // Record-set as-built check refuses issuing from Main (design_record) when claiming as_built copy.
+    expect(reviewed.check.sourceInfo).toMatchObject({ lineageRole: 'design_record', isAsBuilt: false });
+    const refusedRecord = await (await server.drawingSets.issue({
+      ...target,
+      input: {
+        name: 'Attempted record set on Main',
+        sheets,
+        expectedRevision: issued.revision,
+        acceptChangesSincePrint: true,
+        purpose: 'record',
+        recordSet: { source: { kind: 'as_built' }, signingMode: 'ml-dsa-87' },
+      },
+    })).json() as IssueSetResult;
+    expect(refusedRecord.status).toBe('refused');
+    if (HAS_ML_DSA_87 && refusedRecord.status === 'refused') {
+      expect(refusedRecord.message).toMatch(/role "design_record", not "as_built"/);
+    }
+    // Private keys must never be exposed via the drawing-set file endpoint.
+    expect((await server.get('/api/local/drawing-sets/file?path=keys%2Flocal-priya.json')).status).toBe(404);
+
     const pdf = await server.get(issued.downloadUrl);
     expect(pdf.headers.get('content-type')).toBe('application/pdf');
     const bytes = Buffer.from(await pdf.arrayBuffer());

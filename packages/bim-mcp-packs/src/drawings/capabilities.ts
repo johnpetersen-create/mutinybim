@@ -1,4 +1,4 @@
-import type { Command, ModelState, SheetRevision, ViewBackgrounds, ViewElement } from "@permitzip/bim-kernel";
+import type { Command, MlDsa87PublicKey, ModelState, P384PublicKey, RecordSetManifest, RecordSetSigningMode, RecordSetSourceProvenance, SheetRevision, SignatureEnvelopeJson, ViewBackgrounds, ViewElement } from "@permitzip/bim-kernel";
 import type { SavedDrawings } from "@permitzip/bim-mcp";
 import type { FiledInProject } from "@permitzip/bim-editor-contracts/bim/filed-in-project";
 import type { LinkedModelStoreys } from "@permitzip/bim-editor-contracts/building-model/linked-levels-contract";
@@ -130,6 +130,34 @@ export type QuestionNotices = (input: {
 
 /** The linked models' storeys for this project, read as the caller. */
 export type LinkedStoreysFor = (extra: Extra, projectId: string) => Promise<readonly LinkedModelStoreys[]>;
+
+/** Host-side record-set provenance and human signing (never granted to AI agents). */
+export interface DrawingSetRecordSetHost {
+  /** Active copy's lineage role/name and saved versions, resolved from the host's registry. */
+  readonly provenance: () => Promise<RecordSetSourceProvenance>;
+  /**
+   * Sign an issued record set manifest for the signed-in person on the host.
+   * Absent on agent contexts: agents can never sign a record set.
+   */
+  readonly sign?: (input: {
+    readonly manifest: RecordSetManifest;
+    readonly signingMode: RecordSetSigningMode;
+    readonly signedAt: string;
+  }) => Promise<{
+    readonly envelope: SignatureEnvelopeJson;
+    readonly alg: string;
+    readonly signingMode: RecordSetSigningMode;
+    readonly signer: { readonly subject: string; readonly displayName?: string };
+    readonly keyId: string;
+    readonly trustedKeys: readonly MlDsa87PublicKey[];
+    readonly trustedInterimKeys?: readonly P384PublicKey[];
+  }>;
+  /** Trusted public keys for verifying stored record-set signatures on retries. */
+  readonly trustedKeys?: () => Promise<{
+    readonly trustedKeys: readonly MlDsa87PublicKey[];
+    readonly trustedInterimKeys?: readonly P384PublicKey[];
+  }>;
+}
 
 // ---------------------------------------------------------------------------
 // The hosts

@@ -253,6 +253,10 @@ These hold here and in every family.
     Repeated identical `summary` lines may show a count ("Drew 3 walls ×50").
     If `summaryTruncated` is true, some text or lines are omitted. Check the
     revision in history for details. Current model queries omit removed ids.
+  - `pending` with `save_confirmed: true` → the change is saved as
+    `revision`; its check or files are still being made. Say so. To read
+    them, send exactly the same `apply_with.args` again. Never send the
+    change anew. Without `save_confirmed`, the save isn't confirmed yet.
   - `conflict` → someone changed the same thing after your read. Read again
     at `latestRevision`. If your change no longer collides, redo it on the
     new revision; if it would replace their value, say who changed what and

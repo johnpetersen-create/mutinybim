@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { setImmediate as breathe } from "node:timers/promises";
 import { promisify } from "node:util";
-import { gzip } from "node:zlib";
-import { makePlayCopy, type ModelState } from "@permitzip/bim-kernel";
+import { gzip, gunzip } from "node:zlib";
+import { makePlayCopy, modelEnvelopeSchema, type ModelState } from "@permitzip/bim-kernel";
 import { z } from "zod";
 import type { WebStore } from "./db";
 import type { ModelFile } from "./model-files";
@@ -14,6 +14,7 @@ import type { Organization } from "./organizations";
 import { showcasePoster } from "./showcase-poster";
 
 const compress = promisify(gzip);
+const decompress = promisify(gunzip);
 const MiB = 1024 * 1024;
 
 export const draftFields = z.object({
@@ -26,6 +27,7 @@ export const draftFields = z.object({
 });
 const metadata = draftFields.extend({
   requestId: z.uuid().optional(), hasPoster: z.literal(true).optional(),
+  coverVersion: z.uuid().optional(), customCover: z.boolean().optional(),
   company: z.string().max(100), fileName: z.string(), fileHash: z.string(),
   omissions: z.number().int().nonnegative(),
 });
@@ -132,6 +134,48 @@ export class Showcases {
       for (const [key, bytes] of walk.shapes) add.run(id, key, bytes);
       db.exec("COMMIT");
       return { id, model, owner, details: JSON.stringify(data), ...data, link: null, listed: 0, portfolio: 0 };
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  // Rebuild only from the frozen guest projection, even after Main changes.
+  async automaticCover(item: Release) {
+    const bytes = this.bytes(item);
+    if (!bytes) return;
+    const json = await decompress(bytes, { maxOutputLength: 96 * MiB });
+    const scene = z.looseObject({ model: modelEnvelopeSchema }).parse(JSON.parse(json.toString()));
+    return showcasePoster(scene);
+  }
+
+  // Only display metadata and PNG bytes may change. Rotate a private ID so
+  // approval to publish an older cover cannot publish a different picture.
+  setCover(item: Release, image: Uint8Array | undefined, customCover: boolean) {
+    const db = this.db;
+    const id = item.link ? item.id : randomUUID();
+    const details = JSON.stringify(metadata.parse({
+      ...item, hasPoster: image ? true : undefined, coverVersion: randomUUID(), customCover,
+    }));
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const stored = db.prepare("SELECT coalesce(length(body),0) AS bytes FROM posters WHERE release=?").get(item.id);
+      const delta = (image?.byteLength ?? 0) - Number(stored?.bytes ?? 0);
+      const updated = db.prepare(`UPDATE releases SET id=?, details=?, size=size+?
+        WHERE id=? AND model=? AND owner=? AND link IS ? AND details=?
+        AND size+? <= ? AND (SELECT sum(size) FROM releases WHERE owner=?)+? <= ?
+        AND (SELECT sum(size) FROM releases)+? <= ?`)
+        .run(id, details, delta, item.id, item.model, item.owner, item.link, item.details,
+          delta, 64 * MiB, item.owner, delta, 256 * MiB, delta, 1024 * MiB);
+      if (!updated.changes) {
+        db.exec("ROLLBACK");
+        return null;
+      }
+      if (image) db.prepare("INSERT OR REPLACE INTO posters(release,body) VALUES(?,?)").run(id, image);
+      else db.prepare("DELETE FROM posters WHERE release=?").run(id);
+      const result = read(db.prepare("SELECT " + columns + " FROM releases WHERE id=?").get(id));
+      db.exec("COMMIT");
+      return result;
     } catch (error) {
       db.exec("ROLLBACK");
       throw error;
