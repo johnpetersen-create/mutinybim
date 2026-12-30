@@ -247,7 +247,9 @@ describe("stack-vent-check: a lavatory with no DFU value counts as one", () => {
     expect(over.map((f) => f.message.match(/carries ([\d.]+) DFU/)?.[1])).toEqual(["2"]);
     expect(over[0]!.cite).toContain("venting.stackVentMaxDfu");
     expect(over[0]!.message).not.toMatch(/IPC/);
-    // At the IPC Table 913.4 limit for a 1-1/4" stack (2 DFU), two lavatories fit.
-    expect(checkStackVenting(b.head).filter((f) => f.code === "stack_vent_over_dfu")).toEqual([]);
+    // The smallest row is 1-1/2". Never borrow that row for a 1-1/4" drain.
+    const findings = checkStackVenting(b.head);
+    expect(findings.filter((f) => f.code === "stack_vent_over_dfu")).toEqual([]);
+    expect(findings).toContainEqual(expect.objectContaining({ code: "stack_vent_table_size_unlisted", anchorId: vert!.id }));
   });
 });

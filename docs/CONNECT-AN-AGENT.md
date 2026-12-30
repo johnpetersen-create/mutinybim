@@ -113,6 +113,50 @@ Docs linking, branches, reading a picture with AI, a project's adopted code
 editions) answer in plain words that they aren't available here. Every edit any
 pack makes asks you first, like the core's.
 
+### Create a hosted model and manage company access
+
+With a confirmed account, connect to the hosted app and ask
+`bim_script_reference({ search: "model-access" })`. Start even if My models
+is empty. Send this to `bim_run_script` to see your organizations.
+
+```json
+{
+  "model_id": "new",
+  "script": { "key": "host.model-access", "version": "1" },
+  "values": { "action": "status" }
+}
+```
+
+Keep the same script and choose the model and values below. Use the UUID
+from `modelAccess.organizations`, never a guessed company name.
+
+| Goal | model_id | values |
+| --- | --- | --- |
+| Create privately | `new` | `{ "action": "create", "requestId": "<fresh UUID>", "name": "Sample studio", "start": "blank" }` |
+| Check grants | Owned Main ID | `{ "action": "status" }` |
+| Share with all company members | Owned Main ID | `{ "action": "share", "organization": "<UUID>", "previous": "none", "grant": "view" }` |
+| Remove that share | Owned Main ID | `{ "action": "share", "organization": "<UUID>", "previous": "view", "grant": "none" }` |
+
+Use `start: "sample"` for a sample building. To share at creation include
+both `organization` and `grant`. A grant of `view` or `edit` gives the entire
+company access to the live model. Set `previous` to the current grant from
+status. The model owner can remove a grant even after leaving the company.
+Other access paths remain in place.
+
+Status only reads. For changes, show the owner the model, company and access
+in the preview. Send `apply_with.args` unchanged to `bim_apply_output`. Each
+change requires personal approval. If waiting for browser approval, give the
+person the returned link and retry the same call once approved. On timeout
+or reconnect, repeat the create request with the **same UUID and values** to
+recover `modelAccess.modelId`. For a share, read status before retrying.
+An expired or superseded preview requires a fresh review.
+
+The `model-access` example uses `branches.modelAccess(ctx, request, modelId)`
+to prepare those arguments inside a script. Only the authenticated host
+can read or change account data. Sharing does not publish a walkthrough.
+For company credit, check `canRepresent` on the saved model. Withdraw any
+public release separately before removing the share.
+
 ### Publish a read-only walkthrough from hosted Main
 
 Use the model owner's hosted connection. Search for **publish showcase** or

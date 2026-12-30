@@ -167,6 +167,18 @@ Press **H** to hide or restore the Walk controls. The map stays visible and keep
 
 [See the map below the meeting panel in a narrow window](images/walk-map-narrow.png)
 
+## Looking inside a wall, floor or ceiling
+
+In **Walk**, aim at the surface and hold **3**. A round opening 1.2 m
+across follows your aim. Release **3** to close it. Other people on the
+walk can see the opening. It leaves the saved model unchanged.
+
+To try it, open **See inside** in Showcase and face the framed
+partition shown on G-461. Only modeled objects appear. Check conditions
+on site before cutting.
+
+<img alt="Framing, pipe and conduit visible through the round opening in the Showcase partition" src="images/walk-cutaway.png" width="720">
+
 ## Opening doors in Walk
 
 In first-person **Walk**, face a door within 2.4 m and press **E** when

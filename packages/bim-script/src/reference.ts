@@ -5576,6 +5576,16 @@ export interface SliceBranchInfo { readonly mine?: boolean; readonly id: string;
 /** from: "main", or the id or exact name of the branch to start from (absent: the current branch, Main when on Main). */
 export interface BranchCreateSpec { readonly name: string; readonly from?: string; readonly fromRevision?: number }
 export interface BranchCheckoutSpec { readonly target: string }
+/** Values for the hosted script host.model-access. On create, supply both organization and grant or neither. */
+export type ModelAccessRequest =
+  | { action: "status" }
+  | { action: "create"; requestId: string; name: string; start: "blank" | "sample"; organization?: string | undefined; grant?: "view" | "edit" | undefined }
+  | { action: "share"; organization: string; previous: "none" | "view" | "edit"; grant: "none" | "view" | "edit" };
+export interface ModelAccessCall {
+  readonly model_id: string;
+  readonly script: { readonly key: "host.model-access"; readonly version: "1" };
+  readonly values: ModelAccessRequest;
+}
 /** Main (id "main") or a branch. */
 export interface BranchLine { readonly id: string; readonly name: string }
 /** Another branch's question, or one asked here that got replies there. status: where it was read (line). replies: the newest few this branch doesn't have; earlierReplies: older ones left out. */
@@ -21456,7 +21466,7 @@ export interface ChartValues {
 }
 /** \`building.lookInside\`: where to look in, from a point toward another or straight at a place on a wall. */
 export type LookInsideSpec = {
-  /** The round window's radius. Default 300 mm, as in a walk. */
+  /** The round window's radius. Default 600 mm, as in a walk. */
   readonly radius?: Measure;
 } & (
   | {

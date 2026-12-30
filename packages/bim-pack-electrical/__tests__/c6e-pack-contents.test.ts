@@ -126,6 +126,7 @@ describe("c6e: the Electrical add-on's contents", () => {
       "builtin:receptacle-nema-6-20r-leviton-5462-w@1",
       "builtin:receptacle-twist-lock-leviton-2320@1",
       "builtin:hardwired-connection-orbit-industries-4sdb-mko-2p@1",
+      "builtin:plumbing-wc-flush-tank-kohler-k-3999@1",
       "builtin:plumbing-floor-drain-zurn-z415b-nh@1",
       "builtin:rtu-5-ton@1",
       "builtin:rtu-5-ton@2",
@@ -133,6 +134,7 @@ describe("c6e: the Electrical add-on's contents", () => {
       "builtin:rtu-5-ton-carrier-48fcda06-5-ton-gas-heat@1",
       "builtin:rtu-5-ton-carrier-50fc-a06-5-ton-cooling-only@1",
     ]);
+    expect(offered).toContain("builtin:plumbing-wc-flush-tank-kohler-k-3999@2");
     for (const id of superseded) expect(offered).not.toContain(id);
     for (const id of [...starters, ...superseded]) expect(builtinPartType(id)?.id).toBe(id);
   });

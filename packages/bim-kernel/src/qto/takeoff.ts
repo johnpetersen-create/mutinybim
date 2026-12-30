@@ -45,6 +45,8 @@ export interface TakeoffTotal {
 interface Contribution {
   readonly lineKeys: readonly string[];
   readonly lines: readonly Omit<TakeoffTotal, "elementCount">[];
+  /** Names the lines and the class, made the first time `takeoffElementsAlike` asks. Kept across edits. */
+  shape?: string;
 }
 
 const MAX_DEPTH = 32;
@@ -229,6 +231,28 @@ function indexFor(elements: Elements, system?: string): TakeoffIndex {
 /** What one element adds to each takeoff line, in the same grouping as `takeoffTotals`. Empty when it isn't measured. */
 export function takeoffElementLines(elements: Elements, elementId: string, options: TakeoffOptions = {}): readonly Omit<TakeoffTotal, "elementCount">[] {
   return splitContribution(contributionOf(indexFor(elements, options.system).lines, elementId), options.splitByClass)?.lines ?? [];
+}
+
+function shapeOf(c: Contribution): string {
+  return (c.shape ??= [c.lines[0]?.classId ?? "", ...c.lineKeys].join("\u0001"));
+}
+
+/** Every measured element's id, listed with the others that share its class and all of its takeoff lines. */
+export function takeoffElementsAlike(elements: Elements, system?: string): readonly (readonly string[])[] {
+  // Edits sit in small layers over the first build: gather those, then read the build once.
+  const edited = new Map<string, Contribution | null>();
+  let layer = indexFor(elements, system).lines;
+  for (; layer.parent; layer = layer.parent) for (const [id, c] of layer.own) if (!edited.has(id)) edited.set(id, c);
+  const alike = new Map<string, string[]>();
+  const add = (id: string, c: Contribution) => {
+    const shape = shapeOf(c);
+    const ids = alike.get(shape);
+    if (ids) ids.push(id);
+    else alike.set(shape, [id]);
+  };
+  for (const [id, c] of layer.own) if (c && !edited.has(id)) add(id, c);
+  for (const [id, c] of edited) if (c) add(id, c);
+  return [...alike.values()];
 }
 
 /** Look up one measured line for a named contributor without materializing

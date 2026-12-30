@@ -6,6 +6,33 @@ export * from "./display-units";
 export { lengthLabelSchema, lengthLabelText, type LengthLabel } from "./length-label";
 export * from "./model";
 export { modelEnvelopeSchema, readModelSnapshot } from "./model-snapshot";
+export {
+  auditModelExternalAssets,
+  createPortableNativePackage,
+  FORBIDDEN_PORTABLE_TOP_LEVEL_KEYS,
+  PORTABLE_NATIVE_PACKAGE_FORMAT,
+  PORTABLE_NATIVE_PACKAGE_SCHEMA_VERSION,
+  PORTABLE_PACKAGE_LIMITS,
+  PORTABLE_PACKAGE_MODEL_ID,
+  portableNativePackageSchema,
+  readPortableNativePackage,
+  serializePortableNativePackage,
+  SUPPORTED_PORTABLE_ASSET_FORMATS,
+  type CreatePortableNativePackageInput,
+  type DecodedPortableAsset,
+  type PortableAssetEntry,
+  type PortableAssetIssue,
+  type PortableAssetIssueKind,
+  type PortableNativePackage,
+  type PortableNativePackagePayload,
+  type PortablePackageAssets,
+  type PortablePackageMeshInput,
+  type PortablePackageReadErrorCode,
+  type PortablePackageReadResult,
+  type PortablePackageScope,
+  type PortablePackageSource,
+  type ReadPortableNativePackageOptions,
+} from "./portable-package";
 export type { StoryRead } from "./story-reads";
 export * from "./topology";
 export * from "./derived";

@@ -230,6 +230,8 @@ interface Admitted extends Turn {
   readonly late: string;
   /** Asked once the job has its memory, just before its process starts. A throw refuses the job. */
   readonly beforeStart?: () => void;
+  /** Check the same size tier against the shared child budget, without charging the machine's spare memory. */
+  readonly largeCheck?: boolean;
 }
 
 /** An answer about one part of a task. */
@@ -382,7 +384,7 @@ export class ViewRenderers implements SavedDrawings {
       };
       refuseIfShort();
       // Its share can take a while to come, and by then the machine may have less.
-      const [answered] = await this.drawAll<unknown>(model, { checks }, 1, { ...turn, beforeStart: refuseIfShort }, (answer) => "checks" in answer ? answer.checks : undefined).catch((err: unknown) => {
+      const [answered] = await this.drawAll<unknown>(model, { checks }, 1, { ...turn, largeCheck: !small, beforeStart: refuseIfShort }, (answer) => "checks" in answer ? answer.checks : undefined).catch((err: unknown) => {
         throw err instanceof RenderJobError && err.message === SHORT_OF_MEMORY ? new ShortOfMemoryError(SHORT_OF_MEMORY) : err;
       });
       const read = mergeProposalChecksSchema.safeParse(answered);
@@ -624,7 +626,7 @@ export class ViewRenderers implements SavedDrawings {
   }
 
   /** A renderer with its share of the memory, warm or new. Null when it had to be given up: no room in time, or nobody waits any more. */
-  private async take({ printing, checks, background, deadline, signal, beforeStart }: Admitted): Promise<Renderer | null> {
+  private async take({ printing, checks, background, deadline, signal, beforeStart, largeCheck }: Admitted): Promise<Renderer | null> {
     const { pictureMb, printMb, smallCheckMb, memoryMb, heapMb } = this.limits;
     const warm = this.idle.pop();
     if (warm) {
@@ -636,7 +638,7 @@ export class ViewRenderers implements SavedDrawings {
     try {
       share = await this.memory.take({
         startMb: Math.min(memoryMb, checks ? smallCheckMb : printing ? printMb : pictureMb), mostMb: memoryMb,
-        background, waitMs: deadline - Date.now(), signal,
+        background, waitForGrowth: largeCheck, waitMs: deadline - Date.now(), signal,
       }, warm?.share);
     } catch {
       if (warm) this.end(warm);
