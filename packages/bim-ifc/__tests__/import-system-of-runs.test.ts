@@ -7,7 +7,7 @@
  * it joins". Now the pipes decide what their system carries, and a piece of the same name and type goes with them.
  *
  * It goes nowhere when its system type isn't theirs, when it or they give none, when the pipes themselves disagree,
- * or when it joins a pipe of the system it would leave. The file's own words stay on it either way.
+ * or when it is joined to something that stays in the system it would leave, straight or through other pieces. The file's own words stay on it either way.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { elementsOfKind, ifcImportRecord, landImport, landImportChunk, planIfcImport, type ImportSource, type MepSystem, type ModelState } from "@permitzip/bim-kernel";
@@ -170,6 +170,144 @@ describe("a piece stays in the system its own words make", () => {
     expect(linkedReasons(p)).toEqual([]);
     expect(count(p, "run_fitting")).toBe(1);
     expect(systems(p)).toEqual(["DHW 1: domestic_cold_water", "DHW 1: domestic_hot_water"]);
+  });
+
+  /** Cold pipes with no system type: a misclassed elbow on them would be drawn away by the typed hot pipe elsewhere. */
+  const STAYS: Words = ["DHW 1", "Domestic Cold Water", null];
+  const NO_SYSTEM: Words = ["", null, null];
+  const hotElsewhere = (t: IfcText) => pipe(t, "Hot pipe", [0, 9000, 3000], [3000, 9000, 3000], HOT);
+  /** A run along x at y 0, turned up at 3000 by the elbow: the pipe after it, and one more straight on from that. */
+  const threePipes = (first: Words, elbow: Words, second: Words, third: Words) => {
+    const t = start();
+    const { b } = bend(t, first, second, elbow);
+    const c = pipe(t, "Pipe C", [3000, 3000, 3000], [3000, 6000, 3000], third);
+    join(t, b.ports[1]!, c.ports[0]!);
+    return t;
+  };
+  const systemOf = (p: ReturnType<typeof plan>) => {
+    const names = new Map(p.records.flatMap((r) => (r.kind === "mep_system" ? [[r.id, `${r.name}: ${r.systemKind}`] as const] : [])));
+    return p.records.flatMap((r) => (r.kind === "run_segment" || r.kind === "run_fitting" ? [names.get(r.systemId)] : [])).sort();
+  };
+  const COLD_KIND = "DHW 1: domestic_cold_water", HOT_KIND = "DHW 1: domestic_hot_water";
+
+  it("when a pipe in no system joins it to a pipe that stays: all of it still comes in together", () => {
+    const parts = [NO_SYSTEM, MISCLASSED, NO_SYSTEM, STAYS] as const;
+    const without = plan(threePipes(...parts));
+    const t = threePipes(...parts);
+    hotElsewhere(t);
+    const p = plan(t);
+    expect(linkedReasons(p)).toEqual([]);
+    expect(systemOf(p)).toEqual([...systemOf(without), HOT_KIND]);
+    expect(systemOf(p).filter((name) => name === COLD_KIND)).toHaveLength(4);
+  });
+
+  it("when two pipes in no system, one after the other, are between them", () => {
+    const t = start();
+    const { b } = bend(t, NO_SYSTEM, NO_SYSTEM, MISCLASSED);
+    const c = pipe(t, "Pipe C", [3000, 3000, 3000], [3000, 6000, 3000], NO_SYSTEM);
+    const d = pipe(t, "Pipe D", [3000, 6000, 3000], [3000, 9000, 3000], STAYS);
+    join(t, b.ports[1]!, c.ports[0]!);
+    hotElsewhere(t);
+    const elbowAndEnds = () => {
+      const groups = groupsByName(read(t.text()));
+      return [groups["Elbow 0"], groups["Pipe D"], groups["Hot pipe"]].map((g) => g?.[0]);
+    };
+    // Until the last join is there, nothing holds the elbow.
+    const [free, , hot] = elbowAndEnds();
+    expect(free).toBe(hot);
+    join(t, c.ports[1]!, d.ports[0]!);
+    const [held, cold] = elbowAndEnds();
+    expect(held).toBe(cold);
+  });
+
+  it.each(["IFCVALVE", "IFCPIPEFITTING"] as const)("when it joins an %s that stays, or another piece that does", (entity) => {
+    const t = start();
+    const piece = (kind: typeof entity, name: string, x: number, words: Words) => {
+      const id = t.product("Level 1", kind, name, [0, 0, 0], t.body([t.extrude(t.rect(50, 50), 50, t.axis3([x, 0, 3000]))]), "$");
+      const made = { id, ports: [port(t, id, "In", [x - 25, 0, 3000], [-1, 0, 0]), port(t, id, "Out", [x + 25, 0, 3000], [1, 0, 0])] };
+      say(t, made, words);
+      return made;
+    };
+    hotElsewhere(t);
+    const stays = piece(entity, "Stays", 0, STAYS), next = piece("IFCPIPEFITTING", "Next", 50, MISCLASSED), last = piece(entity, "Last", 100, MISCLASSED);
+    piece("IFCPIPEFITTING", "Alone", 5000, MISCLASSED);
+    join(t, next.ports[0]!, stays.ports[1]!);
+    join(t, next.ports[1]!, last.ports[0]!);
+    const groups = groupsByName(read(t.text()));
+    expect(groups.Next).toEqual(groups.Stays);
+    expect(groups.Last).toEqual(groups.Stays);
+    expect(groups.Alone).toEqual(groups["Hot pipe"]);
+    expect(groups.Stays).not.toEqual(groups["Hot pipe"]);
+  });
+
+  /** Each product's group, by name, with the file written forwards and backwards; they must agree. */
+  const groupsEitherWay = (write: (t: IfcText, backwards: boolean) => void) => {
+    const [forwards, backwards] = [false, true].map((back) => {
+      const t = start();
+      write(t, back);
+      return Object.fromEntries(Object.entries(groupsByName(read(t.text()))).sort(([a], [b]) => a.localeCompare(b)));
+    });
+    expect(backwards).toEqual(forwards);
+    return forwards!;
+  };
+  /** Pieces in a line along x, each joined to the next, and the last to the first in a loop; written last first when `backwards`. */
+  const line = (t: IfcText, words: readonly Words[], { backwards = false, loop = false, y = 0 } = {}) => {
+    const order = words.map((_, i) => i);
+    const made = new Map<number, Piece>();
+    for (const i of backwards ? order.reverse() : order) {
+      made.set(i, pieceAt(t, `P${i}`, i, y, words[i]!));
+    }
+    for (const i of made.keys()) {
+      const next = made.get(i + 1) ?? (loop ? made.get(0) : undefined);
+      if (next) join(t, made.get(i)!.ports[1]!, next.ports[0]!);
+    }
+  };
+  /** A pipe for words of no system or of hot or staying pipes; a fitting for the rest. */
+  const pieceAt = (t: IfcText, name: string, i: number, y: number, words: Words): Piece => {
+    if (words === NO_SYSTEM || words === STAYS || words === HOT) return pipe(t, name, [i * 1000, y, 3000], [i * 1000 + 1000, y, 3000], words);
+    const piece = fitting(t, "IFCPIPEFITTING", name, [i * 1000 + 500, y, 3000], [[i * 1000, y, 3000], [i * 1000 + 1000, y, 3000]]);
+    say(t, piece, words);
+    return piece;
+  };
+
+  it("in a chain of any length, whichever end the file writes first", () => {
+    const chain = [STAYS, ...Array.from({ length: 6 }, () => [MISCLASSED, NO_SYSTEM]).flat()];
+    const held = groupsEitherWay((t, backwards) => { line(t, chain, { backwards }); pipe(t, "Hot pipe", [0, 9000, 3000], [3000, 9000, 3000], HOT); });
+    for (let i = 1; i < chain.length; i += 2) expect(held[`P${i}`]).toEqual(held.P0);
+    const free = groupsEitherWay((t, backwards) => { line(t, chain.slice(1), { backwards }); pipe(t, "Hot pipe", [0, 9000, 3000], [3000, 9000, 3000], HOT); });
+    for (let i = 0; i < chain.length - 1; i += 2) expect(free[`P${i}`]).toEqual(free["Hot pipe"]);
+  });
+
+  it("in a loop: all of it stays with one piece that does, and all of it moves without one", () => {
+    const loop = [MISCLASSED, NO_SYSTEM, MISCLASSED, NO_SYSTEM];
+    const groups = (words: readonly Words[]) => groupsEitherWay((t, backwards) => { line(t, words, { backwards, loop: true }); hotElsewhere(t); });
+    const held = groups([...loop, STAYS]);
+    expect([held.P0, held.P2]).toEqual([held.P4, held.P4]);
+    const free = groups(loop);
+    expect([free.P0, free.P2]).toEqual([free["Hot pipe"], free["Hot pipe"]]);
+  });
+
+  it("when a pipe in no system is between it and a piece that would go to another system, so that pipe still comes in", () => {
+    const RETURN: Words = ["DHW 1", "Domestic Hot Water Return", "Return"];
+    const words = [MISCLASSED, NO_SYSTEM, ["DHW 1", "Domestic Cold Water", "Return"]] as const;
+    const write = (t: IfcText, backwards: boolean) => {
+      line(t, words, { backwards });
+      hotElsewhere(t);
+      pipe(t, "Return pipe", [0, 12_000, 3000], [3000, 12_000, 3000], RETURN);
+    };
+    const groups = groupsEitherWay(write);
+    expect(groups.P0).toEqual(["revit system: Domestic Cold Water / DHW 1"]);
+    expect(groups.P2).toEqual(groups.P0);
+    const t = start();
+    write(t, false);
+    expect(systemOf(plan(t))).toContain(COLD_KIND);
+  });
+
+  it("but a pipe in no system that joins only pieces that move goes with them", () => {
+    const t = threePipes(NO_SYSTEM, MISCLASSED, NO_SYSTEM, HOT);
+    const p = plan(t);
+    expect(linkedReasons(p)).toEqual([]);
+    expect(systemOf(p)).toEqual([HOT_KIND, HOT_KIND, HOT_KIND, HOT_KIND]);
   });
 
   it("when no pipe states a classification; a pipe that states none doesn't count against those that do", () => {

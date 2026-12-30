@@ -1663,7 +1663,7 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
   };
 
   const products: ImportProduct[] = [];
-  /** The products in a system the file has no object for, by what their own properties name. */
+  /** The products in a system the file has no object for, by what their own properties name, and the runs and fittings in none. */
   const systemPieces: RevitSystemPiece[] = [];
   const unreadable: ImportSource["unreadable"][number][] = [];
   const unreadableObjects: ImportUnreadableObject[] | undefined = opts.collectObjectEvidence ? [] : undefined;
@@ -1909,7 +1909,8 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
     // A piece the file puts in no system, whose own properties name the one it is in (Revit's IFC2X3 export).
     const ownRunValues = readValues(psetsOf.get(e.id) ?? []);
     const typeRunValues = type ? readValues(refs(type.args[5])) : [];
-    const system = (groupsOf.get(e.id) ?? []).some((g) => systemGroups.has(g)) ? null : revitSystemOf(ownRunValues, typeRunValues);
+    const inSystem = (groupsOf.get(e.id) ?? []).some((g) => systemGroups.has(g));
+    const system = inSystem ? null : revitSystemOf(ownRunValues, typeRunValues);
     const madeSystem = system === "conflict" || system?.classification === null ? null : system;
     const enumAttributes = entity === "IfcDoor" || entity === "IfcWindow" ? openingEnum(entity, e, type, legacy) : undefined;
     // Let the normal field mapping consume the visual evidence. An authored choice, including false, wins.
@@ -1945,7 +1946,8 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
     const partClass = exactPart?.get("Class"), category = exactPart?.get("Category"), connectorCount = exactPart?.get("ConnectorCount");
     // A straight piece's stated length: it says which way a piece drawn as a box runs.
     const run = pipe || entity === "IfcDuctSegment" || general.includes("IfcDuctSegment") || general.includes("IfcFlowSegment");
-    if (madeSystem) systemPieces.push({ sourceId, system: madeSystem, systemType: revitSystemTypeOf(ownRunValues, typeRunValues), run });
+    const takesSystem = !inSystem && system !== "conflict" && (run || [entity, ...general].some((name) => name.endsWith("Fitting")));
+    if (madeSystem || takesSystem) systemPieces.push({ sourceId, system: madeSystem, systemType: revitSystemTypeOf(ownRunValues, typeRunValues), run });
     const stated = run ? statedRunLengthMm(ownRunValues, typeRunValues, lengthMetres) : undefined;
     if (stated === null) shape.unread ??= "a run with conflicting lengths in the file";
     const runLength = stated ?? undefined;

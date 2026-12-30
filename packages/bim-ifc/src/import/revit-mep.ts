@@ -59,10 +59,11 @@ export function revitSystemTypeOf(own: readonly Property[], inherited: readonly 
   return (word === undefined ? systemWord(inherited, "System Type") : word) ?? null;
 }
 
-/** A product whose own Revit properties name its system and that system's kind. */
+/** A product whose own Revit properties name its system and that system's kind, or a run or fitting in no system of known kind. */
 export interface RevitSystemPiece {
   readonly sourceId: string;
-  readonly system: { readonly name: string; readonly classification: string };
+  /** Null: a run or fitting the file puts in none of known kind. It comes in in the system of what it joins. */
+  readonly system: { readonly name: string; readonly classification: string } | null;
   /** `revitSystemTypeOf` */
   readonly systemType: string | null;
   /** Whether it is a pipe or duct, rather than something on one. */
@@ -72,44 +73,77 @@ export interface RevitSystemPiece {
 /**
  * Revit can class a fitting or valve otherwise than the pipes of its own system: a "Domestic Cold Water" elbow in a
  * system whose pipes all say "Domestic Hot Water". The pipes or ducts decide. A piece moves to their system when its
- * system name and system type are both theirs and they all state one classification, unless it joins a run of the
- * system it would leave. Answers the classification each moved piece's system has, by the piece's `sourceId`.
+ * system name and system type are both theirs and they all state one classification, unless it is joined to something
+ * that stays in the system it would leave (`keepJoined`). Answers the classification each moved piece's system has, by
+ * the piece's `sourceId`.
  */
 function systemsOfRuns(pieces: readonly RevitSystemPiece[], products: readonly ImportProduct[]): ReadonlyMap<string, string> {
-  const nameAndType = (piece: RevitSystemPiece) => piece.systemType === null ? null : JSON.stringify([piece.system.name, piece.systemType]);
-  const runs = new Map<string, string>();
+  const nameAndType = ({ system, systemType }: RevitSystemPiece) => system === null || systemType === null ? null : JSON.stringify([system.name, systemType]);
   /** What the runs of each name and type say they carry; null when they disagree. */
   const stated = new Map<string, string | null>();
   for (const piece of pieces) {
-    if (!piece.run) continue;
-    runs.set(piece.sourceId, revitSystemKey(piece.system));
     const at = nameAndType(piece);
-    if (at === null) continue;
+    if (!piece.run || piece.system === null || at === null) continue;
     const said = stated.get(at);
     stated.set(at, said === undefined || said === piece.system.classification ? piece.system.classification : null);
   }
   const moves = new Map<string, string>();
-  const leaving = new Map<string, string>();
   for (const piece of pieces) {
     const at = nameAndType(piece);
     const to = at === null ? null : stated.get(at) ?? null;
-    if (to === null || to === piece.system.classification || runs.has(piece.sourceId)) continue;
-    moves.set(piece.sourceId, to);
-    leaving.set(piece.sourceId, revitSystemKey(piece.system));
+    if (to !== null && !piece.run && to !== piece.system?.classification) moves.set(piece.sourceId, to);
   }
-  if (moves.size === 0) return moves;
+  if (moves.size > 0) keepJoined(moves, pieces, products);
+  return moves;
+}
+
+/**
+ * Takes out of `moves` what would part pieces that come in joined without the move. Pieces that would leave one system
+ * are taken with all they join: others that would leave it too, and runs and fittings in no system, which take theirs
+ * from what they join. Such a group moves only when it all goes to one system and nothing it joins stays in the one it
+ * leaves. Each group is walked once, so the order of the file doesn't count.
+ */
+function keepJoined(moves: Map<string, string>, pieces: readonly RevitSystemPiece[], products: readonly ImportProduct[]): void {
   const ownerOf = new Map(products.flatMap((p) => p.ports.map((port) => [port.id, p.sourceId] as const)));
-  const keepIfJoined = (piece: string, run: string) => {
-    if (leaving.has(piece) && leaving.get(piece) === runs.get(run)) moves.delete(piece);
-  };
+  const joined = new Map<string, Set<string>>();
+  const join = (a: string, b: string) => joined.set(a, (joined.get(a) ?? new Set()).add(b));
   for (const p of products) for (const port of p.ports) for (const far of port.connectedTo) {
     const other = ownerOf.get(far);
     if (other === undefined) continue;
     // The file can state a join from either side.
-    keepIfJoined(p.sourceId, other);
-    keepIfJoined(other, p.sourceId);
+    join(p.sourceId, other);
+    join(other, p.sourceId);
   }
-  return moves;
+  /** The system each piece's own words make; null for one in none. */
+  const systemOf = new Map(pieces.map((piece) => [piece.sourceId, piece.system && revitSystemKey(piece.system)]));
+  const target = new Map(moves);
+  /** What each system's groups have taken in: a piece in no system can be in a group of more than one. */
+  const walked = new Map<string, Set<string>>();
+  for (const [first] of target) {
+    const system = systemOf.get(first);
+    if (!system) continue;
+    const seen = walked.get(system) ?? new Set();
+    walked.set(system, seen);
+    if (seen.has(first)) continue;
+    seen.add(first);
+    const group = [first];
+    const targets = new Set<string>();
+    let held = false;
+    // The group grows as it is walked.
+    for (const id of group) {
+      const to = target.get(id);
+      if (to !== undefined) targets.add(to);
+      for (const other of joined.get(id) ?? []) {
+        const theirs = systemOf.get(other);
+        if (theirs === system && !target.has(other)) held = true;
+        else if ((theirs === system || theirs === null) && !seen.has(other)) {
+          seen.add(other);
+          group.push(other);
+        }
+      }
+    }
+    if (held || targets.size > 1) for (const id of group) moves.delete(id);
+  }
 }
 
 /** The made-up group's id: not an IFC GlobalId (a space can't be in one), so it never stands for one on export. */
@@ -125,9 +159,10 @@ export function revitSystemGroup(system: { readonly name: string; readonly class
 /** The groups for the systems the pieces' own properties name. A piece `systemsOfRuns` moves is put in its new group in `products`. */
 export function settleRevitSystems(pieces: readonly RevitSystemPiece[], products: ImportProduct[]): ImportGroup[] {
   const moves = systemsOfRuns(pieces, products);
-  const made = new Map<string, { readonly system: RevitSystemPiece["system"]; readonly members: string[] }>();
+  const made = new Map<string, { readonly system: NonNullable<RevitSystemPiece["system"]>; readonly members: string[] }>();
   const rekeyed = new Map<string, { readonly from: string; readonly to: string }>();
   for (const { sourceId, system: own } of pieces) {
+    if (own === null) continue;
     const classification = moves.get(sourceId);
     const system = classification === undefined ? own : { name: own.name, classification };
     const key = revitSystemKey(system);
