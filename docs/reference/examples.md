@@ -34404,7 +34404,7 @@ export default defineScript({
 
 ## Show one discipline's work and leave the rest out
 
-A room with a cold water pipe and a heating pipe. One plan shows everything; a second, and a 3D view, show only the plumbing (showOnly), so the walls and the heating pipe are left out on screen and in print. Showcase sheet G-968 shows it on the campus.
+A room with a cold water pipe and a heating pipe. One plan shows everything; a second, and a 3D view, show only the plumbing (showOnly), so the walls and the heating pipe are left out on screen and in print. Showcase sheet G-972 shows it on the campus.
 
 Run it: `npm run example -- show-only-one-trade`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/show-only-one-trade.ts`](../../packages/bim-script/examples/show-only-one-trade.ts).
 
@@ -34421,7 +34421,7 @@ Run it: `npm run example -- show-only-one-trade`, or paste it to an assistant co
  * object no discipline is known for, so nothing goes missing unnoticed;
  * `showUnidentified: false` leaves those out too.
  * `[]` shows everything again; a view template can hold the setting for many
- * views. Showcase sheet G-968 shows it on the campus.
+ * views. Showcase sheet G-972 shows it on the campus.
  */
 import { building, defineScript, documents, routes, units } from "@permitzip/bim-script";
 
