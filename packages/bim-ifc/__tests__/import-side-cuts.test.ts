@@ -116,6 +116,7 @@ describe("the piece that is read", () => {
 
   it.each<[string, readonly Cut[], Extra]>([
     ["a plane that isn't upright", [left(57, FULL, { n: [0, 1, -0.1] })], {}],
+    ["a plane that isn't upright, its outline drawn square to it", [left(57, FULL, { n: [0, 1, -0.1], boundZ: [0, 1, -0.1] })], {}],
     ["an upright plane with no outline, at an angle to the wall", [{ at: [5000, 0, 0], n: [1, 0.5, 0] }], {}],
     ["an outline drawn another way than the cut goes", [left(57, FULL, { boundZ: [0, 0, 1] })], {}],
     ["a curved outline", [left(57, FULL, { curved: true })], {}],
