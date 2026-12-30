@@ -4219,15 +4219,15 @@ export default defineScript({
 
 ## building.pathOfTravel
 
-Routes a person can take across one level, for a body `width` wide (36 in. for a wheelchair's route), from each `from` (a plan point, or a space by id or number, started from its most open spot) to the nearest `to` it can reach (a door by id or mark, reached in its doorway, or a plan point). Goes through door gaps (the body may narrow to `doorWidth` in a doorway) and round everything with a body between `floorClearance` (default 50 mm) and `height` (default 2000 mm) above the floor: walls cut at their doors, columns, furniture, casework, equipment, an add-on's bodies. Each is read as its own plan shape in that band, inside corners and holes included: a wall base, curb or rail round a room blocks the strip it stands on, not the floor inside it. `keepOut` zones are kept clear too: occupied seats, a queue, a parked cart. Each route is checked exactly: every straight piece keeps half the width clear of every body. Per start: reached (length, plan points, doors passed through, least clearance, and the narrowest width outside doorways with what bounds it either side), no_route (the start is inside a body, named), not_found (none found at the grid step: not a proof that none exists) or not_checked (the start is outside the area, or inside an outline larger than its body). `approximate` names what was read larger than it is (a sloped or open body as its hull, a body with no height of its own, a `keepOut` zone with an inside corner): a route past those is clear, but a shorter one can exist. With `limit`, withinLimit compares only this route’s length. Check clear, startMoved and targetMoved too. Both displacements are measured from the requested points to the route endpoints; a reached vicinity is not proof of reaching the exact requested point. A named door is fixed; native findPathsOfTravel also accepts per-point snapMm: 0 to require an exact endpoint. See path-of-travel-endpoints. `unread` lists elements that should have a body the read could not take; while any is listed no route is called clear. `obstructedDoors` names anything standing in a doorway, the opening and half the width past each face (a cabinet, a unit mounted in front of the door). Use `area` to bound the route centreline, including endpoints. The grid may coarsen to fit the cell budget. A layout check, not a code determination. Reads the whole model: declare reads: { all: true }. Read-only.
+Routes a person can take across one level, for a body `width` wide (36 in. for a wheelchair's route), from each `from` (a plan point, or a space by id or number, started from its most open spot) to the nearest `to` it can reach (a door by id or mark, reached in its doorway, or a plan point). Goes through door gaps (the body may narrow to `doorWidth` in a doorway) and round everything with a body between `floorClearance` (default 50 mm) and `height` (default 2000 mm) above the floor: walls cut at their doors, columns, furniture, casework, equipment, an add-on's bodies. Pass `doorLeaves`: `"closed"` (default), `"open"` (every swinging door's leaf at 90 degrees open), or a list of door ids/marks to hold open; an open leaf narrows corridors and is named `<mark> (open leaf)` in `narrowest.between`, without blocking passage through its own doorway, and any requested door whose swing cannot be read is listed in `unread` (never guessed). Each body is read as its own plan shape in that band, inside corners and holes included: a wall base, curb or rail round a room blocks the strip it stands on, not the floor inside it. `keepOut` zones are kept clear too: occupied seats, a queue, a parked cart. Each route is checked exactly: every straight piece keeps half the width clear of every body. Per start: reached (length, plan points, doors passed through, least clearance, and the narrowest width outside doorways with what bounds it either side), no_route (the start is inside a body, named), not_found (none found at the grid step: not a proof that none exists) or not_checked (the start is outside the area, or inside an outline larger than its body). `approximate` names what was read larger than it is (a sloped or open body as its hull, a body with no height of its own, a `keepOut` zone with an inside corner): a route past those is clear, but a shorter one can exist. With `limit`, withinLimit compares only this route’s length. Check clear, startMoved and targetMoved too. Both displacements are measured from the requested points to the route endpoints; a reached vicinity is not proof of reaching the exact requested point. A named door is fixed; native findPathsOfTravel also accepts per-point snapMm: 0 to require an exact endpoint. See path-of-travel-endpoints. `unread` lists elements that should have a body the read could not take; while any is listed no route is called clear. `obstructedDoors` names anything standing in a doorway, the opening and half the width past each face (a cabinet, a unit mounted in front of the door). Use `area` to bound the route centreline, including endpoints. The grid may coarsen to fit the cell budget. A layout check, not a code determination. Reads the whole model: declare reads: { all: true }. Read-only.
 
 ```ts
 pathOfTravel(ctx: ScriptContext, spec: PathOfTravelSpec): PathOfTravelResult
 ```
 
-Topics: path of travel, egress, exit access, travel distance, common path, accessible route, wheelchair, aisle, aisle accessway, clear width, circulation, pedestrian flow, occupied seating, restaurant, dining room, furniture layout, door clear width, pinch point, exit, route, life safety
+Topics: path of travel, egress, exit access, travel distance, common path, accessible route, wheelchair, aisle, aisle accessway, clear width, circulation, pedestrian flow, occupied seating, restaurant, dining room, furniture layout, door clear width, doorLeaves, open door leaf, door swing, pinch point, exit, route, life safety
 
-Search phrases: route from every seat to the exit, can everyone get out when the room is full, egress path past the furniture, travel distance to the exit door, is there a 36 inch route to each table, server path through the dining room, accessible route width between tables, narrowest point on the way out
+Search phrases: route from every seat to the exit, can everyone get out when the room is full, egress path past the furniture, travel distance to the exit door, is there a 36 inch route to each table, server path through the dining room, accessible route width between tables, narrowest point on the way out, open door leaf narrows corridor, swung door leaf path of travel
 
 <details><summary>Example script</summary>
 
@@ -4288,7 +4288,7 @@ export default defineScript({
     ctx.label("Path of travel from every seat of a full dining room");
     ctx.note({ publicNote: "Lay out a 32-seat dining room and route every seat to the nearest exit, empty and full." });
 
-    const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    const level = ctx.model.levels().find((l) => l.name === "Level 1")?.id ?? building.level(ctx, { name: "Level 1", elevation: mm(0) });
     // Walls in order from the south-west corner: the south wall first, then the east.
     const walls = building.walls(ctx, { level, points: rect(0, 0, 12000, 8000), closed: true, thickness: mm(150), height: mm(3000) });
     building.door(ctx, { wall: walls.element(1), along: mm(6400), width: units.in(36), height: units.in(84), mark: "X-1" });
@@ -4318,16 +4318,18 @@ export default defineScript({
       }
     }
 
-    const check = (keepOut: readonly PathOfTravelKeepOut[]) => building.pathOfTravel(ctx, {
+    const check = (keepOut: readonly PathOfTravelKeepOut[], doorLeaves: "closed" | "open" = "closed") => building.pathOfTravel(ctx, {
       level,
       from: seats.map((s) => ({ at: at(s.stand.x, s.stand.y), label: s.label })),
       to: ["X-1", "X-2"],
       width: units.in(36),
       doorWidth: units.in(32),
+      doorLeaves,
       keepOut,
       limit: units.ft(75),
     });
     const empty = check([]);
+    const emptyOpenDoors = check([], "open");
     const full = check(seats.map((s) => ({ label: `Seated ${s.label}`, outline: rect(...s.zone) })));
     // Empty, every seat gets out. Full, the side seats facing an aisle between tables are shut in, and so are the
     // back row's north seats: the aisles and the strips along the side walls are all narrower than 36 in. then.
@@ -4354,7 +4356,7 @@ export default defineScript({
     documents.place(ctx, sheet, plan, { x: mm(220), y: mm(150) });
 
     const text = (m: { value: number } | null | undefined) => (m ? `${m.value.toFixed(2)} m` : "-");
-    ctx.report("Empty and full", { empty: empty.summary, full: full.summary, unread: full.unread, approximate: full.approximate, grid: full.grid });
+    ctx.report("Empty and full", { empty: empty.summary, emptyOpenDoors: emptyOpenDoors.summary, full: full.summary, unread: full.unread, approximate: full.approximate, grid: full.grid });
     ctx.report("Seats with no route when full", full.routes.filter((r) => r.status !== "reached").map((r) => ({ seat: r.from, status: r.status, why: r.message })));
     ctx.report("Routes when full", full.routes.filter((r) => r.status === "reached").map((r) => ({
       seat: r.from, exit: r.to, length: text(r.length), within75ft: r.withinLimit,
@@ -4368,15 +4370,15 @@ export default defineScript({
 
 ## building.measurePathOfTravel
 
-Measures a route you already have across one level (the marked egress path on a plan, a cart's route to a dock): straight legs between `points`, in order, used as given and never moved or searched. Each leg is held to the same exact check building.pathOfTravel gives the routes it finds: every point keeps half the body `width` clear of everything with a body between `floorClearance` (default 50 mm) and `height` (default 2000 mm) above the floor, and of `keepOut` zones; half `doorWidth` inside a doorway. Reports status clear (exact, and nothing on the level unread), blocked (a leg comes too close to something read as its own shape) or not_checked (something unread, or only bodies read larger than they are in the way); `blockedBy`, every leg (counted from 1) that comes too close to something, with what (mark, label or id) and its distance from the centreline (0: the route passes through it); the length, withinLimit with `limit`, the doors passed through, the least clearance and the narrowest width outside doorways with what bounds it either side. Door leaves are not read: a door counts as its open gap. A layout check, not a code determination. Reads the whole model: declare reads: { all: true }. Read-only.
+Measures a route you already have across one level (the marked egress path on a plan, a cart's route to a dock): straight legs between `points`, in order, used as given and never moved or searched. Each leg is held to the same exact check building.pathOfTravel gives the routes it finds: every point keeps half the body `width` clear of everything with a body between `floorClearance` (default 50 mm) and `height` (default 2000 mm) above the floor, and of `keepOut` zones; half `doorWidth` inside a doorway. Pass `doorLeaves`: `"closed"` (default), `"open"` (every swinging door's leaf at 90 degrees open), or a list of door ids/marks to hold open; an open leaf narrows corridors and is named `<mark> (open leaf)` in `narrowest.between` and `blockedBy`, without blocking passage through its own doorway, and any requested door whose swing cannot be read is listed in `unread`. Reports status clear (exact, and nothing on the level unread), blocked (a leg comes too close to something read as its own shape) or not_checked (something unread, or only bodies read larger than they are in the way); `blockedBy`, every leg (counted from 1) that comes too close to something, with what (mark, label or id) and its distance from the centreline (0: the route passes through it); the length, withinLimit with `limit`, the doors passed through, the least clearance and the narrowest width outside doorways with what bounds it either side. A layout check, not a code determination. Reads the whole model: declare reads: { all: true }. Read-only.
 
 ```ts
 measurePathOfTravel(ctx: ScriptContext, spec: MeasurePathOfTravelSpec): MeasurePathOfTravelResult
 ```
 
-Topics: path of travel, measure a route, given route, marked route, egress, travel distance, clear width, pinch point, accessible route, corridor, circulation, obstruction
+Topics: path of travel, measure a route, given route, marked route, egress, travel distance, clear width, pinch point, accessible route, corridor, circulation, obstruction, doorLeaves, open door leaf
 
-Search phrases: measure the marked egress path, how long is this route, what does this route hit, check a route I drew, narrowest point along a given path, does a cart fit along this path
+Search phrases: measure the marked egress path, how long is this route, what does this route hit, check a route I drew, narrowest point along a given path, does a cart fit along this path, measure corridor past open door leaf
 
 <details><summary>Example script</summary>
 

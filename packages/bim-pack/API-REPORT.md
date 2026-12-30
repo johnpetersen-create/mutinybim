@@ -84,6 +84,7 @@ Contract version: **1.47.0**
 | `kernel.network_adapter` | 1 | Network adapters |
 | `kernel.network_coupling` | 1 | Network couplings |
 | `kernel.occupant_density_source` | 1 | Occupant density tables |
+| `kernel.opening_obstacle` | 1 | Open-state obstacles for hosted openings |
 | `kernel.outdoor_air_reader` | 1 | Outdoor-air readers |
 | `kernel.pack_read` | 1 | Pack reads |
 | `kernel.parameter_set` | 1 | Parameter sets |

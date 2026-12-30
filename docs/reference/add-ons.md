@@ -217,6 +217,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Material layer sets | 9 |
 | Materials | 43 |
 | Measure rules | 2 |
+| Open-state obstacles for hosted openings | 1 |
 | Pack reads | 1 |
 | Parameter sets | 3 |
 | Plan graphics by class | 4 |

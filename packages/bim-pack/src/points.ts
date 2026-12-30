@@ -67,7 +67,7 @@ import { CLASS_CLEARANCES_POINT, classClearancesRowProblems } from "@permitzip/b
 import { ELEMENT_COMPLETION_POINT, STARTER_ELEMENT_TYPE_POINT, elementCompletionRowProblems, starterElementTypeRowProblems } from "@permitzip/bim-kernel";
 import { LINKED_PLAN_DISPLAY_POINT, linkedPlanDisplayRowProblems } from "@permitzip/bim-kernel";
 import { LINKED_REFERENCE_POINT, linkedReferenceRowProblems } from "@permitzip/bim-kernel";
-import { SURFACE_COVERAGE_SLAB_CLASS_POINT, SURFACE_FACE_POINT, surfaceFaceRowProblems, MATERIAL_POINT, materialRowProblems, MATERIAL_LAYER_SET_POINT, materialLayerSetRowProblems, VISUAL_ASSET_POINT, visualAssetRowProblems, PART_VISUAL_POINT, partVisualRowProblems, DETAIL_ASSEMBLY_POINT, COMPONENT_FORM_POINT, componentFormRowProblems, WALK_WORD_POINT, walkWordRowProblems, USABLE_SOURCE_POINT, usableSourceRowProblems, PLAY_VALUES_POINT, playValuesRowProblems, LAMP_SOURCE_POINT, lampSourceRowProblems, EFFECT_SOURCE_POINT, effectSourceRowProblems } from "@permitzip/bim-kernel";
+import { SURFACE_COVERAGE_SLAB_CLASS_POINT, SURFACE_FACE_POINT, surfaceFaceRowProblems, MATERIAL_POINT, materialRowProblems, MATERIAL_LAYER_SET_POINT, materialLayerSetRowProblems, VISUAL_ASSET_POINT, visualAssetRowProblems, PART_VISUAL_POINT, partVisualRowProblems, DETAIL_ASSEMBLY_POINT, COMPONENT_FORM_POINT, componentFormRowProblems, WALK_WORD_POINT, walkWordRowProblems, USABLE_SOURCE_POINT, usableSourceRowProblems, PLAY_VALUES_POINT, playValuesRowProblems, LAMP_SOURCE_POINT, lampSourceRowProblems, EFFECT_SOURCE_POINT, effectSourceRowProblems, OPENING_OBSTACLE_POINT, openingObstacleRowProblems } from "@permitzip/bim-kernel";
 import { BOUNDING_ELEMENT_POINT, CONNECTION_FIELD_POINT, CONNECTOR_FACE_POINT, DATUM_POINT, GRAVITY_OUTFALL_POINT, HOST_VOID_POINT, IFC_RELATION_POINT, LINE_JOIN_POINT, boundingElementRowProblems, connectionFieldRowProblems, connectorFaceRowProblems, datumRowProblems, gravityOutfallRowProblems, hostVoidRowProblems, ifcRelationRowProblems, lineJoinRowProblems } from "@permitzip/bim-kernel";
 import { DESIGN_LIMIT_DEFAULT_POINT, DESIGN_LIMIT_MEASURE_POINT, designLimitMeasureProblems, designLimitProblems } from "@permitzip/bim-kernel/policy";
 import { INTAKE_COLUMN_POINT, intakeColumnRowProblems } from "@permitzip/bim-kernel/intake";
@@ -482,6 +482,8 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
   known(EFFECT_SOURCE_POINT, (items) => effectSourceRowProblems(items), null),
   // Contract 1.38.0: the lamps a 3D view is lit by.
   known(LAMP_SOURCE_POINT, (items) => lampSourceRowProblems(items), null),
+  // Open-state plan obstacles for hosted openings (`kernel.opening_obstacle` v1).
+  known(OPENING_OBSTACLE_POINT, (items) => openingObstacleRowProblems(items), null),
 ];
 
 export function knownPoint(id: string, declared: readonly KnownPoint[] = []): KnownPoint | null {
