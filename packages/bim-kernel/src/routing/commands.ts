@@ -24,9 +24,12 @@ import {
   hostedPoints,
   isPlumbLeg,
   isVertical,
+  leanDeg,
   len3,
   linkAt,
   linksOf,
+  MIN_LEAN_DEG,
+  MIN_LEAN_SLACK_DEG,
   p3,
   partConnector,
   portInfo,
@@ -71,7 +74,7 @@ import { branchLabelOnFace, FITTING_FAMILY_POINT, packFittingFamilyRow, type Fit
 import { arbitraryPipeHeadings, anyAngleTurnLimit, ductLegPlanIssue, elbowTurnFor, joinedFramesDeg } from "./route-angles";
 import { pipeTakeoffs, takeoffWords, type PipeTakeoff } from "./pipe/branch-takeoffs";
 import { workingAngleOf } from "../work-frame";
-import { OFFSET_SLOPES, isSlopeAt, pipeTurnAngles, runSlopeAngles, turnAnglesWords } from "./pipe/turn-angles";
+import { OFFSET_SLOPES, isListedSlope, isSlopeAt, pipeTurnAngles, runSlopeAngles, turnAnglesWords } from "./pipe/turn-angles";
 import { floorForPiece, floorsBetween, frameShiftMm, heightFrameOf, leavesStorey, levelsByHeight, partitionOnFloor, portInfoIn } from "./levels-across";
 import { requireRunHeights, runHeightSchema } from "./run-height";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
@@ -689,21 +692,17 @@ function pitchedPlanTurnDeg(a: RunPoint, c: RunPoint): number | null {
   return Math.round(angleBetween({ ...a, z: 0 }, { ...c, z: 0 }) * 100) / 100;
 }
 
-/** The least an air run drawn through explicit vertices leans off level or upright. Under it a height or a point is off by mistake. 1/8 in. per foot is 0.6°. */
-const MIN_LEAN_DEG = 0.5;
-
 /** Why an air run's leg between explicit vertices can't take the slope they give it: nearly level or upright, or a connected app that doesn't take any slope yet. */
 function leanIssue(i: number, v: RunPoint): string | null {
   const slope = (Math.atan2(Math.abs(v.z), Math.hypot(v.x, v.y)) * 180) / Math.PI;
-  const lean = Math.min(slope, 90 - slope);
-  // The vertices are kept to 0.001 mm, so a leg drawn at the limit can read a hair under it.
-  if (lean < MIN_LEAN_DEG - 1e-3) {
+  const lean = leanDeg(v);
+  if (lean < MIN_LEAN_DEG - MIN_LEAN_SLACK_DEG) {
     const off = lean < 0.01 ? "under 0.01°" : `${Math.floor(lean * 100 + 0.02) / 100}°`;
     return slope < 45
       ? `Leg ${i + 1} is ${off} off level; draw it level or at least half a degree off. Check the heights of its points`
       : `Leg ${i + 1} is ${off} off upright; draw it straight up and down or at least half a degree off. Check where its points are in plan`;
   }
-  if (isSlope45(v) || isSlopeAt(v, OFFSET_SLOPES) || peerReads(ROUTING_ANY_SLOPE_FEATURE)) return null;
+  if (isListedSlope(v) || peerReads(ROUTING_ANY_SLOPE_FEATURE)) return null;
   return `Leg ${i + 1} slopes at ${Math.round(slope * 10) / 10}°, and the model server or a connected app can't take a run at that slope yet. Update it, or draw the leg level, upright or at ${turnAnglesWords(OFFSET_SLOPES)}`;
 }
 

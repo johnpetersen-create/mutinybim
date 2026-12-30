@@ -11,7 +11,7 @@ import { chooseFitting, roomForFittings } from "./commands";
 import { coefficientTableSchema, entryIssue } from "./fittings/coefficients";
 import { ogeeLength, straightPiece, transitionSeat } from "./fittings/geometry";
 import { familyMismatch, fittingFamily, missingFittingFamilyWords, paramIssue, resolveFitting, resolveParams } from "./fittings/library";
-import { add3, dir3, dot3, len3, p3, round3, scale3, segmentAxis, sub3, unit3, withLink } from "./geometry";
+import { add3, dir3, dot3, isPlumbLeg, len3, p3, round3, scale3, segmentAxis, sub3, unit3, withLink } from "./geometry";
 import { lastResortFittingWords } from "./last-resort";
 import { RunPropagator, settleTransitionShifts, settledShiftWords } from "./propagate";
 import { branchClearance, runLabel } from "./validate";
@@ -19,9 +19,10 @@ import { executePipeCommand, pipeCommandSchemas } from "./pipe/commands";
 import { pipeDesignSchema, serviceOf } from "./pipe/design";
 import { jointIssue, pipeFittingLabel, pipeParams } from "./pipe/families";
 import { shortestStraightMm, trappedTurnIssue } from "./pipe/geometry";
+import { isListedSlope } from "./pipe/turn-angles";
 import { runInsulationSchema, runSizingCriteriaSchema } from "./run-insulation";
 import { requireRunHeights, runHeightSchema } from "./run-height";
-import { DUCT_MATERIALS, FITTING_SLOTS, ROUTING_PIPE_HEADINGS_FEATURE, type CoefficientTable, type FittingChoice, type FittingSlot, type MepSystem, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize, type SystemDesign } from "./types";
+import { DUCT_MATERIALS, FITTING_SLOTS, AIR_RUN_DOMAIN, ROUTING_ANY_SLOPE_FEATURE, ROUTING_PIPE_HEADINGS_FEATURE, type CoefficientTable, type FittingChoice, type FittingSlot, type MepSystem, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize, type SystemDesign } from "./types";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
@@ -455,6 +456,11 @@ function jog(ctx: JogContext, seg: RunSegment, s: number, d: RunPoint, style: Of
   } else {
     const legVec = style === "90" ? d : add3(scale3(u, dl), d);
     const leg = unit3(legVec);
+    // Beside a sloping run the leg between the two bends takes a slope of its own, which an older app would refuse.
+    if (seg.domain === AIR_RUN_DOMAIN && Math.abs(legVec.z) >= 0.01 && !isPlumbLeg(legVec) && !isListedSlope(legVec) && !peerReads(ROUTING_ANY_SLOPE_FEATURE)) {
+      const slope = (Math.asin(Math.abs(leg.z)) * 180) / Math.PI;
+      refuse("unsupported_geometry", `The piece between the two bends would slope at ${Math.round(slope * 10) / 10}°, and the model server or a connected app can't take a run at that slope yet. Update it, or offset ${name} with 90° bends`, [seg.id]);
+    }
     const angle = style === "90" ? 90 : 45;
     const e1 = newId(ctx, "f");
     const midId = newId(ctx, "s");

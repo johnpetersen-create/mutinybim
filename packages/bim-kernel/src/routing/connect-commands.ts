@@ -26,7 +26,7 @@ import { branchClearance, runLabel } from "./validate";
 import { systemKindLabelOf } from "./system-label";
 import { heightFrameOf, portInfoIn } from "./levels-across";
 import { routingCommandSchemas } from "./commands";
-import { joinSegmentsAtCorner } from "./trim-align-commands";
+import { cornerTiltIssue, joinSegmentsAtCorner } from "./trim-align-commands";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
@@ -535,6 +535,7 @@ function autoConnect(model: ModelState, cmd: Extract<ConnectCommand, { type: "au
   const direct = exec(model, { ...base, points: [] });
   if (direct.ok) return { ...direct, summary: [`Connected the two ends: ${sizeLabel(size)} ${systemKindLabelOf(model.elements, base.system.id, base.system.kind).toLowerCase()}`] };
 
+  let first: string | null = null;
   // Direct single-corner join when two co-planar converging open ends intersect ahead (even when the gap is < clearMm).
   if (
     !upDownA &&
@@ -565,7 +566,9 @@ function autoConnect(model: ModelState, cmd: Extract<ConnectCommand, { type: "au
             y: r3(ia.position.y + ua.y * Math.max(0, tA)),
             z: r3((ia.position.z + ib.position.z) / 2),
           };
-          try {
+          // Said first when no other route joins them either: it is the reason a person can act on.
+          first = cornerTiltIssue(model.elements, segA, cmd.a.port, segB, cmd.b.port, corner);
+          if (first === null) try {
             const joined = joinSegmentsAtCorner(model, segA, cmd.a.port, segB, cmd.b.port, corner, cmd.idPrefix, exec);
             if (joined.ok) return joined;
           } catch {
@@ -576,7 +579,6 @@ function autoConnect(model: ModelState, cmd: Extract<ConnectCommand, { type: "au
     }
   }
 
-  let first: string | null = null;
   // Direct corner (with vertical riser), 45°-45° offset, or clean 2-elbow Z-jog before clearMm S-bends.
   const allow45 =
     segA.domain === "pipe"
