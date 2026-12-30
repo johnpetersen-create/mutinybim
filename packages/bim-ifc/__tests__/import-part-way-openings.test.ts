@@ -393,7 +393,7 @@ it("a wall that comes in now changes no stored field of the wall it meets, or of
 describe("a flat cut in the foot of the wall's own shape, at one face", () => {
   type P2 = readonly [number, number];
   /** A strip `from`..`to` along the wall and `y0`..`y1` across it, taken off its foot up to `top`. */
-  interface Strip { readonly from: number; readonly to: number; readonly y0: number; readonly y1: number; readonly top: number; readonly slope?: number; readonly midPoint?: boolean }
+  interface Strip { readonly from: number; readonly to: number; readonly y0: number; readonly y1: number; readonly top: number; readonly slope?: number; readonly midPoint?: boolean; readonly crossed?: boolean }
   const LEFT: Strip = { from: 1500, to: 4200, y0: 43, y1: 100, top: 2400 };
   const RIGHT: Strip = { from: 1600, to: 4300, y0: -100, y1: -43, top: 2400 };
   const GUID = "2O2Fr$t4X7Zf8NOew3FLa1";
@@ -406,7 +406,7 @@ describe("a flat cut in the foot of the wall's own shape, at one face", () => {
       const ring = t.add("IFCPOLYLINE", `(${[...poly, poly[0] as P2].map(([x, y]) => `#${t.pt(x, y)}`).join(",")})`);
       solid = t.add("IFCBOOLEANCLIPPINGRESULT", `.DIFFERENCE.,#${solid},#${t.add("IFCPOLYGONALBOUNDEDHALFSPACE", `#${plane},.F.,#${t.axis3([0, 0, 0])},#${ring}`)}`);
     };
-    for (const s of strips) cut([s.from, 0, s.top], [s.slope ?? 0, 0, -1], [[s.from, s.y0], ...(s.midPoint ? [[(s.from + s.to) / 2, s.y0] as const] : []), [s.to, s.y0], [s.to, s.y1], [s.from, s.y1]]);
+    for (const s of strips) cut([s.from, 0, s.top], [s.slope ?? 0, 0, -1], [[s.from, s.y0], ...(s.midPoint ? [[(s.from + s.to) / 2, s.y0] as const] : []), ...(s.crossed ? [[s.to, s.y1], [s.to, s.y0]] as const : [[s.to, s.y0], [s.to, s.y1]] as const), [s.from, s.y1]]);
     if (topSlope) cut([0, 0, H - 10], [topSlope, 0, 1], [[-500, -500], [L + 500, -500], [L + 500, 500], [-500, 500]]);
     return t.body([solid], "Body", "Clipping");
   };
@@ -461,6 +461,7 @@ describe("a flat cut in the foot of the wall's own shape, at one face", () => {
     ["a groove that reaches neither face", [{ ...LEFT, y0: 20, y1: 70 }], [], {}, NOT_SAME],
     ["a stepped one, its back higher than its front", [{ ...LEFT, top: 500 }, { ...LEFT, y0: 0, y1: 43, top: 300 }], [], {}, NOT_SAME],
     ["one with a sloped top", [{ ...LEFT, slope: 0.1 }], [], {}, NOT_SAME],
+    ["one whose outline crosses itself", [{ ...LEFT, crossed: true }], [], {}, NOT_SAME],
     ["one under the whole thickness beside one at a face", [LEFT, { from: 4800, to: 5200, y0: -100, y1: 100, top: 500 }], [], {}, NOT_SAME],
     ["two from the same place, one deeper and lower", [LEFT, { ...LEFT, y0: 0, top: 500 }], [], {}, "it overlaps another recess on the same face, and a wall here keeps them apart"],
     ["one under 5 mm deep", [{ ...LEFT, y0: 95.5 }], [], {}, "it goes under 0.197\" into the wall"],
@@ -529,6 +530,67 @@ describe("a flat cut in the foot of the wall's own shape, at one face", () => {
     expect([solid(5900, 130, 1500), solid(5900, 130, 500), solid(5900, 130, 2500)]).toEqual([0, 1, 1]);
     // The recess in each face, and the wall between them.
     expect([solid(3000, 80, 1000), solid(3000, 0, 1000), solid(3000, -80, 1000), solid(3000, 80, 2600)]).toEqual([0, 1, 0, 1]);
+  });
+
+  /** The wall written as one solid per layer (15, 170 and 15 thick from its right face), each with its own cuts. */
+  const layered = (cuts: readonly (readonly Strip[])[], raised = 0) => (t: IfcText) => {
+    const solids = ([[-100, -85], [-85, 85], [85, 100]] as const).map(([y0, y1], i) => {
+      const up = i === 0 ? raised : 0;
+      let solid = t.extrude(t.polygon([[0, y0], [L, y0], [L, y1], [0, y1]]), H - up, t.axis3([0, 0, up]));
+      for (const s of cuts[i] ?? []) {
+        const plane = t.add("IFCPLANE", `#${t.axis3([s.from, 0, s.top], [0, 0, -1])}`);
+        const ring = t.polygon([[s.from, s.y0], [s.to, s.y0], [s.to, s.y1], [s.from, s.y1]]);
+        const half = t.add("IFCPOLYGONALBOUNDEDHALFSPACE", `#${plane},.F.,#${t.axis3([0, 0, 0])},#${ring - 1}`);
+        solid = t.add("IFCBOOLEANCLIPPINGRESULT", `.DIFFERENCE.,#${solid},#${half}`);
+      }
+      return solid;
+    });
+    return t.body(solids, "Body", "Clipping");
+  };
+  const LOW_LEFT: Strip = { from: 0, to: L, y0: 55, y1: 130, top: 150 }, LOW_RIGHT: Strip = { ...LOW_LEFT, y0: -130, y1: -55 };
+
+  it.each<[string, readonly (readonly Strip[])[]]>([
+    ["the board at one face, its outline running on into the core", [[], [], [LOW_LEFT]]],
+    ["the board at each face", [[LOW_RIGHT], [], [LOW_LEFT]]],
+    ["the core, behind a whole board", [[], [{ ...LOW_LEFT, y0: 0 }], []]],
+    ["the core and one board, by different outlines", [[], [LOW_LEFT], [{ ...LOW_LEFT, y0: 70 }]]],
+  ])("in one solid per layer, keeps the wall linked when only some layers are cut: %s", (_what, cuts) => {
+    const { walls, linked } = imported(wallFile([], { body: layered(cuts) }));
+    expect([walls, linked]).toEqual([[], [NOT_SAME]]);
+  });
+
+  it("in one solid per layer, is a recess when every layer has the same cut", () => {
+    // Its outline reaches into all three. One that stops short of a layer takes nothing from it, and isn't read there.
+    const cut: Strip = { ...LOW_LEFT, y0: -90 };
+    const { linked, wall, model } = imported(wallFile([], { body: layered([[cut], [cut], [cut]]) }));
+    expect(linked).toEqual([]);
+    expect(shapes(wall)).toEqual([{ face: "left", bottomMm: 0, topMm: 150, depthMm: 190 }]);
+    expect(volume(model, wall!) / 1e6).toBeCloseTo((L * T * H - L * 190 * 150) / 1e6, 0);
+    // Not when one of them also starts higher than the rest.
+    expect(imported(wallFile([], { body: layered([[cut], [cut], [cut]], 40) })).linked).toEqual([NOT_SAME]);
+  });
+
+  it.each([["foot cut", 0], ["niche", 0], ["niche", 0.2]] as const)("in a file in feet, a low %s across a door's jamb is seen at every level, the wall %d ft above it", (as, up) => {
+    // At most of these levels, rounded as a model keeps them, the door's foot is a hair under the wall's.
+    for (const elevation of [3, 4.737, 8.211, 10, 11.686, 16.897, 20.371, 25.582, 29.057, 32.531]) {
+      const t = IfcText.start("ft");
+      t.storey("Level 1", elevation);
+      let solid = t.extrude(t.rect(20, 0.5, [10, 0]), 9);
+      if (as === "foot cut") {
+        const plane = t.add("IFCPLANE", `#${t.axis3([0, 0, 1], [0, 0, -1])}`);
+        const ring = t.polygon([[4, 0.1], [9, 0.1], [9, 0.25], [4, 0.25]]) - 1;
+        solid = t.add("IFCBOOLEANCLIPPINGRESULT", `.DIFFERENCE.,#${solid},#${t.add("IFCPOLYGONALBOUNDEDHALFSPACE", `#${plane},.F.,#${t.axis3([0, 0, 0])},#${ring}`)}`);
+      }
+      const wall = t.product("Level 1", "IFCWALL", "Wall", [0, 0, up], t.body([solid], "Body", "Clipping"), ".STANDARD.");
+      if (as === "niche") {
+        const id = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Opening',$,$,#${t.place(t.storeyPlacements.get("Level 1") ?? null, t.axis3([6.5, 0.2, up]))},#${t.body([t.extrude(t.rect(5, 0.2), 1)])},$,.OPENING.`);
+        t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${wall},#${id}`);
+      }
+      t.door("Level 1", wall, [0, 0], 9, 3, 7, "D1");
+      const { walls, linked } = imported(t.text(), { model: hostModel([{ id: "L1", name: "Level 1", elevationMm: Math.round(elevation * 304_800) / 1000 }]) });
+      expect([elevation, walls.length]).toEqual([elevation, 0]);
+      expect(linked).toContainEqual(expect.stringContaining("it overlaps a door, a window or another opening"));
+    }
   });
 
   it("a small opening that can't be held is still left out with a note, never the foot cut", () => {

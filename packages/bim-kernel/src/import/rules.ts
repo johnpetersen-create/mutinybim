@@ -61,14 +61,14 @@ import { beamOutline, columnOutline, matchesCatalogueOutline, withNamedSectionCh
 import { shortHash } from "./short-hash";
 import { capFace } from "./fitting-kinds";
 import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, seatCoordinate, seatPosition, runSweep, shortPiece, straightPieceAxis, straightSweep, verticalPrism, withoutPointsOnEdges, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
-import { LYING_FRAMING, prismFromEvidence } from "./prism-evidence";
+import { LYING_FRAMING, prismFromEvidence, simpleRing } from "./prism-evidence";
 import { joinedBoxes, solidFromPiece } from "./piece-evidence";
 import { EXACT_SLAB_OPTION, SLAB_DRAWN_OFF_MM, SLAB_FAR_FROM_ORIGIN, slabDrawnOffMm, slabMeshProblem, slabNamesMaterial } from "./slab-shape";
 import { unevenLayers } from "./uneven-layers";
 import { TURNED_APART, namedAsJoined, turnedFromEachOther, uprightWidthAxis } from "./run-lie";
 import { selfIntersects } from "../spaces/space-geometry";
 import { bodyHeightProblem, roomRings, statedHeightNotes } from "./room-import";
-import { cutBody, cutFoot, cutTop, FOOT_NOT_SAME_ACROSS, footSpan, withoutTopCuts, type CutBody } from "./wall-top";
+import { cutBody, cutFoot, cutTop, FOOT_NOT_SAME_ACROSS, footSpan, sharedFootCuts, withoutTopCuts, type CutBody } from "./wall-top";
 import { FOOT_CUTS, MESH_GEOMETRY, OUTLINE_WITH_HOLES, SIDE_CUTS, TOP_CUTS, UNCLASSED_OPTION, type ImportExtrusion, type ImportFeature, type ImportGroup, type ImportJoin, type ImportPoint, type ImportTopCut, type ImportPort, type ImportProduct, type ImportRuleResult, type ImportSideCut } from "./types";
 
 /**
@@ -365,7 +365,9 @@ function straightWallFrom(p: ImportProduct, ctx: ImportRuleContext, level: Level
   if (typeof top === "string") return fail(top);
   const cutUp = footCuts ? cutFoot(axis, prism.bottom, prism.top, footCuts) : null;
   // A foot cut up under part of the wall's thickness may be recesses in its faces, in a wall whose foot is level.
-  const strips = footCuts && cutUp === FOOT_NOT_SAME_ACROSS ? footCuts : [];
+  // One solid per layer: a cut in some of them only stops at its layer's face, whatever outline it is drawn with.
+  const strips = footCuts && cutUp === FOOT_NOT_SAME_ACROSS ? sharedFootCuts(p.geometry.extrusions) : [];
+  if (!strips) return fail(FOOT_NOT_SAME_ACROSS);
   const foot = strips.length > 0 ? null : cutUp;
   if (typeof foot === "string") return fail(foot);
   const length = Math.hypot(axis.end.x - axis.start.x, axis.end.y - axis.start.y);
@@ -426,6 +428,8 @@ const footCutNotHeld = (because: readonly string[]) => `its foot is cut under pa
 /** The same for a piece the file cuts out of the wall's own shape from the side. */
 const sideCutNotHeld = (because: readonly string[]) => `its shape is cut from the side, and that isn't a recess a wall here can hold: ${[...new Set(because)].sort().join("; ")}`;
 const CUT_THROUGH = "it goes right through the wall";
+/** Such a wall is only thinner. The reader makes it so where its profile is a rectangle. */
+const CUT_WHOLE_FACE = "it takes off the wall's whole face";
 /** Why such a cut has no id of its own: only a malformed file gives an opening one like it. */
 const OWN_ID_TAKEN = "an opening in the wall has the id it would get";
 
@@ -493,6 +497,7 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
     if (body.stations) { notHeld.push(EMPTY_NOT_LEVEL); return; }
     const cut = recessCut((fromMm, bottomMm) => `${p.sourceId}.${face === "left" ? "L" : "R"}${Math.round(fromMm)}.${Math.round(bottomMm)}`, box, face, wall, reach, ends, ctx.units);
     if (typeof cut === "string") { notHeld.push(cut); return; }
+    if (cut.fromMm === undefined && cut.toMm === undefined && cut.bottomMm === 0 && cut.topMm === wall.height) { notHeld.push(CUT_WHOLE_FACE); return; }
     if (seen.has(cut.id)) { notHeld.push(OWN_ID_TAKEN); return; }
     // Two from the same place have one id, which the model's own check can't tell apart.
     if (recesses.some((r) => r.cut.id === cut.id)) notHeld.push(RECESSES_OVERLAP);
@@ -500,8 +505,8 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
     ownVolume += ((cut.toMm ?? length) - (cut.fromMm ?? 0)) * (cut.topMm - cut.bottomMm) * cut.depthMm;
   };
   for (const { point, normal, within } of strips) {
-    const ring = withoutPointsOnEdges(within ?? []);
-    const box = squareBox(ring.flatMap((q) => [{ ...q, z: body.bottom }, { ...q, z: point.z - (normal.x * (q.x - point.x) + normal.y * (q.y - point.y)) / normal.z }]), along, across);
+    const ring = simpleRing(withoutPointsOnEdges(within ?? []));
+    const box = ring && typeof ring !== "string" && squareBox(ring.flatMap((q) => [{ ...q, z: body.bottom }, { ...q, z: point.z - (normal.x * (q.x - point.x) + normal.y * (q.y - point.y)) / normal.z }]), along, across);
     if (!box) return { reason: FOOT_NOT_SAME_ACROSS };
     if (misses(box)) continue;
     const right = box.min[1] <= reach.min[1] + CUT_MATCH_MM, left = box.max[1] >= reach.max[1] - CUT_MATCH_MM;
@@ -594,10 +599,13 @@ function emptyOpeningsHeld(p: ImportProduct, ctx: ImportRuleContext, level: Leve
   // Every hole the file cuts in the wall, as the model holds one.
   const cutThrough: Record<string, BimElement> = {};
   for (const [i, h] of [...holes, ...others].entries()) {
+    // Rounding can put a door's foot a hair under the wall's, and a sill below 0 reads as none given.
+    const sill = Math.max(0, h.lo);
+    if (h.hi <= sill) continue;
     const id = asElementId(`${wall.id}.hole-${i}`);
     cutThrough[id] = {
       id, version: 0, authoredRev: {}, partition: wall.partition, kind: "opening", openingType: "opening", mark: "", hostId: wall.id,
-      offset: (h.a + h.b) / 2, width: h.b - h.a, height: h.hi - h.lo, position: wall.start, values: { [OPENING_SILL_KEY]: h.lo },
+      offset: (h.a + h.b) / 2, width: h.b - h.a, height: h.hi - sill, position: wall.start, values: { [OPENING_SILL_KEY]: sill },
     };
   }
   const { fit, unfit } = recessesThatFit(recesses, wall, cutThrough);

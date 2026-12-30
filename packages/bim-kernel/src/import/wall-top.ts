@@ -177,6 +177,26 @@ export function cutFoot(axis: PlanAxis, bottom: number, top: number, cuts: reado
   return { bottom: -read.top, stations: read.stations?.map((s) => ({ atMm: s.atMm, z: -s.z })) ?? null };
 }
 
+/**
+ * The planes cutting the foot of a shape whose every solid starts at one height and has the same ones, in any order;
+ * else null. A cut takes nothing outside its own solid, so one that isn't in every layer of a wall can't be read
+ * across them all.
+ */
+export function sharedFootCuts(solids: readonly ImportExtrusion[]): readonly ImportTopCut[] | null {
+  const near = (a: number, b: number) => Math.abs(a - b) <= SAME_AT_MM;
+  const covers = (a: readonly Vec2[], b: readonly Vec2[]) => a.every((p) => b.some((q) => near(p.x, q.x) && near(p.y, q.y)));
+  const same = (a: ImportTopCut, b: ImportTopCut): boolean => {
+    const { point: p, normal: n } = a, { point: q, normal: m } = b;
+    if (Math.hypot(n.x - m.x, n.y - m.y, n.z - m.z) > 1e-6 || !near(n.x * (p.x - q.x) + n.y * (p.y - q.y) + n.z * (p.z - q.z), 0)) return false;
+    return a.within && b.within ? covers(a.within, b.within) && covers(b.within, a.within) : !a.within && !b.within;
+  };
+  const [first, ...rest] = solids;
+  const cuts = first?.footCuts ?? [], foot = first?.base[0]?.z ?? 0;
+  const alike = rest.every(({ base, footCuts: own = [] }) => near(base[0]?.z ?? 0, foot)
+    && own.every((c) => cuts.some((d) => same(c, d))) && cuts.every((d) => own.some((c) => same(c, d))));
+  return alike ? cuts : null;
+}
+
 /** A wall's body: its lowest foot, its highest top and, where either isn't level, both at stations (absolute heights, mm). */
 export interface CutBody {
   readonly bottom: number;

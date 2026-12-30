@@ -246,6 +246,8 @@ describe("a wall cut back from the side", () => {
     ["two from the same place, one deeper and lower", [DEEP, left(90, box(1500, 4200, 0, 900))], {}, "it overlaps another recess on the same face, and a wall here keeps them apart"],
     ["over a door", [DEEP], { door: 4300 }, "it overlaps a door, a window or another opening, and a wall here keeps them apart"],
     ["stopping inside a mitred end", [left(57, box(5000, 6100, 0, H))], { outline: [[0, -100], [6000, -100], [6200, 100], [0, 100]] }, "it starts or stops inside the wall's angled or stepped end"],
+    ["over the whole face of a wall drawn corner by corner", [left(57, box(-10, L + 10, 0, H))], { outline: [[0, -100], [L, -100], [L, 100], [0, 100]] }, "it takes off the wall's whole face"],
+    ["over the whole face of a wall with a mitred end", [left(57, box(-10, 6300, 0, H))], { outline: [[0, -100], [6000, -100], [6200, 100], [0, 100]] }, "it takes off the wall's whole face"],
     ["in a curtain wall", [DEEP], { more: (t, wall) => t.pset("MutinyBIM_Architecture", [wall], { WallFunction: "CURTAIN" }) }, "a glazed or curtain wall has no recesses here"],
     ["two reasons, in one order", [left(4.5, FULL), end(5000, box(-300, 300, 700, 2000))], {}, "it goes right through the wall; it goes under 0.197\" into the wall"],
   ])("keeps the wall linked: %s", (_what, cuts, extra, why) => {
