@@ -4,7 +4,8 @@
  * Showcase G-937: duct fittings from an IFC file that leaves their kind unsaid. A 25 mm plate on the supply trunk's
  * end and a disc on a round duct's end come in as caps, each original duct length retained; a takeoff out of
  * the trunk's side above its centre line and one out of its top off it come in as taps set that far across the face.
- * An elbow whose surface isn't read comes in from its two openings.
+ * An elbow whose surface isn't read comes in because the arc its section is swept along runs from one of its openings to
+ * the other.
  * A drain at exactly 1/4 in. per ft comes in too.
  * Shown only on G-937, far east and clear of every other sheet.
  */

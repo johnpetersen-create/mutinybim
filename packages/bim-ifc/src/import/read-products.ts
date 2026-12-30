@@ -21,7 +21,7 @@ import { refs, str } from "./step-values";
 import { classificationRefsByObject } from "./classification-refs";
 import { isLayerMaterial, readMaterialLayers } from "./material-layers";
 import { readOneMaterial } from "./material-style";
-import { revitNominalMm, revitPipeMaterialOf, revitSystemGroup, revitSystemKey, revitSystemOf, statedRunLengthMm } from "./revit-mep";
+import { fittingSizesMm, revitNominalMm, revitPipeMaterialOf, revitSystemGroup, revitSystemKey, revitSystemOf, statedRunLengthMm } from "./revit-mep";
 
 /** Read as "its shape is …": a faced box whose stated length names none of its edges, or more than one. */
 const FACED_BOX_UNREAD = "a box of flat faces, and the file states no length that is one of its edges alone, so which way it runs is unknown";
@@ -2023,6 +2023,8 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
     const positioningAlignmentId = positioning.get(e.id);
     // A bend whose surface isn't read: its section and arc, to compare with its openings.
     const roundArc = !unresolved && shape.unread !== null && shape.points.length === 0 && ports.length === 2 ? geo.readRoundArc(e.args[6], frame) : null;
+    const ownSizes = roundArc ? fittingSizesMm(ownRunValues, lengthMetres) : [];
+    const bendSizesMm = roundArc && ownSizes.length === 0 ? fittingSizesMm(typeRunValues, lengthMetres) : ownSizes;
     products.push({
       sourceId,
       entity,
@@ -2114,6 +2116,7 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
       ...(materialLayers ? { materialLayers } : {}),
       ...(oneMaterial ? { oneMaterial } : {}),
       ...(runSizing ? { runSizing } : {}),
+      ...(bendSizesMm.length > 0 ? { bendSizesMm } : {}),
       ...(runLength !== undefined ? { runLength } : {}),
       ports,
       ...(parts.length > 0 ? { parts } : {}),

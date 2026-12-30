@@ -118,6 +118,33 @@ function sweptBend(fitting: ImportProduct, reading: Reading): boolean {
   return (fits(a, first) && fits(b, last)) || (fits(a, last) && fits(b, first));
 }
 
+/**
+ * Whether nothing but this fitting is joined to the run ends it would move. Something else joined there (another
+ * fitting, read or not, a cap, a piece) comes in at the end as the file draws it, so moving that end could lose it.
+ * `joined`: the products joined to each connection point, whichever side the file writes the join on.
+ */
+function aloneAtItsEnds(fitting: ImportProduct, reading: Reading, joined: ReadonlyMap<string, ReadonlySet<ImportProduct>>): boolean {
+  return reading.moves.every(({ meeting: { at, far, farPort } }) =>
+    far.ports.every((port) => (port.id !== farPort.id && !(at && port.position && meets(port.position, at)))
+      || [...(joined.get(port.id) ?? [])].every((other) => other === fitting)));
+}
+
+/** The products joined to each connection point, by its id. */
+function joinedAt(products: readonly ImportProduct[], owners: ReadonlyMap<string, { readonly product: ImportProduct }>): ReadonlyMap<string, ReadonlySet<ImportProduct>> {
+  const out = new Map<string, Set<ImportProduct>>();
+  const note = (id: string, product: ImportProduct) => {
+    const known = out.get(id);
+    if (known) known.add(product);
+    else out.set(id, new Set([product]));
+  };
+  for (const product of products) for (const port of product.ports) for (const id of port.connectedTo) {
+    note(id, product);
+    const other = owners.get(id)?.product;
+    if (other) note(port.id, other);
+  }
+  return out;
+}
+
 /** Half a straight piece's section, corner to corner: how far off its line a point on its face can be. */
 function reachOf(sweep: StraightSweep): number {
   return (sweep.section.shape === "round" ? sweep.section.diameter : Math.hypot(sweep.section.width, sweep.section.height)) / 2;
@@ -299,6 +326,7 @@ export function meetAtFittings(products: readonly ImportProduct[], isFitting: (p
   const readings = new Map<string, Reading>();
   /** Each run end that moves, by run and end, with the fittings that move it: an end two fittings move moves for neither. */
   const movedBy = new Map<string, string[]>();
+  let joined: ReadonlyMap<string, ReadonlySet<ImportProduct>> | undefined;
   for (const fitting of fittings) {
     const meetings: Meeting[] = [];
     for (const port of fitting.ports) {
@@ -325,7 +353,9 @@ export function meetAtFittings(products: readonly ImportProduct[], isFitting: (p
     // Positioned openings still need a local fitting. Check the proposed move to the face of a tap,
     // not just the distance to the host axis beyond that face.
     const box = fitting.geometry.bounds;
-    if (!sweptBend(fitting, reading) && reading.moves.some(({ meeting, to }) => !meeting.at || !inBox(box, meeting.at, MEET_MM)
+    if (sweptBend(fitting, reading)) {
+      if (!aloneAtItsEnds(fitting, reading, (joined ??= joinedAt(products, owners)))) continue;
+    } else if (reading.moves.some(({ meeting, to }) => !meeting.at || !inBox(box, meeting.at, MEET_MM)
       || !inBox(box, to, MEET_MM) || dot(sub(to, meeting.at), meeting.out) < -1e-6)) continue;
     readings.set(fitting.sourceId, reading);
     for (const { meeting } of reading.moves) {

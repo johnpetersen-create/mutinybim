@@ -730,13 +730,17 @@ export class GeometryReader {
     };
   }
 
-  /** Whether a sweep's own trims leave the whole path: absent, or from 0 to the path's own length as a parameter. */
+  /**
+   * Whether a sweep's own trims leave the whole path: absent, or from 0 to the path's own length as a parameter,
+   * written plainly or named as one (IFC4.3 lets a trim be a length too: that isn't read). To 0.00001 radians, which
+   * takes 1.5708 for a quarter turn: 0.01 mm on a bend of 1 m.
+   */
   private sweepsWhole(from: StepToken | undefined, to: StepToken | undefined, sweepRad: number): boolean {
     const scale = this.angleScale();
     const at = (t: StepToken | undefined, whole: number): boolean => {
       if (!t || t.kind === "null") return true;
-      const n = diskNumber(t);
-      return n !== null && scale !== null && Math.abs(n * scale - whole) <= 1e-6;
+      const n = diskNumber(t.kind === "typed" && t.type === "IFCPARAMETERVALUE" ? t.value : t);
+      return n !== null && scale !== null && Math.abs(n * scale - whole) <= 1e-5;
     };
     return at(from, 0) && at(to, sweepRad);
   }

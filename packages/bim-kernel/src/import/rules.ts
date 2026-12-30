@@ -50,6 +50,7 @@ import { KERNEL_LINK_IMPORT_RULES } from "./links";
 import { drawnWidth } from "../routing/pipe/geometry";
 import { importedPipeSize } from "./pipe-size";
 import { pipeMaterialRow } from "../routing/pipe/material-rows";
+import { nominalDn } from "../routing/pipe/nominal-size";
 import { pipeProductTable } from "../registry/pipe-product-point";
 import { groupOf, systemGroup } from "./system-group";
 import { importProfileBendRow, importProfileRow, profileAxis, profileBend, profileComponentFits, profileGroup, PROFILE_MATE_MM } from "./route-profile";
@@ -2276,6 +2277,12 @@ function pitchedTransition(
   return ends.map((end, i) => i === partIndex ? { ...end, away: againstRun } : end);
 }
 
+/** Whether a stated size is a run's: a pipe's nominal size or its metric name (never its outside diameter, which can be another size's nominal), a round run's diameter. */
+function isSizeOf(mm: number, size: RunSize): boolean {
+  if (size.shape === "pipe") return [size.nominalMm, nominalDn(size.nominalMm)].some((own) => Math.abs(own - mm) <= 0.1);
+  return size.shape !== "round" || Math.abs(size.diameter - mm) <= MEET_MM;
+}
+
 /** A bend, a transition or an end cap, read from what its openings join: the ends, directions and sizes of straight pieces, and a part's connection points. */
 function pointFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level, shape: FittingType): ImportRuleResult {
   const ends: FittingOpening[] = [];
@@ -2326,6 +2333,7 @@ function pointFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level, sh
     if (shape === BEND_SHAPE) {
       if (180 - between < 0.5) return fail("it is written as a bend, but the runs it joins run straight through");
       if (!same && !sameSize(onItsSide(a.size), b.size)) return fail("it is written as a bend, but the runs it joins differ in size");
+      if (p.bendSizesMm?.some((mm) => !isSizeOf(mm, a.size))) return fail("the file states another size for it than the runs it joins have");
       if (a.run && b.run && turnedFromEachOther(a.run.segment, b.run.segment)) return fail(TURNED_APART);
       const turn = 180 - between;
       // A fitting made for set angles (a quarter or an eighth bend) keeps the angle it is made for; laid to a pitch it turns a little off that.

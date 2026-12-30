@@ -551,6 +551,11 @@ export interface ImportProduct {
     readonly conflictingMaterialLabels?: boolean;
   };
   /**
+   * The sizes the file states for a bend read from its arc (`ImportGeometry.roundArc`), one for each opening or one for
+   * all, mm as written: a nominal size or its metric name for a pipe bend. Absent: it states none that could be read.
+   */
+  readonly bendSizesMm?: readonly number[];
+  /**
    * The length the file states for a straight run piece, mm, apart from its shape (a base quantity, or another
    * tool's own length property): it settles which way a piece drawn as a box runs. Absent: the file doesn't say.
    */

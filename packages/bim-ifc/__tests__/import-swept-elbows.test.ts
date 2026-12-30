@@ -174,7 +174,7 @@ describe("an elbow drawn as one round section swept along one arc", () => {
   });
 
   /** Two level 2 in. PVC pipes, 60.325 mm outside, and an elbow of `diameter` between them. */
-  function pipes(diameter: number, stated: number | string | undefined, name: string) {
+  function pipes(diameter: number, stated: number | string | undefined, name: string, own?: string) {
     const [t, bend] = [start(), 90];
     const upper = segment(t, "IFCPIPESEGMENT", name, [0, 0, 3000], [1000 - bend, 0, 3000], { r: 30.1625 });
     const lower = segment(t, "IFCPIPESEGMENT", name, [1000, bend, 3000], [1000, 1000, 3000], { r: 30.1625 });
@@ -183,6 +183,7 @@ describe("an elbow drawn as one round section swept along one arc", () => {
     join(t, port(t, id, "Port 2", [1000, bend, 3000], [0, 1, 0]), lower.ports[0]!);
     t.pset("Mechanical", [upper.id, lower.id, id], { "System Classification": "Domestic Cold Water", "System Name": "Cold 1" });
     material(t, "PVC", [upper.id, lower.id, id]);
+    if (own) t.pset("Dimensions", [id], { Size: own });
     if (typeof stated === "string") t.pset("Dimensions", [upper.id, lower.id], { Size: stated });
     else if (stated !== undefined) {
       const size = t.add("IFCPROPERTYSINGLEVALUE", `'NominalDiameter',$,IFCPOSITIVELENGTHMEASURE(${stated.toFixed(3)}),$`);
@@ -203,9 +204,23 @@ describe("an elbow drawn as one round section swept along one arc", () => {
     ["stays linked at a nominal size no pipe states", 50, undefined, [], "Pipe"],
     ["stays linked at a size only the pipes' name gives", 50, undefined, [], "Pipe DN50 2 in"],
     ["stays linked at a stated size that isn't the pipes' own", 80, 76.2, [], "Pipe"],
-    ["stays linked at the next size down from what the pipes state", 40, 50.8, [], "Pipe"],
+    ["stays linked at a width that is neither the pipes' nor their stated size", 40, 50.8, [], "Pipe"],
   ])("%s", (_, diameter, size, kinds, name) => {
     expect(pipes(diameter, size, name)).toEqual(kinds);
+  });
+
+  it.each<[string, string, number]>([
+    ["in inches, one for each opening", '2"\u00f8-2"\u00f8', 1],
+    ["by its metric name", "50 mm\u00f8-50 mm\u00f8", 1],
+    ["as DN", "DN50-DN50", 1],
+    ["in a way that isn't read as a size", "Standard", 1],
+    ["and it is the next size down", '1 1/2"\u00f8-1 1/2"\u00f8', 0],
+    ["and it is the next size down, with a dash in it", '1-1/2"\u00f8-1-1/2"\u00f8', 0],
+    ["and one opening is another size", "50 mm\u00f8-40 mm\u00f8", 0],
+    // The pipes' outside diameter: as a size it is another pipe's.
+    ["and it is only as wide as the pipes are", "60.325 mm\u00f8-60.325 mm\u00f8", 0],
+  ])("states its own size %s", (_, own, count) => {
+    expect(pipes(60.325, '2"', "Pipe", own)).toHaveLength(count);
   });
 
   it("stays linked between ducts of two sizes, even when it is near both", () => {
@@ -235,6 +250,11 @@ describe("an elbow drawn as one round section swept along one arc", () => {
     ["degrees", "0.,45.", 0],
     ["radians", "0.,1.5707963267949", 1],
     ["radians", "0.,90.", 0],
+    ["radians", "IFCPARAMETERVALUE(0.),IFCPARAMETERVALUE(1.5707963267949)", 1],
+    ["degrees", "IFCPARAMETERVALUE(0.),IFCPARAMETERVALUE(90.)", 1],
+    ["radians", "IFCLENGTHMEASURE(0.),IFCLENGTHMEASURE(1.5707963267949)", 0],
+    ["radians", "0.,1.5708", 1],
+    ["radians", "0.,1.5709", 0],
     ["radians", "0.,0.785398163397448", 0],
   ])("in a file in %s, with trims %s, brings in %d", (unit, trims, count) => {
     const text = stated(corner(swept({ trims, degrees: unit === "degrees" })).text(), unit);
@@ -356,12 +376,105 @@ describe("a drain at its least slope, joined to such an elbow", () => {
   });
 
   it("leaves the elbow and its other drain joined when the heights are put back", () => {
+    // A loss: while the elbow stayed linked, this drain came in on its own. It takes a joint tolerance of a ten
+    // thousandth of a millimetre, thousands of times finer than a new model's: the elbow and the other drain come in, and the note says why this one didn't.
     // The corrected end would lie 0.000125 off the elbow, past this tolerance: the drain keeps its heights and is refused.
     const { p, fitting, upper, lower } = drains(0.0001);
     expect(p.report.notes.join()).toContain("Kept the original end heights of one drain to preserve connections");
     expect(upper).toBeUndefined();
     expect(lower?.links.start?.elementId).toBe(fitting.id);
     expect(fitting.ports.map((q) => q.link?.elementId)).toEqual([undefined, lower?.id]);
+  });
+});
+
+describe("a duct's end something else is joined to", () => {
+  /** Another elbow at the same corner, drawn as a box: one that is read without its arc. */
+  const boxed: Elbow = { body: (t) => [t.extrude(t.rect(250, 250, [-25, 25]), 200, t.axis3([0, 0, -100]))] };
+  /** Ducts A and B around the corner, and these elbows between the same two ends. */
+  const between = (elbows: readonly Elbow[]) => {
+    const t = start();
+    const a = duct(t, "A", [0, 0, 3000], [850, 0, 3000]);
+    const b = duct(t, "B", [1000, 150, 3000], [1000, 1000, 3000]);
+    const ids = elbows.map((e) => {
+      const f = elbow(t, [1000, 0, 3000], e);
+      join(t, a.ports[1]!, f.ports[0]!);
+      join(t, f.ports[1]!, b.ports[0]!);
+      return f;
+    });
+    return { t, a, b, ids };
+  };
+
+  it.each<[string, readonly Elbow[]]>([["first", [{}, boxed]], ["last", [boxed, {}]]])("leaves a box elbow there as it comes in without it, written %s", (_, elbows) => {
+    const alone = met(plan(between([boxed]).t));
+    expect(alone.kinds).toHaveLength(1);
+    const p = plan(between(elbows).t);
+    expect(met(p)).toEqual(alone);
+    expect(linkedReasons(p)).toHaveLength(1);
+  });
+
+  it("brings in neither of two swept elbows on the same ends", () => {
+    const p = plan(between([{}, {}]).t);
+    expect(fittings(p)).toEqual([]);
+    expect(segments(p)).toHaveLength(2);
+  });
+
+  it("takes nothing from the box elbows at both ends of a chain it is dropped from", () => {
+    // Box, swept and box around three corners; the swept one shares an end with each.
+    const chain = (withSwept: boolean) => {
+      const t = start();
+      const { a, b } = { a: duct(t, "A", [0, 0, 3000], [850, 0, 3000]), b: duct(t, "B", [1000, 150, 3000], [1000, 1850, 3000]) };
+      const c = duct(t, "C", [1150, 2000, 3000], [2000, 2000, 3000]);
+      const first = elbow(t, [1000, 0, 3000], boxed);
+      const second = elbow(t, [1000, 2000, 3000], { body: (f) => [f.extrude(f.rect(250, 250, [25, -25]), 200, f.axis3([0, 0, -100]))], openings: [[[0, -150, 0], [0, -1, 0]], [[150, 0, 0], [1, 0, 0]]] });
+      for (const [x, y] of [[a.ports[1], first.ports[0]], [first.ports[1], b.ports[0]], [b.ports[1], second.ports[0]], [second.ports[1], c.ports[0]]]) join(t, x!, y!);
+      if (withSwept) {
+        const f = elbow(t, [1000, 0, 3000]);
+        join(t, a.ports[1]!, f.ports[0]!);
+        join(t, f.ports[1]!, b.ports[0]!);
+      }
+      return met(plan(t));
+    };
+    expect(chain(false).kinds).toHaveLength(2);
+    expect(chain(true)).toEqual(chain(false));
+  });
+
+  it("leaves a cap on that end where it comes in without the elbow", () => {
+    const capped = (withSwept: boolean) => {
+      const { t, a } = between(withSwept ? [{}] : []);
+      const id = t.product("Level 1", "IFCDUCTFITTING", "Endcap", [0, 0, 0], t.body([t.extrude(t.circle(100), 20, t.axis3([850, 0, 3000], [1, 0, 0], [0, 1, 0]))]), "$");
+      t.pset("Mechanical", [id], SUPPLY);
+      join(t, a.ports[1]!, port(t, id, "Port 1", [850, 0, 3000], [-1, 0, 0]));
+      return met(plan(t));
+    };
+    expect(capped(false).kinds.map(([kind]) => kind)).toEqual(["cap"]);
+    expect(capped(true)).toEqual(capped(false));
+  });
+});
+
+describe("an elbow refused while landing", () => {
+  it("leaves both ducts as the file draws them, their quantities as history, and says why it was refused", () => {
+    const t = start();
+    const a = duct(t, "A", [0, 0, 3000], [850, 0, 3000]);
+    const b = duct(t, "B", [1000, 150, 3000], [1000, 1000, 3000]);
+    const f = elbow(t, [1000, 0, 3000]);
+    join(t, a.ports[1]!, f.ports[0]!);
+    join(t, f.ports[1]!, b.ports[0]!);
+    const set = t.add("IFCELEMENTQUANTITY", `${t.guid()},$,'Qto_DuctSegmentBaseQuantities',$,$,(#${t.add("IFCQUANTITYLENGTH", "'Length',$,$,850.,$")})`);
+    t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${a.id},#${b.id}),#${set}`);
+    const p = plan(t);
+    const [bend] = fittings(p);
+    // Refuse the elbow alone: a record that doesn't say where it came from.
+    const records = structuredClone(p.records);
+    Reflect.deleteProperty(records.find((r) => r.id === bend!.id)!, "provenance");
+    const landed = landImport(hostModel(), records);
+    expect(landed.dropped).toEqual([{ id: bend!.id, reason: expect.stringMatching(/doesn't say which linked model/) }]);
+    expect(validateModel(landed.model)).toEqual([]);
+    const runs = segments(p).map((s) => landed.model.elements[s.id] as RunSegment);
+    expect(runs.map((r) => [r.start, r.end, r.links])).toEqual([[{ x: 0, y: 0, z: 3000 }, { x: 850, y: 0, z: 3000 }, {}], [{ x: 1000, y: 150, z: 3000 }, { x: 1000, y: 1000, z: 3000 }, {}]]);
+    for (const r of runs) {
+      expect(keptSetsOf(r, landed.model.elements).map((s) => s.name)).toContain("Qto_DuctSegmentBaseQuantities");
+      expect(keptSetsCurrent(r, landed.model.elements)).toBe(false);
+    }
   });
 });
 
