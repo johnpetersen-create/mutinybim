@@ -26,7 +26,7 @@ import { BRANCHES_DISCARD_CHANGES_FEATURE, BRANCHES_REOPEN_FEATURE, BRANCHES_SES
 import { HISTORY_COVERAGE_READ_FEATURE } from "./branches/coverage";
 import { MERGE_FEATURE } from "./merge/messages";
 import { QUANTITY_DELTA_FEATURE } from "./delta/messages";
-import { REFERENCE_AREA_DEDUCTIONS_FEATURE, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_REGIONS_FEATURE, UNDERLAYS_CAD_3D_FEATURE, UNDERLAYS_VECTOR_RECORDS_FEATURE } from "@permitzip/bim-kernel";
+import { REFERENCE_AREA_DEDUCTIONS_FEATURE, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_REGIONS_FEATURE, REFERENCE_STRETCHED_SCALE_FEATURE, UNDERLAYS_CAD_3D_FEATURE, UNDERLAYS_VECTOR_RECORDS_FEATURE } from "@permitzip/bim-kernel";
 import { VIEW_FLYTHROUGH_FEATURE, VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE, VIEW_SHOW_ONLY_FEATURE, VIEW_WALK_COURSE_FEATURE, VIEW_WALK_GAME_FEATURE, VIEW_WALKER_FEATURE, VIEW_WALK_BEHIND_FEATURE, VIEW_WALK_WEAR_FEATURE } from "@permitzip/bim-kernel";
 import { SHEET_PDF_FEATURE, SHEET_INLINE_IMAGES_FEATURE, TITLE_BLOCK_BINDINGS_FEATURE, TITLE_BLOCK_BORDERS_FEATURE } from "@permitzip/bim-kernel";
 import { DIMENSION_FIXED_UNITS_FEATURE, DIMENSION_TEXT_FEATURE, PLACEMENT_ANCHORS_FEATURE, VIEW_LINK_CORNER_RADIUS_FEATURE, VIEW_LINK_LOAD_LINES_FEATURE, LEADER_ROUTING_FEATURE, NOTE_ABOUT_ELEMENTS_FEATURE, VIEW_LINK_SWEEP_FEATURE, NOTE_LEADER_REFS_FEATURE } from "@permitzip/bim-kernel";
@@ -206,6 +206,8 @@ export const PROTOCOL_FEATURES = {
   spacesReferenceAreaDeductions: REFERENCE_AREA_DEDUCTIONS_FEATURE,
   /** Named regions of a reference PDF page at their own scale, and measurements pinned to the region they were taken in. */
   spacesReferenceRegions: REFERENCE_REGIONS_FEATURE,
+  /** Anisotropic X/Y scale calibration for stretched scans, on a reference page or a named region. */
+  spacesReferenceStretchedScale: REFERENCE_STRETCHED_SCALE_FEATURE,
   /** Round 13 wave 0: `space_separator` records (imaginary lines that split a space into sub-rooms). */
   spacesSeparators: SPACES_SEPARATORS_FEATURE,
   /** Round 13 wave 0: spaces and zones nested inside a parent of the same kind (`parentId`). */
@@ -994,10 +996,10 @@ export const RETIRED_SERVER_FEATURES: readonly RetiredFeature[] = [];
 
 /** This client's protocol: the release's features plus every gated record shape its kernel registered (it reads them). */
 export function clientProtocol(extra: readonly string[] = []): Protocol {
-  return { version: PROTOCOL_VERSION, features: [...new Set([...CLIENT_FEATURES, PROTOCOL_FEATURES.spacesReferenceMeasurements, PROTOCOL_FEATURES.spacesReferenceAreaDeductions, PROTOCOL_FEATURES.spacesReferenceRegions, PROTOCOL_FEATURES.exactBatchRevision, PROTOCOL_FEATURES.exactBatchCopyGeneration, PROTOCOL_FEATURES.partsSections, PROTOCOL_FEATURES.partsSchematic, PROTOCOL_FEATURES.diagramsSchematicHints, PROTOCOL_FEATURES.diagramsPipingHints, PROTOCOL_FEATURES.modelPerformanceData, ...gatedRecordFeatures(), ...extra])] };
+  return { version: PROTOCOL_VERSION, features: [...new Set([...CLIENT_FEATURES, PROTOCOL_FEATURES.spacesReferenceMeasurements, PROTOCOL_FEATURES.spacesReferenceAreaDeductions, PROTOCOL_FEATURES.spacesReferenceRegions, PROTOCOL_FEATURES.spacesReferenceStretchedScale, PROTOCOL_FEATURES.exactBatchRevision, PROTOCOL_FEATURES.exactBatchCopyGeneration, PROTOCOL_FEATURES.partsSections, PROTOCOL_FEATURES.partsSchematic, PROTOCOL_FEATURES.diagramsSchematicHints, PROTOCOL_FEATURES.diagramsPipingHints, PROTOCOL_FEATURES.modelPerformanceData, ...gatedRecordFeatures(), ...extra])] };
 }
 
 /** This server's protocol: the release's features plus every gated record shape its kernel registered (it stores and forwards them). */
 export function serverProtocol(extra: readonly string[] = []): Protocol {
-  return { version: PROTOCOL_VERSION, features: [...new Set([...SERVER_FEATURES, PROTOCOL_FEATURES.spacesReferenceMeasurements, PROTOCOL_FEATURES.spacesReferenceAreaDeductions, PROTOCOL_FEATURES.spacesReferenceRegions, PROTOCOL_FEATURES.exactBatchRevision, PROTOCOL_FEATURES.exactBatchCopyGeneration, PROTOCOL_FEATURES.partsSections, PROTOCOL_FEATURES.partsSchematic, PROTOCOL_FEATURES.diagramsSchematicHints, PROTOCOL_FEATURES.diagramsPipingHints, PROTOCOL_FEATURES.modelPerformanceData, ...gatedRecordFeatures(), ...extra])] };
+  return { version: PROTOCOL_VERSION, features: [...new Set([...SERVER_FEATURES, PROTOCOL_FEATURES.spacesReferenceMeasurements, PROTOCOL_FEATURES.spacesReferenceAreaDeductions, PROTOCOL_FEATURES.spacesReferenceRegions, PROTOCOL_FEATURES.spacesReferenceStretchedScale, PROTOCOL_FEATURES.exactBatchRevision, PROTOCOL_FEATURES.exactBatchCopyGeneration, PROTOCOL_FEATURES.partsSections, PROTOCOL_FEATURES.partsSchematic, PROTOCOL_FEATURES.diagramsSchematicHints, PROTOCOL_FEATURES.diagramsPipingHints, PROTOCOL_FEATURES.modelPerformanceData, ...gatedRecordFeatures(), ...extra])] };
 }

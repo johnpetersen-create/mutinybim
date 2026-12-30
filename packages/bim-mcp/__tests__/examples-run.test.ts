@@ -1080,6 +1080,24 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   }, 120_000);
 
+  it("reference-stretched-scale calibrates independent X/Y scales with diagonal check and measures a stretched slab and detail", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["reference-stretched-scale"] ?? "", { repoRoot: REPO_ROOT });
+    expect(result.report).toMatchObject([
+      {
+        label: "Stretched scan takeoff",
+        value: {
+          slabNetM2: 49.92,
+          slabGrossM2: 52,
+          slabDeductedM2: 2.08,
+          detailRegion: "Detail 4",
+          detailScale: "1:57 X / 1:60 Y",
+          detailBraceM: 1.032,
+          review: "pending",
+        },
+      },
+    ]);
+  }, 120_000);
+
   it("zoning-envelope derives Parcel B-1's footprint from its setbacks and catches a stale drawn zone", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["zoning-envelope"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
     expect(result.steps).toBe(0);

@@ -492,9 +492,11 @@ export interface ReferenceRegionReading {
   readonly name: string;
   /** The region on the page, in page units with y up. */
   readonly rect: { readonly min: { readonly x: number; readonly y: number }; readonly max: { readonly x: number; readonly y: number } };
-  /** Model mm per page unit inside the region. Pass it as `expectedMmPerUnit` to measure inside it. */
+  /** Model mm per page unit along X inside the region. Pass it as `expectedMmPerUnit` to measure inside it. */
   readonly mmPerUnit: number;
-  /** The drawing scale on paper it works out to, such as "1:20". */
+  /** Model mm per page unit along Y when calibrated for a stretched scan; null when uniform. Pass it as `expectedMmPerUnitY`. */
+  readonly mmPerUnitY: number | null;
+  /** The drawing scale on paper it works out to, such as "1:20" or "1:57 X / 1:60 Y". */
   readonly scale: string;
   /** The known distance it was calibrated from, in millimetres. */
   readonly distanceMm: number;
@@ -518,7 +520,7 @@ export interface ReferenceMeasurementReading {
   readonly review: "pending" | "accepted" | "omitted";
   readonly reviewNote: string | null;
   /** The named region of the page it was measured in, at that region's own scale. Null when the page's scale applied. */
-  readonly region: { readonly id: string; readonly name: string; readonly mmPerUnit: number } | null;
+  readonly region: { readonly id: string; readonly name: string; readonly mmPerUnit: number; readonly mmPerUnitY: number | null } | null;
 }
 
 /** A schedule of one v1 category (the older list format). */
@@ -1751,8 +1753,14 @@ export interface TagAuditSpec {
   readonly maxRows?: number;
 }
 
+const CALIBRATE_UNDERLAY_OPTIONS = knownOptionKeys<Omit<Extract<Command, { type: "calibrate_underlay" }>, "type">>({
+  underlayId: true, calibration: true, expectedDigest: true, modelAt: true, rotationDeg: true,
+});
 const REFERENCE_REGION_OPTIONS = knownOptionKeys<Omit<Extract<Command, { type: "calibrate_reference_region" }>, "type">>({
-  underlayId: true, regionId: true, name: true, expectedDigest: true, pageSize: true, rect: true, a: true, b: true, distanceMm: true,
+  underlayId: true, regionId: true, name: true, expectedDigest: true, pageSize: true, rect: true, a: true, b: true, distanceMm: true, calibrationY: true, diagonal: true,
+});
+const RECORD_REFERENCE_MEASUREMENT_OPTIONS = knownOptionKeys<Omit<Extract<Command, { type: "record_reference_measurement" }>, "type">>({
+  underlayId: true, measurementId: true, label: true, expectedDigest: true, expectedMmPerUnit: true, expectedMmPerUnitY: true, kind: true, pageSize: true, points: true, outlines: true, deductions: true,
 });
 const TAG_AUDIT_OPTIONS = knownOptionKeys<TagAuditSpec>({ schedule: true, sheets: true, maxRows: true });
 
@@ -4411,10 +4419,20 @@ export const documents = {
   /** Creates a live design metrics schedule (area by use and level, floors left out, counts; never cost). Returns its view id. */
   designMetricsSchedule,
   /**
+   * Calibrates a linked PDF, image, or CAD underlay by two points and a real distance, a printed scale, or CAD units.
+   * For stretched scans, pass `calibrationY` (a vertical reference distance) and an optional `diagonal` check on
+   * `method: "two_points"` so lengths and areas use independent X and Y scales.
+   */
+  calibrateUnderlay(ctx: ScriptContext, input: Omit<Extract<Command, { type: "calibrate_underlay" }>, "type">): void {
+    assertKnownOptions(input, CALIBRATE_UNDERLAY_OPTIONS, "documents.calibrateUnderlay");
+    ctx.edit({ ...input, type: "calibrate_underlay" });
+  },
+  /**
    * Names a rectangle of a calibrated, pinned PDF page that is drawn at its own scale (a 1:20 detail on a 1:100 plan),
-   * from two points inside it and the real distance between them. A measurement wholly inside the region then uses its
-   * scale (pass the region's `mmPerUnit` as `expectedMmPerUnit`); one that crosses its edge is refused. The same
-   * `regionId` again recalibrates it, and measurements taken in it go stale. Returns the region id.
+   * from two points inside it and the real distance between them. Pass optional `calibrationY` and `diagonal` for a
+   * stretched scan. A measurement wholly inside the region then uses its scale (pass the region's `mmPerUnit` as
+   * `expectedMmPerUnit`, and `mmPerUnitY` as `expectedMmPerUnitY` when stretched); one that crosses its edge is
+   * refused. The same `regionId` again recalibrates it, and measurements taken in it go stale. Returns the region id.
    */
   calibrateReferenceRegion(ctx: ScriptContext, input: Omit<Extract<Command, { type: "calibrate_reference_region" }>, "type" | "regionId"> & { readonly regionId?: string }): string {
     assertKnownOptions(input, REFERENCE_REGION_OPTIONS, "documents.calibrateReferenceRegion");
@@ -4428,13 +4446,15 @@ export const documents = {
       const page = model.elements[underlayId];
       if (!isLiveElement(page) || page.kind !== "drawing_underlay") throw new ScriptRunError(`documents.referenceRegions: "${underlayId}" is no linked drawing this script read. Add its id to reads.ids.`);
       return (page.referenceRegions ?? []).map((r) => ({
-        id: r.id, name: r.name, rect: { min: { ...r.rect.min }, max: { ...r.rect.max } }, mmPerUnit: r.mmPerUnit,
-        scale: referenceRegionScaleText(r.mmPerUnit), distanceMm: r.distanceMm,
+        id: r.id, name: r.name, rect: { min: { ...r.rect.min }, max: { ...r.rect.max } },
+        mmPerUnit: r.mmPerUnit, mmPerUnitY: r.mmPerUnitY ?? null,
+        scale: referenceRegionScaleText(r.mmPerUnit, r.mmPerUnitY), distanceMm: r.distanceMm,
       }));
     });
   },
   /** Records source geometry from a calibrated, pinned PDF. It stays pending until reviewed. */
   recordReferenceMeasurement(ctx: ScriptContext, input: Omit<Extract<Command, { type: "record_reference_measurement" }>, "type" | "measurementId"> & { readonly measurementId?: string }): string {
+    assertKnownOptions(input, RECORD_REFERENCE_MEASUREMENT_OPTIONS, "documents.recordReferenceMeasurement");
     const measurementId = input.measurementId ?? ctx.id("measurement");
     ctx.edit({ ...input, type: "record_reference_measurement", measurementId });
     return measurementId;
@@ -4452,7 +4472,7 @@ export const documents = {
         outlines: row.kind === "area" ? 1 + (row.otherOutlines?.length ?? 0) : 0,
         deductions: row.deductions?.length ?? 0,
         review: row.review, reviewNote: row.reviewNote ?? null,
-        region: row.region ? { id: row.region.id, name: row.region.name, mmPerUnit: row.region.mmPerUnit } : null,
+        region: row.region ? { id: row.region.id, name: row.region.name, mmPerUnit: row.region.mmPerUnit, mmPerUnitY: row.region.mmPerUnitY ?? null } : null,
       };
     });
   },

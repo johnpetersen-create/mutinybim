@@ -267,11 +267,15 @@ export interface ReferenceRegion {
   readonly id: string;
   readonly name: string;
   readonly rect: PageRect;
-  /** Model mm per page unit inside the region, from two picked points and a typed distance. */
+  /** Model mm per page unit along X (and along Y when `mmPerUnitY` is absent). */
   readonly mmPerUnit: number;
+  /** Optional model mm per page unit along Y for stretched scans (`spaces:reference-stretched-scale`). Absent means equal to `mmPerUnit`. */
+  readonly mmPerUnitY?: number;
   readonly a: Vec2;
   readonly b: Vec2;
   readonly distanceMm: number;
+  /** Optional Y-axis calibration picks for a stretched region (`spaces:reference-stretched-scale`). */
+  readonly calibrationY?: { readonly a: Vec2; readonly b: Vec2; readonly distanceMm: number };
 }
 
 /** What a measurement keeps of the region it was taken in, to tell when the region changed. */
@@ -280,14 +284,17 @@ export interface ReferenceRegionPin {
   readonly name: string;
   readonly rect: PageRect;
   readonly mmPerUnit: number;
+  readonly mmPerUnitY?: number;
 }
 
 export interface UnderlayCalibration {
   /** A point in source units and where it lands in the model (mm). */
   readonly sourceOrigin: Vec2;
   readonly modelOrigin: Vec2;
-  /** Model mm per source unit (from two picked points and a typed distance, or a stated scale). */
+  /** Model mm per source unit along X (and along Y when `mmPerUnitY` is absent). */
   readonly mmPerUnit: number;
+  /** Optional model mm per source unit along Y for stretched scans (`spaces:reference-stretched-scale`). Absent means equal to `mmPerUnit`. */
+  readonly mmPerUnitY?: number;
   readonly rotationDeg: number;
   /** How it was set, for the properties panel ("1/8" = 1'-0"", "two points, 24'-0""). */
   readonly method: "two_points" | "stated_scale" | "cad_units";

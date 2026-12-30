@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { stockSizeText, unitSystemOf } from "../display-units";
 import { referenceHandoffRow } from "../qto/reference-row";
+import { referenceScaleY } from "../spaces/reference-scale";
 import { referenceRegionScaleText } from "../spaces/reference-measurement";
 import { isLiveElement } from "../store";
 import type { CalcSheetTemplateRow } from "./point";
@@ -28,12 +29,23 @@ export const REFERENCE_AREA_SHEET: CalcSheetTemplateRow = {
     // saved decision visible but never pass the model's own digest as an observation.
     const row = referenceHandoffRow(page, measurement);
     const status = row.status === "unverified" ? "unverified (saved review accepted)" : row.status;
+    const scaleX = row.region?.mmPerUnit ?? row.calibration.mmPerUnit;
+    const scaleY = referenceScaleY(row.region ?? row.calibration);
+    const units = unitSystemOf(model);
+    const recordedScale = scaleY !== scaleX
+      ? `1 page unit = ${stockSizeText(scaleX, units)} X / ${stockSizeText(scaleY, units)} Y`
+      : `1 page unit = ${stockSizeText(scaleX, units)}`;
+    const scaleFrom = row.region
+      ? `${cell(row.region.name)} (${referenceRegionScaleText(row.region.mmPerUnit, row.region.mmPerUnitY)})`
+      : scaleY !== scaleX
+        ? `The page (${referenceRegionScaleText(scaleX, scaleY)})`
+        : "The page";
     const rows = [
       ["Measurement", cell(row.label)],
       ["Page", `${cell(row.source.name ?? row.source.ref)}, page ${row.source.page}`],
       // A page unit can be smaller than a drawing increment. Preserve fractional dimensions.
-      ["Recorded scale", `1 page unit = ${stockSizeText(row.region?.mmPerUnit ?? row.calibration.mmPerUnit, unitSystemOf(model))}`],
-      ["Scale from", row.region ? `${cell(row.region.name)} (${referenceRegionScaleText(row.region.mmPerUnit)})` : "The page"],
+      ["Recorded scale", recordedScale],
+      ["Scale from", scaleFrom],
       ["Outlines", String(1 + (row.otherOutlines?.length ?? 0))],
       ["Deductions", String(row.deductions?.length ?? 0)],
       ["Outlines' area (gross)", m2(row.gross ?? row.value)],
