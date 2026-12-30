@@ -67,12 +67,13 @@ function isRole(ctx: RuleContext, el: BimElement, role: "sewer_connection" | "se
 export const drainageRules: readonly RuleDef[] = [
   {
     id: "sewer-floor-needs-pump",
-    version: 1,
+    version: 2,
     pack: "systems",
     severity: "error",
     title: "A floor with drains below what can reach the sewer by gravity, with no sewage pump",
     scope: "element",
     kinds: ["part"],
+    reads: ["load_point"],
     run: (ctx, el) => {
       if (!isRole(ctx, el, "sewer_connection")) return;
       const conn = sewerConnectionOf(ctx.model.elements, el.id);
@@ -83,6 +84,7 @@ export const drainageRules: readonly RuleDef[] = [
           rule: "sewer-floor-needs-pump",
           severity: "error",
           elementIds: [el.id, f.levelId],
+          dependencyIds: f.needPump,
           at: atPart(ctx, el, f.levelName),
           message: clip(`${f.levelName} (floor ${len(ctx, f.floorMm)}) is below the sewer at ${conn.label} (invert ${len(ctx, conn.invertMm)}): ${loads(f.needPump.length)} can't drain by gravity and need a sewage pump (IPC 712.1)`),
           fix: { tool: "bim_edit_load_point", hint: clip(`name a sewage pump as their source (served_by); if ${conn.label}'s invert is wrong, correct it with bim_set_parameters`, 120) },
@@ -92,12 +94,13 @@ export const drainageRules: readonly RuleDef[] = [
   },
   {
     id: "sewer-floor-needs-backwater",
-    version: 1,
+    version: 2,
     pack: "systems",
     severity: "warning",
     title: "A floor with drains below the next upstream manhole cover, with no backwater valve",
     scope: "element",
     kinds: ["part"],
+    reads: ["load_point"],
     run: (ctx, el) => {
       if (!isRole(ctx, el, "sewer_connection")) return;
       const conn = sewerConnectionOf(ctx.model.elements, el.id);
@@ -108,6 +111,7 @@ export const drainageRules: readonly RuleDef[] = [
           rule: "sewer-floor-needs-backwater",
           severity: "warning",
           elementIds: [el.id, f.levelId],
+          dependencyIds: f.needValve,
           at: atPart(ctx, el, f.levelName),
           message: clip(`${f.levelName} (floor ${len(ctx, f.floorMm)}) is below the manhole cover at ${conn.label} (${len(ctx, conn.rimMm)}): ${loads(f.needValve.length)} need a backwater valve (IPC 715.1)`),
           fix: { tool: "bim_edit_load_point", hint: "name a backwater valve, or a sewage pump that has one, as their source (served_by)" },
@@ -123,6 +127,7 @@ export const drainageRules: readonly RuleDef[] = [
     title: "A floor above the manhole cover that drains through a backwater valve",
     scope: "element",
     kinds: ["part"],
+    reads: ["load_point"],
     run: (ctx, el) => {
       if (!isRole(ctx, el, "sewer_connection")) return;
       const conn = sewerConnectionOf(ctx.model.elements, el.id);
@@ -133,6 +138,7 @@ export const drainageRules: readonly RuleDef[] = [
           rule: "sewer-floor-through-backwater",
           severity: "info",
           elementIds: [el.id, f.levelId],
+          dependencyIds: f.throughValveAboveRim,
           at: atPart(ctx, el, f.levelName),
           message: clip(`${f.levelName} is above the manhole cover at ${conn.label}, so its ${loads(f.throughValveAboveRim.length)} should not drain through a backwater valve (IPC 715.1)`),
           fix: { tool: "bim_edit_load_point", hint: "serve them from the building drain past the valve instead (served_by)" },

@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import { Plus, Server } from 'lucide-react'
 import { elementsOfKind, type ModelState } from '@permitzip/bim-kernel'
-import { SERVICE_SYSTEMS, planServiceLayout, type ServiceSystem } from '@permitzip/bim-pack-electrical'
+import { SERVICE_SYSTEMS, planServiceLayout, serviceSystemsFor, supplyStandardOf, type ServiceSystem } from '@permitzip/bim-pack-electrical'
 import { Button } from '../../ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '../../ui/empty'
 import { Field, FieldDescription, FieldLabel } from '../../ui/field'
@@ -13,7 +13,7 @@ import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
 import type { SubmitCommand } from '../views-sheets/types'
 
 const PICKED = 'data-[state=off]:border-transparent data-[state=off]:bg-transparent data-[state=on]:bg-primary data-[state=on]:text-primary-foreground'
-const SYSTEM_WORDS: Record<ServiceSystem, string> = { '208Y/120': '208Y/120 V, 3-phase', '480Y/277': '480Y/277 V, 3-phase', '120/240': '120/240 V, 1-phase' }
+const SYSTEM_WORDS: Record<ServiceSystem, string> = { '208Y/120': '208Y/120 V, 3-phase', '480Y/277': '480Y/277 V, 3-phase', '120/240': '120/240 V, 1-phase', '400Y/230': '400Y/230 V, 3-phase' }
 
 function isServiceSystem(v: string): v is ServiceSystem {
   return (SERVICE_SYSTEMS as readonly string[]).includes(v)
@@ -21,6 +21,7 @@ function isServiceSystem(v: string): v is ServiceSystem {
 
 /** The system the items ask for: any 480/277 V item → 480Y/277, any 3-phase or 208 V → 208Y/120, all 120/240 V single-phase → 120/240. */
 export function systemForItems(model: Pick<ModelState, 'elements'>, partIds: readonly string[]): ServiceSystem {
+  if (supplyStandardOf(model.elements) === 'iec_400_230') return '400Y/230'
   let three = false
   let split = false
   for (const id of partIds) {
@@ -102,7 +103,7 @@ export function AddPlannedPanel({
         <Field>
           <FieldLabel id="bm-add-mdp-system-label">System</FieldLabel>
           <ToggleGroup type="single" variant="outline" size="sm" aria-labelledby="bm-add-mdp-system-label" value={system} onValueChange={(v) => isServiceSystem(v) && setSystem(v)} data-testid="add-planned-panel-system">
-            {SERVICE_SYSTEMS.map((s) => (
+            {serviceSystemsFor(supplyStandardOf(model.elements)).map((s) => (
               <ToggleGroupItem key={s} value={s} className={PICKED} aria-label={SYSTEM_WORDS[s]}>
                 {s}
               </ToggleGroupItem>

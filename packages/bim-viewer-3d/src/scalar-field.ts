@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as THREE from "three";
 import { kernelToScene, MM } from "./coords";
+import { RoundScalarCells, type RoundScalarCell } from "./round-scalar-cells";
 
 /** Cell centres in model mm. X advances first, then Y and Z. Band zero is
  * transparent. Bands 1 to 7 select colors[0] to colors[6]. Marker strength
@@ -18,6 +19,8 @@ export interface ScalarFieldFrame {
   readonly dzMm: number;
   readonly bands: Uint8Array;
   readonly colors: readonly string[];
+  /** Optional independently sampled cylinders. Same palette and transparent zero. */
+  readonly roundCells?: readonly RoundScalarCell[];
   readonly markers: readonly (({ readonly cell: number } | { readonly pointMm: readonly [number, number, number] }) &
     { readonly color: string; readonly strength: number; readonly outer?: boolean })[];
 }
@@ -142,13 +145,13 @@ function markerLayer() {
   });
   const points = new THREE.Points(geometry, material);
   points.frustumCulled = false;
-  points.renderOrder = 1;
+  points.renderOrder = 2;
   points.onBeforeRender = renderer => { diameter.value = 22 * renderer.getPixelRatio(); };
   return { points, position, paint, outer };
 }
 
-/** Independent analysis pass in the live camera. One volume and one marker
- * batch. No pick records, authored geometry, or reads from the building. */
+/** Independent analysis pass in the live camera. One volume, optional round
+ * cells and one marker batch. No pick records, authored geometry, or reads from the building. */
 export class ScalarField {
   readonly scene = new THREE.Scene();
   private readonly palette = [.009, .025, .065, .15, .32, .7, 1.3].map(a => new THREE.Vector4(0, 0, 0, a));
@@ -156,6 +159,7 @@ export class ScalarField {
   private readonly texture: THREE.Data3DTexture;
   private readonly box: THREE.Mesh<THREE.BoxGeometry, THREE.ShaderMaterial>;
   private readonly markers = markerLayer();
+  private readonly round = new RoundScalarCells(this.scene);
 
   constructor(frame: ScalarFieldFrame) {
     const { nx, ny, nz } = frame;
@@ -186,6 +190,7 @@ export class ScalarField {
         markers.length > this.markers.position.count || markers.some(m => !(m.strength >= 0 && m.strength <= 1) ||
           ("cell" in m ? !Number.isInteger(m.cell) || m.cell < 0 || m.cell >= bands.length
             : m.pointMm.length !== 3 || !m.pointMm.every(Number.isFinite)))) throw Error("Invalid scalar field frame.");
+    this.round.update(frame.roundCells ?? [], colors);
     this.pitch.set(dxMm * MM, dyMm * MM, dzMm * MM);
     this.box.scale.set(nx, ny, nz).multiply(this.pitch);
     this.box.position.set(...kernelToScene(x0Mm + (nx - 1) * dxMm / 2, y0Mm + (ny - 1) * dyMm / 2, z0Mm + (nz - 1) * dzMm / 2));
@@ -218,10 +223,11 @@ export class ScalarField {
     const bounds = new THREE.Box3().setFromObject(this.box);
     const { position, points } = this.markers;
     for (let i = 0; i < points.geometry.drawRange.count; i++) bounds.expandByPoint(new THREE.Vector3().fromBufferAttribute(position, i));
-    return bounds;
+    return bounds.union(this.round.bounds);
   }
 
   dispose() {
+    this.round.dispose();
     this.texture.dispose();
     for (const mesh of [this.box, this.markers.points]) {
       mesh.geometry.dispose();

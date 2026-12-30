@@ -1,4 +1,5 @@
 import { elementsOfKind, type BimElement, type ElementId, type ModelState, type PartInstance, combineNode, catalogElementId, linkAdapterId, serviceLinkName, type ConductorSet, type ServiceLink, rotatesPhases, rotationCounts, typicalMultiplier, loadIndexOf, partsHostedOnParts } from "@permitzip/bim-kernel";
+import { supplyStandardRecordId } from "../catalog/supply-standard";
 import { branchRefusal, electricalAdapter } from "./adapter";
 import { electricalLinkDesign, linkConstruction } from "../catalog/feeder-types";
 import { acrossFeeder, demandLoads, EMPTY_INVENTORY, inventoryMonoid, memberInventory, scaleInventory, type Inventory } from "./inventory";
@@ -236,6 +237,9 @@ export class ElectricalLoadEngine {
         [nodeId, part],
         [part.typeId, elements[part.typeId]],
       ];
+      // Changing the supply alone can invalidate the panel or change which loads it serves.
+      const standardId = supplyStandardRecordId();
+      if (standardId) deps.push([standardId, elements[standardId]]);
       const children: Array<readonly [string, NodeLoads]> = [];
       const links: LinkLoad[] = [];
       for (const linkId of part.feeds ?? []) {

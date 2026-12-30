@@ -101,6 +101,7 @@ const ADDED_ENVELOPE = [
   "envelope-missing-space-height",
   "envelope-missing-thermal-data",
   "envelope-opening-geometry",
+  "envelope-opening-past-top",
   "envelope-missing-thermal-zone",
 ];
 
@@ -184,8 +185,12 @@ const LOST_ANCHOR: Row = [
   "annotation-lost-anchor", "warning", "documents", 1, undefined,
   "A dimension that stopped following its element, a tag in a section or elevation that shows none of it, a note, tag or dimension on a 3D view whose element was deleted or is not drawn there, or a note standing outside its view's crop",
 ];
+const NOTE_ABOUT_MISSING: Row = [
+  "note-about-missing-element", "warning", "documents", 1, undefined,
+  "A text note that names an element that was deleted",
+];
 const PARALLEL_SUPPLY: Row = [
-  "parallel-supply-flow", "warning", "systems", 1, undefined,
+  "parallel-supply-flow", "warning", "systems", 2, undefined,
   "Stored pipe flow counts from one source on a shared supply header",
 ];
 const WATER_DROP: Row = [
@@ -194,7 +199,7 @@ const WATER_DROP: Row = [
 ];
 const WITH_LOST_ANCHOR = BATCH_5C.flatMap((row) => {
   if (row[0] === "stale-print-before-issue") return [WATER_DROP, row];
-  if (row[0] === "edited-operator-view") return [row, LOST_ANCHOR];
+  if (row[0] === "edited-operator-view") return [row, LOST_ANCHOR, NOTE_ABOUT_MISSING];
   if (row[0] === "system-without-terminals") return [row, PARALLEL_SUPPLY];
   return [row];
 });
@@ -234,14 +239,18 @@ describe("c6x-lint-order", () => {
       // Circular sections at square ends and parallel barrels use the actual outside radius.
       // Round and oval sections near the clearance are read as a range between what holds them and their sampled corners.
       // A slab part read by its body, a solid part through one no clash. A member part starts none.
-      if (row[0] === "clash-hard") return [row[0], row[1], row[2], 14, row[4], row[5]];
+      // A pipe through a seated cast-in sleeve uses its bore for the shared phases.
+      if (row[0] === "clash-hard") return [row[0], row[1], row[2], 15, row[4], row[5]];
       if (row[0] === "clash-self") return [row[0], row[1], row[2], 3, row[4], row[5]];
-      if (row[0] === "clash-soft") return [row[0], row[1], row[2], 14, row[4], row[5]];
+      if (row[0] === "clash-soft") return [row[0], row[1], row[2], 15, row[4], row[5]];
       if (row[0] === "clearance-intrusion") return [row[0], row[1], row[2], 4, row[4], "Something inside a part's clearance or an opening's fixed keep-out zone"];
       if (row[0] === "outside-building") return [row[0], row[1], row[2], 12, ["wall", "room", "space"], row[5]];
       if (row[0] === "no-host") return [row[0], row[1], row[2], 4, ["ceiling", "organization"], "A device made for a ceiling, or an air terminal, that is above the ceiling or has no ceiling, slab or roof at its height"];
       if (row[0] === "floating-equipment") return [row[0], row[1], row[2], 9, ["space"], row[5]];
       if (row[0] === "buried-equipment") return [row[0], row[1], row[2], 4, row[4], row[5]];
+      // Source edits recheck remote sewers. Only the two missing-protection checks changed which loads qualify.
+      if (row[0] === "sewer-floor-needs-pump" || row[0] === "sewer-floor-needs-backwater") return [row[0], row[1], row[2], 2, ["load_point"], row[5]];
+      if (row[0] === "sewer-floor-through-backwater") return [row[0], row[1], row[2], row[3], ["load_point"], row[5]];
       if (row[0] === "zero-flow-terminal" || row[0] === "view-shows-nothing" || row[0] === "viewport-off-sheet") return [row[0], row[1], row[2], 2, row[4], row[5]];
       if (row[0] === "dedicated-space-intrusion") return [row[0], row[1], row[2], row[3], row[4], "A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E))"];
       if (row[0] === "unit-sanity") return [row[0], row[1], row[2], 2, row[4], row[5]];

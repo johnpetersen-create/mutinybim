@@ -64,7 +64,7 @@ export * from "./design-option-sheet";
 export * from "./design-value";
 export * from "./design-value-sheet";
 export * from "./velocity-slice";
-export { encodeTracerRuns, tracerBand, tracerVolumeBands, tracerVolumeInputKeys, VOLUME_THRESHOLDS, type TracerVolumeInput } from "./tracer-volume";
+export { tracerFramePeaks, tracerPassageCells, tracerPassagesKeys, type TracerPassagesInput, encodeTracerRuns, tracerBand, tracerVolumeBands, tracerVolumeInputKeys, VOLUME_THRESHOLDS, type TracerVolumeInput } from "./tracer-volume";
 export * from "./velocity-playback";
 export * from "./measured-energy";
 export * from "./measured-energy-sheet";

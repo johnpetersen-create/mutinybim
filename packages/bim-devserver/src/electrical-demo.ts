@@ -38,7 +38,7 @@ export function createElectricalDemoModel(modelId = "electrical-plan-demo"): Mod
   };
 
   const mdp = must("builtin:switchboard-800-480@3");
-  const xfmr = must("builtin:transformer-75kva@1");
+  const xfmr = must("builtin:transformer-75kva@2");
   const lp = must("builtin:panelboard-225@1");
   const hp = must("builtin:panelboard-225-480@3");
   const duplex = must("builtin:duplex-receptacle@1");
@@ -180,7 +180,7 @@ export function createElectricalDemoModel(modelId = "electrical-plan-demo"): Mod
       linkId: "fdr-t1",
       sourceId: "pnl-mdp",
       positions: [7, 9, 11],
-      members: [{ elementId: "xfmr-t1" }],
+      members: [{ elementId: "xfmr-t1", connector: "primary" }],
       description: "75 kVA Step-Down Transformer T-1",
       electrical: { ratingA: 125, conductors: { sets: 1, phaseSize: "1", groundSize: "6", material: "cu" }, lengthFt: 15 },
     },

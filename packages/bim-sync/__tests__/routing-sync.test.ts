@@ -159,7 +159,10 @@ describe("routing over live sync", () => {
       points: [{ x: 0, y: 10 * FT }, { x: 10 * FT, y: 10 * FT, elevationMm: 104 * FT }, { x: 20 * FT, y: 10 * FT }],
     });
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.message).toMatch(/^That height is past what the model allows/);
+    if (!result.ok) {
+      expect(result.error).toMatchObject({ code: "invalid_value", elementIds: ["lvl-1"] });
+      expect(result.error.message).toContain(`104'-0" above Level 1, the highest level. A run can go up to 98'-5 1/8" above it.`);
+    }
     expect(a.client.pendingCount()).toBe(0);
     await settle();
     expect((await store.head()).revision).toBe(before);
@@ -260,6 +263,8 @@ describe("grade-sensitive drag across reconnect", () => {
       await f.connect(false, true, canWrite);
       expect(f.reads).toEqual([commandDigest(shorten)]);
       expect(f.client.saveState()).toMatchObject({ pending: 1, unconfirmed: true });
+      // A withheld grip can still be saved later, so undo has to wait for it.
+      expect(f.client.unfoundSaves()).toEqual(canWrite ? [] : [key]);
       expect(f.saved).toEqual([]);
       f.disconnect();
       await f.connect(true, true);

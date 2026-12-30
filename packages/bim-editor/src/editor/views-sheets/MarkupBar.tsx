@@ -12,18 +12,20 @@ interface Props {
   readonly onChange: (next: MarkupBrushState) => void
   readonly onDone: () => void
   readonly openCount: number
-  /** Total markups on the sheet (open + yellow-lined). Defaults to `openCount`. */
+  /** Total markups on the sheet or view (open + yellow-lined). Defaults to `openCount`. */
   readonly totalCount?: number
   readonly canEdit?: boolean
+  /** Surface label used in the Clear all tooltip ("sheet" or "view"). */
+  readonly targetLabel?: string
   readonly onClearAll?: () => void
 }
 
 /**
- * Compact floating bar for sheet review markups:
+ * Compact floating bar for sheet and model-view review markups:
  * Felt-tip Marker or Highlighter, ink colour, thickness, optional Smart Shapes,
  * Eraser, Clear all, and Done.
  */
-export function MarkupBar({ brush, onChange, onDone, openCount, totalCount, canEdit = true, onClearAll }: Props) {
+export function MarkupBar({ brush, onChange, onDone, openCount, totalCount, canEdit = true, targetLabel = 'sheet', onClearAll }: Props) {
   const widths = MARKUP_WIDTH_PRESETS[brush.tool]
   const clearableCount = totalCount ?? openCount
 
@@ -190,7 +192,7 @@ export function MarkupBar({ brush, onChange, onDone, openCount, totalCount, canE
               Clear all
             </Button>
           </TooltipTrigger>
-          <TooltipContent>Clear all review markups on this sheet (Ctrl+Z to undo)</TooltipContent>
+          <TooltipContent>Clear all review markups on this {targetLabel} (Ctrl+Z to undo)</TooltipContent>
         </Tooltip>
       )}
 

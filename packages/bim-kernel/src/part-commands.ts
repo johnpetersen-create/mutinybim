@@ -17,7 +17,7 @@ import { networkOf } from "./network";
 import { TranslateWorkingCopy } from "./solver";
 import { checkHostedMotion, movedOpeningOffset } from "./joins/hosted-openings";
 import { carryJoinedEndsOfMove } from "./joins/carry";
-import { hasOpeningCut, openingHolesOverlap, openingHoleSpan } from "./hosting/rows";
+import { hasOpeningCut, openingHolesOverlap, openingHoleSpan, openingsCombine } from "./hosting/rows";
 import { translatedFlatLine, translatedPlacement } from "./placement/line-face";
 import { partsStandingOnSlabs, refuseStrandedBodies, translatedSlab } from "./placement/slab-move";
 import { draftElements, elementValues, elementsOfKind } from "./store";
@@ -602,7 +602,7 @@ function refuseOverlappingHoles(model: ModelState, working: Readonly<Record<stri
     const hole = openingHoleSpan(el, working);
     for (const otherId of hostedIds(working, el.hostId)) {
       const other = working[otherId];
-      if (otherId === id || other?.kind !== "opening" || (!hasOpeningCut(el, working) && !hasOpeningCut(other, working))) continue;
+      if (otherId === id || other?.kind !== "opening" || openingsCombine(el, other) || (!hasOpeningCut(el, working) && !hasOpeningCut(other, working))) continue;
       const o = openingHoleSpan(other, working);
       if (openingHolesOverlap(hole, o) && phasesCoexist(organizationOf(model), el, other)) {
         refuse("invalid_value", `The hole around ${name(el)} would overlap the one around ${name(other)} in this wall; move them less far, or one at a time`, [el.id, other.id]);

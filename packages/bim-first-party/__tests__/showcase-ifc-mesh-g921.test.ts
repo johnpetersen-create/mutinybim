@@ -59,6 +59,20 @@ it("draws the objects in plan and section from their files, and nothing of them 
   expect(views.map(lines)).toEqual(drawn);
 });
 
+it("prints the unidentified objects dark on both plans, and the roof plate dark on the architectural one only", () => {
+  const dark = (viewId: string) => {
+    const primitives = buildViewScene(model, viewId, [], { traceSources: true }).scene.primitives.filter((p) => p.kind === "line");
+    return IFC_MESH_PART_IDS.map((id) => {
+      const own = primitives.filter((p) => Reflect.get(Reflect.get(p, "source") ?? {}, "elementId") === id);
+      expect([viewId, id, own.length > 0]).toEqual([viewId, id, true]);
+      return own.every((p) => !p.tone || p.tone === "ink");
+    });
+  };
+  expect(dark("view-g921-ifc-mesh-plan")).toEqual([true, true, true, true]);
+  expect(dark("view-g921-ifc-mesh-section")).toEqual([true, true, true, true]);
+  expect(dark("view-g921-ifc-mesh-plumbing")).toEqual([true, true, true, false]);
+});
+
 it("puts G-921 in the sheet list with the table of the meshes on it", () => {
   expect(model.elements[IFC_MESH_SHOWCASE_SHEET]).toMatchObject({ kind: "sheet", number: "G-921" });
   expect(Object.values(model.elements).filter((e) => e.kind === "sheet" && Reflect.get(e, "number") === "G-921")).toHaveLength(1);

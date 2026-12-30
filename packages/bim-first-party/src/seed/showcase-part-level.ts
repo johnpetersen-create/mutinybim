@@ -111,6 +111,8 @@ export function showcasePartLevelMove(): readonly Command[] {
   return [
     { type: "set_part_level", ids: [id("ef-1")], levelId: "L2", host: { kind: "slab", elementId: id("cap-l2") } },
     { type: "set_part_level", ids: [id("hp-1"), id("ef-2")], levelId: "L2" },
+    // The top piece of EF-2's riser is measured from the roof it passes, without moving (`routes.changeLevel`).
+    { type: "set_run_level", ids: [id("ex-riser-s2")], levelId: "L2" },
     { type: "delete_elements", ids: [id("cap-roof")], policy: "refuse" },
   ];
 }
@@ -173,6 +175,7 @@ export function showcasePartLevelSheet(model: ModelState): readonly Command[] {
         { runs: [{ text: "Compare the two wings against the level lines below. In each wing, read from left to right: exhaust fan EF-1 on a cap slab, heat pump HP-1 above air handler AH-1, and exhaust fan EF-2 above its duct riser." }] },
         { runs: [{ text: "Wing B's roof now sits at Level 2. EF-1 stands on the new cap slab. HP-1 keeps its stand height and refrigerant line to AH-1 on Level 1. Only the top section of the EF-2 riser shortens. Both ends stay connected." }] },
         { runs: [{ text: "BIMScript example: change-level. Use equipment.changeLevel to keep each unit at its original height above the new roof. Choose keep = elevation to change the level reference without moving the unit." }] },
+        { runs: [{ text: "The top piece of B's riser is on Level 2 as well: routes.changeLevel changed the level its height is measured from and left the duct where it was. Example: run-level." }] },
       ],
     },
   ];

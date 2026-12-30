@@ -12,10 +12,11 @@
     "registry": "https://npm.pkg.github.com"
   },
   "type": "module",
-  "description": "MutinyBIM IFC witnesses: opt-in, synthetic proofs that IFC data survives import and export, read back by an independent IfcOpenShell checker. fidelity/ captures sources, import branches, receipts and re-exports from a MutinyBIM checkout; interchange/ is a standalone Python reviewer for the IFC4 architecture example. Adds no MCP tool and no product dependency.",
+  "description": "MutinyBIM IFC witnesses: opt-in, synthetic proofs that IFC data survives import and export, read back by an independent IfcOpenShell checker. fidelity/ captures sources, import branches, receipts and re-exports from a MutinyBIM checkout; interchange/ is a standalone Python reviewer for the IFC4 architecture example; export-crosscheck/ reads the whole Showcase export back and compares it with the export's own report. Adds no MCP tool and no product dependency.",
   "files": [
     "fidelity",
     "interchange",
+    "export-crosscheck",
     "README.md",
     "LICENSE"
   ],

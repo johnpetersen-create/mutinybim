@@ -115,8 +115,12 @@ export const MODIFY_OPS = [
 ] as const
 export type ModifyOpName = (typeof MODIFY_OPS)[number]
 
-/** Something waiting for clicks besides a drawing tool: a modify operation, or a leader for a note. */
-export type DraftPending = { readonly kind: 'modify'; readonly op: ModifyOpName } | { readonly kind: 'leader'; readonly noteId: string; readonly elbow: boolean } | null
+/** Something waiting for clicks besides a drawing tool: a modify operation, a leader for a note, or elements a note is about. */
+export type DraftPending =
+  | { readonly kind: 'modify'; readonly op: ModifyOpName }
+  | { readonly kind: 'leader'; readonly noteId: string; readonly elbow: boolean }
+  | { readonly kind: 'note_about'; readonly noteId: string }
+  | null
 
 /**
  * Operations you start with nothing selected and then click the elements

@@ -1,5 +1,5 @@
 import { lengthText, unitSystemOf, type BimElement } from "@permitzip/bim-kernel";
-import { castInHost, pastHost } from "../../cast-in";
+import { castInHost, pastHost, seatOf } from "../../cast-in";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
 
@@ -27,7 +27,18 @@ function check(ctx: RuleContext, el: BimElement): void {
     emit(centre, [el.id, hostId], `${name} is cast into ${hostName}, which has no solid to hold it`, "name the element it is cast into (equipment.castIn)");
     return;
   }
-  const past = pastHost(body.pieces(), host.pieces(), ctx.config.tolerance_in * MM_PER_IN);
+  const tolerance = ctx.config.tolerance_in * MM_PER_IN;
+  // A sleeve has to come out at both faces, so for one it is the other way round.
+  const seat = seatOf(body.pieces(), host.pieces(), tolerance);
+  if (seat) {
+    if (!("fault" in seat)) return;
+    const [message, hint] = seat.fault === "out" ? [`Sleeve ${name} is cast into ${hostName}, but none of it stands in its solid`, "move it into its host. In an opening cut for it nothing is cast round it: take castIn off"]
+      : seat.fault === "partly" ? [`Sleeve ${name} is cast into ${hostName}, but part of it is past the edge of it`, "move it so its host goes all the way round it"]
+      : [`Sleeve ${name} stops ${lengthText(seat.mm, unitSystemOf(ctx.model), { round: "up" })} short of the face of ${hostName}, the element it is cast into`, "lengthen or move the sleeve so it comes out at both faces"];
+    emit(seat.at, [el.id, hostId], message, hint);
+    return;
+  }
+  const past = pastHost(body.pieces(), host.pieces(), tolerance);
   if (!past) return;
   const units = unitSystemOf(ctx.model);
   emit(past.at, [el.id, hostId],
@@ -35,14 +46,14 @@ function check(ctx: RuleContext, el: BimElement): void {
     past.whollyOut ? "move it into its host, or name the element it is cast into (equipment.castIn)" : "shorten or move it to stay in its host, or model the concrete it runs into");
 }
 
-/** A part cast into another element (a reinforcing cage in its pier) has to stand in it. The clash rules leave that one pair to this. */
+/** A part cast into another element (a reinforcing cage in its pier) has to stand in it, and a sleeve has to go right through it. The clash rules leave that one pair to this. */
 export const castInHostRule: RuleDef = {
   id: "cast-in-host",
-  version: 1,
+  version: 2,
   pack: "coordination",
   hardClash: true,
   severity: "error",
-  title: "A part cast into another element (reinforcing in its pier) stands out of it by more than the tolerance",
+  title: "A part cast into another element stands out of it by more than the tolerance (reinforcing in its pier), or a sleeve cast in doesn't go right through",
   scope: "element",
   kinds: ["part"],
   dependencyIds: (_, el) => {

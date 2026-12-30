@@ -9,6 +9,7 @@ import {
   frameForViewport,
   linkedDetailStaleness,
   normalizeLevelName,
+  noteLabel,
   planHasModelLinework,
   scheduleEmptyRow,
   sheetPaper,
@@ -419,6 +420,51 @@ export const documentRules: readonly RuleDef[] = [
           at: noAt(),
           message: clip(`${problem.message} The sheet that shows ${el.name} can't be printed or issued until this is repaired.`),
           fix: { tool: "bim_run_script", hint: "point the leader at something that exists, detach it on purpose with drafting.detachReferences, or delete the note" },
+        });
+      }
+    },
+  },
+  {
+    id: "note-about-missing-element",
+    version: 1,
+    pack: "documents",
+    severity: "warning",
+    title: "A text note that names an element that was deleted",
+    scope: "document",
+    kinds: ["view", "sheet"],
+    run: (ctx, el: BimElement) => {
+      if ((el.kind !== "view" && el.kind !== "sheet") || el.deleted) return;
+      const items = (documentIndex(ctx.model).itemsByOwner.get(el.id) ?? []).filter((it) => !it.deleted);
+      if (items.length === 0) return;
+      const ownerLabel = el.kind === "sheet" ? `sheet ${el.number}` : el.name;
+      for (const item of items) {
+        if (item.shape !== "text" || !item.aboutElementIds || item.aboutElementIds.length === 0) continue;
+        const missing: string[] = [];
+        for (const targetId of item.aboutElementIds) {
+          const target = ctx.model.elements[targetId];
+          if (!target && ctx.mayBeUnread?.(targetId)) continue;
+          if (!target || ("deleted" in target && target.deleted === true)) {
+            missing.push(targetId);
+          }
+        }
+        if (missing.length === 0) continue;
+        const label = item.note ? noteLabel(item.note.paragraphs, 50) : (item.text ?? "").slice(0, 50);
+        const noteDesc = label ? `Text note "${label}" (${item.id})` : `Text note ${item.id}`;
+        const names = missing
+          .map((id) => {
+            const target = ctx.model.elements[id];
+            const named = target ? elementName(ctx.model.elements, target) : "";
+            return named && named !== id ? `${named} (${id})` : id;
+          })
+          .join(", ");
+        ctx.emit({
+          rule: "note-about-missing-element",
+          severity: "warning",
+          elementIds: [item.id, el.id],
+          dependencyIds: missing,
+          at: noAt(),
+          message: clip(`${noteDesc} on ${ownerLabel} is about ${missing.length === 1 ? "an element that was deleted" : `${missing.length} elements that were deleted`}: ${names}. Check whether the note's text still matches the drawing.`),
+          fix: { tool: "bim_run_script", hint: "update the note's text and about list with drafting.editNote, or delete the note" },
         });
       }
     },

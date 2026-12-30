@@ -63,7 +63,7 @@ it('commits 150mm and 204mm typed on a detail line exactly, ahead of the fit sho
     </TooltipProvider>,
   )
   const paper = container.querySelector<HTMLElement>('[data-testid=drawing-paper]')!
-  const svg = paper.querySelector<SVGSVGElement>(':scope > svg')!
+  const svg = paper.querySelector<SVGSVGElement>(':scope > svg[data-testid="drawing-input-layer"]')!
   svg.setPointerCapture = () => {}
   svg.releasePointerCapture = () => {}
   svg.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1366, bottom: 920, width: 1366, height: 920, x: 0, y: 0, toJSON: () => ({}) })
@@ -112,7 +112,7 @@ it('leaves Enter and letters to a focused picker while a length is typed', async
     </TooltipProvider>,
   )
   const paper = container.querySelector<HTMLElement>('[data-testid=drawing-paper]')!
-  const svg = paper.querySelector<SVGSVGElement>(':scope > svg')!
+  const svg = paper.querySelector<SVGSVGElement>(':scope > svg[data-testid="drawing-input-layer"]')!
   svg.setPointerCapture = () => {}
   svg.releasePointerCapture = () => {}
   svg.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1366, bottom: 920, width: 1366, height: 920, x: 0, y: 0, toJSON: () => ({}) })

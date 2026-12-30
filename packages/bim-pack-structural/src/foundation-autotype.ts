@@ -1,6 +1,6 @@
 import { elementsOfKind, type BimElement, type Command, type ElementCompletion, type ElementCompletionContext, type ElementCompletionRow, type ParamValue } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
-import { footingThicknessMm, pileLengthMm, statedFootingThicknessMm } from "./bodies";
+import { pileLengthMm, statedFootingThicknessMm } from "./bodies";
 import { FND_BARS, FND_HEIGHT_KEY, FND_KEYS, FND_SHAPE_KEY, FND_THICKNESS_KEY, FOUNDATION_TYPE_CLASS, foundationFamilyOf, foundationMarkBase, foundationMarkNamespace, foundationMarkOf, isFoundationType, isUntouchedModelFoundationType, nextFoundationMark, suggestFoundationFamily, type FoundationFamily } from "./foundation-types";
 import { footingPlanSize } from "./footing-outline";
 
@@ -44,9 +44,7 @@ export function foundationShapeOf(els: Elements, el: BimElement): FoundationShap
     ? pileLengthMm(els, el)
     : family === "pedestal" || family === "pier"
       ? num(elementTypeValue(els, el, FND_HEIGHT_KEY))
-      : el.classId === "struct.footing_pad"
-        ? footingThicknessMm(els, el)
-        : statedFootingThicknessMm(els, el);
+      : statedFootingThicknessMm(els, el);
   return { family, widthMm, depthMm, stateMm, isPile };
 }
 

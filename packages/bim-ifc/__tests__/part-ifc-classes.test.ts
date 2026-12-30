@@ -64,6 +64,7 @@ const EXPECTED: Readonly<Record<string, readonly [string, string]>> = {
   "builtin:plumbing-booster-pump@1": ["IfcPump", "USERDEFINED"],
   "builtin:plumbing-sump-pump@1": ["IfcPump", "SUMPPUMP"],
   "builtin:plumbing-sewage-ejector@1": ["IfcPump", "SUBMERSIBLEPUMP"],
+  "builtin:plumbing-condensate-pump@1": ["IfcPump", "SUMPPUMP"],
   "builtin:plumbing-grease-interceptor@1": ["IfcInterceptor", "GREASE"],
   "builtin:plumbing-roof-drain@1": ["IfcWasteTerminal", "ROOFDRAIN"],
   "builtin:plumbing-overflow-roof-drain@1": ["IfcWasteTerminal", "ROOFDRAIN"],
@@ -202,11 +203,13 @@ describe("a part is written as what it is (#258 item 6)", () => {
     expect(got).toEqual(EXPECTED);
   });
 
-  it("reads hanger roles independently of display names and leaves unrelated accessories alone", () => {
+  it("reads accessory roles independently of display names and leaves unrelated accessories alone", () => {
     expect(partHomes("IfcDiscreteAccessory", "USERDEFINED", "pipe_hanger")).toEqual(["IfcValve"]);
     expect(partHomes("IfcDiscreteAccessory", "USERDEFINED", "Firm brace")).toEqual([]);
     expect(partHomes("IfcDiscreteAccessory", "BRACKET", "pipe_hanger")).toEqual([]);
     expect(partEntity("IfcValve", {}, "Pipe hanger, clevis")?.entity).toBe("IfcValve");
+    expect(partEntity("IfcValve", {}, "Condensate pump")?.entity).toBe("IfcValve");
+    expect(partEntity("IfcValve", { accessory_role: "condensate_pump" }, "Bomba de condensado")).toEqual({ entity: "IfcPump", predefinedType: "SUMPPUMP" });
   });
 
   it("names a user-defined kind by the part's family, and its type object agrees", () => {
@@ -310,8 +313,8 @@ describe("our own export brings every part back as the class it had", () => {
     return { before, after, entities };
   }
 
-  it("round trips renamed hangers and roof parts by role, even with translated labels", () => {
-    const roles = new Set(["pipe_hanger", "roof_scupper", "downspout_nozzle"]);
+  it("round trips renamed hangers, roof parts and condensate pumps by role, even with translated labels", () => {
+    const roles = new Set(["pipe_hanger", "roof_scupper", "downspout_nozzle", "condensate_pump"]);
     const renamed = activePackSet().items(PART_TYPE_POINT).flatMap(({ entry }, i) => {
       const role = entry.definition.typeValues.accessory_role;
       if (typeof role !== "string" || !roles.delete(role)) return [];
@@ -326,8 +329,8 @@ describe("our own export brings every part back as the class it had", () => {
     });
     expect(roles.size).toBe(0);
     const { before, after, entities } = roundTrip(syntheticModel(renamed));
-    expect(Object.keys(before)).toHaveLength(3);
-    expect(entities).toEqual(new Set(["IfcDiscreteAccessory", "IfcWasteTerminal"]));
+    expect(Object.keys(before)).toHaveLength(4);
+    expect(entities).toEqual(new Set(["IfcDiscreteAccessory", "IfcWasteTerminal", "IfcPump"]));
     expect(after).toEqual(before);
   });
 

@@ -227,7 +227,7 @@ function ConnectionTypesTab({ model, canEdit, editBlocked, submit, selectedDevic
 // ------------------------------------------------------------------ feeder types
 
 const EMPTY_FT = {
-  mark: '', ratingA: '', poles: '3', sets: '1', phaseSize: '', neutralSize: '', groundSize: '', material: 'cu' as 'cu' | 'al',
+  mark: '', ratingA: '', poles: '3', sets: '1', phaseSize: '', neutralSize: '', noNeutral: false, groundSize: '', material: 'cu' as 'cu' | 'al',
   insulation: 'THHN', conduitType: 'emt', conduitSize: '', description: '',
   conduitBelowGrade: null as FeederTypeEntry['conduitBelowGrade'], basis: undefined as FeederTypeEntry['basis'],
 }
@@ -235,7 +235,7 @@ const EMPTY_FT = {
 function formFromFeeder(e: FeederTypeEntry): typeof EMPTY_FT {
   return {
     mark: e.mark, ratingA: String(e.ratingA), poles: String(e.poles), ...e.conductors, sets: String(e.conductors.sets),
-    neutralSize: e.conductors.neutralSize ?? '', groundSize: e.conductors.groundSize ?? '', insulation: e.insulation,
+    neutralSize: e.conductors.neutralSize ?? '', noNeutral: e.conductors.neutralCount === 0, groundSize: e.conductors.groundSize ?? '', insulation: e.insulation,
     conduitType: e.conduit?.type ?? 'emt', conduitSize: e.conduit?.tradeSize ?? '', description: e.description,
     conduitBelowGrade: e.conduitBelowGrade, basis: e.basis,
   }
@@ -293,7 +293,7 @@ function FeederTypesTab({ model, canEdit, editBlocked, submit, engine, edition, 
     mark: existing?.mark ?? form.mark,
     ratingA: numOrNull(form.ratingA) ?? 0,
     poles: Number(form.poles),
-    conductors: { sets: numOrNull(form.sets) ?? 1, phaseSize: form.phaseSize, ...(form.neutralSize.trim() ? { neutralSize: form.neutralSize } : {}), ...(form.groundSize.trim() ? { groundSize: form.groundSize } : {}), material: form.material },
+    conductors: { sets: numOrNull(form.sets) ?? 1, phaseSize: form.phaseSize, ...(form.noNeutral ? { neutralCount: 0 } : form.neutralSize.trim() ? { neutralSize: form.neutralSize } : {}), ...(form.groundSize.trim() ? { groundSize: form.groundSize } : {}), material: form.material },
     insulation: form.insulation,
     conduit: form.conduitSize.trim() ? { type: form.conduitType, tradeSize: form.conduitSize } : null,
     conduitBelowGrade: form.conduitBelowGrade,
@@ -308,9 +308,9 @@ function FeederTypesTab({ model, canEdit, editBlocked, submit, engine, edition, 
     if (refused) return setSizing(refused)
     if (!edition || !info || !report) return
     const per = vaPerAmp(info.supply)
-    const s = proposeFeederType(edition, PERMITZIP_DESIGN_CRITERIA, { system: info.supply, continuousA: report.demand.continuousVa / per, noncontinuousA: Math.max(0, report.demand.demandVa - report.demand.continuousVa) / per, ...(numOrNull(lengthFt) ? { lengthFt: numOrNull(lengthFt) as number } : {}) })
+    const s = proposeFeederType(edition, PERMITZIP_DESIGN_CRITERIA, { system: info.supply, report, continuousA: report.demand.continuousVa / per, noncontinuousA: Math.max(0, report.demand.demandVa - report.demand.continuousVa) / per, ...(numOrNull(lengthFt) ? { lengthFt: numOrNull(lengthFt) as number } : {}) })
     if (!s.entry) return setSizing(s.refusal)
-    setSizing(`For ${info.name}: ${feederTypeText(s.entry)}. ${s.entry.description}.`)
+    setSizing(`For ${info.name}: ${feederTypeText(s.entry)}. ${s.entry.description}.${s.phaseNote ? ` ${s.phaseNote}` : ''}`)
     setForm(formFromFeeder(s.entry))
     setEditing(null)
   }
@@ -388,10 +388,18 @@ function FeederTypesTab({ model, canEdit, editBlocked, submit, engine, edition, 
       <FieldGroup className="grid grid-cols-4 gap-2">
         <TextField id="ft-mark" label="Mark" value={form.mark} placeholder="F225" onChange={(v) => set({ mark: v })} />
         <TextField id="ft-rating" label="Breaker (A)" value={form.ratingA} onChange={(v) => set({ ratingA: v })} />
-        <Choice id="ft-poles" label="Poles" value={form.poles} options={[{ value: '1', label: '1' }, { value: '2', label: '2' }, { value: '3', label: '3' }]} onChange={(v) => set({ poles: v })} />
+        <Choice id="ft-poles" label="Poles" value={form.poles} options={[{ value: '1', label: '1' }, { value: '2', label: '2' }, { value: '3', label: '3' }]} onChange={(v) => set({ poles: v, noNeutral: v !== '1' && form.noNeutral })} />
         <TextField id="ft-sets" label="Parallel sets" value={form.sets} onChange={(v) => set({ sets: v })} />
         <TextField id="ft-phase" label="Phase size" value={form.phaseSize} placeholder="4/0" onChange={(v) => set({ phaseSize: v })} />
-        <TextField id="ft-neutral" label="Neutral size" value={form.neutralSize} placeholder="none" onChange={(v) => set({ neutralSize: v })} />
+        <div className="flex flex-col gap-1">
+          <TextField id="ft-neutral" label="Neutral size" value={form.neutralSize} placeholder={form.noNeutral ? 'None' : 'Unknown'} onChange={(v) => set({ neutralSize: v, noNeutral: false })} />
+          {(form.poles === '2' || form.poles === '3') && (
+            <Field orientation="horizontal">
+              <Checkbox id="ft-no-neutral" checked={form.noNeutral} disabled={!!form.neutralSize.trim()} onCheckedChange={(v) => set({ noNeutral: v === true })} />
+              <FieldLabel htmlFor="ft-no-neutral" className="text-xs">No neutral</FieldLabel>
+            </Field>
+          )}
+        </div>
         <TextField id="ft-ground" label="Ground size" value={form.groundSize} placeholder="4" onChange={(v) => set({ groundSize: v })} />
         <Choice id="ft-material" label="Material" value={form.material} options={[{ value: 'cu', label: 'Copper' }, { value: 'al', label: 'Aluminum' }]} onChange={(v) => set({ material: v })} />
         <TextField id="ft-insulation" label="Insulation" value={form.insulation} onChange={(v) => set({ insulation: v })} />

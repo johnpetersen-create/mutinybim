@@ -592,12 +592,12 @@ describe("a door and a recess in each other's way", () => {
     const m = room();
     m.ok({ type: "set_element_thickness", elementIds: ["w-1"], thicknessMm: 90 });
     m.ok(door(1200));
-    expect(answer(m.head, { type: "set_element_thickness", elementIds: ["w-1"], thicknessMm: 200 }).slice(1)).toEqual(["Recess r in Wall w-1 is cut again", "Recess r in Wall w-1 now overlaps door D"]);
+    expect(answer(m.head, { type: "set_element_thickness", elementIds: ["w-1"], thicknessMm: 200 }).slice(1)).toEqual(["Recess r in Wall w-1 now overlaps door D", "Recess r in Wall w-1 is cut again"]);
     const glazed = room();
     const as = (value: string | null) => ({ type: "set_element_values", elementIds: ["w-1"], values: { "architecture.wall_function": value } });
     glazed.ok(as("CURTAIN"));
     glazed.ok(door(1200));
-    expect(answer(glazed.head, as(null)).slice(1)).toEqual(["Recess r in Wall w-1 is cut again", "Recess r in Wall w-1 now overlaps door D"]);
+    expect(answer(glazed.head, as(null)).slice(1)).toEqual(["Recess r in Wall w-1 now overlaps door D", "Recess r in Wall w-1 is cut again"]);
   });
 
   it("lands a merge that brings a door and a recess together, and says so in the check", () => {
@@ -815,7 +815,7 @@ describe("two recesses in one face", () => {
     // Too deep for the wall until it is made thicker.
     const thin = room([recess(), second({ fromMm: 1700, depthMm: 250 })]);
     expect(found(thin)).toEqual([]);
-    expect(answer(thin.head, { type: "set_element_thickness", elementIds: ["w-1"], thicknessMm: 300 }).slice(1)).toEqual(["Recess s in Wall w-1 is cut again", SAYS]);
+    expect(answer(thin.head, { type: "set_element_thickness", elementIds: ["w-1"], thicknessMm: 300 }).slice(1)).toEqual([SAYS, "Recess s in Wall w-1 is cut again"]);
     // A neighbour that turns the wall leaves both as far from its start as they were.
     const pulled = room([recess(), second()]);
     const pull = { type: "move_line_end", elementId: "w-2", end: "start", to: { x: 6000, y: 4500 } };

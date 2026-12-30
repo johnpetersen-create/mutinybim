@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { aabbOfPoints, aabbOverlap, distance, growAabb, planarHull, type Convex, type P3 } from "./convex";
 
-interface Plane {
+export interface Plane {
   readonly n: P3;
   readonly at: number;
 }
 
-const dot = (a: P3, b: P3) => a.x * b.x + a.y * b.y + a.z * b.z;
+export const dot = (a: P3, b: P3) => a.x * b.x + a.y * b.y + a.z * b.z;
 
 /** Below this a piece cut off is only rounding, mm. */
 const EPS_MM = 1e-6;
@@ -25,7 +25,7 @@ function planesOf(piece: Convex, growMm: number): Plane[] {
 }
 
 /** The corners of a convex piece on each side of a plane. Null: nothing there. */
-function splitAt(points: readonly P3[], { n, at }: Plane): { readonly out: readonly P3[] | null; readonly kept: readonly P3[] | null } {
+export function splitAt(points: readonly P3[], { n, at }: Plane): { readonly out: readonly P3[] | null; readonly kept: readonly P3[] | null } {
   const past = points.map((p) => dot(n, p) - at);
   if (past.every((d) => d <= EPS_MM)) return { out: null, kept: points };
   if (past.every((d) => d >= -EPS_MM)) return { out: points, kept: null };
@@ -110,4 +110,33 @@ export function pastHost(part: readonly Convex[], host: readonly Convex[], toler
     }
   }
   return worst && { ...worst, whollyOut: !inside };
+}
+
+/** A stretch of a line inside a host, from and to, mm along it. */
+type Stretch = readonly [from: number, to: number];
+
+/** Where the endless line through `a` and `b` is inside a host's solid, in order, touching pieces joined. */
+export function stretchesIn(a: P3, b: P3, host: readonly Convex[]): Stretch[] {
+  const length = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+  if (length <= EPS_MM) return [];
+  const u = { x: (b.x - a.x) / length, y: (b.y - a.y) / length, z: (b.z - a.z) / length };
+  const found: Stretch[] = [];
+  for (const piece of host) {
+    let from = -Infinity, to = Infinity;
+    for (const { n, at } of planesOf(piece, 0)) {
+      const rate = dot(n, u), room = at - dot(n, a);
+      if (Math.abs(rate) < 1e-9) {
+        if (room < 0) to = -Infinity;
+      } else if (rate > 0) to = Math.min(to, room / rate);
+      else from = Math.max(from, room / rate);
+    }
+    if (to - from > EPS_MM) found.push([from, to]);
+  }
+  const joined: Stretch[] = [];
+  for (const next of found.sort((p, q) => p[0] - q[0])) {
+    const last = joined.at(-1);
+    if (last && next[0] <= last[1] + EPS_MM) joined[joined.length - 1] = [last[0], Math.max(last[1], next[1])];
+    else joined.push(next);
+  }
+  return joined;
 }

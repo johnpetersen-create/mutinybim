@@ -371,6 +371,40 @@ function drainagePart(spec: DrainageSpec, version: string): LibraryEntry {
   return { id: `builtin:plumbing-${spec.slug}@1`, definition };
 }
 
+/**
+ * A generic condensate pump: the lift for a unit whose drain can't fall to a
+ * receptor. It stands for no product. Its size and pipe connections are
+ * placeholders, and the lift and flow it needs are blank until someone types
+ * them. The discharge is pumped, so a route from it may rise; the inlet takes
+ * gravity drainage and keeps its slope rules.
+ */
+function condensatePump(version: string): LibraryEntry {
+  const definition: PartTypeDefinition = {
+    familyName: "Condensate pump",
+    typeName: "Generic, size and rating not selected",
+    category: "pipe_accessory",
+    description: "Generic, not a product. Its size and connections are placeholders. Type the lift and flow the job needs, then pick a pump rated for both. No rating is stated or checked here.",
+    typeParams: [len("width", "Width"), len("depth", "Depth"), len("height", "Height"), len("inlet_size", "Inlet connection"), len("discharge_size", "Discharge connection"), txt("accessory_role", "Accessory role"), txt("material_id", "Material")],
+    typeValues: { width: 12 * IN, depth: 6 * IN, height: 6 * IN, inlet_size: 0.75 * IN, discharge_size: 0.5 * IN, accessory_role: "condensate_pump", material_id: "plumbing_gas.pvc_white" },
+    instanceParams: [
+      txt("room", "Room"),
+      txt("serves", "Serves"),
+      len("pump_lift_needed", "Lift needed (pump to highest point)"),
+      num("pump_flow_needed_gpm", "Condensate flow needed", "gpm"),
+      txt("pump_duty_source", "Where the lift and flow come from"),
+    ],
+    connectors: [
+      { id: "in", label: "Gravity inlet", domain: "pipe", systemKind: "condensate", flowDirection: "in", position: [neg("width"), 0, { param: "height", scale: 0.75 }], direction: [-1, 0, 0], shape: "round", diameter: p("inlet_size"), endType: pipeEndTypeFor("condensate") },
+      { id: "out", label: "Pumped discharge", domain: "pipe", systemKind: "condensate", flowDirection: "out", position: [{ param: "width", scale: 0.25 }, 0, p("height")], direction: [0, 0, 1], shape: "round", diameter: p("discharge_size"), endType: pipeEndTypeFor("condensate") },
+    ],
+    geometry: [{ kind: "box", center: [0, 0, half("height")], size: [p("width"), p("depth"), p("height")] }],
+    symbol: [{ kind: "rect", center: [0, 0], size: [p("width"), p("depth")] }, { kind: "circle", center: [{ param: "width", scale: 0.25 }, 0], radius: { param: "depth", scale: 0.3 } }],
+    tagFields: ["mark"],
+    source: { kind: "builtin", libraryVersion: version },
+  };
+  return { id: "builtin:plumbing-condensate-pump@1", definition };
+}
+
 function legacyPlumbingStarterTypes(version: string): readonly LibraryEntry[] {
   const src: PartTypeDefinition["source"] = { kind: "builtin", libraryVersion: version };
   const wc: LibraryEntry = {
@@ -426,5 +460,5 @@ function legacyPlumbingStarterTypes(version: string): readonly LibraryEntry[] {
 }
 
 export function plumbingStarterTypes(version: string): LibraryEntry[] {
-  return [...FIXTURES.map((spec) => fixture(spec, version)), ...DRAINAGE.map((spec) => drainagePart(spec, version)), ...legacyPlumbingStarterTypes(version)];
+  return [...FIXTURES.map((spec) => fixture(spec, version)), ...DRAINAGE.map((spec) => drainagePart(spec, version)), condensatePump(version), ...legacyPlumbingStarterTypes(version)];
 }

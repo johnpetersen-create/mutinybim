@@ -38,6 +38,12 @@ describe("kit recipes point at things that exist", () => {
     expect(searchCommands("no_such_thing_at_all")).toEqual([]);
   });
 
+  it("finds the fabric pattern and real-world repeat from a search for carpet", () => {
+    const recipe = searchReference("carpet").slice(0, 3).find((hit) => hit.kind === "recipe" && hit.uses.includes("rendering.defineMaterial"));
+    const steps = recipe?.kind === "recipe" ? recipe.steps : [];
+    expect(steps.some((step) => step.includes('pattern: "fabric"') && step.includes("tile: units.mm("))).toBe(true);
+  });
+
   it("searchReference('sheet note') surfaces drafting.note near the top", () => {
     const top = searchReference("sheet note").slice(0, 3).map((h) => h.name);
     expect(top).toContain("drafting.note");

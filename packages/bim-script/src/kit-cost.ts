@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { readRunInsulation, type RunInsulationSpec, type RunInsulationTakeoff } from "./kit-run-insulation";
 import {
   auditPricingIntegrity,
   bidPackageProblems,
@@ -370,6 +371,8 @@ export interface VersionDeltaSpec {
   readonly from?: string;
   readonly to?: string;
 }
+
+export type { RunInsulationLine, RunInsulationSpec, RunInsulationTakeoff } from "./kit-run-insulation";
 
 /** The quantity change between two saved versions (`cost.versionDelta`). */
 export interface VersionDelta {
@@ -767,6 +770,14 @@ export const cost = {
         throw new ScriptRunError(`${helper}: ${error instanceof Error ? error.message : String(error)}`);
       }
     });
+  },
+  /**
+   * The insulation the model's duct and pipe runs carry: length and the area of both faces, by system, kind, thickness
+   * and size, with your waste if you give one. Bare runs are listed, and insulated fittings are counted but not
+   * measured. Reads only, no prices. Needs the complete model.
+   */
+  runInsulation(ctx: ScriptContext, spec: RunInsulationSpec = {}): RunInsulationTakeoff {
+    return readRunInsulation(ctx, spec);
   },
   /**
    * Straight runs of casework: pieces end to end on one line with the same depth, height and base, their ids in

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { guard, type ExecuteResult, executeSteps, builtinPartType, executePartCommand, type PartCommand, partTypeDefinitionSchema, type PartConnector, type PartTypeDefinition, elementsOfKind, lengthText, unitSystemOf, type ModelState, type Room, executeServiceLinkCommand, type ServiceLinkCommand } from "@permitzip/bim-kernel";
 import { distributionOf, hotConductors, voltageSystemLabel, type VoltageSystem } from "./systems";
+import { supplyStandardOf, type SupplyStandard } from "../catalog/supply-standard";
 
 /**
  * A starter service layout from a service size: the utility meter, an
@@ -16,14 +17,20 @@ import { distributionOf, hotConductors, voltageSystemLabel, type VoltageSystem }
  * "Service layout").
  */
 
-export const SERVICE_SYSTEMS = ["208Y/120", "480Y/277", "120/240"] as const;
+export const SERVICE_SYSTEMS = ["208Y/120", "480Y/277", "120/240", "400Y/230"] as const;
 export type ServiceSystem = (typeof SERVICE_SYSTEMS)[number];
 
 const SYSTEM_OF: Record<ServiceSystem, VoltageSystem> = {
   "208Y/120": { lineToLine: 208, lineToNeutral: 120, phases: 3, wires: 4 },
   "480Y/277": { lineToLine: 480, lineToNeutral: 277, phases: 3, wires: 4 },
   "120/240": { lineToLine: 240, lineToNeutral: 120, phases: 1, wires: 3 },
+  "400Y/230": { lineToLine: 400, lineToNeutral: 230, phases: 3, wires: 4 },
 };
+
+/** Service systems offered for the project's supply standard. */
+export function serviceSystemsFor(standard: SupplyStandard): readonly [ServiceSystem, ...ServiceSystem[]] {
+  return standard === "iec_400_230" ? ["400Y/230"] : ["208Y/120", "480Y/277", "120/240"];
+}
 
 export function serviceSystemOf(key: ServiceSystem): VoltageSystem {
   return SYSTEM_OF[key];
@@ -181,7 +188,7 @@ const BASE: Record<Kind, { three: string; one: string }> = {
   disconnect: { three: "builtin:disconnect-fused-100-480@1", one: "builtin:disconnect-fused-100-480@1" },
   switchboard: { three: "builtin:switchboard-800-480@3", one: "builtin:panelboard-125-208-1ph@3" },
   panelboard: { three: "builtin:panelboard-225-mcb@3", one: "builtin:panelboard-125-208-1ph@3" },
-  transformer: { three: "builtin:transformer-75kva@1", one: "builtin:transformer-75kva@1" },
+  transformer: { three: "builtin:transformer-75kva@2", one: "builtin:transformer-75kva@2" },
 };
 
 const KIND_WORD: Record<Kind, string> = { meter: "meter and CT cabinet", disconnect: "fused main disconnect", switchboard: "switchboard", panelboard: "panelboard", transformer: "transformer" };
@@ -303,7 +310,7 @@ export function findServiceRoom(model: Pick<ModelState, "elements">, key: string
   return rooms.find((r) => r.id === key) ?? rooms.find((r) => r.number.trim().toLowerCase() === k || r.name.trim().toLowerCase() === k || roomLabel(r).toLowerCase() === k) ?? null;
 }
 
-function pieces(req: Request): Piece[] | string {
+function pieces(req: Request, defaultSecondary: ServiceSystem): Piece[] | string {
   const service = SYSTEM_OF[req.system];
   const out: Piece[] = [];
   let feeding: string | null = null;
@@ -333,7 +340,7 @@ function pieces(req: Request): Piece[] | string {
   for (const [i, row] of req.equipment.entries()) {
     if (row.kind === "transformer") {
       if (row.kva === undefined) return `${row.name}: give the transformer's kVA.`;
-      const secondary = SYSTEM_OF[row.system ?? "208Y/120"];
+      const secondary = SYSTEM_OF[row.system ?? defaultSecondary];
       if (secondary.phases !== 3) return `${row.name}: transformers here are 3-phase; give a 3-phase secondary.`;
       out.push({ key: `row-${i}`, name: row.name, kind: "transformer", system: secondary, primary: null, busA: null, mains: null, circuits: null, kva: row.kva, fedFrom: row.fedFrom, breakerA: row.breakerA ?? null });
     } else {
@@ -356,12 +363,30 @@ export function planServiceLayout(model: Pick<ModelState, "elements"> & Partial<
   const parsed = serviceLayoutRequestSchema.safeParse(input);
   if (!parsed.success) return { ok: false, reason: parsed.error.issues.map((i) => `${i.path.join(".") || "request"}: ${i.message}`).join("; ") };
   const req = parsed.data;
+  const standard = supplyStandardOf(model.elements);
+  const allowedSystems = serviceSystemsFor(standard);
+  if (!allowedSystems.includes(req.system)) {
+    return {
+      ok: false,
+      reason: req.system === "400Y/230"
+        ? "This model uses North American supply voltages. Switch the project's electrical supply standard to 400/230 V first."
+        : `This model uses 400/230 V supply voltages (${req.system} is a North American system). Choose 400Y/230 or switch the supply standard.`,
+    };
+  }
+  for (const row of req.equipment) {
+    if (row.system && !allowedSystems.includes(row.system)) {
+      return {
+        ok: false,
+        reason: `${row.name}: ${row.system} doesn't match this model's supply standard (${standard === "iec_400_230" ? "400/230 V" : "North American"}).`,
+      };
+    }
+  }
   const level = model.elements[req.levelId];
   if (level?.kind !== "level") return { ok: false, reason: "Choose the level the service equipment goes on." };
   const roomEl = req.roomId !== undefined && req.origin === undefined ? model.elements[req.roomId] : undefined;
   if (req.roomId !== undefined && req.origin === undefined && (roomEl?.kind !== "room" || roomEl.outline.length < 3)) return { ok: false, reason: `There is no room ${req.roomId} with an outline in this model; pick another room or a point in the plan.` };
   const room = roomEl?.kind === "room" && !req.planOnly ? roomEl : null;
-  const list = pieces(req);
+  const list = pieces(req, allowedSystems[0]);
   if (typeof list === "string") return { ok: false, reason: list };
 
   const existing = new Set<string>();

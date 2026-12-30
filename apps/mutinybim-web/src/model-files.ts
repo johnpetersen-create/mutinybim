@@ -26,7 +26,7 @@ export const SQLITE_MODEL_FILES_SCHEMA = `
 `;
 
 /** The kinds written today. The column is an open string, so later kinds (single sheets and views) need no schema change. */
-export type ModelFileKind = "printed_set" | "issued_set" | "export_3d" | "export_ifc" | "export_render" | "export_pdf" | "export_landxml" | "export_radiance";
+export type ModelFileKind = "printed_set" | "issued_set" | "issued_sheet" | "export_3d" | "export_ifc" | "export_render" | "export_pdf" | "export_landxml" | "export_radiance";
 
 export function modelExportKind(target: string): ModelFileKind {
   // A script's presentation renders (rendering.renderStill / renderFlythrough): a PNG still or a ZIP of PNG frames.
@@ -155,6 +155,7 @@ export function sqliteModelFiles(db: DatabaseSync, write: <T>(f: () => T) => T):
 const KIND_LABELS: Readonly<Record<string, string>> = {
   printed_set: "Printed set",
   issued_set: "Issued set",
+  issued_sheet: "Issued sheet",
   export_3d: "3D export",
   export_ifc: "IFC export",
   export_render: "Render",
@@ -172,6 +173,7 @@ export function fileKindLabel(kind: string): string {
 export function fileKindHint(file: Pick<ModelFile, "kind" | "revision">): string {
   const at = file.revision === null ? "" : ` at Rev ${file.revision}`;
   if (file.kind === "issued_set") return `Issued set: drawn from a capture of the model${at} and kept as issued. Later edits never change it.`;
+  if (file.kind === "issued_sheet") return `Issued sheet: drawn from a capture of the model${at} and kept as issued. Later edits never change it.`;
   if (file.kind === "printed_set") return `Printed set: a check print of the saved model${at}, for review. It has not been issued.`;
   if (file.kind === "export_3d") return `3D export: GLB, OBJ, or STL mesh exported from the model${at} for SketchUp, Blender, Rhino, or CAD.`;
   if (file.kind === "export_pdf") return `Review print of a single sheet${at}. It has not been issued.`;
@@ -284,6 +286,7 @@ export interface ModelFileGroup {
 
 const GROUPS: readonly { readonly kind: string; readonly title: string; readonly about: string }[] = [
   { kind: "issued_set", title: "Issued sets", about: "The record of what went out. Each is drawn from a capture of the model and never changes." },
+  { kind: "issued_sheet", title: "Issued sheets", about: "Individual sheets issued from a capture of the model and kept as issued." },
   { kind: "printed_set", title: "Printed sets", about: "Check prints of the saved model, for review. They are not issued." },
   { kind: "export_3d", title: "3D exports", about: "High-detail GLB, OBJ, and STL exports ready for SketchUp, Blender, Rhino, and CAD." },
   { kind: "export_pdf", title: "Sheet PDFs", about: "Single sheets printed for review." },

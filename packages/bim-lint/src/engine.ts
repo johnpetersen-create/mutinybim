@@ -38,6 +38,8 @@ export class LintDeadline extends Error {
 export interface LintRunOptions {
   /** The model itself is incomplete, independently of the requested check scope. */
   readonly partial?: boolean;
+  /** A limited check can confirm deletion of a target it read or edited. */
+  readonly readOrEdited?: (id: string) => boolean;
   readonly config: LintConfig;
   /** What the host knows of linked models it didn't give `build`: it couldn't read them whole, or the caller left them out. */
   readonly linkedGap?: LinkedGap;
@@ -761,6 +763,17 @@ export class LintEngine {
       return [...targets].sort();
     }
     let index: ReturnType<typeof documentIndex> | null = null;
+    // A deleted target may have no record left, and a text note does not
+    // move or change when its target disappears. Recheck its owners by id.
+    for (const id of scope.changed) {
+      const target = model.elements[id];
+      if (target && !("deleted" in target && target.deleted)) continue;
+      index ??= documentIndex(model);
+      for (const noteId of index.noteIdsByElement.get(id) ?? []) {
+        const note = model.elements[noteId];
+        if (note?.kind === "drawing_item") targets.add(note.ownerId);
+      }
+    }
     for (const id of scope.documents) {
       const el = model.elements[id];
       if (!el) continue;
@@ -849,6 +862,7 @@ export class LintEngine {
       model,
       config: opts.config,
       readIssue: opts.readIssue,
+      mayBeUnread: opts.partial ? (id) => !opts.readOrEdited?.(id) : undefined,
       linked: this.linkedFor(opts.config),
       ...this.linkedReadFor(opts),
       previous: opts.previous ?? null,

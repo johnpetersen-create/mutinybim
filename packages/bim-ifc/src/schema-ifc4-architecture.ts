@@ -19,7 +19,9 @@ const reject = (reason: string, next?: string): never => { throw new Ifc4Archite
 const IFC4_ARITY: Readonly<Record<string, number>> = {
   // Placed air equipment and its type (#2333).
   IFCAIRTERMINAL: 9, IFCAIRTERMINALTYPE: 10, IFCUNITARYEQUIPMENT: 9, IFCUNITARYEQUIPMENTTYPE: 10,
-  IFCAXIS2PLACEMENT2D: 2, IFCAXIS2PLACEMENT3D: 3, IFCBUILDING: 12, IFCBUILDINGSTOREY: 10,
+  IFCARBITRARYCLOSEDPROFILEDEF: 3, IFCAXIS2PLACEMENT2D: 2, IFCAXIS2PLACEMENT3D: 3, IFCBUILDING: 12, IFCBUILDINGSTOREY: 10,
+  // An open data tray and an enclosed busway envelope with their bends (#2333).
+  IFCCABLECARRIERFITTING: 9, IFCCABLECARRIERSEGMENT: 9, IFCCABLEFITTING: 9, IFCCABLESEGMENT: 9,
   // A window's panes and frame carry their look.
   IFCCOLOURRGB: 4, IFCSTYLEDITEM: 3, IFCSURFACESTYLE: 3, IFCSURFACESTYLESHADING: 2,
   IFCCARTESIANPOINT: 1, IFCCARTESIANPOINTLIST3D: 1, IFCCIRCLEPROFILEDEF: 4, IFCDIRECTION: 1,
@@ -28,7 +30,7 @@ const IFC4_ARITY: Readonly<Record<string, number>> = {
   IFCDISTRIBUTIONPORT: 10, IFCDISTRIBUTIONSYSTEM: 7, IFCDOOR: 13, IFCDUCTFITTING: 9, IFCDUCTSEGMENT: 9, IFCEXTRUDEDAREASOLID: 4,
   IFCGEOGRAPHICELEMENT: 9,
   IFCGEOMETRICREPRESENTATIONCONTEXT: 6, IFCGEOMETRICREPRESENTATIONSUBCONTEXT: 10, IFCGROUP: 5,
-  IFCLOCALPLACEMENT: 2, IFCMAPCONVERSION: 8, IFCMATERIAL: 3, IFCOPENINGELEMENT: 9, IFCPIPEFITTING: 9, IFCPIPESEGMENT: 9, IFCPRODUCTDEFINITIONSHAPE: 3,
+  IFCLOCALPLACEMENT: 2, IFCMAPCONVERSION: 8, IFCMATERIAL: 3, IFCOPENINGELEMENT: 9, IFCPIPEFITTING: 9, IFCPIPESEGMENT: 9, IFCPOLYLINE: 1, IFCPRODUCTDEFINITIONSHAPE: 3,
   IFCPROJECT: 9, IFCPROJECTEDCRS: 7, IFCPROPERTYSET: 5, IFCPROPERTYSINGLEVALUE: 4, IFCRECTANGLEPROFILEDEF: 5,
   IFCRELAGGREGATES: 6, IFCRELASSIGNSTOGROUP: 7, IFCRELASSOCIATESMATERIAL: 6, IFCRELCONNECTSPORTS: 7, IFCRELCONTAINEDINSPATIALSTRUCTURE: 6,
   IFCRELDEFINESBYPROPERTIES: 6, IFCRELDEFINESBYTYPE: 6, IFCRELFILLSELEMENT: 6, IFCRELNESTS: 6, IFCRELVOIDSELEMENT: 6,
@@ -45,10 +47,18 @@ const NON_PRODUCT = new Set(["determination", "organization", "sheet", "view", "
 const COMMON_FIELDS = ["architecture.is_external", "mark"];
 const OPENING_FIELDS = ["opening.sill_mm"];
 
-const SERVICE_TYPES = new Map([
+const SERVICE_TYPES: ReadonlyMap<string, { readonly domain: string; readonly predefinedType: string }> = new Map([
   ["supply_air", { domain: "duct", predefinedType: "AIRCONDITIONING" }],
   ["heating_water_supply", { domain: "pipe", predefinedType: "HEATING" }],
   ["civil.storm", { domain: "pipe", predefinedType: "STORMWATER" }],
+  ["electrical.data_tray", { domain: "profile", predefinedType: "DATA" }],
+  ["electrical.busway_path", { domain: "profile", predefinedType: "ELECTRICAL" }],
+]);
+// Each profile path, as the electrical pack registers it: its straight and bend entities, its port kind and its bend family.
+// The tray is an open section with a wall thickness. The busway is a closed coordination envelope, not a product.
+const PROFILE_PATHS: ReadonlyMap<string, { readonly open: boolean; readonly segment: string; readonly segmentType: string; readonly bend: string; readonly bendType: string; readonly port: string; readonly family: string }> = new Map([
+  ["electrical.data_tray", { open: true, segment: "IFCCABLECARRIERSEGMENT", segmentType: "CABLETRAYSEGMENT", bend: "IFCCABLECARRIERFITTING", bendType: "BEND", port: "CABLECARRIER", family: "profile.data_tray.bend" }],
+  ["electrical.busway_path", { open: false, segment: "IFCCABLESEGMENT", segmentType: "BUSBARSEGMENT", bend: "IFCCABLEFITTING", bendType: "USERDEFINED", port: "CABLE", family: "profile.busway.bend" }],
 ]);
 // Placed equipment: a plain box body, joined only to supply air ducts in this profile.
 const EQUIPMENT_CLASSES: ReadonlyMap<string, { readonly entity: string; readonly predefined: ReadonlySet<string> }> = new Map([
@@ -56,7 +66,7 @@ const EQUIPMENT_CLASSES: ReadonlyMap<string, { readonly entity: string; readonly
   ["mechanical_equipment", { entity: "IFCUNITARYEQUIPMENT", predefined: new Set(["AIRHANDLER", "AIRCONDITIONINGUNIT", "DEHUMIDIFIER", "SPLITSYSTEM", "ROOFTOPUNIT", "USERDEFINED", "NOTDEFINED"]) }],
 ]);
 const PORT_FLOW = new Set(["SOURCE", "SINK", "SOURCEANDSINK", "NOTDEFINED"]);
-const PORT_TYPES = new Set(["DUCT", "PIPE"]);
+const PORT_TYPES = new Set(["DUCT", "PIPE", ...[...PROFILE_PATHS.values()].map(({ port }) => port)]);
 const PORT_SYSTEMS = new Set([...SERVICE_TYPES.values()].map(({ predefinedType }) => predefinedType));
 const finiteNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const positiveNumber = (v: unknown): v is number => finiteNumber(v) && v > 0;
@@ -150,11 +160,18 @@ const bodyType = new Map([
   ["IFCWALL", "SweptSolid"], ["IFCDOOR", "SweptSolid"], ["IFCWINDOW", "SweptSolid"], ["IFCOPENINGELEMENT", "SweptSolid"],
   ["IFCDUCTSEGMENT", "SweptSolid"], ["IFCPIPESEGMENT", "SweptSolid"], ["IFCAIRTERMINAL", "SweptSolid"], ["IFCUNITARYEQUIPMENT", "SweptSolid"],
   ["IFCDUCTFITTING", "Tessellation"], ["IFCPIPEFITTING", "Tessellation"], ["IFCGEOGRAPHICELEMENT", "Tessellation"],
+  ["IFCCABLECARRIERSEGMENT", "SweptSolid"], ["IFCCABLESEGMENT", "SweptSolid"], ["IFCCABLECARRIERFITTING", "Tessellation"], ["IFCCABLEFITTING", "Tessellation"],
 ]);
-const validSize = (size: RunSize, domain: string): boolean => {
+const validSize = (size: RunSize, domain: string, systemKind: string): boolean => {
   const positive = (v: number) => Number.isFinite(v) && v > 0;
+  if (domain === "profile") {
+    // An open tray keeps a wall thinner than its height and half its width. An enclosed envelope has no wall.
+    const open = PROFILE_PATHS.get(systemKind)?.open;
+    if (size.shape !== "rect" || !positive(size.width) || !positive(size.height) || open === undefined) return false;
+    return open ? size.openWallMm !== undefined && positive(size.openWallMm) && size.openWallMm < size.height && 2 * size.openWallMm < size.width : size.openWallMm === undefined;
+  }
   return domain === "duct"
-    ? size.shape === "rect" ? positive(size.width) && positive(size.height) : size.shape === "round" && positive(size.diameter)
+    ? size.shape === "rect" ? size.openWallMm === undefined && positive(size.width) && positive(size.height) : size.shape === "round" && positive(size.diameter)
     : size.shape === "pipe" && positive(size.nominalMm);
 };
 
@@ -225,14 +242,20 @@ export function assertIfc4ArchitectureSource(model: ModelState, projectName: str
         reject(`${el.id} needs an in-scope service and storey, without insulation.`);
       }
       if (Object.keys(el.values ?? {}).length) reject(`${el.id} has custom service values outside this profile.`);
+      const profile = PROFILE_PATHS.get(system?.kind === "mep_system" ? system.systemKind : "");
+      const sized = (size: RunSize) => system?.kind === "mep_system" && validSize(size, el.domain, system.systemKind);
       if (el.kind === "run_segment") {
-        if (el.flex || el.branches.length || el.flow !== 0 || !validSize(el.size, el.domain)
+        if (profile && el.start.z !== el.end.z) reject(`${el.id} needs a level profile path. Tray and busway rises are outside this IFC4 profile.`);
+        if (el.flex || el.branches.length || el.flow !== 0 || !sized(el.size)
           || !Number.isFinite(dist3(el.start, el.end)) || dist3(el.start, el.end) <= 0) {
           reject(`${el.id} is not a straight solid supported 2-port segment without branches, loads or custom values.`);
         }
       } else if (el.fittingType !== "elbow" || el.host || el.coefficientOverride || el.ports.length !== 2 ||
-        new Set(el.ports.map((p) => p.id)).size !== 2 || !el.ports.every((p) => p.link && validSize(p.size, el.domain))) {
+        new Set(el.ports.map((p) => p.id)).size !== 2 || !el.ports.every((p) => p.link && sized(p.size))) {
         reject(`${el.id} is not a supported two-port elbow joined at both ends.`);
+      } else if (profile && (el.family !== profile.family || el.angleDeg !== 90)) {
+        // Only the registered 90° plan bend has a body the writer knows how to draw for this path.
+        reject(`${el.id} is not the registered 90° ${profile.open ? "tray" : "busway"} bend.`);
       }
       for (const [port, other] of linksOf(el)) checkJoint(model, el, port, other);
       continue;
@@ -370,6 +393,12 @@ export function assertIfc4ArchitectureGraph(model: ModelState, graph: StepGraph,
     if (type === "IFCGEOGRAPHICELEMENT") requireEnum(attrs[8], TERRAIN_TYPE, type, false);
     if (type === "IFCDUCTFITTING" || type === "IFCPIPEFITTING") requireEnum(attrs[8], BEND_TYPE, type, false);
     if (type === "IFCPIPESEGMENT") requireEnum(attrs[8], PIPE_TYPES, type);
+    for (const path of PROFILE_PATHS.values()) {
+      if (type === path.segment) requireEnum(attrs[8], new Set([path.segmentType]), type, false);
+      if (type === path.bend) requireEnum(attrs[8], new Set([path.bendType]), type, false);
+      // A user-defined bend says what it is in its object type.
+      if (type === path.bend && path.bendType === "USERDEFINED" && !readText(attrs[4])?.trim()) reject(`${type} has no object type for its user-defined bend.`);
+    }
     if (type === "IFCRELASSIGNSTOGROUP" && deref(attrs[6])?.type === "IFCDISTRIBUTIONSYSTEM") {
       const group = readRef(attrs[6]) ?? 0;
       if (grouped.has(group)) reject("A system has more than one exported membership record.");
@@ -387,6 +416,12 @@ export function assertIfc4ArchitectureGraph(model: ModelState, graph: StepGraph,
   for (const type of ["IFCOPENINGELEMENT", "IFCRELVOIDSELEMENT", "IFCRELFILLSELEMENT"]) total(type, openings);
   const routes = selected.filter((el) => el.kind === "run_segment" || el.kind === "run_fitting");
   total("IFCDUCTSEGMENT", routes.filter((el) => el.kind === "run_segment" && el.domain === "duct").length);
+  const kindOf = (el: BimElement & { readonly systemId: string }) => { const system = model.elements[el.systemId]; return system?.kind === "mep_system" ? system.systemKind : ""; };
+  for (const [kind, path] of PROFILE_PATHS) {
+    const members = routes.filter((el) => el.domain === "profile" && kindOf(el) === kind);
+    total(path.segment, members.filter((el) => el.kind === "run_segment").length);
+    total(path.bend, members.filter((el) => el.kind === "run_fitting").length);
+  }
   total("IFCPIPESEGMENT", routes.filter((el) => el.kind === "run_segment" && el.domain === "pipe").length);
   total("IFCDUCTFITTING", routes.filter((el) => el.kind === "run_fitting" && el.domain === "duct").length);
   total("IFCPIPEFITTING", routes.filter((el) => el.kind === "run_fitting" && el.domain === "pipe").length);

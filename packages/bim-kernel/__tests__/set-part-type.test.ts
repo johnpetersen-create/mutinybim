@@ -29,7 +29,7 @@ function libraryType(pred: (t: LibraryEntry) => boolean): LibraryEntry {
 
 const DISCONNECT = libraryType((t) => t.id === "builtin:disconnect-fused-60-480@1");
 const PANEL = libraryType((t) => t.id === "builtin:panelboard-225-mcb@3");
-const TRANSFORMER = libraryType((t) => t.id === "builtin:transformer-75kva@1");
+const TRANSFORMER = libraryType((t) => t.id === "builtin:transformer-75kva@2");
 const DIFFUSER = libraryType((t) => t.definition.category === "air_terminal");
 
 let counter = 0;

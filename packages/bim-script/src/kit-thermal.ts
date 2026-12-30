@@ -57,6 +57,7 @@ import {
   preflightEpJson,
   verifyEquipmentCutSheet,
   encodeTracerRuns,
+  tracerPassagesCommand, tracerPassagesKeys, type TracerPassagesInput,
   tracerVolumeCommand,
   tracerVolumeInputKeys,
   type TracerVolumeInput,
@@ -116,6 +117,7 @@ import type { MeasuredEnergyComparison } from "@permitzip/bim-pack-thermal";
 
 export type {
   VelocityPlaybackInput,
+  TracerPassagesInput,
   TracerVolumeInput,
   TracerSliceInput,
   VelocitySliceInput,
@@ -468,6 +470,7 @@ export interface VentilationChartSpec {
   readonly title?: string;
 }
 
+const TRACER_PASSAGE_OPTIONS = new Set(tracerPassagesKeys);
 const TRACER_VOLUME_OPTIONS = new Set(tracerVolumeInputKeys);
 const TRACER_SLICE_OPTIONS = new Set(tracerSliceInputKeys);
 const VELOCITY_SLICE_OPTIONS = new Set(velocitySliceInputKeys);
@@ -1121,6 +1124,19 @@ export const thermal = {
   /** Compress one binary air mask or one frame of air-cell concentration bands. */
   encodeTracerRuns(values: readonly number[]): string {
     return encodeTracerRuns(values);
+  },
+
+  /** Play sampled concentrations inside round passages with an existing tracer volume. */
+  setTracerPassages(ctx: ScriptContext, viewId: string, spec: TracerPassagesInput): void {
+    const what = "thermal.setTracerPassages";
+    assertKnownOptions(spec, TRACER_PASSAGE_OPTIONS, what);
+    ctx.edit(onCompleteWorking(ctx, what, model => {
+      try {
+        return tracerPassagesCommand(model, viewId, spec);
+      } catch (error) {
+        throw new ScriptRunError(`${what}: ${error instanceof Error ? error.message : "Check passage samples."}`);
+      }
+    }));
   },
 
   /** Attach external three-dimensional samples to the matching timed tracer plan. */

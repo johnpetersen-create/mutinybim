@@ -17,18 +17,19 @@ that package's `__tests__`, and `showcase-*` ones in `bim-first-party`.
 | --- | --- | --- | --- |
 | Editions | AISI S100-16 (2020) with S2-20, S240 and S400 of 2015 or 2020, S230-19. Each needs its own [Code of Record](STRUCTURAL-CODE-OF-RECORD.md); `cfs-wall-systems`, `cfs-edition`, `cfs-2020`, `structural-editions` | Complete for these | S100-12, S100-24, S240-26 and S400-26 are refused by name. So is S240 of one year with S400 of the other, for a seismic panel. The program never infers an edition from the IBC's. [What each one changes](review/cfs-verification/EDITIONS.md) |
 | Prescriptive limits | `structural.steelPrescriptive`; `cfs-strength` | Complete | S230-19. Spans and thicknesses are typed in with table and row. The tables are not in the code. Category F is outside; D0 to E add the high seismic limits |
-| Products | `products` on a set, `structural.steelRollFormers`; `cfs-products` | Partial | No maker's product ships, for lack of permission to redistribute one. "Verified" can carry how, when and where it is recorded |
+| Products | `products` on a set, or on a candidate in `struct.cfs_select`. What a maker prints is compared with what its sizes give (`structural.steelProductCheck`); a difference stays open on the wall, floor or roof; `cfs-products` | Partial | No maker's product ships, for lack of permission to redistribute one. "Verified" can carry how, when and where it is recorded. Agreeing with its own table doesn't verify a product. Printed figures enter no check. An effective modulus is compared only where it was worked to S100-16 |
 | Roll formers | 27 published rows with their conflicts noted; `cfs-products` | Partial | Every row is unverified, so none can answer "can make it". Closing the conflicts takes the maker or the machine |
 
 ## Members
 
 | Capability | What there is, and its tests | Status | Limits |
 | --- | --- | --- | --- |
+| Section properties | `struct.cfs_section`, `structural.steelSection`: C, track, Z, hat, angle, strip, any path of flats and bends, open or closed with one cell, and two C-sections joined; `cfs-thin-wall` | Complete | One sheet of one thickness, gross, without holes. No strength of a Z, hat or angle. Branched shapes and tubes with fins are not taken |
 | Compression, bending, shear, web crippling, punchouts, deflection | `struct.cfs_member`; `cfs-strength`, `cfs-verification` | Complete | Lipped C-sections by the Effective Width Method |
 | Bending both ways with compression | `cfs-weak-axis.ts`; `cfs-systems` | Complete | With tension it is reported as unsupported |
 | Twist | S100 H4 with bending; a second-order analysis with compression and bending both ways (`twist.combined`); `cfs-twist-combined` | Complete | S100 H4 has no rule for the second. It is a rational analysis under A1.2(c), with that clause's lower strength. Pinned, single sections, steady load |
 | Continuous spans and overhangs | `struct.cfs_spans`; `cfs-beam-solver` | Complete | Prismatic, rigid supports |
-| Built-up columns, box and back-to-back headers, girders | `struct.cfs_built_up_column`, `struct.cfs_header`, `pairTies`; `cfs-systems`, `cfs-deck-extras` | Complete | Bending is the sum of two sections. Joint action is counted in columns only, by S100 I1.2 with its fastener rules |
+| Built-up columns, box and back-to-back headers, girders | `struct.cfs_built_up_column`, `struct.cfs_header`, `pairTies`; `cfs-systems`, `cfs-built-up-pairs`, `cfs-deck-extras` | Complete | Bending is the sum of two sections. Joint action is counted in columns only, by S100 I1.2 with its fastener rules. Lips to lips, a pair is not taken as a column. Column results from before version 1.2.0 can read high ([what to check again](review/cfs-verification/README.md#what-to-check-again)) |
 | Vibration | Movement under a point load, or a frequency, against a stated limit; `cfs-deck-extras` | Partial | Bare joist, with no help from the deck. No acceptance level is built in |
 
 ## Walls

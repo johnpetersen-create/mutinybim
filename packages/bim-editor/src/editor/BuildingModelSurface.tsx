@@ -24,7 +24,7 @@ import { useModelLamps } from './lighting/use-model-lamps'
 import { useViewLight } from './lighting/use-view-light'
 import { viewAtmosphereFromControls } from './lighting/view-atmosphere-adapter'
 import { useRenderExportController } from './lighting/useRenderExportController'
-import type { ConnectionStatus, Presence, SaveState } from '@permitzip/bim-sync'
+import { CameraPosePublisher, type ConnectionStatus, type Presence, type SaveState } from '@permitzip/bim-sync'
 import { editAccess } from './edit-access'
 import type { ConnectionProblem } from './operator-messages'
 import { SHEET_FIRM_NAME, type SheetTitle } from '../contracts/building-model/sheet-title'
@@ -295,7 +295,7 @@ import type { ProvenanceBlockedEdit } from './checklist/ProvenanceOverrideDialog
 import { proposedSystemName } from './system-name'
 import { runCreateSimilar, useCreateSimilar } from './create-similar'
 import { ToolReadinessNotice } from './ToolReadinessNotice'
-import { noticeWithUndo } from './undo-notice'
+import { noticeTitle, noticeWithUndo, UNDO_REFUSED, undoOrSay } from './undo-notice'
 import { typingInField } from './input/typing-in-field'
 import { MeetButton } from './meet/MeetButton'
 import { useGuestLink } from './meet/use-guest-link'
@@ -844,6 +844,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       onBranchState: () => sessionChromeStore.notify(),
       onPresence: setPeople,
       onActivity: (message) => toast(message),
+      onEditNote: (edit, label) => noticeWithUndo(noticeTitle(label), edit, () => sessionRef.current),
+      onEditNoteOver: (key) => void toast.dismiss(key),
       onProblem: (next) => {
         setProblem(next)
         sessionChromeStore.notify()
@@ -1523,7 +1525,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   /** Undo your newest edit, whether a part, ductwork, view or sheet change (Ctrl+Z does the same). */
   const undo = useCallback(() => {
     const refused = sessionRef.current?.undo() ?? null
-    if (refused) toast.error(refused)
+    if (refused) toast.error(refused, UNDO_REFUSED)
   }, [])
 
   const openItem = useCallback(
@@ -1796,7 +1798,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     (command, label = 'change') => {
       const refusal = submit(command, label)
       if (refusal) return refusal
-      const title = `${label.charAt(0).toUpperCase()}${label.slice(1)}`
+      const title = noticeTitle(label)
       const edit = sessionRef.current?.sentEdit()
       if (edit) noticeWithUndo(title, edit, () => sessionRef.current)
       else toast(title)
@@ -2805,6 +2807,39 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     if (hint) setToolHint(hint)
   }, [tool, activeLevel, routeChoices, routeSystem, routeSizeOrReason, systems, newSystemId, pipeTypes])
 
+  // Share this collaborator's live 3D camera pose (rate-limited at 10 Hz with deadband & 15 s keepalive).
+  useEffect(() => {
+    if (!viewer || showDrawing || planOpen) return undefined
+    const publisher = new CameraPosePublisher((activity) => {
+      sessionRef.current?.publishActivity(activity)
+    })
+    const emitCurrent = () => {
+      if (viewer.walking()) return
+      const cam = viewer.camera3dState()
+      if (!cam) return
+      const dx = cam.target.x - cam.eye.x
+      const dy = cam.target.y - cam.eye.y
+      const dz = cam.target.z - cam.eye.z
+      if (Math.hypot(dx, dy, dz) <= 1e-6) return
+      publisher.update({
+        kind: 'camera',
+        position: cam.eye,
+        target: cam.target,
+        fov: cam.fovDeg,
+        up: cam.up,
+        ...(openView?.props?.level ? { level: openView.props.level } : {}),
+      })
+    }
+    emitCurrent()
+    const offMove = viewer.onCameraChange(emitCurrent)
+    return () => {
+      offMove()
+      const hadPublished = publisher.hasPublished()
+      publisher.dispose()
+      if (hadPublished) sessionRef.current?.publishActivity({ kind: 'idle' })
+    }
+  }, [viewer, showDrawing, planOpen, openView?.props?.level])
+
   // Whether the camera is still easing (a wheel zoom, an orbit), on the canvas as data-camera for people's tools and tests.
   const [cameraStill, setCameraStill] = useState(true)
   useEffect(() => {
@@ -2940,7 +2975,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     const session = sessionRef.current
     if (!session) return
     const refused = direction === 'undo' ? session.undo() : session.redo()
-    if (refused) toast.error(refused)
+    // One message, however often it is pressed.
+    if (refused) toast.error(refused, UNDO_REFUSED)
   }, [])
 
   /** Keys whose press began as a nudge: only those go on nudging while held. */
@@ -4212,16 +4248,56 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       {invite?.link && !walk.meet.room && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-destructive" disabled={invite.busy} title="Guests can still walk in this building. This puts them out." onClick={invite.end}>End guest link</Button>}
       {others.length > 0 && (
         <div className="flex -space-x-2" aria-label={`${others.length} other ${others.length === 1 ? 'person' : 'people'} here`}>
-          {others.slice(0, 5).map(([id, p]) => (
-            <Tooltip key={id}>
-              <TooltipTrigger asChild>
-                <Avatar size="sm" className="ring-2 ring-background">
-                  <AvatarFallback>{initials(p.actor.name)}</AvatarFallback>
-                </Avatar>
-              </TooltipTrigger>
-              <TooltipContent>{p.activity.kind === 'dragging_tap' ? `${p.actor.name} is moving a branch` : p.activity.kind === 'editing_note' ? `${p.actor.name} is editing a note` : `${p.actor.name} is here`}</TooltipContent>
-            </Tooltip>
-          ))}
+          {others.slice(0, 5).map(([id, p]) => {
+            const cam = p.activity.kind === 'camera' ? p.activity : null
+            const label =
+              p.activity.kind === 'dragging_tap'
+                ? `${p.actor.name} is moving a branch`
+                : p.activity.kind === 'editing_note'
+                  ? `${p.actor.name} is editing a note`
+                  : cam?.intent
+                    ? `${p.actor.name} (${cam.intent.phase}): ${cam.intent.summary}`
+                    : cam
+                      ? `${p.actor.name} is viewing 3D${cam.level ? ` (${cam.level})` : ''} · click to look here`
+                      : `${p.actor.name} is here`
+            return (
+              <Tooltip key={id}>
+                <TooltipTrigger asChild>
+                  {cam ? (
+                    <button
+                      type="button"
+                      className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      aria-label={label}
+                      data-testid={`presence-camera-${id}`}
+                      onClick={() => {
+                        if (!viewer) return
+                        if (showDrawing || planOpen) openItem({ kind: 'model', mode: '3d' })
+                        void viewer.setCamera3d(
+                          {
+                            eye: cam.position,
+                            target: cam.target,
+                            up: cam.up ?? { x: 0, y: 0, z: 1 },
+                            fovDeg: cam.fov,
+                            orthoHeightMm: viewer.camera3dState()?.orthoHeightMm ?? 10000,
+                          },
+                          true,
+                        )
+                      }}
+                    >
+                      <Avatar size="sm" className="ring-2 ring-primary">
+                        <AvatarFallback>{initials(p.actor.name)}</AvatarFallback>
+                      </Avatar>
+                    </button>
+                  ) : (
+                    <Avatar size="sm" className="ring-2 ring-background">
+                      <AvatarFallback>{initials(p.actor.name)}</AvatarFallback>
+                    </Avatar>
+                  )}
+                </TooltipTrigger>
+                <TooltipContent>{label}</TooltipContent>
+              </Tooltip>
+            )
+          })}
         </div>
       )}
       {open.kind === 'sheet' && openSheet ? (
@@ -4316,6 +4392,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     blockedReason,
     open,
     onOpen: openItem,
+    playbackForView: sharedValue<SurfaceRailProps['playbackForView']>(workflows.shared, 'playbackForView') ?? undefined,
+    onOpenPlayback: (railId, viewId) => {
+      openItem({ kind: 'model', mode: '3d' })
+      workflowServices.openViewRail?.(railId, viewId)
+    },
     onRequest: onPanelRequest,
     onRenameView: (view, name) => submitWithUndo({ type: 'rename_view', viewId: view.id, name }, `rename to ${name}`),
     spaces: spacesOpen
@@ -4330,7 +4411,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           onSeparationLine: separationLine,
           onSelectSpace: selectSpace,
           onSelectElements: (ids: readonly ElementId[]) => selectFromBreakdown(ids, ids.length === 1 ? 'that' : 'those'),
-          onUndo: undo,
+          undoOpened: (spaceId: ElementId) => {
+            const edit = sessionRef.current?.roomOpenedBy(spaceId)
+            return edit ? () => undoOrSay(edit, sessionRef.current) : undefined
+          },
           loads: spaceLoads,
           onClose: () => {
             spacesTool.stop()

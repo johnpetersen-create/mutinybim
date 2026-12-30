@@ -21,6 +21,10 @@ export default defineScript({
         segment: main.segment(1), face: "left", at: units.ft(6),
         typeId: "builtin:sidewall-register-10x6@1", mark: "DR-" + (i + 1), values: { airflow: 80 },
       });
+      // Study dimensions only. Set the lock to the selected mill profile.
+      if (size.shape === "oval") routes.setSpiralSeam(ctx, main.segment(1), {
+        pitch: units.mm(120), width: units.mm(8), rise: units.mm(2), seatClearance: units.mm(80),
+      });
       ctx.report("Register " + (i + 1), register);
     });
   },

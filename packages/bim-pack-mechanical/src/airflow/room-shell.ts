@@ -159,6 +159,8 @@ export interface RoomShellVerticalBounds {
   readonly hasRoofAbove: boolean;
   readonly roofElementId?: ElementId;
   readonly ceilingElementId?: ElementId;
+  /** Solid ceilings overlapping the room, including panels under an explicit height override. */
+  readonly solidCeilingIds?: readonly ElementId[];
   readonly isAmbiguousDefault: boolean;
 }
 
@@ -1115,7 +1117,7 @@ function checkVerticalBounds(
   levelId: ElementId | undefined,
   issues: RoomShellIssue[],
   opts?: AnalyticalBoundaryOptions,
-): void {
+): readonly ElementId[] {
   if (spaceRole === "plenum") {
     issues.push({
       code: "plenum_space_selected",
@@ -1185,6 +1187,7 @@ function checkVerticalBounds(
       elementIds: uniqueElementIds([spaceId, vb.ceilingElementId]),
     });
   }
+  return solidCeilings.map(c => c.id);
 }
 
 function checkOpenings(
@@ -1425,7 +1428,7 @@ export function compileRoomShellFromBoundaries(
   }
 
   const vb = boundaries.verticalBounds;
-  checkVerticalBounds(elements, spaceId, boundaries.spaceRole, boundaries.surfaces, vb, boundaries.levelId, issues, opts);
+  const solidCeilingIds = checkVerticalBounds(elements, spaceId, boundaries.spaceRole, boundaries.surfaces, vb, boundaries.levelId, issues, opts);
   checkOpenings(spaceId, boundaries.surfaces, issues);
 
   const shell: RoomShell = {
@@ -1444,6 +1447,7 @@ export function compileRoomShellFromBoundaries(
       hasRoofAbove: vb.hasRoofAbove,
       ...(vb.roofElementId !== undefined ? { roofElementId: vb.roofElementId } : {}),
       ...(vb.ceilingElementId !== undefined ? { ceilingElementId: vb.ceilingElementId } : {}),
+      ...(solidCeilingIds.length ? { solidCeilingIds } : {}),
       isAmbiguousDefault: vb.isAmbiguousDefault,
     },
     surfaces,

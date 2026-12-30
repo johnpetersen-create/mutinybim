@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import { CircleAlert, Crosshair, Network, Plus, Trash2 } from 'lucide-react'
 import { elementsOfKind, type ModelState, type Vec2 } from '@permitzip/bim-kernel'
-import { SERVICE_SYSTEMS, planServiceLayout, serviceLayoutRooms, type ServiceLayoutRequest, type ServiceSystem } from '@permitzip/bim-pack-electrical'
+import { SERVICE_SYSTEMS, planServiceLayout, serviceLayoutRooms, serviceSystemsFor, supplyStandardOf, type ServiceLayoutRequest, type ServiceSystem } from '@permitzip/bim-pack-electrical'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Button } from '../../ui/button'
 import { Checkbox } from '../../ui/checkbox'
@@ -15,7 +15,7 @@ import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, Tabl
 import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
 import type { SubmitCommand } from '../views-sheets/types'
 
-export const SYSTEM_LABEL: Record<ServiceSystem, string> = { '208Y/120': '120/208 V 3-phase', '480Y/277': '277/480 V 3-phase', '120/240': '120/240 V single-phase' }
+export const SYSTEM_LABEL: Record<ServiceSystem, string> = { '208Y/120': '120/208 V 3-phase', '480Y/277': '277/480 V 3-phase', '120/240': '120/240 V single-phase', '400Y/230': '400Y/230 V 3-phase' }
 const isSystem = (v: string): v is ServiceSystem => SERVICE_SYSTEMS.some((s) => s === v)
 
 interface Row {
@@ -95,14 +95,16 @@ export function ServiceLayoutDialog({
 }) {
   const levels = elementsOfKind(model.elements, 'level')
   const rooms = useMemo(() => serviceLayoutRooms(model), [model])
+  const availableSystems = useMemo(() => serviceSystemsFor(supplyStandardOf(model.elements)), [model.elements])
+  const defaultSystem: ServiceSystem = availableSystems[0] ?? '208Y/120'
   const [level, setLevel] = useState(draft?.level ?? (levelId && model.elements[levelId]?.kind === 'level' ? levelId : (levels[0]?.id ?? '')))
   const [amps, setAmps] = useState(draft?.amps ?? String(seed?.serviceA ?? 400))
-  const [system, setSystem] = useState<ServiceSystem>(draft?.system ?? seed?.system ?? '208Y/120')
+  const [system, setSystem] = useState<ServiceSystem>(draft?.system ?? (seed?.system && availableSystems.includes(seed.system) ? seed.system : defaultSystem))
   const [meter, setMeter] = useState(draft?.meter ?? true)
   const [mainDisconnect, setMainDisconnect] = useState(draft?.mainDisconnect ?? false)
   const [planOnly, setPlanOnly] = useState(draft?.planOnly ?? false)
   const [mdpName, setMdpName] = useState(draft?.mdpName ?? 'MDP')
-  const [rows, setRows] = useState<readonly Row[]>(draft?.rows ?? [{ key: 1, kind: 'panel', name: 'L1', fedFrom: 'MDP', size: '225', system: seed?.system ?? '208Y/120', mains: 'MCB', breaker: '' }])
+  const [rows, setRows] = useState<readonly Row[]>(draft?.rows ?? [{ key: 1, kind: 'panel', name: 'L1', fedFrom: 'MDP', size: '225', system: seed?.system && availableSystems.includes(seed.system) ? seed.system : defaultSystem, mains: 'MCB', breaker: '' }])
   const [where, setWhere] = useState<ServiceLayoutWhere>(draft?.where ?? (rooms[0]?.electrical ? 'room' : 'origin'))
   const [roomId, setRoomId] = useState(draft?.roomId ?? rooms[0]?.id ?? '')
   const point = draft?.point ?? null
@@ -165,7 +167,7 @@ export function ServiceLayoutDialog({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    {SERVICE_SYSTEMS.map((s) => (
+                    {availableSystems.map((s) => (
                       <SelectItem key={s} value={s}>
                         {SYSTEM_LABEL[s]}
                       </SelectItem>
@@ -291,7 +293,7 @@ export function ServiceLayoutDialog({
                         </SelectTrigger>
                         <SelectContent>
                           <SelectGroup>
-                            {SERVICE_SYSTEMS.map((s) => (
+                            {availableSystems.map((s) => (
                               <SelectItem key={s} value={s}>
                                 {SYSTEM_LABEL[s]}
                               </SelectItem>
@@ -353,7 +355,7 @@ export function ServiceLayoutDialog({
               <Plus data-icon="inline-start" />
               Add panel
             </Button>
-            <Button type="button" variant="outline" size="sm" onClick={() => setRows([...rows, { key: nextKey, kind: 'transformer', name: `T${nextKey}`, fedFrom: mdpName.trim() || 'MDP', size: '', system: '208Y/120', mains: 'MLO', breaker: '' }])} data-testid="service-layout-add-transformer">
+            <Button type="button" variant="outline" size="sm" onClick={() => setRows([...rows, { key: nextKey, kind: 'transformer', name: `T${nextKey}`, fedFrom: mdpName.trim() || 'MDP', size: '', system: defaultSystem, mains: 'MLO', breaker: '' }])} data-testid="service-layout-add-transformer">
               <Plus data-icon="inline-start" />
               Add transformer
             </Button>

@@ -108,3 +108,19 @@ describe("the people in a room's loads", () => {
     }
   });
 });
+
+it("uses each room's cooling setpoint for the air density that converts its loads to supply airflow", () => {
+  const rooms = model({ use: OFFICE, values: { "mechanical.cooling_setpoint_c": 26 } }, { use: OFFICE });
+  const run = (indoorCoolingTempC?: number) => evaluateAnalyticalDesignDaySpaces({
+    model: rooms, ...(indoorCoolingTempC !== undefined ? { indoorCoolingTempC } : {}),
+  }).spaces;
+  const [warm, standard] = run();
+  const [override] = run(26);
+  const [, control] = run(23.9);
+  // At 26 °C and 50% RH the dry-air density is about 1.16037 kg/m³.
+  expect(warm!.airflowBasis.coolingM3PerS).toBeCloseTo(warm!.airflowBasis.roomCoolingSensibleW / (1.16037 * 1006 * 11.1), 6);
+  expect(warm!.airflowBasis).toEqual(override!.airflowBasis);
+  expect(warm!.supplyAirflowM3PerS).toBe(override!.supplyAirflowM3PerS);
+  expect(standard!.airflowBasis).toEqual(control!.airflowBasis);
+  expect(warm!.airflowBasis.coolingSupplyTempC).toBeGreaterThan(standard!.airflowBasis.coolingSupplyTempC);
+});

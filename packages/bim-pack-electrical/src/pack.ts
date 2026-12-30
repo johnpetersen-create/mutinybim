@@ -45,7 +45,7 @@ import { RECEPTACLE_PROPOSER } from "./propose/proposer";
 import { ELECTRICAL_MEASURE_RULE } from "./measure";
 import { CALC_POINT, PREVIEW_CALC_POINT, SOURCE_SUPPLY_POINT, type SourceSupplyRow } from "@permitzip/bim-calc";
 import { ELECTRICAL_AGENT_TOOLS, ELECTRICAL_PACK_READS } from "./agent-tools";
-import { MODELED_CONDUIT_FILL_READ } from "./calc/modeled-fill";
+import { EXTRA_CONDUCTOR_PLAN, MODELED_CONDUIT_FILL_READ } from "./calc/modeled-fill";
 import { RACEWAY_COST_READ } from "./calc/raceway-cost";
 import { ELECTRICAL_SCRIPT_READS } from "./script-reads";
 import { LOAD_SCENARIO_SHEET } from "./load-scenarios-sheet";
@@ -71,6 +71,7 @@ import { ELECTRICAL_LAMPS, ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, ELECTRICAL_RAD
 import { EXPORT_TARGET_POINT } from "@permitzip/bim-kernel/formats";
 import { LIGHTING_SHEET_CHECK } from "./photometrics/sheet-check";
 import { CALC_SHEET_POINT } from "@permitzip/bim-kernel/calc-sheets";
+import { RACEWAY_INSTALLATION } from "./conduit/installation";
 import { STANDBY_ROLE_PARAMETERS } from "./connections/standby-role";
 import { ELECTRICAL_CONTROL_ZONE_PARAMETER_SET } from "./controls/values";
 import { ELECTRICAL_SUPPLY_PARAMETER_SET } from "./connections/host-supply";
@@ -361,9 +362,10 @@ const earlierStarters = supersededElectricalStarterTypes(BUILTIN_LIBRARY_VERSION
 const productBases = [...BUILTIN_PART_TYPES, ...electricalStarters];
 // Manufacturer options reference a specific starter revision. Keep the
 // original pair readable when both the mounting and reference id change.
-const priorMounts = earlierStarters.filter(entry => /^builtin:(equipment-connection-|meter-stack-)/.test(entry.id));
+const priorMounts = earlierStarters.filter(entry => /^builtin:(equipment-connection-|meter-stack-|transformer-|generator-|ats-)/.test(entry.id));
 const priorProducts = [...deviceProducts(priorMounts), ...gearProducts(priorMounts)];
 const fireAlarmStarters = fireAlarmStarterTypes(BUILTIN_LIBRARY_VERSION);
+
 const PART_TYPES: readonly BuiltinPartTypeRow[] = [
   ...electricalStarters.map((entry) => ({ entry })),
   ...deviceProducts(productBases).map((entry) => ({ entry })),
@@ -378,7 +380,7 @@ const PART_TYPES: readonly BuiltinPartTypeRow[] = [
 export const ELECTRICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(DISCIPLINE_POINT, ELECTRICAL_DISCIPLINES),
   contribute(CLASS_POINT, ELECTRICAL_CLASSES),
-  contribute(PARAMETER_SET_POINT, [TRANSFORMER_PARAMETERS, ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, ELECTRICAL_DISCONNECT_PARAMETER_SET, ELECTRICAL_CONTROL_ZONE_PARAMETER_SET, ELECTRICAL_NODE_DEMAND_PARAMETER_SET, STANDBY_ROLE_PARAMETERS, ELECTRICAL_SUPPLY_PARAMETER_SET]),
+  contribute(PARAMETER_SET_POINT, [TRANSFORMER_PARAMETERS, ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, ELECTRICAL_DISCONNECT_PARAMETER_SET, ELECTRICAL_CONTROL_ZONE_PARAMETER_SET, ELECTRICAL_NODE_DEMAND_PARAMETER_SET, STANDBY_ROLE_PARAMETERS, ELECTRICAL_SUPPLY_PARAMETER_SET, RACEWAY_INSTALLATION]),
   contribute(COMMAND_POINT, [SERVICE_LAYOUT_COMMAND, WALL_FACE_DEVICE_COPY_COMMAND]),
   contribute(NETWORK_ADAPTER_POINT, [ADAPTER]),
   contribute(EFFECT_SOURCE_POINT, [ELECTRICAL_EFFECTS]),
@@ -413,7 +415,7 @@ export const ELECTRICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(PART_TYPE_POINT, PART_TYPES),
   contribute(LINT_RULE_POINT, ELECTRICAL_LINT_RULES),
   contribute(AGENT_TOOL_POINT, ELECTRICAL_AGENT_TOOLS),
-  contribute(PACK_READ_POINT, [...ELECTRICAL_PACK_READS, ELECTRICAL_PLANNED_ROW_FACTS, ELECTRICAL_ELEMENT_ROW_FACTS, ...ELECTRICAL_SCRIPT_READS, ...FIRE_ALARM_READS, MODELED_CONDUIT_FILL_READ, RACEWAY_COST_READ]),
+  contribute(PACK_READ_POINT, [...ELECTRICAL_PACK_READS, ELECTRICAL_PLANNED_ROW_FACTS, ELECTRICAL_ELEMENT_ROW_FACTS, ...ELECTRICAL_SCRIPT_READS, ...FIRE_ALARM_READS, EXTRA_CONDUCTOR_PLAN, MODELED_CONDUIT_FILL_READ, RACEWAY_COST_READ]),
   contribute(EXPORT_TARGET_POINT, [ELECTRICAL_RADIANCE_EXPORT_TARGET]),
   contribute(MEASURE_RULE_POINT, [ELECTRICAL_MEASURE_RULE]),
   contribute(PROPOSER_POINT, [RECEPTACLE_PROPOSER]),

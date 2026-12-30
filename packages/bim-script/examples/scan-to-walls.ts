@@ -30,6 +30,6 @@ export default defineScript({
     }));
     const deviation = building.scanDeviation(ctx, { link: scan.link, walls, tolerance: units.mm(10) });
     ctx.report("Deviation from the scan (tolerance 10 mm)", deviation.walls);
-    ctx.label(`Place ${walls.length} walls fitted to the linked scan; ${deviation.beyond} beyond 10 mm`);
+    ctx.label(`Place ${walls.length} walls fitted to the linked scan; ${deviation.beyond} beyond 10 mm, ${deviation.partlyMeasured} not measured along their whole length`);
   },
 });

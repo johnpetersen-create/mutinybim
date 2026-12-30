@@ -78,8 +78,10 @@ export function styledItemPlan(item: DrawingItem, style: GraphicStyleEntry): Sty
     }
     const pen = penNamed(layered.cutPen) ?? "thin";
     const pattern = layered.linePattern as LinePattern | undefined;
+    const fillColour = item.fill?.colour;
+    const lineColour = item.lineStyle?.colour;
     return {
-      ...(fill ? { fill: { ...item, fill: { ...fill, boundary: false }, lineStyle: undefined } as DrawingItem } : {}),
+      ...(fill ? { fill: { ...item, fill: { ...fill, ...(fillColour ? { colour: fillColour } : {}), boundary: false }, lineStyle: undefined } as DrawingItem } : {}),
       ...(item.fill?.boundary === false
         ? {}
         : {
@@ -88,7 +90,7 @@ export function styledItemPlan(item: DrawingItem, style: GraphicStyleEntry): Sty
               shape: "polyline",
               closed: true,
               fill: undefined,
-              lineStyle: { weight: pen, ...(pattern ? { pattern } : {}), ...(lineTone ? { tone: lineTone } : {}) },
+              lineStyle: { weight: pen, ...(pattern ? { pattern } : {}), ...(lineTone ? { tone: lineTone } : {}), ...(lineColour ? { colour: lineColour } : {}) },
             } as DrawingItem,
           }),
     };

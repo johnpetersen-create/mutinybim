@@ -22,6 +22,14 @@ async function served(model: ModelState) {
   const copy = (await host.open(model.modelId))!;
   return { hub: new SyncHub(copy.sequencer) };
 }
+// Filtering and streaming can take a variable number of turns. Wait for the
+// client to finish receiving its model before inspecting frames or records.
+function waitForWelcome() {
+  let admit!: () => void;
+  const live = new Promise<void>(resolve => { admit = resolve; });
+  return { live, onStatus: (status: string) => { if (status === "live") admit(); } };
+}
+
 const flush = async () => { for (let i = 0; i < 50; i += 1) await new Promise(resolve => setImmediate(resolve)); };
 
 test("the sync welcome keeps pin fields flat on the wire and preserves unknown settings on the client", async () => {
@@ -33,11 +41,12 @@ test("the sync welcome keeps pin fields flat on the wire and preserves unknown s
   const { hub } = await served({ ...large, elements: {}, settings });
   const frames: string[] = [];
   const conn = { id: "pin", send: (data: string) => { frames.push(data); client.receive(data); } };
+  const ready = waitForWelcome();
   const client: SyncClient = new SyncClient({ send: data => void hub.handle(conn, data), close: () => undefined }, sam,
-    { onView: () => undefined }, 0, { modelId: large.modelId });
+    { onStatus: ready.onStatus, onView: () => undefined }, 0, { modelId: large.modelId });
   hub.join(conn);
   client.opened();
-  await flush();
+  await ready.live;
   expect(JSON.parse(frames.find(frame => frame.startsWith('{"type":"welcome",'))!).model.settings).toEqual(stored);
   expect(client.confirmedModel()?.settings).toEqual(settings);
   client.closed();
@@ -50,11 +59,12 @@ test("a client that reads parts gets the same model, and hears how much of it is
   const shares: number[] = [];
   let shown: ModelState | null = null;
   const conn = { id: "c1", send: (data: string) => { frames.push(data); client.receive(data); } };
+  const ready = waitForWelcome();
   const client: SyncClient = new SyncClient({ send: data => void hub.handle(conn, data), close: () => undefined }, sam,
-    { onModelArriving: share => shares.push(share), onView: view => { shown = view; } }, 0, { modelId: large.modelId });
+    { onStatus: ready.onStatus, onModelArriving: share => shares.push(share), onView: view => { shown = view; } }, 0, { modelId: large.modelId });
   hub.join(conn);
   client.opened();
-  await flush();
+  await ready.live;
   const parts = frames.filter(frame => frame.startsWith('{"type":"welcome_part"'));
   expect(parts.length).toBeGreaterThan(2);
   expect(hub.metrics.joins[0]?.bytes).toBe(parts.reduce((total, frame) => total + frame.length, 0));
@@ -88,13 +98,70 @@ test("a filtered welcome small enough for one frame is sent whole", async () => 
     },
     send: (data: string) => { frames.push(data); client.receive(data); },
   };
+  const ready = waitForWelcome();
   const client: SyncClient = new SyncClient({ send: data => void hub.handle(conn, data), close: () => undefined }, sam,
-    {}, 0, { modelId: large.modelId });
+    { onStatus: ready.onStatus }, 0, { modelId: large.modelId });
   hub.join(conn);
   client.opened();
-  await flush();
+  await ready.live;
   expect(frames.some(frame => frame.startsWith('{"type":"welcome_part"'))).toBe(false);
   expect(client.confirmedModel()?.elements).toEqual({});
+});
+
+test("a filter that goes by field names is given the records in pieces, and reads again only those beside what it hides", async () => {
+  const { hub } = await served(large);
+  const [hidden] = Object.keys(large.elements);
+  const seen: string[] = [], reread: number[] = [];
+  const conn = {
+    id: "by-field",
+    filtersByField: true as const,
+    filterBeforeSplit: (raw: string) => {
+      if (!raw.includes(`"${hidden}"`)) return raw;
+      reread.push(raw.length);
+      return JSON.stringify(JSON.parse(raw), (field, value: unknown) => (field === hidden ? undefined : value));
+    },
+    send: (data: string) => { seen.push(data); client.receive(data); },
+  };
+  const ready = waitForWelcome();
+  const client: SyncClient = new SyncClient({ send: data => void hub.handle(conn, data), close: () => undefined }, sam,
+    { onStatus: ready.onStatus }, 0, { modelId: large.modelId });
+  hub.join(conn);
+  client.opened();
+  await ready.live;
+  const { [hidden!]: _gone, ...rest } = large.elements;
+  expect(client.confirmedModel()?.elements).toEqual(rest);
+  const all = seen.reduce((sum, frame) => sum + frame.length, 0);
+  expect(reread.reduce((sum, length) => sum + length, 0)).toBeLessThan(all / 4);
+  client.closed();
+});
+
+test("people who join a large model at one moment get it one after another, with several turns for others in between", async () => {
+  const { hub } = await served(large);
+  let turns = 0, counting = true;
+  const count = () => { turns += 1; if (counting) setImmediate(count); };
+  setImmediate(count);
+  const writtenAt: number[] = [];
+  const clients = ["a", "b", "c"].map((id) => {
+    const conn = {
+      id,
+      // As long as a much larger model takes.
+      filterBeforeSplit: (raw: string) => { writtenAt.push(turns); for (const until = performance.now() + 45; performance.now() < until;); return raw; },
+      send: (data: string) => client.receive(data),
+    };
+    const client: SyncClient = new SyncClient({ send: data => void hub.handle(conn, data), close: () => undefined }, { ...sam, id }, {}, 0, { modelId: large.modelId });
+    hub.join(conn);
+    return client;
+  });
+  for (const client of clients) client.opened();
+  for (const until = performance.now() + 5000; writtenAt.length < 3 && performance.now() < until;) await flush();
+  counting = false;
+  expect(writtenAt).toHaveLength(3);
+  expect(writtenAt[1]! - writtenAt[0]!).toBeGreaterThanOrEqual(4);
+  expect(writtenAt[2]! - writtenAt[1]!).toBeGreaterThanOrEqual(4);
+  for (const client of clients) {
+    expect(client.confirmedModel()?.elements).toEqual(large.elements);
+    client.closed();
+  }
 });
 
 test("an older client, and a small model, still get one whole message", async () => {

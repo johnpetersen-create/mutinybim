@@ -142,7 +142,7 @@ your own email in **Settings** first.
 
 <!-- screenshot: Share page with Owner and personal shares, Invitations and Invite someone -->
 
-The owner also sees two cards for managing access.
+The owner can also review and manage access.
 
 - **Owner and personal shares.** You, marked **Owner**, and each person who
   accepted. Change what someone can do with the drop-down (**View only** or
@@ -150,6 +150,12 @@ The owner also sees two cards for managing access.
   Access they have through a team stays.
 - **Invitations.** The ones still waiting for an answer. **Cancel** stops one,
   and its link no longer works.
+- **Who can open this model.** Owners can see personal shares, the invitations
+  behind them and each organization grant by role and date. This card also
+  shows how many stored files people with access can download. It leaves out
+  organization names and members. Past invitations shows the latest answer
+  for up to 20 addresses you invited. The app keeps no history of removed
+  shares or role changes.
 
 Nothing is shared until they accept. If the server sends email, it emails them
 the invitation. If not, the page shows a link once, for you to send them. They

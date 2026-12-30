@@ -1,4 +1,5 @@
 import {
+  playCopy,
   isReadonlyArray,
   MATERIAL_BOTTOM_ID_KEY,
   MATERIAL_EXTERIOR_ID_KEY,
@@ -141,7 +142,7 @@ import {
 import { editElementValues } from "./output";
 import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { mayBeScriptContext, onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { mayBeScriptContext, onCompleteWorking, onWorking, onWorkingIfAny, sliceOf } from "./working";
 
 /**
  * `rendering`: script-first realistic rendering, PBR materials, visual asset
@@ -631,7 +632,25 @@ export interface SiteContextSpec {
  * (`rendering(ctx).setSiteContext(spec)`). The namespace form takes ctx first
  * (`rendering.setSiteContext(ctx, spec)`; see `RenderingNamespace`).
  */
+/** A guest projection of one working revision. The host always rebuilds from the saved source. */
+function prepareShowcase(ctx: ScriptContext) {
+  return onCompleteWorking(ctx, "rendering.showcaseSnapshot", (model) => {
+    const copy = playCopy(model);
+    return {
+      revision: model.revision,
+      startViewId: copy.startViewId,
+      shapes: copy.meshFiles.size,
+      omitted: copy.leftOut,
+      records: Object.keys(copy.model.elements).length,
+      // A string cannot expose mutable references to working records. Keep this out of reports.
+      sceneJson: JSON.stringify({ model: copy.model, startViewId: copy.startViewId }),
+    };
+  });
+}
+
 export interface RenderingKit {
+  /** Build a private snapshot for inspection. No host permissions are changed. */
+  showcaseSnapshot(): ReturnType<typeof prepareShowcase>;
   /** Lists registered `kernel.material` entries including full PBR & texture metadata. */
   materials(filter?: MaterialFilter): readonly RenderingMaterialInfo[];
   /** Looks up one registered material by id or case-insensitive name/alias (or `null`). */
@@ -730,8 +749,10 @@ export interface ImportSiteBuildingsGeoJsonOptions {
   readonly floorHeight?: Measure;
   /** Exclude footprints whose centroid is within this radius of the project origin. */
   readonly excludeRadius?: Measure;
-  /** Maximum footprints retained, nearest-first (default 250). */
+  /** Maximum footprints retained, nearest-first (default 250, up to 2000). */
   readonly maxFootprints?: number;
+  /** Simplify distant footprints by distance from site origin (default true when importing > 256 buildings). */
+  readonly lod?: boolean;
   /** Optional default material id for ingested massing blocks. */
   readonly defaultMaterialId?: string;
   /** Replace existing `surroundingMassing` instead of merging (default `false`). */
@@ -2738,6 +2759,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       ...(opts?.floorHeight ? { floorHeightMm: measureIn(opts.floorHeight, "mm") } : {}),
       ...(opts?.excludeRadius ? { excludeRadiusMm: measureIn(opts.excludeRadius, "mm") } : {}),
       ...(opts?.maxFootprints !== undefined ? { maxFootprints: opts.maxFootprints } : {}),
+      ...(opts?.lod !== undefined ? { lod: opts.lod } : {}),
       ...(opts?.defaultMaterialId ? { defaultMaterialId: opts.defaultMaterialId } : {}),
     });
     const existing = onWorking(
@@ -2921,6 +2943,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     attachVisualAsset,
     realisticView,
     walkthroughPreset,
+    showcaseSnapshot: () => prepareShowcase(ctx),
     exportGlbSummary,
     visualAssets,
     visualAsset,
@@ -2945,6 +2968,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
 }
 
 export interface RenderingNamespace {
+  showcaseSnapshot(ctx: ScriptContext): ReturnType<typeof prepareShowcase>;
   (ctx: ScriptContext): RenderingKit;
   materials(ctx: ScriptContext, filter?: MaterialFilter): readonly RenderingMaterialInfo[];
   material(ctx: ScriptContext, id: string): RenderingMaterialInfo | null;
@@ -2995,6 +3019,7 @@ export const rendering: RenderingNamespace = Object.assign((ctx: ScriptContext) 
   if (!mayBeScriptContext(ctx)) throw new ScriptRunError("rendering(ctx): the first argument must be the script context (ctx) your script's run was given. Pass ctx first: rendering(ctx).");
   return createRenderingKit(ctx);
 }, {
+  showcaseSnapshot(ctx: ScriptContext) { return prepareShowcase(ctx); },
   materials(ctx: ScriptContext, filter?: MaterialFilter): readonly RenderingMaterialInfo[] {
     return createRenderingKit(ctx).materials(filter);
   },

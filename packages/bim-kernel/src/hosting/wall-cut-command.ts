@@ -3,12 +3,12 @@ import { fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "../di
 import { elementTypeOf } from "../elements/types";
 import { round } from "../geometry";
 import { isReadonlyArray } from "../is-readonly-array";
-import { lineNameOf } from "../joins/hosted-openings";
+import { lineNameOf, openingNameOf } from "../joins/hosted-openings";
 import { wallBaseAtMm } from "../placement/wall-span";
 import { readSuffixedValue } from "../spatial-occlusion";
 import type { ModelState, Wall, WallCut, WallRecess } from "../types";
-import { cutOff, recessInTheWay, wallBesideRecess } from "./recess-problems";
-import { isCut, RECESS_MIN_DEPTH_MM, RECESS_MIN_SIZE_MM, RECESS_MIN_WALL_MM, storedCuts, WALL_CUTS_MAX, wallCutsOf, type UnfitCut } from "./wall-cuts";
+import { cutOff, openingsInRecess, recessInTheWay, wallBesideRecess } from "./recess-problems";
+import { isCut, RECESS_MIN_DEPTH_MM, RECESS_MIN_SIZE_MM, RECESS_MIN_WALL_MM, solidAcross, storedCuts, WALL_CUTS_MAX, wallCutsOf, type UnfitCut } from "./wall-cuts";
 
 /** A recess as `set_wall_cut` takes it: a stored one without its id. */
 export type WallCutInput = Omit<WallRecess, "id">;
@@ -100,11 +100,16 @@ export function wallWithCut(model: ModelState, wall: Wall, cutId: string, input:
   const unfit = now.unfit.find((u) => u.id === cutId);
   if (unfit) stop(why(unfit.reason));
   const placed = now.recesses.find((r) => r.id === cutId);
-  if (!placed || cutOff(next, placed)) stop(pastEdge(wall, cut, recess, units));
+  if (!placed || cutOff(next, placed)) return stop(pastEdge(wall, cut, recess, units));
   const lost = was.recesses.find((r) => !now.recesses.some((n) => n.id === r.id));
   if (lost) stop(`${recess} would leave almost no wall between it and recess ${lost.id} in the other face; make one of them shallower, or move them apart`);
   const way = recessInTheWay(model.elements, wall, next, cutId);
   if (way) refuse("invalid_value", way.message, way.elementIds);
 
-  return { next, cut, summary: `${stored ? "Changed" : "Added"} recess ${cutId} in ${name}: ${recessText(cut, units)}` };
+  // A door inside the recess keeps its place, size and frame. Say what it stands in now: nobody else will.
+  const inside = openingsInRecess({ ...model.elements, [next.id]: next }, next, placed);
+  const behind = Math.min(...solidAcross(next, now.recesses.filter((r) => r === placed || (r.side !== placed.side && r.a < placed.b && placed.a < r.b && r.lo < placed.hi && placed.lo < r.hi))).map((s) => s.to - s.from));
+  const holds = inside.length > 0 && Number.isFinite(behind)
+    ? `. It takes in ${inside.slice(0, 5).map(openingNameOf).join(", ")}${inside.length > 5 ? ` and ${inside.length - 5} more` : ""}, unchanged, in ${fineLengthText(behind, units)} of wall; check the frame depth and its place across the wall` : "";
+  return { next, cut, summary: `${stored ? "Changed" : "Added"} recess ${cutId} in ${name}: ${recessText(cut, units)}${holds}` };
 }

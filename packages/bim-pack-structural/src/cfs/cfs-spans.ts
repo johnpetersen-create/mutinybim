@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
 import { CheckList, type CfsCheck } from "./cfs-check";
+import { directBending, directInertia } from "./cfs-direct-strength";
 import { cfsHoleSchema, cfsMemberSchema, shapeOf } from "./cfs-member";
 import { cfsFlats, type CfsShape } from "./cfs-section";
 import { CFS_E, serviceInertia, strongAxisBending, webCrippling, webShear, type CfsMaterial } from "./cfs-strength";
@@ -22,7 +23,7 @@ const load = { steadyPlf: z.number().finite(), patternPlf: z.number().finite().n
 const member = cfsMemberSchema.shape;
 
 export const cfsSpansSchema = z.strictObject({
-  designation: member.designation, dimensions: member.dimensions, count: member.count, fyKsi: member.fyKsi, fuKsi: member.fuKsi, materialSource: words, method: member.method,
+  designation: member.designation, dimensions: member.dimensions, count: member.count, fyKsi: member.fyKsi, fuKsi: member.fuKsi, materialSource: words, method: member.method, directStrength: member.directStrength,
   /** Each length between supports, left to right, with a length past the first or last support named as an overhang. */
   spansFt: z.array(plus.max(60)).min(1).max(6),
   leftOverhangFt: plus.max(20).optional(),
@@ -159,7 +160,11 @@ export function checkCfsBeam(i: CfsSpansParsed, framed: CfsFramedBeam = {}): Cfs
   // Strength each way, by the flange that way compresses. No help is taken from the moment's shape (Cb is 1).
   const kPhi = i.kPhi?.value;
   const hole = i.hole;
-  const bend = (flange: number | "held", length: number) => strongAxisBending(shape, m, flange === "held" ? { lyIn: 1, ltIn: 1 } : { lyIn: Math.min(flange, length), ltIn: Math.min(flange, length) }, { ...(hole ? { hole } : {}), ...(kPhi !== undefined ? { kPhi } : {}), braced: flange === "held" });
+  const direct = i.directStrength;
+  const between = (flange: number | "held", length: number) => (flange === "held" ? { lyIn: 1, ltIn: 1 } : { lyIn: Math.min(flange, length), ltIn: Math.min(flange, length) });
+  const bend = (flange: number | "held", length: number) => (direct
+    ? directBending(shape, m, between(flange, length), { hole, kPhi, direct, braced: flange === "held" })
+    : strongAxisBending(shape, m, between(flange, length), { ...(hole ? { hole } : {}), ...(kPhi !== undefined ? { kPhi } : {}), braced: flange === "held" }));
   const longest = Math.max(...lengths) * 12;
   if (sag > 0) list.strength("sagging", "Bending that compresses the top flange", "lbf.ft", sag, bend(i.braces.topIn, longest), count);
   if (hog > 0) list.strength("hogging", "Bending that compresses the bottom flange", "lbf.ft", hog, bend(i.braces.bottomIn, longest), count);
@@ -167,7 +172,9 @@ export function checkCfsBeam(i: CfsSpansParsed, framed: CfsFramedBeam = {}): Cfs
   const loose = (left || right) && !i.freeEndHeld && (i.braces.bottomIn !== "held" || i.braces.topIn !== "held");
   if (loose) list.open("free_end", "Free end of the overhang", "Hold the free end against moving sideways and twisting, and say so (freeEndHeld). Without that the overhang's buckling length is longer than the braces give, and S100 gives no factor for it.", "F2", null, "1", "unsupported");
   const va = list.strength("shear", "Shear", "lbf", V, webShear(shape, m, hole), count);
-  const local = strongAxisBending(shape, m, { lyIn: 1, ltIn: 1 }, { ...(hole ? { hole } : {}), kPhi: 1e6, braced: true });
+  const local = direct
+    ? directBending(shape, m, { lyIn: 1, ltIn: 1 }, { hole, direct, localOnly: true })
+    : strongAxisBending(shape, m, { lyIn: 1, ltIn: 1 }, { ...(hole ? { hole } : {}), kPhi: 1e6, braced: true });
   if (va !== null && local.ok) {
     const mao = i.method === "ASD" ? local.nominal / local.safety : local.nominal * local.phi;
     list.sum("bending_shear", "Bending with shear", most(stations, (s) => Math.hypot(s.moment / mao, s.shear / va)), 1, "H2", "the worst place over every placing of the load");
@@ -206,7 +213,10 @@ export function checkCfsBeam(i: CfsSpansParsed, framed: CfsFramedBeam = {}): Cfs
     const served = { ...s, patternPoints: framed.servicePatternPoints, strips: framed.serviceStrips };
     const moved = placings(served);
     // The least effective section anywhere serves for the whole length, which overstates the movement.
-    const inertia = serviceInertia(shape, most(moved.flatMap((r) => r.stations), (p) => Math.abs(p.moment)), hole);
+    const servedMoment = most(moved.flatMap((r) => r.stations), (p) => Math.abs(p.moment));
+    const stiff = direct ? [i.braces.topIn, i.braces.bottomIn].map((flange) => directInertia(shape, servedMoment, between(flange, longest), { hole, kPhi, direct, material: m, braced: flange === "held" })) : [{ ixIn4: serviceInertia(shape, servedMoment, hole) }];
+    const inertia = Math.min(...stiff.map((x) => ("missing" in x ? NaN : x.ixIn4)));
+    const lacking = stiff.find((x) => "missing" in x);
     let worst = { ratio: 0, sag: 0, limit: 1 };
     lengths.forEach((l, n) => {
       const [a, b] = [breaks[n] ?? 0, breaks[n + 1] ?? 0];
@@ -215,8 +225,11 @@ export function checkCfsBeam(i: CfsSpansParsed, framed: CfsFramedBeam = {}): Cfs
       const moves = most(moved.flatMap((r) => r.stations.filter((p) => p.x >= a - 1e-9 && p.x <= b + 1e-9)), (p) => Math.abs(p.sag)) / (CFS_E * inertia);
       if (moves / limit > worst.ratio) worst = { ratio: moves / limit, sag: moves, limit };
     });
-    deflectionIn = worst.sag;
-    list.sum("deflection", "Deflection", worst.sag, worst.limit, "L2", `length over ${s.spanOver}, twice the length for an overhang, with the least effective section all along`, "in");
+    if (lacking && "missing" in lacking) list.open("deflection", "Deflection", lacking.missing, "L2", null, "in");
+    else {
+      deflectionIn = worst.sag;
+      list.sum("deflection", "Deflection", worst.sag, worst.limit, "L2", `length over ${s.spanOver}, twice the length for an overhang, with the least ${direct ? "Direct Strength Method stiffness" : "effective section"} all along`, "in");
+    }
   } else list.open("deflection", "Deflection", "State the service load and the limit.", "L2", null, "in");
   return { shape, checks: list.checks, passes: list.passes, complete: list.complete, worst: list.worst, reactions, momentsLbFt: { sagging: (sag * 1000 * count) / 12, hogging: (hog * 1000 * count) / 12 }, deflectionIn, patterns: runs.length };
 }

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { cfsDrawnStrapSchema, cfsWallSystemsSchema, drawnStraps, type CfsDrawnStrap, type CfsWallSystems } from "./cfs-wall-systems";
 import { jsonParameters, partKeys, readJson, readJsonValues, writeJson, type JsonField } from "../json-parts";
 import { cfsDimensionsSchema, cfsProductSchema, cfsRollFormerSchema, sectionFor, selectedProduct, twiceSelected, type CfsProduct, type CfsRollFormer } from "./cfs-catalog";
+import { cfsDirectStrengthSchema } from "./cfs-direct-strength";
 import { designationKey, parseCfsDesignation, studTrackMisfit, type CfsEnteredDimensions, type CfsParse } from "./cfs-section";
 
 /**
@@ -47,6 +48,8 @@ export type CfsStoredLayout = z.output<typeof layout>;
 
 const design = z.strictObject({
   method: z.enum(["ASD", "LRFD"]),
+  /** Studs, kings, jacks and headers by S100's Direct Strength Method. Left out: the Effective Width Method. */
+  directStrength: cfsDirectStrengthSchema.optional(),
   combination: words,
   loadSource: words,
   fyKsi: z.number().finite().min(25).max(80),

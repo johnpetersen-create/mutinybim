@@ -44,6 +44,7 @@ export const ADDON_UI = {
     { slot: "part-section", id: "part-control-points", label: "Control points" },
     { slot: "inspector-section", id: "control-point", label: "Control point", elementKind: "mechanical.control_point" },
     { slot: "route-section", id: "route-design", label: "Insulation and airflow" },
+    { slot: "rail", id: "tracer-3d", label: "3D tracer playback" },
     { slot: "rail", id: "thermal-loads-panel", label: "Thermal & loads" },
     { slot: "rail", id: "kitchen-heat-panel", label: "Kitchen heat" },
     { slot: "space-loads-section", id: "space-kitchen-heat", label: "Kitchen heat" },

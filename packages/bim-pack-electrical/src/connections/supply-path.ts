@@ -101,6 +101,11 @@ function serviceStep(elements: Elements, from: PartInstance, to: PartInstance, {
   return { kind: "service_link", linkId: link.id, fromPartId: from.id, sourcePort: link.source.port, toPartId: to.id, memberPort };
 }
 
+const hasOwnPower = (elements: Elements, part: PartInstance): boolean => {
+  const mode = emergencyModeOf(elements, part);
+  return mode === "battery_pack" || mode === "self_powered";
+};
+
 function supplyRow(elements: Elements, incoming: ReadonlyMap<string, readonly Incoming[]>, sourceId: string, loadId: string): SupplyPathRow {
   const fail = (stoppedAt: string, reason: SupplyPathReason, status: "not_supplied" | "unassessed" = "unassessed"): SupplyPathRow =>
     ({ loadId, status, stoppedAt, reason });
@@ -109,7 +114,7 @@ function supplyRow(elements: Elements, incoming: ReadonlyMap<string, readonly In
   const sourceInfo = source && distributionOf(elements, source);
   if (!source || !sourceInfo) return fail(sourceId, "source_not_supported");
   if (sourceInfo.kind === "generator" || sourceInfo.kind === "transfer_switch" || standbyKindOf(elements, source) ||
-      emergencyModeOf(elements, source) === "battery_pack") return fail(sourceId, "unsupported_standby");
+      hasOwnPower(elements, source)) return fail(sourceId, "unsupported_standby");
   if (sourceInfo.alternateInput) return fail(sourceId, "ambiguous_input");
   const sourceInputs = directInputs(elements, incoming, source, electricalConnectorIds(elements, source));
   if (!sourceInputs.ok) return fail(sourceId, sourceInputs.reason);
@@ -123,7 +128,7 @@ function supplyRow(elements: Elements, incoming: ReadonlyMap<string, readonly In
     if (upstream.id === sourceId) return fail(sourceId, "cycle");
     const upstreamInfo = distributionOf(elements, upstream);
     if (upstreamInfo?.kind === "generator" || upstreamInfo?.kind === "transfer_switch" || upstreamInfo?.alternateInput ||
-        standbyKindOf(elements, upstream) || emergencyModeOf(elements, upstream) === "battery_pack") return fail(sourceId, "unsupported_standby");
+        standbyKindOf(elements, upstream) || hasOwnPower(elements, upstream)) return fail(sourceId, "unsupported_standby");
   }
   const seen = new Set<string>();
   const backwards: SupplyPathStep[] = [];
@@ -143,7 +148,7 @@ function supplyRow(elements: Elements, incoming: ReadonlyMap<string, readonly In
     if (!inputs.ok) return fail(current, inputs.reason);
     const entry = inputs.rows[0];
     if (info?.kind === "generator" || info?.kind === "transfer_switch" || standbyKindOf(elements, part) ||
-        emergencyModeOf(elements, part) === "battery_pack") return fail(current, "unsupported_standby");
+        hasOwnPower(elements, part)) return fail(current, "unsupported_standby");
     if (info?.alternateInput) return fail(current, "ambiguous_input");
     if (current === sourceId) {
       if (sourceInput && seen.has(sourceInput.link.source.elementId)) return fail(current, "cycle");

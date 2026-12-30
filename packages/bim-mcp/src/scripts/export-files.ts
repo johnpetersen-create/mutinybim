@@ -210,7 +210,7 @@ function sharedProjection(model: ModelState): () => ModelState {
 }
 
 /**
- * The first request its format can never write (IFC of one level), in words
+ * The first request its format can never write (IFC of one sheet), in words
  * that name it; null when every one can be tried. Reads each format's own
  * `scopes` and builds nothing, so a preview can refuse the request before
  * anyone approves an edit, and a batch before its first file (#1958).

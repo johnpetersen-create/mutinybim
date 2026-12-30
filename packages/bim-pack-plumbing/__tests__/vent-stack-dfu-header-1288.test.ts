@@ -176,3 +176,39 @@ describe("#1288 stack vents and vent headers (VPC 906.1, 904.5)", () => {
     }
   });
 });
+
+// Two independent 1 DFU lavatories on 2" drops. Only the horizontal
+// building drain varies. It is never one of the stacks the header vents.
+function twoDrops(mainIn: number, topMm: number): ModelState {
+  let m = build([
+    { type: "route_run", idPrefix: "main", levelId: "lvl-1", domain: "pipe", size: pvc(mainIn), system: SAN, elevationMm: -950, flow: "against_points", slopeInPerFt: 0.25, points: [{ x: 0, y: 0 }, { x: 9000, y: 0 }] },
+  ]);
+  for (const [prefix, x] of [["a", 3000], ["b", 6000]] as const) {
+    m = commit(m, { type: "route_run", idPrefix: prefix, levelId: "lvl-1", domain: "pipe", size: pvc(2), system: SAN, elevationMm: -900, from: { kind: "run_branch", segmentId: "main-s1" }, flow: "against_points", points: [{ x, y: 0 }, { x, y: 3000, elevationMm: topMm }] });
+    m = commit(m, { type: "route_run", idPrefix: prefix + "-arm", levelId: "lvl-1", domain: "pipe", size: pvc(1.5), system: SAN, elevationMm: 420, to: { kind: "run_branch", segmentId: prefix + "-s2" }, points: [{ x, y: 3750 }, { x, y: 3000 }] });
+    m = commit(m, { type: "create_load_point", points: [{ hostId: prefix + "-arm-s1", port: "start", connectionType: "", values: { dfu: 1 }, mark: "L-" + prefix }] });
+    m = commit(m, { type: "route_run", idPrefix: "v" + prefix, levelId: "lvl-1", domain: "pipe", size: pvc(2), system: VENT, elevationMm: prefix === "a" ? 5700 : 2300, from: { kind: "run_end", elementId: prefix + "-s2", port: "end" }, points: [{ x, y: 3000 }] });
+  }
+  return commit(m, { type: "route_run", idPrefix: "vh", levelId: "lvl-1", domain: "pipe", size: pvc(2), system: VENT, elevationMm: 2650, from: { kind: "run_branch", segmentId: "va-s1" }, to: { kind: "run_end", elementId: "vb-s1", port: "end" }, flow: "with_points", slopeInPerFt: 0.25, points: [{ x: 3000, y: 3000 }, { x: 6000, y: 3000 }] });
+}
+
+describe("vents above a larger horizontal building drain", () => {
+  it.each([3, 6])('counts both short drops once and uses 906.2 on a %i" main', (main) => {
+    const model = twoDrops(main, 650);
+    expect(stacksOf(model.elements).stacks.filter(s => s.systemId === SAN.id)).toHaveLength(0);
+    expect(proposal(size(model, SAN.id), "main-s1")?.role).toBe("building_drain");
+    const vent = size(model, VENT.id);
+    expect(proposal(vent, "vb-s1")).toMatchObject({ ventKind: "individual_vent", carries: expect.stringMatching(/serving the 2" drain$/) });
+    expect(proposal(vent, "va-s1")).toMatchObject({ ventKind: "branch_vent", dfu: 2, proposedIn: 1.25 });
+    expect(vent.totalLoad).toBe(2);
+  });
+  it('uses both 2" stacks for 904.5 even on a 6" main', () => {
+    const model = twoDrops(6, 2000);
+    expect(stacksOf(model.elements).stacks.filter(s => s.systemId === SAN.id).map(s => s.sizeIn)).toEqual([2, 2]);
+    const header = proposal(size(model, VENT.id), "va-s1");
+    expect(header?.ventKind).toBe("vent_header");
+    expect(header?.dfu).toBe(2);
+    expect(header?.governs).toBe('904.5 header, Table 906.1 (2" stack, 12 DFU row)');
+    expect(header?.carries).toContain('serving the 2" stack');
+  });
+});

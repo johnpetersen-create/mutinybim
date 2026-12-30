@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Strength of one cold-formed C-section to AISI S100-16 (reaffirmed 2020) with
- * Supplement 2, by the Effective Width Method. Inches, kips and ksi.
+ * Supplement 2, by the Effective Width Method. Inches, kips and ksi. The Direct
+ * Strength Method is cfs-direct-strength.ts: it shares buckling of the whole
+ * member and distortional buckling with this file, and replaces the local step.
  *
  * It covers members whose flanges are braced or unbraced by stated lengths,
  * bent about the strong axis. It never uses a hot-rolled steel rule. A case
@@ -244,6 +246,53 @@ export function globalColumnStress(g: CfsGross, l: CfsLengths) {
   return { fcreKsi: Math.min(ey, both), mode: ey < both ? "weak-axis buckling" : "flexural-torsional buckling", exKsi: ex, eyKsi: ey, twistKsi: twist };
 }
 
+/** Distortional buckling of a column, Section E4, kips. */
+export function columnDistortional(s: CfsShape, fyKsi: number, fcrdKsi: number, hole?: CfsHole): number {
+  const area = cfsGross(s).areaIn2;
+  const py = area * fyKsi;
+  const lambda = Math.sqrt(fyKsi / fcrdKsi);
+  const curve = (x: number): number => (x <= 0.561 ? py : py * (1 - 0.25 / x ** 1.2) / x ** 1.2);
+  if (hole) {
+    const net = (area - hole.depthIn * s.thicknessIn) * fyKsi;
+    const l1 = 0.561 * (net / py);
+    const l2 = 0.561 * (14 * (py / net) ** 0.4 - 13);
+    if (lambda <= l1) return net;
+    if (lambda <= l2) return net - ((net - curve(l2)) / (l2 - l1)) * (lambda - l1);
+  }
+  return curve(lambda);
+}
+
+/** Modulus of the section less a hole in the middle of its web. */
+export const netModulus = (s: CfsShape, hole: CfsHole): number => (cfsGross(s).ixIn4 - (s.thicknessIn * hole.depthIn ** 3) / 12) / (s.depthIn / 2);
+
+/** Distortional buckling of a member bent about its strong axis, Section F4, kip-in. */
+export function beamDistortional(s: CfsShape, fyKsi: number, fcrdKsi: number, hole?: CfsHole): number {
+  const my = cfsGross(s).sxIn3 * fyKsi;
+  const lambda = Math.sqrt(fyKsi / fcrdKsi);
+  const curve = (x: number): number => (x <= 0.673 ? my : (my * (1 - 0.22 / x)) / x);
+  if (hole) {
+    const net = netModulus(s, hole) * fyKsi;
+    const l1 = 0.673 * (net / my) ** 3;
+    const l2 = 0.673 * (1.7 * (my / net) ** 2.7 - 0.7);
+    if (lambda <= l1) return net;
+    if (lambda <= l2) return Math.min(net, net - ((net - curve(l2)) / (l2 - l1)) * (lambda - l1));
+  }
+  return curve(lambda);
+}
+
+/** The stress a column reaches before it buckles as a whole, Section E2. */
+export function columnStress(fyKsi: number, fcreKsi: number): number {
+  const slender = Math.sqrt(fyKsi / fcreKsi);
+  return slender <= 1.5 ? 0.658 ** (slender ** 2) * fyKsi : (0.877 / slender ** 2) * fyKsi;
+}
+
+/** Elastic lateral-torsional buckling stress, Section F2.1.1. */
+export function globalBeamStress(g: CfsGross, l: Pick<CfsLengths, "lyIn" | "ltIn">, cb = 1): number {
+  const ey = (Math.PI ** 2 * CFS_E) / (l.lyIn / g.ryIn) ** 2;
+  const twist = (CFS_G * g.jIn4 + (Math.PI ** 2 * CFS_E * g.cwIn6) / l.ltIn ** 2) / (g.areaIn2 * g.roIn ** 2);
+  return (cb * g.roIn * g.areaIn2 * Math.sqrt(ey * twist)) / g.sxIn3;
+}
+
 /** Closer than this, in web depths, and with a web thinner than this, in thicknesses: where the closed form was found to read high. */
 const SHORT = 12;
 const SLENDER = 55;
@@ -257,7 +306,9 @@ const SLENDER = 55;
  */
 export function shortColumnCaution(s: CfsShape, l: Pick<CfsLengths, "lyIn" | "ltIn">): string | null {
   const braced = Math.min(l.lyIn, l.ltIn);
-  if (braced <= 1 || braced > SHORT * s.depthIn || s.depthIn <= SLENDER * s.thicknessIn) return null;
+  // Only the Direct Strength Method takes a flange this slender (Table B4.1-1), and there the flange sets how far the reading runs high.
+  const wide = cfsFlats(s).flange / s.thicknessIn > 60 ? 20 * s.flangeIn : 0;
+  if (braced <= 1 || braced > Math.max(SHORT * s.depthIn, wide) || s.depthIn <= SLENDER * s.thicknessIn) return null;
   return `Braced every ${Math.round(braced * 10) / 10} in, ${(braced / s.depthIn).toFixed(1)} web depths. A deep, thin section braced this closely can change shape as it buckles, which S100's equation for buckling of the whole member leaves out, so this strength can read more than 10% high. Compare it with a finite strip analysis if it is near its limit.`;
 }
 
@@ -267,22 +318,10 @@ export function axialCompression(s: CfsShape, m: CfsMaterial, l: CfsLengths, o: 
   if (no) return no;
   const g = cfsGross(s);
   const { fcreKsi, mode } = globalColumnStress(g, l);
-  const slender = Math.sqrt(m.fyKsi / fcreKsi);
-  const fn = slender <= 1.5 ? 0.658 ** (slender ** 2) * m.fyKsi : (0.877 / slender ** 2) * m.fyKsi;
+  const fn = columnStress(m.fyKsi, fcreKsi);
   const local = effectiveArea(s, fn, o.hole) * fn;
 
-  const py = g.areaIn2 * m.fyKsi;
-  const d = distortionalStress(s, "compression", { kPhi: o.kPhi, hole: o.hole });
-  const lambda = Math.sqrt(m.fyKsi / d.fcrdKsi);
-  const curve = (x: number): number => (x <= 0.561 ? py : py * (1 - 0.25 / x ** 1.2) / x ** 1.2);
-  let distortional = curve(lambda);
-  if (o.hole) {
-    const net = (g.areaIn2 - o.hole.depthIn * s.thicknessIn) * m.fyKsi;
-    const l1 = 0.561 * (net / py);
-    const l2 = 0.561 * (14 * (py / net) ** 0.4 - 13);
-    if (lambda <= l1) distortional = net;
-    else if (lambda <= l2) distortional = net - ((net - curve(l2)) / (l2 - l1)) * (lambda - l1);
-  }
+  const distortional = columnDistortional(s, m.fyKsi, distortionalStress(s, "compression", { kPhi: o.kPhi, hole: o.hole }).fcrdKsi, o.hole);
   const governs = distortional < local;
   return {
     ok: true, nominal: Math.min(local, distortional), safety: 1.8, phi: 0.85,
@@ -318,28 +357,13 @@ export function strongAxisBending(
   let fn = m.fyKsi;
   let mode = "yielding with local buckling";
   if (!o.braced) {
-    const ey = (Math.PI ** 2 * CFS_E) / (l.lyIn / g.ryIn) ** 2;
-    const twist = (CFS_G * g.jIn4 + (Math.PI ** 2 * CFS_E * g.cwIn6) / l.ltIn ** 2) / (g.areaIn2 * g.roIn ** 2);
-    const fcre = ((o.cb ?? 1) * g.roIn * g.areaIn2 * Math.sqrt(ey * twist)) / g.sxIn3;
-    fn = lateralStress(m.fyKsi, fcre);
+    fn = lateralStress(m.fyKsi, globalBeamStress(g, l, o.cb));
     if (fn < m.fyKsi) mode = "lateral-torsional buckling with local buckling";
   }
   const section = effectiveBending(s, fn, o.hole);
   const local = Math.min(section.sCompressionIn3 * fn, section.sTensionIn3 * m.fyKsi);
 
-  const my = g.sxIn3 * m.fyKsi;
-  const d = distortionalStress(s, "bending", { kPhi: o.kPhi, hole: o.hole });
-  const lambda = Math.sqrt(m.fyKsi / d.fcrdKsi);
-  const curve = (x: number): number => (x <= 0.673 ? my : (my * (1 - 0.22 / x)) / x);
-  let distortional = curve(lambda);
-  if (o.hole) {
-    const inertia = g.ixIn4 - (s.thicknessIn * o.hole.depthIn ** 3) / 12;
-    const net = (inertia / (s.depthIn / 2)) * m.fyKsi;
-    const l1 = 0.673 * (net / my) ** 3;
-    const l2 = 0.673 * (1.7 * (my / net) ** 2.7 - 0.7);
-    if (lambda <= l1) distortional = net;
-    else if (lambda <= l2) distortional = Math.min(net, net - ((net - curve(l2)) / (l2 - l1)) * (lambda - l1));
-  }
+  const distortional = beamDistortional(s, m.fyKsi, distortionalStress(s, "bending", { kPhi: o.kPhi, hole: o.hole }).fcrdKsi, o.hole);
   const governs = distortional < local;
   return {
     ok: true, nominal: Math.min(local, distortional), safety: 1.67, phi: 0.9,

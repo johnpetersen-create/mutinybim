@@ -575,14 +575,16 @@ export function isSourceNode(elements: Readonly<Elements>, node: Node): boolean 
   return part?.kind === "part" && isSourceConnector(elements, part, node.slice(hash + 1));
 }
 
-/** An inline source stays connected across both ports. Start upstream of it
- * so the service feeding its inlet carries the same loads as its outlet. */
-function inlineSupplyRoot(elements: Readonly<Elements>, nodes: readonly Node[], kind: string): Node | undefined {
-  const service = serviceById(kind);
-  if (service?.regime !== "pressure" || !service.sourceRoles?.length) return;
-  const adapter = adapterForService(kind);
-  if (!adapter) return;
+/**
+ * The inlet ports of the inline sources on a component (a utility meter): parts whose connection role feeds this
+ * service and that pass it straight through. Null when a source's own ports leave the way through in doubt.
+ */
+function inlineSupplyInlets(elements: Readonly<Elements>, nodes: readonly Node[], kind: string): Map<Node, PartInstance> | null {
   const inlets = new Map<Node, PartInstance>();
+  const service = serviceById(kind);
+  if (service?.regime !== "pressure" || !service.sourceRoles?.length) return inlets;
+  const adapter = adapterForService(kind);
+  if (!adapter) return inlets;
   for (const node of nodes) {
     const hash = node.indexOf("#");
     if (hash < 0) continue;
@@ -604,11 +606,58 @@ function inlineSupplyRoot(elements: Readonly<Elements>, nodes: readonly Node[], 
     for (const id of through) {
       const out = type.definition.connectors.find((c) => c.id === id);
       const back = inlineThrough(elements, part, id);
-      if (out?.flowDirection !== "out" || out.domain !== port.domain || back.length !== 1 || back[0] !== port.id) return;
-      if (connectorRoleOf(elements, part, id) !== "passthrough") return;
+      if (out?.flowDirection !== "out" || out.domain !== port.domain || back.length !== 1 || back[0] !== port.id) return null;
+      if (connectorRoleOf(elements, part, id) !== "passthrough") return null;
     }
     inlets.set(node, part);
   }
+  return inlets;
+}
+
+/**
+ * A source outlet counts once. Inline sources with a common feed count once
+ * together, represented by their first inlet in the supplied node order.
+ * This describes the feeds, not the share of demand carried by any of them.
+ */
+export function supplySourceNodes(elements: Readonly<Elements>, nodes: readonly RunGraphNode[], kind: string): RunGraphNode[] {
+  const sources = nodes.filter((n) => isSourceNode(elements, n));
+  const inlets = inlineSupplyInlets(elements, nodes, kind);
+  if (!inlets?.size) return sources;
+
+  // Stop at each meter instead of walking through it. Inlets reached from
+  // one another without crossing a meter share the same service pipe.
+  // Reaching an outlet (including an upstream meter's) means that service
+  // already has a source. Walk each such group once, even on a loop.
+  const outlets = new Set<Node>(sources);
+  for (const [node, part] of inlets) {
+    for (const id of inlineThrough(elements, part, node.slice(part.id.length + 1))) outlets.add(partNode(part.id, id));
+  }
+  const visited = new Set<Node>();
+  for (const start of inlets.keys()) {
+    if (visited.has(start)) continue;
+    const group = new Set<Node>([start]);
+    let fed = false;
+    for (const node of group) {
+      if (outlets.has(node)) {
+        fed = true;
+        continue;
+      }
+      const part = inlets.get(node);
+      if (part) visited.add(node);
+      for (const next of runNeighbours(elements, node)) {
+        if (!part || !next.startsWith(`${part.id}#`)) group.add(next);
+      }
+    }
+    if (!fed) sources.push(start);
+  }
+  return sources;
+}
+
+/** An inline source stays connected across both ports. Start upstream of it
+ * so the service feeding its inlet carries the same loads as its outlet. */
+function inlineSupplyRoot(elements: Readonly<Elements>, nodes: readonly Node[], kind: string): Node | undefined {
+  const inlets = inlineSupplyInlets(elements, nodes, kind);
+  if (!inlets) return;
   const first = inlets.entries().next().value;
   if (!first || !isRunTree(elements, nodes)) return;
   const [node, part] = first;

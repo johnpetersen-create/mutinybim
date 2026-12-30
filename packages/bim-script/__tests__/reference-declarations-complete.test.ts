@@ -115,6 +115,9 @@ export default defineScript({
 const CHECKS: readonly (readonly [string, string])[] = [
   // The package can return narrower values (fixed octave centres, source and ventilation literals).
   // Every exported result must still fit the declaration a script author sees.
+  ["ScanDeviationSpec", "Same<K.ScanDeviationSpec, R.ScanDeviationSpec>"],
+  ["ScanDeviationReport", "Same<K.ScanDeviationReport, R.ScanDeviationReport>"],
+  ["WallDeviation", "Same<K.WallDeviation, R.ScanDeviationReport['walls'][number]>"],
   ["ReflectionPointMm", "Same<K.ReflectionPointMm, R.ReflectionPointMm>"],
   ["ReflectionResult", "R.ReflectionResult extends K.ReflectionResult ? true : false"],
   ["RoomResponse", "R.RoomResponse extends K.RoomResponse ? true : false"],
@@ -130,6 +133,8 @@ const CHECKS: readonly (readonly [string, string])[] = [
   ["StructuralSimpleBeamInput", "Same<Parameters<typeof K.structural.simpleBeamFromCriteria>[1], R.StructuralSimpleBeamFromCriteriaInput>"],
   // The nested calculation uses the same public RunResult as ctx.calc.
   ["StructuralSimpleBeamResult", 'Same<Omit<K.StructuralSimpleBeamFromCriteriaResult, "calculation">, Omit<R.StructuralSimpleBeamFromCriteriaResult, "calculation">>'],
+  ["SimpleBeamReactionBoundsInput", "Same<Parameters<typeof K.structural.simpleBeamReactionBounds>[0], R.SimpleBeamReactionBoundsInput>"],
+  ["SimpleBeamReactionBoundsResult", "Same<ReturnType<typeof K.structural.simpleBeamReactionBounds>, R.SimpleBeamReactionBoundsResult>"],
   // What a script draws and moves a character with.
   ["PartAvatarSpec", "Same<K.PartAvatarSpec, NonNullable<Parameters<R.PartBuilder[\"avatar\"]>[0]>>"],
   ["PartSkinSpec", "Same<K.PartSkinSpec, Parameters<R.PartBuilder[\"skin\"]>[0]>"],

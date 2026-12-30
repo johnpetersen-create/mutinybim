@@ -5,9 +5,12 @@ import {
   beamSectionPieces,
   rolledBeamLoft,
   columnSectionPieces,
+  classMissingBodyOf,
   classSolidsOf,
   clipPolygonToConvex,
   columnVerticalSpan,
+  modelLevels,
+  normalizeLevelName,
   elementViewCategory,
   fittingBody,
   measuredTapDepth,
@@ -117,6 +120,8 @@ export interface ElementShape {
   readonly role: BodyRole;
   /** Set when the element's height is assumed (a level name with no level element): it is only compared with others on that level name. */
   readonly layer?: string;
+  /** Plain-words basis when a class body provider substituted an assumed dimension (e.g. default depth). */
+  readonly assumed?: string;
   readonly box: Aabb;
   /** Built lazily; may throw for a part whose geometry doesn't resolve (callers report it). */
   readonly pieces: () => readonly Convex[];
@@ -1329,9 +1334,11 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       const { floorMm, layer } = placedFloor(elements, el, levelElevationByName);
       const parts = classSolidsOf(el, { elements, floorMm }, activeClassRegistry(), "check");
       if (!parts?.length) return null;
-      const pieces = classSolidConvexes(parts.filter(p => p.shape.category === "structure"));
+      const structural = parts.filter(p => p.shape.category === "structure");
+      const pieces = classSolidConvexes(structural);
       if (!pieces.length) return null;
-      return { role: "structure", ...(layer === null ? {} : { layer }), box: aabbOfPoints(pieces.flatMap(p => p.points)), pieces: () => pieces };
+      const assumed = structural.find((p) => p.assumed)?.assumed;
+      return { role: "structure", ...(layer === null ? {} : { layer }), ...(assumed ? { assumed } : {}), box: aabbOfPoints(pieces.flatMap(p => p.points)), pieces: () => pieces };
     }
     case "column": {
       const named = levelElevationByName(el.partition?.level ?? "");
@@ -1517,4 +1524,33 @@ export function elementName(elements: Elements, el: BimElement, units?: UnitSyst
 
 export function isPart(el: BimElement | undefined): el is PartInstance {
   return el?.kind === "part";
+}
+
+const levelElevationMaps = new WeakMap<Elements, ReadonlyMap<string, number>>();
+
+function levelLookupFor(elements: Elements): (name: string) => number | null {
+  let map = levelElevationMaps.get(elements);
+  if (!map) {
+    const built = new Map<string, number>();
+    for (const l of modelLevels({ elements })) {
+      built.set(l.name, l.elevationMm);
+      built.set(`~${normalizeLevelName(l.name)}`, l.elevationMm);
+    }
+    levelElevationMaps.set(elements, built);
+    map = built;
+  }
+  const m = map;
+  return (name: string) => m.get(name) ?? m.get(`~${normalizeLevelName(name)}`) ?? null;
+}
+
+/** Plain-words reason why a structural component has no clash body because a required dimension is unstated; null otherwise. */
+export function componentMissingClassBody(elements: Elements, el: BimElement): string | null {
+  if (el.kind !== "component") return null;
+  return classMissingBodyOf(el, elements, activeClassRegistry());
+}
+
+/** Plain-words assumed-dimension basis when a structural component's clash body used a default dimension; null otherwise. */
+export function componentAssumedBody(elements: Elements, el: BimElement): string | null {
+  if (el.kind !== "component") return null;
+  return elementShape(elements, el, levelLookupFor(elements))?.assumed ?? null;
 }

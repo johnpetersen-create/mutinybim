@@ -144,7 +144,7 @@ import { BRANCH_CLOSE_APPROVAL_REASON, BRANCH_MERGE_INTO_APPROVAL_REASON, BRANCH
 import { SCRIPT_EXPIRED_WORDS, applyReplacements, keepScript, keptScriptId, notePreview, previewLinesOf, previewOf, readKeptScript, type KeptPreview, type KeptScript, type ScriptPreviewStore } from "./previews";
 import { compactGovernance } from "./governance-summary";
 import { buildLineExcerpt, buildReplaceFailedExcerpt, extractErrorLineNumber, grepScriptSource, sliceScriptSource, type ScriptSourceRange } from "./source-inspect";
-import { savedEarlier } from "./saved-earlier";
+import { confirmSave, savedEarlier } from "./saved-earlier";
 import { withNextAfterBranchSave } from "./model-pull-nudge";
 import { SCRIPT_APPLY_TOOL, SCRIPT_SAVE_PART_TYPE_TOOL, scriptRunAllowed } from "./tier";
 import { LINKED_READS_BUSY } from "../linked-ifc/busy";
@@ -3363,6 +3363,11 @@ function conflictingElementsSinceBase(
   return conflicts;
 }
 
+/** Only edits sent under the durable history key can be confirmed this way. */
+interface SaveAttempt {
+  line?: Pick<ApplyAccess, "modelId" | "branchStart"> | undefined;
+}
+
 /** The arguments of an apply that say which save it is and what its script may read. */
 interface RetriedApply {
   readonly project_id: string;
@@ -3425,7 +3430,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
    * revision, ids, settings and connection counts. Nothing the script read is in it: no report, other line or linked model. No records are sent for it,
    * so it is cheap on a large model. Its answer is bound to the same line and permissions as a run's, and read under the same check.
    */
-  async function savedByEarlierTry(args: RetriedApply, extra: unknown): Promise<ToolResult | null> {
+  async function savedByEarlierTry(args: RetriedApply, extra: unknown, expected?: SaveAttempt["line"]): Promise<ToolResult | null> {
     const saveKey = applySaveKey();
     if (saveKey === undefined) return null;
     let found: { readonly model: ModelArgs; readonly result: ToolResult; readonly line: Pick<ApplyAccess, "modelId" | "branch" | "branchStart"> } | null;
@@ -3444,6 +3449,8 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
       return null;
     }
     if (!found) return null;
+    // A checkout or rebase during a delayed read must not confirm a save on a different line.
+    if (expected && (expected.modelId !== found.line.modelId || expected.branchStart !== found.line.branchStart)) return refusedReplay("unknown");
     // It saved: from here it answers or is withheld, and never runs again.
     try {
       const access = { ...found.line, script: args.output === undefined, privateNotes: await needsPrivateNotes(args, extra) };
@@ -3466,14 +3473,15 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
     const resolved = await resolveScript(helpers, extra, await helpers.library(extra), args.script);
     return !(resolved.ok && resolved.script.reads.sharedOnly === true);
   }
-  const applyOnce = (args: RetriedApply, extra: unknown, work: () => Promise<ToolResult>) => onceThrough("apply", args, extra, async () => {
+  const applyOnce = (args: RetriedApply, extra: unknown, work: (attempt: SaveAttempt) => Promise<ToolResult>) => onceThrough("apply", args, extra, async () => {
     // Look before running: after a restart, running and checking the script again would only find that it had saved.
     const before = await savedByEarlierTry(args, extra);
     if (before) return before;
-    const result = await work();
+    const attempt: SaveAttempt = {};
+    const result = await work(attempt);
     if (isSavedToolResult(result) || wasDeclined(result)) return result;
-    // The save can also land while this try runs.
-    return await savedByEarlierTry(args, extra) ?? result;
+    // The save can also land while this try runs, or just after the server ran out of time to confirm it.
+    return confirmSave(result, () => savedByEarlierTry(args, extra, attempt.line), attempt.line ? undefined : []);
   });
   const pendingWritebacks = new Map<string, Promise<void>>();
   const target = { project_id: (options.schemas ?? PROJECT_SCHEMAS).scripts.project_id, model_id: MODEL_ID };
@@ -4557,7 +4565,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         approval: z.enum(["session_allowed", "ask_every_time"]),
       }),
     },
-    async (args, extra) => applyOnce(args, extra, async () => {
+    async (args, extra) => applyOnce(args, extra, async (attempt) => {
       // The line the apply ran on, so a saved answer says where it landed (`landed_on`).
       let ranOn: LandingLine | undefined;
       return withNextAfterBranchSave(helpers, extra, args.project_id, withLandedOn(await (async (): Promise<ToolResult> => {
@@ -4572,7 +4580,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         if (args.output && args.action_receipt_id) return json({
           status: "refused", message: "Use the action receipt with the kept script preview, not outside output.", nothing_changed: true, ...unattempted,
         });
-        if (args.output) return await applyOutsideOutput(helpers, server, extra, validateBranchModelArgs(args), (proposal, fresh) => gate(helpers, server, extra, proposal, {}, fresh), landedPreviews);
+        if (args.output) return await applyOutsideOutput(helpers, server, extra, validateBranchModelArgs(args), attempt, (proposal, fresh) => gate(helpers, server, extra, proposal, {}, fresh), landedPreviews);
         if (!args.script) return json({ status: "refused", message: "Give script (bim_run_script's apply_with.args) or, from an outside client, output with provenance.", next: NEXT_STEP.previewFirst, nothing_changed: true });
         const blocked = await machineWords(helpers, extra);
         if (blocked) return json({ status: "refused", message: blocked, nothing_changed: true });
@@ -5157,6 +5165,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           }
           const key = keyForSave(args, { privateNotes: runForAttempt.slice.includePrivateNotes === true, files: exportsForAttempt.length + analysesForAttempt.length > 0 });
           if (!key.ok) return { editResult: key.answer, mismatchObserved: null };
+          attempt.line = key.save_key ? { modelId: runForAttempt.head.modelId, branchStart: runForAttempt.branchStart ?? null } : undefined;
           const editResult = await stage("save", () => helpers.edit(
             SCRIPT_APPLY_TOOL,
             extra,
@@ -5488,7 +5497,7 @@ type ApplyArgs = ModelArgs & { base_revision: number; output?: Record<string, un
  * hash, label, step and change counts must match the call (what the card
  * showed), it always asks the person, and it lands as one undo step.
  */
-async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer, extra: unknown, args: ApplyArgs, ask: (proposal: ApprovalProposal, fresh?: GateFreshness) => Promise<ToolResult | null>, landedPreviews?: LandedPreviewLedger): Promise<ToolResult> {
+async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer, extra: unknown, args: ApplyArgs, attempt: SaveAttempt, ask: (proposal: ApprovalProposal, fresh?: GateFreshness) => Promise<ToolResult | null>, landedPreviews?: LandedPreviewLedger): Promise<ToolResult> {
   if (!args.provenance) return json({ status: "refused", message: "An output from an outside client needs provenance (script_hash, kit_version, client).", next: NEXT_STEP.outsideProvenance, nothing_changed: true });
   if (args.approval !== "ask_every_time") return json({ status: "refused", message: "An outside client's output asks the person every time; call again with approval: ask_every_time.", next: NEXT_STEP.askEveryTime, nothing_changed: true });
   const scope = helpers.scope(extra, args.project_id);
@@ -5611,6 +5620,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
     // The server ran no script here, so it read no notes for this call.
     const key = keyForSave(args, { privateNotes: outsideAccess().privateNotes, files: exports.length + analyses.length > 0 });
     if (!key.ok) return { savedResult: key.answer, mismatchObserved: null };
+    attempt.line = key.save_key ? { modelId: headForAttempt.modelId, branchStart: activeBranchStart ?? null } : undefined;
     const savedResult = await helpers.edit(
       SCRIPT_APPLY_TOOL,
       extra,

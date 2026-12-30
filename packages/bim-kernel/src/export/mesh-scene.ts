@@ -2,7 +2,7 @@ import { asCeiling } from "../ceilings/read";
 import { rectangularBeamPrism, rolledBeamMesh } from "../elements/beam-prism";
 import { beamSectionMesh, columnSectionHolePlan, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
 import { BUILDING_ROLE } from "../drawing/solids";
-import { componentBaseMm, storedComponentHeightMm } from "../elements/component-box";
+import { componentBaseMm, flatFinishSkin, storedComponentHeightMm } from "../elements/component-box";
 import { perp, srgbToLinear, sub, tiltedZ, unit, type Tilt } from "../geometry";
 import { hostSolidBlocks } from "../hosting/voids";
 import { classSolidsOf, hasClassSolids, type ClassSolidPart } from "../kinds/class-solids-point";
@@ -1107,7 +1107,7 @@ function appendElementGeometry(
         }
         return "handled";
       }
-      const cut = el.branches.length && faceOpeningMesh(model.elements, el, { radialSegments, floorMm: z });
+      const cut = faceOpeningMesh(model.elements, el, { radialSegments, floorMm: z });
       if (cut) {
         appendTriMeshWithCreaseNormals(builder, Float64Array.from(cut.positions), cut.indices, creaseAngleDeg);
         return "handled";
@@ -1178,6 +1178,11 @@ function appendElementGeometry(
       return "handled";
     }
     case "component": {
+      const skin = flatFinishSkin(el, floorMm);
+      if (skin) {
+        appendPrism(builder, skin.outline, skin.holes, skin.z0, skin.z1);
+        return "handled";
+      }
       // A furniture or casework height of its own, from its base; else 900 from the floor, as always.
       const height = storedComponentHeightMm(el) ?? 900;
       const baseMm = floorMm + componentBaseMm(el);

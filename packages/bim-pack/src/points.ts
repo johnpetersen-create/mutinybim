@@ -37,7 +37,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { CONNECTION_QUANTITY_CHECK_POINT, LOAD_SAVE_CHECK_POINT, PIPE_RUN_CHECK_POINT, SERVES_RULE_POINT, SERVICE_BRANCH_POINT, SERVICE_OPEN_END_POINT, SERVICE_LINE_CODE_POINT, STARTER_CONNECTION_TYPE_POINT, SYSTEM_LABEL_POINT } from "@permitzip/bim-kernel";
 import { CLASSIFICATION_POINT, COST_SOURCE_POINT, MEASURE_RULE_POINT, KNOWN_COST_PARTIES } from "@permitzip/bim-kernel";
-import { REQUIREMENTS_SOURCE_CONTRACT, REQUIREMENTS_SOURCE_POINT, PROPOSER_POINT, DISCIPLINE_POINT, disciplineAncestors, disciplineDef } from "@permitzip/bim-kernel";
+import { REQUIREMENTS_SOURCE_CONTRACT, REQUIREMENTS_SOURCE_POINT, PROPOSER_POINT, DISCIPLINE_POINT, disciplineAncestors, disciplineDef, readImportedClasses } from "@permitzip/bim-kernel";
 import { z } from "zod";
 import { BLOCK_DEPENDENCY_POINT, BLOCK_HOP_POINT, BLOCK_TABLE_POINT, CHART_KIND_POINT, CHART_SOURCE_POINT, CHART_SPACE_POINT, FIELD_RESOLVER_POINT, POSITION_POLICY_POINT, SCHEMATIC_ROLE_GLYPH_POINT, TAG_FIELD_ALIAS_POINT, TAG_STYLE_PRESET_POINT, tagStylePresets, COMMAND_POINT, DIAGRAM_GRAPH_POINT, FIELD_PROVIDER_POINT, FORM_SCHEDULE_POINT, OCCUPANT_DENSITY_SOURCE_POINT, OUTDOOR_AIR_READER_POINT, PRESSURE_TARGET_POINT, DRAWN_SOURCE_POINT, NETWORK_COUPLING_POINT } from "@permitzip/bim-kernel";
 import { PART_TYPE_POINT } from "@permitzip/bim-kernel";
@@ -172,6 +172,7 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
         ...(/^#[0-9a-f]{6}$/.test(d.display.colour) ? [] : [`discipline ${d.id}: its colour "${d.display.colour}" isn't #rrggbb`]),
         ...(d.parent === undefined || disciplineDef(d.parent, set) ? [] : [`discipline ${d.id}: its parent "${d.parent}" isn't a registered discipline`]),
         ...(d.parent !== undefined && disciplineAncestors(d.id, set).includes(d.id) ? [`discipline ${d.id} is its own ancestor`] : []),
+        ...readImportedClasses(d.importedClasses).problems.map((problem) => `discipline ${d.id}: ${problem}`),
       ]),
     null,
   ),

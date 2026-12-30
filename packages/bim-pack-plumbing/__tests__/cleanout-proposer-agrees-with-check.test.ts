@@ -148,6 +148,26 @@ describe("cleanout proposer and the cleanout check agree", () => {
     b.ok(apply);
   });
 
+  it("keeps the same uphill spool when another drain has already pinned the cleanout type", () => {
+    const b = new TestBuilding();
+    codeBasis(b, "UPC 2021");
+    const place = (idPrefix: string, y: number) => {
+      b.ok({ type: "route_run", idPrefix, levelId: "lvl-1", domain: "pipe", size: PVC(4), elevationMm: 1200, slopeInPerFt: 0.25, system: SAN,
+        points: [{ x: 0, y, elevationMm: 1200 }, { x: 0, y, elevationMm: 300 }, { x: 1200, y }] });
+      const seg = sanSegs(b.head).find(s => horizontal(s) && s.start.y === y)!;
+      const a = answer(b.head, [seg.id]);
+      expect(a.ghosts).toHaveLength(1);
+      const g = a.ghosts[0]!;
+      const apply = acceptCleanoutsCommand(b.head, a.ghosts, { idPrefix: `${idPrefix}-co` });
+      if (typeof apply === "string") throw new Error(apply);
+      b.ok(apply);
+      return { typeId: g.typeId, atMm: g.atMm };
+    };
+    const first = place("first-stack", 0);
+    expect(b.head.elements[first.typeId]?.kind).toBe("part_type");
+    expect(place("second-stack", 20 * FT)).toEqual(first);
+  });
+
   it("still leaves room for a pitched spool when a stack holds the uphill end in place", () => {
     const b = new TestBuilding();
     codeBasis(b, "UPC 2021");

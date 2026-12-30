@@ -46,10 +46,12 @@ describe("Showcase title blocks fit their slots", () => {
   });
 
   it.each([
+    ["sheet-g960-ifc4-tray-busway", "IFC4 TRAY AND BUSWAY EXCHANGE"],
     ["sheet-s701-seismic-base-shear", "SEISMIC BASE SHEAR (ASCE 7-22 ELF)"],
     ["sheet-m330-measured-energy", "MEASURED AGAINST PREDICTED ENERGY"],
     ["sheet-p106", "VENT DEAD LEGS TRIMMED BACK TO THEIR TEES"],
     ["sheet-e153", "BUILDING B — BILL OF MATERIALS & LONG-LEAD ITEMS"],
+    ["sheet-e162", "EMERGENCY SOURCE CONNECTIONS"],
   ])("prints the full %s title inside the title strip", (id, title) => {
     const scene = buildSheetSceneFor(model, id, { projectName: PROJECT });
     const fit = scene.titleBlockFits?.find((f) => f.field === "sheet_title");
@@ -125,10 +127,12 @@ describe("Showcase title blocks fit their slots", () => {
       "A-202 sheet_title",
       "E-152 sheet_title",
       "E-153 sheet_title",
+      "E-162 sheet_title",
       "E-170 sheet_title",
       "G-025 contract_number",
       "G-466 sheet_title",
       "G-935 sheet_title",
+      "G-960 sheet_title",
       "G-970 sheet_title",
       "M-152 sheet_title",
       "M-330 sheet_title",

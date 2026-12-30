@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: Apache-2.0
+import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { setImmediate as breathe } from "node:timers/promises";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
+import { makePlayCopy, type ModelState } from "@permitzip/bim-kernel";
+import { z } from "zod";
+import type { WebStore } from "./db";
+import type { ModelFile } from "./model-files";
+import { namedMeshFile, type ModelMeshFiles } from "./model-mesh-files";
+import type { Organization } from "./organizations";
+
+const compress = promisify(gzip);
+const MiB = 1024 * 1024;
+
+export const draftFields = z.object({
+  title: z.string().trim().min(1).max(100),
+  description: z.string().trim().max(400),
+  organization: z.union([z.literal(""), z.uuid()]),
+  slug: z.string().max(120).regex(/^[a-z0-9-]*$/),
+  revision: z.number().int().nonnegative(),
+  file: z.string().max(200),
+});
+const metadata = draftFields.extend({
+  company: z.string().max(100), fileName: z.string(), fileHash: z.string(),
+  omissions: z.number().int().nonnegative(),
+});
+const row = z.looseObject({
+  id: z.uuid(), model: z.string(), owner: z.string(), details: z.string(),
+  link: z.uuid().nullable(), listed: z.number(), portfolio: z.number(),
+});
+const columns = "id, model, owner, details, link, listed, portfolio";
+function read(value: unknown) {
+  const record = row.parse(value);
+  return { ...record, ...metadata.parse(JSON.parse(record.details)) };
+}
+export type Release = ReturnType<typeof read>;
+export const canRepresent = (group: Organization) =>
+  Boolean(group.grant) && (group.role === "owner" || group.role === "manager");
+
+export function drawing(file: ModelFile, model: string, revision: number): boolean {
+  return file.model_id === model && file.revision === revision && file.content_type === "application/pdf"
+    && (file.kind === "printed_set" || file.kind === "issued_set" || file.kind === "export_pdf");
+}
+
+/** Serialize just what the guest sees. Never persist the incremental reader, source or history. */
+export async function freezeWalk(model: ModelState, kept: ModelMeshFiles) {
+  const steps = makePlayCopy(model);
+  let step = steps.next();
+  while (!step.done) {
+    await breathe();
+    step = steps.next();
+  }
+  const copy = step.value;
+  const body = JSON.stringify({ model: copy.model, startViewId: copy.startViewId });
+  if (Buffer.byteLength(body) > 96 * MiB) return null;
+  const scene = await compress(body);
+  const shapes = new Map<string, Uint8Array>();
+  let size = scene.byteLength;
+  for (const digest of copy.meshFiles) {
+    const bytes = await namedMeshFile(model.modelId, model, digest, kept);
+    if (!bytes || (size += bytes.byteLength) > 64 * MiB) return null;
+    shapes.set(digest, bytes);
+  }
+  const left = copy.leftOut;
+  const omissions = left.fileParts + left.lamps + left.pictures + left.sounds +
+    Object.values(left.kinds).reduce((a, b) => a + b, 0);
+  return { scene, shapes, size, omissions };
+}
+
+/** Lives beside the saved models on the single web authority's persistent volume.
+ * Private IDs never become public. A withdrawn link is never issued again. */
+export class Showcases {
+  private opened?: DatabaseSync;
+  constructor(private readonly file: string, private readonly records: WebStore) {}
+  private get db() {
+    if (this.opened) return this.opened;
+    const db = new DatabaseSync(this.file);
+    db.exec(`
+      PRAGMA foreign_keys=ON;
+      CREATE TABLE IF NOT EXISTS releases(
+        id TEXT PRIMARY KEY, model TEXT NOT NULL, owner TEXT NOT NULL, details TEXT NOT NULL,
+        organization TEXT NOT NULL, slug TEXT NOT NULL, size INTEGER NOT NULL, scene BLOB NOT NULL,
+        link TEXT UNIQUE, listed INTEGER DEFAULT 0, portfolio INTEGER DEFAULT 0, published INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS mine ON releases(model,owner);
+      CREATE INDEX IF NOT EXISTS gallery ON releases(listed,published);
+      CREATE INDEX IF NOT EXISTS portfolios ON releases(organization,portfolio,published);
+      CREATE TABLE IF NOT EXISTS shapes(
+        release TEXT REFERENCES releases(id) ON UPDATE CASCADE ON DELETE CASCADE, digest TEXT, body BLOB NOT NULL,
+        PRIMARY KEY(release,digest)
+      );
+    `);
+    this.opened = db;
+    return db;
+  }
+  close() { this.opened?.close(); }
+
+  mine(model: string, owner: string) {
+    return this.db.prepare("SELECT " + columns + " FROM releases WHERE model=? AND owner=? ORDER BY rowid DESC").all(model, owner).map(read);
+  }
+
+  save(model: string, owner: string, details: z.infer<typeof metadata>, walk: NonNullable<Awaited<ReturnType<typeof freezeWalk>>>) {
+    const id = randomUUID();
+    const data = metadata.parse(details);
+    const db = this.db;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const usage = db.prepare("SELECT count(*) AS n, coalesce(sum(size),0) AS bytes FROM releases WHERE owner=?").get(owner);
+      const total = db.prepare("SELECT coalesce(sum(size),0) AS bytes FROM releases").get();
+      if (Number(usage?.n) >= 32 || Number(usage?.bytes) + walk.size > 256 * MiB || Number(total?.bytes) + walk.size > 1024 * MiB) {
+        db.exec("ROLLBACK");
+        return false;
+      }
+      db.prepare("INSERT INTO releases(id,model,owner,details,organization,slug,size,scene) VALUES(?,?,?,?,?,?,?,?)")
+        .run(id, model, owner, JSON.stringify(data), data.organization, data.slug, walk.size, walk.scene);
+      const add = db.prepare("INSERT INTO shapes(release,digest,body) VALUES(?,?,?)");
+      for (const [key, bytes] of walk.shapes) add.run(id, key, bytes);
+      db.exec("COMMIT");
+      return true;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  publish(item: Release, listed: boolean, portfolio: boolean) {
+    if (portfolio && !item.organization) return false;
+    return this.db.prepare("UPDATE releases SET link=?,listed=?,portfolio=?,published=? WHERE id=? AND model=? AND owner=? AND link IS NULL")
+      .run(randomUUID(), Number(listed), Number(portfolio), Date.now(), item.id, item.model, item.owner).changes === 1;
+  }
+  withdraw(item: Release) {
+    // Retire the private form identity too. A delayed publish request must not
+    // create a fresh link after the owner has withdrawn the first one.
+    return this.db.prepare("UPDATE releases SET id=?,link=NULL,listed=0,portfolio=0,published=NULL WHERE id=? AND link=?")
+      .run(randomUUID(), item.id, item.link).changes === 1;
+  }
+  discard(item: Release) {
+    return this.db.prepare("DELETE FROM releases WHERE id=? AND link IS NULL").run(item.id).changes === 1;
+  }
+  forget(model: string, owner: string) {
+    this.db.prepare("DELETE FROM releases WHERE model=? AND owner=?").run(model, owner);
+  }
+
+  async authorized(item: Release) {
+    const { owner, model, organization } = item;
+    const found = await this.records.accessTo(owner, model);
+    if (found?.access !== "owner" || found.model.is_template || !(await this.records.userById(owner))?.email_confirmed_at) return false;
+    if (!organization) return true;
+    return (await this.records.organizations.read(owner, model)).groups.some((g) =>
+      g.id === organization && g.name === item.company && canRepresent(g));
+  }
+
+  async resolve(key: string, previewOwner?: string) {
+    const raw = previewOwner
+      ? this.db.prepare("SELECT " + columns + " FROM releases WHERE id=? AND owner=?").get(key, previewOwner)
+      : this.db.prepare("SELECT " + columns + " FROM releases WHERE link=?").get(key);
+    if (!raw) return null;
+    const item = read(raw);
+    if (!await this.authorized(item)) return null;
+    return this.current(item) ? item : null;
+  }
+
+  current(item: Release) {
+    return Boolean(this.db.prepare("SELECT 1 FROM releases WHERE id=? AND link IS ?").get(item.id, item.link));
+  }
+
+  bytes(item: Release, digest?: string) {
+    if (!this.current(item)) return null;
+    const blob = digest === undefined
+      ? this.db.prepare("SELECT scene AS body FROM releases WHERE id=?").get(item.id)
+      : this.db.prepare("SELECT body FROM shapes WHERE release=? AND digest=?").get(item.id, digest);
+    return blob?.body instanceof Uint8Array ? blob.body : null;
+  }
+
+  async catalog(organization: string, slug: string) {
+    const rows = organization
+      ? this.db.prepare("SELECT " + columns + " FROM releases WHERE portfolio=1 AND organization=? AND (?='' OR slug=?) ORDER BY published DESC LIMIT 24").all(organization, slug, slug)
+      : this.db.prepare("SELECT " + columns + " FROM releases WHERE listed=1 ORDER BY published DESC LIMIT 24").all();
+    const allowed = await Promise.all(rows.map(async (value) => {
+      const item = read(value);
+      return await this.authorized(item) ? item : null;
+    }));
+    return allowed.flatMap((item) => item?.link && this.current(item) ? [{
+      id: item.link, title: item.title, description: item.description, company: item.company, drawings: !!item.file,
+      ...(organization ? { organization, slug: item.slug } : {}),
+    }] : []);
+  }
+}

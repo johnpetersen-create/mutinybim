@@ -722,10 +722,10 @@ describe("WS-1.5: DHWR recirculation solver & loop sizing", () => {
     source: BUILTIN,
   };
 
-  function buildDhwr(pumpHeadFt: number, dhwrDesign: Record<string, unknown>): ModelState {
+  function buildDhwr(pumpHeadFt: number, dhwrDesign: Record<string, unknown>, pump = RECIRC_PUMP(pumpHeadFt)): ModelState {
     return apply(emptyModel("ws1-dhwr"), [
       { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
-      { type: "place_part", partId: "p1", typeId: "t:rpump", partType: RECIRC_PUMP(pumpHeadFt), levelId: "L1", position: { x: 0, y: 0 }, offsetMm: 1000, mark: "RP-1" },
+      { type: "place_part", partId: "p1", typeId: "t:rpump", partType: pump, levelId: "L1", position: { x: 0, y: 0 }, offsetMm: 1000, mark: "RP-1" },
       { type: "place_part", partId: "bt1", typeId: "t:btank", partType: BUFFER_TANK, levelId: "L1", position: { x: 200 * FT, y: 0 }, offsetMm: 1000, mark: "BT-1" },
       {
         type: "route_run",
@@ -743,6 +743,53 @@ describe("WS-1.5: DHWR recirculation solver & loop sizing", () => {
       { type: "save_catalog_entry", entry: { type: "plumbing_settings", name: PLUMBING_SETTINGS_NAME, sizingMode: "check", dhwrBySystem: { "sys-dhwr": dhwrDesign } } },
     ]);
   }
+
+  function ratedLoop(rating: Record<string, number | string>, maxVelocityFps = 10) {
+    const pump = { ...RECIRC_PUMP(25), typeValues: { external_pump: true, ...rating } };
+    const model = buildDhwr(25, { designFlowGpm: 2, maxVelocityFps }, pump);
+    const report = pipeSystemReportOf(model.elements, "sys-dhwr");
+    if (report?.kind !== "water") throw Error("Expected a return pressure report");
+    return { report, sizing: runSizeSystem(model, "sys-dhwr") };
+  }
+
+  it("requires the pump curve to cover the design flow, including its endpoints", () => {
+    const check = (lo: number, hi: number) => ratedLoop({
+      pump_curve: JSON.stringify({ kind: "table_lookup", independent: [lo, hi], dependent: [35, 30], interpolation: "linear" }),
+    });
+    for (const { report, sizing } of [check(0, 1), check(3, 5)]) {
+      expect(report.pass).toBeNull();
+      expect(report.dhwr?.pump?.availableHeadAtDutyFt).toBeNull();
+      expect(report.unverified).toContainEqual(expect.stringMatching(/curve covering 2 gpm/i));
+      expect(sizing.dhwr?.pump?.meetsDuty).toBeNull();
+      expect(sizing.findings).toContainEqual(expect.objectContaining({ code: "pump_duty_unknown" }));
+    }
+    expect(check(0, 2).report.pass).toBe(true);
+    expect(check(2, 4).report.pass).toBe(true);
+  });
+
+  it("withholds a pass for a connected pump with no curve or complete duty rating", () => {
+    const incomplete: Record<string, number>[] = [{}, { rated_gpm: 5 }, { rated_head_ft: 30 }];
+    for (const rating of incomplete) {
+      const { report, sizing } = ratedLoop(rating);
+      expect(report.dhwr?.pump?.meetsDuty).toBeNull();
+      expect(report.pass).toBeNull();
+      expect(report.unverified).toContainEqual(expect.stringMatching(/pump curve.*rated flow and head/i));
+      expect(sizing.findings).toContainEqual(expect.objectContaining({ elementId: "p1", severity: "warning", code: "pump_duty_unknown" }));
+    }
+    expect(ratedLoop({}, 0.5).report.pass).toBe(false);
+    expect(ratedLoop({ rated_gpm: 2, rated_head_ft: 30 }).report.pass).toBe(true);
+  });
+
+  it("compares the rated point with the required duty without claiming head at a higher flow", () => {
+    const { report, sizing } = ratedLoop({ rated_gpm: 0.5, rated_head_ft: 500 });
+    expect(report.pass).toBe(false);
+    expect(sizing.dhwr?.pump?.meetsDuty).toBe(false);
+    expect(report.dhwr?.pump?.availableHeadAtDutyFt).toBeNull();
+    for (const message of [report.warnings.find(w => w.elementId === "p1")?.message, sizing.findings.find(f => f.code === "pump_undersized")?.message]) {
+      expect(message).toMatch(/rated.*0\.5 gpm.*500 ft.*2 gpm/i);
+      expect(message).not.toContain("delivers 500 ft at 2 gpm");
+    }
+  });
 
   it("withholds pump duty until the balancing loss is known and keeps known failures", () => {
     const loop = (headFt: number, maxVelocityFps = 8) => apply(buildDhwr(headFt, { designFlowGpm: 2, maxVelocityFps, fittingAllowancePct: 0 }), [

@@ -15,6 +15,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { switchGroups } from "../controls/switch-groups";
 import { readControlEmergencyMode, readSwitchLeg } from "../controls/values";
+import { emergencyModeOf } from "./outage";
 import { distributionOf, electricalName, hasPositions, isGeneratorAccessory } from "./systems";
 
 /**
@@ -71,6 +72,8 @@ function readCircuit(elements: Elements, link: ServiceLink): EffectRead {
     const member = elements[elementId];
     // A circuit to a generator runs its heater and charger. What the generator makes doesn't follow it.
     if (member?.kind !== "part" || (link.role === "branch" && typeOf(elements, member)?.definition.category === "electrical_equipment" && isGeneratorAccessory(link, distributionOf(elements, member)))) continue;
+    // A self-powered unit brings its own power and no building breaker controls it.
+    if (emergencyModeOf(elements, member) === "self_powered") continue;
     // Each circuit says this of its parts: one served from more than one place stays on while any of them is.
     out.nodes.push({ id: inputOf(elementId), name: elementId, from: [wayOf(link.id)], rule: "any" });
     out.uses.push({ elementId, node: inputOf(elementId), as: "supply", without: "No power" });
@@ -183,8 +186,17 @@ export const ELECTRICAL_EFFECTS: EffectSourceRow = {
   along: "links",
   read(record, elements) {
     if (record.kind === "service_link") return isElectrical(record) ? readCircuit(elements, record) : null;
-    const letter = record.kind === "part" ? readSwitchLeg(record) : "";
-    return record.kind === "part" && letter ? { groups: [`${record.levelId}\n${letter}`] } : null;
+    if (record.kind !== "part") return null;
+    if (emergencyModeOf(elements, record) === "self_powered") {
+      const ownSwitch = switchOf(record.id);
+      return {
+        nodes: [{ id: ownSwitch, name: `${electricalName(elements, record)} switch` }],
+        handles: [{ elementId: record.id, node: ownSwitch, name: "Switch" }],
+        uses: [{ elementId: record.id, node: ownSwitch, as: "control" }],
+      };
+    }
+    const letter = readSwitchLeg(record);
+    return letter ? { groups: [`${record.levelId}\n${letter}`] } : null;
   },
   readGroup(_leg, records, elements) {
     const leg = legOf(elements, records.flatMap((r) => (r.kind === "part" ? [r] : [])));

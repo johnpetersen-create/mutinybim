@@ -54,7 +54,7 @@ import { voidAboveWallTop } from "../hosting/voids";
 import { DRIVE_USE_ID } from "../part-model/drive";
 import { isTieSetting, settableUse, USE_SETTING_PREFIX, useSettingsProblem } from "../use/settings";
 import { usablesOf } from "../use/usable";
-import { OPENING_CUT_KEYS, OPENING_SHAPE_KEY, OPENING_SILL_KEY, OPENING_VOID_ROW, hasOpeningCut, hostLineOf, openingCutValuesProblem, openingHoleProblem, openingHolesOverlap, openingHoleSpan, openingSillMm, openingWallFit, roundOpening } from "../hosting/rows";
+import { OPENING_COMBINE_KEY, OPENING_CUT_KEYS, OPENING_PAST_TOP_KEY, OPENING_SHAPE_KEY, OPENING_SILL_KEY, OPENING_VOID_ROW, openingArrangementProblem, openingRunsPastTop, openingsCombine, hasOpeningCut, hostLineOf, openingCutValuesProblem, openingHoleProblem, openingHolesOverlap, openingHoleSpan, openingSillMm, openingWallFit, roundOpening } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { asElementId, KNOWN_LOCK_STATES, type BimElement, type Component, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type SlabEdgeThickening, type Vec2 } from "../types";
 import { GRIDS_ARC_FEATURE } from "./create-feature";
@@ -735,7 +735,7 @@ function checkOpeningHole(opening: Opening, working: Readonly<Record<string, Bim
     const why = openingHoleProblem(what, hole, len, units);
     if (why) refuse("invalid_value", why, [opening.id, host.id]);
   }
-  if (resize && host.kind === "wall") {
+  if (resize && host.kind === "wall" && !openingRunsPastTop(opening)) {
     const cut = OPENING_VOID_ROW.voidOf(opening, host, working);
     if (cut && voidAboveWallTop(host, cut))
       refuse("invalid_value", `The hole around the ${what} would reach above the top of ${elementName(host)}; shorten the opening or reduce the gap above it`, [opening.id, host.id]);
@@ -744,7 +744,7 @@ function checkOpeningHole(opening: Opening, working: Readonly<Record<string, Bim
   for (const siblingId of hostedIds(resize ? model.elements : working, host.id)) {
     if (siblingId === opening.id) continue;
     const other = working[siblingId];
-    if (other?.kind !== "opening") continue;
+    if (other?.kind !== "opening" || openingsCombine(opening, other)) continue;
     // `onlyReach`: an edit that never checked neighbours before checks them only where a hole reaches past its opening.
     if (onlyReach && !own && !hasOpeningCut(other, working)) continue;
     if (resize) {
@@ -1434,6 +1434,13 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             const cutWhy = openingCutValuesProblem(next.openingType.replace(/_/g, " "), effValues);
             if (cutWhy) refuse("invalid_value", cutWhy, [next.id]);
             openingCutEdits.set(next.id, next);
+          }
+          // Taking either back means the opening has to fit, and stand clear, like any other.
+          if (next.kind === "opening" && (effValues[OPENING_PAST_TOP_KEY] !== undefined || effValues[OPENING_COMBINE_KEY] !== undefined)) {
+            const arrangeWhy = openingArrangementProblem(next.openingType.replace(/_/g, " "), next.openingType, effValues);
+            if (arrangeWhy) refuse("invalid_value", arrangeWhy, [next.id]);
+            if (effValues[OPENING_PAST_TOP_KEY] !== undefined) openingSillEdits.set(next.id, next);
+            if (effValues[OPENING_COMBINE_KEY] !== undefined) openingCutEdits.set(next.id, next);
           }
           // Clearing a round shape can activate previously ignored rectangular extensions.
           if (effValues[OPENING_SHAPE_KEY] !== undefined) {

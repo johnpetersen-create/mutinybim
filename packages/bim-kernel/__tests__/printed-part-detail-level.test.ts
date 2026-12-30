@@ -44,9 +44,9 @@ const definition: PartTypeDefinition = {
   } as unknown as PartTypeDefinition["model"],
 };
 
-function placed(): Log {
+function placed(def: PartTypeDefinition = definition): Log {
   const m = twoLevels("part-detail-level");
-  m.ok({ type: "save_part_types", label: "Made-up part", types: [{ typeId: "t", definition }] });
+  m.ok({ type: "save_part_types", label: "Made-up part", types: [{ typeId: "t", definition: def }] });
   m.ok({ type: "place_part", partId: "part", typeId: "t", levelId: "L1", position: { x: 0, y: 0 } });
   m.ok({ type: "create_3d_view", viewId: "iso", name: "Iso", camera: { eye: { x: 9000, y: -13_000, z: 9700 }, target: { x: 0, y: 0, z: 600 }, up: { x: 0, y: 0, z: 1 }, fovDeg: 45, orthoHeightMm: 8000 }, cropBox: { center: { x: 0, y: 0, z: 1000 }, halfSize: { x: 2000, y: 2000, z: 1500 }, rotationDeg: 0 } });
   m.ok({ type: "create_view", viewId: "plan", name: "Plan", viewType: "floor_plan", crop: { min: { x: -2000, y: -2000 }, max: { x: 2000, y: 2000 } }, props: { discipline: "architecture", level: "Level 1", scale: 48 } });
@@ -132,6 +132,42 @@ test("a plan draws a box's four sides once, not once for its top and once for it
   try {
     // Before the engine every piece is a plain box at any detail level: the body and the bolt.
     expect(lines(m, "plan", "medium")).toBe(8);
+  } finally {
+    setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
+  }
+});
+
+function proofMissing(m: Log): string[] {
+  const part = m.head.elements["part"];
+  if (part?.kind !== "part") throw new Error("missing part");
+  const missingPlanParts: string[] = [];
+  drawPartSymbol(m.head, part, () => {}, () => {}, false, "medium", { noHiddenLines: true, missingPlanParts });
+  return missingPlanParts;
+}
+
+it("keeps previews usable and reports a missing model-only part for printing", async () => {
+  const m = placed();
+  setPartMeshProvider(null);
+  try {
+    expect(buildViewScene(m.head, "plan").scene.missingPlanParts).toEqual(["part"]);
+    expect(proofMissing(m)).toEqual(["part"]);
+  } finally {
+    setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
+  }
+  expect(lines(m, "plan", "fine")).toBeGreaterThan(0);
+});
+
+it("still draws a simple extrusion without the geometry engine", async () => {
+  const model = structuredClone(definition.model!);
+  model.features.splice(1);
+  const m = placed({ ...definition, model });
+  setPartMeshProvider(null);
+  try {
+    const part = m.head.elements["part"]!;
+    expect(elementSolid(m.head, part, 0, "display")?.mesh).toBeDefined();
+    expect(buildViewScene(m.head, "plan").scene.missingPlanParts).toBeUndefined();
+    expect(proofMissing(m)).toEqual([]);
+    expect(lines(m, "plan", "fine")).toBeGreaterThan(0);
   } finally {
     setPartMeshProvider(new MeshCache(await nodeManifoldEngine()));
   }

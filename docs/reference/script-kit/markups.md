@@ -28,6 +28,11 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`markups.setNote`](#markupssetnote): Writes the note on one or more sheet review markups (null removes it).
 - [`markups.reopen`](#markupsreopen): Reopens addressed or resolved sheet review markups back to open redline status.
 - [`markups.clear`](#markupsclear): Deletes review marks from one sheet.
+- [`markups.viewsWithMarkups`](#markupsviewswithmarkups): Lists every 2D model view (floor plan, ceiling plan, section, elevation, or detail) that has review markups matching status (default "open"), with markup counts and model-space bounds in feet.
+- [`markups.listView`](#markupslistview): Lists review markups on one 2D model view (by view id or name), including status, note, and model-space coordinates (ft).
+- [`markups.addOnView`](#markupsaddonview): Adds a felt-tip marker or highlighter review stroke directly on a 2D model view (floor plan, ceiling plan, section, elevation, or detail) in model-space coordinates (plain mm or units.* Measures).
+- [`markups.renderView`](#markupsrenderview): Queues a 2D model-view PNG image with its review markups overlaid in vivid colour (optionally cropped to focused markups) so bim_run_script returns the picture directly.
+- [`markups.clearView`](#markupsclearview): Deletes review marks from one 2D model view.
 
 ## markups.orphaned
 
@@ -737,6 +742,165 @@ export default defineScript({
     const sh = documents.sheet(ctx, { number: "M-101", name: "Mechanical Plan" });
     markups.add(ctx, sh, { points: [{ x: 140, y: 140 }, { x: 260, y: 140 }] });
     markups.clear(ctx, sh, { status: "open" });
+  },
+});
+```
+
+</details>
+
+## markups.viewsWithMarkups
+
+Lists every 2D model view (floor plan, ceiling plan, section, elevation, or detail) that has review markups matching status (default "open"), with markup counts and model-space bounds in feet.
+
+```ts
+viewsWithMarkups(ctx: ScriptContext, opts?: { status?: MarkupStatus | "all" }): readonly MarkedViewSummary[]
+```
+
+Topics: markups, view markups, model view markups, floor plan markups, enlarged plan markups, viewsWithMarkups, review, redline
+
+Search phrases: which views have markups, find markups on model views, list marked floor plans, model view redlines
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["level", "view", "drawing_item"] },
+  parameters: {},
+  run(ctx) {
+    building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const plan = ctx.id("plan");
+    ctx.edit({ type: "create_view", viewId: plan, name: "Level 1 Plan", viewType: "floor_plan", props: { level: "Level 1", scale: 48 } });
+    markups.addOnView(ctx, plan, { points: [{ x: units.ft(4), y: units.ft(4) }, { x: units.ft(10), y: units.ft(4) }], note: "Check clearance" });
+    ctx.report("Marked views", markups.viewsWithMarkups(ctx));
+  },
+});
+```
+
+</details>
+
+## markups.listView
+
+Lists review markups on one 2D model view (by view id or name), including status, note, and model-space coordinates (ft).
+
+```ts
+listView(ctx: ScriptContext, viewRef: string, opts?: { status?: MarkupStatus | "all"; includeModelPoints?: boolean }): readonly ViewMarkupSummary[]
+```
+
+Topics: markups, view markups, list view markups, floor plan markups, model view markups, review, redline
+
+Search phrases: list markups on a view, read markups on floor plan, inspect model view redlines
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["level", "view", "drawing_item"] },
+  parameters: {},
+  run(ctx) {
+    building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const plan = ctx.id("plan");
+    ctx.edit({ type: "create_view", viewId: plan, name: "Level 1 Plan", viewType: "floor_plan", props: { level: "Level 1", scale: 48 } });
+    markups.addOnView(ctx, plan, { points: [{ x: units.ft(4), y: units.ft(4) }, { x: units.ft(10), y: units.ft(4) }], note: "Verify duct route" });
+    ctx.report("Plan markups", markups.listView(ctx, plan));
+  },
+});
+```
+
+</details>
+
+## markups.addOnView
+
+Adds a felt-tip marker or highlighter review stroke directly on a 2D model view (floor plan, ceiling plan, section, elevation, or detail) in model-space coordinates (plain mm or units.* Measures). Non-printing by default.
+
+```ts
+addOnView(ctx: ScriptContext, viewRef: string, spec: AddViewMarkupSpec): string
+```
+
+Topics: markups, view markups, add view markup, markup floor plan, redline model view, enlarged plan markup, review
+
+Search phrases: add markup to floor plan, mark up a model view, redline a plan view without a sheet
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const plan = ctx.id("plan");
+    ctx.edit({ type: "create_view", viewId: plan, name: "Level 1 Plan", viewType: "floor_plan", props: { level: "Level 1", scale: 48 } });
+    markups.addOnView(ctx, plan, { points: [{ x: units.ft(4), y: units.ft(4) }, { x: units.ft(10), y: units.ft(4) }], color: "#dc2626", note: "Shift branch north" });
+  },
+});
+```
+
+</details>
+
+## markups.renderView
+
+Queues a 2D model-view PNG image with its review markups overlaid in vivid colour (optionally cropped to focused markups) so bim_run_script returns the picture directly.
+
+```ts
+renderView(ctx: ScriptContext, viewRef: string, opts?: RenderViewMarkupOptions): ScriptRenderRequest
+```
+
+Topics: markups, view markups, render view markups, screenshot view markups, visual review, redline
+
+Search phrases: render floor plan with markups, show model view markups, image of marked view
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const plan = ctx.id("plan");
+    ctx.edit({ type: "create_view", viewId: plan, name: "Level 1 Plan", viewType: "floor_plan", props: { level: "Level 1", scale: 48 } });
+    const id = markups.addOnView(ctx, plan, { points: [{ x: units.ft(4), y: units.ft(4) }, { x: units.ft(10), y: units.ft(4) }], note: "Check valve access" });
+    markups.renderView(ctx, plan, { focusMarkupIds: [id] });
+  },
+});
+```
+
+</details>
+
+## markups.clearView
+
+Deletes review marks from one 2D model view. Use status to clear only open, addressed, or resolved marks. Omitting the filter clears all markups on the view. Unknown options and invalid status values are refused.
+
+```ts
+clearView(ctx: ScriptContext, viewRef: string, opts?: { status?: MarkupStatus }): void
+```
+
+Topics: markups, view markups, clear view markups, delete view markups
+
+Search phrases: clear markups on a view, delete floor plan redlines, remove view markups
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const plan = ctx.id("plan");
+    ctx.edit({ type: "create_view", viewId: plan, name: "Level 1 Plan", viewType: "floor_plan", props: { level: "Level 1", scale: 48 } });
+    markups.addOnView(ctx, plan, { points: [{ x: units.ft(4), y: units.ft(4) }, { x: units.ft(10), y: units.ft(4) }] });
+    markups.clearView(ctx, plan, { status: "open" });
   },
 });
 ```

@@ -14,6 +14,7 @@ import {
   componentBaseMm,
   componentBoxSpanMm,
   componentHeightMm,
+  flatFinishSkin,
   storedComponentHeightMm,
   type Component,
   type ModelState,
@@ -221,4 +222,20 @@ describe("giving an older piece its first height keeps it where it was drawn", (
     expect(pointOf(component(m.head, "old")).offsetMm).toBe(760);
     expect(exportedZ(m.head, "old")).toEqual([4000, 4900]);
   });
+});
+
+test("a finish follows its saved top area and leaves the shaft open", () => {
+  const m = twoLevels("finish-area");
+  m.ok({ type: "create_element", elementId: "panel", levelId: "L2", kind: "component", category: "floor_finish",
+    placement: { kind: "point", position: { x: 1000, y: 1000 }, rotationDeg: 90 }, size: { widthMm: 900, depthMm: 600 } });
+  const ring = (pairs: readonly (readonly [number, number])[]) => pairs.map(([x, y]) => ({ x, y }));
+  m.ok({ type: "set_element_placement", elementId: "panel", placement: {
+    kind: "area", levelId: "L2", offsetMm: 18, vertical: "top",
+    outline: ring([[0, 0], [4000, 0], [4000, 3000], [1000, 3000], [1000, 1000], [0, 1000]]),
+    holes: [ring([[2000, 1000], [2000, 2000], [3000, 2000], [3000, 1000]])],
+  } });
+  const panel = component(m.head, "panel");
+  expect(componentBoxSpanMm(panel, 4000)).toEqual({ bottomMm: 4008, topMm: 4018 });
+  expect(flatFinishSkin({ ...panel, position: { x: 10, y: 10 } }, 4000)).toBeNull();
+  expect(exportedZ(m.head, "panel")).toEqual([4008, 4018]);
 });

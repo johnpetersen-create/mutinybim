@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  areaConvexPieces, doorwayObstructions, findPathsOfTravel, flatSlabTopOffsetMm, isLiveElement, levelOf, linkedBodyBounds, openingThroat, outlineAreaMm2, planHostHoles, planObstaclesInBand, recordsOfKinds, segmentOutlineDistance, slabIsSloped, slabMaterialProblem, spaceOutlines, standingPoint, unitSystemOf, elementsOfKind,
+  areaConvexPieces, closestSegmentPair3, doorwayObstructions, findPathsOfTravel, flatSlabTopOffsetMm, isLiveElement, levelOf, linkedBodyBounds, openingThroat, outlineAreaMm2, planHostHoles, planObstaclesInBand, recordsOfKinds, segmentOutlineDistance, slabIsSloped, slabMaterialProblem, spaceOutlines, standingPoint, unitSystemOf, elementsOfKind,
   isLinkedSpace, linkedElementKey, OutlineGrid, REFERENCE_GRID_MM, summarizeLinkedModels,
   type BimElement, type ElementId, type LinkedSurfaceSource, type ModelState, type PathOfTravelPoint, type PlanObstacle, type PlanObstacleRead, type Vec2,
 } from "@permitzip/bim-kernel";
@@ -116,7 +116,10 @@ interface LevelRead { readonly obstacles: readonly PlanObstacle[]; readonly read
 interface Passed { readonly key: string; readonly name: string; readonly alongMm: number }
 
 /** A linked body that could stand in a way, in plan and in height. */
-interface LinkedBody { readonly key: string; readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number }
+interface LinkedBody {
+  readonly key: string; readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number;
+  readonly fitted?: { readonly hull: readonly Vec2[]; readonly from: Vec2; readonly to: Vec2; readonly radius: number };
+}
 interface LinkedRead {
   readonly grid: OutlineGrid<LinkedBody>;
   readonly occurrences: ReadonlyMap<string, number>;
@@ -137,7 +140,14 @@ function linkedBodies(source: LinkedSurfaceSource): LinkedRead {
     occurrences.set(key, (occurrences.get(key) ?? 0) + 1);
     const [x0, y0, z0, x1, y1, z1] = linkedBodyBounds(e), hull = e.hull ?? [], ring: Vec2[] = [];
     for (let i = 0; i + 1 < hull.length; i += 2) ring.push({ x: hull[i] ?? 0, y: hull[i + 1] ?? 0 });
-    grid.add({ key, outline: ring.length >= 3 ? ring : [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }], z0, z1 });
+    // Index the fitted extent as well as the mesh. An inscribed hull can stop a cell short.
+    const bounds = [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+    if (ring.length >= 3 && e.straight?.shape === "round") {
+      const { from, to, widthMm } = e.straight;
+      grid.add({ key, outline: bounds, z0, z1, fitted: {
+        hull: ring, from: { x: from[0], y: from[1] }, to: { x: to[0], y: to[1] }, radius: widthMm / 2,
+      } });
+    } else grid.add({ key, outline: ring.length >= 3 ? ring : bounds, z0, z1 });
   }
   const read = { grid, occurrences };
   indexedLinks.set(source, read);
@@ -298,7 +308,7 @@ export function egressRoutes(model: ModelState, options: EgressRouteOptions): Eg
     for (const { grid } of links) {
       for (const body of grid.candidates(route, widthMm / 2)) {
         if (body.z1 <= base + BAND_MM.bottomMm || body.z0 >= base + BAND_MM.topMm || aside.has(body.key)) continue;
-        if (route.some((p, i) => { const a = route[i - 1]; return a !== undefined && crossesNear(a, p, body.outline, widthMm / 2); })) near.add(body.key);
+        if (route.some((p, i) => { const a = route[i - 1]; return a !== undefined && nearLinkedBody(a, p, body, widthMm / 2); })) near.add(body.key);
       }
     }
     return [...near].sort();
@@ -403,4 +413,15 @@ export function egressRoutes(model: ModelState, options: EgressRouteOptions): Eg
 function crossesNear(a: Vec2, b: Vec2, ring: readonly Vec2[], nearMm: number): boolean {
   const beyond = (axis: "x" | "y"): boolean => ring.every((p) => p[axis] > Math.max(a[axis], b[axis]) + nearMm) || ring.every((p) => p[axis] < Math.min(a[axis], b[axis]) - nearMm);
   return !beyond("x") && !beyond("y") && segmentOutlineDistance(a, b, ring) < nearMm;
+}
+
+/** Keep observed geometry. For round services also check the fitted radius in
+ * plan, bounded by the measured ends. A near miss at a sloped end may need review. */
+function nearLinkedBody(a: Vec2, b: Vec2, body: LinkedBody, nearMm: number): boolean {
+  const fit = body.fitted;
+  if (!fit) return crossesNear(a, b, body.outline, nearMm);
+  if (crossesNear(a, b, fit.hull, nearMm)) return true;
+  if (!crossesNear(a, b, body.outline, nearMm)) return false;
+  const { distanceSquared } = closestSegmentPair3({ ...a, z: 0 }, { ...b, z: 0 }, { ...fit.from, z: 0 }, { ...fit.to, z: 0 });
+  return distanceSquared < (nearMm + fit.radius) ** 2;
 }

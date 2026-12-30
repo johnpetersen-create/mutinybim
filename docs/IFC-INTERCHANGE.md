@@ -30,6 +30,15 @@ node packages/bim-cli/bin/mutiny.mjs new equipment.model.json --example ifc-inte
 node packages/bim-cli/bin/mutiny.mjs export ifc equipment.model.json --schema IFC4 --out equipment.ifc
 ```
 
+## Cable tray and busway with their bends
+
+The profile also writes an open data cable tray (`electrical.data_tray`) and an enclosed busway coordination envelope (`electrical.busway_path`), the two profile paths described in [data hall routing](DATA-HALL-ROUTING.md). Tray straights are `IfcCableCarrierSegment` CABLETRAYSEGMENT and its bends `IfcCableCarrierFitting` BEND, on a DATA system with cable carrier ports. Busway straights are `IfcCableSegment` BUSBARSEGMENT and its bends a user-defined `IfcCableFitting` named as a coordination envelope, on an ELECTRICAL system with cable ports. Straights are swept solids and bends are open tessellated surfaces, as for ducts. A tray needs a wall thinner than its height and half its width. A busway envelope has no wall. Only the registered 90° plan bend of each path is written, joined at both ends on the same storey and system. Branches, rises, caps, devices, other turns and a piece on another path's system stop the export with the reason. The busway is not a product, and nothing here rates capacity, fill or clearance. Showcase G-960 draws both paths and their bends in plan and lists their IFC classes.
+
+```sh
+node packages/bim-cli/bin/mutiny.mjs new tray-busway.model.json --example ifc-interchange-tray-busway
+node packages/bim-cli/bin/mutiny.mjs export ifc tray-busway.model.json --schema IFC4 --out tray-busway.ifc
+```
+
 ## Text and remote models
 
 The bounded IFC4 profile rejects unpaired UTF-16 surrogates in STEP attributes. Both exporters write supplementary characters as STEP `X4` escapes so independent readers can recover the original text.

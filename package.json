@@ -142,6 +142,6 @@
   "overrides": {
     "glob": "^13.0.7",
     "graceful-fs": "4.2.11",
-    "minimatch": "^11.0.10"
+    "minimatch": "^11.0.31"
   }
 }

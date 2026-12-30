@@ -17,7 +17,7 @@ import { arrivalReadIssue, previousArrivalReaders } from "./stair-reads";
 export type { DecisionReview } from "@permitzip/bim-lint";
 import { clashDelta, type ClashDelta } from "./merge-clash-comparison";
 import { layerThicknessRule } from "@permitzip/bim-pack-architecture";
-import { clashComparisonKey, DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE, prepareClashDecision, type DecisionReview, type Steps, ALL_RULES, findingId, finish, stepsWithin, findingOnLevel, LintEngine, ruleNotChecked, activeLintRules, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, notCheckedWords, planRuleSettings, readLintConfig, RULESETS, constructabilityOptionsProblem, constructabilityReview, type ConstructabilityCategory, type ConstructabilityOptions, type ConstructabilityReview, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleDef, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
+import { clashComparisonKey, componentAssumedBody, DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE, prepareClashDecision, type DecisionReview, type Steps, ALL_RULES, findingId, finish, stepsWithin, findingOnLevel, LintEngine, ruleNotChecked, activeLintRules, ruleOverrideProblems, type RuleParamValue, effectiveLintConfig, inspectLintRules, linkedIndexesFromSources, notCheckedWords, planRuleSettings, readLintConfig, RULESETS, constructabilityOptionsProblem, constructabilityReview, type ConstructabilityCategory, type ConstructabilityOptions, type ConstructabilityReview, ruleSettingSources, rulesFor, rulesTurnedOff, type RuleDef, type RuleTurnedOff, type Finding, type LinkedRef, type RuleParamEntry, type RuleSettingPatch, type RuleSettingSource, type Ruleset, type Severity } from "@permitzip/bim-lint";
 import {
   DEFAULT_SETTINGS,
   MAX_REFERENCE_TRIANGLES,
@@ -881,11 +881,16 @@ function* scopedClashSteps(
   if (reuse) reuse.last = engine;
   // A level or zone read can be complete for that area alone. A rule that reads the whole model must not take it for the whole.
   const coverage = { partial: !!options.partialModel || (!!slice && (!slice.complete || slice.areaOnly === true)) };
+  let edited: Set<string> | undefined;
   const raw = yield* engine.checkSteps({
     config, ...coverage,
     linkedGap: options.includeLinked === false && resolvedLinked.length > 0 ? "left_out" : slice?.linkedIncomplete || options.linkedUnread?.length ? "not_read" : null,
     linkedUnread: options.linkedUnread ?? slice?.linkedUnread ?? [],
-    ...(slice ? { readIssue: (el: BimElement) => arrivalReadIssue(slice, model, el) } : {}),
+    ...(slice ? {
+      readIssue: (el: BimElement) => arrivalReadIssue(slice, model, el),
+      // A script may have created and then deleted a note target in the same run.
+      readOrEdited: (id: string) => Object.hasOwn(slice.elements, id) || (edited ??= new Set(scoped)).has(id),
+    } : {}),
     ...(ids && ids.length > 0 ? { ids } : {}),
     ...(running ? { onlyRules: running } : {}),
   });
@@ -1016,6 +1021,33 @@ function rulesNotChecked(model: ModelState, options: RawClashReportOptions, touc
     const type = typeOfRule(rule);
     return [{ ...(type ? { type } : {}), ...skipped }];
   });
+}
+
+/** Structural components checked only to an assumed default depth (e.g. a pad footing with no stated thickness): clearances below the assumed depth are not verified. */
+function assumedBodiesNotChecked(model: ModelState, options: RawClashReportOptions, touchedIds: readonly string[], unavailable: readonly RuleNotRun[]): ClashNotChecked | null {
+  const allowed = allowedRules(options.types);
+  if ((allowed && !allowed.has("clash-hard")) || (options.onlyRules && !options.onlyRules.includes("clash-hard"))) return null;
+  if (unavailable.some((r) => r.rule === "clash-hard")) return null;
+  const config = readLintConfig({ ruleset: options.ruleset ?? (options.onlyRules ? "issue" : "coordination"), ...(options.skipRules ? { disabled_rules: [...options.skipRules] } : {}) });
+  if (!rulesFor(activeLintRules(), effectiveLintConfig(model, config)).some((r) => r.id === "clash-hard")) return null;
+  const asked = askedElements(model, options, touchedIds);
+  const ids: string[] = [];
+  const reasons = new Set<string>();
+  for (const el of elementsOfKind(model.elements, "component")) {
+    if (!asked(el)) continue;
+    const assumed = componentAssumedBody(model.elements, el);
+    if (!assumed) continue;
+    ids.push(el.id);
+    reasons.add(assumed);
+  }
+  if (ids.length === 0) return null;
+  return {
+    type: "hard",
+    rule: "clash-hard",
+    count: ids.length,
+    message: `checked with assumed dimensions (${[...reasons].join("; ")}): ${ids.length} structural component${ids.length === 1 ? " has" : "s have"} no stated thickness; clearances below the assumed depth are not verified`,
+    elementIds: ids.slice(0, 20),
+  };
 }
 
 /** Unavailable attachment checks do not rule out independent geometric findings on the same walls. */
@@ -1297,7 +1329,8 @@ function clashSummary(
     : undefined;
   const notFound = givenIds?.filter((id) => !Object.hasOwn(model.elements, id) || !model.elements[id]) ?? [];
   const junctions = options.types?.includes("junctions") ? junctionsNotChecked(model, options, scoped) : null;
-  const notChecked = [...(junctions ? [junctions] : []), ...rulesNotChecked(model, options, scoped, unavailable)];
+  const assumedBodies = assumedBodiesNotChecked(model, options, scoped, unavailable);
+  const notChecked = [...(junctions ? [junctions] : []), ...rulesNotChecked(model, options, scoped, unavailable), ...(assumedBodies ? [assumedBodies] : [])];
   const notRun = namedNotRun(options, unavailable);
   const report = {
     ...(turnedOff.length > 0 ? { turned_off: turnedOff } : {}),

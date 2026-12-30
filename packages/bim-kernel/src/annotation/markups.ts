@@ -21,6 +21,28 @@ import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 /** Peers that store and render sheet review markups (`shape: "markup"` + `markup` spec). */
 export const SHEET_MARKUPS_FEATURE = "documents:sheet_markups";
 
+/** Peers that store and render review markups on 2D model views (plans, sections, elevations, details). */
+export const VIEW_MARKUPS_FEATURE = "documents:view_markups";
+
+/** View types that support 2D review markups (stored in view drawing-plane coordinates, model mm). */
+export const MARKUP_VIEW_TYPES: ReadonlySet<string> = new Set([
+  "floor_plan",
+  "ceiling_plan",
+  "section",
+  "elevation",
+  "detail",
+]);
+
+/** Whether `viewType` supports 2D review markups. */
+export function isMarkupViewType(viewType: string): boolean {
+  return MARKUP_VIEW_TYPES.has(viewType);
+}
+
+/** Project a markup item's stored points into paper space for shared layout, rendering, and hit-testing. */
+export function projectMarkupToPaper(item: DrawingItem, toPaper: (p: Vec2) => Vec2): DrawingItem {
+  return { ...item, points: item.points.map(toPaper) };
+}
+
 /**
  * Gated record step with no per-record upgrade (`qto/feature.ts` /
  * `view-category-overrides` precedent): registers `documents:sheet_markups`

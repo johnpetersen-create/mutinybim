@@ -28,6 +28,8 @@ export interface RuleContext {
   readonly config: LintConfig;
   /** A scoped caller can flag dependencies it could not load for a subject. */
   readonly readIssue?: (element: BimElement) => string | undefined;
+  /** An absent record can be outside a partial read rather than deleted. */
+  readonly mayBeUnread?: (id: string) => boolean;
   /** Linked inputs in scope for this run. Empty when include_linked is false. */
   readonly linked: readonly LinkedModelIndex[];
   /** Set when `linked` is known not to be all there is, so a rule that finds nothing there can say so. */

@@ -4,6 +4,7 @@ import type { BranchServerMessage } from "./branches/protocol";
 import type { LineageServerMessage } from "./lineages/protocol";
 import type { MergeServerMessage } from "./merge/messages";
 import type { AskApproval, AskReport, HeardAsks } from "./meetings/ask-agent";
+import type { WelcomeMessage } from "./protocol";
 import { peerHas, PROTOCOL_FEATURES } from "./protocol-version";
 import { decideWithUpgrades } from "./upgrade-policy";
 import type { CommitOutcome } from "./store";
@@ -24,6 +25,8 @@ export interface AgentSocket {
 export interface AgentSocketHandlers {
   onOpen(): void;
   onMessage(data: string): void;
+  /** For a model server in this process: a whole model as records (`HubConnection.inProcess`), delivered in turn like a message. */
+  onWelcome?(welcome: WelcomeMessage): void;
   onClose(reason: string): void;
 }
 
@@ -209,6 +212,7 @@ export class AgentSession {
       const socket = factory(syncUrlForModel(opts.url, opts.modelId), {
         onOpen: () => client.opened(),
         onMessage: (data) => client.receive(data),
+        onWelcome: (welcome) => client.receiveWelcome(welcome),
         onClose: (reason) => {
           client.closed();
           if (session) session.closedReason = reason;

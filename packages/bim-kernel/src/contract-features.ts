@@ -48,3 +48,9 @@ export const NOTE_LEADER_REFS_FEATURE = "annotation:leader_refs";
  * setting is refused.
  */
 export const LEADER_ROUTING_FEATURE = "annotation:leader_routing";
+
+/**
+ * A text note's list of elements it speaks for (`DrawingItem.aboutElementIds`, up to 50). Draws nothing; lint warns if
+ * any named element is deleted. A peer without it would drop the field, so writers refuse while one is connected.
+ */
+export const NOTE_ABOUT_ELEMENTS_FEATURE = "annotation:note_about_elements";
