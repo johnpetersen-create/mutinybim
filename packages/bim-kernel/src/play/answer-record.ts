@@ -67,7 +67,11 @@ function thingsIn(answer: Answer | null | undefined): Set<string> {
 
 const UNSEEN = "unseen-";
 
-/** Whether a guest's copy uses this name for something their view hides, whose light still shines. */
+/**
+ * Whether this is a name a guest's copy gives to something their view hides: a lamp whose light still shines, or what
+ * something else runs with, such as a panel. The copy has no record of it. An element of the model can have any id, so
+ * one that has a record isn't hidden for being called this.
+ */
 export const isUnseen = (id: string): boolean => id.startsWith(UNSEEN);
 
 /**

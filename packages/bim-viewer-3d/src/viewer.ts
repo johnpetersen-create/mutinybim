@@ -2317,7 +2317,7 @@ export class ModelViewer3D {
     const model = this.lastAuthored?.view;
     if (!model) return false;
     const el = model.elements[id];
-    if (isUnseen(id) || this.hiddenElements.has(id) || (el && this.shownLevels()?.has(el.partition?.level ?? "L1") === false)) return true;
+    if ((!el && isUnseen(id)) || this.hiddenElements.has(id) || (el && this.shownLevels()?.has(el.partition?.level ?? "L1") === false)) return true;
     const solids = this.hiddenGroups.size > 0 ? this.solidsById.get(id) ?? [] : [];
     return solids.length > 0 && solids.every((s) => this.hiddenGroups.has(s.group));
   }

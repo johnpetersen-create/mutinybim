@@ -14,9 +14,13 @@ jest.mock("@thatopen/fragments", () => jest.requireActual("./headless-viewer").h
 /** A ceiling and a wall light. */
 const TYPES = ["showcase:light-lithonia-2gtl4@1", "showcase:light-lithonia-wdge2@1"];
 
-test("a hidden light draws no face, on or off, and still lights the room", () => {
+let all: ModelState;
+beforeAll(() => {
   installFirstPartyAddOns();
-  const all = createShowcaseDemoModel();
+  all = createShowcaseDemoModel();
+}, 180_000);
+
+test("a hidden light draws no face, on or off, and still lights the room", () => {
   const lights = TYPES.map((typeId) => Object.values(all.elements).find((el) => el.kind === "part" && el.typeId === typeId)?.id ?? asElementId("none"));
   const [first = ""] = lights;
   const model: ModelState = { ...all, elements: Object.fromEntries(Object.values(all.elements).filter((el) => el.kind === "part_type" || el.kind === "level" || lights.includes(el.id)).map((el) => [el.id, el])) };
@@ -40,7 +44,7 @@ test("a hidden light draws no face, on or off, and still lights the room", () =>
   };
   const spots = () => {
     const found: string[] = [];
-    inside.lightEmitterRoot.traverse((o) => { if (o instanceof THREE.SpotLight) found.push(`${o.position.toArray().map((n) => n.toFixed(2)).join()} ${o.intensity.toFixed(2)}`); });
+    inside.lightEmitterRoot.traverse((o) => { if (o instanceof THREE.SpotLight) found.push([...o.position.toArray(), ...o.target.position.toArray(), o.intensity, o.distance, o.angle, o.penumbra].map((n) => n.toFixed(2)).join(" ") + ` ${o.color.getHexString()} ${o.castShadow}`); });
     return found.sort();
   };
   const show = (props: object | null, of = model) => { viewer.setCategoryView(props && { id: "v", props } as Parameters<typeof viewer.setCategoryView>[0]); viewer.setAuthored(of); };
@@ -133,5 +137,27 @@ test("a hidden light draws no face, on or off, and still lights the room", () =>
   viewer.setAuthoredLevels(null);
   show(null);
   expect(faces()).toEqual(["first covered", "second covered"]);
+  dispose();
+}, 180_000);
+
+test("a hidden exit sign loses both its faces, and one with a record is shown whatever its id", () => {
+  const sign = all.elements[asElementId("exit-1")];
+  if (sign?.kind !== "part") throw new Error("no exit sign");
+  // An id can be any text, also what a guest's copy calls the things it hides.
+  const other = { ...sign, id: asElementId("unseen-door"), position: { ...sign.position, x: sign.position.x + 5000 } };
+  const model: ModelState = { ...all, elements: { ...Object.fromEntries(Object.values(all.elements).filter((el) => el.kind === "part_type" || el.kind === "level").map((el) => [el.id, el])), [sign.id]: sign, [other.id]: other } };
+  const { viewer, dispose } = headlessViewer(ModelViewer3D);
+  const { lightingController, lightEmitterRoot } = viewer as unknown as { lightingController: SceneLightingController; lightEmitterRoot: THREE.Group };
+  const shown = (...hiddenElementIds: string[]) => {
+    viewer.setCategoryView({ id: "v", props: { hiddenElementIds } } as unknown as Parameters<typeof viewer.setCategoryView>[0]);
+    viewer.setAuthored(model);
+    let faces = 0;
+    lightEmitterRoot.traverseVisible((o) => { if (o instanceof THREE.Mesh) faces++; });
+    return faces;
+  };
+  viewer.setAuthored(model);
+  lightingController.apply("evening", { is3d: true, shadowsEnabled: false, renderQuality: "standard" });
+  lightingController.setEmitters(withModelPacks(model.modelId, () => new LampIndex().read(model.elements)), true, "standard");
+  expect([shown(), shown(sign.id), shown(other.id), shown(sign.id, other.id), shown()]).toEqual([4, 2, 2, 0, 4]);
   dispose();
 }, 180_000);
