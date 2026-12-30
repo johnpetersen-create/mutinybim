@@ -1,8 +1,9 @@
-import { areaRingsProblem, asElementId, IFC_IMPORT_RULE_POINT, joinPlanPieces, rectangleAxis, roundPlan, OUTLINE_WITH_HOLES, signedPolygonArea, verticalPrism, withoutPointsOnEdges, type BimElement, type ImportExtrusion, type ImportProduct, type ImportRuleContext, type ImportRuleDef, type ImportRuleResult, type Level, type Vec2 } from "@permitzip/bim-kernel";
+import { areaRingsProblem, asElementId, IFC_IMPORT_RULE_POINT, isMeshOnlyBody, joinPlanPieces, rectangleAxis, roundPlan, OUTLINE_WITH_HOLES, signedPolygonArea, verticalPrism, withoutPointsOnEdges, type BimElement, type ImportExtrusion, type ImportProduct, type ImportRuleContext, type ImportRuleDef, type ImportRuleResult, type Level, type Vec2 } from "@permitzip/bim-kernel";
 import { measureIn } from "@permitzip/bim-units";
 import type { ImportSource } from "@permitzip/bim-kernel";
 import { RAILING_KIND } from "./railing";
 import { ROOF_KIND, roofBlocks, roofFacets, STAIR_KIND, stairGeometry, stairLayout, stairTread, type RoofFacet, type RoofRecord, type StairRecord } from "./kinds";
+import { readStairMeshTreads, straightFlightFromTreads } from "./stair-brep";
 
 /**
  * Roofs and stairs from a linked model (`kernel.ifc_import_rule`): an
@@ -12,12 +13,14 @@ import { ROOF_KIND, roofBlocks, roofFacets, STAIR_KIND, stairGeometry, stairLayo
  * plumb edges become one shed, gable or hip roof when together they are
  * exactly one, else a roof per plate; its slabs come in with it. Holes cut
  * plumb through the plates are the roof's openings, across a ridge too. An
- * `IfcStair` becomes one straight run from its steps (its flight's risers
- * and treads), rising to the level above. A stair written as its flights
- * (no shape of its own) becomes one stair from them: one flight a straight
- * run; two flights at one going and rise a straight run with a landing, an
- * L or a U, as the second sits to the first. Anything else stays linked with
- * its reason.
+ * `IfcStair` becomes one straight run from its steps (extruded blocks, or the
+ * rising level treads of a closed faceted brep or face set), rising to the
+ * level above; a flat landing written as `IfcStair` stays linked saying it is
+ * a flat landing with no steps. A stair written as its flights (no shape of
+ * its own) becomes one stair from them (extruded or faceted brep flights): one
+ * flight a straight run; two flights at one going and rise a straight run with
+ * a landing, an L or a U, as the second sits to the first. Anything else stays
+ * linked with its reason.
  */
 
 const round = (n: number): number => Math.round(n * 10) / 10;
@@ -493,10 +496,31 @@ function dimensionMismatch(f: ImportProduct, riseMm: number, goingMm: number): s
   return "a flight's stated rise and going use inconsistent units";
 }
 
+/** Check stated IFC riser/tread counts and dimensions on a flight against its read geometry. */
+function flightMetadataProblem(f: ImportProduct, risers: number, treadCount: number, riseMm: number, goingMm: number): string | null {
+  const attrs = f.measuredAttributes;
+  for (const stated of [numberIn(f, "Pset_StairFlightCommon", "NumberOfRiser"), attrs?.NumberOfRisers?.value]) {
+    if (stated != null && stated !== risers) return `a flight of it says ${stated} risers but has ${treadCount} treads`;
+  }
+  const count = attrs?.NumberOfTreads?.value;
+  if (count !== undefined && count !== treadCount) return `a flight of it says ${count} treads but has ${treadCount}`;
+  return dimensionMismatch(f, riseMm, goingMm);
+}
+
 /** A flight from its treads (one per rise, climbing in one straight line at one going), or why it can't be read so. */
 function flightOf(f: ImportProduct): Flight | string {
   if (f.predefinedType && !["STRAIGHT", "NOTDEFINED", "USERDEFINED"].includes(f.predefinedType)) return `the file calls a flight ${f.predefinedType}, and a stair here has straight flights`;
   if ((f.openings ?? 0) > 0) return "a flight of it has openings cut through it";
+  if (isMeshOnlyBody(f) && f.geometry.meshes) {
+    const read = readStairMeshTreads(f.geometry.meshes);
+    if (read.kind === "landing") return "a flight of it is a flat landing with no steps";
+    if (read.kind === "invalid") return `a flight of it can't be read: ${read.reason}`;
+    const flight = straightFlightFromTreads(read.treads);
+    if (typeof flight === "string") return `a flight of it can't be read: ${flight}`;
+    const mismatch = flightMetadataProblem(f, flight.risers, flight.treads.length, flight.riseMm, flight.goingMm);
+    if (mismatch) return mismatch;
+    return flight;
+  }
   if (f.geometry.unread) return `a flight's shape is ${f.geometry.unread}`;
   const blocks = f.geometry.extrusions.map(stairPlate);
   if (blocks.length === 0) return "a flight of it has no shape to read";
@@ -529,13 +553,7 @@ function flightOf(f: ImportProduct): Flight | string {
     if (Math.min(...own) - c0 > STEP_MM || c1 - Math.max(...own) > STEP_MM) return "a flight of it has treads of different widths";
   }
   const risers = treads.length + 1;
-  const attrs = f.measuredAttributes;
-  for (const stated of [numberIn(f, "Pset_StairFlightCommon", "NumberOfRiser"), attrs?.NumberOfRisers?.value]) {
-    if (stated != null && stated !== risers) return `a flight of it says ${stated} risers but has ${treads.length} treads`;
-  }
-  const count = attrs?.NumberOfTreads?.value;
-  if (count !== undefined && count !== treads.length) return `a flight of it says ${count} treads but has ${treads.length}`;
-  const mismatch = dimensionMismatch(f, riseMm, goingMm);
+  const mismatch = flightMetadataProblem(f, risers, treads.length, riseMm, goingMm);
   if (mismatch) return mismatch;
   // Centred across the treads, from the first riser to the last.
   const side = { x: n.x * ((c0 + c1) / 2 - dot(lo, n)), y: n.y * ((c0 + c1) / 2 - dot(lo, n)) };
@@ -670,6 +688,27 @@ export const STAIR_IMPORT_RULE: ImportRuleDef = {
       const form = stair.form ?? (stair.landingDepthMm ? "straight_landing" : "straight");
       if (said !== null && FORM_OF[said] !== form) return fail(`the file calls it ${said}, but its flights make ${FORM_WORDS[form]}`);
       return { ok: true, records: [{ ...base(ctx, p, level), ...stair, id: asElementId(stair.id) }], madeOf };
+    }
+    if (p.geometry.meshes?.length && (p.openings ?? 0) > 0) return fail("it has openings cut through it");
+    if (isMeshOnlyBody(p) && p.geometry.meshes) {
+      if (said !== null && said !== "STRAIGHT_RUN_STAIR") return fail(`the file calls it ${said}, and a stair here is read from its body only as one straight run`);
+      const read = readStairMeshTreads(p.geometry.meshes);
+      if (read.kind === "landing") return fail("it is a flat landing with no steps");
+      if (read.kind === "invalid") return fail(read.reason);
+      const flight = straightFlightFromTreads(read.treads);
+      if (typeof flight === "string") return fail(flight);
+      const stated = numberIn(p, "Pset_StairCommon", "NumberOfRiser");
+      if (stated != null && stated !== flight.risers) return fail(`it says ${stated} risers but has ${read.treads.length} treads`);
+      const stair: StairRecord = {
+        id: ctx.idFor(p.sourceId),
+        kind: STAIR_KIND,
+        levelId: level.id,
+        start: roundPlan(flight.start),
+        end: roundPlan(flight.end),
+        widthMm: round(flight.widthMm),
+        risers: flight.risers,
+      };
+      return { ok: true, records: [{ ...base(ctx, p, level), ...stair, id: asElementId(stair.id) }] };
     }
     if (p.geometry.unread) return fail(`its shape is ${p.geometry.unread}`);
     // A body of steps reads as one straight run only.

@@ -1684,6 +1684,27 @@ describe("createShowcaseDemoModel", () => {
     expect(scene.primitives.some((p) => p.kind === "text" && p.text.includes("Inventory only"))).toBe(true);
     expect(scene.primitives.some((p) => p.kind === "text" && p.text.includes("INVENTORY SUBTOTAL"))).toBe(true);
     expect(noteText).not.toContain("Both schedules");
+
+    // Sheet E-210 compares a schedule following the model's recorded NEC 2023 with one pinned to NEC 2020 (#1098).
+    expect(rulesOf("view-sched-hp1-following")).toMatchObject({ elementId: "hp-1" });
+    expect(rulesOf("view-sched-hp1-following")?.rules).toBeUndefined();
+    expect(rulesOf("view-sched-hp1-pinned-2020")).toMatchObject({ elementId: "hp-1", rules: "nec-2020" });
+    const following = evaluateFormSchedule(model, { kind: "panel", elementId: "hp-1", template: builtinFormTemplate("panel") });
+    const pinned2020 = evaluateFormSchedule(model, { kind: "panel", elementId: "hp-1", template: builtinFormTemplate("panel"), rules: "nec-2020" });
+    expect(following.footer).toBe("Demand: NEC 2023 Article 220");
+    expect(pinned2020.footer).toBe("Demand: NEC 2020 Article 220. Run under NEC 2020. The project is NEC 2023.");
+    const e210Scene = buildSheetSceneFor(model, "sheet-e210-demand-code-follow", { projectName: "MutinyBIM Showcase" });
+    const e210DemandLines = printedDemandLines(e210Scene);
+    expect(e210DemandLines.map((p) => p.text).sort()).toEqual([
+      "Demand: NEC 2020 Article 220. Run under NEC 2020. The project is NEC 2023.",
+      "Demand: NEC 2023 Article 220",
+    ]);
+    for (const line of e210DemandLines) {
+      expect(line.at.x).toBeGreaterThan(0);
+      expect(line.at.x).toBeLessThan(e210Scene.paper.x);
+      expect(line.at.y).toBeGreaterThan(0);
+      expect(line.at.y).toBeLessThan(e210Scene.paper.y);
+    }
   });
 
   it("places A-1263's wall opening from the DXF line on A-OPENING and refuses the wall face and the arc", () => {
@@ -1857,6 +1878,7 @@ describe("createShowcaseDemoModel", () => {
       "E-207",
       "E-208",
       "E-209",
+      "E-210",
       "E-943",
       "FP-601",
       "FP-602",
@@ -2001,6 +2023,7 @@ describe("createShowcaseDemoModel", () => {
       "G-960",
       "G-962",
       "G-963",
+      "G-964",
       "G-965",
       "G-967",
       "G-970",
@@ -2835,6 +2858,13 @@ describe("createShowcaseDemoModel", () => {
         // One table of the partitions' face area, waste and boards, plus the note: no drawn views.
         expect(scene.primitives.length).toBeGreaterThan(50);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("REQUIRED AFTER WASTE");
+      } else if (sh.number === "G-964") {
+        // One table of whose work a linked file's objects are, plus the note: no drawn views.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        expect(text).toContain("WHOSE WORK");
+        expect(text).toContain("EVERY DISCIPLINE");
+        expect(sheetProof(model, sh.id).findings).toEqual([]);
       } else if (sh.number === "G-922") {
         // Two tables of a linked file's objects as a script on the local demo reads them (the second, roofs), plus the note: no drawn views.
         expect(scene.primitives.length).toBeGreaterThan(50);

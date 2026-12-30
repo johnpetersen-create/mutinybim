@@ -116,3 +116,47 @@ test("an answer this page can't read is a problem, never an empty list", async (
   expect(await screen.findByRole("alert")).toHaveTextContent("can't read the server's answer");
   jest.restoreAllMocks();
 });
+
+test("a slow inbox poll finishes across timer ticks and a confirmed answer leaves before the next poll", async () => {
+  const poll = Promise.withResolvers<unknown>();
+  const stale = Promise.withResolvers<unknown>();
+  const after = Promise.withResolvers<unknown>();
+  let current = poll.promise;
+  serve(() => current);
+  const approvals = new Approvals();
+  approvals.refresh();
+  approvals.refresh();
+  approvals.refresh();
+  expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  const originalList = { waiting: [{ ...request, id: "one", href: "/approvals/one" }] };
+  poll.resolve(originalList);
+  await waitFor(() => expect(approvals.waiting()).toHaveLength(1));
+  current = stale.promise;
+  approvals.refresh();
+  current = after.promise;
+  await approvals.answer("one", "decline");
+  expect(approvals.waiting()).toEqual([]);
+  expect(globalThis.fetch).toHaveBeenCalledTimes(4);
+  after.resolve({ waiting: [{ ...request, id: "two", href: "/approvals/two" }] });
+  await waitFor(() => expect(approvals.waiting().map(item => item.id)).toEqual(["two"]));
+  // Even if the transport completes after cancellation, its old list cannot win.
+  stale.resolve(originalList);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(approvals.waiting().map(item => item.id)).toEqual(["two"]);
+});
+
+test("the meeting and the approval bar cannot submit overlapping answers", async () => {
+  const saved = Promise.withResolvers<unknown>();
+  const posted = serve(() => ({ waiting: [] }), () => saved.promise);
+  const approvals = new Approvals();
+  const first = approvals.answer("one", "decline");
+  const second = approvals.answer("two", "decline");
+  expect(posted).toEqual(["/approvals/one decision=decline"]);
+  await expect(second).resolves.toMatchObject({ ok: false, words: expect.stringContaining("Try again") });
+  expect(approvals.snapshot().busy).toBe("one");
+  saved.resolve({ state: "declined" });
+  await expect(first).resolves.toMatchObject({ ok: true });
+  expect(approvals.snapshot().busy).toBeNull();
+  await expect(approvals.answer("two", "decline")).resolves.toMatchObject({ ok: true });
+  expect(posted).toEqual(["/approvals/one decision=decline", "/approvals/two decision=decline"]);
+});

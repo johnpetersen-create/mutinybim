@@ -96,7 +96,7 @@ function Showcase() {
       }}>Full screen</Button>
     </header>
     {problem ? <p className="m-auto p-6" role="alert">{problem}</p> :
-      line ? <GuestWalk line={line} onOut={setProblem} /> : <p role="status" className="m-auto">Opening walk…</p>}
+      line ? <GuestWalk line={line} onOut={setProblem} /> : <p role="status" data-walk-loading="" className="m-auto">Opening walk…</p>}
   </>
 }
 

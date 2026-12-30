@@ -26,7 +26,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Catalog record types | 6 |
 | Commands | 2 |
 | Connection fields | 3 |
-| Demand rule sets | 12 |
+| Demand rule sets | 14 |
 | Derived-zone rules | 1 |
 | Design limit defaults | 7 |
 | Diagram graphs | 3 |

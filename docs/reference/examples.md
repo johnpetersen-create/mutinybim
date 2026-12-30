@@ -35986,11 +35986,29 @@ export default defineScript({
     const circuits = ctx.read<{ command: unknown }>("electrical.circuit_template_plan", { template: "Tenant space", units: [{ panel: "LP-1", rooms: ["101", "102"] }] });
     ctx.editSteps(circuits.command);
 
+    // Record the project's electrical code when the model has none, so schedules and reads without an explicit edition follow it.
+    if (ctx.decisions.query({ subjectId: "model", key: "code_of_record.electrical" }).length === 0) {
+      ctx.decisions.record({
+        subject: { kind: "model" },
+        key: "code_of_record.electrical",
+        value: `NEC ${NEC}`,
+        edition: NEC,
+        inputs: [{ key: "instrument", value: "NEC" }],
+        reasoning: "Example: the electrical code this project is designed to",
+        publicNote: `Example electrical code of record: NEC ${NEC}`,
+        decidedBy: "Example engineer",
+      });
+    }
+
     // The same panel, three sets of rules. Nothing is saved by a read.
-    const standard = ctx.read<Loads>("electrical.loads", { panel: "LP-1", nec_edition: NEC });
+    const standard = ctx.read<Loads>("electrical.loads", { panel: "LP-1" });
     const derived = ctx.read<Loads>("electrical.loads", { panel: "LP-1", nec_edition: NEC, profile: LAB_BENCHES });
     const floorAreaM2 = 40 * 20 * 0.092903;
     const byArea = ctx.read<Loads>("electrical.loads", { panel: "LP-1", nec_edition: NEC, profile: BY_AREA, facts: { floor_area: floorAreaM2 } });
+
+    // A schedule with no `rules` follows the model's recorded code; a schedule with `rules` pins that edition and notes any mismatch.
+    documents.formSchedule(ctx, { kind: "panel", element: panel.id, name: "Panel LP-1: follows project code" });
+    documents.formSchedule(ctx, { kind: "panel", element: panel.id, name: "Panel LP-1: pinned to NEC 2020", rules: "nec-2020" });
 
     // Keep the derived profile with the project. The record's name is the profile's id; the edition is the code
     // whose conductor and device tables go with it. Saving it again changes every schedule that names it.
@@ -61582,6 +61600,61 @@ export default defineScript({
     ctx.report("Printed 3D views", { whole, cut, floor, roof, ceiling, underFloor, underHole });
     ctx.note({ publicNote: "Two printed 3D views of a two-storey building whose floor, roof and ceiling print as solids." });
     ctx.label("Printed 3D floors, roof and ceiling");
+  },
+});
+```
+
+## See whose work each linked object is
+
+Lists every object of the linked IFC files under the disciplines it belongs to, counted by discipline, then the plumbing ones by name with what the file said of them: class, type's class, subtype and systems. An object the file doesn't tell of is listed under every discipline. Showcase G-964 tabulates a small services file read this way. Makes no edits; with no linked IFC it says so.
+
+Run it: `npm run example -- linked-objects-by-trade`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/linked-objects-by-trade.ts`](../../packages/bim-script/examples/linked-objects-by-trade.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- linked-objects-by-trade
+ *
+ * Whose work is each object of a linked IFC file?
+ *
+ * A file rarely says so outright. MutinyBIM reads it from the object's IFC
+ * class, its type's class (an older file calls a light only a "flow terminal",
+ * and its type a light fixture), its subtype and the systems it is in. An
+ * object can be several disciplines' work: a floor is the architect's and the
+ * structural engineer's. One the file doesn't tell of is everyone's, so asking
+ * for a discipline never hides an object nobody could place.
+ *
+ * The script counts the linked objects of each discipline, then lists the
+ * plumbing ones with what the file said of them. Showcase sheet G-964 shows a
+ * small services file read this way. With no linked IFC it says so and stops.
+ */
+import { defineScript } from "@permitzip/bim-script";
+
+const DISCIPLINE = "plumbing";
+
+export default defineScript({
+  kind: "layout",
+  reads: { linked: true },
+  parameters: {},
+  run(ctx) {
+    const linked = ctx.model.linkedElements();
+    if (linked.length === 0) {
+      ctx.report("Linked objects by discipline", "No linked IFC is loaded. Link a file and run it again.");
+      return;
+    }
+    // An object of two disciplines is counted under both; "all" is what the file doesn't tell of.
+    const counts: Record<string, number> = {};
+    for (const object of linked) for (const id of object.disciplines) counts[id] = (counts[id] ?? 0) + 1;
+    ctx.report("Linked objects by discipline", counts);
+
+    ctx.report(`Linked objects for ${DISCIPLINE}`, ctx.model.linkedElements({ discipline: DISCIPLINE }).map((object) => ({
+      name: object.name,
+      ifcClass: object.ifcClass,
+      typeClass: object.typeClass ?? null,
+      predefinedType: object.predefinedType ?? null,
+      systems: object.systems ?? [],
+      disciplines: object.disciplines,
+    })));
   },
 });
 ```

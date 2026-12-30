@@ -13,7 +13,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { LOCAL_SCHEMAS, createBimToolServer, type ApprovalDecision, type ApprovalGate, type BimToolHost, type ToolResult } from "../src";
 import { createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "../src/local";
-import { createApplyLedger, type ReplayAllowed } from "../src/scripts/apply-ledger";
+import { createApplyLedger, noteApplySaved, setApplyPhase, type ReplayAllowed } from "../src/scripts/apply-ledger";
 
 type Body = Record<string, unknown>;
 
@@ -54,6 +54,25 @@ it("shares the first answer window before switching to short status polls", asyn
   } finally {
     jest.useRealTimers();
   }
+});
+
+it("leaves the revision out when access to it can't be checked, and never when the save failed", async () => {
+  const { promise: hold, resolve: release } = Promise.withResolvers<void>();
+  const start = (allowed: boolean, saves: boolean) => {
+    const ledger = createApplyLedger({ answerMs: 50 });
+    return ledger.answer({
+      key: `k-${allowed}-${saves}`, callerId: "owner", modelId: "demo", extra: {}, stillAllowed: async () => allowed,
+      work: async () => { if (saves) noteApplySaved(7); else setApplyPhase("saving"); await hold; return { content: [{ type: "text", text: "{}" }] }; },
+    }).then((r) => JSON.parse((r.content[0] as { text: string }).text) as Body);
+  };
+  const [shown, hidden, unsaved] = await Promise.all([start(true, true), start(false, true), start(true, false)]);
+  expect(shown).toMatchObject({ status: "pending", save_confirmed: true, revision: 7 });
+  for (const answer of [hidden, unsaved]) {
+    expect(answer).toMatchObject({ status: "pending", waiting_for: "saving" });
+    expect(answer).not.toHaveProperty("revision");
+    expect(answer).not.toHaveProperty("save_confirmed");
+  }
+  release();
 });
 
 describe("an apply that ended before anyone was told it was pending", () => {
@@ -191,7 +210,7 @@ describe("bim_apply_output answers pending instead of timing out", () => {
     await models.close();
   });
 
-  async function connect(options: { approvals: ApprovalGate; slowEdit?: Promise<void>; slowCheck?: Promise<void>; permissions?: { script: boolean; privateNotes: boolean }; grant?: () => Promise<boolean>; ended?: (result: ToolResult) => void }) {
+  async function connect(options: { approvals: ApprovalGate; slowEdit?: Promise<void>; slowCheck?: Promise<void>; permissions?: { script: boolean; privateNotes: boolean }; grant?: () => Promise<boolean>; slowAfterSave?: Promise<void>; ended?: (result: ToolResult) => void }) {
     const edits = { value: 0 };
     let previewed = false;
     const base = createLocalHost({
@@ -212,7 +231,7 @@ describe("bim_apply_output answers pending instead of timing out", () => {
       // Shorten the window only when this fixture deliberately holds a save or an
       // approval open. A normal save must exercise the host's immediate receipt path
       // even when a loaded test runner needs more than 150 ms.
-      ...(options.slowEdit !== undefined || options.approvals.mode === "elicitation" ? { applyAnswerMs: ANSWER_MS } : {}),
+      ...(options.slowEdit !== undefined || options.slowAfterSave !== undefined || options.approvals.mode === "elicitation" ? { applyAnswerMs: ANSWER_MS } : {}),
       ...(options.grant ? { canReadApplyResult: options.grant } : {}),
       async authorize(extra, request) {
         if (options.permissions?.script === false) return { ok: false, reason: "Scripts are no longer allowed." };
@@ -224,7 +243,11 @@ describe("bim_apply_output answers pending instead of timing out", () => {
       edit: async (...args: Parameters<BimToolHost["edit"]>) => {
         edits.value += 1;
         await options.slowEdit;
-        return base.edit(...args);
+        const [tool, extra, target, editArgs, build, afterSave] = args;
+        // The check of what landed is slow (a large model); the save itself isn't.
+        return base.edit(tool, extra, target, editArgs, build, options.slowAfterSave && afterSave
+          ? async (...saved) => { const [fields] = await Promise.all([afterSave(...saved), options.slowAfterSave]); return fields; }
+          : afterSave);
       },
     };
     const server = createBimToolServer({ schemas: LOCAL_SCHEMAS, host });
@@ -281,6 +304,43 @@ describe("bim_apply_output answers pending instead of timing out", () => {
     expect(await call("bim_apply_output", args)).toMatchObject({ status: "saved", revision: before + 1, apply_id: first.apply_id });
     expect(edits.value).toBe(1);
     expect((await models.head("demo"))!.revision).toBe(before + 1);
+  });
+
+  it("says a save is confirmed, and as which revision, while the check of what landed goes on (#369)", async () => {
+    const after = Promise.withResolvers<void>();
+    const ended: ToolResult[] = [];
+    const { call, edits, args } = await connect({
+      approvals: { mode: "auto", decide: async () => ({ approved: true, by: "auto" }) }, slowAfterSave: after.promise, ended: (result) => ended.push(result),
+    });
+    const before = (await models.head("demo"))!.revision;
+    await call("bim_apply_output", args);
+    await waitFor(async () => (await models.head("demo"))!.revision === before + 1);
+    // Several at once, as an impatient client sends them.
+    for (const answer of await Promise.all([call("bim_apply_output", args), call("bim_apply_output", args)])) {
+      expect(answer).toMatchObject({ status: "pending", save_confirmed: true, revision: before + 1, waiting_for: "after_save" });
+      expect(String(answer.message)).toMatch(new RegExp(`^Saved as Rev ${before + 1}\\.`));
+      expect(String(answer.message)).not.toContain("waiting for the model server");
+      expect(String(answer.next)).toContain("The change is saved. Do not preview it or send it as a new change.");
+    }
+    after.resolve();
+    await waitFor(() => ended.length === 1);
+    expect(await call("bim_apply_output", args)).toMatchObject({ status: "saved", revision: before + 1 });
+    expect(edits.value).toBe(1);
+    expect((await models.head("demo"))!.revision).toBe(before + 1);
+  });
+
+  it("never says a save is confirmed before the model server does", async () => {
+    const slow = Promise.withResolvers<void>();
+    const { call, edits, args } = await connect({ approvals: { mode: "auto", decide: async () => ({ approved: true, by: "auto" }) }, slowEdit: slow.promise });
+    const before = (await models.head("demo"))!.revision;
+    await call("bim_apply_output", args);
+    await waitFor(() => edits.value === 1);
+    const waiting = await call("bim_apply_output", args);
+    expect(waiting).toMatchObject({ status: "pending", waiting_for: "saving" });
+    expect(waiting).not.toHaveProperty("save_confirmed");
+    expect(waiting).not.toHaveProperty("revision");
+    expect((await models.head("demo"))!.revision).toBe(before);
+    slow.resolve();
   });
 
   it("answers pending with the approval link while the person decides, and lands only once they approve", async () => {
@@ -429,9 +489,9 @@ describe("bim_apply_output answers pending instead of timing out", () => {
   });
 });
 
-async function waitFor(done: () => boolean): Promise<void> {
-  for (let i = 0; i < 200 && !done(); i++) await new Promise((r) => setTimeout(r, 10));
-  expect(done()).toBe(true);
+async function waitFor(done: () => boolean | Promise<boolean>): Promise<void> {
+  for (let i = 0; i < 200 && !await done(); i++) await new Promise((r) => setTimeout(r, 10));
+  expect(await done()).toBe(true);
 }
 
 /** Sends the same call until it stops answering pending (each answer comes within the answer budget). */

@@ -423,6 +423,7 @@ import { showcaseIfcClassificationSheet } from "./showcase-ifc-classification";
 import { showcaseIfcClassificationImport, showcaseIfcClassificationImportSheet } from "./showcase-ifc-classification-import";
 import { IFC_IMPORT_CHECKS_SYSTEM_ID, showcaseIfcImportChecks, showcaseIfcImportChecksSheet } from "./showcase-ifc-import-checks";
 import { showcaseHiddenLinkedElementsSheet } from "./showcase-hidden-linked-elements";
+import { showcaseLinkedTradesSheet } from "./showcase-linked-trades";
 import { showcaseLocalLinkedObjectsSheet } from "./showcase-local-linked-objects";
 import { showcaseLinkedPropertiesAdviceSheet } from "./showcase-linked-properties-advice";
 import { showcaseLayoutPointsSheet } from "./showcase-layout-points";
@@ -4644,7 +4645,7 @@ function buildShowcase(modelId: string): ModelState {
         ],
       }],
     },
-    { type: "place_viewport", viewportId: "vp-sched-doors", sheetId: "sheet-a103", viewId: "view-sched-doors", center: { x: 225, y: 410 } },
+    { type: "place_viewport", viewportId: "vp-sched-doors", sheetId: "sheet-a103", viewId: "view-sched-doors", center: { x: 225, y: 406 } },
     {
       type: "create_text_note", itemId: "note-a103-resize", ownerId: "sheet-a103",
       at: { x: 125, y: 578 }, width: 215, textSize: 2.5,
@@ -5935,6 +5936,28 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: `The Showcase records the NEC, so its schedules print NEC demand. The same panel in a project recorded under another wiring code keeps its connected loads, and a schedule with no NEC method chosen prints: "Connected loads only. ${noTablesForCode(recordedCodeOutsideNec({ codeName: "I.S. 10101", edition: "2020", status: "confirmed" }) ?? "NEC")}"` }] },
         { runs: [{ text: "SHOWCASE EXERCISE: A CODE WITH NO TABLES", bold: true }] },
         { runs: [{ text: "Run the non-nec-code example in a new model. It records the Canadian Electrical Code, shows the calculation refused by that name, and prints a panel schedule with connected loads only." }] },
+      ],
+    },
+
+    // ---- Sheet E-210: following the model's recorded code vs pinning an edition (#1098) ----
+    // Left: no rules stored on the schedule -> follows the model's recorded code_of_record.electrical (NEC 2023).
+    // Right: pinned to nec-2020 -> keeps NEC 2020 and prints that the project is NEC 2023.
+    { type: "create_view", viewId: "view-sched-hp1-following", name: "Panel HP-1 Schedule: Follows Project Code", viewType: "schedule", props: { discipline: "electrical", formSchedule: { kind: "panel", elementId: "hp-1", template: builtinFormTemplate("panel") } } },
+    { type: "create_view", viewId: "view-sched-hp1-pinned-2020", name: "Panel HP-1 Schedule: Pinned to NEC 2020", viewType: "schedule", props: { discipline: "electrical", formSchedule: { kind: "panel", elementId: "hp-1", template: builtinFormTemplate("panel"), rules: "nec-2020" } } },
+    { type: "create_sheet", sheetId: "sheet-e210-demand-code-follow", number: "E-210", name: "DEMAND PROFILES: FOLLOWING VS PINNED", discipline: "electrical", group: "Electrical", sortOrder: 510 },
+    { type: "place_viewport", viewportId: "vp-sched-hp1-following", sheetId: "sheet-e210-demand-code-follow", viewId: "view-sched-hp1-following", center: { x: 225, y: 280 } },
+    { type: "place_viewport", viewportId: "vp-sched-hp1-pinned-2020", sheetId: "sheet-e210-demand-code-follow", viewId: "view-sched-hp1-pinned-2020", center: { x: 615, y: 280 } },
+    {
+      type: "create_text_note",
+      itemId: "note-e210-following-vs-pinned",
+      ownerId: "sheet-e210-demand-code-follow",
+      at: { x: 60, y: 95 },
+      width: 700,
+      paragraphs: [
+        { runs: [{ text: "FOLLOWING THE PROJECT CODE VS PINNING AN EDITION", bold: true }] },
+        { runs: [{ text: "Left: Panel HP-1 with no edition stored on the schedule. It follows the electrical code recorded on the model (NEC 2023), matching ctx.read(\"electrical.loads\") and the live panel view." }] },
+        { runs: [{ text: "Right: Panel HP-1 pinned to NEC 2020. A schedule with a stored edition keeps that pin and prints a note whenever it differs from the project's recorded code (\"Run under NEC 2020. The project is NEC 2023.\")." }] },
+        { runs: [{ text: "In the editor, open Panel view on HP-1 to see the model's recorded code automatically loaded without a Code Study, or switch editions and profiles in the footer to compare." }] },
       ],
     },
 
@@ -11022,6 +11045,8 @@ function buildShowcase(modelId: string): ModelState {
   // Sheet G-922: every object of the same linked file as a script on the local demo reads it, through the local tool
   // server and the dev server's linked models, read with the hosted app's reader.
   m = runCmds(m, showcaseLocalLinkedObjectsSheet());
+  // Sheet G-964: whose work each object of a linked file is, by its class, type, subtype and system, as a script reads it.
+  m = runCmds(m, showcaseLinkedTradesSheet());
   // Sheet G-923: a linked element with no properties; the panel's advice names the program the file says wrote it.
   m = runCmds(m, showcaseLinkedPropertiesAdviceSheet());
   // Sheet G-928: a made-up point cloud linked as a reference, cut at 1.2 m, with the straight wall candidates fitted to the

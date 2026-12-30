@@ -49,6 +49,7 @@ export { SCAN_SHOWCASE_CUT, SCAN_SHOWCASE_FILE, SCAN_SHOWCASE_LINK, SCAN_SHOWCAS
 export { FIXTURE_TAGS_PLAN, FIXTURE_TAGS_SCHEDULE, FIXTURE_TAGS_SHEET, FIXTURE_TAGS_TABLE, showcaseFixtureScheduleRows, showcaseFixtureTagRows } from "./showcase-fixture-tags";
 export { PIPE_GRADE_IN_PER_FT, PIPE_GRADE_PIECES, PIPE_GRADE_SHEET, pipeGradeInverts } from "./showcase-pipe-grade";
 export { LINKED_ROOMS_SHOWCASE_PLACEMENT, LINKED_ROOMS_SHOWCASE_SHEET, LINKED_ROOMS_SHOWCASE_SOURCE } from "./showcase-linked-rooms";
+export { LINKED_SERVICES_SHOWCASE_SOURCE, showcaseLinkedTradeRows } from "./showcase-linked-trades";
 export { LINKED_ROOFS_SHOWCASE_SOURCE, LOCAL_LINKED_OBJECTS_SHEET, showcaseLocalLinkedObjectRows } from "./showcase-local-linked-objects";
 export { IFC_CHOSEN_SAMPLES, IFC_CHOSEN_SHOWCASE_SHEET, IFC_CHOSEN_SHOWCASE_TABLE, showcaseIfcChosenRows } from "./showcase-ifc-chosen";
 export { IMPORTED_STAIR, LINKED_STAIRS_SHOWCASE, linkedStairSource, showcaseLinkedStairRows } from "./showcase-linked-stairs";

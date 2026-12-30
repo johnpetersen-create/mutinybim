@@ -1,5 +1,5 @@
 import { formScheduleKindLabel, formScheduleKinds, generatedBoundScheduleName, isBoundFormKind, documentIndex, type FormScheduleDefinition, type FormScheduleKind, type ModelState, type ScheduleDefinition } from '@permitzip/bim-kernel'
-import { registeredElectricalRules, type DistributionSummary } from '@permitzip/bim-pack-electrical'
+import { modelElectricalCodeContext, registeredElectricalRules, type DistributionSummary } from '@permitzip/bim-pack-electrical'
 
 /** What the schedule menus offer: the form kinds, plus the mechanical equipment list with its live electrical columns. */
 export type ScheduleChoice = FormScheduleKind | 'mechanical_equipment'
@@ -42,32 +42,42 @@ export interface RuleChoiceRow {
   readonly label: string
 }
 
-const NO_RULES: RuleChoiceRow = { value: 'none', label: 'Connected loads only' }
+const NO_RULES_VALUE = 'none'
+
+function followProjectChoice(model?: Pick<ModelState, 'elements'>): RuleChoiceRow {
+  if (!model) return { value: NO_RULES_VALUE, label: 'Follow project code (connected loads only)' }
+  const ctx = modelElectricalCodeContext(model)
+  if (ctx.necEdition) return { value: NO_RULES_VALUE, label: `Follow project code (NEC ${ctx.necEdition})` }
+  const other = ctx.outsideNec ?? ctx.unsupportedNec
+  if (other) return { value: NO_RULES_VALUE, label: `Follow project code (${other} — connected loads only)` }
+  return { value: NO_RULES_VALUE, label: 'Follow project code (connected loads only)' }
+}
 
 // A saved profile can be named 'none'. Escape the picker sentinel and the
 // escape prefix itself so each ID round-trips without changing stored rules.
 const RULE_PREFIX = 'rule:'
 function ruleValue(id: string): RuleChoice {
-  return id === NO_RULES.value || id.startsWith(RULE_PREFIX) ? RULE_PREFIX + id : id
+  return id === NO_RULES_VALUE || id.startsWith(RULE_PREFIX) ? RULE_PREFIX + id : id
 }
 
 /**
- * What a schedule can compute demand under: connected loads only, then every
- * demand rule set the add-ons in force register (each NEC edition, its
- * lighting occupancies, and any profile a pack contributes), then the demand
- * profiles saved in the model. Read from the registry and the model, so the
- * menu never lags what a schedule can store.
+ * What a schedule can compute demand under: following the model's recorded
+ * electrical code (omitting `rules`), then every demand rule set the add-ons
+ * in force register (each NEC edition, its lighting occupancies, and any
+ * profile a pack contributes), then the demand profiles saved in the model.
+ * Read from the registry and the model, so the menu never lags what a
+ * schedule can store.
  */
 export function ruleChoices(model?: Pick<ModelState, 'elements'>): readonly RuleChoiceRow[] {
-  return [NO_RULES, ...registeredElectricalRules(model).map((r) => ({ value: ruleValue(r.id), label: r.label }))]
+  return [followProjectChoice(model), ...registeredElectricalRules(model).map((r) => ({ value: ruleValue(r.id), label: r.label }))]
 }
 
 export function ruleChoiceOf(rules: string | undefined, model?: Pick<ModelState, 'elements'>): RuleChoice {
-  const value = rules ? ruleValue(rules) : NO_RULES.value
-  return ruleChoices(model).some((r) => r.value === value) ? value : NO_RULES.value
+  const value = rules ? ruleValue(rules) : NO_RULES_VALUE
+  return ruleChoices(model).some((r) => r.value === value) ? value : NO_RULES_VALUE
 }
 
-/** The definition with `rules` set, or dropped for connected loads only. */
+/** The definition with `rules` set, or dropped to follow the model's recorded code. */
 export function withRules(def: FormScheduleDefinition, rule: RuleChoice): FormScheduleDefinition {
   const rest: FormScheduleDefinition = {
     kind: def.kind,
@@ -78,7 +88,7 @@ export function withRules(def: FormScheduleDefinition, rule: RuleChoice): FormSc
     ...(def.templateSource ? { templateSource: def.templateSource } : {}),
     ...(def.graphics ? { graphics: def.graphics } : {}),
   }
-  if (rule === NO_RULES.value) return rest
+  if (rule === NO_RULES_VALUE) return rest
   return { ...rest, rules: rule.startsWith(RULE_PREFIX) ? rule.slice(RULE_PREFIX.length) : rule }
 }
 

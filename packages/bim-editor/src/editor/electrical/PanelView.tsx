@@ -4,7 +4,7 @@ import { notTheRecordedCode } from '@permitzip/bim-calc'
 import { useMemo, useState } from 'react'
 import { CircleAlert, CircleDot, Info, Pencil, Plus, Scale, TriangleAlert, Unplug, X } from 'lucide-react'
 import { type ModelState } from '@permitzip/bim-kernel'
-import { countEstimatesAtCommand, electricalNodeDisplayReport, distributionEquipment, hasIncompleteLoad, missingLoadText, hasPositions, panelSchedule, spareCapacityReading, unassignedElectricalEstimates, type PanelCircuit, type PanelSlot } from '@permitzip/bim-pack-electrical'
+import { countEstimatesAtCommand, electricalNodeDisplayReport, electricalRulesById, distributionEquipment, hasIncompleteLoad, missingLoadText, hasPositions, panelSchedule, registeredElectricalRules, spareCapacityReading, unassignedElectricalEstimates, type PanelCircuit, type PanelSlot } from '@permitzip/bim-pack-electrical'
 import { Alert, AlertDescription } from '../../ui/alert'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
@@ -134,6 +134,8 @@ function SlotCells({ slot, onEdit, side, linkVa, drop }: { readonly slot: PanelS
  * its circuit, breaker, poles and load, and connected load by phase. Click a
  * circuit to edit it. Values are the model's; nothing here is typed text.
  */
+const ACTIVE_PROFILE = ' '
+
 export function PanelView({
   model,
   panelId,
@@ -174,6 +176,9 @@ export function PanelView({
   const s = panelSchedule(els, panelId)
   const all = distributionEquipment(els)
   const [name, setName] = useState('')
+  const [previewProfile, setPreviewProfile] = useState<string>(ACTIVE_PROFILE)
+  const profileChoices = useMemo(() => registeredElectricalRules(model), [model])
+  const activePreview = previewProfile !== ACTIVE_PROFILE && profileChoices.some((c) => c.id === previewProfile) ? previewProfile : null
   /** Space estimates no panel counts yet: one click names this panel as their source. */
   const unassigned = useMemo(() => unassignedElectricalEstimates(els), [els])
   const [countError, setCountError] = useState<string | null>(null)
@@ -189,7 +194,8 @@ export function PanelView({
   }
   const rows = s.spaces !== null ? Math.ceil(s.spaces / 2) : 0
   const bySlot = new Map(s.slots.map((x) => [x.slot, x]))
-  const panel = electricalNodeDisplayReport(model, panelId, nec.engine)
+  const activePreviewEdition = activePreview ? (electricalRulesById(activePreview, model).necEdition ?? null) : null
+  const panel = activePreview ? electricalNodeDisplayReport(model, panelId, activePreview, false) : electricalNodeDisplayReport(model, panelId, nec.engine)
   const { report } = panel
   const linkVa = new Map(report?.links.filter((l) => !l.incomplete).map((l) => [l.linkId, l.inventory.va]) ?? [])
   const saveName = (e: React.FormEvent) => {
@@ -378,7 +384,16 @@ export function PanelView({
           )}
         </div>
       )}
-      <PanelTotals panel={panel} nec={nec} targets={capacityTargets} canEdit={canEdit} />
+      <PanelTotals
+        panel={panel}
+        nec={nec}
+        targets={capacityTargets}
+        canEdit={canEdit}
+        profileChoices={profileChoices}
+        previewProfile={activePreview}
+        previewEdition={activePreviewEdition}
+        onPreviewProfile={(id) => setPreviewProfile(id ?? ACTIVE_PROFILE)}
+      />
     </section>
   )
 }
@@ -387,12 +402,31 @@ const amps = (a: number) => `${Math.round(a)} A`
 const SEVERITY_ICON = { error: CircleAlert, warning: TriangleAlert, info: Info } as const
 
 /** Totals from the aggregation engine: connected and NEC demand, per phase, what the panel can carry and why, and findings. */
-function PanelTotals({ panel, nec, targets, canEdit }: { readonly panel: ReturnType<typeof electricalNodeDisplayReport>; readonly nec: NecRules; readonly targets: CapacityTargets | undefined; readonly canEdit: boolean }) {
+function PanelTotals({
+  panel,
+  nec,
+  targets,
+  canEdit,
+  profileChoices,
+  previewProfile,
+  previewEdition,
+  onPreviewProfile,
+}: {
+  readonly panel: ReturnType<typeof electricalNodeDisplayReport>
+  readonly nec: NecRules
+  readonly targets: CapacityTargets | undefined
+  readonly canEdit: boolean
+  readonly profileChoices: readonly { readonly id: string; readonly label: string }[]
+  readonly previewProfile: string | null
+  readonly previewEdition: string | null
+  readonly onPreviewProfile: (id: string | null) => void
+}) {
   const { report, override, refused } = panel
   if (!report) return null
   const incomplete = hasIncompleteLoad(report)
   const showDemand = !refused && !incomplete
   const d = report.demand
+  const previewMismatch = previewProfile && previewEdition && nec.modelEdition && previewEdition !== nec.modelEdition ? `. The project is NEC ${nec.modelEdition}.` : ''
   return (
     <footer className="flex flex-col gap-2 text-xs" data-testid="panel-view-totals">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -402,7 +436,7 @@ function PanelTotals({ panel, nec, targets, canEdit }: { readonly panel: ReturnT
         {showDemand && (
           <>
             <span data-testid="panel-view-demand">
-              {d.sizingHold ? 'Inventory subtotal' : report.rules.placeholder ? 'Demand (no code)' : override?.used ? 'Demand' : 'NEC demand'}: <span className="font-medium tabular-nums">{kva(d.demandVa)} kVA, {amps(report.demandA)}</span>
+              {d.sizingHold ? 'Inventory subtotal' : report.rules.placeholder ? 'Demand (no code)' : override?.used || previewProfile ? 'Demand' : 'NEC demand'}: <span className="font-medium tabular-nums">{kva(d.demandVa)} kVA, {amps(report.demandA)}</span>
             </span>
             {d.sizingVa !== null && report.sizingA !== null && <span>
               Sized for: <span className="font-medium tabular-nums">{kva(d.sizingVa)} kVA, {amps(report.sizingA)}</span>
@@ -418,21 +452,42 @@ function PanelTotals({ panel, nec, targets, canEdit }: { readonly panel: ReturnT
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-muted-foreground" data-testid="panel-view-code">
-          {refused || override?.used ? report.rules.label : nec.label}
-          {override && ` · ${override.says}`}
-          {override?.used && nec.outsideNec && ` · Advisory comparison. ${notTheRecordedCode(nec.outsideNec)}`}
+          {previewProfile
+            ? `${report.rules.label} (picked here)${nec.outsideNec ? `. ${notTheRecordedCode(nec.outsideNec)}` : previewMismatch}`
+            : refused || override?.used
+              ? report.rules.label
+              : nec.label}
+          {!previewProfile && override && ` · ${override.says}`}
+          {!previewProfile && override?.used && nec.outsideNec && ` · Advisory comparison. ${notTheRecordedCode(nec.outsideNec)}`}
         </span>
-        {nec.source !== 'project' && (
+        {nec.source !== 'project' && !previewProfile && (
           <Select value={nec.picked ?? 'none'} onValueChange={(v) => nec.pick(v === 'none' ? null : (NEC_EDITIONS.find((e) => e === v) ?? null))}>
-            <SelectTrigger size="sm" className="w-44" aria-label="NEC edition for these totals" data-testid="panel-view-nec">
+            <SelectTrigger size="sm" className="w-48" aria-label="NEC edition for these totals" data-testid="panel-view-nec">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
-                <SelectItem value="none">Connected loads only</SelectItem>
+                <SelectItem value="none">{nec.modelEdition ? `Model default (NEC ${nec.modelEdition})` : 'Connected loads only'}</SelectItem>
                 {NEC_EDITIONS.map((e) => (
                   <SelectItem key={e} value={e}>
                     NEC {e}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        )}
+        {profileChoices.length > 0 && (
+          <Select value={previewProfile ?? ACTIVE_PROFILE} onValueChange={(v) => onPreviewProfile(v === ACTIVE_PROFILE ? null : v)}>
+            <SelectTrigger size="sm" className="w-56" aria-label="Compare demand profile" data-testid="panel-view-profile">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value={ACTIVE_PROFILE}>Active rules</SelectItem>
+                {profileChoices.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>
+                    {c.label}
                   </SelectItem>
                 ))}
               </SelectGroup>

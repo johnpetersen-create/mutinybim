@@ -38,7 +38,7 @@ export default function GuestWalk({ line, relay, voiceWorker, onOut }: Props) {
     return () => next.dispose()
   }, [line])
   return (
-    <main className="relative min-h-0 flex-1 overflow-hidden bg-background text-foreground">
+    <main data-walk-loading={!session ? '' : undefined} className="relative min-h-0 flex-1 overflow-hidden bg-background text-foreground">
       <div ref={place} className="absolute inset-0" data-testid="guest-building" />
       {session && <Inside session={session} relay={relay} voiceWorker={voiceWorker} />}
     </main>
@@ -71,7 +71,7 @@ function Status({ state: { ready, online, arrived, problem, model, endsAt } }: {
   const endsSoon = useEndsSoon(endsAt)
   if (!ready) {
     return (
-      <div role="status" className="absolute inset-0 z-40 grid place-content-center gap-3 bg-background text-center text-sm">
+      <div role="status" data-walk-loading={!problem ? '' : undefined} className="absolute inset-0 z-40 grid place-content-center gap-3 bg-background text-center text-sm">
         {problem ?? (model ? 'Building the 3D model…' : 'Getting the building…')}
         {!problem && <Progress value={model ? 100 : arrived * 100} className="w-56" aria-label="Loading" />}
       </div>

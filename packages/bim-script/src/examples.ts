@@ -4066,6 +4066,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["3d view", "printed 3d view", "wall seam", "line above door", "gable wall", "hidden line", "hidden lines", "floor", "slab", "floor opening", "stair hole", "roof", "gable roof", "ceiling", "section box", "cut from above", "render view", "construction documents"],
   },
   {
+    name: "linked-objects-by-trade",
+    title: "See whose work each linked object is",
+    builds: "Lists every object of the linked IFC files under the disciplines it belongs to, counted by discipline, then the plumbing ones by name with what the file said of them: class, type's class, subtype and systems. An object the file doesn't tell of is listed under every discipline. Showcase G-964 tabulates a small services file read this way. Makes no edits; with no linked IFC it says so.",
+    topics: ["linked", "linked model", "ifc", "discipline", "trade", "whose work", "plumbing", "mechanical", "electrical", "fire protection", "IfcFlowTerminal", "IfcDistributionSystem", "predefined type", "coordination"],
+  },
+  {
     name: "hide-linked-elements",
     title: "Hide one linked element in a view",
     builds: "Finds an IFC class with two or more elements on a linked model (proxies first), makes a 3D view around them, hides the first by GlobalId with `documents.hideLinkedElements` and renders it: the hidden one is gone and its neighbours of the same category still print. On the Showcase with its linked IFC files it hides the Classroom's exterior wall of rooms.ifc, as G-918 does; with no linked IFC it changes nothing.",

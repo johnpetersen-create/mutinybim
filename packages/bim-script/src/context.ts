@@ -652,7 +652,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   const ctx: ScriptContext = {
     history,
     kind,
-    model: sliceReader(input.slice, () => working),
+    model: sliceReader(input.slice, () => working, input.packs),
     partTravelContact(partId, positionId, target) {
       if (!input.slice.complete) return { kind: "not-checked", reason: "Travel needs the complete model. Request reads.all." };
       const part = working.elements[partId];

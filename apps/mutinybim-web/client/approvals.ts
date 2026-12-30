@@ -88,8 +88,8 @@ export interface ApprovalDesk {
 export class Approvals implements EditorApprovalsPort {
   private state: ApprovalDesk = { waiting: [], problem: null, busy: null, signedOut: false };
   private readonly listeners = new Set<() => void>();
-  /** The last look started. An older one that comes back later is dropped. */
-  private look = 0;
+  // A slow response must not be invalidated by every five-second poll.
+  private reading: AbortController | null = null;
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -103,9 +103,15 @@ export class Approvals implements EditorApprovalsPort {
   refresh = (): void => void this.check();
 
   async answer(id: string, answer: ApprovalAnswer): Promise<{ readonly ok: boolean; readonly words: string }> {
+    // The meeting and the approval bar have separate buttons but share this inbox.
+    if (this.state.busy !== null) return { ok: false, words: "Another answer is being saved. Try again when it finishes." };
+    this.reading?.abort();
+    this.reading = null;
     this.set({ busy: id });
     try {
-      return await answerApproval(id, answer);
+      const result = await answerApproval(id, answer);
+      if (result.ok) this.set({ waiting: this.state.waiting.filter(item => item.id !== id) });
+      return result;
     } catch (err) {
       if (err instanceof ApprovalsError && err.signedOut) this.set({ signedOut: true });
       console.error("[mutinybim-web] answering an approval request failed", err);
@@ -117,18 +123,20 @@ export class Approvals implements EditorApprovalsPort {
   }
 
   private async check(): Promise<void> {
-    if (this.state.signedOut || document.visibilityState !== "visible") return;
-    const look = ++this.look;
+    if (this.state.signedOut || this.reading || this.state.busy || document.visibilityState !== "visible") return;
+    const read = this.reading = new AbortController();
     try {
-      const waiting = await fetchWaitingApprovals();
-      if (look !== this.look) return;
+      const waiting = await fetchWaitingApprovals(read.signal);
+      if (read.signal.aborted) return;
       const same = JSON.stringify(waiting) === JSON.stringify(this.state.waiting);
       if (!same || this.state.problem) this.set({ waiting: same ? this.state.waiting : waiting, problem: null });
     } catch (err) {
+      if (read.signal.aborted) return;
       if (err instanceof ApprovalsError && err.signedOut) return this.set({ signedOut: true });
-      if (look !== this.look) return;
       console.error("[mutinybim-web] checking for approval requests failed", err);
       this.set({ problem: err instanceof ApprovalsError ? err.message : "Checking for approval requests failed. Open Approvals to see what is waiting." });
+    } finally {
+      if (this.reading === read) this.reading = null;
     }
   }
 

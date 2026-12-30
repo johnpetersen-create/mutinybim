@@ -102,6 +102,169 @@ export function necDwellingOptionalUnverified(nec: NecEdition): string {
   return UNVERIFIED_BY_EDITION[nec.edition] ?? `Entered from memory of the optional dwelling-unit method and not compared with the NEC ${nec.edition} text. Compare every value with the code book before relying on it. ${NEC_DWELLING_OPTIONAL_OPEN}`;
 }
 
+/** "nec-2023-dwelling-standard". */
+export function necDwellingStandardProfileId(nec: NecEdition): string {
+  return `nec-${nec.edition}-dwelling-standard`;
+}
+
+export const NEC_DWELLING_STANDARD_OPEN =
+  "A positive floor area is required for each dwelling. General lighting steps come from tables.ts; small-appliance and laundry allowances (220.52), four-or-more fastened-in-place appliances (220.53), dryer factors (Table 220.54) and Column C range demands (Table 220.55) have not been verified against the code text. Enter at least 5,000 VA per electric dryer (220.54) and check ranges over 12 kW against Table 220.55 Note 1. Neutral load (220.61) and EVSE energy management limits are not modelled here.";
+
+/** Why the standard dwelling profile of an edition is marked unverified. */
+export function necDwellingStandardUnverified(nec: NecEdition): string {
+  return `Entered from Article 220 Part III dwelling rules and not cross-checked against the NEC ${nec.edition} text. Compare every value with the adopted code before relying on it. ${NEC_DWELLING_STANDARD_OPEN}`;
+}
+
+const DRYER_DEMAND_ROWS = [
+  { minUnits: 43, factor: 0.25 },
+  { minUnits: 40, factor: 0.27 },
+  { minUnits: 35, factor: 0.28 },
+  { minUnits: 30, factor: 0.3 },
+  { minUnits: 25, factor: 0.32 },
+  { minUnits: 24, factor: 0.33 },
+  { minUnits: 23, factor: 0.34 },
+  { minUnits: 22, factor: 0.35 },
+  { minUnits: 21, factor: 0.36 },
+  { minUnits: 20, factor: 0.37 },
+  { minUnits: 19, factor: 0.38 },
+  { minUnits: 18, factor: 0.39 },
+  { minUnits: 17, factor: 0.4 },
+  { minUnits: 16, factor: 0.41 },
+  { minUnits: 15, factor: 0.42 },
+  { minUnits: 14, factor: 0.43 },
+  { minUnits: 12, factor: 0.45 },
+  { minUnits: 11, factor: 0.47 },
+  { minUnits: 10, factor: 0.5 },
+  { minUnits: 9, factor: 0.55 },
+  { minUnits: 8, factor: 0.6 },
+  { minUnits: 7, factor: 0.65 },
+  { minUnits: 6, factor: 0.75 },
+  { minUnits: 5, factor: 0.85 },
+  { minUnits: 1, factor: 1 },
+] as const;
+
+const RANGE_COL_C_ROWS = [
+  { minUnits: 41, base: 25_000, perUnit: 750, overUnits: 0 },
+  { minUnits: 26, base: 15_000, perUnit: 1_000, overUnits: 0 },
+  { minUnits: 25, base: 40_000 },
+  { minUnits: 24, base: 39_000 },
+  { minUnits: 23, base: 38_000 },
+  { minUnits: 22, base: 37_000 },
+  { minUnits: 21, base: 36_000 },
+  { minUnits: 20, base: 35_000 },
+  { minUnits: 19, base: 34_000 },
+  { minUnits: 18, base: 33_000 },
+  { minUnits: 17, base: 32_000 },
+  { minUnits: 16, base: 31_000 },
+  { minUnits: 15, base: 30_000 },
+  { minUnits: 14, base: 29_000 },
+  { minUnits: 13, base: 28_000 },
+  { minUnits: 12, base: 27_000 },
+  { minUnits: 11, base: 26_000 },
+  { minUnits: 10, base: 25_000 },
+  { minUnits: 9, base: 24_000 },
+  { minUnits: 8, base: 23_000 },
+  { minUnits: 7, base: 22_000 },
+  { minUnits: 6, base: 21_000 },
+  { minUnits: 5, base: 20_000 },
+  { minUnits: 4, base: 17_000 },
+  { minUnits: 3, base: 14_000 },
+  { minUnits: 2, base: 11_000 },
+  { minUnits: 1, base: 8_000 },
+] as const;
+
+/**
+ * The standard method for a dwelling unit (Article 220 Part III: 220.52 to
+ * 220.55 plus 220.50 and 220.60), UNVERIFIED.
+ *
+ * General lighting (33 VA/m² from `floor_area`), small-appliance circuits
+ * (1,500 VA each, default 2) and laundry circuits (1,500 VA each, default 1)
+ * are pooled under the dwelling general-lighting stepped table. Four or more
+ * fastened-in-place appliances (`appliance` class) take 75% (220.53); electric
+ * clothes dryers (`dryer`) follow Table 220.54; electric ranges (`range`,
+ * `kitchen`) follow Table 220.55 Column C. Any other registered class is
+ * counted at 100% on the unlisted line.
+ */
+export function necDwellingStandardProfile(nec: NecEdition): DemandProfile {
+  const t = nec.tables;
+  const atFull = cite(nec, "calculated_load", "sum of the loads after demand factors; no factor for this class");
+  return {
+    schema: DEMAND_PROFILE_SCHEMA,
+    id: necDwellingStandardProfileId(nec),
+    label: `NEC ${nec.edition} Article 220 Part III standard method, dwelling unit`,
+    version: `${NEC_PACK_VERSION}-unverified.1`,
+    verification: { status: "unverified", note: necDwellingStandardUnverified(nec) },
+    loadUnit: VA,
+    facts: [
+      { name: "floor_area", label: "Floor area of the dwelling unit", kind: "area", unit: "m2" },
+      { name: "small_appliance_circuits", label: "Small-appliance branch circuits", kind: "count", unit: "ea" },
+      { name: "laundry_circuits", label: "Laundry branch circuits", kind: "count", unit: "ea" },
+    ],
+    continuous: { factor: t.CONTINUOUS_FACTOR, classes: nec.continuousClasses.map((r) => r.loadClass) },
+    factLoads: [
+      {
+        key: "general_lighting_area",
+        class: "general_lighting",
+        label: "General lighting and receptacles by floor area",
+        fact: "floor_area",
+        perUnit: 33,
+        requiredPositive: true,
+        replaces: ["lighting", "receptacle"],
+        cite: [clauseCite(nec, "220.14(J)", "33 VA per square metre (3 VA per square foot)")],
+      },
+    ],
+    fixedLoads: [
+      { key: "small_appliance_circuits", class: "small_appliance", label: "Small-appliance branch circuits", value: 1500, quantity: 2, quantityFact: "small_appliance_circuits", cite: [clauseCite(nec, "220.52(A)", "1500 VA for each 2-wire, 20 A small-appliance circuit")] },
+      { key: "laundry_circuits", class: "laundry", label: "Laundry branch circuit", value: 1500, quantity: 1, quantityFact: "laundry_circuits", cite: [clauseCite(nec, "220.52(B)", "1500 VA for each laundry circuit")] },
+    ],
+    lines: [
+      {
+        key: "general_lighting",
+        label: "General lighting, small-appliance and laundry",
+        classes: ["general_lighting", "lighting", "receptacle", "small_appliance", "laundry"],
+        rule: { kind: "stepped", steps: steps(t.LIGHTING_DEMAND.dwelling) },
+        basis: "dwelling demand steps (first 3 kVA at 100%, next 117 kVA at 35%, remainder at 25%)",
+        cite: [cite(nec, "lighting_demand", "dwelling"), clauseCite(nec, "220.52", "small-appliance and laundry loads included with general lighting")],
+      },
+      {
+        key: "appliances",
+        label: "Fastened-in-place appliances (220.53)",
+        classes: ["appliance"],
+        rule: { kind: "by_count", rows: [{ minUnits: 4, factor: 0.75 }, { minUnits: 1, factor: 1 }] },
+        cite: [clauseCite(nec, "220.53", "four or more fastened-in-place appliances at 75%")],
+      },
+      {
+        key: "dryers",
+        label: "Electric clothes dryers (220.54)",
+        classes: ["dryer"],
+        rule: { kind: "by_count", rows: DRYER_DEMAND_ROWS },
+        cite: [clauseCite(nec, "Table 220.54", "electric clothes dryers by count")],
+      },
+      {
+        key: "ranges",
+        label: "Household cooking appliances (220.55)",
+        classes: ["range", "kitchen"],
+        rule: { kind: "value_by_count", rows: RANGE_COL_C_ROWS },
+        cite: [clauseCite(nec, "Table 220.55", "Column C demand for household ranges not over 12 kW")],
+      },
+      {
+        kind: "noncoincident",
+        key: "heating_cooling",
+        sets: [
+          { key: "heating", label: "Heating", parts: [{ class: "heating", label: "Heating", cite: [cite(nec, "space_heating_load", "fixed electric space heating at 100% of the connected load")] }] },
+          { key: "cooling", label: "Cooling", parts: [{ class: "cooling", label: "Cooling", cite: [atFull] }] },
+        ],
+        cite: [cite(nec, "noncoincident", "larger of heating and cooling")],
+      },
+      { key: "motor", label: "Motors", classes: ["motor"], rule: { kind: "full" }, cite: [cite(nec, "motor_load")] },
+      { key: "hvac", label: "HVAC equipment", classes: ["hvac"], rule: { kind: "full" }, cite: [cite(nec, "motor_load")] },
+      { kind: "largest_adder", key: "largest_motor", label: "Largest motor (+25%)", classes: ["motor", "hvac", "cooling"], factor: t.LARGEST_MOTOR_EXTRA, cite: [cite(nec, "largest_motor", "25% of the largest motor")] },
+      { key: "other", label: "Other", classes: ["other"], rule: { kind: "full" }, cite: [atFull] },
+    ],
+    unlisted: { rule: "full", key: "unlisted", label: "Other (no rule in this profile)", cite: [atFull] },
+  };
+}
+
 /** "nec-2023-dwelling-optional". */
 export function necDwellingOptionalProfileId(nec: NecEdition): string {
   return `nec-${nec.edition}-dwelling-optional`;

@@ -20,6 +20,10 @@ import {
   elementLevel,
   elementsOfKind,
   recordsOfKinds,
+  isRegisteredDiscipline,
+  linkedDisciplinesAndSystems,
+  listDisciplines,
+  mayBeDisciplines,
   extractLinkedOpenings,
   extractLinkedSpaces,
   extractLinkedWalls,
@@ -56,6 +60,7 @@ import {
   type LinkedOpeningKind,
   type LinkedSpace,
   type LinkedSurfaceElement,
+  type LinkedSystem,
   type LinkedSurfaceSource,
   type LinkedWallSegment,
   type LinkedWallSnap,
@@ -69,7 +74,7 @@ import {
   elementCount,
   timedWork,
 } from "@permitzip/bim-kernel";
-import { activePackSet, installedFirstPartyPacks, modelPackSet, modelStatePackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
+import { activePackSet, installedFirstPartyPacks, modelPackSet, modelStatePackSet, withModelStatePacks, withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 import { scriptReadsSchema, type ScriptReads } from "@permitzip/bim-library";
 import type { ScanCloud } from "@permitzip/bim-kernel";
 import type { MergeProposalChecks } from "@permitzip/bim-lint";
@@ -452,6 +457,9 @@ const linkedPointSampleSchema = z.object({
 });
 export type LinkedPointSample = z.infer<typeof linkedPointSampleSchema>;
 
+/** The systems a linked object is in, as its file calls them. */
+const linkedSystemsSchema = z.array(z.object({ name: z.string().min(1).max(200).optional(), predefinedType: z.string().min(1).max(200).optional(), objectType: z.string().min(1).max(200).optional() })).max(16).optional();
+
 /** Most corners one ring of a linked room's outline carries into a script. A host simplifies to fit. */
 export const MAX_LINKED_FOOTPRINT_POINTS = 64;
 
@@ -480,6 +488,10 @@ const linkedSurfaceElementSchema = z.object({
   // What the linked file states, as the host read it. Absent from indexes built before a host read them.
   number: z.string().max(200).optional(),
   typeName: z.string().max(400).optional(),
+  typeClass: z.string().min(1).max(120).optional(),
+  predefinedType: z.string().min(1).max(120).optional(),
+  systems: linkedSystemsSchema,
+  revitSystems: linkedSystemsSchema,
   isExternal: z.boolean().optional(),
   uValueWPerM2K: z.number().finite().positive().optional(),
   shgc: z.number().min(0).max(1).optional(),
@@ -1315,7 +1327,13 @@ export function sliceAsModel(slice: ModelSlice): ModelState {
 }
 
 /** One raw element from a linked architectural/IFC model, enriched with its linked model id and label. */
-export interface LinkedModelElement extends LinkedSurfaceElement {
+export interface LinkedModelElement extends Omit<LinkedSurfaceElement, "revitSystems"> {
+  /**
+   * The disciplines it belongs to, by its class, its type's class, its subtype and its systems; `["all"]` when the file
+   * doesn't tell. An object may be several disciplines' (a floor is the architect's and the engineer's). With `systems`,
+   * a pipe of two disciplines is in both; without, or with only wiring, the file doesn't say which.
+   */
+  readonly disciplines: readonly string[];
   readonly linkedModelId: string;
   /** Stable placement identifier when it differs from the source model id. */
   readonly linkedPlacementId?: string;
@@ -1349,6 +1367,8 @@ export interface LinkedSpacesFilter {
 
 export interface LinkedElementsFilter {
   readonly ifcClass?: string;
+  /** Only objects that may be this discipline's. One that is part of another (`fire_alarm`) also takes in what the file says only the other of, and the other way round. An object the file doesn't tell of belongs to every one. */
+  readonly discipline?: string;
   readonly kind?: string;
   readonly levelId?: string;
   readonly elevationMm?: number;
@@ -1435,7 +1455,7 @@ function resolveLinkedStoreyUpperMm(
  * script's own edits made: an id that isn't there was never sent, so the
  * error names what to add to `reads`.
  */
-export function sliceReader(slice: ModelSlice, current: () => ModelState): SliceReader {
+export function sliceReader(slice: ModelSlice, current: () => ModelState, packs?: PackSet): SliceReader {
   const reads = slice.reads;
   const sources = (): readonly LinkedSurfaceSource[] => slice.linkedSources ?? [];
   function ofKind<K extends BimElement["kind"]>(kind: K): Extract<BimElement, { kind: K }>[];
@@ -1530,6 +1550,23 @@ export function sliceReader(slice: ModelSlice, current: () => ModelState): Slice
         filter.elevationMm === undefined && elevationMm !== undefined
           ? resolveLinkedStoreyUpperMm(elements, elevationMm)
           : undefined;
+      const wanted = filter.discipline?.trim();
+      // Whose a system is depends on the model's add-ons. Thousands of pipes say the same few things: each is worked out once a read.
+      const worked = new Map<string, { readonly disciplines: readonly string[]; readonly wanted: boolean; readonly systems: readonly LinkedSystem[] | undefined }>();
+      const workOf = (el: LinkedSurfaceElement) => {
+        const said = JSON.stringify([el.ifcClass, el.typeClass, el.predefinedType, el.systems, el.revitSystems]);
+        const held = worked.get(said);
+        if (held) return held;
+        const { disciplines, systems } = linkedDisciplinesAndSystems(el);
+        const work = {
+          disciplines,
+          wanted: wanted === undefined || mayBeDisciplines(wanted, disciplines),
+          systems: systems ?? undefined,
+        };
+        worked.set(said, work);
+        return work;
+      };
+      if (wanted !== undefined && !withPackSet(packs, () => isRegisteredDiscipline(wanted))) throw new ScriptReadError(`linkedElements was asked for the discipline "${wanted}", which this project doesn't have. Use one of: ${withPackSet(packs, () => listDisciplines()).map((d) => d.id).join(", ")}.`);
       const clsFilter = filter.ifcClass?.trim().toUpperCase();
       const kindFilter = filter.kind?.trim().toLowerCase();
       const out: LinkedModelElement[] = [];
@@ -1556,11 +1593,16 @@ export function sliceReader(slice: ModelSlice, current: () => ModelState): Slice
               }
             }
           }
+          const work = withPackSet(packs, () => workOf(el));
+          if (!work.wanted) continue;
+          const { systems: _systems, revitSystems: _revit, ...stated } = el;
           out.push({
             linkedModelId: source.modelId,
             ...(source.linkId && source.linkId !== source.modelId ? { linkedPlacementId: source.linkId } : {}),
             linkedModelLabel: source.label,
-            ...el,
+            ...stated,
+            ...(work.systems ? { systems: work.systems } : {}),
+            disciplines: work.disciplines,
           });
         }
       }

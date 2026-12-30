@@ -1,29 +1,49 @@
 import { z } from "zod";
 
-// Roles are presets. Only the owner may grant or revoke the admin preset.
-// Additional capabilities belong here and in the two storage allowlists.
+// Publishing is a role permission. Older, additive per-person grants may
+// never confer publishing just by matching a particular combination.
 export const capabilities = {
   invite: "Invite people and cancel invitations",
-  remove: "Remove ordinary members",
+  remove: "Remove members",
   share: "Manage delegated model shares",
+  publish: "Publish showcases for the organization",
 } as const;
-const permission = z.enum(["admin", ...Object.keys(capabilities) as (keyof typeof capabilities)[]]);
-export const permissions = z.array(permission).refine((items) =>
+export const assignableRole = z.enum(["admin", "manager", "member"]);
+const tasks = z.array(z.enum(["invite", "remove", "share", "publish"])).refine(items => new Set(items).size === items.length);
+export const rolePolicy = z.strictObject({ admin: tasks, manager: tasks, member: tasks });
+export type RolePolicy = z.infer<typeof rolePolicy>;
+export const defaultPolicy: RolePolicy = {
+  admin: ["invite", "remove", "share"], manager: ["invite", "remove", "publish"], member: [],
+};
+export const permissions = z.array(z.enum(["admin", "invite", "remove", "share"])).refine((items) =>
   new Set(items).size === items.length && (!items.includes("admin") || items.length === 1));
 export const authority = z.object({
   role: z.enum(["owner", "manager", "member"]).nullable(),
   rights: z.string().transform((s) => s ? s.split(",") : []).pipe(permissions).default([]),
+  // Undefined on a pre-migration server. Null uses the historical defaults.
+  policy: rolePolicy.nullable().optional(),
 });
 type Authority = z.infer<typeof authority>;
+export function roleOf(actor: Authority) {
+  if (!actor.role || actor.role === "owner") return actor.role;
+  return actor.rights.includes("admin") ? "admin" : actor.role;
+}
 export function can(actor: Authority, task: keyof typeof capabilities | "admin"): boolean {
-  return actor.role === "owner" || actor.rights.includes("admin") || actor.rights.includes(task)
-    || (actor.role === "manager" && (task === "invite" || task === "remove"));
+  const role = roleOf(actor);
+  if (!role) return false;
+  if (role === "owner") return true;
+  if (task === "admin") return role === "admin";
+  if (task !== "publish" && actor.rights.includes(task)) return true;
+  // A pre-existing manager with a separate admin grant keeps publishing
+  // until the owner explicitly chooses a policy for the organization.
+  if (!actor.policy && task === "publish") return actor.role === "manager";
+  return (actor.policy ?? defaultPolicy)[role].includes(task);
 }
 export function canAssign(actor: Authority, target: Authority): boolean {
-  return target.role !== "owner" && (actor.role === "owner" || (can(actor, "admin") && !can(target, "admin")));
+  return !!target.role && target.role !== "owner" && (actor.role === "owner" || (can(actor, "admin") && !can(target, "admin")));
 }
 export function canRemove(actor: Authority, target: Authority): boolean {
-  return canAssign(actor, target) || (can(actor, "remove") && target.role === "member" && !target.rights.length);
+  return can(actor, "remove") && (canAssign(actor, target) || (target.role === "member" && !target.rights.length));
 }
 export function version(member: Authority): string {
   return member.role + ":" + member.rights.join(",");

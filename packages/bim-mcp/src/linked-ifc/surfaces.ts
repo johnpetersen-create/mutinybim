@@ -14,18 +14,27 @@ import type { IfcReference } from "@permitzip/bim-script/model-files";
 import type { LinkedPointSample } from "@permitzip/bim-script";
 import { CHILD_SHARES, execNodeWithin } from "../child-memory";
 import { ShortOfMemoryError } from "../render/words";
+import { MAX_ANSWER_BYTES } from "./answer";
 import { LINKED_READS_BUSY, ReadersBusy } from "./busy";
 import type { Column, Probe } from "./elevations";
+import { revitSystems } from "./revit-systems";
 
 type Index = { elements: LinkedSurfaceElement[]; skipped: number; columns?: Column[] };
 /** Reads one version. `signal` ends when the run's time is up, and the read must then give back what it holds. */
 export type Read = (id: string, bytes: number, adjustment: IfcReference["adjustment"], points?: readonly Probe[], signal?: AbortSignal) => Promise<Index>;
-type WorkerElement = Omit<LinkedSurfaceElement, "name" | "kind"> & { name?: string; roof?: 1 };
-const named = (v: unknown): boolean => typeof v === "object" && v !== null && "globalId" in v && typeof v.globalId === "string" && "ifcClass" in v && typeof v.ifcClass === "string" && (!("roof" in v) || v.roof === 1);
+type WorkerElement = Omit<LinkedSurfaceElement, "name" | "kind"> & { name?: string; roof?: 1; owner?: number };
+const named = (v: unknown): boolean => typeof v === "object" && v !== null && "globalId" in v && typeof v.globalId === "string" && "ifcClass" in v && typeof v.ifcClass === "string" && (!("roof" in v) || v.roof === 1) && (!("owner" in v) || typeof v.owner === "number");
+const revitWords = z.array(z.object({ set: z.string(), name: z.string(), value: z.string(), cut: z.literal(true).optional() }));
 /** What the worker prints. A slice's own schema checks each element's geometry before a script reads it. */
 const workerAnswerSchema = z.object({
   elements: z.array(z.custom<WorkerElement>(named)),
   skipped: z.number(),
+  /** What the elements' `owner` numbers stand for, each said once. */
+  owners: z.array(z.object({
+    typeClass: z.string().optional(), predefinedType: z.string().optional(),
+    systems: z.array(z.object({ name: z.string().optional(), predefinedType: z.string().optional(), objectType: z.string().optional() })).optional(),
+    revit: z.object({ own: revitWords, type: revitWords }).optional(),
+  })).optional(),
   columns: z.array(z.custom<Column>((v) => typeof v === "object" && v !== null && "hits" in v && Array.isArray(v.hits))).optional(),
 });
 /** A registered link whose geometry isn't in `sources`. Its revision keeps a recheck of the registration whole. */
@@ -100,15 +109,19 @@ export function fragmentReader(files: FragmentFiles): Read {
         if (points) await writeFile(probes, JSON.stringify(points), { flag: "wx", mode: 0o600 });
         const { stdout } = await execNodeWithin({ ...CHILD_SHARES.linkedSurfaces, signal },
           ["--max-old-space-size=1024", "--import", "tsx", worker, input, ...[x, y, z, rotationDeg].map(String), ...(points ? [probes] : [])], {
-            maxBuffer: 12 * 1024 ** 2, env: { PATH: process.env.PATH, TMPDIR: folder },
+            maxBuffer: MAX_ANSWER_BYTES, env: { PATH: process.env.PATH, TMPDIR: folder },
           }).catch((err: unknown) => { throw err instanceof ShortOfMemoryError ? new ReadersBusy() : err; });
         // Keep the fragment worker independent of the full model runtime.
         const raw = workerAnswerSchema.parse(JSON.parse(stdout));
+        const owners = raw.owners?.map(({ revit, ...said }) => {
+          const named = revit ? revitSystems(revit.own, revit.type) : [];
+          return { ...said, ...(named.length > 0 ? { revitSystems: named } : {}) };
+        });
         return {
           skipped: raw.skipped, ...(raw.columns ? { columns: raw.columns } : {}),
           // A file that names an occurrence keeps that name. The class stands in only where it gives none.
-          elements: raw.elements.map(({ roof, ...el }) => ({
-            ...el, name: el.name || el.ifcClass, kind: ifcOccurrenceKind({ ifcClass: el.ifcClass, predefinedType: roof ? "ROOF" : null }),
+          elements: raw.elements.map(({ roof, owner, ...el }) => ({
+            ...el, ...(owner === undefined ? {} : owners?.[owner]), name: el.name || el.ifcClass, kind: ifcOccurrenceKind({ ifcClass: el.ifcClass, predefinedType: roof ? "ROOF" : null }),
           })),
         };
       } finally { await rm(folder, { recursive: true, force: true }); }

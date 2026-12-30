@@ -179,6 +179,17 @@ describe("walk colliders", () => {
     expect(small).toBeLessThan(400);
   });
 
+  it("opens only nearby detail for the first footstep inside one dense plan cell", () => {
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(4, 4, 100, 100).rotateX(-Math.PI / 2).translate(2, 0, 2), material);
+    const { index } = indexed(floor);
+    const ray = new THREE.Raycaster(new THREE.Vector3(2.01, 2, 2.02), new THREE.Vector3(0, -1, 0));
+    const near = index.forRays(ray.ray.origin.x, ray.ray.origin.z, 0.1);
+    expect(trianglesOf(near)).toBeLessThan(trianglesOf([floor]) / 10);
+    const hit = interactionHit(ray.intersectObjects(near, false)[0]);
+    expect(hit?.object).toBe(floor);
+    expect(hit?.faceIndex).toBe(ray.intersectObject(floor)[0]?.faceIndex);
+  });
+
   it("tests few triangles against a machine of thousands, hits just what the whole of it would, and still does once it moves", () => {
     const machine = new THREE.Mesh(new THREE.TorusKnotGeometry(1.2, 0.35, 160, 24), material);
     machine.position.set(1.5, 1.6, 1.5);
@@ -503,6 +514,29 @@ describe("walk colliders", () => {
     const { root, index } = indexed(slab);
     expect(index.size()).toBe(1);
     expect(resolveGroundHeight(new THREE.Vector3(150, 1.65, 150), 0, [root], 0.45, index)).toBeCloseTo(0, 6);
+  });
+
+  it.each([false, true])("walks on drawn groups of a small floor while another finish is missing (instanced: %s)", (instanced) => {
+    const geometry = new THREE.PlaneGeometry(4, 4, 2, 1).rotateX(-Math.PI / 2);
+    geometry.addGroup(0, 6, 1);
+    geometry.addGroup(6, 6, 0);
+    const finishes = [material];
+    const floor = instanced ? new THREE.InstancedMesh(geometry, finishes, 1) : new THREE.Mesh(geometry, finishes);
+    const { index, root } = indexed(floor);
+    const ray = new THREE.Raycaster(new THREE.Vector3(1, 2, 0.5), new THREE.Vector3(0, -1, 0));
+    const at = (x: number) => {
+      ray.ray.origin.x = x;
+      return interactionHit(ray.intersectObjects(index.forRays(x, 0.5, 0.1), false)[0]);
+    };
+    const drawn = at(1);
+    expect(drawn?.object).toBe(floor);
+    expect(drawn?.instanceId).toBe(instanced ? 0 : undefined);
+    expect(drawn?.faceIndex).toBeGreaterThanOrEqual(2);
+    expect(at(-1)).toBeUndefined();
+    expect(geometry.groups).toHaveLength(2);
+    finishes.push(material);
+    index.rebuild([root]);
+    expect(at(-1)?.object).toBe(floor);
   });
 
   it("keeps each material's own triangles, and leaves hidden and unpickable objects out", () => {

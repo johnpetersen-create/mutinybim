@@ -31,7 +31,7 @@ export interface StatedItem {
   readonly ifcClass: string;
 }
 
-const NAME_MAX = 200;
+export const NAME_MAX = 200;
 const CHUNK = 1000;
 /** Elements whose property sets and relations are opened; the rest keep their name only. Matches the script slice's element cap. */
 export const STATED_DETAIL_LIMIT = 20_000;
@@ -64,34 +64,34 @@ const SET_VALUES = query(["Name", "NominalValue"], "HasProperties");
 const VOIDED = query(["Name"], "VoidsElements");
 const UNITS = query(["UnitType", "Name", "Prefix"], "Units");
 
-function attribute(item: ItemData | undefined, key: string): ItemAttribute | undefined {
+export function attribute(item: ItemData | undefined, key: string): ItemAttribute | undefined {
   const value = item?.[key];
   return value && !Array.isArray(value) ? value : undefined;
 }
 
-function textOf(item: ItemData | undefined, key: string): string | undefined {
+export function textOf(item: ItemData | undefined, key: string): string | undefined {
   const value: unknown = attribute(item, key)?.value;
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   return trimmed ? trimmed.slice(0, NAME_MAX) : undefined;
 }
 
-function related(item: ItemData | undefined, key: string): ItemData[] {
+export function related(item: ItemData | undefined, key: string): ItemData[] {
   const value = item?.[key];
   return Array.isArray(value) ? value : [];
 }
 
-function idOf(item: ItemData): number | undefined {
+export function idOf(item: ItemData): number | undefined {
   const value: unknown = attribute(item, "_localId")?.value;
   return typeof value === "number" && Number.isInteger(value) ? value : undefined;
 }
 
-const classOf = (item: ItemData): string => {
+export const classOf = (item: ItemData): string => {
   const value: unknown = attribute(item, "_category")?.value;
   return typeof value === "string" ? value.toUpperCase() : "";
 };
 
-function inChunks(ids: readonly number[], each: (chunk: number[]) => void): void {
+export function inChunks(ids: readonly number[], each: (chunk: number[]) => void): void {
   for (let i = 0; i < ids.length; i += CHUNK) each(ids.slice(i, i + CHUNK));
 }
 
@@ -138,7 +138,7 @@ export interface SlabFacts {
 
 const SLAB = /^IFCSLAB(?:STANDARDCASE|ELEMENTEDCASE)?$/;
 
-function predefinedTypeOf(item: ItemData | undefined): string | undefined {
+export function predefinedTypeOf(item: ItemData | undefined): string | undefined {
   const value = textOf(item, "PredefinedType")?.toUpperCase();
   return value === "NOTDEFINED" ? undefined : value;
 }

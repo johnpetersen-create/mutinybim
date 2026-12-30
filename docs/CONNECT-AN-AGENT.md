@@ -174,7 +174,9 @@ model ID and one of these `values` objects. The example calls
 
 On save, you can include a public `description`, an `organization` UUID,
 a project `slug` and a `file` ID from status. To credit a company you must
-manage or own it and share this model with it. Print the sheets on the same
+share this model with it and have **Publish showcases for the organization**
+in **Organizations → Roles and permissions**. Use the returned `canRepresent`
+value rather than inferring eligibility from the role name. Print the sheets on the same
 Main revision. Check the PDF for names and other information before sharing.
 
 Status only reads. For each change, review the preview and send the returned

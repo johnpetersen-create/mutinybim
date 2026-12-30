@@ -85,7 +85,7 @@ import { NotePublication } from "./note-publication";
 import { openSupabaseStore } from "./db-supabase";
 import { createThermalWorkerFetch } from "./thermal-fetch";
 import { messagesNamed, startRequest } from "./loop-delay";
-import { esc, formatWhen, setWaitingApprovals, type Flash } from "./ui";
+import { esc, formatWhen, setWaitingApprovals, withApprovalNotices, type Flash } from "./ui";
 import { DEFAULT_STARTER, type ModelStore, isStarterKind, previewOfStarter, TEMPLATE_START } from "./models";
 import { summarize } from "./model-summary";
 import { ModelsBusy } from "./open-models";
@@ -110,7 +110,7 @@ import type { LargeModelFile } from "./model-file-size";
 import { ANSWERED_WINDOW, buildModelAudience } from "./model-audience";
 import { releasesPage, organizationsPage, hostedApprovalUnavailablePage, hostedApprovalPage, approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, exportModelPage, filesPage, forgotPage, forkPage, importModelPage, importResultPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, savedVersionPage, savedVersionSharePage, notePublicationPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedSwitch, type MeetRow, meetPage } from "./pages";
 import { findSavedVersion, SavedSummaryUnavailable, savedVersionPath, SHARE_MARKER } from "./saved-version-summary";
-import { permissions } from "./organization-permissions";
+import { assignableRole, permissions, rolePolicy } from "./organization-permissions";
 import { libraryRequest } from "./organization-library";
 import type { Audience, OrganizationChange } from "./organizations";
 import { modelsPage, type LinkedModelsView } from "./my-models";
@@ -405,6 +405,16 @@ async function readBody(req: IncomingMessage, limit = BODY_LIMIT): Promise<strin
   return Buffer.concat(chunks).toString("utf8");
 }
 
+function submittedPolicy(value: string | null) {
+  if (value !== null) {
+    try {
+      const result = rolePolicy.nullable().safeParse(JSON.parse(value));
+      if (result.success) return result.data;
+    } catch { /* Invalid form data */ }
+  }
+  throw new Refusal(400, "Reload the organization and review its role settings.");
+}
+
 async function readForm(req: IncomingMessage): Promise<URLSearchParams> {
   return new URLSearchParams(await readBody(req));
 }
@@ -612,7 +622,6 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
   approvals.setAnswered((item, saved) => void models.openHub?.(item.modelId).then((hub) => hub?.approvalAnswered(item.id, saved))
     .catch((err: unknown) => console.error("[mutinybim-web] the meeting couldn't be told of an answer", { id: item.id, err })));
   const notePublication = new NotePublication(db, models);
-  setWaitingApprovals((userId) => approvals.cachedWaiting(userId));
   const linkedHosts = createLinkedHosts({ config, db, keys: options.linkKeys !== undefined ? options.linkKeys : readLinkKeys(), ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) });
   const assistantAuth: AssistantAuthOptions = { origin: config.origin, families: TOOL_FAMILIES, db, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}), ...(options.resolveHost ? { resolveHost: options.resolveHost } : {}) };
 
@@ -1354,8 +1363,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     res.end(found.bytes);
   }
 
-  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const url = new URL(req.url ?? "/", config.origin);
+  async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const { pathname } = url;
     const method = req.method ?? "GET";
     // Public reads never inspect an account cookie, even when the visitor has one.
@@ -1368,7 +1376,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       const rows = await showcases.catalog(organization, slug);
       return send(res, 200, "application/json", JSON.stringify(rows), { "access-control-allow-origin": "*", "x-content-type-options": "nosniff" });
     }
-    const visit = pathname.match(/^\/(showcase|showcase-preview)\/([a-f0-9-]{36})(?:\/(walk|drawings|shape))?$/);
+    const visit = pathname.match(/^\/(showcase|showcase-preview)\/([a-f0-9-]{36})(?:\/(walk|drawings|shape|poster))?$/);
     if (method === "GET" && visit?.[2]) {
       const preview = visit[1] === "showcase-preview";
       const owner = preview ? await sessionUser(req) : null;
@@ -1378,6 +1386,14 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       const item = await showcases.resolve(visit[2], owner?.id);
       if (!item) throw new Refusal(404, "This showcase is unavailable.");
       const headers = { "x-content-type-options": "nosniff", "x-robots-tag": "noindex", "referrer-policy": "no-referrer" };
+      if (visit[3] === "poster") {
+        const image = showcases.poster(item);
+        if (!image) throw new Refusal(404, NO_FILE);
+        return send(res, 200, "image/png", image, { ...headers,
+          ...(preview ? { "cross-origin-resource-policy": "same-origin" }
+            : { "cross-origin-resource-policy": "cross-origin", "access-control-allow-origin": "*" }),
+        });
+      }
       if (visit[3] === "drawings") {
         const file = item.file ? await db.files.byId(item.file) : null;
         if (!file || !drawing(file, item.model, item.revision) || file.sha256 !== item.fileHash || !await mainDrawing(fileStore, file)) throw new Refusal(404, NO_FILE);
@@ -1406,14 +1422,19 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       const ancestors = preview ? "'none'" : "https: 'self'";
       // Match VisualAssetManager's pinned Draco and KTX2 paths without permitting arbitrary remote assets.
       const decoders = "https://www.gstatic.com/draco/versioned/decoders/1.5.7/ https://unpkg.com/three@0.187.0/examples/jsm/libs/basis/";
-      return html(res, 200, editorHtml(item.title, data, "system"), { ...headers,
+      return html(res, 200, editorHtml(item.title, data, "system", undefined, item.hasPoster ? pathname + "/poster" : undefined), { ...headers,
         "content-security-policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: " + decoders + "; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors " + ancestors,
         "permissions-policy": "camera=(), microphone=(), geolocation=()",
       });
     }
     const user = await sessionUser(req);
-    if (user && !pathname.startsWith("/dist/") && !pathname.startsWith("/assets/") && !pathname.startsWith("/static/")) {
-      await approvals.waiting(user.id);
+    const editorPage = pathname.match(/^\/m\/([a-z0-9-]+)\/?$/);
+    const approvalRoute = pathname.match(/^\/approvals\/([0-9a-fA-F-]{36})$/);
+    // Only server-rendered pages with waiting notices need the list. The approvals
+    // page populates those notices from the same rows it shows below.
+    if (user && !editorPage && !approvalRoute && !pathname.startsWith("/api/") && pathname !== "/approvals" &&
+        !pathname.startsWith("/dist/") && !pathname.startsWith("/assets/") && !pathname.startsWith("/static/")) {
+      setWaitingApprovals(user.id, await approvals.waiting(user.id));
     }
 
     // The tool server and its sign-in addresses take requests from assistants (other origins, bearer tokens, no cookies).
@@ -2128,7 +2149,6 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
 
     // A review refresh must never mistake a login redirect or an ordinary
     // editor page for confirmation of an existing decision.
-    const editorPage = pathname.match(/^\/m\/([a-z0-9-]+)\/?$/);
     const expectedVersion = editorPage && method === "GET" ? req.headers["x-approval-version"] : undefined;
     if (expectedVersion !== undefined) {
       if (!user) return json(res, 401, { current: false });
@@ -2272,14 +2292,28 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           if (!model || !team || !id || (grant !== "view" && grant !== "edit" && grant !== "remove") ||
               (previous !== "view" && previous !== "edit")) throw new Refusal(400, "Check the model and access level.");
           change = { action, team, model, id, grant: grant === "remove" ? null : grant, previous };
-        } else if (action === "permissions" || action === "remove" || action === "promote" || action === "demote") {
+        } else if (action === "roles") {
+          const included = form.getAll("includedRole");
+          const policy = rolePolicy.safeParse(Object.fromEntries(assignableRole.options.map(role => [role, form.getAll(role)])));
+          if (!team || !policy.success || included.length !== assignableRole.options.length ||
+              !assignableRole.options.every(role => included.includes(role))) {
+            throw new Refusal(400, "Review permissions for all three roles.");
+          }
+          change = { action, team, previous: submittedPolicy(form.get("previous")), policy: policy.data };
+        } else if (action === "assignRole" || action === "permissions" || action === "remove" || action === "promote" || action === "demote") {
           const person = form.get("person") ?? "";
           const since = form.get("since") ?? "";
           if (!person || !Number.isFinite(Date.parse(since))) throw new Refusal(400, "Reload the organization and try again.");
-          if (action === "permissions") {
+          if (action === "assignRole") {
+            const role = assignableRole.safeParse(form.get("role"));
+            if (!role.success) throw new Refusal(400, "Choose a valid organization role.");
+            change = { action, team, person, since, role: role.data, previous: form.get("previous") ?? "",
+              policy: submittedPolicy(form.get("policy")) };
+          } else if (action === "permissions") {
             const rights = permissions.safeParse(form.getAll("permission"));
             if (!rights.success) throw new Refusal(400, "Choose valid organization permissions.");
-            change = { action, team, person, since, previous: form.get("previous") ?? "", rights: rights.data };
+            change = { action, team, person, since, previous: form.get("previous") ?? "", rights: rights.data,
+              ...(form.has("policy") ? { policy: submittedPolicy(form.get("policy")) } : {}) };
           } else change = { action, team, person, since };
         } else throw new Refusal(400, "Choose an organization action.");
         if (!await db.organizations.change(user.id, change)) {
@@ -3283,7 +3317,8 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       };
     };
     if (user && pathname === "/approvals" && method === "GET") {
-      const pending = await approvals.of(user.id);
+      const { pending, waiting } = await approvals.forPage(user.id);
+      setWaitingApprovals(user.id, waiting);
       if (!options.approvalProvider) return html(res, 200, approvalsPage(config, user, pending));
       try {
         const login = await checkpointSession();
@@ -3309,7 +3344,6 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         return html(res, 503, messagePage(config, user, "Approvals unavailable", "Your project checkpoints could not be read. Reload this page to try again.", { href: "/approvals", label: "Reload approvals" }), { "cache-control": "no-store" });
       }
     }
-    const approvalRoute = pathname.match(/^\/approvals\/([0-9a-fA-F-]{36})$/);
     if (user && approvalRoute?.[1]) {
       const id = approvalRoute[1];
       const hidden = "That approval request isn't yours, or you no longer have access to review it. Nothing changed.";
@@ -3367,8 +3401,11 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         const review = pending.kind === "retry" ? approvalPlanEvidence(pending.landing) : undefined;
         if (needsReviewAccess(pending) && !await canReviewPlan(user.id, pending.modelId)) return notFound();
         if (review) {
-          if (!await models.headFor(baseModelOf(pending.modelId), pending.modelId)) return notFound();
-          standing = await planStanding(review, pending.modelId);
+          const base = baseModelOf(pending.modelId);
+          const head = await models.headFor(base, pending.modelId);
+          if (!head) return notFound();
+          standing = await approvalStanding(review, pending.modelId, head,
+            async (revision) => await models.changesSinceOn?.(base, pending.modelId, revision) ?? null);
         }
         const outdated = outdatedWords(standing);
         if (!form) return html(res, 200, approvalPage(config, user, pending, mode, standing), headers);
@@ -3847,7 +3884,14 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
 
   function editorHtml(modelName: string, pageData: string, scheme: string, opening?: {
     title: string; project: string; mainRevision: number; copyRevision: number;
-  }): string {
+  }, poster?: string): string {
+    // A single image spans the initial HTML, the walk fetch and the 3D build.
+    // Only explicit loading states cover the page, never errors or a ready canvas.
+    const cover = poster ? `<style>
+#walk-cover{display:none}
+#app:has(#loading,[data-walk-loading]) + #walk-cover{display:grid;position:fixed;inset:0;z-index:50;pointer-events:none;place-items:end center;background:#e8ecec url("${esc(poster)}") center/contain no-repeat}
+#walk-cover span{margin:24px;padding:8px 14px;border-radius:30px;color:white;background:#182326e6;font:500 14px/1.4 system-ui,sans-serif}
+</style>` : "";
     // The server has admitted this review. Keep decisions out of the loading
     // screen until the editor connects and rechecks this exact working copy.
     const loading = opening ? `<main id="loading" style="box-sizing:border-box;min-height:100dvh;display:grid;place-content:center;padding:24px;font:16px/1.5 system-ui,sans-serif;overflow-wrap:anywhere;color-scheme:${scheme === "dark" ? "dark" : scheme === "light" ? "light" : "light dark"};background:Canvas;color:CanvasText">
@@ -3863,25 +3907,30 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
 <html lang="en" data-mutiny-scheme="${esc(scheme)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(modelName)} · MutinyBIM</title>
 <link rel="icon" type="image/svg+xml" href="/assets/bim-ui/mutiny-icon.svg">
-<link rel="stylesheet" href="/dist/styles.css">
+<link rel="stylesheet" href="/dist/styles.css">${cover}
 <script type="application/json" id="mutinybim-page">${pageData}</script>
-</head><body><div id="app">${loading}</div>
+</head><body><div id="app">${loading}</div>${poster ? '<div id="walk-cover" aria-hidden="true"><span>Opening walkthrough…</span></div>' : ""}
 <script type="module" src="/dist/app.js"></script></body></html>`;
   }
 
   async function requestWithSession(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (!options.withVerifiedSession) return handle(req, res);
-    // Let the assistant router claim its own requests before touching any browser account.
     const url = new URL(req.url ?? "/", config.origin);
+    // These files are public. Let the same static server handle cache and path
+    // checks without looking up a signed-in viewer for every imported chunk.
+    if (editor && req.method === "GET" && (url.pathname.startsWith("/dist/") || url.pathname.startsWith("/assets/bim-ui/"))) {
+      if (await editor.handle(req, res, url)) return;
+    }
+    if (!options.withVerifiedSession) return handle(req, res, url);
+    // Let the assistant router claim its own requests before touching any browser account.
     if (await options.withVerifiedSession(null, () => assistantTools.handle(req, res, url))) return;
     const token = sessionToken(req);
     const session = token ? await db.session(digest(token)) : null;
-    return options.withVerifiedSession(session ? { id: session.id, userId: session.user.id } : null, () => handle(req, res));
+    return options.withVerifiedSession(session ? { id: session.id, userId: session.user.id } : null, () => handle(req, res, url));
   }
   const server = createServer((req, res) => {
     if (closing) { res.destroy(); return; }
     const answered = startRequest(req);
-    track(requestWithSession(req, res).finally(answered).catch(async (err: unknown) => {
+    track(withApprovalNotices(() => requestWithSession(req, res)).finally(answered).catch(async (err: unknown) => {
       if (err instanceof ModelsBusy) err = new Refusal(503, err.message);
       if (err instanceof Refusal || err instanceof ReleaseRefusal) {
         const user = await sessionUser(req).catch(() => null);

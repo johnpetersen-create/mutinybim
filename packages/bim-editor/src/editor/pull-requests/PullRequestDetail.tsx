@@ -55,7 +55,9 @@ function CheckCoverage({ checks }: { checks: NonNullable<Pull['checks']> }) {
 
 function Decisions({ pull, save, desk, busy, merge, viewerId, canConfigure, port }: Props) {
   const [note, setNote] = useState('')
+  const [saving, setSaving] = useState<'approved' | 'changes_requested'>()
   const { id, version, reviewers, canManage, status, branchId, branchName, targetName } = pull
+  const approved = reviewers.some(r => r.id === viewerId && r.state === 'approved')
   const { currentBranch, model } = desk
   const active = status === 'draft' || status === 'open'
   const lacksMergeAccess = status === 'open' && !pull.canMerge && !pull.blockers.length
@@ -63,7 +65,12 @@ function Decisions({ pull, save, desk, busy, merge, viewerId, canConfigure, port
   const onSource = currentBranch?.branchId === branchId && currentBranch.modelId === model?.modelId
   const moved = onSource && pull.branchHead !== model?.revision && !pull.submitted
   const decide = async (decision: 'approved' | 'changes_requested') => {
-    if (await save({ action: 'pullReview', id, version, decision, ...(note.trim() && { note: note.trim() }) })) setNote('')
+    setSaving(decision)
+    try {
+      if (await save({ action: 'pullReview', id, version, decision, ...(note.trim() && { note: note.trim() }) })) setNote('')
+    } finally {
+      setSaving(undefined)
+    }
   }
   const transition = (event: 'ready' | 'draft' | 'close' | 'reopen' | 'refresh') =>
     void save({ action: 'pullTransition', id, version, event,
@@ -85,9 +92,11 @@ function Decisions({ pull, save, desk, busy, merge, viewerId, canConfigure, port
           <Textarea id="pr-review-body" data-testid="pr-review-body" value={note} maxLength={4000}
             placeholder="Explain any changes you need" onChange={e => setNote(e.target.value)} /></Field>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" disabled={busy} data-testid="pr-approve" onClick={() => void decide('approved')}><Check /> Approve</Button>
+          <Button size="sm" disabled={busy || approved} data-testid="pr-approve" onClick={() => void decide('approved')}>
+            <Check /><span aria-live="polite">{approved ? 'Approved' : saving === 'approved' ? 'Saving approval…' : 'Approve'}</span>
+          </Button>
           <Button size="sm" variant="outline" disabled={busy || !note.trim()} data-testid="pr-request-changes"
-            onClick={() => void decide('changes_requested')}>Request changes</Button>
+            onClick={() => void decide('changes_requested')}><span aria-live="polite">{saving === 'changes_requested' ? 'Saving request…' : 'Request changes'}</span></Button>
         </div>
       </>}
     </Card>

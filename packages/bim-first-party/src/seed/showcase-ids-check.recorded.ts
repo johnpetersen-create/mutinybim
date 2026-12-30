@@ -4,21 +4,21 @@ import type { IdsCheckRow } from "./showcase-ids-check";
 
 export const RECORDED_IDS_CHECKS: { readonly modelId: string; readonly revision: number; readonly schema: string; readonly rows: readonly IdsCheckRow[] } = {
   "modelId": "showcase-demo",
-  "revision": 10493,
+  "revision": 10642,
   "schema": "IFC4X3_ADD2",
   "rows": [
     {
       "ids": "Every door records which way it opens",
       "requirement": "MutinyBIM_Placement.OpensToward = +Y (IFCLABEL)",
       "status": "PASS",
-      "doors": "71 of 71",
+      "doors": "72 of 72",
       "result": "Every door has it."
     },
     {
       "ids": "Every door is existing work",
       "requirement": "MutinyBIM_Organization.Status = EXISTING (IFCLABEL)",
       "status": "FAIL",
-      "doors": "68 of 71",
+      "doors": "69 of 72",
       "result": "3 without it: missing-property (D-RENO-B, RS2, RS1)"
     },
     {

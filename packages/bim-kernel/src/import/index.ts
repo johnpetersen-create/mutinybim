@@ -10,6 +10,8 @@ export { importSummary, planIfcImport, type PlanImportOptions } from "./plan";
 export * from "./apply";
 export { importSourceOf } from "./source-of";
 export { disciplineDraws, drawnDisciplinesOf, importedDisciplinesOf } from "./imported-disciplines";
+export { linkedDisciplinesAndSystems, linkedObjectDisciplines, shownDisciplinesOf } from "./shown-disciplines";
+export { statedSystemDisciplines, systemsOfLinked } from "./system-disciplines";
 export { IMPORT_CLASSIFICATION_LEFT_OUT_NAMED, importedClassificationSystem, type ImportedClassification } from "./classification-codes";
 export * from "./replaced-links";
 export { IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, ambiguousImportSourceIds, recordImportObjectEvidence } from "./object-evidence";

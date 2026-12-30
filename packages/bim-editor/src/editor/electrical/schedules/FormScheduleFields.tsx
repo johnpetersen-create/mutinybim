@@ -16,7 +16,7 @@ const BUILTIN = 'builtin'
 const PLACE_PANEL_FIRST = 'Place a panel first: Electrical › Panel, then name it in its properties.'
 
 interface Lent {
-  readonly nec: Pick<NecRules, 'label' | 'edition'>
+  readonly nec: Pick<NecRules, 'label' | 'edition' | 'source'>
   readonly templates: ScheduleTemplates
   /** The selected panel, or the panel of the selected device; null when nothing points at one. */
   readonly initialPanelId: string | null
@@ -32,7 +32,7 @@ function FormScheduleFields({ model, kind, onReady, nec, templates, initialPanel
   const equipment = useMemo(() => distributionEquipment(model.elements), [model])
   const [panelId, setPanelId] = useState<string>(() => initialPanelId ?? (equipment.length === 1 ? (equipment[0]?.id ?? '') : ''))
   const [templatePick, setTemplatePick] = useState<{ kind: FormScheduleKind; value: string } | null>(null)
-  const [rule, setRule] = useState<RuleChoice>(nec.edition ? `nec-${nec.edition}` : 'none')
+  const [rule, setRule] = useState<RuleChoice>(nec.source === 'project' && nec.edition ? `nec-${nec.edition}` : 'none')
 
   const bound = isBoundKind(kind)
   const picked = bound ? (equipment.find((e) => e.id === panelId) ?? null) : null

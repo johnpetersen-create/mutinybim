@@ -4,6 +4,7 @@ import type { ModelAccessRequest } from "@permitzip/bim-script";
 import type { ShareRole, UserRow, WebStore } from "./db";
 import { isLinkedAlias } from "./linked-alias";
 import type { ModelCreator } from "./model-creation";
+import { roleOf } from "./organization-permissions";
 import type { Organization } from "./organizations";
 import { canRepresent } from "./showcases";
 
@@ -22,7 +23,7 @@ interface Host {
 function audience(group: Organization | undefined, grant: ShareRole | "none") {
   return {
     company: group?.name ?? null,
-    role: group?.role ?? null,
+    role: group ? roleOf(group) : null,
     grant,
     canRepresent: !!group && canRepresent({ ...group, grant: grant === "none" ? null : grant }),
   };
@@ -52,7 +53,7 @@ export function modelAccessActions({ db, creator, modelLimit, refresh, origin }:
       await recheck();
       return { action, modelId, name: model?.name ?? null, moreOrganizations: groups.length > 100,
         organizations: groups.slice(0, 100).map(group => ({
-          id: group.id, name: group.name, role: group.role, grant: group.grant ?? "none", canRepresent: canRepresent(group),
+          id: group.id, name: group.name, role: roleOf(group), grant: group.grant ?? "none", canRepresent: canRepresent(group),
         })) };
     }
 

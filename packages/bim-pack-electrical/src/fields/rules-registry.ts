@@ -1,7 +1,7 @@
 import { ElectricalLoadEngine, hasIncompleteLoad, type ElectricalNodeReport } from "../connections/engine";
 import { distributionOf } from "../connections/systems";
 import { NODE_DEMAND_PROFILE_KEY, NODE_DEMAND_REASON_KEY, CONNECTED_LOAD_ONLY, connectedLoadsOnly, type ElectricalRules } from "../connections/rules";
-import { modelCodeOutsideNec } from "../connections/recorded-code";
+import { modelCodeOutsideNec, modelElectricalCodeContext } from "../connections/recorded-code";
 import type { ModelState } from "@permitzip/bim-kernel";
 import { DemandProfileError } from "@permitzip/bim-calc";
 import { electricalRulesForProfile, necElectricalRules } from "../calc/aggregation-rules";
@@ -74,16 +74,35 @@ export function registeredElectricalRules(model?: Model): Array<{ readonly id: s
   return [...registered, ...demandProfileEntries(model).flatMap((r) => (hasRegisteredElectricalRules(r.entry.name) ? [] : [{ id: r.entry.name, label: projectRules(model, r.entry.name)?.rules.label ?? r.entry.name }]))];
 }
 
+/** The registered rules id implied by the model's recorded electrical code, or null when none. */
+export function modelDefaultRulesId(model?: Model): string | null {
+  if (!model) return null;
+  const ctx = modelElectricalCodeContext(model);
+  return ctx.necEdition ? `nec-${ctx.necEdition}` : null;
+}
+
+function modelUnsetRules(model?: Model): ElectricalRules {
+  if (!model) return CONNECTED_LOAD_ONLY;
+  const ctx = modelElectricalCodeContext(model);
+  if (ctx.necEdition) {
+    const recorded = ruleTable().byId.get(`nec-${ctx.necEdition}`);
+    if (recorded) return recorded;
+  }
+  return connectedLoadsOnly(ctx.outsideNec ?? ctx.unsupportedNec);
+}
+
 /**
  * The rules for an id: a registered rule set, else a profile saved in the
- * model under that name; connected loads only when the id is absent or
- * neither has it, naming the model's recorded code when MutinyBIM has no
- * tables for it. A registered id always wins, so a project record can't
- * quietly replace a code method.
+ * model under that name. When `id` is absent, follows the model's recorded
+ * electrical code (`code_of_record.electrical`, else `jurisdiction`), falling
+ * back to connected loads only (naming any recorded code without tables). An
+ * explicit unknown id falls back to connected loads only, never silently
+ * substituting another edition. A registered id always wins, so a project
+ * record can't quietly replace a code method.
  */
 export function electricalRulesById(id: string | null | undefined, model?: Model): ElectricalRules {
+  if (!id) return modelUnsetRules(model);
   const fallback = () => connectedLoadsOnly(model ? modelCodeOutsideNec(model) : null);
-  if (!id) return fallback();
   return ruleTable().byId.get(id) ?? (model ? projectRules(model, id)?.rules : undefined) ?? fallback();
 }
 
@@ -100,7 +119,7 @@ export function electricalEngineFor(id: string | null | undefined, model?: Model
     const project = projectRules(model, id);
     if (project) return (project.engine ??= new ElectricalLoadEngine(project.rules));
   }
-  const rules = registered ?? connectedLoadsOnly(model ? modelCodeOutsideNec(model) : null);
+  const rules = registered ?? (!id ? modelUnsetRules(model) : connectedLoadsOnly(model ? modelCodeOutsideNec(model) : null));
   const known = table.engines.get(rules);
   if (known) return known;
   const engine = new ElectricalLoadEngine(rules);
