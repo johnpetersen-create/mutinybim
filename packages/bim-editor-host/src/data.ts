@@ -331,6 +331,14 @@ export interface EditorCostSourcePort {
   unshare(input: { readonly id: string; readonly shareId: string }): Promise<EditorDataAnswer>
 }
 
+/** Session-side embodied carbon factor sources (never written to the model). */
+export interface EditorCarbonSourcePort {
+  /** Body: `{ sources: [{ id, name, version, illustrative?, note? }] }`. */
+  list(input: { readonly projectId: string | null }): Promise<EditorDataAnswer>
+  /** Body: `{ source: { id, name, version, illustrative?, note?, factors: [...] } }`. */
+  read(input: { readonly id: string; readonly projectId: string | null }): Promise<EditorDataAnswer>
+}
+
 /** Who is responsible for what on a model, and the merges they approve. Bodies carry `{ error }` on refusal. */
 export interface EditorResponsibilitiesPort {
   /** Why this person gets none of it, in words to show them. Set: the editor asks this port for nothing. */
@@ -615,6 +623,7 @@ export interface EditorDataHost {
   readonly underlays?: EditorUnderlaysPort
   readonly routeDefaults?: EditorRouteDefaultsPort
   readonly costSource?: EditorCostSourcePort
+  readonly carbonSource?: EditorCarbonSourcePort
   readonly responsibilities?: EditorResponsibilitiesPort
   /** Optional collaboration on the same merge records as responsibilities. */
   readonly pullRequests?: import('@permitzip/bim-sync').PullRequestPort

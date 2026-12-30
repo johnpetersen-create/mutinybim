@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { withDefaultModelStatePacks } from "../packs/scope";
-import { registerSheetLookup } from "./sheet-lookup";
+import { registerSheetLookup, registerSheetsShowingLookup } from "./sheet-lookup";
 import { sheetsByNumber } from "./set-order";
 import { viewRequests } from "./view-visibility";
 import { elementsDrawnInView } from "./element-in-crop";
@@ -209,3 +209,4 @@ export function shownOnSheets(elements: ModelState["elements"], el: BimElement, 
 }
 
 registerSheetLookup(shownOnSheets);
+registerSheetsShowingLookup(sheetsShowingElements);

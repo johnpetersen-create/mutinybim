@@ -9,7 +9,19 @@ export { checkOpenSpaceBoundaries, type OpenSpaceBoundariesSpec, type OpenSpaceB
 export { sprinkleredDecision, sprinkleredEvidence, type SprinklerEvidenceState, type SprinkleredReport, type SprinkleredSpec } from "./sprinklered";
 export { evaluateExitWidth, type ExitMeasurement, type ExitWidthSpec, type ExitWidthRow, type ExitWidthReport } from "./exit-width";
 export { checkInsulationPenetration, checkInsulationFit, type InsulationPenetrationSpec, type InsulationPenetrationResult, type InsulationFitSpec, type InsulationFitResult } from "./insulation";
-export { checkStairArrival, type StairArrivalResult } from "./stair-arrival";
+export {
+  checkStairArrival,
+  checkStairContinuity,
+  checkStairEnd,
+  type StairArrivalResult,
+  type StairContinuityOptions,
+  type StairContinuityResult,
+  type StairEnd,
+  type StairEndCause,
+  type StairEndOptions,
+  type StairEndResult,
+  type StairEndStatus,
+} from "./stair-arrival";
 export { STAIR_ARRIVAL_RULE } from "./stair-arrival-rule";
 export { planEaveDrain, type EaveDrainSpec, type EaveDrainResult } from "./eave-drain";
 export { INSULATION_THICKNESS, RAFTER_INSULATION_KIND } from "./rafter-insulation";

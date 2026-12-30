@@ -597,16 +597,18 @@ export interface MoveRiserSpec {
   readonly to?: { readonly x: Measure; readonly y: Measure };
   /** How far to move it, in plan. Give this or `to`. */
   readonly by?: { readonly x: Measure; readonly y: Measure };
+  /** Extra elements (such as a fixture or diffuser connected square to the move) to move with the riser in the same edit. */
+  readonly also?: readonly (string | { readonly id: string })[];
 }
 
 export interface MovedRiser extends RiserCollection {
-  /** What the move named (`elementIds`); empty when the riser was already there. */
+  /** What the move named (`elementIds` plus any `also` ids); empty when the riser was already there. */
   readonly movedIds: readonly ElementId[];
   /** The move in plan, mm. */
   readonly delta: { readonly x: number; readonly y: number };
 }
 
-const MOVE_RISER_OPTIONS = knownOptionKeys<MoveRiserSpec>({ riser: true, to: true, by: true });
+const MOVE_RISER_OPTIONS = knownOptionKeys<MoveRiserSpec>({ riser: true, to: true, by: true, also: true });
 
 export interface ChangeHeightSpec {
   /** Include supports declared by routes.setSupport on named runs that move. Defaults to false. A stretching riser's supports stay in place. */
@@ -1273,8 +1275,19 @@ export const routes = {
       : by ? { x: mm(by.x, "by.x"), y: mm(by.y, "by.y") } : null;
     if (!delta) throw new ScriptRunError("routes.moveRiser needs `to` (where the riser goes) or `by` (how far), one of the two.");
     if (Math.hypot(delta.x, delta.y) < 0.001) return { ...collected, movedIds: [], delta: { x: 0, y: 0 } };
-    ctx.edit({ type: "move_elements", ids: [...collected.elementIds], delta });
-    return { ...collected, movedIds: collected.elementIds, delta };
+    const extra: ElementId[] = [];
+    if (spec.also !== undefined) {
+      if (!Array.isArray(spec.also)) throw new ScriptRunError("routes.moveRiser `also` must be a list of element ids or placed parts.");
+      const also: readonly (string | { readonly id: string })[] = spec.also;
+      for (const item of also) {
+        const id = typeof item === "string" ? item : item && typeof item === "object" && typeof item.id === "string" ? item.id : "";
+        if (!id.trim()) throw new ScriptRunError("routes.moveRiser `also` entries must be non-empty element ids or placed parts.");
+        extra.push(asElementId(id));
+      }
+    }
+    const ids = extra.length > 0 ? [...new Set<ElementId>([...collected.elementIds, ...extra])] : [...collected.elementIds];
+    ctx.edit({ type: "move_elements", ids, delta });
+    return { ...collected, movedIds: ids, delta };
   },
 
   /**

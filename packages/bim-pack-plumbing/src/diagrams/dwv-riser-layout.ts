@@ -1,4 +1,4 @@
-import { riserBandOf } from "./riser-bands";
+import { riserBandOf, trimRiserLevelsBelow } from "./riser-bands";
 import { diagramNodes, drainSystemKinds, inchesOfDn, nominalDnText, oneLineItemsExtent, oneLineTextHeight } from "@permitzip/bim-kernel";
 import type { DiagramEdge, DiagramNode, ElementId, OneLineItem, OneLineTextLine, Pen, RiserLevel, Vec2 } from "@permitzip/bim-kernel";
 import {
@@ -144,6 +144,9 @@ function drainMetaOf(service: string): {
   }
   if (service === "indirect_waste") {
     return { code: "IW", weight: "medium", dashed: true, legendLabel: "INDIRECT WASTE (IW)", defaultOutfall: "TO INDIRECT RECEPTOR" };
+  }
+  if (service === "condensate") {
+    return { code: "CD", weight: "medium", dashed: false, legendLabel: "CONDENSATE DRAIN (CD)", defaultOutfall: "TO RECEPTOR" };
   }
   return { code: "SAN", weight: "medium", dashed: false, legendLabel: "SANITARY DRAIN (SAN)", defaultOutfall: "TO SEWER" };
 }
@@ -370,7 +373,7 @@ function drawVtrCap(
 }
 
 export function layoutDwvRiser(roots: readonly DiagramNode[], levels: readonly RiserLevel[], opts: PipingLayoutOptions = {}): PipingLayout {
-  const effectiveLevels = filterRiserLevels(levels, roots);
+  const effectiveLevels = trimRiserLevelsBelow(filterRiserLevels(levels, roots), roots);
   const items: OneLineItem[] = [];
   const pipes: Record<string, PipeRef> = {};
   const ranges: Record<string, readonly [number, number]> = {};

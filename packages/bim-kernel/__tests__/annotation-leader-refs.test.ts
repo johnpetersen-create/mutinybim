@@ -342,6 +342,42 @@ describe("copy", () => {
 });
 
 describe("split", () => {
+  it("keeps an indexed end on the original endpoint for leaders and dimensions", () => {
+    const m = detail();
+    const end = { elementId: "A", anchor: "end", index: 0 };
+    m.ok(NOTE("N", [{ to: P(0), ref: end }]));
+    m.ok({ type: "add_drawing_item", itemId: "D", ownerId: "det", shape: "dimension", points: [P(0), P(1000)], dim: { kind: "aligned", refs: [{ elementId: "A", anchor: "start", index: 0 }, end], offsetMm: 10 } });
+    const positions = () => [
+      leadersOf(noteIn2dView(m.head, view(m.head), item(m.head, "N")).note)[0]?.to,
+      ...dimensionPoints(m.head, view(m.head), item(m.head, "D")).points,
+    ];
+    expect(positions()).toEqual([P(1000), P(0), P(1000)]);
+    const plan = modifyCommand(items(m.head), ["A"], { op: "split", at: P(400) }, "det", "s");
+    if (!plan.ok) throw new Error(plan.reason);
+    m.ok({ ...plan.command });
+    expect(positions()).toEqual([P(1000), P(0), P(1000)]);
+  });
+
+  it.each(["mid", "center"])("refuses a split through an indexed %s reference on a line", (anchor) => {
+    const m = detail();
+    m.ok(NOTE("N", [{ to: P(0), ref: { elementId: "A", anchor, index: 1 } }]));
+    expect(first(m.head, "N")?.to).toEqual(P(500));
+    const plan = modifyCommand(items(m.head), ["A"], { op: "split_gap", at: P(500), gap: 100 }, "det", "s");
+    expect(plan).toMatchObject({ ok: false, reason: expect.stringMatching(/follows the middle/) });
+  });
+
+  it("keeps the arc center on the first piece and moves its indexed last point to the second", () => {
+    const m = detail();
+    m.ok({ type: "add_drawing_item", ownerId: "det", itemId: "arc", shape: "arc", points: [P(0), P(1000), P(0, 1000)], ccw: true });
+    const center = { elementId: "arc", anchor: "center", index: 2 };
+    const endpoint = { elementId: "arc", anchor: "start", index: 2 };
+    m.ok(NOTE("N", [{ to: P(0), ref: center }, { to: P(0, 1000), ref: endpoint }]));
+    const plan = modifyCommand(items(m.head), ["arc"], { op: "split", at: P(600, 800) }, "det", "s");
+    if (!plan.ok) throw new Error(plan.reason);
+    m.ok({ ...plan.command });
+    expect(leadersOf(item(m.head, "N").note).map((leader) => leader.ref)).toEqual([center, { ...endpoint, elementId: "s-arc" }]);
+  });
+
   it("a reference to the original end follows it onto the piece that now holds it", () => {
     const m = noted();
     const plan = modifyCommand(items(m.head), ["A"], { op: "split", at: P(400) }, "det", "s");

@@ -28,6 +28,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`calibrate_reference_region`](#calibrate_reference_region) | kernel |
 | [`calibrate_underlay`](#calibrate_underlay) | kernel |
 | [`change_elevation`](#change_elevation) | kernel |
+| [`civil.add_cad_survey_pipe`](#civiladd_cad_survey_pipe) | add-on |
 | [`civil.bucket_cut`](#civilbucket_cut) | add-on |
 | [`civil.build_grading_surface`](#civilbuild_grading_surface) | add-on |
 | [`civil.create_alignment`](#civilcreate_alignment) | add-on |
@@ -493,6 +494,16 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - toMm?: number
 - elevationMm: number
 - style: "45"|"90"
+
+## civil.add_cad_survey_pipe
+
+- segmentId: string
+- underlayId: string
+- unit: "mm"|"cm"|"m"|"in"|"ft"
+- layer: string
+- z: "invert"|"centerline"|"crown"
+- templateSegmentId: string
+- offset?: { xMm?: number; yMm?: number; zMm?: number }
 
 ## civil.bucket_cut
 

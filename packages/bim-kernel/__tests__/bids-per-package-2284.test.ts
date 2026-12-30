@@ -97,4 +97,23 @@ describe("bids leveled within one bid package (#2284)", () => {
     expect(() => compareCostSources(job(), ["conc-a"], READER, { sources, scope: { ...CONCRETE, exclud: ["c1"] } as never })).toThrow("unknown key exclud");
     expect(() => compareCostSources(job(), ["conc-a"], READER, { sources, scope: null as never })).toThrow("scope must be one bid package");
   });
+
+  it("carries splitRole on scope and accepts packages with allowSharedWith from a multi-package split", () => {
+    const furnish: BidPackageDef = { id: "BP-03-F", label: "Concrete Furnish", system: CSI, codes: ["03"], splitRole: "furnish", allowSharedWith: ["BP-03-I"] };
+    const install: BidPackageDef = { id: "BP-03-I", label: "Concrete Install", system: CSI, codes: ["03"], splitRole: "install", allowSharedWith: ["BP-03-F"] };
+    const m = job();
+    const split = bidPackageSplit(m, [furnish, install]);
+    expect(split.doubleAssigned).toEqual([]);
+    expect(split.deliberateSplits).toHaveLength(2);
+    const leveled = compareCostSources(m, ["conc-a", "conc-b"], READER, { sources, scope: split.packages[0]! });
+    expect(leveled.scope).toEqual({
+      packageId: "BP-03-F",
+      label: "Concrete Furnish",
+      splitRole: "furnish",
+      elementIds: ["c1", "c2"],
+      unmatchedCodes: [],
+    });
+    const fromDef = compareCostSources(m, ["conc-a"], READER, { sources, scope: furnish });
+    expect(fromDef.scope?.splitRole).toBe("furnish");
+  });
 });

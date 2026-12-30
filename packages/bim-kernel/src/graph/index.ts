@@ -88,3 +88,26 @@ export {
   type SheetElementMatch,
   type SheetMatchReason,
 } from "./coordination-trace";
+export {
+  asBuiltDifferences,
+  NO_RECORDED_REASON,
+  type AsBuiltChangeCategory,
+  type AsBuiltDifferencesCounts,
+  type AsBuiltDifferencesOptions,
+  type AsBuiltDifferencesReport,
+  type AsBuiltDimensionChange,
+  type AsBuiltElementDifference,
+  type AsBuiltMovement,
+  type AsBuiltReason,
+  type AsBuiltReasonKind,
+  type AsBuiltResize,
+  type AsBuiltRetype,
+} from "./as-built-differences";
+export {
+  FEEDBACK_LOG_RECORD_KINDS,
+  feedbackLogEntries,
+  type FeedbackLogEntry,
+  type FeedbackLogFilter,
+  type FeedbackLogRecordKind,
+  type FeedbackLogReport,
+} from "./feedback-log";

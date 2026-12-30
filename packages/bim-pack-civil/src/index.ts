@@ -59,6 +59,8 @@ export * from "./road-junction-solve";
 export * from "./utility-ground-profile";
 export * from "./cad-utility-revision";
 export * from "./cad-survey-regrade";
+export * from "./cad-survey-new-pipe";
+export * from "./cad-survey-join";
 export * from "./roads";
 export * from "./road-junctions";
 export * from "./road-report";

@@ -32,6 +32,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.utilityGroundProfile`](#civilutilitygroundprofile): Samples one grading surface above 1 to 16 straight pipes (`civil.utility_ground_profile`): at even stations, at most `spacing` apart with both ends included, it gives ground (null where the surface has no face), crown, invert and cover, plus how many stations had ground.
 - [`civil.reviewCadUtilityRevision`](#civilreviewcadutilityrevision): Compares saved straight site pipes with a revised CAD utility survey (`civil.cad_utility_revision`).
 - [`civil.regradeToCadSurvey`](#civilregradetocadsurvey): Re-grades one saved straight site pipe to its line in a linked CAD survey (`civil.cad_survey_regrade`, then `routes.slope`).
+- [`civil.addCadSurveyPipe`](#civiladdcadsurveypipe): Adds one new straight site pipe from a single 3D line on a named layer in a linked CAD survey (`civil.cad_survey_new_pipe`, then `civil.add_cad_survey_pipe`).
+- [`civil.joinCadSurveyPipe`](#civiljoincadsurveypipe): Joins one named open end of a surveyed site pipe to one named open end of an existing site pipe (`civil.cad_survey_join`, then `connect_runs`).
 - [`civil.placeInletChart`](#civilplaceinletchart): Places a live printable FHWA HEC-22 Inlet Capacity Curve chart (`civil.inlet_capacity_curve`) onto a sheet.
 - [`civil.fireFlow`](#civilfireflow): ISO/IFC Appendix B fire flow, duration & storage (`civil.fire_flow`).
 - [`civil.utilityDemand`](#civilutilitydemand): Potable water & Harmon sanitary GPD/GPM demand (`civil.utility_demand`).
@@ -896,6 +898,67 @@ export default defineScript({
     const after = documents.linkCad(ctx, { name: "survey-rev-b.dxf", format: "dxf", cadUnit: "m", host: { kind: "level", level }, vectors: { cadUnit: "m" as const, layers: [{ name: "SAN-1" }], segments: [], segments3d: [[1, 1, 3.39, 11, 1, 3.15, 0] as const], bounds: { minX: 1, minY: 1, maxX: 11, maxY: 1 } } });
     const r = civil.regradeToCadSurvey(ctx, { drawing: after, unit: "m", segment: run.segment(1), layer: "SAN-1", z: "invert" });
     ctx.report("SAN-1 re-graded", { hold: r.state === "regrade" ? r.hold : null, target: r.state === "regrade" ? r.targetInvertsMm : r.savedInvertsMm, graded: r.graded });
+  },
+});
+```
+
+</details>
+
+## civil.addCadSurveyPipe
+
+Adds one new straight site pipe from a single 3D line on a named layer in a linked CAD survey (`civil.cad_survey_new_pipe`, then `civil.add_cad_survey_pipe`). Copies size, material, service/system, level, and outside diameter from a named existing water, sanitary, or storm pipe (`templateSegment`) — never guessed. Converts `invert`, `centerline`, or `crown` heights to centreline endpoints using the template's outside diameter, records start and end inverts (`gravity.start_invert_mm` / `gravity.end_invert_mm`), and leaves both ends unconnected (never infers a connection from CAD). Supports an optional `offset`. Refuses in words missing or doubled layers, 2D lines, unstated units, zero-length lines, or a missing/non-site-pipe template. Preview it, then apply. See the cad-survey-add-join-pipe example.
+
+```ts
+addCadSurveyPipe(ctx: ScriptContext, spec: CivilCadSurveyNewPipeSpec): CivilCadSurveyNewPipe
+```
+
+Topics: civil, utility, survey, cad, dxf, revision, new pipe, add pipe, surveyed pipe, unconnected, template, water, sanitary, storm, invert, crown, centerline
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "mep_system", "drawing_underlay"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Survey datum", elevation: units.m(0) });
+    const existing = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(units.in(8), "pvc"), system: { id: "site-water", kind: "civil.water", name: "Site Water" }, height: units.m(-1.2), points: [{ x: units.m(0), y: units.m(0) }, { x: units.m(10), y: units.m(0) }] });
+    const underlay = documents.linkCad(ctx, { name: "survey-rev-b.dxf", format: "dxf", cadUnit: "m", host: { kind: "level", level }, vectors: { cadUnit: "m" as const, layers: [{ name: "W-NEW" }], segments: [], segments3d: [[10, 0, -1.2, 20, 0, -1.2, 0] as const], bounds: { minX: 10, minY: 0, maxX: 20, maxY: 0 } } });
+    const added = civil.addCadSurveyPipe(ctx, { underlay, unit: "m", layer: "W-NEW", z: "centerline", templateSegment: existing.segment(1) });
+    ctx.report("New surveyed water pipe", { segmentId: added.segmentId, connected: added.connected, invertsMm: added.invertsMm });
+  },
+});
+```
+
+</details>
+
+## civil.joinCadSurveyPipe
+
+Joins one named open end of a surveyed site pipe to one named open end of an existing site pipe (`civil.cad_survey_join`, then `connect_runs`). Succeeds only when both ends are currently open (unconnected), both pipes share the same compatible service/system and matching pipe size, and the two ends already meet within `tolerance` (defaulting to the model's connector tolerance, never exceeding it) and face each other (collinear). Never auto-routes or jumps across a gap. Refuses in words whenever ends are already connected, do not meet, do not face each other, or mismatch in size or service. Preview it, then apply. See the cad-survey-add-join-pipe example.
+
+```ts
+joinCadSurveyPipe(ctx: ScriptContext, spec: CivilCadSurveyJoinSpec): CivilCadSurveyJoin
+```
+
+Topics: civil, utility, survey, cad, dxf, join pipe, connect pipe, open end, connect_runs, surveyed pipe, water, sanitary, storm, collinear
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "mep_system", "drawing_underlay"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Survey datum", elevation: units.m(0) });
+    const existing = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(units.in(8), "pvc"), system: { id: "site-water", kind: "civil.water", name: "Site Water" }, height: units.m(-1.2), points: [{ x: units.m(0), y: units.m(0) }, { x: units.m(10), y: units.m(0) }] });
+    const underlay = documents.linkCad(ctx, { name: "survey-rev-b.dxf", format: "dxf", cadUnit: "m", host: { kind: "level", level }, vectors: { cadUnit: "m" as const, layers: [{ name: "W-NEW" }], segments: [], segments3d: [[10, 0, -1.2, 20, 0, -1.2, 0] as const], bounds: { minX: 10, minY: 0, maxX: 20, maxY: 0 } } });
+    const added = civil.addCadSurveyPipe(ctx, { underlay, unit: "m", layer: "W-NEW", z: "centerline", templateSegment: existing.segment(1) });
+    const joined = civil.joinCadSurveyPipe(ctx, { from: { segment: added.segmentId, end: "start" }, to: { segment: existing.segment(1), end: "end" } });
+    ctx.report("Joined surveyed pipe", { from: joined.from, to: joined.to, gapMm: joined.gapMm, connected: joined.connected });
   },
 });
 ```

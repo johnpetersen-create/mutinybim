@@ -1098,6 +1098,107 @@ type CadSurveyRegradePlan =
 
 const CAD_REGRADE_OPTIONS = knownOptionKeys<CivilCadSurveyRegradeSpec>({ segment: true, layer: true, z: true, drawing: true, unit: true, tolerance: true, planTolerance: true });
 
+/** Optional model-space offset applied to surveyed CAD pipe endpoints. Bare numbers are mm. */
+export interface CivilCadSurveyOffsetSpec {
+  readonly x?: Measure | number;
+  readonly y?: Measure | number;
+  readonly z?: Measure | number;
+}
+
+/** What `civil.addCadSurveyPipe` places: one new straight site pipe from a 3D CAD layer line, copying a named existing site pipe. */
+export interface CivilCadSurveyNewPipeSpec {
+  /** The linked DWG or DXF underlay (`documents.linkCad` id). */
+  readonly underlay: string;
+  /** The drawing's unit, stated, as for `civil.reviewCadUtilityRevision`. */
+  readonly unit: CivilCadUtilityRevisionSpec["unit"];
+  /** Optional model-space offset applied to both endpoints (defaults to zero). Bare numbers are mm. */
+  readonly offset?: CivilCadSurveyOffsetSpec;
+  /** The CAD layer holding exactly one 3D line for the new pipe. Matched without case. */
+  readonly layer: string;
+  /** What the line's height marks: the pipe's invert, its centreline, or its outside crown. */
+  readonly z: CivilCadUtilityBinding["z"];
+  /** Named existing straight water, sanitary, or storm pipe id whose size, material, service/system, level and OD are copied. */
+  readonly templateSegment: string;
+  /** Optional id for the new pipe segment. Absent: a fresh deterministic id. */
+  readonly id?: string;
+}
+
+/** What `civil.addCadSurveyPipe` placed. Both ends are always left unconnected. */
+export interface CivilCadSurveyNewPipe {
+  readonly state: "add";
+  readonly segmentId: string;
+  readonly underlay: { readonly underlayId: string; readonly name: string; readonly version: number };
+  readonly unit: CivilCadUtilityRevisionSpec["unit"];
+  readonly layer: string;
+  readonly z: CivilCadUtilityBinding["z"];
+  readonly templateSegmentId: string;
+  readonly offsetMm: { readonly xMm: number; readonly yMm: number; readonly zMm: number };
+  readonly template: {
+    readonly segmentId: string;
+    readonly systemId: string;
+    readonly systemKind: string;
+    readonly systemName: string;
+    readonly levelId: string;
+    readonly size: { readonly shape: "pipe"; readonly nominalMm: number; readonly material: string; readonly materialId?: string; readonly spec?: string };
+    readonly outerDiameterMm: number;
+    readonly diameterBasis: "recorded_outer_diameter" | "pipe_table";
+  };
+  /** Level-relative centreline endpoints in mm on the template pipe's level. */
+  readonly startMm: { readonly x: number; readonly y: number; readonly z: number };
+  readonly endMm: { readonly x: number; readonly y: number; readonly z: number };
+  /** Recorded start and end invert elevations (model elevation, mm). */
+  readonly invertsMm: readonly [number, number];
+  readonly planLengthMm: number;
+  readonly slope: number;
+  readonly connected: false;
+  readonly message: string;
+}
+
+type CadSurveyNewPipePlan =
+  | { readonly state: "refused"; readonly reason: string; readonly message: string }
+  | Omit<CivilCadSurveyNewPipe, "segmentId"> & { readonly segmentId?: string };
+
+/** One named open end of a straight site pipe for `civil.joinCadSurveyPipe`. */
+export interface CivilCadSurveyJoinEndSpec {
+  readonly segment: string;
+  readonly end: "start" | "end";
+}
+
+/** What `civil.joinCadSurveyPipe` joins: two named open ends that already meet, face each other, and match in service/system and size. */
+export interface CivilCadSurveyJoinSpec {
+  /** The surveyed pipe's named open end. */
+  readonly from: CivilCadSurveyJoinEndSpec;
+  /** The existing site pipe's named open end. */
+  readonly to: CivilCadSurveyJoinEndSpec;
+  /** Maximum 3D distance between the ends. Defaults to the model's connector tolerance and cannot exceed it. Bare numbers are mm. */
+  readonly tolerance?: Measure | number;
+}
+
+/** What `civil.joinCadSurveyPipe` joined via `connect_runs`. */
+export interface CivilCadSurveyJoin {
+  readonly state: "join";
+  readonly from: { readonly segmentId: string; readonly end: "start" | "end" };
+  readonly to: { readonly segmentId: string; readonly end: "start" | "end" };
+  readonly toleranceMm: number;
+  readonly systemId: string;
+  readonly systemKind: string;
+  readonly systemName: string;
+  readonly size: { readonly shape: "pipe"; readonly nominalMm: number; readonly material: string; readonly materialId?: string; readonly spec?: string };
+  readonly gapMm: number;
+  readonly angleOffDeg: number;
+  readonly connected: true;
+  readonly message: string;
+}
+
+type CadSurveyJoinPlan =
+  | { readonly state: "refused"; readonly reason: string; readonly message: string }
+  | Omit<CivilCadSurveyJoin, "connected">;
+
+const CAD_NEW_PIPE_OPTIONS = knownOptionKeys<CivilCadSurveyNewPipeSpec>({ underlay: true, unit: true, offset: true, layer: true, z: true, templateSegment: true, id: true });
+const CAD_OFFSET_OPTIONS = knownOptionKeys<CivilCadSurveyOffsetSpec>({ x: true, y: true, z: true });
+const CAD_JOIN_OPTIONS = knownOptionKeys<CivilCadSurveyJoinSpec>({ from: true, to: true, tolerance: true });
+const CAD_JOIN_END_OPTIONS = knownOptionKeys<CivilCadSurveyJoinEndSpec>({ segment: true, end: true });
+
 type SiteRuleBasis = { readonly id: string; readonly basis: string };
 export type CivilSiteConstraint = SiteRuleBasis & (
   | { readonly kind: "elevation"; readonly surface: CivilSiteEvidencePin; readonly at: { readonly x: Measure; readonly y: Measure }; readonly minimum: Measure; readonly maximum: Measure }
@@ -1904,6 +2005,90 @@ export const civil = {
       flow: plan.downstream === "end" ? "toward_end" : "toward_start",
     });
     return { ...plan, graded: [plan.segment] };
+  },
+
+  /**
+   * Adds one new straight site pipe from a single 3D line on a named layer in a linked CAD survey
+   * (`civil.cad_survey_new_pipe`, then `civil.add_cad_survey_pipe`). Copies size, material, service/system,
+   * level, and outside diameter from a named existing water, sanitary, or storm pipe (`templateSegment`) —
+   * never guessed. Converts `invert`, `centerline`, or `crown` heights to centerline endpoints using the
+   * template's OD, records start and end inverts (`gravity.start_invert_mm` / `gravity.end_invert_mm`),
+   * and always leaves both ends unconnected. Refuses in words missing or doubled layers, 2D lines, unstated
+   * units, zero-length lines, or a missing/non-site-pipe template. Preview it, then apply.
+   * Reads: `run_segment`, `mep_system`, `drawing_underlay`, `levels`.
+   */
+  addCadSurveyPipe(ctx: ScriptContext, spec: CivilCadSurveyNewPipeSpec): CivilCadSurveyNewPipe {
+    const helper = "civil.addCadSurveyPipe";
+    assertKnownOptions(spec, CAD_NEW_PIPE_OPTIONS, helper);
+    const offset = spec.offset === undefined ? undefined : (() => {
+      assertKnownOptions(spec.offset, CAD_OFFSET_OPTIONS, `${helper} offset`);
+      return {
+        xMm: spec.offset.x === undefined ? 0 : lengthMm(spec.offset.x, `${helper} offset.x`),
+        yMm: spec.offset.y === undefined ? 0 : lengthMm(spec.offset.y, `${helper} offset.y`),
+        zMm: spec.offset.z === undefined ? 0 : lengthMm(spec.offset.z, `${helper} offset.z`),
+      };
+    })();
+    const segmentId = spec.id ?? ctx.id("pipe");
+    const plan = ctx.read<CadSurveyNewPipePlan>("civil.cad_survey_new_pipe", {
+      underlayId: spec.underlay,
+      ...(spec.unit === undefined ? {} : { unit: spec.unit }),
+      layer: spec.layer,
+      z: spec.z,
+      templateSegmentId: spec.templateSegment,
+      ...(offset !== undefined ? { offset } : {}),
+      segmentId,
+    });
+    if (plan.state === "refused") throw new ScriptRunError(`${helper}: ${plan.message}`);
+    ctx.edit({
+      type: "civil.add_cad_survey_pipe",
+      segmentId,
+      underlayId: spec.underlay,
+      unit: spec.unit,
+      layer: spec.layer,
+      z: spec.z,
+      templateSegmentId: spec.templateSegment,
+      ...(offset !== undefined ? { offset } : {}),
+    });
+    return { ...plan, segmentId, connected: false };
+  },
+
+  /**
+   * Joins one named open end of a surveyed site pipe to one named open end of an existing site pipe
+   * (`civil.cad_survey_join`, then `connect_runs`). Succeeds only when both ends are currently open,
+   * both pipes share the same compatible service/system and matching pipe size, and the two ends already
+   * meet within tolerance and face each other (collinear). Never auto-routes or jumps across a gap.
+   * Refuses in words whenever ends are already connected, do not meet, do not face each other, or mismatch
+   * in size or service. Preview it, then apply. Reads: `run_segment`, `mep_system`, `levels`.
+   */
+  joinCadSurveyPipe(ctx: ScriptContext, spec: CivilCadSurveyJoinSpec): CivilCadSurveyJoin {
+    const helper = "civil.joinCadSurveyPipe";
+    assertKnownOptions(spec, CAD_JOIN_OPTIONS, helper);
+    if (!spec.from || typeof spec.from !== "object" || Array.isArray(spec.from)) {
+      throw new ScriptRunError(`${helper} needs from: { segment, end }.`);
+    }
+    if (!spec.to || typeof spec.to !== "object" || Array.isArray(spec.to)) {
+      throw new ScriptRunError(`${helper} needs to: { segment, end }.`);
+    }
+    assertKnownOptions(spec.from, CAD_JOIN_END_OPTIONS, `${helper} from`);
+    assertKnownOptions(spec.to, CAD_JOIN_END_OPTIONS, `${helper} to`);
+    const toleranceMm = spec.tolerance === undefined ? undefined : lengthMm(spec.tolerance, `${helper} tolerance`);
+    if (toleranceMm !== undefined && toleranceMm < 0) {
+      throw new ScriptRunError(`${helper} tolerance must be a length of zero or more.`);
+    }
+    const plan = ctx.read<CadSurveyJoinPlan>("civil.cad_survey_join", {
+      fromSegmentId: spec.from.segment,
+      fromEnd: spec.from.end,
+      toSegmentId: spec.to.segment,
+      toEnd: spec.to.end,
+      ...(toleranceMm !== undefined ? { toleranceMm } : {}),
+    });
+    if (plan.state === "refused") throw new ScriptRunError(`${helper}: ${plan.message}`);
+    ctx.edit({
+      type: "connect_runs",
+      a: { elementId: plan.from.segmentId, port: plan.from.end },
+      b: { elementId: plan.to.segmentId, port: plan.to.end },
+    } satisfies Command);
+    return { ...plan, connected: true };
   },
 
   /** Capture exact native-record ids and SHA-256 pins in input order. Missing or omitted slice records return null. */

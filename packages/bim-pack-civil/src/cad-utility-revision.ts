@@ -277,6 +277,30 @@ export function readSavedPipe(model: ModelState, segmentId: string, elevationAt:
   };
 }
 
+/** Result of reading a single 3D line from one named layer of a linked CAD drawing. */
+export type SingleSurveyLineRead =
+  | { readonly state: "not_read"; readonly reason: Exclude<CadRevisionLineSkip, "cannot_orient">; readonly lines: number; readonly message: string }
+  | { readonly state: "read"; readonly ends: readonly [RunPoint, RunPoint] };
+
+/** Reads the sole 3D line on one named layer in a linked CAD drawing, refusing missing, multiple, or 2D lines. */
+export function readSingleSurveyLine(drawing: Drawing, layer: string): SingleSurveyLineRead {
+  const { found, flat, lines } = layerLines(drawing, layer);
+  const total = flat + lines.length;
+  const skip = (reason: Exclude<CadRevisionLineSkip, "cannot_orient">, message: string): SingleSurveyLineRead => ({
+    state: "not_read",
+    reason,
+    lines: total,
+    message,
+  });
+  const where = `${drawing.basis.name}`;
+  if (!found) return skip("no_line", `${where} has no layer named ${layer}.`);
+  if (total === 0) return skip("no_line", `Layer ${layer} in ${where} holds no line.`);
+  if (total > 1) return skip("several_lines", `Layer ${layer} in ${where} holds ${total} lines. Bind each pipe to a layer with one line.`);
+  const line = lines[0];
+  if (!line) return skip("flat_line", `The line on ${layer} in ${where} has no height: it is 2D, or its Z is 0 at both ends.`);
+  return { state: "read", ends: line };
+}
+
 /** One drawing's line on a layer, matched to the saved pipe's ends. Cover is null where `groundAt` gives none. */
 export function reviewLine(
   drawing: Drawing,
@@ -285,21 +309,20 @@ export function reviewLine(
   saved: SavedPipe,
   groundAt: (x: number, y: number) => number | null,
 ): CadRevisionLine {
-  const { found, flat, lines } = layerLines(drawing, layer);
-  const total = flat + lines.length;
-  const skip = (reason: CadRevisionLineSkip, message: string): CadRevisionLine => ({ state: "not_read", reason, lines: total, message });
+  const single = readSingleSurveyLine(drawing, layer);
+  if (single.state === "not_read") return single;
   const where = `${drawing.basis.name}`;
-  if (!found) return skip("no_line", `${where} has no layer named ${layer}.`);
-  if (total === 0) return skip("no_line", `Layer ${layer} in ${where} holds no line.`);
-  if (total > 1) return skip("several_lines", `Layer ${layer} in ${where} holds ${total} lines. Bind each pipe to a layer with one line.`);
-  const line = lines[0];
-  if (!line) return skip("flat_line", `The line on ${layer} in ${where} has no height: it is 2D, or its Z is 0 at both ends.`);
   const { start, end } = saved.segment;
-  const [a, b] = line;
+  const [a, b] = single.ends;
   const forward = plan(a, start) < plan(a, end) && plan(b, end) < plan(b, start);
   const backward = plan(a, end) < plan(a, start) && plan(b, start) < plan(b, end);
   if (forward === backward) {
-    return skip("cannot_orient", `Neither end of the line on ${layer} in ${where} is clearly nearer one end of ${saved.segment.id}.`);
+    return {
+      state: "not_read",
+      reason: "cannot_orient",
+      lines: 1,
+      message: `Neither end of the line on ${layer} in ${where} is clearly nearer one end of ${saved.segment.id}.`,
+    };
   }
   const [ps, pe] = forward ? [a, b] : [b, a];
   const lengthMm = plan(ps, pe);

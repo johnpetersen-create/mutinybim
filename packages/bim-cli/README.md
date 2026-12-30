@@ -350,6 +350,8 @@ mutiny pack build
 mutiny pack key --out ~/keys/acme-jane.mldsa87.key
 mutiny pack sign dist/acme-retention-0.1.0.tgz --key ~/keys/acme-jane.mldsa87.key
 mutiny pack publish dist/acme-retention-0.1.0.tgz --registry ../registry
+mutiny pack verify dist/acme-retention-0.1.0.tgz --identity-registry ./host-identities.json
+mutiny pack search retention --registry ../registry --identity-registry ./host-identities.json
 ```
 
 Signing uses ML-DSA-87 and needs Node 24.7 or later. See

@@ -39,6 +39,26 @@ afterEach(() => {
   jest.clearAllMocks()
 })
 
+test.each(['dialog', 'alertdialog', 'menu', 'spinbutton', 'combobox'])('numeric keys belong to the focused %s during Walk', async role => {
+  const { viewer } = setup()
+  const { getByText } = render(<div role={role}><button>Choose value</button></div>)
+  const target = getByText('Choose value')
+  await act(async () => {
+    for (const code of ['Digit4', 'Digit5']) expect(fireEvent.keyDown(target, { code })).toBe(true)
+  })
+  expect(viewer.captureWalkPhoto).not.toHaveBeenCalled()
+  expect(viewer.walkMeasurePoint).not.toHaveBeenCalled()
+  key('Digit5')
+  expect(viewer.walkMeasurePoint).toHaveBeenCalledTimes(1)
+})
+
+test('a native dialog also owns its number keys', () => {
+  const { viewer } = setup()
+  const { getByText } = render(<dialog open><button>Confirm</button></dialog>)
+  fireEvent.keyDown(getByText('Confirm'), { code: 'Digit5' })
+  expect(viewer.walkMeasurePoint).not.toHaveBeenCalled()
+})
+
 test('offset picks show height and horizontal span separately from 3D length, on screen and in the photo', async () => {
   const { viewer, fillText, off, rerender } = setup()
   viewer.walkMeasurePoint.mockReturnValueOnce(start).mockReturnValueOnce(end)

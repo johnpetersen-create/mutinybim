@@ -30,6 +30,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.rafterInsulationBays`](#buildingrafterinsulationbays): Read-only detection of candidate insulation bays between straight parallel rafters on one selected planar roof face.
 - [`building.stair`](#buildingstair): A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings, two flights equal or unequal (`flightRisers: [9, 15]`).
 - [`building.setStairArrival`](#buildingsetstairarrival): Set or replace the native slab whose top should meet the upper stair exit.
+- [`building.setStairLanding`](#buildingsetstairlanding): Set, change, or clear the lower entry (`entrySlabId`) and/or upper exit (`arrivalSlabId`) walking surface bindings and explicit per-end exemptions (`entryExempt`, `arrivalExempt`) on a native stair.
 - [`building.railing`](#buildingrailing): A guardrail or handrail (`architecture.railing` → `IfcRailing`) along a straight run or multi-segment polyline (`glass`, `picket`, `cable`, `horizontal_bar`, or `solid`, default 42" IBC commercial height); returns its id.
 - [`building.sweep`](#buildingsweep): A profile swept along a plan path (`architecture.sweep` → `IfcCovering` MOLDING): a cornice or band course round a building, a sill, a drip, a ridge cap; returns its id. `section` is one closed outline, `x` out from the path and `y` up from it (`building.trimProfile` makes the usual ones), kept to 0.001 mm. `side` says where `x` points: `"left"` of travel (default) or `"right"`, or for a closed loop `"outside"` / `"inside"` of it. `base` is the path's height above the level.
 - [`building.sweepAlongWall`](#buildingsweepalongwall): `building.sweep` along one face of a straight wall, from its start to its end: a band course, sill line or cornice on one facade; returns its id. `side` is the face: `"left"` / `"right"` of the wall's start → end, or `"exterior"` (the face its `material.exterior_side` value names; refused when it names none). `height` is the path's height above the wall's base; absent, the wall's top. `extend` runs it past both ends (to the outside corners of an 8 in. wall, `units.in(4)`).
@@ -1318,13 +1319,13 @@ export default defineScript({
 
 ## building.stair
 
-A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings, two flights equal or unequal (`flightRisers: [9, 15]`). Returns its id. Drawn at the sizes given: `width`, `tread`, `landingDepth` and `wellGap` (a U: the width between walls less both flights) are never stretched to a code minimum; `checks.buildingCode` reports what falls short (example stair-given-sizes). `from` to `to` is the run, Flight 1 of an L or U or the whole run of a straight stair, and sets the tread; with `tread`, `to` sets only the direction. Set arrivalSlabId to check the last flight against a specific native slab. The level controls rise even when the arrival is bound. To move one later on its own level, give `set_element_placement` a line on that level (start, end, zero offsets): the stair keeps its id, width, tread on a run of the same length, values, risers, zone, group and phases, and its run is checked for the risers it has (example stair-move). To put it on another level, draw it again.
+A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings, two flights equal or unequal (`flightRisers: [9, 15]`). Returns its id. Drawn at the sizes given: `width`, `tread`, `landingDepth` and `wellGap` (a U: the width between walls less both flights) are never stretched to a code minimum; `checks.buildingCode` reports what falls short (example stair-given-sizes). `from` to `to` is the run, Flight 1 of an L or U or the whole run of a straight stair, and sets the tread; with `tread`, `to` sets only the direction. Set `entrySlabId` and/or `arrivalSlabId` to check the first flight's entry and last flight's exit against specific native slabs, or `entryExempt` / `arrivalExempt` to explicitly exempt an end. The level controls rise even when landings are bound. To move one later on its own level, give `set_element_placement` a line on that level (start, end, zero offsets): the stair keeps its id, width, tread on a run of the same length, values, risers, zone, group and phases, and its run is checked for the risers it has (example stair-move). To put it on another level, draw it again.
 
 ```ts
-stair(ctx: ScriptContext, spec: { readonly level: string; readonly from: PlanPoint; readonly to: PlanPoint; readonly width?: Measure; readonly topLevel?: string; readonly arrivalSlabId?: string; readonly risers?: number; readonly flightRisers?: readonly [number, number]; readonly flight1Risers?: number; readonly tread?: Measure; readonly form?: 'straight' | 'l_shape' | 'u_shape'; readonly turn?: 'left' | 'right'; readonly landingDepth?: Measure; readonly wellGap?: Measure; readonly material?: string; readonly id?: string }): string
+stair(ctx: ScriptContext, spec: { readonly level: string; readonly from: PlanPoint; readonly to: PlanPoint; readonly width?: Measure; readonly topLevel?: string; readonly entrySlabId?: string; readonly arrivalSlabId?: string; readonly entryExempt?: boolean | string; readonly arrivalExempt?: boolean | string; readonly risers?: number; readonly flightRisers?: readonly [number, number]; readonly flight1Risers?: number; readonly tread?: Measure; readonly form?: 'straight' | 'l_shape' | 'u_shape'; readonly turn?: 'left' | 'right'; readonly landingDepth?: Measure; readonly wellGap?: Measure; readonly material?: string; readonly id?: string }): string
 ```
 
-Topics: stair, stairs, staircase, circulation, architecture, tread, tread depth, unequal flights, existing stair, landing depth, well gap
+Topics: stair, stairs, staircase, circulation, architecture, tread, tread depth, unequal flights, existing stair, landing depth, well gap, entrySlabId, arrivalSlabId
 
 <details><summary>Example script</summary>
 
@@ -1402,6 +1403,91 @@ export default defineScript({
       ctx.note({ publicNote: "Checked the stair arrival before and after extending the opening, then restored the flush edge." });
     }
     ctx.label("Check a stair against its upper slab and repair a 500 mm gap");
+  },
+});
+```
+
+</details>
+
+## building.setStairLanding
+
+Set, change, or clear the lower entry (`entrySlabId`) and/or upper exit (`arrivalSlabId`) walking surface bindings and explicit per-end exemptions (`entryExempt`, `arrivalExempt`) on a native stair. Pass `null` to clear a binding or `false`/`null` to clear an exemption. Saved as `architecture.entry_slab`, `architecture.arrival_slab`, `architecture.entry_slab_exempt`, and `architecture.arrival_slab_exempt`. Changes neither geometry nor level constraints.
+
+```ts
+setStairLanding(ctx: ScriptContext, stairId: string, spec: StairLandingSpec): void
+```
+
+Topics: stairs, stair landing, entrySlabId, arrivalSlabId, entryExempt, arrivalExempt, exempt, lower landing, upper landing, stair continuity, junctions
+
+<details><summary>Example script</summary>
+
+```ts
+/** Run locally with `npm run example -- stair-landing-continuity`. */
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["architecture.stair", "slab"] },
+  parameters: {},
+  run(ctx) {
+    const existingL1 = ctx.model.levels().find((l) => l.name === "Level 1" || l.elevationMm === 0);
+    const base = existingL1 ? existingL1.id : building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    const upper = building.level(ctx, { name: "Stair continuity upper", elevation: mm(3000), buildingStory: false });
+
+    const lowerOutline = [{ x: -2000, y: -2000 }, { x: 2000, y: -2000 }, { x: 2000, y: 2000 }, { x: -2000, y: 2000 }];
+    const upperOutline = [{ x: -1000, y: -2000 }, { x: 8000, y: -2000 }, { x: 8000, y: 2000 }, { x: -1000, y: 2000 }];
+    const opening = (x: number) => [{ x: -500, y: -1500 }, { x, y: -1500 }, { x, y: 1500 }, { x: -500, y: 1500 }];
+
+    const lowerSlabId = "continuity-lower-slab";
+    const upperSlabId = "continuity-upper-slab";
+    ctx.edit({
+      type: "create_element", kind: "slab", elementId: lowerSlabId, levelId: base, size: { thicknessMm: 200 },
+      placement: { kind: "area", outline: lowerOutline },
+    });
+    ctx.edit({
+      type: "create_element", kind: "slab", elementId: upperSlabId, levelId: upper, size: { thicknessMm: 200 },
+      placement: { kind: "area", outline: upperOutline, holes: [opening(4760)] },
+    });
+    const moveUpperEdge = (x: number) => ctx.edit({
+      type: "set_element_placement", elementId: upperSlabId,
+      placement: { kind: "area", levelId: upper, outline: upperOutline, holes: [opening(x)], offsetMm: 0, vertical: "top" },
+    });
+
+    const stairId = building.stair(ctx, {
+      id: "continuity-stair",
+      level: base,
+      topLevel: upper,
+      risers: 18,
+      width: mm(1000),
+      from: { x: mm(0), y: mm(0) },
+      to: { x: mm(4760), y: mm(0) },
+      entrySlabId: lowerSlabId,
+      arrivalSlabId: upperSlabId,
+    });
+
+    const inspect = (label: string) => ctx.report(label, {
+      continuity: checks.stairContinuity(ctx, stairId, { tolerance: mm(5) }),
+      coverage: checks.verificationCoverage(ctx, {
+        ids: [stairId],
+        types: ["junctions"],
+        tolerance: mm(5),
+        ruleParams: { "architecture.stair_arrival": { require_both_ends: true } },
+      }),
+    });
+
+    inspect("Both ends flush");
+    moveUpperEdge(4810);
+    inspect("50 mm gap at upper exit");
+    moveUpperEdge(4760);
+    building.setStairLanding(ctx, stairId, { entrySlabId: null, entryExempt: "Exterior grade approach" });
+    inspect("Restored upper exit with exempt lower entry");
+
+    if (ctx.decisions.storybook({ limit: 1 }).strictProvenance) {
+      ctx.note({ publicNote: "Verified stair entry and exit landing continuity and verification coverage before and after a 50 mm upper gap." });
+    }
+    ctx.label("Verify stair entry and exit landing continuity with verification coverage");
   },
 });
 ```
@@ -5832,15 +5918,15 @@ export default defineScript({
 
 ## building.roomConstraints
 
-One read of what a layout in a room has to work round, as typed geometry, for an assistant writing a layout script: the room's outline (`outline`, the largest ring, and every ring), its doors (leaf swings as the plan draws them, each with the quarter disc it sweeps and whether it swings into the room; a `clearPath` the door's width, `approach` deep into the room from the wall face, default 48 in.), its windows (sill and head above the floor), every body standing on its floor between `floorClearance` (default 50 mm) and `height` (default 2000 mm) above the floor (walls, columns, furniture, casework, parts, runs) with the piece outlines that overlap the room, and `keepOut` zones (door swings into the room, door clear paths, placed parts' service and working clearances), each with the ids `standing` in it now. A keepOut zone is shaped like a building.pathOfTravel keepOut. Read it before placing anything, and again after, to show the person nothing new stands in a keep-clear zone. `unread` lists elements on the level whose body could not be read; `complete` is false while any is, or while a body is read as a hull larger than it is. Knows no code and judges nothing. Reads the whole model: declare reads: { all: true }. Read-only.
+One read of what a layout in a room has to work round, as typed geometry, for an assistant writing a layout script: the room's outline (`outline`, the largest ring, and every ring), its doors (leaf swings as the plan draws them, each with the quarter disc it sweeps and whether it swings into the room; a `clearPath` the door's width, `approach` deep into the room from the wall face, default 48 in.), its windows (sill and head above the floor), every body standing on its floor between `floorClearance` (default 50 mm) and `height` (default 2000 mm) above the floor (walls, columns, furniture, casework, parts, runs) with the piece outlines that overlap the room, and `keepOut` zones (door swings into the room, door clear paths, placed parts' service and working clearances), each with the ids `standing` in it now. A keepOut zone is shaped like a building.pathOfTravel keepOut. Post-layout verification checklist: after placing furniture, fixtures or equipment, run (1) `building.roomConstraints` again to confirm no new element stands in a door keep-out zone and nothing stands in any placed part's `part_clearance` zone, (2) `building.pathOfTravel` for a clear route from every seat, fixture or equipment front to `room.doors`, (3) `checks.doorClearance` on the level, (4) `checks.clashes` on the level for hard, clearance and placement findings, and (5) `documents.technicalRoomFit` in plant/mechanical rooms to verify inlets, service clearances and equipment removal through the door. `unread` lists elements on the level whose body could not be read; `complete` is false while any is, or while a body is read as a hull larger than it is. Knows no code and judges nothing. Reads the whole model: declare reads: { all: true }. Read-only.
 
 ```ts
 roomConstraints(ctx: ScriptContext, spec: RoomConstraintsSpec): RoomConstraintsResult
 ```
 
-Topics: room constraints, layout suggestion, assistant layout, space planning, furniture layout, desk layout, open office, door swing, clear path, keep clear, keep out, obstruction, column, window, clearance, usable floor
+Topics: room constraints, layout suggestion, assistant layout, space planning, furniture layout, desk layout, open office, door swing, clear path, keep clear, keep out, obstruction, column, window, clearance, usable floor, post-layout checks, layout verification
 
-Search phrases: lay out this office for desks, put furniture in this room, what is in the way in this room, door swing and clear floor of a room, usable floor of a room, where can I place furniture, keep out zones in a room, room constraints for a layout
+Search phrases: lay out this office for desks, put furniture in this room, what is in the way in this room, door swing and clear floor of a room, usable floor of a room, where can I place furniture, keep out zones in a room, room constraints for a layout, checks to run after layout, what checks should I run after a layout, verify a room layout
 
 <details><summary>Example script</summary>
 

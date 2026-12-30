@@ -1,7 +1,7 @@
 'use client'
 
 import { AlignmentGuides } from './AlignmentGuides'
-import { sheetAlignmentGuides, snapSheetAxis, snapSheetDelta, textBlockCorners, viewportFrameSize } from '@permitzip/bim-kernel'
+import { expandDetailGroups, sheetAlignmentGuides, snapSheetAxis, snapSheetDelta, textBlockCorners, viewportFrameSize } from '@permitzip/bim-kernel'
 import { DrawingScaleSelect } from './DrawingScaleSelect'
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -149,7 +149,7 @@ type Drag =
    * Placed linework, regions, components, dimensions or tags pressed with Select (or a note in a multi-pick):
    * a click selects, a drag past a few pixels moves them all with one Move command on release.
    */
-  | { readonly kind: 'items-move'; readonly ids: readonly string[]; readonly from: Vec2; readonly to: Vec2; readonly started: boolean; readonly collapseTo: string | null }
+  | { readonly kind: 'items-move'; readonly snapBox: Rect | null; readonly ids: readonly string[]; readonly from: Vec2; readonly to: Vec2; readonly started: boolean; readonly collapseTo: string | null }
   /** A grip on a selected dimension, tag or note leader. */
   | { readonly kind: 'grip'; readonly id: string; readonly grip: Grip; readonly to: Vec2 }
   /** A corner of a region or callout boundary being sketched (Edit Boundary), paper mm. */
@@ -1976,12 +1976,8 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
           else if (Math.abs(dx) < 1.5 && Math.abs(dy) > 3) snappedTo = { x: drag.from.x, y: snappedTo.y }
         }
         if (grid && !e.altKey) {
-          const firstId = drag.ids[0]
-          const item = firstId === undefined ? undefined : model.elements[firstId]
-          // A thin line's enlarged pointer target must never become a snap edge.
-          const box = item?.kind === 'drawing_item' && item.shape !== 'markup' ? itemHitBox(item, 0) : null
-          if (box) {
-            const snapped = snapTravel({ min: box, max: { x: box.x + box.w, y: box.y + box.h } }, drag.from, snappedTo)
+          if (drag.snapBox) {
+            const snapped = snapTravel(drag.snapBox, drag.from, snappedTo)
             if (!orthoOn || trackBaseDeg === 0) snappedTo = {
               x: orthoOn && snappedTo.x === drag.from.x ? drag.from.x : snapped.x,
               y: orthoOn && snappedTo.y === drag.from.y ? drag.from.y : snapped.y,
@@ -2498,7 +2494,16 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
       e.stopPropagation()
       return
     }
-    startDrag(e, { kind: 'items-move', ids: resolved.ids, from: at, to: at, started: false, collapseTo: resolved.collapseTo })
+    // Use the whole selection's paper bounds once per press. Include the
+    // same detail groups as Move and its ghost, excluding pick padding.
+    const snapBox = grid && polygonBounds(expandDetailGroups(items, resolved.ids).items.flatMap(item => {
+      if (item.shape === 'markup') return []
+      const block = item.shape === 'text' && blocks.get(item.id)
+      if (block) return [...textBlockCorners(block)]
+      const box = itemHitBox(item, 0)
+      return box ? [{ x: box.x, y: box.y }, { x: box.x + box.w, y: box.y + box.h }] : []
+    }))
+    startDrag(e, { kind: 'items-move', snapBox, ids: resolved.ids, from: at, to: at, started: false, collapseTo: resolved.collapseTo })
   }
 
   const grabNote = (item: DrawingItem, edge: NoteEdge, e: React.PointerEvent<SVGRectElement>) => {

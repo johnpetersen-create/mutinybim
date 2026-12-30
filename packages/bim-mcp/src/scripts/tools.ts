@@ -99,12 +99,14 @@ import {
   type ShowcaseRequest,
   type ScriptUndoHistory,
   type ScriptVersionDelta,
+  type ScriptAsBuiltDifferences,
   type ScriptStageAt,
   type SelfClashReport,
   MAX_SLICE_UNREAD_LINKS,
   MAX_SLICE_VERSION_DELTA_LINES,
+  MAX_SLICE_AS_BUILT_DIFFERENCES,
 } from "@permitzip/bim-script";
-import { PROTOCOL_FEATURES, readSavedStageAt, readSavedVersionDelta, type AgentSession } from "@permitzip/bim-sync";
+import { PROTOCOL_FEATURES, readSavedAsBuiltDifferences, readSavedStageAt, readSavedVersionDelta, type AgentSession } from "@permitzip/bim-sync";
 import { CHANGING_TOOL, READ_ONLY_TOOL } from "../annotations";
 import { interestOf, NO_AREA, withoutElements } from "../area";
 import { BRANCH_RULE_NOTE, MAX_TOUCHED_IDS, approvalAsks, approvalIoFromRequest, APPROVAL_ANSWER_MS, APPROVAL_IN_CALL_MS, boxAnswer, gateFor, type ApprovalIo, type ApprovalProposal, type BranchRuleGrant } from "../approvals";
@@ -752,7 +754,7 @@ async function showcaseResult(
 ): Promise<ToolResult> {
   const { modelId, revision } = run.head;
   const { action } = request;
-  const callId = markShowcase();
+  const callId = markShowcase(action);
   const meta = { kind: "showcase", action, model_id: modelId, revision, ...(apply && callId ? { apply_id: callId } : {}) };
   const refuse = (message: string) => json({ ...meta, status: "refused", message, nothing_changed: true });
   if (!helpers.showcase) {
@@ -996,8 +998,10 @@ function scopedSurfaceReader(helpers: ScriptToolHelpers, extra: unknown, args: M
     for (const element of subjects) {
       collect(element);
       const stair = String(element.kind) === "architecture.stair";
-      const slabId = stair ? (element as { values?: Readonly<Record<string, unknown>> }).values?.["architecture.arrival_slab"] : undefined;
-      const bound = typeof slabId === "string" && slabId.length > 0;
+      const stairValues = stair ? (element as { values?: Readonly<Record<string, unknown>> }).values : undefined;
+      const arrivalId = stairValues?.["architecture.arrival_slab"];
+      const entryId = stairValues?.["architecture.entry_slab"];
+      const bound = (typeof arrivalId === "string" && arrivalId.length > 0) || (typeof entryId === "string" && entryId.length > 0);
       if (bound || otherJunctionKinds.has(element.kind)) needed.add(element.id);
       if (bound || (reverse && (
         element.kind === "slab" || element.kind === "element_type" || cutKinds.includes(element.kind) || (element.kind === "level" && levelIds.has(element.id))
@@ -1433,6 +1437,7 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
       ? await helpers.issuedAgain(head.modelId) : undefined;
     const undo = script.reads.undo !== undefined ? await readUndoHistory(session, script.reads.undo, head.revision, branchRef?.baseRevision) : undefined;
     const versionDelta = script.reads.versionDelta ? await readVersionDelta(session, script.reads.versionDelta, branchesAvailable) : undefined;
+    const asBuiltDifferences = script.reads.asBuiltDifferences ? await readAsBuiltDifferences(session, script.reads.asBuiltDifferences, branchesAvailable) : undefined;
     const stageAt = script.reads.stageAt ? await readStageAt(session, script.reads.stageAt, branchesAvailable) : undefined;
     // A branch's open merge proposal and its automated checks ride on `branches.list` / `branches.current`.
     const proposals = branchesAvailable && PROPOSALS_SCRIPT_USAGE_RE.test(script.source)
@@ -1445,6 +1450,7 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
         ...(issuedAgain ? { issuedAgain } : {}),
         ...(undo ? { undo } : {}),
         ...(versionDelta ? { versionDelta } : {}),
+        ...(asBuiltDifferences ? { asBuiltDifferences } : {}),
         ...(stageAt ? { stageAt } : {}),
         ...(pullRequests ? { pullRequests } : {}),
         ...(orderedVariants ? { orderedVariants } : {}),
@@ -1520,6 +1526,20 @@ async function readVersionDelta(session: AgentSession, spec: NonNullable<ScriptR
     return await readSavedVersionDelta(session, spec, { maxLines: MAX_SLICE_VERSION_DELTA_LINES });
   } catch (err) {
     return { refused: `The model server didn't answer the saved-version read (${err instanceof Error ? err.message : String(err)}). Try again.` };
+  }
+}
+
+/**
+ * `reads.asBuiltDifferences` (#2261): element-level as-built differences with
+ * recorded reasons between two saved versions (or frozen gates) of this
+ * session's model, read through `version_list`, `changed_between`, and `state_at`.
+ */
+async function readAsBuiltDifferences(session: AgentSession, spec: NonNullable<ScriptReads["asBuiltDifferences"]>, branchesAvailable: boolean): Promise<ScriptAsBuiltDifferences> {
+  if (!branchesAvailable || typeof session.request !== "function") return { refused: "This model server doesn't keep saved versions, so there is no earlier revision to compare. Save versions on a model server with the Versions panel, or pass baseline/compareEdits in the script." };
+  try {
+    return await readSavedAsBuiltDifferences(session, spec, { maxDifferences: MAX_SLICE_AS_BUILT_DIFFERENCES });
+  } catch (err) {
+    return { refused: `The model server didn't answer the as-built comparison read (${err instanceof Error ? err.message : String(err)}). Try again.` };
   }
 }
 

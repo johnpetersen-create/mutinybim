@@ -224,6 +224,42 @@ it("one millimetre before slide contact is clear, but the touching endpoint is e
   expect(contact.prefix).toMatchObject({ distanceMm: 1140, includesLimit: false, limits: [{ kind: "witness", obstacleId: "post" }] });
 });
 
+it("straight slide reaching exact point contact is blocked with includesLimit false, while 1 mm separation stays clear", async () => {
+  // Two 100 mm cubes offset in both Y (+100) and Z (+100) so at x = 1100 (travel = 1000 mm)
+  // only the carriage's (+x, +y, +z) vertex meets the post's (-x, -y, -z) vertex: pure point contact.
+  const cube = partType("cube", box([0, 0, 0], [100, 100, 100]));
+  const make = (offsetY: number) => {
+    const elements = [
+      level("floor", 0), cube,
+      part("carriage", "cube", 0, 0, 150),
+      part("post", "cube", 1100, 100 + offsetY, 250),
+    ];
+    return { ...bay(0), elements: Object.fromEntries(elements.map(e => [e.id, e])) };
+  };
+  const pointContact = await run(make(0), true, 1000);
+  expect(pointContact.state).toBe("blocked");
+  expect(pointContact.firstContactMm).toBeCloseTo(1000, 8);
+  expect(pointContact.contacts).toEqual([{ obstacleId: "post", enterMm: 1000, exitMm: 1000 }]);
+  expect(pointContact.prefix).toEqual({
+    distanceMm: 1000,
+    includesLimit: false,
+    limits: [{ kind: "witness", obstacleId: "post" }],
+  });
+
+  // 1 mm separation controls: stopping 1 mm short axially, or shifting 1 mm laterally.
+  const axialClear = await run(make(0), true, 999);
+  expect(axialClear.state).toBe("clear");
+  expect(axialClear.contacts).toEqual([]);
+  expect(axialClear.firstContactMm).toBeNull();
+  expect(axialClear.prefix).toEqual({ distanceMm: 999, includesLimit: true, limits: [] });
+
+  const lateralClear = await run(make(1), true, 1000);
+  expect(lateralClear.state).toBe("clear");
+  expect(lateralClear.contacts).toEqual([]);
+  expect(lateralClear.firstContactMm).toBeNull();
+  expect(lateralClear.prefix).toEqual({ distanceMm: 1000, includesLimit: true, limits: [] });
+});
+
 it("prefix names earlier and later uncertainty and never marks a touching endpoint clear", () => {
   const m=bay(0);
   const bound=(id:string,x:number)=>({id,revision:"r1",bound:{min:{x,y:285,z:125},max:{x:x+20,y:315,z:175}}});
@@ -344,6 +380,12 @@ it("keeps the civil vehicle path discoverable beside part travel", () => {
 
 it.each(["rail and shoe", "part collision", "check travel"])("finds the saved slider for %s", query => {
   expect(searchReference(query).slice(0, 10).map(hit => hit.name)).toContain("workcells.checkSavedSlide");
+});
+
+it("surfaces checks.move and checks.uses for contact boundary and includesLimit queries", () => {
+  expect(searchReference("checks.move includesLimit").slice(0, 3).map(hit => hit.name)).toContain("checks.move");
+  expect(searchReference("prefix includesLimit").slice(0, 3).map(hit => hit.name)).toContain("checks.move");
+  expect(searchReference("checks.uses contact boundary").slice(0, 3).map(hit => hit.name)).toContain("checks.uses");
 });
 
 describe("link inventory never defaults to Clear", () => {

@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { ShowcaseRequest } from "@permitzip/bim-script";
 import { stringifyToolJson } from "../answers";
 import type { ToolResult } from "../host";
 
@@ -99,9 +100,9 @@ interface Running {
   readonly callerId: string;
   readonly startedAt: number;
   phase: ApplyPhase;
+  showcase?: ShowcaseRequest["action"];
   /** The revision the model server confirmed, while the work after the save goes on. */
   savedRevision: number | undefined;
-  showcase?: boolean;
   approval: ApprovalWaiting | undefined;
   answeredPending: boolean;
   done: Promise<ToolResult>;
@@ -129,9 +130,9 @@ export function pinApplyAccess(access: ApplyAccess): void {
 }
 
 /** Live release state belongs to the host. Polls retain a stable call ID, never a cached link. */
-export function markShowcase(): string | undefined {
+export function markShowcase(action: ShowcaseRequest["action"]): string | undefined {
   const running = current.getStore();
-  if (running) running.showcase = true;
+  if (running) running.showcase = action;
   return running?.id;
 }
 
@@ -222,7 +223,7 @@ export function applyApprovalHooks(): { waiting(where: ApprovalWaiting): void; a
   if (!running) return undefined;
   return {
     waiting(where) {
-      running.approval = { message: where.message.slice(0, 600), ...(where.url ? { url: where.url.slice(0, 600) } : {}) };
+      running.approval = { message: running.showcase ? "Showcase approval requested" : where.message.slice(0, 600), ...(where.url ? { url: where.url.slice(0, 600) } : {}) };
     },
     answeredPending: () => running.answeredPending,
     canAnswerPending: running.pendingAtOnce,
@@ -372,6 +373,10 @@ function waitingWords(running: Running, tool: LongCallTool): string {
   if (running.phase === "branch_checks") return "The automated checks of the branch are still running on the server. A branch that changes many sheets takes minutes. Nothing is proposed or saved yet.";
   if (running.phase === "simulating") return "The simulation is still running on the server. Several in one script run in turn and can take minutes.";
   if (running.phase === "approval") {
+    // A publication already has a saved snapshot. Keep host prompt details out of polls.
+    if (running.showcase) return running.approval?.url
+      ? `The owner was asked to approve this showcase step at ${running.approval.url}.`
+      : "The owner was asked to approve this showcase step.";
     const waiting = running.approval?.url ? `Waiting for the person to approve it at ${running.approval.url}.` : running.approval?.message.replace(/\.?$/, ".") ?? "Waiting for the person to approve it.";
     return `${waiting} Nothing is saved until they approve.`;
   }
@@ -379,6 +384,16 @@ function waitingWords(running: Running, tool: LongCallTool): string {
   if (running.phase === "saving") return "Approved and sent; waiting for the model server to confirm the save.";
   return "Still re-running and checking the script on the model (the model server is slow).";
 }
+
+// Include only the operation. Release IDs, links and the current publication
+// state are read from the host, never from an old pending answer.
+const showcaseSteps: Record<ShowcaseRequest["action"], string> = {
+  save: "Saving a private snapshot does not publish it. Publication needs a separate owner approval.",
+  publish: "Publishing makes the saved walk and its cover public to anyone with the link.",
+  cover: "A cover change on a public walk is visible immediately. Changing a private snapshot’s cover keeps it private.",
+  withdraw: "Withdrawal retires both the public link and the release ID.",
+  status: "Reading showcase status does not change a release.",
+};
 
 function pendingBody(running: Running, modelId: string | undefined, now: number, tool: LongCallTool): ToolResult {
   const words = TOOL_WORDS[tool];
@@ -392,8 +407,9 @@ function pendingBody(running: Running, modelId: string | undefined, now: number,
     ...(running.phase === "rendering" && running.progress ? { progress_percent: Math.floor(running.progress.done * 100) } : {}),
     running_s: Math.max(0, Math.round((now - running.startedAt) / 1000)),
     message: `${saved === undefined ? "Not finished yet:" : `Saved as Rev ${saved}. Not finished yet:`} ${waitingWords(running, tool)}`,
+    ...(running.showcase && { kind: "showcase", action: running.showcase }),
     next: running.showcase
-      ? "Check rendering.showcaseRelease with action status before retrying the exact same request. Withdrawal retires both IDs."
+      ? showcaseSteps[running.showcase] + " Check rendering.showcaseRelease with action status before retrying the exact same request."
       : saved === undefined ? words.nextIn?.[running.phase] ?? words.next : READ_SAVED_AGAIN,
     ...(modelId ? { model_id: modelId } : {}),
   });

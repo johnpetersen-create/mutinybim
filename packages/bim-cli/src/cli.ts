@@ -122,7 +122,7 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
     --current-dxf <file.dxf> --current-dxf-id <id> --current-pdf <file.pdf> --current-pdf-id <id>
                                                 reopen exact originals and pinned PDF pages without editing or copying any file
   plot-receipt <author.pdf> --expect <review.json> [--out <receipt.json>]
-  pack help                                     make a data pack: init, test, build, key, sign (ML-DSA-87), verify, publish
+  pack help                                     make, verify, publish and search data packs: init, test, build, key, sign (ML-DSA-87), verify, publish, search
   template help                                 preview a value-free reference template or scaffold a new workspace
   variants help                                prepare two restricted review PDFs from one retained snapshot
   intake help                                   read the project intake board or preview a discipline brief

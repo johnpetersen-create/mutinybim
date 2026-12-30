@@ -1382,6 +1382,35 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect([pipe.start.x, pipe.start.y, pipe.end.x, pipe.end.y]).toEqual([1000, 1000, 11_000, 1000]);
   }, 120_000);
 
+  it("cad-survey-add-join-pipe adds an unconnected surveyed water pipe and joins it to the existing open end", async () => {
+    const result = await run("cad-survey-add-join-pipe");
+    const report = result.report?.find((r) => r.label === "Surveyed water pipe added and joined")?.value as {
+      existingPipe: string;
+      newPipe: string;
+      addedConnectedInitially: boolean;
+      invertsMm: [number, number];
+      outerDiameterMm: number;
+      planLengthMm: number;
+      joined: { from: { segmentId: string; end: string }; to: { segmentId: string; end: string }; gapMm: number; angleOffDeg: number; connected: boolean };
+    } | undefined;
+    if (!report) throw new Error("Expected the surveyed water pipe report");
+    expect(report.addedConnectedInitially).toBe(false);
+    expect(report.planLengthMm).toBe(12_000);
+    expect(report.joined.connected).toBe(true);
+    expect(report.joined.gapMm).toBe(0);
+    expect(report.joined.angleOffDeg).toBe(0);
+    const existing = result.model.elements[report.existingPipe];
+    const added = result.model.elements[report.newPipe];
+    if (existing?.kind !== "run_segment" || added?.kind !== "run_segment") throw new Error("pipes missing");
+    expect(added.size).toEqual(existing.size);
+    expect(added.systemId).toBe(existing.systemId);
+    expect(added.links.start).toEqual({ elementId: existing.id, port: "end" });
+    expect(existing.links.end).toEqual({ elementId: added.id, port: "start" });
+    expect(added.links.end).toBeUndefined();
+    expect(added.values?.["gravity.start_invert_mm"]).toBe(report.invertsMm[0]);
+    expect(added.values?.["gravity.end_invert_mm"]).toBe(report.invertsMm[1]);
+  }, 120_000);
+
   it("plan-picks creates its own crossing without replacing the Showcase review plan", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["plan-picks"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),
@@ -2176,6 +2205,9 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(result.steps).toBe(0);
     expect(result.report).toMatchObject([
       ...["RAIL-A", "COLUMN-A", "PALLET-A1"].map((meets) => ({ value: { state: "blocked", meets } })),
+      { label: "Fire apparatus route on the site plan", value: {
+        id: "fl-swept-fire", grade: "reference", reason: "truck-path-is-a-drawn-study-line", unresolved: false,
+      } },
       { value: {
         part: "PLAY-1", grade: "outer", reason: "saved-modeled-convex-extrusion-envelope",
         unresolved: false, contacts: 0,
@@ -3281,6 +3313,34 @@ export default defineScript({
     expect((placed as { block: { calc: { options: Record<string, string> } } }).block.calc.options).toEqual({ from: "Issue 1", to: "Issue 2", added: "ci-1,ci-2,smh-1,of-1,st-101-s1,st-102-s1,st-103-s1" });
   }, 120_000);
 
+  it("change-summary-sheet builds G-936A with withheld cost by default, partial A1-A3 carbon delta, sheet-set attachment, and clean Print Proof (#2274)", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["change-summary-sheet"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    const [summary] = result.report as unknown as [{
+      label: string;
+      value: {
+        sheetNumber: string;
+        costState: string;
+        costTotal: string | null;
+        carbonState: string;
+        carbonTotalKgCO2e: number | null;
+        unfactoredLines: string[];
+        attachedSheetSet: { id: string; name: string; sheetIds: string[] };
+        proofCounts: { collision: number; note_overhang: number };
+      };
+    }];
+    expect(summary.label).toBe("Change summary");
+    expect(summary.value.sheetNumber).toBe("G-936A");
+    expect(summary.value.costState).toBe("withheld");
+    expect(summary.value.costTotal).toBeNull();
+    expect(summary.value.carbonState).toBe("partial");
+    expect(summary.value.carbonTotalKgCO2e).toBeGreaterThan(0);
+    expect(summary.value.unfactoredLines).toEqual(["+1 outfall"]);
+    expect(summary.value.attachedSheetSet.name).toBe("Issue 2 Revised Set");
+    expect(summary.value.proofCounts).toMatchObject({ collision: 0, note_overhang: 0 });
+    const sheet = Object.values(result.model.elements).find((e) => e.kind === "sheet" && (e as { number?: string }).number === "G-936A");
+    expect(sheet).toBeDefined();
+  }, 120_000);
+
   it("bid-packages with showcase splits Building B into five packages, finds CRAH-1 in none, and places the live check on G-991 (#2284)", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["bid-packages"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
     const [read] = result.report as unknown as [{ label: string; value: { packages: { id: string; elements: number; unmatchedCodes: string[] }[]; inNoPackage: { elements: string[] }[]; inTwoOrMore: unknown[]; empty: string[]; namedProblems: unknown[] } }];
@@ -3312,6 +3372,32 @@ export default defineScript({
     expect(within.value.lines.every((l) => l.code.startsWith("23"))).toBe(true);
     expect(within.value.gaps).toEqual([{ code: "firm:csi_2018:23 64 26", missingIn: [], partialIn: ["hvac-b"] }]);
     expect(whole.value.gaps).toBeGreaterThan(within.value.gaps.length);
+  }, 120_000);
+
+  it("bid-package-scope with showcase marks a deliberate furnish/install split, reads drawings & questions, and places G-992 (#2284)", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["bid-package-scope"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    const [splitReport, scopeReport] = result.report as unknown as [
+      { label: string; value: { deliberateSplits: { element: string; packages: string[] }[]; doubleAssigned: unknown[] } },
+      { label: string; value: { package: string; splitRole: string | null; elements: number; sheets: { number: string; shown: number }[]; unshownElements: number } },
+    ];
+    expect(splitReport.label).toBe("Deliberate furnish/install split");
+    expect(splitReport.value.deliberateSplits.length).toBe(28);
+    expect(splitReport.value.doubleAssigned).toEqual([]);
+    expect(scopeReport.label).toBe("Package scope bundle");
+    expect(scopeReport.value.splitRole).toBe("furnish");
+    expect(scopeReport.value.elements).toBe(28);
+    expect(scopeReport.value.sheets.map((s) => s.number)).toEqual(["A-1147", "M-152", "M-621", "M-622"]);
+    expect(scopeReport.value.unshownElements).toBe(0);
+    const sheet = Object.values(result.model.elements).find((e) => e.kind === "sheet" && (e as { number?: string }).number === "G-992");
+    expect(sheet).toBeDefined();
+    const placed = Object.values(result.model.elements).find((e) => e.kind === "drawing_item" && (e as { block?: { calc?: { template?: string } } }).block?.calc?.template === "kernel.bid_package_scope");
+    expect((placed as { block: { calc: { options: Record<string, string> } } }).block.calc.options).toMatchObject({
+      "package.id": "BP-23-F",
+      "package.splitRole": "furnish",
+      phaseId: "phase-2-data-center",
+      discipline: "mechanical",
+    });
+    expect(JSON.stringify(result.report)).not.toMatch(/USD|\$/);
   }, 120_000);
 
   it("blocking-input asks for the pad height every option waits on and ranks none, without applying anything", async () => {
@@ -3382,6 +3468,62 @@ export default defineScript({
         value: { "struct.geo_bearing_capacity_general": 3, "struct.geo_consolidation_settlement": 3, "struct.geo_immediate_settlement": 3 },
       },
     ]);
+  }, 120_000);
+
+  it("modeled-shear-wall extracts modeled walls and openings, checks unit shear and hold-down tension, and places a live block", async () => {
+    const result = await run("modeled-shear-wall");
+    expect(result.report).toEqual([
+      {
+        label: "Single modeled wall with openings (SW-A1)",
+        value: {
+          openings: "2",
+          segments: "3",
+          counted_segments: "2",
+          effective_shear_length: "13 ft",
+          unit_shear: "1000 plf",
+          // 5 ft pier controls: 50 kip-ft / (5 - 2 x 0.5) ft - (0.6 x 200 - 100) x 5 / 2000 kip.
+          max_hold_down_tension: "12.45 kip",
+          utilization: "0.8333",
+          reference_cases: 5,
+        },
+      },
+      {
+        label: "Full shear line by level + axis (SW-A1 + SW-A2)",
+        value: {
+          walls: "2",
+          counted_segments: "3",
+          effective_shear_length: "25 ft",
+          unit_shear: "1000 plf",
+          max_overturning_moment: "120 kip.ft",
+          utilization: "0.8",
+        },
+      },
+      {
+        label: "Omitted capacity (SW-A2)",
+        value: {
+          unit_shear: "500 plf",
+          utilization: "not checked",
+          warnings: [
+            expect.stringMatching(/^Not checked: aspect_ratio_limit/),
+            expect.stringMatching(/^Not checked: uplift_plf/),
+            expect.stringMatching(/^Full segment length assumed/),
+            expect.stringMatching(/^Not checked: unit_shear_capacity_plf/),
+          ],
+        },
+      },
+    ]);
+    const sheet = ofKind(result.model, "sheet").find((s) => field<string>(s, "number") === "S-792");
+    expect(sheet).toBeDefined();
+    const block = Object.values(result.model.elements).find((e) => e.kind === "drawing_item" && field<string>(e, "shape") === "field_block");
+    expect(field<{ calc?: { template: string; options: Record<string, unknown> } }>(block, "block")?.calc).toMatchObject({
+      template: "struct.shear_wall_from_model",
+      options: { line_shear_kip: 25, unit_shear_capacity_plf: 1250, uplift_plf: 100, dead_load_factor: 0.6, hold_down_offset_in: 6 },
+    });
+    const svg = sceneToSvg(buildSheetSceneFor(result.model, sheet!.id, { projectName: "Example" })).replace(/\u00a0/g, " ");
+    expect(svg).toContain("1,000");
+    expect(svg).toContain("SUBTRACTED HOSTED OPENINGS");
+    expect(svg).toContain("CHORD FORCES");
+    expect(svg).toContain("12.45");
   }, 120_000);
 
   it("inverse trig part formulas resolve both atan2 quadrants and known values on the model", async () => {
@@ -5867,5 +6009,33 @@ export default defineScript({ kind: "layout", reads: { all: true }, parameters: 
     expect(after.filter((t) => /CAGE-2 stands .* out of P-2, the element it is cast into/.test(t))).toHaveLength(1);
     expect(after.some((t) => /CAGE-1/.test(t) && /P-1\b/.test(t) && !/pipe/i.test(t))).toBe(false);
     expect(Object.values(m.elements).filter((p) => p.kind === "part" && p.castInId !== undefined)).toHaveLength(2);
+  }, 120_000);
+
+  it("assistant-plant-room-layout lays out plant equipment round room constraints and verifies technicalRoomFit, clashes and routes (#2289)", async () => {
+    const { model, report } = await run("assistant-plant-room-layout");
+    expect(ofKind(model, "part")).toHaveLength(2);
+    expect(report?.find((r) => r.label.startsWith("Technical room fit passes for PR-1:"))?.label).toBe("Technical room fit passes for PR-1: yes");
+    expect(report?.find((r) => r.label.startsWith("Every equipment clearance stays empty:"))?.label).toBe("Every equipment clearance stays empty: yes");
+    expect(report?.find((r) => r.label.startsWith("Every equipment service front has a 36 in. route to D-1:"))?.label).toBe("Every equipment service front has a 36 in. route to D-1: yes");
+    expect(report?.find((r) => r.label.startsWith("Level clash check clean:"))?.label).toBe("Level clash check clean: yes");
+  }, 120_000);
+
+  it("assistant-layout-compare evaluates standard vs generous layout parameter sets and checks.compareOptions with no blended score (#2289)", async () => {
+    const { model, report } = await run("assistant-layout-compare");
+    expect(ofKind(model, "component").length).toBeGreaterThan(0);
+    const paramReport = report?.find((r) => r.label === "Layout parameter sets compared (no blended score)")?.value as {
+      sets: { option: string; stations: number }[];
+      rankedBy: { mostStations: string[]; widestAisle: string[] };
+    };
+    expect(paramReport.rankedBy.mostStations[0]).toBe("standard");
+    expect(paramReport.rankedBy.widestAisle[0]).toBe("generous");
+    expect(report?.find((r) => r.label.startsWith("Placed layout (standard) verified:"))?.label).toBe("Placed layout (standard) verified: yes");
+    const optReport = report?.find((r) => r.label === "Design options compared via checks.compareOptions (no blended score)")?.value as {
+      rows: { option: string; firstCost: string }[];
+      areaBrief: { program: { status: string }[] };
+    };
+    expect(optReport.rows).toHaveLength(3);
+    expect(optReport.rows[2]?.firstCost).toBe("not compared");
+    expect(optReport.areaBrief.program[0]?.status).toBe("met");
   }, 120_000);
 });

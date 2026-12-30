@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import { elementLevel, elementsOfKind, hostedIds, recordsOfKinds, slabCutKinds, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import { asStair, stairGeometry, STAIR_KIND } from "@permitzip/bim-pack-architecture";
+import { asStair, stairGeometry, STAIR_KIND, type StairEnd } from "@permitzip/bim-pack-architecture";
 import type { ModelSlice } from "./slice";
 
+function boundSlabIds(stair: { readonly entrySlabId?: string; readonly arrivalSlabId?: string }): string[] {
+  return [stair.entrySlabId, stair.arrivalSlabId].filter((id): id is string => !!id);
+}
+
 /**
- * Resolve both directions. A slab-only edit can affect a stair based on another
- * storey. For an implicit top we need the story order, including intervening
- * levels that could become the next story after a height edit.
+ * Resolve both directions for both stair ends (lower entry and upper exit).
+ * A slab-only edit can affect a stair based on another storey. For an implicit
+ * top we need the story order, including intervening levels that could become
+ * the next story after a height edit.
  */
 export function stairArrivalDependencies(model: ModelState, subjects: readonly BimElement[]): readonly BimElement[] {
   const elements = model.elements;
@@ -27,11 +32,13 @@ export function stairArrivalDependencies(model: ModelState, subjects: readonly B
     const usesType = (el: BimElement | undefined) => el && "typeId" in el && typeof el.typeId === "string" && types.has(el.typeId);
     for (const el of recordsOfKinds(elements, [STAIR_KIND])) {
       const stair = asStair(el);
-      if (!stair?.arrivalSlabId || stairs.has(el.id)) continue;
-      const slab = elements[stair.arrivalSlabId];
+      const targets = stair ? boundSlabIds(stair) : [];
+      if (!stair || !targets.length || stairs.has(el.id)) continue;
+      const targetSlabs = targets.map(id => elements[id]);
       const readsLevel = levels.size && (!stair.topLevelId || levels.has(stair.levelId)
-        || levels.has(stair.topLevelId) || (slab && levels.has(elementLevel(elements, slab)?.id ?? "")));
-      if (slabs.has(stair.arrivalSlabId) || readsLevel || usesType(el) || usesType(slab)) stairs.set(el.id, el);
+        || levels.has(stair.topLevelId)
+        || targetSlabs.some(slab => slab && levels.has(elementLevel(elements, slab)?.id ?? "")));
+      if (targets.some(id => slabs.has(id)) || readsLevel || usesType(el) || targetSlabs.some(usesType)) stairs.set(el.id, el);
     }
   }
   if (!stairs.size) return [];
@@ -45,7 +52,7 @@ export function stairArrivalDependencies(model: ModelState, subjects: readonly B
     add(elements[stair.levelId]);
     if (stair.topLevelId) add(elements[stair.topLevelId]);
     else needStories = true;
-    if (stair.arrivalSlabId) slabs.add(stair.arrivalSlabId);
+    for (const id of boundSlabIds(stair)) slabs.add(id);
   }
   if (needStories) for (const level of elementsOfKind(elements, "level")) add(level);
   for (const id of slabs) {
@@ -62,10 +69,11 @@ export function stairArrivalDependencies(model: ModelState, subjects: readonly B
 }
 
 /** Only a confirmed lookup or a deletion in the working copy proves absence. */
-export function arrivalReadIssue(slice: ModelSlice | undefined, model: ModelState, el: BimElement): string | undefined {
+export function arrivalReadIssue(slice: ModelSlice | undefined, model: ModelState, el: BimElement, end?: string): string | undefined {
   if (!slice || slice.complete) return;
   const stair = asStair(el);
-  const id = stair?.arrivalSlabId;
+  if (!stair) return;
+  const id = end === "entry" ? stair.entrySlabId : end === "exit" ? stair.arrivalSlabId : (stair.arrivalSlabId ?? stair.entrySlabId);
   if (!id) return;
   if (!stair.topLevelId && !slice.arrivalReads?.stories && !slice.reads.levels && !slice.reads.kinds?.includes("level")) {
     return "Read all levels to resolve the next story.";
@@ -81,7 +89,7 @@ export function arrivalReadIssue(slice: ModelSlice | undefined, model: ModelStat
 
 /** After deleting/rehosting a cutter or changing story order, the old reader
  * may still have a defect even though the changed id is no longer a dependency.
- * Restrict this fallback to the affected arrivals, never to the whole level.
+ * Restrict this fallback to the affected stairs, never to the whole level.
  */
 export function previousArrivalReaders(model: ModelState, before: ModelState["elements"], ids: ReadonlySet<string>): Set<string> {
   const priorSlabs = new Set<string>();
@@ -106,8 +114,9 @@ export function previousArrivalReaders(model: ModelState, before: ModelState["el
   const levels = Object.fromEntries(priorLevels);
   for (const el of recordsOfKinds(model.elements, [STAIR_KIND])) {
     const stair = asStair(el);
-    if (!stair?.arrivalSlabId) continue;
-    if (priorSlabs.has(stair.arrivalSlabId)) readers.add(el.id);
+    const targets = stair ? boundSlabIds(stair) : [];
+    if (!stair || !targets.length) continue;
+    if (targets.some(id => priorSlabs.has(id))) readers.add(el.id);
     if (levelsChanged && !stair.topLevelId) {
       const prior = stairGeometry(stair, levels);
       if (prior && ids.has(prior.topLevelId)) readers.add(el.id);
@@ -115,3 +124,5 @@ export function previousArrivalReaders(model: ModelState, before: ModelState["el
   }
   return readers;
 }
+
+export type { StairEnd };

@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { contentHash, isoTime, semver, text } from "../item-base";
+import { authorRefSchema } from "../items/script";
+import { contentHash, isoTime, semver, spdxExpression, text } from "../item-base";
 import { fileHash, type PackageCodec, unpackPackageTgz } from "../package/files";
 import { splitPackageName } from "../package/manifest";
 import { verifyPackage, type PackageVerification, type VerifyPackageOptions } from "../package/verify";
@@ -21,6 +22,8 @@ import { verifyPackage, type PackageVerification, type VerifyPackageOptions } fr
 
 export const REGISTRY_FORMAT = "mutinybim-registry";
 export const REGISTRY_PROTOCOL_VERSION = 1;
+export const REGISTRY_CATALOG_FORMAT = "mutinybim-registry-catalog";
+export const REGISTRY_CATALOG_VERSION = 1;
 
 export const registryInfoSchema = z.object({
   format: z.literal(REGISTRY_FORMAT),
@@ -28,12 +31,27 @@ export const registryInfoSchema = z.object({
   name: text(120),
   /** Where its moderation and takedown policy is written. */
   moderationPolicyUrl: z.url().max(500).optional(),
+  /** Optional relative path to the searchable catalog JSON (defaults to `catalog.json`). */
+  catalogPath: text(200).optional(),
+  /** Optional list of package names for static hosts without a `catalog.json`. */
+  packages: z.array(z.string().refine((n) => splitPackageName(n) !== null, "a package name such as @acme-mech/fan-coils")).max(50_000).optional(),
+  /** Optional URL or relative path to the host's publisher identity registry. */
+  identityRegistryUrl: text(500).optional(),
   /** Identity providers whose signatures it accepts, with where their key logs and checkpoints live. */
   identityProviders: z
     .array(z.object({ id: text(64), label: text(120).optional(), keyLogUrl: z.url().max(500), checkpointUrl: z.url().max(500).optional() }))
     .max(50),
 });
 export type RegistryInfo = z.infer<typeof registryInfoSchema>;
+
+export const registrySignerMetaSchema = z.object({
+  provider: text(64),
+  subject: text(128),
+  keyId: text(200),
+  alg: text(64),
+  displayName: text(120).optional(),
+});
+export type RegistrySignerMeta = z.infer<typeof registrySignerMetaSchema>;
 
 const notice = z.object({ at: isoTime, reason: text(500).optional() });
 
@@ -56,11 +74,49 @@ export type RegistryVersion = z.infer<typeof registryVersionSchema>;
 export const registryIndexSchema = z.object({
   name: z.string().refine((n) => splitPackageName(n) !== null, "a package name such as @acme-mech/fan-coils"),
   versions: z.array(registryVersionSchema).max(10_000),
+  /** Optional searchable package metadata from the latest available version. */
+  summary: text(300).optional(),
+  description: z.string().trim().min(1).max(2000).optional(),
+  license: spdxExpression.optional(),
+  tags: z.array(z.string().trim().min(1).max(64)).max(50).optional(),
+  categories: z.array(z.string().trim().min(1).max(64)).max(50).optional(),
+  authors: z.array(authorRefSchema).max(20).optional(),
+  signers: z.array(registrySignerMetaSchema).max(20).optional(),
+  contentTypes: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
 });
 export type RegistryIndex = z.infer<typeof registryIndexSchema>;
 
+export const registryCatalogEntrySchema = z.object({
+  name: z.string().refine((n) => splitPackageName(n) !== null, "a package name such as @acme-mech/fan-coils"),
+  latestVersion: semver.optional(),
+  versionsCount: z.number().int().min(0).optional(),
+  digest: contentHash.optional(),
+  publishedAt: isoTime.optional(),
+  license: spdxExpression.optional(),
+  summary: text(300).optional(),
+  description: z.string().trim().min(1).max(2000).optional(),
+  tags: z.array(z.string().trim().min(1).max(64)).max(50).optional(),
+  categories: z.array(z.string().trim().min(1).max(64)).max(50).optional(),
+  authors: z.array(authorRefSchema).max(20).optional(),
+  signers: z.array(registrySignerMetaSchema).max(20).optional(),
+  contentTypes: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+  yanked: z.boolean().optional(),
+  removed: z.boolean().optional(),
+});
+export type RegistryCatalogEntry = z.infer<typeof registryCatalogEntrySchema>;
+
+export const registryCatalogSchema = z.object({
+  format: z.literal(REGISTRY_CATALOG_FORMAT),
+  formatVersion: z.number().int().min(1),
+  registryName: text(120).optional(),
+  updatedAt: isoTime.optional(),
+  packages: z.array(registryCatalogEntrySchema).max(50_000),
+});
+export type RegistryCatalog = z.infer<typeof registryCatalogSchema>;
+
 export const registryPaths = {
   info: () => "registry.json",
+  catalog: () => "catalog.json",
   index: (packageName: string) => {
     const n = splitPackageName(packageName);
     if (!n) throw new RegistryError("invalid", `"${packageName}" isn't a package name (@scope/name).`);
@@ -77,6 +133,8 @@ export const registryPaths = {
 export interface RegistryTransport {
   getText(path: string): Promise<string | null>;
   getBytes(path: string): Promise<Uint8Array | null>;
+  /** Optional relative-path listing under `prefix` (used on local directory registries that predate `catalog.json`). */
+  listPaths?(prefix: string): Promise<readonly string[]>;
 }
 
 export type RegistryErrorCode = "not_found" | "invalid" | "unavailable" | "removed" | "mismatch";
@@ -128,6 +186,16 @@ export class RegistryClient {
     const info = await this.json(registryPaths.info(), registryInfoSchema, "registry.json");
     if (info.protocolVersion > REGISTRY_PROTOCOL_VERSION) console.warn("[bim-library/registry] newer protocol; reading the v1 fields", { registry: this.label, protocolVersion: info.protocolVersion });
     return info;
+  }
+
+  /** Reads the static searchable catalog (`catalog.json`, or `path`), returning null when absent. */
+  async catalog(path: string = registryPaths.catalog()): Promise<RegistryCatalog | null> {
+    try {
+      return await this.json(path, registryCatalogSchema, path);
+    } catch (err) {
+      if (err instanceof RegistryError && err.code === "not_found") return null;
+      throw err;
+    }
   }
 
   async index(packageName: string): Promise<RegistryIndex> {

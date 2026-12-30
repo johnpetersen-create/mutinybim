@@ -137,7 +137,57 @@ describe("design metrics in the kit (#2295)", () => {
 
   it("is in the reference and the declarations", () => {
     expect(searchReference("gross area by use").some((h) => h.name === "documents.designMetrics")).toBe(true);
+    expect(searchReference("embodied carbon").some((h) => h.name === "documents.designMetrics")).toBe(true);
+    expect(searchReference("energy stale").some((h) => h.name === "documents.designMetrics")).toBe(true);
     expect(kitDeclarations()).toContain("designMetrics(");
     expect(kitDeclarations()).toContain("DesignMetricsCostInput");
+    expect(kitDeclarations()).toContain("DesignMetricsCarbon");
+    expect(kitDeclarations()).toContain("DesignMetricsEnergy");
+  });
+
+  it("estimates session-only A1-A3 carbon and reports energy freshness without writing factors to the model", async () => {
+    let before: DesignMetricsRead | undefined;
+    let after: DesignMetricsRead | undefined;
+    let change: ReturnType<typeof documents.designMetricsChange> | undefined;
+    const carbonSource = {
+      id: "kit-carbon",
+      name: "Kit Carbon",
+      version: "1.0",
+      illustrative: true,
+      factors: () => [{ id: "f-conc", materialId: "architecture.concrete_slab", declaredUnit: "kg" as const, kgCo2ePerUnit: 0.14, source: "Illustrative", sourceVersion: "1.0" }],
+    };
+    const out = await run((ctx) => {
+      const res = building.floor(ctx, { level: "L1", points: rect(0, 0, 100, 50), thickness: units.in(10), occupancy: "residential", values: { "material.id": "architecture.concrete_slab" } });
+      ctx.edit({
+        type: "save_analysis_result",
+        subjectId: "L1",
+        analysis: "energy.annual",
+        source: "simulation",
+        engine: "EnergyPlus",
+        engineVersion: "26.1",
+        ranAt: "2026-12-20T12:00:00.000Z",
+        watchedIds: [res],
+        watchedKinds: ["slab"],
+        values: [{ key: "building", mode: "annual", quantity: "site_eui", value: 120, unit: "kWh/m2" }],
+      });
+      before = documents.designMetrics(ctx, { cost: RATES, carbon: carbonSource });
+      const placed = ctx.model.find(res) as { placement?: object } | undefined;
+      const mm = rect(0, 0, 100, 60).map((p) => ({ x: units.in_(p.x, "mm"), y: units.in_(p.y, "mm") }));
+      ctx.edit({ type: "set_element_placement", elementId: res, placement: { ...placed?.placement, kind: "area", levelId: "L1", outline: mm } as never });
+      after = documents.designMetrics(ctx, { cost: RATES, carbon: carbonSource });
+      change = documents.designMetricsChange(before, after);
+      ctx.report("done", true);
+    });
+    expect(before!.carbon).toMatchObject({ state: "estimated", coverage: "complete" });
+    expect(before!.energy).toMatchObject({ state: "recorded", freshness: "current", siteEui: { value: 120, unit: "kWh/m2" } });
+    expect(after!.energy).toMatchObject({ state: "recorded", freshness: "stale" });
+    if ("withheld" in change!.carbon) throw new Error("expected carbon delta");
+    expect(change!.carbon.kgCo2e).toBeGreaterThan(0);
+    // Carbon factors stay in the script and never enter the model edits.
+    expect(JSON.stringify(out)).not.toContain("kit-carbon");
+  });
+
+  it("refuses invalid carbon factor sources in plain words", async () => {
+    expect(await refused((ctx) => void documents.designMetrics(ctx, { carbon: { id: "", name: "Bad", version: "1", factors: () => [] } }))).toMatch(/non-empty id/);
   });
 });

@@ -12,7 +12,7 @@ import {
   tightTextWidth,
   type RectBox,
 } from "./crossing-breaks";
-import { riserBandOf, RISER_EQUIPMENT_TOLERANCE_MM } from "./riser-bands";
+import { riserBandOf, RISER_EQUIPMENT_TOLERANCE_MM, trimRiserLevelsBelow } from "./riser-bands";
 import { classifyPlumbingDevice, classifyPlumbingFixture, type PlumbingDeviceKind } from "./plumbing-topology";
 import type { PipeRef, PipingLayout, PipingLayoutOptions } from "./piping-layout";
 
@@ -1098,7 +1098,7 @@ function waterTrees(roots: readonly DiagramNode[]): WaterTree[] {
 }
 
 export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly RiserLevel[], opts: PipingLayoutOptions = {}): PipingLayout {
-  const effectiveLevels = filterRiserLevels(levels, roots);
+  const effectiveLevels = trimRiserLevelsBelow(filterRiserLevels(levels, roots), roots);
   const items: OneLineItem[] = [];
   const pipes: Record<string, PipeRef> = {};
   const ranges: Record<string, readonly [number, number]> = {};

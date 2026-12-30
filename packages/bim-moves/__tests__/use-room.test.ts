@@ -100,9 +100,26 @@ it.each([599, 600, 601])("600 mm use travel with %i mm measured room keeps conta
   const complete = checkUseMove(m, question, []);
   expect(complete.state).toBe(gap === 599 ? "blocked" : "clear");
   expect(complete.needsMm).toBe(600);
-  if (gap === 599) expect(complete.hasMm).toBeCloseTo(599, 6);
+  if (gap === 599) {
+    expect(complete.hasMm).toBeCloseTo(599, 6);
+    expect(complete.inTheWay).toMatchObject([{ obstacleId: "SCREEN", sure: true }]);
+  } else {
+    // 600 mm is flush (0 mm intrusion) and 601 mm has 1 mm separation: neither is blocked by an intrusion check.
+    expect(complete.hasMm).toBeNull();
+    expect(complete.inTheWay).toEqual([]);
+  }
+  expect(complete.notChecked).toEqual([]);
+
   const incomplete = checkUseMove(m, question, [{ id: "unloaded-link" }]);
   expect(incomplete.state).toBe(gap === 599 ? "blocked" : "not-proven");
+  expect(incomplete.needsMm).toBe(600);
+  if (gap === 599) {
+    expect(incomplete.hasMm).toBeCloseTo(599, 6);
+    expect(incomplete.inTheWay).toMatchObject([{ obstacleId: "SCREEN", sure: true }]);
+  } else {
+    expect(incomplete.hasMm).toBeNull();
+    expect(incomplete.inTheWay).toEqual([]);
+  }
   expect(incomplete.notChecked).toContainEqual(expect.objectContaining({ id: "unloaded-link" }));
 });
 

@@ -2965,7 +2965,7 @@ export default defineScript({
 
 ## routes.moveRiser
 
-Moves a whole riser in plan (`to` a point or `by` a distance) with one `move_elements`: its plumb pieces on every level, takeoffs and open stubs go together. A branch from its foot to a sloped trunk keeps its slope: the takeoff slides along the trunk and follows its fall, and the plumb piece at the foot takes up the change in height. The kernel refuses with the reason when a connected branch cannot follow.
+Moves a whole riser in plan (`to` a point or `by` a distance) with one `move_elements`: its plumb pieces on every level, takeoffs and open stubs go together. A branch from its foot to a sloped trunk keeps its slope: the takeoff slides along the trunk and follows its fall, and the plumb piece at the foot takes up the change in height. A sloped branch anchored to a fixed part (single-leg along the move, or multi-leg L-shaped) stretches its legs on their slope and slides its takeoff on the riser. Pass `also` to move a connected fixture or terminal with the riser in the same edit when a single-leg branch runs square to the move. The kernel refuses with the reason when a connected branch cannot follow.
 
 ```ts
 moveRiser(ctx: ScriptContext, spec: MoveRiserSpec): MovedRiser

@@ -11,6 +11,7 @@ import type {
 } from "../definition";
 import { compileScheduleFilter, filterValueProblem } from "../filter-list";
 import type { CellEditPlan, ScheduleCellEdit } from "./edit";
+import { compareScheduleRows, sameGroupThrough, scheduleSortKeys } from "./row-order";
 import type { ScheduleEngineContext, ScheduleSession } from "./session";
 import {
   ScheduleDefinitionError,
@@ -33,8 +34,6 @@ import {
  * paper layout, SVG/PDF rendering, virtualized grid display, and spreadsheet
  * export share one contract without a parallel table mechanism.
  */
-
-const COLLATOR = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 type StaticStorage = "quantity" | "boolean" | "text";
 
@@ -122,29 +121,6 @@ function toColumnValues(storage: StaticStorage, kind: Kind | undefined, cells: r
     return { type: "boolean", values };
   }
   return { type: "text", values: cells.map((c) => (c === null || c === undefined ? null : String(c))) };
-}
-
-function compareKeys(
-  a: readonly (number | string | null)[],
-  b: readonly (number | string | null)[],
-  desc: readonly boolean[],
-  groupDepth: number,
-): number {
-  for (let i = 0; i < a.length; i++) {
-    const x = a[i] ?? null;
-    const y = b[i] ?? null;
-    let cmp: number;
-    if (typeof x === "number" && typeof y === "number") cmp = x - y;
-    else cmp = COLLATOR.compare(x === null ? "" : String(x), y === null ? "" : String(y));
-    // Numeric, case-insensitive collation can tie distinct group names (e.g. A1 and A01).
-    if (cmp === 0 && i < groupDepth) {
-      const left = String(x ?? "");
-      const right = String(y ?? "");
-      if (left !== right) cmp = left < right ? -1 : 1;
-    }
-    if (cmp !== 0) return desc[i] ? -cmp : cmp;
-  }
-  return 0;
 }
 
 function planStaticSchedule(definition: ScheduleDefinitionV2): {
@@ -312,11 +288,7 @@ class StaticScheduleSession implements ScheduleSession {
     this.plans = plans;
 
     const groupPaths = definition.groups.map((g) => g.path);
-    // A group's rows must be contiguous to print one header and subtotal.
-    const sortSpecs = [
-      ...groupPaths.map((path) => definition.sort.find((s) => s.path === path) ?? { path, direction: "asc" as const }),
-      ...definition.sort.filter((s) => !groupPaths.includes(s.path)),
-    ];
+    const sortSpecs = scheduleSortKeys(groupPaths, definition.sort);
     const desc = sortSpecs.map((s) => s.direction === "desc");
 
     const rows: StaticInternalRow[] = [];
@@ -352,7 +324,7 @@ class StaticScheduleSession implements ScheduleSession {
       rows.push({ key: `static:${idx}`, index: idx, cells, sortKeys, groupKeys });
     }
 
-    rows.sort((a, b) => compareKeys(a.sortKeys, b.sortKeys, desc, groupPaths.length) || a.index - b.index);
+    rows.sort((a, b) => compareScheduleRows(a, b, desc) || a.index - b.index);
 
     let out: StaticOutRow[];
     if (definition.itemize) {
@@ -417,7 +389,7 @@ class StaticScheduleSession implements ScheduleSession {
         const same =
           at !== undefined &&
           prev !== undefined &&
-          at.groupKeys.slice(0, depth + 1).every((value, i) => value === prev.groupKeys[i]);
+          sameGroupThrough(at.groupKeys, prev.groupKeys, depth);
         if (same) continue;
         const first = out[start];
         if (first) {

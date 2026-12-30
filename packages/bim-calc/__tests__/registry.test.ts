@@ -224,6 +224,8 @@ describe("the catalogue", () => {
       "struct.prestressed_member",
       "struct.rafter_ties",
       "struct.rc_column",
+      // Modeled shear wall check fed from modeled walls (#2318).
+      "struct.shear_wall_from_model",
       "struct.shear_wall_unit_shear",
       "struct.simple_beam",
       "struct.spread_footing",

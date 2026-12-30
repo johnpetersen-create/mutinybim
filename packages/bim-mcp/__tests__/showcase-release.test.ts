@@ -6,7 +6,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { RUNNER_CONTRACT, type ScriptRunResult, type ShowcaseRequest } from "@permitzip/bim-script";
 import { LOCAL_SCHEMAS, createBimToolServer, type BimToolHost } from "../src";
-import { createApplyLedger, markShowcase } from "../src/scripts/apply-ledger";
+import { applyApprovalHooks, createApplyLedger, markShowcase, setApplyPhase } from "../src/scripts/apply-ledger";
 import { createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "../src/local";
 
 const id = "bbbbbbbb-1111-4567-8888-cccccccccccc";
@@ -141,7 +141,7 @@ it("returns to the release authority after a pending apply, without retaining a 
   const approved = Promise.withResolvers<void>();
   const ledger = createApplyLedger({ answerMs: 5, ended: () => settled.resolve() });
   const work = jest.fn(async () => {
-    const apply_id = markShowcase();
+    const apply_id = markShowcase("publish");
     await approved.promise;
     return { content: [{ type: "text" as const, text: JSON.stringify({ apply_id, status: "saved", kind: "showcase", link: id }) }] };
   });
@@ -154,4 +154,37 @@ it("returns to the release authority after a pending apply, without retaining a 
   const retry = await ledger.answer({ ...call, work: async () => withdrawn });
   expect(retry).toEqual(withdrawn);
   expect(work).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ["save", "private snapshot", true],
+  ["publish", "public", true],
+  ["publish", "public", false],
+  ["cover", "private snapshot", false],
+  ["withdraw", "retire", true],
+] as const)("identifies the %s approval without disclosing release data (%s, URL %s)", async (action, hint, withUrl) => {
+  const gate = Promise.withResolvers<void>();
+  const ledger = createApplyLedger({ answerMs: 5 });
+  const work = async () => {
+    markShowcase(action);
+    setApplyPhase("approval");
+    applyApprovalHooks()?.waiting({ message: "Approve release private-details", ...(withUrl ? { url: "https://example.org/approve" } : {}) });
+    await gate.promise;
+    return { content: [{ type: "text" as const, text: "{}" }] };
+  };
+  try {
+    const reply = await ledger.answer({ key: "release", callerId: "owner", modelId: "demo", extra: {}, work, stillAllowed: async () => true });
+    const body = z.object({ kind: z.string(), action: z.string(), message: z.string(), next: z.string(), approval_url: z.string().optional() })
+      .parse(JSON.parse(z.object({ text: z.string() }).parse(reply.content[0]).text));
+    expect(body).toMatchObject({ kind: "showcase", action });
+    expect(body.approval_url).toBe(withUrl ? "https://example.org/approve" : undefined);
+    expect(body.message).toContain("owner");
+    expect(body.message).not.toContain("Nothing is saved");
+    expect(JSON.stringify(reply)).not.toContain("private-details");
+    expect(body.next).toContain(hint);
+    expect(body.next).toContain("status");
+    expect(body.next.includes("retire")).toBe(action === "withdraw");
+  } finally {
+    gate.resolve();
+  }
 });

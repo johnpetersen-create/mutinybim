@@ -1,9 +1,10 @@
-import { isForbiddenSignatureAlgorithm, payloadDigest, sameAuthor, type AuthorRef, type ContentDigestAlgorithm, type IdentityProviderRegistry } from "@permitzip/bim-kernel";
+import { isForbiddenSignatureAlgorithm, payloadDigest, sameAuthor, type AuthorRef, type ContentDigestAlgorithm, type IdentityProviderRegistry, type SignatureEnvelope } from "@permitzip/bim-kernel";
 import { PACK_CONTRACT_VERSION, satisfies } from "@permitzip/bim-kernel/packs";
 import { libraryItemIssues } from "../items/checks";
 import { parseItem, type LibraryItem, type LibraryItemType } from "../schema";
 import { fileHashAlgorithm, fileHashes, fileText, type PackageFiles, type PackageHasher } from "./files";
 import { PACKAGE_CONTENT_TYPES, PACKAGE_LICENSE_PATH, PACKAGE_MANIFEST_PATH, packageManifestSchema, type PackageContent, type PackageManifest } from "./manifest";
+import { resolvePublisherIdentity, type PublisherIdentityRegistry, type PublisherVerificationResult } from "./publisher-identity";
 import { forbiddenAlgorithmWords, packageSigningPayload, readManifestJson, readSignatures } from "./signing";
 
 /**
@@ -45,6 +46,10 @@ export interface PackageChecks {
 export interface VerifyPackageOptions {
   /** The host's providers, key logs loaded. Unknown providers read "can't check", never valid. */
   readonly identity: IdentityProviderRegistry;
+  /** Optional host publisher identity registry used to resolve verified publisher identity and enforce revocation/mismatch. */
+  readonly publisherRegistry?: PublisherIdentityRegistry;
+  /** ISO 8601 timestamp used when evaluating publisher key validity windows. Defaults to now. */
+  readonly now?: string;
   /** The add-on contract version here. Absent: this kernel's. */
   readonly kernelContract?: string;
   /** Add-ons installed here, by id → version. Absent: `requires.packs` is skipped (noted). */
@@ -80,6 +85,8 @@ export interface PackageVerification {
   readonly digest: `sha256:${string}` | null;
   /** People whose signatures checked. */
   readonly signers: readonly AuthorRef[];
+  /** Verified publisher identity status against the host's identity registry (unverified when none was given). */
+  readonly publisher: PublisherVerificationResult;
   /** Parsed part-type and script items, in manifest order. */
   readonly items: readonly LibraryItem[];
   /** Content entries of other types (an add-on; a newer type), for the installer that knows them. */
@@ -103,7 +110,8 @@ function refusedEarly(reason: string): PackageVerification {
   const manifest = failed([reason]);
   const notChecked = skipped("Not checked: the manifest couldn't be read.");
   const checks: PackageChecks = { manifest, hashes: notChecked, signature: notChecked, licence: notChecked, conformance: notChecked, requires: notChecked };
-  return { ok: false, manifest: null, digest: null, signers: [], items: [], otherContents: [], checks, problems: [reason], work: NO_WORK };
+  const publisher: PublisherVerificationResult = { status: "unverified", reason: "Not checked: the manifest couldn't be read." };
+  return { ok: false, manifest: null, digest: null, signers: [], publisher, items: [], otherContents: [], checks, problems: [reason], work: NO_WORK };
 }
 
 /** Checks a package as read into memory. Resolves with every check's answer; never throws for a bad package. */
@@ -122,7 +130,21 @@ export async function verifyPackage(files: PackageFiles, options: VerifyPackageO
   const digest = payloadDigest(payload) as `sha256:${string}`;
 
   const { check: hashes, work: hashWork } = await checkHashes(manifest, files, options.subtle);
-  const { check: signature, signers } = await checkSignatures(manifest, files, payload, options.identity, options.acceptForbiddenSignatureAlgorithms === true);
+  const { check: sigCheck, signers, verifiedEnvelopes, readableEnvelopes } = await checkSignatures(
+    manifest,
+    files,
+    payload,
+    options.identity,
+    options.acceptForbiddenSignatureAlgorithms === true,
+  );
+  const { check: signature, publisher } = evaluatePublisherIdentity(
+    manifest,
+    sigCheck,
+    verifiedEnvelopes,
+    readableEnvelopes,
+    options.publisherRegistry,
+    options.now,
+  );
   const licence = checkLicence(manifest, files, options.licenceAllowlist);
   const { check: conformance, items, other, parsed: itemsParsed, checked: itemsChecked } = checkContents(manifest, files, hashes.status === "pass");
   const requires = checkRequires(manifest, options);
@@ -133,6 +155,7 @@ export async function verifyPackage(files: PackageFiles, options: VerifyPackageO
     manifest,
     digest,
     signers,
+    publisher,
     items,
     otherContents: other,
     checks,
@@ -165,18 +188,39 @@ async function checkHashes(manifest: PackageManifest, files: PackageFiles, subtl
   return { check: failed(problems), work: { filesHashed: present.length, bytesHashed: present.reduce((n, p) => n + p.bytes.length, 0), hasher } };
 }
 
-async function checkSignatures(manifest: PackageManifest, files: PackageFiles, payload: Uint8Array, identity: IdentityProviderRegistry, acceptForbidden: boolean): Promise<{ check: PackageCheck; signers: AuthorRef[] }> {
+async function checkSignatures(
+  manifest: PackageManifest,
+  files: PackageFiles,
+  payload: Uint8Array,
+  identity: IdentityProviderRegistry,
+  acceptForbidden: boolean,
+): Promise<{
+  check: PackageCheck;
+  signers: AuthorRef[];
+  verifiedEnvelopes: { signer: AuthorRef; envelope: SignatureEnvelope }[];
+  readableEnvelopes: SignatureEnvelope[];
+}> {
   const read = readSignatures(files);
-  if (read.length === 0) return { check: failed(["Nobody signed this package. A person among its authors signs it to publish it."]), signers: [] };
+  if (read.length === 0) {
+    return {
+      check: failed(["Nobody signed this package. A person among its authors signs it to publish it."]),
+      signers: [],
+      verifiedEnvelopes: [],
+      readableEnvelopes: [],
+    };
+  }
   const problems: string[] = [];
   const notes: string[] = [];
   const signers: AuthorRef[] = [];
+  const verifiedEnvelopes: { signer: AuthorRef; envelope: SignatureEnvelope }[] = [];
+  const readableEnvelopes: SignatureEnvelope[] = [];
   let byAuthor = false;
   for (const sig of read) {
     if (!sig.ok) {
       problems.push(`${sig.path} isn't a signature this app can read: ${sig.reason}`);
       continue;
     }
+    readableEnvelopes.push(sig.envelope);
     if (isForbiddenSignatureAlgorithm(sig.envelope.alg)) {
       if (!acceptForbidden) {
         problems.push(`${sig.path}: ${forbiddenAlgorithmWords(sig.envelope.alg)}`);
@@ -190,12 +234,106 @@ async function checkSignatures(manifest: PackageManifest, files: PackageFiles, p
       continue;
     }
     signers.push(outcome.signer);
+    verifiedEnvelopes.push({ signer: outcome.signer, envelope: sig.envelope });
     if (outcome.note) notes.push(`${sig.path}: ${outcome.note}`);
     if (manifest.authors.some((a) => sameAuthor(a, outcome.signer))) byAuthor = true;
     else notes.push(`Also signed by ${outcome.signer.displayName ?? outcome.signer.subject} (${outcome.signer.provider}), who isn't one of its authors (a catalogue's counter-signature).`);
   }
   if (!byAuthor && problems.length === 0) problems.push("No author of this package signed it; only other people did.");
-  return { check: failed(problems, notes), signers };
+  return { check: failed(problems, notes), signers, verifiedEnvelopes, readableEnvelopes };
+}
+
+function evaluatePublisherIdentity(
+  manifest: PackageManifest,
+  sigCheck: PackageCheck,
+  verifiedEnvelopes: readonly { signer: AuthorRef; envelope: SignatureEnvelope }[],
+  readableEnvelopes: readonly SignatureEnvelope[],
+  publisherRegistry: PublisherIdentityRegistry | undefined,
+  now: string | undefined,
+): { check: PackageCheck; publisher: PublisherVerificationResult } {
+  if (!publisherRegistry) {
+    return {
+      check: sigCheck,
+      publisher: { status: "unverified", reason: "No host identity registry was provided." },
+    };
+  }
+  const opts = now !== undefined ? { now } : {};
+  const resolveEnv = (env: SignatureEnvelope): PublisherVerificationResult =>
+    resolvePublisherIdentity(
+      publisherRegistry,
+      {
+        provider: env.provider,
+        subject: env.signer.subject,
+        keyId: env.keyId,
+        alg: env.alg,
+        packageName: manifest.name,
+      },
+      opts,
+    );
+
+  // When the cryptographic signature check failed, fail closed: NEVER report "verified".
+  if (sigCheck.status !== "pass") {
+    if (readableEnvelopes.length === 0) {
+      return {
+        check: sigCheck,
+        publisher: { status: "unverified", issuer: publisherRegistry.issuer, reason: "No readable signature to verify against the host identity registry." },
+      };
+    }
+    const evaluated = readableEnvelopes.map(resolveEnv);
+    const revoked = evaluated.find((r) => r.status === "revoked");
+    if (revoked) return { check: sigCheck, publisher: revoked };
+    const mismatch = evaluated.find((r) => r.status === "mismatch");
+    if (mismatch) return { check: sigCheck, publisher: mismatch };
+    const pinnedButCryptoFailed = evaluated.find((r) => r.status === "verified");
+    if (pinnedButCryptoFailed) {
+      return {
+        check: sigCheck,
+        publisher: {
+          ...pinnedButCryptoFailed,
+          status: "mismatch",
+          reason: `Signature failed cryptographic verification against the pinned key for ${pinnedButCryptoFailed.publisherName ?? pinnedButCryptoFailed.subject ?? "publisher"}.`,
+        },
+      };
+    }
+    return {
+      check: sigCheck,
+      publisher: evaluated[0] ?? {
+        status: "unverified",
+        issuer: publisherRegistry.issuer,
+        reason: "No readable signature to verify against the host identity registry.",
+      },
+    };
+  }
+
+  // Cryptographic signature check passed: evaluate author signers against the host identity registry.
+  const authorEnvs = verifiedEnvelopes.filter(({ signer }) => manifest.authors.some((a) => sameAuthor(a, signer)));
+  const targets = authorEnvs.length > 0 ? authorEnvs : verifiedEnvelopes;
+  const evaluated = targets.map(({ envelope }) => resolveEnv(envelope));
+  const problems = [...sigCheck.problems];
+  const notes = [...sigCheck.notes];
+
+  const revoked = evaluated.find((r) => r.status === "revoked");
+  if (revoked) {
+    if (!problems.includes(revoked.reason)) problems.push(revoked.reason);
+    return { check: failed(problems, notes), publisher: revoked };
+  }
+  const mismatch = evaluated.find((r) => r.status === "mismatch");
+  if (mismatch) {
+    if (!problems.includes(mismatch.reason)) problems.push(mismatch.reason);
+    return { check: failed(problems, notes), publisher: mismatch };
+  }
+  const outsideWindow = evaluated.find((r) => r.outsideValidityWindow);
+  if (outsideWindow) {
+    if (!problems.includes(outsideWindow.reason)) problems.push(outsideWindow.reason);
+    return { check: failed(problems, notes), publisher: outsideWindow };
+  }
+  const verified = evaluated.find((r) => r.status === "verified");
+  if (verified) {
+    notes.push(verified.reason);
+    return { check: failed(problems, notes), publisher: verified };
+  }
+  const first = evaluated[0] ?? { status: "unverified" as const, issuer: publisherRegistry.issuer, reason: "Signer is not registered in the host identity registry." };
+  return { check: failed(problems, notes), publisher: first };
 }
 
 function checkLicence(manifest: PackageManifest, files: PackageFiles, allowlist: readonly string[] | undefined): PackageCheck {
