@@ -59,9 +59,9 @@ function importOf(source: ImportSource, record: boolean): ModelState {
 
 /** A model holding the file's import as it was made when the system was read as `kind`, or its pipes stayed linked (null), with the import's record or without. */
 function olderImport(text: string, kind: string | null, record: boolean): ModelState {
-  const now = readFile(text), group = now.groups.find((g) => g.memberIds?.length === 2);
+  const now = readFile(text), group = now.groups.find((g) => (g.memberIds?.length ?? 0) > 1);
   const members = group?.memberIds;
-  if (!group || !members) throw new Error("the file has a system of two pipes");
+  if (!group || !members) throw new Error("the file has a system of more than one piece");
   const source: ImportSource = kind === null
     ? { ...now, products: now.products.filter((p) => !members.includes(p.sourceId)), groups: now.groups.filter((g) => g !== group) }
     : { ...now, groups: now.groups.map((g) => (g === group ? { ...g, stated: { classId: null, ...g.stated, systemKind: kind } } : g)) };
@@ -180,6 +180,53 @@ describe("a model that holds an import made before", () => {
     const text = fileWith(RETURN, false), older = olderImport(text, "domestic_hot_water", false).elements;
     const now = all(() => landImport(hostModel(), planIfcImport(readFile(text), { model: hostModel(), referenceId: "ref", sourceKey: "v1" }).records).model).elements;
     expect(Object.keys(now).filter((id) => JSON.stringify(now[id]) !== JSON.stringify(older[id])).map((id) => now[id]?.kind)).toEqual(["mep_system"]);
+  });
+
+  /** Two level pipes with an elbow between them and a valve at the end, all joined, in one system: an object of the file, or only Revit's words. */
+  function withFittings(name: string, words = false): string {
+    const t = start();
+    const a = segment(t, "IFCPIPESEGMENT", "A", [0, 0, 3000], [3000, 0, 3000], { r: 24.13 }), b = segment(t, "IFCPIPESEGMENT", "B", [3000, 0, 3000], [3000, 3000, 3000], { r: 24.13 });
+    const elbow = t.product("Level 1", "IFCPIPEFITTING", "Elbow", [0, 0, 0], t.body([t.extrude(t.rect(20, 20), 20, t.axis3([3000, 0, 2990]))]), ".BEND.");
+    const valve = t.product("Level 1", "IFCVALVE", "Valve", [0, 0, 0], t.body([t.extrude(t.rect(100, 60), 60, t.axis3([-50, 0, 2970]))]), "$");
+    const outlet = port(t, valve, "Out", [0, 0, 3000], [1, 0, 0]);
+    t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${outlet}),#${t.add("IFCPROPERTYSET", `${t.guid()},$,'Pset_DistributionPortTypePipe',$,(#${t.add("IFCPROPERTYSINGLEVALUE", "'NominalDiameter',$,IFCPOSITIVELENGTHMEASURE(38.1),$")})`)}`);
+    join(t, a.ports[0]!, outlet);
+    join(t, a.ports[1]!, port(t, elbow, "In", [3000, 0, 3000], [-1, 0, 0]));
+    join(t, b.ports[0]!, port(t, elbow, "Out", [3000, 0, 3000], [0, 1, 0]));
+    const pieces = [a.id, b.id, elbow, valve];
+    if (words) t.pset("Mechanical", pieces, { "System Name": "S 1", "System Classification": name });
+    else t.add("IFCRELASSIGNSTOGROUP", `${t.guid()},$,$,$,(${pieces.map((id) => `#${id}`).join(",")}),$,#${t.add("IFCDISTRIBUTIONSYSTEM", `${t.guid()},$,'${name}',$,$,$,.NOTDEFINED.`)}`);
+    material(t, "PVC", [a.id, b.id]);
+    return t.text();
+  }
+
+  it("holds for a system with an elbow and a valve in it: they differ only in what the valve's type says its opening carries", () => {
+    const text = withFittings(RETURN.name), older = olderImport(text, "domestic_hot_water", true), now = importOf(readFile(text), true);
+    for (const { elements } of [older, now]) {
+      expect(elementsOfKind(elements, "run_fitting").flatMap((f) => f.ports.map((p) => Boolean(p.link)))).toEqual([true, true]);
+      expect(elementsOfKind(elements, "part").map((p) => Object.keys(p.links ?? {}).length)).toEqual([1]);
+    }
+    const differ = Object.keys(now.elements).filter((id) => now.elements[id]?.kind !== ("ifc_import" as string) && JSON.stringify(now.elements[id]) !== JSON.stringify(older.elements[id]));
+    expect(differ.map((id) => now.elements[id]?.kind).sort()).toEqual(["mep_system", "part_type"]);
+    for (const keepOriginal of [false, true]) expect(writtenBack(older, text, keepOriginal)).toEqual({ same: true, said: expect.stringContaining("reads them otherwise") });
+    const without = olderImport(text, "domestic_hot_water", false);
+    expect(writtenBack(without, text, false).same).toBe(false);
+    expect(writtenBack(without, text, true)).toEqual({ same: true, said: expect.stringMatching(/any edit to them isn't in the file: .*mep system/) });
+  });
+
+  it.each([["storm", "Site storm"], ["condensate", "Steam Condensate Return"]])("stops when level pipes that were refused as %s come in only now, in \"%s\", and join the elbow that was there", (before, name) => {
+    for (const words of [false, true]) {
+      const text = withFittings(name, words);
+      expect(pipesOf(importInto(hostModel(), text).model)).toBe(2);
+      const same = [true, false].map((record) => {
+        const older = olderImport(text, before, record);
+        expect(pipesOf(older)).toBe(0);
+        expect(elementsOfKind(older.elements, "run_fitting").flatMap((f) => f.ports.map((p) => Boolean(p.link)))).toEqual([false, false]);
+        return [false, true].map((keepOriginal) => writtenBack(older, text, keepOriginal).same);
+      });
+      // With the file's own system objects its record and keepOriginal get it through. With only Revit's words nothing does.
+      expect(same).toEqual([[false, !words], [false, false]]);
+    }
   });
 
   it.each([true, false])("writes a moved valve while an edited system stays the file's and is named (import record: %s)", (record) => {
