@@ -67,6 +67,11 @@ test("a hidden light draws no face, on or off, and still lights the room", () =>
   expect(category).not.toBeNull();
   show({ hiddenCategories: [category] });
   expect([faces(), spots()]).toEqual([[], lit]);
+  // Left out by whose work it is, and shown again by naming that.
+  show({ showOnlyDisciplines: ["plumbing"] });
+  expect([faces(), spots()]).toEqual([[], lit]);
+  show({ showOnlyDisciplines: ["electrical"] });
+  expect([faces(), spots()]).toEqual([BOTH, lit]);
   viewer.setAuthoredLevels(new Set(["nowhere"]));
   show(null);
   expect([faces(), spots()]).toEqual([[], lit]);
