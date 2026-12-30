@@ -369,3 +369,27 @@ describe("joining a duct to one at another slope", () => {
     });
   });
 });
+
+describe("two upright ducts whose open ends face each other", () => {
+  /** How far each run is from level and from upright, whichever is less, mm. */
+  const lean = (m: Model) => Math.max(...Object.values(m.head.elements).flatMap((el) => el.kind === "run_segment"
+    ? [Math.min(Math.abs(el.end.z - el.start.z), Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y))]
+    : []));
+  describe.each([["rectangular", RECT], ["round", ROUND]] as const)("%s", (_, size) => {
+    it.each([0, 0.005, 0.02, 0.3, 0.9, 1.1, 3, 40, 1500])("are joined with no leaning duct, or refused, %d mm out of line", (aside) => {
+      for (const step of [
+        { type: "auto_connect_runs", idPrefix: "j", a: { elementId: "low-s1", port: "end" }, b: { elementId: "high-s1", port: "start" } },
+        { type: "connect_into", idPrefix: "j", from: [{ elementId: "low-s1", port: "end" }], into: "high-s1" },
+      ] satisfies Command[]) {
+        const m = new Model();
+        m.duct("low", size, [[0, 0, 500], [0, 0, 1500]]);
+        m.duct("high", size, [[aside, 0, 4500], [aside, 0, 5500]]);
+        const before = [m.run("low-s1"), m.run("high-s1")].map(({ start, end }) => ({ start, end }));
+        const said = m.try(step);
+        expect(lean(m)).toBeLessThan(0.01);
+        if (said !== null) expect([m.run("low-s1"), m.run("high-s1")]).toMatchObject(before);
+        if (aside === 0 || aside === 1500) expect(said).toBeNull();
+      }
+    });
+  });
+});
