@@ -2028,7 +2028,7 @@ describe("createShowcaseDemoModel", () => {
       "G-964",
       "G-965",
       "G-967",
-      "G-968",
+      "G-972",
       "G-970",
       "G-971",
       "G-975",
@@ -2868,7 +2868,7 @@ describe("createShowcaseDemoModel", () => {
         expect(text).toContain("WHOSE WORK");
         expect(text).toContain("EVERY DISCIPLINE");
         expect(sheetProof(model, sh.id).findings).toEqual([]);
-      } else if (sh.number === "G-968") {
+      } else if (sh.number === "G-972") {
         // The same plan three times, one discipline's work in the second and third; the plumbing alone in 3D.
         const drawn = (view: string) => buildViewScene(model, view).scene.primitives.length;
         expect(drawn(SHOW_ONLY_VIEWS.plumbing)).toBeGreaterThan(200);
@@ -4772,8 +4772,8 @@ describe("createShowcaseDemoModel", () => {
       .map((v) => v.id);
     // S-617's coordination plan and the views of S-627, S-649 and S-650 have none on purpose: a view for one discipline leaves out every other trade's runs.
     // G-934's plan has none either: it is the plan an IFC import makes, which shows every trade.
-    // Nor have G-968's: what they show only is what they are there to show.
-    expect(missingDisciplineViews).toEqual(["view-s617-plan-l2", "view-s627-plan", "view-s627-sec-1", "view-s627-sec-2", "view-s627-sec-3", "view-s649-plan", "view-s649-drawn", "view-s649-moved", "view-s650-joists", "view-s650-wall", "view-g968-everything", "view-g968-plumbing", "view-g968-mechanical", "view-g968-unclear", "view-g968-unclear-hidden", "view-g934-ifc-import-checks-plan"]);
+    // Nor have G-972's: what they show only is what they are there to show.
+    expect(missingDisciplineViews).toEqual(["view-s617-plan-l2", "view-s627-plan", "view-s627-sec-1", "view-s627-sec-2", "view-s627-sec-3", "view-s649-plan", "view-s649-drawn", "view-s649-moved", "view-s650-joists", "view-s650-wall", "view-g972-everything", "view-g972-plumbing", "view-g972-mechanical", "view-g972-unclear", "view-g972-unclear-hidden", "view-g934-ifc-import-checks-plan"]);
 
     // Verify new-feature showcase coverage:
     // 1. Live feeder kVA demand load tags enabled on both One-Line diagrams (#168)

@@ -10,7 +10,7 @@
  * object no discipline is known for, so nothing goes missing unnoticed;
  * `showUnidentified: false` leaves those out too.
  * `[]` shows everything again; a view template can hold the setting for many
- * views. Showcase sheet G-968 shows it on the campus.
+ * views. Showcase sheet G-972 shows it on the campus.
  */
 import { building, defineScript, documents, routes, units } from "@permitzip/bim-script";
 

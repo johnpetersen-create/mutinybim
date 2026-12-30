@@ -11048,7 +11048,7 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseLocalLinkedObjectsSheet());
   // Sheet G-964: whose work each object of a linked file is, by its class, type, subtype and system, as a script reads it.
   m = runCmds(m, showcaseLinkedTradesSheet());
-  // Sheet G-968: one part of Level 1 showing everything, only its plumbing and only its mechanical work, and the plumbing in 3D.
+  // Sheet G-972: one part of Level 1 showing everything, only its plumbing and only its mechanical work, and the plumbing in 3D.
   m = runCmds(m, showcaseShowOnlySheet());
   // Sheet G-923: a linked element with no properties; the panel's advice names the program the file says wrote it.
   m = runCmds(m, showcaseLinkedPropertiesAdviceSheet());

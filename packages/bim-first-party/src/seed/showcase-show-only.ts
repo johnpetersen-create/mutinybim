@@ -2,11 +2,11 @@
 import type { Command } from "@permitzip/bim-kernel";
 
 const FT = 304.8;
-const SHEET = "sheet-g968-show-only";
-export const SHOW_ONLY_VIEWS = { everything: "view-g968-everything", plumbing: "view-g968-plumbing", mechanical: "view-g968-mechanical", model: "view-g968-plumbing-3d", unclear: "view-g968-unclear", unclearHidden: "view-g968-unclear-hidden" } as const;
+const SHEET = "sheet-g972-show-only";
+export const SHOW_ONLY_VIEWS = { everything: "view-g972-everything", plumbing: "view-g972-plumbing", mechanical: "view-g972-mechanical", model: "view-g972-plumbing-3d", unclear: "view-g972-unclear", unclearHidden: "view-g972-unclear-hidden" } as const;
 
 /**
- * G-968: one part of Level 1 in three plans that differ only in what they show, and a 3D view of its plumbing. The
+ * G-972: one part of Level 1 in three plans that differ only in what they show, and a 3D view of its plumbing. The
  * architect's drawing placed under Level 1 is hidden by hand: it is no object, so Show only leaves it in. The objects
  * are the campus's own; a linked file's follow the same setting (`show-only-one-trade`). Two small plans of the imported
  * planters, boulder and roof plate (G-921) show what becomes of objects no discipline is known for.
@@ -23,7 +23,7 @@ export function showcaseShowOnlySheet(): Command[] {
   ];
   const line = (text: string, bold = false) => ({ runs: [{ text, ...(bold ? { bold } : {}) }] });
   return [
-    { type: "create_sheet", sheetId: SHEET, number: "G-968", name: "SHOW ONLY ONE DISCIPLINE", discipline: "general", group: "General", sortOrder: 968 },
+    { type: "create_sheet", sheetId: SHEET, number: "G-972", name: "SHOW ONLY ONE DISCIPLINE", discipline: "general", group: "General", sortOrder: 972 },
     ...plans.flatMap(({ viewId, name, only, center }): Command[] => [
       {
         type: "create_view", viewId, name, viewType: "floor_plan", crop: { min: { x: -500, y: -500 }, max: { x: 13_500, y: 8_500 } },
@@ -43,9 +43,9 @@ export function showcaseShowOnlySheet(): Command[] {
       cropBox: { center: { x: 8_000, y: 4_000, z: 5 * FT }, halfSize: { x: 8_500, y: 4_500, z: 8 * FT }, rotationDeg: 0 },
     },
     { type: "set_view_properties", viewId: SHOW_ONLY_VIEWS.model, props: { scale: 96, showOnlyDisciplines: ["plumbing"] } },
-    { type: "place_viewport", viewportId: "vp-g968-plumbing-3d", sheetId: SHEET, viewId: SHOW_ONLY_VIEWS.model, center: { x: 465, y: 385 } },
+    { type: "place_viewport", viewportId: "vp-g972-plumbing-3d", sheetId: SHEET, viewId: SHOW_ONLY_VIEWS.model, center: { x: 465, y: 385 } },
     {
-      type: "create_text_note", itemId: "note-g968-show-only", ownerId: SHEET, at: { x: 645, y: 60 }, width: 145, textSize: 3,
+      type: "create_text_note", itemId: "note-g972-show-only", ownerId: SHEET, at: { x: 645, y: 60 }, width: 145, textSize: 3,
       paragraphs: [
         line("SHOW ONLY ONE DISCIPLINE", true),
         line("The three plans have the same crop, scale and level. Only Show only differs: Everything, Plumbing, Mechanical. The 3D view shows only Plumbing too."),
