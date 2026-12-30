@@ -470,6 +470,71 @@ describe("a model that holds an import made before", () => {
   });
 });
 
+describe("an older import of a hot pipe with fittings on its side", () => {
+  /** Of another system type, so it stays in the system its own words make. */
+  const STAYS_COLD: Words = ["DHW 1", "Domestic Cold Water", "Another type"];
+
+  /** A hot pipe with a tap every 1.5 m, one for each of `taps`, and a hot pipe on each, which starts on the centre line of the first. */
+  function tapped(...taps: readonly Words[]): string {
+    const t = start();
+    const main = pipe(t, "Main", [0, 0, 3000], [6000, 0, 3000], HOT);
+    taps.forEach((words, i) => {
+      const x = (i + 1) * 1500, id = t.product("Level 1", "IFCPIPEFITTING", `Tap ${i + 1}`, [0, 0, 0], t.body([t.extrude(t.rect(40, 100), 40, t.axis3([x, 50, 2980]))]), ".JUNCTION.");
+      const side = port(t, main.id, `Side ${i + 1}`, [x, 0, 3000], [0, 1, 0]), on = port(t, id, "Trunk", [x, 0, 3000], [0, -1, 0]), out = port(t, id, "Branch", [x, 0, 3000], [0, 1, 0]);
+      say(t, { id, ports: [on, out] }, words);
+      const branch = pipe(t, `Branch ${i + 1}`, [x, 0, 3000], [x, 3000, 3000], HOT);
+      join(t, side, on);
+      join(t, out, branch.ports[0]!);
+    });
+    return t.text();
+  }
+
+  /** The model with an import that had the taps named in `had` on the pipe, whatever the file says of them now. */
+  function olderWith(file: string, had: readonly string[]): ModelState {
+    const now = before(readIfcFile(file, sha384(file), { sourceId: "ver-v1", label: "Sample shell", disciplines: ["architecture"] }));
+    const hot = now.products.find((p) => p.name === "Main")!.groupIds, ids = now.products.filter((p) => had.includes(p.name ?? "")).map((p) => p.sourceId);
+    const source: ImportSource = { ...now, products: now.products.map((p) => (ids.includes(p.sourceId) ? { ...p, groupIds: hot } : p)), groups: now.groups.map((g) => (hot.includes(g.sourceId) ? { ...g, memberIds: [...(g.memberIds ?? []), ...ids] } : g)) };
+    return all(() => {
+      const host = hostModel(), { records } = planIfcImport(source, { model: host, referenceId: "ref", sourceKey: "v1" });
+      const landed = landImport(host, records).model;
+      const stored = landImportChunk(landed, [ifcImportRecord({ main: host, landed, source, referenceId: "ref", sourceKey: "v1", planned: records })!]);
+      if (!stored.ok) throw new Error(stored.error.message);
+      return stored.model;
+    });
+  }
+  const mainOf = (model: ModelState) => elementsOfKind(model.elements, "run_segment").reduce((a, b) => (b.branches.length > a.branches.length || Math.abs(b.end.x - b.start.x) > Math.abs(a.end.x - a.start.x) ? b : a));
+  const back = (model: ModelState, file: string, keepOriginal = false) => textOfBytes(exportIfcOntoBase({ model, base: bytesOfText(file), ...(keepOriginal ? { keepOriginal } : {}) }).bytes);
+
+  it.each<[string, readonly Words[], readonly string[], number]>([
+    ["its only tap is", [MISCLASSED], [], 1],
+    ["one more tap is, beside one it had", [HOT, MISCLASSED], ["Tap 1"], 2],
+    ["one more tap is, before one it had", [MISCLASSED, HOT], ["Tap 2"], 2],
+  ])("writes back byte for byte when %s read now", (_, taps, had, now) => {
+    const file = tapped(...taps), older = olderWith(file, had);
+    expect(mainOf(older).branches).toHaveLength(had.length);
+    expect(mainOf(importInto(hostModel(), file).model).branches).toHaveLength(now);
+    expect(back(older, file)).toBe(file);
+  });
+
+  it.each<[string, readonly Words[], readonly string[], number]>([
+    ["a tap it had isn't read any more", [STAYS_COLD], ["Tap 1"], 0],
+    ["one of two isn't", [HOT, STAYS_COLD], ["Tap 1", "Tap 2"], 1],
+    ["it has another tap than the file gives now", [STAYS_COLD, MISCLASSED], ["Tap 1"], 1],
+  ])("still needs keepOriginal when %s", (_, taps, had, now) => {
+    const file = tapped(...taps), older = olderWith(file, had);
+    expect(mainOf(older).branches).toHaveLength(had.length);
+    expect(mainOf(importInto(hostModel(), file).model).branches).toHaveLength(now);
+    expect(() => back(older, file)).toThrow("--keep-original");
+    expect(back(older, file, true)).toBe(file);
+  });
+
+  it("still stops, with keepOriginal too, when a person took a tap off, although the file also gives one more now", () => {
+    const file = tapped(HOT, MISCLASSED), older = olderWith(file, ["Tap 1"]), main = mainOf(older);
+    const edited: ModelState = { ...older, elements: { ...older.elements, [main.id]: { ...main, branches: [] } } };
+    for (const keepOriginal of [false, true]) expect(() => back(edited, file, keepOriginal)).toThrow(/can't be written onto the original file/);
+  });
+});
+
 it("Showcase G-919 holds its hot water pipes and elbow in the system the reader puts them in", () => {
   const t = start();
   const [h1, e1, h2] = IFC_PIPE_CHOICES_HOT.map(({ name, entity, ends, classification }) => {

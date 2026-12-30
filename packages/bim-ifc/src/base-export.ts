@@ -352,6 +352,16 @@ const unmarked = (el: BimElement): boolean => UNMARKED.has(el.kind);
 const saysMore = (now: unknown, was: unknown): boolean =>
   now === undefined || (isRecord(now) && isRecord(was) ? Object.keys(now).every((k) => saysMore(now[k], was[k])) : equal(now, was));
 
+/** Whether a run in the file has every branch the model's has, and maybe more: a fitting on its side can be read now that wasn't at the import. */
+function moreBranches(field: string, now: unknown, was: unknown): boolean {
+  if (field !== "branches" || !Array.isArray(now) || !Array.isArray(was)) return false;
+  const given = [...(was as readonly unknown[])];
+  return now.every((id) => {
+    const at = given.indexOf(id);
+    return at >= 0 && given.splice(at, 1).length === 1;
+  });
+}
+
 /** The mark an object with openings in it got before marks held the margins cut around those. */
 const olderMark = (el: BimElement, elements: ModelState["elements"]): string | undefined => {
   const cuts = hostedCuts(elements, el.id);
@@ -846,7 +856,7 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
     if (untouched) {
       const above = aboveLevel(now, was, changed);
       if (above) placedOff.push({ object: words(was), why: `the file has it ${tidy(Math.abs(above))} mm ${above > 0 ? "above" : "below"} its level, and it stood on it when it was imported` });
-      else if (above === 0 && facts.length > 0 && facts.every((k) => saysMore(now[k], was[k]))) readsMore.push(...globalIdsOf(was).slice(0, 1));
+      else if (above === 0 && facts.length > 0 && facts.every((k) => saysMore(now[k], was[k]) || moreBranches(k, now[k], was[k]))) readsMore.push(...globalIdsOf(was).slice(0, 1));
       else if (facts.length > 0) {
         unsure.push({ object: words(was), why: `untouched here, but differs from the file in: ${whatChanged(now, was, facts)}` });
         for (const id of globalIdsOf(was)) unsureIds.add(id);
