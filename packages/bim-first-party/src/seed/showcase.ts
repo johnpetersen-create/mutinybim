@@ -5940,6 +5940,28 @@ function buildShowcase(modelId: string): ModelState {
       ],
     },
 
+    // ---- Sheet E-210: following the model's recorded code vs pinning an edition (#1098) ----
+    // Left: no rules stored on the schedule -> follows the model's recorded code_of_record.electrical (NEC 2023).
+    // Right: pinned to nec-2020 -> keeps NEC 2020 and prints that the project is NEC 2023.
+    { type: "create_view", viewId: "view-sched-hp1-following", name: "Panel HP-1 Schedule: Follows Project Code", viewType: "schedule", props: { discipline: "electrical", formSchedule: { kind: "panel", elementId: "hp-1", template: builtinFormTemplate("panel") } } },
+    { type: "create_view", viewId: "view-sched-hp1-pinned-2020", name: "Panel HP-1 Schedule: Pinned to NEC 2020", viewType: "schedule", props: { discipline: "electrical", formSchedule: { kind: "panel", elementId: "hp-1", template: builtinFormTemplate("panel"), rules: "nec-2020" } } },
+    { type: "create_sheet", sheetId: "sheet-e210-demand-code-follow", number: "E-210", name: "DEMAND PROFILES: FOLLOWING VS PINNED", discipline: "electrical", group: "Electrical", sortOrder: 510 },
+    { type: "place_viewport", viewportId: "vp-sched-hp1-following", sheetId: "sheet-e210-demand-code-follow", viewId: "view-sched-hp1-following", center: { x: 225, y: 280 } },
+    { type: "place_viewport", viewportId: "vp-sched-hp1-pinned-2020", sheetId: "sheet-e210-demand-code-follow", viewId: "view-sched-hp1-pinned-2020", center: { x: 615, y: 280 } },
+    {
+      type: "create_text_note",
+      itemId: "note-e210-following-vs-pinned",
+      ownerId: "sheet-e210-demand-code-follow",
+      at: { x: 60, y: 95 },
+      width: 700,
+      paragraphs: [
+        { runs: [{ text: "FOLLOWING THE PROJECT CODE VS PINNING AN EDITION", bold: true }] },
+        { runs: [{ text: "Left: Panel HP-1 with no edition stored on the schedule. It follows the electrical code recorded on the model (NEC 2023), matching ctx.read(\"electrical.loads\") and the live panel view." }] },
+        { runs: [{ text: "Right: Panel HP-1 pinned to NEC 2020. A schedule with a stored edition keeps that pin and prints a note whenever it differs from the project's recorded code (\"Run under NEC 2020. The project is NEC 2023.\")." }] },
+        { runs: [{ text: "In the editor, open Panel view on HP-1 to see the model's recorded code automatically loaded without a Code Study, or switch editions and profiles in the footer to compare." }] },
+      ],
+    },
+
     { type: "create_sheet", sheetId: "sheet-e202", number: "E-202", name: "LIGHTING CONTROLS & FIXTURE SCHEDULES", discipline: "electrical", group: "Electrical", sortOrder: 504 },
     { type: "place_viewport", viewportId: "vp-controls", sheetId: "sheet-e202", viewId: "view-controls", center: { x: 420, y: 175 } },
     { type: "place_viewport", viewportId: "vp-sched-lctrl", sheetId: "sheet-e202", viewId: "view-sched-lctrl", center: { x: 225, y: 440 } },

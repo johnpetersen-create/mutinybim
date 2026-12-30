@@ -957,6 +957,36 @@ describe("organization membership and model access", () => {
     expect(await db.modelsOf(ownerId)).toHaveLength(1);
   }, 30_000);
 
+  test("the roles form validates all columns, saves unchecked boxes and rejects stale changes", async () => {
+    const { db } = await start();
+    const owner = await signUpOwner("owner@example.test", "Owner");
+    const peer = await signUpOwner("member@example.test", "Member");
+    const ownerId = await idOf("owner@example.test");
+    const person = await idOf("member@example.test");
+    const org = async (cookie: string, data: Record<string, string> | URLSearchParams) =>
+      (await post("/organizations", data, cookie)).status;
+    expect(await org(owner, { action: "create", name: "Workshop Studio" })).toBe(303);
+    const team = (await db.organizations.read(ownerId)).groups[0].id;
+    expect(await org(owner, { action: "invite", team, emails: "member@example.test" })).toBe(303);
+    expect(await org(peer, { action: "accept", id: (await db.organizations.read(person)).inbox[0].id })).toBe(303);
+    const roles = new URLSearchParams({ action: "roles", team, previous: "null", admin: "publish" });
+    roles.append("admin", "share");
+    roles.append("includedRole", "admin");
+    roles.append("includedRole", "manager");
+    expect(await org(owner, roles)).toBe(400);
+    roles.append("includedRole", "member");
+    expect(await org(peer, roles)).toBe(409);
+    expect(await org(owner, roles)).toBe(303);
+    expect(await org(owner, roles)).toBe(409);
+    const { members } = await db.organizations.read(ownerId, undefined, true);
+    const member = members.find(m => m.id === person)!;
+    expect(member.policy).toEqual({ admin: ["publish", "share"], manager: [], member: [] });
+    const assign = { action: "assignRole", team, person, since: member.since, previous: "member:", role: "admin" };
+    expect(await org(owner, { ...assign, policy: "null" })).toBe(409);
+    expect(await org(owner, { ...assign, policy: JSON.stringify(member.policy) })).toBe(303);
+    expect(await (await get("/organizations", peer)).text()).toContain("You’re an admin");
+  }, 30_000);
+
   test("admin delegation is scoped, versioned and independent of the model owner's consent", async () => {
     const { db } = await start();
     const owner = await signUpOwner("owner@example.test", "Owner");

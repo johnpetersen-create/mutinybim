@@ -58,7 +58,7 @@ export function useScheduleWorkflow(input: ScheduleWorkflowInput): ScheduleWorkf
   // Read on every render (the pack set memoizes it): a form kind whose add-on registers after this mounts is
   // offered once it has, instead of the New schedule window saying "still loading" until a reload.
   const kindsKey = formScheduleKinds().join('\n')
-  const formSlot = useMemo(() => electricalFormSlot(kindsKey === '' ? [] : kindsKey.split('\n'), { nec: { label: nec.label, edition: nec.edition }, templates, initialPanelId: panelId }), [kindsKey, nec.label, nec.edition, templates, panelId])
+  const formSlot = useMemo(() => electricalFormSlot(kindsKey === '' ? [] : kindsKey.split('\n'), { nec: { label: nec.label, edition: nec.edition, source: nec.source }, templates, initialPanelId: panelId }), [kindsKey, nec.label, nec.edition, nec.source, templates, panelId])
 
   const blockedFor = (kind: ScheduleChoice): string | null => {
     if (!model) return 'The model is still opening.'

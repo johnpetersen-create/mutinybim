@@ -102,12 +102,43 @@ it('keeps CEC ambiguous after Code Study loads and after the place changes', asy
   expect(local.result.current).toMatchObject({ source: 'none', edition: null, outsideNec: 'Virginia Electrical Code 2020' })
 })
 
-it('keeps the older words for the NEC and for no code at all', async () => {
+it('keeps the older words for Code Study and for no code at all, and reads the model code when there is no Code Study', async () => {
   const study = studyOf('NEC', '2023')
   const { result } = renderHook(() => useNecRulesFrom(study, 'p1', modelElectricalCodeContext(recorded('I.S. 10101', '2020'))))
   await waitFor(() => expect(result.current.label).toBe('NEC 2023 (Code Study: NEC 2023)'))
-  const none = renderHook(() => useNecRulesFrom(undefined, 'p1', modelElectricalCodeContext(recorded('NEC', '2023'))))
+
+  // Model with no recorded code and no Code Study keeps the older connected-only words.
+  const none = renderHook(() => useNecRulesFrom(undefined, 'p1', modelElectricalCodeContext(base)))
   expect(none.result.current.label).toBe('Connected loads only: no NEC edition is recorded in the Code Study. Pick one to see NEC demand.')
+  expect(none.result.current).toMatchObject({ source: 'none', edition: null, modelEdition: null })
+
+  // Model recording NEC 2023 without a Code Study follows the model and still allows a tab pick labelled as a pick.
+  const fromModel = renderHook(() => useNecRulesFrom(undefined, 'p1', modelElectricalCodeContext(recorded('NEC', '2023'))))
+  expect(fromModel.result.current).toMatchObject({ source: 'model', edition: '2023', modelEdition: '2023', outsideNec: null, problem: null })
+  expect(fromModel.result.current.label).toBe('NEC 2023 (recorded on model)')
+  expect(fromModel.result.current.engine.rules.id).toBe('nec-2023')
+  act(() => fromModel.result.current.pick('2020'))
+  expect(fromModel.result.current).toMatchObject({ source: 'picked', edition: '2020', modelEdition: '2023' })
+  expect(fromModel.result.current.label).toBe('NEC 2020 (picked here). The project is NEC 2023.')
+  act(() => fromModel.result.current.pick(null))
+  expect(fromModel.result.current).toMatchObject({ source: 'model', edition: '2023' })
+  expect(fromModel.result.current.label).toBe('NEC 2023 (recorded on model)')
+})
+
+it('shows the model recorded code and profile comparison picker in PanelView without a Code Study', () => {
+  const model = recorded('NEC', '2023')
+  function Docked() {
+    const nec = useNecRulesFrom(undefined, 'p1', modelElectricalCodeContext(model))
+    return (
+      <TooltipProvider>
+        <PanelView model={model} panelId="l1" canEdit editBlocked={null} submit={jest.fn()} nec={nec} onPanel={jest.fn()} onClose={jest.fn()} onEditCircuit={jest.fn()} onFeed={jest.fn()} />
+      </TooltipProvider>
+    )
+  }
+  render(<Docked />)
+  expect(screen.getByTestId('panel-view-code').textContent).toBe('NEC 2023 (recorded on model)')
+  expect(screen.getByTestId('panel-view-nec')).toBeTruthy()
+  expect(screen.getByTestId('panel-view-profile')).toBeTruthy()
 })
 
 it('keeps an unsupported NEC year distinct from an absent Code Study', async () => {

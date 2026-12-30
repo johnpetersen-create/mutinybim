@@ -32,12 +32,14 @@ export interface NecRules {
   readonly engine: ElectricalLoadEngine
   /** The edition the totals use, for sizing calcs (feeder types); null when there is none. */
   readonly necEdition: NecEdition | null
-  /** "NEC 2023 (Code Study: VA USBC 2021)", or why the totals are connected loads only. */
+  /** "NEC 2023 (Code Study: VA USBC 2021)", "NEC 2023 (recorded on model)", or why the totals are connected loads only. */
   readonly label: string
-  /** Where the edition came from: the project's Code Study, the person's pick here, or nowhere (connected loads only). */
-  readonly source: 'project' | 'picked' | 'none'
+  /** Where the edition came from: the project's Code Study, the open model's recorded code, the person's pick here, or nowhere (connected loads only). */
+  readonly source: 'project' | 'model' | 'picked' | 'none'
   readonly picked: NecEditionYear | null
-  /** The edition the totals use (project or picked); null when connected loads only. */
+  /** The NEC edition recorded on the open model when no Code Study overrides it; null when none. */
+  readonly modelEdition?: NecEditionYear | null
+  /** The edition the totals use (project, model, or picked); null when connected loads only. */
   readonly edition: NecEditionYear | null
   readonly pick: (edition: NecEditionYear | null) => void
   /** The recorded electrical code, when its NEC basis cannot be established. */
@@ -48,9 +50,11 @@ export interface NecRules {
 
 /**
  * The NEC rules the panel view totals under: the project's Code Study edition,
- * else the edition the person picks in the panel view (this tab only: a view
- * choice, not project data), else connected loads only, labelled as such. A
- * recorded code without a verified NEC basis is named in the label: the Code
+ * else the open model's recorded electrical code (`code_of_record.electrical`
+ * or `jurisdiction`), else connected loads only, labelled as such. A person's
+ * pick in the panel view (this tab only: a view choice, not project data)
+ * always works when there is no Code Study adoption and is labelled as a pick.
+ * A recorded code without a verified NEC basis is named in the label: the Code
  * Study's, or the one the open model records when the Code Study has none.
  */
 export function useNecRulesFrom(port: EditorDataHost['codeAdoption'], projectId: string, modelCode: ModelElectricalCodeContext | null = null): NecRules {
@@ -80,23 +84,34 @@ export function useNecRulesFrom(port: EditorDataHost['codeAdoption'], projectId:
 
   const missing = port ? null : `${unavailableWords("The project's Code Study")} Pick the NEC edition here.`
   const jurisdiction = modelCode?.jurisdiction
-  const modelOutsideNec = modelCode?.outsideNec ?? null
+  const modelOutsideNec = modelCode?.outsideNec ?? modelCode?.unsupportedNec ?? null
+  const modelEdition = modelCode?.necEdition ?? null
+  const modelLabel = modelCode?.recordedLabel ?? null
   return useMemo(() => {
     // Code Study rows omit the project's place. It can rule out a mismatched adoption but cannot choose an edition on its own here.
     const projectAdoption = adoption && jurisdiction ? { ...adoption, jurisdiction } : adoption
     const project = resolveNecEdition({ projectAdoption })
-    const resolved = picked ? resolveNecEdition({ necEdition: picked }) : project
+    const modelResolved = !projectAdoption && modelEdition ? resolveNecEdition({ necEdition: modelEdition }) : null
+    const baseline = project.ok ? project : modelResolved?.ok ? modelResolved : project
+    const resolved = picked ? resolveNecEdition({ necEdition: picked }) : baseline
     // An unsupported NEC year is still an adoption. Keep it distinct from
     // no record so a wire edit cannot fall back to an older panel schedule.
     const outsideNec = projectAdoption ? recordedCodeOutsideNec(projectAdoption) ?? (project.ok ? null : recordedCodeWords(projectAdoption)) : modelOutsideNec
     const rules: ElectricalRules = resolved.ok ? necElectricalRules(resolved.edition) : connectedLoadsOnly(outsideNec)
-    const source = picked ? 'picked' : resolved.ok ? 'project' : 'none'
+    const source: NecRules['source'] = picked ? 'picked' : project.ok ? 'project' : modelResolved?.ok ? 'model' : 'none'
+    const pickedMismatch = picked && !outsideNec && modelEdition && picked !== modelEdition ? `. The project is NEC ${modelEdition}.` : ''
+    const modelSuffix = modelLabel && modelLabel !== `NEC ${modelEdition}` ? ` (recorded on model: ${modelLabel})` : ' (recorded on model)'
     const label = resolved.ok
-      ? `NEC ${resolved.edition.edition}${source === 'project' && adoption ? ` (Code Study: ${adoption.codeName} ${adoption.edition}${adoption.status === 'unconfirmed' ? ', not yet confirmed' : ''})` : ' (picked here)'}${outsideNec ? `. ${notTheRecordedCode(outsideNec)}` : ''}`
+      ? source === 'project' && adoption
+        ? `NEC ${resolved.edition.edition} (Code Study: ${adoption.codeName} ${adoption.edition}${adoption.status === 'unconfirmed' ? ', not yet confirmed' : ''})`
+        : source === 'model'
+          ? `NEC ${resolved.edition.edition}${modelSuffix}`
+          : `NEC ${resolved.edition.edition} (picked here)${outsideNec ? `. ${notTheRecordedCode(outsideNec)}` : pickedMismatch}`
       : outsideNec
         ? `Connected loads only. ${noTablesForCode(outsideNec)} Pick an NEC edition to see NEC demand.`
         : 'Connected loads only: no NEC edition is recorded in the Code Study. Pick one to see NEC demand.'
     const edition = resolved.ok ? (NEC_EDITIONS.find((e) => e === resolved.edition.edition) ?? null) : null
-    return { engine: new ElectricalLoadEngine(rules), necEdition: resolved.ok ? resolved.edition : null, label, source, picked, edition, pick: setPicked, outsideNec, problem: missing ?? problem }
-  }, [adoption, jurisdiction, modelOutsideNec, picked, problem, missing])
+    const effectiveProblem = source === 'model' || (source === 'picked' && modelEdition !== null) ? problem : (missing ?? problem)
+    return { engine: new ElectricalLoadEngine(rules), necEdition: resolved.ok ? resolved.edition : null, label, source, picked, modelEdition: projectAdoption ? null : modelEdition, edition, pick: setPicked, outsideNec, problem: effectiveProblem }
+  }, [adoption, jurisdiction, modelOutsideNec, modelEdition, modelLabel, picked, problem, missing])
 }

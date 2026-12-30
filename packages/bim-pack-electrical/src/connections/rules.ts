@@ -119,6 +119,8 @@ export interface AmpacityAnswer {
 export interface ElectricalRules {
   readonly id: string;
   readonly label: string;
+  /** The NEC edition these rules evaluate under ("2020" | "2023"), when backed by an NEC edition. */
+  readonly necEdition?: string;
   /** True when these are not a code calculation (no code pack chosen). Reports say so on every page. */
   readonly placeholder: boolean;
   /** Project label when the base calculation has no verified NEC basis. */

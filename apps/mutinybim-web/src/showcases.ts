@@ -9,7 +9,9 @@ import { z } from "zod";
 import type { WebStore } from "./db";
 import type { ModelFile } from "./model-files";
 import { namedMeshFile, type ModelMeshFiles } from "./model-mesh-files";
+import { can } from "./organization-permissions";
 import type { Organization } from "./organizations";
+import { showcasePoster } from "./showcase-poster";
 
 const compress = promisify(gzip);
 const MiB = 1024 * 1024;
@@ -23,7 +25,7 @@ export const draftFields = z.object({
   file: z.string().max(200),
 });
 const metadata = draftFields.extend({
-  requestId: z.uuid().optional(),
+  requestId: z.uuid().optional(), hasPoster: z.literal(true).optional(),
   company: z.string().max(100), fileName: z.string(), fileHash: z.string(),
   omissions: z.number().int().nonnegative(),
 });
@@ -38,7 +40,7 @@ function read(value: unknown) {
 }
 export type Release = ReturnType<typeof read>;
 export const canRepresent = (group: Organization) =>
-  Boolean(group.grant) && (group.role === "owner" || group.role === "manager");
+  Boolean(group.grant) && can(group, "publish");
 
 export function showcaseEmbed(url: string): string {
   return `<iframe src="${url}" title="3D walkthrough" width="100%" height="600" loading="lazy" allowfullscreen referrerpolicy="no-referrer"></iframe>`;
@@ -71,7 +73,9 @@ export async function freezeWalk(model: ModelState, kept: ModelMeshFiles) {
   const left = copy.leftOut;
   const omissions = left.fileParts + left.lamps + left.pictures + left.sounds +
     Object.values(left.kinds).reduce((a, b) => a + b, 0);
-  return { scene, shapes, size, omissions };
+  const poster = await showcasePoster(copy);
+  const include = poster && size + poster.byteLength <= 64 * MiB;
+  return { scene, shapes, size: include ? size + poster.byteLength : size, omissions, ...(include ? { poster } : {}) };
 }
 
 /** Lives beside the saved models on the single web authority's persistent volume.
@@ -92,6 +96,9 @@ export class Showcases {
       CREATE INDEX IF NOT EXISTS mine ON releases(model,owner);
       CREATE INDEX IF NOT EXISTS gallery ON releases(listed,published);
       CREATE INDEX IF NOT EXISTS portfolios ON releases(organization,portfolio,published);
+      CREATE TABLE IF NOT EXISTS posters(
+        release TEXT PRIMARY KEY REFERENCES releases(id) ON UPDATE CASCADE ON DELETE CASCADE, body BLOB NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS shapes(
         release TEXT REFERENCES releases(id) ON UPDATE CASCADE ON DELETE CASCADE, digest TEXT, body BLOB NOT NULL,
         PRIMARY KEY(release,digest)
@@ -108,7 +115,7 @@ export class Showcases {
 
   save(model: string, owner: string, details: z.infer<typeof metadata>, walk: NonNullable<Awaited<ReturnType<typeof freezeWalk>>>) {
     const id = randomUUID();
-    const data = metadata.parse(details);
+    const data = metadata.parse({ ...details, hasPoster: walk.poster ? true : undefined });
     const db = this.db;
     db.exec("BEGIN IMMEDIATE");
     try {
@@ -120,6 +127,7 @@ export class Showcases {
       }
       db.prepare("INSERT INTO releases(id,model,owner,details,organization,slug,size,scene) VALUES(?,?,?,?,?,?,?,?)")
         .run(id, model, owner, JSON.stringify(data), data.organization, data.slug, walk.size, walk.scene);
+      if (walk.poster) db.prepare("INSERT INTO posters(release,body) VALUES(?,?)").run(id, walk.poster);
       const add = db.prepare("INSERT INTO shapes(release,digest,body) VALUES(?,?,?)");
       for (const [key, bytes] of walk.shapes) add.run(id, key, bytes);
       db.exec("COMMIT");
@@ -175,6 +183,12 @@ export class Showcases {
     return Boolean(this.db.prepare("SELECT 1 FROM releases WHERE id=? AND link IS ?").get(item.id, item.link));
   }
 
+  poster(item: Release) {
+    if (!item.hasPoster || !this.current(item)) return null;
+    const image = this.db.prepare("SELECT body FROM posters WHERE release=?").get(item.id)?.body;
+    return image instanceof Uint8Array ? image : null;
+  }
+
   bytes(item: Release, digest?: string) {
     if (!this.current(item)) return null;
     const blob = digest === undefined
@@ -194,6 +208,7 @@ export class Showcases {
     return allowed.flatMap((item) => item?.link && this.current(item) ? [{
       id: item.link, title: item.title, description: item.description, company: item.company, drawings: !!item.file,
       ...(organization ? { organization, slug: item.slug } : {}),
+      ...(item.hasPoster ? { hasPoster: true } : {}),
     }] : []);
   }
 }
