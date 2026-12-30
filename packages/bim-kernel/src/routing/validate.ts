@@ -221,6 +221,9 @@ function joinedFacings(elements: Elements, el: RunSegment): { x: number; y: numb
   return out;
 }
 
+/** The strict rise limit shared by route validation and import planning, in millimetres. */
+export const RUN_LEVEL_MM = 0.01;
+
 function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettings, issues: RunIssue[], coverage: ValidationCoverage): void {
   const system = systemOf(elements, el, issues);
   if (!system) return;
@@ -229,7 +232,7 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
     return;
   }
   const d = { x: el.end.x - el.start.x, y: el.end.y - el.start.y, z: el.end.z - el.start.z };
-  const flat = Math.abs(d.z) < 0.01;
+  const flat = Math.abs(d.z) < RUN_LEVEL_MM;
   if (el.domain === "profile") {
     const reason = profileSizeIssue(system.systemKind, el.size);
     if (reason) issues.push({ code: "invalid_value", message: reason, elementIds: [el.id] });

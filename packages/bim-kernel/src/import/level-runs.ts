@@ -2,7 +2,7 @@ import { fineLengthText, type UnitSystem } from "../display-units";
 import { domainWord } from "../routing/rules";
 import { AIR_RUN_DOMAIN } from "../routing/types";
 import { dist3, dot3, scale3, segmentAxis, sub3 } from "../routing/geometry";
-import { routingIssues, routingNeighbours, type RunIssue } from "../routing/validate";
+import { RUN_LEVEL_MM as LEVEL_MM, routingIssues, routingNeighbours, type RunIssue } from "../routing/validate";
 import { draftElements } from "../store";
 import { IMPORT_RETRIES, importChunks, linksLostWith, settleDropped, spareHosts } from "./apply";
 import type { BimElement, ElementId, ModelState, RunPoint, RunSegment } from "../types";
@@ -23,8 +23,6 @@ import type { BimElement, ElementId, ModelState, RunPoint, RunSegment } from "..
  * lean (`levelWithoutLoss`).
  */
 
-/** What the level check itself allows between a run's two ends, mm (`validate.ts`). */
-const LEVEL_MM = 0.01;
 /** The most a run may rise over its whole length and still be set level, mm. */
 export const NEAR_LEVEL_MM = 0.1;
 /** Nor may it lean this much: a very short offset is a slope, however little it rises. */
@@ -45,7 +43,9 @@ const settles = (r: RunSegment): boolean => r.domain === AIR_RUN_DOMAIN && !r.fl
 export function levelNearRun(r: RunSegment): RunSegment | null {
   if (!settles(r)) return null;
   const rise = Math.abs(r.end.z - r.start.z);
-  if (!(rise >= LEVEL_MM && rise <= NEAR_LEVEL_MM)) return null;
+  // Compare at the precision of imported endpoints. Subtracting elevations
+  // can turn exactly 0.1 mm into 0.10000000000036 mm on an upper floor.
+  if (!(rise >= LEVEL_MM && Math.round(rise * 1e6) <= NEAR_LEVEL_MM * 1e6)) return null;
   const plan = Math.hypot(r.end.x - r.start.x, r.end.y - r.start.y);
   if (rise >= plan * Math.tan((NEAR_LEVEL_DEG * Math.PI) / 180)) return null;
   // To a millionth of a millimetre, as every imported end is kept.
