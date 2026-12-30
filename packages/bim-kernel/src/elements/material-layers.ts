@@ -89,13 +89,20 @@ export function studSpaceRecordIds(elements: Readonly<Record<string, BimElement>
   return [projectLayerSetRecordId(set.id), ...asked.map((layer) => projectMaterialRecordId(layer.materialId))];
 }
 
-/** What a project material or layer set says of stud space: whether it is framing, or how deep each layer is and whether that is studs. */
-function studSpaceSaid(elements: Readonly<Record<string, BimElement>>, id: string): string | null {
-  const record = elements[id];
+/** Only these catalog entries can alter a wall's recesses or stud space. */
+export function wallMaterialKey(record: BimElement | undefined): { type: typeof PROJECT_MATERIAL_ENTRY_TYPE | typeof PROJECT_LAYER_SET_ENTRY_TYPE; id: string } | null {
   const entry: object | null = record?.kind === "service_catalog" ? record.entry : null;
   if (!entry || !("type" in entry) || !("id" in entry) || typeof entry.id !== "string") return null;
+  return entry.type === PROJECT_MATERIAL_ENTRY_TYPE || entry.type === PROJECT_LAYER_SET_ENTRY_TYPE
+    ? { type: entry.type, id: entry.id }
+    : null;
+}
+
+/** What a project material or layer set says of stud space: whether it is framing, or how deep each layer is and whether that is stud space. */
+function studSpaceSaid(elements: Readonly<Record<string, BimElement>>, id: string): string | null {
+  const entry = wallMaterialKey(elements[id]);
+  if (!entry) return null;
   if (entry.type === PROJECT_MATERIAL_ENTRY_TYPE) return String(isFraming(elements, entry.id));
-  if (entry.type !== PROJECT_LAYER_SET_ENTRY_TYPE) return null;
   return JSON.stringify(layerSetIn(elements, entry.id)?.layers.map((layer) => [layer.thicknessMm, isStudSpaceLayer(elements, layer)]));
 }
 

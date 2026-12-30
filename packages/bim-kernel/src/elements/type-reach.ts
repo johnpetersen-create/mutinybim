@@ -2,7 +2,7 @@ import { projectMaterialRecordId, resolveElementMaterial } from "../materials";
 import { elementsOfKind, readonlyElementValues } from "../store";
 import type { BimElement, Wall } from "../types";
 import { hasElementTypeFields } from "./feature";
-import { studSpaceRecordIds } from "./material-layers";
+import { studSpaceRecordIds, wallMaterialKey } from "./material-layers";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -13,7 +13,7 @@ type Elements = Readonly<Record<string, BimElement>>;
  */
 export function wallsOfMaterials(elements: Elements, ids: Iterable<string>): readonly Wall[] {
   const records = new Set<string>();
-  for (const id of ids) if (elements[id]?.kind === "service_catalog") records.add(id);
+  for (const id of ids) if (wallMaterialKey(elements[id])) records.add(id);
   if (records.size === 0) return [];
   return elementsOfKind(elements, "wall").filter((wall) => {
     const material = wall.cuts && resolveElementMaterial({ elements }, wall);

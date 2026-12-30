@@ -444,6 +444,17 @@ it("a project material that decides whether a wall's recesses are cut touches th
   expect(landed.findings.introduced.map((f) => f.rule)).toContain("clash-hard");
 });
 
+it("a load policy edit does not enumerate walls or reach any placed instances", () => {
+  const edit = apply(model(), [{ type: "save_catalog_entry", entry: { type: "load_policy", name: "Project", policy: "actual_only" } }]);
+  expect(edit.changedIds).toHaveLength(1);
+  let scans = 0;
+  const elements = new Proxy({ ...edit.model.elements }, {
+    ownKeys(target) { scans++; return Reflect.ownKeys(target); },
+  });
+  expect(withTypeInstances(elements, edit.changedIds)).toEqual({ ids: edit.changedIds, added: 0, omitted: 0 });
+  expect(scans).toBe(0);
+});
+
 it("a layer set that decides where a wall's studs are touches that wall, and so does a layer's material", () => {
   const save = (entry: object): Command => ({ type: "save_catalog_entry", entry }) as unknown as Command;
   const stud = (category: string) => save({ type: "material", id: "project.stud", name: "Stud", category, color: "#cccccc" });
