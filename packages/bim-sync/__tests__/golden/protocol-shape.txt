@@ -44,6 +44,7 @@ draftingDetailSource = drafting:detail_source
 draftingGraphicStyles = drafting:graphic_styles
 draftingGraphicsProfile = drafting:graphics_profile
 draftingLineColour = drafting:line_colour
+draftingRegionColour = drafting:region_colour
 elementTypes = elements:types
 elementsCeilings = elements:ceilings
 elementsCore = elements:core
@@ -77,6 +78,7 @@ lineagesGrants = lineages:grants
 lineagesReview = lineages:review
 lineagesRoles = lineages:roles
 linksDesign = links:design
+materialsEmission = materials:emission_1
 materialsPaint = materials:paint_1
 materialsPaint2 = materials:paint_2
 meetings = presence:meetings
@@ -200,10 +202,13 @@ viewsFlythrough = views:flythrough
 viewsGridHeads = views:grid_heads
 viewsHalftoneElements = views:halftone_elements
 viewsHashMarks = views:hash_marks
+viewsHatchedElements = views:hatched_elements
 viewsHiddenElements = views:hidden_elements
 viewsLinkedHiddenElements = views:linked_hidden_elements
 viewsMarkerLevel = views:marker_level
+viewsPartMarkFilter = views:part_mark_filter
 viewsRangeAndBrowser = views:range_and_browser
+viewsRunLabelMoves = views:run_label_moves
 viewsSiteImagery = views:site_imagery
 viewsSurfaceColors = views:surface_colors
 viewsTemplates = views:templates
@@ -269,6 +274,7 @@ drafting:detail_source
 drafting:graphic_styles
 drafting:graphics_profile
 drafting:line_colour
+drafting:region_colour
 elements:ceilings
 elements:core
 elements:create
@@ -299,6 +305,7 @@ levels:building-story
 levels:starter
 library:addon_rows
 links:design
+materials:emission_1
 materials:paint_1
 materials:paint_2
 organization:element_locks
@@ -403,13 +410,16 @@ views:flythrough
 views:grid_heads
 views:halftone_elements
 views:hash_marks
+views:hatched_elements
 views:hidden_elements
 views:linked_hidden_elements
 views:marker_level
+views:part_mark_filter
 views:placements
 views:profile
 views:profile-band-elevation
 views:range_and_browser
+views:run_label_moves
 views:site_imagery
 views:surface_colors
 views:templates
@@ -471,6 +481,7 @@ drafting:detail_source
 drafting:graphic_styles
 drafting:graphics_profile
 drafting:line_colour
+drafting:region_colour
 elements:ceilings
 elements:core
 elements:create
@@ -501,6 +512,7 @@ levels:building-story
 levels:starter
 library:addon_rows
 links:design
+materials:emission_1
 materials:paint_1
 materials:paint_2
 model:saved_snapshot_receipts
@@ -608,13 +620,16 @@ views:flythrough
 views:grid_heads
 views:halftone_elements
 views:hash_marks
+views:hatched_elements
 views:hidden_elements
 views:linked_hidden_elements
 views:marker_level
+views:part_mark_filter
 views:placements
 views:profile
 views:profile-band-elevation
 views:range_and_browser
+views:run_label_moves
 views:site_imagery
 views:surface_colors
 views:templates

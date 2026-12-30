@@ -1,5 +1,6 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
+import { checkedJunctions } from "./junction-coverage";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns, STRUCTURAL_ADDON } from "@permitzip/bim-first-party";
@@ -27,7 +28,7 @@ function place(elementId: string, x: number, gap: number, levelId: "L1" | "L2" =
 }
 
 /** `beamLevel` "L1" puts each beam on its post's storey. `kinds` is what the script reads. */
-async function open(scenario: "report" | "rename" | "raise" | "raise-post" | "change-post-base" | "remove-beam" | "missing-post" | "remove-cut" | "rename-competitor" = "raise", beamLevel: "L1" | "L2" = "L2", kinds: readonly string[] = ["beam"]) {
+async function open(scenario: "report" | "rename" | "raise" | "raise-post" | "change-post-base" | "remove-beam" | "missing-post" | "remove-cut" | "rename-competitor" = "raise", beamLevel: "L1" | "L2" = "L2", kinds: readonly string[] | "all" = ["beam"]) {
   const m = twoLevels("scoped-column-junctions");
   m.ok({ type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
   for (const [suffix, x, gap] of [["", 0, 0], ["-other", 2000, 80]] as const) {
@@ -86,7 +87,7 @@ async function open(scenario: "report" | "rename" | "raise" | "raise-post" | "ch
     : scenario === "rename" ? { type: "update_level", levelId: "L1", name: "Lower", elevationMm: 30 } as const
     : scenario === "raise-post" ? { type: "set_element_placement", elementId: "post", placement: { kind: "point", levelId: "L1", position: { x: 0, y: 0 }, offsetMm: 30, rotationDeg: 0 } } as const
     : place("beam", 0, 30, beamLevel);
-  const reads = { levels: true, kinds: [...kinds] };
+  const reads = kinds === "all" ? { all: true as const } : { levels: true, kinds: [...kinds] };
   const action = scenario === "report" ? 'ctx.report("Read only", true)' : `ctx.edit(${JSON.stringify(edit)})`;
   const source = `import { defineScript } from "@permitzip/bim-script";
 export default defineScript({ kind: "layout", reads: ${JSON.stringify(reads)}, parameters: {},
@@ -113,7 +114,7 @@ export default defineScript({ kind: "layout", reads: ${JSON.stringify(reads)}, p
       const response = JSON.parse((content as { text: string }[])[0]!.text);
       if (scenario === "report") expect(response).toMatchObject({ status: "reported", nothing_changed: true });
       else expect(response.status).toBe("previewed");
-      return response.clashes;
+      return checkedJunctions(response.clashes, level !== undefined, checkLevel ?? level);
     },
     async close() { if (packs) unbindModelPacks(m.head.modelId); await client.close(); host.dispose(); await models.close(); },
   };
@@ -206,6 +207,18 @@ it("rechecks the post downstairs after removing the only cut upstairs", async ()
     expect(full).toMatchObject({ total: 1, findings: [{ subject: "joint/high", message: expect.stringMatching(/gap of 30 mm/) }] });
     expect(await env.report("Level 2", "Level 1")).toEqual(full);
     expect(env.run.mock.calls[1]![0].slice.elements).not.toHaveProperty("post");
+  } finally { await env.close(); }
+});
+
+it("an all-record read of a storey cannot clear the rest of the model", async () => {
+  const env = await open("report", "L2", "all");
+  try {
+    // report() asserts the partial-read coverage and the limited-zero note.
+    const report = await env.report("Level 2", "Level 1", { scope: "all", zone: "Z1" });
+    expect(report.total).toBe(0);
+    const slice = env.run.mock.calls[0]![0].slice;
+    expect(slice).toMatchObject({ reads: { all: true }, areaOnly: true });
+    expect(slice.complete).toBeUndefined();
   } finally { await env.close(); }
 });
 

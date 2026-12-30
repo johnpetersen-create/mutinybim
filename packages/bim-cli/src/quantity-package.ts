@@ -183,11 +183,14 @@ function artifactHashes(outputs: Readonly<Record<string, Uint8Array>>) {
 export async function makeQuantityPackage(model: ModelState, options: QuantityPackageOptions) {
   const packs = quantityPackagePacks(model);
   const identity = quantityPackageIdentity(model, options);
+  const { solidEngineFor } = await import("@permitzip/bim-mcp");
+  const engineWarning = await solidEngineFor(model);
   const prepared = withPackSet(packs, () => prepareQuantityPackage(model, options, identity));
   const outputs = await renderQuantityPair(prepared);
   const receipt = {
     schema: "mutiny.quantity-package-receipt/1", identity,
     scope: { sheet: prepared.sheet.number, view: prepared.view.id, measuredElements: prepared.scope.measuredElementIds.length },
+    ...(engineWarning ? { warnings: [engineWarning] } : {}),
     outputs: artifactHashes(outputs),
   };
   return { bytes: artifactZip({ ...outputs, "receipt.json": asJson(receipt) }), receipt };
@@ -199,6 +202,8 @@ export async function makeQuantityPackageSet(model: ModelState, options: Quantit
     throw new QuantityPackageError("Select between one and twelve exact sheet/schedule pairs.");
   const identity = quantityPackageIdentity(model, options);
   const packs = quantityPackagePacks(model);
+  const { solidEngineFor } = await import("@permitzip/bim-mcp");
+  const engineWarning = await solidEngineFor(model);
   const prepared = withPackSet(packs, () => {
     const native = takeoffWithContributors(model.elements);
     return options.selections.map((selection, i) => {
@@ -222,6 +227,7 @@ export async function makeQuantityPackageSet(model: ModelState, options: Quantit
   const receipt = {
     schema: "mutiny.quantity-package-set-receipt/1", identity, scope,
     aggregation: "none; each sheet's workbook preserves only its own printed schedule",
+    ...(engineWarning ? { warnings: [engineWarning] } : {}),
     outputs: artifactHashes(outputs),
   };
   return { bytes: artifactZip({ ...outputs, "receipt.json": asJson(receipt) }), receipt };

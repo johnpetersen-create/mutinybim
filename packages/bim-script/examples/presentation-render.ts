@@ -37,9 +37,10 @@ export default defineScript({
     const roofLevel = building.level(ctx, { name: "Pavilion Roof", elevation: ft(12) });
     // A site pad around the pavilion, so the walls stand on something and cast shadows onto it.
     building.floor(ctx, { level, points: [at(-30, -40), at(70, -40), at(70, 50), at(-30, 50)], thickness: inch(6) });
-    const walls = building.walls(ctx, { level, points: [at(0, 0), at(40, 0), at(40, 24), at(0, 24)], closed: true, thickness: inch(8), height: ft(12) });
+    // A built-in finish gives both the still and the flythrough brick courses at the same scale.
+    const walls = building.walls(ctx, { level, material: "architecture.brick_red", points: [at(0, 0), at(40, 0), at(40, 24), at(0, 24)], closed: true, thickness: inch(8), height: ft(12) });
     building.door(ctx, { wall: walls.element(1), along: ft(20), width: inch(72), height: inch(84) });
-    for (const along of [6, 12, 28, 34]) building.window(ctx, { wall: walls.element(1), along: ft(along), width: inch(48), height: inch(60), sill: ft(3) });
+    for (const along of [6, 12, 28, 34]) building.window(ctx, { wall: walls.element(1), along: ft(along), width: inch(48), height: inch(60), sill: ft(3), glazingMaterial: "architecture.clear_glazing" });
     building.roof(ctx, { level: roofLevel, points: [at(-3, -3), at(43, -3), at(43, 27), at(-3, 27)], form: "gable", slopeDirectionDeg: 90, slopeRise: 0.3, thickness: inch(10) });
     // Dusk lights at the entry: in-grade uplights either side of the door, a string of bulbs along the
     // front, and a fire pit on the pad. Their lenses, bulbs and embers glow (an emissive material) and light the scene.

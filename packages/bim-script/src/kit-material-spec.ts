@@ -14,6 +14,10 @@ export interface MaterialSpec {
   readonly category?: string;
   /** Base colour, `#rrggbb`. */
   readonly color: string;
+  /** Light emitted by the surface, as #rrggbb. This is a render colour, independent of electrical loads and photometry. */
+  readonly emissive?: string;
+  /** Brightness multiplier for the emitted colour. Defaults to 1. Zero turns it off. */
+  readonly emissiveIntensity?: number;
   /** 0 (polished) to 1 (matte). */
   readonly roughness?: number;
   /** 0 (dielectric) to 1 (metal). */
@@ -81,6 +85,8 @@ export interface MaterialSpec {
 export const MATERIAL_SPEC_OPTIONS = {
   category: true,
   color: true,
+  emissive: true,
+  emissiveIntensity: true,
   roughness: true,
   metalness: true,
   opacity: true,
@@ -162,7 +168,7 @@ function tileTextures(spec: MaterialSpec, helper: string): MaterialTextureMaps |
 
 /** Kept under their own names. The rest are turned into what a record holds. */
 const SAME_NAME = [
-  "category", "color", "roughness", "metalness", "opacity", "pattern", "ripples", "supportsPlacement", "ior", "transmission",
+  "category", "color", "emissive", "emissiveIntensity", "roughness", "metalness", "opacity", "pattern", "ripples", "supportsPlacement", "ior", "transmission",
   "planCutFill", "planCutHatch", "surfaceHatch", "densityKgPerM3", "specificHeatJPerKgK", "reflectance", "displayColorOnly",
   "solarReflectance", "thermalEmittance", "clearcoat", "clearcoatRoughness",
 ] as const satisfies readonly (keyof MaterialSpec)[];

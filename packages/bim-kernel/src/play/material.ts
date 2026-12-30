@@ -1,5 +1,6 @@
 import type { MaterialDef, MaterialTextureMaps } from "../materials/contract";
 import { materialPaintSchema, paintPictures, texturesWithoutPictures, type PictureKept } from "../materials/painting";
+import { parseHexColor } from "../materials/luminance";
 import { sentOf, travels, type Decided } from "./named";
 
 /** The light takes a material for glass by one of these words in its name. */
@@ -10,7 +11,7 @@ const MATERIAL: Decided<MaterialDef> = {
   id: true, name: false, category: false, color: true, roughness: true, metalness: true, opacity: true, pattern: true, ripples: true, supportsPlacement: true,
   planCutFill: false, planCutHatch: false, surfaceHatch: false, thermalConductivityWPerMK: false, densityKgPerM3: false, specificHeatJPerKgK: false,
   shgc: true, reflectance: true, displayColorOnly: true, visibleTransmittance: true, solarReflectance: false, thermalEmittance: false,
-  clearcoat: true, clearcoatRoughness: true, ior: true, transmission: true, sheen: true, sheenColor: true, emissive: true, emissiveIntensity: true,
+  clearcoat: true, clearcoatRoughness: true, ior: true, transmission: true, sheen: true, sheenColor: true, emissive: false, emissiveIntensity: false,
   planarReflection: true, planarReflectionOpacity: true, textures: false,
 };
 /** Each picture on a finish, and whether it can go at all: see `travels`. */
@@ -33,7 +34,11 @@ export const UNNAMED_MATERIAL = "Material";
 export function playMaterial(def: MaterialDef, kept?: PictureKept): MaterialDef {
   // Both daylight and enclosed-interior detection recognize this exact category. All user labels stay private.
   const glazing = def.category === "glazing" ? { category: "glazing" } : {};
-  return { ...sentOf(def, MATERIAL), ...glazing, ...(def.textures ? { textures: playTextures(def.textures, kept) } : {}), name: GLASS.exec(def.name)?.[0] ?? UNNAMED_MATERIAL };
+  // Guest copies can also come from older records that predate validation at the write gate.
+  const glow = typeof def.emissive === "string" && parseHexColor(def.emissive) !== null ? { emissive: def.emissive } : {};
+  const intensity = def.emissiveIntensity;
+  const brightness = typeof intensity === "number" && Number.isFinite(intensity) && intensity >= 0 ? { emissiveIntensity: intensity } : {};
+  return { ...sentOf(def, MATERIAL), ...glow, ...brightness, ...glazing, ...(def.textures ? { textures: playTextures(def.textures, kept) } : {}), name: GLASS.exec(def.name)?.[0] ?? UNNAMED_MATERIAL };
 }
 
 /** Pictures of a stored finish that a guest does without, read as they are stored: one the reader doesn't take is still one the host may see somewhere. */

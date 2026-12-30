@@ -140,7 +140,7 @@ const on = <F extends Brief>(fs: readonly F[], id: string): F[] => fs.filter((f)
 describe("door clearance: MEP and components in a door's swing or landing", () => {
   beforeAll(() => installFirstPartyAddOns());
 
-  it.each(["solid", "opening", "low", "short", "removed", "exterior", "arc"])("identifies a wall only across a full landing (%s)", async (partition) => {
+  it.each(["solid", "opening", "low", "short", "removed", "exterior", "arc"])("reports wall obstructions and distinguishes a pipe behind a full partition (%s)", async (partition) => {
     const script = defineScript({
       kind: "layout", reads: READS, parameters: {},
       run(ctx) {
@@ -171,7 +171,13 @@ describe("door clearance: MEP and components in a door's swing or landing", () =
         const behind = stack("far", -36);
         const front = stack("near", -16);
         const hits = checks.doorClearance(ctx);
-        expect(on(hits, door)).toHaveLength(2);
+        // Even the low and short walls enter the landing. At midspan the arc
+        // reaches its far edge, with half the wall thickness still inside.
+        const blocked = partition !== "opening" && partition !== "removed";
+        expect(on(hits, door)).toHaveLength(blocked ? 3 : 2);
+        expect(on(hits, wall)).toEqual(blocked ? [expect.objectContaining({
+          rule: exterior ? EXT : RULE, severity: exterior ? "error" : "warning", elementIds: [door, wall],
+        })] : []);
         expect(on(hits, front)[0]?.message).toContain("is in its landing");
         const far = on(hits, behind)[0]!;
         expect(far.rule).toBe(exterior ? EXT : RULE);

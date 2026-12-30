@@ -431,7 +431,8 @@ export function systemZoneReads(elements: Elements, unitId: ElementId): readonly
     const type = elements[part.typeId];
     // Track an absent type too. Restoring it alone can add a source or diffuser to the room index.
     if (!type) {
-      out.add(part.typeId);
+      // Until then, the minimal-model fallback reads airflow directly from the instance.
+      out.add(part.id).add(part.typeId);
       continue;
     }
     if (type.kind !== "part_type") continue;

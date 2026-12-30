@@ -6,6 +6,7 @@ Script-first EnergyPlus 26.1 epJSON compilation, `.epjson` file export, and host
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`thermal.encodeTracerRuns`](#thermalencodetracerruns): Encode one air mask or one frame of concentration bands for thermal.setTracerVolume.
 - [`thermal.compareMeasured`](#thermalcomparemeasured): Measured energy against predicted, month by month and per fuel, read-only. `predicted` is a named run's monthly results per fuel with its weather file and year (`"typical"` for a typical-year file), or `"model_estimate"` for the model's analytical annual estimate (reads the whole model).
 - [`thermal.compileEpJson`](#thermalcompileepjson): For a direct DX heat-pump DOAS use hvacMode auto and hvacOptions.doasControls keyed by part id.
 - [`thermal.returnPlenum`](#thermalreturnplenum): Draws an unconditioned ceiling space above rooms on one level.
@@ -21,6 +22,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`thermal.stagedRunResult`](#thermalstagedrunresult): Read how a packaged unit ran in whole stages, from an EnergyPlus run with `hvacMode: "auto"`, `stagedUnits: [mark or id]` and `writeback: true`.
 - [`thermal.placeStagedRunChart`](#thermalplacestagedrunchart): Place a live chart of a unit's saved staged run on a sheet, over one design day. `show: "modes"` draws the minutes of each hour in each mode, its stages added together. `show: "temperature"` and `show: "humidity"` draw its control room's hourly average. `designDay` defaults to the one with the most compressor hours.
 - [`thermal.setTracerSlice`](#thermalsettracerslice): Run OpenFOAM separately or use another external CFD solver, then plot local tracer concentration after a release on a floor plan and its sheets.
+- [`thermal.setTracerPassages`](#thermalsettracerpassages): Attach OpenFOAM duct cells or other solver samples inside round ducts, pipes or hoses to a timed tracer volume.
+- [`thermal.setTracerVolume`](#thermalsettracervolume): Run OpenFOAM separately or use another external CFD solver.
 - [`thermal.setVelocitySlice`](#thermalsetvelocityslice): Run OpenFOAM separately or use another external CFD solver, then draw a speed grid on a floor plan and its sheets.
 - [`thermal.verifyEquipmentCutSheet`](#thermalverifyequipmentcutsheet): Synchronously verify every `PerformanceCurve` authored on a `part_type` and its composable `sections` (structural validity, physical bounds, monotonicity, and optional manufacturer cut-sheet operating points).
 - [`thermal.listWeatherStations`](#thermallistweatherstations): Return the 8 built-in offline ASHRAE 169 climate-zone EPW starter weather station descriptors (`ref`, `climateZone`, `city`, `region`, `wmoStation`, `latitudeDeg`, `longitudeDeg`).
@@ -31,6 +34,81 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`thermal.upsertSchedule`](#thermalupsertschedule): Save or update a project-embedded `OperatingSchedule` on `organizationOf(model)` via `upsert_operating_schedule` through `ctx.edit(...)`.
 - [`thermal.upsertCurve`](#thermalupsertcurve): Save or update a project-embedded shared `PerformanceCurve` on `organizationOf(model)` via `upsert_performance_curve` through `ctx.edit(...)`.
 - [`thermal.listPerformanceData`](#thermallistperformancedata): Read all project-embedded `OperatingSchedule` and `PerformanceCurve` records stored on `organizationOf(model)` in deterministic key order.
+
+## thermal.encodeTracerRuns
+
+Encode one air mask or one frame of concentration bands for thermal.setTracerVolume. Pass integer codes 0 through 7 in cell order. For external encoders, split equal codes into runs of 1 to 512 cells. Write code × 512 + length − 1 as two digits in ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/, high digit first, without padding.
+
+```ts
+encodeTracerRuns(values: readonly number[]): string
+```
+
+Topics: thermal, run length encoding, tracer bands, air mask, encode tracer runs
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Run npm run example -- tracer-volume. A tiny test fixture for checking cell order. */
+import { building, defineScript, thermal, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Added a synthetic tracer volume to test the importer. No solver was run." });
+    const level = building.level(ctx, { name: "Volume sample", elevation: units.mm(0) });
+    const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    const spaceId = building.space(ctx, { level, name: "Test room", number: "DEMO-V",
+      outline: [point(0, 0), point(4000, 0), point(4000, 4000), point(0, 4000)] });
+    const plan = ctx.id("plan");
+    ctx.edit({ type: "create_view", viewId: plan, name: "Synthetic volume example", viewType: "floor_plan",
+      props: { level: "Volume sample", scale: 25 }, crop: { min: { x: -500, y: -1200 }, max: { x: 4500, y: 4500 } } });
+    const grid = { runId: "test-volume", x0Mm: 1000, y0Mm: 1000, dxMm: 2000, dyMm: 2000 };
+    const rows = [[1.2, 0.03], [0.1, null]];
+    thermal.setTracerSlice(ctx, plan, { ...grid, spaceId, zMm: 700, rows,
+      solver: "Synthetic test", ranAt: "2026-01-01T00:00:00Z", unit: "C/Cref", reference: "Test concentration",
+      sourceColumn: 0, sourceRow: 0, source: "Test source", minutesAfterStop: 0,
+      playback: { stopSeconds: 30, outlets: [{ label: "Test vent", removedFractions: [0, 0.1, 0.7] }],
+        frames: [
+          { seconds: 0, rows: [[0, 0], [0, null]] },
+          { seconds: 30, rows },
+          { seconds: 60, rows: [[0.04, 0.06], [0.004, null]] },
+        ] },
+    });
+    // In a real import, classify every solved cell at each time. Cell 3 is solid.
+    // Each frame lists air cells 0, 1, 2 on the lower layer, then 4, 5, 6, 7 above.
+    thermal.setTracerVolume(ctx, plan, { ...grid, nx: 2, ny: 2, nz: 2, z0Mm: 700, dzMm: 1400,
+      sourceCell: 0, outletCells: [7], mask: thermal.encodeTracerRuns([1, 1, 1, 0, 1, 1, 1, 1]),
+      downstream: { method: "Synthetic transfer test", watchedIds: [spaceId], stations: [
+        { label: "Test inlet", pointMm: [4100, 3000, 700], upstream: [0], passedFractions: [0, 0.05, 0.64] },
+      ] },
+      frames: [
+        thermal.encodeTracerRuns([0, 0, 0, 0, 0, 0, 0]),
+        thermal.encodeTracerRuns([6, 3, 4, 5, 4, 3, 2]),
+        thermal.encodeTracerRuns([3, 4, 2, 2, 3, 4, 5]),
+      ],
+    });
+    thermal.setTracerPassages(ctx, plan, {
+      runId: grid.runId, watchedIds: [spaceId], method: "Synthetic section order test",
+      routes: [{ label: "Test duct", cells: [
+        { centerMm: [3450, 3000, 700], axis: [1, 0, 0], lengthMm: 400, diameterMm: 200 },
+        { centerMm: [3850, 3000, 700], axis: [1, 0, 0], lengthMm: 400, diameterMm: 200 },
+      ] }],
+      frames: [
+        { seconds: 0, bands: thermal.encodeTracerRuns([0, 0]) },
+        { seconds: 30, bands: thermal.encodeTracerRuns([5, 3]) },
+        { seconds: 60, bands: thermal.encodeTracerRuns([1, 2]) },
+      ],
+    });
+    ctx.report("Volume test", { spaceId, plan, runId: grid.runId });
+    ctx.label("Attach a test volume to a timed tracer plan");
+  },
+});
+```
+
+</details>
 
 ## thermal.compareMeasured
 
@@ -1365,10 +1443,10 @@ export default defineScript({
 
 ## thermal.setTracerSlice
 
-Run OpenFOAM separately or use another external CFD solver, then plot local tracer concentration after a release on a floor plan and its sheets. Supply a grid of C/Cref ratios, e.g. 0.1 for 10% of the reference concentration. These are local values, not total mass remaining or exposure limits. Give the same reference and basis across plans. S marks the source cell (zero-based column, row). Use reads: { all: true }. Up to 64 by 64 cells, null outside the air domain, first centre at x0Mm, y0Mm. Columns advance in +X, rows in +Y, zMm absolute. Leave 34 mm of paper below the grid, plan at least 170 by 50 mm. Fixed percentage boundaries are 0, 2, 5, 10, 20, 50 and 100. Refresh with the displayed replacesRunId, a new ID and later UTC ranAt on the same grid, source and reference. The space, level, site and explicit watchedIds are tracked for changes after import. For Thermal & loads → Tracer playback, add 2 to 120 frames with increasing elapsed seconds from release start, a stopSeconds shutoff time and the same grid and mask throughout (32768 cells total across frames). Printed rows must equal the sample at stopSeconds + 60 × minutesAfterStop. Optional remainingFraction (0..1) is independently measured domain mass divided by the full emitted mass. Supply it on every frame or none. Optional outlets (1 to 16 unique labels up to 24 characters) give cumulative removedFractions of that same full release, one nondecreasing value from 0 to 1 per frame. Total removed plus remaining must be at most 1.00001. Omit unknown outlets, never infer them from a slice.
+Run OpenFOAM separately or use another external CFD solver, then plot local tracer concentration after a release on a floor plan and its sheets. Supply a grid of C/Cref ratios, e.g. 0.1 for 10% of the reference concentration. These are local values, not total mass remaining or exposure limits. Give the same reference and basis across plans. S marks the source cell (zero-based column, row). Use reads: { all: true }. Up to 64 by 64 cells, null outside the air domain, first centre at x0Mm, y0Mm. Columns advance in +X, rows in +Y, zMm absolute. Leave 34 mm of paper below the grid, plan at least 170 by 50 mm. Fixed percentage boundaries are 0, 2, 5, 10, 20, 50 and 100. Refresh with the displayed replacesRunId, a new ID and later UTC ranAt on the same grid, source and reference. The space, level, site and explicit watchedIds are tracked for changes after import. For Thermal & loads → Tracer playback, add 2 to 120 frames with increasing elapsed seconds from release start, a stopSeconds shutoff time and the same grid and mask throughout (32768 cells total across frames). Printed rows must equal the sample at stopSeconds + 60 × minutesAfterStop. Optional remainingFraction (0..1) is independently measured domain mass divided by the full emitted mass. Supply it on every frame or none. Optional outlets (1 to 16 unique labels up to 24 characters) give cumulative removedFractions of that same full release, one nondecreasing value from 0 to 1 per frame. Total removed plus remaining must be at most 1.00001. Omit unknown outlets, never infer them from a slice. For 3D playback supply playback.volume in the format described by thermal.setTracerVolume or attach it later with that function.
 
 ```ts
-setTracerSlice(ctx: ScriptContext, viewId: string, spec: { spaceId: string, solver: string, runId: string, ranAt: string, unit: "C/Cref", source: string, sourceColumn: number, sourceRow: number, reference: string, minutesAfterStop: number, x0Mm: number, y0Mm: number, zMm: number, dxMm: number, dyMm: number, rows: (number | null)[][], playback?: { stopSeconds: number, frames: { seconds: number, rows: (number | null)[][], remainingFraction?: number }[], outlets?: { label: string, removedFractions: number[] }[] }, watchedIds?: string[], replacesRunId?: string }): void
+setTracerSlice(ctx: ScriptContext, viewId: string, spec: { spaceId: string, solver: string, runId: string, ranAt: string, unit: "C/Cref", source: string, sourceColumn: number, sourceRow: number, reference: string, minutesAfterStop: number, x0Mm: number, y0Mm: number, zMm: number, dxMm: number, dyMm: number, rows: (number | null)[][], playback?: { stopSeconds: number, frames: { seconds: number, rows: (number | null)[][], remainingFraction?: number }[], outlets?: { label: string, removedFractions: number[] }[], volume?: { runId: string, nx: number, ny: number, nz: number, x0Mm: number, y0Mm: number, z0Mm: number, dxMm: number, dyMm: number, dzMm: number, sourceCell: number, outletCells: number[], mask: string, frames: string[] } }, watchedIds?: string[], replacesRunId?: string }): void
 ```
 
 Topics: thermal, CFD, OpenFOAM, passive tracer, concentration map, purge
@@ -1418,6 +1496,160 @@ export default defineScript({
     });
     ctx.report("Synthetic tracer field", { spaceId, plan, sheet, runId: "sample-B" });
     ctx.label("Refresh synthetic tracer overlay on M-793");
+  },
+});
+```
+
+</details>
+
+## thermal.setTracerPassages
+
+Attach OpenFOAM duct cells or other solver samples inside round ducts, pipes or hoses to a timed tracer volume. Use reads: { all: true } and the same run ID, frame seconds and concentration reference as thermal.setTracerVolume. Give a method, model inputs to watch, and up to 32 uniquely named routes with up to 4096 cells total. Give each sampled cylinder a model centre in mm, nonzero axial direction, length and diameter in mm. Each frame uses thermal.encodeTracerRuns on a flat list of the volume's band codes in route then cell order, at most 256000 encoded characters total. Leave uncomputed regions out. The 3D viewer does not invent samples, connect gaps or change the printed plane.
+
+```ts
+setTracerPassages(ctx: ScriptContext, viewId: string, spec: { runId: string, method: string, watchedIds: string[], routes: { label: string, cells: { centerMm: [number, number, number], axis: [number, number, number], diameterMm: number, lengthMm: number }[] }[], frames: { seconds: number, bands: string }[] }): void
+```
+
+Topics: thermal, CFD, ducts, tracer transport, passages
+
+Search phrases: tracer passages, duct tracer, hose playback, exhaust plume and duct, duct contaminant, openfoam duct cells, round passage samples, exhaust hose tracer
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Run npm run example -- tracer-volume. A tiny test fixture for checking cell order. */
+import { building, defineScript, thermal, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Added a synthetic tracer volume to test the importer. No solver was run." });
+    const level = building.level(ctx, { name: "Volume sample", elevation: units.mm(0) });
+    const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    const spaceId = building.space(ctx, { level, name: "Test room", number: "DEMO-V",
+      outline: [point(0, 0), point(4000, 0), point(4000, 4000), point(0, 4000)] });
+    const plan = ctx.id("plan");
+    ctx.edit({ type: "create_view", viewId: plan, name: "Synthetic volume example", viewType: "floor_plan",
+      props: { level: "Volume sample", scale: 25 }, crop: { min: { x: -500, y: -1200 }, max: { x: 4500, y: 4500 } } });
+    const grid = { runId: "test-volume", x0Mm: 1000, y0Mm: 1000, dxMm: 2000, dyMm: 2000 };
+    const rows = [[1.2, 0.03], [0.1, null]];
+    thermal.setTracerSlice(ctx, plan, { ...grid, spaceId, zMm: 700, rows,
+      solver: "Synthetic test", ranAt: "2026-01-01T00:00:00Z", unit: "C/Cref", reference: "Test concentration",
+      sourceColumn: 0, sourceRow: 0, source: "Test source", minutesAfterStop: 0,
+      playback: { stopSeconds: 30, outlets: [{ label: "Test vent", removedFractions: [0, 0.1, 0.7] }],
+        frames: [
+          { seconds: 0, rows: [[0, 0], [0, null]] },
+          { seconds: 30, rows },
+          { seconds: 60, rows: [[0.04, 0.06], [0.004, null]] },
+        ] },
+    });
+    // In a real import, classify every solved cell at each time. Cell 3 is solid.
+    // Each frame lists air cells 0, 1, 2 on the lower layer, then 4, 5, 6, 7 above.
+    thermal.setTracerVolume(ctx, plan, { ...grid, nx: 2, ny: 2, nz: 2, z0Mm: 700, dzMm: 1400,
+      sourceCell: 0, outletCells: [7], mask: thermal.encodeTracerRuns([1, 1, 1, 0, 1, 1, 1, 1]),
+      downstream: { method: "Synthetic transfer test", watchedIds: [spaceId], stations: [
+        { label: "Test inlet", pointMm: [4100, 3000, 700], upstream: [0], passedFractions: [0, 0.05, 0.64] },
+      ] },
+      frames: [
+        thermal.encodeTracerRuns([0, 0, 0, 0, 0, 0, 0]),
+        thermal.encodeTracerRuns([6, 3, 4, 5, 4, 3, 2]),
+        thermal.encodeTracerRuns([3, 4, 2, 2, 3, 4, 5]),
+      ],
+    });
+    thermal.setTracerPassages(ctx, plan, {
+      runId: grid.runId, watchedIds: [spaceId], method: "Synthetic section order test",
+      routes: [{ label: "Test duct", cells: [
+        { centerMm: [3450, 3000, 700], axis: [1, 0, 0], lengthMm: 400, diameterMm: 200 },
+        { centerMm: [3850, 3000, 700], axis: [1, 0, 0], lengthMm: 400, diameterMm: 200 },
+      ] }],
+      frames: [
+        { seconds: 0, bands: thermal.encodeTracerRuns([0, 0]) },
+        { seconds: 30, bands: thermal.encodeTracerRuns([5, 3]) },
+        { seconds: 60, bands: thermal.encodeTracerRuns([1, 2]) },
+      ],
+    });
+    ctx.report("Volume test", { spaceId, plan, runId: grid.runId });
+    ctx.label("Attach a test volume to a timed tracer plan");
+  },
+});
+```
+
+</details>
+
+## thermal.setTracerVolume
+
+Run OpenFOAM separately or use another external CFD solver. With reads: { all: true }, attach the 3D concentration bands once to an existing thermal.setTracerSlice playback with the same runId. Give absolute first cell centre and spacing in mm. Index from zero along +X fastest, then +Y, then +Z. Use full grid indices for sourceCell and outletCells in playback outlet order. Use thermal.encodeTracerRuns on the full mask (1 air, 0 solid) and separately on each frame of air cells only, in playback time order. Code 0 is below 0.0001 C/Cref. Codes 1 through 7 start at 0.0001, 0.001, 0.01, 0.05, 0.2, 1 and 5. Match the plan's sampled centres, masks and bands. Supply the full solved field at each time. The outlet amounts come from the recorded integrals. Optional downstream stations report separately solved cumulative fractions passing world points in model mm. Give the method, watched equipment and route IDs, and unique station labels. Use zero-based upstream outlet indices once across stations. Passed mass cannot exceed the connected outlet totals. Never add downstream totals to room removal. Limits are 256 cells per axis, 131072 cells per grid, 8000000 across frames and 256000 encoded characters in total.
+
+```ts
+setTracerVolume(ctx: ScriptContext, viewId: string, spec: { runId: string, nx: number, ny: number, nz: number, x0Mm: number, y0Mm: number, z0Mm: number, dxMm: number, dyMm: number, dzMm: number, sourceCell: number, outletCells: number[], mask: string, frames: string[], downstream?: { method: string, watchedIds: string[], stations: { label: string, pointMm: [number, number, number], upstream: number[], passedFractions: number[] }[] } }): void
+```
+
+Topics: thermal, CFD, 3D concentration field, volumetric playback, contaminant transport, exhaust
+
+Search phrases: tracer volume, 3D contaminant playback, volumetric tracer, openfoam volume, 3D tracer playback, exhaust removal, tracer voxels, contaminant volume, fan inlet tracer, 3D tracer, volumetric contaminant playback
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Run npm run example -- tracer-volume. A tiny test fixture for checking cell order. */
+import { building, defineScript, thermal, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Added a synthetic tracer volume to test the importer. No solver was run." });
+    const level = building.level(ctx, { name: "Volume sample", elevation: units.mm(0) });
+    const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    const spaceId = building.space(ctx, { level, name: "Test room", number: "DEMO-V",
+      outline: [point(0, 0), point(4000, 0), point(4000, 4000), point(0, 4000)] });
+    const plan = ctx.id("plan");
+    ctx.edit({ type: "create_view", viewId: plan, name: "Synthetic volume example", viewType: "floor_plan",
+      props: { level: "Volume sample", scale: 25 }, crop: { min: { x: -500, y: -1200 }, max: { x: 4500, y: 4500 } } });
+    const grid = { runId: "test-volume", x0Mm: 1000, y0Mm: 1000, dxMm: 2000, dyMm: 2000 };
+    const rows = [[1.2, 0.03], [0.1, null]];
+    thermal.setTracerSlice(ctx, plan, { ...grid, spaceId, zMm: 700, rows,
+      solver: "Synthetic test", ranAt: "2026-01-01T00:00:00Z", unit: "C/Cref", reference: "Test concentration",
+      sourceColumn: 0, sourceRow: 0, source: "Test source", minutesAfterStop: 0,
+      playback: { stopSeconds: 30, outlets: [{ label: "Test vent", removedFractions: [0, 0.1, 0.7] }],
+        frames: [
+          { seconds: 0, rows: [[0, 0], [0, null]] },
+          { seconds: 30, rows },
+          { seconds: 60, rows: [[0.04, 0.06], [0.004, null]] },
+        ] },
+    });
+    // In a real import, classify every solved cell at each time. Cell 3 is solid.
+    // Each frame lists air cells 0, 1, 2 on the lower layer, then 4, 5, 6, 7 above.
+    thermal.setTracerVolume(ctx, plan, { ...grid, nx: 2, ny: 2, nz: 2, z0Mm: 700, dzMm: 1400,
+      sourceCell: 0, outletCells: [7], mask: thermal.encodeTracerRuns([1, 1, 1, 0, 1, 1, 1, 1]),
+      downstream: { method: "Synthetic transfer test", watchedIds: [spaceId], stations: [
+        { label: "Test inlet", pointMm: [4100, 3000, 700], upstream: [0], passedFractions: [0, 0.05, 0.64] },
+      ] },
+      frames: [
+        thermal.encodeTracerRuns([0, 0, 0, 0, 0, 0, 0]),
+        thermal.encodeTracerRuns([6, 3, 4, 5, 4, 3, 2]),
+        thermal.encodeTracerRuns([3, 4, 2, 2, 3, 4, 5]),
+      ],
+    });
+    thermal.setTracerPassages(ctx, plan, {
+      runId: grid.runId, watchedIds: [spaceId], method: "Synthetic section order test",
+      routes: [{ label: "Test duct", cells: [
+        { centerMm: [3450, 3000, 700], axis: [1, 0, 0], lengthMm: 400, diameterMm: 200 },
+        { centerMm: [3850, 3000, 700], axis: [1, 0, 0], lengthMm: 400, diameterMm: 200 },
+      ] }],
+      frames: [
+        { seconds: 0, bands: thermal.encodeTracerRuns([0, 0]) },
+        { seconds: 30, bands: thermal.encodeTracerRuns([5, 3]) },
+        { seconds: 60, bands: thermal.encodeTracerRuns([1, 2]) },
+      ],
+    });
+    ctx.report("Volume test", { spaceId, plan, runId: grid.runId });
+    ctx.label("Attach a test volume to a timed tracer plan");
   },
 });
 ```

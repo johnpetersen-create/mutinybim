@@ -6,6 +6,7 @@ import {
   elementsOfKind,
   extractSpaceAnalyticalBoundaries,
   leafSpaces,
+  isLiveElement,
   isUnfilledOpening,
   materialIn,
   paperSizeText,
@@ -64,7 +65,7 @@ import {
   type IeccRoofClass,
   type IeccWallClass,
 } from "./code-limits";
-import { glazedWallFenestration, storefrontFenestration, unfilledOpeningWarnings, type GlazedWallFenestration } from "./epjson/glazed-wall";
+import { glazedWallFenestration, storefrontFenestration, usableShgc, unfilledOpeningWarnings, type GlazedWallFenestration } from "./epjson/glazed-wall";
 import { personSensibleW, type ResolvedRoomGainInputs } from "./gain-inputs";
 import type { RoomUseMatch } from "./internal-loads";
 import { roomGainHours, roomGainSchedulesByKind, type RoomGainHours } from "./gain-schedules";
@@ -227,6 +228,7 @@ export interface OrientationExposureRow {
   readonly grossAreaFt2: number;
   readonly glazingAreaM2: number;
   readonly glazingAreaFt2: number;
+  /** Opaque doors only. A GlassDoor contributes to the glazing area and WWR. */
   readonly doorAreaM2: number;
   readonly doorAreaFt2: number;
   readonly netOpaqueAreaM2: number;
@@ -261,6 +263,7 @@ export interface EnvelopeTotalsSummary {
   readonly grossExteriorWallM2: number;
   readonly glazingFt2: number;
   readonly glazingM2: number;
+  /** Opaque exterior doors. The glazing totals include rated glass doors. */
   readonly exteriorDoorFt2: number;
   readonly exteriorDoorM2: number;
   readonly netOpaqueWallFt2: number;
@@ -513,7 +516,8 @@ function resolveAssemblyLabel(model: ModelState, sourceElementId: ElementId | un
   const el = model.elements[sourceElementId];
   if (!el) return fallback;
   const typeId = "typeId" in el && typeof el.typeId === "string" ? el.typeId : undefined;
-  const typeEl = typeId ? model.elements[typeId] : undefined;
+  const candidate = typeId ? model.elements[typeId] : undefined;
+  const typeEl = isLiveElement(candidate) ? candidate : undefined;
   if (typeEl?.kind === "part_type") return typeEl.definition.typeName.trim() || fallback;
   if (typeEl && "name" in typeEl && typeof typeEl.name === "string" && typeEl.name.trim().length > 0) {
     return typeEl.name.trim();
@@ -748,10 +752,24 @@ function resolveSubSurfaceThermalMetrics(
       isGlazedDoor: false,
     };
   }
+  if (sub.openingType === "door") {
+    // Use the same resolved instance or type rating as both load paths, including legacy keys.
+    const parsed = sub.uValue.parsedNumericSi;
+    const hasU = parsed !== undefined && parsed > 0;
+    const uSi = hasU ? parsed : DEFAULT_DOOR_U_SI;
+    const shgc = usableShgc(sub.shgc.parsedNumericSi);
+    return {
+      uSi,
+      rSi: 1 / uSi,
+      ...(shgc !== undefined ? { shgc } : {}),
+      source: hasU ? "Authored" : "ASHRAE Default",
+      isGlazedDoor: shgc !== undefined,
+    };
+  }
   const el = model.elements[sub.elementId];
   const typeEl = el && "typeId" in el && typeof el.typeId === "string" ? model.elements[el.typeId] : undefined;
   const elVals = el && "values" in el ? (el.values as Readonly<Record<string, unknown>> | undefined) : undefined;
-  const typeVals = typeEl && "values" in typeEl ? (typeEl.values as Readonly<Record<string, unknown>> | undefined) : undefined;
+  const typeVals = isLiveElement(typeEl) && "values" in typeEl ? (typeEl.values as Readonly<Record<string, unknown>> | undefined) : undefined;
 
   const rawU = elVals?.["architecture.thermal_transmittance"] ?? typeVals?.["architecture.thermal_transmittance"] ?? sub.uValue?.parsedNumericSi;
   const rawShgc = elVals?.["architecture.shgc"] ?? typeVals?.["architecture.shgc"] ?? sub.shgc?.parsedNumericSi;
@@ -759,21 +777,9 @@ function resolveSubSurfaceThermalMetrics(
   const parsedShgc = parseThermalTextValue(rawShgc, "shgc").parsedNumericSi;
 
   const authoredU = parsedU !== undefined && parsedU > 0 ? parsedU : undefined;
-  const authoredShgc = parsedShgc !== undefined && parsedShgc > 0 && parsedShgc < 1 ? parsedShgc : undefined;
+  const authoredShgc = usableShgc(parsedShgc);
   const hasAuthoredU = authoredU !== undefined;
   const hasAuthoredShgc = authoredShgc !== undefined;
-
-  if (sub.openingType === "door") {
-    const uSi = authoredU ?? DEFAULT_DOOR_U_SI;
-    const isGlazedDoor = hasAuthoredShgc;
-    return {
-      uSi,
-      rSi: 1 / uSi,
-      ...(hasAuthoredShgc ? { shgc: authoredShgc } : {}),
-      source: hasAuthoredU ? "Authored" : "ASHRAE Default",
-      isGlazedDoor,
-    };
-  }
 
   const uSi = authoredU ?? DEFAULT_WINDOW_U_SI;
   const shgc = authoredShgc ?? DEFAULT_WINDOW_SHGC;
@@ -1240,7 +1246,9 @@ export function extractThermalEnvelopeAndAssumptions(
             ...(sub.part ? { counted: false } : {}),
           });
 
-          if (sub.openingType === "door") {
+          // Keep the assembly row as a door, but count its area in the same
+          // bucket as EnergyPlus. Each opening must come off the wall once.
+          if (sub.openingType === "door" && !subMetrics.isGlazedDoor) {
             subDoorM2 += sub.grossAreaM2;
             exteriorDoorM2 += sub.grossAreaM2;
           } else {

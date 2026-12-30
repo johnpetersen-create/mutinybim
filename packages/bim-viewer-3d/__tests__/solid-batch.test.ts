@@ -5,10 +5,11 @@
  * each view, and that everything which looks for one solid still finds it.
  */
 import * as THREE from "three";
-import { asElementId } from "@permitzip/bim-kernel";
+import { asElementId, type ModelState } from "@permitzip/bim-kernel";
 import { ColliderSpatialIndex, colliderSource, interactionHit } from "../src/collider-index";
 import type { Vec3Tuple } from "../src/coords";
 import type { Solid } from "../src/native-geometry";
+import { WalkDistance } from "../src/walk-distance";
 import { bySquare, outlineNearest, placeOfHit, SolidBatch, type Piece } from "../src/solid-batch";
 
 const material = new THREE.MeshStandardMaterial();
@@ -387,4 +388,60 @@ it("indexes a distant square on approach and sees a moved piece on the next walk
   const [moved] = index.query(0, 0, 1);
   expect(moved && colliderSource(moved).piece).toBe(0);
   expect(index.query(0, 100, 1)).toHaveLength(0);
+});
+
+test("CPU Draft draws distant details once and restores every hidden, covered and picked piece after an interrupted draw", () => {
+  const near = piece("near", [0, 0, -1]);
+  const far = piece("far", [0, 0, -10]);
+  const batch = batchOf([near, far, piece("other", [0, 0, -9]), piece("covered", [0, 0, -8])]);
+  batch.showPiece(2, false);
+  batch.cover(3, true);
+  const scene = new THREE.Scene();
+  scene.add(batch);
+  const camera = eye([0, 0, 0], [0, 0, -1]);
+  const distance = new WalkDistance();
+  const model = { elements: { near: { kind: "part" } } } as unknown as ModelState;
+  const entries = [{ object: batch, elementId: near.solid.elementId }];
+  const shown = () => [0, 1, 2, 3].map((i) => batch.drawsPiece(i));
+  const before = shown();
+  expect(() => distance.draw(scene, camera, model, entries, 160, () => {
+    expect(shown()).toEqual([true, false, false, false]);
+    expect(batch.elementAt(1)).toBe(far.solid.elementId);
+    expect(scene.children[1]).toMatchObject({ isInstancedMesh: true, count: 1 });
+    throw new Error("lost context");
+  })).toThrow("lost context");
+  expect(shown()).toEqual(before);
+  expect(batch.material).toBe(material);
+  expect(scene.children).toEqual([batch]);
+  batch.setMatrixAt(1, new THREE.Matrix4().makeTranslation(0, 0, -1 - batch.position.z));
+  distance.draw(scene, camera, model, entries, 160, () => {
+    expect(shown()).toEqual(before);
+    expect(scene.children).toEqual([batch]);
+  });
+  distance.dispose();
+});
+
+test("a far part stays visible in Draft and returns to its actual shape up close", () => {
+  const scene = new THREE.Scene();
+  const camera = eye([0, 0, 10], [0, 0, 0]);
+  const mesh = new THREE.Mesh(unit, material);
+  const wall = new THREE.Mesh(unit, material);
+  scene.add(mesh, wall);
+  const distance = new WalkDistance();
+  const model = { elements: { p: { kind: "part" }, w: { kind: "wall" } } } as unknown as ModelState;
+  const entries = [{ object: mesh, elementId: asElementId("p") }, { object: wall, elementId: asElementId("w") }];
+  distance.draw(scene, camera, model, entries, 160, () => {
+    expect(mesh.visible).toBe(false);
+    expect(wall.visible).toBe(true);
+    expect(wall.material).toBeInstanceOf(THREE.MeshLambertMaterial);
+    expect(scene.children[2]).toMatchObject({ isInstancedMesh: true, count: 1 });
+  });
+  expect(mesh.visible).toBe(true);
+  expect(wall.material).toBe(material);
+  camera.position.z = 1.5;
+  distance.draw(scene, camera, model, entries, 160, () => {
+    expect(mesh.visible).toBe(true);
+    expect(scene.children).toHaveLength(2);
+  });
+  distance.dispose();
 });

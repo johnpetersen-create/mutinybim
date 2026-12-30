@@ -5,6 +5,7 @@ import { avatarOf } from "../part-model/avatar";
 import { parseContentDigest } from "../authorship/canonical";
 import { meshFileDigestsIn, meshFileId, meshFileNamed, visualFileNamed } from "../part-model/mesh-file";
 import { levelOf, ownLevelId } from "../fields/providers/level-room";
+import { OPENING_FILL_OFFSET_KEY, openingFillOffsetMm } from "../model";
 import { ORGANIZATION_ZONE } from "../organization/model";
 import { GLOBAL_LEVEL } from "../partition";
 import { elementKindTable, kernelKindRow } from "../registry/element-kind-point";
@@ -161,6 +162,11 @@ function projected(el: BimElement, face: KindPlayFace, ctx: PlayContext, model: 
   if (cls) out.classId = cls;
   if ("values" in el && el.values) {
     const values = playValues(el.values as Readonly<Record<string, ParamValue>>);
+    // The frame can be offset from the hole. Carry only the measured distance on openings.
+    if (el.kind === "opening") {
+      const offset = openingFillOffsetMm(el);
+      if (offset !== null) values[OPENING_FILL_OFFSET_KEY] = offset;
+    }
     if (cls) addClassValues(values, cls, el, ctx.elements);
     out.values = values;
   }

@@ -37,12 +37,14 @@ interface Props {
   readonly assistant?: AssistantTarget
   /** Walking is all this page does, so the walk brings its own meeting button, tools and way back in. An editor has places for them. */
   readonly alone?: boolean
+  /** A saved release cannot join the live room. */
+  readonly solo?: boolean
 }
 
 type WalkHint = { text: string; usable: boolean; driving?: WalkDriving | undefined }
 
 /** Everything drawn over a walk: what you can use, the course, the meeting and the keys. */
-export function WalkShell({ walk, shown, units, link, invite, assistant, edit = null, alone = false }: Props) {
+export function WalkShell({ walk, shown, units, link, invite, assistant, edit = null, alone = false, solo = false }: Props) {
   const { viewer, walking, meet } = walk
   const [hint, setHint] = useState<WalkHint>({ text: '', usable: false })
   useEffect(() => {
@@ -67,7 +69,7 @@ export function WalkShell({ walk, shown, units, link, invite, assistant, edit = 
       {alone && viewer && (
         <div className="absolute right-3 top-3 z-30 flex flex-col items-end gap-1.5">
           <div className="flex gap-1.5">
-            <MeetButton meet={meet} panelOpen={walk.panelOpen} onTogglePanel={walk.panelOpen ? walk.closePanel : walk.openPanel} />
+            {!solo && <MeetButton meet={meet} panelOpen={walk.panelOpen} onTogglePanel={walk.panelOpen ? walk.closePanel : walk.openPanel} />}
             {!walking && <Button size="sm" className="h-7 px-2 text-xs" onClick={(e) => { if (e.detail > 0) e.currentTarget.blur(); walk.toggle() }}><Footprints data-icon="inline-start" />Walk</Button>}
           </div>
           {meet.turnedAway && !meet.room && <p role="status" className="w-56 rounded-lg border bg-background/95 px-3 py-2 text-xs text-foreground shadow-md">{meet.turnedAway}</p>}

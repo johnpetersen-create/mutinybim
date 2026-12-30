@@ -19,6 +19,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`rendering.setFaceMaterials`](#renderingsetfacematerials): Assigns per-face PBR materials (exterior/interior wall faces, top/bottom slab faces, primary finish, glass, and exteriorSide) on one or more elements. `glazing` is the glass of a window, a glazed door or a storefront, or of a window, door or wall type: a material of category `glazing` from the add-ons or `rendering.defineMaterial`, drawn in 3D and stills.
 - [`rendering.attachVisualAsset`](#renderingattachvisualasset): Attaches a validated glTF/GLB (including Draco/KTX2 compressed) visualAsset mesh to an existing part_type while keeping its parametric fallback geometry, connectors, and params intact.
 - [`rendering.realisticView`](#renderingrealisticview): Creates a saved perspective 3D view with `visualStyle: "realistic"`, exact eye/target camera coordinates, and optional persisted lighting/atmosphere (lightingPreset, localTimeHours, dayOfYear, exposureOffset, or full ViewAtmosphere).
+- [`rendering.showcaseSnapshot`](#renderingshowcasesnapshot): Prepare the read-only walk for a showcase release from the whole working model.
 - [`rendering.walkthroughPreset`](#renderingwalkthroughpreset): Creates a saved realistic eye-level walkthrough 3D view centered inside a room or space (default 1.68 m eye height) ready for first-person Game Walk.
 - [`rendering.exportGlbSummary`](#renderingexportglbsummary): Builds a kernel glTF 2.0 binary (.glb) mesh scene for the model, level, or element subset and returns byte/node/material/triangle counts and optional capped base64.
 - [`rendering.visualAssets`](#renderingvisualassets): Lists registered 3D visual assets from every trade with compact details.
@@ -183,13 +184,13 @@ export default defineScript({
 
 ## rendering.defineMaterial
 
-Saves (or changes) a material of the model's own, `project.<word>`: colour, roughness, metalness, a procedural pattern at a real tile size, a painting of your own (`paint`, `fit` and `faces`, as PartBuilder.material takes them), and thermal data (conductivity or R per inch, density, specific heat, solar reflectance, emittance) plus credit and licence. A model record: it syncs, branches, merges and undoes, and every reader resolves it (renderer, plan poché, `building.assemblyThermal`, the EnergyPlus compile). `displayColorOnly: true` says the colour is only how it looks (as an IFC import marks the materials it makes from its file's colours): room light estimates then keep their standard values and glass goes by opacity; saving without it clears it. Words in its id pick how a pattern is drawn: `stone` with `marble` has veins, `insulation` with `foam`, `board` or `jacket` is smooth and any other is wool. Plain `wood` is cut board by board in a Realistic view: each separate piece of a body has its grain along its length. With `floor`, `plank`, `deck` or `siding` in its id it is boards already laid, and keeps their direction. A Realistic view shows a dark color as a coat over the metal, whatever its `metalness`, because no bare metal is dark. Returns its id.
+Saves (or changes) a material of the model's own, `project.<word>`: colour, roughness, metalness, a procedural pattern at a real tile size, a painting of your own (`paint`, `fit` and `faces`, as PartBuilder.material takes them), and thermal data (conductivity or R per inch, density, specific heat, solar reflectance, emittance) plus credit and licence. For a glowing fixture lens, give `emissive` as #rrggbb and a nonnegative `emissiveIntensity` multiplier (default 1, zero turns it off). This changes the render only. See track-supply. A model record: it syncs, branches, merges and undoes, and every reader resolves it (renderer, plan poché, `building.assemblyThermal`, the EnergyPlus compile). `displayColorOnly: true` says the colour is only how it looks (as an IFC import marks the materials it makes from its file's colours): room light estimates then keep their standard values and glass goes by opacity; saving without it clears it. Words in its id pick how a pattern is drawn: `stone` with `marble` has veins, `insulation` with `foam`, `board` or `jacket` is smooth and any other is wool. Plain `wood` is cut board by board in a Realistic view: each separate piece of a body has its grain along its length. With `floor`, `plank`, `deck` or `siding` in its id it is boards already laid, and keeps their direction. A Realistic view shows a dark color as a coat over the metal, whatever its `metalness`, because no bare metal is dark. Returns its id.
 
 ```ts
 defineMaterial(ctx: ScriptContext, spec: RenderingProjectMaterialSpec): string
 ```
 
-Topics: project material, custom material, define material, new material, finish, stucco, stone, tile, wood, pbr, r per inch, conductivity, cool roof, solar reflectance, emittance, license, credit, display colour, display color only, ifc colour, paint, texture, painted finish
+Topics: project material, custom material, define material, emissive, emissiveIntensity, glowing lens, new material, finish, stucco, stone, tile, wood, pbr, r per inch, conductivity, cool roof, solar reflectance, emittance, license, credit, display colour, display color only, ifc colour, paint, texture, painted finish
 
 <details><summary>Example script</summary>
 
@@ -664,6 +665,33 @@ export default defineScript({
 
 </details>
 
+## rendering.showcaseSnapshot
+
+Prepare the read-only walk for a showcase release from the whole working model. The scene JSON is private. Report only counts and omissions. This never publishes. After saving Main, the owner can add a same-revision PDF and publish or withdraw under Share, Manage releases.
+
+```ts
+showcaseSnapshot(ctx: ScriptContext): { revision: number, startViewId: string | null, records: number, shapes: number, omitted: { kinds: Readonly<Record<string, number>>, fileParts: number, pictures: number, sounds: number, lamps: number }, sceneJson: string }
+```
+
+Topics: showcase, snapshot, public walkthrough, embed, portfolio, release, guest-start, publish, drawings
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const { revision, records, shapes, startViewId, omitted } = rendering.showcaseSnapshot(ctx);
+    ctx.report("Private walk preview", { revision, records, shapes, startViewId, omitted });
+  },
+});
+```
+
+</details>
+
 ## rendering.walkthroughPreset
 
 Creates a saved realistic eye-level walkthrough 3D view centered inside a room or space (default 1.68 m eye height) ready for first-person Game Walk. Set id to "guest-start" to choose the camera for new hosted guest links. Saving the view grants no access. For Walk together, give each person a separate saved view using opposite startOffset distances [east, north]. Check for obstacles. Each person opts into live avatars in Walk on the same branch. For a checkpoint game, course takes 2 to 32 labeled offsets from the room interior point, a radius (0.2–5 m, default 0.8) and an optional NPC guide (0.1–8 m/s, default 1.4). Check that straight segments are clear. Each player starts fresh on entering Walk. guide.avatar is a part type it wears (PartBuilder.avatar, or a built-in one). Optional walkProfile is the walker's body: probe bands above the floor (samples can miss thin obstacles), maxStep, ledge, radius, walk, sprint, crouch and ladder speeds, jumpSpeed and gravity as distances per second, and abilities (fly, sprint, jump, climb, changeSpeed), each on unless set to false. What it leaves out is a standing adult's. walkProfile.startBehind: true starts the walk seen from behind the walker, false from their eyes. Left out, it starts the way that person last chose. Either way they can switch with 2. walkProfile.wear sets the crew: who people look like when they chose no avatar, such as ["people.construction-woman", "people.construction-man", "people.vest-man"], which the host offers, or your own avatar part types. Each person keeps one of them, guests too, and a choice they made wins. Left out, it is the host's own, people in work clothes; [] is the plain person. On their own these two leave eye height to what each person wears; anything else in walkProfile fixes it. A `discipline` draws the other disciplines see-through, but whoever walks sees all of them solid. To keep some see-through in the walk too, ask for it: `documents.setView(ctx, view, { categoryOverrides: { duct: { halftone: true } } })`.
@@ -997,7 +1025,7 @@ export default defineScript({
 
 ## rendering.renderStill
 
-Renders a final still on the server from the saved revision: path traced on the CPU (sun, sky, soft shadows, indirect light; glowing emissive materials draw bright and light the scene, so a dusk or night still shows its lights), saved as a PNG export row with `download_url` like a GLB. On a read-only run, the app and local MCP server also attach the first still up to 768 KiB and 1280 pixels per side. `still_preview` gives the one-based image and file indices. Try 640 by 360 for a visual check. Name a saved 3D view, give eye and target, or pass `stillSpec`'s result; set time of day, preset and exposure. `timeOfDay` reads on `dayOfYear` (default the view's, else 172, June 21, when 18:00 is still daylight at most sites): for a winter dusk give both, such as `timeOfDay: 16.5, dayOfYear: 355`. Over a size, samples or time limit it is refused in words. A render still running after about 40 s answers `status: "pending"`: send the same call again to read the file. The trace runs at the server's lowest processor priority, so other runs on the server stay quick; when the server gives it less than half the processor time its threads ask (a busy or throttled machine), the file's warnings, and a render stopped at the time limit, say so. A host that renders on a render machine of its own refuses in words when that machine is busy or out of reach: nothing is saved; send the call again in a minute. Modeled parts are traced from their solids, as the 3D viewer draws them; if the server can't load its solid geometry engine, the file's warnings say so.
+Renders a final still on the server from the saved revision: path traced on the CPU (sun, sky, soft shadows, indirect light; glowing emissive materials draw bright and light the scene, so a dusk or night still shows its lights), saved as a PNG export row with `download_url` like a GLB. On a read-only run, the app and local MCP server also attach the first still up to 768 KiB and 1280 pixels per side. `still_preview` gives the one-based image and file indices. Try 640 by 360 for a visual check. Name a saved 3D view, give eye and target, or pass `stillSpec`'s result; set time of day, preset and exposure. `timeOfDay` reads on `dayOfYear` (default the view's, else 172, June 21, when 18:00 is still daylight at most sites): for a winter dusk give both, such as `timeOfDay: 16.5, dayOfYear: 355`. Over a size, samples or time limit it is refused in words. A render still running after about 40 s answers `status: "pending"`: send the same call again to read the file. The trace runs at the server's lowest processor priority, so other runs on the server stay quick; when the server gives it less than half the processor time its threads ask (a busy or throttled machine), the file's warnings, and a render stopped at the time limit, say so. A host that renders on a render machine of its own refuses in words when that machine is busy or out of reach: nothing is saved; send the call again in a minute. Shows physical finishes on services and repeats built-in scans such as brick and wood at their real scale. Only the bundled opaque color maps are sampled. No remote or project images are loaded. Modeled parts are traced from their solids, as the 3D viewer draws them; if the server can't load its solid geometry engine, the file's warnings say so.
 
 ```ts
 renderStill(ctx: ScriptContext, spec?: RenderStillSpec): RenderJobInfo
@@ -1005,7 +1033,7 @@ renderStill(ctx: ScriptContext, spec?: RenderStillSpec): RenderJobInfo
 
 Topics: rendering, render, still, final render, presentation render, path tracing, pathtracer, path traced, photorealistic, image, png, picture, hero shot, time of day, sun, exposure, download, export image, dusk, night, emissive, glow, lights, pending
 
-Search phrases: render a still, final quality render, path traced still, presentation render, dusk render with lights, long render pending
+Search phrases: render a still, final quality render, path traced still, presentation render, dusk render with lights, long render pending, glass refraction, sun through windows, render brick texture, physical duct finish, render wood grain
 
 <details><summary>Example script</summary>
 

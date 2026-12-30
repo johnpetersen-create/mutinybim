@@ -130,8 +130,14 @@ it("uses the part the walker faces before a door beside it, reaches for it, and 
   try {
     use.setTargets([{ ...fixture, open }]);
     use.step(.1);
+    use.show(true);
+    expect(use.hands.group.visible).toBe(true);
+    use.show(true, true);
+    expect(use.hands.group.visible).toBe(false);
     expect(report).toHaveBeenLastCalledWith("Open · Panel door", true);
     key();
+    use.show(true, true);
+    expect(use.hands.group.visible).toBe(true);
     expect(open).not.toHaveBeenCalled();
     expect(take).toHaveBeenCalledTimes(1);
     expect(take.mock.calls[0]?.[0]).toMatchObject({ grip: { kind: "press" }, frame: { position: prompt.at } });

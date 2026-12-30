@@ -171,6 +171,22 @@ async function ensureTargetLoaded(target: string): Promise<void> {
       // Non-fatal: exportTo will report a clear unknown-target error if CAD export is unavailable.
     }
   }
+  if (target === "landxml" || target.endsWith(".landxml")) {
+    try {
+      const modName = "@permitzip/bim-pack-civil";
+      await import(modName);
+    } catch {
+      // Non-fatal: exportTo will report a clear unknown-target error if Civil export is unavailable.
+    }
+  }
+  if (target === "radiance" || target.endsWith(".radiance")) {
+    try {
+      const modName = "@permitzip/bim-pack-electrical";
+      await import(modName);
+    } catch {
+      // Non-fatal: exportTo will report a clear unknown-target error if Electrical export is unavailable.
+    }
+  }
 }
 
 const isPdfRequest = (req: ScriptExportRequest) => !req.render && (req.scope.kind === "sheets" || req.target === "pdf");
@@ -302,6 +318,7 @@ export async function exportScriptRequests(
     scope: toKernelScope(req.scope),
     ...(req.fileName !== undefined ? { fileName: req.fileName } : {}),
     options: {
+      ...(req.options ?? {}),
       ...(req.schema !== undefined ? { schema: req.schema } : {}),
       ...(req.include4d === true ? { include4d: true } : {}),
       ...(req.recordEvidenceIds !== undefined ? { recordEvidenceIds: req.recordEvidenceIds } : {}),

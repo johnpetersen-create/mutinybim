@@ -29,6 +29,8 @@ import {
   routeFittingSlotsFor,
   segmentWidthAxis,
   collectHeightChange,
+  collectRunLevelChange,
+  collectBranch,
   anchorPointsFieldPath,
   ANCHOR_POINTS_HINTS_KEY,
   type AnchorPointSet,
@@ -53,6 +55,8 @@ import {
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
+import { placeHanger as placeHangerImpl, setRodLength as setRodLengthImpl, type PlacedHanger, type PlaceHangerSpec, type SetRodLengthSpec } from "./kit-run-parts";
+export type { PlacedHanger, PlaceHangerSpec, RunStation, SetRodLengthSpec } from "./kit-run-parts";
 import { runReachability, type ReachableFromOptions, type RunReachability } from "./kit-reachability";
 import { suggestConduitRoutes, type ConduitRouteSuggestions, type ConduitRouteSuggestionSpec } from "./kit-conduit-routes";
 import { onCompleteWorking, onUneditedInput, onWorking, sliceOf } from "./working";
@@ -604,6 +608,26 @@ const HEIGHT_KINDS: ReadonlySet<string> = new Set(["run_segment", "run_fitting",
 /** `move_elements` takes at most this many ids in one edit. */
 const MAX_HEIGHT_CHANGE_IDS = 500;
 
+export interface ChangeRunLevelSpec {
+  /** The runs: segment and fitting ids. Taps and valves on them, and fittings between them, go too. */
+  readonly ids?: readonly string[];
+  /** Also every run segment and run fitting the script reads or made whose id starts with one of these (`"stk-a-"`). */
+  readonly prefixes?: readonly string[];
+  /** The level they go to: its id, or the name of exactly one level the script read. */
+  readonly level: string;
+  /** "elevation" (default): the same place in the building. "offset": the same height above the new level, so they move up or down. */
+  readonly keep?: "elevation" | "offset";
+}
+
+export interface ChangedRunLevel {
+  readonly levelId: string;
+  readonly keep: "elevation" | "offset";
+  /** Every piece named or carried, including any already on the level. */
+  readonly elementIds: readonly string[];
+}
+
+const CHANGE_RUN_LEVEL_OPTIONS = knownOptionKeys<ChangeRunLevelSpec>({ ids: true, prefixes: true, level: true, keep: true });
+
 function riserSeed(ctx: ScriptContext, ref: RiserRef, helper: string): RiserCollection {
   const collected = onWorking(ctx, helper, (m) => {
     if (typeof ref === "string") return collectRiserElements(m.elements, asElementId(ref));
@@ -627,6 +651,15 @@ function serviceLink(ctx: ScriptContext, linkId: string) {
   if (link.kind !== "service_link") throw new ScriptRunError(`Expected a service link ID, got ${link.kind} ${linkId}.`);
   return link;
 }
+
+export interface SetBranchSystemSpec {
+  /** What `routes.branch` returned for the branch, or the id of the fitting it leaves its trunk by. */
+  readonly takeoff: string | RouteHandle;
+  /** The branch's own system: one in the model, or a new one. Name the trunk's system to put it back. */
+  readonly system: RouteSpec["system"];
+}
+
+const SET_BRANCH_SYSTEM_OPTIONS = knownOptionKeys<SetBranchSystemSpec>({ takeoff: true, system: true });
 
 export const routes = {
   /**
@@ -659,6 +692,23 @@ export const routes = {
   /** Declare the segment a placed saddle, hanger or rack supports. Null clears it. */
   setSupport(ctx: ScriptContext, partId: string, segmentId: string | null): void {
     ctx.edit({ type: "set_run_support", partId, segmentId });
+  },
+  /**
+   * Hangs a straight run: a hanger at a point along it, turned to the run, tied to it, with rods as long as
+   * you say or up to the slab, deck or beam above (`rods: "to_structure"`). With no `type`, the library clevis
+   * that fits the pipe; name a trapeze (`builtin:hanger-trapeze-24@1`) or strut for anything else. Refused: a
+   * riser, a hanger too small for the run, a rod length outside the type's limits, nothing above to reach.
+   * It places geometry. Load, spacing, rod size and anchors aren't checked.
+   */
+  placeHanger(ctx: ScriptContext, spec: PlaceHangerSpec): PlacedHanger {
+    return placeHangerImpl(ctx, spec);
+  },
+  /**
+   * Changes how long placed hangers' rods are, to a length or to the structure above as it stands now (run it
+   * again after the slab or the run moves). Every hanger is checked before any changes.
+   */
+  setRodLength(ctx: ScriptContext, spec: SetRodLengthSpec): readonly { readonly id: string; readonly rodLengthMm: number }[] {
+    return setRodLengthImpl(ctx, spec);
   },
   /**
    * Where to drill for each hanger, trapeze or rack that carries a run: its
@@ -1208,6 +1258,35 @@ export const routes = {
   },
 
   /**
+   * Puts existing runs on another level (`set_run_level`): the upper part of a stack drawn from the ground, say,
+   * onto the floor it passes. By default (`keep: "elevation"`) nothing moves: the runs stay where they are in the
+   * building, keep their slope, fittings, branches and joints, and their heights are measured from the new level.
+   * `keep: "offset"` keeps their height above the level instead, so they move by the difference, and is refused
+   * where one joins something not named. To move joined runs up or down with a new level, change the level first and
+   * then use `routes.changeHeight`. One edit, one undo step. Reads: `run_segment`, `run_fitting`.
+   */
+  changeLevel(ctx: ScriptContext, spec: ChangeRunLevelSpec): ChangedRunLevel {
+    assertKnownOptions(spec, CHANGE_RUN_LEVEL_OPTIONS, "routes.changeLevel");
+    if (spec.keep !== undefined && spec.keep !== "elevation" && spec.keep !== "offset") {
+      throw new ScriptRunError(`routes.changeLevel keep is "elevation" (where it is in the building, the default) or "offset" (its height above the level), not "${String(spec.keep)}".`);
+    }
+    const prefixes = (spec.prefixes ?? []).filter((p) => p.length > 0);
+    const picked = prefixes.length === 0 ? [] : onWorking(ctx, "routes.changeLevel", (m) =>
+      Object.values(m.elements).filter((el) => (el.kind === "run_segment" || el.kind === "run_fitting") && prefixes.some((p) => el.id.startsWith(p))).map((el) => el.id as string),
+    );
+    const ids = [...new Set([...(spec.ids ?? []), ...picked])];
+    if (ids.length === 0) {
+      throw new ScriptRunError(prefixes.length > 0
+        ? `routes.changeLevel found no runs starting with ${prefixes.map((p) => `"${p}"`).join(", ")}. Read them (reads.kinds: ["run_segment", "run_fitting"]) or give ids.`
+        : "routes.changeLevel needs ids or prefixes: the runs to put on another level.");
+    }
+    const levelId = levelOf(ctx, spec.level);
+    const elementIds = onWorking(ctx, "routes.changeLevel", (m) => collectRunLevelChange(m.elements, ids));
+    ctx.edit({ type: "set_run_level", ids, levelId, ...(spec.keep !== undefined ? { keep: spec.keep } : {}) });
+    return { levelId, keep: spec.keep ?? "elevation", elementIds };
+  },
+
+  /**
    * Removes a branch cleanly — its segments, elbows/transitions/caps, and its
    * hosted trunk takeoff (`tap`, `tee`, or `wye`) — while keeping the trunk
    * whole and freeing any connected part connectors. With `keepTakeoff`, the
@@ -1304,6 +1383,30 @@ export const routes = {
     }
     ctx.edit({ type: "delete_elements", ids: [...collected.elementIds], policy: spec.policy ?? "disconnect", ...(spec.openEnds ? { openEnds: spec.openEnds } : {}) });
     return { ...collected, removedIds: collected.elementIds };
+  },
+
+  /**
+   * Puts everything past a takeoff on a system of its own (`set_branch_system`), still joined to its trunk: a hot
+   * water return drawn as part of the supply becomes a return, with its own code, line style and sizing. Nothing
+   * moves. Only a service that may leave the trunk's by a takeoff is taken (a return off hot water, a vent off a
+   * drain); anything else, a branch that comes back to its trunk, or equipment at the far end that takes another
+   * service is refused and changes nothing. Returns the pieces moved.
+   * Reads: `run_segment`, `run_fitting`, `mep_system`, `part`, `part_type`.
+   */
+  setBranchSystem(ctx: ScriptContext, spec: SetBranchSystemSpec): { readonly systemId: string; readonly elementIds: readonly string[] } {
+    assertKnownOptions(spec, SET_BRANCH_SYSTEM_OPTIONS, "routes.setBranchSystem");
+    const { takeoffId, elementIds } = onWorking(ctx, "routes.setBranchSystem", (m) => {
+      const named = typeof spec.takeoff === "string" ? spec.takeoff : spec.takeoff.segment(1);
+      let el = m.elements[named];
+      if (typeof spec.takeoff !== "string" && el?.kind === "run_segment") {
+        el = [el.links.start, el.links.end].map((l) => (l ? m.elements[l.elementId] : undefined)).find((f) => f?.kind === "run_fitting" && f.host);
+        if (!el) throw new ScriptRunError(`routes.setBranchSystem: ${named} doesn't leave a trunk by a takeoff. Draw the branch with routes.branch, or name its takeoff.`);
+      }
+      if (el?.kind !== "run_fitting") throw new ScriptRunError(`routes.setBranchSystem: "${named}" ${el ? "isn't a fitting" : "isn't in what the script reads"}. Name the fitting the branch leaves its trunk by, or pass what routes.branch returned.`);
+      return { takeoffId: el.id, elementIds: collectBranch(m.elements, el).ids };
+    });
+    ctx.edit({ type: "set_branch_system", takeoffId, system: { id: spec.system.id, kind: spec.system.kind, ...(spec.system.name ? { name: spec.system.name } : {}) } });
+    return { systemId: spec.system.id, elementIds };
   },
 
   /**

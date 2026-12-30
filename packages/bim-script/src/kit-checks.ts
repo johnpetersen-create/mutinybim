@@ -126,7 +126,7 @@ export type { ConstructabilityCategory, ConstructabilityFinding, Constructabilit
 export type { GutterCoverage, GutterCoverageSpec };
 export type { OpenSpaceBoundariesSpec, OpenSpaceBoundary, OpenSpaceBoundariesResult };
 export type { FloorFinishCoverage, FloorFinishCoverageSpec } from "./floor-finish-coverage";
-export type { ServiceCircuit, ServiceInZone, ServicesInRegion, ServicesInResult, ServicesInSpec } from "./services-in";
+export type { ServiceCircuit, ServiceInZone, ServicesInPlanRegion, ServicesInRegion, ServicesInResult, ServicesInSpec } from "./services-in";
 export type { InsulationFitResult, InsulationFitSpec, InsulationPenetrationResult, InsulationPenetrationSpec };
 
 /**
@@ -465,6 +465,25 @@ function clashFilters(options: RawClashReportOptions): ClashFilter[] {
   return given.flatMap(([name, on]) => (on ? [name] : []));
 }
 
+/** What held a clash check to part of the model. */
+export type ClashCoverageLimit = "touched elements" | "ids" | "level" | "id prefix" | "partial read";
+
+/** Which elements a clash check looked at. It says nothing about rules or severities left out (`filtered_by`) or linked models (`linked_unread`). */
+export interface ClashCoverage {
+  /** Every element of this model was looked at. False: a total of 0 does not clear the model. */
+  readonly whole_model: boolean;
+  /** What held the check to part of the model. Absent for the whole model. */
+  readonly limited_by?: readonly ClashCoverageLimit[];
+  /** With "touched elements" or "ids": how many elements of this model the check started from. */
+  readonly elements?: number;
+  /** For a limited check: what was looked at, in plain words. */
+  readonly looked_at?: string;
+  /** For a limited check that found nothing: that its 0 does not clear the model. */
+  readonly note?: string;
+  /** For a limited check: how to run the same rules on the whole model. */
+  readonly whole_model_check?: string;
+}
+
 export interface ClashReport {
   /** With compare, counts before truncation. Details list new, then resolved, then retained findings. */
   readonly changes?: {
@@ -477,6 +496,8 @@ export interface ClashReport {
   };
   readonly warning?: string;
   readonly scope: ClashScope;
+  /** Whether the whole model was checked, and if not, what limited it. */
+  readonly coverage: ClashCoverage;
   readonly detail: ClashDetailLevel;
   /** Every finding that passes the filters, listed or not. */
   readonly total: number;
@@ -1181,6 +1202,49 @@ function* placementSteps(before: ModelState, after: ModelState, touched: readonl
   };
 }
 
+/** The call that drops every limit but keeps the rules asked for. The same words fit a script and `bim_run_script`'s clashes option. */
+const WHOLE_MODEL_CHECK = 'Use scope: "all" without ids, a level or an id prefix. In a script (checks.clashReport), also set reads: { all: true } and run it without a level or zone.';
+
+function clashCoverage(model: ModelState, options: RawClashReportOptions, scoped: readonly string[], slice: ModelSlice | undefined): ClashCoverage {
+  const limits: ClashCoverageLimit[] = [];
+  const looked: string[] = [];
+  const present = (ids: readonly string[]) => new Set(ids.filter((id) => Object.hasOwn(model.elements, id) && !!model.elements[id])).size;
+  const givenIds = options.ids && options.ids.length > 0 ? options.ids : undefined;
+  let elements: number | undefined;
+  if (givenIds) {
+    elements = present(givenIds);
+    limits.push("ids");
+    looked.push(elements === 0 ? "nothing, because this model has none of the ids given" : `${elements} given ${elements === 1 ? "element" : "elements"} and what they meet`);
+  } else if (options.scope === "touched") {
+    elements = present(scoped);
+    limits.push("touched elements");
+    // A deleted element is touched too, and what it leaves behind is still checked.
+    looked.push(scoped.length === 0 ? "nothing, because no element was edited" : elements === 0 ? "what was next to the deleted elements" : `${elements} edited ${elements === 1 ? "element" : "elements"} and what they meet`);
+  }
+  if (options.level !== undefined) {
+    limits.push("level");
+    looked.push(`findings on level ${JSON.stringify(options.level)}`);
+  }
+  if (options.idPrefix !== undefined) {
+    limits.push("id prefix");
+    looked.push(`findings on ids starting with ${JSON.stringify(options.idPrefix)}`);
+  }
+  if (options.partialModel || (slice && (!slice.complete || slice.areaOnly))) {
+    limits.push("partial read");
+    looked.push("only the part of the model that was read");
+  }
+  if (limits.length === 0) return { whole_model: true };
+  return { whole_model: false, limited_by: limits, ...(elements === undefined ? {} : { elements }), looked_at: looked.join("; "), whole_model_check: WHOLE_MODEL_CHECK };
+}
+
+const LIMITED_ZERO = "This 0 does not clear the model.";
+
+/** Words for a 0 that covers only part of the model; undefined when something was found or everything was checked. */
+function limitedZeroWords(coverage: ClashCoverage, total: number): string | undefined {
+  if (coverage.whole_model || total > 0) return undefined;
+  return `${LIMITED_ZERO} The check looked at ${coverage.looked_at}. ${coverage.whole_model_check}`;
+}
+
 function clashSummary(
   model: ModelState, options: RawClashReportOptions, all: readonly Finding[], scoped: readonly string[],
   reach: ReturnType<typeof touchedScopeOf>, input?: ModelSlice | ModelState, linkedSources?: readonly LinkedSurfaceSource[],
@@ -1211,6 +1275,8 @@ function clashSummary(
     : limitedHostRead || (scope === "all" && options.level)
       ? "This report is limited to a level or zone. Remove the level and zone filters to check the whole model."
       : undefined;
+  const looked = clashCoverage(model, options, scoped, slice);
+  const coverage: ClashCoverage = looked.whole_model || all.length > 0 ? looked : { ...looked, note: LIMITED_ZERO };
   const capped = options.maxFindings !== undefined && options.maxFindings > MAX_CLASH_FINDINGS && all.length > MAX_CLASH_FINDINGS
     ? `maxFindings is held to ${MAX_CLASH_FINDINGS}; total counts all ${all.length}. Read the rest with offset, or narrow with types, level, ids or onlyRules.`
     : undefined;
@@ -1238,7 +1304,7 @@ function clashSummary(
     ...(notRun.length > 0 ? { not_run: notRun } : {}),
     ...(notChecked.length > 0 ? { not_checked: notChecked } : {}),
     ...(changes ? { changes } : {}),
-    scope, detail, total: all.length, ...(filters.length > 0 ? { filtered_by: filters } : {}),
+    scope, coverage, detail, total: all.length, ...(filters.length > 0 ? { filtered_by: filters } : {}),
     include_linked: effectiveIncludeLinked, linked_models: linkedModels,
     ...(unread.length > 0 ? { linked_unread: unread } : {}),
     by_severity: bySeverity, by_rule: byRule,
@@ -1685,6 +1751,12 @@ export function runClashCheck(ctx: ScriptContext, spec: ClashCheckSpec, checked?
         ctx.report("Clash check scope", PARTIAL_CLASH_WARNING);
         seen.add("partial-clashes");
       }
+      // A list can't carry its coverage, so an empty one that covers only the edits says so, once.
+      const limitedZero = raw.scope === "touched" && !checked && (!slice || slice.complete) ? limitedZeroWords(clashCoverage(model, raw, reach?.ids ?? touchedIds, slice), all.length) : undefined;
+      if (limitedZero && !seen.has("limited-zero-clashes")) {
+        ctx.report("Clash check scope", limitedZero);
+        seen.add("limited-zero-clashes");
+      }
       // A later check can cover other rules, or a model or setting changed earlier in this script.
       const reportNew = (label: string, entries: readonly (RuleTurnedOff | RuleNotRun)[]) => {
         const added = entries.filter((entry) => !seen.has(JSON.stringify(entry)));
@@ -1849,10 +1921,11 @@ export const checks = {
     });
   },
   /**
-   * What runs inside a wall, behind its face, or in a box: every pipe, duct, conduit, fitting and service part whose body
+   * What runs inside a wall, a floor, a ceiling's space, or a box: every pipe, duct, conduit, fitting and service part whose body
    * passes through the zone (or comes within `margin`, default 1 in.), nearest the face first, with its system, what it
    * carries, its size, its depth from the face and the panel circuit it is on. Give `{ opening }` to list what a planned
-   * wall opening in the same script would cut. Read only, from the model: it never says a circuit is off. Needs `reads: { all: true }`.
+   * wall opening in the same script would cut, `{ floor, openingAt }` for an opening in a floor. Read only, from the model:
+   * it never says a circuit is off. Needs `reads: { all: true }`.
    */
   servicesIn,
   /** Check a selected insulation proxy against one solid, without inferring material or intent. */

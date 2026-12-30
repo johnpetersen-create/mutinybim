@@ -75,6 +75,29 @@ describe("Showcase M-730: install sheet for RTU-1", () => {
     expect(greyed(3)).toEqual(["ra-curb-f1", "ra-curb-s1", "rtu-1", "sa-main-f1", "sa-main-s1"]);
   });
 
+  it("hatches each step's own elements: the unit in step 1, its drops in step 2, the disconnect in step 3", () => {
+    const hatched = (n: number) => [...((model.elements[`${INSTALL_SHEET_VIEW_PREFIX}${n}`] as { props?: { hatchedElementIds?: string[] } }).props?.hatchedElementIds ?? [])].sort();
+    expect(hatched(1)).toEqual(["rtu-1"]);
+    expect(hatched(2)).toEqual(["ra-curb-f1", "ra-curb-s1", "sa-main-f1", "sa-main-s1"]);
+    expect(hatched(3)).toEqual(["disc-rtu-1"]);
+  });
+
+  it("prints step 3's disconnect hatched and the greyed unit without hatching; without the hatched list it prints its edges alone", () => {
+    const view = `${INSTALL_SHEET_VIEW_PREFIX}3`;
+    const at45 = (m: ModelState, id: string) => buildViewScene(m, view, [], { traceSources: true }).scene.primitives.filter((p) => {
+      if (p.kind !== "line" || p.source?.elementId !== id) return false;
+      const dx = p.b.x - p.a.x;
+      const dy = p.b.y - p.a.y;
+      return Math.hypot(dx, dy) > 0.05 && Math.abs(Math.abs(dx) - Math.abs(dy)) < 1e-6 * Math.hypot(dx, dy) + 1e-9 && dx * dy !== 0;
+    }).length;
+    expect(at45(model, "disc-rtu-1")).toBeGreaterThan(2);
+    expect(at45(model, "rtu-1")).toBe(0);
+    const el = model.elements[view] as ViewElement;
+    const { hatchedElementIds: _hatched, ...props } = el.props ?? {};
+    const plain: ModelState = { ...model, elements: { ...model.elements, [view]: { ...el, props } } };
+    expect(at45(plain, "disc-rtu-1")).toBeLessThan(at45(model, "disc-rtu-1"));
+  });
+
   it("prints step 2's unit halftone and the duct work beside it in ink; without the greyed list the unit prints in ink", () => {
     const view = `${INSTALL_SHEET_VIEW_PREFIX}2`;
     /** Each element's tones, from its lines only or from every primitive that draws it. */

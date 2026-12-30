@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { drawingCaps, buildSheetSceneFor, sceneToSvg } from "@permitzip/bim-kernel";
 import { copyOfShowcase, SCAN_SHOWCASE_FILE, SCAN_SHOWCASE_LINK, SCAN_SHOWCASE_SHEET, showcaseScanCloud, syntheticScanLas } from "../src/seed";
-import { showcaseScanCandidates, showcaseScanDeviationRows } from "../src/seed/showcase-scan";
+import { showcaseScanCandidates, showcaseScanDeviationRows, showcaseScanOverrunRow } from "../src/seed/showcase-scan";
 
 const FIXTURE = resolve(__dirname, "../../bim-script/examples/fixtures", SCAN_SHOWCASE_FILE);
 
@@ -50,6 +50,20 @@ it("reports the chosen tolerance for each candidate", () => {
   expect(rows.every((row) => row.status?.endsWith("20 mm"))).toBe(true);
 });
 
+it("lists only the length past the room as not measured when a wall is drawn too long", () => {
+  const cloud = showcaseScanCloud();
+  const fits = showcaseScanCandidates(cloud);
+  expect(showcaseScanDeviationRows(cloud, fits).map((r) => r.unmeasured)).toEqual(Array(6).fill("None"));
+  const row = showcaseScanOverrunRow(cloud, fits)[0]!;
+  const [from, to] = row.unmeasured!.split(" to ").map(Number);
+  const length = fits[0]!.lengthMm / 1000;
+  // The wall it meets there has points through its own thickness, so the unmeasured length can start that far past the
+  // end, and a sample spacing (20 mm) more.
+  const crossing = Math.max(...fits.map((f) => f.thicknessMm ?? 0)) / 1000;
+  expect(Math.abs(from! - length)).toBeLessThan(crossing + 0.02);
+  expect(to).toBeCloseTo(length + 1.5, 2);
+});
+
 it("prints G-928 with both tables in the Showcase", () => {
   const model = copyOfShowcase("showcase-scan");
   const sheet = model.elements[SCAN_SHOWCASE_SHEET];
@@ -58,5 +72,7 @@ it("prints G-928 with both tables in the Showcase", () => {
   const svg = sceneToSvg(buildSheetSceneFor(model, SCAN_SHOWCASE_SHEET, { projectName: "Showcase" }));
   expect(svg).toContain(drawingCaps("BEYOND 10 mm"));
   expect(svg).toContain("WITHIN 10 mm");
+  expect(svg).toContain("NOT MEASURED");
+  expect(svg.replace(/<[^>]+>|\s+/gu, " ")).toMatch(/TOO LONG/u);
   expect(svg.replace(/\s+/gu, " ")).toMatch(/MADE.UP, NOT A REAL SCAN/u);
 }, 300_000);

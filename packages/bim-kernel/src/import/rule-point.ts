@@ -83,6 +83,8 @@ export interface ImportRuleContext {
   provenance(product: ImportProduct): { readonly ifcGlobalId: string; readonly ifcReferenceId?: string; readonly source: string };
   /** A note for the report, once per text. */
   note(text: string): void;
+  /** Why a wall can't be given a recess here (the server can't store one), in words. Absent: it can. */
+  readonly wallCutsBlocked?: string;
   /**
    * Keep a mesh file a part's shape names (`part-model/mesh-file.ts`): the plan adds its `mesh_file` record once
    * (none when the model has it already) and hands its bytes to the caller to store before landing

@@ -70,13 +70,19 @@ const DOOR: BuiltinMover = {
       return fits;
     };
   },
-  start({ elementId, scene, colliders, how, solids, material, take, riders }) {
+  start({ elementId, scene, colliders, how, solids, material, meshes, take, riders }) {
     const read = doorHow.parse(how);
     const opening = openingOf(read, solids);
     const near = { x: opening.foot.x, z: opening.foot.z, reach: opening.width / 2 + 0.3 };
     const fits = (other: readonly Solid[]) => fitsOpening(opening, other);
     const fittings = riders?.(near, fits) ?? take(near, fits).map((mesh) => ({ mesh, putOn: false, ride: null }));
-    const door = new WalkDoor(scene, read, solids, material, fittings, { root: colliders, id: elementId });
+    const drawn = meshes();
+    let door: WalkDoor;
+    try {
+      door = new WalkDoor(scene, read, solids, material, fittings, { root: colliders, id: elementId }, drawn);
+    } finally {
+      for (const mesh of drawn) mesh.geometry.dispose();
+    }
     const { smoothstep } = THREE.MathUtils;
     let turned = 0;
     return {

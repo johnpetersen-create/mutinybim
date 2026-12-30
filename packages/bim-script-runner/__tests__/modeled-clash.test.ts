@@ -87,6 +87,8 @@ export default defineScript({ kind: "layout", reads: { all: true }, parameters: 
     const guard = evaluateSelfClashes(model, output);
     expect(guard.total).toBe(expected);
     if (expected) expect(guard.warnings[0]?.message).toContain('0.248"');
-    expect(output.report?.map(row => row.value)).toEqual([expected, expected, expected, expected, 1 - expected]);
+    const scope = output.report?.filter(row => row.label === "Clash check scope");
+    expect(scope).toEqual(expected ? [] : [{ label: "Clash check scope", value: expect.stringContaining("This 0 does not clear the model.") }]);
+    expect(output.report?.filter(row => row.label !== "Clash check scope").map(row => row.value)).toEqual([expected, expected, expected, expected, 1 - expected]);
   }, 60000);
 });

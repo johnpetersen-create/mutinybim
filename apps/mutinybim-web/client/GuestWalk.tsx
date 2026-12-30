@@ -1,12 +1,12 @@
 /** The page a guest link opens: who you are, then the walk everyone else is in. It knows nothing about walking. */
-import { StrictMode, useCallback, useState, type FormEvent, type ReactNode } from 'react'
+import { StrictMode, useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArrowRight } from 'lucide-react'
 import { Toaster } from 'sonner'
 import { z } from 'zod'
 import { Button, Card, CardDescription, CardTitle, Input, Label, MutinyThemeProvider, Spinner, useMutinyPortalContainer } from '@permitzip/bim-ui'
 import { readAnswer } from '@permitzip/bim-editor/contracts/read-answer'
-import GuestWalk from '@permitzip/bim-editor/editor/walk/GuestWalk'
+import GuestWalk, { frozenWalk } from '@permitzip/bim-editor/editor/walk/GuestWalk'
 import { PortalContainerProvider } from '@permitzip/bim-editor/ui/overlay-boundary'
 import { TooltipProvider } from '@permitzip/bim-editor/ui/tooltip'
 import { meetingVoiceWorker, paintPatternsBesidePage } from '../../../packages/bim-editor/demo/browser-exports'
@@ -28,8 +28,12 @@ const post = (action: 'join' | 'ice' | 'shape' | 'people', body: object, signal:
 
 /** An imported object's exact shape, or somebody to walk as. When many guests ask at once the server says so, and a moment later there is room. */
 async function read(action: 'shape' | 'people', body: object, signal: AbortSignal | undefined = new AbortController().signal): Promise<Response> {
+  return retryRead((attempt) => post(action, body, attempt), signal)
+}
+
+async function retryRead(request: (attempt: AbortSignal) => Promise<Response>, signal: AbortSignal) {
   for (let again = 0; ; again++) {
-    const answer = await post(action, body, AbortSignal.any([signal, AbortSignal.timeout(120_000)]))
+    const answer = await request(AbortSignal.any([signal, AbortSignal.timeout(120_000)]))
     if (answer.status !== 429 || again === 20) return answer
     await new Promise((resolve) => setTimeout(resolve, 1000 + Math.random() * 1000))
   }
@@ -47,6 +51,53 @@ function admitted(session: string) {
     },
     relay: (signal: AbortSignal) => readAnswer(post('ice', { session }, signal), relayAnswer, 'set up voice'),
   }
+}
+
+const release = z.looseObject({ title: z.string(), company: z.string(), drawings: z.boolean() })
+type FrozenLine = {
+  frozen: z.infer<typeof frozenWalk>
+  url: string
+  protocols: string[]
+  closedCode: number
+  meshFile: (digest: string, signal: AbortSignal) => Promise<Response>
+}
+
+function Showcase() {
+  const info = release.parse(page)
+  const [line, setLine] = useState<FrozenLine | null>(null)
+  const [problem, setProblem] = useState('')
+  const base = location.pathname
+  useEffect(() => {
+    const controller = new AbortController()
+    const credentials = base.startsWith('/showcase-preview/') ? 'same-origin' : 'omit'
+    const get = (path: string, signal: AbortSignal) =>
+      fetch(base + path, { signal, credentials, cache: 'no-store' })
+    void readAnswer(get('/walk', controller.signal), frozenWalk, 'open this walkthrough').then((snapshot) => {
+      if (controller.signal.aborted) return
+      setLine({
+        frozen: snapshot, url: '', protocols: [], closedCode: GUEST_CLOSED,
+        meshFile: (digest, signal) => retryRead(attempt => get('/shape?digest=' + encodeURIComponent(digest), attempt), signal),
+      })
+    }).catch(() => {
+      if (!controller.signal.aborted) setProblem('This walkthrough is unavailable. Check the link or reload to try again.')
+    })
+    return () => controller.abort()
+  }, [base])
+  return <>
+    <header className="flex items-center gap-3 border-b border-(--mutiny-border) px-3 py-2 text-sm">
+      <a href="/" target="_blank" rel="noreferrer" title="Try Mutiny BIM" aria-label="Try Mutiny BIM">
+        <img src="/assets/bim-ui/mutiny-icon.svg" alt="" className="size-6 opacity-75 hover:opacity-100" />
+      </a>
+      <div className="min-w-0 flex-1 truncate"><strong>{info.title}</strong>{info.company && ' · ' + info.company}</div>
+      {info.drawings && <Button asChild variant="outline" size="sm"><a href={base + '/drawings'} target="_blank" rel="noreferrer">Drawings ↗</a></Button>}
+      <Button variant="ghost" size="sm" onClick={() => {
+        if (document.fullscreenElement) void document.exitFullscreen()
+        else void document.documentElement.requestFullscreen?.()
+      }}>Full screen</Button>
+    </header>
+    {problem ? <p className="m-auto p-6" role="alert">{problem}</p> :
+      line ? <GuestWalk line={line} onOut={setProblem} /> : <p role="status" className="m-auto">Opening walk…</p>}
+  </>
 }
 
 function GuestPage() {
@@ -105,7 +156,7 @@ if (mount) createRoot(mount).render(
   <StrictMode>
     <MutinyThemeProvider presentation="standalone" initialStudioPreset="mutiny" hostVars={mutinyToShadcnVars} initialColorScheme="system" applyToDocument
       className="flex h-dvh min-h-0 w-full flex-col overflow-hidden bg-(--mutiny-surface) text-(--mutiny-text)">
-      <TooltipProvider><Overlays><GuestPage /></Overlays></TooltipProvider>
+      <TooltipProvider><Overlays>{location.pathname === '/walk' ? <GuestPage /> : <Showcase />}</Overlays></TooltipProvider>
       <Toaster />
     </MutinyThemeProvider>
   </StrictMode>,

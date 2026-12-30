@@ -9,6 +9,7 @@
  * number.
  */
 
+import { availableStrength, type CfsMethod } from "./cfs-check";
 import { cfsFlats, cfsGross, type CfsGross, type CfsShape } from "./cfs-section";
 
 export const CFS_E = 29500;
@@ -29,7 +30,8 @@ export interface CfsMaterial { fyKsi: number; fuKsi: number }
 
 export type CfsStrength =
   | { ok: true; nominal: number; mode: string; clause: string; safety: number; phi: number; notes: string[] }
-  | { ok: false; reason: string; clause: string };
+  /** open: something has to be stated first. Otherwise it is outside what the clause covers. */
+  | { ok: false; reason: string; clause: string; open?: true };
 
 /** Effective width, Appendix 1 Eq. 1.1-1 to 1.1-4. */
 export function effectiveWidth(widthIn: number, thicknessIn: number, k: number, stressKsi: number): number {
@@ -291,16 +293,16 @@ export function axialCompression(s: CfsShape, m: CfsMaterial, l: CfsLengths, o: 
 }
 
 /** Gross yielding and net rupture, Sections D2 and D3. */
-export function axialTension(s: CfsShape, m: CfsMaterial, netAreaIn2: number): CfsStrength {
+export function axialTension(s: CfsShape, m: CfsMaterial, netAreaIn2: number, method: CfsMethod = "ASD"): CfsStrength {
   const g = cfsGross(s);
   if (!(netAreaIn2 > 0 && netAreaIn2 <= g.areaIn2)) {
     return { ok: false, clause: "D3", reason: "The net area must be stated, more than zero and no more than the gross area." };
   }
   const yielding = g.areaIn2 * m.fyKsi;
   const rupture = netAreaIn2 * m.fuKsi;
-  return yielding / 1.67 <= rupture / 2
-    ? { ok: true, nominal: yielding, mode: "yielding of the gross section", clause: "D2", safety: 1.67, phi: 0.9, notes: [] }
-    : { ok: true, nominal: rupture, mode: "rupture of the net section", clause: "D3", safety: 2, phi: 0.75, notes: [] };
+  const gross: CfsStrength = { ok: true, nominal: yielding, mode: "yielding of the gross section", clause: "D2", safety: 1.67, phi: 0.9, notes: [] };
+  const net: CfsStrength = { ok: true, nominal: rupture, mode: "rupture of the net section", clause: "D3", safety: 2, phi: 0.75, notes: [] };
+  return availableStrength(gross, method) <= availableStrength(net, method) ? gross : net;
 }
 
 /** The stress a flexural member reaches before it buckles sideways, Section F2.1. */
@@ -427,14 +429,35 @@ export function webCrippling(s: CfsShape, m: CfsMaterial, bearingIn: number, at:
 export type StudPlace = "interior" | "opening_lips" | "opening_web";
 /** Table B3.2.5.1-1, single studs: away from an opening, with the lips facing it, and with the web facing it. */
 const STUD_PLACE: Readonly<Record<StudPlace, number>> = { interior: 3.7, opening_lips: 2.78, opening_web: 1.85 };
+/** The same table, for each of two studs lips to lips beside an opening: half of 5.55. Every other pair is 7.40, one stud's twice. */
+const TOE_TO_TOE_AT_OPENING = 5.55 / 2;
+/** How two studs side by side are put together. A jamb is beside an opening. */
+export const STUD_PAIRS = ["back_to_back", "back_to_back_jamb", "toe_to_toe"] as const;
+export type StudPair = (typeof STUD_PAIRS)[number];
+/** Table B3.2.5.1-4: the only track leg the back-to-back jambs were tested in. */
+const JAMB_LEG_IN = 1.25;
+/** Track and studs count as the same thickness within this. */
+const SAME_IN = 0.0005;
+const SAY_PAIR: CfsStrength = { ok: false, open: true, clause: "S240-15 B3.2.5.1", reason: `State how the two studs are put together (pair: ${STUD_PAIRS.join(", ")}). Back to back beside an opening they can punch through the track.` };
+
+/** Track leg a seated stud bears on: the least, and the most S240-20 Eq. B3.2.5.1-1 counts. */
+const SEAT_IN = 1.25;
+const SEAT_MOST_IN = 2.375;
+export interface SeatTrack { readonly thicknessIn: number; readonly fuKsi: number; /** Its leg, which only S240-20 counts. */ readonly flangeIn?: number | undefined; /** Two studs side by side are not the single stud that the lower safety factor, and S240-20's longer leg, are for. */ readonly studs?: number; readonly pair?: StudPair | undefined }
 
 /**
  * A stud's end seated in track, both flanges fastened, AISI S240-15 Eq.
  * B3.2.5.1-1. A stud beside an opening has a lower coefficient, and lower
  * again where its web faces the opening. Outside the tested range it is refused.
+ *
+ * Two studs have to say how they are put together. Back to back beside an
+ * opening they can also punch through the track, item (c): the lesser of the
+ * two nominal strengths, over that item's own factor whichever it is. It covers
+ * track as thick as the studs with a 1-1/4 in leg, and nothing else.
  */
-export function studInTrack(s: CfsShape, m: CfsMaterial, track: { thicknessIn: number; fuKsi: number }, at: StudPlace = "interior"): CfsStrength {
-  const clause = "S240-15 B3.2.5.1";
+export function studInTrack(s: CfsShape, m: CfsMaterial, track: SeatTrack, at: StudPlace = "interior", edition: "2015" | "2020" = "2015"): CfsStrength {
+  const pair = track.studs === 2, jamb = pair && (track.pair === "back_to_back_jamb" || (track.pair === "back_to_back" && at !== "interior"));
+  const clause = `S240-15 B3.2.5.1${jamb ? "(c)" : ""}`;
   const no = blocked(s, m, {}, clause);
   if (no) return no;
   const t = s.thicknessIn;
@@ -443,14 +466,34 @@ export function studInTrack(s: CfsShape, m: CfsMaterial, track: { thicknessIn: n
   }
   if (track.thicknessIn < 0.0346 || track.thicknessIn > 0.077) return { ok: false, clause, reason: "The track is outside the tested thickness range." };
   if (at !== "interior" && track.thicknessIn < t) return { ok: false, clause, reason: "Track thinner than a stud beside an opening is not covered." };
-  let nominal = cripplingForce(s, m.fyKsi, 1.25, STUD_PLACE[at], 0.19, 0.74, 0.019);
+  // S240-20 lets a stud away from openings count the whole track leg. S240-15 counts 1-1/4 in of it anywhere.
+  const leg = edition === "2020" ? track.flangeIn : undefined;
+  if (leg !== undefined && (leg < SEAT_IN - 1e-9 || leg > SEAT_MOST_IN + 1e-9)) return { ok: false, clause, reason: `The track's leg is ${leg} in. The tested range is ${SEAT_IN} to ${SEAT_MOST_IN} in.` };
+  if (track.pair && !pair) return { ok: false, clause, reason: "The end says how two studs are put together (pair), and there is one." };
+  if (pair && track.thicknessIn < t) return { ok: false, clause, reason: "Track thinner than a pair of studs is not covered." };
+  if (pair && !track.pair) return SAY_PAIR;
+  if (jamb) {
+    if (track.thicknessIn > t + SAME_IN) return { ok: false, clause, reason: `Two studs back to back beside an opening are covered in track as thick as they are, ${t} in. This track is ${track.thicknessIn} in.` };
+    if (track.flangeIn === undefined) return { ok: false, open: true, clause, reason: `State the track's leg (flangeIn). Two studs back to back beside an opening are covered in a ${JAMB_LEG_IN} in leg only.` };
+    if (Math.abs(track.flangeIn - JAMB_LEG_IN) > 0.005) return { ok: false, clause, reason: `Two studs back to back beside an opening are covered in track with a ${JAMB_LEG_IN} in leg. This one's is ${track.flangeIn} in.` };
+  }
+  const bearing = at === "interior" && !pair ? leg ?? SEAT_IN : SEAT_IN;
+  let nominal = cripplingForce(s, m.fyKsi, bearing, !pair ? STUD_PLACE[at] : track.pair === "toe_to_toe" && at !== "interior" ? TOE_TO_TOE_AT_OPENING : STUD_PLACE.interior, 0.19, 0.74, 0.019);
   let mode = "stud web crippling in the track";
   if (track.thicknessIn < t) {
     const tear = 0.6 * track.thicknessIn * (20 * track.thicknessIn + 0.56) * track.fuKsi;
     if (tear < nominal) { nominal = tear; mode = "track tear-through"; }
   }
-  const inside = at === "interior";
-  return { ok: true, nominal, safety: inside ? 1.7 : 1.9, phi: inside ? 0.9 : 0.85, mode, clause, notes: [] };
+  if (jamb) {
+    // Half of Eq. B3.2.5.1-3, since a strength here is for one of the two webs.
+    const punch = (15.2 * track.thicknessIn ** 2 * track.fuKsi) / 2;
+    if (punch < nominal) { nominal = punch; mode = "two studs back to back punching through the track"; }
+    return { ok: true, nominal, safety: 2.1, phi: 0.75, mode, clause, notes: [`taken as screwed to both legs of the track with No. ${t > 0.0566 + SAME_IN ? 12 : 10} screws or larger`] };
+  }
+  // Both editions keep 1.70 (0.90) for one stud away from openings. Every other arrangement takes 1.90 (0.85).
+  const inside = at === "interior" && !pair;
+  const notes = edition === "2015" || pair ? [...(pair ? [track.pair === "toe_to_toe" ? "two studs lips to lips" : "two studs back to back, away from openings"] : [])] : [bearing > SEAT_IN ? `bearing on ${bearing} in of track leg` : `bearing on ${SEAT_IN} in${inside && leg === undefined ? ", the least, because the track's leg isn't stated (flangeIn)" : ""}`];
+  return { ok: true, nominal, safety: inside ? 1.7 : 1.9, phi: inside ? 0.9 : 0.85, mode, clause, notes };
 }
 
 /** The most axial load a curtain wall stud may have, kips: AISI S240-15's own definition. The tested track rule is written for those studs only. */
@@ -460,25 +503,33 @@ export const CURTAIN_WALL_KIP = 0.2;
  * A stud's web at its track under a transverse reaction. A curtain wall stud
  * uses the tested rule. A stud with more axial load is outside that rule's
  * words, so it takes the lower of it (where its range holds) and Section G5
- * over a 1-1/4 in track leg.
+ * over a 1-1/4 in track leg: the lower in the method asked for, since the two
+ * rules' ASD and LRFD factors are not in proportion. Two studs that don't say how they are put together
+ * take G5 only where it is the lower however they are.
  */
-export function studEndInTrack(s: CfsShape, m: CfsMaterial, track: { thicknessIn: number; fuKsi: number }, at: StudPlace, axialKip: number, hole?: CfsHole): CfsStrength {
-  const tested = studInTrack(s, m, track, at);
-  if (axialKip <= CURTAIN_WALL_KIP) return tested;
+export function studEndInTrack(s: CfsShape, m: CfsMaterial, track: SeatTrack, at: StudPlace, axialKip: number, hole?: CfsHole, edition: "2015" | "2020" = "2015", method: CfsMethod = "ASD"): CfsStrength {
+  const tested = studInTrack(s, m, track, at, edition);
+  if (axialKip <= CURTAIN_WALL_KIP || (track.pair && track.studs !== 2)) return tested;
   const general = webCrippling(s, m, 1.25, "end-one-flange", { hole });
   if (!general.ok) return general;
-  if (!tested.ok && (at !== "interior" || track.thicknessIn < s.thicknessIn)) return tested;
-  const lower = tested.ok && tested.nominal / tested.safety < general.nominal / general.safety ? tested : general;
-  return { ...lower, notes: [...lower.notes, "an axial load over 200 lb takes the stud outside S240-15 B3.2.5.1's curtain wall rule, so S100 G5 is checked too"] };
+  const worth = (r: Extract<CfsStrength, { ok: true }>) => availableStrength(r, method);
+  if (track.studs === 2 && !track.pair) {
+    if (track.thicknessIn < s.thicknessIn) return tested;
+    // The jamb's limit is taken at the studs' own thickness: thicker track is not weaker. Beside an opening each may also stand alone.
+    const each = [studInTrack(s, m, { ...track, pair: "back_to_back_jamb", thicknessIn: s.thicknessIn, flangeIn: JAMB_LEG_IN }, at, edition), studInTrack(s, m, { ...track, pair: "toe_to_toe" }, at, edition), ...(at === "interior" ? [] : [studInTrack(s, m, { thicknessIn: track.thicknessIn, fuKsi: track.fuKsi }, at, edition)])];
+    if (!each.every((r) => r.ok && worth(general) <= worth(r))) return SAY_PAIR;
+  } else if (!tested.ok && (at !== "interior" || track.thicknessIn < s.thicknessIn || tested.open || tested.clause.endsWith("(c)"))) return tested;
+  const lower = tested.ok && worth(tested) < worth(general) ? tested : general;
+  return { ...lower, notes: [...lower.notes, `an axial load over 200 lb takes the stud outside S240-${edition.slice(2)} B3.2.5.1's curtain wall rule, so S100 G5 is checked too`] };
 }
 
 /**
  * The top of a stud in a slip track, AISI S240-15 B3.2.5.2: the lower of the
  * stud's web with unfastened flanges, over no more than 1 in of engagement,
- * and the track's leg bending. Curtain wall studs only.
+ * and the track's leg bending, in the method asked for. Curtain wall studs only.
  */
 export function studInSlipTrack(
-  s: CfsShape, m: CfsMaterial, track: { thicknessIn: number; fyKsi: number; legIn: number; gapIn: number; studSpacingIn: number }, axialKip: number,
+  s: CfsShape, m: CfsMaterial, track: { thicknessIn: number; fyKsi: number; legIn: number; gapIn: number; studSpacingIn: number }, axialKip: number, method: CfsMethod,
 ): CfsStrength {
   const clause = "S240-15 B3.2.5.2";
   if (axialKip > 0) return { ok: false, clause, reason: "A slip track carries no axial load." };
@@ -494,8 +545,8 @@ export function studInSlipTrack(
   const web = webCrippling(s, m, engaged, "end-one-flange", { loose: true });
   if (!web.ok) return web;
   const length = Math.min((0.11 * Math.sqrt(track.gapIn)) / t ** 1.5 + 5.5, track.studSpacingIn);
-  const leg = (length * t ** 2 * track.fyKsi) / (4 * track.gapIn);
-  if (leg / 2.8 < web.nominal / web.safety) return { ok: true, nominal: leg, safety: 2.8, phi: 0.55, mode: "the slip track's leg bending", clause, notes: [`effective track length ${length.toFixed(2)} in`] };
+  const leg = { ok: true as const, nominal: (length * t ** 2 * track.fyKsi) / (4 * track.gapIn), safety: 2.8, phi: 0.55, mode: "the slip track's leg bending", clause, notes: [`effective track length ${length.toFixed(2)} in`] };
+  if (availableStrength(leg, method) < availableStrength(web, method)) return leg;
   return { ...web, mode: "stud web crippling in the slip track", clause: `${clause}, S100 G5` };
 }
 

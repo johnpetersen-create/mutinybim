@@ -11,6 +11,7 @@
  * shared by two sides needs one on each. Grows with the triangles, once per
  * shape and way of laying it.
  */
+import { FINISH_UV_MM as UNIT_MM, finishFace as faceOf, finishU as uOf, finishV as vOf } from "@permitzip/bim-kernel/geometry";
 import { laidWhole, type DrawnSurface, type MaterialTextureMaps } from "@permitzip/bim-kernel";
 
 /** Triangles in the object's own frame, millimetres. */
@@ -18,34 +19,9 @@ export type PaintSurface = DrawnSurface;
 
 type Laying = Pick<MaterialTextureMaps, "fit" | "faces">;
 
-/** The size one unit of u or v covers at real size, as `ensureBoxUVs` has it. */
-const UNIT_MM = 1500;
 /** Off the painting: a side it isn't on reads the plain edge around it. */
 const OFF = -1;
-/** Sides meeting at 45 degrees go to the first of these, whatever the last digit of their normals says. */
-const TIE = 1e-3;
-
 const FACES = ["top", "bottom", "front", "back", "left", "right"] as const;
-
-/** The side a triangle faces, as an index into `FACES`. */
-function faceOf(nx: number, ny: number, nz: number): number {
-  const ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
-  const tie = TIE * (ax + ay + az);
-  if (az >= ax - tie && az >= ay - tie) return nz >= 0 ? 0 : 1;
-  if (ax >= ay - tie) return nx >= 0 ? 2 : 3;
-  return ny >= 0 ? 4 : 5;
-}
-
-/** u to the right and v up, as someone looking at that side sees them. */
-function uOf(face: number, x: number, y: number): number {
-  if (face === 3) return -y;
-  if (face === 4) return -x;
-  return face === 5 ? x : y;
-}
-function vOf(face: number, x: number, z: number): number {
-  if (face === 0) return -x;
-  return face === 1 ? x : z;
-}
 
 function layPiece({ positions: p, indices, unrolled }: PaintSurface, laying: Laying, out: Float32Array, at: number): void {
   const own = unrolled && !(laying.fit === "once" && laying.faces) ? unrolled[laidWhole(laying.fit) ? "whole" : "real"] : undefined;

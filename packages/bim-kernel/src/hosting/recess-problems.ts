@@ -81,7 +81,26 @@ interface OpeningOverlap {
   readonly areaMm2: number;
 }
 
-/** The openings whose hole runs into one of the wall's recesses by more than rounding, and by how much of its face. */
+/**
+ * Whether a recess takes an opening's hole in whole: past both its jambs and its head, and down to its foot. The wall
+ * behind the recess then goes all round the opening and holds it, so the two aren't in each other's way. One that
+ * crosses a jamb, a head or a sill leaves the opening half in thick wall and half in thin, and is.
+ */
+function takesInWhole(recess: CutRecess, hole: readonly { readonly x: number; readonly y: number }[]): boolean {
+  return hole.every((p) => p.x >= recess.a - TOUCHING_MM && p.x <= recess.b + TOUCHING_MM && p.y >= recess.lo - TOUCHING_MM && p.y <= recess.hi + TOUCHING_MM);
+}
+
+/** The doors, windows and openings that stand whole inside one recess (`takesInWhole`), in id order. */
+export function openingsInRecess(elements: Elements, wall: Wall, recess: CutRecess): readonly Opening[] {
+  return hostVoidsOf(elements, wall.id).flatMap((hole) => {
+    const el = elements[hole.elementId];
+    if (el?.kind !== "opening") return [];
+    const footMm = wallBaseAtMm(wall, el.offset);
+    return takesInWhole(recess, hole.profile.map((p) => ({ x: p.x, y: p.y + footMm - recess.footMm }))) ? [el] : [];
+  });
+}
+
+/** The openings whose hole runs into one of the wall's recesses by more than rounding, and by how much of its face. One a recess takes in whole isn't in its way. */
 function openingOverlaps(elements: Elements, wall: Wall, { recesses }: WallCutsRead): ReadonlyMap<string, OpeningOverlap> {
   const out = new Map<string, OpeningOverlap>();
   if (recesses.length === 0) return out;
@@ -90,7 +109,9 @@ function openingOverlaps(elements: Elements, wall: Wall, { recesses }: WallCutsR
     // Both are measured up from the wall's foot, each at its own place along it.
     const footMm = wallBaseAtMm(wall, el?.kind === "opening" ? el.offset : 0);
     for (const recess of recesses) {
-      const shared = clipPolygonToConvex(hole.profile.map((p) => ({ x: p.x, y: p.y + footMm - recess.footMm })), recessProfile(recess));
+      const profile = hole.profile.map((p) => ({ x: p.x, y: p.y + footMm - recess.footMm }));
+      if (takesInWhole(recess, profile)) continue;
+      const shared = clipPolygonToConvex(profile, recessProfile(recess));
       const size = (axis: "x" | "y"): number => Math.max(...shared.map((p) => p[axis])) - Math.min(...shared.map((p) => p[axis]));
       if (shared.length < 3) continue;
       const [x, y] = [size("x"), size("y")];

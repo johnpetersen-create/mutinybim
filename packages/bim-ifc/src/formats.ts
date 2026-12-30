@@ -1,4 +1,4 @@
-import { hostIdOf, hostVoidsOf, isOpenToStructure, roomFloorPlacement, typicalOfGroup, type BimElement } from "@permitzip/bim-kernel";
+import { hostIdOf, hostVoidsOf, isLiveElement, isOpenToStructure, roomFloorPlacement, typicalOfGroup, type BimElement } from "@permitzip/bim-kernel";
 import { ExportTargetError, exportRecordEvidenceIds, registerBuiltinExportTarget, registerBuiltinImportSource, type ExportApproximation, type ExportTargetDef, type ExportTargetInput, type ExportTargetOutput, type ImportSourceDef } from "@permitzip/bim-kernel/formats";
 import { IFC4_ARCHITECTURE_SCHEMA, Ifc4ArchitectureRefusal } from "./schema-ifc4-architecture";
 import { IFC_SCHEMA, exportIfc4Architecture, IfcSelectionIdentityError, IfcSelectionShapeError, exportIfc, reportIfc, exportIfcSelection, ifcSelectionIdentityClash, partitionLevels, skippedKinds, type IfcExportReport } from "./export";
@@ -47,7 +47,7 @@ function selectedRecords({ model, scope }: Pick<ExportTargetInput, "model" | "sc
   let levelOf: ReturnType<typeof partitionLevels> | undefined;
   for (const id of scope.ids) {
     const el = model.elements[id];
-    if (!el || el.id !== id || !SELECTABLE_KINDS.has(el.kind)) {
+    if (!isLiveElement(el) || el.id !== id || !SELECTABLE_KINDS.has(el.kind)) {
       throw new ExportTargetError(`IFC can write chosen slabs, walls and what is cut in them, rooms, ceilings, parts, run segments and fittings only, for now. "${id}" is not one. Nothing was written.`);
     }
     if (typicalOfGroup(model.elements, el.groupId)) {
@@ -66,7 +66,7 @@ function selectedRecords({ model, scope }: Pick<ExportTargetInput, "model" | "sc
       : el.kind === "run_segment" || el.kind === "run_fitting" || el.kind === "ceiling" ? el.levelId
       : (levelOf ??= partitionLevels(model))(el);
     const level = levelId ? model.elements[levelId] : undefined;
-    if (level?.kind !== "level" || !Number.isFinite(level.elevationMm)) {
+    if (!isLiveElement(level) || level.kind !== "level" || !Number.isFinite(level.elevationMm)) {
       throw new ExportTargetError(`"${id}" has no valid level. Put it on a level, then export again. Nothing was written.`);
     }
     records.set(level.id, level);

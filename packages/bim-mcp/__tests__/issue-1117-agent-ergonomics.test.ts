@@ -38,6 +38,17 @@ async function call(client: Client, name: string, args: JsonObject): Promise<{ t
   return { text, body, isError: result.isError === true };
 }
 
+// A slow apply can return a receipt before the save. Reusing exactly the
+// approved arguments joins that same call. Only its final result can pass.
+async function apply(client: Client, args: JsonObject) {
+  const first = await call(client, "bim_apply_output", args);
+  if (first.body.status !== "pending") return first;
+  expect(first.body.apply_id).toEqual(expect.any(String));
+  const next = await call(client, "bim_apply_output", args);
+  if (next.body.status === "pending") expect(next.body.apply_id).toBe(first.body.apply_id);
+  return next;
+}
+
 const KINDS = ["part", "part_type", "run_segment", "run_fitting", "mep_system", "service_link", "view", "sheet", "viewport", "determination"];
 const MANY = 40;
 
@@ -95,6 +106,16 @@ describe("agent ergonomics on a large model (#1117)", () => {
         const narrowed = await call(env.client, "bim_script_reference", { namespace: "routes", search: "route a drain" });
         const all = whole.body.functions as { name: string }[];
         const hits = narrowed.body.functions as { name: string; signature?: string; example?: string }[];
+        let offset = narrowed.body.next_offset;
+        while (typeof offset === "number") {
+          const next = await call(env.client, "bim_script_reference", { namespace: "routes", search: "route a drain", offset });
+          hits.push(...next.body.functions as typeof hits);
+          const after = next.body.next_offset;
+          expect(after === undefined || (typeof after === "number" && after > offset)).toBe(true);
+          offset = after;
+        }
+        expect(new Set(hits.map((h) => h.name)).size).toBe(hits.length);
+        expect(hits.map((h) => h.name)).toContain("routes.setBranchSystem");
         expect(hits.length).toBeGreaterThan(0);
         expect(hits.length).toBeLessThan(all.length);
         expect(narrowed.body.matched).toBe(hits.length);
@@ -156,7 +177,7 @@ describe("agent ergonomics on a large model (#1117)", () => {
       try {
         const seeded = await call(env.client, "bim_run_script", { model_id: env.modelId, script: { reads: { levels: true, kinds: KINDS }, source: recordMany } });
         expect(seeded.body.status).toBe("previewed");
-        const seededApply = await call(env.client, "bim_apply_output", (seeded.body.apply_with as { args: JsonObject }).args);
+        const seededApply = await apply(env.client, (seeded.body.apply_with as { args: JsonObject }).args);
         expect(seededApply.body.status).toBe("saved");
 
         const preview = await call(env.client, "bim_run_script", { model_id: env.modelId, script: { reads: { levels: true, kinds: KINDS }, source: editRpz } });
@@ -212,7 +233,7 @@ export default defineScript({
         const applyWith = preview.body.apply_with as { tool: string; args: JsonObject };
         expect(applyWith.tool).toBe("bim_apply_output");
         expect(applyWith.args).not.toHaveProperty("governance");
-        const applied = await call(env.client, "bim_apply_output", applyWith.args);
+        const applied = await apply(env.client, applyWith.args);
         expect(applied.body.status).toBe("saved");
       } finally {
         await env.close();

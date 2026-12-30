@@ -1,9 +1,11 @@
 /** @jsxRuntime automatic */
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Field, Input, Label, NativeSelect, Textarea } from "@permitzip/bim-ui";
 import type { Directory, Organization } from "./organizations";
+import { can, canAssign, canRemove, capabilities, version } from "./organization-permissions";
 import { NoticeRow } from "./ui";
 
 const row = "flex flex-wrap items-center justify-between gap-2";
+const memberRow = "flex flex-wrap items-start justify-between gap-2";
 const muted = "text-sm text-(--mutiny-muted)";
 const list = "flex flex-col gap-3";
 const count = (g: Organization) => g.size === 1 ? "1 person" : `${g.size} people`;
@@ -33,15 +35,15 @@ export function Organizations({ directory, actor, confirmed, mail }: {
     <OrganizationInvites inbox={directory.inbox} />
     {!confirmed && <NoticeRow>Confirm your email in <a className="underline" href="/settings">Settings</a> to create an organization, accept invitations or share models.</NoticeRow>}
     {directory.groups.map((g) => {
-      const manage = g.role === "owner" || g.role === "manager";
+      const delegated = directory.delegated.filter((d) => d.team === g.id);
       const pending = directory.pending.filter((i) => i.team === g.id);
       return <Card key={g.id} id={`org-${g.id}`}>
         <CardHeader>
           <CardTitle className="[overflow-wrap:anywhere]">{g.name}</CardTitle>
-          <CardDescription>{count(g)} · You’re {g.role === "owner" ? "the owner" : g.role === "manager" ? "a manager" : "a member"}</CardDescription>
+          <CardDescription>{count(g)} · You’re {g.role === "owner" ? "the owner" : can(g, "admin") ? "an admin" : g.role === "manager" ? "a manager" : "a member"}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-5">
-          {manage && confirmed && <form method="post" action="/organizations" className={list}>
+          {can(g, "invite") && confirmed && <form method="post" action="/organizations" className={list}>
             <input type="hidden" name="team" value={g.id} />
             <Field>
               <Label htmlFor={`emails-${g.id}`}>Invite by email</Label>
@@ -60,16 +62,21 @@ export function Organizations({ directory, actor, confirmed, mail }: {
           </div>}
           <div className={list}>
             <h2 className="font-semibold">Members</h2>
-            {directory.members.filter((m) => m.team === g.id).map((m) => <div key={m.id} className={row}>
-              <span className="[overflow-wrap:anywhere]">{m.name}{actor === m.id && " (you)"} <Badge variant="secondary">{m.role}</Badge></span>
-              {m.role !== "owner" && (actor === m.id || g.role === "owner" || (manage && m.role === "member")) &&
-                <div className={row}>
-                  {g.role === "owner" && <form method="post" action="/organizations">
-                    <MemberFields member={m} />
-                    <Button type="submit" variant="outline" size="sm" name="action" value={m.role === "member" ? "promote" : "demote"}>
-                      {m.role === "member" ? "Make manager" : "Make member"}
-                    </Button>
-                  </form>}
+            {directory.members.filter((m) => m.team === g.id).map((m) => <div key={m.id} className={memberRow}>
+              <span className="pt-1 [overflow-wrap:anywhere]">{m.name}{actor === m.id && " (you)"}{" "}
+                <Badge variant="secondary">{m.rights.includes("admin") ? "admin" : m.role}</Badge>
+                {m.rights.map((right) => right !== "admin" && <span key={right} className={muted}> · {capabilities[right]}</span>)}
+              </span>
+              {m.role !== "owner" && (actor === m.id || canRemove(g, m)) &&
+                <div className={memberRow}>
+                  {confirmed && actor !== m.id && canAssign(g, m) && (g.delegation !== undefined
+                    ? <Permissions member={m} owner={g.role === "owner"} />
+                    : <form method="post" action="/organizations">
+                      <MemberFields member={m} />
+                      <Button type="submit" variant="outline" size="sm" name="action" value={m.role === "member" ? "promote" : "demote"}>
+                        {m.role === "member" ? "Make manager" : "Make member"}
+                      </Button>
+                    </form>)}
                   <form method="post" action="/organizations" data-confirm={`Remove ${m.name} from ${g.name}? Access through this organization ends. Personal shares and ownership stay in place.`}>
                     <MemberFields member={m} />
                     <input type="hidden" name="action" value="remove" />
@@ -77,8 +84,29 @@ export function Organizations({ directory, actor, confirmed, mail }: {
                   </form>
                 </div>}
             </div>)}
-            <p className={muted}>Managers can invite people and remove members. Leaving removes access through this organization. Models you own and separate shares stay in place.</p>
+            <p className={muted}>Managers invite people and remove ordinary members. {g.delegation !== undefined &&
+              "Admins can also assign individual permissions and manage delegated shares. Only the owner can appoint or remove admins."}</p>
+            <p className={muted}>Leaving ends your access through this organization. You keep your models and personal shares.</p>
           </div>
+          {delegated.length > 0 && <div className={list}>
+            <h2 className="font-semibold">Delegated model shares</h2>
+            <p className={muted}>Changes apply to every current and future member. Stopping a share also ends delegation.</p>
+            {delegated.map((d) => <form key={d.model} method="post" action="/organizations" className={row}
+              data-confirm={`Change access to ${d.name} for everyone in ${g.name}? Stopping the share ends delegation.`}>
+              <div className="[overflow-wrap:anywhere]">{d.name} <span className={muted}>· {d.owner} · {d.grant === "edit" ? "Can edit" : "View only"}</span></div>
+              <input type="hidden" name="action" value="manageShare" />
+              <input type="hidden" name="team" value={d.team} />
+              <input type="hidden" name="model" value={d.model} />
+              <input type="hidden" name="id" value={d.id} />
+              <input type="hidden" name="previous" value={d.grant} />
+              {confirmed && <div className={row}>
+                <Button type="submit" name="grant" value={d.grant === "edit" ? "view" : "edit"} size="sm" variant="outline">
+                  {d.grant === "edit" ? "Switch to view only" : "Allow editing"}
+                </Button>
+                <Button type="submit" name="grant" value="remove" size="sm" variant="ghost">Stop sharing</Button>
+              </div>}
+            </form>)}
+          </div>}
         </CardContent>
       </Card>;
     })}
@@ -96,6 +124,38 @@ export function Organizations({ directory, actor, confirmed, mail }: {
     </Card>}
     <a href="/models" className="underline">Back to My models</a>
   </>;
+}
+
+function Permissions({ member, owner }: { member: Directory["members"][number]; owner: boolean }) {
+  const admin = can(member, "admin");
+  const fields = <>
+    <MemberFields member={member} />
+    <input type="hidden" name="action" value="permissions" />
+    <input type="hidden" name="previous" value={version(member)} />
+  </>;
+  return <details className="max-w-xs text-sm">
+    <summary className="cursor-pointer py-1 underline" aria-label={`Permissions for ${member.name}`}>Permissions</summary>
+    <div className="flex flex-col gap-3 py-3">
+      {!admin && <form className={list} method="post" action="/organizations">
+        {fields}
+        {Object.entries(capabilities).map(([key, label]) =>
+          <label key={key} className="flex items-start gap-2">
+            <input type="checkbox" name="permission" value={key} className="mt-1 accent-(--mutiny-selection)"
+              defaultChecked={can(member, key as keyof typeof capabilities)} />
+            {label}
+          </label>)}
+        {can(member, "invite") && <p className={muted}>Removing invitation rights cancels this person’s pending invitations.</p>}
+        <Button size="sm" type="submit">Save permissions</Button>
+      </form>}
+      {owner && <form method="post" action="/organizations" data-confirm={admin
+        ? `Return ${member.name} to ordinary membership and cancel their pending invitations?`
+        : `Allow ${member.name} to manage members, assign permissions and manage delegated shares?`}>
+        {fields}
+        {!admin && <input type="hidden" name="permission" value="admin" />}
+        <Button type="submit" variant="outline" size="sm">{admin ? "Return to member" : "Make admin"}</Button>
+      </form>}
+    </div>
+  </details>;
 }
 
 function MemberFields({ member }: { member: Directory["members"][number] }) {
@@ -125,7 +185,7 @@ export function OrganizationShares({ groups, model, confirmed }: Pick<Directory,
   return <Card>
     <CardHeader>
       <CardTitle>Share with an organization</CardTitle>
-      <CardDescription>Everyone in the organization gets access, including future members. You keep ownership. Removing this access leaves other shares in place.</CardDescription>
+      <CardDescription>Everyone in the organization gets access, including future members. You keep ownership. Other shares stay in place. After sharing, you can delegate changes to this organization’s owner, admins and sharing delegates.</CardDescription>
     </CardHeader>
     <CardContent className={list}>
       {groups.map((g) => <div className={row} key={g.id}>
@@ -141,6 +201,16 @@ export function OrganizationShares({ groups, model, confirmed }: Pick<Directory,
               <option value="view">View only</option><option value="edit">Can edit</option>
             </NativeSelect>
             <Button type="submit">{g.grant ? "Save" : "Share"}</Button>
+          </form>}
+          {g.grant && g.role && g.delegation !== undefined && (g.delegation || confirmed) && <form method="post" action={`/models/${model}/organizations`}
+            data-confirm={g.delegation ? "End delegation? Current access stays in place." :
+              `Let the owner, admins and sharing delegates of ${g.name} grant everyone edit access, limit access to viewing or stop this share?`}>
+            <input type="hidden" name="team" value={g.id} />
+            <input type="hidden" name="previous" value={g.grant} />
+            <input type="hidden" name="id" value={g.delegation ?? ""} />
+            <Button type="submit" variant="outline" name="action" value={g.delegation ? "revoke" : "delegate"}>
+              {g.delegation ? "Revoke delegation" : "Delegate sharing"}
+            </Button>
           </form>}
           {g.grant && <form method="post" action={`/models/${model}/organizations`} data-confirm={`Stop sharing with ${g.name}? Other shares still apply.`}>
             <input type="hidden" name="team" value={g.id} />

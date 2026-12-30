@@ -24,7 +24,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`drafting.groups`](#draftinggroups): Lists the detail groups in a view: each group's item count, shapes and extent.
 - [`drafting.graphicStyle`](#draftinggraphicstyle): Stores a reusable graphic style (an organization entry) and returns its id.
 - [`drafting.graphicsProfile`](#draftinggraphicsprofile): Sets or clears the graphics profile of a detail view, which fixes the paper line widths it prints: authored linework by its pen, notes, dimensions, leaders and callouts at annotation width, hatch at pattern width. `struct.usgs-1` (structural): thin 0.25, medium 0.35, wide and heavy 0.50, annotation 0.13, hatch 0.09 mm.
-- [`drafting.region`](#draftingregion): Draws a CAD hatched/filled or opaque white masking region (`points` or `rect` shorthand), supporting all CAD hatch patterns and `tone: "ink" | "halftone" | "screened"`.
+- [`drafting.region`](#draftingregion): Draws a CAD hatched/filled or opaque white masking region (`points` or `rect` shorthand), supporting all CAD hatch patterns, independent outline (`colour`, `#rrggbb`) and hatch/fill (`fillColour`, `#rrggbb`) colours, and `tone: "ink" | "halftone" | "screened"`.
 - [`drafting.structuralSymbol`](#draftingstructuralsymbol): Place a bare_deck, composite_deck or negative_moment annotation.
 - [`drafting.structuralSymbolLinks`](#draftingstructuralsymbollinks): Check each linked composite deck note against its slab's current top elevation.
 - [`drafting.refreshStructuralSymbol`](#draftingrefreshstructuralsymbol): Update only the TOSC line on a linked composite deck symbol.
@@ -627,13 +627,13 @@ export default defineScript({
 
 ## drafting.region
 
-Draws a CAD hatched/filled or opaque white masking region (`points` or `rect` shorthand), supporting all CAD hatch patterns and `tone: "ink" | "halftone" | "screened"`. A solid fill (`hatch: "solid"`) takes `grey`, 0 black to 1 white (default 0.8, light grey): `grey: 0` is a solid black fill (a cover sheet band, a poché), `0.5` a mid grey; `boundary: false` drops the outline.
+Draws a CAD hatched/filled or opaque white masking region (`points` or `rect` shorthand), supporting all CAD hatch patterns, independent outline (`colour`, `#rrggbb`) and hatch/fill (`fillColour`, `#rrggbb`) colours, and `tone: "ink" | "halftone" | "screened"`. Halftone/screened tones still print grey and Black-only prints monochrome. A solid fill (`hatch: "solid"`) takes `grey`, 0 black to 1 white (default 0.8, light grey): `grey: 0` is a solid black fill (a cover sheet band, a poché), `0.5` a mid grey; `boundary: false` drops the outline. See region-colours.
 
 ```ts
-region(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; points?: readonly PlanPoint[]; rect?: DraftRectGeometry; hatch?: HatchPattern; tone?: RegionTone; grey?: number; masking?: boolean; boundary?: boolean; spacing?: Measure; id?: string }): string
+region(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; points?: readonly PlanPoint[]; rect?: DraftRectGeometry; hatch?: HatchPattern; tone?: RegionTone; fillColour?: string; grey?: number; masking?: boolean; boundary?: boolean; spacing?: Measure; id?: string }): string
 ```
 
-Topics: filled region, hatch, masking region, halftone, screened, concrete, insulation, metal deck, solid fill, black fill, solid black, grey fill, shade, poche
+Topics: filled region, hatch, masking region, halftone, screened, concrete, insulation, metal deck, solid fill, black fill, solid black, grey fill, shade, poche, region colour, region color, hatch colour, hatch color, fill colour, fill color, outline colour, setback hatch
 
 <details><summary>Example script</summary>
 
@@ -645,7 +645,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const detail = drafting.view(ctx, { name: "Roof Deck", scale: 16 });
-    drafting.region(ctx, { view: detail, rect: { at: { x: units.in(0), y: units.in(0) }, width: units.in(48), height: units.in(6) }, hatch: "metal_deck", tone: "halftone" });
+    drafting.region(ctx, { view: detail, rect: { at: { x: units.in(0), y: units.in(0) }, width: units.in(48), height: units.in(6) }, hatch: "diagonal", colour: "#1d4ed8", fillColour: "#dc2626" });
   },
 });
 ```

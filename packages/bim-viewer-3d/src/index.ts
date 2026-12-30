@@ -21,6 +21,8 @@ export * from "./wheel-zoom";
 export * from "./live-plan-graphics";
 export * from "./mesh-batches";
 export * from "./scalar-heatmap";
+export type { RoundScalarCell } from "./round-scalar-cells";
+export type { ScalarFieldFrame } from "./scalar-field";
 export type { VectorSymbol } from "./vector-field";
 export type { ElementTint } from "./element-tints";
 export * from "./scene-lighting";

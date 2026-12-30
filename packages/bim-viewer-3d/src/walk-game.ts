@@ -767,7 +767,7 @@ export class WalkGameRun {
         thing.stow(false);
         if (effect.leans) thing.leans(x, y, z, yawOf(effect.leans.turnDeg), effect.leans.tiltDeg);
         else if (thing.lean) thing.lay(x, y, z, this.yawOf(effect.role));
-        else thing.put(x, y, z);
+        else thing.put(x, y, z, undefined, effect.spin);
         this.lean();
         return;
       }

@@ -38,6 +38,7 @@ import { GEOMETRY_PART_MECHANISM_1_FEATURE, partModelHasFileSkins, partModelHasS
 import { PARTS_POSITION_VALUES_FEATURE } from "./part-model/clearance";
 import { PARTS_INTERACTION_GRIPS_FEATURE } from "./part-model/grips";
 import { partBehaviorIssues, partBehaviorsSchema } from "./part-model/behavior-point";
+import { hasEmissionFields, MATERIALS_EMISSION_FEATURE } from "./materials/material-fields";
 import { MATERIALS_PAINT_2_FEATURE } from "./materials/painting";
 import { isPartMaterialRef, materialsNeedPaint2, partBodyMaterials, PARTS_MATERIALS_FEATURE, partMaterialsSchema, partOwnMaterial } from "./materials/part-materials";
 import { PARTS_BEHAVIORS_FEATURE, type PartBehaviorSubject } from "./part-model/behaviors";
@@ -524,6 +525,18 @@ export function partIsSlab(elements: Readonly<Record<string, BimElement | undefi
   if (el.kind !== "part") return false;
   const type = elements[el.typeId];
   return type?.kind === "part_type" && partTypeIsSlab(type);
+}
+
+/**
+ * A part type that stands for building fabric in coordination: a slab (`partTypeIsSlab`), or a member (a mullion, a
+ * rafter, a stringer) the import brought in as its exact shape and that is written back as an IfcMember. Services are
+ * checked against parts of it; they start no clash of their own, and past the floor's edge they aren't equipment
+ * outside the building. Read from the stored class, never a name; a type moved to another category is no longer written
+ * back as a member, so it isn't one here. A member is no slab: what asks for floor asks `partTypeIsSlab`.
+ */
+export function partTypeIsFabric(type: PartTypeElement): boolean {
+  const { category, source } = type.definition;
+  return partTypeIsSlab(type) || (category === "generic" && source.kind === "ifc" && source.exportClass !== undefined && /^IfcMember$/i.test(source.entity));
 }
 
 /** A part made to share a filled opening, such as a sill pan or a frame
@@ -2663,6 +2676,7 @@ export function partTypeProtocolFeatures(def: PartTypeDefinition): string[] {
   if (def.interactions?.some(interactionNeedsFeature3)) out.push(PARTS_INTERACTIONS_3_FEATURE);
   if (def.behaviors) out.push(PARTS_BEHAVIORS_FEATURE);
   if (def.materials) out.push(PARTS_MATERIALS_FEATURE);
+  if (def.materials?.some(hasEmissionFields)) out.push(MATERIALS_EMISSION_FEATURE);
   if (materialsNeedPaint2(def.materials)) out.push(MATERIALS_PAINT_2_FEATURE);
   if ((def.sections && def.sections.length > 0) || (def.curves && Object.keys(def.curves).length > 0) || def.scheduleKey) {
     out.push(PARTS_SECTIONS_FEATURE);

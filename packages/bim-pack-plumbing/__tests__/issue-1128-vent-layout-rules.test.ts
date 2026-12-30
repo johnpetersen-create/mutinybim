@@ -744,6 +744,8 @@ describe("vent-header-sizing (IPC 904.5 / Table 906.1)", () => {
    */
   const scene = (headerIn: number, terminalFt = 14, outlet: "free" | "cap" | "closed-part" | "vtr" = "free") => {
     const b = new VentBuilding();
+    // The long Table 906.1 cases rise through a tall building and end a foot above its roof.
+    if (terminalFt > 14) b.ok({ type: "create_level", levelId: "roof", name: "Roof", elevationMm: (terminalFt - 1) * FT });
     b.ok({ type: "route_run", idPrefix: "stk-a", levelId: "lvl-1", domain: "pipe", size: PVC(3), elevationMm: 9 * FT, flow: "with_points", system: SAN, points: [{ x: 0, y: 0, elevationMm: 9 * FT }, { x: 0, y: 0, elevationMm: -4 * FT }, { x: 40 * FT, y: 0, elevationMm: -4 * FT }] });
     b.ok({ type: "route_run", idPrefix: "stk-b", levelId: "lvl-1", domain: "pipe", size: PVC(3), elevationMm: 9 * FT, flow: "with_points", system: SAN, points: [{ x: 20 * FT, y: 5 * FT, elevationMm: 9 * FT }, { x: 20 * FT, y: 5 * FT, elevationMm: -4 * FT }, { x: 20 * FT, y: 0, elevationMm: -4 * FT }], to: { kind: "run_branch", segmentId: "stk-a-s2" } });
     const wc = (id: string, x: number, y: number, stack: string) => {
@@ -786,6 +788,8 @@ describe("vent-header-sizing (IPC 904.5 / Table 906.1)", () => {
 
   it.each([900, 1600])("asks for review beyond the 3 in., 21 DFU row without borrowing a larger stack row (%i ft terminal)", (ft) => {
     const b = scene(2, ft);
+    const outlet = Object.values(b.head.elements).find((el) => el.kind === "run_segment" && el.id.startsWith("sv-a-") && el.end.z > 11 * FT);
+    expect(outlet).toMatchObject({ end: { z: expect.closeTo(ft * FT, 3) } });
     const rule = "vent-header-review";
     expect(of(checkVentLayout(b.head), rule)).toMatchObject([{ code: "vent_header_limit_unknown", severity: "warning", message: expect.stringContaining("Table 906.1") }]);
     expect(lint(b.head).filter((f) => f.rule === rule)).toMatchObject([{ subject: "vent_header_limit_unknown", severity: "warning", fix: { tool: "bim_run_script" } }]);

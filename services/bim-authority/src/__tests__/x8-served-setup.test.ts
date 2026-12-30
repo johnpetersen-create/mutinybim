@@ -8,7 +8,8 @@
  */
 import { DEFAULT_SETTINGS, DISCIPLINE_POINT, addonSetupId, commandSchema, installModelSetupHost, planCommit, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { activePackSet, definePack, unbindModelPacks, withModelPacks } from "@permitzip/bim-kernel/packs";
-import { installedPacks, bindServedModelState, ensureFirstPartyAddOns, touchesModelSetup } from "../packs";
+import { installedPacks, bindServedModelState, ensureFirstPartyAddOns } from "../packs";
+import { touchesModelSetup } from "@permitzip/bim-sync";
 
 const TEST_PREVIEW_PACK = definePack({ id: "zz", name: "Preview test", version: "0.1.0", kernel: "^1.0.0" }, []);
 
@@ -44,7 +45,10 @@ it("x8-preview-switch (server): a committed switch rebinds the served model; a m
   bindServedModelState(head, [TEST_PREVIEW_PACK]);
   expect(withModelPacks("x8-served", () => activePackSet().has("zz"))).toBe(false);
   const on = commit(head, { type: "set_model_addon", packId: "zz", version: "0.1.0", on: true });
-  expect(touchesModelSetup(on.changeset.elements.map((e) => e.id))).toBe(true);
+  expect(touchesModelSetup(on.changeset)).toBe(true);
+  expect(touchesModelSetup({ ...on.changeset, elements: [], removedIds: on.changeset.elements.map((e) => e.id) })).toBe(true);
+  expect(touchesModelSetup({ ...on.changeset, elements: [], settings: DEFAULT_SETTINGS })).toBe(true);
+  expect(touchesModelSetup({ ...on.changeset, elements: [] })).toBe(false);
   expect(on.changeset.elements.map((e) => e.id)).toEqual([addonSetupId("zz")]);
   bindServedModelState(on.model, [TEST_PREVIEW_PACK]);
   expect(withModelPacks("x8-served", () => activePackSet().has("zz"))).toBe(true);

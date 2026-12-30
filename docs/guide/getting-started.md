@@ -52,8 +52,8 @@ is ready, the sheet says "No drawing yet".
 
 - **Models** you own have **Share** and a **⋯** menu.
 - **Models shared with you** are in the same list, with whose they are, and
-  "view only" when you can't edit them. Only the owner can share, rename or
-  delete these.
+  "view only" when you can't edit them. Use **Share** to invite others. Only the
+  owner can rename or delete the model.
 - **Invitations and ownership offers** come first, each with **Accept** and
   **Decline**.
 - **Templates** are models you start other models from.
@@ -131,11 +131,18 @@ For what is inside the editor, see [A tour of the editor](editor-tour.md).
 
 ## Share a model
 
-Only the owner can share. On My models, press **Share** beside the model.
+On **My models**, press **Share** beside a model you own or one shared
+with you, including through a team. Under **Invite someone**, enter **Their
+email**, choose **Edit** or **View only**, and press **Invite**. Confirm
+your own email in **Settings** first.
+
+- Owners and editors can invite people to edit or view the model.
+- Viewers can invite other viewers.
+- Anyone who accepts can invite others under the same rules.
 
 <!-- screenshot: Share page with Owner and personal shares, Invitations and Invite someone -->
 
-The share page has these cards:
+The owner also sees two cards for managing access.
 
 - **Owner and personal shares.** You, marked **Owner**, and each person who
   accepted. Change what someone can do with the drop-down (**View only** or
@@ -143,21 +150,15 @@ The share page has these cards:
   Access they have through a team stays.
 - **Invitations.** The ones still waiting for an answer. **Cancel** stops one,
   and its link no longer works.
-- **Invite someone.** Type **Their email**, pick what they **Can** do
-  (**Edit** or **View only**), and press **Invite**. Confirm your own email
-  address first, or this card sends you to **Settings**.
-
-What the two choices mean, in the app's words:
-
-- **Can edit** lets them change the model, make branches and save versions.
-- **View only** lets them look and nothing else.
 
 Nothing is shared until they accept. If the server sends email, it emails them
 the invitation. If not, the page shows a link once, for you to send them. They
 accept it on their My models page, signed in to an account on the same server
 whose confirmed address is the one you invited. The model then shows there
-with your name under it. An invitation lasts 7 days. People editing the same model see each other's
-changes live.
+with the owner's name under it. Invitations last 7 days and require the sender
+to still have the access they offered when the recipient accepts. Removing
+a sender's access leaves accepted shares in place. Only the owner can change
+or remove those shares.
 
 ## Settings
 

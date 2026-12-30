@@ -43,6 +43,12 @@ describe("moving members", () => {
     expect(moveCommandFor(model, ["c1"], { x: 0, y: 0 }, 100)).toMatchObject({ ids: ["c1"] });
   });
 
+  it("moves a slab picked on its own, and leaves the floor where it is in a mixed selection", () => {
+    const view = { elements: { ...model.elements, floor: { kind: "slab", id: "floor" } as never } };
+    expect(moveCommandFor(view, ["floor"], { x: 10, y: 0 }, 100)).toEqual({ type: "move_elements", ids: ["floor"], delta: { x: 10, y: 0 }, dzMm: 100 });
+    expect(moveCommandFor(view, ["floor", "b1"], { x: 10, y: 0 })).toEqual({ type: "move_elements", ids: ["b1"], delta: { x: 10, y: 0 } });
+  });
+
   it("snaps the dragged member to a column centre and moves the selection by the same amount", () => {
     const snapped = snapMemberMove({ model, ids: ["b1"], grabbedId: "b1", delta: { x: 2950, y: 40 }, toleranceMm: 200 });
     // The end that was at x = 6000 lands on c2.

@@ -96,6 +96,21 @@ export {
   type ScheduleCsvReceipt,
   type ScheduleCsvRow,
 } from "./csv-fill";
+export {
+  csvField,
+  csvNumber,
+  csvRunsAsFormula,
+  scheduleCsvDefinitionOf,
+  scheduleCsvFillMap,
+  scheduleCsvViewOf,
+  ScheduleCsvExportError,
+  SCHEDULE_CSV_EXPORT_MAX_ROWS,
+  writeScheduleCsv,
+  type ScheduleCsvExport,
+  type ScheduleCsvExportColumn,
+  type ScheduleCsvProtectedCell,
+  type ScheduleCsvSkippedColumn,
+} from "./csv-export";
 export { partsAffectedByTypeEdit, planFieldEdit, type CellEditPlan, type ScheduleCellEdit } from "./edit";
 export { applyRowPatch, scheduleChangeFromChangeset } from "./patch";
 export { formScheduleToV2, scheduleV1ToV2, V1_SCHEDULE_PROFILE_ID } from "./v1";

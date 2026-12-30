@@ -1,5 +1,6 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
+import { checkedJunctions, checkedRows } from "./junction-coverage";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { HOST_VOID_POINT, reviewedLayout, type BimElement } from "@permitzip/bim-kernel";
@@ -136,7 +137,8 @@ it("reports the same wall top on a wall-only read with the named overhead slab o
       total: 1, by_rule: { "wall-top-slab-clearance": 1 }, findings: [{ elementIds: ["slab", "wall"] }],
     } }] });
     expect(Object.keys(env.run.mock.calls[0]![0].slice.elements).sort()).toEqual(["L1", "L2", "slab", "wall"]);
-    expect((await env.call("bim_run_script", { level: undefined })).report).toEqual(scoped.report);
+    const full = await env.call("bim_run_script", { level: undefined });
+    expect(checkedRows(full.report, "Slab junction", false)).toEqual(checkedRows(scoped.report, "Slab junction", true));
   } finally { await env.close(); }
 });
 
@@ -263,7 +265,8 @@ it("reports the top clearance in touched-scope preview clashes when only the nam
     expect(scoped).toMatchObject({ status: "previewed", clashes: { total: 1, findings: [{
       rule: "wall-top-slab-clearance", elementIds: ["slab", "wall"], message: expect.stringContaining("40 mm too high"),
     }] } });
-    expect((await env.call("bim_run_script", { ...options, level: undefined })).clashes).toEqual({ ...(scoped.clashes as object), filtered_by: ["types"] });
+    const full = await env.call("bim_run_script", { ...options, level: undefined });
+    expect(checkedJunctions(full.clashes, false)).toEqual({ ...checkedJunctions(scoped.clashes, true, LEVEL), filtered_by: ["types"] });
   } finally { await env.close(); }
 });
 

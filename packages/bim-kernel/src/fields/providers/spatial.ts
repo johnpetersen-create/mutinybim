@@ -6,6 +6,8 @@ import { systemRunLength } from "../../qto/run-bill-of-materials";
 import { SPOOL_VALUE_KEY, spoolOfSegment } from "../../qto/spools";
 import { partDisplayName } from "../../part-display-name";
 import { locatingSheets as shownOnSheets } from "../../drawing/sheet-lookup";
+import { gridLocationOf } from "../../datums/grid-location";
+import { constructionStageIdOf } from "../../qto/group";
 import { ALLOCATION_POLICY_LABELS, allocationPolicyOf } from "../../requirements/policy";
 import { groupIdOf, isOrganized, organizationOf } from "../../organization/model";
 import { BUILTIN_CLASSES } from "../../registry/builtin";
@@ -191,6 +193,15 @@ function markWriter(registry: Registry, root: ClassId): FieldWriter {
 const MOVE_LEVEL = "Move it to another level to change this.";
 const ROOMS = "Worked out from the room it stands in.";
 const SHEETS = "Show it on a plan, or link a detail to it, to change this.";
+const STAGES = "Assign it to a construction stage to change this.";
+const GRIDS = "Worked out from where it stands and the grid lines.";
+
+/** The construction stage an element is assigned to, when that stage still exists. */
+export function liveStageIdOf(elements: Elements, el: BimElement): ElementId | null {
+  const id = constructionStageIdOf(el);
+  const stage = id === null ? undefined : elements[id];
+  return stage?.kind === "construction_stage" && !("deleted" in stage && stage.deleted === true) ? stage.id : null;
+}
 
 function baseFields(registry: Registry, roots: readonly ClassId[]): ProviderField[] {
   const out: ProviderField[] = [];
@@ -250,6 +261,29 @@ function baseFields(registry: Registry, roots: readonly ClassId[]): ProviderFiel
         group: "Location",
         description: "The first sheet that locates it: a plan that shows it, a detail linked to it. Its own discipline's sheets first. Sections and 3D views show everything, so they don't count.",
         read: read((els, el) => shownOnSheets(els, el, disciplineOfRoot)[0]?.number ?? null),
+      },
+      {
+        path: "construction_stage_id",
+        label: "Construction stage ID",
+        classes,
+        valueType: "element",
+        writer: locked(STAGES),
+        deps: { elementKinds: ["construction_stage"] },
+        group: "Construction",
+        description: "The construction stage's stable ID. A schedule filtered by this field follows a stage rename.",
+        read: read(liveStageIdOf),
+      },
+      {
+        path: "grid_location",
+        label: "Grid location",
+        classes,
+        valueType: "text",
+        writer: locked(GRIDS),
+        // A load stands at its run end or device: reread it when only that moves.
+        deps: { elementKinds: ["grid"], trackedKinds: ["run_segment", "run_fitting", "part"] },
+        group: "Location",
+        description: "The grid crossing nearest where it stands, named by its two grid lines (1/A). Lines cross where they are drawn. Empty with no crossing grid lines.",
+        read: (el, ctx) => gridLocationOf(ctx.elements, el, ctx.trackRead)?.name ?? null,
       },
       { path: "count", label: "Count", classes, valueType: "quantity", kind: "count", unit: "ea", aggregation: "sum", writer: locked("Each row counts once."), group: "Quantities", read: () => 1 },
     );

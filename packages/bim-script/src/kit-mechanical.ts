@@ -259,6 +259,20 @@ export interface SizeDuctsSpec {
   readonly idPrefix?: string;
 }
 
+/** Where a sizing input came from: this call, the system's own design, another system of the same kind (a lookup by `systemKind`), or a general value nobody chose for this project. */
+export type DuctSizingSource = "given" | "system" | "same_kind_system" | "typical";
+
+/** What a duct size rests on. */
+export interface DuctSizingBasis {
+  readonly method: "equal_friction_with_velocity_limit";
+  readonly criteria: { readonly frictionInPer100Ft: DuctSizingSource; readonly maxVelocityFpm: DuctSizingSource; readonly maxAspectRatio: DuctSizingSource };
+  readonly airflow: "given" | "carried";
+  /** `typical`: galvanized duct, and air at 20 °C and sea level. */
+  readonly material: DuctSizingSource;
+  readonly temperature: DuctSizingSource;
+  readonly altitude: DuctSizingSource;
+}
+
 export interface DuctSizeProposal {
   readonly segmentId: string | null;
   readonly cfm: number;
@@ -275,6 +289,9 @@ export interface DuctSizeProposal {
   readonly heightHeld: boolean | null;
   /** Why the depth was not held, when it was not. */
   readonly note?: string;
+  /** The criteria the size meets. */
+  readonly criteria: { readonly frictionInPer100Ft: number; readonly maxVelocityFpm: number; readonly maxAspectRatio: number };
+  readonly basis: DuctSizingBasis;
 }
 
 export interface SizeDuctsResult {
@@ -282,6 +299,8 @@ export interface SizeDuctsResult {
   readonly applied: boolean;
   readonly appliedCount: number;
   readonly segments: readonly DuctSizeProposal[];
+  /** What these sizes leave out, in words to pass on. */
+  readonly notCovered: readonly string[];
   /** Segments not sized or not resized, and why. With `apply: true` the run's report also lists them. */
   readonly skipped: readonly { readonly segmentId: string; readonly reason: string }[];
 }
@@ -314,6 +333,7 @@ export interface AirBalanceResult {
     /** External static pressure for a connected fan. Without a fan this is null. Read totalPa and issues for the provisional path loss. */
     readonly requiredEspInWc: number | null;
     readonly totalPa: number | null;
+    /** Includes the load point label when the path ends at a future terminal on a duct. */
     readonly criticalEnd: string | null;
     /** The critical path from the fan to its end, one step per duct, fitting and part that adds to it. */
     readonly criticalPath: readonly AirPressureStep[];
@@ -1585,6 +1605,17 @@ export const mechanical = {
     const holdHeightMm = spec.holdHeight !== undefined ? lengthMm(spec.holdHeight, "Duct holdHeight") : undefined;
     // A script can pass null from a read. Only an actual override can skip the flow check.
     const explicitCfm = spec.cfm ?? undefined;
+    // Said once for the whole result rather than on every duct.
+    const sourcesOf = (ans: Record<string, unknown>) => {
+      const { notCovered: left, ...sources } = ans.basis as DuctSizingBasis & { readonly notCovered: readonly string[] };
+      return { left, sources };
+    };
+    // The read is always given the CFM, so say here whether that came from the caller or from the duct.
+    const basisOf = (ans: Record<string, unknown>) => ({
+      criteria: ans.criteria as DuctSizeProposal["criteria"],
+      basis: { ...sourcesOf(ans).sources, airflow: explicitCfm === undefined ? "carried" as const : "given" as const },
+    });
+    let notCovered: readonly string[] = [];
 
     const target = onWorking(ctx, "mechanical.sizeDucts", (m) => {
       const sys = spec.system ? resolveDuctSystem(m, spec.system) : null;
@@ -1638,8 +1669,10 @@ export const mechanical = {
             velocityFpm: typeof pick?.velocityFpm === "number" ? pick.velocityFpm : null,
             frictionInPer100Ft: typeof pick?.frictionInPer100Ft === "number" ? pick.frictionInPer100Ft : null,
             ...holdOf(ans),
+            ...basisOf(ans),
           },
         ],
+        notCovered: sourcesOf(ans).left,
         skipped: [],
       };
     }
@@ -1659,6 +1692,8 @@ export const mechanical = {
       holdHeight: number | null;
       heightHeld: boolean | null;
       note?: string;
+      criteria: DuctSizeProposal["criteria"];
+      basis: DuctSizingBasis;
     }> = [];
     const skipped: Array<{ readonly segmentId: string; readonly reason: string }> = [];
     const prefix = spec.idPrefix ?? ctx.id("dsize");
@@ -1695,6 +1730,7 @@ export const mechanical = {
         skipped.push({ segmentId: segId, reason: "No duct size returned." });
         continue;
       }
+      notCovered = sourcesOf(ans).left;
       const changed = !sameRunSize(segInfo.size, suggested);
       proposals.push({
         segmentId: segId,
@@ -1707,6 +1743,7 @@ export const mechanical = {
         velocityFpm: typeof pick?.velocityFpm === "number" ? pick.velocityFpm : null,
         frictionInPer100Ft: typeof pick?.frictionInPer100Ft === "number" ? pick.frictionInPer100Ft : null,
         ...holdOf(ans),
+        ...basisOf(ans),
       });
     }
 
@@ -1840,6 +1877,7 @@ export const mechanical = {
       applied: appliedCount > 0,
       appliedCount,
       segments: proposals,
+      notCovered,
       skipped,
     };
   },
