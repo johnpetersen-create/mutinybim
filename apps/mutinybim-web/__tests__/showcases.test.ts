@@ -284,7 +284,7 @@ test("the script host and browser share one release, recheck authority, and reje
   }
 }, 60_000);
 
-test("covers are owner-only, pinned, versioned and revoked with both listings", async () => {
+test("covers are private by default, pinned, versioned and revoked with both listings", async () => {
   const owner = await signUp("Illustrator");
   await app.db.confirmEmail(owner.id, "illustrator@example.test");
   const other = await signUp("Bystander");
@@ -349,3 +349,65 @@ test("covers are owner-only, pinned, versioned and revoked with both listings", 
     expect((await fetch(url + "/poster")).status).toBe(404);
   } finally { releases.close(); }
 }, 60_000);
+
+test("a company can delegate listed covers to viewers and revoke permission during generation", async () => {
+  const owner = await signUp("Curator");
+  const member = await signUp("Designer");
+  await app.db.confirmEmail(owner.id, "curator@example.test");
+  await app.db.confirmEmail(member.id, "designer@example.test");
+  const actor = await app.db.userById(member.id);
+  const created = await form("/models", { name: "House", start: "blank" }, owner.cookie);
+  const model = created.headers.get("location")?.match(/\/m\/([a-z0-9-]+)/)?.[1];
+  if (!model || !actor) throw new Error("Missing model or account");
+  const team = randomUUID(), id = randomUUID();
+  const { change } = app.db.organizations;
+  expect(await change(owner.id, { action: "create", team, name: "Office" })).toBe(true);
+  expect(await change(owner.id, { action: "invite", team, invitations: [{ id, email: "designer@example.test" }] })).toBe(true);
+  expect(await change(member.id, { action: "accept", id })).toBe(true);
+  expect(await change(owner.id, { action: "share", model, team, grant: "view", previous: null })).toBe(true);
+  await placeWall(model, owner.id, "house", 0, 0, 6000, 0);
+  const revision = (await app.models.head(model)).revision;
+  const route = "/models/" + model + "/releases";
+  const read = (url = route) => fetch(base + url, { headers: { cookie: member.cookie } });
+  const manage = (fields: Record<string, string>) => form(route, fields, owner.cookie);
+  const releases = new Showcases(path.join(dataDir, "showcases.sqlite"), app.db);
+  try {
+    const listed = () => releases.mine(model, owner.id).find(r => r.title === "Gallery")!;
+    for (const title of ["Gallery", "Link only", "Draft"]) {
+      expect((await manage({ action: "save", revision: String(revision), title, organization: team,
+        description: "", slug: "", file: "" })).status).toBe(303);
+      if (title === "Draft") continue;
+      const snapshot = releases.mine(model, owner.id).find(r => r.title === title)!;
+      expect((await manage({ action: "publish", id: snapshot.id, listed: title === "Gallery" ? "yes" : "", consent: "yes" })).status).toBe(303);
+    }
+    expect((await read()).status).toBe(403);
+    const policy = { admin: [], manager: [], member: ["covers" as const] };
+    expect(await change(owner.id, { action: "roles", team, previous: null, policy })).toBe(true);
+    const current = listed(), link = current.link!;
+    expect(await (await read("/models/" + model + "/share")).text()).toContain("Manage showcase covers");
+    const page = await (await read()).text();
+    expect(page).toContain(link);
+    expect(page).not.toContain(current.id);
+    expect(page).not.toMatch(/Link only|Draft|Withdraw/);
+    expect((await form(route, { action: "withdraw", id: current.id, link }, member.cookie)).status).toBe(403);
+    const upload = () => fetch(base + route + "/" + link + "/cover", { method: "POST", body: Buffer.alloc(960 * 540 * 3, 110),
+      headers: { cookie: member.cookie, origin: base, "content-type": "application/octet-stream", "x-cover-action": "upload",
+        "x-cover-version": current.coverVersion ?? "original", "x-cover-link": link } });
+    expect((await upload()).status).toBe(204);
+    expect((await upload()).status).toBe(409);
+    const saved = listed();
+    const { run } = showcaseActions({
+      origin: base, db: app.db, models: app.models, releases,
+      revisionOf: (key, requested) => app.models.revisionOf(key, requested),
+      fileStore: { describe: async () => new Map(), open: async () => { throw new Error("Unexpected render"); } },
+      meshFiles: async () => null, allowSave: () => true,
+    });
+    await expect(run(actor, model, revision, { action: "cover", id: link, link, coverVersion: saved.coverVersion!,
+      source: "auto", consent: true }, true, async () => {
+      expect(await change(owner.id, { action: "roles", team, previous: policy, policy: { ...policy, member: [] } })).toBe(true);
+    })).rejects.toMatchObject({ status: 409 });
+    expect(listed().coverVersion).toBe(saved.coverVersion);
+    expect((await read()).status).toBe(403);
+    expect((await upload()).status).toBe(404);
+  } finally { releases.close(); }
+}, 120_000);

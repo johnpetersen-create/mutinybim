@@ -15,7 +15,7 @@ export interface RouteHeightInput {
   readonly turnAtStart?: boolean | undefined;
   readonly from?: RouteEndpoint | undefined;
   readonly to?: RouteEndpoint | undefined;
-  readonly points: readonly Vec2[];
+  readonly points: ReadonlyArray<Vec2 & { readonly elevationMm?: number | undefined }>;
   /** The route's level; heights are from its floor. */
   readonly levelId?: string | undefined;
 }
@@ -76,6 +76,25 @@ function portRefOf(ep: Exclude<RouteEndpoint, { kind: "run_branch" }>): PortRef 
   return { elementId: asElementId(ep.elementId), port: ep.port };
 }
 
+/**
+ * A route drawn straight out of an end that faces up or down: its first point is right over (or under) that end, with a
+ * height of its own. That height is the run's. Only when the run's height was left out, or given as the end's own.
+ * With the other end in line too, no leg runs level at that height, so a height left out is still asked for.
+ */
+function plumbFirstHeight(model: ModelState, cmd: RouteHeightInput): number | undefined {
+  const first = cmd.points[0];
+  if (!cmd.from || cmd.from.kind === "run_branch" || first?.elevationMm === undefined) return undefined;
+  const info = portInfoIn(model.elements, portRefOf(cmd.from), cmd.levelId ?? null);
+  const tol = model.settings.connectorToleranceMm;
+  if (!info || !isVertical(info.direction) || Math.hypot(first.x - info.position.x, first.y - info.position.y) > tol) return undefined;
+  if (cmd.elevationMm !== undefined && Math.abs(cmd.elevationMm - info.position.z) > tol) return undefined;
+  if (cmd.elevationMm === undefined && cmd.points.length === 1 && cmd.to && cmd.to.kind !== "run_branch") {
+    const far = portInfoIn(model.elements, portRefOf(cmd.to), cmd.levelId ?? null);
+    if (far && Math.hypot(first.x - far.position.x, first.y - far.position.y) <= tol) return undefined;
+  }
+  return (first.elevationMm - info.position.z) * info.direction.z > tol ? first.elevationMm : undefined;
+}
+
 /** A new takeoff has no port yet. Project it onto the actual host face just as the route builder does. */
 function facesStraightAcross(model: ModelState, cmd: RouteHeightInput, from: PortInfo): boolean {
   if (!cmd.from || !cmd.to) return false;
@@ -107,6 +126,8 @@ export function heightIfLeftOut(model: ModelState, cmd: RouteHeightInput): numbe
 
 /** The route with its height filled in: as given, or inherited (see `inheritedRouteHeight`). */
 export function withRouteHeight<C extends RouteHeightInput>(model: ModelState, cmd: C): C & { readonly elevationMm: number } {
+  const plumb = plumbFirstHeight(model, cmd);
+  if (plumb !== undefined) return { ...cmd, elevationMm: plumb };
   if (cmd.elevationMm !== undefined) return { ...cmd, elevationMm: cmd.elevationMm };
   return { ...cmd, elevationMm: inheritedRouteHeight(model, cmd) };
 }

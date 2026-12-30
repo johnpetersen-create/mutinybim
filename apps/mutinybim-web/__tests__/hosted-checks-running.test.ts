@@ -56,7 +56,8 @@ async function project() {
     return { ...made, pullId: pull.id, move: (mm: number) => edit(made.modelId, { type: "update_level", levelId: name.toLowerCase(), elevationMm: mm }) };
   };
   return {
-    book, gates, send, branch, hold: () => { open = false; },
+    db, book, gates, send, branch, hold: () => { open = false; },
+    editMain: () => edit(projectId, { type: "create_level", levelId: "main", name: "Main", elevationMm: 6000 }),
     read: async (id: string) => (await send({ action: "pullGet", id, live: true })).pull!,
     agent: { userId, actorId: `agent:${userId}:run`, actorName: "Assistant", mayComment: false, current: async () => true },
     async close() {
@@ -76,6 +77,7 @@ test("a page is answered in time while checks run, the checks run once, and othe
     p.hold();
     const head = await slow.move(9100);
     const runs = p.gates.length;
+    const sides = jest.spyOn(p.book["sessions"].get(slow.modelId)!, "sides");
 
     // Three ask at once. Another branch's request and the list answer long before any of them.
     const asked = performance.now();
@@ -87,6 +89,7 @@ test("a page is answered in time while checks run, the checks run once, and othe
     for (const row of await Promise.all(waiting)) {
       expect(row).toMatchObject({ branchHead: head, checks: null, checksRunning: true, canMerge: false, canReview: false });
     }
+    expect(sides).toHaveBeenCalledTimes(1);
 
     // What needs the checks says so and saves nothing.
     const version = (await p.send({ action: "pullGet", id: slow.pullId })).pull!.version;
@@ -100,6 +103,38 @@ test("a page is answered in time while checks run, the checks run once, and othe
     expect(row.checks).toMatchObject({ revision: head, complete: true });
     expect(row).not.toHaveProperty("checksRunning");
     expect(p.gates).toHaveLength(runs + 1);
+  } finally { await p.close(); }
+}, 60_000);
+
+test("a live assistant read reuses its comparison across a check wait but never a grant or a moved head", async () => {
+  const p = await project();
+  try {
+    const branch = await p.branch("Annex");
+    const head = await branch.move(9100);
+    const sides = jest.spyOn(p.book["sessions"].get(branch.modelId)!, "sides");
+    const access = jest.spyOn(p.db, "accessTo");
+    const request = { action: "pullGet", id: branch.pullId, live: true };
+    const get = () => p.book.forAgent(p.agent, request);
+    p.hold();
+    const runs = p.gates.length;
+    const reading = get();
+    await until(() => p.gates.length === runs + 1);
+    p.gates.at(-1)!.release();
+    expect((await reading).pull).toMatchObject({ branchHead: head, mainHead: 0, checks: { revision: head, complete: true } });
+    expect(sides).toHaveBeenCalledTimes(1);
+    // Admission, admission after the wait and the final access check. No
+    // extra access reads for blockers on the obsolete submission.
+    expect(access).toHaveBeenCalledTimes(3);
+    await expect(p.book.forAgent({ ...p.agent, current: async () => false }, request)).rejects.toMatchObject({ status: 404 });
+    const mainHead = await p.editMain();
+    expect((await get()).pull).toMatchObject({ mainHead, branchHead: head, submitted: { mainHead: 0 } });
+    expect(sides).toHaveBeenCalledTimes(2);
+    const changed = await branch.move(9200);
+    const next = get();
+    await until(() => p.gates.at(-1)?.revision === changed);
+    p.gates.at(-1)!.release();
+    expect((await next).pull).toMatchObject({ branchHead: changed, mainHead, checks: { revision: changed, complete: true } });
+    expect(sides).toHaveBeenCalledTimes(3);
   } finally { await p.close(); }
 }, 60_000);
 

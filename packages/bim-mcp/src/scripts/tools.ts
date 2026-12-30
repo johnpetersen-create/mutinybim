@@ -4932,10 +4932,9 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
       title: "Apply a script result",
       annotations: CHANGING_TOOL,
       description:
-        "After the person approves, pass apply_with.args unchanged. The server reruns the script to verify the preview, saves one undo step and exports that revision. " +
-        "Success returns the revision and a fresh readback comparison. On revision_requested, revise and preview again. " +
-        "On pending, retry identical args to read the result; save_confirmed: true means it is already saved. After a server restart, check the model first. " +
-        "Outside clients must pass output and provenance and set approval to ask_every_time.",
+        "After human approval, pass apply_with.args unchanged. The server reruns to verify the preview, saves one undo step and exports the saved revision. Returns revision and fresh readback comparison. " +
+        "On revision_requested, revise and preview again. On pending, poll with identical args. save_confirmed: true means saved. Check the model first after restart. " +
+        "External clients must pass output and provenance and set approval to ask_every_time.",
       inputSchema: acceptingText({
         ...target,
         ...BRANCH_ARG,

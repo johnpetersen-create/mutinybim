@@ -214,6 +214,7 @@ building.previewFoundationTypes :: previewFoundationTypes(ctx: ScriptContext): r
 building.previewMemberJoint :: previewMemberJoint(ctx: ScriptContext, spec: MemberJointModelSpec): MemberJointPreview
 building.previewSpaceDelete :: previewSpaceDelete(ctx: ScriptContext, spaceId: string, expected?: SpaceRejoinSnapshot): SpaceDeletePreview
 building.previewSpaceRejoin :: previewSpaceRejoin(ctx: ScriptContext, spec: SpaceRejoinSpec): SpaceRejoinReview
+building.proposeLayout :: proposeLayout(ctx: ScriptContext, spec: LayoutProposalSpec): LayoutProposalResult
 building.rafterInsulation :: rafterInsulation(ctx: ScriptContext, spec: { readonly id?: string; readonly roof: string; readonly facetIndex?: number; readonly rafters: readonly [string, string]; readonly startEdge: readonly [PlanPoint, PlanPoint]; readonly endEdge: readonly [PlanPoint, PlanPoint]; readonly material: string; readonly thickness: Measure }): string
 building.rafterInsulationBays :: rafterInsulationBays(ctx: ScriptContext, spec: RafterInsulationBaysSpec): RafterInsulationBaysPreview
 building.railing :: railing(ctx: ScriptContext, spec: { readonly level: string; readonly from?: PlanPoint; readonly to?: PlanPoint; readonly points?: readonly PlanPoint[]; readonly closed?: boolean; readonly height?: Measure; readonly style?: 'glass' | 'picket' | 'cable' | 'horizontal_bar' | 'solid'; readonly postSpacing?: Measure; readonly balusterSpacing?: Measure; readonly handrail?: boolean; readonly baseOffset?: Measure; readonly material?: string; readonly id?: string }): string
@@ -424,6 +425,7 @@ civil.layoutStorm :: layoutStorm(ctx: ScriptContext, spec: CivilStormLayoutSpec)
 civil.markSafetyZone :: markSafetyZone(ctx: ScriptContext, spec: { ids: readonly string[]; kind: "restricted" | "hazard" | "muster" | "level_boundary"; from?: string; to?: string; stage?: string; replace?: boolean }): readonly string[]
 civil.massingFit :: massingFit(ctx: ScriptContext, parcelId: string, spec: MassingFitSpec): MassingFit
 civil.mulch :: mulch(ctx: ScriptContext, spec: CivilMulchSpec): CivilMulch
+civil.pathReview :: pathReview(ctx: ScriptContext, spec: CivilPathReviewSpec): CivilPathReview
 civil.placeFeatureLineExchange :: placeFeatureLineExchange(ctx: ScriptContext, sheet: string, at: { x: Measure; y: Measure }, options?: { featureLineIds?: readonly string[]; id?: string; title?: string; textSize?: Measure }): string
 civil.placeInletChart :: placeInletChart(ctx: ScriptContext, sheet: string, box: CivilInletChartBoxSpec, options?: CivilInletChartOptions): string
 civil.placeMassingComparison :: placeMassingComparison(ctx: ScriptContext, sheet: string, at: { x: Measure; y: Measure }, parcelId: string, spec: Omit<CompareMassingSpec, "proForma">, options?: { id?: string; title?: string; textSize?: Measure }): string
@@ -1090,6 +1092,7 @@ plumbing.reviewTrapArms :: reviewTrapArms(ctx: ScriptContext, spec?: TrapArmSpec
 plumbing.serviceDemand :: serviceDemand(ctx: ScriptContext, spec: ServiceDemandSpec): ServiceDemandReport
 plumbing.setFixtureUnits :: setFixtureUnits(ctx: ScriptContext, spec: FixtureUnitsSpec): void
 plumbing.setInsulationSchedule :: setInsulationSchedule(ctx: ScriptContext, spec: SetInsulationScheduleSpec): SetInsulationScheduleResult
+plumbing.setPumpedDischarge :: setPumpedDischarge(ctx: ScriptContext, partRef: string | PlacedPart, pumped?: boolean | null): { readonly partId: string; readonly pumpedDischarge: boolean | null }
 plumbing.setSystemDesign :: setSystemDesign(ctx: ScriptContext, systemRef: string, spec: PlumbingSystemDesignSpec): { readonly systemId: string }
 plumbing.sizeSystem :: sizeSystem(ctx: ScriptContext, spec: PlumbingSizeSystemSpec): PlumbingSizeSystemResult
 plumbing.waterReport :: waterReport(ctx: ScriptContext, systemRef: string, opts?: WaterReportOptions): WaterSystemReport
@@ -1154,6 +1157,7 @@ routes.catalogKey :: catalogKey(name: string): string
 routes.changeHeight :: changeHeight(ctx: ScriptContext, spec: ChangeHeightSpec): ChangedHeight
 routes.changeLevel :: changeLevel(ctx: ScriptContext, spec: { ids?: readonly string[]; prefixes?: readonly string[]; level: string; keep?: "elevation" | "offset" }): { levelId: string; keep: "elevation" | "offset"; elementIds: readonly string[] }
 routes.clearSpools :: clearSpools(ctx: ScriptContext, numbers: readonly string[]): readonly string[]
+routes.comparePreview :: comparePreview(ctx: ScriptContext, spec: RouteCompareSpec): RouteComparison
 routes.conduit :: conduit(tradeSize: Measure, type: ConduitType): RunSize
 routes.connectInto :: connectInto(ctx: ScriptContext, spec: { from: readonly { elementId: string; port: string }[]; into: string; id?: string; pumped?: boolean; points?: readonly { x: Measure; y: Measure; height?: Measure }[] }): string
 routes.continueToSide :: continueToSide(ctx: ScriptContext, spec: { segment: string; end: "start" | "end"; trunk: string; id?: string }): void
@@ -1164,7 +1168,7 @@ routes.fittingSlots :: fittingSlots(ctx: ScriptContext, spec: { domain: "duct" |
 routes.fittingTypes :: fittingTypes(ctx: ScriptContext, filter?: { domain?: "duct" | "pipe"; service?: "water" | "drainage" | "vent" | "gas" }): readonly FittingFamily[]
 routes.hostedOn :: hostedOn(ctx: ScriptContext, segmentId: string): readonly HostedFittingInfo[]
 routes.legalAngles :: legalAngles(spec: RunAngleConstraintsInput): LegalRunAngles
-routes.makeSpools :: makeSpools(ctx: ScriptContext, spools: readonly { number: string; segmentIds: readonly string[] }[]): readonly string[]
+routes.makeSpools :: makeSpools(ctx: ScriptContext, spools: readonly { number: string; segmentIds: readonly string[] }[], options?: MakeSpoolsOptions): readonly string[]
 routes.measureEnds :: measureEnds(ctx: ScriptContext, spec: { from: { segment: string; end: "start" | "end" }; to: { segment: string; end: "start" | "end" } }): RunEndMeasure
 routes.moveRiser :: moveRiser(ctx: ScriptContext, spec: MoveRiserSpec): MovedRiser
 routes.openRect :: openRect(width: Measure, height: Measure, wall: Measure): RunSize
@@ -1190,10 +1194,12 @@ routes.serviceRuns :: serviceRuns(ctx: ScriptContext, linkId: string): readonly 
 routes.setBranchSystem :: setBranchSystem(ctx: ScriptContext, spec: { takeoff: string | RouteHandle; system: { id: string; kind: string; name?: string } }): { readonly systemId: string; readonly elementIds: readonly string[] }
 routes.setRodLength :: setRodLength(ctx: ScriptContext, spec: { hangers: string | readonly string[]; rods: Measure | "to_structure" }): readonly { readonly id: string; readonly rodLengthMm: number }[]
 routes.setSpiralSeam :: setSpiralSeam(ctx: ScriptContext, segmentId: string, spec: SpiralSeamSpec | null): void
+routes.setSpoolTakeouts :: setSpoolTakeouts(ctx: ScriptContext, systemId: string, table: SpoolTakeoutTableInput | null): { systemId: string }
 routes.setSupport :: setSupport(ctx: ScriptContext, partId: string, segmentId: string | null): void
 routes.setSystemGraphics :: setSystemGraphics(ctx: ScriptContext, systemId: string, changes: { colour?: string | null; pattern?: SystemLinePattern | null; weight?: SystemLineWeight | null; lineCode?: string | null }): void
 routes.setSystemProduct :: setSystemProduct(ctx: ScriptContext, systemId: string, input: RunProductInput): { readonly systemId: string }
 routes.slope :: slope(ctx: ScriptContext, opts: SlopeRunOptions): readonly string[]
+routes.split :: split(ctx: ScriptContext, segmentId: string, at: Measure, options?: SplitRunOptions): { headId: string; tailId: string }
 routes.spoolNumbers :: spoolNumbers(ctx: ScriptContext, options?: { system?: string }): readonly string[]
 routes.spoolTakeoff :: spoolTakeoff(ctx: ScriptContext, number: string, options?: SpoolTakeoffOptions): SpoolTakeoff
 routes.suggestConduit :: suggestConduit(ctx: ScriptContext, spec: ConduitRouteSuggestionSpec): ConduitRouteSuggestions

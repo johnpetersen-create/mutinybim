@@ -98,4 +98,6 @@ export const SHOWCASE_LOAD_PATH_WARNINGS: readonly string[] = [
   ...S520_WEIGHT_WARNINGS, ...S522_WEIGHT_WARNINGS, ...S522_SUPPORT_WARNINGS, ...S529_WEIGHT_WARNINGS, ...S532_WEIGHT_WARNINGS,
   ...A203_WEIGHT_WARNINGS, ...A204_WEIGHT_WARNINGS, ...A1120_WEIGHT_WARNINGS, ...S605_LIVE_WARNINGS, ...S629_WEIGHT_WARNINGS, ...G962_WEIGHT_WARNINGS,
   ...G464_WEIGHT_WARNINGS,
+  // The A-1177 layout obstacle states the column envelope only.
+  "a1177-column's section \"\" isn't in the catalogue, so its own weight isn't counted",
 ].sort();

@@ -9,7 +9,7 @@ import { depthOf, goesDeeper, goesIn, INSIDE_MM } from "./goes-deeper";
 import type { MoveLink } from "./linked-bounds";
 import { moveHeldPieces } from "./move-held-part";
 import { moved, placeOf } from "./move-load";
-import { byCodePoint, openScene, outerCylinder } from "./moves";
+import { byCodePoint, openScene, outerCylinder, readFor, type Body } from "./moves";
 import { slideContactInterval } from "./slide-contact";
 import { sweepTurn } from "./turn-contact";
 
@@ -436,8 +436,12 @@ export function openUses(model: ModelState, links: readonly MoveLink[]): UseChec
   // Index riders while reading the scene. A projecting grip can miss the
   // drawer's entire travel box, yet hit a wall before the drawer does.
   const riders = new Map<string, Standing[]>();
-  const scene = () => (known ??= openScene(model, links).flatMap(([id, { grade, reason, pieces }]) => {
+  // What has no stated top, to be read again for how high each use gets.
+  const topless = new Map<string, Body>();
+  const scene = () => (known ??= openScene(model, links).flatMap(([id, body]) => {
+    const { grade, reason, pieces } = body;
     if (grade === "reference") return [];
+    if (body.topNotStated) topless.set(id, body);
     const standing = standingOf(id, grade, reason, pieces), el = model.elements[id];
     const on = el?.kind === "part" && rideSettings(el, model.elements).on;
     if (on) {
@@ -521,7 +525,9 @@ export function openUses(model: ModelState, links: readonly MoveLink[]): UseChec
       }
       const all = aabbOfPoints(reaches.flatMap(({ box }) => [box.min, box.max])), near = growAabb(all, NEAR_MM);
       for (const standing of surroundings) {
-        const { id } = standing, body = standing.grade === "unknown" ? roughly(standing, near) : standing;
+        const { id } = standing, open = topless.get(id);
+        if (open && readFor(open, all.max.z) !== open) { notChecked.push({ id, reason: wordsFor(id, open.reason) }); continue; }
+        const body = standing.grade === "unknown" ? roughly(standing, near) : standing;
         if (id === partId || !body || (body.box && !aabbOverlap(body.box, all))) continue;
         const { grade, solids } = body;
         if (grade === "unknown") { notChecked.push({ id, reason: wordsFor(id, body.reason) }); continue; }

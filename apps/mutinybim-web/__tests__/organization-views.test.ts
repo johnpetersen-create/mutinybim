@@ -34,16 +34,28 @@ test("owners see role defaults and can submit a complete matrix with unchecked r
   const policy = data("roles")!;
   expect(policy.get("previous")).toBe("null");
   expect(policy.getAll("includedRole")).toEqual(["admin", "manager", "member"]);
+  expect(policy.getAll("includedCapability")).toEqual(["invite", "remove", "share", "publish", "covers"]);
   expect(policy.getAll("admin")).toEqual(["invite", "remove", "share"]);
   expect(policy.getAll("manager")).toEqual(["invite", "remove", "publish"]);
   expect(policy.getAll("member")).toEqual([]);
-  expect(document.querySelectorAll('table input[type="checkbox"][aria-label]')).toHaveLength(12);
+  expect(document.querySelectorAll('table input[type="checkbox"][aria-label]')).toHaveLength(15);
   expect(document.body.textContent).toContain("Some admins can also publish as managers");
   document.querySelector<HTMLInputElement>('input[name="admin"][value="publish"]')!.click();
   expect(data("roles")!.getAll("admin")).toContain("publish");
   expect(data("assignRole", "b")!.get("role")).toBe("admin");
   expect(data("assignRole", "b")!.get("previous")).toBe("manager:admin");
   expect(data("assignRole", "a")).toBeUndefined();
+});
+
+test("cover management can be checked and unchecked independently of publishing", () => {
+  const { document, data } = render("a", { admin: ["covers"], manager: ["publish"], member: [] });
+  const checkbox = document.querySelector<HTMLInputElement>('input[name="admin"][value="covers"]')!;
+  expect(checkbox.getAttribute("aria-label")).toContain("Manage covers for published company showcases");
+  expect(document.body.textContent).toContain("view-only access");
+  expect(data("roles")!.getAll("admin")).toEqual(["covers"]);
+  checkbox.click();
+  expect(data("roles")!.getAll("admin")).toEqual([]);
+  expect(data("roles")!.getAll("manager")).toEqual(["publish"]);
 });
 
 test("saved role and extra permission forms preserve separate previous values", () => {
@@ -59,7 +71,7 @@ test("saved role and extra permission forms preserve separate previous values", 
   expect(extras.get("previous")).toBe("member:share");
   expect(extras.get("policy")).toBe(JSON.stringify(restricted));
   expect(extras.getAll("permission")).toEqual(["share"]);
-  expect(document.querySelector('input[name="permission"][value="publish"]')).toBeNull();
+  expect(document.querySelector('input[name="permission"][value="publish"], input[name="permission"][value="covers"]')).toBeNull();
 });
 
 test("admins without removal rights can assign lower roles but cannot change the policy or other admins", () => {
@@ -74,7 +86,7 @@ test("admins without removal rights can assign lower roles but cannot change the
 
 test("members and unconfirmed owners see the matrix without editing controls", () => {
   for (const { document } of [render("d", restricted), render("a", restricted, false)]) {
-    expect(document.querySelectorAll("table tbody tr")).toHaveLength(4);
+    expect(document.querySelectorAll("table tbody tr")).toHaveLength(5);
     expect(document.querySelector("table input, select[name=role]")).toBeNull();
     expect(document.body.textContent).not.toContain("Save role permissions");
   }

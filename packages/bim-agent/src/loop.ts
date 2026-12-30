@@ -20,7 +20,7 @@ export { overstatesSaves, savedOutcome } from "./summary";
 import { isObject } from "./record";
 import { isLlmError, PLAIN_WORDS, type AiClient, type LlmMessage, type LlmReply, type LlmRequest, type Part, type Receipt, type TaskClass, type ToolSpec } from "@permitzip/bim-ai";
 import { verificationOf, type AgentScript } from "./approval";
-import { applyEvidence, outcomeLine, readBackOutcome, type AgentOutcome, type ApplyEvidence } from "./outcome";
+import { applyEvidence, outcomeLine, READ_BACK_TOOL, readBackOutcome, type AgentOutcome, type ApplyEvidence } from "./outcome";
 import { AGENT_RUN_META_KEY, type AgentRun } from "./provenance";
 import type { AgentRunState } from "./state";
 import { AGENT_TOOLS, type AgentTools, type ToolAnswer } from "./tools";
@@ -31,7 +31,7 @@ import {
   DEFAULT_HISTORY_BYTES, DEFAULT_MAX_HISTORY_SEARCHES, HISTORY_INSTRUCTION, HISTORY_SEARCHES_USED_UP, historySearchesIn, mayBeHistorySearch, TrimmedHistory,
 } from "./history";
 import { DEFAULT_PROMPT_GROWTH_RATIO, PromptWatch, type AgentPromptSize, type PromptGrowthAlert } from "./prompt-size";
-import { RunRecorder, type AgentRecordOptions, type AgentRunRecord } from "./run-record";
+import { RunRecorder, sha384Of, type AgentRecordOptions, type AgentRunRecord } from "./run-record";
 
 /** The task classes a run routes by; give the router a route for each, or a "default". */
 export const AGENT_TASK_CLASSES = Object.freeze({ plan: "plan", script: "script", review: "review" } as const);
@@ -394,9 +394,12 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
     options.record === true ? {} : options.record,
   ) : null;
   const result = await runLoop(options, offered, recorder);
-  const withRecord = (r: Omit<AgentResult, "record">): AgentResult => recorder
-    ? { ...r, record: recorder.finish({ ...r, outcome: r.outcome.readBack ? r.outcome : null }) }
-    : r;
+  const withRecord = async (r: Omit<AgentResult, "record">): Promise<AgentResult> => {
+    if (!recorder) return r;
+    const record = recorder.finish({ ...r, outcome: r.outcome.readBack ? r.outcome : null });
+    await recorder.flush();
+    return { ...r, record };
+  };
   if (!result.applies.some((a) => a.landed)) return withRecord({ ...result, outcome: { applied: [], verified: [], unverified: [], readBack: null } });
   const outcome = await readBackOutcome(result.applies, options.tools, {
     offered, ...(options.readBackMs !== undefined ? { timeoutMs: options.readBackMs } : {}), ...(options.signal ? { signal: options.signal } : {}),
@@ -557,6 +560,13 @@ async function runLoop(options: AgentOptions, offered: Set<string>, recorder: Ru
           problems.add("model", "the AI provider declined this request");
           return end("stopped", "refused", "The provider declined this request.");
         }
+        recorder?.noteReply(steps, task, {
+          finish: reply.finish,
+          text: reply.text,
+          toolCalls: reply.toolCalls,
+          usage: reply.usage,
+          llmModel: reply.receipt.llmModel,
+        });
         return reply;
       } catch (err) {
         gate.end(false);
@@ -729,10 +739,12 @@ async function runLoop(options: AgentOptions, offered: Set<string>, recorder: Ru
         let meta: Record<string, unknown> | undefined;
         if (tc.name === AGENT_TOOLS.apply) {
           sentScript = preview?.script ?? null;
-          state.setPendingScript(sentScript);
+          const digest = sentScript ? await sha384Of(sentScript.source) : null;
+          const outputHash = typeof args.output_hash === "string" ? args.output_hash : null;
+          state.setPendingScript(sentScript, { digest, outputHash });
           preview = undefined;
           meta = { [AGENT_RUN_META_KEY]: state.agentRun() };
-          // Kept before the call is sent: a run stopped during the apply still shows what it asked to land.
+          // Kept and flushed before the call is sent: a run stopped during the apply still shows what it asked to land.
           await recorder?.noteApplySent(steps, sentScript, args);
         }
         try {
@@ -753,11 +765,42 @@ async function runLoop(options: AgentOptions, offered: Set<string>, recorder: Ru
           const script = state.scriptFor(args.script, valuesOf(args));
           sentScript = script;
           if (script && typeof answer.body.script_id === "string") state.rememberScript(answer.body.script_id, script);
+          if (tc.name === AGENT_TOOLS.check) {
+            const findings: readonly unknown[] = Array.isArray(answer.body.findings) ? answer.body.findings : [];
+            const ok = !answer.isError && answer.body.status === "ok" && findings.length === 0;
+            const first: unknown = findings[0];
+            const reason = !ok
+              ? (isObject(first) && typeof first.code === "string" ? first.code
+                : isObject(first) && typeof first.message === "string" ? first.message
+                : typeof answer.body.message === "string" ? answer.body.message : statusOf(answer))
+              : null;
+            state.noteCheck(ok, reason);
+          }
           if (tc.name === AGENT_TOOLS.run) {
             const next = answer.body.apply_with;
+            const nextHash = isObject(next) && isObject(next.args) && typeof next.args.output_hash === "string" ? next.args.output_hash : null;
+            const findings = Array.isArray(answer.body.findings) ? answer.body.findings.length : null;
+            state.notePreview(statusOf(answer) ?? (answer.isError ? "error" : null), findings, nextHash);
             preview = !answer.isError && answer.body.status === "previewed" && isObject(next) && next.tool === AGENT_TOOLS.apply
               && isObject(next.args) && next.args.model_id === modelId ? { args: next.args, script } : undefined;
           }
+        }
+        if (tc.name === READ_BACK_TOOL && !answer.isError) {
+          const asked: readonly unknown[] = Array.isArray(args.ids) ? args.ids : [];
+          const rows: readonly unknown[] = Array.isArray(answer.body.rows) ? answer.body.rows : [];
+          const ids = [
+            ...asked.filter((v): v is string => typeof v === "string"),
+            ...rows.flatMap((r) => (isObject(r) && typeof r.id === "string" ? [r.id] : [])),
+          ];
+          const levels = [
+            ...(typeof args.level === "string" ? [args.level] : []),
+            ...rows.flatMap((r) => (isObject(r) && typeof r.level === "string" ? [r.level] : [])),
+          ];
+          state.noteQuery(ids, levels);
+        }
+        if (tc.name === AGENT_TOOLS.reference) {
+          const parts = ["search", "namespace", "topic", "example", "name"].flatMap((k) => (typeof args[k] === "string" ? [`${k}: ${args[k]}`] : []));
+          if (parts.length) state.noteLookup(parts.join(", "));
         }
         // Count consecutive dispatched calls only. A different tool, changed message or success breaks the streak.
         if (answer.isError) {

@@ -1,5 +1,6 @@
 import {
   elementsOfKind,
+  isPumpedDischargeConnector,
   isVerticalLeg,
   levelElevationOf,
   loadPointTotals,
@@ -15,6 +16,7 @@ import {
   type ElementId,
   type MepSystem,
   type ModelState,
+  type PackParameterSet,
   type PartInstance,
   type PartTypeDefinition,
   type RunSegment,
@@ -305,6 +307,67 @@ export function isPlumbingFixturePart(els: Elements, part: PartInstance): boolea
   if (isCleanoutPart(els, part)) return false;
   return resolveConnectors(def, part.values).some(
     (c) => c.domain === "pipe" && (c.systemKind === "sanitary" || c.systemKind === "grease_waste" || c.systemKind === "indirect_waste"),
+  );
+}
+
+/** Pack parameter key marking whether a fixture, appliance or pump discharges by pumping action (IPC 706.3). */
+export const PUMPED_DISCHARGE_PARAM = "plumbing_gas.pumped_discharge";
+
+/** Pack parameter set contributed on `PARAMETER_SET_POINT` so any fixture, pipe accessory or equipment can be marked as pumped discharge. */
+export const PUMPED_DISCHARGE_PARAMETERS: PackParameterSet = {
+  id: "plumbing_gas.pumped_discharge",
+  label: "Pumped discharge",
+  parameters: [
+    {
+      key: PUMPED_DISCHARGE_PARAM,
+      classes: ["mep.plumbing_fixture", "mep.pipe_accessory", "mep.equipment"],
+      valueType: "boolean",
+      group: "Drainage",
+      label: "Pumped discharge",
+      description: "Fixture or appliance discharges by pumping action (clothes washer, dishwasher, ejector, sump or condensate pump). Kept off short-pattern double sanitary tees (IPC 706.3).",
+    },
+  ],
+};
+
+/** Starter connection types whose discharge is known to be pumped by default (dishwasher, clothes washer, sump pump). */
+const PUMPED_STARTER_RE = /^(DW|CW|WM|ACW|SP)(?:-|$)/i;
+
+const DRAIN_DISCHARGE_SYSTEM_KINDS: ReadonlySet<string> = new Set([
+  "sanitary",
+  "grease_waste",
+  "indirect_waste",
+  "condensate",
+  "storm",
+  "plumbing_gas.force_main",
+  "plumbing_gas.sump_discharge",
+]);
+
+/**
+ * Whether `part` discharges by pumping action (IPC 706.3):
+ *  1. explicit instance pack parameter `plumbing_gas.pumped_discharge` (`true` or `false` wins over type/starter defaults),
+ *  2. explicit part/type parameter `pumped_discharge` (`boolean`, e.g. on starter dishwashers/pumps or custom part types),
+ *  3. known pumped starter connection type (`DW`, `CW`, `WM`, `ACW`, `SP`, or prefixed variants such as `DW-AM16`),
+ *  4. existing lifted-flow pump discharge connector (`isPumpedDischargeConnector` from `@permitzip/bim-kernel`).
+ * A port-specific query requires a real drain outlet. A pump vent, supply or gravity inlet never qualifies.
+ */
+export function isPumpedDischargePart(els: Elements, part: PartInstance, connectorId?: string): boolean {
+  const def = partDefOf(els, part);
+  if (!def) return false;
+  if (connectorId !== undefined) {
+    const conn = def.connectors.find((c) => c.id === connectorId);
+    if (!conn || conn.domain !== "pipe" || !DRAIN_DISCHARGE_SYSTEM_KINDS.has(conn.systemKind) || conn.flowDirection === "in") return false;
+  }
+  const packVal = part.values?.[PUMPED_DISCHARGE_PARAM];
+  if (typeof packVal === "boolean") return packVal;
+  const paramVal = readPartParam(def, part, "pumped_discharge");
+  if (typeof paramVal === "boolean") return paramVal;
+  const starter = readPartParam(def, part, "default_connection_type");
+  if (typeof starter === "string" && PUMPED_STARTER_RE.test(starter.trim())) return true;
+  if (connectorId !== undefined) {
+    return isPumpedDischargeConnector(els, part, connectorId);
+  }
+  return def.connectors.some(
+    (c) => c.domain === "pipe" && DRAIN_DISCHARGE_SYSTEM_KINDS.has(c.systemKind) && isPumpedDischargeConnector(els, part, c.id),
   );
 }
 

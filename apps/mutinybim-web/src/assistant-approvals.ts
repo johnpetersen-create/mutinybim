@@ -24,6 +24,7 @@ import { randomUUID } from "node:crypto";
 import type { ScriptReviewFeedback } from "@permitzip/bim-mcp";
 import { requestedPlanReview, returnedPlanReview, type ReturnedPlanReview } from "./approval-feedback";
 import { approvalPlanEvidence, outdatedWords, standingAllowsApproval, type ApprovalPlanEvidence, type ApprovalStanding } from "./approval-plan";
+import { approvalProvenance } from "./approval-provenance";
 import type { AssistantApprovalRow, AssistantApprovalState, Db } from "./db";
 import { keyedQueue } from "./keyed-queue";
 import { approvalWork, savedByNewer, savedByNewerWords, supersedes, type ApprovalWork, type SavedByNewer } from "./approval-work";
@@ -157,9 +158,14 @@ function toRow(item: PendingApproval): AssistantApprovalRow {
   };
 }
 
-/** A request about a model's plan shows only to someone who can still change that model, also once it closed. */
-export function needsReviewAccess(item: Pick<PendingApproval, "kind" | "landing">): boolean {
-  return hasPullPicture(item) || (item.kind === "retry" && Boolean(approvalPlanEvidence(item.landing) ?? returnedPlanReview(item.landing) ?? savedByNewer(item.landing)));
+/** A request about a model's plan or session script provenance shows only to someone who can still change that model, also once it closed. */
+export function needsReviewAccess(item: Pick<PendingApproval, "kind" | "modelId" | "landing">): boolean {
+  return hasPullPicture(item) || (item.kind === "retry" && Boolean(
+    approvalPlanEvidence(item.landing)
+    ?? returnedPlanReview(item.landing)
+    ?? savedByNewer(item.landing)
+    ?? (item.modelId ? approvalProvenance(item.landing) : undefined),
+  ));
 }
 
 export class ApprovalBook {

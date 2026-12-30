@@ -69,6 +69,21 @@ describe("bim_check_output refuses what bim_run_script refuses, in the same word
     ["a parameter typed \"string\" with no label", script('{ name: { type: "string", default: "x" } }', '    ctx.report("n", values.name);'), "parameters", /parameters\.name\.type is "string".*Use type: "text" for words\. It also needs a label/],
     ["choices written as plain strings", script('{ mode: { type: "choice", label: "Mode", choices: ["a", "b"], default: "a" } }', '    ctx.report("n", values.mode);'), "parameters", /parameters\.mode\.choices\.0 is "a"; each choice is an object with a value and a label/],
     ["a default that isn't one of its choices", script('{ mode: { type: "choice", label: "Mode", choices: [{ value: "a", label: "A" }], default: "c" } }', '    ctx.report("n", values.mode);'), "parameters", /^Mode \(mode\) must be one of a\.$/],
+    [
+      "a text parameter default over 400 characters from a top-level const table",
+      [
+        'import { defineScript } from "@permitzip/bim-script";',
+        `const TABLE = [${Array.from({ length: 12 }, (_, i) => JSON.stringify(`0${i} 00 00,Item description ${i},qto.length,ft,145.00`)).join(", ")}].join("\\n");`,
+        "export default defineScript({",
+        '  kind: "layout",',
+        "  reads: { levels: true },",
+        '  parameters: { rates: { type: "text", label: "Rates", default: TABLE } },',
+        '  run(ctx, values) { ctx.report("n", values.rates); },',
+        "});",
+      ].join("\n"),
+      "parameters",
+      /parameters\.rates\.default.*<=400/,
+    ],
     ["an edit with no Storybook note on a strict-provenance model", script("{}", CREATE_LEVEL), "provenance", /^Strict provenance is enabled: scripts that modify the model must update the Storybook/],
   ])("%s: check has_issues with the run's words, before the run", async (_what, source, rule, words) => {
     const before = await models.head("strict");

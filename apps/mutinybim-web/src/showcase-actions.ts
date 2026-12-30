@@ -64,24 +64,49 @@ export function showcaseActions({ origin, db, models, revisionOf, fileStore, mes
       url, embed: url ? showcaseEmbed(url) : null };
   }
 
+  // Do not spread an owner release here. This view contains neither its
+  // private form ID nor its request ID, file references or preview URL.
+  function publicCover(item: Release) {
+    if (!item.link) throw new ReleaseRefusal(409, "This listing was withdrawn.");
+    const { link, title, company, revision } = item;
+    return { id: link, link, title, company, revision, url: origin + "/showcase/" + link,
+      hasPoster: !!item.hasPoster, customCover: !!item.customCover, coverVersion: item.coverVersion ?? "original" };
+  }
+
+  async function companyPage(user: UserRow, model: string) {
+    const items = await releases.companyCovers(user.id, model);
+    return items.map(publicCover);
+  }
+
   type Cover = Extract<ShowcaseRequest, { action: "cover" }>;
   type Upload = Omit<Cover, "source" | "file"> & { source: "upload"; pixels: Uint8Array };
 
-  async function cover(item: Release, request: Cover | Upload, apply: boolean, recheck: () => Promise<void>) {
+  async function cover(user: UserRow, model: string, request: Cover | Upload, apply: boolean, recheck: () => Promise<void>) {
+    const delegated = request.id === request.link;
+    const lookup = async () => delegated
+      ? (await releases.companyCovers(user.id, model)).find(r => r.link === request.link)
+      : await releases.resolve(request.id, user.id);
+    const item = await lookup();
+    if (!item || item.model !== model || (delegated && request.source === "render")) {
+      throw new ReleaseRefusal(404, "This cover is unavailable.");
+    }
+    const summary = (record: Release) => delegated ? { delegated: true, ...publicCover(record) } : describe(record);
     const stale = new ReleaseRefusal(409, "The cover, snapshot or access changed. Reload releases and check again.");
-    if (request.id !== item.id || request.link !== item.link || (item.link && request.consent !== true) ||
-        request.coverVersion !== (item.coverVersion ?? "original") || !await releases.authorized(item)) throw stale;
+    if (request.link !== item.link || (item.link && request.consent !== true) ||
+        request.coverVersion !== (item.coverVersion ?? "original")) throw stale;
     const file = request.source === "render" && request.file ? await db.files.byId(request.file) : null;
     if (request.source === "render" && (!file || !await eligibleRender(fileStore, file, item.model, item.revision))) throw stale;
-    const current = () => releases.mine(item.model, item.owner).some(r =>
-      r.id === item.id && r.link === item.link && r.details === item.details);
-    if (!apply) {
+    const confirm = async () => {
       await recheck();
-      if (!current()) throw stale;
-      return { action: "cover", ...describe(item), source: request.source, renderName: file?.name ?? "",
+      const current = await lookup();
+      if (!current || current.id !== item.id || current.link !== item.link || current.details !== item.details) throw stale;
+    };
+    if (!apply) {
+      await confirm();
+      return { action: "cover", ...summary(item), source: request.source, renderName: file?.name ?? "",
         renderPreview: file ? origin + "/models/" + item.model + "/releases/" + item.id + "/cover/" + file.id : null };
     }
-    if (!allowSave(item.owner)) throw new ReleaseRefusal(429, "Wait a minute before saving another cover.");
+    if (!allowSave(user.id)) throw new ReleaseRefusal(429, "Wait a minute before saving another cover.");
     let image: Uint8Array | undefined;
     if (request.source === "upload") {
       // Only fixed-size RGB pixels cross the boundary. No uploaded file, EXIF or embedded content.
@@ -95,19 +120,25 @@ export function showcaseActions({ origin, db, models, revisionOf, fileStore, mes
       image = await releases.automaticCover(item);
       if (!image && !item.customCover) throw new ReleaseRefusal(422, "Cannot generate this cover. Try again or choose an image.");
     }
-    if (!await releases.authorized(item)) throw stale;
-    await recheck();
-    if (!current()) throw stale;
+    await confirm();
     const result = releases.setCover(item, image, request.source !== "auto");
     if (!result) throw new ReleaseRefusal(409, "Snapshot storage is full. Remove an old snapshot and try again.");
-    return { action: "cover", ...describe(result), source: request.source };
+    return { action: "cover", ...summary(result), source: request.source };
   }
 
   async function run(user: UserRow, model: string, revision: number, request: ShowcaseRequest,
     apply: boolean, recheck: () => Promise<void>): Promise<Record<string, unknown>> {
     const { action } = request;
     const stale = new ReleaseRefusal(409, "The snapshot or access changed. Reload releases and check again.");
+    if (action === "cover") return cover(user, model, request, apply, recheck);
     if (action === "status") {
+      const access = await db.accessTo(user.id, model);
+      if (access && access.access !== "owner") {
+        await recheck();
+        const listings = await companyPage(user, model);
+        if (!listings.length) throw new ReleaseRefusal(403, "No public company covers available to manage on this model.");
+        return { action, revision, delegated: true, releases: listings, files: [], covers: [], organizations: [] };
+      }
       const info = await options(user, model);
       const confirmed = !!(await db.userById(user.id))?.email_confirmed_at;
       const companies = new Map(info.groups.map(group => [group.id, group.name]));
@@ -176,7 +207,6 @@ export function showcaseActions({ origin, db, models, revisionOf, fileStore, mes
     }
     const item = mine().find(r => r.id === request.id);
     if (!item) throw stale;
-    if (action === "cover") return cover(item, request, apply, recheck);
     if (action === "publish") {
       const { listed, portfolio } = request;
       if (request.consent !== true || (portfolio && !item.organization) || !await releases.authorized(item)) throw stale;
@@ -202,5 +232,5 @@ export function showcaseActions({ origin, db, models, revisionOf, fileStore, mes
     return { action, ...describe(privateItem) };
   }
 
-  return { options, owner, run, cover };
+  return { options, owner, run, cover, companyPage };
 }

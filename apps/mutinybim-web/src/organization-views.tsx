@@ -139,7 +139,8 @@ const explanations = {
   invite: "Losing this permission cancels pending invitations sent by that person.",
   remove: "Only the owner can remove admins. Only the owner or an admin can remove managers or people with extra permissions.",
   share: "Change or stop access to models whose owners delegated sharing.",
-  publish: "People can publish their own shared models. Turning this off hides existing company showcases. Restoring it can make them public again.",
+  publish: "Publish models you own and have shared with this company. Turning this off hides existing company showcases. Restoring it can make them public again.",
+  covers: "Change the cover image on publicly listed company showcases, even with view-only access to the shared model. This does not grant editing, publishing or withdrawal rights.",
 };
 
 function legacyPublisher(member: Member) {
@@ -200,6 +201,7 @@ function RoleSettings({ group, confirmed, hybrid }: { group: Organization; confi
     <input type="hidden" name="team" value={group.id} />
     <input type="hidden" name="previous" value={JSON.stringify(group.policy)} />
     {roles.map((role) => <input key={role} type="hidden" name="includedRole" value={role} />)}
+    {rows.map((task) => <input key={task} type="hidden" name="includedCapability" value={task} />)}
     {content}
     <div><Button type="submit">Save role permissions</Button></div>
   </form>;

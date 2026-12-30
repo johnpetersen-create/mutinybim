@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  SPOOL_SCHEDULE_FIELD, SPOOL_VALUE_KEY, proposeSpools, sheetDrawingArea, spoolIsoCell, spoolIsoPictures, spoolSheetFieldPath,
-  type Command, type ModelState,
+  SPOOL_SCHEDULE_FIELD, SPOOL_VALUE_KEY, proposeSpools, sheetDrawingArea, spoolIsoAnnotations, spoolIsoCell, spoolIsoPictures, spoolSheetFieldPath, spoolTakeoff, unitSystemOf,
+  type BimElement, type Command, type ModelState,
 } from "@permitzip/bim-kernel";
 
 /**
@@ -56,6 +56,15 @@ export function showcaseSpoolSheets(model: ModelState): readonly Command[] {
       },
     },
   );
+  const assignedElements: Record<string, BimElement> = { ...model.elements };
+  for (const s of proposal.spools) {
+    for (const segId of s.segmentIds) {
+      const seg = assignedElements[segId];
+      if (seg?.kind === "run_segment") {
+        assignedElements[segId] = { ...seg, values: { ...seg.values, [SPOOL_VALUE_KEY]: s.number } };
+      }
+    }
+  }
   const cell = spoolIsoCell(sheetDrawingArea({ props: { titleBlock: "ansi_b_mutinybim" } }));
   const pictures = spoolIsoPictures(model, proposal.spools.map((spool, i) => ({ spool, sheetNumber: `M-${621 + i}` })), cell);
   proposal.spools.forEach((s, i) => {
@@ -63,6 +72,9 @@ export function showcaseSpoolSheets(model: ModelState): readonly Command[] {
     const sheetNumber = `M-${621 + i}`;
     const iso = pictures[i];
     if (!iso) throw new Error(`showcase: ${sheetNumber} spool ${s.number} has no body to draw`);
+    const viewId = spoolIsoViewId(s.number);
+    const takeoff = spoolTakeoff(assignedElements, s.number, { units: unitSystemOf(model) });
+    const ann = spoolIsoAnnotations(model, viewId, iso, takeoff, { lockView: false, units: unitSystemOf(model) });
     cmds.push(
       { type: "create_sheet", sheetId, number: sheetNumber, name: `SPOOL ${s.number}, CHW RETURN`, discipline: "mechanical", group: "Spool sheets", sortOrder: 621 + i, titleBlock: "ansi_b_mutinybim" },
       {
@@ -77,9 +89,10 @@ export function showcaseSpoolSheets(model: ModelState): readonly Command[] {
           ].join("\n"),
         },
       },
-      { type: "create_3d_view", viewId: spoolIsoViewId(s.number), name: iso.name, cropBox: iso.cropBox, lookFrom: "south_west", projection: "orthographic", showCropBox: false },
-      { type: "set_view_properties", viewId: spoolIsoViewId(s.number), props: { detailLevel: "fine", scale: iso.scale, ...(iso.phaseId ? { phaseId: iso.phaseId } : {}), ...(iso.hiddenElementIds.length > 0 ? { hiddenElementIds: [...iso.hiddenElementIds] } : {}) } },
-      { type: "place_viewport", viewportId: spoolIsoViewportId(s.number), sheetId, viewId: spoolIsoViewId(s.number), center: iso.center, scale: iso.scale },
+      { type: "create_3d_view", viewId, name: iso.name, cropBox: iso.cropBox, lookFrom: "south_west", projection: "orthographic", showCropBox: false },
+      { type: "set_view_properties", viewId, props: { detailLevel: "fine", scale: iso.scale, locked: true, ...(iso.phaseId ? { phaseId: iso.phaseId } : {}), ...(iso.hiddenElementIds.length > 0 ? { hiddenElementIds: [...iso.hiddenElementIds] } : {}) } },
+      ...ann.commands,
+      { type: "place_viewport", viewportId: spoolIsoViewportId(s.number), sheetId, viewId, center: iso.center, scale: iso.scale },
     );
   });
   return cmds;
