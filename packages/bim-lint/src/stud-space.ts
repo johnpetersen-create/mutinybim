@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { fineLengthText, hostState, hostVoidsOf, isStudSpaceLayer, layerBandsMm, lengthText, lineJoinsOf, materialIn, organizationOf, phasesCoexist, sizeWidth, wallBodyProfile, wallRecessOf, type BimElement, type LayerBand, type ModelState, type PortRef, type RunSize, type UnitSystem } from "@permitzip/bim-kernel";
+import { fineLengthText, hostState, hostVoidsOf, isStudSpaceLayer, layerBandsMm, lengthText, lineJoinsOf, materialIn, organizationOf, phasesCoexist, sizeWidth, wallBodyProfile, wallCutsOf, wallRecessOf, wallSpan, type BimElement, type LayerBand, type ModelState, type PortRef, type RunSize, type UnitSystem } from "@permitzip/bim-kernel";
 import type { Aabb, Convex } from "./geometry/convex";
 import { middleBase, voidBase, voidBox } from "./geometry/wall-cuts";
 import { clashSize, convexHull2, wallHeightsAt } from "./shapes";
@@ -203,13 +203,15 @@ function comesIn(model: ModelState, el: BimElement, band: StudBand, lo: number, 
       (endsLine(ports) || !ports.facing.some((p) => p.way === -side && comesOut(model, p.link, p.way, half, across, turn)))));
 }
 
-/** The outline on the wall's face of what lies between its two faces, from points that say how far across the wall they are. */
-function betweenFaces(solids: readonly (readonly { readonly x: number; readonly y: number; readonly d: number }[])[], half: number): { x: number; y: number }[] {
+type Seen = readonly { readonly x: number; readonly y: number; readonly d: number }[];
+
+/** The outline on the wall's face of what lies from `back` to `front` across it, from points that say how far across the wall they are. */
+function betweenFaces(solids: readonly Seen[], back: number, front: number): { x: number; y: number }[] {
   const out: { x: number; y: number }[] = [];
   for (const points of solids) for (const [i, p] of points.entries()) {
-    if (Math.abs(p.d) <= half) out.push({ x: p.x, y: p.y });
+    if (p.d >= back && p.d <= front) out.push({ x: p.x, y: p.y });
     // A line between two of a convex solid's points stays in it, so it meets each face inside the solid.
-    for (const q of points.slice(i + 1)) for (const face of [half, -half]) {
+    for (const q of points.slice(i + 1)) for (const face of [front, back]) {
       if ((p.d - face) * (q.d - face) >= 0) continue;
       const t = (face - p.d) / (q.d - p.d);
       out.push({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
@@ -246,7 +248,8 @@ function heightsOf(outline: readonly { readonly x: number; readonly y: number }[
  * Null, so the clash stays as it was, for anything else: what crosses or
  * leaves through a face, what comes out of the wall's end where no other wall
  * meets it, or lies half in its top or base (a steep line may pass through
- * those), and what meets one of the wall's openings. Null too for a part that
+ * those), what meets one of the wall's openings, and what stands partly in one
+ * of its recesses. Null too for a part that
  * declares its own pocket, which decides for it. `pastPocket` says the caller
  * read that pocket and the part only sits too deep for it, so the studs decide.
  */
@@ -299,7 +302,8 @@ export function fitInStudSpace(model: ModelState, el: BimElement, pieces: readon
   const { band, over, side } = best;
   const fits = over <= FIT_SLACK_MM;
   if (!fits && !mount && layers.studs.some((b) => comesIn(model, el, b, lo, hi, half, across, turn))) {
-    const exit = exitOf(model, el, wall, wallBox, length, convexHull2(betweenFaces(solids, half)), false);
+    if (wall.cuts && !comesInClearOfRecesses(model, wall, wallBox, solids, { left: hi > band.hi + FIT_SLACK_MM, right: lo < band.lo - FIT_SLACK_MM })) return null;
+    const exit = exitOf(model, el, wall, wallBox, length, convexHull2(betweenFaces(solids, -half, half)), false);
     return exit === "none" ? { fits: true } : exit === "solid" ? null : { leaves: exit };
   }
   if (!fits) {
@@ -309,7 +313,9 @@ export function fitInStudSpace(model: ModelState, el: BimElement, pieces: readon
     const meetsStuds = hi > band.lo + FIT_SLACK_MM && lo < band.hi - FIT_SLACK_MM;
     if (!along && !(inFaces && meetsStuds && (mount || !acrossWall))) return null;
   }
-  const exit = exitOf(model, el, wall, wallBox, length, convexHull2(seen), axis?.steep ?? false);
+  const outline = convexHull2(seen);
+  if (wall.cuts && partlyInRecess(model, wall, wallBox, outline, lo, hi, axis)) return null;
+  const exit = exitOf(model, el, wall, wallBox, length, outline, axis?.steep ?? false);
   if (exit !== "none") return exit !== "solid" && fits && (el.kind === "run_segment" || el.kind === "run_fitting") ? { leaves: exit } : null;
   if (fits) return { fits: true };
 
@@ -343,6 +349,46 @@ export function withinWallHeights(wall: Wall, wallBox: Aabb, length: number, out
     const own = wallHeightsAt(wall, { box: wallBox }, s);
     const [low, high] = heightsOf(outline, s);
     return low >= own.baseMm - slackMm && high <= own.topMm + slackMm;
+  });
+}
+
+/** The lowest and highest `y` of a convex outline between two values of `x`. Null when it doesn't reach there. */
+function spanBetween(outline: readonly { readonly x: number; readonly y: number }[], from: number, to: number): readonly [number, number] | null {
+  const xs = outline.map((q) => q.x), a = Math.max(from, Math.min(...xs)), b = Math.min(to, Math.max(...xs));
+  if (!(b > a)) return null;
+  const ys = [a, b, ...xs.filter((x) => x > a && x < b)].flatMap((x) => heightsOf(outline, x));
+  return [Math.min(...ys), Math.max(...ys)];
+}
+
+/**
+ * Whether part of its section stands in one of the wall's recesses and part doesn't: there the wall as it is left
+ * decides, not its layers. What runs up or along the wall may pass with its whole section through an edge it crosses.
+ */
+function partlyInRecess(model: ModelState, wall: Wall, wallBox: Aabb, outline: readonly { readonly x: number; readonly y: number }[], lo: number, hi: number, axis: { readonly steep: boolean } | null): boolean {
+  const half = wall.thickness / 2, floor = wallBox.min.z - wallSpan(wall).base, turned = outline.map((q) => ({ x: q.y, y: q.x }));
+  const past = (span: readonly [number, number], from: number, to: number) => span[0] < from - FIT_SLACK_MM || span[1] > to + FIT_SLACK_MM;
+  return wallCutsOf(model.elements, wall).recesses.some((r) => {
+    const back = half - r.depthMm, low = floor + r.footMm + r.lo, high = floor + r.footMm + r.hi;
+    const front = r.side === 1 ? hi : -lo, rear = r.side === 1 ? lo : -hi;
+    if (front <= back + FIT_SLACK_MM) return false;
+    const heights = spanBetween(outline, r.a + FIT_SLACK_MM, r.b - FIT_SLACK_MM), stations = spanBetween(turned, low + FIT_SLACK_MM, high - FIT_SLACK_MM);
+    if (!heights || !stations || heights[1] <= low + FIT_SLACK_MM || heights[0] >= high - FIT_SLACK_MM) return false;
+    return rear < back - FIT_SLACK_MM || (axis?.steep !== true && past(heights, low, high)) || (axis?.steep !== false && past(stations, r.a, r.b));
+  });
+}
+
+/**
+ * Whether a pipe that comes in through a face meets the wall's recesses only by coming in through one with its whole
+ * section. One that comes out through the back of a recess, or half over its edge, meets the wall as it is left.
+ */
+function comesInClearOfRecesses(model: ModelState, wall: Wall, wallBox: Aabb, solids: readonly Seen[], from: { readonly left: boolean; readonly right: boolean }): boolean {
+  const half = wall.thickness / 2, floor = wallBox.min.z - wallSpan(wall).base;
+  return wallCutsOf(model.elements, wall).recesses.every((r) => {
+    const back = half - r.depthMm + FIT_SLACK_MM, low = floor + r.footMm + r.lo, high = floor + r.footMm + r.hi;
+    const inside = convexHull2(r.side === 1 ? betweenFaces(solids, back, half) : betweenFaces(solids, -half, -back));
+    const heights = inside.length < 3 ? null : spanBetween(inside, r.a + FIT_SLACK_MM, r.b - FIT_SLACK_MM);
+    if (!heights || heights[1] <= low + FIT_SLACK_MM || heights[0] >= high - FIT_SLACK_MM) return true;
+    return (r.side === 1 ? from.left : from.right) && inside.every((q) => q.x >= r.a - FIT_SLACK_MM && q.x <= r.b + FIT_SLACK_MM && q.y >= low - FIT_SLACK_MM && q.y <= high + FIT_SLACK_MM);
   });
 }
 

@@ -46,12 +46,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.pictureInfo`](#documentspictureinfo): A `data:` URI picture's format and pixel size (`{ mime, widthPx, heightPx, bytes }`), or a refusal in words saying why a sheet can't print it (SVG, not PNG/JPEG, damaged, a link, over 200,000 characters).
 - [`documents.titleBlockFonts`](#documentstitleblockfonts): The font faces this MutinyBIM serves for title blocks, each `{ family, weight, file, capHeight }` ready for a title block definition's `fonts` (`display`, `displayBold`, `body`): Liberation Sans 400 and 700 (the default), Jost 500 and 700, Questrial 400 (all SIL Open Font License).
 - [`documents.alignmentGuides`](#documentsalignmentguides): Get visible title block alignment guides for snapping on a sheet in paper mm.
+- [`documents.setProjectParameters`](#documentssetprojectparameters): Set project information once for every sheet.
 - [`documents.titleBlocksInUse`](#documentstitleblocksinuse): The title blocks this model's sheets print with, most used first, each with the `sheetNumbers` that carry it.
-- [`documents.sheet`](#documentssheet): Creates a sheet (number, name, `titleBlock` or `titleBlockRow`, title block `fields`, optional `discipline`, `group`, `sortOrder`); returns its id.
+- [`documents.sheet`](#documentssheet): Creates a sheet (number, name, `titleBlock` or `titleBlockRow`, title block `fields`, optional `discipline`, `group`, `numberingScope`, `sortOrder`); returns its unique id.
 - [`documents.setSheet`](#documentssetsheet): Renumbering requires reads.all and updates explicit citations like `Sheet A-1` or `See A-1 note 4` in editable part instance text.
-- [`documents.inspectSheet`](#documentsinspectsheet): Returns normalized `SheetSummary` metadata for one sheet looked up by id, number, or title, reading `sheet.props` cleanly (`id`, `number`, `title`, `discipline`, `group`, `sortOrder`, `titleBlock`, `titleBlockSource`, `titleBlockRow`, `paperMm`, `fields`, `viewportCount`). `titleBlock` is the title block the sheet prints with: an attached library or custom title block's name (`titleBlockSource: "library"`, with its `titleBlockRow` id and revision), else the built-in id such as `arch_d_mutinybim`.
+- [`documents.inspectSheet`](#documentsinspectsheet): Returns normalized `SheetSummary` metadata for one sheet looked up by id, number, or title, reading `sheet.props` cleanly (`id`, `number`, `title`, `discipline`, `group`, `numberingScope`, `sortOrder`, `titleBlock`, `titleBlockSource`, `titleBlockRow`, `paperMm`, `fields`, `viewportCount`).
 - [`documents.issuedAgain`](#documentsissuedagain): Lists the next issue of each sheet from the hosted Files page on Main.
-- [`documents.sheets`](#documentssheets): Lists normalized `SheetSummary` metadata (`id`, `number`, `title`, `discipline`, `group`, `sortOrder`, `titleBlock` (the one it prints with: a library title block's name, else the built-in id), `titleBlockSource`, `titleBlockRow`, `paperMm`, `fields`, `viewportCount`) for every live sheet.
+- [`documents.sheets`](#documentssheets): Lists normalized `SheetSummary` metadata (`id`, `number`, `title`, `discipline`, `group`, `numberingScope`, `sortOrder`, `titleBlock` (the one it prints with: a library title block's name, else the built-in id), `titleBlockSource`, `titleBlockRow`, `paperMm`, `fields`, `viewportCount`) for every live sheet (or filtered to one `numberingScope`, or `numberingScope: null` for legacy unscoped sheets).
 - [`documents.planView`](#documentsplanview): With no `crop`, a level’s first plan fits its visible work and nearby grid lines, columns and stairs passing through it.
 - [`documents.floorPlans`](#documentsfloorplans): Makes a floor plan for each floor that has something to draw and no floor plan yet, as the IFC import's "Make a floor plan for each floor" does.
 - [`documents.planPicks`](#documentsplanpicks): Lists the authored elements a saved floor or reflected ceiling plan's drawing can pick at a model point, best first, using its crop and visibility.
@@ -152,7 +153,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.metricsPackage`](#documentsmetricspackage): Compute an agreed metric set on the saved revision the script opened, for performance-based or integrated-delivery contracts.
 - [`documents.previewBcfImport`](#documentspreviewbcfimport): Read a BCF 3.0 file back and preview what it would do, changing nothing.
 - [`documents.applyBcfImport`](#documentsapplybcfimport): Queue what documents.previewBcfImport shows as ordinary edits for approval: a new question per topic to create (on its matched elements, keeping the topic GUID so a later import finds it, with GlobalIds not in this model written into its text) and a reply per new comment, naming the BCF author and date.
-- [`documents.underlays`](#documentsunderlays): Read kinds: ["drawing_underlay"] to list linked PDF pages, CAD drawings and images. hostLevelId identifies the level for plan tracing or is null for other planes. externalDrawingCount counts declared CAD references, not files opened.
+- [`documents.underlays`](#documentsunderlays): Read kinds: ["drawing_underlay"] to list linked PDF pages, CAD drawings and images. hostLevelId identifies the level for plan tracing or is null for other planes. truncated/droppedSegments/droppedTexts/truncationNote report when the reader hit its cap and omitted part of the drawing; vectorsMissing/vectorsMissingReason report a missing vector record; externalDrawingCount counts declared CAD references, not files opened.
 - [`documents.linkCad`](#documentslinkcad): Links scaled CAD (DWG/DXF) or vector PDF to a level, reference plane, section/elevation or explicit 3D plane.
 - [`documents.reloadCad`](#documentsreloadcad): Reload a linked CAD drawing from model files in place.
 - [`documents.editUnderlay`](#documentseditunderlay): Updates a linked CAD or vector PDF underlay's 3D host plane, view-only binding, display order (`background`/`foreground`), color mode (`preserve`/`halftone`/`monochrome`), hidden layers, visibility, opacity, lock, offset, or rotation.
@@ -201,6 +202,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.drawDesignOptionPair`](#documentsdrawdesignoptionpair): Preview a same-scale comparison drawing from a typed brief and two supplied native plan-outline reports.
 - [`documents.reviewNativeStageDateRebase`](#documentsreviewnativestagedaterebase): Review planned-date candidates for explicitly mapped implementation activities.
 - [`documents.applyNativeStageDateRebase`](#documentsapplynativestagedaterebase): Queue an exact previously reviewed native date mapping for normal human approval.
+- [`documents.reviewPdfGantt`](#documentsreviewpdfgantt): Read a programme from a linked PDF Gantt chart by dates a person confirmed on the page. `source.underlayId` is the linked PDF.
 - [`documents.reviewStyledGantt`](#documentsreviewstyledgantt): Read weekly or monthly planned bands from retained workbook cells, using the explicit layout and RGB legend.
 - [`documents.addQuestion`](#documentsaddquestion): Record an RFI, assumption, or field-verify question anchored to model elements or a plan point. `documentRefs` names the drawings it is about (`{ kind: "sheet" | "view" | "detail", id, detail? }`: "see detail 4 on S-501"); each must be an existing sheet or view, and a detail needs its mark.
 - [`documents.replyQuestion`](#documentsreplyquestion): Reply to a question, here or on another branch.
@@ -235,7 +237,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.audienceWithheld`](#documentsaudiencewithheld): Before sharing, issuing or exporting, counts the private notes a reader would not see: every legacy `privateNote` and every other firm's `privateNotes`, across all record kinds.
 - [`documents.impactedSheets`](#documentsimpactedsheets): Lists every drawing sheet impacted by the script's staged edits (or a specific list of element ids), with paper-space highlight boxes (mm) for affected viewports, schedules, and sheet notes.
 - [`documents.codeReferences`](#documentscodereferences): List project Code References / Studies from both local `rule` records and any bound external `kernel.requirements_source` code library snapshots, optionally filtered by discipline or element id.
-- [`documents.scheduleFields`](#documentsschedulefields): Lists registered schedule classes (`mep.system`, `mep.pipe`, `mep.riser`, `mep.load_point`) with populated `fields` (incl. `stack.level_range`, `stack.wsfu`, `stack.dfu`) and `relationships`.
+- [`documents.scheduleFields`](#documentsschedulefields): Lists registered schedule classes (`mep.system`, `mep.pipe`, `mep.riser`, `mep.pipe_accessory`, `mep.load_point`) with populated `fields` (incl. `stack.level_range`, `stack.wsfu`, `stack.dfu`, `stack.vented_dfu`) and `relationships` (incl. `vents_stacks` / `vented_by` from vent stacks, 904.5 vent headers and VTRs to the drainage stacks they serve).
 - [`documents.autoTag`](#documentsautotag): Tag every untagged element of `categories` (`duct`, `pipe`, `air_terminal`, `equipment`, `fixture`, `part`, `room`, `space`, `opening`, and members tagged by mark: `beam`, `column`, `wall`, `slab`, `footing`) in a view as movable `DrawingItem` tags placed clear of linework, section cuts and other tags, and on a plan clear of the words the plan prints on its own (an equipment mark, a panel's NEC 110.26 working space name, a member's or a run's size, a room name, a grid bubble): a tag that would sit on them moves to the next clear spot, and with a leader (`leaders` "always" or "when_away") further off on its leader; one with nowhere clear to go stays and lists the words in `crossing`.
 - [`documents.autoDimension`](#documentsautodimension): Dimensions runs, walls or grid lines in a plan or section as one edit: each (one dimension along every element) or chain (one string across them).
 - [`documents.packSheet`](#documentspacksheet): Arranges a sheet's viewports in its drawing area (the editor's Arrange): packed or a grid, optionally shrinking views to a standard architect's scale that fits (1/8", then 3/32", then 1/16" = 1'-0"; minScale 384 also allows 1/32"), as one edit.
@@ -3104,6 +3106,48 @@ export default defineScript({
 
 </details>
 
+## documents.setProjectParameters
+
+Set project information once for every sheet. Read sheet and organization. Use standard keys or the active title block's projectFields (key, label, optional choices or site source). A nonblank sheet field wins. Pass null to clear a project value. Graphic slot variants replace lines and texts by sheet discipline, with numberPrefix only on unassigned sheets. Variant dimensions are numeric paper mm.
+
+```ts
+setProjectParameters(ctx: ScriptContext, values: Record<string, string | null>): void
+```
+
+Topics: project parameters, project information, building data, design conditions, shared title block fields, discipline variants, set project facts, project fields
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet", "organization"] },
+  parameters: {},
+  run(ctx) {
+    const titleBlockRow = documents.titleBlockDefinition({
+      projectFields: [{ key: "building_use", label: "Building use" }],
+      slots: [
+        { kind: "graphic", heightMm: 18, texts: [{ field: "building_use", text: "TBD", x: 4, y: 9, capMm: 3 }] },
+        { kind: "graphic", heightMm: 18, variants: [
+          { discipline: "architecture", texts: [{ text: "ARCHITECTURAL", x: 4, y: 9, capMm: 3 }] },
+          { discipline: "structure", texts: [{ text: "STRUCTURAL", x: 4, y: 9, capMm: 3 }] },
+        ] },
+        { kind: "revisions" }, { kind: "sheet_id", heightMm: 35, titleCapMm: 3, numberCapMm: 9 },
+      ],
+    });
+    documents.sheet(ctx, { number: "A-DEMO", name: "Floor plan", discipline: "architecture", titleBlockRow });
+    documents.sheet(ctx, { number: "S-DEMO", name: "Framing", discipline: "structure", titleBlockRow });
+    documents.setProjectParameters(ctx, { building_use: "OFFICE" });
+    ctx.note({ publicNote: "Show shared project information on two sheets." });
+    ctx.label("Add two sheets with shared building use");
+  },
+});
+```
+
+</details>
+
 ## documents.titleBlocksInUse
 
 The title blocks this model's sheets print with, most used first, each with the `sheetNumbers` that carry it. Pass the first one's `titleBlock` and `titleBlockRow` to `documents.sheet` so a new sheet matches the set, for example in a model started from an office template. Empty when the model has no sheets. Read `sheet` in `reads.kinds`.
@@ -3143,13 +3187,13 @@ export default defineScript({
 
 ## documents.sheet
 
-Creates a sheet (number, name, `titleBlock` or `titleBlockRow`, title block `fields`, optional `discipline`, `group`, `sortOrder`); returns its id. A number takes up to 40 characters, a name up to 200 (a view's name up to 120); bim_check_output warns about a longer literal before the run. `discipline` takes the same ids as a view (`architecture`, `structure`, `civil`, `mechanical`, `plumbing`, `electrical`, `fire_protection`, `general`, and add-ons' ids); an id the model doesn't know is refused with the closest ones (`structural` → `structure`). Built-ins: ARCH D (default), ANSI B, ISO A0–A4 (`iso_a0_mutinybim`..`iso_a4_mutinybim`). A long name or field value fits its title block slot: it wraps at word boundaries where the slot has room, then shrinks to no less than 1.8 mm text, the same on screen and in the PDF; one that still does not fit prints cut short and `documents.proofSheet` reports `title_block_overflow` (example `title-block-fit`).
+Creates a sheet (number, name, `titleBlock` or `titleBlockRow`, title block `fields`, optional `discipline`, `group`, `numberingScope`, `sortOrder`); returns its unique id. A number takes up to 40 characters, a name up to 200, a `numberingScope` up to 80 (a view's name up to 120); bim_check_output warns about a longer literal before the run. `numberingScope` gives independent drawing packages their own numbering namespace so two packages can each have `X1` and `X2` while keeping unique internal IDs and staying independent of display `group` (duplicates within the same scope or among legacy unscoped sheets are still refused; saved/printed sets still reject two members with the same printed number, and ambiguous bare references require an explicit sheet ID). `discipline` takes the same ids as a view (`architecture`, `structure`, `civil`, `mechanical`, `plumbing`, `electrical`, `fire_protection`, `general`, and add-ons' ids); an id the model doesn't know is refused with the closest ones (`structural` → `structure`). Built-ins: ARCH D (default), ANSI B, ISO A0–A4 (`iso_a0_mutinybim`..`iso_a4_mutinybim`). A long name or field value fits its title block slot: it wraps at word boundaries where the slot has room, then shrinks to no less than 1.8 mm text, the same on screen and in the PDF; one that still does not fit prints cut short and `documents.proofSheet` reports `title_block_overflow` (example `title-block-fit`).
 
 ```ts
-sheet(ctx: ScriptContext, spec: { number: string; name: string; titleBlock?: TitleBlock; showAlignmentGuides?: boolean; titleBlockRow?: TitleBlockDefinitionRef; fields?: Record<string, string>; discipline?: string; group?: string; sortOrder?: number; id?: string }): string
+sheet(ctx: ScriptContext, spec: { number: string; name: string; titleBlock?: TitleBlock; showAlignmentGuides?: boolean; titleBlockRow?: TitleBlockDefinitionRef; fields?: Record<string, string>; discipline?: string; group?: string; numberingScope?: string; sortOrder?: number; id?: string }): string
 ```
 
-Topics: sheet, drawing, title block, sheets, sheet group, sheet discipline, discipline id, structure, structural, sort order, ISO 216, DIN A, title block fields, long project name, long sheet title, text fit, wrap, shrink
+Topics: sheet, drawing, title block, sheets, sheet group, numbering scope, sheet numbering scope, same sheet number, duplicate sheet number, independent packages, sheet discipline, discipline id, structure, structural, sort order, ISO 216, DIN A, title block fields, long project name, long sheet title, text fit, wrap, shrink
 
 <details><summary>Example script</summary>
 
@@ -3169,13 +3213,13 @@ export default defineScript({
 
 ## documents.setSheet
 
-Renumbering requires reads.all and updates explicit citations like `Sheet A-1` or `See A-1 note 4` in editable part instance text. Note numbers stay unchanged. Use `coordinateCitations: false` for a sheet-only edit. Updates a sheet's number, name, `titleBlock`, `titleBlockRow` (`null` clears custom row), fields, revisions, or `discipline` / `group` / `sortOrder`. A new `discipline` must be an id the model may store (`structure`, not `structural`); a sheet keeps a discipline it already carries.
+Renumbering requires reads.all and updates explicit citations like `Sheet A-1` or `See A-1 note 4` in editable part instance text. Note numbers stay unchanged. Use `coordinateCitations: false` for a sheet-only edit. Updates a sheet's number, name, `titleBlock`, `titleBlockRow` (`null` clears custom row), fields, revisions, `numberingScope` (`null` returns the sheet to the default unscoped namespace), or `discipline` / `group` / `sortOrder`. Uniqueness is enforced within the target numbering scope on both renumber and scope changes. A new `discipline` must be an id the model may store (`structure`, not `structural`); a sheet keeps a discipline it already carries.
 
 ```ts
-setSheet(ctx: ScriptContext, sheetId: string, changes: { number?: string; coordinateCitations?: boolean; name?: string; titleBlock?: TitleBlock; showAlignmentGuides?: boolean; titleBlockRow?: TitleBlockDefinitionRef | null; fields?: Record<string, string>; fieldReplace?: Record<string, readonly TextReplaceOp[]>; revisions?: readonly { number: string; date: string; description: string }[]; revisionPatch?: { upsert?: readonly { number: string; date: string; description: string }[]; remove?: readonly string[]; replace?: readonly { number: string; replace: readonly TextReplaceOp[] }[] }; discipline?: string | null; group?: string | null; sortOrder?: number | null }): void
+setSheet(ctx: ScriptContext, sheetId: string, changes: { number?: string; coordinateCitations?: boolean; name?: string; titleBlock?: TitleBlock; showAlignmentGuides?: boolean; titleBlockRow?: TitleBlockDefinitionRef | null; fields?: Record<string, string>; fieldReplace?: Record<string, readonly TextReplaceOp[]>; revisions?: readonly { number: string; date: string; description: string }[]; revisionPatch?: { upsert?: readonly { number: string; date: string; description: string }[]; remove?: readonly string[]; replace?: readonly { number: string; replace: readonly TextReplaceOp[] }[] }; discipline?: string | null; group?: string | null; numberingScope?: string | null; sortOrder?: number | null }): void
 ```
 
-Topics: sheet, rename, title block fields, sheet group, sort order, change sheet discipline, sheet discipline, discipline id
+Topics: sheet, rename, title block fields, sheet group, numbering scope, sheet numbering scope, sort order, change sheet discipline, sheet discipline, discipline id
 
 <details><summary>Example script</summary>
 
@@ -3188,7 +3232,7 @@ export default defineScript({
   run(ctx) {
     const s = documents.sheet(ctx, { number: "M-101", name: "Mechanical plan", group: "Mechanical" });
     documents.setSheet(ctx, s, { name: "Mechanical plan, Level 1", discipline: "mechanical", sortOrder: 401, fields: { drawn_by: "KE" } });
-    documents.setSheet(ctx, s, { discipline: null, group: null, sortOrder: null });
+    documents.setSheet(ctx, s, { discipline: null, group: null, numberingScope: null, sortOrder: null });
   },
 });
 ```
@@ -3197,13 +3241,13 @@ export default defineScript({
 
 ## documents.inspectSheet
 
-Returns normalized `SheetSummary` metadata for one sheet looked up by id, number, or title, reading `sheet.props` cleanly (`id`, `number`, `title`, `discipline`, `group`, `sortOrder`, `titleBlock`, `titleBlockSource`, `titleBlockRow`, `paperMm`, `fields`, `viewportCount`). `titleBlock` is the title block the sheet prints with: an attached library or custom title block's name (`titleBlockSource: "library"`, with its `titleBlockRow` id and revision), else the built-in id such as `arch_d_mutinybim`.
+Returns normalized `SheetSummary` metadata for one sheet looked up by id, number, or title, reading `sheet.props` cleanly (`id`, `number`, `title`, `discipline`, `group`, `numberingScope`, `sortOrder`, `titleBlock`, `titleBlockSource`, `titleBlockRow`, `paperMm`, `fields`, `viewportCount`). When two scopes share a printed number, pass the explicit sheet ID (an ambiguous bare number is refused with the matching scopes and IDs). `titleBlock` is the title block the sheet prints with: an attached library or custom title block's name (`titleBlockSource: "library"`, with its `titleBlockRow` id and revision), else the built-in id such as `arch_d_mutinybim`.
 
 ```ts
 inspectSheet(ctx: ScriptContext, sheetRef: string): SheetSummary
 ```
 
-Topics: sheet, inspect sheet, sheet metadata, discipline, sheet group, sort order, viewport count, title block, custom title block, library title block, paper size
+Topics: sheet, inspect sheet, sheet metadata, discipline, sheet group, numbering scope, sort order, viewport count, title block, custom title block, library title block, paper size
 
 <details><summary>Example script</summary>
 
@@ -3216,7 +3260,7 @@ export default defineScript({
   run(ctx) {
     documents.sheet(ctx, { number: "M-101", name: "Mechanical plan, Level 1", discipline: "mechanical", group: "Mechanical", sortOrder: 401 });
     const info = documents.inspectSheet(ctx, "M-101");
-    ctx.report("Sheet metadata", { id: info.id, discipline: info.discipline, group: info.group, viewportCount: info.viewportCount });
+    ctx.report("Sheet metadata", { id: info.id, discipline: info.discipline, group: info.group, numberingScope: info.numberingScope, viewportCount: info.viewportCount });
   },
 });
 ```
@@ -3251,13 +3295,13 @@ export default defineScript({
 
 ## documents.sheets
 
-Lists normalized `SheetSummary` metadata (`id`, `number`, `title`, `discipline`, `group`, `sortOrder`, `titleBlock` (the one it prints with: a library title block's name, else the built-in id), `titleBlockSource`, `titleBlockRow`, `paperMm`, `fields`, `viewportCount`) for every live sheet. Default report order puts explicit `sortOrder` values first. Ties and unranked sheets follow drawing-set order. Use `{ order: "number" }` to match the sheet browser and default print order throughout. A sheet whose `page_order` field holds a page number (`fields: { page_order: "3" }`) comes first in that order, by page, whatever its number.
+Lists normalized `SheetSummary` metadata (`id`, `number`, `title`, `discipline`, `group`, `numberingScope`, `sortOrder`, `titleBlock` (the one it prints with: a library title block's name, else the built-in id), `titleBlockSource`, `titleBlockRow`, `paperMm`, `fields`, `viewportCount`) for every live sheet (or filtered to one `numberingScope`, or `numberingScope: null` for legacy unscoped sheets). Default report order puts explicit `sortOrder` values first. Ties and unranked sheets follow drawing-set order. Use `{ order: "number" }` to match the sheet browser and default print order throughout. A sheet whose `page_order` field holds a page number (`fields: { page_order: "3" }`) comes first in that order, by page, whatever its number.
 
 ```ts
-sheets(ctx: ScriptContext, options?: { readonly order: "report" | "number" }): readonly SheetSummary[]
+sheets(ctx: ScriptContext, options?: { readonly order?: "report" | "number"; readonly numberingScope?: string | null }): readonly SheetSummary[]
 ```
 
-Topics: sheets, list sheets, sheet index, sheet metadata, discipline, sort order, page order, binding order
+Topics: sheets, list sheets, sheet index, sheet metadata, numbering scope, sheet numbering scope, discipline, sort order, page order, binding order
 
 <details><summary>Example script</summary>
 
@@ -3271,7 +3315,7 @@ export default defineScript({
     documents.sheet(ctx, { number: "M-101", name: "Mechanical plan", discipline: "mechanical", sortOrder: 401 });
     documents.sheet(ctx, { number: "P-101", name: "Plumbing plan", discipline: "plumbing", sortOrder: 601, fields: { page_order: "1" } });
     const list = documents.sheets(ctx);
-    ctx.report("Sheets", list.map((s) => ({ number: s.number, discipline: s.discipline, viewports: s.viewportCount })));
+    ctx.report("Sheets", list.map((s) => ({ number: s.number, discipline: s.discipline, numberingScope: s.numberingScope, viewports: s.viewportCount })));
     ctx.report("Pages", documents.sheets(ctx, { order: "number" }).map((s) => s.number)); // P-101 first: it asks for page 1
   },
 });
@@ -3497,7 +3541,7 @@ export default defineScript({
 
 ## documents.setView
 
-Set showClearanceOutlines to false to hide working clearances and service zones on this view and its sheets. Equipment stays visible and checks still run. To hide only the text use showClearanceLabels: false. `hideUnplacedMarks: true` on a plan hides section and elevation marks whose views are not placed on any sheet (`false` shows them again). `showInDisciplines` on a section or elevation controls which plan disciplines print its mark (`["architecture"]`, `["all"]`, `[]` to hide on every plan, or `null` to clear). `partMarkFilter: { disciplines: ["plumbing"] }` (or `categories`, or both) prints automatic marks only on those parts; the others still draw, placed tags stay, and null marks every part again (example `mark-one-trade`). `typeMarkFallback: false` leaves a part whose own mark is blank unmarked instead of printing its type mark; placed tags stay (example `leave-blank-marks`). For a section or elevation, `{ level: null, markerLevelId: "L2" }` clears the storey filter and puts the marker on Level 2 plans. Give the level ID. Omit either field to keep it. `markerLevelId: null` follows the view level or all floors when unfiltered. Changing only `browserGroup` or `sortOrder` leaves the placed viewport unchanged, even when a live schedule has grown. Stagger overlapping grid bubbles with `gridHeadOffsets` (grid IDs to signed paper lengths, e.g. { g: units.mm(6) }, both ends, positive to the right looking along the grid, {} resets). Changes a view's `viewTopRef` ("level_above" | "associated_level" | "unlimited"), `viewTop`/`cutHeight`/`viewBottom`/`viewDepth`, `browserGroup` (By discipline, use `Plumbing / Domestic Water` for a subfolder under the matching Plumbing heading, a plain label for a top-level folder, or null to clear), `sortOrder`, detail level (coarse/medium/fine), visual style, annotative `symbolScale` (0.5–3.0), inline service codes, `offsetStackedRuns`/`stackedRunSpacingMm`/`stackedRunCallout` (stacked-run offsets & chase callouts), `showReferenceDisciplines`, scale, discipline, per-category/service graphics overrides (incl. singleLineBelow), drafting visibility (`hideDrafting`), the elements this view hides (`hideElements`, ids; a level's id removes its line and head from one section or elevation, see the hide-levels example; `[]` shows all), or partial live-diagram `diagramHints` (merged into `view.props.diagram.hints`, e.g. `compact`, `maxWidthMm`, `labels`, `textOffsets`, `pins`; refused on non-diagram views). `siteImagery` (floor plans: the site aerial under the linework and on its sheets; `true`, `{ opacityPct, halftone }`, or `null`); `hideDrafting: ["tags"]` hides equipment labels & marks; granular toggles (`"run_labels"`/`"pipe_labels"`, `"run_insulation"`, `"part_marks"`, `"space_labels"`/`"room_labels"`, `"explicit_tags"`) hide classes independently; enlarged-plan callouts stay until `"callouts"` is listed. `categoryOverrides` replaces the view's whole override map, so list every category to keep (`{}` clears them); `hideElements` replaces the hidden ids the same way. Load point markers and their designators are the `mep.load_point` category (Load points): `categoryOverrides: { "mep.load_point": { visible: false } }`, on the view or a template that locks `category_overrides`, hides them. Under-slab views use negative `viewBottom` and `viewDepth >= 0`. `locked: true` on a saved 3D view freezes its camera, projection and crop box (its scale stays free), so it takes notes, tags and dimensions that print with it on any sheet; a locked view refuses a camera change until `locked: false` (see the annotated-3d-detail example). `references` sets how linked models draw in the view, per link (`linkedPlacementId ?? linkedModelId`): `{ arch: { visible: true, halftone: true, categories: { IFCCOVERING: { visible: false } } } }` hides that IFC category. A category covers every class that names the same thing: `IFCWALL` also covers `IFCWALLSTANDARDCASE` and `IFCWALLELEMENTEDCASE` (slabs, doors, windows, columns, beams, members and plates alike), and `IFCFURNISHINGELEMENT` covers `IFCFURNITURE`, but `IFCWALL` never covers `IFCCURTAINWALL`; an entry for one exact class is an exception to its category. Each link named replaces its display, `null` resets it, links left out keep theirs. In a section or elevation, `cutFill: "material"` fills each layer of a cut wall, slab or roof by its own material (its `planCutFill` shade, lighter behind a hatch, and its `planCutHatch` or the drafting hatch of its `pattern`) at fine detail and 1:50 or larger; `"solid"`, the default, prints one grey (see the section-material-fills example). An option setView doesn't read is refused with the closest real one, never saved as an empty edit. Steel cast in concrete (bars, anchor rods, parts classed `struct.cast_in_part`) prints solid where a section cuts it, over the concrete's fill, at medium or fine detail and 1:32 or larger; `embeddedBeyond: true` also outlines what runs on past the cut inside the concrete. See the steel-in-concrete-section example. `halftoneElements: [ids]` greys those elements in this view only (halftone on screen and on paper, whatever their category or discipline says); `[]` puts them back in ink, and a hidden element stays hidden. `documents.viewSettings` reads them back as `halftoneElementIds`. `hatchedElements: [ids]` hatches the seen faces of those elements in this view only (diagonal lines like a drafting region's, hidden where something nearer covers the face), so they read on a black and white print; 3D views, sections and elevations draw it, `[]` clears it, a hidden element stays hidden, and `documents.viewSettings` reads it back as `hatchedElementIds`.
+Set showClearanceOutlines to false to hide working clearances and service zones on this view and its sheets. Equipment stays visible and checks still run. To hide only the text use showClearanceLabels: false. `hideUnplacedMarks: true` on a plan hides section and elevation marks whose views are not placed on any sheet (`false` shows them again). `showInDisciplines` on a section or elevation controls which plan disciplines print its mark (`["architecture"]`, `["all"]`, `[]` to hide on every plan, or `null` to clear). `partMarkFilter: { disciplines: ["plumbing"] }` (or `categories`, or both) prints automatic marks only on those parts; the others still draw, placed tags stay, and null marks every part again (example `mark-one-trade`). An imported generic model filed under no discipline (`general`) counts under its IFC class's disciplines too, and one its file never identified only under `general`; after `equipment.setDiscipline` only the discipline given counts (example `imported-object-disciplines`). `typeMarkFallback: false` leaves a part whose own mark is blank unmarked instead of printing its type mark; placed tags stay (example `leave-blank-marks`). For a section or elevation, `{ level: null, markerLevelId: "L2" }` clears the storey filter and puts the marker on Level 2 plans. Give the level ID. Omit either field to keep it. `markerLevelId: null` follows the view level or all floors when unfiltered. Changing only `browserGroup` or `sortOrder` leaves the placed viewport unchanged, even when a live schedule has grown. Stagger overlapping grid bubbles with `gridHeadOffsets` (grid IDs to signed paper lengths, e.g. { g: units.mm(6) }, both ends, positive to the right looking along the grid, {} resets). Changes a view's `viewTopRef` ("level_above" | "associated_level" | "unlimited"), `viewTop`/`cutHeight`/`viewBottom`/`viewDepth`, `browserGroup` (By discipline, use `Plumbing / Domestic Water` for a subfolder under the matching Plumbing heading, a plain label for a top-level folder, or null to clear), `sortOrder`, detail level (coarse/medium/fine), visual style, annotative `symbolScale` (0.5–3.0), inline service codes, `offsetStackedRuns`/`stackedRunSpacingMm`/`stackedRunCallout` (stacked-run offsets & chase callouts), `showReferenceDisciplines`, scale, discipline, per-category/service graphics overrides (incl. singleLineBelow), drafting visibility (`hideDrafting`), the elements this view hides (`hideElements`, ids; a level's id removes its line and head from one section or elevation, see the hide-levels example; `[]` shows all), or partial live-diagram `diagramHints` (merged into `view.props.diagram.hints`, e.g. `compact`, `maxWidthMm`, `labels`, `textOffsets`, `pins`; refused on non-diagram views). `siteImagery` (floor plans: the site aerial under the linework and on its sheets; `true`, `{ opacityPct, halftone }`, or `null`); `hideDrafting: ["tags"]` hides equipment labels & marks; granular toggles (`"run_labels"`/`"pipe_labels"`, `"run_insulation"`, `"part_marks"`, `"space_labels"`/`"room_labels"`, `"explicit_tags"`) hide classes independently; enlarged-plan callouts stay until `"callouts"` is listed. `categoryOverrides` replaces the view's whole override map, so list every category to keep (`{}` clears them); `hideElements` replaces the hidden ids the same way. Load point markers and their designators are the `mep.load_point` category (Load points): `categoryOverrides: { "mep.load_point": { visible: false } }`, on the view or a template that locks `category_overrides`, hides them. Under-slab views use negative `viewBottom` and `viewDepth >= 0`. `locked: true` on a saved 3D view freezes its camera, projection and crop box (its scale stays free), so it takes notes, tags and dimensions that print with it on any sheet; a locked view refuses a camera change until `locked: false` (see the annotated-3d-detail example). `references` sets how linked models draw in the view, per link (`linkedPlacementId ?? linkedModelId`): `{ arch: { visible: true, halftone: true, categories: { IFCCOVERING: { visible: false } } } }` hides that IFC category. A category covers every class that names the same thing: `IFCWALL` also covers `IFCWALLSTANDARDCASE` and `IFCWALLELEMENTEDCASE` (slabs, doors, windows, columns, beams, members and plates alike), and `IFCFURNISHINGELEMENT` covers `IFCFURNITURE`, but `IFCWALL` never covers `IFCCURTAINWALL`; an entry for one exact class is an exception to its category. Each link named replaces its display, `null` resets it, links left out keep theirs. In a section or elevation, `cutFill: "material"` fills each layer of a cut wall, slab or roof by its own material (its `planCutFill` shade, lighter behind a hatch, and its `planCutHatch` or the drafting hatch of its `pattern`) at fine detail and 1:50 or larger; `"solid"`, the default, prints one grey (see the section-material-fills example). An option setView doesn't read is refused with the closest real one, never saved as an empty edit. Steel cast in concrete (bars, anchor rods, parts classed `struct.cast_in_part`) prints solid where a section cuts it, over the concrete's fill, at medium or fine detail and 1:32 or larger; `embeddedBeyond: true` also outlines what runs on past the cut inside the concrete. See the steel-in-concrete-section example. `halftoneElements: [ids]` greys those elements in this view only (halftone on screen and on paper, whatever their category or discipline says); `[]` puts them back in ink, and a hidden element stays hidden. `documents.viewSettings` reads them back as `halftoneElementIds`. `hatchedElements: [ids]` hatches the seen faces of those elements in this view only (diagonal lines like a drafting region's, hidden where something nearer covers the face), so they read on a black and white print; 3D views, sections and elevations draw it, `[]` clears it, a hidden element stays hidden, and `documents.viewSettings` reads it back as `hatchedElementIds`.
 
 ```ts
 setView(ctx: ScriptContext, viewId: string, changes: ViewChanges): void
@@ -3757,7 +3801,7 @@ export default defineScript({
 
 ## documents.sheetSet
 
-Create or update a saved, named, ordered sheet set (`kind: "sheet_set"`) storing stable live sheet IDs in authored print order (`sheets` accepts saved sheet IDs or numbers, each at most once, plus optional `purpose`). Pass the saved set's ID or name to `documents.exportModel(ctx, { format: "pdf", scope: { sheetSet } })` to print its pages in saved order. Deleting a set never deletes source sheets; deleting a member sheet removes it cleanly from every set that lists it. See sheet-sets.
+Create or update a saved, named, ordered sheet set (`kind: "sheet_set"`) storing stable live sheet IDs in authored print order (`sheets` accepts saved sheet IDs or numbers, each at most once, plus optional `purpose`). Supply `id` to target only that ID, or omit it to match by name. Pass the saved set's ID or name to `documents.exportModel(ctx, { format: "pdf", scope: { sheetSet } })` to print its pages in saved order. Deleting a set never deletes source sheets; deleting a member sheet removes it cleanly from every set that lists it. See sheet-sets.
 
 ```ts
 sheetSet(ctx: ScriptContext, spec: SheetSetSpec): string
@@ -6379,7 +6423,7 @@ export default defineScript({
 
 ## documents.underlays
 
-Read kinds: ["drawing_underlay"] to list linked PDF pages, CAD drawings and images. hostLevelId identifies the level for plan tracing or is null for other planes. externalDrawingCount counts declared CAD references, not files opened.
+Read kinds: ["drawing_underlay"] to list linked PDF pages, CAD drawings and images. hostLevelId identifies the level for plan tracing or is null for other planes. truncated/droppedSegments/droppedTexts/truncationNote report when the reader hit its cap and omitted part of the drawing; vectorsMissing/vectorsMissingReason report a missing vector record; externalDrawingCount counts declared CAD references, not files opened.
 
 ```ts
 underlays(ctx: ScriptContext): readonly UnderlaySummary[]
@@ -6672,29 +6716,41 @@ export default defineScript({
 
 ## documents.compareUnderlayLinework
 
-Compares stored segments from two placed vector underlays on the same plane. Grouping uses a millimetre grid. A moved segment is one removal and one addition. Not a source-file, entity, annotation, or external reference check.
+Compares stored segments from two placed vector underlays on the same plane. Grouping uses a millimetre grid. A moved segment is one removal and one addition. Not a source-file, entity, annotation, or external reference check. With `sheets` (the PDF sheets of the two CAD revisions) it also cross-checks the CAD file against its sheet: `sheetCheck.cadOnly` lists CAD lines not fully shown by the sheet, `sheetCheck.sheetOnly` the reverse. Several printed fragments can cover one CAD line; mere contact does not count.
 
 ```ts
-compareUnderlayLinework(ctx: ScriptContext, beforeId: string, afterId: string, opts: { readonly grid: Measure; readonly limit?: number }): UnderlayLineworkComparison
+compareUnderlayLinework(ctx: ScriptContext, beforeId: string, afterId: string, opts: { readonly grid: Measure; readonly limit?: number; readonly sheets?: { readonly before: string; readonly after: string }; readonly pairTolerance?: Measure }): UnderlayLineworkComparison & { readonly sheetCheck?: UnderlayPairCrossCheck }
 ```
 
-Topics: underlay, cad, revision compare, drawing changes, linework
+Topics: underlay, cad, revision compare, drawing changes, linework, drawing pair, dxf and pdf, reissue
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+/** Compare the saved native Showcase linework for two CAD/PDF revision pairs without editing. */
+import { defineScript, documents, units } from "@permitzip/bim-script";
+
+const before = "cad-arch-plan-l1";
+const after = "cad-arch-plan-l1-rev-b";
+const sheets = { before: "cad-arch-plan-l1-pdf", after: "cad-arch-plan-l1-rev-b-pdf" };
+
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["drawing_underlay"] },
+  reads: { levels: true, ids: ["sheet-a101", "cad-arch-plan-l1", "cad-arch-plan-l1-rev-b", "cad-arch-plan-l1-pdf", "cad-arch-plan-l1-rev-b-pdf"] },
   parameters: {},
   run(ctx) {
-    const level = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.mm(0) });
-    const host = { kind: "level", level } as const;
-    const layer = { name: "A-OPENING" };
-    const before = documents.linkCad(ctx, { name: "Plan R1.dxf", format: "dxf", host, vectors: { unit: "mm", layers: [layer], segments: [{ x1: 0, y1: 0, x2: 900, y2: 0 }] } });
-    const after = documents.linkCad(ctx, { name: "Plan R2.dxf", format: "dxf", host, vectors: { unit: "mm", layers: [layer], segments: [{ x1: 100, y1: 0, x2: 1000, y2: 0 }] } });
-    ctx.report("Changed drawing segments", documents.compareUnderlayLinework(ctx, before, after, { grid: units.mm(1) }));
+    const sheet = ctx.model.find("sheet-a101");
+    if (sheet?.kind !== "sheet" || ![before, after, sheets.before, sheets.after].every((id) => ctx.model.find(id)?.kind === "drawing_underlay")) {
+      ctx.report("CAD and PDF revision pair", { note: "Open the saved synthetic Showcase with all four linked vector drawings." });
+      return;
+    }
+    const result = documents.compareUnderlayLinework(ctx, before, after, { grid: units.mm(1), pairTolerance: units.mm(50), limit: 4, sheets });
+    const check = result.sheetCheck;
+    if (!check) throw new Error("Missing cross-check of the two CAD/PDF pairs.");
+    ctx.report("CAD and PDF revision pair", {
+      sheet: sheet.number, revision: check.modelRevision, scope: check.scope, agreed: check.agreedCount,
+      cadOnly: check.cadOnly, cadOnlyCount: check.cadOnlyCount, sheetOnlyCount: check.sheetOnlyCount, summary: check.summary,
+    });
   },
 });
 ```
@@ -9105,6 +9161,69 @@ export default defineScript({
 
 </details>
 
+## documents.reviewPdfGantt
+
+Read a programme from a linked PDF Gantt chart by dates a person confirmed on the page. `source.underlayId` is the linked PDF. Each row is one band: an id, a label, a start and an exclusive end. Each endpoint is `{ state: "confirmed", locator, date }` or `{ state: "pending", locator }`; `locator` is `{ kind: "pdf_page", page, region: { left, top, right, bottom } }` in fractions of the page from its top left, on the page the underlay links. Each row comes back `confirmed` (both dates, end after start), `pending` (names the endpoints still waiting) or `invalid` with the reason: a repeated id, a date that is not a real day, an empty region, a region on another page, or an end not after its start. Repeated labels stay separate bands. Read only: it reads no pixels, opens no file and guesses no dates. Turn confirmed bands into construction stages yourself, with a preview and approval.
+
+```ts
+reviewPdfGantt(ctx: ScriptContext, layout: { readonly source: { readonly underlayId: string }; readonly rows: readonly unknown[] }): PdfGanttReview
+```
+
+Topics: pdf, gantt, programme, construction schedule, planned dates, pdf schedule, bar chart, confirm dates
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Read a programme from a linked PDF Gantt chart by dates a person confirmed on the page. On the Showcase, sheet
+ * G-949 links a synthetic programme page. For your own PDF, link it with documents.linkCad (format "pdf"), read the page, and
+ * write one row per band: where each end sits on the page (fractions from the top left) and the date printed
+ * there, or pending when the page does not say. Read only: nothing reads the bars, and nothing is edited.
+ */
+import { defineScript, documents } from "@permitzip/bim-script";
+
+const programme = "underlay-g949-programme";
+// Keep the stored digest of the file whose dates you confirmed. Update both together after a reissue.
+const confirmedFile = `sha256:${"6d0a".repeat(16)}`;
+/** A small box around one bar end on page 1, as fractions of the page from its top left. */
+const at = (left: number, top: number) => ({ kind: "pdf_page", page: 1, region: { left, top, right: left + 0.026, bottom: top + 0.1 } });
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["underlay-g949-programme"] },
+  parameters: {},
+  run(ctx) {
+    if (ctx.model.find(programme)?.kind !== "drawing_underlay") {
+      ctx.report("Programme from a PDF Gantt", { note: "Open the saved synthetic Showcase: sheet G-949 links the programme page." });
+      return;
+    }
+    const review = documents.reviewPdfGantt(ctx, {
+      source: { underlayId: programme },
+      rows: [
+        { id: "survey", label: "Survey", start: { state: "confirmed", locator: at(0.237, 0.356), date: "2026-02-02" },
+          endExclusive: { state: "confirmed", locator: at(0.404, 0.356), date: "2026-02-09" } },
+        { id: "slab-pour", label: "Slab pour", start: { state: "confirmed", locator: at(0.404, 0.512), date: "2026-02-09" },
+          endExclusive: { state: "confirmed", locator: at(0.738, 0.512), date: "2026-02-23" } },
+        // The bar runs past the last printed week: its end stays pending until someone confirms it.
+        { id: "equipment-delivery", label: "Equipment delivery", start: { state: "confirmed", locator: at(0.571, 0.669), date: "2026-02-16" },
+          endExclusive: { state: "pending", locator: at(0.925, 0.669) } },
+      ],
+    });
+    if (review.source.sourceDigest !== confirmedFile) {
+      ctx.report("Programme from a PDF Gantt", { note: "The linked file changed or has no stored digest. Confirm the dates on the current programme page." });
+      return;
+    }
+    ctx.report("Programme from a PDF Gantt", {
+      source: review.source, confirmed: review.confirmedCount, pending: review.pendingCount, invalid: review.invalidCount,
+      rows: review.rows.map((row) => ({ id: row.id, label: row.label, status: row.status, start: row.start, endExclusive: row.endExclusive, pending: row.pending, reason: row.reason })),
+      summary: review.summary, scope: review.scope,
+    });
+  },
+});
+```
+
+</details>
+
 ## documents.reviewStyledGantt
 
 Read weekly or monthly planned bands from retained workbook cells, using the explicit layout and RGB legend. Pass the JSON from `mutiny schedule gantt --evidence` and its layout. Reports exact cells, dates and unknowns. An exact-source header confirmation is distinct from a date read from the workbook. It opens no workbook, edits no model, and does not infer progress.
@@ -10157,7 +10276,7 @@ export default defineScript({
 
 ## documents.scheduleFields
 
-Lists registered schedule classes (`mep.system`, `mep.pipe`, `mep.riser`, `mep.load_point`) with populated `fields` (incl. `stack.level_range`, `stack.wsfu`, `stack.dfu`) and `relationships`. Field totals include quantity defaults unless overridden by the field. Also lists values stored on the elements this script reads under names of their own (`demo.source`).
+Lists registered schedule classes (`mep.system`, `mep.pipe`, `mep.riser`, `mep.pipe_accessory`, `mep.load_point`) with populated `fields` (incl. `stack.level_range`, `stack.wsfu`, `stack.dfu`, `stack.vented_dfu`) and `relationships` (incl. `vents_stacks` / `vented_by` from vent stacks, 904.5 vent headers and VTRs to the drainage stacks they serve). Field totals include quantity defaults unless overridden by the field. Also lists values stored on the elements this script reads under names of their own (`demo.source`).
 
 ```ts
 scheduleFields(ctx: ScriptContext, classes?: string | readonly string[]): readonly ScheduleClassFields[]

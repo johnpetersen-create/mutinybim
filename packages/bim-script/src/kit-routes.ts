@@ -101,6 +101,12 @@ export interface RoutePoint {
   /** Change the run's centreline height here (a rise or drop), above the route's level. */
   readonly height?: Measure;
   /**
+   * How the height change at this point is made, overriding the route's `riseStyle`:
+   * `"vertical"` (two 90° elbows) or a slope at `"45"`, `"60"`, or `"22.5"` (two elbows of that angle).
+   * Absent: uses the route's `riseStyle`.
+   */
+  readonly riseStyle?: NonNullable<RouteRun["points"][number]["riseStyle"]>;
+  /**
    * The elbow at this point's turn (both, at a rise or drop here), over the route's `fittings` and the
    * system's choice: `{ family: "duct.elbow.mitred" }` for the short turn into a drop, while the
    * route's other turns keep the drawn elbow. A family's id alone is shorthand for `{ family }`.
@@ -289,7 +295,7 @@ function command(ctx: ScriptContext, spec: RouteSpec, overrides: Partial<RouteRu
     size: spec.size,
     system: spec.system,
     ...(spec.insulation !== undefined ? { insulation: spec.insulation } : {}),
-    points: spec.points.map((p, i) => ({ x: mm(p.x, `Point ${i + 1} x`), y: mm(p.y, `Point ${i + 1} y`), ...heightIn(p.height, `Point ${i + 1} height`), ...(p.fitting ? { fitting: typeof p.fitting === "string" ? { family: p.fitting } : p.fitting } : {}) })),
+    points: spec.points.map((p, i) => ({ x: mm(p.x, `Point ${i + 1} x`), y: mm(p.y, `Point ${i + 1} y`), ...heightIn(p.height, `Point ${i + 1} height`), ...(p.riseStyle !== undefined ? { riseStyle: p.riseStyle } : {}), ...(p.fitting ? { fitting: typeof p.fitting === "string" ? { family: p.fitting } : p.fitting } : {}) })),
     ...heightIn(spec.height, "Height"),
     ...(spec.from ? { from: spec.from } : {}),
     ...(spec.to ? { to: spec.to } : {}),

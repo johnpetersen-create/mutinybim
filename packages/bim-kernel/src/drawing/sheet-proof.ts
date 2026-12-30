@@ -768,6 +768,24 @@ function scheduleRules(items: readonly DrawingItem[], printedItems: readonly Pri
   const masks = items.filter(item => item.shape === "region" && item.fill?.masking).map(item => item.points);
   for (const item of printedItems) if (item.text?.mask) masks.push(noteLabel(item.text, null, -1, item).poly);
 
+  const maskGrid = masks.length ? new OutlineGrid(12, (poly, at) => pointInPolygon(at, poly), masks.map(outline => ({ outline }))) : undefined;
+
+  // A mask can hide the midpoint but leave a substantial crossing on either side.
+  // Merge clipped spans from left to right and mark one continuous, visible stretch.
+  function crossing(left: number, right: number, y: number): Vec2 | undefined {
+    const a = { x: left, y }, b = { x: right, y };
+    const hidden = maskGrid?.candidates([a, b])
+      .flatMap(mask => clipSegmentToPolygon(a, b, mask.outline))
+      .sort(([p], [q]) => p.x - q.x);
+    let start = left;
+    if (hidden) for (const [from, to] of hidden) {
+      if (from.x - start > tol && from.x - start >= COLLISION_DEPTH_MM) return { x: (start + from.x) / 2, y };
+      start = Math.max(start, to.x);
+    }
+    if (right - start > tol && right - start >= COLLISION_DEPTH_MM) return { x: (start + right) / 2, y };
+    return undefined;
+  }
+
   return (view: ViewElement, reported: Set<string>, t: TextPrim, cell: PrintedText) => {
     if (t.rotate || !cell.text.trim()) return;
     const { minX, maxX, minY, maxY } = cell.box;
@@ -780,8 +798,8 @@ function scheduleRules(items: readonly DrawingItem[], printedItems: readonly Pri
         x += printedTextWidthMm(part, t.size, t.bold);
         const right = Math.min(rule.right, x);
         if (!part.trim() || right - left <= tol || right - left < COLLISION_DEPTH_MM) continue;
-        const at = { x: (left + right) / 2, y: rule.y };
-        if (masks.some(poly => pointInPolygon(at, poly))) continue;
+        const at = crossing(left, right, rule.y);
+        if (!at) continue;
         // Count each struck label for lint, while giving one repair per line and schedule.
         crossed.add(cell);
         if (reported.has(rule.id)) break;

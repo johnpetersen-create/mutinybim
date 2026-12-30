@@ -10,7 +10,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DISCIPLINE_POINT, base64UrlEncode, buildSheetSceneFor, buildViewScene, canonicalJson, collectLegendData, contentDigestOfSync, disciplineDraws, drawnDisciplinesOf, executeCommand, explainPlanVisibility, findImpactedSheets, generateMlDsa87Key, importSourceOf, importedClassDisciplines, landImport, listDisciplines, partitionOf, playCopy, recordSetChanges, recordSetManifest, recordSetPlan, sheetsShowingElements, shownOnSheets, signRecordSet, updatePlayCopy, verifyRecordSet, withUpgradePolicy, type BimElement, type ModelState, type PartInstance, type PartTypeElement, type ViewElement } from "@permitzip/bim-kernel";
+import { DISCIPLINE_POINT, base64UrlEncode, buildSheetSceneFor, buildViewScene, canonicalJson, collectLegendData, contentDigestOfSync, disciplineDraws, drawnDisciplinesOf, executeCommand, explainPlanVisibility, findImpactedSheets, frameForViewport, generateMlDsa87Key, importSourceOf, importedClassDisciplines, landImport, listDisciplines, partitionOf, planAutoPartMarks, playCopy, recordSetChanges, recordSetManifest, recordSetPlan, sheetsShowingElements, shownOnSheets, signRecordSet, updatePlayCopy, verifyRecordSet, withUpgradePolicy, type BimElement, type ModelState, type PartInstance, type PartTypeElement, type ViewElement, type Viewport } from "@permitzip/bim-kernel";
 import { openScheduleWithFallback, scheduleCellAt } from "@permitzip/bim-kernel/schedules";
 import { PackSet, bindModelPacks, contribute, definePack, unbindModelPacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import { partTypeItemSchema } from "@permitzip/bim-library";
@@ -477,6 +477,51 @@ describe("a copy on another level", () => {
       expect([how, after === print({ ...m, elements: { ...m.elements } }, `sheet-up-${A}`)]).toEqual([how, true]);
     }
     expect(drawnFor(edits.swapped, el("railing").id, "plan")).toEqual([A]);
+  });
+});
+
+describe("a plan that marks only some disciplines' parts", () => {
+  /** The marks a plan prints when it marks only `disciplines`, which the editor's own picks must agree with. */
+  const marks = (m: ModelState, plan: string, disciplines: readonly string[], categories?: readonly string[]) => {
+    const filtered = run(m, { type: "set_view_properties", viewId: plan, props: { partMarkFilter: { disciplines, ...(categories ? { categories } : {}) } } });
+    const printed = buildViewScene(filtered, plan, []).scene.primitives.flatMap((p) => (p.kind === "text" && NAMES.some((name) => name === p.text) ? [p.text] : []));
+    const frame = frameForViewport(filtered, filtered.elements[plan.replace("plan", "vp")] as Viewport, view(filtered, plan));
+    expect(planAutoPartMarks(filtered, view(filtered, plan), frame).map((hit) => hit.text).sort()).toEqual(printed.sort());
+    return printed;
+  };
+  const inkOf = (discipline: string) => OBJECTS.filter(([name, , , own]) => name !== "wall" && name !== "column" && name !== "proxy" && own.some((d) => d === discipline)).map(([name]) => name).sort();
+
+  it.each(VIEW_DISCIPLINES)("marks the imported objects of a discipline it names, and none its file never identified: %s", (discipline) => {
+    expect(marks(model, `plan-${discipline}`, [discipline])).toEqual(inkOf(discipline));
+  });
+
+  it("goes by the disciplines it names, not by the plan's own", () => {
+    expect(marks(model, `plan-${P}`, [S])).toEqual(inkOf(S));
+    expect(marks(model, `plan-${P}`, ["all"])).toEqual([...GENERIC].sort());
+    expect(marks(model, `plan-${P}`, ["general"])).toEqual([...GENERIC].sort());
+  });
+
+  it("marks an object under the discipline somebody gave it, and no other", () => {
+    const given = (["proxy", "railing"] as const).reduce((m, name) => run(m, { type: "set_part_discipline", elementIds: [el(name).id], discipline: P }), model);
+    expect(marks(given, `plan-${P}`, [P])).toEqual(["insulation", "proxy", "railing"]);
+    expect(marks(given, `plan-${A}`, [A])).toEqual(inkOf(A).filter((name) => name !== "railing"));
+  });
+
+  it("goes by the same rule for a typical group's copies, a parent discipline and a category named as well", () => {
+    let unit = run(model, { type: "create_group", groupId: "unit", name: "Unit" });
+    unit = run(unit, { type: "assign_elements_to_group", ids: [el("railing").id], groupId: "unit" });
+    unit = run(unit, { type: "set_group_typical", groupId: "unit", mark: "1", array: { count: 2, columns: 2, spacingMm: { x: 0, y: 1000 } } });
+    const railings = (disciplines: readonly string[]) => {
+      const m = run(unit, { type: "set_view_properties", viewId: `plan-${A}`, props: { partMarkFilter: { disciplines } } });
+      return buildViewScene(m, `plan-${A}`, []).scene.primitives.filter((p) => p.kind === "text" && p.text === "railing").length;
+    };
+    expect([railings([A]), railings([S])]).toEqual([2, 0]);
+
+    const alarm = run(model, { type: "set_part_discipline", elementIds: [el("proxy").id], discipline: "fire_alarm" });
+    expect(marks(alarm, `plan-${F}`, [F])).toEqual(["proxy"]);
+
+    expect(marks(model, `plan-${S}`, [S], ["gen.generic_model"])).toEqual(inkOf(S));
+    expect(marks(model, `plan-${S}`, [S], ["equipment"])).toEqual([]);
   });
 });
 

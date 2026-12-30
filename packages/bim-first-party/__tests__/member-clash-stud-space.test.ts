@@ -7,7 +7,7 @@
  * too deep for them, or one that crosses the wall, is still a clash.
  */
 import { ARCHITECTURE_LAYER_SETS } from "@permitzip/bim-pack-architecture";
-import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
+import { DEFAULT_LINT_CONFIG, lintEdit, LintEngine } from "@permitzip/bim-lint";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { installFirstPartyAddOns } from "../src";
 
@@ -54,6 +54,80 @@ describe("struct.member_clash and the studs of a layered wall", () => {
     const header = wall(partition(3.5), 4.75);
     header.beam(3, [4, 0], [9, 0], 7);
     expect(header.found()).toEqual([]);
+  });
+
+  it("still finds one that stands partly in a recess of the wall, and leaves a header that passes through one", () => {
+    // The wall is given a recess directly: 60 mm into its right face.
+    const cut = (w: ReturnType<typeof wall>, over: object) => {
+      const own = w.m.head.elements["wall"];
+      w.m.head = { ...w.m.head, elements: { ...w.m.head.elements, wall: { ...own, cuts: [{ id: "r", kind: "recess", face: "right", fromMm: 4 * FT, toMm: 6 * FT, bottomMm: 600, topMm: 2400, depthMm: 60, ...over }] } } } as never;
+    };
+    for (const over of [{}, { fromMm: 5 * FT, depthMm: 106 }]) {
+      const post = wall(partition(3.5), 4.75);
+      post.post(3);
+      cut(post, over);
+      expect(post.found()).toEqual([expect.stringMatching(OVERLAP)]);
+    }
+    const header = wall(partition(3.5), 4.75);
+    header.beam(3, [3, 0], [9, 0], 7);
+    cut(header, { topMm: 2600, depthMm: 106 });
+    expect(header.found()).toEqual([]);
+    cut(header, { topMm: 7.4 * FT, depthMm: 106 });
+    expect(header.found()).toEqual([expect.stringMatching(OVERLAP)]);
+  });
+
+  it("still finds one buried in solid wall beside a recess, which makes no joint of it", () => {
+    const solid = (over: object | null, put: (w: ReturnType<typeof wall>) => void) => {
+      const w = wall([["project.cmu", 200 / IN]], 200 / IN);
+      put(w);
+      const own = w.m.head.elements["wall"];
+      const cuts = over && [{ id: "r", kind: "recess", face: "left", fromMm: 1000, toMm: 2000, bottomMm: 0, topMm: 500, depthMm: 100, ...over }];
+      w.m.head = { ...w.m.head, elements: { ...w.m.head.elements, wall: { ...own, ...(cuts ? { cuts } : {}) } } } as never;
+      return w.found();
+    };
+    const post = (w: ReturnType<typeof wall>) => w.post(80 / IN, 50 / IN);
+    const along = (from: number, to: number) => (w: ReturnType<typeof wall>) => w.beam(80 / IN, [from / FT, 50 / IN], [to / FT, 50 / IN], 4);
+    const around = { bottomMm: 500, topMm: 2000 };
+    // The recess reaches one end of the post, or the beam starts in it. The rest stands in solid wall.
+    for (const [over, put] of [[{}, post], [{ bottomMm: 2000, topMm: 10 * FT }, post], [around, along(1100, 5000)]] as const) {
+      expect(solid(null, put)).toEqual([expect.stringMatching(OVERLAP)]);
+      expect(solid(over, put)).toEqual([expect.stringMatching(OVERLAP)]);
+    }
+    expect(solid(around, along(1100, 1900))).toEqual([]);
+    // A beam that ends in the wall is a joint, also where it comes in through the recess.
+    const seated = (w: ReturnType<typeof wall>) => w.beam(80 / IN, [1500 / FT, 2000 / IN], [1500 / FT, -50 / IN], 4);
+    expect(solid(null, seated)).toEqual([]);
+    expect(solid(around, seated)).toEqual([]);
+  });
+
+  it("finds it again when only the wall's project material or the recess changes, with the post untouched", () => {
+    const w = wall(partition(3.5), 4.75);
+    const finish = (pattern: string) => w.m.ok({ type: "save_catalog_entry", entry: { type: "material", id: "project.finish", name: "Finish", category: "finish", color: "#cccccc", pattern } });
+    finish("concrete");
+    w.post(3);
+    const own = w.m.head.elements["wall"] as never as { values: object };
+    const put = (over: object) => { w.m.head = { ...w.m.head, revision: w.m.head.revision + 1, elements: { ...w.m.head.elements, wall: { ...own, values: { ...own.values, "material.id": "project.finish" }, ...over } } } as never; };
+    const cuts = (depthMm: number) => ({ cuts: [{ id: "r", kind: "recess", face: "right", fromMm: 4 * FT, toMm: 6 * FT, bottomMm: 600, topMm: 2400, depthMm }] });
+    put(cuts(60));
+    const engine = new LintEngine();
+    engine.build(w.m.head);
+    const edits: readonly (readonly [() => void, "new" | "resolved"])[] = [
+      [() => finish("glass"), "resolved"],
+      [() => finish("concrete"), "new"],
+      [() => put(cuts(10)), "resolved"],
+      [() => put(cuts(60)), "new"],
+    ];
+    for (const [edit, side] of edits) {
+      const before = w.m.head;
+      edit();
+      const after = w.m.head;
+      const changedIds = Object.keys(after.elements).filter((id) => before.elements[id] !== after.elements[id]);
+      expect(changedIds).not.toContain("post");
+      const block = lintEdit(engine, { before, after, changedIds, options: { config: DEFAULT_LINT_CONFIG, onlyRules: ["struct.member_clash"] }, budgetMs: Infinity });
+      expect([block.status, block.new.length, block.resolved.length]).toEqual(["ok", side === "new" ? 1 : 0, side === "resolved" ? 1 : 0]);
+      expect(w.found()).toHaveLength(side === "new" ? 1 : 0);
+      expect(engine.check({ config: DEFAULT_LINT_CONFIG, onlyRules: ["struct.member_clash"] })).toHaveLength(side === "new" ? 1 : 0);
+    }
   });
 
   it("leaves a post alone that fills the studs exactly", () => {

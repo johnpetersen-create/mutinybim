@@ -12,6 +12,7 @@ const point = z.object({ x: z.number().finite(), y: z.number().finite() });
 const doorHow = z.looseObject({
   operation: z.string().max(80),
   sectional: z.boolean().optional(),
+  straightLiftMm: z.number().positive().optional(),
   along: point.refine((v) => Math.hypot(v.x, v.y) > 1e-6, "has no direction"),
   /** The middle of the threshold, model millimetres. */
   foot: point,

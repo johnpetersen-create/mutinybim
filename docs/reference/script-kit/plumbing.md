@@ -8,6 +8,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`plumbing.readFixtureSymbols`](#plumbingreadfixturesymbols): Read a calibrated fixture layer for sinks, lockers, water closets, lavatories, showers and floor drains in the fixture-symbols drawing convention.
 - [`plumbing.drainEave`](#plumbingdraineave): Preview a rectangular gutter and a straight gravity downpipe on one native roof eave.
+- [`plumbing.setFixtureUnits`](#plumbingsetfixtureunits): Set a connection type's water supply units (cold, hot, total) or drainage units together with where they were read: the document, its edition, the method, and the table and row.
+- [`plumbing.fixtureUnitSources`](#plumbingfixtureunitsources): List every fixture's supply and drainage fixture units with where each value comes from: stated (a source is given for this value), override (set on this fixture, with the reason if one was given), stale (the source was given for another value) or not_stated.
 - [`plumbing.setSystemDesign`](#plumbingsetsystemdesign): Set planHeadings to "any" for deliberately skewed straight pipe, or null to restore standard headings; off-angle pieces are then reported by validation.
 - [`plumbing.sizeSystem`](#plumbingsizesystem): Runs `plumbing.gas_system` (for fuel gas) or `plumbing.size_system` (for water, sanitary, vent, storm, DHWR), optionally applies `set_pipe_sizes` (`apply: true`, `allowSmaller`), and returns structured before/after pipe size changes and findings.
 - [`plumbing.placeAccessory`](#plumbingplaceaccessory): Places a typed inline plumbing/gas accessory on a straight pipe segment (`place_run_accessory` for gas regulators with outlet/drop/vent params, shutoff/ball/gate/check/balancing valves, cleanouts, drip legs, P-traps; or inline `insertPartOnRun` for backflow devices `rpz`/`dcva`/`pvb`) using typed length units for `at` or `fromEnd`. `segment` takes a pipe drawn earlier in the same script or one already in the model: a segment id, or the route's handle or id when the run has one straight piece.
@@ -107,6 +109,124 @@ export default defineScript({
 
 </details>
 
+## plumbing.setFixtureUnits
+
+Set a connection type's water supply units (cold, hot, total) or drainage units together with where they were read: the document, its edition, the method, and the table and row. The source belongs to those values: if a value changes later, schedules print "Check:" beside it instead of the source. A value you leave out keeps what the type has, and the source isn't claimed for it. Everything else on the type is kept. The kit holds no code table and doesn't check your source against one. Needs service_catalog in reads.kinds.
+
+```ts
+setFixtureUnits(ctx: ScriptContext, spec: FixtureUnitsSpec): void
+```
+
+Topics: assign fixture unit values, WSFU, DFU, fixture unit source, code table source, water supply fixture unit values, drainage fixture unit values, provenance, connection type
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- fixture-unit-sources
+ * Shows where each fixture's water and drainage fixture units come from, in a schedule and a report.
+ *
+ * The lavatory's units and their source are made up. Take yours from the code edition your project has adopted.
+ * The kit holds no code table, so it can't tell you whether a stated source is right.
+ */
+import { building, defineScript, documents, equipment, plumbing, units } from "@permitzip/bim-script";
+
+const { ft, mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "P-948", maxLength: 20 } },
+  run(ctx, params) {
+    ctx.note({ publicNote: "Place sample fixtures, say where the lavatory's fixture units come from, and list every fixture's source." });
+    const level = building.level(ctx, { name: "Fixture unit study", elevation: ft(400), buildingStory: false });
+    const lavs = [0, 4, 8].map((x, i) => equipment.place(ctx, { level, type: "builtin:plumbing-lavatory@1", at: { x: ft(x), y: ft(0) }, mark: `L-S${i + 1}` }));
+    const closet = equipment.place(ctx, { level, type: "builtin:plumbing-wc-flush-tank@1", at: { x: ft(12), y: ft(0) }, mark: "WC-S1" });
+
+    const source = { document: "Example fixture list", edition: "Rev A", method: "public use" };
+    plumbing.setFixtureUnits(ctx, {
+      connectionType: "LAV",
+      supply: { cold: 1.5, hot: 1.5, total: 2, source: { ...source, table: "Sheet 1, row LAV" } },
+      drainage: { dfu: 1, source: { ...source, table: "Sheet 2, row LAV" } },
+    });
+    // One lavatory drains more than its type says, for a reason worth keeping.
+    const third = lavs[2];
+    if (third) ctx.edit({ type: "create_load", loads: [{ id: "lp-study-l3", anchor: { kind: "part", partId: third.id }, connectionType: "LAV", values: { dfu: 2 }, source: { kind: "engineer", ref: "Example: serves a hair wash" } }] });
+
+    const answer = plumbing.fixtureUnitSources(ctx, [...lavs, closet]);
+    ctx.report("How many values have a source", answer.counts);
+    ctx.report("Drainage units and their sources", answer.rows.map((r) => ({ mark: r.mark, dfu: r.values.dfu?.value ?? null, status: r.values.dfu?.status ?? null, source: r.values.dfu?.text ?? "" })));
+
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "FIXTURE UNIT SOURCES" });
+    const schedule = documents.schedule(ctx, { template: "plumbing:schedule_template:fixture_unit_source_schedule", name: "Sample fixture units and their sources", filters: [{ path: "mark", op: "contains", value: "-S" }] });
+    documents.place(ctx, sheet, schedule, { x: mm(200), y: mm(120) });
+    ctx.label("Fixture units listed with their sources");
+  },
+});
+```
+
+</details>
+
+## plumbing.fixtureUnitSources
+
+List every fixture's supply and drainage fixture units with where each value comes from: stated (a source is given for this value), override (set on this fixture, with the reason if one was given), stale (the source was given for another value) or not_stated. The same words print in a schedule's load.basis.wsfu_cold, load.basis.wsfu_hot, load.basis.wsfu_total and load.basis.dfu columns, and in the Fixture units and their sources schedule. A stated source is what someone entered; it isn't checked against the document. Pass fixtures to read only those. Read only. Needs part, part_type, load_point and service_catalog in reads.kinds.
+
+```ts
+fixtureUnitSources(ctx: ScriptContext, fixtures?: ReadonlyArray<string | PlacedPart>): FixtureUnitSourcesReport
+```
+
+Topics: fixture units, WSFU, DFU, fixture unit source, override, stale value, not stated, fixture schedule, load.basis
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- fixture-unit-sources
+ * Shows where each fixture's water and drainage fixture units come from, in a schedule and a report.
+ *
+ * The lavatory's units and their source are made up. Take yours from the code edition your project has adopted.
+ * The kit holds no code table, so it can't tell you whether a stated source is right.
+ */
+import { building, defineScript, documents, equipment, plumbing, units } from "@permitzip/bim-script";
+
+const { ft, mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "P-948", maxLength: 20 } },
+  run(ctx, params) {
+    ctx.note({ publicNote: "Place sample fixtures, say where the lavatory's fixture units come from, and list every fixture's source." });
+    const level = building.level(ctx, { name: "Fixture unit study", elevation: ft(400), buildingStory: false });
+    const lavs = [0, 4, 8].map((x, i) => equipment.place(ctx, { level, type: "builtin:plumbing-lavatory@1", at: { x: ft(x), y: ft(0) }, mark: `L-S${i + 1}` }));
+    const closet = equipment.place(ctx, { level, type: "builtin:plumbing-wc-flush-tank@1", at: { x: ft(12), y: ft(0) }, mark: "WC-S1" });
+
+    const source = { document: "Example fixture list", edition: "Rev A", method: "public use" };
+    plumbing.setFixtureUnits(ctx, {
+      connectionType: "LAV",
+      supply: { cold: 1.5, hot: 1.5, total: 2, source: { ...source, table: "Sheet 1, row LAV" } },
+      drainage: { dfu: 1, source: { ...source, table: "Sheet 2, row LAV" } },
+    });
+    // One lavatory drains more than its type says, for a reason worth keeping.
+    const third = lavs[2];
+    if (third) ctx.edit({ type: "create_load", loads: [{ id: "lp-study-l3", anchor: { kind: "part", partId: third.id }, connectionType: "LAV", values: { dfu: 2 }, source: { kind: "engineer", ref: "Example: serves a hair wash" } }] });
+
+    const answer = plumbing.fixtureUnitSources(ctx, [...lavs, closet]);
+    ctx.report("How many values have a source", answer.counts);
+    ctx.report("Drainage units and their sources", answer.rows.map((r) => ({ mark: r.mark, dfu: r.values.dfu?.value ?? null, status: r.values.dfu?.status ?? null, source: r.values.dfu?.text ?? "" })));
+
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "FIXTURE UNIT SOURCES" });
+    const schedule = documents.schedule(ctx, { template: "plumbing:schedule_template:fixture_unit_source_schedule", name: "Sample fixture units and their sources", filters: [{ path: "mark", op: "contains", value: "-S" }] });
+    documents.place(ctx, sheet, schedule, { x: mm(200), y: mm(120) });
+    ctx.label("Fixture units listed with their sources");
+  },
+});
+```
+
+</details>
+
 ## plumbing.setSystemDesign
 
 Set planHeadings to "any" for deliberately skewed straight pipe, or null to restore standard headings; off-angle pieces are then reported by validation. Elbow turns do not change. Configures design inputs on a pipe system via `set_system_design`: fuel gas (inlet pressure, allowable drop, `longest_length` vs `branch_length`, natural gas/propane, heating value), domestic water (static pressure, WS-1 `flowTest` curve, demand curve, fixed losses), DHWR, storm (`rainfallInPerHr`), and drainage slopes/rules. For flowTest or dhwr include service_catalog in reads.kinds. On domestic cold or hot water, flowTest replaces Project plumbing_settings.flowTests[systemId]. Use a system without a fixed pressure override. The Project plumbing_settings entry stores loop overrides at dhwrBySystem[systemId]. Use heatLossBtuhPerFt and deltaTF for heat loss or designFlowGpm for explicit flow. Pump head and controls belong to the equipment.
@@ -136,7 +256,7 @@ export default defineScript({
 
 ## plumbing.sizeSystem
 
-Runs `plumbing.gas_system` (for fuel gas) or `plumbing.size_system` (for water, sanitary, vent, storm, DHWR), optionally applies `set_pipe_sizes` (`apply: true`, `allowSmaller`), and returns structured before/after pipe size changes and findings. Name the code with `plumbingEdition` / `fuelGasEdition` (`plumbing_edition` / `fuel_gas_edition`, the names a refusal gives, work too) or `state`. Sanitary: a drain laid at a nominal slope (1/8, 1/4 in per ft) is read at that slope's column of Table 710.1(1); no drain is proposed smaller than 3 in. below a water closet, whether a drawn fixture or a typical load point whose `building.loadTemplate` has one, nor smaller than the waste connection a typical load point writes (`sizes.w`); a pipe nothing drains through is left as drawn. Vent: each proposal says what it is sized as (`ventKind`): a stack vent or vent stack (906.1, Table 906.1 on the DFU at the stack's base, the same number `plumbing.manageStack` lists, and the developed length from the vent connection to the open air), a vent header where stack vents join to one terminal (904.5: the sum of the stacks' DFU, the length from the base of the most distant stack), or an individual, branch or relief vent (906.2); `dfu`, `developedLengthFt` and `stacks` say what it was sized on, and no size below 906.1 / 906.2 is offered (a stack is read at the larger of its drawn and required size). See the `typical-bath-group-stack` and `vent-header-stacks` examples.
+Runs `plumbing.gas_system` (for fuel gas) or `plumbing.size_system` (for water, sanitary, vent, storm, DHWR), optionally applies `set_pipe_sizes` (`apply: true`, `allowSmaller`), and returns structured before/after pipe size changes and findings. Water and sanitary sizing use fixture units from the connected loads. Name the code with `plumbingEdition` / `fuelGasEdition` (`plumbing_edition` / `fuel_gas_edition`, the names a refusal gives, work too) or `state`. Sanitary: a drain laid at a nominal slope (1/8, 1/4 in per ft) is read at that slope's column of Table 710.1(1); no drain is proposed smaller than 3 in. below a water closet, whether a drawn fixture or a typical load point whose `building.loadTemplate` has one, nor smaller than the waste connection a typical load point writes (`sizes.w`); a pipe nothing drains through is left as drawn. Vent: each proposal says what it is sized as (`ventKind`): a stack vent or vent stack (906.1, Table 906.1 on the DFU at the stack's base, the same number `plumbing.manageStack` lists, and the developed length from the vent connection to the open air), a vent header where stack vents join to one terminal (904.5: the sum of the stacks' DFU, the length from the base of the most distant stack), or an individual, branch or relief vent (906.2); `dfu`, `developedLengthFt` and `stacks` say what it was sized on, and no size below 906.1 / 906.2 is offered (a stack is read at the larger of its drawn and required size). See the `typical-bath-group-stack` and `vent-header-stacks` examples.
 
 ```ts
 sizeSystem(ctx: ScriptContext, spec: PlumbingSizeSystemSpec): PlumbingSizeSystemResult

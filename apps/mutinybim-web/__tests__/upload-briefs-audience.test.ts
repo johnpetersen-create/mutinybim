@@ -313,12 +313,16 @@ test("plain-text briefs and editor-only audience are enforced across browser HTT
 
   const viewerHtml = await (await get(`/models/${modelId}/files`, viewer)).text();
   expect(viewerHtml).toContain("control-shared.pdf");
+  expect(viewerHtml).toContain(`/m/${modelId}?pdf=${controlId}`);
+  expect(viewerHtml).not.toContain(restrictedPdfId);
   expect(viewerHtml).not.toContain("restricted-plan.pdf");
   expect(viewerHtml).not.toContain("scope-brief.txt");
 
   const editorHtml = await (await get(`/models/${modelId}/files`, editor)).text();
   expect(editorHtml).toContain("control-shared.pdf");
   expect(editorHtml).toContain("restricted-plan.pdf");
+  expect(editorHtml).toContain(`/m/${modelId}?pdf=${restrictedPdfId}`);
+  expect(editorHtml).not.toContain(`?pdf=${briefId}`);
   expect(editorHtml).toContain("scope-brief.txt");
   expect(editorHtml).toContain("Owner and editors only");
 
@@ -469,3 +473,52 @@ test("plain-text briefs and editor-only audience are enforced across browser HTT
   await expect(viewerCli.download(controlId)).rejects.toMatchObject({ status: 404 });
   await expect(viewerCli.list(0)).rejects.toMatchObject({ status: 404 });
 }, 120_000);
+
+test("Files scopes folders by the current grant and refuses unauthorized or stale changes", async () => {
+  const shared = { id: "06438a7c-92ce-402c-9104-7bd272a87d87", name: "Architecture", audience: "all" as const, parentId: null };
+  const privateSet = { id: "03fcc17f-8dc4-4a4c-9ea8-922feb6649a9", name: "Internal review", audience: "editors" as const, parentId: null };
+  const backend = createUploadBackend(async () => true);
+  const change = jest.fn(async () => ({ id: shared.id }));
+  const list = jest.spyOn(backend.uploads, "list");
+  const folders: typeof backend.uploads.folders = {
+    list: async (_, access) => access === "view" ? [shared] : [shared, privateSet],
+    change,
+  };
+  await start(undefined, { uploads: { ...backend.uploads, folders } });
+  const owner = await signUp("owner@example.com", "Owner");
+  const viewer = await signUp("viewer@example.com", "Viewer");
+  const modelId = await makeModel(owner, "Documents");
+  await shareByInvitation(base, dataDir, { owner, recipient: viewer, modelId, email: "viewer@example.com", role: "view" });
+  const url = `/models/${modelId}/files`;
+  const html = await (await get(url, viewer)).text();
+  expect(html).toContain(shared.name);
+  expect(html).not.toContain(privateSet.name);
+  expect(html).not.toContain(privateSet.id);
+  expect(html).not.toContain("data-organize");
+  expect((await get(url + "?folder=" + privateSet.id, viewer)).status).toBe(404);
+  expect((await get(url + "?folder=not-a-folder", owner)).status).toBe(404);
+  expect((await get(url + "?folder=unfiled", viewer)).status).toBe(200);
+  expect(list).toHaveBeenLastCalledWith(modelId, "view", 0, null);
+  const scoped = await (await get(url + "?folder=" + privateSet.id + "&page=1", owner)).text();
+  expect(list).toHaveBeenLastCalledWith(modelId, "owner", 1, privateSet.id);
+  expect(scoped).toContain("page=0&amp;folder=" + privateSet.id);
+  expect(scoped).toContain('data-access="editors"');
+  expect(scoped).toContain('data-organize="rename"');
+  const input = { action: "rename", id: shared.id, expectedName: shared.name, name: "Plans" };
+  const send = async (cookie: string, origin = base, body: unknown = input, authorization?: string) =>
+    (await fetch(base + "/api/models/" + modelId + "/uploads/folders", {
+      method: "POST", body: JSON.stringify(body), headers: { cookie, origin, "content-type": "application/json", ...(authorization ? { authorization } : {}) },
+    })).status;
+  expect(await send(viewer)).toBe(403);
+  expect(await send(owner, "https://elsewhere.example")).toBe(403);
+  expect(await send(owner, base, { ...input, name: ".." })).toBe(400);
+  expect(await send(owner, base, input, "Bearer " + await mintCliFileToken(owner, modelId))).toBe(403);
+  expect(change).not.toHaveBeenCalled();
+  expect(await send(owner)).toBe(200);
+  expect(change).toHaveBeenCalledWith(userId("owner@example.com"), modelId, input);
+  folders.change = async () => null;
+  expect(await send(owner)).toBe(409);
+  folders.list = async () => null;
+  expect((await get(url, owner)).status).toBe(200);
+  expect((await get(url + "?folder=unfiled", owner)).status).toBe(404);
+});

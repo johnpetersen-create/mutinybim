@@ -143,6 +143,10 @@ export function cfsDeckSheet(model: ModelState, request: CalcSheetBuildRequest):
   const accepted = read.choice === "current" ? (read.unresolved.length ? `ACCEPTED WITH ${read.unresolved.length} OPEN: ${read.despite ?? "no reason given"}` : "accepted for these loads") : read.choice === "stale" ? "ACCEPTED FOR OTHER LOADS, GEOMETRY OR EDITIONS" : "not accepted";
   const made = (designation: string) => { const x = selectedProduct(s.products, designation); return x ? `${print(designation)}, ${print(x.maker)}${x.productId ? ` ${print(x.productId)}` : ""} (${print(productEvidence(x))})` : print(designation); };
   const braced = (b: NonNullable<typeof d>["bracing"]) => { const side = (v: number | "held" | undefined) => (v === undefined ? "none" : v === "held" ? "held" : braceSpacing(v, units)); return b ? `top flange ${side(b.topIn)}, bottom ${side(b.bottomIn)}: ${print(b.source)}` : "none counted"; };
+  const holds = (name: string, b: NonNullable<typeof d>["bracing"]) => (b?.holds ? [[`${name} hold`, `${lb(b.holds.strengthLb)} each, ${lb(b.holds.connectionLb)} through the connection; ${b.holds.membersPerAnchor} to an anchorage of ${lb(b.holds.anchorLb)}: ${print(b.holds.source)}`]] : []);
+  // Members with the same stiffener share a row.
+  const stiff = new Map<string, string[]>();
+  for (const [key, x] of Object.entries(d?.stiffeners ?? {})) { const what = `${x.designation} x ${say(x.lengthIn * 25.4)}, ${x.fasteners} fasteners to the web${x.fitted ? ", cut to bear on the flange" : ""}: ${print(x.source)}`; stiff.set(what, [...(stiff.get(what) ?? []), key]); }
   const cuts = s.trusses ? [] : cfsDeckCutList(read.members);
   const cutHeaders = ["Section", "Use", "Length", "Slope", ...(cuts.some((c) => c.skewDeg !== undefined) ? ["End skew"] : []), "Pieces"];
   const layoutRows: string[][] = s.trusses ? trussRows(read, say) : !l ? [["-", "NOT STATED"]] : [
@@ -152,6 +156,7 @@ export function cfsDeckSheet(model: ModelState, request: CalcSheetBuildRequest):
     ["Bridging", l.bridging ? `${l.bridging.widthIn} in x ${l.bridging.mils} mil strap, both flanges, ${l.bridging.rowsMm.length} rows` : "none stated"],
     ...(s.floor?.punchouts ? [["Joist punchouts", `${s.floor.punchouts.widthIn} x ${s.floor.punchouts.lengthIn} in at ${s.floor.punchouts.spacingIn} in, first at ${s.floor.punchouts.firstIn} in; none within ${s.floor.punchouts.endClearIn} in of an end or ${s.floor.punchouts.bearingClearIn} in of a bearing`]] : []),
     ["Joist and rafter bracing", braced(d?.bracing)], ["Header, girder, hip and ridge bracing", braced(d?.carrierBracing)],
+    ...holds("Joist and rafter braces", d?.bracing), ...holds("Header, girder, hip and ridge braces", d?.carrierBracing), ...[...stiff].map(([what, keys]) => [`Web stiffeners, ${keys.map(print).join(", ")}`, what]),
   ];
   const t = s.trusses;
   const loadRows = t ? [...(t.loads ? [...CFS_TRUSS_LOADS.flatMap((k) => (t.loads?.[k] === undefined ? [] : [[TRUSS_LOADS[k], `${t.loads[k]} psf on plan`]])), ["Source", print(t.loads.source)]] : [["-", "NO LOADS STATED"]]), ["What fastens each bearing", t.seat ? `${t.seat.downLb === undefined ? "down not stated" : `${lb(t.seat.downLb)} down`}, ${t.seat.upliftLb === undefined ? "up not stated" : `${lb(t.seat.upliftLb)} up`}: ${print(t.seat.source)}` : "NOT STATED"]] : !d ? [["-", "NO LOADS STATED"]] : [

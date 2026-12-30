@@ -1,4 +1,4 @@
-import { canonicalBytes, elementLevel, payloadDigest, elementsOfKind, prepareUnderlayAlignment, resolveUnderlayFrame, underlayHostLevelId, visibleUnderlayLayerSet, fineLengthText, isCalibrated, unitSystemOf, type DrawingUnderlay } from "@permitzip/bim-kernel";
+import { canonicalBytes, elementLevel, payloadDigest, elementsOfKind, prepareUnderlayAlignment, resolveUnderlayFrame, resolveUnderlayVectors, underlayHasVectorSource, underlayHostLevelId, underlayTruncationOf, underlayVectorsOf, visibleUnderlayLayerSet, fineLengthText, isCalibrated, unitSystemOf, type DrawingUnderlay } from "@permitzip/bim-kernel";
 import { clip, feet } from "../format";
 import { emitNotChecked } from "../not-checked";
 import type { RuleContext, RuleDef } from "../registry";
@@ -23,29 +23,29 @@ import type { RuleContext, RuleDef } from "../registry";
 
 const KINDS = ["wall", "column"] as const;
 
-/** Underlays the check can read: calibrated, visible, with linework. */
+/** Underlays the check can read: calibrated, visible, with vector linework (inline or by digest). */
 function checkable(elements: RuleContext["model"]["elements"]): DrawingUnderlay[] {
-  return elementsOfKind(elements, "drawing_underlay").filter((u) => isCalibrated(u) && u.vectors !== undefined && u.hidden !== true);
+  return elementsOfKind(elements, "drawing_underlay").filter((u) => isCalibrated(u) && underlayHasVectorSource(u) && u.hidden !== true);
 }
 
 /** Whether there is anything to compare against: its host plane is there, and a layer that is on holds linework (or a damaged line). Reads every line, so it is asked only after a comparison failed. */
 function drawsLines(elements: RuleContext["model"]["elements"], underlay: DrawingUnderlay): boolean {
-  const { vectors } = underlay;
+  const vectors = underlayVectorsOf(elements, underlay);
   if (!vectors || !resolveUnderlayFrame(elements, underlay)) return false;
   if (vectors.layers.length === 0) return true;
-  const visible = visibleUnderlayLayerSet(underlay);
+  const visible = visibleUnderlayLayerSet(underlay, elements);
   return vectors.segments.some((s) => !s || visible.has(s[4])) || (vectors.segments3d ?? []).some((s) => !s || visible.has(s[6]));
 }
 
 const fingerprints = new WeakMap<object, string>();
 
 /** The drawing revision a finding is about: the original file digest or content digest when the host recorded one, else a hash of its linework. */
-function revisionOf(u: DrawingUnderlay): string {
+function revisionOf(elements: RuleContext["model"]["elements"], u: DrawingUnderlay): string {
   const page = u.source.page ? `#p${u.source.page}` : "";
-  // The original file's bytes name the revision best; else the host's content digest.
-  const digest = u.source.sourceFileDigest ?? u.source.sourceDigest;
+  // The original file's bytes name the revision best; else the host's content digest or vector record digest.
+  const digest = u.source.sourceFileDigest ?? u.source.sourceDigest ?? u.vectorsDigest;
   if (digest) return `${u.source.ref}${page}@${digest}`;
-  const vectors = u.vectors;
+  const vectors = underlayVectorsOf(elements, u);
   if (!vectors) return `${u.source.ref}${page}`;
   let hash = fingerprints.get(vectors);
   if (hash === undefined) {
@@ -73,6 +73,12 @@ function frameInputs(ctx: RuleContext, underlay: DrawingUnderlay): readonly stri
 function drawingChecks(ctx: RuleContext) {
   const out = [];
   for (const underlay of checkable(ctx.model.elements)) {
+    const resolvedVectors = resolveUnderlayVectors(ctx.model.elements, underlay);
+    if (resolvedVectors.status === "missing") {
+      emitNotChecked(ctx, "off-linked-drawing", underlay.id, `Walls and columns not checked against ${clip(underlay.source.name, 60)}`, resolvedVectors.reason);
+      continue;
+    }
+    if (resolvedVectors.status !== "ready") continue;
     let query: ReturnType<typeof prepareUnderlayAlignment>;
     try {
       query = prepareUnderlayAlignment(ctx.model, underlay.id);
@@ -84,6 +90,8 @@ function drawingChecks(ctx: RuleContext) {
       continue;
     }
     const { frame, measure } = query;
+    const vectors = resolvedVectors.vectors;
+    const truncation = underlayTruncationOf(vectors);
     // Reviewing the source bytes does not cover a different alignment of those bytes.
     // Delay hashing a large file until there is a finding to identify.
     let subject: string | undefined;
@@ -92,12 +100,28 @@ function drawingChecks(ctx: RuleContext) {
       const basis = payloadDigest(canonicalBytes({
         origin: frame.origin, u: frame.uAxis, v: frame.vAxis, calibration: underlay.calibration,
         hidden: [...(underlay.hiddenLayers ?? [])].sort(),
-        layers: underlay.vectors?.layers.map(layer => [layer.name, layer.visible !== false]),
+        layers: vectors.layers.map(layer => [layer.name, layer.visible !== false]),
       }));
-      subject = `drawing:${revisionOf(underlay)}@frame:${basis}`;
+      subject = `drawing:${revisionOf(ctx.model.elements, underlay)}@frame:${basis}`;
       return subject;
     };
-    out.push({ underlay, measure, subjectOf, levelId: underlayHostLevelId(underlay), dependencyIds: frameInputs(ctx, underlay) });
+    const dependencyIds = frameInputs(ctx, underlay);
+    if (truncation.truncated && truncation.note) {
+      ctx.emit({
+        rule: "off-linked-drawing",
+        severity: "warning",
+        elementIds: [underlay.id],
+        dependencyIds,
+        subject: `${subjectOf()}:partial`,
+        at: { level: frame.hostLabel, x_ft: feet(frame.origin.x), y_ft: feet(frame.origin.y), z_ft: feet(frame.origin.z) },
+        message: clip(`${underlay.source.name} was checked as a partial drawing. ${truncation.note}`),
+        fix: {
+          tool: "bim_run_script",
+          hint: "Lines or text omitted at import were not checked. Split or filter the source drawing before linking, or verify omitted layers manually.",
+        },
+      });
+    }
+    out.push({ underlay, measure, subjectOf, levelId: underlayHostLevelId(underlay), dependencyIds, partial: truncation.truncated });
   }
   return out;
 }
@@ -112,12 +136,12 @@ export const linkedDrawingRules: readonly RuleDef[] = [
     scope: "element",
     kinds: [...KINDS],
     // A section cut, reference plane or level can move a linked drawing without editing its record.
-    reads: ["drawing_underlay", "level", "view", "reference_plane"],
+    reads: ["drawing_underlay", "underlay_vectors", "level", "view", "reference_plane"],
     available: (a) => (checkable(a.model.elements).length > 0 ? null : "No scaled CAD or vector PDF drawing is linked"),
     run: (ctx, el) => {
       const checks = ctx.once("off-linked-drawing", () => drawingChecks(ctx));
       const level = elementLevel(ctx.model.elements, el);
-      for (const { underlay, measure, subjectOf, levelId, dependencyIds } of checks) {
+      for (const { underlay, measure, subjectOf, levelId, dependencyIds, partial } of checks) {
         if (levelId !== undefined && level?.id !== levelId) continue;
         const item = measure(el);
         if (item?.status !== "shifted" || item.offsetMm === null) continue;
@@ -125,6 +149,7 @@ export const linkedDrawingRules: readonly RuleDef[] = [
         const name = ctx.name(el.id);
         const box = ctx.body(el.id)?.box;
         const layer = item.nearestLayer ? ` (${item.nearestLayer})` : "";
+        const partialSuffix = partial ? " [partial drawing]" : "";
         ctx.emit({
           rule: "off-linked-drawing",
           severity: "warning",
@@ -134,7 +159,7 @@ export const linkedDrawingRules: readonly RuleDef[] = [
           at: box
             ? { level: level?.name ?? ctx.levelNameOf(el), x_ft: feet((box.min.x + box.max.x) / 2), y_ft: feet((box.min.y + box.max.y) / 2), z_ft: feet((box.min.z + box.max.z) / 2) }
             : { level: level?.name ?? ctx.levelNameOf(el), x_ft: 0, y_ft: 0, z_ft: 0 },
-          message: clip(`${name} is ${fineLengthText(item.offsetMm, units)} off ${underlay.source.name}${layer}`),
+          message: clip(`${name} is ${fineLengthText(item.offsetMm, units)} off ${underlay.source.name}${layer}${partialSuffix}`),
           fix: {
             tool: "bim_move_elements",
             hint: "Check the layer, matching faces and drawing alignment before moving anything. The nearest line may be a grid.",

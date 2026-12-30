@@ -9,12 +9,14 @@
  */
 import {
   DEFAULT_SETTINGS,
+  DEFAULT_SITE, TITLE_BLOCK_BINDINGS_FEATURE, siteFieldValue, projectFieldsEdit, titleBlockProjectFields,
   asElementId,
   asRevision,
   buildSheetSceneFor,
   buildTitleBlockPreviewScene,
   commandSchema,
   drawTitleBlock,
+  drawingSetupOf,
   TITLE_BLOCK_BORDERS_FEATURE,
   executeCommand,
   withUpgradePolicy,
@@ -525,4 +527,66 @@ describe("wave7-title-block-graphic-1063", () => {
     // Ensure dummy element id helper is consistent.
     expect(asElementId("preview-sheet")).toBe("preview-sheet");
   });
+});
+
+it("changes the graphic when a discipline changes, retaining shared fields and refusing older peers", () => {
+  const definition = titleBlockDefinitionSchema.parse({
+    schema: 1, paperName: "A4", paperMm: { x: 297, y: 210 }, stripWidthMm: 60,
+    marginsMm: { top: 10, right: 10, bottom: 10, left: 10 },
+    colors: { ink: "#111111", label: "#444444", accent: "#0055AA" },
+    fonts: { display: font(500), displayBold: font(700), body: font(400) },
+    lines: { borderMm: 0, dividerMm: 0, ruleMm: 0 },
+    projectFields: [{ key: "access_type", label: "Access", choices: ["Private", "Public"] }],
+    slots: [{ kind: "graphic", texts: [{ text: "Default", x: 3, y: 10, capMm: 3 }],
+      variants: [
+        { discipline: "architecture", numberPrefix: "A", texts: [{ text: "Plan", x: 3, y: 10, capMm: 3 }] },
+        { discipline: "structure", numberPrefix: "S", texts: [{ text: "Frame", x: 3, y: 10, capMm: 3 }] },
+      ],
+    }, { kind: "graphic", heightMm: 20, texts: [{ field: "access_type", text: "Unset", x: 3, y: 10, capMm: 3 }] }],
+  });
+  const create = () => run(emptyModel(), { type: "create_sheet", sheetId: "s1", number: "A101", name: "Drawing",
+    titleBlockRow: { id: "sample:panel", revision: 2, name: "Panel", definition } });
+  expect(() => withUpgradePolicy(f => f !== TITLE_BLOCK_BINDINGS_FEATURE, create)).toThrow(/title block bindings/);
+  const printed = (model: ModelState) => drawTitleBlock(model, sheetOf(model), definition, { projectName: "" })
+    .primitives.flatMap(p => p.kind === "text" ? [p.text] : []);
+  withUpgradePolicy(() => true, () => {
+    const base = create();
+    expect(printed(base)).toEqual(["Plan", "Unset"]);
+    const fields = titleBlockProjectFields(base, [sheetOf(base)]);
+    expect(() => run(base, projectFieldsEdit(fields, { access_type: "Maybe" }))).toThrow(/Private, Public/);
+    const filled = run(base, projectFieldsEdit(fields, { access_type: "private" }));
+    const replace = (props: Record<string, unknown>) => run(filled, { type: "set_sheet_properties", sheetId: "s1", ...props });
+    withUpgradePolicy(f => f !== TITLE_BLOCK_BINDINGS_FEATURE, () => {
+      const saved = sheetOf(filled).props?.titleBlockRow!;
+      const stripped = { ...definition, projectFields: undefined, slots: definition.slots.map(s =>
+        s.kind === "graphic" ? { ...s, variants: undefined } : s) };
+      expect(() => replace({ titleBlockRow: { ...saved, definition: stripped } })).toThrow(/title block bindings/);
+      expect(() => replace({ titleBlockRow: null })).toThrow(/title block bindings/);
+      expect(sheetOf(replace({ number: "A102" })).props?.titleBlockRow).toEqual(saved);
+    });
+    expect(printed(replace({ discipline: "structure" }))).toEqual(["Frame", "Private"]);
+    expect(printed(replace({ discipline: "general" }))).toEqual(["Default", "Private"]);
+    expect(printed(replace({ number: "AA-1" }))).toEqual(["Default", "Private"]);
+    const overridden = replace({ fields: { access_type: "Public" } });
+    expect(printed(overridden)).toEqual(["Plan", "Public"]);
+    // Reusing drawing setup keeps bindings, without the previous project's values or sheet overrides.
+    const next = drawingSetupOf(overridden, "another-model");
+    expect(sheetOf(next).props?.titleBlockRow?.definition).toEqual(definition);
+    expect(printed(next)).toEqual(["Plan", "Unset"]);
+    expect(printed(filled)).toEqual(["Plan", "Private"]);
+    expect(printed(base)).toEqual(["Plan", "Unset"]);
+  });
+});
+
+it("uses only authored site facts and unambiguous sizing days", () => {
+  const summer = { id: "day", label: "Day", season: "summer", dryBulbC: 35, wetBulbC: 25 };
+  const site = { ...DEFAULT_SITE, location: { latitudeDeg: -32.123, longitudeDeg: 15, elevationMm: 304800 },
+    climate: { climateZone: "3A" }, designConditions: [summer, { ...summer, id: "cold", season: "winter", dryBulbC: -10 }] };
+  expect(siteFieldValue(site, "latitude")).toBe("32.12° S");
+  expect(siteFieldValue(site, "elevation_ft")).toBe("1000 FT");
+  expect(siteFieldValue(site, "climate_zone")).toBe("3A");
+  expect(siteFieldValue(site, "summer_db_wb_f")).toBe("95°F / 77°F");
+  expect(siteFieldValue(site, "winter_db_f")).toBe("14°F");
+  expect(siteFieldValue(DEFAULT_SITE, "elevation_ft")).toBeUndefined();
+  expect(siteFieldValue({ ...site, designConditions: [summer, { ...summer, id: "other" }] }, "summer_db_wb_f")).toBeUndefined();
 });

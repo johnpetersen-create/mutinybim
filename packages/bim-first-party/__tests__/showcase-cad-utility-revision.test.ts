@@ -4,7 +4,7 @@
  * Showcase sheet C-303 (#2385): two hidden synthetic DXF survey revisions of the C-303 sewer, the second drawn from the
  * downstream end and 40 mm lower there. The note quotes civil.cad_utility_revision between them, read from the model.
  */
-import { buildSheetSceneFor, sheetProof, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, sheetProof, underlayVectorsOf, type ModelState } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 import {
   CAD_REGRADE_NOTE, CAD_REVISION_AFTER, CAD_REVISION_BEFORE, CAD_REVISION_DROP_MM, CAD_REVISION_NOTE, cadRegradeRead, cadRevisionRead,
@@ -23,7 +23,7 @@ describe("Showcase C-303: a revised survey of the sewer", () => {
       if (u?.kind !== "drawing_underlay") throw new Error(`${id} missing`);
       expect(u.hidden).toBe(true);
       expect(u.calibration?.mmPerUnit).toBe(1000);
-      expect(u.vectors?.segments3d?.length).toBeGreaterThan(0);
+      expect(underlayVectorsOf(model.elements, u)?.segments3d?.length).toBeGreaterThan(0);
     }
   });
 

@@ -11,6 +11,7 @@ import { IFC_IMPORT_KIND, importIdPrefix } from "./import/import-record";
 import { IFC_SET_KIND, sharedKeptSetIds } from "./import/kept-sets";
 import { fileRecordsStillNamed } from "./part-model/brought-files";
 import { MESH_FILE_KIND, meshFileIdsOf, type StoredFileInfo } from "./part-model/mesh-file";
+import { UNDERLAY_VECTORS_KIND, UNDERLAYS_VECTOR_RECORDS_FEATURE, underlayVectorRecordRefusal, underlayVectorsStillNamed } from "./spaces/underlay-vectors";
 import { unitSystemOf } from "./display-units";
 import { round, roundVec } from "./geometry";
 import { TrackedReader, openingPosition, requireKind } from "./model";
@@ -21,6 +22,7 @@ import { carryJoinedEndsOfMove } from "./joins/carry";
 import { hasOpeningCut, openingHolesOverlap, openingHoleSpan, openingsCombine } from "./hosting/rows";
 import { translatedFlatLine, translatedPlacement } from "./placement/line-face";
 import { partsStandingOnSlabs, refuseStrandedBodies, translatedSlab } from "./placement/slab-move";
+import type { SurfaceCoverageConfirmation } from "./placement/surface-coverage-types";
 import { draftElements, elementValues, elementsOfKind } from "./store";
 import type { PlannedPlacement } from "./placement/types";
 import { plannedForSpaces, plannedRoomGone, withPlannedSpace } from "./placement/planned-index";
@@ -288,6 +290,8 @@ export const partCommandSchemas = [
     type: z.literal("undo"),
     /** The revision to undo: one of your own changes. Undoing an undo is redo. */
     revision: z.number().int().min(1),
+    /** `revision` is the first save of a linked model's import: undo every save of that import together, as one revision. */
+    wholeImport: z.literal(true).optional(),
   }),
   z.object({
     type: z.literal("discard_branch_changes"),
@@ -328,6 +332,10 @@ export interface CommandContext {
   readonly privateNotePublication?: { readonly revision: number; readonly privateNote: string; readonly publicNote: string };
   /** Explicit determination ids acknowledged/overridden for this command when `model.settings.strictProvenance` is enabled. */
   readonly overrideDeterminationIds?: readonly string[];
+  /** Explicit floor-finish coverage confirmations bound by digest to the target and proposed final geometry. */
+  readonly coverageConfirmations?: readonly SurfaceCoverageConfirmation[];
+  /** Internal script-staging flag: skip post-edit coverage guard on intermediate steps; final batch always validates. */
+  readonly skipCoverageGuard?: boolean;
 }
 
 /** What one merged part writes on Main (the model server's `MainLander`). */
@@ -1175,6 +1183,8 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
   refuseLostMarkerLevel(model, plan.removed);
   refuseNamedKeptSets(model, plan.removed);
   refuseNamedMeshFiles(model, plan.removed);
+  const underlayRefusal = underlayVectorRecordRefusal(model.elements, plan.removed);
+  if (underlayRefusal) refuse("has_dependents", underlayRefusal.message, [...underlayRefusal.elementIds]);
   refuseNamedImports(model, plan.removed);
   let runPlan = planRunDelete(reader, plan.removed);
   const servicePlan = planServiceDelete(reader, plan.removed);
@@ -1723,6 +1733,19 @@ function touchedBy(cs: Changeset): ElementId[] {
   return [...cs.elements.map((el) => el.id), ...(cs.removedIds ?? [])];
 }
 
+/** What an import saves on its branch: its records in chunks and its own record, then the floor plans made with it. */
+const IMPORT_COMMANDS: ReadonlySet<string> = new Set(["import_elements", "batch_documents"]);
+
+/** Every save of the import whose first save is `first`, oldest first: one landing sends them all in one session of its own. Empty when `first` isn't an import's save. */
+function importSaves(history: readonly Changeset[], first: number): Changeset[] {
+  const start = history.find((cs) => cs.revision === first);
+  // History can begin at the requested revision. A later chunk must never look like the start of this import.
+  if (start?.command.type !== "import_elements" || !start.command.startsImport || start.clientSessionId === undefined) return [];
+  return history
+    .filter((cs) => cs.revision >= first && cs.clientSessionId === start.clientSessionId && cs.actor.id === start.actor.id && IMPORT_COMMANDS.has(cs.command.type))
+    .sort((a, b) => a.revision - b.revision);
+}
+
 /**
  * The changesets after `revision` whose effect still stands. A later change
  * that a standing undo has since undone, and that undo itself, cancel out
@@ -1737,6 +1760,7 @@ function standingSince(history: readonly Changeset[], revision: number): { stand
     if (cancelled.has(cs.revision)) continue;
     if (cs.command.type === "undo" && cs.command.revision > revision) {
       cancelled.add(cs.command.revision);
+      if (cs.command.wholeImport) for (const save of importSaves(history, cs.command.revision)) cancelled.add(save.revision);
       continue;
     }
     standing.push(cs);
@@ -1749,7 +1773,7 @@ export function undoneRevisions(history: readonly Changeset[]): ReadonlySet<numb
   return standingSince(history, 0).cancelled;
 }
 
-function changedSettingsKeys(change: Changeset): string[] {
+function changedSettingsKeys(change: Pick<Changeset, "settings" | "beforeSettings">): string[] {
   if (!change.settings || !change.beforeSettings) return [];
   const before = new Map(Object.entries(change.beforeSettings));
   const after = new Map(Object.entries(change.settings));
@@ -1768,24 +1792,56 @@ function storedBasisOf(el: BimElement | undefined): string {
   return canonicalJson([basis ?? null, el ? storedField(el, "valueBasis") ?? null : null]);
 }
 
+type UndoneChange = Pick<Changeset, "revision" | "actor" | "before" | "authored" | "addedConnections" | "removedConnections" | "settings" | "beforeSettings">;
+
+/** An import's saves as the one change they make together, with what others saved since the first of them. A save already undone on its own stays undone. */
+function wholeImportChange(history: readonly Changeset[], first: Changeset): { readonly target: UndoneChange; readonly later: readonly Changeset[] } {
+  const saves = importSaves(history, first.revision);
+  if (saves.length === 0) refuse("undo_refused", `Revision ${first.revision} didn't start a linked model's import, so it can't be undone as one`);
+  // From just before the first save, so an undo of any of them counts.
+  const { standing, cancelled } = standingSince(history, first.revision - 1);
+  const mine = saves.filter((cs) => !cancelled.has(cs.revision));
+  if (mine.length === 0) refuse("undo_refused", "This import is already undone");
+  const old = mine.find((cs) => !cs.before);
+  if (old) refuse("undo_refused", `Revision ${old.revision} was saved before undo was available, so this import can't be undone`);
+  const before: Record<string, BimElement | null> = {};
+  const added = new Map<string, Connection>();
+  const removed = new Map<string, Connection>();
+  for (const cs of mine) {
+    // What stood before the import is what the earliest save found.
+    for (const [id, prior] of Object.entries(cs.before ?? {})) if (!Object.hasOwn(before, id)) before[id] = prior;
+    for (const c of cs.removedConnections ?? []) if (!added.delete(c.id)) removed.set(c.id, c);
+    for (const c of cs.addedConnections ?? []) added.set(c.id, c);
+  }
+  const own = new Set(mine.map((cs) => cs.revision));
+  return {
+    target: { revision: first.revision, actor: first.actor, before, authored: mine.flatMap((cs) => cs.authored), addedConnections: [...added.values()], removedConnections: [...removed.values()] },
+    later: standing.filter((cs) => !own.has(cs.revision)),
+  };
+}
+
 /**
- * Collaborative undo: apply the inverse of one of your own changes against the
- * current revision. Refused, and nothing changes, when anyone has changed any
- * of the same elements or settings since.
+ * Collaborative undo: apply the inverse of one of your own changes (or of a
+ * whole import, `wholeImport`) against the current revision. Refused, and
+ * nothing changes, when anyone has changed any of the same elements or
+ * settings since.
  */
 function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>, context: CommandContext): ExecuteResult {
   const reader = new TrackedReader(model);
   const history = context.history ?? [];
-  const target = history.find((cs) => cs.revision === command.revision);
-  if (!target) refuse("undo_refused", `Revision ${command.revision} is not in the recent history, so it can't be undone here`);
-  if (context.actorId !== undefined && target.actor.id !== context.actorId) {
-    refuse("undo_refused", `You can only undo your own changes; ${target.actor.name} made revision ${target.revision}`);
+  const named = history.find((cs) => cs.revision === command.revision);
+  if (!named) refuse("undo_refused", `Revision ${command.revision} is not in the recent history, so it can't be undone here`);
+  if (context.actorId !== undefined && named.actor.id !== context.actorId) {
+    refuse("undo_refused", `You can only undo your own changes; ${named.actor.name} made revision ${named.revision}`);
   }
+  const { target, later }: { readonly target: UndoneChange; readonly later: readonly Changeset[] } = command.wholeImport
+    ? wholeImportChange(history, named)
+    : { target: named, later: standingSince(history, named.revision).standing };
   const before = target.before;
   if (!before) refuse("undo_refused", `Revision ${target.revision} was saved before undo was available, so it can't be undone`);
   const affected = new Set(Object.keys(before));
   const settingsKeys = new Set(changedSettingsKeys(target));
-  for (const cs of standingSince(history, target.revision).standing) {
+  for (const cs of later) {
     if (settingsKeys.size > 0 && changedSettingsKeys(cs).some((key) => settingsKeys.has(key))) {
       refuse("undo_refused", `Model settings changed again in revision ${cs.revision}; undo that change first`);
     }
@@ -1813,6 +1869,12 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
     if (!peersReadStoredFeature(VALUES_BASIS_FEATURE) && storedBasisOf(prior) !== storedBasisOf(current)) {
       refuse("undo_refused", "Update the model server and all open pages before undoing a change to where a value came from.", [id]);
     }
+    if (
+      !peersReadStoredFeature(UNDERLAYS_VECTOR_RECORDS_FEATURE) &&
+      (String(prior.kind) === UNDERLAY_VECTORS_KIND || (prior.kind === "drawing_underlay" && prior.vectorsDigest !== undefined))
+    ) {
+      refuse("undo_refused", "Update the model server and all open pages before undoing a linked drawing that uses separate vector records.", [id]);
+    }
     const refusal = documentRestoreRefusal(prior, current);
     if (refusal) refuse("undo_refused", refusal, [id]);
     working[id] = prior;
@@ -1826,7 +1888,10 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
     const markerLevel = asElementId(view.props.markerLevelId);
     if (working[markerLevel]?.kind !== "level") refuse("undo_refused", "The marker level no longer exists. Restore the level first.", [id, markerLevel]);
   }
-  const stay = new Set(fileRecordsStillNamed(model.elements, working, removed));
+  const stay = new Set([
+    ...fileRecordsStillNamed(model.elements, working, removed),
+    ...underlayVectorsStillNamed(model.elements, working, removed),
+  ]);
   for (const id of stay) working[id] = reader.get(id);
   removed = removed.filter((id) => !stay.has(id));
   const placement = placementRefusal(model, { elements: working }, restored);

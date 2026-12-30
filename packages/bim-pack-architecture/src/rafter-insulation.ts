@@ -1,14 +1,15 @@
 import {
   MATERIAL_ID_KEY, activeClassRegistry, asElementId, classSolidsFace, clipPolygonToPieces, decomposePolygonConvex,
   distance, dot, elementsOfKind, hostVoidsOf, isParallel, levelOf, materialOf, measureElement, perp, rectangularBeamPrism,
-  scale, signedPolygonArea, statedBeamDimensions, sub, tiltedZ, unit, type BimElement, type ElementKindItem, type ParamValue, type StoredAddOnElement, type Vec2,
+  scale, signedPolygonArea, statedBeamDimensions, sub, tiltedZ, unit, type Beam, type BimElement, type ElementKindItem, type Level, type ParamValue, type StoredAddOnElement, type Vec2,
 } from "@permitzip/bim-kernel";
 import { aabbOfPoints, aabbOverlap, elementShape, loftConvex, penetration } from "@permitzip/bim-lint";
-import { asRoof, roofBlocks, roofFacets } from "./kinds";
+import { asRoof, roofBlocks, roofFacets, type RoofFacet, type RoofRecord } from "./kinds";
 
 export const RAFTER_INSULATION_KIND = "architecture.rafter_insulation";
 export const INSULATION_THICKNESS = "architecture.insulation_thickness_mm";
-const EPS = 0.005; // Plan coordinates are rounded to 0.001 mm by create_element.
+export const RAFTER_EPS = 0.005; // Plan coordinates are rounded to 0.001 mm by create_element.
+const EPS = RAFTER_EPS;
 type Elements = Readonly<Record<string, BimElement>>;
 interface RafterInsulationFields {
   readonly levelId: string;
@@ -16,6 +17,29 @@ interface RafterInsulationFields {
   readonly baseOffsetMm: number;
   readonly rise: Vec2;
   readonly values: Readonly<Record<string, ParamValue>>;
+}
+
+export interface ResolvedRafter {
+  readonly beam: Beam;
+  readonly axis: Vec2;
+  readonly halfWidth: number;
+  readonly block: NonNullable<ReturnType<typeof rectangularBeamPrism>>;
+}
+
+export interface ResolvedRoofFace {
+  readonly host: BimElement;
+  readonly roof: RoofRecord;
+  readonly level: Level;
+  readonly facets: readonly RoofFacet[];
+  readonly facetIndex: number | null;
+  readonly acrossZones: boolean;
+  readonly face: RoofFacet;
+}
+
+export interface RoofOpeningOverlap {
+  readonly crossesHole: boolean;
+  readonly voidIds: readonly string[];
+  readonly unmeasuredVoidIds: readonly string[];
 }
 
 declare module "@permitzip/bim-kernel/types" {
@@ -27,17 +51,17 @@ declare module "@permitzip/bim-kernel/types" {
 function read(el: BimElement): RafterInsulationFields | null {
   if (el.kind !== RAFTER_INSULATION_KIND) return null;
   const { levelId, outline, baseOffsetMm, rise, values } = el;
-  return Array.isArray(outline) && outline.length === 4 && rise && values && Number.isFinite(baseOffsetMm) ? { levelId, outline, baseOffsetMm, rise, values } : null;
+  return Array.isArray(outline as unknown) && outline.length === 4 && rise && values && Number.isFinite(baseOffsetMm) ? { levelId, outline, baseOffsetMm, rise, values } : null;
 }
 
-function rafter(elements: Elements, id: unknown) {
+export function resolveRafter(elements: Elements, id: unknown): ResolvedRafter | null {
   const beam = typeof id === "string" && elements[id];
   if (!beam || beam.kind !== "beam" || beam.placement?.kind !== "line") return null;
   const p = beam.placement, level = elements[p.levelId];
   if (level?.kind !== "level" || p.rollDeg || p.lateral !== "center") return null;
   if (beam.typeId !== undefined) {
     const type = elements[beam.typeId];
-    if (type?.kind !== "element_type" || (type.forKinds && (!Array.isArray(type.forKinds) || !type.forKinds.includes("beam")))) return null;
+    if (type?.kind !== "element_type" || (type.forKinds && (!Array.isArray(type.forKinds as unknown) || !type.forKinds.includes("beam")))) return null;
   }
   const ctx = { elements, floorMm: level.elevationMm };
   // Read the provider directly so an explicitly withheld body ([]) cannot
@@ -73,10 +97,52 @@ function rafter(elements: Elements, id: unknown) {
   return halfWidth > EPS && z1 > z0 ? { beam, axis, halfWidth, block: { ...plain, z0, z1 } } : null;
 }
 
-function covered(outline: readonly Vec2[], face: readonly Vec2[]) {
+export function resolveRoofFace(elements: Elements, roofId: unknown, facetIndex: unknown, expectedLevelId?: string): ResolvedRoofFace | string {
+  const host = typeof roofId === "string" ? elements[roofId] : undefined;
+  const roof = host ? asRoof(host) : null;
+  const level = roof ? elements[roof.levelId] : undefined;
+  if (!host || !roof || level?.kind !== "level" || (expectedLevelId !== undefined && roof.levelId !== expectedLevelId)) {
+    return "Choose a roof and its level.";
+  }
+  const facets = roofFacets(roof);
+  const index = facetIndex ?? (facets.length === 1 ? 0 : undefined);
+  // A level bay can cross drainage zones below their common minimum elevation.
+  // Each zone rises from the roof datum. This lower bound proves clearance only.
+  // The checks below still require level rafter undersides and the entire body below that bound.
+  const acrossZones = index === undefined && Boolean(roof.zones) && facets.length > 1;
+  const face = acrossZones
+    ? { outline: roof.outline, low: { x: 0, y: 0 }, rise: { x: 0, y: 0 } }
+    : typeof index === "number" && Number.isInteger(index) ? facets[index] : undefined;
+  if (!face) return "Specify one valid roof facetIndex, starting at zero.";
+  return { host, roof, level, facets, facetIndex: acrossZones ? null : (index as number), acrossZones, face };
+}
+
+export function roofUndersideAt(levelElevationMm: number, roof: RoofRecord, face: RoofFacet, acrossZones: boolean, pt: Vec2): number {
+  return tiltedZ(levelElevationMm + roof.baseOffsetMm + (acrossZones ? 0 : face.aboveMm ?? 0), { at: face.low, rise: face.rise }, pt);
+}
+
+export function coveredByPolygon(outline: readonly Vec2[], face: readonly Vec2[]): boolean {
   const pieces = clipPolygonToPieces(outline, decomposePolygonConvex(face));
   const area = pieces.reduce((sum, piece) => sum + Math.abs(signedPolygonArea(piece)), 0);
   return Math.abs(area - Math.abs(signedPolygonArea(outline))) < 0.01;
+}
+
+export function roofOpeningOverlap(elements: Elements, roof: RoofRecord, outline: readonly Vec2[]): RoofOpeningOverlap {
+  const outlineArea = Math.abs(signedPolygonArea(outline));
+  const holes = roof.holes;
+  const crossesHole = Boolean(holes?.length) &&
+    outlineArea - roofBlocks(outline, holes ?? []).reduce((sum, b) => sum + Math.abs(signedPolygonArea(b)), 0) > 0.01;
+  const voidIds: string[] = [];
+  const unmeasuredVoidIds: string[] = [];
+  for (const v of hostVoidsOf(elements, roof.id)) {
+    if (!Array.isArray(v.profile as unknown) || v.profile.length < 3 || Math.abs(signedPolygonArea(v.profile)) <= 0.01) {
+      unmeasuredVoidIds.push(v.elementId);
+      continue;
+    }
+    const remaining = roofBlocks(outline, [v.profile]).reduce((sum, b) => sum + Math.abs(signedPolygonArea(b)), 0);
+    if (outlineArea - remaining > 0.01) voidIds.push(v.elementId);
+  }
+  return { crossesHole, voidIds, unmeasuredVoidIds };
 }
 
 // The two end cuts are plumb, like the beams. Parallel planes separated by d
@@ -91,25 +157,14 @@ function blockOf(f: Omit<RafterInsulationFields, "values">, floorMm: number, thi
 }
 
 function fit(elements: Elements, levelId: string, outline: readonly Vec2[], values: Readonly<Record<string, unknown>>): Omit<RafterInsulationFields, "values"> | string {
-  const level = elements[levelId], roofId = values["architecture.roof_id"];
-  const host = typeof roofId === "string" && elements[roofId];
-  const roof = host && asRoof(host);
-  if (!roof || level?.kind !== "level" || roof.levelId !== levelId) return "Choose a roof and its level.";
-  const facets = roofFacets(roof);
-  const index = values["architecture.facet_index"] ?? (facets.length === 1 ? 0 : undefined);
-  // A level bay can cross drainage zones below their common minimum elevation.
-  // Each zone rises from the roof datum. This lower bound proves clearance only.
-  // The checks below still require level rafter undersides and the entire body below that bound.
-  const acrossZones = index === undefined && roof.zones && facets.length > 1;
-  const face = acrossZones
-    ? { outline: roof.outline, low: { x: 0, y: 0 }, rise: { x: 0, y: 0 } }
-    : typeof index === "number" && Number.isInteger(index) && facets[index];
-  if (!face) return "Specify one valid roof facetIndex, starting at zero.";
+  const resolved = resolveRoofFace(elements, values["architecture.roof_id"], values["architecture.facet_index"], levelId);
+  if (typeof resolved === "string") return resolved;
+  const { roof, level, acrossZones, face } = resolved;
   const material = values[MATERIAL_ID_KEY], thickness = values[INSULATION_THICKNESS];
   if (typeof material !== "string" || !materialOf(material)) return "Choose a registered material for the insulation.";
   if (typeof thickness !== "number" || !Number.isFinite(thickness) || thickness <= 0) return "Insulation thickness must be positive.";
 
-  const a = rafter(elements, values["architecture.rafter_a"]), b = rafter(elements, values["architecture.rafter_b"]);
+  const a = resolveRafter(elements, values["architecture.rafter_a"]), b = resolveRafter(elements, values["architecture.rafter_b"]);
   if (!a || !b || a.beam.id === b.beam.id || !isParallel(a.axis, b.axis)) return "Choose two distinct parallel rafters with known dimensions and straight, centred beam sections.";
   const delta = sub(b.beam.start, a.beam.start);
   const across = scale(perp(a.axis), Math.sign(dot(delta, perp(a.axis))));
@@ -131,9 +186,9 @@ function fit(elements: Elements, levelId: string, outline: readonly Vec2[], valu
     }
   }
   if (dot(sub(q, p), sub(r, s)) <= 0) return "The start and end edges cross. Match their endpoint order.";
-  const crossesOpening = roof.holes?.length &&
-    Math.abs(signedPolygonArea(outline)) - roofBlocks(outline, roof.holes).reduce((sum, b) => sum + Math.abs(signedPolygonArea(b)), 0) > 0.01;
-  if (!covered(outline, face.outline) || !covered(outline, roof.outline) || crossesOpening || hostVoidsOf(elements, roof.id).length)
+  const openings = roofOpeningOverlap(elements, roof, outline);
+  if (!coveredByPolygon(outline, face.outline) || !coveredByPolygon(outline, roof.outline) ||
+      openings.crossesHole || openings.voidIds.length > 0 || openings.unmeasuredVoidIds.length > 0)
     return "Keep both edges inside one roof facet without openings.";
 
   const baseOffsetMm = tiltedZ(a.block.z0, a.block.tilt0, p) - level.elevationMm;
@@ -146,7 +201,7 @@ function fit(elements: Elements, levelId: string, outline: readonly Vec2[], valu
       return acrossZones ? "For sloping rafters choose one slope zone by its facetIndex." : "Both rafter undersides must share one plane parallel to the roof facet.";
     if (block.z1 - block.z0 > beam.z1 - beam.z0 + EPS) return "Reduce the insulation thickness to fit the rafter depth.";
   }
-  if (top.some(pt => pt.z > tiltedZ(level.elevationMm + roof.baseOffsetMm + (acrossZones ? 0 : ("aboveMm" in face && face.aboveMm) || 0), { at: face.low, rise: face.rise }, pt) + EPS))
+  if (top.some(pt => pt.z > roofUndersideAt(level.elevationMm, roof, face, acrossZones, pt) + EPS))
     return acrossZones ? "Keep a level bay below the lowest roof elevation or choose one slope zone by its facetIndex." : "The insulation reaches into the roof. Check the thickness and rafter elevations.";
 
   // Check other framing at commit time too, including a beam added since preview.

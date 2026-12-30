@@ -20,10 +20,12 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`branches.setApprovals`](#branchessetapprovals): A model manager sets this rule on Main with human approval. `each_step` (default) asks for every step.
 - [`branches.approvals`](#branchesapprovals): Read the owner’s rule on Main. `each_step` (default) requires approval. `none` enables unattended work on eligible development branches.
 - [`branches.rebase`](#branchesrebase): Requests pulling the parent's latest changes into the current open branch with a field-level three-way merge: its parent branch, or Main for a branch started from Main (`onto` defaults to `"parent"`; `"main"` is for a branch started from Main).
+- [`branches.reopen`](#branchesreopen): Reopen a closed branch from Main by its exact id.
 - [`branches.close`](#branchesclose): Requests closing a finished or abandoned hosted branch by id, composite `<model>~<id>` or exact name, with an optional `reason`.
 - [`branches.discardChanges`](#branchesdiscardchanges): Discard this branch's changes to these elements: each goes back to the parent’s version at the branch base (Main or a parent branch).
 - [`branches.ownRevisions`](#branchesownrevisions): Your own saved revisions on this branch, newest first, from the history the script declared with `reads: { undo: true }` (the branch's last 100 saves) or `reads: { undo: <revision> }` (from that revision on): each with its command, label, time, element count and whether a standing undo took it back.
 - [`branches.undo`](#branchesundo): Undo one of your own saved revisions on this branch (default: your newest one that isn't an undo and still stands): the kernel's collaborative undo, previewed like any result (restored, edited and removed elements listed, original ids kept) and applied through `bim_apply_output` as one undo step.
+- [`branches.modelAccess`](#branchesmodelaccess): Prepare arguments for a separate hosted bim_run_script call.
 
 ## branches.current
 
@@ -234,7 +236,7 @@ export default defineScript({
 
 ## branches.proposeMerge
 
-Request a merge proposal for the whole current hosted branch. Only `summary` is accepted. Filters such as `onlyIds` are refused. Check its parent before proposing. A nested branch targets its parent branch. A top-level branch targets Main. Once a nested branch's parent has merged into Main, it targets Main (re-parent on merge), compared from where the branch started on that parent: the parent's work is already on Main, so only this branch's own edits are proposed and Main changing a field it changed is listed in `conflicts`. After some approved parts have merged, an open branch compares those records with what merged, so a later change or deletion is proposed and only a separate edit on the target conflicts. The same goes for work that reached the target through another branch: deleting it here proposes deleting it there. Where the history can't prove the target got a record from this branch, nothing is deleted and `proposal.not_deleted` lists it (`check_cut_short`: too many branches to follow). Read those before saying the target has everything. The preview submits nothing: on hosted MutinyBIM it shows the proposal the editor's Propose merge would save (`proposal`: target, both heads, parts, conflicts). Inspect `proposal.check_results` for the checked revision, scope, severity counts, completeness and top findings before applying. Missing or null means unavailable. The person approves every apply; the branch approval rule never covers it. The apply then saves that proposal for the person, naming the assistant, or refuses it as stale. For a stale open pull request, the author or owner can submit the latest revisions with the same operation. The same operation asks for the checks again when none of them ran (`complete: false`, and `ran: false` for each). The preview names the discussion (`proposal.refreshes`) and version (`proposal.pull_version`). A refresh keeps the title, body, reviewers and threads, and adds the summary to the activity log. If the discussion changes during approval, preview again. It needs edit access to the branch and its target. A proposal does not approve or apply changes. The saved `proposal.checks` in `branches.list` or `branches.current` may cover an older revision. For a hosted pull request, use `pullRequests.get` for current checks. These run on the source branch only. When available, checks.scope identifies the comparison revisions. Rebase before refreshing to include target changes. The target branch can require complete checks with no errors on the latest revision. On a model server that doesn't review merges (no approval provider), it is refused at the preview and no proposal is made. Run in its own script without model edits.
+Request a merge proposal for the whole current hosted branch. Accepts optional `summary` and optional `target` (another open sibling working branch from the same parent, by id or exact name; defaults to the branch's parent or Main). Filters such as `onlyIds` are refused. Check its parent before proposing. A nested branch targets its parent branch by default, a top-level branch targets Main, and naming an open sibling branch from the same parent pins that sibling as the destination while leaving Main untouched when landing on a working copy. Once a nested branch's parent has merged into Main, a parent-targeted branch targets Main (re-parent on merge), compared from where the branch started on that parent: the parent's work is already on Main, so only this branch's own edits are proposed and Main changing a field it changed is listed in `conflicts`. After some approved parts have merged, an open branch compares those records with what merged, so a later change or deletion is proposed and only a separate edit on the target conflicts. The same goes for work that reached the target through another branch: deleting it here proposes deleting it there. Where the history can't prove the target got a record from this branch, nothing is deleted and `proposal.not_deleted` lists it (`check_cut_short`: too many branches to follow). Read those before saying the target has everything. The preview submits nothing: on hosted MutinyBIM it shows the proposal the editor's Propose merge would save (`proposal`: target, both heads, parts, conflicts). Inspect `proposal.check_results` for the checked revision, scope, severity counts, completeness and top findings before applying. Missing or null means unavailable. The person approves every apply; the branch approval rule never covers it. The apply then saves that proposal for the person, naming the assistant, or refuses it as stale. For a stale open pull request, the author or owner can submit the latest revisions with the same operation. The same operation asks for the checks again when none of them ran (`complete: false`, and `ran: false` for each). The preview names the discussion (`proposal.refreshes`) and version (`proposal.pull_version`). A refresh keeps the title, body, reviewers and threads, and adds the summary to the activity log. If the discussion changes during approval, preview again. It needs edit access to the branch and its target. A proposal does not approve or apply changes. The saved `proposal.checks` in `branches.list` or `branches.current` may cover an older revision. For a hosted pull request, use `pullRequests.get` for current checks. These run on the source branch only. When available, checks.scope identifies the comparison revisions. Rebase before refreshing to include target changes. The target branch can require complete checks with no errors on the latest revision. On a model server that doesn't review merges (no approval provider), it is refused at the preview and no proposal is made. Run in its own script without model edits.
 
 ```ts
 proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void
@@ -242,7 +244,7 @@ proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void
 
 Topics: branch, branches, merge, propose merge, pull request, hosted branch
 
-Search phrases: merge proposal, merge branch, merge a branch into main, propose branch merge, send branch for review, preview merge checks, check branch before merging, merge findings before review, request review before merging to main, submit branch for approval, merge to main, refresh pull request, refresh stale pull request, resubmit updated branch, submit latest revisions for review, update merge proposal
+Search phrases: merge proposal, merge branch, merge a branch into main, propose branch merge, propose merge into sibling branch, sibling branch pull request, send branch for review, preview merge checks, check branch before merging, merge findings before review, request review before merging to main, submit branch for approval, merge to main, refresh pull request, refresh stale pull request, resubmit updated branch, submit latest revisions for review, update merge proposal
 
 <details><summary>Example script</summary>
 
@@ -364,7 +366,7 @@ export default defineScript({
 
 ## branches.setApprovals
 
-A model manager sets this rule on Main with human approval. `each_step` (default) asks for every step. Choosing `none` allows all authorized editors’ agents to apply edits, deletes, rebases and merges into the active development branch unattended. Only verified open development branches qualify. Check `lands_without_approval` in the preview. Main, sign-offs, locks, library writes, exports, proposals to Main and closing a branch still require approval. Read the rule on Main with `branches.approvals(ctx)`.
+A model manager sets this rule on Main with human approval. `each_step` (default) asks for every step. Choosing `none` allows all authorized editors’ agents to apply edits, deletes, rebases and merges into the active development branch unattended. This covers comments, replies and findings with pictures on that branch’s own pull requests. Requests for review still ask. Only verified open development branches qualify. Check `lands_without_approval` in the preview. Main, sign-offs, locks, library writes, exports, proposals to Main and closing a branch still require approval. Read the rule on Main with `branches.approvals(ctx)`.
 
 ```ts
 setApprovals(ctx: ScriptContext, spec: BranchApprovalsSpec): void
@@ -443,6 +445,36 @@ export default defineScript({
   run(ctx) {
     branches.rebase(ctx, { summary: "Pick up the unified set's latest changes" });
     ctx.label("Rebase this branch onto its parent");
+  },
+});
+```
+
+</details>
+
+## branches.reopen
+
+Reopen a closed branch from Main by its exact id. The original history and base are kept. Reopen a closed parent first. Merged branches are ineligible. Each reopen needs approval. Run in a separate script without edits.
+
+```ts
+reopen(ctx: ScriptContext, spec: BranchReopenSpec): void
+```
+
+Topics: reopen, restore, recover, branch history
+
+Search phrases: reopen branch, restore closed branch, recover archived branch, undo branch close, resume editing closed branch
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const picked = branches.list(ctx).find(b => b.id === "replace-with-branch-id" && b.state === "closed");
+    if (picked) branches.reopen(ctx, { target: picked.id });
+    else ctx.report("Closed branches", branches.list(ctx).filter(b => b.state === "closed"));
   },
 });
 ```
@@ -572,6 +604,34 @@ export default defineScript({
     }
     const revision = branches.undo(ctx, { revision: latest.revision });
     ctx.label(`Undo Rev ${revision}`);
+  },
+});
+```
+
+</details>
+
+## branches.modelAccess
+
+Prepare arguments for a separate hosted bim_run_script call. The helper itself reads no account data and changes nothing. Send { model_id: "new", script: { key: "host.model-access", version: "1" }, values: { action: "status" } } to list organizations. To create, use "new" with { action: "create", requestId: freshUUID, name, start: "blank" | "sample" }. Reuse the same UUID and values on retry. Leave the model private or add both organization (UUID) and grant ("view" or "edit"). As owner, use the Main model id for status to see current grants, then { action: "share", organization, previous, grant } with previous from status and grant "none" to remove access. Review each change and apply only with approval. Check status again. Sharing with a company is separate from publishing a showcase.
+
+```ts
+modelAccess(ctx: ScriptContext, request: ModelAccessRequest, modelId?: string): ModelAccessCall
+```
+
+Topics: model-access, host.model-access, model access, company, organizations, sharing
+
+Search phrases: create hosted model, create model, new model, list organizations, share with company, remove company access, grant edit access, create sample project, unshare model, share model, create blank model, list companies
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    ctx.report("Arguments for hosted bim_run_script", branches.modelAccess(ctx, { action: "status" }));
   },
 });
 ```

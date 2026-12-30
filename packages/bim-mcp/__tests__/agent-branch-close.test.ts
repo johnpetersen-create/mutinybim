@@ -235,7 +235,34 @@ describe("branches.close through the core MCP tools (#1244)", () => {
     const again = await call("bim_run_script", { model_id, script: { source: script(`branches.close(ctx, { target: ${JSON.stringify(branchId)} });`) } });
     expect(again).toMatchObject({ status: "has_issues", kind: "branch_action", message: expect.stringContaining("already closed") });
     expect(again.apply_with).toBeUndefined();
-  }, 180_000);
+
+    // A recovery approval is for this id only. A name must never retarget another branch.
+    const reopen = (target: string) => call("bim_run_script", {
+      model_id, branch: "main", script: { source: script(`branches.reopen(ctx, { target: ${JSON.stringify(target)} });`) },
+    });
+    expect((await reopen("Test branch")).apply_with).toBeUndefined();
+    const recovery = await reopen(branchId);
+    expect(recovery).toMatchObject({
+      status: "previewed", approval: "ask_every_time",
+      reopen_target: { id: branchId, name: "Test branch" },
+    });
+    const args = (recovery.apply_with as { args: Body }).args;
+    approve = false;
+    try {
+      expect(await call("bim_apply_output", args)).toMatchObject({ status: "not_approved", nothing_changed: true });
+      expect(prompts.at(-1)).toContain(branchId);
+    } finally {
+      approve = true;
+    }
+    expect(await call("bim_apply_output", args)).toMatchObject({
+      status: "saved", branch_result: "reopened", history_kept: true, branch: { id: branchId, state: "open" },
+    });
+    expect(await models.head(`${model_id}~${branchId}`)).toEqual(branchHead);
+    expect((await models.head(model_id))?.elements["level-close-test"]).toBeUndefined();
+    expect((await reopen(branchId)).apply_with).toBeUndefined();
+    // Restore the closed fixture used by the later name-reuse cases.
+    expect(await apply(script(`branches.close(ctx, { target: ${JSON.stringify(branchId)} });`))).toMatchObject({ status: "saved" });
+  }, 240_000);
 
   it("refuses to close Main, an unknown branch or a merged one", async () => {
     const main = await call("bim_run_script", { model_id, script: { source: script('branches.close(ctx, { target: "main" });') } });

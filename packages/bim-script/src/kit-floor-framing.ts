@@ -15,7 +15,7 @@ import { assertKnownOptions, knownOptionKeys } from "./option-keys";
  * wood floor framing.
  *
  * A floor framing set names its floor (a slab: the subfloor deck) and stores only what the engineer
- * states: joist stock, spacing and direction, the walls and beams the joists bear on, girders and their
+ * states: joist stock, spacing and direction, the walls and beams the joists or girder ends bear on, girders and their
  * posts, header and trimmer plies, blocking rows, and overrides. Joists, rims, bands, headers,
  * trimmers, tail joists, girders and posts are worked out from the floor on every read, and the
  * floor's holes (drawn, or cut by what it hosts) are its openings. An edge at an angle to the joists
@@ -58,7 +58,7 @@ export interface FrameFloorSpec {
   /** The direction the joists run, degrees counter-clockwise from the model's x axis. */
   readonly direction: number;
   readonly layoutFrom?: "min" | "max";
-  /** The walls and beams the joists bear on. Never inferred. */
+  /** The walls and beams under joists or girder ends, including flat wall pockets. Never inferred. */
   readonly supports: readonly string[];
   readonly girders?: readonly FloorGirderSpec[];
   readonly headerPlies?: number;

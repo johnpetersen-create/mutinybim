@@ -99,7 +99,7 @@ test("a seeded proposal is a real one: listed for its branch, Main unchanged, an
 test("planLocalBranchMerge previews read-only and approveAndLandLocalBranchMerge pins revisions and refuses conflicts or stale heads (#850)", async () => {
   const projectId = "site-approve-merge";
   const records = new LocalMerges(projectId);
-  const host = await InMemoryBranchHost.start(createDemoModel(projectId), {}, records);
+  const host = await InMemoryBranchHost.start(createDemoModel(projectId), {}, records, { reopenReview: records.reopenReview });
   const main = connect(host.main.hub, projectId);
   await settle();
   const created = expectAnswer(await main.request({ type: "branch_create", name: "HVAC merge" }), "branch_saved");
@@ -155,6 +155,11 @@ test("planLocalBranchMerge previews read-only and approveAndLandLocalBranchMerge
   expect((await host.main.store.head()).revision).toBe(mainBefore + 1);
   expect((await host.registry.get(created.branch.modelId))?.state).toBe("merged");
 
+  expect(records.openProposalForBranch(created.branch.branchId)).toBeNull();
+  expect(main.branchReopenAvailable()).toBe(true);
+  expectAnswer(await main.request({ type: "branch_reopen", branchId: created.branch.branchId }), "request_refused");
+  expect(records.openProposalForBranch(created.branch.branchId)).toBeNull();
+
   // Re-planning a merged branch refuses cleanly.
   const after = await planLocalBranchMerge(host, records, { projectId, userId: avery.id, branchId: created.branch.branchId });
   expect(after).toMatchObject({ status: "refused", message: expect.stringMatching(/merged/i) });
@@ -175,4 +180,43 @@ test("planLocalBranchMerge previews read-only and approveAndLandLocalBranchMerge
   conflictBranch.dispose();
   branch.dispose();
   main.dispose();
+});
+
+test("the local server restores only unreviewed branches and refuses unknown review providers", async () => {
+  const projectId = "site-restore-local";
+  const records = new LocalMerges(projectId);
+  const model = createDemoModel(projectId);
+  const host = await InMemoryBranchHost.start(model, {}, records, { reopenReview: records.reopenReview });
+  const main = connect(host.main.hub, projectId);
+  await settle();
+  expect(main.branchReopenAvailable()).toBe(true);
+  const make = async (name: string) => expectAnswer(await main.request({ type: "branch_create", name }), "branch_saved").branch;
+  const study = await make("Study");
+  const served = await host.open(study.modelId);
+  if (!served) throw new Error("branch missing");
+  const branch = connect(served.hub, study.modelId);
+  await settle();
+  branch.submit({ type: "set_terminal_cfm", terminalId: "sd-1", cfm: 432 });
+  await settle();
+  const id = await proposeLocalBranch(host, records, study.name, avery);
+  expect(id).toEqual(expect.any(String));
+  await host.registry.close(study.modelId);
+  const reopen = (branchId: string) => main.request({ type: "branch_reopen", branchId });
+  expect(expectAnswer(await reopen(study.branchId), "request_refused").reason).toMatch(/merge proposal/);
+  expect(host.registry.stateOf(study.modelId)).toBe("closed");
+  const other = await make("Unreviewed");
+  await host.registry.close(other.modelId);
+  expect(expectAnswer(await reopen(other.branchId), "branch_saved").branch).toEqual(other);
+  branch.dispose();
+  main.dispose();
+
+  const unmanaged = await InMemoryBranchHost.start(model, {}, records);
+  const session = connect(unmanaged.main.hub, projectId);
+  await settle();
+  expect(session.branchReopenAvailable()).toBe(false);
+  const ref = expectAnswer(await session.request({ type: "branch_create", name: "Other" }), "branch_saved").branch;
+  await unmanaged.registry.close(ref.modelId);
+  expectAnswer(await session.request({ type: "branch_reopen", branchId: ref.branchId }), "request_refused");
+  expect(unmanaged.registry.stateOf(ref.modelId)).toBe("closed");
+  session.dispose();
 });

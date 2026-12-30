@@ -35,7 +35,7 @@ export const pullActions = [
   z.object({ action: z.literal("pullRules"), rules: z.object({
     defaults: rule, branches: z.record(branch, rule), version: revision,
   }).strict() }).strict(),
-  z.object({ action: z.literal("pullCreate"), branchId: branch, title, body,
+  z.object({ action: z.literal("pullCreate"), branchId: branch, targetId: branch.nullable().optional(), title, body,
     draft: z.boolean(), reviewerIds, branchHead: revision, mainHead: revision }).strict(),
   z.object({ action: z.literal("pullEdit"), ...versioned,
     title: title.optional(), body: body.optional(), reviewerIds: reviewerIds.optional() }).strict(),

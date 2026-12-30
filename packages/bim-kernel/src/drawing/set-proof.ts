@@ -8,6 +8,7 @@
  * sheets and what their title blocks print. Both are read-only.
  */
 import { drawingCaps } from "../annotation/drawing-caps";
+import { duplicatePrintedSheetNumberMessage } from "../commands/views";
 import { organizationOf } from "../organization/model";
 import { evaluateScheduleV2 } from "../schedules/paper";
 import { scheduleV1ToV2 } from "../schedules/engine/v1";
@@ -165,6 +166,8 @@ const textKey = (s: string): string => s.trim().replace(/\s+/g, " ").toUpperCase
  */
 export function sheetIndexCheck(model: ModelState, opts: SheetIndexCheckOptions = {}): SheetIndexCheckResult {
   const sheets = liveSheets(model, opts.sheetIds);
+  const dupNumber = duplicatePrintedSheetNumberMessage(sheets);
+  if (dupNumber) throw new Error(dupNumber);
   const printed = organizationOf(model).printCapitals ? drawingCaps : (text: string) => text;
   const placedOn = new Map<string, string[]>();
   const numberOf = new Map((elementsOfKind(model.elements, "sheet") as readonly Sheet[]).filter((s) => !s.deleted).map((s) => [String(s.id), s.number]));

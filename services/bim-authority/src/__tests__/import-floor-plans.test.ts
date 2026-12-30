@@ -91,7 +91,9 @@ describe("floor plans made with an import", () => {
     expect(without.report).not.toHaveProperty("floorPlans");
     const { floorPlans: _made, ...rest } = asked.report;
     expect(rest.notes).toEqual(["No floor plan was made for Spare (the file has nothing on it)", ...without.report.notes]);
-    expect({ ...rest, notes: [], objectEvidence: undefined }).toEqual({ ...without.report, notes: [], objectEvidence: undefined });
+    // Two proposals, so two branches.
+    const own = { notes: [], objectEvidence: undefined, firstSave: undefined };
+    expect({ ...rest, ...own }).toEqual({ ...without.report, ...own });
     const records = Object.fromEntries(Object.entries(asked.head.elements).filter(([, e]) => e.kind !== "view"));
     expect(records).toEqual({ ...without.head.elements });
   });

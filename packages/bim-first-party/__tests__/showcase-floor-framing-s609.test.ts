@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  *
- * Showcase S-609: wood floor framing derived from a Level 2 deck with a stair hole, on two walls and a girder on posts,
+ * Showcase S-609: wood floor framing derived from a Level 2 deck with a stair hole, on two walls and a girder on two posts and an end wall,
  * with a joist and the hole's header checked under the NDS 2018 Code of Record.
  */
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
@@ -34,7 +34,10 @@ describe("Showcase S-609: wood floor framing", () => {
     expect(r?.findings.filter((f) => f.severity !== "info")).toEqual([]);
     expect(r?.complete).toBe(true);
     const rows = floorSchedule(r?.members ?? []).map((x) => `${x.role} ${x.size} x${x.count}`);
-    expect(rows).toEqual(expect.arrayContaining(["girder 2x10 x6", "post 4x4 x3", "header 2x10 x4", "trimmer 2x10 x8", "rim_joist 2x10 x2", "band_joist 2x10 x2"]));
+    expect(rows).toEqual(expect.arrayContaining(["girder 2x10 x6", "post 4x4 x2", "header 2x10 x4", "trimmer 2x10 x8", "rim_joist 2x10 x2", "band_joist 2x10 x2"]));
+    const seated = r?.members.filter((m) => m.role === "girder" && m.bearsOn?.[1] === ids.walls[2]) ?? [];
+    expect(seated).toHaveLength(3);
+    for (const ply of seated) expect(Math.abs((ply.bearingMm?.[1] ?? 0) - 8 * 25.4)).toBeLessThan(1);
     expect(r?.members.some((m) => m.key === S609_JOIST)).toBe(true);
     expect(r?.members.filter((m) => m.role === "tail_joist").length).toBe(4);
     expect(r?.members.filter((m) => m.role === "blocking").length).toBeGreaterThan(0);

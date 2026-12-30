@@ -89,7 +89,7 @@ describe("lookInside", () => {
     wall(m, 120);
     pipe(m, 0, 1500);
     const seen = lookInside(m.head, AIM);
-    expect(seen).toMatchObject({ axis: { y: -1 }, radiusMm: 300, through: false, members: [] });
+    expect(seen).toMatchObject({ axis: { y: -1 }, radiusMm: 600, through: false, members: [] });
     expect(seen?.depthMm).toBeCloseTo(120);
     expect(seen?.opened.map((o) => [o.elementId, o.layersMissing])).toEqual([["w", null]]);
     expect(layersOf(seen?.steps ?? [])).toEqual([["Board", 0, 15], ["Stud space", 15, 105], ["Board", 105, 120]]);
@@ -148,10 +148,18 @@ describe("lookInside", () => {
     expect(lookInside(m.head, AIM)?.inside).toEqual(included ? ["p-s1"] : []);
   });
 
+  it("includes a pipe 450 mm above the aim in the walk, but leaves it out of a smaller requested window", () => {
+    const m = start();
+    wall(m, 120);
+    pipe(m, 0, 1950);
+    expect(lookInside(m.head, AIM)).toMatchObject({ inside: ["p-s1"], under: null });
+    expect(lookInside(m.head, { ...AIM, radiusMm: 300 })).toMatchObject({ inside: [], under: null });
+  });
+
   it("leaves out a pipe that passes beside the window, and one behind the wall's far face", () => {
     const m = start();
     wall(m, 120);
-    pipe(m, 0, 2100);
+    pipe(m, 0, 2130);
     expect(lookInside(m.head, AIM)?.inside).toEqual([]);
     const behind = start();
     wall(behind, 120);
@@ -169,7 +177,7 @@ describe("lookInside", () => {
       const m = start();
       wall(m, 120);
       slanting(m, "slant", z, from, to);
-      return lookInside(m.head, AIM)?.inside.length;
+      return lookInside(m.head, { ...AIM, radiusMm: 300 })?.inside.length;
     };
     // Through the wall at x = 1200, 800 mm to the side. Straight ahead it is on the far side of the wall.
     expect(inside([500, -700], [3500, 2300])).toBe(0);
@@ -198,7 +206,7 @@ describe("lookInside", () => {
     m.ok({ type: "route_run", idPrefix: "d", levelId: "L1", domain: "duct", size: { shape: "rect", width: 600, height: 300 }, elevationMm: 3300, system: { id: "sa", kind: "supply_air", name: "SA" }, points: [{ x: 0, y: 2000 }, { x: 4000, y: 2000 }] });
     const seen = lookInside(m.head, { from: { x: 2000, y: 2000, z: 1500 }, direction: { x: 0, y: 0, z: 1 } });
     expect(seen?.opened.map((o) => o.elementId)).toEqual(["c"]);
-    expect(seen).toMatchObject({ through: true, axis: { z: 1 } });
+    expect(seen).toMatchObject({ through: true, axis: { z: 1 }, radiusMm: 600 });
     expect(seen?.depthMm).toBeCloseTo(20);
     expect(seen?.under).toMatchObject({ name: expect.stringMatching(/duct/i), behind: true });
   });

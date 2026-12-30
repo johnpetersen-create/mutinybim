@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  MAX_ELEMENT_IDS_PER_EDIT, MAX_SITE_ZONE_PERIODS, SITE_ZONE_FROM_KEY, SITE_ZONE_KEY, SITE_ZONE_KINDS, SITE_ZONE_STAGE_KEY, SITE_ZONE_TO_KEY,
-  elementsOfKind, isPlannedDate, isReadonlyArray, isSiteZoneKind, layoutCoordinateText, readSiteZones, siteZoneCentre, siteZoneMarkOf, siteZoneSeries,
-  siteZoneStageWindow, siteZoneWindowProblems, type ModelState, type SiteZoneFeature, type SiteZoneKind, type SiteZoneStage,
+  MAX_ELEMENT_IDS_PER_EDIT, MAX_SITE_ZONE_PERIODS, SAFETY_ZONE_KIND_KEY, SAFETY_ZONE_KINDS, SAFETY_ZONE_POLICIES, SAFETY_ZONE_RULES_KEY, SAFETY_ZONE_TRIGGER_KEY, SAFETY_ZONE_TRIGGERS,
+  SITE_ZONE_FROM_KEY, SITE_ZONE_KEY, SITE_ZONE_KINDS, SITE_ZONE_STAGE_KEY, SITE_ZONE_TO_KEY,
+  circleOutline, elementsOfKind, formatSafetyZoneRules, isPlannedDate, isReadonlyArray, isSafetyZoneKind, isSafetyZonePolicy, isSafetyZoneTrigger, isSiteZoneKind,
+  layoutCoordinateText, readSiteZones, siteZoneCentre, siteZoneMarkOf, siteZoneSeries,
+  siteZoneStageWindow, siteZoneWindowProblems, type Command, type ModelState, type SafetyZoneKind, type SafetyZoneRule, type SafetyZoneTrigger, type SiteZoneFeature, type SiteZoneKind, type SiteZoneStage,
 } from "@permitzip/bim-kernel";
 import { describeLayoutBasis, layoutBasisOf, layoutPointToSite } from "@permitzip/bim-kernel/formats";
+import type { Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { lengthOptionIn } from "./length-option";
+import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { scriptSiteZoneCopy, type ScriptSiteZone } from "./output";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
@@ -253,4 +258,195 @@ export function markSafetyZone(ctx: ScriptContext, spec: MarkSafetyZoneSpec): re
     }
   });
   return ids;
+}
+
+/** Circular safety zone footprint (e.g. an excavator tail-swing circle). */
+export interface SafetyZoneCircleSpec {
+  readonly center: { readonly x: Measure | number; readonly y: Measure | number };
+  readonly radius: Measure;
+  readonly segments?: number;
+}
+
+/** Create an operational site-safety zone with kind, time window or 4D stage, audience rules, and optional trigger. */
+export interface CreateSafetyZoneSpec {
+  readonly id?: string;
+  readonly name: string;
+  readonly kind: SafetyZoneKind;
+  /** Level id or name (default "Level 1"). */
+  readonly level?: string;
+  /** Polygon outline in model coordinates (Measure or mm). Mutually exclusive with `circle`. */
+  readonly outline?: readonly { readonly x: Measure | number; readonly y: Measure | number }[];
+  /** Circular footprint (e.g. excavator tail-swing radius). Mutually exclusive with `outline`. */
+  readonly circle?: SafetyZoneCircleSpec;
+  /** Bottom offset above the level's floor (default 0). */
+  readonly bottom?: Measure;
+  /** Top height above the level's floor (default 3 m). */
+  readonly top?: Measure;
+  /** Active time window start (ISO 8601 date or date-time). Mutually exclusive with `stage`. */
+  readonly from?: string;
+  /** Active time window end (ISO 8601 date or date-time). Mutually exclusive with `stage`. */
+  readonly to?: string;
+  /** Linked 4D construction stage id whose planned dates open and close the zone. */
+  readonly stage?: string;
+  /** Audience rules: who the zone excludes, warns, or permits (machines, people, or a named role such as signaller). */
+  readonly rules: readonly SafetyZoneRule[];
+  /** Optional activation trigger: "always" (default), "moving", "slewing", or "reversing". */
+  readonly trigger?: SafetyZoneTrigger;
+  /** Optional GeoJSON tracker kind ("restricted" | "hazard" | "muster") to also include in site-zones-geojson export. */
+  readonly trackerKind?: Exclude<SiteZoneKind, "level_boundary">;
+}
+
+export interface CreatedSafetyZone {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: SafetyZoneKind;
+  readonly levelId: string;
+  readonly bottomMm: number;
+  readonly topMm: number;
+  readonly rules: readonly SafetyZoneRule[];
+  readonly trigger: SafetyZoneTrigger;
+  readonly window?: { readonly from?: string; readonly to?: string };
+  readonly stage?: SiteZoneStage;
+}
+
+const CREATE_SAFETY_ZONE_OPTIONS = knownOptionKeys<CreateSafetyZoneSpec>({
+  id: true, name: true, kind: true, level: true, outline: true, circle: true, bottom: true, top: true,
+  from: true, to: true, stage: true, rules: true, trigger: true, trackerKind: true,
+});
+const CIRCLE_OPTIONS = knownOptionKeys<SafetyZoneCircleSpec>({ center: true, radius: true, segments: true });
+const POINT_OPTIONS = knownOptionKeys<{ readonly x: Measure | number; readonly y: Measure | number }>({ x: true, y: true });
+const RULE_OPTIONS = knownOptionKeys<SafetyZoneRule>({ subject: true, policy: true });
+
+function coordMm(v: Measure | number, what: string): number {
+  return Math.round(lengthOptionIn(v, "mm", what) * 1000) / 1000;
+}
+
+function safetyZoneSlug(name: string): string {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return `safety-zone-${slug || "item"}`;
+}
+
+/**
+ * Create an operational site-safety zone (`gen.zone`) carrying a kind
+ * (`exclusion`, `pedestrian_route`, `swing_sector`, `fall_zone`, `reversing_path`),
+ * an active time window or linked 4D construction stage, audience rules
+ * (`machines`, `people`, or a named role such as `signaller` as `exclude`,
+ * `warn`, or `permit`), and an optional motion trigger (`always`, `moving`,
+ * `slewing`, `reversing`). Checked against moves by `checks.safetyZones` and
+ * exported to IFC 4.3 as `IfcSpatialZone` + `Pset_Risk` + `IfcTask`/`IfcTaskTime`.
+ */
+export function createSafetyZone(ctx: ScriptContext, spec: CreateSafetyZoneSpec): CreatedSafetyZone {
+  if (spec === null || typeof spec !== "object") throw new ScriptRunError("civil.createSafetyZone takes { name, kind, outline | circle, rules, from?, to?, stage?, trigger?, level?, bottom?, top?, id?, trackerKind? }.");
+  assertKnownOptions(spec, CREATE_SAFETY_ZONE_OPTIONS, "civil.createSafetyZone");
+  if (typeof spec.name !== "string" || !spec.name.trim()) throw new ScriptRunError("civil.createSafetyZone needs a non-empty name.");
+  if (!isSafetyZoneKind(spec.kind)) throw new ScriptRunError(`civil.createSafetyZone kind must be one of ${SAFETY_ZONE_KINDS.map((k) => `"${k}"`).join(", ")}.`);
+  const hasOutline = spec.outline !== undefined;
+  const hasCircle = spec.circle !== undefined;
+  if (hasOutline === hasCircle) throw new ScriptRunError("civil.createSafetyZone needs either outline or circle, not both.");
+
+  let pts: readonly { readonly x: number; readonly y: number }[];
+  if (spec.circle !== undefined) {
+    if (!spec.circle || typeof spec.circle !== "object") throw new ScriptRunError("civil.createSafetyZone circle must be { center: { x, y }, radius, segments? }.");
+    assertKnownOptions(spec.circle, CIRCLE_OPTIONS, "civil.createSafetyZone circle");
+    if (!spec.circle.center || typeof spec.circle.center !== "object") throw new ScriptRunError("civil.createSafetyZone circle.center must be { x, y }.");
+    assertKnownOptions(spec.circle.center, POINT_OPTIONS, "civil.createSafetyZone circle.center");
+    const cx = coordMm(spec.circle.center.x, "circle.center.x");
+    const cy = coordMm(spec.circle.center.y, "circle.center.y");
+    const radiusMm = coordMm(spec.circle.radius, "circle.radius");
+    if (!(radiusMm > 0)) throw new ScriptRunError("civil.createSafetyZone circle.radius must be positive.");
+    try {
+      pts = circleOutline({ x: cx, y: cy }, radiusMm, spec.circle.segments);
+    } catch (err) {
+      throw new ScriptRunError(`civil.createSafetyZone circle: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  } else {
+    if (!isReadonlyArray(spec.outline) || spec.outline.length < 3) throw new ScriptRunError("civil.createSafetyZone outline needs at least 3 points.");
+    pts = spec.outline.map((p, i) => {
+      if (!p || typeof p !== "object") throw new ScriptRunError(`civil.createSafetyZone outline[${i}] must be { x, y }.`);
+      assertKnownOptions(p, POINT_OPTIONS, `civil.createSafetyZone outline[${i}]`);
+      return { x: coordMm(p.x, `outline[${i}].x`), y: coordMm(p.y, `outline[${i}].y`) };
+    });
+  }
+
+  if (!isReadonlyArray(spec.rules) || spec.rules.length === 0) {
+    throw new ScriptRunError('civil.createSafetyZone needs at least one rule in rules, e.g. [{ subject: "people", policy: "exclude" }].');
+  }
+  for (const [i, r] of spec.rules.entries()) {
+    if (!r || typeof r !== "object") throw new ScriptRunError(`civil.createSafetyZone rules[${i}] must be { subject, policy }.`);
+    assertKnownOptions(r, RULE_OPTIONS, `civil.createSafetyZone rules[${i}]`);
+    if (!isSafetyZonePolicy(r.policy)) throw new ScriptRunError(`civil.createSafetyZone rules[${i}].policy must be one of ${SAFETY_ZONE_POLICIES.join(", ")}.`);
+  }
+  let encodedRules: string;
+  try {
+    encodedRules = formatSafetyZoneRules(spec.rules);
+  } catch (err) {
+    throw new ScriptRunError(`civil.createSafetyZone: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  const trigger: SafetyZoneTrigger = spec.trigger ?? "always";
+  if (!isSafetyZoneTrigger(trigger)) throw new ScriptRunError(`civil.createSafetyZone trigger must be one of ${SAFETY_ZONE_TRIGGERS.join(", ")}.`);
+
+  if (spec.trackerKind !== undefined && ((spec.trackerKind as string) === "level_boundary" || !isSiteZoneKind(spec.trackerKind))) {
+    throw new ScriptRunError('civil.createSafetyZone trackerKind must be "restricted", "hazard", or "muster".');
+  }
+
+  const windowProblems = siteZoneWindowProblems({ from: spec.from, to: spec.to });
+  if (windowProblems.length) throw new ScriptRunError(`civil.createSafetyZone: ${windowProblems.join("; ")}.`);
+  if (spec.stage !== undefined && (typeof spec.stage !== "string" || !spec.stage.trim())) {
+    throw new ScriptRunError("civil.createSafetyZone stage must be a non-empty construction stage id.");
+  }
+  if (spec.stage !== undefined && (spec.from !== undefined || spec.to !== undefined)) {
+    throw new ScriptRunError("civil.createSafetyZone takes either stage or from/to, not both.");
+  }
+
+  const bottomMm = spec.bottom !== undefined ? coordMm(spec.bottom, "bottom") : 0;
+  const topMm = spec.top !== undefined ? coordMm(spec.top, "top") : bottomMm + 3000;
+  if (!(topMm > bottomMm)) throw new ScriptRunError("civil.createSafetyZone top must be above bottom.");
+
+  let resolvedStage: SiteZoneStage | undefined;
+  let resolvedWindow: { readonly from?: string; readonly to?: string } | undefined;
+  if (spec.stage !== undefined) {
+    const found = onWorking(ctx, "civil.createSafetyZone", (model) => siteZoneStageWindow(model.elements, spec.stage));
+    if ("problem" in found) throw new ScriptRunError(`civil.createSafetyZone: ${found.problem}.`);
+    resolvedStage = found.stage;
+    resolvedWindow = found.window;
+  } else if (spec.from !== undefined || spec.to !== undefined) {
+    resolvedWindow = { ...(spec.from !== undefined ? { from: spec.from } : {}), ...(spec.to !== undefined ? { to: spec.to } : {}) };
+  }
+
+  const levelId = levelOf(ctx, spec.level ?? "Level 1");
+  const id = spec.id?.trim() || safetyZoneSlug(spec.name);
+  const values: Record<string, string> = {
+    [SAFETY_ZONE_KIND_KEY]: spec.kind,
+    [SAFETY_ZONE_RULES_KEY]: encodedRules,
+    [SAFETY_ZONE_TRIGGER_KEY]: trigger,
+    ...(spec.trackerKind !== undefined ? { [SITE_ZONE_KEY]: spec.trackerKind } : {}),
+    ...(spec.stage !== undefined ? { [SITE_ZONE_STAGE_KEY]: spec.stage } : {}),
+    ...(spec.from !== undefined ? { [SITE_ZONE_FROM_KEY]: spec.from } : {}),
+    ...(spec.to !== undefined ? { [SITE_ZONE_TO_KEY]: spec.to } : {}),
+  };
+
+  withWorkingEdits(ctx, "civil.createSafetyZone", () => {
+    ctx.edit({
+      type: "create_zone",
+      zoneId: id,
+      name: spec.name.trim(),
+      purpose: "firm:site_safety",
+      outline: { levelId, outline: pts.map((p) => ({ x: p.x, y: p.y })), bottomMm, topMm },
+    } as Command);
+    ctx.edit({ type: "set_element_values", elementIds: [id], values });
+  });
+
+  return {
+    id,
+    name: spec.name.trim(),
+    kind: spec.kind,
+    levelId,
+    bottomMm,
+    topMm,
+    rules: spec.rules.map((r) => ({ subject: r.subject, policy: r.policy })),
+    trigger,
+    ...(resolvedWindow ? { window: resolvedWindow } : {}),
+    ...(resolvedStage ? { stage: resolvedStage } : {}),
+  };
 }

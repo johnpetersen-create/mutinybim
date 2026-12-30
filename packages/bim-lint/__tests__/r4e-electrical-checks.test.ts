@@ -175,6 +175,22 @@ describe("aic-below-available (NEC 110.9, point to point)", () => {
     expect(hits[0]).toBe("H1: 14 kAIC is below the 14,941 A available (NEC 110.9): 22,000 A at MDP → 100 ft #3/0 Cu");
   });
 
+  it("checks the secondary against catalogue impedance until a nameplate is supplied", () => {
+    const tx = builtinPartType("builtin:transformer-45kva-square-d-exn45t3h@1");
+    if (!tx) throw new Error("Missing the 45 kVA catalogue transformer");
+    const m = service(65_000);
+    m.ok({ type: "place_part", partId: "tx", typeId: tx.id, partType: tx.definition, levelId: "lvl-1", position: { x: 30 * FT, y: 0 }, offsetMm: 0, mark: "TX" });
+    m.ok({ type: "place_part", partId: "l1", typeId: "type-l", partType: rated(distributionType("Panelboard", "225A 208Y/120V", 208, "3", 42, 225, "MLO")), levelId: "lvl-1", position: { x: 40 * FT, y: 0 }, offsetMm: 0, mark: "L1", values: { panel_name: "L1", aic: 2_700 } });
+    m.ok({ type: "create_service_link", linkId: "f-tx", sourceId: "mdp", positions: [2, 4, 6], members: [{ elementId: "tx", connector: "primary" }] });
+    m.ok({ type: "create_service_link", linkId: "f-l1", sourceId: "tx", members: [{ elementId: "l1" }] });
+    // 22 kA at 480 V through 45 kVA, 480/208 V: 2,874 A at 4.1% Z vs 2,294 A at 5.2% Z.
+    const findings = () => engineFor(m.head).check({ config: config({ ruleset: "issue" }) })
+      .filter((f) => f.rule === "aic-below-available" && f.elementIds.some((id) => id === "l1"));
+    expect(findings()).toMatchObject([{ ruleVersion: "2", message: expect.stringContaining("2,874 A available") }]);
+    m.ok({ type: "set_parameters", id: "tx", scope: "instance", values: { impedance_pct: 5.2 } });
+    expect(findings()).toEqual([]);
+  });
+
   it("keeps the one-amp difference that triggered a fault-current warning", () => {
     const hits = rulesFired(service(21_999).head, []).get("aic-below-available") ?? [];
     expect(hits).toContain("MDP: 21.999 kAIC is below the 22,000 A available (NEC 110.9): 22,000 A at MDP");

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, ChevronDown, Download, Plus, Printer, Stamp, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
-import { elementsOfKind, scaleLabel, unitSystemOf, setOrder, sheetPaperSize, type ModelState, type Sheet, type SheetRevision } from '@permitzip/bim-kernel'
+import { duplicatePrintedSheetNumberMessage, elementsOfKind, scaleLabel, unitSystemOf, setOrder, sheetNumberingScopeOf, sheetPaperSize, type ModelState, type Sheet, type SheetRevision } from '@permitzip/bim-kernel'
 import {
   Badge, Dialog as SetDialog, DialogContent as SetDialogContent, DialogDescription as SetDialogDescription,
   DialogFooter as SetDialogFooter, DialogHeader as SetDialogHeader, DialogTitle as SetDialogTitle,
@@ -21,6 +21,7 @@ import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, Tabl
 import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
 import { usePortalContainer } from '../../ui/overlay-boundary'
 import { nextRevisionNumber, revisionTableProblem, sheetLayoutCommand } from '../../contracts/building-model/sheet-commands'
+import { printBrowserSetPdf, type BrowserSetSource } from './print-sheet'
 import type { SetSheetPage } from '../../contracts/bim/drawing-set-results'
 import type { IssuedSet, PrintedSet } from './drawing-set-answers'
 import { fetchSetStatusFrom, issueSetFrom, printSetFrom, type SetStatus } from './drawing-set-client'
@@ -203,9 +204,10 @@ export function RevisionsDialog({ sheet, allSheets, onCancel, submit }: { sheet:
 
 // ── Shared: which sheets, and saving first ──────────────────────────────────
 
-function SheetPicker({ sheets, picked, disabled, onChange }: { sheets: readonly Sheet[]; picked: ReadonlySet<string>; disabled?: boolean; onChange: (next: Set<string>) => void }) {
+function SheetPicker({ sheets, picked, disabled, onChange, download }: { download?: boolean; sheets: readonly Sheet[]; picked: ReadonlySet<string>; disabled?: boolean; onChange: (next: Set<string>) => void }) {
   let page = 0
   const inches = (mm: number) => Math.round(mm / IN * 100) / 100
+  const duplicateNumber = duplicatePrintedSheetNumberMessage(sheets.filter((s) => picked.has(s.id)))
   return (
     <FieldSet>
       <FieldLegend variant="label">Sheets ({sheets.filter((s) => picked.has(s.id)).length} of {sheets.length}, in printed order)</FieldLegend>
@@ -215,6 +217,7 @@ function SheetPicker({ sheets, picked, disabled, onChange }: { sheets: readonly 
           const paper = sheetPaperSize(s)
           const paperLabel = isoSheetPaperLabel(s) ?? `${inches(paper.x)} × ${inches(paper.y)} in`
           const position = included ? `Planned page ${++page}` : 'Not selected'
+          const scope = sheetNumberingScopeOf(s)
           return <Field key={s.id} orientation="horizontal">
             <Checkbox
               id={`set-sheet-${s.id}`}
@@ -228,13 +231,20 @@ function SheetPicker({ sheets, picked, disabled, onChange }: { sheets: readonly 
               }}
             />
             <FieldLabel htmlFor={`set-sheet-${s.id}`} className="min-w-0 flex-col items-start gap-0 font-normal">
-              <span className="break-words"><span className="font-medium">{s.number}</span> {s.title}</span>
+              <span className="flex flex-wrap items-center gap-1.5 break-words">
+                <span className="font-medium">{s.number}</span>
+                {scope && <Badge variant="outline" className="px-1 py-0 text-[10px] font-normal text-muted-foreground">{scope}</Badge>}
+                <span>{s.title}</span>
+              </span>
               <span className="text-xs text-muted-foreground">{position} · {paperLabel}</span>
             </FieldLabel>
           </Field>
         })}
       </div>
-      <FieldDescription>This is the sheet selection, not a finished PDF. The receipt shows the pages actually returned.</FieldDescription>
+      {duplicateNumber && <FieldError data-testid="set-duplicate-number-error">{duplicateNumber}</FieldError>}
+      <FieldDescription>
+        {download ? 'Choose Print set to save the selected pages to your browser’s downloads.' : 'This is the sheet selection, not a finished PDF. The receipt shows the pages actually returned.'}
+      </FieldDescription>
     </FieldSet>
   )
 }
@@ -434,7 +444,7 @@ function PrePrintQualityGate({
 
 // ── Print set ────────────────────────────────────────────────────────────────
 
-export function PrintSetDialog({ projectId, modelId, model, save, onCancel }: { projectId: string; modelId: string; model: ModelState; save: SaveState; onCancel: () => void }) {
+export function PrintSetDialog({ projectId, modelId, model, save, onCancel, browser }: { browser?: BrowserSetSource | null; projectId: string; modelId: string; model: ModelState; save: SaveState; onCancel: () => void }) {
   const drawingSets = useEditorHost().data.drawingSets
   const portal = usePortalContainer()
   const sheets = useMemo(() => setOrder(elementsOfKind(model.elements, 'sheet').filter((e) => !e.deleted)), [model])
@@ -452,6 +462,12 @@ export function PrintSetDialog({ projectId, modelId, model, save, onCancel }: { 
       const notSaved = await saveFirst(save)
       if (notSaved) return setError(notSaved)
       setBusy('Drawing the set…')
+      if (browser && !drawingSets) {
+        const result = await printBrowserSetPdf(browser, selected.map((sheet) => sheet.id))
+        toast.success(`Printed ${result.pages.length} sheet${result.pages.length === 1 ? '' : 's'} from Rev ${result.revision} (${result.fileName})`)
+        onCancel()
+        return
+      }
       const result = await printSetFrom(drawingSets, projectId, modelId, { sheets: list })
       if (result.status === 'refused') return setError(result.message)
       setSubmitted(selected.map((s) => s.number))
@@ -469,7 +485,11 @@ export function PrintSetDialog({ projectId, modelId, model, save, onCancel }: { 
       <SetDialogContent container={portal} className="max-h-[90vh] max-w-lg overflow-y-auto" data-testid="print-set-dialog">
         <SetDialogHeader>
           <SetDialogTitle>Print the set</SetDialogTitle>
-          <SetDialogDescription>One vector PDF at true scale, a page per sheet, from the last saved revision. Printing doesn&apos;t issue; Issue set checks against this print.</SetDialogDescription>
+          <SetDialogDescription>
+            {browser && !drawingSets
+              ? 'Download one PDF at true scale from the saved model. This review copy stays on your device and does not issue the set.'
+              : 'One vector PDF at true scale, a page per sheet, from the last saved revision. Printing doesn’t issue. Issue set checks against this print.'}
+          </SetDialogDescription>
         </SetDialogHeader>
         {sheets.length === 0 ? (
           <p className="text-sm">This model has no sheets yet. Make one with + in Views and sheets.</p>
@@ -490,7 +510,7 @@ export function PrintSetDialog({ projectId, modelId, model, save, onCancel }: { 
         ) : (
           <div className="flex flex-col gap-3">
             <PrePrintQualityGate model={model} />
-            <SheetPicker sheets={sheets} picked={picked} disabled={busy !== null} onChange={setPicked} />
+            <SheetPicker download={!!browser && !drawingSets} sheets={sheets} picked={picked} disabled={busy !== null} onChange={setPicked} />
           </div>
         )}
         {save.pending > 0 && !printed && <p className="text-xs text-muted-foreground">{save.pending} of your changes {save.pending === 1 ? "isn't" : "aren't"} saved yet; the set prints once they are.</p>}
@@ -498,7 +518,7 @@ export function PrintSetDialog({ projectId, modelId, model, save, onCancel }: { 
         <SetDialogFooter>
           <Button variant="outline" onClick={onCancel} disabled={busy !== null}>{printed ? 'Done' : 'Cancel'}</Button>
           {!printed && (
-            <Button onClick={() => void run()} disabled={busy !== null || selected.length === 0} data-testid="print-set-confirm">
+            <Button onClick={() => void run()} disabled={busy !== null || selected.length === 0 || duplicatePrintedSheetNumberMessage(selected) !== null} data-testid="print-set-confirm">
               {busy ? <Spinner data-icon="inline-start" /> : <Printer data-icon="inline-start" />}
               {busy ?? 'Print set'}
             </Button>

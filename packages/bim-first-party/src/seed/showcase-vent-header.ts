@@ -18,6 +18,7 @@ export const VENT_HEADER_SHEET = "sheet-p109";
 export const VENT_HEADER_PLAN = "view-p109-vent-header";
 export const VENT_HEADER_ELEVATION = "view-p109-vent-header-elev";
 export const VENT_HEADER_RISER = "view-p109-vent-header-riser";
+export const VENT_HEADER_VENT_SCHEDULE = "sched-p109-vent-stacks";
 /** The three stacks: id prefix, name and plan offset (ft east of X0). B rises to the one roof terminal. */
 export const VENT_HEADER_STACKS: readonly (readonly [string, string, number])[] = [
   ["p109-a", "1", 0],
@@ -273,6 +274,37 @@ export function showcaseVentHeaderSheet(model: ModelState, asDrawn: readonly Pip
       },
     },
     { type: "place_viewport", viewportId: "vp-p109-header-stacks", sheetId: VENT_HEADER_SHEET, viewId: "sched-p109-header-stacks", center: { x: 660, y: 120 } },
+    {
+      type: "create_view",
+      viewId: VENT_HEADER_VENT_SCHEDULE,
+      name: "Vent Stacks & Header (VPC 904.5)",
+      viewType: "schedule",
+      props: {
+        discipline: "plumbing",
+        scheduleV2: {
+          name: "VENT STACKS & HEADER (VPC 904.5)",
+          source: { kind: "classes", classes: ["mep.pipe"], includeSubclasses: true },
+          columns: [
+            { id: "size", kind: "field", path: "size", heading: "VENT SIZE", widthMm: 24 },
+            { id: "served_stacks", kind: "aggregate", fn: "list", relationship: "vents_stacks", path: "stack.number", heading: "SERVES STACKS", widthMm: 36 },
+            { id: "stack_count", kind: "aggregate", fn: "count", relationship: "vents_stacks", heading: "STACKS", widthMm: 20 },
+            { id: "vented_dfu", kind: "field", path: "stack.vented_dfu", heading: "VENTED DFU", widthMm: 28 },
+          ],
+          filters: [
+            { path: "group_id", op: "equals", value: groupId },
+            { path: "stack.vented_dfu", op: "present" },
+          ],
+          sort: [{ path: "stack.vented_dfu", direction: "desc" }],
+          groups: [],
+          grandTotals: false,
+          showAutoCount: false,
+          itemize: false,
+          presentation: { kind: "list" },
+          display: { textSizeMm: 2.3, emptyText: "—" },
+        },
+      },
+    },
+    { type: "place_viewport", viewportId: "vp-p109-vent-stacks", sheetId: VENT_HEADER_SHEET, viewId: VENT_HEADER_VENT_SCHEDULE, center: { x: 240, y: 565 } },
     {
       type: "create_text_note",
       itemId: "note-p109-vent-header",

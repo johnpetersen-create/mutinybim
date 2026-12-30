@@ -9,7 +9,7 @@
  *   5. DHWR recirculation solver & loop sizing (`domestic_hot_water_return`, heat loss/ΔT + explicit GPM, pump curve & buffer tank)
  *   6. Hydrant/service flow-test N^1.85 curve, inline device ΔP & EnergyPlus #190 Table:Lookup curves, main vs. branch Hunter notes
  *   7. Live gas sizing calc sheet: built-in IFGC fallback, `branch_length`, multi-segment / multi-zone summary
- *   8. Built-in IPC 912.3 wet-vent fallback & configurable per-size cleanout spacing (50 ft <= 3", 100 ft >= 4", overridable)
+ *   8. Built-in IPC 912.3 wet-vent fallback & configurable per-size cleanout spacing (IPC 2021 default 100 ft, overridable)
  */
 import {
   DEFAULT_SETTINGS,
@@ -1439,9 +1439,9 @@ describe("WS-1.8: Built-in IPC 912.3 wet-vent fallback & configurable per-size c
     }
   });
 
-  it("proposes cleanouts every 50 ft on <= 3\" drains and every 100 ft on >= 4\" drains, with options & project overrides", () => {
-    expect(cleanoutSpacingForSizeFt(2)).toBe(50);
-    expect(cleanoutSpacingForSizeFt(3)).toBe(50);
+  it("uses 100 ft on IPC 2021 horizontal drains of all sizes, with options & project overrides", () => {
+    expect(cleanoutSpacingForSizeFt(2)).toBe(100);
+    expect(cleanoutSpacingForSizeFt(3)).toBe(100);
     expect(cleanoutSpacingForSizeFt(4)).toBe(100);
     expect(cleanoutSpacingForSizeFt(6)).toBe(100);
     expect(cleanoutSpacingForSizeFt(3, { spacingFt: 75 })).toBe(75);
@@ -1462,12 +1462,12 @@ describe("WS-1.8: Built-in IPC 912.3 wet-vent fallback & configurable per-size c
         },
       ]);
 
-    // 80 ft 3" drain -> gets a 50 ft spacing cleanout
+    // 80 ft 3" drain is below the 100 ft threshold.
     const m3 = buildDrain(3, 80);
     const ans3 = proposeCleanouts(m3, { roomIds: ["dr-s1"] });
     expect("refused" in ans3).toBe(false);
     if (!("refused" in ans3)) {
-      expect(ans3.ghosts.filter((g) => g.spot === "spacing")).toHaveLength(1);
+      expect(ans3.ghosts.filter((g) => g.spot === "spacing")).toHaveLength(0);
     }
 
     // 80 ft 4" drain -> 100 ft spacing -> 0 spacing cleanouts

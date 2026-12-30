@@ -12,12 +12,12 @@ it("uses feet, plan north and heading, ignores heartbeats and forgets departed w
   const report = jest.fn();
   const step = followWalkMap(report);
   const share = new WalkTogether(new THREE.Scene(), jest.fn(), jest.fn());
-  const person = { id: "a", name: "Avery Lee", pose: { ...pose, x: -5 } };
+  const person = { id: "a", name: "Avery Lee (guest)", guest: true, pose: { ...pose, x: -5 } };
   share.receive("guest", person, 0);
   step(.1, undefined, walk, share);
   expect(report).toHaveBeenCalledWith({
     plan: null, heading: 90, at: { x: 1000, y: 3000, z: 4000 },
-    others: [{ connection: "guest", name: person.name, floor: null, at: { x: -5000, y: 3000, z: 4000 } }],
+    others: [{ connection: "guest", name: person.name, guest: true, floor: null, at: { x: -5000, y: 3000, z: 4000 } }],
   });
   share.receive("guest", person, 1000);
   step(.1, undefined, walk, share);

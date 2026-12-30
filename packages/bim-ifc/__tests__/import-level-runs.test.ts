@@ -10,7 +10,7 @@
  *
  * Fails before the fix: the runs that rise 0.01 to 0.1 mm stay on the linked model.
  */
-import { DEFAULT_SETTINGS, FITTING_FAMILY_POINT, asRevision, landImport, planIfcImport, validateModel, withUpgradePolicy, type BimElement, type ImportSource, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, FITTING_FAMILY_POINT, asRevision, keptSetsCurrent, keptSetsOf, landImport, planIfcImport, validateModel, withUpgradePolicy, type BimElement, type ImportSource, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { exportIfc, readIfcSource } from "../src";
 import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { activePackSet } from "../../bim-kernel/src/packs/scope";
@@ -104,6 +104,50 @@ describe("runs drawn a hair off level", () => {
     // It comes in as drawn.
     expect(over.runs.map((r) => [r.start.z, r.end.z])).toEqual([[z, expect.closeTo(z + 0.100001, 7)]]);
     expect(notes(over.p)).toEqual([]);
+  });
+
+  it.each([0, 0.08])("keeps source quantities as history only if levelling changed the duct, rise %s", (rise) => {
+    const t = start();
+    const { id } = duct(t, "A", [0, 0, 3000], [2500, 0, 3000 + rise]);
+    t.pset("Mechanical", [id], SUPPLY);
+    t.pset("Tracking", [id], { Reference: "Duct A" });
+    const length = t.add("IFCQUANTITYLENGTH", "'Length',$,$," + (rise ? String(Math.hypot(2500, rise)) : "2500.") + ",$");
+    const set = t.add("IFCELEMENTQUANTITY", `${t.guid()},$,'Qto_DuctSegmentBaseQuantities',$,$,(#${length})`);
+    t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${id}),#${set}`);
+    const { model } = land(plan(t).records);
+    const [run] = segments(model);
+    if (!run) throw new Error("Duct did not land");
+    expect(run.start.z).toBe(run.end.z);
+    expect(keptSetsOf(run, model.elements).map((s) => s.name)).toContain("Qto_DuctSegmentBaseQuantities");
+    expect(keptSetsCurrent(run, model.elements)).toBe(rise === 0);
+    const out = exportIfc({ model, project: { id: "test", name: "Duct" }, timeStamp: "2026-12-20T00:00:00" });
+    const back = readIfcSource(out.text, READ).products.find((item) => item.entity === "IfcDuctSegment");
+    expect(back?.runLength).toBe(2500);
+    expect(back?.properties.Tracking?.Reference).toBe("Duct A");
+  });
+
+  it("keeps the quantities of a duct left at its slope current, beside one set level in the same file", () => {
+    const t = start();
+    const alone = duct(t, "Alone", [0, 9000, 3000], [2500, 9000, 3000.08]);
+    const sloped = duct(t, "Sloped", [0, 12000, 3000], [2500, 12000, 3052]);
+    // Set level on its own, and put back as drawn in a later round: level, it would lose the riser on it.
+    const trunk = duct(t, "Trunk", [0, 0, 3000], [5000, 0, 3000.09]);
+    const riser = duct(t, "Riser", [4500, 0, 3150.081], [4500, 0, 4500], SMALL);
+    const tap = takeoff(t, [4500, 0, 3100.081], trunk.id, riser.ports[0]!);
+    for (const [id, length] of [[alone.id, Math.hypot(2500, 0.08)], [sloped.id, Math.hypot(2500, 52)], [trunk.id, Math.hypot(5000, 0.09)]] as const) {
+      const quantity = t.add("IFCQUANTITYLENGTH", `'Length',$,$,${length},$`);
+      const set = t.add("IFCELEMENTQUANTITY", `${t.guid()},$,'Qto_DuctSegmentBaseQuantities',$,$,(#${quantity})`);
+      t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${id}),#${set}`);
+    }
+    const { p, at, landed } = landWith(t, [alone.id, sloped.id, trunk.id, riser.id, tap], 0.025);
+    const read = (name: string) => {
+      const run = at(name)!;
+      return { rise: Math.round((run.end.z - run.start.z) * 100) / 100, kept: keptSetsOf(run, landed.model.elements).some((s) => s.name === "Qto_DuctSegmentBaseQuantities"), current: keptSetsCurrent(run, landed.model.elements) };
+    };
+    expect({ alone: read("Alone"), sloped: read("Sloped"), trunk: read("Trunk") }).toEqual({
+      alone: { rise: 0, kept: true, current: false }, sloped: { rise: 52, kept: true, current: true }, trunk: { rise: 0.09, kept: true, current: true },
+    });
+    expect(notes(p)).toEqual([expect.stringMatching(/^1 run .* left as drawn/), expect.stringMatching(/^1 duct .* set level/)]);
   });
 
   it("keeps the ends of a duct the level check takes already exactly as read, and says nothing", () => {

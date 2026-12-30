@@ -61,3 +61,13 @@ The strict reader requires the normal HEADER declarations in order. It refuses
 records outside DATA, additional or named sections and incomplete or unsupported
 string escapes. It accepts doubled quotes and backslashes and complete X2 and X4
 Unicode escapes. No external verifier is required.
+
+## From a script
+
+The same reader is in `@permitzip/bim-ifc/ids-check`, and the script kit uses
+it. `ifc.checkIds(ctx, idsXml)` runs the IFC writer on the model as the script
+has it, reads the file back and checks it against the IDS text. It supports the
+same rules as above, names each failing door by its GlobalId and model element,
+and needs `reads: { all: true }`. It pins nothing: the file never leaves the
+script. Because the writer made the file in the same process, it allows a file
+up to 256 MiB. See the `ifc-check-ids` example and Showcase sheet G-944.

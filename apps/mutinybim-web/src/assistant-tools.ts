@@ -71,9 +71,12 @@ import { callsIn, SessionWork } from "./session-work";
 import { isBearerExport, laterIssues, modelExportKind } from "./model-files";
 import type { SaveModelExportInput, SavedModelExport } from "./model-file-store";
 import type { HostedScripts } from "./script-sandbox";
+import { uploadFolderScript, uploadFolderHelp, type UploadFolderHost } from "./upload-folder-script";
 import { pdfUploads, pdfHelp, type PdfHost } from "./pdf-upload-script";
 import { placementScript, placementHelp, type PlacementHost } from "./ifc-placement-script";
 import { ifcLinks, ifcLinkHelp, type IfcLinkHost } from "./ifc-link-script";
+import { ModelAccessRefusal, type modelAccessActions } from "./model-access-actions";
+import { modelAccessHelp, modelAccessPreviews, modelAccessScript } from "./model-access-script";
 import { ReleaseRefusal, type showcaseActions } from "./showcase-actions";
 import { assistantTokenDigest, digest, digestSha512 } from "./secrets";
 import { MergeRefusal, stale } from "./hosted-pull-access";
@@ -115,6 +118,7 @@ export interface AssistantToolsOptions {
   readonly canPublishFilesFrom?: (modelId: string) => Promise<boolean>;
   /** Where scripts run (the sealed box on the hosted server). */
   readonly scripts: HostedScripts;
+  readonly modelAccess?: ReturnType<typeof modelAccessActions>;
   readonly showcase?: ReturnType<typeof showcaseActions>["run"];
   readonly ifcPlans?: HostedPlans;
   readonly ifcRegistrationEmpty?: (modelId: string) => Promise<boolean>;
@@ -123,6 +127,7 @@ export interface AssistantToolsOptions {
   readonly ifcPlacement?: PlacementHost;
   readonly ifcLink?: IfcLinkHost;
   readonly pdfUpload?: PdfHost;
+  readonly uploadFolders?: UploadFolderHost;
   readonly ifcSurfaces?: ReturnType<typeof import("@permitzip/bim-mcp/linked-ifc").hostedSurfaces>;
   /** How long a tool call waits for an answer on the approvals page before leaving it there (default 50 s). */
   readonly approvalWaitMs?: number;
@@ -494,6 +499,7 @@ const RESTART_FLUSH_MS = 1_000;
 
 export function createAssistantTools(options: AssistantToolsOptions): AssistantTools {
   const pdf = options.pdfUpload ? pdfUploads(options.pdfUpload) : undefined;
+  const accessPreviews = modelAccessPreviews();
   const ifcLink = options.ifcLink ? ifcLinks(options.ifcLink, {
     ...(options.applyAnswerMs !== undefined ? { answerMs: options.applyAnswerMs } : {}),
     track: (p) => { options.track?.(p); },
@@ -903,11 +909,11 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         if (cli && (cli.kind === "read" || modelId !== cli.target || !proposal.outputEvidence || proposal.exportDetails)) {
           return { approved: false, message: "This grant cannot approve that output." };
         }
-        // A library save (a script's part types) changes no model: only the person's own library.
+        // Library saves and new model requests have no existing model to check.
         const found = modelId ? await accessTo(modelId) : null;
         if (modelId && !found) return { approved: false, message: `Not applied: ${NOT_YOURS}` };
         if (found?.access === "view") return { approved: false, message: `Not applied: ${viewOnlyWords(found.model.name)}` };
-        const where = found ? found.model.name : LIBRARY_NAME;
+        const where = found ? found.model.name : proposal.tool === "bim_apply_output" ? "My models" : LIBRARY_NAME;
         const displayed = { tool: proposal.tool, modelId, summary: proposal.summary, reasons: proposal.reasons ?? [], ...(proposal.previewBinding ? { previewBinding: proposal.previewBinding } : {}), ...(proposal.reviewedActionReceipt ? { reviewedActionReceipt: proposal.reviewedActionReceipt } : {}) };
         // Keep the checked identity in the retry key. Similar-looking actions
         // may queue different files, target a different branch or use a different revision.
@@ -1016,13 +1022,34 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       if (cli) return own;
       return {
         ...own,
-        async planProposal({ session }) {
+        async planProposal({ session, target }) {
           const branch = session.branch();
           if (!branch) return { status: "refused", message: "Cannot propose a merge from Main. Create or switch to a hosted branch first." };
           const store = await proposalStore(branch.modelId);
           if (!store) return { status: "refused", message: MERGE_REVIEWS_UNAVAILABLE_MESSAGE };
+          let requestedTargetId: string | null | undefined;
+          let targetLabel: string | undefined;
+          if (target !== undefined) {
+            const trimmed = target.trim();
+            if (trimmed.toLowerCase() === "main") {
+              requestedTargetId = null;
+              targetLabel = "Main";
+            } else {
+              const visible = await listSessionBranches(session);
+              const byId = visible.find(b => b.branchId === trimmed);
+              const byName = !byId ? visible.filter(b => b.name === trimmed) : [];
+              const matched = byId ?? (byName.length === 1 ? byName[0] : undefined);
+              if (!matched) {
+                return { status: "refused", message: byName.length > 1
+                  ? `Multiple branches are named “${trimmed}”. Pass the destination branch id from branches.list(ctx).`
+                  : `No open sibling branch “${trimmed}” is available on this model. Check branches.list(ctx).` };
+              }
+              requestedTargetId = matched.branchId;
+              targetLabel = `“${matched.name}”`;
+            }
+          }
           try {
-            const { pin, targetName, parts, conflicts, checks, refreshes, left } = await store.merges.planForAgent(store.login, branch.branchId);
+            const { pin, targetName, parts, conflicts, checks, refreshes, left } = await store.merges.planForAgent(store.login, branch.branchId, requestedTargetId);
             return {
               status: "planned",
               // Expose the same bounded projection as pullRequests.get, without the full list of proofed sheets.
@@ -1037,6 +1064,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
               },
             };
           } catch (err) {
+            if (targetLabel) return refusedBy(branch.name, targetLabel)(err);
             // The list carries each visible copy's parent. A directly shared copy may be absent from it.
             const visible = await listSessionBranches(session);
             const source = visible.find(b => b.modelId === branch.modelId);
@@ -1524,10 +1552,20 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       },
       revision: async (model: string) => (await options.modelHead?.(model))?.revision,
     } : undefined;
+    const modelAccess = !cli && options.modelAccess ? modelAccessScript({
+      projectId: HOSTED_PROJECT_ID, grantId: grant.grantId, person, approvals: host.approvals,
+      run: options.modelAccess, previews: accessPreviews,
+      async recheck() {
+        if (!await db.assistantGrantExists(grant.grantId)) throw new ModelAccessRefusal(403, DISCONNECTED);
+      },
+    }) : undefined;
     const placement = shared && options.ifcPlacement ? placementScript({ ...options.ifcPlacement, ...shared, person }) : undefined;
     const linkIfc = shared && ifcLink ? ifcLink({ ...shared, person }) : undefined;
     const upload = shared && pdf ? pdf({ ...shared, user: person.id }) : undefined;
-    const hostedHelp = [placement && placementHelp, linkIfc && ifcLinkHelp, upload && pdfHelp].filter(Boolean).join(" ");
+    const folders = shared && options.uploadFolders ? uploadFolderScript(options.uploadFolders, {
+      ...shared, user: person.id, previews: accessPreviews,
+    }) : undefined;
+    const hostedHelp = [folders && uploadFolderHelp, modelAccess && modelAccessHelp, placement && placementHelp, linkIfc && ifcLinkHelp, upload && pdfHelp].filter(Boolean).join(" ");
     const instructions = cli ? "Use the authorized model ID. Script edits require approval in the browser." :
       `Hosted MutinyBIM at ${origin}, signed in as ${person.display_name}. ${await modelsLine(person)}${linkedWords ? ` ${linkedWords}` : ""} This app has no projects: leave project_id out where you can, and where a tool needs one pass ${HOSTED_PROJECT_ID}. ` +
       `Scripts run ${options.scripts.where}: preview with bim_run_script, then land the result with bim_apply_output. ` +
@@ -1549,7 +1587,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           for (const id of approved) await approvals.settle(person.id, id, why === null, words, undefined, revision);
         };
         try {
-          const result: unknown = await approvedInCall.run(approved, () => upload?.(name, args, extra) ?? placement?.(name, args, extra) ?? linkIfc?.(name, args, extra) ?? (routed as (a: unknown, e: unknown) => unknown)(args, extra));
+          const result: unknown = await approvedInCall.run(approved, () => modelAccess?.(name, args, extra) ?? folders?.(name, args, extra) ?? upload?.(name, args, extra) ?? placement?.(name, args, extra) ?? linkIfc?.(name, args, extra) ?? (routed as (a: unknown, e: unknown) => unknown)(args, extra));
           // Still running (bim_apply_output answered pending): what it approved is settled when it ends.
           if (isPendingAnswer(result) && typeof extra === "object" && extra !== null) {
             const already = endedFirst.get(extra);
@@ -1586,7 +1624,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           return { content: [{ type: "text" as const, text: text || 'No models on this page. Pass model_id "list" to start again.' }] };
         }
         const linkedNow = await linkedLine(person, 1);
-        return { content: [{ type: "text" as const, text: `${await modelsLine(person)}${linkedNow ? ` ${linkedNow}` : ""} Call again with one of these model ids. New models are made under My models at ${origin}/models.` }] };
+        return { content: [{ type: "text" as const, text: `${await modelsLine(person)}${linkedNow ? ` ${linkedNow}` : ""} Call again with one of these model ids. New models are made under My models at ${origin}/models.${modelAccess ? " " + modelAccessHelp : ""}` }] };
       };
       return (args: unknown, extra: unknown) => track(run(args, extra));
     };

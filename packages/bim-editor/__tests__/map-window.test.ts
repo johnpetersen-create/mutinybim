@@ -59,3 +59,14 @@ test('zoom limits remain finite without a floor or with a tiny footprint', () =>
   expect(view.wider).toBeNull()
   expect(Number.isFinite(view.scale)).toBe(true)
 })
+
+test('a wide zoom carried onto a smaller floor still fits the far corner', () => {
+  const floor = { minX: 0, minY: 0, maxX: 12000, maxY: 9000 }
+  const edge = { x: 0, y: 0 }
+  const zoom = mapWindow(at, bounds, bounds, 'nearby').wider!
+  const view = mapWindow(edge, floor, floor, zoom)
+  expect(view.wider).toBeNull()
+  const far = view.project({ x: floor.maxX, y: floor.maxY })
+  expect(Math.hypot(far.x, far.y)).toBeCloseTo(90)
+  expect(mapWindow(edge, floor, floor, view.closer!).project(edge)).toEqual({ x: 0, y: 0 })
+})

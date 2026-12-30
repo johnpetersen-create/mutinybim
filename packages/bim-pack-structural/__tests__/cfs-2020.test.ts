@@ -149,8 +149,8 @@ describe("a stud's end seated in track, S240-20 B3.2.5.1", () => {
   });
   it("counts the least leg where none is stated, and refuses one outside the range", () => {
     expect(capacity({ edition: "2020" })).toMatchObject({ capacity: capacity({})?.capacity, how: expect.stringMatching(/isn't stated/) });
-    for (const flangeIn of [1.2, 2.5]) expect(capacity({ edition: "2020" }, { flangeIn })?.status).toBe("unsupported");
-    expect(capacity({}, { flangeIn: 2.5 })?.status).toBe("ok");
+    // Table B3.2.5.1-2 gives the same range of legs in 2015, whose equation doesn't count them.
+    for (const edition of ["2015", "2020"]) for (const flangeIn of [1.2, 2.5]) expect(capacity({ edition }, { flangeIn })?.status).toBe("unsupported");
   });
   it("gives the longer leg to one stud away from openings, and to no other", () => {
     for (const place of ["opening_lips", "opening_web"]) expect(capacity({ edition: "2020" }, { flangeIn: 2, place })?.capacity).toBe(capacity({}, { place })?.capacity);

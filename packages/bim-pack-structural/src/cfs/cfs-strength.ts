@@ -410,8 +410,40 @@ const CRIPPLING: Readonly<Record<CripplingCase, readonly [number, number, number
   "interior-two-flange": [20, 0.1, 0.08, 0.031, 1.75, 0.85, 12],
 };
 
-/** Table G5-1, two C-sections back to back, per web, fastened to the support. */
-const BUILT_UP = { end: [10, 0.14, 0.28, 0.001, 2, 0.75, 5], interior: [20.5, 0.17, 0.11, 0.001, 1.75, 0.85, 5] } as const;
+/**
+ * Table G5-1, two C-sections back to back, per web. Loads on one flange are
+ * for flanges fastened to the support. The table gives loads on both flanges
+ * only for flanges that are not fastened. No header uses those two rows
+ * (CFS-P4-03): they are kept to compare with other programs.
+ */
+const BUILT_UP: typeof CRIPPLING = {
+  "end-one-flange": [10, 0.14, 0.28, 0.001, 2, 0.75, 5], "interior-one-flange": [20.5, 0.17, 0.11, 0.001, 1.75, 0.85, 5],
+  "end-two-flange": [15.5, 0.09, 0.08, 0.04, 2, 0.75, 3], "interior-two-flange": [36, 0.14, 0.08, 0.04, 2, 0.75, 3],
+};
+
+/** Loads on opposite flanges nearer than this many flat webs press on one piece of web, and so does a load this near the member's end (G5). */
+export const NEAR_WEBS = 1.5;
+/** Table G5-2's interior loading on both flanges was tested with this much member past the bearing, and on webs at least this deep. */
+const [BOTH_FLANGES_PAST, BOTH_FLANGES_DEEP_IN] = [2.5, 4.5];
+/**
+ * Which of G5's four cases a bearing is. `endIn`: clear from the bearing's edge
+ * to the member's nearer end. `oppositeIn`: clear to the nearest load or
+ * reaction on the other flange, or none. An interior load on both flanges with
+ * less member past it than the table was tested with, or on a shallower web, is
+ * taken as an end one, which is never stronger.
+ */
+export function cripplingCase(s: CfsShape, clear: { readonly endIn: number; readonly oppositeIn?: number | undefined }, builtUp = false): CripplingCase {
+  const h = cfsFlats(s).web;
+  const both = clear.oppositeIn !== undefined && clear.oppositeIn < NEAR_WEBS * h;
+  const interior = clear.endIn > NEAR_WEBS * h && !(both && !builtUp && (clear.endIn < BOTH_FLANGES_PAST * h || s.depthIn < BOTH_FLANGES_DEEP_IN));
+  return `${interior ? "interior" : "end"}-${both ? "two" : "one"}-flange`;
+}
+
+/** Whether a load on one flange, `clearIn` from an end bearing, presses the same web as the reaction there. */
+export const pressesAcross = (s: CfsShape, clearIn: number | undefined): boolean => clearIn !== undefined && clearIn < NEAR_WEBS * cfsFlats(s).web;
+/** The strength with where the other load is said beside it. */
+export const clearSaid = (web: CfsStrength, clearIn: number | undefined, crossed: boolean): CfsStrength =>
+  web.ok && crossed && clearIn !== undefined ? { ...web, notes: [...web.notes, `the load across from it is ${Math.max(0, clearIn).toFixed(1)} in clear, under ${NEAR_WEBS} webs`] } : web;
 
 function cripplingForce(s: CfsShape, fy: number, bearing: number, c: number, cr: number, cn: number, ch: number): number {
   const t = s.thicknessIn;
@@ -429,14 +461,16 @@ export function webCrippling(s: CfsShape, m: CfsMaterial, bearingIn: number, at:
   if (no) return no;
   const t = s.thicknessIn;
   const h = cfsFlats(s).web;
-  if (o.builtUp && at !== "end-one-flange" && at !== "interior-one-flange") return { ok: false, clause: "G5", reason: "Two webs back to back are covered for loads on one flange." };
-  const [c, cr, cn, ch, ...rest] = o.builtUp ? BUILT_UP[at === "end-one-flange" ? "end" : "interior"] : CRIPPLING[at];
+  const both = at === "end-two-flange" || at === "interior-two-flange";
+  const [c, cr, cn, ch, ...rest] = (o.builtUp ? BUILT_UP : CRIPPLING)[at];
   if (o.builtUp && bearingIn / h > 1) return { ok: false, clause: "G5", reason: "The bearing is longer than Table G5-1 covers." };
   if (o.loose && at !== "end-one-flange") return { ok: false, clause: "G5", reason: "A flange that is not fastened is covered for an end reaction only." };
   const [safety, phi, bend] = o.loose ? [LOOSE_END.safety, LOOSE_END.phi, LOOSE_END.bend] : rest;
   if (!(bearingIn >= 0.75)) return { ok: false, clause: "G5", reason: "The bearing length must be at least 3/4 in." };
   if (bearingIn / t > 210 || bearingIn / h > 2) return { ok: false, clause: "G5", reason: "The bearing is longer than Table G5-2 covers." };
   if (s.radiusIn / t > bend) return { ok: false, clause: "G5", reason: `R/t is over ${bend}.` };
+  if (at === "interior-two-flange" && !o.builtUp && s.depthIn < BOTH_FLANGES_DEEP_IN) return { ok: false, clause: "G5", reason: `Loads on both flanges away from an end are covered for webs at least ${BOTH_FLANGES_DEEP_IN} in deep.` };
+  if (both && o.hole) return { ok: false, clause: "G6", reason: "A web with holes is covered for loads on one flange, not for a load across from a reaction." };
   let reduce = 1;
   if (o.hole && at === "end-one-flange") {
     const clear = o.hole.endClearIn - bearingIn;
@@ -450,7 +484,7 @@ export function webCrippling(s: CfsShape, m: CfsMaterial, bearingIn: number, at:
     reduce = Math.min(1, 0.9 - (0.047 * o.hole.depthIn) / h + (0.053 * o.holeClearIn) / h);
   }
   return {
-    ok: true, nominal: reduce * cripplingForce(s, m.fyKsi, bearingIn, c, cr, cn, ch), safety, phi, mode: "web crippling",
+    ok: true, nominal: reduce * cripplingForce(s, m.fyKsi, bearingIn, c, cr, cn, ch), safety, phi, mode: both ? "web crippling between loads on both flanges" : "web crippling",
     clause: `G5, Table ${o.builtUp ? "G5-1" : "G5-2"}${o.hole ? ", G6" : ""}`, notes: reduce < 1 ? [`Rc ${reduce.toFixed(3)} for the hole`] : [],
   };
 }
@@ -472,7 +506,13 @@ const SAY_PAIR: CfsStrength = { ok: false, open: true, clause: "S240-15 B3.2.5.1
 /** Track leg a seated stud bears on: the least, and the most S240-20 Eq. B3.2.5.1-1 counts. */
 const SEAT_IN = 1.25;
 const SEAT_MOST_IN = 2.375;
-export interface SeatTrack { readonly thicknessIn: number; readonly fuKsi: number; /** Its leg, which only S240-20 counts. */ readonly flangeIn?: number | undefined; /** Two studs side by side are not the single stud that the lower safety factor, and S240-20's longer leg, are for. */ readonly studs?: number; readonly pair?: StudPair | undefined }
+export interface SeatTrack { readonly thicknessIn: number; readonly fuKsi: number; /** Its leg, which only S240-20 counts. */ readonly flangeIn?: number | undefined; /** Two studs side by side are not the single stud that the lower safety factor, and S240-20's longer leg, are for. */ readonly studs?: number; readonly pair?: StudPair | undefined;
+  /** Its yield strength, compared with the tested range. */ readonly fyKsi?: number | undefined;
+  /** The screws through its legs, by number, compared with the least the rule was tested with. */ readonly screwNo?: number | undefined;
+  /** "one_flange": the stud is not fastened to both of the track's legs, B3.2.5.1(d) and (e). */ readonly fastened?: "both_flanges" | "one_flange" | undefined }
+
+/** Tables B3.2.5.1-2 to -4: the least screw through the track's legs for a stud this thick. A pair back to back beside an opening takes No. 10 at least. */
+const seatScrew = (t: number, jamb: boolean): number => (t > 0.0566 + SAME_IN ? 12 : jamb || t > 0.0451 + SAME_IN ? 10 : 8);
 
 /**
  * A stud's end seated in track, both flanges fastened, AISI S240-15 Eq.
@@ -494,10 +534,20 @@ export function studInTrack(s: CfsShape, m: CfsMaterial, track: SeatTrack, at: S
     return { ok: false, clause, reason: `${s.designation} is outside the tested range: 3.5 to 6 in deep, 0.0346 to 0.077 in thick, 33 to 50 ksi.` };
   }
   if (track.thicknessIn < 0.0346 || track.thicknessIn > 0.077) return { ok: false, clause, reason: "The track is outside the tested thickness range." };
+  if (track.fyKsi !== undefined && (track.fyKsi < 33 || track.fyKsi > 50)) return { ok: false, clause, reason: `The track is ${track.fyKsi} ksi steel. The tested range is 33 to 50 ksi.` };
+  if (track.fastened === "one_flange") {
+    // Items (d) and (e). S100's row for flanges that aren't fastened is the lower of its two, and two studs are each on their own.
+    if (track.thicknessIn < t) return { ok: false, clause: `${clause}(d)`, reason: "Track thinner than a stud that is not fastened to both its legs is not covered." };
+    const web = webCrippling(s, m, SEAT_IN, "end-one-flange", { loose: true });
+    const part = at === "interior" ? "(d)" : "(e)";
+    return web.ok ? { ...web, nominal: web.nominal * (at === "interior" ? 1 : 0.5), mode: "stud web crippling in the track, not fastened to both its legs", clause: `${clause}${part}, S100 G5`, notes: at === "interior" ? [] : ["halved beside an opening"] } : web;
+  }
   if (at !== "interior" && track.thicknessIn < t) return { ok: false, clause, reason: "Track thinner than a stud beside an opening is not covered." };
   // S240-20 lets a stud away from openings count the whole track leg. S240-15 counts 1-1/4 in of it anywhere.
   const leg = edition === "2020" ? track.flangeIn : undefined;
-  if (leg !== undefined && (leg < SEAT_IN - 1e-9 || leg > SEAT_MOST_IN + 1e-9)) return { ok: false, clause, reason: `The track's leg is ${leg} in. The tested range is ${SEAT_IN} to ${SEAT_MOST_IN} in.` };
+  const wide = track.flangeIn;
+  if (wide !== undefined && !jamb && (wide < SEAT_IN - 1e-9 || wide > SEAT_MOST_IN + 1e-9)) return { ok: false, clause, reason: `The track's leg is ${wide} in. The tested range is ${SEAT_IN} to ${SEAT_MOST_IN} in.` };
+  if (track.screwNo !== undefined && track.screwNo < seatScrew(t, jamb)) return { ok: false, clause, reason: `No. ${track.screwNo} screws through the track's legs are smaller than the No. ${seatScrew(t, jamb)} this stud was tested with.` };
   if (track.pair && !pair) return { ok: false, clause, reason: "The end says how two studs are put together (pair), and there is one." };
   if (pair && track.thicknessIn < t) return { ok: false, clause, reason: "Track thinner than a pair of studs is not covered." };
   if (pair && !track.pair) return SAY_PAIR;
@@ -506,6 +556,7 @@ export function studInTrack(s: CfsShape, m: CfsMaterial, track: SeatTrack, at: S
     if (track.flangeIn === undefined) return { ok: false, open: true, clause, reason: `State the track's leg (flangeIn). Two studs back to back beside an opening are covered in a ${JAMB_LEG_IN} in leg only.` };
     if (Math.abs(track.flangeIn - JAMB_LEG_IN) > 0.005) return { ok: false, clause, reason: `Two studs back to back beside an opening are covered in track with a ${JAMB_LEG_IN} in leg. This one's is ${track.flangeIn} in.` };
   }
+  const screwed = track.screwNo === undefined ? `taken as screwed to both legs of the track with No. ${seatScrew(t, jamb)} screws or larger` : `No. ${track.screwNo} screws to both legs of the track`;
   const bearing = at === "interior" && !pair ? leg ?? SEAT_IN : SEAT_IN;
   let nominal = cripplingForce(s, m.fyKsi, bearing, !pair ? STUD_PLACE[at] : track.pair === "toe_to_toe" && at !== "interior" ? TOE_TO_TOE_AT_OPENING : STUD_PLACE.interior, 0.19, 0.74, 0.019);
   let mode = "stud web crippling in the track";
@@ -517,12 +568,12 @@ export function studInTrack(s: CfsShape, m: CfsMaterial, track: SeatTrack, at: S
     // Half of Eq. B3.2.5.1-3, since a strength here is for one of the two webs.
     const punch = (15.2 * track.thicknessIn ** 2 * track.fuKsi) / 2;
     if (punch < nominal) { nominal = punch; mode = "two studs back to back punching through the track"; }
-    return { ok: true, nominal, safety: 2.1, phi: 0.75, mode, clause, notes: [`taken as screwed to both legs of the track with No. ${t > 0.0566 + SAME_IN ? 12 : 10} screws or larger`] };
+    return { ok: true, nominal, safety: 2.1, phi: 0.75, mode, clause, notes: [screwed] };
   }
   // Both editions keep 1.70 (0.90) for one stud away from openings. Every other arrangement takes 1.90 (0.85).
   const inside = at === "interior" && !pair;
   const notes = edition === "2015" || pair ? [...(pair ? [track.pair === "toe_to_toe" ? "two studs lips to lips" : "two studs back to back, away from openings"] : [])] : [bearing > SEAT_IN ? `bearing on ${bearing} in of track leg` : `bearing on ${SEAT_IN} in${inside && leg === undefined ? ", the least, because the track's leg isn't stated (flangeIn)" : ""}`];
-  return { ok: true, nominal, safety: inside ? 1.7 : 1.9, phi: inside ? 0.9 : 0.85, mode, clause, notes };
+  return { ok: true, nominal, safety: inside ? 1.7 : 1.9, phi: inside ? 0.9 : 0.85, mode, clause, notes: [...notes, screwed] };
 }
 
 /** The most axial load a curtain wall stud may have, kips: AISI S240-15's own definition. The tested track rule is written for those studs only. */
@@ -538,7 +589,7 @@ export const CURTAIN_WALL_KIP = 0.2;
  */
 export function studEndInTrack(s: CfsShape, m: CfsMaterial, track: SeatTrack, at: StudPlace, axialKip: number, hole?: CfsHole, edition: "2015" | "2020" = "2015", method: CfsMethod = "ASD"): CfsStrength {
   const tested = studInTrack(s, m, track, at, edition);
-  if (axialKip <= CURTAIN_WALL_KIP || (track.pair && track.studs !== 2)) return tested;
+  if (axialKip <= CURTAIN_WALL_KIP || track.fastened === "one_flange" || (track.pair && track.studs !== 2)) return tested;
   const general = webCrippling(s, m, 1.25, "end-one-flange", { hole });
   if (!general.ok) return general;
   const worth = (r: Extract<CfsStrength, { ok: true }>) => availableStrength(r, method);
@@ -558,7 +609,7 @@ export function studEndInTrack(s: CfsShape, m: CfsMaterial, track: SeatTrack, at
  * and the track's leg bending, in the method asked for. Curtain wall studs only.
  */
 export function studInSlipTrack(
-  s: CfsShape, m: CfsMaterial, track: { thicknessIn: number; fyKsi: number; legIn: number; gapIn: number; studSpacingIn: number }, axialKip: number, method: CfsMethod,
+  s: CfsShape, m: CfsMaterial, track: { thicknessIn: number; fyKsi: number; legIn: number; gapIn: number; studSpacingIn: number; /** Screws through the slot or leg, by number, and from the stud's web to where the track ends. */ screwNo?: number | undefined; endClearIn?: number | undefined }, axialKip: number, method: CfsMethod,
 ): CfsStrength {
   const clause = "S240-15 B3.2.5.2";
   if (axialKip > 0) return { ok: false, clause, reason: "A slip track carries no axial load." };
@@ -568,13 +619,15 @@ export function studInSlipTrack(
     !between(track.studSpacingIn, 12, 24) || !between(m.fyKsi, 33, 50) || !between(track.fyKsi, 33, 50)) {
     return { ok: false, clause, reason: "Outside the tested range of the slip track rule: 43 to 68 mil stud and track, 3.5 to 6 in studs, a 2 to 3 in track leg, 12 to 24 in spacing, 33 to 50 ksi." };
   }
+  if (track.screwNo !== undefined && track.screwNo < 10) return { ok: false, clause, reason: `No. ${track.screwNo} screws are smaller than the No. 10 the slip track was tested with.` };
   if (!(track.gapIn > 0)) return { ok: false, clause, reason: "State the slip gap." };
   const engaged = Math.min(1, track.legIn - t - track.gapIn);
   if (engaged < 0.75) return { ok: false, clause, reason: "Less than 3/4 in of the stud stays in the track." };
   const web = webCrippling(s, m, engaged, "end-one-flange", { loose: true });
   if (!web.ok) return web;
   const length = Math.min((0.11 * Math.sqrt(track.gapIn)) / t ** 1.5 + 5.5, track.studSpacingIn);
-  const leg = { ok: true as const, nominal: (length * t ** 2 * track.fyKsi) / (4 * track.gapIn), safety: 2.8, phi: 0.55, mode: "the slip track's leg bending", clause, notes: [`effective track length ${length.toFixed(2)} in`] };
+  if (track.endClearIn !== undefined && track.endClearIn < length / 2 - 1e-9) return { ok: false, clause, reason: `The track ends ${track.endClearIn} in past the stud. It needs half of its effective length, ${(length / 2).toFixed(2)} in.` };
+  const leg = { ok: true as const, nominal: (length * t ** 2 * track.fyKsi) / (4 * track.gapIn), safety: 2.8, phi: 0.55, mode: "the slip track's leg bending", clause, notes: [`effective track length ${length.toFixed(2)} in${track.endClearIn === undefined ? `, half of it needed past the stud (${(length / 2).toFixed(2)} in)` : ""}`] };
   if (availableStrength(leg, method) < availableStrength(web, method)) return leg;
   return { ...web, mode: "stud web crippling in the slip track", clause: `${clause}, S100 G5` };
 }

@@ -14,6 +14,7 @@
 import { coreElementName, isCoreElement } from "../elements/feature";
 import { lockStateWords, refusingElementLock } from "../elements/lock";
 import { organizationLocksOn, organizationLockWords, stampNewElements } from "../organization/rules";
+import { discoverIndirectWrites } from "../policy/indirect-writes";
 import type { BimElement, ElementId, ModelState } from "../types";
 import type { MergeTargetLock, MergeWrite } from "./merge-types";
 
@@ -65,13 +66,27 @@ export function mergeTargetLocks(target: ModelState, writes: readonly MergeWrite
       words: `${name} is locked on the target as ${lockStateWords(lock.state)}${reason ? ` (${reason})` : ""}${lock.by ? `, by ${lock.by}` : ""}, so this merge can't change it. Unlock it on the target first (building.unlock on that branch, or Unpin in the editor), ${keepOurs(id)}.`,
     });
   }
+  for (const indirect of discoverIndirectWrites(target, working, touched)) {
+    if (hits.has(indirect.protectedElementId)) continue;
+    const before = target.elements[indirect.protectedElementId];
+    const lock = refusingElementLock(before, undefined);
+    if (!lock || !isCoreElement(before)) continue;
+    const reason = lock.reason.trim();
+    const name = coreElementName(before);
+    hits.set(indirect.protectedElementId, {
+      elementId: indirect.protectedElementId,
+      lock: { kind: lock.state, ...(reason ? { reason } : {}), ...(lock.by ? { by: lock.by } : {}), ...(lock.at ? { at: lock.at } : {}) },
+      words: `Editing ${indirect.triggerElementId} would indirectly modify ${name} (${indirect.detail}), which is locked on the target as ${lockStateWords(lock.state)}${reason ? ` (${reason})` : ""}${lock.by ? `, by ${lock.by}` : ""}, so this merge can't change it. Unlock it on the target first (building.unlock on that branch, or Unpin in the editor), ${keepOurs(indirect.triggerElementId)}.`,
+    });
+  }
   for (const org of organizationLocksOn(target, working, touched)) {
     if (hits.has(org.elementId)) continue;
     hits.set(org.elementId, {
       elementId: org.elementId,
       lock: { kind: org.reason, ...(org.reason === "element" ? {} : { name: org.label }) },
-      words: `On the target: ${organizationLockWords(org)} Then merge again, ${keepOurs(org.elementId)}.`,
+      words: `On the target: ${organizationLockWords(org)} Then merge again, ${keepOurs(org.indirectVia?.triggerElementId ?? org.elementId)}.`,
     });
   }
-  return touched.flatMap((id) => hits.get(id) ?? []);
+  const orderedIds = [...new Set([...touched, ...hits.keys()])];
+  return orderedIds.flatMap((id) => hits.get(id) ?? []);
 }

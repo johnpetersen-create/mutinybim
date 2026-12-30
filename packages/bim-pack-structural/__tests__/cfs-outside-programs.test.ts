@@ -64,6 +64,8 @@ describe("AISIS100.cs, S100's equations written by someone else", () => {
       const at = kind.replace(/^(built-up|loose) /, "") as Parameters<typeof webCrippling>[3];
       const got = webCrippling(s, { fyKsi: fy, fuKsi: 70 }, +bearing, at, { builtUp: kind.startsWith("built-up"), loose: kind.startsWith("loose") });
       if ("refused" in want) { expect(got.ok).toBe(false); continue; }
+      // The table's row was tested on webs 4-1/2 in deep and more, which the program does not look at.
+      if (at === "interior-two-flange" && !kind.startsWith("built-up") && s.depthIn < 4.5) { expect(got).toMatchObject({ ok: false, clause: "G5" }); continue; }
       same(asd(got), want.asd, 1e-9);
       same(got.ok ? got.nominal * got.phi : NaN, want.lrfd, 1e-9);
     }

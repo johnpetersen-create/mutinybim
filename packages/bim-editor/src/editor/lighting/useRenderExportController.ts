@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { triggerBlobDownload } from '../download'
 import { toast } from 'sonner'
 import {
   cameraPathDurationSec,
@@ -27,17 +28,6 @@ import type {
   RenderStillProgressInfo,
   RenderStillRequest,
 } from './RenderExportDialog'
-
-function triggerBlobDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
 
 function triggerDataUrlDownload(dataUrl: string, filename: string): void {
   const a = document.createElement('a')

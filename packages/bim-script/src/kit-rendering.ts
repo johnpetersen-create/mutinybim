@@ -109,6 +109,7 @@ import {
   type WalkProfile,
   type WalkCourse,
   walkMapAt,
+  walkStart as modelWalkStart,
   walkCourseSchema,
   walkProfileSchema,
   type ViewAtmosphere,
@@ -129,6 +130,7 @@ import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { firstIssue, glazingMaterialValue, materialFields, MATERIAL_SPEC_OPTIONS, mm, type MaterialSpec } from "./kit-material-spec";
 import { wornTypeId } from "./kit-parts";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { reviewAssetIntake, type AssetIntakeReview, type AssetIntakeSpec } from "./kit-asset-intake";
 import {
   RENDER_QUALITY_NOTE,
   RENDER_QUALITY_TIER,
@@ -660,12 +662,19 @@ function showcaseRelease(ctx: ScriptContext, request: ShowcaseRequest): void {
   recordShowcase(ctx, result.data);
 }
 
+function walkStart(ctx: ScriptContext, place = 0) {
+  if (!Number.isSafeInteger(place) || place < 0) throw new ScriptRunError("Choose a whole Walk starting place of zero or more.");
+  return onCompleteWorking(ctx, "rendering.walkStart", ({ elements }) => modelWalkStart(elements, { place }));
+}
+
 function walkMap(ctx: ScriptContext, elevation: Measure) {
   const feetMm = mm(elevation, "rendering.walkMap elevation");
   return onCompleteWorking(ctx, "rendering.walkMap", ({ elements }) => walkMapAt(elements, feetMm));
 }
 
 export interface RenderingKit {
+  /** Default whole-building entry and facing point in plan millimetres. Requires reads: { all: true }. */
+  walkStart(place?: number): ReturnType<typeof walkStart>;
   /** The same plan Walk shows at this elevation. Requires reads: { all: true }. */
   walkMap(elevation: Measure): ReturnType<typeof walkMap>;
   /** Build a private snapshot for inspection. No host permissions are changed. */
@@ -2975,6 +2984,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     attachVisualAsset,
     realisticView,
     walkthroughPreset,
+    walkStart: (place) => walkStart(ctx, place),
     walkMap: (elevation) => walkMap(ctx, elevation),
     showcaseSnapshot: () => prepareShowcase(ctx),
     showcaseRelease: (request) => showcaseRelease(ctx, request),
@@ -3002,6 +3012,7 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
 }
 
 export interface RenderingNamespace {
+  walkStart(ctx: ScriptContext, place?: number): ReturnType<typeof walkStart>;
   walkMap(ctx: ScriptContext, elevation: Measure): ReturnType<typeof walkMap>;
   showcaseSnapshot(ctx: ScriptContext): ReturnType<typeof prepareShowcase>;
   showcaseRelease(ctx: ScriptContext, request: ShowcaseRequest): void;
@@ -3026,6 +3037,8 @@ export interface RenderingNamespace {
   visualAssets(ctx: ScriptContext, filter?: VisualAssetFilter): readonly RenderingVisualAssetSummary[];
   visualAsset(ctx: ScriptContext, id: string): RenderingVisualAssetDetail | null;
   attachLibraryAsset(ctx: ScriptContext, partTypeId: string, assetId: string, opts?: AttachLibraryAssetOptions): void;
+  /** Products and their pictures, looked over before anything goes into the model. Changes nothing. */
+  reviewAssetIntake(ctx: ScriptContext, spec: AssetIntakeSpec): AssetIntakeReview;
   solarPosition(ctx: ScriptContext, spec: SolarPositionSpec): SolarPosition;
   setSiteContext(ctx: ScriptContext, spec: SiteContextSpec): SiteVisualContext;
   setViewAtmosphere(ctx: ScriptContext, viewId: string, atmosphere: ViewAtmosphere | null): void;
@@ -3056,6 +3069,7 @@ export const rendering: RenderingNamespace = Object.assign((ctx: ScriptContext) 
   return createRenderingKit(ctx);
 }, {
   walkMap,
+  walkStart,
   showcaseSnapshot(ctx: ScriptContext) { return prepareShowcase(ctx); },
   showcaseRelease,
   materials(ctx: ScriptContext, filter?: MaterialFilter): readonly RenderingMaterialInfo[] {
@@ -3111,6 +3125,9 @@ export const rendering: RenderingNamespace = Object.assign((ctx: ScriptContext) 
   },
   attachLibraryAsset(ctx: ScriptContext, partTypeId: string, assetId: string, opts?: AttachLibraryAssetOptions): void {
     createRenderingKit(ctx).attachLibraryAsset(partTypeId, assetId, opts);
+  },
+  reviewAssetIntake(ctx: ScriptContext, spec: AssetIntakeSpec): AssetIntakeReview {
+    return reviewAssetIntake(ctx, spec);
   },
   solarPosition(ctx: ScriptContext, spec: SolarPositionSpec): SolarPosition {
     return createRenderingKit(ctx).solarPosition(spec);

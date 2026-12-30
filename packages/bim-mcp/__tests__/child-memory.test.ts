@@ -91,6 +91,26 @@ describe("the budget", () => {
     if (process.platform === "linux") expect(logged[0]![1]).toMatchObject({ freeMb: expect.any(Number) });
   });
 
+  it("waits only briefly for room to grow and still stops a check that outgrows the budget", async () => {
+    const memory = new ChildMemory(3072, 30);
+    const script = await memory.take(CHILD_SHARES.script);
+    const request = job(1024, { background: true, mostMb: 2048, waitForGrowth: true });
+    await expect(memory.take({ ...request, waitMs: 30 })).rejects.toThrow(ShortOfMemoryError);
+    expect(logged[0]?.[1]).toMatchObject({ neededMb: 2048 });
+    const pending = memory.take({ ...request, waitMs: 1000 });
+    expect(memory.stats()).toMatchObject({ waiting: 1, heldMb: 1280 });
+    const checks = await pending;
+    expect(memory.stats()).toMatchObject({ waiting: 0, heldMb: 2304 });
+    checks.grown(1792);
+    expect(checks.stop.aborted).toBe(false);
+    checks.grown(1793);
+    expect(checks.stop.aborted).toBe(true);
+    expect(script.stop.aborted).toBe(false);
+    checks.release();
+    script.release();
+    expect(memory.heldMb).toBe(0);
+  });
+
   it("refuses in words what waited too long, and lets the next one in", async () => {
     const memory = new ChildMemory(1000);
     const { started, ask, settle } = line(memory);
@@ -391,6 +411,59 @@ describe("processes that together would pass it", () => {
     expect(children).toHaveLength(0);
     held.release();
     expect(memory.stats()).toMatchObject({ processes: 0, waiting: 0 });
+  });
+
+  it("leaves room for large branch checks to grow before starting them beside another job", async () => {
+    const { smallCheckIds, smallCheckMb, smallCheckSheets, memoryMb, spareMb } = VIEW_RENDER_LIMITS;
+    const sheets = Array.from({ length: smallCheckSheets + 1 }, (_, i) => ({ version: 1, id: `sheet-${i}`, kind: "sheet", number: `A-${i}`, title: "Plan", viewIds: [], props: {} }));
+    const drawn = { ...small, elements: { ...small.elements, ...Object.fromEntries(sheets.map(s => [s.id, s])) } } as unknown as ModelState;
+    const ids = Array.from({ length: smallCheckIds + 1 }, (_, i) => `change-${i}`);
+    const memory = new ChildMemory(3072);
+    const startCharges: number[] = [];
+    const checks = new ViewRenderers({ checkTimeoutMs: 15_000 }, () => {
+      startCharges.push(memory.heldMb);
+      throw new Error("reached worker start");
+    }, () => memoryMb + spareMb, memory);
+    pools.push(checks);
+    // At 1,792 MB free in the child budget, a small check fits. A large one
+    // would be stopped for its own growth past 1,792 MB beside the same script.
+    const script = await memory.take(CHILD_SHARES.script);
+    const start = (changedIds: string[]) => expect(checks.proposalChecks(drawn, { changedIds })).rejects.toThrow("reached worker start");
+    await start(ids.slice(1));
+    expect(startCharges).toEqual([CHILD_SHARES.script.startMb + smallCheckMb]);
+    script.release();
+    for (const changed of [ids, sheets.map(s => s.id)]) {
+      const other = await memory.take(CHILD_SHARES.script);
+      const pending = start(changed);
+      await until(() => memory.stats().waiting === 1 || startCharges.length > 1);
+      expect(memory.stats()).toMatchObject({ waiting: 1, heldMb: CHILD_SHARES.script.startMb });
+      // A new foreground request still goes first. Leave exactly 2,048 MB free.
+      const picture = await memory.take(job(1024));
+      other.release();
+      await pending;
+      expect(startCharges.pop()).toBe(1024 + smallCheckMb);
+      picture.release();
+      expect(memory.stats()).toMatchObject({ waiting: 0, heldMb: 0 });
+    }
+
+    const blocker = await memory.take(CHILD_SHARES.script);
+    const stop = new AbortController();
+    const stopped = expect(checks.proposalChecks(drawn, { changedIds: ids }, { signal: stop.signal })).rejects.toThrow("The checks were stopped");
+    await until(() => memory.stats().waiting === 1);
+    // A foreground set requested after two checks gets the next print slot.
+    const queued = start(ids);
+    const digests = checks.sheetDigests(drawn, { sheetIds: ["sheet-0"] } as unknown as Parameters<ViewRenderers["sheetDigests"]>[1], {} as Parameters<ViewRenderers["sheetDigests"]>[2]);
+    const foreground = expect(digests).rejects.toThrow("reached worker start");
+    expect(checks.stats().waiting).toBe(2);
+    stop.abort();
+    await stopped;
+    await foreground;
+    expect(startCharges.pop()).toBe(CHILD_SHARES.script.startMb + VIEW_RENDER_LIMITS.printMb);
+    blocker.release();
+    await queued;
+    expect(startCharges.pop()).toBe(smallCheckMb);
+    expect(checks.stats()).toMatchObject({ running: 0, waiting: 0 });
+    expect(memory.stats()).toMatchObject({ heldMb: 0, waiting: 0, processes: 0 });
   });
 
   it("read the free memory for a branch's checks after they waited, not before", async () => {

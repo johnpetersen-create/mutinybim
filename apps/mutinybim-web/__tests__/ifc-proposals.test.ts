@@ -15,6 +15,8 @@ import { readFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { readIfcSource } from "@permitzip/bim-ifc";
 import type { ImportSource } from "@permitzip/bim-kernel";
+import { AgentSession } from "@permitzip/bim-sync";
+import { WebSocket } from "ws";
 import { IfcText } from "../../../packages/bim-ifc/__tests__/i9-fixtures";
 import { proposeProgressSchema, proposeStartedSchema, proposeStateSchema } from "@permitzip/bim-editor/contracts/building-model/ifc-import/contract";
 import { shareByInvitation } from "../__fixtures__/invitation";
@@ -209,6 +211,30 @@ describe("Propose changes in the web app", () => {
     expect(secondDone.status).toBe("done");
     expect(secondDone.branchId).toBeTruthy();
     expect(secondDone.branchId).not.toBe(done.branchId);
+
+    // The person who made it takes the whole conversion back in one step, over the page's own connection.
+    const first = secondDone.report!.firstSave!;
+    expect(first.modelId).toBe(`${modelId}~${secondDone.branchId}`);
+    const imported = async () => Object.keys((await app.models.headFor(modelId, first.modelId))!.elements).filter(id => id.startsWith("imp.")).length;
+    expect(await imported()).toBeGreaterThan(0);
+    const page = await AgentSession.open({
+      url: `${base.replace(/^http/, "ws")}/sync`, token: "session", modelId: first.modelId, timeoutMs: 8000,
+      actor: { id: userId("editor@example.com"), kind: "human", name: "Editor" },
+      socketFactory: (url, handles) => {
+        const ws = new WebSocket(url, { headers: { cookie: editor } });
+        ws.on("open", handles.onOpen);
+        ws.on("message", data => handles.onMessage(data.toString()));
+        ws.on("close", (_code, reason) => handles.onClose(reason.toString()));
+        ws.on("error", error => handles.onClose(error.message));
+        return ws;
+      },
+    });
+    try {
+      expect(await page.edit({ type: "undo", revision: first.revision, wholeImport: true }, { idempotencyKey: "undo-conversion" })).toMatchObject({ status: "saved" });
+    } finally {
+      page.close();
+    }
+    expect(await imported()).toBe(0);
     expect((await app.models.head(modelId)).revision).toBe(mainBefore.revision);
   }, 120_000);
 

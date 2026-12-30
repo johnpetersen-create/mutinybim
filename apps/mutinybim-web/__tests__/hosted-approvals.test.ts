@@ -78,6 +78,30 @@ test("native checkpoint is readable in both themes, requires explicit choice, an
   expect(await app.db.modelsOf("native-person")).toEqual([]);
 });
 
+test("a pruned approval gives the same recovery advice as another account's link", async () => {
+  const expired = randomUUID(), other = randomUUID();
+  await app.db.createUser({ id: "other-person", email: "other@example.test", displayName: "First", passwordHash: null });
+  for (const id of [expired, other]) {
+    await app.db.saveAssistantApproval({
+      id, user_id: id === expired ? "native-person" : "other-person", client_name: "Test Assistant",
+      model_id: "fixture", model_name: "Private model", summary: "Private request", details: [],
+      kind: "retry", key: id, state: "waiting", outcome: null, landing: null,
+      created_at: Date.now() - (id === expired ? 24 * 60 * 60_000 : 0),
+    });
+    const response = await fetch(`${origin}/approvals/${id}`, { headers: { cookie } });
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const html = await response.text();
+    expect(html).toContain("may have expired");
+    expect(html).toContain("ask for a new link");
+    expect(html).toContain('href="/approvals"');
+    expect(html).not.toContain("Private request");
+    expect(html).not.toContain("Private model");
+  }
+  expect(await app.db.assistantApproval(expired)).toBeNull();
+  expect((await app.db.assistantApproval(other))?.state).toBe("waiting");
+});
+
 test("foreign or missing Origin, bearer fallback, unexpected identity and duplicate fields never reach the provider action", async () => {
   const count = submissions.length;
   const deniedHeaders: Record<string, string>[] = [{ origin: "https://elsewhere.example" }, { origin: "" }, { authorization: "Bearer rejected" }, { "sec-fetch-site": "cross-site" }];

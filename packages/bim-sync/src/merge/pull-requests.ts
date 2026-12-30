@@ -137,7 +137,7 @@ export type PullRequestAction =
   | { action: "pullGet"; id: string; live?: boolean; compare?: PullHeads & { changesOnly?: true } }
   | (Versioned & { action: "pullReact"; commentId: string; kind: PullReaction; active: boolean })
   | { action: "pullRules"; rules: PullRules }
-  | { action: "pullCreate"; branchId: string; title: string; body: string; draft: boolean; reviewerIds: string[]; branchHead: number; mainHead: number }
+  | { action: "pullCreate"; branchId: string; targetId?: string | null; title: string; body: string; draft: boolean; reviewerIds: string[]; branchHead: number; mainHead: number }
   | (Versioned & { action: "pullEdit"; title?: string; body?: string; reviewerIds?: string[] })
   | (Versioned & { action: "pullTransition"; expected?: PullHeads; event: "ready" | "draft" | "close" | "reopen" | "refresh" })
   | (Versioned & { action: "pullComment"; image?: ReviewPicture; purpose?: "request_review" | "finding"; body: string; threadId?: string; anchor?: PullAnchor })

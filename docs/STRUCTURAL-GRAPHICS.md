@@ -54,9 +54,9 @@ How structural drawings should look in MutinyBIM: line widths, lettering, titles
 | Notes and dimensions: cap height h, capitals, one sans family | Mandatory | Published, measured | As authored |
 | Liberation Sans | Default | Specimen | Yes (the note face) |
 | Roboto Condensed where width is short | Alternative | Specimen | Not yet |
-| Line pitch 1.5h, at least h between notes | Default | Published, measured | Not yet |
+| Line pitch 1.5h, at least h between notes | Default | Published, measured | Notes set at 1.67h |
 | Plan tags and marks at h where they fit | Preference | Open: larger tags collide today | Not yet |
-| All lettering embedded in the PDF | Mandatory | Published | Not checked here |
+| All lettering embedded in the PDF | Mandatory | Published | Note face yes; title block Helvetica not embedded |
 
 ## 3. Detail titles
 
@@ -64,26 +64,32 @@ How structural drawings should look in MutinyBIM: line widths, lettering, titles
 
 | Rule | Kind | In the product |
 | --- | --- | --- |
-| Every detail states a scale or "NTS" | Mandatory | Views on sheets state their scale |
-| Regular weight, cap 3.2 (up to 3.6) | Default | Not yet |
-| Rule 0.35 (0.25 allowed), fitted to the title | Default | Not yet |
-| Number in a circle of diameter 4h | Default | Not yet |
-| Scale at cap 2.0, without the word SCALE | Default | Not yet |
-| Bold title | Alternative | Today's default |
+| Every detail states a scale or "NTS" | Mandatory | Yes, on views placed on sheets |
+| Regular weight, cap 3.2 (up to 3.6) | Default | Yes, on profiled views |
+| Rule 0.35 (0.25 allowed), fitted to the title | Default | Yes, on profiled views |
+| Number in a circle of diameter 4h | Default | Yes, on profiled views |
+| Scale at cap 2.0, without the word SCALE | Default | Yes, on profiled views |
+| Bold title | Alternative | The default without a profile |
+
+A project's own text style for view titles wins over these.
 
 A rule and a numbered bubble give the hierarchy, so the lettering does not need to be bold. Judgment, informed by the published and measured title forms.
 
 ## 4. Elevation marks
 
+One datum serves every level. The author gives the description, the point and the value; the profile draws the rest.
+
 | Rule | Kind | In the product |
 | --- | --- | --- |
-| Level, target and value are never altered to fit | Mandatory | Yes: styling changes widths only |
-| Quartered circle, diameter 2h, on the level line | Default (open triangle allowed) | Not yet as a default |
-| Description over the line, value under it, cap h | Default | Not yet |
-| Line 0.13; gap from the object 0.5h; extends until the words clear geometry | Default | Width only, with the annotation role |
-| Symbol on the side away from the object, mirrored as needed | Preference | Authored |
+| Level, target and value are never altered to fit | Mandatory | Yes |
+| A value nobody on this drawing sets is written as words (REF. CIVIL, REF. ARCH, REF. PLAN), never made up | Mandatory | `valueText`, or a spot elevation's stated words |
+| Level line from 1.5 mm off the point to a circle at its far end | Default | `drafting.elevationMarker` and native spot elevations on a profiled view |
+| Circle 4.5 mm, upper right and lower left quarters filled, no crosshairs | Default | Same, both facing directions |
+| Description over the line and value under it, both ending 2.2 mm short of the circle; cap height 2.4 mm | Default | Same |
+| No "EL." or equals sign added. Words the author typed stand as typed | Default | Same |
+| Open triangle, other sizes | Author override | `glyph`, `size`, `textHeight` |
 
-The quartered datum rests on the weakest sample (three sheets).
+The convention follows the reference illustration the owner supplied. Original professional sheets showing elevation datums were not available when it was set, so its proportions are not measured from them.
 
 ## 5. Materials
 
@@ -93,12 +99,18 @@ The quartered datum rests on the weakest sample (three sheets).
 | --- | --- | --- | --- |
 | A material is drawn only if the author supplied it | Mandatory | Scope | Yes |
 | Hatching is never required; an open cut is valid | Mandatory | Judgment | Yes |
-| Earth: groups of three strokes turning 90 degrees, at 45 degrees, grey, along grade and contact faces, 1.35h deep, spacing slightly irregular | Default | Specimen | Not yet |
-| Concrete: stipple with occasional triangles (sparser, open or light tone allowed) | Default | Specimen | Not yet |
+| Earth: groups of three strokes turning 90 degrees, at 45 degrees, grey, along grade and contact faces, 1.35h deep, spacing slightly irregular | Default | Specimen | Yes, for an `earth` fill with no typed spacing |
+| Concrete: stipple with occasional triangles (sparser, open or light tone allowed) | Default | Specimen | Yes, for a `concrete` fill with no typed spacing |
+| Sand and grout: finer, closer stipple with no triangles | Default | Owner's reference sheet | Yes, for a `sand` fill with no typed spacing |
+| A grout bed is a trapezoid: each side starts at the plate edge and slopes out to the concrete | Default | Owner direction and reference sheet | `drafting.groutBed`; a bed drawn by hand stays as drawn |
 | Reinforcement in section: solid dot at true size | Default | Published, measured | As authored |
 | Masonry, timber and steel patterns | Unchanged | Not redesigned | |
 
 A localised earth band reads as ground without filling the sheet with pattern; a heavy all-over hatch competes with the cut outline.
+
+The band follows the edges of the earth region where a drawn line or solid runs along them, and the sides of solids inside it. A region that touches nothing takes its upper edges. It draws no outline round the ground unless the region asks for one.
+
+Placed grout spreads past what bears on it, so a rectangle misdescribes it. The thickness and how far it projects come from the project. With no projection given, `drafting.groutBed` draws 45 degrees, which is a shape and not a requirement.
 
 ## 6. Symbols and dimensions
 
@@ -106,11 +118,15 @@ A localised earth band reads as ground without filling the sheet with pattern; a
 
 | Rule | Kind | Basis | In the product |
 | --- | --- | --- | --- |
-| Filled arrowhead 1.33h long, width one third of length | Default | Published, measured | Not yet |
-| 45-degree tick of length h | Default | Published | Not yet |
-| Extension line gap and overrun 0.5h | Default | Published | Not yet |
-| Inches only under one foot (keeping 0' allowed) | Default | Judgment | Not yet |
-| One zig-zag break running 1.25h past the object; object lines stop at it | Default | Published, measured | Not yet |
+| Filled arrowhead 1.33h long, width one third of length | Default | Published, measured | Yes, on note leaders and dimension arrows |
+| 45-degree tick of length h | Default | Published | Yes |
+| Extension line gap and overrun 0.5h | Default | Published | Yes |
+| Inches only under one foot (keeping 0' allowed) | Default | Judgment | Yes, unless the dimension names its units |
+| One zig-zag break running 1.25h past the object; object lines stop at it | Default | Published, measured | Lines stop. The overrun is where the author puts the break's ends |
+
+**Lettering.** Level dimension text reads from the bottom of the sheet. Text on a vertical or sloped dimension line runs along it and reads from the right of the sheet; a value too long for its segment stays level beside the line. On a profiled view a whole number and its fraction (`11 5/8"`) stay on one line unless the two together are wider than the note.
+
+A break stops only what is in its detail group and crosses it: lines, polylines, arcs, circles and filled regions. Notes, dimensions, symbols and ungrouped neighbours are never cut, and no geometry changes. In a script: `drafting.breakLine(ctx, { view, from, to, cuts: [wall, bars] })`. In the editor: place **Break line (stops the lines grouped with it)** and group it with what it breaks.
 
 ## 7. Note layout
 
@@ -119,15 +135,28 @@ A localised earth band reads as ground without filling the sheet with pattern; a
 **Mandatory.** A drawing with any of these needs correction:
 
 1. Leaders cross each other or pass through another note.
-2. Text overlaps text, a symbol, linework or cut material.
-3. A leader runs along a drawn line, or crosses a weld or section symbol it does not point to.
-4. Wording or a target was changed to make room.
+2. Text hides a structural element (its lines or cut material), a drawn line, a symbol or other text. Earth is not structure: a note or leader may cross the earth marks.
+3. A leader is straight. Every leader is a level landing off the words, then one angled leg into the target.
+4. A leader is too short to read.
+5. A leader runs along a drawn line, or crosses a weld or section symbol it does not point to.
+6. Wording or a target was changed to make room.
 
-If no placement satisfies all four, say so. Do not pick one silently.
+If no placement satisfies all six, say so. Do not pick one silently.
 
-**Preferences,** traded against each other: short leaders; inclined leg 25 to 60 degrees; little travel across cut material; notes near their targets; aligned note edges; clear of earth pattern. About 2.5h from geometry is a starting point, not a minimum. A leader crossing a dimension line is worth avoiding but is not a fault: treating it as one produced long leaders across sections. Fixed note columns are not required.
+**Arrangement.**
 
-In the product: a person or agent can ask for notes to be composed, preview it and apply it. Styling never moves a note.
+- A note goes on the side of the detail that its target is on.
+- Notes on one side stack in the order of their targets, so leaders cannot cross.
+- Each note stays as level with its target as those rules allow. Among equals, shorter is better.
+
+In the product, on a profiled view:
+
+- **Leaders bend by themselves.** An automatic leader, or one with no elbow placed, draws with a landing and a bend. An elbow a person placed is kept.
+- **Placing notes by hand is the dependable way today.** Put them in a column beside the detail and give each leader an `elbow`; a profiled landing starts at the words.
+- **Composing can lay out a small detail.** `drafting.composeNotes` proposes the arrangement above and `drafting.applyComposition` applies it, inside the view's crop, so fit the crop with a generous margin first. Notes written with `drafting.note` and no `elbow` can be composed. `drafting.check` reports crossings and covered words left by hand placement. A callout stack's elbows count as placed by hand, so composing keeps them. Styling never moves a note.
+- **What composing can't place, it reports.** A note with no clear place stays where it was written and the result says `unresolved`. This still happens on dense details: check the drawing.
+
+The numbers are provisional until printed: total leader 8 mm or more, angled leg 5 mm or more, turn 15 degrees or more, stacked notes 1.5 mm or more apart.
 
 ## 8. Sheets
 
@@ -144,15 +173,65 @@ A new detail view with discipline **structure** takes `struct.usgs-1` when it is
 
 - `drafting.view(ctx, { ..., discipline: "structure", graphicsProfile: null })` creates one without it.
 - `drafting.graphicsProfile(ctx, { view, profile })` sets or clears it on an existing view.
-- A `drafting.graphicStyle` with a `lineRole` says what its items are, so they take that role's width.
+- Say what an item is with a built-in style, so it takes that role's width. No style has to be created and no width given.
 
-In the editor, open the detail’s **General & scale** settings. Choose a **Graphics profile** or select **No profile** to use standard pens. If a template controls the profile, edit its **Detail & scale** settings or detach the template. Plans, sections cut from the model, and elevations take no profile.
+| Style id | For |
+| --- | --- |
+| `struct.cut-outline` | Outlines of what the detail cuts |
+| `struct.reinforcement` | Bars |
+| `struct.primary-member` | The member the drawing is about |
+| `struct.secondary` | Internal, hidden, existing and earth outlines |
+| `struct.finished-grade` | Grade lines |
+| `struct.annotation` | Datum, break and other annotation linework drawn as lines |
+| `struct.material` | Material strokes drawn as lines |
+
+A region with one of these and no fill of its own draws its outline only. A `drafting.graphicStyle` with a `lineRole` does the same for a look of your own.
+
+In the editor, open the detail’s **General & scale** settings. Choose a **Graphics profile** or select **No profile** to use standard pens. If a template controls the profile, edit its **Detail & scale** settings or detach the template. Plans, sections cut from the model, and elevations take no profile. Select a drawn item and use **Graphic style** to name its style.
 
 The decisions behind the implementation are in [Decisions: structural graphics profile](structural-decisions/graphics-profile.md).
 
+## Status of each rule
+
+As of 29 December 2026. A rule's requirement is unchanged by its status. "Verified" means a test or an inspected render, never paper.
+
+| Rule | Status |
+| --- | --- |
+| Line widths: reinforcement, cut outline, secondary, finished grade | Implemented and verified |
+| Width 0.50 for primary members in a plan | Intentionally deferred |
+| Width 0.13 for leaders, dimensions, datums, breaks and bubbles | Partially implemented (datum and break linework needs the annotation role). Pending physical print verification |
+| Width 0.09 for material patterns | Implemented and verified on screen and in PDF. Pending physical print verification |
+| Reinforcement and cut outlines heavier than annotation | Implemented and verified for default widths. An authored weight can override it |
+| Halftone keeps its width | Implemented and verified |
+| Cap height, capitals, one sans family | Partially implemented: size and face are defaults, capitals are as authored |
+| Liberation Sans | Implemented and verified |
+| Roboto Condensed where width is short | Unimplemented |
+| Line pitch 1.5h | Partially implemented: notes set at 1.67h |
+| Plan tags at h | Intentionally deferred |
+| All lettering embedded in the PDF | Partially implemented: note face embedded; title block Helvetica is not |
+| Detail titles (scale, weight, rule, bubble, bold alternative) | Implemented and verified |
+| Elevation marks (all rows) | Implemented and verified. Proportions not measured from professional originals |
+| Materials only as supplied; hatch optional | Implemented and verified |
+| Earth, concrete, sand and grout marks | Implemented and verified on screen and in PDF |
+| Grout bed trapezoid | Partially implemented: a script helper, no editor tool |
+| Reinforcement dot at true size | Unimplemented: as authored, not enforced |
+| Masonry, timber and steel patterns | Intentionally deferred |
+| Arrowhead, tick, extension lines, inches under a foot | Implemented and verified |
+| Break line: object lines stop | Implemented and verified for grouped lines and regions; components are not cut |
+| Break line: 1.25h overrun | Partially implemented: set by where the author puts the ends |
+| Level and aligned vertical dimension lettering; mixed fractions | Implemented and verified |
+| Note rules 1 and 2 (no crossings, nothing hidden) | Partially implemented: composing avoids and reports them; hand placement is not prevented |
+| Note rule 3 (bent leaders) | Implemented and verified; an elbow a person placed is kept |
+| Note rules 4 and 5 (length; running along lines and symbols) | Partially implemented |
+| Note rule 6 (no changed wording or targets) | Implemented and verified |
+| Side, order and level arrangement | Partially implemented: composing only, and not on every dense detail |
+| Scale never changed; details need not be equal size | Implemented and verified |
+| Title below the lowest ink | Unimplemented: not checked |
+| 1.5 inch sheet modules | Unimplemented |
+
 ## Open
 
-Print survival of 0.13 and 0.09; line pitch on real layouts; plan label size and placement; masonry, timber and steel patterns; centre-line dash lengths.
+Print survival of 0.13 and 0.09; title block font embedding; line pitch on real layouts; plan label size and placement; masonry, timber and steel patterns; centre-line dash lengths.
 
 ## Sources
 

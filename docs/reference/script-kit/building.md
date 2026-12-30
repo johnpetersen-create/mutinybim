@@ -27,6 +27,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.roof`](#buildingroof): A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) returns its id.
 - [`building.rafterInsulation`](#buildingrafterinsulation): Place insulation between two straight parallel beams, flush with their undersides.
 - [`building.setRafterInsulationThickness`](#buildingsetrafterinsulationthickness): Change the thickness of one rafter insulation field perpendicular to its roof plane.
+- [`building.rafterInsulationBays`](#buildingrafterinsulationbays): Read-only detection of candidate insulation bays between straight parallel rafters on one selected planar roof face.
 - [`building.stair`](#buildingstair): A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings, two flights equal or unequal (`flightRisers: [9, 15]`).
 - [`building.setStairArrival`](#buildingsetstairarrival): Set or replace the native slab whose top should meet the upper stair exit.
 - [`building.railing`](#buildingrailing): A guardrail or handrail (`architecture.railing` → `IfcRailing`) along a straight run or multi-segment polyline (`glass`, `picket`, `cable`, `horizontal_bar`, or `solid`, default 42" IBC commercial height); returns its id.
@@ -38,6 +39,11 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.column`](#buildingcolumn): A structural or architectural column at a plan point with fixed `height` or level-tied `topLevel`/`topOffset`, optional `baseOffset`, `rotationDeg`, AISC wide-flange or precast concrete `section` (`PC18X18`, `PC24X24`, `PC24X36`: sized and classed `struct.column_precast`), `grade`, and `mark`, or its own plan section `outline` (one outer ring with optional `sectionHole`, in its turned axes around `at`; sets its width and depth); returns its id.
 - [`building.hollowRectangle`](#buildinghollowrectangle): Builds the outer outline and sectionHole for a sharp-cornered tube.
 - [`building.columnHeadContact`](#buildingcolumnheadcontact): Save a geometry check across the full head of a vertical column or post under a named beam, roof (including a rafter modeled as a sloping roof) or flat slab.
+- [`building.memberJoint`](#buildingmemberjoint): Explicitly define a joint between two named members (`lowerId` column/post or beam and `upperId` beam, rafter/roof or slab), naming the participating faces (`head`, `notch_seat`, or `top` against `underside`) and intended joint kind (`flush_bearing`, `notch`, `clearance`, or `connector`).
+- [`building.verifyMemberJoint`](#buildingverifymemberjoint): Verify the full contact footprint of an explicitly defined member joint without modifying the model.
+- [`building.previewMemberJoint`](#buildingpreviewmemberjoint): Preview the exact geometry cut (full-head bevel or shoulder notch) for an explicitly selected column/post-to-underside joint without modifying the model.
+- [`building.applyMemberJoint`](#buildingapplymemberjoint): Apply the explicitly selected bevel or shoulder-notch geometry (`set_column_head_cut`) to a vertical column or post head so Coordination, 3D views, sections, quantity takeoff and IFC export all use the same cut solid.
+- [`building.setColumnHeadCut`](#buildingsetcolumnheadcut): Directly set or clear (`cut: null`) an explicit planar bevel (`{ kind: "bevel", offset?, riseX, riseY }`) or rectangular shoulder notch (`{ kind: "notch", side, width, depth, seatRiseX?, seatRiseY? }`) on a rectangular vertical column or post head.
 - [`building.beam`](#buildingbeam): A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with rectangular `width`/`depth`, an AISC wide-flange `section` (`W8X10`, `W16X26`), or a precast concrete `section`: double tees `10DT24` `10DT26` `12DT30` `12DT34` `15DT34` (pretopped, 4 in. flange) and their field-topped forms `12DT34+3` / `+2` (a 2 in. flange for a 3 in. or 2 in. site topping, drawn as its own floor); a double tee's `width` is its flange width, cut down or cast wider with the stems where they are (refused when it would miss its stems or overhang more than the space between them); inverted tees `IT24/20`…`IT42/24` and L-beams `L24/20`…`L42/24` (depth/web, 6 × 12 in. ledges; an L-beam's ledge is on its left looking from `from`), rectangular beams `RB24/16`…`RB36/24` and spandrels `SP60/8`…`SP84/8`.
 - [`building.annotateBeam`](#buildingannotatebeam): Enters what a steel beam's framing-plan key prints, as values on the beam: `reactionStart` / `reactionEnd` in kips (at the physical start and end of the beam; entered, never calculated), `studs` (a count, printed `(24)`), `camber` (a length, printed `C=3/4"`), `gradeNote` (typed, e.g. `65 KSI`), `startConnection` / `endConnection` (`"moment"` draws a filled triangle at that end only; `"shear"` none), `reactionSource` (kept, not printed) and `tosReference` (the id of a reference top of steel to measure from). `null` clears a value.
 - [`building.turnKey`](#buildingturnkey): Turns the plan keys of columns and foundations: `up_left`, `up_right`, `down_left` or `down_right`.
@@ -108,6 +114,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.ffeSchedule`](#buildingffeschedule): The FF&E schedule of the furniture placed: one row per item (its element type, values and modelled size) with its tag, vendor, item code, finish, fabric, vendor size, quantity, ids and the rooms it stands in, worked out from where each piece stands (basis "inferred"); inNoRoom counts the rest. missing counts the rows with no value for each field: a blank stays blank and is never guessed. sharedTags lists tags more than one item carries.
 - [`building.compartment`](#buildingcompartment): Names a fire compartment (a fire area, or a smoke one) and puts the rooms you list in it.
 - [`building.compartmentReport`](#buildingcompartmentreport): Reads each compartment (building.compartment, or a fire area drawn as an outline) as the model stands: its rooms, every wall round it with its length, fire rating, where the rating comes from, what is beyond it, and how far its top stops below the floor above, and each door, window and hole in those walls with its own rating.
+- [`building.wetAreas`](#buildingwetareas): Reads whether the walls and floor of each wet area you name carry a membrane layer, and how much of them has none.
 - [`building.ratedCrossings`](#buildingratedcrossings): Lists every pipe, duct, conduit and tray that goes through a modeled wall or floor with a fire rating: the wall or floor and its hours, the run, its size, system and insulation, where it goes through, the hole modeled there and the space left round the run in it (below 0 it doesn't fit), and way: through, inside (it ends or runs along in there) or edge (part of its section cuts in).
 - [`building.penetration`](#buildingpenetration): Cut a service penetration opening where a straight run (pipe, duct, conduit, or tray) crosses a wall, floor slab, or roof, sized from the run's outer envelope (product OD, insulation, and skew across the host thickness) plus `clearance` (default 0.5 in.) on every side.
 - [`building.penetrations`](#buildingpenetrations): Read-only schedule of every straight service run (pipe, duct, conduit, tray) crossing any wall, floor slab, or roof (both rated and unrated), grouped by host.
@@ -192,8 +199,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.ceiling`](#buildingceiling): A ceiling on a level at a height above it (`form`: flat ACT grid, soffit with vertical fascia skirt, cloud, sloped, or open_to_structure for a dashed plan boundary with no board in 3D, sections or IFC) with optional real-scale ACT `grid` (`preset: "2x4" | "2x2"` or custom `spacingX`/`spacingY`, `origin`, `rotationDeg`), `material`, and `holes`; returns its id.
 - [`building.setCeilingThickness`](#buildingsetceilingthickness): Set an existing ceiling's own thickness, up from its underside: its height (the underside a room reads) stays where it is. `null` takes its own thickness away, so it is drawn 20 mm thick as before.
 - [`building.layers`](#buildinglayers): A wall's, slab's or roof's material layers, exterior (or top) layer first: each layer's material, its `color` and `opacity` (an IFC import keeps the file's), thickness, function and whether it is stud space (`studSpace`), the face a wall's first layer is on (`exteriorSide`), and `fits`: the layers add up to its thickness within 10 mm, or 2 % of a thicker element (the check an IFC import makes before keeping a file's layers, and an IFC export before saying where they lie).
-- [`building.lookInside`](#buildinglookinside): What is inside a wall, floor or ceiling at one place, the same answer a person gets holding 3 in a walk: a round window (2 ft across, or `radius`) into what a line meets. `words` says it in the project's units: what is under the middle with its size, whether it is `within` or `behind` what is opened, the layers with their thicknesses, and `notes`. `window.steps` are the layers with how deep each starts, `window.inside` everything standing in the window (framing, pipes, ducts, conduit) and `window.members` the framing among it. `crossed` lists everything a line through the middle goes through, nearest first, with the layers where the line crosses them.
+- [`building.lookInside`](#buildinglookinside): What is inside a wall, floor or ceiling at one place, the same answer a person gets holding 3 in a walk: a round window (1,200 mm across by default, or set `radius`) into what a line meets. `words` says it in the project's units: what is under the middle with its size, whether it is `within` or `behind` what is opened, the layers with their thicknesses, and `notes`. `window.steps` are the layers with how deep each starts, `window.inside` everything standing in the window (framing, pipes, ducts, conduit) and `window.members` the framing among it. `crossed` lists everything a line through the middle goes through, nearest first, with the layers where the line crosses them.
 - [`building.ceilingTileCenter`](#buildingceilingtilecenter): Snaps a plan point to the exact center of the nearest real-scale ACT ceiling tile cell (full cell for 2'×4' LED troffers, or pass `{ deviceWidth: units.in(24), deviceDepth: units.in(24) }` for 2'×2' HVAC diffusers/grilles seated squarely inside half of a 2'×4' bay).
+- [`building.measureDistance`](#buildingmeasuredistance): Measure between two points in model coordinates.
 - [`building.copyToLevels`](#buildingcopytolevels): Copies placed parts, run segments, run fittings (taps hosted on copied trunks included) and ceilings or soffits from one level to one or more others as one edit: typical floors (Revit's Paste Aligned to Selected Levels).
 - [`building.thermalShellFromLink`](#buildingthermalshellfromlink): Turns a linked IFC's walls, doors, windows and rooms on one level into a native analytical thermal shell, for a model whose architecture is only a link: `building.spaceBoundaries`, `thermal.compileEpJson` and `mechanical.designDayLoads` then have closed rooms to read.
 - [`building.siteLocation`](#buildingsitelocation): Reads the model's site geographic location, climate/weather reference, design-day conditions, Plan North vs True North (`trueNorthDeg`, `planNorthLabel`, `isRotatedFromTrueNorth`), and derived ISA barometric pressure.
@@ -1228,6 +1236,84 @@ export default defineScript({
 
 </details>
 
+## building.rafterInsulationBays
+
+Read-only detection of candidate insulation bays between straight parallel rafters on one selected planar roof face. Projects existing rafters onto the roof plane, sorts them across the slope, and measures the actual clear gap between adjacent inner rafter faces (not nominal spacing). Uses explicit startEdge/endEdge when supplied, or unambiguous transverse end framing or straight perpendicular roof face edges otherwise. Flags missing or skewed boundaries, non-parallel rafters, roof openings (native holes and hosted voids), framing obstructions, and existing insulation as needs_review without modifying the model. Each unambiguous candidate includes a placement object ready to pass directly to building.rafterInsulation with material and thickness. Read levels, beams, element_type, architecture.roof and architecture.rafter_insulation (or reads: { all: true } to also check walls, columns, parts and MEP runs).
+
+```ts
+rafterInsulationBays(ctx: ScriptContext, spec: RafterInsulationBaysSpec): RafterInsulationBaysPreview
+```
+
+Topics: detect insulation bays, candidate insulation bays, roof insulation bays, rafter insulation bays, find rafter bays, rafter clear width, rafter spacing, roof face insulation, insulation bay preview
+
+<details><summary>Example script</summary>
+
+```ts
+/** Run locally with `npm run example -- rafter-insulation-bays`. */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["beam", "element_type", "architecture.roof", "architecture.rafter_insulation"] },
+  parameters: {
+    placeAccepted: { type: "boolean", label: "Place the first unambiguous candidate bay", default: true },
+  },
+  run(ctx, { placeAccepted }) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    const pt = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+    const roof = building.roof(ctx, {
+      level, form: "shed", slopeRise: 0.75, slopeDirectionDeg: 90, baseOffset: mm(650),
+      points: [pt(32000, 0), pt(34200, 0), pt(34200, 2400), pt(32000, 2400)],
+    });
+    const rafter = (x: number, width = 80) => {
+      const elementId = building.beam(ctx, {
+        level, from: pt(x, 0), to: pt(x, 2400), width: mm(width), depth: mm(250),
+      });
+      ctx.edit({ type: "set_element_placement", elementId, placement: {
+        kind: "line", levelId: level, start: { x, y: 0 }, end: { x, y: 2400 },
+        startOffsetMm: 500, endOffsetMm: 2300, lateral: "center", vertical: "top",
+      } });
+      return elementId;
+    };
+
+    // Three parallel rafters with unequal clear widths: 520 mm (bay 0) and 700 mm (bay 1).
+    rafter(32240, 80);  // inner right face at 32280
+    rafter(32860, 120); // inner left at 32800 (520 mm clear), inner right at 32920
+    rafter(33660, 80);  // inner left at 33620 (700 mm clear)
+
+    const preview = building.rafterInsulationBays(ctx, { roof });
+    ctx.report("Detected insulation bays", {
+      roof: preview.roof,
+      rafters: preview.rafters,
+      candidates: preview.candidates.map(b => ({
+        index: b.index, rafters: b.rafters, clearWidthMm: b.clearWidthMm,
+        clearLengthMm: b.clearLengthMm, availableDepthMm: b.availableDepthMm,
+      })),
+      needsReview: preview.needsReview.map(b => ({
+        index: b.index, rafters: b.rafters, reasons: b.reasons,
+      })),
+    });
+
+    const accepted = preview.candidates[0];
+    if (placeAccepted && accepted?.placement) {
+      building.rafterInsulation(ctx, {
+        ...accepted.placement,
+        thickness: mm(160),
+        material: "architecture.batt_insulation",
+      });
+    }
+    if (ctx.decisions.storybook({ limit: 1 }).strictProvenance) {
+      ctx.note({ publicNote: "Detected unequal rafter bays on a pitched roof face and placed one accepted bay." });
+    }
+    ctx.label("Detect candidate insulation bays on a pitched roof face");
+  },
+});
+```
+
+</details>
+
 ## building.stair
 
 A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings, two flights equal or unequal (`flightRisers: [9, 15]`). Returns its id. Drawn at the sizes given: `width`, `tread`, `landingDepth` and `wellGap` (a U: the width between walls less both flights) are never stretched to a code minimum; `checks.buildingCode` reports what falls short (example stair-given-sizes). `from` to `to` is the run, Flight 1 of an L or U or the whole run of a straight stair, and sets the tread; with `tread`, `to` sets only the direction. Set arrivalSlabId to check the last flight against a specific native slab. The level controls rise even when the arrival is bound. To move one later on its own level, give `set_element_placement` a line on that level (start, end, zero offsets): the stair keeps its id, width, tread on a run of the same length, values, risers, zone, group and phases, and its run is checked for the risers it has (example stair-move). To put it on another level, draw it again.
@@ -1785,6 +1871,355 @@ export default defineScript({
       ctx.note({ publicNote: "Compared the whole column head with the sloping roof underside." });
     }
     ctx.label("Check both edges of a post under a sloping rafter");
+  },
+});
+```
+
+</details>
+
+## building.memberJoint
+
+Explicitly define a joint between two named members (`lowerId` column/post or beam and `upperId` beam, rafter/roof or slab), naming the participating faces (`head`, `notch_seat`, or `top` against `underside`) and intended joint kind (`flush_bearing`, `notch`, `clearance`, or `connector`). Supports explicit notch dimensions, deliberate clearances, per-joint tolerance, and separately specified connectors without ever inferring a joint from proximity, fasteners or load capacity. Read both members, their levels and types, and `struct.column_head_contact`. See the timber-joint-bevel example.
+
+```ts
+memberJoint(ctx: ScriptContext, spec: MemberJointSpec): string
+```
+
+Topics: member joint, timber joint, post to rafter, bevel post head, flush bearing, notch joint, shoulder notch, deliberate clearance, connector joint, rafter bearing, beam bearing, gable framing
+
+<details><summary>Example script</summary>
+
+```ts
+/** Run locally with `npm run example -- timber-joint-bevel`. */
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { id: "timber-joint-level", name: "Timber gable joint", elevation: mm(0) });
+    const point = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+
+    // Minimal repro (#984): 80 x 120 mm timber post ending at Z = 1,000 mm under a 0.79-rise rafter.
+    const postId = building.column(ctx, {
+      id: "timber-post-1",
+      level,
+      at: point(0, 0),
+      width: mm(80),
+      depth: mm(120),
+      height: mm(1000),
+      columnMaterial: "timber",
+    });
+    const rafterId = building.roof(ctx, {
+      id: "timber-rafter-1",
+      level,
+      points: [point(-40, -100), point(40, -100), point(40, 100), point(-40, 100)],
+      form: "shed",
+      baseOffset: mm(921),
+      thickness: mm(160),
+      slopeDirectionDeg: 90,
+      slopeRise: 0.79,
+    });
+
+    // 1. Define the explicit flush bearing joint without inferring from proximity.
+    const jointId = building.memberJoint(ctx, {
+      id: "post-rafter-joint-1",
+      lowerId: postId,
+      upperId: rafterId,
+      kind: "flush_bearing",
+      lowerFace: "head",
+      upperFace: "underside",
+      tolerance: mm(2),
+    });
+
+    // 2. Verify before beveling: 47.4 mm overlap on the low edge and 47.4 mm gap on the high edge.
+    ctx.report("Before bevel", building.verifyMemberJoint(ctx, jointId, { tolerance: mm(2) }));
+
+    // 3. Preview the bevel geometry (read-only), then apply the explicit cut.
+    const preview = building.previewMemberJoint(ctx, { jointId, mode: "bevel" });
+    ctx.report("Bevel preview", preview);
+    building.applyMemberJoint(ctx, { jointId, mode: "bevel" });
+
+    // 4. Re-verify after beveling: full flush bearing within tolerance in Coordination.
+    ctx.report("After bevel", building.verifyMemberJoint(ctx, jointId, { tolerance: mm(2) }));
+    ctx.report("Coordination", checks.clashReport(ctx, { ids: [jointId], types: ["junctions"], detail: "full", tolerance: mm(2) }));
+
+    if (ctx.decisions.storybook({ limit: 1 }).strictProvenance) {
+      ctx.note({ publicNote: "Defined, verified, previewed and applied a flush-bearing bevel on the timber post head under the 0.79-rise rafter." });
+    }
+    ctx.label("Define, verify and bevel a timber post head under a sloped rafter");
+  },
+});
+```
+
+</details>
+
+## building.verifyMemberJoint
+
+Verify the full contact footprint of an explicitly defined member joint without modifying the model. Reports coverage (`full`, `partial`, `none`), contact area, coverage ratio, max gap, max overlap, measured 3D witness coordinates, both element IDs, configured tolerance and findings. Uses the exact same geometric verification engine as Coordination (`struct.column_head_contact` in `checks.clashReport`).
+
+```ts
+verifyMemberJoint(ctx: ScriptContext, jointId: string, options?: { readonly tolerance?: Measure }): MemberJointVerification
+```
+
+Topics: verify joint, verify member joint, timber joint verification, contact footprint, gap, overlap, incomplete contact, bearing check, post head check
+
+<details><summary>Example script</summary>
+
+```ts
+/** Run locally with `npm run example -- timber-joint-bevel`. */
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { id: "timber-joint-level", name: "Timber gable joint", elevation: mm(0) });
+    const point = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+
+    // Minimal repro (#984): 80 x 120 mm timber post ending at Z = 1,000 mm under a 0.79-rise rafter.
+    const postId = building.column(ctx, {
+      id: "timber-post-1",
+      level,
+      at: point(0, 0),
+      width: mm(80),
+      depth: mm(120),
+      height: mm(1000),
+      columnMaterial: "timber",
+    });
+    const rafterId = building.roof(ctx, {
+      id: "timber-rafter-1",
+      level,
+      points: [point(-40, -100), point(40, -100), point(40, 100), point(-40, 100)],
+      form: "shed",
+      baseOffset: mm(921),
+      thickness: mm(160),
+      slopeDirectionDeg: 90,
+      slopeRise: 0.79,
+    });
+
+    // 1. Define the explicit flush bearing joint without inferring from proximity.
+    const jointId = building.memberJoint(ctx, {
+      id: "post-rafter-joint-1",
+      lowerId: postId,
+      upperId: rafterId,
+      kind: "flush_bearing",
+      lowerFace: "head",
+      upperFace: "underside",
+      tolerance: mm(2),
+    });
+
+    // 2. Verify before beveling: 47.4 mm overlap on the low edge and 47.4 mm gap on the high edge.
+    ctx.report("Before bevel", building.verifyMemberJoint(ctx, jointId, { tolerance: mm(2) }));
+
+    // 3. Preview the bevel geometry (read-only), then apply the explicit cut.
+    const preview = building.previewMemberJoint(ctx, { jointId, mode: "bevel" });
+    ctx.report("Bevel preview", preview);
+    building.applyMemberJoint(ctx, { jointId, mode: "bevel" });
+
+    // 4. Re-verify after beveling: full flush bearing within tolerance in Coordination.
+    ctx.report("After bevel", building.verifyMemberJoint(ctx, jointId, { tolerance: mm(2) }));
+    ctx.report("Coordination", checks.clashReport(ctx, { ids: [jointId], types: ["junctions"], detail: "full", tolerance: mm(2) }));
+
+    if (ctx.decisions.storybook({ limit: 1 }).strictProvenance) {
+      ctx.note({ publicNote: "Defined, verified, previewed and applied a flush-bearing bevel on the timber post head under the 0.79-rise rafter." });
+    }
+    ctx.label("Define, verify and bevel a timber post head under a sloped rafter");
+  },
+});
+```
+
+</details>
+
+## building.previewMemberJoint
+
+Preview the exact geometry cut (full-head bevel or shoulder notch) for an explicitly selected column/post-to-underside joint without modifying the model. Computes the exact local slopes, corner heights, and before/after contact gap and overlap measurements from the target underside. Geometry preview only; does not infer fasteners, structural performance or load capacity.
+
+```ts
+previewMemberJoint(ctx: ScriptContext, spec: MemberJointModelSpec): MemberJointPreview
+```
+
+Topics: preview joint, bevel preview, notch preview, post head bevel, sloped rafter bevel, timber joint preview, model joint
+
+<details><summary>Example script</summary>
+
+```ts
+/** Run locally with `npm run example -- timber-joint-bevel`. */
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { id: "timber-joint-level", name: "Timber gable joint", elevation: mm(0) });
+    const point = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+
+    // Minimal repro (#984): 80 x 120 mm timber post ending at Z = 1,000 mm under a 0.79-rise rafter.
+    const postId = building.column(ctx, {
+      id: "timber-post-1",
+      level,
+      at: point(0, 0),
+      width: mm(80),
+      depth: mm(120),
+      height: mm(1000),
+      columnMaterial: "timber",
+    });
+    const rafterId = building.roof(ctx, {
+      id: "timber-rafter-1",
+      level,
+      points: [point(-40, -100), point(40, -100), point(40, 100), point(-40, 100)],
+      form: "shed",
+      baseOffset: mm(921),
+      thickness: mm(160),
+      slopeDirectionDeg: 90,
+      slopeRise: 0.79,
+    });
+
+    // 1. Define the explicit flush bearing joint without inferring from proximity.
+    const jointId = building.memberJoint(ctx, {
+      id: "post-rafter-joint-1",
+      lowerId: postId,
+      upperId: rafterId,
+      kind: "flush_bearing",
+      lowerFace: "head",
+      upperFace: "underside",
+      tolerance: mm(2),
+    });
+
+    // 2. Verify before beveling: 47.4 mm overlap on the low edge and 47.4 mm gap on the high edge.
+    ctx.report("Before bevel", building.verifyMemberJoint(ctx, jointId, { tolerance: mm(2) }));
+
+    // 3. Preview the bevel geometry (read-only), then apply the explicit cut.
+    const preview = building.previewMemberJoint(ctx, { jointId, mode: "bevel" });
+    ctx.report("Bevel preview", preview);
+    building.applyMemberJoint(ctx, { jointId, mode: "bevel" });
+
+    // 4. Re-verify after beveling: full flush bearing within tolerance in Coordination.
+    ctx.report("After bevel", building.verifyMemberJoint(ctx, jointId, { tolerance: mm(2) }));
+    ctx.report("Coordination", checks.clashReport(ctx, { ids: [jointId], types: ["junctions"], detail: "full", tolerance: mm(2) }));
+
+    if (ctx.decisions.storybook({ limit: 1 }).strictProvenance) {
+      ctx.note({ publicNote: "Defined, verified, previewed and applied a flush-bearing bevel on the timber post head under the 0.79-rise rafter." });
+    }
+    ctx.label("Define, verify and bevel a timber post head under a sloped rafter");
+  },
+});
+```
+
+</details>
+
+## building.applyMemberJoint
+
+Apply the explicitly selected bevel or shoulder-notch geometry (`set_column_head_cut`) to a vertical column or post head so Coordination, 3D views, sections, quantity takeoff and IFC export all use the same cut solid. Preview first with `building.previewMemberJoint` and land only on approval. Does not infer fasteners, structural performance or load capacity.
+
+```ts
+applyMemberJoint(ctx: ScriptContext, spec: MemberJointModelSpec): MemberJointPreview
+```
+
+Topics: apply joint, bevel post head, cut notch, model timber joint, set_column_head_cut, sloped rafter, flush bearing
+
+<details><summary>Example script</summary>
+
+```ts
+/** Run locally with `npm run example -- timber-joint-bevel`. */
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { id: "timber-joint-level", name: "Timber gable joint", elevation: mm(0) });
+    const point = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+
+    // Minimal repro (#984): 80 x 120 mm timber post ending at Z = 1,000 mm under a 0.79-rise rafter.
+    const postId = building.column(ctx, {
+      id: "timber-post-1",
+      level,
+      at: point(0, 0),
+      width: mm(80),
+      depth: mm(120),
+      height: mm(1000),
+      columnMaterial: "timber",
+    });
+    const rafterId = building.roof(ctx, {
+      id: "timber-rafter-1",
+      level,
+      points: [point(-40, -100), point(40, -100), point(40, 100), point(-40, 100)],
+      form: "shed",
+      baseOffset: mm(921),
+      thickness: mm(160),
+      slopeDirectionDeg: 90,
+      slopeRise: 0.79,
+    });
+
+    // 1. Define the explicit flush bearing joint without inferring from proximity.
+    const jointId = building.memberJoint(ctx, {
+      id: "post-rafter-joint-1",
+      lowerId: postId,
+      upperId: rafterId,
+      kind: "flush_bearing",
+      lowerFace: "head",
+      upperFace: "underside",
+      tolerance: mm(2),
+    });
+
+    // 2. Verify before beveling: 47.4 mm overlap on the low edge and 47.4 mm gap on the high edge.
+    ctx.report("Before bevel", building.verifyMemberJoint(ctx, jointId, { tolerance: mm(2) }));
+
+    // 3. Preview the bevel geometry (read-only), then apply the explicit cut.
+    const preview = building.previewMemberJoint(ctx, { jointId, mode: "bevel" });
+    ctx.report("Bevel preview", preview);
+    building.applyMemberJoint(ctx, { jointId, mode: "bevel" });
+
+    // 4. Re-verify after beveling: full flush bearing within tolerance in Coordination.
+    ctx.report("After bevel", building.verifyMemberJoint(ctx, jointId, { tolerance: mm(2) }));
+    ctx.report("Coordination", checks.clashReport(ctx, { ids: [jointId], types: ["junctions"], detail: "full", tolerance: mm(2) }));
+
+    if (ctx.decisions.storybook({ limit: 1 }).strictProvenance) {
+      ctx.note({ publicNote: "Defined, verified, previewed and applied a flush-bearing bevel on the timber post head under the 0.79-rise rafter." });
+    }
+    ctx.label("Define, verify and bevel a timber post head under a sloped rafter");
+  },
+});
+```
+
+</details>
+
+## building.setColumnHeadCut
+
+Directly set or clear (`cut: null`) an explicit planar bevel (`{ kind: "bevel", offset?, riseX, riseY }`) or rectangular shoulder notch (`{ kind: "notch", side, width, depth, seatRiseX?, seatRiseY? }`) on a rectangular vertical column or post head. The resulting solid is shared consistently across Coordination, 2D/3D views, mesh export, IFC export and quantity takeoff.
+
+```ts
+setColumnHeadCut(ctx: ScriptContext, spec: SetColumnHeadCutSpec): void
+```
+
+Topics: column head cut, set_column_head_cut, bevel column, bevel post, notch column, notch post, shoulder notch, sloped post head
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const postId = building.column(ctx, { level: "L1", at: { x: units.mm(0), y: units.mm(0) }, width: units.mm(80), depth: units.mm(120), height: units.mm(2400), material: "timber" });
+    building.setColumnHeadCut(ctx, { columnId: postId, cut: { kind: "bevel", riseX: 0, riseY: 0.79 } });
+    building.setColumnHeadCut(ctx, { columnId: postId, cut: { kind: "notch", side: "y+", width: units.mm(60), depth: units.mm(120) } });
+    building.setColumnHeadCut(ctx, { columnId: postId, cut: null });
   },
 });
 ```
@@ -2881,13 +3316,13 @@ export default defineScript({
 
 ## building.footing
 
-A concrete pad footing (`struct.footing_pad`) centered at `at` below `level` with `width`, `depth`, `thickness`, and `mark`; `classId: "struct.pile_cap"` makes it a pile cap (IfcFooting PILE_CAP) to stand on `building.pile` piles, and needs a `thickness` (only a pad has a default, 18 in.). The pad, continuous footing and pile cap schedules list types. Set `struct.fnd_mark` in `values` to choose a matching schedule design including its bars. A missing, ambiguous or incompatible mark falls back to matching the stated design without adding reinforcement. For loads on individual supports use the Footing and Pile Cap Schedule (`struct:schedule_template:footing_schedule`). Its loads stay blank until a modeled column bears on the footing. Check bearing before using the reactions. `outline` (instead of width and depth) is a simple polygon footprint, concave allowed (an L, a notch): 3 or more corners relative to `at` in the footing's frame; crossing, repeated or zero-area outlines are refused in words. Area and volume use the exact polygon. Returns its id.
+A concrete pad footing (`struct.footing_pad`) centered at `at` below `level` with `width`, `depth`, `thickness`, and `mark`; `classId: "struct.pile_cap"` makes it a pile cap (IfcFooting PILE_CAP) to stand on `building.pile` piles, and needs a `thickness` (only a pad has a default, 18 in.). For a continuous strip footing, give `classId: "struct.footing"` and a thickness. One plan dimension can reach 1 km, the other 100 m. The pad, continuous footing and pile cap schedules list types. Set `struct.fnd_mark` in `values` to choose a matching schedule design including its bars. A missing, ambiguous or incompatible mark falls back to matching the stated design without adding reinforcement. For loads on individual supports use the Footing and Pile Cap Schedule (`struct:schedule_template:footing_schedule`). Its loads stay blank until a modeled column bears on the footing. Check bearing before using the reactions. `outline` (instead of width and depth) is a simple polygon footprint, concave allowed (an L, a notch): 3 or more corners relative to `at` in the footing's frame; crossing, repeated or zero-area outlines are refused in words. Area and volume use the exact polygon. Returns its id.
 
 ```ts
 footing(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanPoint; readonly width?: Measure; readonly depth?: Measure; readonly outline?: readonly PlanPoint[]; readonly thickness?: Measure; readonly rotationDeg?: number; readonly baseOffset?: Measure; readonly mark?: string; readonly label?: string; readonly typeId?: string; readonly classId?: string; readonly material?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string
 ```
 
-Topics: footing, foundation, pad footing, pile cap, footing loads, footing schedule, concrete, structure
+Topics: footing, foundation, pad footing, strip footing, continuous footing, long footing, pile cap, footing loads, footing schedule, concrete, structure
 
 <details><summary>Example script</summary>
 
@@ -4912,6 +5347,89 @@ export default defineScript({
 
 </details>
 
+## building.wetAreas
+
+Reads whether the walls and floor of each wet area you name carry a membrane layer, and how much of them has none. Name a zone drawn on the faces of the walls round a shower or tub (or a room), how high the membrane must reach and where that height comes from. No wet area is guessed from a room's name, and tile is never taken as waterproofing: only a layer whose function is "membrane" counts, on the side of the wall's framing that faces the area. Each wall and the floor is covered, uncovered (measured, with uncoveredM2 and the reason: no_membrane or gap) or not_known (the model doesn't say: no_layers, side_not_stated, behind_structure). review lists what the model can't settle, for a person to look at: joints, open_edge (thresholds, curbs, screens), unclear_edge (a wall near the edge but not on it, or two walls), penetrations up to that height, and no_document when no assembly is named. Covered speaks of the modeled layers: it doesn't say a product suits, was installed or holds water. Ceilings, benches, niches and linked models are not read. For a live sheet: documents.placeCalcBlock(ctx, sheet, "architecture.wet_areas", at, { options: { areas, heightMm, source, assembly } }) with the ids in areas separated by commas. Set reads: { all: true }. Edits nothing.
+
+```ts
+wetAreas(ctx: ScriptContext, spec: WetAreasSpec): WetAreaReport
+```
+
+Topics: wet area, waterproofing, waterproof membrane, shower, tub surround, shower pan, bathroom membrane, wet zone, tile backer, A-1183
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Whether the walls and floor of a shower carry a membrane in the model, before and after one is added to a wall.
+ *
+ * Draw a zone on the faces of the shower's walls and say how high the membrane must reach. The read measures what is
+ * covered and lists the joints, open edges and pipes for you to look at. Tile is never taken as waterproofing, and
+ * covered doesn't mean a product suits, was installed or holds water.
+ *
+ * Run it: `npm run example -- wet-areas`.
+ */
+import { building, defineScript, documents, rendering, units } from "@permitzip/bim-script";
+
+const { mm, ft } = units;
+const HEIGHT_MM = 2000;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    sheet: { type: "text", label: "Number of the new sheet", default: "A-1184", maxLength: 20 },
+    source: { type: "text", label: "Where the membrane height comes from", default: "Sample brief: replace with your detail", maxLength: 120 },
+  },
+  run(ctx, params) {
+    ctx.note({ publicNote: "Build a sample shower and list where its walls and floor have no membrane." });
+    const level = building.level(ctx, { name: "Wet area sample level", elevation: ft(600) });
+    const at = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+
+    const tile = rendering.defineMaterial(ctx, { id: "project.wet_tile", name: "Sample tile", color: "#c8d4d8" });
+    const board = rendering.defineMaterial(ctx, { id: "project.wet_board", name: "Sample board", color: "#dddddd" });
+    const membrane = rendering.defineMaterial(ctx, { id: "project.wet_sheet", name: "Sample membrane", color: "#4f8fc0" });
+    const studs = rendering.defineMaterial(ctx, { id: "project.wet_studs", name: "Sample studs", category: "framing", color: "#ead9a8" });
+    const deck = rendering.defineMaterial(ctx, { id: "project.wet_deck", name: "Sample deck", color: "#bbbbbb" });
+    const outside = [{ material: board, thickness: mm(12), function: "substrate" }, { material: studs, thickness: mm(90), function: "structure" }, { material: board, thickness: mm(12), function: "substrate" }];
+    const wet = rendering.defineLayerSet(ctx, { id: "project.wet_wall", name: "Sample wall with a membrane", layers: [...outside, { material: membrane, thickness: mm(1), function: "membrane" }, { material: tile, thickness: mm(10), function: "finish" }] });
+    const dry = rendering.defineLayerSet(ctx, { id: "project.dry_wall", name: "Sample tiled wall, no membrane", layers: [...outside, { material: tile, thickness: mm(11), function: "finish" }] });
+    const base = rendering.defineLayerSet(ctx, { id: "project.wet_floor", name: "Sample floor with a membrane", layers: [{ material: tile, thickness: mm(10), function: "finish" }, { material: membrane, thickness: mm(1), function: "membrane" }, { material: deck, thickness: mm(90), function: "structure" }] });
+
+    // The shower's corner is at 0, 0. Both walls have it on their right, so their exterior is their left.
+    const north = building.wall(ctx, { id: "wet-north", level, from: at(-125, 1062.5), to: at(3000, 1062.5), height: mm(2700), thickness: mm(125), label: "North" });
+    const west = building.wall(ctx, { id: "wet-west", level, from: at(-62.5, -2000), to: at(-62.5, 1000), height: mm(2700), thickness: mm(125), label: "West" });
+    rendering.setFaceMaterials(ctx, [north, west], { exteriorSide: "left" });
+    rendering.setLayerSet(ctx, north, dry);
+    rendering.setLayerSet(ctx, west, wet);
+    const floor = "wet-floor";
+    ctx.edit({ type: "create_element", kind: "slab", elementId: floor, levelId: level, size: { thicknessMm: 101 }, placement: { kind: "area", outline: [{ x: 0, y: -2000 }, { x: 3000, y: -2000 }, { x: 3000, y: 1000 }, { x: 0, y: 1000 }] } });
+    rendering.setLayerSet(ctx, floor, base);
+    ctx.edit({ type: "create_zone", zoneId: "wet-shower", name: "Sample shower", purpose: "code_clearance", outline: { levelId: level, outline: [{ x: 0, y: 0 }, { x: 1500, y: 0 }, { x: 1500, y: 1000 }, { x: 0, y: 1000 }] } });
+    // The pipe to the shower head.
+    ctx.edit({
+      type: "route_run", idPrefix: "wet-arm", levelId: level, domain: "pipe", size: { shape: "pipe", nominalMm: 12.7, material: "copper" }, elevationMm: 1900,
+      system: { id: "wet-water", kind: "domestic_cold_water", name: "Sample water" }, points: [{ x: 750, y: 700 }, { x: 750, y: 1062.5 }],
+    });
+
+    const tell = (title: string) => {
+      for (const a of building.wetAreas(ctx, { areas: [{ id: "wet-shower", height: mm(HEIGHT_MM), source: params.source }] }).areas) {
+        ctx.report(title, [...a.walls.map((w) => ({ surface: w.wallId, status: w.status, uncoveredM2: w.uncoveredM2 })), { surface: "floor", status: a.floor.status, uncoveredM2: a.floor.uncoveredM2 }]);
+        ctx.report(`${title}: look at`, a.review.map((r) => ({ what: r.kind, ids: r.ids.join(", "), note: r.note })));
+      }
+    };
+    tell("Tile alone on the north wall");
+    rendering.setLayerSet(ctx, north, wet);
+    tell("With a membrane");
+
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "WET AREAS", discipline: "architecture" });
+    documents.placeCalcBlock(ctx, sheet, "architecture.wet_areas", { x: mm(20), y: mm(20) }, { title: "SAMPLE SHOWER", options: { areas: "wet-shower", heightMm: HEIGHT_MM, source: params.source } });
+  },
+});
+```
+
+</details>
+
 ## building.ratedCrossings
 
 Lists every pipe, duct, conduit and tray that goes through a modeled wall or floor with a fire rating: the wall or floor and its hours, the run, its size, system and insulation, where it goes through, the hole modeled there and the space left round the run in it (below 0 it doesn't fit), and way: through, inside (it ends or runs along in there) or edge (part of its section cuts in). Give evidenceKey, the parameter where you type each firestop note such as a tested system number, to get status documented or missing; the note on the hole counts before the one on the run, and sharedNotes names a run whose one note stands for several walls. Without evidenceKey status is not_assessed. Give listings, the limits you typed from each listing a note names (hours, kinds of wall and run, materials, largest size, insulation, least space), and each noted crossing gets listing.match: within, outside (outside names the limits it is past), not_known, or no_listing when the note names none of them. Because it reads the model as it stands, a wall raised to more hours or a larger pipe shows up as outside. It compares with what you typed, never with the listing itself: it holds no listings, and nothing here says a firestop is right or was installed. Give compartmentIds to read only the rated walls round those compartments; bounds then names them on each wall, and a side with no wall or no rating is in notRead. Fittings, electrical boxes, joints, linked models and walls with no rating typed are not read, and flexible duct is in notRead. For a live sheet: documents.placeCalcBlock(ctx, sheet, "architecture.rated_crossings", at, { options: { evidenceKey: "fire.firestop_note" } }). Set reads: { all: true }. Edits nothing.
@@ -5145,13 +5663,13 @@ export default defineScript({
 
 ## building.sunHours
 
-Counts the hours of direct sun a place gets on one day: a point on a level, or a slab, room or outlined zone sampled on a grid. The sun comes from the site's own location, time zone and true north, and it refuses when the site has no location (set it with building.setSiteLocation). Walls, columns, slabs, ceilings and roofs in the model cast shade, and sun through a window counts and is also given on its own. Each place gets its hours, the least and most over an area, and the times it is in the sun. from and to narrow the count, such as 09:00 to 15:00. Clock times are standard time, with no daylight saving. The sun's place is within about half a degree. notCounted says what casts no shade here: trees, ground, neighbours, linked models, furniture and stairs, and a pitched roof is taken as flat. It is a clear day's geometry. For light inside a room under a sky use building.daylight, and for heat use the thermal tools. It is no test against a planning or solar access rule: compare the hours with the rule you have. For a live sheet: documents.placeCalcBlock(ctx, sheet, "architecture.sun_hours", at, { options: { date: "2027-12-21", over: slabId } }). Set reads: { all: true }.
+Counts the hours of direct sun a place gets on one day: a point on a level, or a slab, room or outlined zone sampled on a grid. The sun comes from the site's own location, time zone and true north, and it refuses when the site has no location (set it with building.setSiteLocation). Walls, columns, slabs, ceilings and roofs in the model cast shade, and sun through a window counts and is also given on its own. Each place gets its hours, the least and most over an area, and the times it is in the sun. from and to narrow the count, such as 09:00 to 15:00. Clock times are standard time, with no daylight saving. The sun's place is within about half a degree. On its own it counts shade from the building alone. Give context to add ground (a surface id), trees (site plants with a stored height and mature spread, each taken as solid) and neighbors (true for the surrounding buildings kept with the site, or your own list with a source for each). context in the answer then names each thing counted with its source, and notAssessed what couldn't be used and why. Count without context and with one part at a time to see what each does. notCounted says what still casts no shade: linked models, furniture and stairs, whatever you didn't turn on, and a pitched roof is taken as flat. It is a clear day's geometry. For light inside a room under a sky use building.daylight, and for heat use the thermal tools. It is no test against a planning or solar access rule: compare the hours with the rule you have. For a live sheet: documents.placeCalcBlock(ctx, sheet, "architecture.sun_hours", at, { options: { date: "2027-12-21", over: slabId } }). Set reads: { all: true }.
 
 ```ts
 sunHours(ctx: ScriptContext, spec: SunHoursSpec): SunHoursResult
 ```
 
-Topics: sun hours, direct sun, shadow study, shade, solar access, solar study, terrace, courtyard, overshadowing, sun path, A-1160
+Topics: sun hours, direct sun, shadow study, shade, solar access, solar study, terrace, courtyard, overshadowing, sun path, neighbouring building shade, tree shade, hill shade, A-1160, A-1181
 
 Search phrases: how many hours of sun does the terrace get, is this spot in shadow at noon, shadow study, which side of the building is shaded
 
@@ -6410,13 +6928,15 @@ export default defineScript({
 
 ## building.sectionalDoor
 
-Create a sectional door and return its id. Edit the type to change panels, track, lift or operator on doors without overrides. Older doors may have copies. Clear their matching overrides with null to inherit. Verify the fixed clearance zones against manufacturer data after edits.
+Create a sectional door and return its id. For a manual dock door use liftType: "vertical_lift", operator: "manual" and trackSize: units.in(3). Side selects the inside face. The leaf rises straight up without a horizontal return, trolley or bend. Only standard and high lift require trackRadiusIn. Edit the type to change panels, track, lift or operator on doors without overrides. Older doors may have copies. Clear their matching overrides with null to inherit. Verify the fixed clearance zones against manufacturer data after edits.
 
 ```ts
 sectionalDoor(ctx: ScriptContext, spec: SectionalDoorSpec): string
 ```
 
-Topics: sectional door, overhead door, garage door, high lift, headroom, backroom, sideroom, operator service
+Topics: sectional door, vertical lift, manual, dock door, overhead door, garage door, high lift, headroom, backroom, sideroom, operator service
+
+Search phrases: manual dock door, vertical lift sectional door, manual overhead door, straight vertical tracks
 
 <details><summary>Example script</summary>
 
@@ -6832,7 +7352,7 @@ export default defineScript({
 
 ## building.wallRecess
 
-A recess: a box cut part way into one face of a wall, for a cabinet, a panel or a thinner stretch of wall (`building.wallOpening` is a hole right through). `face` is `"left"` or `"right"` looking from the wall's start to its end, `from` and `to` are along the wall from its start, `bottom` and `top` above its foot and `depth` in from the face. **To run a recess to the end of the wall, leave out `to` (or `from` for its start)**: it follows that end when the wall gets longer or shorter. **Give an `id` when the script may run again**: without one, every run adds another recess. An `id` the wall already has replaces that recess, so give all its numbers again. Plans, sections, elevations, 3D and the wall's `qto.volume` all read it; the wall's face area, line, thickness and rooms don't change. It stays beside the wall's doors when an end is dragged. Refused, with what to do: past the edge of the wall (under a sloped top or over a sloping foot, any part outside the wall there: the answer gives the height it can reach or has to start at), less than 5 mm deep or with less than 5 mm of wall left behind it, across a door's or window's jamb, head or sill, over another recess on the same face, where another wall meets that face, and in a curved or glazed wall. A later edit that stops it fitting is not refused: the answer says so, the recess is kept uncut, and `building.wallRecesses` and the `wall-recess-fit` check report it. The clash checks still take the wall as whole, so a cabinet standing in its recess is reported. The IFC export writes the wall whole and warns. Read `wall`, `opening` and `element_type`. Returns its id. **A recess may take a door or window in whole**, past both jambs, its head and its foot, so a recess can run the full width of a wall with doors in it: they stay hosted where they are, in the wall left behind, and the answer says how thick that is. Their frames don't change by themselves; give a door `frameDepth` and `values: { "opening.fill_offset_mm": … }` to set its frame in that wall. Worked examples `wall-cuts` and `door-in-recess`.
+A recess: a box cut part way into one face of a wall, for a cabinet, a panel or a thinner stretch of wall (`building.wallOpening` is a hole right through). `face` is `"left"` or `"right"` looking from the wall's start to its end, `from` and `to` are along the wall from its start, `bottom` and `top` above its foot and `depth` in from the face. **To run a recess to the end of the wall, leave out `to` (or `from` for its start)**: it follows that end when the wall gets longer or shorter. **Give an `id` when the script may run again**: without one, every run adds another recess. An `id` the wall already has replaces that recess, so give all its numbers again. Plans, sections, elevations, 3D and the wall's `qto.volume` all read it; the wall's face area, line, thickness and rooms don't change. It stays beside the wall's doors when an end is dragged. Refused, with what to do: past the edge of the wall (under a sloped top or over a sloping foot, any part outside the wall there: the answer gives the height it can reach or has to start at), less than 5 mm deep or with less than 5 mm of wall left behind it, across a door's or window's jamb, head or sill, over another recess on the same face, where another wall meets that face, and in a curved or glazed wall. A later edit that stops it fitting is not refused: the answer says so, the recess is kept uncut, and `building.wallRecesses` and the `wall-recess-fit` check report it. The clash checks read the wall with its recesses cut, so a cabinet standing in its recess is clear of the wall. The IFC export writes the wall whole and warns. Read `wall`, `opening` and `element_type`. Returns its id. **A recess may take a door or window in whole**, past both jambs, its head and its foot, so a recess can run the full width of a wall with doors in it: they stay hosted where they are, in the wall left behind, and the answer says how thick that is. Their frames don't change by themselves; give a door `frameDepth` and `values: { "opening.fill_offset_mm": … }` to set its frame in that wall. Worked examples `wall-cuts` and `door-in-recess`.
 
 ```ts
 wallRecess(ctx: ScriptContext, spec: WallRecessSpec): string
@@ -8503,7 +9023,7 @@ export default defineScript({
 
 ## building.lookInside
 
-What is inside a wall, floor or ceiling at one place, the same answer a person gets holding 3 in a walk: a round window (2 ft across, or `radius`) into what a line meets. `words` says it in the project's units: what is under the middle with its size, whether it is `within` or `behind` what is opened, the layers with their thicknesses, and `notes`. `window.steps` are the layers with how deep each starts, `window.inside` everything standing in the window (framing, pipes, ducts, conduit) and `window.members` the framing among it. `crossed` lists everything a line through the middle goes through, nearest first, with the layers where the line crosses them. Give a `wall` with `along`, `height` and `face`, or `from` and `toward` for anything else (straight up at a ceiling, down at a floor). It says only what the model holds: empty `members` means no framing is modeled there, and `layersMissing` says why layers can't be placed (`none` stated, no exterior `side`, they don't add up to the `thickness`, or a `shape` with no rule for them), never a guess. Needs `reads: { all: true }`.
+What is inside a wall, floor or ceiling at one place, the same answer a person gets holding 3 in a walk: a round window (1,200 mm across by default, or set `radius`) into what a line meets. `words` says it in the project's units: what is under the middle with its size, whether it is `within` or `behind` what is opened, the layers with their thicknesses, and `notes`. `window.steps` are the layers with how deep each starts, `window.inside` everything standing in the window (framing, pipes, ducts, conduit) and `window.members` the framing among it. `crossed` lists everything a line through the middle goes through, nearest first, with the layers where the line crosses them. Give a `wall` with `along`, `height` and `face`, or `from` and `toward` for anything else (straight up at a ceiling, down at a floor). It says only what the model holds: empty `members` means no framing is modeled there, and `layersMissing` says why layers can't be placed (`none` stated, no exterior `side`, they don't add up to the `thickness`, or a `shape` with no rule for them), never a guess. Needs `reads: { all: true }`.
 
 ```ts
 lookInside(ctx: ScriptContext, spec: LookInsideSpec): LookInsideResult
@@ -8572,6 +9092,9 @@ export default defineScript({
         notes: [...(words?.notes ?? [])],
       });
     }
+    // Measure the same pipe from end to end. In Walk, aim at each end and press 5.
+    const span = building.measureDistance({ ...beside, z: ft(1) }, { ...beside, z: ft(7) });
+    ctx.report("Pipe height", span.height);
     ctx.label("Look inside a framed wall and a bare one");
   },
 });
@@ -8603,6 +9126,36 @@ export default defineScript({
     const trofferAt = building.ceilingTileCenter(ctx, grid, { x: units.ft(8), y: units.ft(6) });
     const diffuserAt = building.ceilingTileCenter(ctx, grid, { x: units.ft(14), y: units.ft(6) }, { deviceWidth: units.in(24), deviceDepth: units.in(24) });
     ctx.report("Tile centers", `troffer=${trofferAt.x.value}mm diffuser=${diffuserAt.x.value}mm`);
+  },
+});
+```
+
+</details>
+
+## building.measureDistance
+
+Measure between two points in model coordinates. Returns straight distance, horizontal distance and absolute height difference as typed lengths. Use height for floor to ceiling even when the points are offset. In Walk, aim at each surface and press 5 to mark each end. Press 4 to save a local PNG with the measurement, or 5 again to clear it.
+
+```ts
+measureDistance(from: Point3Spec, to: Point3Spec): { length: Measure; horizontal: Measure; height: Measure }
+```
+
+Topics: walk measurement, measure distance, measure length, two points, 3D distance, ruler, tape measure, walk photo
+
+Search phrases: measure between two points, measure length in walk mode, measure floor to ceiling height, measure a distance in 3D, take a photo in walk mode
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const start = { x: units.ft(1), y: units.ft(2), z: units.ft(3) };
+    const end = { ...start, y: units.ft(5), z: units.ft(7) };
+    ctx.report("Distances", building.measureDistance(start, end));
   },
 });
 ```

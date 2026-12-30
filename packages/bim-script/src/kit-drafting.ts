@@ -1,5 +1,6 @@
 import { distribute, drawPath, elevationMarker, groupsOf, regionBelow, type DraftDistributeSpec, type DraftElevationMarkerSpec, type DraftGroupInfo, type DraftPathSpec, type DraftPlaced, type DraftRegionBelowSpec } from "./kit-drafting-paths";
 import {
+  BREAKABLE_SHAPES,
   isReadonlyArray,
   DEFAULT_NOTE_SIZE_MM,
   DETAIL_LINE_STYLES,
@@ -60,6 +61,9 @@ import {
   type TextReplaceOp,
   type Vec2,
   type ViewElement,
+  graphicsProfileOf,
+  paperTextWidth,
+  type GraphicsProfile,
 } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import {
@@ -408,6 +412,13 @@ export interface DraftBreakLineSpec extends DraftStyleSpec {
   readonly maskSide?: "left" | "right" | "none";
   /** Depth of the masking strip when `maskSide` is `"left"` or `"right"` (default 6 in). */
   readonly maskDepth?: Measure;
+  /**
+   * What this break stops: ids of lines, regions and circles in the same view, or what `drafting.path` returned.
+   * Those that cross the break are not drawn past it (the left of `from` to `to`, or the right with
+   * `maskSide: "right"`). Nothing is masked and their geometry is kept. They, the rest of their groups and the
+   * break join one detail group.
+   */
+  readonly cuts?: readonly (string | DraftPlaced)[];
   readonly id?: string;
 }
 
@@ -600,7 +611,11 @@ export interface DraftDimensionSpec extends DimensionTextSpec {
   /** Paper-space offset from measured points to the dimension line (default `units.in(0.35)`). For `angular`, the arc's radius on paper. */
   readonly offset?: Measure;
   /** `angular`: `points` is the vertex, then a point on each arm; prints the angle between the arms (at most 180°). */
-  readonly kind?: "linear" | "aligned" | "angular";
+  /**
+   * `spot_elevation`: a native spot elevation. `from` is the point it marks and `to` where its text sits. Give the
+   * elevation as `textOverride` (a drawn detail has no model height to read), or `refs` to a model element.
+   */
+  readonly kind?: "linear" | "aligned" | "angular" | "spot_elevation";
   readonly prefix?: string;
   readonly suffix?: string;
   readonly textOverride?: string;
@@ -715,6 +730,14 @@ function requireWholeDrawing(ctx: ScriptContext, view: ViewElement, helper: stri
 
 function ownerOf(ctx: ScriptContext, ref: string, caller: string): OwnerInfo {
   return onWorking(ctx, caller, (m) => resolveOwner(ctx, m, ref, caller));
+}
+
+/** The graphics profile the view `ref` draws with, or null (a sheet, or a view without one). */
+function profileOfView(ctx: ScriptContext, ref: string, caller: string): GraphicsProfile | null {
+  return onWorking(ctx, caller, (m) => {
+    const owner = resolveOwner(ctx, m, ref, caller);
+    return owner.view ? graphicsProfileOf(m, owner.view) : null;
+  });
 }
 
 function styleProps(spec: DraftStyleSpec): {
@@ -926,7 +949,39 @@ const REPEAT_OPTIONS = knownOptionKeys<DraftRepeatSpec>({
   ...ITEM_STYLE, view: true, symbol: true, from: true, to: true, spacing: true, width: true, height: true, id: true,
 });
 const BATT_OPTIONS = knownOptionKeys<DraftBattSpec>({ ...ITEM_STYLE, view: true, from: true, to: true, thickness: true, id: true });
-const BREAK_LINE_OPTIONS = knownOptionKeys<DraftBreakLineSpec>({ ...ITEM_STYLE, view: true, from: true, to: true, maskSide: true, maskDepth: true, id: true });
+/** The detail group a break and the items it stops share, and which items still have to join it. Groups listed are merged, never split. */
+function breakGroup(ctx: ScriptContext, ownerId: string, spec: DraftBreakLineSpec): { readonly name: string; readonly join: readonly string[] } {
+  const all = onWorking(ctx, "drafting.breakLine", (m) => Object.values(m.elements).filter((e): e is Extract<(typeof m.elements)[keyof typeof m.elements], { kind: "drawing_item" }> => e.kind === "drawing_item" && e.ownerId === ownerId));
+  const byId = new Map(all.map((i) => [i.id as string, i]));
+  const items = (spec.cuts ?? []).flatMap((c) => (typeof c === "string" ? [c] : c.items)).map((id) => {
+    const item = byId.get(id);
+    if (!item) throw new ScriptRunError(`drafting.breakLine: \`cuts\` names "${id}", which is not a drawing item in this view.`);
+    if (!BREAKABLE_SHAPES.has(item.shape)) throw new ScriptRunError(`drafting.breakLine: a break can't stop the ${item.shape} "${id}". It stops lines, polylines, arcs, circles and regions.`);
+    return item;
+  });
+  const groups = new Set(items.flatMap((i) => (i.detailGroup ? [i.detailGroup] : [])));
+  const name = [...groups][0] ?? spec.id ?? ctx.id("brk-group");
+  const members = [...items, ...all.filter((i) => i.detailGroup && groups.has(i.detailGroup))];
+  return { name, join: [...new Set(members.filter((i) => i.detailGroup !== name).map((i) => i.id as string))] };
+}
+
+/**
+ * A grout bed under a base plate or bearing: a trapezoid, because placed grout spreads past what bears on it.
+ * `from` to `to` is the underside of the plate, and the bed lies to the right of that line (below it, going left to right).
+ */
+export interface DraftGroutBedSpec extends DraftStyleSpec {
+  readonly view: string;
+  readonly from: DraftPoint;
+  readonly to: DraftPoint;
+  readonly thickness: Measure;
+  /** How far each sloped side runs out past the plate at the bottom. Default: the thickness, which draws 45 degrees. */
+  readonly projection?: Measure;
+  readonly id?: string;
+}
+
+const GROUT_BED_OPTIONS = knownOptionKeys<DraftGroutBedSpec>({ ...ITEM_STYLE, view: true, from: true, to: true, thickness: true, projection: true, id: true });
+
+const BREAK_LINE_OPTIONS = knownOptionKeys<DraftBreakLineSpec>({ ...ITEM_STYLE, view: true, from: true, to: true, maskSide: true, maskDepth: true, cuts: true, id: true });
 const NOTE_OPTIONS = knownOptionKeys<DraftNoteSpec>({
   view: true, at: true, text: true, paragraphs: true, width: true, textHeight: true, align: true, bold: true, italic: true, underline: true,
   mask: true, textStyleId: true, leaders: true, about: true, id: true,
@@ -1427,6 +1482,31 @@ export const drafting = {
   },
 
   /** Places an architectural/mechanical break line spanning `from → to`, optionally masking cut-off geometry on one side. */
+  groutBed(ctx: ScriptContext, spec: DraftGroutBedSpec): string {
+    assertKnownOptions(spec, GROUT_BED_OPTIONS, "drafting.groutBed");
+    const owner = ownerOf(ctx, spec.view, "drafting.groutBed");
+    const a = ptMm(spec.from, "groutBed.from");
+    const b = ptMm(spec.to, "groutBed.to");
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len < 1e-3) throw new ScriptRunError("drafting.groutBed: `from` and `to` must be distinct points.");
+    const thickness = mm(spec.thickness, "groutBed.thickness");
+    const projection = spec.projection === undefined ? thickness : mm(spec.projection, "groutBed.projection");
+    if (!(thickness > 0) || !(projection >= 0)) throw new ScriptRunError("drafting.groutBed: `thickness` must be more than zero, and `projection` zero or more.");
+    const u = { x: (b.x - a.x) / len, y: (b.y - a.y) / len };
+    const down = { x: u.y * thickness, y: -u.x * thickness };
+    const itemId = spec.id ?? ctx.id("grout");
+    ctx.edit({
+      type: "add_drawing_item",
+      itemId,
+      ownerId: owner.id,
+      shape: "region",
+      points: [a, b, { x: b.x + u.x * projection + down.x, y: b.y + u.y * projection + down.y }, { x: a.x - u.x * projection + down.x, y: a.y - u.y * projection + down.y }],
+      fill: { pattern: "sand" },
+      ...styleProps(spec),
+    });
+    return itemId;
+  },
+
   breakLine(ctx: ScriptContext, spec: DraftBreakLineSpec): { readonly breakLineId: string; readonly maskId?: string } {
     assertKnownOptions(spec, BREAK_LINE_OPTIONS, "drafting.breakLine");
     const owner = ownerOf(ctx, spec.view, "drafting.breakLine");
@@ -1443,7 +1523,8 @@ export const drafting = {
     // Place mask first (if requested) following the exact break-line zig-zag profile so
     // nothing (not even a hatch or boundary edge) peeks through inside the zig-zag teeth.
     let maskId: string | undefined;
-    if (spec.maskSide && spec.maskSide !== "none") {
+    const group = spec.cuts?.length ? breakGroup(ctx, owner.id, spec) : undefined;
+    if (!group && spec.maskSide && spec.maskSide !== "none") {
       const depth = spec.maskDepth ? mm(spec.maskDepth, "breakLine.maskDepth") : 6 * IN_MM;
       const sideSign = spec.maskSide === "left" ? 1 : -1;
       const nx = -uy * sideSign;
@@ -1487,9 +1568,11 @@ export const drafting = {
       ownerId: owner.id,
       shape: "component",
       points: [flip ? b : a],
-      component: { symbolId: "break_line", widthMm: len, heightMm, rotationDeg: flip ? rotationDeg + 180 : rotationDeg },
+      component: { symbolId: group ? "break_line_cut" : "break_line", widthMm: len, heightMm, rotationDeg: flip ? rotationDeg + 180 : rotationDeg },
+      ...(group ? { detailGroup: group.name } : {}),
       ...styleProps(spec),
     });
+    for (const itemId of group?.join ?? []) ctx.edit({ type: "update_drawing_item", itemId, detailGroup: group?.name });
     return maskId ? { breakLineId, maskId } : { breakLineId };
   },
 
@@ -1512,6 +1595,9 @@ export const drafting = {
     const mask = spec.mask !== undefined ? spec.mask : cadReady;
     const defaultArrow: NoteLeaderArrow = cadReady ? "filled_arrow" : "arrow";
     const in3d = owner.view?.viewType === "three_d" ? owner.view : null;
+    // On a profiled view a leader the author didn't bend routes itself, so composing can move the note. Elsewhere it
+    // keeps the elbow drawn here, which composing treats as placed by hand.
+    const routes = !in3d && owner.view !== undefined && profileOfView(ctx, spec.view, "drafting.note") !== null;
     const leaders = spec.leaders?.map((l, i) => {
       assertKnownOptions(l, LEADER_OPTIONS, `drafting.note.leaders[${i}]`);
       // On a 3D view a leader can follow a place in the model; its picture point is only where it draws now.
@@ -1528,8 +1614,9 @@ export const drafting = {
       if (l.route !== undefined && l.route !== "auto") throw new ScriptRunError(`drafting.note: leaders[${i}].route takes "auto" or nothing.`);
       if (l.route && (in3d || !owner.view)) throw new ScriptRunError(`drafting.note: leaders[${i}].route "auto" works on a plan, section, elevation or detail, not ${in3d ? "a 3D view" : "a sheet"}. Place the leader by hand there.`);
       if (l.route && l.elbow !== undefined) throw new ScriptRunError(`drafting.note: leaders[${i}] has route "auto", which chooses the path; leave out elbow.`);
+      const route = l.route ?? (routes && l.elbow === undefined ? ("auto" as const) : undefined);
       const elbow =
-        l.route === "auto" || l.elbow === null
+        route === "auto" || l.elbow === null
           ? undefined
           : l.elbow === undefined || l.elbow === "auto"
             ? autoElbow(at, widthMm, firstMidPaperMm, owner.scale, to)
@@ -1540,7 +1627,7 @@ export const drafting = {
         arrow: l.arrow ?? defaultArrow,
         ...(followed ? { anchor: followed.anchor } : {}),
         ...(ref ? { ref } : {}),
-        ...(l.route ? { route: l.route } : {}),
+        ...(route ? { route } : {}),
       };
     });
     const itemId = spec.id ?? ctx.id("note");
@@ -1686,10 +1773,13 @@ export const drafting = {
     const owner = ownerOf(ctx, spec.view, "drafting.detailTitle");
     const at = ptMm(spec.at, "detailTitle.at");
     const widthMm = spec.width ? mm(spec.width, "detailTitle.width") : 5.5 * IN_MM;
-    const textSizeMm = spec.textHeight ? mm(spec.textHeight, "detailTitle.textHeight") : 0.13 * IN_MM;
+    // A profiled view's title is regular weight at the profile's title height, over a rule fitted to the words.
+    const form = profileOfView(ctx, spec.view, "drafting.detailTitle")?.viewTitle;
+    const textSizeMm = spec.textHeight ? mm(spec.textHeight, "detailTitle.textHeight") : form?.capMm ?? 0.13 * IN_MM;
+    const bold = form?.bold ?? true;
     const cadReady = hasSliceFeature(ctx, DRAFTING_CAD_STANDARDS_FEATURE);
     const titleId = spec.id ?? ctx.id("title");
-    const titleParagraphs: NoteParagraph[] = [{ runs: [{ text: spec.title, bold: true }] }];
+    const titleParagraphs: NoteParagraph[] = [{ runs: [{ text: spec.title, ...(bold ? { bold: true } : {}) }] }];
     const titleLayout = layoutNote(titleParagraphs, { width: widthMm, height: null, size: textSizeMm });
     ctx.edit({
       type: "create_text_note",
@@ -1703,7 +1793,8 @@ export const drafting = {
     });
 
     const ruleY = at.y - (titleLayout.height + 0.04 * IN_MM) * owner.scale;
-    const ruleLen = spec.ruleLength ? mm(spec.ruleLength, "detailTitle.ruleLength") : widthMm * owner.scale;
+    const fitted = form ? Math.min(widthMm, paperTextWidth(spec.title, textSizeMm, bold)) : widthMm;
+    const ruleLen = spec.ruleLength ? mm(spec.ruleLength, "detailTitle.ruleLength") : fitted * owner.scale;
     let ruleId: string | undefined;
     if (spec.underline !== false) {
       ruleId = `${titleId}-rule`;
@@ -1716,7 +1807,8 @@ export const drafting = {
           { x: at.x, y: Math.round(ruleY * 1000) / 1000 },
           { x: Math.round((at.x + ruleLen) * 1000) / 1000, y: Math.round(ruleY * 1000) / 1000 },
         ],
-        lineStyle: { weight: "wide", pattern: "solid" },
+        // A stored pen wins over a profile, so a profiled view's rule names none.
+        ...(form ? {} : { lineStyle: { weight: "wide" as const, pattern: "solid" as const } }),
       });
     }
 
@@ -1750,7 +1842,10 @@ export const drafting = {
     } else {
       throw new ScriptRunError("drafting.dimension requires `from` and `to`, or `points` (>= 2 points).");
     }
-    if (spec.kind !== undefined && spec.kind !== "linear" && spec.kind !== "aligned" && spec.kind !== "angular") throw new ScriptRunError('drafting.dimension: kind is "linear", "aligned" or "angular".');
+    if (spec.kind !== undefined && !["linear", "aligned", "angular", "spot_elevation"].includes(spec.kind)) throw new ScriptRunError('drafting.dimension: kind is "linear", "aligned", "angular" or "spot_elevation".');
+    const spot = spec.kind === "spot_elevation";
+    if (spot && (pts.length !== 2 || spec.chain !== undefined)) throw new ScriptRunError("drafting.dimension: a spot_elevation takes `from` (the point it marks) and `to` (where its text sits).");
+    if (spot && !spec.textOverride && !spec.refs?.length) throw new ScriptRunError("drafting.dimension: a spot_elevation needs `textOverride` (the elevation as it reads) or `refs` to a model element. It is never read from where it sits on a drawn detail.");
     const angular = spec.kind === "angular";
     if (angular) {
       const problem = angularDimensionProblem(spec, pts);
@@ -1764,7 +1859,7 @@ export const drafting = {
     const dim: DimOf = {
       kind: spec.kind ?? "aligned",
       ...(chain ? { chain } : {}),
-      offsetMm: spec.offset ? mm(spec.offset, "dimension.offset") : 0.35 * IN_MM,
+      offsetMm: spec.offset ? mm(spec.offset, "dimension.offset") : spot ? 0 : 0.35 * IN_MM,
       ...(spec.direction ? { direction: spec.direction } : {}),
       ...(spec.refs ? { refs: spec.refs } : {}),
       ...(spec.prefix ? { prefix: spec.prefix } : {}),

@@ -201,6 +201,7 @@ export interface BuildingModelRibbonContext {
   readonly ifcExportUnavailableReason?: string | null
   /** Why Print set and Issue set can't run where the editor runs (the host prints no sets), in words; null or absent when they can. */
   readonly drawingSetsUnavailableReason?: string | null
+  readonly browserPrintSets?: boolean
   /** Round 10 T10: Manage › Connect an agent (the core and each pack's connection). */
   readonly openConnectAgent?: () => void
   readonly addLevel: () => void
@@ -682,7 +683,7 @@ export function buildingModelRibbon(ctx: BuildingModelRibbonContext): RibbonTab[
               run: ctx.sheet?.print,
               testId: 'print-pdf',
             },
-            { id: 'print-set', label: 'Print set', icon: Printer, description: 'Print the drawing set to one PDF, a page per sheet, at scale', keywords: ['set', 'pdf', 'plot'], disabledReason: ctx.drawingSetsUnavailableReason ?? (ctx.hasSheets ? null : 'Make a sheet first: Views and sheets › +.'), run: () => ctx.request({ kind: 'print_set' }), testId: 'ribbon-print-set' },
+            { id: 'print-set', label: 'Print set', icon: Printer, description: 'Print the drawing set to one PDF, a page per sheet, at scale', keywords: ['set', 'pdf', 'plot'], disabledReason: (ctx.browserPrintSets ? null : ctx.drawingSetsUnavailableReason) ?? (ctx.hasSheets ? null : 'Make a sheet first: Views and sheets › +.'), run: () => ctx.request({ kind: 'print_set' }), testId: 'ribbon-print-set' },
             { id: 'issue-set', label: 'Issue set', icon: Stamp, description: 'Check the set against its last print, add the revision row and issue it', keywords: ['issue', 'revision', 'permit', 'transmittal'], disabledReason: ctx.drawingSetsUnavailableReason ?? (ctx.hasSheets ? ctx.editBlocked : 'Make a sheet first: Views and sheets › +.'), run: () => ctx.request({ kind: 'issue_set' }), testId: 'ribbon-issue-set' },
             {
               id: 'print-black-only',

@@ -98,7 +98,7 @@ describe("stack-vent-check: a fixture's tail is not a stack", () => {
     b.ok({ type: "route_run", idPrefix: "br2", levelId: "lvl-1", domain: "pipe", size: PVC(1.25), elevationMm: -2.5 * FT, system: SAN, from: { kind: "part", partId: "lav-2", connectorId: "waste" }, points: [{ x: 4 * FT, y: 0, elevationMm: -2.5 * FT }, { x: 0, y: 0, elevationMm: -2.5 * FT }], to: { kind: "run_branch", segmentId: vert!.id } });
 
     const findings = checkStackVenting(b.head);
-    expect(findings.some((f) => f.code === "stack_vent_over_dfu" && f.anchorId === vert!.id)).toBe(true);
+    expect(findings.some((f) => f.code === "stack_vent_table_size_unlisted" && f.anchorId === vert!.id)).toBe(true);
   });
 });
 

@@ -10,6 +10,7 @@ import { measuredPlanRings } from "../placement/plan-rings";
 import { slabSlopeGradient } from "../placement/slab-top";
 import { readSlabEdgeThickenings } from "../placement/slab-edge-thickening";
 import { columnVerticalSpan } from "../placement/top-tie";
+import { columnBlocksVolumeMm3, columnSolidBlocks } from "../elements/column-prism";
 import { memberSectionAreaMm2 } from "../elements/member-section";
 import { activeClassRegistry } from "../registry";
 import { segmentAxisLengthMm } from "../routing/geometry";
@@ -267,8 +268,15 @@ const COLUMN_RULE: MeasureRuleDef = {
     const length = span.heightMm / MM_PER_M;
     const out: Record<string, number> = { "qto.count": 1, "qto.length": length };
     // A column with its own section (an imported I or H) is that outline's area, not its box.
-    const areaMm2 = memberSectionAreaMm2(el) ?? (el.size.x > 0 && el.size.y > 0 ? el.size.x * el.size.y : null);
-    if (areaMm2 !== null && span.heightMm > 0) out["qto.volume"] = (areaMm2 * span.heightMm) / (MM2_PER_M2 * MM_PER_M);
+    const ownArea = memberSectionAreaMm2(el);
+    if (ownArea !== null && span.heightMm > 0) {
+      out["qto.volume"] = (ownArea * span.heightMm) / (MM2_PER_M2 * MM_PER_M);
+    } else if (el.headCut && el.size.x > 0 && el.size.y > 0 && span.heightMm > 0) {
+      const volMm3 = columnBlocksVolumeMm3(columnSolidBlocks(elements, el, floorMm));
+      if (volMm3 > 0) out["qto.volume"] = volMm3 / (MM2_PER_M2 * MM_PER_M);
+    } else if (el.size.x > 0 && el.size.y > 0 && span.heightMm > 0) {
+      out["qto.volume"] = (el.size.x * el.size.y * span.heightMm) / (MM2_PER_M2 * MM_PER_M);
+    }
     withUnitMass(out, elements, el, 1);
     if (out["qto.mass"] === undefined) withLinearMass(out, elements, el, length);
     return out;

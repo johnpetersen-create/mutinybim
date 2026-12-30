@@ -306,7 +306,7 @@ const ignitableMaterialRules: readonly RuleDef[] = [
 const faultCurrentRules: readonly RuleDef[] = [
   {
     id: "aic-below-available",
-    version: 1,
+    version: 2,
     pack: "electrical",
     severity: "error",
     title: "A panel whose interrupting rating is below the fault current available at it (NEC 110.9)",

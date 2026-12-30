@@ -21,6 +21,16 @@ npm run web          # http://127.0.0.1:3100
 Sign up with any email and password, make a model, open it. Make a second
 account in a private window and share the model with it to edit together.
 
+## Private organization libraries
+
+The sheet dialog offers [organization libraries](../../docs/guide/organization-library.md)
+to signed-in members. SQLite creates the tables on startup. For Supabase, apply
+`db/migrations/20261230160000_organization_library.sql` after the organization
+permissions migration and before deploying the web app. Only the server role
+can call the RPC. Include the database in private backups. Revisions hold the
+whole library item, including any inline pictures. Deleting an organization
+removes its library.
+
 ## What it does
 
 | Page | What a person does there |
@@ -197,6 +207,7 @@ All optional; read once at start.
 | `MUTINYBIM_WEB_ORIGIN` | `http://127.0.0.1:<port>` | The public address, e.g. `https://app.example.com`. Cookies are `Secure` when it is https. |
 | `MUTINYBIM_WEB_DATA` | `./mutinybim-web-data` | Folder for `accounts.sqlite`, `models/` and the editor build. Put it on a persistent disk. |
 | `MUTINYBIM_WEB_MODEL_LIMIT` | `25` | Models one account may own. |
+| `MUTINYBIM_WEB_UNLIMITED_MODEL_OWNERS` | unset | Comma-separated account IDs exempt from model slot limits. Storage limits still apply. |
 | `MUTINYBIM_WEB_OPENING_SHEET` | empty | Optional comma-separated `modelId:branchId:sheetNumber` defaults for model cards. Use `main` for Main, `ifc` for a linked 3D view or `level` for a level-only plan. Example `m-example:main:A-101`. Model cards check branch access when opened. People without access open the plan on Main. Direct links and permissions stay unchanged. |
 | `MUTINYBIM_WEB_SIGNUP` | `open` | `closed` stops new email sign-ups. |
 | `MUTINYBIM_WEB_PROVIDERS` | none | JSON array of sign-in providers, below. |
@@ -863,6 +874,59 @@ copies and persists through **Update file** on the same link. Check alignment
 again if the replacement has a different origin. To revert, preview the old
 values against the current link revision and request approval again.
 
+#### Organize source documents
+
+On an upload-enabled host, open **My models → Files** on Main. **All files**
+shows the location of each original. **Unfiled** includes older uploads.
+Create a folder such as Architecture, then open it to make subfolders, choose
+several files, or drop PDFs from your computer. Select a folder to rename,
+move or delete it. Delete works only on empty folders. Drag a file or folder
+onto a destination or use **Move** and choose the full path. The limit is
+200 folders per model and eight levels including the top folder.
+
+The owner and editors organize uploads. Each top-level folder is visible
+to all model readers or only to the owner and editors. Subfolders and files
+must match. To widen access to one file, use the separate sharing control and
+confirm. Changing access returns the file to **Unfiled**. Viewers can browse
+and download shared files. Folder access does not hide text or geometry that
+someone has copied into the model.
+
+Folder names and parent IDs live in the database. Renaming or moving an item
+keeps the same upload ID, object key, backend, quota charge and content, even
+after a storage provider change. The original upload finishes before filing.
+If filing fails, check **All files** before retrying. Apply the migration
+`20261231000000_upload_folders.sql` to enable folders. Older databases still
+show the flat list.
+
+To organize uploaded files, call `bim_script_reference({topic:"upload-folders"})`.
+The hosted script lists the same uploads and folders as **Files**. Run it
+on Main, since the result applies to all branches.
+
+```js
+const target = {
+  model_id, branch: "main", script: { key: "host.upload-folders", version: "1" },
+};
+await bim_check_output(target);
+const list = await bim_run_script(target);
+const preview = await bim_run_script({
+  ...target,
+  values: { action: "create", name: "Drawings", parentId: "root", audience: "all" },
+});
+// Show preview.summary and preview.reasons before requesting approval.
+const saved = await bim_apply_output(preview.apply_with.args);
+const contents = await bim_run_script({ ...target, values: { folderId: saved.id } });
+```
+
+Omit `folderId` to list all visible items, set it to `"root"` for the top
+level, or supply a folder ID to list direct children. If `nextPage` is a
+number, repeat with that number in `values.page` and the same filter. Each
+page returns up to 100 folders and 100 files. Only editors can make changes.
+For `rename` and `remove`, supply the folder `id` and current `expectedName`.
+For `move` (folder) or `file` (upload), supply `id`, `expectedParentId` and
+destination `parentId`. Use `"root"` where the listing reports a null parent.
+Moves preserve the audience, which must match the destination folder.
+Only empty folders can be removed. Each change requires approval.
+
 To link an IFC file that is already on the model's **Files** page without
 re-uploading it, use the built-in `host.ifc-link` script on Main. Get examples
 with `bim_script_reference({topic:"ifc-link"})`:
@@ -983,6 +1047,7 @@ applied, from the repository root:
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 -f apps/mutinybim-web/db/tests/hosted-uploads.sql
+psql -X -v ON_ERROR_STOP=1 -f apps/mutinybim-web/db/tests/upload-folders.sql
 psql -X -v ON_ERROR_STOP=1 -f apps/mutinybim-web/db/tests/model-mesh-files.sql
 ```
 
@@ -1372,8 +1437,11 @@ the web process's own work, and holds it for up to 3 s on a branch that size.
   way to the machine: they don't start unless the machine has
   3 GB free (2 GB for them and 1 GB to spare), or 2 GB for a branch that changes
   at most 100 elements and 25 sheets (measured at 0.65 to 0.8 GB). They stop if
-  less than 1 GB is left, whatever took it. The answer is then "The server is
-  short of memory, so it couldn't check the branch."
+  less than 1 GB is left, whatever took it. Large checks give other jobs up
+  to five seconds to free 2 GB in the child budget before asking for the
+  usual 1 GB starting share. The share grows with the worker. The 1 GB kept
+  spare on the machine is separate. The answer when memory runs short is
+  "The server is short of memory, so it couldn't check the branch."
 - **Time.** 10 minutes for one run (`checkTimeoutMs`), not counting its wait
   for a turn. People who ask about the same branch head share one run. A PDF
   asked for behind a very long check can run out of time waiting, as it can
@@ -1863,6 +1931,12 @@ If another connection is waiting for approval, let that request finish and
 check Files before retrying. The host keeps the bytes in memory. Start again after a host restart.
 Use the browser's Files page for larger PDFs. File extension and header/trailer
 checks do not certify that a PDF is safe or that its contents are correct.
+
+## Hosted model creation and sharing
+
+The [model-access guide](../../docs/CONNECT-AN-AGENT.md#create-a-hosted-model-and-manage-company-access) covers creating a model from an empty account, checking company grants and removing a share. The hosted script uses the same creation receipts, quota and organization transactions as My models. It requires a confirmed account and personal approval of each change. The sealed script runner only prepares arguments.
+
+Apply the exact preview within 30 minutes on the same assistant grant. Previews are held in memory. After a host restart, recheck status and request a new preview. Reuse the original creation UUID and values to recover a saved model. Retrying creation never restores removed grants.
 
 ## Showcase releases
 

@@ -147,14 +147,43 @@ describe("IFC classes on exact generic boxes", () => {
     expect(roundTrip(text.replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('IFC4X3_ADD2'))")).back?.predefinedType).toBe("ARCH_SEGMENT");
   });
 
-  it.each(["missing name", "missing identifier", "unresolved type"])("rejects a related type with %s", (why) => {
+  it.each(["missing identifier", "unresolved type"])("rejects a related type with %s", (why) => {
     const text = fixture("IFCPLATE", ".SHEET.", (t, id) => {
       const guid = why === "missing identifier" ? "$" : t.guid();
-      const name = why === "missing name" ? "$" : "'Sheet'";
-      const ref = why === "unresolved type" ? 99999 : t.add("IFCPLATETYPE", `${guid},$,${name},$,$,$,$,$,$,.SHEET.`);
+      const ref = why === "unresolved type" ? 99999 : t.add("IFCPLATETYPE", `${guid},$,'Sheet',$,$,$,$,$,$,.SHEET.`);
       t.add("IFCRELDEFINESBYTYPE", `${t.guid()},$,$,$,(#${id}),#${ref}`);
     });
     expect(importIfc(text, opts).report.stayLinked).toBe(1);
+  });
+
+  it.each([["IFCPLATE", "SHEET", "$"], ["IFCMEMBER", "RAFTER", "$"], ["IFCCOVERING", "CLADDING", "''"], ["IFCMEMBER", "RAFTER", "'  '"]])("brings in %s %s whose type has no name (%s), and calls the type unnamed", (entity, value, name) => {
+    const { rows, back } = roundTrip(fixture(entity, `.${value}.`, (t, id) => {
+      const type = t.add(entity + "TYPE", `${t.guid()},$,${name},$,$,$,$,$,$,.${value}.`);
+      t.add("IFCRELDEFINESBYTYPE", `${t.guid()},$,$,$,(#${id}),#${type}`);
+    }));
+    // IFC wants a name on every type, so a file written here says this one.
+    expect(rows.find((r) => r.type === entity + "TYPE")?.args[2]).toEqual({ kind: "string", value: "Unnamed type" });
+    expect(back).toMatchObject({ predefinedType: value, typeName: "Unnamed type" });
+    expect(back?.entity.toUpperCase()).toBe(entity);
+  });
+
+  it("tells a file's unnamed types apart by the first product of each, and keeps one type for products that share it", () => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    const unnamed = (ids: readonly number[]) => t.add("IFCRELDEFINESBYTYPE", `${t.guid()},$,$,$,(${ids.map((id) => `#${id}`).join(",")}),#${t.add("IFCMEMBERTYPE", `${t.guid()},$,$,$,$,$,$,$,$,.POST.`)}`);
+    const post = (name: string, x: number, size: number) => t.product("Level 1", "IFCMEMBER", name, [x, 0, 0], t.body([t.extrude(t.rect(size, 100), 3000)]), ".POST.", { tag: name });
+    unnamed([post("Post A", 0, 100), post("Post B", 1000, 100)]);
+    unnamed([post("Post C", 2000, 150)]);
+    // No type at all: named after itself, as before.
+    post("Post D", 3000, 200);
+    const plan = importIfc(t.text(), opts);
+    expect(plan.report.stayLinked).toBe(0);
+    const types = plan.records.filter((r) => r.kind === "part_type").map((r) => [r.definition.familyName, r.definition.typeName]);
+    expect(types).toEqual([["Post A", "Unnamed type"], ["Post C", "Unnamed type"], ["Post D", "Post D"]]);
+    // Written out and brought back, each keeps its two names.
+    const model = withUpgradePolicy(() => true, () => landImport(opts.model, plan.records)).model;
+    const again = importIfc(exportIfc({ model, project, timeStamp }).text, opts);
+    expect(again.records.filter((r) => r.kind === "part_type").map((r) => [r.definition.familyName, r.definition.typeName]).sort()).toEqual(types);
   });
 
   it("respects an explicit export mapping over imported classification", () => {

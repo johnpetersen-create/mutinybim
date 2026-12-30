@@ -1,5 +1,6 @@
 export * from "./types";
 export * from "./space-geometry";
+export * from "./underlay-vectors";
 export * from "./underlay-plane";
 export * from "./read-plan";
 export * from "./underlay-alignment";

@@ -1,10 +1,10 @@
 /** @jest-environment node */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { HOST_VOID_POINT, canonicalJson, type BimElement, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { HOST_VOID_POINT, canonicalJson, executeCommand, withUpgradePolicy, type BimElement, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { contribute, definePack, PACK_CONTRACT_VERSION, PackSet } from "@permitzip/bim-kernel/packs";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { Log, twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
-import { checks, defineScript, runScript, sliceModel, units, type FloorFinishCoverage, type FloorFinishCoverageSpec, type ModelSlice } from "../src";
+import { checks, defineScript, parseScriptOutput, runScript, sliceModel, units, type FloorFinishCoverage, type FloorFinishCoverageSpec, type FloorFinishCoverageValidation, type ModelSlice } from "../src";
 
 const rect = (left: number, right: number, bottom = 0, top = 3000) => [
   { x: left, y: bottom }, { x: right, y: bottom }, { x: right, y: top }, { x: left, y: top },
@@ -316,4 +316,154 @@ it("keeps the inclusive limit for a fine exclusion on a translated zone", async 
   });
   expect(await wedge(5000.512)).toMatchObject({ status: "pass", uncoveredArea: units.of("area", 1, "mm2") });
   expect(await wedge(5000.52)).toMatchObject({ status: "fail", uncoveredArea: units.of("area", 1.015625, "mm2") });
+});
+
+describe("floor-finish coverage validation, guard configuration, and confirmation (#1834)", () => {
+  it("reports missing options from untyped scripts without staging changes", async () => {
+    const script = defineScript({
+      kind: "layout",
+      reads: { all: true },
+      parameters: {},
+      run(ctx) {
+        for (const missing of [null, undefined]) {
+          ctx.report(String(missing), checks.validateFloorFinishCoverage(ctx, missing as never));
+          expect(() => checks.configureFloorFinishCoverage(ctx, missing as never)).toThrow(/checks.configureFloorFinishCoverage accepts/);
+          expect(() => checks.confirmFloorFinishExclusion(ctx, missing as never)).toThrow(/checks.confirmFloorFinishExclusion accepts/);
+        }
+      },
+    });
+    const slice = sliceModel(saved, script.manifest.reads, [], SERVER_FEATURES);
+    const out = await runScript(script, { slice, values: {}, scriptHash: "missing-coverage-options" });
+    expect(out.report?.map(row => row.value)).toMatchObject([{ status: "not_verified" }, { status: "not_verified" }]);
+  });
+
+  it("returns needs_target when no confirmed target or targetId is supplied", async () => {
+    const script = defineScript({
+      kind: "layout",
+      reads: { all: true },
+      parameters: {},
+      run(ctx) {
+        ctx.report("No target", checks.validateFloorFinishCoverage(ctx, { finishIds: ["full"] }));
+      },
+    });
+    const slice = sliceModel(saved, script.manifest.reads, [], SERVER_FEATURES);
+    const out = await runScript(script, { slice, values: {}, scriptHash: "needs-target" });
+    expect(out.report?.[0]?.value).toMatchObject({ status: "needs_target", reason: expect.stringMatching(/confirm/i) });
+  });
+
+  it("evaluates proposed final geometry identically in either edit order and round-trips explicit exclusion confirmation", async () => {
+    const m = twoLevels("script-guard-1834");
+    m.ok({
+      type: "add_architecture",
+      levelId: "L1",
+      walls: [],
+      openings: [],
+      casework: [],
+      rooms: [{ roomId: "room-10m2", number: "101", name: "Room 101", outline: rect(0, 5000, 0, 2000) }],
+    });
+    m.ok({
+      type: "create_element",
+      kind: "slab",
+      elementId: "piece-a",
+      levelId: "L1",
+      size: { thicknessMm: 15 },
+      placement: { kind: "area", outline: rect(0, 2500, 0, 2000) },
+    });
+    m.ok({
+      type: "create_element",
+      kind: "slab",
+      elementId: "piece-b",
+      levelId: "L1",
+      size: { thicknessMm: 15 },
+      placement: { kind: "area", outline: rect(2500, 5000, 0, 2000) },
+    });
+
+    // 1. Configure opted-in guard target through checks.configureFloorFinishCoverage.
+    const cfgScript = defineScript({
+      kind: "layout",
+      reads: { all: true },
+      parameters: {},
+      run(ctx) {
+        checks.configureFloorFinishCoverage(ctx, {
+          id: "cov-room-10m2",
+          label: "Room 101 floor finish",
+          target: { roomId: "room-10m2" },
+          finishIds: ["piece-a", "piece-b"],
+        });
+        ctx.report("Targets", checks.floorFinishCoverageTargets(ctx));
+      },
+    });
+    const cfgOut = await runScript(cfgScript, { slice: sliceModel(m.head, cfgScript.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "cfg" });
+    expect(cfgOut.kind).toBe("edits");
+    if (cfgOut.kind !== "edits") throw new Error("Expected edits.");
+    expect(cfgOut.report?.[0]?.value).toMatchObject([{ id: "cov-room-10m2", phaseId: "phase-new", finishIds: ["piece-a", "piece-b"] }]);
+    const cfgBatch = cfgOut.batches[0];
+    if (!cfgBatch) throw new Error("Expected config batch.");
+    m.ok(cfgBatch);
+
+    // 2. Preview moving piece-a -100 mm and piece-b +100 mm in EITHER order -> identical 0.40 m² gap and digest!
+    const runOrder = async (firstId: string, firstDx: number, secondId: string, secondDx: number) => {
+      const s = defineScript({
+        kind: "layout",
+        reads: { all: true },
+        parameters: {},
+        run(ctx) {
+          ctx.edit({ type: "move_elements", ids: [firstId], delta: { x: firstDx, y: 0 } });
+          ctx.edit({ type: "move_elements", ids: [secondId], delta: { x: secondDx, y: 0 } });
+          ctx.report("Proposed", checks.validateFloorFinishCoverage(ctx, { targetId: "cov-room-10m2" }));
+        },
+      });
+      const out = await runScript(s, { slice: sliceModel(m.head, s.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: `ord-${firstId}` });
+      return { out, val: out.report?.[0]?.value as FloorFinishCoverageValidation };
+    };
+    const orderA = await runOrder("piece-a", -100, "piece-b", 100);
+    const orderB = await runOrder("piece-b", 100, "piece-a", -100);
+    expect(orderA.val).toMatchObject({ status: "fail", expectedArea: area(10), coveredArea: area(9.6), uncoveredArea: { kind: "area", value: expect.closeTo(0.4, 12) } });
+    expect(orderB.val).toEqual(orderA.val);
+    if (orderA.val.status !== "fail" || orderA.out.kind !== "edits") throw new Error("Expected gap.");
+
+    // Applying the unconfirmed batch fails!
+    const unconfirmedBatch = orderA.out.batches[0];
+    if (!unconfirmedBatch) throw new Error("Expected batch.");
+    expect(withUpgradePolicy(() => true, () => executeCommand(m.head, unconfirmedBatch)).ok).toBe(false);
+
+    // 3. Script explicitly confirms the 0.40 m² strip using confirmationDigest -> survives parseScriptOutput & commits!
+    const digest = orderA.val.confirmationDigest;
+    const confirmScript = defineScript({
+      kind: "layout",
+      reads: { all: true },
+      parameters: {},
+      run(ctx) {
+        ctx.edit({ type: "move_elements", ids: ["piece-a"], delta: { x: -100, y: 0 } });
+        ctx.edit({ type: "move_elements", ids: ["piece-b"], delta: { x: 100, y: 0 } });
+        checks.confirmFloorFinishExclusion(ctx, {
+          targetId: "cov-room-10m2",
+          digest,
+          exclusions: [points(rect(2400, 2600, 0, 2000))],
+          reason: "Intentional brass expansion strip",
+        });
+      },
+    });
+    const confirmRaw = await runScript(confirmScript, { slice: sliceModel(m.head, confirmScript.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "confirm" });
+    const confirmParsed = parseScriptOutput(JSON.parse(JSON.stringify(confirmRaw)));
+    expect(confirmParsed.kind).toBe("edits");
+    if (confirmParsed.kind !== "edits") throw new Error("Expected edits.");
+    const confirmBatch = confirmParsed.batches[0];
+    if (!confirmBatch) throw new Error("Expected confirm batch.");
+    expect(confirmBatch.coverageConfirmations).toHaveLength(1);
+    m.ok(confirmBatch);
+
+    // 4. Removing the target via checks.removeFloorFinishCoverage works cleanly.
+    const removeScript = defineScript({
+      kind: "layout",
+      reads: { all: true },
+      parameters: {},
+      run(ctx) {
+        checks.removeFloorFinishCoverage(ctx, "cov-room-10m2");
+      },
+    });
+    const removeOut = await runScript(removeScript, { slice: sliceModel(m.head, removeScript.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "remove" });
+    if (removeOut.kind !== "edits" || !removeOut.batches[0]) throw new Error("Expected remove batch.");
+    m.ok(removeOut.batches[0]);
+  });
 });

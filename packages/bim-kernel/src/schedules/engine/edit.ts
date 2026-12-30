@@ -1,4 +1,5 @@
 import { instanceValueIssues } from "../../parts";
+import { lockOf } from "../../elements/read";
 import { instancesOfType } from "../../elements/types";
 import { quantityValues } from "../../elements/quantity-values";
 import { fromSI } from "@permitzip/bim-units";
@@ -6,7 +7,7 @@ import { parseCommand } from "../../command-core";
 import type { Command } from "../../commands";
 import { organizationLocksForWrite } from "../../organization/rules";
 import { draftElements, elementsOfKind } from "../../store";
-import type { BimElement } from "../../types";
+import { asElementId, type BimElement } from "../../types";
 import type { Elements, FieldType, FieldWriteTarget } from "./fields";
 import type { CellValue, ColumnId, RowKey } from "./types";
 
@@ -152,6 +153,9 @@ export function planFieldEdit(elements: Elements, rowElements: readonly BimEleme
       if (!c.ok) return c;
       commands.push(c.command);
     }
+    const affectedElementIds = ids.flatMap((id) => instancesOfType(elements, id).map((el) => el.id));
+    const refusal = typeEditRefusal(elements, affectedElementIds);
+    if (refusal) return refusal;
     if (draft) {
       // Stage only stored values. Never execute a command or change the model in a preview.
       const pending = draft.pending ??= draftElements(elements);
@@ -169,7 +173,6 @@ export function planFieldEdit(elements: Elements, rowElements: readonly BimEleme
         }
       }
     }
-    const affectedElementIds = ids.flatMap((id) => instancesOfType(elements, id).map((el) => el.id));
     const typeLabel = ids.map((id) => typeName(elements, id)).join(", ");
     const n = affectedElementIds.length;
     const confirm = n > 0 || ids.length > 1 ? `Changes ${typeLabel}, used by ${n} instance${n === 1 ? "" : "s"}` : null;
@@ -190,6 +193,8 @@ export function planFieldEdit(elements: Elements, rowElements: readonly BimEleme
       commands.push(c.command);
     }
     const affected = partsAffectedByTypeEdit(elements, typeIds);
+    const refusal = typeEditRefusal(elements, affected);
+    if (refusal) return refusal;
     const names = typeIds.map((t) => typeName(elements, t)).join(", ");
     const confirm =
       affected.length > 1 || (affected.length > 0 && typeIds.length > 1)
@@ -232,4 +237,14 @@ export function planFieldEdit(elements: Elements, rowElements: readonly BimEleme
 function lockedOf(elements: Elements, rowElements: readonly BimElement[]): Set<string> {
   const locks = organizationLocksForWrite(elements, rowElements.map((el) => el.id));
   return new Set(locks.map((lock) => lock.elementId));
+}
+
+/** Unlike instance edits, a shared change cannot leave any held members out. Check the full type before staging. */
+function typeEditRefusal(elements: Elements, ids: readonly string[]): CellEditPlan | null {
+  const held = new Set(organizationLocksForWrite(elements, ids.map(asElementId)).map((lock) => lock.elementId));
+  for (const id of ids) if (lockOf(elements[id])) held.add(asElementId(id));
+  if (!held.size) return null;
+  const count = ids.length === 1 ? "1 instance" : `${ids.length} instances`;
+  const locked = held.size === 1 ? "1 is locked" : `${held.size} are locked`;
+  return { ok: false, reason: `This type edit affects ${count}. ${locked}. Unlock them before changing the type.`, writeRefusal: true };
 }

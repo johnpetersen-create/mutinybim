@@ -17,8 +17,8 @@ export function ifcExportUnavailableReason(data: Pick<EditorDataHost, 'ifcExport
   return `${unavailableWords(IFC_EXPORT_SERVICE, host)} A connected AI can still write the IFC file with a script: documents.exportModel with format "ifc".`
 }
 
-/** Print set and Issue set need the host's `drawingSets` port (it draws the PDF from the saved model and keeps it). */
+/** Stored prints and formal issues require the host's drawing-set service. */
 export function drawingSetsUnavailableReason(data: Pick<EditorDataHost, 'drawingSets'>, host?: EditorHostCapabilities | null): string | null {
   if (data.drawingSets) return null
-  return unavailableWords(DRAWING_SETS_SERVICE, host)
+  return unavailableWords(host?.browserPrintSets ? 'Issuing sets' : DRAWING_SETS_SERVICE, host)
 }

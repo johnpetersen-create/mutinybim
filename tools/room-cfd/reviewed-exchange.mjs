@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: Apache-2.0
+// Trusted host only. The script supplies the plan, never a callback, file or approval.
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { z } from "zod";
+import { asElementId, computeAnalysisInputFingerprint } from "@permitzip/bim-kernel";
+import { ROOM_EXCHANGE_CELL_LIMIT, roomExchangeGrid } from "../../packages/bim-pack-thermal/src/airflow/room-exchange-grid.ts";
+import { roomMesh } from "../../packages/bim-pack-mechanical/src/airflow/room-mesh.ts";
+import { extractRoomShell } from "../../packages/bim-pack-mechanical/src/airflow/room-shell.ts";
+import { faceLedger } from "./face-ledger.mjs";
+import { cavityBenchmark } from "./cavity.mjs";
+import { solveWindow } from "./coupled-window.mjs";
+import { patches } from "./thermal-foam.mjs";
+
+const id = z.string().min(1).max(256).refine(s => s === s.trim());
+const triple = z.array(z.number().finite()).length(3);
+const request = z.strictObject({
+  status:z.literal("review"), revision:z.int().nonnegative(), originM:triple, dimensionsM:triple,
+  counts:triple, cells:z.int().positive().max(ROOM_EXCHANGE_CELL_LIMIT), review:z.array(z.string().max(512)).max(12),
+  spec:z.strictObject({spaceId:id,caseId:id,maxCellM:z.number().positive().finite(),start:z.int().min(0).max(1439),
+    intervals:z.int().min(1).max(48),substeps:z.int().min(1).max(1000)}),
+});
+const protocol = {
+  version:1, engines:["EnergyPlus 26.1","OpenFOAM Foundation 14"],
+  scope:"Dry sealed opaque box, passive zone, laminar air, uniform sensible gains, initially still. Research only.",
+  budget:"Reference cavity then three room runs. 12 trials per interval, 300 seconds per interval, 30 minutes total.",
+  meshFraction:0.15, timeFraction:0.05, refinementK:0.1, airDifferenceK:0.2,
+};
+
+function snapshot(plan,current) {
+  const {model,spaceId,caseId,epJSON,epw = null} = current();
+  const {spec} = plan;
+  if (spaceId !== spec.spaceId || caseId !== spec.caseId || model.revision !== plan.revision ||
+      !model.elements[spaceId] || !epJSON || Buffer.byteLength(JSON.stringify(epJSON)) > 2_000_000 ||
+      (epw !== null && (typeof epw !== "string" || !epw.length || Buffer.byteLength(epw) > 8_000_000))) {
+    throw Error("Check the authorized room, thermal case, revision and input sizes.");
+  }
+  const {mesh,refused} = roomMesh(model,{spaceId,maxCellM:spec.maxCellM,maxCells:ROOM_EXCHANGE_CELL_LIMIT});
+  if (!mesh) throw Error(refused);
+  const {shell} = extractRoomShell(model,spaceId);
+  if (!shell || shell.surfaces.some(s => s.glazedWall || s.subSurfaces.length)) throw Error("Select opaque faces without openings.");
+  const {originM,dimensionsM} = mesh;
+  const grid = roomExchangeGrid(dimensionsM,mesh.counts,6);
+  if ("refused" in grid) throw Error(grid.refused);
+  const {counts,cells} = grid;
+  if (cells !== plan.cells || counts.some((n,i) => n !== plan.counts[i] ||
+      dimensionsM[i] !== plan.dimensionsM[i] || originM[i] !== plan.originM[i])) throw Error("Rebuild the room plan.");
+  const receipt = {modelId:model.modelId,revision:model.revision,spec,originM,dimensionsM,counts,cells,
+    protocol,epJSON,epw};
+  const fingerprint = computeAnalysisInputFingerprint(model,[asElementId(spaceId)],receipt);
+  return structuredClone({...receipt,fingerprint});
+}
+
+// Integrate the absolute differences before summing so opposing faces cannot cancel.
+export function sensitivity(first,second) {
+  const differences = first.steps.map((a,i) => {
+    const b = second.steps[i];
+    if (a.stepId !== b.stepId || a.durationS !== b.durationS) throw Error("Refinement clocks differ.");
+    const faceDeltaJ = {};
+    let total = 0, delta = 0;
+    for (const p of patches) {
+      total += Math.abs(b.air.energyJ[p]);
+      faceDeltaJ[p] = b.air.energyJ[p]-a.air.energyJ[p];
+      delta += Math.abs(faceDeltaJ[p]);
+    }
+    return {stepId:b.stepId, faceDeltaJ, heatFraction:delta/Math.max(0.05*b.durationS,total),
+      temperatureK:Math.max(Math.abs(b.air.meanK-a.air.meanK),Math.abs(b.envelope.airK-a.envelope.airK),
+        ...patches.map(p => Math.abs(b.envelope.faces[p].temperatureK-a.envelope.faces[p].temperatureK)))};
+  });
+  if (!differences.length || differences.length !== second.steps.length ||
+      differences.some(d => !Number.isFinite(d.heatFraction+d.temperatureK))) throw Error("Incomplete sensitivity study.");
+  return differences;
+}
+
+async function verifyWindow(input,signal) {
+  const reference = await cavityBenchmark(signal);
+  const {substeps} = input.spec;
+  const runs = [];
+  for (const [layers,n] of [[4,substeps],[6,substeps],[6,substeps*2]]) {
+    const run = await solveWindow({...input,spec:{...input.spec,layers,substeps:n}},signal);
+    if (run.mode !== "two-way") return {...run,reference,qualified:false,layers,substeps:n};
+    if (runs.length && JSON.stringify(runs[0].parent) !== JSON.stringify(run.parent)) throw Error("Parent changed during refinement.");
+    runs.push(run);
+  }
+  const [coarse,fine,refined] = runs;
+  const mesh = sensitivity(coarse,fine), time = sensitivity(fine,refined);
+  const airDifferenceK = Math.max(...runs.flatMap(r => r.steps.map(s => Math.abs(s.air.meanK-s.envelope.airK))));
+  const diagnostics = {reference,mesh,time,airDifferenceK};
+  if (airDifferenceK > protocol.airDifferenceK ||
+      mesh.some(s => s.heatFraction > protocol.meshFraction || s.temperatureK > protocol.refinementK) ||
+      time.some(s => s.heatFraction > protocol.timeFraction || s.temperatureK > protocol.refinementK)) {
+    return {mode:"one-way",qualified:false,parent:refined.parent,diagnostics,reason:"Room sensitivity or mean air check failed."};
+  }
+  const ledger = faceLedger(runs,input.originM,input.dimensionsM,protocol);
+  return {...refined,ledger,qualified:true,scope:protocol.scope,diagnostics,layers:6,substeps:substeps*2};
+}
+
+async function run(receipt,signal) {
+  const {epJSON:model,epw,spec,dimensionsM,originM} = receipt;
+  const dir = await mkdtemp(join(tmpdir(),"mutiny-weather-"));
+  try {
+    const weather = epw === null ? undefined : join(dir,"case.epw");
+    if (weather) await writeFile(weather,epw,{mode:0o600});
+    return await verifyWindow({model,weather,spec,dimensionsM,originM},signal);
+  } finally {
+    await rm(dir,{recursive:true,force:true});
+  }
+}
+
+/** One job per isolated host. current() must reauthorize on every call.
+ * Review the actual snapshot on a trusted channel. Ignore script-authored review text. */
+export function reviewedExchange(plan,{current,review},signal = new AbortController().signal) {
+  const requestCopy = request.parse(plan);
+  const receipt = snapshot(requestCopy,current);
+  const {fingerprint} = receipt;
+  let state = {status:"review",fingerprint};
+  const cancel = new AbortController();
+  const read = () => {
+    if (state.status !== "stale") {
+      let fresh = false;
+      try { fresh = snapshot(requestCopy,current).fingerprint === fingerprint; }
+      catch { /* Revoked or invalid. */ }
+      if (!fresh) {
+        state = {status:"stale"};
+        cancel.abort();
+      } else if (signal.aborted) state = {status:"cancelled"};
+    }
+    return structuredClone(state);
+  };
+  const authorized = AbortSignal.any([signal,cancel.signal]);
+  const settled = (async () => {
+    try {
+      signal.throwIfAborted();
+      const approval = await review(structuredClone(receipt),authorized);
+      if (read().status !== "review") return;
+      if (approval !== fingerprint) {
+        state = {status:"declined"};
+        return;
+      }
+      state = {status:"running",fingerprint};
+      const deadline = AbortSignal.any([authorized,AbortSignal.timeout(1800000)]);
+      const result = await run(receipt,deadline);
+      deadline.throwIfAborted();
+      if (read().status === "running") state = {status:"complete",fingerprint,result};
+    } catch {
+      if (read().status !== "stale") state = {status:signal.aborted ? "cancelled" : "failed",
+        reason:"Check approval, reference cavity, engine versions, case and runtime budget. No coupled result."};
+    }
+  })();
+  // Cache completion only. A later access must not replay a result after revocation.
+  return {read,get done() { return settled.then(read); }};
+}

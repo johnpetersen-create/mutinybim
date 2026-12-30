@@ -79,7 +79,7 @@ export function showcaseRecordEvidenceSheet(model: ModelState): Command[] {
         { runs: [{ text: `A read-only script lists them: documents.recordEvidence(ctx, "${RECORD_EVIDENCE_DECISION}").` }] },
         { runs: [{ text: "The drawing gives 950 mm. The schedule gives 900 mm in B2 and 925 mm in B3. They disagree, so each keeps its own row. Nothing picks the right one." }] },
         { runs: [{ text: "In hosted projects, use the pdf-upload script to share a drawing before citing its file ID, digest and page. Sharing requires approval." }] },
-        { runs: [{ text: "Run pdf-markup to find the page 2 review rectangle on door D104. The markup is a question, separate from the decision below." }] },
+        { runs: [{ text: "Run pdf-markup for the page 2 question on D104. For an uploaded PDF, choose Files → Open PDF to review marks on this branch." }] },
         { runs: [{ text: "Run the record-evidence example to list these four citations for a sample decision. It opens no files." }] },
       ],
     },

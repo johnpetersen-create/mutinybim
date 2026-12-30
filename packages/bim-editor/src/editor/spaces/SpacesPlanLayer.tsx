@@ -8,6 +8,7 @@ import {
   spaceLabel,
   spaceOutlines,
   spacesOnLevel,
+  underlayHasVectorSource,
   underlaysOnLevel,
   viewModelLevel,
   separatorsOnLevel,
@@ -132,14 +133,14 @@ export function SpacesPlanLayer({ projectId, model, view, paperOf, paperPerPixel
   const level = viewModelLevel(model, view.view.props?.level, view.view.props?.levelElevationMm)
   const levelId = level?.id ?? null
   const z = level?.elevationMm ?? 0
-  const underlays = useMemo(() => (levelId ? underlaysOnLevel(model.elements, levelId).filter((u) => !u.hidden && !u.vectors && (!u.viewOnlyId || u.viewOnlyId === view.view.id)) : []), [model, levelId, view.view.id])
+  const underlays = useMemo(() => (levelId ? underlaysOnLevel(model.elements, levelId).filter((u) => !u.hidden && !underlayHasVectorSource(u) && (!u.viewOnlyId || u.viewOnlyId === view.view.id)) : []), [model, levelId, view.view.id])
   const spaces = useMemo(() => (levelId ? spacesOnLevel(model.elements, levelId) : []), [model, levelId])
   // Drawing tools act only in a drawing mode; a review only shows ghosts.
   const draw = mode && (mode.kind === 'new' || mode.kind === 'redraw') ? mode : null
   const separators = useMemo(() => (levelId ? separatorsOnLevel(model, levelId) : []), [model, levelId])
   const review = mode?.kind === 'review' ? mode : null
   const traceOver = useMemo(() => (levelId ? (traceableUnderlays(model, levelId, view.view.id)[0] ?? null) : null), [model, levelId, view.view.id])
-  const { page: tracePage, linework } = useUnderlayPageFrom(useEditorHost().data.underlays, projectId, draw ? traceOver : null)
+  const { page: tracePage, linework } = useUnderlayPageFrom(useEditorHost().data.underlays, projectId, draw ? traceOver : null, model.elements)
   const [corners, setCorners] = useState<Vec2[]>([])
   const [cursor, setCursor] = useState<{ point: Vec2; kind: SnapKind } | null>(null)
   const [shift, setShift] = useState(false)
@@ -268,7 +269,7 @@ export function SpacesPlanLayer({ projectId, model, view, paperOf, paperPerPixel
   }, [model.elements, view.view.id])
 
   // Clicks land anywhere over the drawing being traced, not just inside the crop.
-  const tracedCorners = draw && traceOver ? traceSourceCorners(traceOver, tracePage?.state === 'ready' ? tracePage.value : undefined).map(toPaper) : []
+  const tracedCorners = draw && traceOver ? traceSourceCorners(traceOver, tracePage?.state === 'ready' ? tracePage.value : undefined, model.elements).map(toPaper) : []
   const r = traceHitRect(view.paperRect, tracedCorners, TRACE_HIT_MARGIN_MM)
   const liveArea = outline.length >= 3 ? polygonAreaFt2(outline) : null
   const crop = view.paperRect

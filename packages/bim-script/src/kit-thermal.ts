@@ -115,6 +115,18 @@ import {
   type UnitOperatingModel,
   type VentilationChartShows,
   type VentilationRunOptions,
+  simulatePvBatteryHeatPump,
+  compareEnergySystemScenarios,
+  optimizePvBatterySystem,
+  pvGenerationBenchmark,
+  PV_BATTERY_HEAT_PUMP_SHEET_ID,
+  type CompareEnergySystemScenariosOptions,
+  type EnergySystemScenarioComparison,
+  type OptimizePvBatteryOptions,
+  type PvBatteryHeatPumpOptions,
+  type PvBatteryHeatPumpResult,
+  type PvBatteryOptimizationResult,
+  type PvBenchmarkSpec,
 } from "@permitzip/bim-pack-thermal";
 import { measureIn, qty, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -164,7 +176,44 @@ export type {
   VentilationChartShows,
   VentilationControl,
   VentilationRunOptions,
+  BatteryConfig,
+  BatteryDispatchStrategy,
+  BatterySummary,
+  CompareEnergySystemScenariosOptions,
+  EconomicsConfig,
+  EnergyBalanceTotals,
+  EnergyPlusHourlyInput,
+  EnergySystemScenarioComparison,
+  EnergySystemScenarioRow,
+  EnergySystemScenarioSpec,
+  ExternalCostAdjustment,
+  HeatPumpBackupType,
+  HeatPumpConfig,
+  HeatPumpMode,
+  HeatPumpSummary,
+  Hourly24RateSchedule,
+  HourlyTimelineSeries,
+  HourlyWeatherPoint,
+  HourlyWeatherSeries,
+  LifetimeEconomicsSummary,
+  MonthlyEnergyBalanceRow,
+  OptimizationCandidateRow,
+  OptimizePvBatteryOptions,
+  PvArraySpec,
+  PvBatteryHeatPumpOptions,
+  PvBatteryHeatPumpResult,
+  PvBatteryOptimizationResult,
+  PvBenchmarkSpec,
+  PvConfig,
+  ResolvedPvArray,
+  SystemOptimizationObjective,
+  TariffConfig,
+  TariffCostSummary,
+  TariffRateSchedule,
+  TouRateSchedule,
 } from "@permitzip/bim-pack-thermal";
+
+export { PV_BATTERY_HEAT_PUMP_SHEET_ID };
 
 export type {
   DesignOutdoorAirSource,
@@ -809,7 +858,150 @@ export interface EnergyPerformanceOptions {
 }
 const performanceKeys = knownOptionKeys<EnergyPerformanceOptions>({ scenario: true, meterCsv: true });
 
+const pvBatteryHeatPumpKeys = knownOptionKeys<PvBatteryHeatPumpOptions>({
+  weatherRef: true,
+  epwText: true,
+  weather: true,
+  latitudeDeg: true,
+  longitudeDeg: true,
+  timeZoneOffsetHours: true,
+  trueNorthDeg: true,
+  energyPlus: true,
+  pv: true,
+  heatPump: true,
+  battery: true,
+  tariff: true,
+  economics: true,
+  includeHourlySeries: true,
+});
+
+const compareEnergySystemsKeys = knownOptionKeys<CompareEnergySystemScenariosOptions>({
+  weatherRef: true,
+  epwText: true,
+  weather: true,
+  latitudeDeg: true,
+  longitudeDeg: true,
+  timeZoneOffsetHours: true,
+  trueNorthDeg: true,
+  energyPlus: true,
+  pv: true,
+  heatPump: true,
+  battery: true,
+  tariff: true,
+  economics: true,
+  includeHourlySeries: true,
+  scenarios: true,
+});
+
+const optimizePvBatteryKeys = knownOptionKeys<OptimizePvBatteryOptions>({
+  weatherRef: true,
+  epwText: true,
+  weather: true,
+  latitudeDeg: true,
+  longitudeDeg: true,
+  timeZoneOffsetHours: true,
+  trueNorthDeg: true,
+  energyPlus: true,
+  pv: true,
+  heatPump: true,
+  battery: true,
+  tariff: true,
+  economics: true,
+  pvSizesKw: true,
+  batterySizesKwh: true,
+  strategies: true,
+  heatPumpOptions: true,
+  objective: true,
+  maxNetCapex: true,
+  maxSimplePaybackYears: true,
+});
+
+const pvBenchmarkKeys = knownOptionKeys<PvBenchmarkSpec>({
+  latitudeDeg: true,
+  longitudeDeg: true,
+  timeZoneOffsetHours: true,
+  trueNorthDeg: true,
+  weather: true,
+  arrays: true,
+  electricLoadKw: true,
+  heatingThermalKw: true,
+  coolingThermalKw: true,
+  dhwThermalKw: true,
+  heatPump: true,
+  battery: true,
+  tariff: true,
+  economics: true,
+  windCooling: true,
+  includeHourlySeries: true,
+});
+
 export const thermal = {
+  /**
+   * Simulate integrated rooftop PV generation, building electricity demand,
+   * outdoor-temperature-dependent heat pump electric coupling, and battery storage
+   * dispatch on a shared hourly timeline. Reuses model roof geometry, 3D shading,
+   * site weather/EPW, and analytical or EnergyPlus hourly outputs. Read-only.
+   */
+  pvBatteryHeatPump(ctx: ScriptContext, options: PvBatteryHeatPumpOptions = {}): PvBatteryHeatPumpResult {
+    const helper = "thermal.pvBatteryHeatPump";
+    assertKnownOptions(options, pvBatteryHeatPumpKeys, helper);
+    return onCompleteWorking(ctx, helper, (model) => {
+      try {
+        return simulatePvBatteryHeatPump(model, options);
+      } catch (error) {
+        throw new ScriptRunError(`${helper}: ${error instanceof Error ? error.message : "Check PV, battery, heat pump, and weather inputs."}`);
+      }
+    });
+  },
+
+  /**
+   * Compare energy system configurations (default: Baseline, PV Only, PV + Heat Pump,
+   * PV + Heat Pump + Battery) on one shared hourly timeline for self-consumption,
+   * self-sufficiency, grid import/export, Year 1 tariff bill, and lifetime NPV cost.
+   */
+  compareEnergySystems(ctx: ScriptContext, options: CompareEnergySystemScenariosOptions = {}): EnergySystemScenarioComparison {
+    const helper = "thermal.compareEnergySystems";
+    assertKnownOptions(options, compareEnergySystemsKeys, helper);
+    return onCompleteWorking(ctx, helper, (model) => {
+      try {
+        return compareEnergySystemScenarios(model, options);
+      } catch (error) {
+        throw new ScriptRunError(`${helper}: ${error instanceof Error ? error.message : "Check scenario, tariff, and weather inputs."}`);
+      }
+    });
+  },
+
+  /**
+   * Sweep PV capacity, battery storage size, dispatch strategy (`self_consumption`,
+   * `tou_arbitrage`, `peak_shaving`), and heat pump options to recommend the optimal
+   * system under configurable tariffs, lifetime economics, and optional budget/payback bounds.
+   */
+  optimizePvBattery(ctx: ScriptContext, options: OptimizePvBatteryOptions = {}): PvBatteryOptimizationResult {
+    const helper = "thermal.optimizePvBattery";
+    assertKnownOptions(options, optimizePvBatteryKeys, helper);
+    return onCompleteWorking(ctx, helper, (model) => {
+      try {
+        return optimizePvBatterySystem(model, options);
+      } catch (error) {
+        throw new ScriptRunError(`${helper}: ${error instanceof Error ? error.message : "Check optimization sweep inputs."}`);
+      }
+    });
+  },
+
+  /**
+   * Pure deterministic PV generation, heat pump COP coupling, battery dispatch,
+   * and exact hourly energy-balance benchmark requiring no model context.
+   */
+  pvGenerationBenchmark(spec: PvBenchmarkSpec): PvBatteryHeatPumpResult {
+    const helper = "thermal.pvGenerationBenchmark";
+    assertKnownOptions(spec, pvBenchmarkKeys, helper);
+    try {
+      return pvGenerationBenchmark(spec);
+    } catch (error) {
+      throw new ScriptRunError(`${helper}: ${error instanceof Error ? error.message : "Check benchmark inputs."}`);
+    }
+  },
+
   /** Annual client report from the whole model, a design option or a verified EnergyPlus meter file. */
   energyPerformance(ctx: ScriptContext, options: EnergyPerformanceOptions = {}): EnergyPerformance {
     const helper = "thermal.energyPerformance";

@@ -1,3 +1,4 @@
+import { STEEL_JOIST_CLASSES } from "./steel-joist";
 import { rectangularTube } from "./hss-designation";
 import { beamDepthScale, catalogueSectionOf, columnVerticalSpan, lineLengthsMm, elementsOfKind, memberSectionAreaMm2, QTO_MASS_PER_LENGTH_KEY, QTO_UNIT_MASS_KEY, sectionProperties, type BimElement, type MeasureDef, type MeasureRuleDef } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
@@ -96,6 +97,18 @@ function measureSectionedBeam(el: BimElement, elements: Elements): Readonly<Reco
   withMass(out, elements, el, length, sec?.kgPerM ?? null, sweepM);
   return out;
 }
+
+// A clash envelope gives no material section. Keep its length and count only.
+const JOIST_MEASURE_RULE: MeasureRuleDef = {
+  id: "struct.joist_envelope",
+  label: "Open-web steel joists and joist girders",
+  classes: STEEL_JOIST_CLASSES.map(c => c.id),
+  measures: [{ key: "qto.length", kind: "length", unit: "m", from: "centreline length of coordination envelope", label: "Length", primary: true }, COUNT],
+  measure(el): Readonly<Record<string, number>> {
+    if (el.kind !== "beam") return {};
+    return { "qto.length": lineLengthsMm(el).lengthMm / MM_PER_M, "qto.count": 1 };
+  },
+};
 
 export const SECTIONED_BEAM_MEASURE_RULE: MeasureRuleDef = {
   id: "struct.beam_section",
@@ -246,4 +259,4 @@ export const FOOTING_MEASURE_RULE: MeasureRuleDef = {
   },
 };
 
-export const STRUCTURAL_MEASURE_RULES: readonly MeasureRuleDef[] = [SECTIONED_BEAM_MEASURE_RULE, NAMED_SECTION_BEAM_MEASURE_RULE, SECTIONED_COLUMN_MEASURE_RULE, PAD_FOOTING_MEASURE_RULE, FOOTING_MEASURE_RULE, PILE_MEASURE_RULE, PEDESTAL_MEASURE_RULE];
+export const STRUCTURAL_MEASURE_RULES: readonly MeasureRuleDef[] = [JOIST_MEASURE_RULE, SECTIONED_BEAM_MEASURE_RULE, NAMED_SECTION_BEAM_MEASURE_RULE, SECTIONED_COLUMN_MEASURE_RULE, PAD_FOOTING_MEASURE_RULE, FOOTING_MEASURE_RULE, PILE_MEASURE_RULE, PEDESTAL_MEASURE_RULE];

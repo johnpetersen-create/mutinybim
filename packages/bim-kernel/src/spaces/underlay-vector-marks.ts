@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ModelState } from "../types";
 import type { UnderlayVectorData } from "./types";
+import { resolveUnderlayVectors } from "./underlay-vectors";
 
 /**
  * Tell whether one mark on a linked vector PDF page is a copy of another: the same outline moved, turned a
@@ -218,8 +219,10 @@ export function reviewUnderlayVectorMarks(model: Pick<ModelState, "elements">, s
   if (!el || el.kind !== "drawing_underlay") return unavailable(`"${spec.underlayId}" is not a linked drawing.`);
   if (el.source.format === "image") return unavailable("The linked drawing is an image. Raster content is not read.");
   if (el.source.format !== "pdf") return unavailable("Only linked PDF pages are compared. This drawing is " + el.source.format.toUpperCase() + ".");
-  if (!el.vectors?.segments.length) return unavailable("This PDF page has no stored vector segments. It may be a scan.");
-  return reviewVectorMarks(el.vectors, spec);
+  const resolved = resolveUnderlayVectors(model.elements, el);
+  if (resolved.status === "missing") return unavailable(resolved.reason);
+  if (resolved.status === "none" || !resolved.vectors.segments.length) return unavailable("This PDF page has no stored vector segments. It may be a scan.");
+  return reviewVectorMarks(resolved.vectors, spec);
 }
 
 /** The same comparison on a PDF page's stored vectors, before they are linked. */

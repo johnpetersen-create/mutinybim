@@ -12,7 +12,7 @@ import { bodiesNear, crossedAlong, lineEnds, THROUGH_REACH_MM, type CrossedEleme
  * it doesn't.
  */
 
-export const LOOK_INSIDE_RADIUS_MM = 300;
+export const LOOK_INSIDE_RADIUS_MM = 600;
 /** A window goes no deeper than this into bodies. What is in the open behind them is still in view. */
 export const LOOK_INSIDE_DEPTH_MM = 1200;
 /** Bodies this close behind one another are one build-up. */

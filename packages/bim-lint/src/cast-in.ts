@@ -115,3 +115,24 @@ export function inBoreOf(body: readonly Convex[], sleeve: readonly Convex[], sea
     }));
   });
 }
+
+/**
+ * What is left of a body before and after the stretch of host its sleeve goes through. A wall with a recess can be met
+ * twice by one straight pipe: sleeved where it leaves the recess, and not where it goes in again.
+ */
+export function pastSeat(body: readonly Convex[], { axis, origin, from, to }: SeatedSleeve): Convex[] {
+  const start = dot(axis, origin);
+  const near: Plane = { n: { x: -axis.x, y: -axis.y, z: -axis.z }, at: -(start + from) };
+  const far: Plane = { n: axis, at: start + to };
+  return body.flatMap((piece) => {
+    const before = splitAt(piece.points, near);
+    const after = before.kept && splitAt(before.kept, far);
+    // Its own faces and edges, and those of the cut across it.
+    const across = piece.normals.flatMap((n) => {
+      const e = { x: n.y * axis.z - n.z * axis.y, y: n.z * axis.x - n.x * axis.z, z: n.x * axis.y - n.y * axis.x };
+      const length = Math.hypot(e.x, e.y, e.z);
+      return length > 1e-6 ? [{ x: e.x / length, y: e.y / length, z: e.z / length }] : [];
+    });
+    return [before.out, after?.out].flatMap((points) => (points ? [{ points, normals: [...piece.normals, axis], edges: [...piece.edges, ...across] }] : []));
+  });
+}

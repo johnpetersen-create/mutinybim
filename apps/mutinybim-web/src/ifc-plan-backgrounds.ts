@@ -66,6 +66,10 @@ type Allowed = () => Promise<boolean>;
 const PLAN_BYTES = 150 * 1024 ** 2;
 /** Files that never finish, in one request, before the rest are left unopened. */
 const SLOW_FILES = 2;
+// Absorb a sheet opening several views together without starting more IFC workers.
+const PLAN_SLOTS = 2;
+const MAX_WAITING = 16;
+const WAIT_MS = 15_000;
 
 /** How a worker that gave no answer ended. Anything else is this host's own failure and is thrown. */
 function workerFailure(error: unknown): FileFailure | "memory" {
@@ -86,20 +90,40 @@ const imageWorker = fileURLToPath(new URL("./ifc-plan-worker.mjs", import.meta.u
 export function hostedPlans(list: (model: string) => Promise<readonly IfcReference[]>,
   uploads: IfcSourceStore, placement: (a: IfcReference["adjustment"]) => number[][] | null, { workerMs = 45_000 } = {}) {
   let active = 0;
+  const waiting = new Set<() => void>();
+  function waitForSlot(): Promise<boolean> {
+    return new Promise(resolve => {
+      const admit = () => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      const timer = setTimeout(() => {
+        waiting.delete(admit);
+        resolve(false);
+      }, WAIT_MS);
+      waiting.add(admit);
+    });
+  }
   return async (model: string, input: unknown, allowed: Allowed, expected?: readonly string[]) => {
     const cut = planRequest.parse(input);
     // Files are registered on Main. A copy's own id would match none and read as "nothing linked".
     if (model.includes(BRANCH_SEPARATOR)) throw new Error("Cut a copy's linked plans from its Main model.");
     if (!await allowed()) throw new Error("Plan unavailable.");
-    if (active >= 2) throw new PlanCutFailure("busy");
-    const refs = await list(model);
-    if (expected && !matchesRegistration(model, refs, expected)) throw new Error("Plan changed.");
-    if (refs.length > 8 || active >= 2) {
+    const queued = active >= PLAN_SLOTS;
+    if (!queued) active++;
+    else if (waiting.size >= MAX_WAITING || !await waitForSlot()) {
       if (!await allowed()) throw new Error("Plan unavailable.");
-      throw new PlanCutFailure(refs.length > 8 ? "count" : "busy");
+      throw new PlanCutFailure("busy");
     }
-    active++;
     try {
+      // Neither the grant nor the link registration is a snapshot from before the wait.
+      if (queued && !await allowed()) throw new Error("Plan unavailable.");
+      const refs = await list(model);
+      if (expected && !matchesRegistration(model, refs, expected)) throw new Error("Plan changed.");
+      if (refs.length > 8) {
+        if (!await allowed()) throw new Error("Plan unavailable.");
+        throw new PlanCutFailure("count");
+      }
       const backgrounds: Drawn[] = [], skipped: Skipped[] = [];
       let failure: keyof typeof planMessages | undefined;
       let slow = 0;
@@ -164,7 +188,14 @@ export function hostedPlans(list: (model: string) => Promise<readonly IfcReferen
       if (!await allowed() || JSON.stringify(refs) !== JSON.stringify(await list(model)) || !await allowed()) throw new Error("Plan changed.");
       if (failure) throw new PlanCutFailure(failure);
       return { backgrounds, skipped };
-    } finally { active--; }
+    } finally {
+      // Hand the slot straight to the oldest waiter. A new request cannot jump the queue.
+      const next = waiting.values().next().value;
+      if (next) {
+        waiting.delete(next);
+        next();
+      } else active--;
+    }
   };
 }
 

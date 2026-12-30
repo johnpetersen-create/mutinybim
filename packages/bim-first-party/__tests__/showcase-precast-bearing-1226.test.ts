@@ -24,9 +24,9 @@ const model = createShowcaseDemoModel("showcase-1226");
 const free = (mark: string) => [`${mark} has no verified support at its end. Check for a missing seat, connection or cantilever.`, `${mark} has no verified support at its start. Check for a missing seat, connection or cantilever.`];
 /**
  * Beam ends the free-end check reports elsewhere on the Showcase, each a warning under its own rule id:
- * S-202's ramp (#1208) draws sloped framing only, its tees and spandrels alike, and S-501's face-hung
- * spandrels (#1223) aren't connected to anything yet (#1214). The load path names the same ends. (The
- * ramp's two tees lie flange edge to flange edge: neither frames into the other.)
+ * S-202's ramp (#1208) draws sloped framing only, its tees and spandrels alike. S-501's face-hung
+ * spandrels (#1223) bear on its PC24X24 column faces (#1214), so neither the free-end check nor the
+ * load path flags them. (The ramp's two tees lie flange edge to flange edge: neither frames into the other.)
  */
 // S-506 (#923) shows two beams with their own section, resting on nothing: a section demonstration, not a frame.
 // S-510 shows a tube beam and a solid bar the same way.
@@ -37,7 +37,7 @@ const free = (mark: string) => [`${mark} has no verified support at its end. Che
 // girder ends are free. This check can see the crossing, unlike the gravity load path.
 const S522_IDS = new Set<string>(Object.values(BEAM_END_STRETCH_IDS));
 const S522_WARNINGS = [...free("EN-G1"), ...["EN-J1", "EN-J2"].map((mark) => `${mark} has no verified support at its start. Check for a missing seat, connection or cantilever.`)];
-const FREE_END_WARNINGS = [...S522_WARNINGS, ...free("B-1"), ...free("SP-1"), ...free("SP-2"), ...free("SP-N"), ...free("SP-S"), ...free("DT-R1"), ...free("DT-R2"), ...free("SO-L1"), ...free("SO-B1"), ...free("HT-B1"), ...free("HT-B2"), ...free("S636-B1"), ...["PUR-1", "PUR-2", "PUR-3", "PUR-4"].flatMap(free)].sort();
+const FREE_END_WARNINGS = [...S522_WARNINGS, ...free("B-1"), ...free("SP-N"), ...free("SP-S"), ...free("DT-R1"), ...free("DT-R2"), ...free("SO-L1"), ...free("SO-B1"), ...free("HT-B1"), ...free("HT-B2"), ...free("S636-B1"), ...["PUR-1", "PUR-2", "PUR-3", "PUR-4"].flatMap(free)].sort();
 /**
  * S-501 (#1223) starts its three 62 ft 12DT30s at LB-1's web face, so each sits the whole 6 in. ledge. The check
  * reads LB-1 by its L42/24 section (web on its line, ledge to one side). It used to read a box of the overall 30 in.

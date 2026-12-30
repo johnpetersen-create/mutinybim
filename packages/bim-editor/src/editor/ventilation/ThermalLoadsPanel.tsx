@@ -90,6 +90,9 @@ import { VelocityPlaybackPanel } from './VelocityPlaybackPanel'
 const LazyScenarioComparePanel = lazy(() =>
   import('./ScenarioComparePanel').then((m) => ({ default: m.ScenarioComparePanel })),
 )
+const LazyPvStoragePanel = lazy(() =>
+  import('./PvStoragePanel').then((m) => ({ default: m.PvStoragePanel })),
+)
 const LazyPerformanceLibraryPanel = lazy(() =>
   import('./PerformanceLibraryPanel').then((m) => ({ default: m.PerformanceLibraryPanel })),
 )
@@ -1581,12 +1584,15 @@ export function ThermalLoadsPanel({
 
       <VelocityPlaybackPanel key={viewRequest?.nonce} model={model} initialPlanId={viewRequest?.viewId} vectorViewer={vectorViewer} onOpenModel3d={onOpenModel3d} />
       <Tabs defaultValue="loads" className="flex flex-col gap-3">
-        <TabsList className="grid h-auto w-full grid-cols-3 [&>button]:h-full [&>button]:min-w-0 [&>button]:whitespace-normal [&>button]:px-0.5" aria-label="Thermal analysis views">
+        <TabsList className="grid h-auto w-full grid-cols-4 [&>button]:h-full [&>button]:min-w-0 [&>button]:whitespace-normal [&>button]:px-0.5" aria-label="Thermal analysis views">
           <TabsTrigger value="loads" className="text-xs" data-testid="thermal-tab-loads">
             Loads &amp; Envelope
           </TabsTrigger>
           <TabsTrigger value="scenarios" className="text-xs" data-testid="thermal-tab-scenarios">
             Scenarios
+          </TabsTrigger>
+          <TabsTrigger value="pv" className="text-xs" data-testid="thermal-tab-pv-storage">
+            PV &amp; Storage
           </TabsTrigger>
           <TabsTrigger value="library" className="text-xs" data-testid="thermal-tab-library">
             Curves &amp; Schedules
@@ -2208,6 +2214,12 @@ export function ThermalLoadsPanel({
         <TabsContent value="scenarios" className="flex flex-col gap-3" data-testid="thermal-scenarios-tab-content">
           <Suspense fallback={<Skeleton className="h-32 w-full" />}>
             <LazyScenarioComparePanel model={model} canEdit={canEdit} blockedReason={blockedReason} onDispatch={onCommand} />
+          </Suspense>
+        </TabsContent>
+
+        <TabsContent value="pv" className="flex flex-col gap-3" data-testid="thermal-pv-tab-content">
+          <Suspense fallback={<Skeleton className="h-32 w-full" />}>
+            <LazyPvStoragePanel model={model} />
           </Suspense>
         </TabsContent>
 

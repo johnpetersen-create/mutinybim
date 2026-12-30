@@ -6,7 +6,7 @@ import {
   type Bounds, type Poly, type Seg, type TextBox,
 } from "../drawing/annotation-geometry";
 import type { Primitive } from "../drawing/sheet";
-import { boxToPaper, paperToBox, type TextBlock } from "./text-note";
+import { boxToPaper, paperToBox, textExtent, type TextBlock } from "./text-note";
 
 /**
  * Automatic leader routing (Phase 5B-3).
@@ -157,18 +157,6 @@ const pr = (p: Vec2): Vec2 => ({ x: r3(p.x), y: r3(p.y) });
 const dist = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /** Candidate paths in the fixed order, in paper mm. */
-/** Where the note's words are, in its own axes: the box around its non-empty lines (the whole box when it has none). */
-function textExtent(block: TextBlock): { readonly left: number; readonly right: number; readonly top: number; readonly bottom: number } {
-  const lines = block.layout.lines.filter((l) => l.pieces.some((p) => p.text.trim().length > 0));
-  if (lines.length === 0) return { left: 0, right: block.layout.width, top: 0, bottom: block.layout.height };
-  return {
-    left: Math.min(...lines.map((l) => l.left)),
-    right: Math.max(...lines.map((l) => l.right)),
-    top: Math.min(...lines.map((l) => l.top)),
-    bottom: Math.max(...lines.map((l) => l.top + l.height)),
-  };
-}
-
 /** The note's words as a paper outline, pulled in by `OWN_TEXT_SHRINK_MM`: no leg may run back through it. */
 function ownTextOutline(block: TextBlock): Poly {
   const e = textExtent(block);
@@ -265,8 +253,21 @@ function awkwardness(path: readonly Vec2[]): number {
   return n;
 }
 
+/** The least turn that reads as a bend, degrees. */
+const MIN_BEND_DEG = 15;
+
+/** Whether a leader turns somewhere: a level landing, then an angled leg. */
+export function hasBend(path: readonly Vec2[]): boolean {
+  for (let i = 1; i < path.length - 1; i++) {
+    const [p, q, r] = [path[i - 1] as Vec2, path[i] as Vec2, path[i + 1] as Vec2];
+    const turn = Math.abs(Math.atan2((q.x - p.x) * (r.y - q.y) - (q.y - p.y) * (r.x - q.x), (q.x - p.x) * (r.x - q.x) + (q.y - p.y) * (r.y - q.y)));
+    if ((turn * 180) / Math.PI >= MIN_BEND_DEG) return true;
+  }
+  return false;
+}
+
 /** Score one candidate. `self` is the note being routed (its own text counts; its own leaders may share the start). */
-function scoreCandidate(path: Vec2[], index: number, obstacles: RouteObstacles, block: TextBlock, clearanceMm: number): Scored {
+function scoreCandidate(path: Vec2[], index: number, obstacles: RouteObstacles, block: TextBlock, clearanceMm: number, bend: boolean): Scored {
   const self = block.itemId;
   const tip = path[path.length - 1] as Vec2;
   const start = path[0] as Vec2;
@@ -347,7 +348,7 @@ function scoreCandidate(path: Vec2[], index: number, obstacles: RouteObstacles, 
   }
   const length = pathLength(path);
   const bends = path.length - 2;
-  const score = [prohibited, close, misleading, Math.round(length / LENGTH_STEP_MM), crossings, bends, awkwardness(path), index];
+  const score = [prohibited, close, misleading, bend && !hasBend(path) ? 1 : 0, Math.round(length / LENGTH_STEP_MM), crossings, bends, awkwardness(path), index];
   return { path, score, issues, prohibited, lineworkCrossings: crossings };
 }
 
@@ -445,16 +446,17 @@ function sharpestTurn(path: readonly Vec2[]): number {
 
 /** How the router judges one given path from the note to its last point: the issues it has and the status they give. */
 export function judgeLeaderPath(block: TextBlock, path: readonly Vec2[], obstacles: RouteObstacles, clearanceMm = ROUTE_CLEARANCE_MM): { readonly status: LeaderRouteStatus; readonly issues: readonly LeaderRouteIssue[] } {
-  const s = scoreCandidate([...path], 0, obstacles, block, clearanceMm);
+  const s = scoreCandidate([...path], 0, obstacles, block, clearanceMm, false);
   return { status: s.prohibited > 0 ? "unresolved" : s.issues.length > 0 ? "compromised" : "valid", issues: s.issues };
 }
 
-export function routeLeader(block: TextBlock, tip: Vec2, obstacles: RouteObstacles, clearanceMm = ROUTE_CLEARANCE_MM): LeaderRoute {
+/** `bend`: a leader that turns is preferred to any straight one that is as clear. */
+export function routeLeader(block: TextBlock, tip: Vec2, obstacles: RouteObstacles, clearanceMm = ROUTE_CLEARANCE_MM, bend = false): LeaderRoute {
   // A leader that doubles back on itself (a turn of more than 100 degrees) is not drafted, so it is not a candidate.
   const candidates = routeCandidates(block, tip).filter((path) => segmentsOf(path).every((s) => dist(s.a, s.b) > 1e-6) && sharpestTurn(path) <= MAX_TURN_DEG);
   let best: Scored | null = null;
   candidates.forEach((path, i) => {
-    const s = scoreCandidate(path, i, obstacles, block, clearanceMm);
+    const s = scoreCandidate(path, i, obstacles, block, clearanceMm, bend);
     if (!best || better(s.score, best.score)) best = s;
   });
   const chosen: Scored = best ?? { path: [pr(boxToPaper(block, { x: 0, y: 0 })), pr(tip)], score: [], issues: [], prohibited: 0, lineworkCrossings: 0 };

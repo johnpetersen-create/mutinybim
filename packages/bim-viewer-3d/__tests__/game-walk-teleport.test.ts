@@ -37,7 +37,7 @@ function viewerRig(floorMesh: THREE.Mesh) {
   const massingGroup = new THREE.Group();
 
   const viewer = Object.create(ModelViewer3D.prototype) as ModelViewer3D;
-  const walkPlay = { stop: jest.fn() };
+  const walkPlay = { stop: jest.fn(), climbable: () => false };
   const avatars = new WalkAvatars({ definition: () => null, types: () => [], meshes: () => [], skins: () => [], material: () => new THREE.MeshBasicMaterial() });
   const fragments = { update: jest.fn(async () => {}) };
   Object.assign(viewer, {
@@ -497,6 +497,34 @@ describe("walk mode teleportCamera (#903)", () => {
     expect(perspective.position.z).toBeCloseTo(-4, 0);
     expect(perspective.position.y).toBeLessThan(2);
     viewer.setGameWalk(false);
+  });
+
+  it("enters an L-shaped hall facing a run wide enough for both shoulders", () => {
+    const outline = [
+      { x: 0, y: 0 }, { x: 12000, y: 0 }, { x: 12000, y: 4000 },
+      { x: 2200, y: 4000 }, { x: 2200, y: 24000 }, { x: 0, y: 24000 },
+    ];
+    const elements = { ...hall, hall: { ...hall.hall, bounds: { kind: "outline", outline } } };
+    const { viewer, perspective, gameWalk } = viewerRig(makeFloorMesh(12, 24, 6, 0, -12));
+    Object.assign(viewer, { solidsById: new Map(), hiddenElements: new Set(), lastAuthored: { accepted: { elements }, view: { elements } } });
+    // The longer sightline clips the inside corner. The clear run ends at x = 12 m.
+    const corner = new THREE.Mesh(new THREE.BoxGeometry(9.8, 3, 20));
+    corner.position.set(7.1, 1.5, -14);
+    const end = new THREE.Mesh(new THREE.BoxGeometry(0.2, 3, 4));
+    end.position.set(12.1, 1.5, -2);
+    viewer["nativeRoot"].add(corner, end);
+    perspective.position.set(30, 25, 30);
+    viewer.enterWalk(0);
+    try {
+      const from = perspective.position.clone();
+      gameWalk.holdDirection("forward", true);
+      for (let i = 0; i < 30; i++) gameWalk.step(1 / 30);
+      expect(perspective.position.x - from.x).toBeGreaterThan(2.9);
+      for (let i = 0; i < 90; i++) gameWalk.step(1 / 30);
+      expect(perspective.position.x).toBeCloseTo(12 - 0.32, 2);
+    } finally {
+      viewer.setGameWalk(false);
+    }
   });
 
   it("walks in the part of the model a cropped view shows, not in the building it cuts away", () => {

@@ -532,8 +532,16 @@ export function sweptConvexPieces(profile: readonly ProfilePoint[], start: Vec2,
   return sweptSectionPieces(profile, start, end, zStart, zEnd, null, depthScale);
 }
 
+function precastProfile(name: string, valueOf?: (field: string) => unknown): CatalogueProfile | null {
+  const base = precastSectionById(name);
+  if (!base || base.member !== "beam") return null;
+  const sec = withFlangeWidth(base, valueOf?.(STRUCT_KEYS.flangeWidth));
+  return { outline: sec.profile, areaMm2: to(sec.area, "mm2") };
+}
+
 export const PRECAST_BEAM_BODY: ClassSolidsRow = {
   classId: "struct.beam_precast",
+  sectionCatalogue: { kind: "beam", field: STRUCT_KEYS.section, detailFields: [STRUCT_KEYS.flangeWidth], lookup: precastProfile },
   label: "Precast concrete beam",
   solids(el, ctx) {
     if (el.kind !== "beam" || memberSectionOutline(el)) return null;
@@ -552,7 +560,7 @@ export const PRECAST_BEAM_BODY: ClassSolidsRow = {
     if (!mesh) return null;
     // The convex pieces are the same section: clash checks test the flange and the stems, never a box over the troughs.
     const convex = sweptConvexPieces(sec.profile, el.start, el.end, z.start, z.end, scale);
-    return [{ shape: { form: "mesh", positionsMm: mesh.positionsMm, indices: mesh.indices, materialId: STRUCTURAL_MATERIAL.precastConcrete, convex, category: "structure", role: "architecture" } }];
+    return [{ shape: { form: "mesh", positionsMm: mesh.positionsMm, indices: mesh.indices, materialId: STRUCTURAL_MATERIAL.precastConcrete, convex, category: "structure", role: "architecture" }, profile: sec.profile }];
   },
 };
 

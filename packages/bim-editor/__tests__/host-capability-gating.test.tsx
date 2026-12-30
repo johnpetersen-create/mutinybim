@@ -176,6 +176,12 @@ describe('host capability gating (#798, #799)', () => {
     expect(findCommand(tabs, 'issue-set').disabledReason).toBe('No sets here.')
   })
 
+  it('allows browser printing from the ribbon without granting issue access', () => {
+    const tabs = buildingModelRibbon(ribbonCtx({ drawingSetsUnavailableReason: 'No issue service.', browserPrintSets: true }))
+    expect(findCommand(tabs, 'print-set').disabledReason).toBeNull()
+    expect(findCommand(tabs, 'issue-set').disabledReason).toBe('No issue service.')
+  })
+
   it('keeps them enabled where the host serves them', () => {
     const tabs = buildingModelRibbon(ribbonCtx({ ifcExportUnavailableReason: null, drawingSetsUnavailableReason: null }))
     expect(findCommand(tabs, 'export-ifc').disabledReason).toBeNull()
@@ -194,6 +200,11 @@ describe('host capability gating (#798, #799)', () => {
     )
     const { rerender } = render(panel(createLocalEditorHost({ authorityUrl: AUTHORITY })))
     expect(screen.getByTestId('panel-print-set')).toBeDisabled()
+    expect(screen.getByTestId('panel-issue-set')).toBeDisabled()
+    const web = createLocalEditorHost({ authorityUrl: AUTHORITY })
+    const capabilities = { ...web.capabilities, browserPrintSets: true }
+    rerender(panel({ ...web, capabilities }))
+    expect(screen.getByTestId('panel-print-set')).toBeEnabled()
     expect(screen.getByTestId('panel-issue-set')).toBeDisabled()
     rerender(panel(createLocalEditorHost({ authorityUrl: AUTHORITY, drawingSets: stubDrawingSets() })))
     expect(screen.getByTestId('panel-print-set')).toBeEnabled()

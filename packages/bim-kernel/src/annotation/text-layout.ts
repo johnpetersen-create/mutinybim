@@ -171,6 +171,8 @@ export interface LayoutOptions {
   /** The note's text size (cap height, paper mm) for runs without one. */
   readonly size?: number;
   readonly lineSpacing?: number;
+  /** Never break a line between a whole number and its fraction. Profiled structural views ask for this. */
+  readonly keepMeasures?: boolean;
 }
 
 interface Glyph {
@@ -233,6 +235,28 @@ function tokenize(text: { run: number; text: string }[], styles: readonly Styled
   }
   flush();
   return tokens;
+}
+
+/**
+ * A whole number and its fraction (`11 5/8"`) as one word, so a line never breaks between them. Where the two together
+ * are wider than the line they are left apart and wrap at the space, which keeps both readable.
+ */
+function joinMeasures(tokens: readonly Token[], avail: number): Token[] {
+  const out: Token[] = [];
+  const words = (t: Token) => (t.kind === "break" ? "" : t.glyphs.map((g) => g.ch).join(""));
+  for (const token of tokens) {
+    const space = out[out.length - 1];
+    const whole = out[out.length - 2];
+    if (token.kind === "word" && space?.kind === "space" && space.glyphs.length === 1 && whole?.kind === "word" && /\d$/.test(words(whole)) && /^\d+\/\d+(?!\d)/.test(words(token))) {
+      const width = whole.width + space.width + token.width;
+      if (width <= avail + EPS) {
+        out.splice(-2, 2, { kind: "word", glyphs: [...whole.glyphs, ...space.glyphs, ...token.glyphs], width });
+        continue;
+      }
+    }
+    out.push(token);
+  }
+  return out;
 }
 
 /** Numbered list markers by level: 1. a. i. then repeat. */
@@ -322,10 +346,11 @@ export function layoutNote(paragraphs: readonly NoteParagraph[], opts: LayoutOpt
     const indent = paragraphIndent(paragraph, noteSize);
     const avail = Math.max(width - indent, 0);
     const align: NoteAlign = paragraph.align ?? "left";
-    const tokens = tokenize(
+    const split = tokenize(
       paragraph.runs.map((r, run) => ({ run, text: r.text })),
       styles,
     );
+    const tokens = opts.keepMeasures ? joinMeasures(split, avail) : split;
 
     // Lines as glyph lists, with whether each ended at a hard break (not justified).
     const built: Array<{ glyphs: Glyph[]; hard: boolean }> = [];

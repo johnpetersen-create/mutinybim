@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { referenceSurfaceContacts, type Command, type ModelState, type PartTypeDefinition, type Sketch, type Vec2 } from "@permitzip/bim-kernel";
+import { landImport, planIfcImport, referenceSurfaceContacts, type Command, type ImportPoint, type ModelState, type PartTypeDefinition, type Sketch, type Vec2 } from "@permitzip/bim-kernel";
 
 /**
  * G-909: parts on their side keep their own shape.
@@ -16,6 +16,9 @@ import { referenceSurfaceContacts, type Command, type ModelState, type PartTypeD
  * - SL-1, SL-2: a timber sleeper as an IFC prism lying level comes in: a
  *   trapezoid 260 mm at its foot, 220 mm at its top, 180 mm high and 2.6 m
  *   long, a generic model stood on its side. SL-2 is turned 30 degrees.
+ * - RF-1: a level rafter notched over its supports, an IfcMember brought in by
+ *   the IFC importer itself. Its file gives its type no name, so the type is
+ *   called "Unnamed type" here, with the rafter's own name beside it.
  * - TR-1: a rectangular transition, a loft from an 800 x 100 mm opening to a
  *   350 x 250 mm one 150 mm to one side, 600 mm long. Two sections with the
  *   same number of corners are joined corner to corner, so each of its four
@@ -250,6 +253,36 @@ function cappedPipe(idPrefix: string, elevationMm: number, from: Vec2, to: Vec2,
   ];
 }
 
+const RAFTER_KEY = "showcase-on-side";
+const RAFTER_GUID = "3oNsIdERafter00000001q";
+export const PARTS_ON_SIDE_RAFTER = `imp.${RAFTER_KEY}.${RAFTER_GUID}`;
+/** RF-1 from its side, x along it and up from its underside: 2.2 m long and 200 mm deep, a 90 x 60 mm seat cut near each end. */
+const RAFTER_SIDE: readonly (readonly [number, number])[] = [[0, 0], [100, 0], [100, 60], [190, 60], [190, 0], [2010, 0], [2010, 60], [2100, 60], [2100, 0], [2200, 0], [2200, 200], [0, 200]];
+const RAFTER_THICK = 60;
+
+/** The Showcase with RF-1 landed as the IFC importer lands it. Run between the other parts and the sheet. */
+export function showcaseImportedRafter(model: ModelState): ModelState {
+  const world = (x: number, y: number, z: number): ImportPoint => ({ ...at(x, 3800 + y), z });
+  const storey = "showcase-on-side-level-1";
+  const plan = planIfcImport({
+    id: "showcase-on-side", label: "Framing from another tool", disciplines: ["architecture"],
+    storeys: [{ sourceId: storey, name: "Level 1", elevationMm: 0 }], groups: [], unreadable: [],
+    products: [{
+      sourceId: RAFTER_GUID, entity: "IfcMember", physical: true, predefinedType: "RAFTER", partExportClass: { occurrence: "RAFTER", type: "RAFTER" },
+      objectType: null, name: "Rafter 1", longName: null, tag: "RF-1", storeyId: storey, typeId: "3oNsIdERafterType0001q", typeName: null, hostId: null, groupIds: [],
+      geometry: {
+        extrusions: [{ base: RAFTER_SIDE.map(([x, z]) => world(x, 0, z)), along: { x: 0, y: RAFTER_THICK, z: 0 } }],
+        bounds: { min: world(0, 0, 0), max: world(2200, RAFTER_THICK, 200) }, unread: null, boxEvidence: "extrusion",
+      },
+      placement: { origin: world(0, 0, 0), xAxis: { x: 1, y: 0, z: 0 }, zAxis: { x: 0, y: 0, z: 1 }, bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 2200, y: RAFTER_THICK, z: 200 } } },
+      properties: {}, overall: { width: null, height: null }, material: null, ports: [],
+    }],
+  }, { model, referenceId: "showcase-on-side", sourceKey: RAFTER_KEY });
+  const landed = landImport(model, plan.records);
+  if (!landed.model.elements[PARTS_ON_SIDE_RAFTER]) throw new Error(`showcase: RF-1 didn't land (${JSON.stringify([plan.report.classes, landed.dropped, plan.records.map((r) => r.id)])})`);
+  return landed.model;
+}
+
 /** The L unit, the two sleepers, the pipe in the L's open corner, the sloping bar, the transition, the block with a pipe through it, the two turned panels and the cut roof panel with its pipe. */
 export function showcasePartsOnSide(): readonly Command[] {
   return [
@@ -291,7 +324,7 @@ function innerFaceCheck() {
 
 /** The plan, the sections, the 3D view and sheet G-909. Run after `showcasePartsOnSide`. */
 export function showcasePartsOnSideSheet(model: ModelState): readonly Command[] {
-  const ids = Object.keys(model.elements).filter((id) => id.startsWith("g909-") && model.elements[id]?.kind !== "part_type" && model.elements[id]?.kind !== "mep_system");
+  const ids = Object.keys(model.elements).filter((id) => (id.startsWith("g909-") || id === PARTS_ON_SIDE_RAFTER) && model.elements[id]?.kind !== "part_type" && model.elements[id]?.kind !== "mep_system");
   const show = { [PARTS_ON_SIDE_GROUP]: "show" as const };
   return [
     { type: "create_group", groupId: PARTS_ON_SIDE_GROUP, name: "G-909 Parts on their side", description: "Parts laid on their side, drawn as their own shape; shown only on G-909.", defaultVisibility: "hide" },
@@ -353,7 +386,7 @@ export function showcasePartsOnSideSheet(model: ModelState): readonly Command[] 
         { runs: [{ text: "PARTS ON THEIR SIDE", bold: true }] },
         { runs: [{ text: "1. A PART'S EXTRUSION LAID ON ITS SIDE LIES ALONG THE PART, ITS OUTLINE THE CROSS-SECTION. 3D, SECTIONS, CLASH AND EXPORTS USE THAT SHAPE, NOT ITS BOX." }] },
         { runs: [{ text: "2. LU-1: THE PEX PIPE CLEARS THE L INSIDE ITS BOX AND TURNS IN A CONTINUOUS 90° BEND AT 8 TIMES ITS OUTSIDE DIAMETER." }] },
-        { runs: [{ text: "3. SL-1, SL-2: AN IFC PRISM LYING LEVEL COMES IN AS A GENERIC MODEL ON ITS SIDE, EVERY FACE CHECKED. A TILTED OR SLANTED ONE STAYS LINKED." }] },
+        { runs: [{ text: "3. SL-1, SL-2: AN IFC PRISM LYING LEVEL COMES IN AS A GENERIC MODEL ON ITS SIDE, EVERY FACE CHECKED. A TILTED OR SLANTED ONE STAYS LINKED. RF-1, A LEVEL RAFTER NOTCHED OVER ITS SUPPORTS, COMES IN THE SAME WAY AND KEEPS ITS CLASS (IfcMember). ITS FILE LEFT ITS TYPE WITHOUT A NAME: UNNAMED TYPE." }] },
         { runs: [{ text: "4. B-1 RISES 700 MM ACROSS SL-1. THE BAR CLEARS THE SLEEPER EVEN THOUGH THEIR BOUNDING BOXES OVERLAP." }] },
         { runs: [{ text: innerFaceCheck() }] },
         { runs: [{ text: "6. TR-1 TAPERS FROM 800 x 100 TO 350 x 250 MM, 150 MM TO ONE SIDE. A LOFT OF TWO RECTANGLES IS JOINED CORNER TO CORNER: EACH OF ITS FOUR SIDES IS ONE FLAT FACE." }] },

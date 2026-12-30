@@ -13,6 +13,20 @@ export { checkStairArrival, type StairArrivalResult } from "./stair-arrival";
 export { STAIR_ARRIVAL_RULE } from "./stair-arrival-rule";
 export { planEaveDrain, type EaveDrainSpec, type EaveDrainResult } from "./eave-drain";
 export { INSULATION_THICKNESS, RAFTER_INSULATION_KIND } from "./rafter-insulation";
+export {
+  detectRafterInsulationBays,
+  type DetectRafterInsulationBaysInput,
+  type DetectedRafterBay,
+  type ExcludedRafterNote,
+  type RafterBayBoundary,
+  type RafterBayBoundarySource,
+  type RafterBayPlacementInput,
+  type RafterBayPlanPoint,
+  type RafterBayReviewCode,
+  type RafterBayReviewReason,
+  type RafterBayStatus,
+  type RafterInsulationBaysPreview,
+} from "./rafter-insulation-bays";
 export { DOOR_CLEARANCE_RULE, DOOR_CLEARANCE_RULES, DOOR_LANDING_SIDE_RULE, EXTERIOR_DOOR_LANDING_RULE, DOOR_LANDING_BASES, doorLandingOf, recordedLandingBasis, type DoorLandingBasis } from "./door-clearance-rule";
 export { CONSTRUCTABILITY_SHEET, CONSTRUCTABILITY_SHEET_ID, constructabilitySheetSpec } from "./constructability-sheet";
 export { TRIM_STOCK_SHEET, TRIM_STOCK_SHEET_ID, trimStockSheetSpec } from "./trim-stock-sheet";
@@ -43,8 +57,9 @@ export { ROOM_LAYOUT_SHEET, ROOM_LAYOUT_SHEET_ID } from "./room-layout-sheet";
 export { furnitureList, type FurnitureList, type FurnitureListLine, type FurnitureListOptions, type FurnitureProblem, type FurnitureProblemKind, type FurnitureRow } from "./furniture-list";
 export * from "./ffe-schedule";
 export { FURNITURE_LIST_SHEET, FURNITURE_LIST_SHEET_ID, parseFurnitureLines } from "./furniture-list-sheet";
+export { type SunContext, type SunContextOptions, type SunCounted, type SunNotAssessed, type SunShadeBody } from "./sun-context";
 export { SUN_HOURS_NOT_COUNTED, sunHours, type SunHours, type SunHoursOptions, type SunPlace, type SunPlaceSpec } from "./sun-hours";
-export { SUN_HOURS_SHEET, SUN_HOURS_SHEET_ID, parseSunPoints } from "./sun-hours-sheet";
+export { SUN_HOURS_SHEET, SUN_HOURS_SHEET_ID, parseSunPoints, treeContext } from "./sun-hours-sheet";
 export { ROOM_CONSTRAINTS_FORM, ROOM_CONSTRAINTS_FORM_KIND } from "./room-constraints-form";
 export { DESIGN_METRICS_FORM } from "./design-metrics-form";
 export { METRICS_PACKAGE_FORM, STARTER_METRIC_SET } from "./metrics-package-form";
@@ -85,6 +100,8 @@ export { SLOPE_ZONE_KEY_PREFIX, MAX_SLOPE_ZONES, type RoofSlopeZone } from "./ro
 export { CREATION_ONLY_VALUES, creationOnlyValueRefusal } from "./creation-only";
 export { egressRoutes, type EgressDoor, type EgressDoorOpens, type EgressLeg, type EgressReport, type EgressRoute, type EgressRouteOptions, type EgressRouteSpec, type EgressStatus } from "./egress-routes";
 export { EGRESS_ROUTE_SHEET, EGRESS_ROUTE_SHEET_ID, egressRouteSheetSpec, parseEgressRoutes } from "./egress-routes-sheet";
+export { wetAreas, type WetArea, type WetAreaReport, type WetAreaSpec, type WetAreaStatus, type WetFloor, type WetReviewItem, type WetReviewKind, type WetWall, type WetWallReason } from "./wet-areas";
+export { WET_AREA_SHEET, WET_AREA_SHEET_ID } from "./wet-areas-sheet";
 export { type FirestopComparison, type FirestopLimit, type FirestopListing, type FirestopMatch } from "./firestop-listing";
 export { ratedCrossings, type RatedCrossing, type RatedCrossingHost, type RatedCrossingOptions, type RatedCrossingReport, type RatedCrossingStatus, type RatedCrossingWay } from "./rated-crossings";
 export { RATED_CROSSING_SHEET, RATED_CROSSING_SHEET_ID, ratedCrossingSheetSpec } from "./rated-crossings-sheet";

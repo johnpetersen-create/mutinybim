@@ -109,9 +109,9 @@ export function showcaseSeeInsideSheet(): Command[] {
       type: "create_text_note", itemId: "note-g461-inside", ownerId: sheetId, at: { x: 212, y: 40 }, width: 130, textSize: 2.8,
       paragraphs: [
         { runs: [{ text: "TRY IT", bold: true }] },
-        { runs: [{ text: `Open the 3D view See inside and start a walk. Look at a wall and hold 3: a round window opens where you aim, ${2 * LOOK_INSIDE_RADIUS_MM} mm across, and closes when you let go. Everyone in the walk sees it, guests too.` }] },
-        { runs: [{ text: "It shows only what the model holds. Nothing is drawn in a wall because walls usually have it: where no framing is modeled, it says so. Before anyone cuts, check on site." }] },
-        { runs: [{ text: "A script gets the same answer from building.lookInside. See the see-inside example." }] },
+        { runs: [{ text: `Open the 3D view See inside and start a walk. Hold 3 at a wall or ceiling to open a round window ${2 * LOOK_INSIDE_RADIUS_MM} mm across. Everyone in the walk sees it.` }] },
+        { runs: [{ text: "Aim at each end and press 5 to measure. Press 4 to save a PNG with the measurement. Press 5 again to clear it." }] },
+        { runs: [{ text: "Only modeled objects appear. Check on site before cutting. For a script, see the see-inside example." }] },
       ],
     },
   ];

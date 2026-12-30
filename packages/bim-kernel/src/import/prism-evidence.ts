@@ -34,7 +34,7 @@ export interface EvidencePrism {
 export const TILTED_PRISM = "it is a prism or cylinder tilted, neither plumb nor level, and a generic model here only stands upright or lies level";
 export const OBLIQUE_PRISM = "it is a prism pushed level but at a slant to its own outline, and a generic model here lies level only square across";
 export const LYING_CYLINDER = "it is a cylinder lying on its side, and a generic model here only stands a cylinder upright";
-export const LYING_FRAMING = "it is a beam, column or member lying on its side, and a generic model here keeps those only upright";
+export const LYING_FRAMING = "it is a beam or column lying on its side, and a generic model here keeps those only upright";
 export const TOO_MANY_CORNERS = `its outline has more than ${MAX_PRISM_CORNERS} corners, more than a generic model keeps`;
 
 /**

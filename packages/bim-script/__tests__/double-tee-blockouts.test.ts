@@ -12,7 +12,7 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
-import { BLOCKOUTS_KEY } from "@permitzip/bim-pack-structural";
+import { BLOCKOUTS_KEY, precastSectionById } from "@permitzip/bim-pack-structural";
 import { building, checks, defineScript, runScript, searchReference, sliceModel, units, type BeamBlockout, type ClashReport, type ScriptContext, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
 import { serverProtocol } from "@permitzip/bim-sync";
 import blockoutExample from "../examples/double-tee-column-blockout";
@@ -156,9 +156,10 @@ describe("a continuous column through the joint between two double tees", () => 
     expect(await refusal((ctx) => building.beam(ctx, { level: "Level 2", from: { x: ft(30), y: ft(0) }, to: { x: ft(30), y: ft(40) }, section: "12DT34", values: { [BLOCKOUTS_KEY]: "[]" } }))).toMatch(/give a precast beam's blockouts as blockouts/);
     const beam = { level: "Level 2", from: { x: ft(30), y: ft(0) }, to: { x: ft(30), y: ft(40) }, section: "12DT34", blockouts: [round("right")] };
     const outline = [{ x: ft(-6), y: inch(0) }, { x: ft(-6), y: inch(-34) }, { x: ft(6), y: inch(-34) }, { x: ft(6), y: inch(0) }];
+    const catalogueOutline = precastSectionById("12DT34")!.profile.map((p) => ({ x: units.mm(p.x), y: units.mm(p.y) }));
     expect(await refusal((ctx) => building.beam(ctx, { ...beam, outline }))).toMatch(/only a catalogue precast beam takes blockouts/);
     expect(await refusal((ctx) => {
-      const id = building.beam(ctx, { ...beam, outline, blockouts: [] });
+      const id = building.beam(ctx, { ...beam, outline: catalogueOutline, blockouts: [] });
       building.setBeamBlockouts(ctx, id, [round("right")]);
     })).toMatch(/has its own section outline/);
     expect(await refusal((ctx, { dtA }) => {

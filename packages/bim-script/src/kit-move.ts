@@ -1,8 +1,9 @@
-import { canonicalJson, copyPlainData, isReadonlyArray, sha384Digest } from "@permitzip/bim-kernel";
-import type { FlexPaveInput as NativeFlexPaveInput, FlexBox, FlexPaveCheck, ArticulatedYardInput, ArticulatedYardReceipt, HeldTrackInput, LoadHandoverInput, JointPathAnswer, JointPathMove, MoveAnswer, MoveSequence, MoveSequenceAnswer, MoveStep, StraightMove, TierCheck, TierFixture, TimedVehicleDeclaration, TimedVehicleAnswer, TurnMove, TurnMoveAnswer, UseMove, UseMoveAnswer, VehicleMove, VehicleMoveAnswer, ScissorLiftInput, MomentBalanceInput, VehicleSteerInput as NativeSteering, VehicleSteerWitnessCheck } from "@permitzip/bim-moves";
+import { canonicalJson, copyPlainData, isReadonlyArray, isSafetyZoneSubjectCategory, isSafetyZoneTrigger, sha384Digest, type SafetyZoneSubject, type SafetyZoneTrigger } from "@permitzip/bim-kernel";
+import type { FlexPaveInput as NativeFlexPaveInput, FlexBox, FlexPaveCheck, ArticulatedYardInput, ArticulatedYardReceipt, HeldTrackInput, LoadHandoverInput, JointPathAnswer, JointPathMove, MoveAnswer, MoveSequence, MoveSequenceAnswer, MoveStep, SafetyZoneCheckAnswer, SafetyZoneCheckRequest, SafetyZoneMotion, SafetyZoneWhen, StraightMove, TierCheck, TierFixture, TimedVehicleDeclaration, TimedVehicleAnswer, TurnMove, TurnMoveAnswer, UseMove, UseMoveAnswer, VehicleMove, VehicleMoveAnswer, ScissorLiftInput, MomentBalanceInput, VehicleSteerInput as NativeSteering, VehicleSteerWitnessCheck } from "@permitzip/bim-moves";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import { refuseExtraUnit } from "./length-option";
+import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { replayField } from "./replay-field";
 import { onCompleteWorking, onUneditedInput, ScriptBuildError } from "./working";
@@ -620,4 +621,167 @@ export async function blindShade(input: FlexPaveInput, replay?: { witness: unkno
     const check = checkDeclaredFlexPaveWitness(witness, declaration);
     return { witness: check.ok ? witness : null, check };
   } catch { return reject; }
+}
+
+/** Standing or stationary presence at a plan point on a level (e.g. a worker or parked machine). */
+export interface StandingMotionSpec {
+  readonly kind: "standing";
+  readonly level: string;
+  readonly at: { readonly x: Measure; readonly y: Measure; readonly z?: Measure };
+  readonly radius?: Measure;
+  readonly height?: Measure;
+}
+
+/** Polyline path on a level (e.g. a worker walking or a plant travel line). */
+export interface PathMotionSpec {
+  readonly kind: "path";
+  readonly level: string;
+  readonly points: readonly { readonly x: Measure; readonly y: Measure }[];
+  readonly radius?: Measure;
+  readonly bottom?: Measure;
+  readonly height?: Measure;
+  readonly reversing?: boolean;
+}
+
+export type SafetyZoneMotionSpec = StandingMotionSpec | PathMotionSpec | VehicleCheckSpec | SlideCheckSpec | TurnCheckSpec;
+
+/** Time window or instant for checking live safety zones (`at`, `from`/`to`, or 4D `stage`). */
+export type SafetyZoneWhenSpec =
+  | { readonly at: string }
+  | { readonly from?: string; readonly to?: string }
+  | { readonly stage: string };
+
+/** Request to check a move or standing position against live operational site-safety zones. */
+export interface SafetyZoneCheckSpec {
+  readonly subject: SafetyZoneSubject;
+  readonly motion: SafetyZoneMotionSpec;
+  readonly when?: SafetyZoneWhenSpec;
+  readonly activeTriggers?: readonly SafetyZoneTrigger[];
+}
+
+const SAFETY_ZONE_CHECK_OPTIONS = knownOptionKeys<SafetyZoneCheckSpec>({ subject: true, motion: true, when: true, activeTriggers: true });
+const SUBJECT_OPTIONS = knownOptionKeys<SafetyZoneSubject>({ category: true, role: true });
+const STANDING_OPTIONS = knownOptionKeys<StandingMotionSpec>({ kind: true, level: true, at: true, radius: true, height: true });
+const STANDING_AT_OPTIONS = knownOptionKeys<StandingMotionSpec["at"]>({ x: true, y: true, z: true });
+const PATH_MOTION_OPTIONS = knownOptionKeys<PathMotionSpec>({ kind: true, level: true, points: true, radius: true, bottom: true, height: true, reversing: true });
+const PATH_POINT_OPTIONS = knownOptionKeys<{ readonly x: Measure; readonly y: Measure }>({ x: true, y: true });
+const SLIDE_OPTIONS = knownOptionKeys<SlideCheckSpec>({ partId: true, kind: true, localAxis: true, from: true, to: true, restsOn: true });
+const WHEN_AT_OPTIONS = knownOptionKeys<{ readonly at: string }>({ at: true });
+const WHEN_STAGE_OPTIONS = knownOptionKeys<{ readonly stage: string }>({ stage: true });
+const WHEN_RANGE_OPTIONS = knownOptionKeys<{ readonly from?: string; readonly to?: string }>({ from: true, to: true });
+
+function nativeWhen(when: SafetyZoneWhenSpec | undefined): SafetyZoneWhen | undefined {
+  if (when === undefined) return undefined;
+  if (!when || typeof when !== "object") throw new ScriptBuildError("checks.safetyZones when must be { at }, { from?, to? }, or { stage }.");
+  if ("at" in when) {
+    assertKnownOptions(when, WHEN_AT_OPTIONS, "checks.safetyZones when");
+    if (typeof when.at !== "string" || !when.at.trim()) throw new ScriptBuildError("checks.safetyZones when.at must be an ISO 8601 date or date-time.");
+    return { at: when.at };
+  }
+  if ("stage" in when) {
+    assertKnownOptions(when, WHEN_STAGE_OPTIONS, "checks.safetyZones when");
+    if (typeof when.stage !== "string" || !when.stage.trim()) throw new ScriptBuildError("checks.safetyZones when.stage must be a construction stage id.");
+    return { stageId: when.stage };
+  }
+  assertKnownOptions(when, WHEN_RANGE_OPTIONS, "checks.safetyZones when");
+  return { ...(when.from !== undefined ? { from: when.from } : {}), ...(when.to !== undefined ? { to: when.to } : {}) };
+}
+
+/**
+ * Check a move (straight slide, turn/slew, steered vehicle, polyline path) or
+ * standing position against live operational site-safety zones in the model.
+ * Reports breaches (`exclude`) and warnings (`warn`) citing each zone as the
+ * witness, while respecting explicit `permit` rules (such as a signaller) and
+ * inactive time windows or triggers.
+ */
+export async function safetyZonesCheck(ctx: ScriptContext, spec: SafetyZoneCheckSpec): Promise<SafetyZoneCheckAnswer> {
+  if (!spec || typeof spec !== "object") throw new ScriptBuildError("checks.safetyZones takes { subject, motion, when?, activeTriggers? }.");
+  assertKnownOptions(spec, SAFETY_ZONE_CHECK_OPTIONS, "checks.safetyZones");
+  if (!spec.subject || typeof spec.subject !== "object") throw new ScriptBuildError('checks.safetyZones subject must be { category: "machines" | "people", role? }.');
+  assertKnownOptions(spec.subject, SUBJECT_OPTIONS, "checks.safetyZones subject");
+  if (!isSafetyZoneSubjectCategory(spec.subject.category)) {
+    throw new ScriptBuildError('checks.safetyZones subject.category must be "machines" or "people".');
+  }
+  if (spec.subject.role !== undefined && (typeof spec.subject.role !== "string" || !spec.subject.role.trim())) {
+    throw new ScriptBuildError("checks.safetyZones subject.role must be a non-empty string when given.");
+  }
+  if (spec.activeTriggers !== undefined) {
+    if (!isReadonlyArray(spec.activeTriggers) || spec.activeTriggers.some((t) => !isSafetyZoneTrigger(t))) {
+      throw new ScriptBuildError('checks.safetyZones activeTriggers must be a list of "always", "moving", "slewing", or "reversing".');
+    }
+  }
+  if (!spec.motion || typeof spec.motion !== "object") throw new ScriptBuildError("checks.safetyZones needs motion.");
+  const when = nativeWhen(spec.when);
+
+  let nativeMotion: SafetyZoneMotion;
+  const m = spec.motion;
+  if (m.kind === "standing") {
+    assertKnownOptions(m, STANDING_OPTIONS, "checks.safetyZones motion");
+    if (!m.at || typeof m.at !== "object") throw new ScriptBuildError("checks.safetyZones standing motion needs at: { x, y, z? }.");
+    assertKnownOptions(m.at, STANDING_AT_OPTIONS, "checks.safetyZones motion.at");
+    nativeMotion = {
+      kind: "standing",
+      levelId: levelOf(ctx, m.level),
+      at: { x: mm(m.at.x), y: mm(m.at.y), ...(m.at.z !== undefined ? { zMm: mm(m.at.z) } : {}) },
+      ...(m.radius !== undefined ? { radiusMm: mm(m.radius) } : {}),
+      ...(m.height !== undefined ? { heightMm: mm(m.height) } : {}),
+    };
+  } else if (m.kind === "path") {
+    assertKnownOptions(m, PATH_MOTION_OPTIONS, "checks.safetyZones motion");
+    if (!isReadonlyArray(m.points) || m.points.length < 2) throw new ScriptBuildError("checks.safetyZones path motion needs at least 2 points.");
+    const points = m.points.map((p, i) => {
+      if (!p || typeof p !== "object") throw new ScriptBuildError(`checks.safetyZones motion.points[${i}] must be { x, y }.`);
+      assertKnownOptions(p, PATH_POINT_OPTIONS, `checks.safetyZones motion.points[${i}]`);
+      return { x: mm(p.x), y: mm(p.y) };
+    });
+    nativeMotion = {
+      kind: "path",
+      levelId: levelOf(ctx, m.level),
+      points,
+      ...(m.radius !== undefined ? { radiusMm: mm(m.radius) } : {}),
+      ...(m.bottom !== undefined ? { bottomMm: mm(m.bottom) } : {}),
+      ...(m.height !== undefined ? { heightMm: mm(m.height) } : {}),
+      ...(m.reversing !== undefined ? { reversing: m.reversing } : {}),
+    };
+  } else if (m.kind === "vehicle") {
+    assertVehicleOptions(m);
+    const resolvedLevelId = levelOf(ctx, m.levelId);
+    nativeMotion = vehicleMove({ ...m, levelId: resolvedLevelId });
+  } else if (m.kind === "slide") {
+    assertKnownOptions(m, SLIDE_OPTIONS, "checks.safetyZones motion");
+    nativeMotion = {
+      partId: m.partId,
+      kind: "slide",
+      localAxis: m.localAxis,
+      fromMm: mm(m.from),
+      toMm: mm(m.to),
+      ...(m.restsOn !== undefined ? { restsOn: m.restsOn } : {}),
+    };
+  } else if (m.kind === "turn") {
+    assertKnownOptions(m, TURN_OPTIONS, "checks.safetyZones motion");
+    if (![m.from, m.to].every((v) => v?.kind === "angle" && Number.isFinite(v.value))) {
+      throw new ScriptBuildError("Give finite from and to angles in checks.safetyZones turn motion.");
+    }
+    nativeMotion = {
+      partId: m.partId,
+      kind: "turn",
+      localAxis: m.localAxis,
+      localPivotMm: pivotMm(m),
+      fromDeg: measureIn(m.from, "deg"),
+      toDeg: measureIn(m.to, "deg"),
+      ...(m.restsOn !== undefined ? { restsOn: m.restsOn } : {}),
+    };
+  } else {
+    throw new ScriptBuildError('checks.safetyZones motion.kind must be "standing", "path", "vehicle", "slide", or "turn".');
+  }
+
+  const req: SafetyZoneCheckRequest = {
+    subject: { category: spec.subject.category, ...(spec.subject.role !== undefined ? { role: spec.subject.role } : {}) },
+    motion: nativeMotion,
+    ...(when !== undefined ? { when } : {}),
+    ...(spec.activeTriggers !== undefined ? { activeTriggers: spec.activeTriggers } : {}),
+  };
+
+  const { checkSafetyZoneMove } = await import("@permitzip/bim-moves");
+  return onCompleteWorking(ctx, "checks.safetyZones", (model) => checkSafetyZoneMove(model, req));
 }

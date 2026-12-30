@@ -79,7 +79,8 @@ export interface RatedCrossingReport {
 
 interface P3 { readonly x: number; readonly y: number; readonly z: number }
 type Elements = ModelState["elements"];
-interface Run { readonly seg: RunSegment; readonly bare: RunSize | null; readonly a: P3; readonly b: P3; readonly half: { readonly plan: number; readonly up: number } }
+/** A straight run in model coordinates. Shared with the wet-area read. */
+export interface HostRun { readonly seg: RunSegment; readonly bare: RunSize | null; readonly a: P3; readonly b: P3; readonly half: { readonly plan: number; readonly up: number } }
 
 const CELL_MM = 5000;
 const EPS_MM = 0.5;
@@ -118,7 +119,7 @@ function spaceRound(at: Vec2, ring: readonly Vec2[], size: ReturnType<typeof run
 /** A round run through parallel faces projects an ellipse onto the hole's plane.
  * Against each edge, the centre is closest at one face. The radius along that
  * edge's inward normal grows by hypot(1, centre drift / host depth). */
-function sweptSpace(from: Vec2, to: Vec2, depth: number, ring: readonly Vec2[], run: Run, across: Vec2): number | null {
+function sweptSpace(from: Vec2, to: Vec2, depth: number, ring: readonly Vec2[], run: HostRun, across: Vec2): number | null {
   if (!run.bare) return null;
   const size = runOuterSize(run.bare, run.seg.insulation);
   if (!(depth > 0) || !isConvexRing(ring)) return null;
@@ -144,17 +145,22 @@ function nameOf(elements: Elements, el: BimElement): string {
 }
 
 /** One thing a run can go through: its frame, its extent in it, and the holes modeled in it. */
-interface Body {
+export interface HostBody {
   readonly box: { readonly min: P3; readonly max: P3 };
-  read(run: Run, grow: boolean): { readonly from: P3; readonly to: P3; readonly throughBoth: boolean } | null;
-  hole(at: P3, run: Run, faces: { readonly from: P3; readonly to: P3 } | null): RatedCrossing["opening"];
+  read(run: HostRun, grow: boolean): { readonly from: P3; readonly to: P3; readonly throughBoth: boolean } | null;
+  hole(at: P3, run: HostRun, faces: { readonly from: P3; readonly to: P3 } | null): RatedCrossing["opening"];
 }
 
-function wallBody(elements: Elements, wall: Wall): Body | null {
+/** The elevation a wall's own heights are measured from, mm. */
+export function wallDatumMm(elements: Elements, wall: Wall): number {
+  return storeyElevationMm({ elements } as ModelState, WALL_JOIN_ROW.line(wall, elements)?.levelId, wall.partition?.level);
+}
+
+export function wallBody(elements: Elements, wall: Wall): HostBody | null {
   const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y, length = Math.hypot(dx, dy);
   if (!(length > 1)) return null;
   const u = { x: dx / length, y: dy / length }, half = wall.thickness / 2;
-  const line = WALL_JOIN_ROW.line(wall, elements), datum = storeyElevationMm({ elements } as ModelState, line?.levelId, wall.partition?.level);
+  const datum = wallDatumMm(elements, wall);
   const spans = [0, ...(wall.bodyProfile ?? []).map((p) => p.atMm), length].map((s) => wallSpan(wall, { x: wall.start.x + u.x * s, y: wall.start.y + u.y * s }));
   const lowest = datum + Math.min(...spans.map((s) => s.base)), highest = datum + Math.max(...spans.map((s) => s.top));
   const own = (p: P3): readonly [number, number, number] => [(p.x - wall.start.x) * u.x + (p.y - wall.start.y) * u.y, -(p.x - wall.start.x) * u.y + (p.y - wall.start.y) * u.x, p.z];
@@ -185,7 +191,7 @@ function wallBody(elements: Elements, wall: Wall): Body | null {
   };
 }
 
-function slabBody(model: ModelState, slab: Slab): Body | null {
+export function slabBody(model: ModelState, slab: Slab): HostBody | null {
   if (slab.outline.length < 3 || !(slab.thickness > 0)) return null;
   const topAt = (p: Vec2): number => slabTopElevationMm(model, slab, p);
   const tops = slab.outline.map(topAt), lowest = Math.min(...tops) - slab.thickness, highest = Math.max(...tops);
@@ -214,9 +220,9 @@ function slabBody(model: ModelState, slab: Slab): Body | null {
 }
 
 /** Runs by the plan squares they pass over, so a wall only looks at the ones near it. */
-function indexRuns(elements: Elements, checkListings: boolean, notRead: { id: ElementId; reason: string }[]): (box: Body["box"]) => readonly Run[] {
-  const cells = new Map<string, Run[]>();
-  const cellsOf = (box: Body["box"], reach: number): string[] => {
+export function indexRuns(elements: Elements, checkListings: boolean, notRead: { id: ElementId; reason: string }[]): (box: HostBody["box"]) => readonly HostRun[] {
+  const cells = new Map<string, HostRun[]>();
+  const cellsOf = (box: HostBody["box"], reach: number): string[] => {
     const out: string[] = [];
     for (let i = Math.floor((box.min.x - reach) / CELL_MM); i <= Math.floor((box.max.x + reach) / CELL_MM); i++) for (let j = Math.floor((box.min.y - reach) / CELL_MM); j <= Math.floor((box.max.y + reach) / CELL_MM); j++) out.push(`${i},${j}`);
     return out;
@@ -230,7 +236,7 @@ function indexRuns(elements: Elements, checkListings: boolean, notRead: { id: El
     const values = [a.x, a.y, a.z, b.x, b.y, b.z, w, h];
     if (!values.every(Number.isFinite)) { notRead.push({ id: seg.id, reason: "Its ends or size can't be read." }); continue; }
     const steep = Math.abs(b.z - a.z) > Math.hypot(b.x - a.x, b.y - a.y);
-    const run: Run = { seg, bare, a, b, half: { plan: steep ? Math.max(w, h) : w, up: steep ? 0 : h } };
+    const run: HostRun = { seg, bare, a, b, half: { plan: steep ? Math.max(w, h) : w, up: steep ? 0 : h } };
     for (const c of cellsOf({ min: { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), z: 0 }, max: { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y), z: 0 } }, Math.max(w, h))) {
       const list = cells.get(c);
       if (list) list.push(run); else cells.set(c, [run]);

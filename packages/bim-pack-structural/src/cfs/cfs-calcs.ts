@@ -61,7 +61,7 @@ const MEMBER_EXAMPLE: CfsMemberInput = {
 };
 
 export const CFS_MEMBER_CALC = defineCalc({
-  id: "struct.cfs_member", version: "1.6.0", domain: "struct", title: "Cold-formed steel member (AISI S100-16)",
+  id: "struct.cfs_member", version: "1.7.0", domain: "struct", title: "Cold-formed steel member (AISI S100-16)",
   summary: "One lipped C-section stud, joist, rafter or header as a simply supported member: compression or tension, strong-axis bending, shear, their combinations, the web and the axial load at each end, a load at one place, and deflection. Local, distortional and global buckling are each worked out, with or without web punchouts. On request: the Direct Strength Method in place of the Effective Width Method, weak-axis bending and both ways at once, twist from load off the shear center, sheathing that braces the stud, and strength from cold work. ASD or LRFD. The engineer states the loads, material and bracing with their sources.",
   codeFamily: null, needsModel: false, input: cfsMemberSchema, example: MEMBER_EXAMPLE, run: (input) => runCfsMember(input),
 });
@@ -73,7 +73,7 @@ const SELECT_EXAMPLE: CfsSelectInput = {
 };
 
 export const CFS_SELECT_CALC = defineCalc({
-  id: "struct.cfs_select", version: "1.7.0", domain: "struct", title: "Choose a cold-formed steel section (AISI S100-16)",
+  id: "struct.cfs_select", version: "1.8.0", domain: "struct", title: "Choose a cold-formed steel section (AISI S100-16)",
   summary: "Checks a stated list of lipped C-sections, or of a maker's products of them, with struct.cfs_member and lists them lightest first, each with its governing check or the reason it was rejected. A stated roll former rejects what it can't make. It proposes. It never changes the model or treats an unverified product as available.",
   codeFamily: null, needsModel: false, input: cfsSelectSchema, example: SELECT_EXAMPLE,
   run: (input): CalcOutput<readonly CfsCandidate[]> => {

@@ -5,6 +5,7 @@ import { managedUploadTarget } from "./upload-target";
 import type { ObjectRange, ObjectStore } from "@permitzip/bim-object-store";
 import { valueOrThrow } from "@permitzip/bim-object-store/result";
 import type { ModelAccess } from "./db";
+import { canReadUpload, missingFolderSchema, uploadAudience, uploadFolders, type UploadAudience } from "./upload-folders";
 import type { PersonalBuckets } from "./personal-buckets";
 import type { ManagedFiles } from "./managed-files";
 import { RestError, type WebRest } from "./db-supabase";
@@ -34,13 +35,8 @@ export const mediaType = (name: string) => playable.get(extension(name));
 export const acceptUploads = Object.keys(formats).map(ext => "." + ext).join(",");
 const bytes = z.number().int().nonnegative();
 const categoryNames = ["ifc", "drawing", "brief", "media", "asset"] as const;
-export const uploadAudience = z.enum(["all", "editors"]);
-export type UploadAudience = z.infer<typeof uploadAudience>;
+export { canReadUpload, uploadAudience, type UploadAudience };
 export const uploadAudienceChange = z.object({ audience: uploadAudience, confirm: z.boolean().optional() });
-/** Single shared audience rule: owner and editors may read restricted uploads; view-only readers see only model-wide files. */
-export function canReadUpload(audience: UploadAudience, access: ModelAccess): boolean {
-  return audience === "all" || access !== "view";
-}
 /** Plain-text briefs must be non-empty UTF-8 within the brief limit and free of NUL or binary control bytes. */
 export function isValidPlainText(data: Uint8Array): boolean {
   if (data.byteLength === 0 || data.byteLength > MAX_BRIEF_BYTES) return false;
@@ -61,7 +57,7 @@ export type Usage = z.infer<typeof usage> & { destination?: string | null };
 const row = z.object({
   id: z.uuid(), model_id: z.string(), size_bytes: bytes.positive(), name: z.string(),
   category: z.enum(categoryNames), storage_backend_id: z.string(), committed: z.boolean(),
-  audience: uploadAudience.default("all"),
+  audience: uploadAudience.default("all"), folder_id: z.uuid().nullable().optional(),
 });
 export type Upload = z.infer<typeof row>;
 export const uploadInput = z.object({
@@ -95,7 +91,7 @@ export type UploadBackend = {
 } & ({ store: ObjectStore; managed?: never } | { managed: ManagedFiles; store?: never });
 export type HostedUploads = ReturnType<typeof createUploads>;
 /** What the web routes use. A host's own uploads needn't keep the files a model's records name. */
-export type WebUploads = Omit<HostedUploads, "content" | "contentReady" | "savePdf"> & Partial<Pick<HostedUploads, "savePdf">>;
+export type WebUploads = Omit<HostedUploads, "content" | "contentReady" | "savePdf" | "folders"> & Partial<Pick<HostedUploads, "savePdf" | "folders">>;
 /** What `web_reserve_model_content` names every file a model's records name, so it is never taken for an upload. No upload can have it: theirs have a dot. */
 const NOT_CONTENT = "neq.model-content";
 /** PostgREST's answers for a function, and a column, that the database doesn't have. */
@@ -236,6 +232,7 @@ export function createUploads(db: WebRest, current: UploadBackend, previous: rea
   };
   return {
     content,
+    folders: uploadFolders(db),
     /** Whether the database can hold files a model's records name. When it can't, the log says what to do. */
     contentReady: () => orOff(false, async () => { await db.selectRows("storage_uploads", { select: "content_digest", limit: "1" }); return true; }),
     open,
@@ -245,8 +242,10 @@ export function createUploads(db: WebRest, current: UploadBackend, previous: rea
       const [stats, bucket] = await Promise.all([db.rpc("web_upload_usage", { p_user: user }), personal?.active(user)]);
       return { ...usage.parse(stats), destination: personal ? bucket?.label ?? null : undefined };
     },
-    async list(model: string, access: ModelAccess, page = 0) {
-      const rows = row.array().parse(await db.selectRows("storage_uploads", {
+    // Undefined keeps the existing flat catalogue used by file pickers. Null is the root.
+    async list(model: string, access: ModelAccess, page = 0, folderId?: string | null) {
+      const scope = folderId == null ? folderId : z.uuid().parse(folderId);
+      const query = {
         model_id: "eq." + model,
         committed: "is.true",
         name: NOT_CONTENT,
@@ -254,8 +253,19 @@ export function createUploads(db: WebRest, current: UploadBackend, previous: rea
         order: "created_at.desc,id",
         limit: "101",
         offset: String(page * 100),
-      }));
-      return rows.filter(item => canReadUpload(item.audience, access));
+      };
+      let rows: readonly unknown[];
+      try {
+        rows = await db.selectRows("storage_uploads", scope === undefined ? query : {
+          ...query, folder_id: scope === null ? "is.null" : "eq." + scope,
+        });
+      } catch (error) {
+        if (scope === undefined || !missingFolderSchema(error)) throw error;
+        if (scope !== null) return [];
+        rows = await db.selectRows("storage_uploads", query);
+      }
+      return row.array().parse(rows).filter(item => canReadUpload(item.audience, access)
+        && (scope === undefined || (item.folder_id ?? null) === scope));
     },
     async find(model: string, id: string, access: ModelAccess, uploader?: string) {
       if (uploader && access === "view") return null;

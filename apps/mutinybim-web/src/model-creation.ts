@@ -26,6 +26,9 @@ function copyKey(parts: readonly (string | number)[]): string {
 const forkKey = (nonce: string, modelId: string, revision: number): string =>
   copyKey(["independent-fork/v1", nonce, modelId, revision]);
 
+const importKey = (nonce: string, digest: string): string =>
+  copyKey(["portable-import/v1", nonce, digest]);
+
 /** What a new template takes from the model it is made from. */
 export type TemplateKeeps = "setup" | "everything";
 
@@ -112,6 +115,19 @@ export class ModelCreator {
 
   forkReceipt(owner: string, nonce: string, sourceModelId: string, revision: number): Promise<ModelCreation | null> {
     return this.db.creationByKey(owner, forkKey(nonce, sourceModelId, revision));
+  }
+
+  /**
+   * Creates a new private editable model owned solely by `owner` from a verified
+   * portable native package (#1000). Reuses the crash-safe reservation, staging,
+   * and quota machinery without carrying over source accounts or sharing grants.
+   */
+  async importPackage(owner: string, nonce: string, name: string, source: ModelState, digest: string, limit: number): Promise<CreateResult> {
+    return this.createPinned(owner, importKey(nonce, digest), name, "blank", limit, (id) => independentFork(source, id));
+  }
+
+  importReceipt(owner: string, nonce: string, digest: string): Promise<ModelCreation | null> {
+    return this.db.creationByKey(owner, importKey(nonce, digest));
   }
 
   private async createPinned(owner: string, key: string, name: string, starter: CreationStart, limit: number, build: (id: string) => ModelState, audience?: Audience): Promise<CreateResult> {

@@ -50,7 +50,12 @@ export interface BranchCaller {
   readonly current?: () => BranchCaller | null;
 }
 
+/** A review host serializes branch recovery against decisions and stages related records only after authorization. */
+export type ReopenReview = (id: string, restore: (beforeSave?: () => void) => Promise<BranchRef>) => Promise<BranchRef>;
+
 export interface BranchServiceOptions {
+  /** Null disables reopening when a merge provider cannot retire old proposals. */
+  readonly reopenReview?: ReopenReview | null;
   /** The model this hub serves: Main's id, or a branch's `<base>~<branch>` id. */
   readonly modelId: string;
   readonly registry: BranchRegistry;
@@ -127,6 +132,11 @@ export class BranchService {
   /** This service merges branches into branches and forks named branches (#1339): its host gave it `mergeInto` and copies record a parent. */
   servesMergeInto(): boolean {
     return this.opts.mergeInto !== undefined && isLineageStore(this.opts.registry);
+  }
+
+  /** Only Main can reopen proposals. Hosts that discard fork history must not advertise it. */
+  servesReopen(): boolean {
+    return !this.branch && this.opts.registry.reopen !== undefined && this.opts.reopenReview !== null;
   }
 
   /** This service answers `coverage_check` (its host gave it the model's head). */
@@ -231,6 +241,23 @@ export class BranchService {
         const branch = await registry.close(id, who.actorId);
         this.setCurrent(branch);
         return { type: "branch_saved", requestId, branch };
+      }
+      case "branch_reopen": {
+        if (!this.servesReopen() || !registry.reopen) throw new BranchRefusal("Reopen a closed branch from Main on a server that supports reopening.");
+        if (!who.canWrite) throw new BranchRefusal(BRANCH_EDIT_REQUIRED);
+        const reopen = registry.reopen.bind(registry);
+        const restore = (beforeSave?: () => void) => reopen(branchModelId(this.baseModelId, msg.branchId), chain => {
+          const caller = who.current ? who.current() : who;
+          if (!caller?.canWrite || caller.actorId !== who.actorId || (who.lineage && !caller.lineage)) throw new BranchRefusal(BRANCH_EDIT_REQUIRED);
+          if (!caller.lineage) return;
+          // Closed copies are read-only. Evaluate existing grants with only the target open.
+          const rights = caller.lineage.rightsOf(chain.map((row, i) => i ? row : { ...row, lineage: { ...row.lineage, state: "open" } }));
+          if (chain.some(row => !rightsOn(rights, row.lineage.id).has("read")) || !rightsOn(rights, msg.branchId).has("edit")) {
+            throw new BranchRefusal(LINEAGE_RIGHTS_WORDS.noEdit);
+          }
+        }, beforeSave);
+        const branch = this.opts.reopenReview ? await this.opts.reopenReview(msg.branchId, restore) : await restore();
+        return { type: "branch_saved", requestId, branch: await this.withParent(branch) };
       }
       case "branch_rebase": {
         const branch = this.branch;

@@ -49,7 +49,14 @@ export function suggestSheetDiscipline(number: string): string | null {
 
 type SheetFields = Readonly<Record<string, string>>;
 /** A stored sheet keeps its fields under `props`; a script's sheet summary has them beside its number. */
-type Ordered = { readonly number: string; readonly id?: string; readonly sheetId?: string; readonly fields?: SheetFields; readonly props?: { readonly fields?: SheetFields } };
+type Ordered = {
+  readonly number: string;
+  readonly id?: string;
+  readonly sheetId?: string;
+  readonly numberingScope?: string | null;
+  readonly fields?: SheetFields;
+  readonly props?: { readonly fields?: SheetFields; readonly numberingScope?: string };
+};
 type ReportSheet = Ordered & { readonly sortOrder: number | null };
 
 function compareText(a: string, b: string): number {
@@ -86,7 +93,16 @@ export function compareSheetNumbers(a: Ordered, b: Ordered): number {
     const { ranks } = sheetPrefixes();
     return (ranks.get(da) ?? DISCIPLINE_ORDER.length) - (ranks.get(db) ?? DISCIPLINE_ORDER.length) || compareText(da, db);
   }
-  return NATURAL.compare(an, bn) || compareText(an, bn) || compareText(a.id ?? a.sheetId ?? "", b.id ?? b.sheetId ?? "");
+  const sa = (a.props?.numberingScope ?? a.numberingScope ?? "").trim();
+  const sb = (b.props?.numberingScope ?? b.numberingScope ?? "").trim();
+  return (
+    NATURAL.compare(an, bn) ||
+    compareText(an, bn) ||
+    Number(sa !== "") - Number(sb !== "") ||
+    NATURAL.compare(sa, sb) ||
+    compareText(sa, sb) ||
+    compareText(a.id ?? a.sheetId ?? "", b.id ?? b.sheetId ?? "")
+  );
 }
 
 /** Reports honor an explicit rank first, even above 9999. Ties and unranked rows follow the printed set. */

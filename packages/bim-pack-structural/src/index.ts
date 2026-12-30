@@ -4,11 +4,28 @@
  * `@permitzip/bim-pack`, `@permitzip/bim-units`, zod and the kernel's
  * published subpaths.
  */
+export { steelJoistProperties } from "./steel-joist";
 export { STRUCTURAL_PACK, STRUCT_PACK_ID, STRUCT_PACK_VERSION, COLUMN_ON_BEAM_RULE, BEAM_SECTION_UNRESOLVED_RULE, FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE } from "./pack";
 export { ADDON_UI } from "./ui";
-export { STRUCTURAL_GRAPHICS_PROFILE, STRUCTURAL_GRAPHICS_PROFILE_ID } from "./graphics-profile";
+export { STRUCTURAL_GRAPHIC_STYLES, STRUCTURAL_GRAPHICS_PROFILE, STRUCTURAL_GRAPHICS_PROFILE_ID } from "./graphics-profile";
 export { MEMBER_CLASH_RULE_ID, BEARING_LENGTH_RULE_ID, BEAM_END_UNSUPPORTED_RULE_ID } from "./member-checks";
-export { COLUMN_HEAD_CONTACT, CREATE_COLUMN_HEAD_CONTACT, readColumnHeadContact, type ColumnHeadContact } from "./column-head-contact";
+export {
+  COLUMN_HEAD_CONTACT,
+  CREATE_COLUMN_HEAD_CONTACT,
+  MEMBER_JOINT_KINDS,
+  MEMBER_LOWER_FACES,
+  MEMBER_UPPER_FACES,
+  effectiveJointKind,
+  effectiveLowerFace,
+  readColumnHeadContact,
+  type ColumnHeadContact,
+  type MemberJointConnector,
+  type MemberJointKind,
+  type MemberJointNotch,
+  type MemberLowerFace,
+  type MemberUpperFace,
+} from "./column-head-contact";
+export { verifyMemberJointRecord, type MemberJointFinding, type MemberJointVerification } from "./column-head-check";
 export { STRUCTURAL_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
 export { STRUCTURAL_LINKED_REFERENCE } from "./linked-reference";
 export { STRUCT_LIBRARY_ROWS } from "./library-rows";

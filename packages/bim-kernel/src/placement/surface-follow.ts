@@ -8,6 +8,7 @@ import { bindingFaceKinds, bindingFaceRow } from "../surfaces/faces";
 import { forgetSurfaceIndexes } from "../surfaces/surfaces-at";
 import type { BimElement, ElementId, ModelState, Vec2, Wall } from "../types";
 import { resolveBoundBody, surfaceBindingKey, surfaceBoundPlacement, withBoundBody } from "./surface-bind";
+import { levelElevationIn, topTieOf, withTiedHeight } from "./top-tie";
 
 /**
  * Bound bodies follow their surfaces. After any edit, inside the same change
@@ -75,9 +76,10 @@ function spaceCeilingChanged(before: BimElement | undefined, after: BimElement |
 }
 
 /** The records an edit set the binding of, and the bound ones it may have moved or reached. */
-function reachedBy(base: ModelState, working: Elements, touchedIds: readonly ElementId[]): { readonly strict: ElementId[]; readonly reached: Set<ElementId> } {
+function reachedBy(base: ModelState, working: Elements, touchedIds: readonly ElementId[]): { readonly strict: ElementId[]; readonly reached: Set<ElementId>; readonly tied: ElementId[] } {
   const strict: ElementId[] = [];
   const reached = new Set<ElementId>();
+  const tied: ElementId[] = [];
   const faceKinds: ReadonlySet<string> = new Set(bindingFaceKinds());
   const boxes: Box[] = [];
   let levelMoved = false;
@@ -87,6 +89,8 @@ function reachedBy(base: ModelState, working: Elements, touchedIds: readonly Ele
     if (surfaceBoundPlacement(after)) {
       if (surfaceBindingKey(after) !== surfaceBindingKey(before)) strict.push(id);
       else reached.add(id);
+    } else if (after?.kind === "wall" && topTieOf(after)) {
+      tied.push(id);
     } else if (
       before?.kind === "wall" && after?.kind === "wall" && before.bodyProfile && after.bodyProfile &&
       before.bodyProfile.at(-1)?.atMm === after.bodyProfile.at(-1)?.atMm && stationLength(before) !== stationLength(after)
@@ -115,13 +119,22 @@ function reachedBy(base: ModelState, working: Elements, touchedIds: readonly Ele
     }
   }
   for (const id of strict) reached.delete(id);
-  return { strict, reached };
+  return { strict, reached, tied };
 }
 
 /** Re-derive the bound bodies an edit reaches; refuse one it bound to a surface that isn't there. Pushes each one rewritten onto `touchedIds`. */
 export function followSurfaceEdits(base: ModelState, working: Record<string, BimElement>, touchedIds: ElementId[]): void {
   if (decidingUndo()) return;
-  const { strict, reached } = reachedBy(base, working, touchedIds);
+  const { strict, reached, tied } = reachedBy(base, working, touchedIds);
+  if (strict.length === 0 && reached.size === 0 && tied.length === 0) return;
+  if (tied.length > 0) {
+    const elevation = levelElevationIn(working);
+    for (const id of tied) {
+      const el = working[id];
+      const next = el ? withTiedHeight(el, elevation) : null;
+      if (next) working[id] = next;
+    }
+  }
   if (strict.length === 0 && reached.size === 0) return;
   const model: ModelState = { ...base, elements: working };
   const stores = peerReads(WALLS_SURFACE_BINDING_FEATURE);

@@ -3,6 +3,7 @@ import {
   asElementId, computeSolarPosition, isLiveElement, pointInPolygon2D, roomFloorRegions, siteOf, slabTopElevationMm, spatialOcclusionOf, zoneBoundsOf,
   type ElementId, type ModelState, type SpatialOcclusionIndex, type Vec2,
 } from "@permitzip/bim-kernel";
+import { sunContext, type SunContext, type SunContextOptions } from "./sun-context";
 
 /**
  * Hours of direct sun a place gets on one day: a point, or a slab, room or zone sampled on a grid. The sun comes from
@@ -25,6 +26,8 @@ export interface SunHoursOptions {
   readonly stepMinutes?: number;
   /** Spacing of the points over an area, mm. Default 1,000. */
   readonly gridMm?: number;
+  /** Shade from round the building. Absent: only the building casts shade. */
+  readonly context?: SunContextOptions;
 }
 
 export interface SunPlace {
@@ -51,11 +54,15 @@ export interface SunHours {
   readonly sun: readonly { readonly hour: number; readonly altitudeDeg: number; readonly azimuthDeg: number }[];
   readonly places: readonly SunPlace[];
   readonly notCounted: readonly string[];
+  /** What was counted from round the building, and what couldn't be. Only when it was asked for. */
+  readonly context?: SunContext;
 }
 
 const DEFAULT_STEP_MIN = 10, DEFAULT_GRID_MM = 1000, MAX_POINTS = 2500;
 /** A ray starts just off the surface it stands on. */
 const LIFT_MM = 10;
+/** Looks at the ground one count may take. */
+const MAX_LOOKS = 40_000_000;
 const TOO_MANY = { refused: `That is more than ${MAX_POINTS} points. Use a wider grid or fewer places.` };
 const validMm = (n: number) => Number.isFinite(n) && Number.isSafeInteger(Math.trunc(n));
 export const SUN_HOURS_NOT_COUNTED: readonly string[] = [
@@ -64,6 +71,20 @@ export const SUN_HOURS_NOT_COUNTED: readonly string[] = [
   "A pitched roof is taken as flat, halfway up.",
   "Clouds are left out: this is the most sun a clear day gives.",
 ];
+
+/** The same list with what was turned on taken out of its first line, and how each is read put in. */
+function notCountedWith(context: SunContext): string[] {
+  const has = (kind: string) => context.counted.some((c) => c.kind === kind);
+  const left = [has("tree") ? "" : "trees", has("ground") ? "" : "ground", has("neighbor") ? "" : "neighbouring buildings", "linked models"].filter((w) => w !== "");
+  const words = left.length === 1 ? left[0] ?? "" : `${left.slice(0, -1).join(", ")} and ${left.at(-1)}`;
+  return [
+    `${words.charAt(0).toUpperCase()}${words.slice(1)} cast no shade here.`,
+    ...(has("neighbor") ? ["Only the neighbouring buildings listed cast shade, each as a solid block."] : []),
+    ...(has("tree") ? ["A tree is taken as solid from its foot to its stored height, as wide as its stored spread, all year. A real one lets some sun through."] : []),
+    ...(has("ground") ? ["Ground past the edge of the surface casts no shade, and a ridge narrower than the looks along a ray can be missed."] : []),
+    ...SUN_HOURS_NOT_COUNTED.slice(1),
+  ];
+}
 
 function dayOf(date: string): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
@@ -178,6 +199,9 @@ export function sunHours(model: ModelState, options: SunHoursOptions): SunHours 
   const count = Math.max(1, Math.round(((to - from) * 60) / step)), each = Math.round((to - from) * 60) / 60 / count;
   const steps = Array.from({ length: count }, (_, i) => ({ start: from + i * each, sun: sunAt(from + (i + 0.5) * each) })).filter((s) => s.sun.altitudeDeg > 0);
 
+  const context = options.context ? sunContext(model, options.context) : null;
+  if (context && "refused" in context) return context;
+  if (context && context.looks * steps.length * (MAX_POINTS - remaining) > MAX_LOOKS) return { refused: "That is too many points to follow over the ground. Use a wider grid, a longer step or fewer places." };
   const shade = spatialOcclusionOf(model), reach = shadeReach(shade);
   const places = sampled.map((s): SunPlace => {
     const lit = s.spots.map(() => 0);
@@ -189,7 +213,7 @@ export function sunHours(model: ModelState, options: SunHoursOptions): SunHours 
       s.spots.forEach((p, i) => {
         const z = p.z + LIFT_MM, far = reach(p, dx, dy, dz);
         const through = far <= 0 ? 1 : shade.rayTransmittance(p.x, p.y, z, p.x + dx * far, p.y + dy * far, z + dz * far, { includeCeilings: true });
-        if (through <= 0.01) return;
+        if (through <= 0.01 || context?.blocks({ x: p.x, y: p.y, z }, { x: dx, y: dy, z: dz })) return;
         lit[i] = (lit[i] ?? 0) + each;
         if (through < 0.995) glass += each;
         any = true;
@@ -205,6 +229,7 @@ export function sunHours(model: ModelState, options: SunHoursOptions): SunHours 
   const hourly = Array.from({ length: 25 }, (_, h) => h).filter((h) => h >= from && h <= to && h < 24).map((hour) => ({ hour, sun: sunAt(hour) })).filter((h) => h.sun.altitudeDeg > 0);
   return {
     date: options.date, site: { latitudeDeg: where.latitudeDeg, longitudeDeg: where.longitudeDeg, timeZoneOffsetHours: zone, timeZoneAssumed: where.timeZoneOffsetHours === undefined, trueNorthDeg },
-    possibleHours: steps.length * each, sun: hourly.map(({ hour, sun }) => ({ hour, altitudeDeg: sun.altitudeDeg, azimuthDeg: sun.azimuthTrueDeg })), places, notCounted: SUN_HOURS_NOT_COUNTED,
+    possibleHours: steps.length * each, sun: hourly.map(({ hour, sun }) => ({ hour, altitudeDeg: sun.altitudeDeg, azimuthDeg: sun.azimuthTrueDeg })), places,
+    notCounted: context ? notCountedWith(context) : SUN_HOURS_NOT_COUNTED, ...(context ? { context: { counted: context.counted, notAssessed: context.notAssessed } } : {}),
   };
 }

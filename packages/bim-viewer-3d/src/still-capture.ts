@@ -240,22 +240,27 @@ interface CanvasLike {
   toDataURL?: (type?: string, quality?: number) => string;
 }
 
-async function encodeRasterCanvas(
+/** A live WebGL frame is readable only now. Take one snapshot and never go back for a data URL after encoding. */
+export async function encodeRasterCanvas(
   canvas: CanvasLike | null | undefined,
   format: Exclude<StillRenderFormat, "exr">,
-  quality: number,
+  options: { readonly quality?: number; readonly live?: boolean },
 ): Promise<{ readonly blob: Blob; readonly dataUrl?: string }> {
   if (!canvas) {
     throw new Error("Still capture failed: no rendering canvas is available.");
   }
   const mimeType = mimeTypeForFormat(format);
-  const encoderQuality = format === "png" ? undefined : quality;
+  const encoderQuality = format === "png" ? undefined : options.quality;
 
   const { toBlob } = canvas;
   if (typeof toBlob === "function") {
     const blob = await new Promise<Blob | null>((resolve) => {
       toBlob.call(canvas, (result) => resolve(result), mimeType, encoderQuality);
     });
+    if (options.live) {
+      if (!blob) throw new Error("Could not save the current frame. Try again.");
+      return { blob };
+    }
     if (blob) {
       const dataUrl =
         typeof canvas.toDataURL === "function"
@@ -268,7 +273,7 @@ async function encodeRasterCanvas(
   if (typeof canvas.toDataURL === "function") {
     const dataUrl = canvas.toDataURL(mimeType, encoderQuality);
     const blob = dataUrlToBlob(dataUrl, mimeType);
-    return { blob, dataUrl };
+    return options.live ? { blob } : { blob, dataUrl };
   }
 
   throw new Error(
@@ -452,7 +457,7 @@ export async function captureViewerStill(
         | CanvasLike
         | null
         | undefined;
-      const encoded = await encodeRasterCanvas(canvas, format, quality);
+      const encoded = await encodeRasterCanvas(canvas, format, { quality });
       blob = encoded.blob;
       dataUrl = encoded.dataUrl;
     }
