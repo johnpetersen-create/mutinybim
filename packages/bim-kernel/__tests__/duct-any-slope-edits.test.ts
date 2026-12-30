@@ -217,3 +217,126 @@ describe("a joined duct with a piece at 20°", () => {
     }
   });
 });
+
+describe("ending a duct on the takeoff it was cut back to", () => {
+  /** A trunk with a branch off its middle, set `off` from the trunk's centreline, as a file may bring it in. */
+  function offBranch(trunk: "level" | "upright", size: RunSize, off: number): Model {
+    const m = new Model();
+    const system = { id: "sa", kind: "supply_air", name: "Supply" } as const;
+    m.duct("a", RECT, trunk === "level" ? [[0, 0, 3000], [6000, 0, 3000]] : [[0, 0, 0], [0, 0, 6000]]);
+    const at = trunk === "level" ? [{ x: 3000, y: 0 }, { x: 3000, y: 2500 }] : [{ x: 0, y: 0 }, { x: 2500, y: 0 }];
+    m.ok({ type: "route_run", idPrefix: "b", levelId: "L", domain: "duct", size, elevationMm: 3000, system, from: { kind: "run_branch", segmentId: "a-s1" }, points: at });
+    const b = m.run("b-s1");
+    m.head = { ...m.head, elements: { ...m.head.elements, "b-s1": { ...b, start: { ...b.start, z: b.start.z + off }, end: { ...b.end, z: b.end.z + off } } } };
+    expect(validateModel(m.head)).toEqual([]);
+    return m;
+  }
+  const cut = (m: Model, closeWith?: "elbow" | "cap"): Command => ({
+    type: "trim_extend_runs", mode: "axis", primaryId: "a-s1", end: "end", idPrefix: "t", ...(closeWith ? { closeWith } : {}),
+    toFittingId: Object.values(m.head.elements).find((el) => el.kind === "run_fitting" && el.host)!.id,
+  });
+  const CASES = (["level", "upright"] as const).flatMap((trunk) => [RECT, { shape: "rect", width: 400, height: 300 } as RunSize].flatMap((size) => [0.02, 0.3, -0.3].map((off) => [trunk, size, off] as const)));
+
+  it.each(CASES)("makes no elbow where a level branch of a %s trunk (%j) would have to tilt %d mm to meet it", (trunk, size, off) => {
+    const m = offBranch(trunk, size, off);
+    const before = m.head;
+    // Beside an upright trunk the branch meets it at its own height, so nothing tilts.
+    if (trunk === "level") {
+      expect(m.try(cut(m, "elbow"))).toMatch(/can't become an elbow: its branch leaves a little above or below the run's centreline, and meeting it there would tilt the branch\. Trim with closeWith: "cap"/);
+      expect(m.head).toBe(before);
+    } else m.try(cut(m, "elbow"));
+    expect(m.slopes()["b-s1"]).toBe(0);
+    expect(Math.abs(m.run("b-s1").end.z - m.run("b-s1").start.z)).toBeLessThan(0.01);
+  });
+
+  it("caps the trunk past the branch instead when asked nothing else, and still makes the elbow on a branch that meets it", () => {
+    const m = offBranch("level", RECT, 0.3);
+    m.ok(cut(m));
+    expect(m.run("b-s1").end.z).toBe(m.run("b-s1").start.z);
+    expect(Object.values(m.head.elements).filter((el) => el.kind === "run_fitting").map((el) => el.kind === "run_fitting" && el.fittingType).sort()).toContain("cap");
+    const straight = offBranch("level", RECT, 0);
+    straight.ok(cut(straight, "elbow"));
+    expect(Object.values(straight.head.elements).some((el) => el.kind === "run_fitting" && el.fittingType === "elbow")).toBe(true);
+  });
+});
+
+describe("a riser a few thousandths of a millimetre out of plumb", () => {
+  const command = (grip: boolean): Command => ({ type: "drag_run", elementId: grip ? "r-s1" : "r-s2", ...(grip ? { grip: "end" as const } : {}), delta: { x: 0, y: 0, z: 1500 } });
+  it.each([[0.005, 600, false], [0.005, 600, true], [0.009, 400, false], [0.009, 400, true]])("%d mm out over %d mm goes straight up with what it joins, its held end where it was", (x, height, grip) => {
+    const m = new Model();
+    m.duct("r", SMALL, [[x, 0, 0], [0, 0, height], [3000, 0, height]]);
+    m.ok(command(grip));
+    expect(m.run("r-s1")).toMatchObject({ start: { x, y: 0, z: 0 }, end: { x: 0, y: 0, z: height + 1500 } });
+    expect(m.run("r-s2").start.z).toBe(m.run("r-s2").end.z);
+  });
+
+  it("isn't tilted: pushed a little aside at the top as well, both its ends move", () => {
+    const m = new Model();
+    m.duct("r", SMALL, [[0.005, 0, 0], [0, 0, 600]]);
+    m.ok({ type: "drag_run", elementId: "r-s1", grip: "end", delta: { x: 0.5, y: 0, z: 1500 } });
+    const { start, end } = m.run("r-s1");
+    expect(Math.abs(end.x - start.x)).toBeLessThan(0.01);
+  });
+});
+
+it("keeps the held end of a short steep duct still when its other end is dragged far along its true slope", () => {
+  const m = new Model();
+  m.duct("d", SMALL, [[0, 0, 0], up(75, 400, [0, 0, 0])]);
+  const by = up(75, 10_000, [0, 0, 0]);
+  m.ok({ type: "drag_run", elementId: "d-s1", grip: "end", delta: { x: by[0], y: 0, z: by[2] } });
+  expect(m.run("d-s1").start).toEqual({ x: 0, y: 0, z: 0 });
+  expect(m.slopes()).toEqual({ "d-s1": 75 });
+});
+
+describe("a branch dragged off its trunk with a jog", () => {
+  const drag = (x: number, z: number): Command => ({ type: "drag_run", elementId: "b-s1", delta: { x, y: 0, z }, reroute: true });
+  function branch(): Model {
+    const m = new Model();
+    m.duct("a", ROUND, [[0, 0, 3000], [6000, 0, 3000]]);
+    m.ok({ type: "route_run", idPrefix: "b", levelId: "L", domain: "duct", size: SMALL, elevationMm: 3000, system: { id: "sa", kind: "supply_air", name: "Supply" }, from: { kind: "run_branch", segmentId: "a-s1" }, points: [{ x: 3000, y: 0 }, { x: 3000, y: 3000 }] });
+    return m;
+  }
+  it.each([[1000, 3], [1000, 200], [0.3, 600]])("is refused when it goes %d mm along and %d mm up, which would slope the added piece as nobody drew it", (x, z) => {
+    const m = branch();
+    const before = m.head;
+    expect(m.try(drag(x, z))).toMatch(/is joined to something that stays, and the piece added between them would slope the way it's dragged\. Drag it level, or straight up or down$/);
+    expect(m.head).toBe(before);
+  });
+  it.each([[0, 600, 90], [600, 600, 45]])("goes %d mm along and %d mm up on a piece at %d°, as before", (x, z, slope) => {
+    const m = branch();
+    m.ok(drag(x, z));
+    expect(Object.values(m.slopes()).sort((a, b) => a - b)).toEqual([0, 0, 0, slope]);
+  });
+});
+
+describe("joining a duct to one at another slope", () => {
+  const ends = (slope: number, plan = 0): Model => {
+    const m = new Model();
+    m.duct("d", SMALL, [[0, 0, 3000], [3000, 0, 3000]]);
+    m.duct("e", SMALL, [[3000, 0, 3000], [3000 + 3000 * Math.cos(slope * RAD) * Math.cos(plan * RAD), 3000 * Math.cos(slope * RAD) * Math.sin(plan * RAD), 3000 + 3000 * Math.sin(slope * RAD)]]);
+    return m;
+  };
+  const connect: Command = { type: "connect_runs", a: { elementId: "d-s1", port: "end" }, b: { elementId: "e-s1", port: "start" } };
+  it.each([0.5, 1.2, 2.5])("asks for an elbow at a %d° bend up, as a route makes one there", (slope) => {
+    expect(ends(slope).try(connect)).toBe(`Those ends meet at a ${slope}° bend, which takes an elbow. Draw the two as one route, and it puts the elbow in`);
+    const m = new Model();
+    m.duct("d", SMALL, [[0, 0, 3000], [3000, 0, 3000], up(slope, 3000, [3000, 0, 3000])]);
+    expect(Object.values(m.head.elements).filter((el) => el.kind === "run_fitting")).toEqual([expect.objectContaining({ fittingType: "elbow", angleDeg: slope })]);
+  });
+  it("still joins two level ducts straight at a small bend in plan", () => {
+    const m = ends(0, 2);
+    m.ok(connect);
+    expect(m.run("d-s1").links.end).toEqual({ elementId: "e-s1", port: "start" });
+  });
+  it("puts an elbow where a level route goes on from the end of a duct at 1.2°", () => {
+    for (const turnAtStart of [false, true]) {
+      const m = new Model();
+      m.duct("d", SMALL, [up(1.2, -3000), [0, 0, 3000]]);
+      const why = m.try({ type: "route_run", idPrefix: "e", levelId: "L", domain: "duct", size: SMALL, elevationMm: 3000, system: { id: "sa", kind: "supply_air", name: "Supply" }, from: { kind: "run_end", elementId: "d-s1", port: "end" }, points: [{ x: 3000, y: 0 }], ...(turnAtStart ? { turnAtStart } : {}) });
+      if (turnAtStart) {
+        expect(why).toBeNull();
+        expect(Object.values(m.head.elements)).toContainEqual(expect.objectContaining({ fittingType: "elbow", angleDeg: 1.2 }));
+      } else expect(why).toMatch(/^The run has to leave .+ straight out of it/);
+    }
+  });
+});

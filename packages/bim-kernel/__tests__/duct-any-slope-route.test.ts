@@ -6,7 +6,7 @@
  * other rise style, pipe and conduit keep the slopes they had.
  */
 import { FIRST_PARTY_ADDONS } from "../../bim-first-party/src";
-import { DEFAULT_SETTINGS, ROUTING_ANY_SLOPE_FEATURE, planCommit, withUpgradePolicy, type Command, type ModelState, type RunSize } from "../src";
+import { DEFAULT_SETTINGS, ROUTING_ANY_SLOPE_FEATURE, planCommit, segmentWidthAxis, withUpgradePolicy, type Command, type ModelState, type RunSegment, type RunSize } from "../src";
 import { PackSet, withPackSet } from "../src/packs";
 
 const PACKS = PackSet.create(FIRST_PARTY_ADDONS);
@@ -86,4 +86,34 @@ it("a branch off a sloping duct says that the duct slopes", () => {
   const mid = 1500 * Math.cos(45 * RAD);
   const words = plan(m, { ...leg(0), idPrefix: "b", riseStyle: "vertical", elevationMm: 1000 + mid, from: { kind: "run_branch", segmentId: "d-s1" }, points: [{ x: mid, y: 0 }, { x: mid, y: 2000 }] });
   expect(words).toMatch(/^Branches leave level or upright runs only; .+ slopes$/);
+});
+
+describe("a rectangular or oval duct that leans close to upright", () => {
+  const RECT: RunSize = { shape: "rect", width: 500, height: 300 };
+  const OVAL: RunSize = { shape: "oval", width: 500, height: 300 };
+  /** Two legs, each by its slope and heading, degrees. */
+  const bend = (size: RunSize, a: readonly [slope: number, heading: number], b: readonly [slope: number, heading: number]): Route => {
+    let at = [0, 0, 3000];
+    const points = [at, ...[a, b].map(([slope, heading]) => (at = [at[0]! + 4000 * Math.cos(heading * RAD) * Math.cos(slope * RAD), at[1]! + 4000 * Math.sin(heading * RAD) * Math.cos(slope * RAD), at[2]! + 4000 * Math.sin(slope * RAD)]))];
+    return leg(0, { size, elevationMm: 3000, points: points.map(([x, y, z]) => ({ x: x!, y: y!, elevationMm: z! })) });
+  };
+  /** How far each leg's width is drawn out of square to it, as a sine. */
+  const skews = (m: ModelState): number[] => Object.values(m.elements).filter((el): el is RunSegment => el.kind === "run_segment").map((seg) => {
+    const w = segmentWidthAxis(m.elements, seg);
+    const d = [seg.end.x - seg.start.x, seg.end.y - seg.start.y, seg.end.z - seg.start.z] as const;
+    return Math.abs(w.x * d[0] + w.y * d[1] + w.z * d[2]) / Math.hypot(...d);
+  });
+  it.each([RECT, OVAL])("isn't drawn where its lean twists the elbow: 87.6° off to the side (%j)", (size) => {
+    for (const [a, b] of [[[0, 0], [87.6, 90]], [[87.6, 0], [0, 90]], [[87.6, 0], [-20, 90]], [[90, 0], [87.6, 90]]] as const) {
+      expect(plan(start(), bend(size, a, b))).toMatch(/^A leg at point 2 leans a little off upright, across the way its width lies, which twists a rectangular size at the turn\./);
+      expect(typeof plan(start(), bend(ROUND, a, b))).toBe("object");
+    }
+  });
+  it("is drawn where it leans the way the duct runs, or so little that it lines up", () => {
+    for (const size of [RECT, OVAL]) for (const [a, b] of [[[0, 0], [87.6, 0]], [[87.6, 0], [0, 0]], [[0, 0], [89, 90]], [[0, 0], [90, 0]]] as const) {
+      const m = plan(start(), bend(size, a, b));
+      if (typeof m === "string") throw new Error(m);
+      expect(Math.max(...skews(m))).toBeLessThanOrEqual(0.03);
+    }
+  });
 });

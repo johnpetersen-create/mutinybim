@@ -1,7 +1,7 @@
 import { isFaceConnection } from "./topology";
 import { KernelError, type TrackedReader } from "../model";
 import type { BimElement, ElementId, PartInstance } from "../types";
-import { add3, dot3, len3, linkAt, round3, scale3, segmentAxis, sub3, unit3 } from "./geometry";
+import { add3, dot3, isPlumbLeg, len3, linkAt, round3, scale3, segmentAxis, sub3, unit3 } from "./geometry";
 import { hostedPortsAt } from "./hosted-double";
 import { straightPiece, transitionSeat, type TransitionFlat } from "./fittings/geometry";
 import { bentFlex } from "./flex";
@@ -10,7 +10,7 @@ import { MAX_PITCH_IN_PER_FT } from "./pipe/design";
 import { partLabelOf, runLabel } from "./validate";
 import { sizeLabel } from "./rules";
 import { lengthText, unitSystemOf } from "../display-units";
-import type { PortRef, RunFitting, RunPoint, RunSegment } from "./types";
+import { AIR_RUN_DOMAIN, type PortRef, type RunFitting, type RunPoint, type RunSegment } from "./types";
 
 const EPS = 1e-6;
 
@@ -271,12 +271,15 @@ export class RunPropagator {
     // A grade-preserving grip already accounts for the rounded elevations.
     // Carry only its sideways travel. Projecting in 3D here would move the
     // far elevation by the accumulated rounding error on a short drain.
-    const axis = atGrade ? unit3({ x: u.x, y: u.y, z: 0 }) : u;
+    // An upright air run a hair out of plumb is carried as upright: along its own line it would lean out further the longer it gets.
+    const upright = seg.domain === AIR_RUN_DOMAIN && isPlumbLeg(sub3(seg.end, seg.start));
+    const own = upright ? { x: 0, y: 0, z: Math.sign(u.z) } : u;
+    const axis = atGrade ? unit3({ x: u.x, y: u.y, z: 0 }) : own;
     const shift = atGrade ? { x: d.x, y: d.y, z: 0 } : d;
     const square = sub3(shift, scale3(axis, dot3(shift, axis)));
     const a = this.legAxisBeyond(end === "start" ? seg.links.end : seg.links.start);
     if (!a || len3(square) < EPS) return square;
-    return absorbInto(d, u, a) ?? square;
+    return absorbInto(d, own, a) ?? square;
   }
 
   /**

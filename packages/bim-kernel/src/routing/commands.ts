@@ -14,6 +14,8 @@ import { isUprightTop, serviceBranchesFrom, serviceContinuesFrom } from "./servi
 import { draftElements, elementsOfKind } from "../store";
 import { asElementId, type BimElement, type ElementId, type Level, type ModelState, type Partition, type Vec2 } from "../types";
 import {
+  MIN_LEAN_DEG,
+  MIN_LEAN_SLACK_DEG,
   add3,
   angleBetween,
   connectorRunFit,
@@ -33,6 +35,7 @@ import {
   partConnector,
   portInfo,
   round3,
+  scale3,
   segmentAxis,
   sub3,
   unit3,
@@ -967,7 +970,8 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   if (!firstLeg || !lastLeg) refuse("invalid_value", "A route needs at least one straight piece");
   // An elbow right on the straight piece's open end the route starts on: the turn is between that piece and the first leg.
   const straightDot = straightJoinDot(cmd.domain);
-  const turnOn = allowsTurnAtStart(b.model, cmd) && start?.ref && dot3(firstLeg, start.outward) < straightDot ? start.ref : null;
+  const bendsAt = (anchor: Anchor, along: RunPoint, on: RunPoint): boolean => anchor.kind === "run_end" && slopeBendDeg(cmd.domain, along, on) !== null;
+  const turnOn = allowsTurnAtStart(b.model, cmd) && start?.ref && (dot3(firstLeg, start.outward) < straightDot || bendsAt(start, start.outward, firstLeg)) ? start.ref : null;
   let turnAtStartDeg: number | null = null;
   if (turnOn && start) {
     if (start.size) refuse("profile_incompatible", `An elbow right at ${start.label} has to be its size; route straight out first to change size`, [turnOn.elementId]);
@@ -981,6 +985,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   }
   const branchAligned = (leg: RunPoint, outward: RunPoint, sign: 1 | -1, anchor: Anchor): boolean => {
     const d3 = dot3(leg, outward) * sign;
+    if (d3 > 0 && bendsAt(anchor, outward, scale3(leg, sign))) return false;
     if (d3 >= (anchor.kind === "run_end" ? straightDot : 0.999)) return true;
     // Pitched pipe branches tilt slightly off horizontal along z while staying exact in plan.
     if (pipe && anchor.kind === "run_branch" && !isVertical(leg) && !isVertical(outward)) {
@@ -1373,6 +1378,22 @@ function straightJoinDot(domain: RunSegment["domain"]): number {
   return hasTurnLimit(domain) ? Math.cos(0.5 * Math.PI / 180) : 0.999;
 }
 
+/** Steeper than any listed slope: only upright and nearly upright runs are. */
+const STEEP = Math.sin((80 * Math.PI) / 180);
+/**
+ * The bend where an air run going along `a` is joined straight to one going on along `b`, when it's one a route makes with an elbow:
+ * half a degree or more up, down or between leaning uprights. Null when they join straight. A small bend in plan stays a straight
+ * joint, as it was before runs could take any slope: no two of the listed slopes are this near each other.
+ */
+function slopeBendDeg(domain: RunSegment["domain"], a: RunPoint, b: RunPoint): number | null {
+  if (domain !== AIR_RUN_DOMAIN) return null;
+  const least = MIN_LEAN_DEG - MIN_LEAN_SLACK_DEG;
+  const bend = angleBetween(a, b);
+  const [ua, ub] = [unit3(a), unit3(b)];
+  const rise = (Math.abs(Math.asin(Math.max(-1, Math.min(1, ua.z))) - Math.asin(Math.max(-1, Math.min(1, ub.z)))) * 180) / Math.PI;
+  return bend >= least && (rise >= least || Math.min(Math.abs(ua.z), Math.abs(ub.z)) > STEEP) ? bend : null;
+}
+
 // Allow repairing a legacy path one disconnect at a time. A replacement
 // link, changed fitting, or any other simultaneous change must still pass.
 function onlyRemovedLink(before: BimElement | undefined, after: BimElement): boolean {
@@ -1682,6 +1703,10 @@ function connectRuns(model: ModelState, cmd: Extract<RoutingCommand, { type: "co
   const straightDot = a.kind === "run_segment" || a.kind === "run_fitting" ? straightJoinDot(a.domain)
     : c.kind === "run_segment" || c.kind === "run_fitting" ? straightJoinDot(c.domain) : 0.999;
   if (dot3(ia.direction, ib.direction) > -straightDot) refuse("unsupported_geometry", "Those ends don't face each other; route between them with an elbow", [a.id, c.id]);
+  const run = (el: BimElement) => (el.kind === "run_segment" || el.kind === "run_fitting" ? el.domain : null);
+  const [da, dc] = [run(a), run(c)];
+  const bend = da && dc ? slopeBendDeg(da, ia.direction, scale3(ib.direction, -1)) : null;
+  if (bend !== null) refuse("unsupported_geometry", `Those ends meet at a ${Math.round(bend * 10) / 10}° bend, which takes an elbow. Draw the two as one route, and it puts the elbow in`, [a.id, c.id]);
   const na = withLink(a, ra.port, rb);
   const nb = withLink(c, rb.port, ra);
   if (!na || !nb) refuse("wrong_kind", "Only runs and part connectors can be connected", [a.id, c.id]);
