@@ -92,6 +92,27 @@ function viewerRig(floorMesh: THREE.Mesh) {
   return { viewer, controls, perspective, walkPlay, gameWalk: viewer["gameWalk"] as GameWalkController };
 }
 
+it("releases the camera after a failed ground probe so the next Walk click starts movement", () => {
+  const { viewer, controls, gameWalk } = viewerRig(makeFloorMesh(100, 100, 0, 0, 0));
+  const entered = jest.fn();
+  viewer.onGameWalkChange(entered);
+  jest.spyOn(gameWalk, "resetFromCamera").mockImplementationOnce(() => { throw new Error("ground probe"); });
+  expect(() => viewer.setGameWalk(true)).toThrow("ground probe");
+  expect(viewer.gameWalking()).toBe(false);
+  expect(viewer.cameraMode()).toBeNull();
+  expect(controls.enabled).toBe(true);
+  expect(entered).not.toHaveBeenCalledWith(true);
+  try {
+    viewer.setGameWalk(true);
+    expect(entered).toHaveBeenLastCalledWith(true);
+    expect(viewer.cameraMode()).toBe("game-walk");
+    expect(controls.enabled).toBe(false);
+  } finally {
+    viewer.setGameWalk(false);
+    controls.dispose();
+  }
+});
+
 describe("walk mode teleportCamera (#903)", () => {
   it("keeps gameWalkOn true and controls disabled when teleportCamera is called while walking", () => {
     const floor = makeFloorMesh(20, 20, 0, 0, 0);

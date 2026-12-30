@@ -12,6 +12,7 @@ annotationTextStyles = annotation:text_styles
 annotationViewTitleStyle = annotation:view_title_style
 asks = presence:asks
 beamsDepthSquare = beams:depth_square
+beamsEndCuts = beams:end_cuts
 blocksCalc = blocks:calc
 branchesDiscardChanges = branches:discard_changes
 branchesImport = branches:import
@@ -182,6 +183,7 @@ spacesParameterRates = spaces:parameter_rates
 spacesReferenceAreaDeductions = spaces:reference-area-deductions
 spacesReferenceMeasurements = spaces:reference-measurements
 spacesReferenceRegions = spaces:reference-regions
+spacesReferenceStretchedScale = spaces:reference-stretched-scale
 spacesSeparators = spaces:separators
 submittalsDivergence = submittals:divergence
 submittalsRecords = submittals:records
@@ -262,6 +264,7 @@ annotation:tag_structural_styles
 annotation:text_styles
 annotation:view_title_style
 beams:depth_square
+beams:end_cuts
 blocks:calc
 columns:head_cut
 commands:exact-batch-copy-generation
@@ -422,6 +425,7 @@ spaces:parameter_rates
 spaces:reference-area-deductions
 spaces:reference-measurements
 spaces:reference-regions
+spaces:reference-stretched-scale
 spaces:separators
 submittals:divergence
 submittals:records
@@ -484,6 +488,7 @@ annotation:tag_structural_styles
 annotation:text_styles
 annotation:view_title_style
 beams:depth_square
+beams:end_cuts
 blocks:calc
 branches:state_broadcast
 columns:head_cut
@@ -648,6 +653,7 @@ spaces:parameter_rates
 spaces:reference-area-deductions
 spaces:reference-measurements
 spaces:reference-regions
+spaces:reference-stretched-scale
 spaces:separators
 submittals:divergence
 submittals:records

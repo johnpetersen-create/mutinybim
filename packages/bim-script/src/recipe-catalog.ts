@@ -99,6 +99,8 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Path of travel past furniture": { stage: "check" },
   "Suggest a room layout as a script": { stage: "model" },
   "Suggest a washroom fixture layout as a script": { stage: "model" },
+  "Suggest a plant room layout as a script": { stage: "model", packs: ["mechanical"] },
+  "Compare two layout options side by side": { stage: "check" },
   "A chart on a sheet": { stage: "document" },
 } satisfies Record<AuthoredRecipeName, RecipePlanning>;
 

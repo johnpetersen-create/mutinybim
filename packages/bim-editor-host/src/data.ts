@@ -221,7 +221,7 @@ export interface EditorDrawingSetsPort {
   /** Body: `{ check, history, codeCheck? }`. */
   status(input: { readonly projectId: string; readonly modelId: string; readonly sheets?: readonly string[] }): Promise<EditorDataAnswer>
   print(input: { readonly projectId: string; readonly modelId: string; readonly input: { readonly sheets?: readonly string[]; readonly title?: string } }): Promise<EditorDataAnswer>
-  issue(input: { readonly projectId: string; readonly modelId: string; readonly input: { readonly name: string; readonly expectedRevision: number; readonly sheets?: readonly string[]; readonly addRevision?: unknown; readonly acceptChangesSincePrint?: boolean } }): Promise<EditorDataAnswer>
+  issue(input: { readonly projectId: string; readonly modelId: string; readonly input: { readonly name: string; readonly expectedRevision: number; readonly sheets?: readonly string[]; readonly addRevision?: unknown; readonly acceptChangesSincePrint?: boolean; readonly purpose?: 'standard' | 'record'; readonly recordSet?: { readonly source: { readonly kind: 'as_built' } | { readonly kind: 'version'; readonly name: string }; readonly signingMode?: 'ml-dsa-87' | 'es384+ml-dsa-87' } } }): Promise<EditorDataAnswer>
 }
 
 /** Pictures placed on sheets: kept as files of the project, read through a short-lived link. */
@@ -329,6 +329,14 @@ export interface EditorCostSourcePort {
   shareTargets(input: { readonly id: string; readonly projectId: string }): Promise<EditorDataAnswer>
   share(input: { readonly id: string; readonly organizationId: string; readonly projectId: string }): Promise<EditorDataAnswer>
   unshare(input: { readonly id: string; readonly shareId: string }): Promise<EditorDataAnswer>
+}
+
+/** Session-side embodied carbon factor sources (never written to the model). */
+export interface EditorCarbonSourcePort {
+  /** Body: `{ sources: [{ id, name, version, illustrative?, note? }] }`. */
+  list(input: { readonly projectId: string | null }): Promise<EditorDataAnswer>
+  /** Body: `{ source: { id, name, version, illustrative?, note?, factors: [...] } }`. */
+  read(input: { readonly id: string; readonly projectId: string | null }): Promise<EditorDataAnswer>
 }
 
 /** Who is responsible for what on a model, and the merges they approve. Bodies carry `{ error }` on refusal. */
@@ -615,6 +623,7 @@ export interface EditorDataHost {
   readonly underlays?: EditorUnderlaysPort
   readonly routeDefaults?: EditorRouteDefaultsPort
   readonly costSource?: EditorCostSourcePort
+  readonly carbonSource?: EditorCarbonSourcePort
   readonly responsibilities?: EditorResponsibilitiesPort
   /** Optional collaboration on the same merge records as responsibilities. */
   readonly pullRequests?: import('@permitzip/bim-sync').PullRequestPort

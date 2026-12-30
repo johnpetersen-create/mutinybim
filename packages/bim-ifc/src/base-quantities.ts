@@ -1,4 +1,4 @@
-import { measureElement, wallBodyProfile, type BimElement, type IfcKeptSet, type Wall } from "@permitzip/bim-kernel";
+import { measureElement, wallBodyProfile, wallProfileHasCrossSlope, type BimElement, type IfcKeptSet, type Wall } from "@permitzip/bim-kernel";
 import type { PropertyBag } from "./properties";
 
 /**
@@ -27,6 +27,7 @@ function constantHeightMm(wall: Wall): number | undefined {
   const profile = wallBodyProfile(wall);
   const first = profile?.[0];
   if (!profile || !first) return wall.height;
+  if (wallProfileHasCrossSlope(profile)) return undefined;
   const height = first.topMm - first.baseMm;
   return profile.every((p) => p.baseMm === first.baseMm && p.topMm === first.topMm) ? height : undefined;
 }

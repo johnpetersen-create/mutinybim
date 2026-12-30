@@ -43,6 +43,8 @@ const WATER_HEATER = row("IfcBoiler", "WATER");
 const FIXTURES: ReadonlyMap<string, PartEntity> = new Map(
   Object.entries({
     "WC-FT": row("IfcSanitaryTerminal", "TOILETPAN"),
+    "WC-FT-PRIV": row("IfcSanitaryTerminal", "TOILETPAN"),
+    "WC-3999-PRIV": row("IfcSanitaryTerminal", "TOILETPAN"),
     "WC-FV": row("IfcSanitaryTerminal", "TOILETPAN"),
     "WC-4350": row("IfcSanitaryTerminal", "TOILETPAN"),
     "LAV-38": row("IfcSanitaryTerminal", "WASHHANDBASIN"),

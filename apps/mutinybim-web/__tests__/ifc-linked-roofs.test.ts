@@ -92,7 +92,8 @@ test("the reader sends one short flag for a slab that is a roof and nothing for 
   await writeFile(file, await converted(edited(["#75,$,.ROOF.", "#75,$,.FLOOR."], ["#66,$,.ROOF.", "#66,$,.NOTDEFINED."])));
   const { stdout } = await promisify(execFile)(process.execPath, ["--import", "tsx", "packages/bim-mcp/src/linked-ifc/surface-worker.ts", file, "0", "0", "0", "0"], { cwd: REPO_ROOT });
   const { elements } = JSON.parse(stdout) as { elements: { globalId: string }[] };
-  const listed = new Set(["globalId", "ifcClass", "box", "trianglesMm", "name", "storey"]);
+  // `owner` is a place in the short list of facts that say whose work the objects are.
+  const listed = new Set(["globalId", "ifcClass", "box", "trianglesMm", "name", "storey", "owner"]);
   const extra = Object.fromEntries(elements.map((el) => [el.globalId, Object.entries(el).filter(([key]) => !listed.has(key))]));
   expect(extra).toEqual({ [FLOOR]: [], [DECK]: [], [CANOPY]: [], [SOUTH]: [["roof", 1]], [NORTH]: [["roof", 1]] });
 }, 60_000);

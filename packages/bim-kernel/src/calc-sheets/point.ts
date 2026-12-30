@@ -15,6 +15,7 @@ import { STAGE_MEMBERSHIP_SHEET } from "./stage-membership";
 import { INSTALL_SEQUENCE_SHEET } from "./install-sequence";
 import { REFERENCE_AREA_SHEET } from "./reference-area";
 import { GATE_COMPARISON_SHEET } from "./gate-comparison";
+import { FEEDBACK_LOG_SHEET } from "./feedback-log-schedule";
 
 /**
  * Calculation sheet templates (contract 1.10.0, `kernel.calc_sheet` v1).
@@ -110,6 +111,7 @@ const KERNEL_CALC_SHEETS: ReadonlyMap<string, CalcSheetTemplateRow> = new Map([
   [STAGE_MEMBERSHIP_SHEET.id, STAGE_MEMBERSHIP_SHEET],
   [REFERENCE_AREA_SHEET.id, REFERENCE_AREA_SHEET],
   [GATE_COMPARISON_SHEET.id, GATE_COMPARISON_SHEET],
+  [FEEDBACK_LOG_SHEET.id, FEEDBACK_LOG_SHEET],
 ]);
 
 export function calcSheetTemplate(id: string): CalcSheetTemplateRow | null {

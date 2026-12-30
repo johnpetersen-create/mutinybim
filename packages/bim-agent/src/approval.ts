@@ -11,25 +11,15 @@
 // The decision is taken inside bim-mcp's approval gate (`agentApprovalGate`), after the tool has re-run and re-checked
 // the preview, on the same proposal a person's approval card shows.
 
-import { proposalLines, type ApprovalDecision, type ApprovalGate, type ApprovalProposal } from "@permitzip/bim-mcp";
-import { agentRunOf, type AgentRun } from "./provenance";
+import { proposalLines, type ApprovalDecision, type ApprovalGate } from "@permitzip/bim-mcp";
+import { agentRunOf } from "./provenance";
+import { howAiGotHereLines, type ApplyReview, type ApplyVerification } from "./provenance-view";
 import type { AgentRunState } from "./state";
 
-/** The script an apply lands, as the agent sent it to bim_run_script. */
-export interface AgentScript {
-  readonly source: string;
-  readonly values?: Readonly<Record<string, string | number | boolean>>;
-}
-
-/** What an approval sees: the tool's proposal, the script behind it, the run's provenance, the MCP request. */
-export interface ApplyReview {
-  readonly proposal: ApprovalProposal;
-  /** null when the agent's script for this apply is not known (an apply by id the run did not preview). */
-  readonly script: AgentScript | null;
-  readonly agentRun: AgentRun | null;
-  /** The tool call's MCP request extra (the host's own reads go through it). */
-  readonly extra: unknown;
-}
+export {
+  formatAgentRunLine, formatChecksAndPreviews, formatReadSummary, howAiGotHereLines,
+  type AgentScript, type ApprovalTrail, type ApplyReview, type ApplyVerification,
+} from "./provenance-view";
 
 export type AgentDecision =
   | { readonly approved: true; readonly by: string; readonly note?: string }
@@ -58,6 +48,7 @@ export function approvalQuestion(review: ApplyReview): string {
   const lines = [
     `${who} wants to apply to ${p.modelId ?? p.projectId}: ${p.summary}`,
     ...rest.map((line) => (line.startsWith("  ") ? `  ${line}` : `  - ${line}`)),
+    ...howAiGotHereLines(review),
   ];
   return `${lines.join("\n")}\nApply it?`;
 }
@@ -73,13 +64,6 @@ export function askPerson(ask?: PersonAsker): AgentApproval {
       return { approved: false, message: answer === "no" ? DECLINED : NOBODY_TO_ASK };
     },
   };
-}
-
-/** MutinyBIM's verdict on what an apply landed, as bim_apply_output reports it (feat: apply verifies what landed). */
-export interface ApplyVerification {
-  readonly verdict: string;
-  readonly summary?: string;
-  readonly reasons?: readonly string[];
 }
 
 /** The `verification` of a bim_apply_output answer, or null when the answer has none. */
@@ -138,8 +122,9 @@ export function checksGated(rehearsal: ApplyRehearsal): AgentApproval {
 
 /**
  * bim-mcp's approval gate for a host whose agent is this run: each apply's proposal goes to `approval`, with the
- * script the run previewed and the AgentRun the call carries in `_meta` (trusted: it is this process's own agent).
- * The host decided (mode "host_decided"): the tool never asks through MCP elicitation on top.
+ * script the run previewed, the observed trail leading here, and the AgentRun the call carries in `_meta` (trusted:
+ * it is this process's own agent). The host decided (mode "host_decided"): the tool never asks through MCP elicitation
+ * on top.
  */
 export function agentApprovalGate(approval: AgentApproval, state: AgentRunState): ApprovalGate {
   return {
@@ -150,6 +135,7 @@ export function agentApprovalGate(approval: AgentApproval, state: AgentRunState)
         proposal,
         script: state.pendingScript(),
         agentRun: agentRunOf(extra, { trusted: true }),
+        trail: state.approvalTrail(),
         extra,
       };
       let decision: AgentDecision;

@@ -46,6 +46,13 @@ export function lookKeyOf(code: string): LookKey | null {
   return LOOK_KEYS.get(code) ?? null;
 }
 
+/** A dialog owns its keys even when the focused control is a button. */
+export function dialogOwnsWalkKey(event: KeyboardEvent): boolean {
+  const target = event.target;
+  return event.isComposing || (typeof Element !== "undefined" && target instanceof Element &&
+    target.closest('dialog[open], [role="dialog"], [role="alertdialog"]') !== null);
+}
+
 /**
  * Whether a key pressed here is being typed as text, so a walk leaves it
  * alone. A focused button takes no letters, so those still walk.

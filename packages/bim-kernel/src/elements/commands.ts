@@ -38,7 +38,8 @@ import "../placement/anchor-follow";
 import "../part-model/unit-gate";
 import { anchorCommandSchemas, executeAnchorCommand, isAnchorCommand } from "../placement/anchor-commands";
 import { elementTypeSize, starterElementType, starterTypeRecord } from "./starter-types";
-import { COLUMNS_HEAD_CUT_FEATURE, SLABS_EDGE_THICKENING_FEATURE, WALLS_CUTS_FEATURE, WALLS_END_ATTACHMENT_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
+import { BEAMS_END_CUTS_FEATURE, COLUMNS_HEAD_CUT_FEATURE, SLABS_EDGE_THICKENING_FEATURE, WALLS_CUTS_FEATURE, WALLS_END_ATTACHMENT_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
+import { BEAM_END_CUT_MAX_DEG, beamEndCutProblem, roundBeamEndCutDeg } from "./beam-prism";
 import { roundColumnHeadCut, validateColumnHeadCut } from "./column-prism";
 import { resolvedColumnSpan } from "../placement/top-tie";
 import { elementLevel } from "../surfaces/faces";
@@ -309,6 +310,15 @@ export const elementCommandSchemas = strictCommands([
     measured: z.enum(BEAM_DEPTH_MEASURES).optional(),
     /** The stated depth, mm, of a rectangular beam. A beam with a catalogue section or an outline takes its depth from that. Absent: unchanged. */
     depthMm: z.number().positive().max(20_000).optional(),
+  }),
+  z.object({
+    type: z.literal("set_beam_end_cuts"),
+    /** Rectangular beams whose plan end-mitre angles are updated in place. */
+    elementIds: z.array(idSchema).min(1).max(MAX_IDS),
+    /** Plan mitre angle at the start end, degrees from square ([-60, 60]; null or 0 restores square; absent leaves unchanged). */
+    startCutDeg: z.number().finite().min(-BEAM_END_CUT_MAX_DEG).max(BEAM_END_CUT_MAX_DEG).nullable().optional(),
+    /** Plan mitre angle at the end, degrees from square ([-60, 60]; null or 0 restores square; absent leaves unchanged). */
+    endCutDeg: z.number().finite().min(-BEAM_END_CUT_MAX_DEG).max(BEAM_END_CUT_MAX_DEG).nullable().optional(),
   }),
   z.object({
     type: z.literal("set_opening_size"),
@@ -1710,6 +1720,32 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         const first = targets[0];
         const what = [depthMm !== undefined ? `${fineLengthText(depthMm, unitSystemOf(model))} deep` : "", measured === "square" ? "measured square to it" : measured === "vertical" ? "measured vertically" : ""].filter(Boolean).join(", ");
         summary = targets.length === 1 && first ? `${coreElementName(first)}'s depth: ${what}` : `Set the depth of ${plural(targets.length, "beam")}: ${what}`;
+        break;
+      }
+      case "set_beam_end_cuts": {
+        if (command.startCutDeg === undefined && command.endCutDeg === undefined) {
+          refuse("invalid_value", "Give startCutDeg, endCutDeg, or both");
+        }
+        if (!peerReads(BEAMS_END_CUTS_FEATURE)) {
+          refuse("invalid_value", "Beam plan end cuts require every connected peer to support beams:end_cuts. Nothing changed.");
+        }
+        const targets = core();
+        for (const el of targets) {
+          const base = current(el);
+          if (base.kind !== "beam") refuse("wrong_kind", `${coreElementName(el)} isn't a beam; set_beam_end_cuts changes beams only`, [el.id]);
+          const nextStart = command.startCutDeg === undefined ? roundBeamEndCutDeg(base.startCutDeg) : roundBeamEndCutDeg(command.startCutDeg);
+          const nextEnd = command.endCutDeg === undefined ? roundBeamEndCutDeg(base.endCutDeg) : roundBeamEndCutDeg(command.endCutDeg);
+          const problem = beamEndCutProblem(base, working, nextStart, nextEnd);
+          if (problem) refuse("invalid_value", problem, [el.id]);
+          const { startCutDeg: _s, endCutDeg: _e, ...rest } = base;
+          write(el, {
+            ...rest,
+            ...(nextStart !== undefined ? { startCutDeg: nextStart } : {}),
+            ...(nextEnd !== undefined ? { endCutDeg: nextEnd } : {}),
+          });
+        }
+        const first = targets[0];
+        summary = targets.length === 1 && first ? `Updated end cuts on ${coreElementName(first)}` : `Updated end cuts on ${plural(targets.length, "beam")}`;
         break;
       }
       case "set_opening_size": {

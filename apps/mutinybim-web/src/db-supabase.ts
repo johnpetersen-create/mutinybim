@@ -772,8 +772,8 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
     async assistantApproval(id) {
       return toApproval(await selectOne("assistant_approvals", { select: "*", id: eq(id) }));
     },
-    async assistantApprovalsOf(userId) {
-      return (await selectRows("assistant_approvals", { select: "*", user_id: eq(userId), order: "created_at.desc" })).flatMap((r) => toApproval(r) ?? []);
+    async assistantApprovalsOf(userId, state) {
+      return (await selectRows("assistant_approvals", { select: "*", user_id: eq(userId), ...(state ? { state: eq(state) } : {}), order: "created_at.desc" })).flatMap((r) => toApproval(r) ?? []);
     },
     async expireAssistantApprovals(cutoff, dropBefore, outcome) {
       await request(`/rest/v1/assistant_approvals?${new URLSearchParams({ state: eq("waiting"), created_at: `lt.${cutoff}` })}`, {

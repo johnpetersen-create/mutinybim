@@ -10,7 +10,7 @@
  * another instead of on top of it, and keep the home-run tag clear of text.
  */
 import { lightingControlsDiagramGraph } from "../src/diagrams/controls-diagram";
-import { builtinFormTemplate, diagramHintsSchema, evaluateFormSchedule, builtinPartType, drawPartSymbol, type PartLabelBox, visiblePlanParts, withUpgradePolicy, type ModelState, type PartInstance, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
+import { rotatePlanVector, builtinFormTemplate, diagramHintsSchema, evaluateFormSchedule, builtinPartType, drawPartSymbol, type PartLabelBox, visiblePlanParts, withUpgradePolicy, type ModelState, type PartInstance, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
 import { circuitGraphicsSchema, circuitJoinNear, circuitJoinsOnPaper, circuitSwitchLegLabelsOnPaper, layoutCircuitGraphics, deriveCircuitGraphics, drawCircuitGraphics, type CircuitGraphic, type CircuitGraphicsProps } from "../src/annotation/circuit-graphics";
 import { Building, TYPES } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 import { EffectGraph, effectReads, EffectRun } from "@permitzip/bim-kernel";
@@ -711,6 +711,53 @@ describe("lighting controls on a shared leg", () => {
     const joins = circuitJoinsOnPaper(m, edited, shown, SCALE, p => p);
     expect(joins).toHaveLength(2);
     expect(joins.find(j => j.waypointsModel.length)).toMatchObject({ linkId: "switch:g2", waypointsModel: [bend] });
+  });
+
+  it("keeps automatic switch letters clear of later pinned letters in print and picking", () => {
+    const m = lightingPlan();
+    const shown = shownParts(m);
+    const v = view(m);
+    for (const turn of [0, 30]) {
+      const turned: ViewElement = { ...v, props: { ...v.props, orientation: "working_angle", workingAngleDeg: turn } };
+      const toPaper = (p: Vec2) => {
+        const { x, y } = rotatePlanVector(p, -turn);
+        return { x: x / SCALE, y: -y / SCALE };
+      };
+      const before = circuitSwitchLegLabelsOnPaper(m, turned, shown, SCALE, p => p);
+      const target = before.find(l => l.memberId === "z")!.atPaper;
+      const lamp = before.find(l => l.memberId === "left")!.memberAnchorModel;
+      const hints = { "switch:g2": { memberLabelOffsets: { left: { x: target.x - lamp.x, y: target.y - lamp.y } } } };
+      const edited = { ...turned, props: { ...turned.props, circuitGraphics: { hints } } };
+      const labels = circuitSwitchLegLabelsOnPaper(m, edited, shown, SCALE, toPaper);
+      const pinned = labels.find(l => l.memberId === "left")!;
+      const auto = labels.find(l => l.memberId === "z")!;
+      expect(pinned.custom).toBe(true);
+      expect(pinned.atPaper.x).toBeCloseTo(toPaper(target).x);
+      expect(pinned.atPaper.y).toBeCloseTo(toPaper(target).y);
+      expect(auto.custom).toBe(false);
+      const prims: Primitive[] = [];
+      drawCircuitGraphics({ toPaper, scale: SCALE, window: { min: { x: -50, y: -100 }, max: { x: 230, y: 200 } }, prims }, m, edited, shown);
+      const letters = prims.filter(p => p.kind === "text" && p.text === "g2");
+      expect(letters).toHaveLength(5);
+      for (const l of labels) expect(letters).toContainEqual(expect.objectContaining({ at: l.atPaper }));
+      const first = letters[0]!;
+      if (first.kind !== "text") throw new Error("missing letter");
+      const dx = Math.abs(pinned.atPaper.x - auto.atPaper.x);
+      const dy = Math.abs(pinned.atPaper.y - auto.atPaper.y);
+      expect(dx >= first.size * 1.2 || dy >= first.size * 1.25).toBe(true);
+
+      // At 1.4 cap heights the anchors are distinct but the printed G2 still overlaps.
+      const delta = rotatePlanVector({ x: 1.4 * first.size * SCALE, y: 0 }, turn);
+      const near = { x: target.x + delta.x - lamp.x, y: target.y + delta.y - lamp.y };
+      const closeHints = { "switch:g2": { memberLabelOffsets: { left: near } } };
+      const close = { ...turned, props: { ...turned.props, circuitGraphics: { hints: closeHints } } };
+      const spaced = circuitSwitchLegLabelsOnPaper(m, close, shown, SCALE, toPaper);
+      const a = spaced.find(l => l.memberId === "left")!.atPaper;
+      const b = spaced.find(l => l.memberId === "z")!.atPaper;
+      expect(a.x).toBeCloseTo(toPaper(target).x + 1.4 * first.size);
+      expect(a.y).toBeCloseTo(toPaper(target).y);
+      expect(Math.abs(a.x - b.x) >= 1.7 * first.size || Math.abs(a.y - b.y) >= 1.25 * first.size).toBe(true);
+    }
   });
 
   it("prints and picks the letter clear of embedded fixture and sensor text at both scales", () => {

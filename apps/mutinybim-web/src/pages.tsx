@@ -13,6 +13,8 @@ import { cliGrant } from "./cli-grant";
 import { requestedPlanReview, returnedPlanReview } from "./approval-feedback";
 import { ApprovalPlanView, type ApprovalPlanMode } from "./approval-plan-view";
 import { approvalPlanEvidence, outdatedWords, type ApprovalStanding } from "./approval-plan";
+import { approvalProvenance } from "./approval-provenance";
+import { ApprovalProvenanceCard } from "./approval-provenance-card";
 import { Alert, AlertDescription, AlertTitle, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, Field, FieldHint, Input, Label, NativeSelect, Separator, Textarea } from "@permitzip/bim-ui";
 import type { OAuthProviderConfig, QuoteConfig, WebConfig } from "./config";
 import { approvalPicture, approvalTitle, hasPullPicture, type PendingApproval } from "./assistant-approvals";
@@ -1145,6 +1147,7 @@ export interface ShareOptions {
   readonly email?: string;
   readonly flash?: Flash;
   readonly offer?: Transfer | null;
+  readonly companyCovers?: boolean;
   readonly invitations?: readonly Invitation[];
   /** Whether this server emails invitations. Without mail, the inviter copies each link. */
   readonly mail?: boolean;
@@ -1163,6 +1166,12 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
   return page(
     <>
       <PageTitle lede={`${intro} Recipients accept on My models after confirming their email. Anyone with access can invite others up to their own access level. ${options.mail ? "This server emails each invitation." : "This server sends no email, so you send each invitation's link yourself."}`}>Share “{model.name}”</PageTitle>
+      {!owner && options.companyCovers && <Card>
+        <CardHeader><CardTitle>Company showcase covers</CardTitle>
+          <CardDescription>Your organization role lets you update the picture on public listings. The model owner controls publication.</CardDescription>
+        </CardHeader>
+        <CardContent><Button asChild variant="outline"><a href={`/models/${model.id}/releases`}>Manage showcase covers</a></Button></CardContent>
+      </Card>}
       {owner && !model.is_template && <Card>
         <CardHeader><CardTitle>Showcase releases</CardTitle>
           <CardDescription>Freeze a walk and optional drawings. Review it privately before sharing a link or listing it publicly.</CardDescription>
@@ -1298,7 +1307,7 @@ export function sharePage(config: WebConfig, user: UserRow, model: ModelRow, sha
         <Card>
           <CardHeader>
             <CardTitle>Transfer ownership</CardTitle>
-            <CardDescription>The model and its history stay together. The recipient must accept.</CardDescription>
+            <CardDescription>The model and its history stay together. When the recipient accepts, existing showcase snapshots and public links are removed. For cover changes, use organization permissions instead.</CardDescription>
           </CardHeader>
           <CardContent>
             <ConfirmForm action={`/models/${model.id}/transfer`} question={`Send an ownership offer for “${model.name}”?`} className="flex flex-col gap-3">
@@ -1991,6 +2000,7 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
   const outdated = item.state === "waiting" && standing ? outdatedWords(standing) : undefined;
   const saved = savedByNewer(item.landing);
   const review = item.kind === "retry" ? approvalPlanEvidence(item.landing) : undefined;
+  const provenance = item.kind === "retry" ? approvalProvenance(item.landing) : undefined;
   const canReturn = !outdated && item.state === "waiting" && Boolean(requestedPlanReview(item.landing));
   // A linked alias only opens through the host's listing. The local editor cannot resolve it.
   const linked = isLinkedAlias(item.modelId);
@@ -2031,6 +2041,7 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
       ) : read.before.length > 0 ? <ApprovalWords lines={read.before} label={read.block ? "What the assistant sent" : "Exactly what changes"} /> : null}
       {read.block ? <ConsequencesCard block={read.block} /> : null}
       {read.after.length > 0 ? <ApprovalWords lines={read.after} label="Also" /> : null}
+      {provenance ? <ApprovalProvenanceCard provenance={provenance} /> : null}
       {picture && <CardContent>
         <figure className="overflow-auto">
           <img className="max-w-full" src={picture.dataUrl} alt={picture.alt} />
@@ -2177,8 +2188,74 @@ export function messagePage(config: WebConfig, user: UserRow | null, title: stri
   );
 }
 
+type CoverInfo = Pick<Release, "id" | "link" | "title" | "revision" | "company" | "customCover" | "coverVersion"> & { hasPoster?: boolean };
+
+export function companyCoversPage(config: WebConfig, user: UserRow, model: ModelRow, listings: readonly CoverInfo[]) {
+  const route = `/models/${model.id}/releases`;
+  return page(<>
+    <PageTitle lede="Your role lets you update these public pictures. The walkthrough, drawings and listings stay the same.">
+      Showcase covers for {model.name}
+    </PageTitle>
+    {listings.map(item => <Card key={item.id}>
+      <CardHeader>
+        <CardTitle>{item.title}</CardTitle>
+        <CardDescription>{item.company} · revision {item.revision}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <ShowcaseCover item={item} url={route} covers={[]} />
+        <a className="underline" href={`/showcase/${item.link}`} target="_blank" rel="noreferrer">Open public walkthrough ↗</a>
+      </CardContent>
+    </Card>)}
+    <a href={`/models/${model.id}/share`}>Back to sharing</a>
+  </>, { title: "Company showcase covers", user: frameUser(user), quote: config.quote, flash: null,
+    scripts: ["/static/showcase-cover.js"] });
+}
+
+function ShowcaseCover({ item, url, covers }: { item: CoverInfo; url: string; covers: readonly ModelFile[] }) {
+  const renders = covers.filter(f => f.revision === item.revision);
+  return <section aria-label={`Showcase cover for ${item.title}`} data-cover={`${url}/${item.id}/cover`}
+    data-version={item.coverVersion ?? "original"} data-link={item.link ?? "private"}
+    className="grid items-start gap-4 border-y border-(--mutiny-border) py-4 md:grid-cols-2">
+    <div>
+      <figure data-current="">
+        {item.hasPoster && <img src={item.link ? `/showcase/${item.link}/poster` : `/showcase-preview/${item.id}/poster`} alt={`Saved cover for ${item.title}`}
+          loading="lazy" className="aspect-video w-full rounded-(--mutiny-radius) bg-(--mutiny-canvas) object-contain" />}
+        <figcaption className="mt-1 text-xs text-(--mutiny-muted)">
+          {item.customCover ? "Custom cover" : item.hasPoster ? "Automatic cover" : "No cover yet"}
+        </figcaption>
+      </figure>
+      <div data-preview="" className="[&>*]:aspect-video [&>*]:w-full [&>*]:rounded-(--mutiny-radius) [&>*]:bg-(--mutiny-canvas) [&>*]:object-contain" />
+      <p role="status" className="mt-1 text-sm data-[error]:text-(--mutiny-danger)" />
+    </div>
+    <div className="flex min-w-0 flex-col gap-3">
+      <Field>
+        <Label htmlFor={`image-${item.id}`}>Showcase cover</Label>
+        <Input id={`image-${item.id}`} type="file" accept="image/jpeg,image/png,image/webp" />
+        <FieldHint>JPG, PNG or WebP up to 20 MB. Check the 16:9 crop before saving.</FieldHint>
+      </Field>
+      {renders.length > 0 && <Field>
+        <Label htmlFor={`render-${item.id}`}>Or use a render from revision {item.revision}</Label>
+        <NativeSelect id={`render-${item.id}`} defaultValue="">
+          <option value="">Choose a render</option>
+          {renders.map(f => <option key={f.id} value={f.id}>{f.name} · {f.created_at}</option>)}
+        </NativeSelect>
+      </Field>}
+      {item.link
+        ? <strong>This release is public. Saving changes the cover everywhere immediately. Only share images you have permission to publish.</strong>
+        : <FieldHint>Save your cover before publishing. It stays private until you make this release public.</FieldHint>}
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" data-save="" disabled>{item.link ? "Save public cover" : "Save cover"}</Button>
+        <Button type="button" data-cancel="" variant="ghost" hidden>Cancel</Button>
+        {(item.customCover || !item.hasPoster) && <Button type="button" data-auto="" variant="outline">
+          {item.customCover ? "Restore automatic cover" : "Generate automatic cover"}
+        </Button>}
+      </div>
+    </div>
+  </section>;
+}
+
 export function releasesPage(config: WebConfig, user: UserRow, model: ModelRow, revision: number,
-  files: readonly ModelFile[], groups: Directory["groups"], items: readonly Release[]): string {
+  files: readonly ModelFile[], groups: Directory["groups"], items: readonly Release[], covers: readonly ModelFile[] = []): string {
   const url = `/models/${model.id}/releases`;
   return page(<>
     <PageTitle lede="Later edits stay private. Withdraw a link to stop new visits. Anyone with a public link can keep a copy.">
@@ -2224,6 +2301,7 @@ export function releasesPage(config: WebConfig, user: UserRow, model: ModelRow, 
           <CardDescription>{item.link ? "Public link" : "Private snapshot"}{item.listed ? " · Mutiny showcase" : ""}{item.portfolio ? " · Company portfolio" : ""}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
+          <ShowcaseCover item={item} url={url} covers={covers} />
           {item.company && <strong>{item.company} {item.slug}</strong>}
           <p>{item.description}</p>
           <p>{item.fileName ? "PDF included · " + item.fileName : "No drawings"}</p>
@@ -2239,7 +2317,7 @@ export function releasesPage(config: WebConfig, user: UserRow, model: ModelRow, 
             </> : <>
               <label><input type="checkbox" name="listed" value="yes" /> List on the Mutiny BIM homepage</label>
               {item.organization && <label><input type="checkbox" name="portfolio" value="yes" /> List in the public {item.company} portfolio feed</label>}
-              <label><input type="checkbox" name="consent" value="yes" required /> I have permission to share this walk and any attached PDF with everyone.</label>
+              <label><input type="checkbox" name="consent" value="yes" required /> I have permission to share this walk, its cover and any attached PDF with everyone.</label>
               <Button type="submit" name="action" value="publish">Make public and get embed code</Button>
               <Button type="submit" name="action" value="discard" variant="ghost" formNoValidate>Delete private snapshot</Button>
             </>}
@@ -2248,5 +2326,6 @@ export function releasesPage(config: WebConfig, user: UserRow, model: ModelRow, 
       </Card>;
     })}
     <a href={`/models/${model.id}/share`}>Back to sharing</a>
-  </>, { title: "Showcase releases", user: frameUser(user), quote: config.quote, flash: null });
+  </>, { title: "Showcase releases", user: frameUser(user), quote: config.quote, flash: null,
+    scripts: items.length ? ["/static/showcase-cover.js"] : [] });
 }

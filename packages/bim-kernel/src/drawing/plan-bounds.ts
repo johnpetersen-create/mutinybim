@@ -1,4 +1,5 @@
 import { gridArcOf, gridCurveExtremes } from "../datums/grid-curve";
+import { beamPlanOutline, hasBeamEndCuts } from "../elements/beam-prism";
 import { beamDimensions } from "../elements/read";
 import { kindRowOf } from "../kinds/rows";
 import { fileShapeKeys, shapesFromFiles } from "../part-model/bodies";
@@ -52,6 +53,14 @@ export function reachesPlanBox(model: ModelState, el: BimElement, box: PlanBox):
     // The line can miss entirely while the cross section reaches the crop.
     // Bound each direction of a rolled section, including a plumb riser.
     if (el.kind === "run_segment" || el.kind === "wall" || el.kind === "beam") {
+      if (el.kind === "beam" && hasBeamEndCuts(el)) {
+        const outline = beamPlanOutline(el, model.elements);
+        if (outline) {
+          const area = nothing();
+          for (const corner of outline) growBox(area, corner);
+          if (planBoxesMeet(area, box)) return true;
+        }
+      }
       const extent = el.kind === "run_segment" ? runReach(el.size) :
         el.kind === "wall" ? el.thickness / 2 : beamDimensions(model.elements, el).widthMm / 2;
       const area = nothing();

@@ -29,3 +29,50 @@ export function readOptionPieces(options: Readonly<Record<string, unknown>>, pre
   }
   return parts.join("");
 }
+
+/**
+ * Read a flat block's JSON list, either as one array or as one complete
+ * object per numbered option. Unlike text chunks, records start at 1.
+ * Reject holes rather than silently dropping or renumbering missing rows.
+ * The caller validates the record fields with its usual domain schema.
+ */
+export function readOptionRecords(
+  options: Readonly<Record<string, unknown>>,
+  listKey: string,
+  prefix: string,
+  limit: number,
+): { readonly records: readonly unknown[] } | { readonly refused: string } {
+  const keys = Object.keys(options).filter((key) => key.startsWith(prefix));
+  const single = options[listKey];
+  if (keys.length === 0) {
+    try {
+      const data: unknown = typeof single === "string" ? JSON.parse(single) : single;
+      if (Array.isArray(data)) {
+        if (data.length > limit) return { refused: `Give at most ${limit} records in ${listKey}` };
+        return { records: data };
+      }
+    } catch {
+      // Give malformed and non-array options the same actionable refusal.
+    }
+    return { refused: `Option ${listKey} must be a valid JSON array or use ${prefix}1 through ${prefix}${limit}` };
+  }
+  if (single !== undefined) return { refused: `Give either ${listKey} or numbered ${prefix} options, not both` };
+  if (keys.length > limit) return { refused: `Give at most ${limit} numbered ${prefix} options` };
+  const records: unknown[] = [];
+  for (let index = 1; index <= keys.length; index++) {
+    const key = prefix + index;
+    if (!Object.hasOwn(options, key)) return { refused: `Missing ${key}. Number the ${prefix} options consecutively starting at 1` };
+    const raw = options[key];
+    try {
+      const row: unknown = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (row !== null && typeof row === "object" && !Array.isArray(row)) {
+        records.push(row);
+        continue;
+      }
+    } catch {
+      // Keep parser details out of the user-facing message.
+    }
+    return { refused: `Option ${key} must be a valid JSON object` };
+  }
+  return { records };
+}

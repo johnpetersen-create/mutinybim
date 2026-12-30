@@ -1,6 +1,7 @@
 import { hubChangeOrderMoves } from '../contracts/bim/change-orders/model'
 import { loadAddOns } from '../contracts/building-model/add-ons'
 import type {
+  EditorCarbonSourcePort,
   EditorChangeOrdersPort,
   EditorCostSourcePort,
   EditorDataAnswer,
@@ -748,6 +749,64 @@ function memorySigning(): EditorSigningPort {
   }
 }
 
+/**
+ * Local session-side embodied carbon factor source (`carbonSource` port).
+ * Real projects start with zero bundled factors; Showcase exposes one clearly
+ * labelled illustrative A1–A3 factor set so live carbon estimation (#2147/#2295)
+ * can be exercised without writing any factors into the shared BIM model.
+ */
+function memoryCarbonSource(seedShowcase = false): EditorCarbonSourcePort {
+  const sources = seedShowcase
+    ? [
+        {
+          id: 'showcase-illustrative-a1a3',
+          name: 'Illustrative A1–A3 factors (demo)',
+          version: '2026.1-demo',
+          illustrative: true,
+          note: 'Made-up illustrative A1–A3 factors for Showcase demonstration only; never written to the model.',
+        },
+      ]
+    : []
+
+  const factorsBySource: Readonly<Record<string, readonly Record<string, unknown>[]>> = seedShowcase
+    ? {
+        'showcase-illustrative-a1a3': [
+          { id: 'f-concrete-slab', materialId: 'architecture.concrete_slab', module: 'A1-A3', declaredUnit: 'kg', kgCo2ePerUnit: 0.135, source: 'Illustrative Showcase A1–A3', sourceVersion: '2026.1-demo' },
+          { id: 'f-concrete', materialId: 'architecture.concrete', module: 'A1-A3', declaredUnit: 'kg', kgCo2ePerUnit: 0.135, source: 'Illustrative Showcase A1–A3', sourceVersion: '2026.1-demo' },
+          { id: 'f-board-concrete', materialId: 'architecture.board_concrete', module: 'A1-A3', declaredUnit: 'kg', kgCo2ePerUnit: 0.14, source: 'Illustrative Showcase A1–A3', sourceVersion: '2026.1-demo' },
+          { id: 'f-fluted-precast', materialId: 'architecture.fluted_precast', module: 'A1-A3', declaredUnit: 'kg', kgCo2ePerUnit: 0.16, source: 'Illustrative Showcase A1–A3', sourceVersion: '2026.1-demo' },
+          { id: 'f-cmu', materialId: 'architecture.cmu_concrete', module: 'A1-A3', declaredUnit: 'kg', kgCo2ePerUnit: 0.12, source: 'Illustrative Showcase A1–A3', sourceVersion: '2026.1-demo' },
+          { id: 'f-gypsum', materialId: 'architecture.gypsum_partition', module: 'A1-A3', declaredUnit: 'kg', kgCo2ePerUnit: 0.38, source: 'Illustrative Showcase A1–A3', sourceVersion: '2026.1-demo' },
+          { id: 'f-brick', materialId: 'architecture.brick_red', module: 'A1-A3', declaredUnit: 'kg', kgCo2ePerUnit: 0.24, source: 'Illustrative Showcase A1–A3', sourceVersion: '2026.1-demo' },
+          { id: 'f-steel', materialId: 'architecture.steel', module: 'A1-A3', declaredUnit: 'kg', kgCo2ePerUnit: 1.55, moduleDKgCo2ePerUnit: -0.65, source: 'Illustrative Showcase A1–A3', sourceVersion: '2026.1-demo' },
+          { id: 'f-galv-steel', materialId: 'architecture.galvanized_steel', module: 'A1-A3', declaredUnit: 'kg', kgCo2ePerUnit: 2.05, moduleDKgCo2ePerUnit: -0.6, source: 'Illustrative Showcase A1–A3', sourceVersion: '2026.1-demo' },
+          { id: 'f-painted-steel', materialId: 'architecture.painted_steel', module: 'A1-A3', declaredUnit: 'kg', kgCo2ePerUnit: 1.85, source: 'Illustrative Showcase A1–A3', sourceVersion: '2026.1-demo' },
+          { id: 'f-wood-oak', materialId: 'architecture.wood_oak', module: 'A1-A3', declaredUnit: 'kg', kgCo2ePerUnit: 0.45, biogenicKgCo2ePerUnit: -1.4, source: 'Illustrative Showcase A1–A3', sourceVersion: '2026.1-demo' },
+          { id: 'f-wood-oak-planks', materialId: 'architecture.wood_oak_planks', module: 'A1-A3', declaredUnit: 'kg', kgCo2ePerUnit: 0.48, biogenicKgCo2ePerUnit: -1.4, source: 'Illustrative Showcase A1–A3', sourceVersion: '2026.1-demo' },
+          { id: 'f-cedar-siding', materialId: 'architecture.cedar_siding', module: 'A1-A3', declaredUnit: 'kg', kgCo2ePerUnit: 0.42, biogenicKgCo2ePerUnit: -1.5, source: 'Illustrative Showcase A1–A3', sourceVersion: '2026.1-demo' },
+          { id: 'f-batt-insulation', materialId: 'architecture.batt_insulation', module: 'A1-A3', declaredUnit: 'kg', kgCo2ePerUnit: 1.35, source: 'Illustrative Showcase A1–A3', sourceVersion: '2026.1-demo' },
+          { id: 'f-stucco', materialId: 'architecture.stucco_white', module: 'A1-A3', declaredUnit: 'kg', kgCo2ePerUnit: 0.19, source: 'Illustrative Showcase A1–A3', sourceVersion: '2026.1-demo' },
+          { id: 'f-clear-glazing', materialId: 'architecture.clear_glazing', module: 'A1-A3', declaredUnit: 'm2', kgCo2ePerUnit: 32.0, source: 'Illustrative Showcase A1–A3', sourceVersion: '2026.1-demo' },
+          { id: 'f-curtain-wall-glass', materialId: 'architecture.curtain_wall_glass', module: 'A1-A3', declaredUnit: 'm2', kgCo2ePerUnit: 38.0, source: 'Illustrative Showcase A1–A3', sourceVersion: '2026.1-demo' },
+          { id: 'f-aluminum-frame', materialId: 'architecture.aluminum_frame', module: 'A1-A3', declaredUnit: 'kg', kgCo2ePerUnit: 6.7, moduleDKgCo2ePerUnit: -3.2, source: 'Illustrative Showcase A1–A3', sourceVersion: '2026.1-demo' },
+          { id: 'f-limestone', materialId: 'architecture.limestone', module: 'A1-A3', declaredUnit: 'kg', kgCo2ePerUnit: 0.09, source: 'Illustrative Showcase A1–A3', sourceVersion: '2026.1-demo' },
+          { id: 'f-ceramic-tile', materialId: 'architecture.ceramic_tile', module: 'A1-A3', declaredUnit: 'kg', kgCo2ePerUnit: 0.74, source: 'Illustrative Showcase A1–A3', sourceVersion: '2026.1-demo' },
+          { id: 'f-standing-seam', materialId: 'architecture.standing_seam_metal', module: 'A1-A3', declaredUnit: 'kg', kgCo2ePerUnit: 2.15, source: 'Illustrative Showcase A1–A3', sourceVersion: '2026.1-demo' },
+        ],
+      }
+    : {}
+
+  return {
+    list: async () => jsonAnswer({ sources }),
+    read: async ({ id }) => {
+      const meta = sources.find((s) => s.id === id)
+      const factors = factorsBySource[id]
+      if (!meta || !factors) return jsonAnswer({ error: 'Carbon factor source not found.' }, 404)
+      return jsonAnswer({ source: { ...meta, factors } })
+    },
+  }
+}
+
 export interface LocalDataHostOptions {
   /** Seed Showcase demo records (Change Orders, reference price books, responsibilities). Must stay false for real projects. */
   readonly showcaseSeed?: boolean
@@ -766,6 +825,7 @@ export function createLocalDataHost(
     ...(drawingSets && { drawingSets }),
     titleBlocks: localTitleBlocks,
     costSource: memoryCostSource(seedShowcase),
+    carbonSource: memoryCarbonSource(seedShowcase),
     responsibilities: memoryResponsibilities(seedShowcase),
     changeOrders: memoryChangeOrders(seedShowcase),
     signing: memorySigning(),

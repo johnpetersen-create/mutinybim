@@ -20,6 +20,7 @@ import {
   prepareCurrencyEvidence,
   reopenCurrencyEvidence,
   priceQuantityDeltas,
+  carbonQuantityDeltas,
   priceTakeoff,
   reconcileCheckedCostReports,
   procurementPlanDigest,
@@ -67,6 +68,8 @@ import {
   type BidLevelingComparison,
   type CompareCostSourcesOptions,
   type PricedDelta,
+  type CarbonDelta,
+  type CarbonFactorSourceDef,
   type PricedTakeoff,
   type PriceTakeoffOptions,
   type PinnedFundingMap,
@@ -96,6 +99,8 @@ import {
   type WallPaintTakeoff,
   costSourceFromTable,
   measureDefs,
+  type CostRateTableBreakdownColumns,
+  type CostRateTableCoverageSpec,
   type CostRateTableImport,
   type CostRateTableSpec,
 } from "@permitzip/bim-kernel";
@@ -207,6 +212,14 @@ export type {
   PricedDeltaLineLeftOut,
   PricedDeltaReport,
   PricedDeltaReportInput,
+  CarbonCoverage,
+  CarbonCoverageStatus,
+  CarbonDelta,
+  CarbonDeltaLine,
+  CarbonFactor,
+  CarbonFactorSourceDef,
+  CarbonModule,
+  UnfactoredCarbonLine,
   PricedTakeoff,
   PricedTakeoffLineMapping,
   PricedTakeoffReportInput,
@@ -257,7 +270,19 @@ export type {
   WallPaintTakeoff,
 } from "@permitzip/bim-kernel";
 export type { MoneyAmount } from "@permitzip/bim-units";
-export type { CostRateTableTarget, CostRateTableColumns, CostRateTableImport, CostRateTableRejection, CostRateTableReport, CostRateTableSpec } from "@permitzip/bim-kernel";
+export type {
+  CostRateTableBreakdownColumns,
+  CostRateTableColumns,
+  CostRateTableCoverage,
+  CostRateTableCoverageSpec,
+  CostRateTableImport,
+  CostRateTableRejection,
+  CostRateTableReport,
+  CostRateTableSpec,
+  CostRateTableTarget,
+  CostRateTableUnmatchedKey,
+  CostRateTableUnusedRow,
+} from "@permitzip/bim-kernel";
 export type {
   ProFormaAreaRow,
   ProFormaColumn,
@@ -318,9 +343,13 @@ export interface BidPackagesBlock {
 
 const RATE_TABLE_OPTIONS = knownOptionKeys<CostRateTableSpec>({
   id: true, party: true, basis: true, basisLevel: true, currency: true, effectiveDate: true, visibility: true,
-  columns: true, target: true, unitSpellings: true, delimiter: true, digest: true,
+  columns: true, target: true, unitSpellings: true, delimiter: true, digest: true, coverage: true,
 });
-const RATE_TABLE_COLUMNS = knownOptionKeys<CostRateTableSpec["columns"]>({ code: true, measure: true, per: true, rate: true, description: true, currency: true });
+const RATE_TABLE_COLUMNS = knownOptionKeys<CostRateTableSpec["columns"]>({ code: true, measure: true, per: true, rate: true, description: true, currency: true, breakdown: true });
+const RATE_TABLE_BREAKDOWN_COLUMNS = knownOptionKeys<CostRateTableBreakdownColumns>({
+  material: true, laborHours: true, laborRate: true, crew: true, equipment: true, subcontract: true, indirectPct: true, markupPct: true,
+});
+const RATE_TABLE_COVERAGE_OPTIONS = knownOptionKeys<CostRateTableCoverageSpec>({ phaseId: true });
 const QUANTITY_CHANGE_OPTIONS =knownOptionKeys<QuantityChangeSpec>({ added: true });
 const QUANTITY_CHANGE_BLOCK_OPTIONS = knownOptionKeys<QuantityChangeBlockSpec>({ added: true, from: true, to: true });
 
@@ -824,18 +853,38 @@ export const cost = {
   },
   /**
    * A private price list from a pasted table of unit rates (#2305): CSV or tab-separated text with a header row, and
-   * a map from the table's column names to code, measure, per, rate and optional description and currency. Every
+   * a map from the table's column names to code, measure, per, rate and optional description, currency and breakdown
+   * (`material`, `laborHours`, `laborRate`, `crew`, `equipment`, `subcontract`, `indirectPct`, `markupPct`). Every
    * unit is checked against the measure it prices (bim-units codes, or the caller's own `unitSpellings`); a blank or
-   * non-numeric rate, an unknown or wrong-kind unit, another currency, or one code and measure with two different
-   * rates is listed in `report.rejected` by row and left out. Rates are read to whole minor units (half away from
-   * zero; `report.rounded` counts them) and the table is pinned by `report.digest` (sha384). Nothing is stored in
-   * the model: price with `cost.price(ctx, source.id, reader, { sources: [source] })`.
+   * non-numeric rate, an unknown or wrong-kind unit, another currency, a malformed breakdown, or one code and measure
+   * with two different rates is listed in `report.rejected` by row and left out. Rates are read to whole minor units
+   * (half away from zero; `report.rounded` counts them), breakdowns that disagree with their unit rate are listed in
+   * `report.breakdownGaps`, and the table is pinned by `report.digest` (sha384). Pass `coverage: true` (or
+   * `{ phaseId }`, needs `reads: { all: true }`) to include `report.coverage` with `unmatchedModelKeys` and
+   * `unusedTableRows`. Nothing is stored in the model: price with `cost.price(ctx, source.id, reader, { sources: [source] })`.
    */
   sourceFromTable(ctx: ScriptContext, text: string, spec: CostRateTableSpec): CostRateTableImport {
     if (spec === null || typeof spec !== "object") throw new ScriptRunError("cost.sourceFromTable(ctx, text, spec) expects a spec object with id, party, basis, currency, effectiveDate, visibility, columns and target.");
     assertKnownOptions(spec, RATE_TABLE_OPTIONS, "cost.sourceFromTable");
-    if (spec.columns && typeof spec.columns === "object") assertKnownOptions(spec.columns, RATE_TABLE_COLUMNS, "cost.sourceFromTable columns");
+    if (spec.columns && typeof spec.columns === "object") {
+      assertKnownOptions(spec.columns, RATE_TABLE_COLUMNS, "cost.sourceFromTable columns");
+      if (spec.columns.breakdown && typeof spec.columns.breakdown === "object" && !Array.isArray(spec.columns.breakdown)) {
+        assertKnownOptions(spec.columns.breakdown, RATE_TABLE_BREAKDOWN_COLUMNS, "cost.sourceFromTable columns.breakdown");
+      }
+    }
+    const wantsCoverage = spec.coverage !== undefined && spec.coverage !== false;
+    if (wantsCoverage && typeof spec.coverage === "object" && spec.coverage !== null && !Array.isArray(spec.coverage)) {
+      assertKnownOptions(spec.coverage, RATE_TABLE_COVERAGE_OPTIONS, "cost.sourceFromTable coverage");
+    }
     try {
+      if (wantsCoverage) {
+        return onCompleteWorking(
+          ctx,
+          "cost.sourceFromTable",
+          (model) => withPackSet(modelPackSet(model.modelId), () => costSourceFromTable(text, structuredClone(spec), measureDefs(activePackSet()), model)),
+          "cost.sourceFromTable with coverage checks every measured element in the model: set reads: { all: true } and run the script again.",
+        );
+      }
       return onWorking(ctx, "cost.sourceFromTable", (model) =>
         withPackSet(modelPackSet(model.modelId), () => costSourceFromTable(text, structuredClone(spec), measureDefs(activePackSet()))),
       );
@@ -866,6 +915,27 @@ export const cost = {
       );
     } catch (err) {
       throw new ScriptRunError(err instanceof Error ? err.message : String(err));
+    }
+  },
+  /**
+   * Embodied carbon A1-A3 deltas over quantity delta lines (`cost.versionDelta(ctx).lines` or
+   * `cost.quantityChange(ctx, { added }).lines`), evaluated in memory against a caller-supplied
+   * `CarbonFactorSourceDef` (#2274, #2147). Ships no default factors and stores none in the model.
+   * Each factored line reports its `kgCO2e` delta, declared unit, and factor attribution; unfactored
+   * lines and unit mismatches are listed explicitly in `unfactored` (never silently zeroed).
+   * `totalKgCO2e` is `null` whenever no lines were factored. Scope is cradle-to-gate A1-A3; Module D
+   * and biogenic carbon are never netted into A1-A3 totals.
+   */
+  carbonDelta(deltas: readonly (QuantityDelta | QuantityDeltaEvidence)[], source: CarbonFactorSourceDef): CarbonDelta {
+    if (!Array.isArray(deltas)) {
+      throw new ScriptRunError(
+        "cost.carbonDelta(deltas, source) expects deltas as a list of quantity delta lines (such as change.lines from cost.versionDelta or cost.quantityChange) and a CarbonFactorSourceDef ({ id, source, version, factors }).",
+      );
+    }
+    try {
+      return carbonQuantityDeltas(deltas, source);
+    } catch (err) {
+      throw new ScriptRunError(`cost.carbonDelta: ${err instanceof Error ? err.message : String(err)}`);
     }
   },
   /**

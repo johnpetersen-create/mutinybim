@@ -26,15 +26,18 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.placeAnchorPoints`](#routesplaceanchorpoints): Put a support's anchor points on a sheet, live: a field block listing its holes (the {anchor_points} field with the support as subject) at a top-left corner in paper mm, and, with view, that floor or ceiling plan ringing and numbering them A1, A2, ... (the anchorPoints view setting).
 - [`routes.proposeSpools`](#routesproposespools): Divide pipe segments into prefab spools for a person to review: walks each connected run from an end through elbows and reducers, starts a new spool at a branch (splitAtBranches, default true) or before the segments' centreline length would pass maxLength.
 - [`routes.makeSpools`](#routesmakespools): Store spool numbers on their pipe segments (the fab.spool value); fittings go with their host segment, or the segment at their first port.
+- [`routes.split`](#routessplit): Split a straight duct or pipe segment into two joined pieces at distance `at` from its start (the `split_run` command).
+- [`routes.setSpoolTakeouts`](#routessetspooltakeouts): Store (or clear with null) a fabricator fitting take-out table on a system (`fab.spool_takeouts`).
 - [`routes.clearSpools`](#routesclearspools): Take spool numbers off every segment that carries them.
 - [`routes.spoolNumbers`](#routesspoolnumbers): The spool numbers in the model in natural order (SP-2 before SP-10); with system, only spools with a segment on that system.
-- [`routes.spoolTakeoff`](#routesspooltakeoff): One spool's take-off, read from the model now: the cut list (one piece per straight run of pipe, mm, largest size first; a hosted tee or valve cuts its host in two and takes its own length out), the fittings, the joints (shop inside the spool, field where it meets other pipe, open at free ends, each counted once) and problems. cutRule "takeout" (default) is centre to centre less each fitting's take-out; "centre" is centre to centre.
+- [`routes.spoolTakeoff`](#routesspooltakeoff): One spool's take-off, read from the model now: the cut list (one piece per straight run of pipe with pieceMark P1.., mm, largest size first; a hosted tee or valve cuts its host in two and takes its own length out), the fittings (mark F1..), the joints (shop inside the spool, field where it meets other pipe, open at free ends, each counted once) and problems. cutRule "takeout" (default) is centre to centre less each fitting's model take-out (overridable via takeoutTable); "centre" is centre to centre; "fabricator" uses only takeoutTable (or the table stored on the system via routes.setSpoolTakeouts) and reports any missing entry as missing_takeout, never inventing numbers.
 - [`routes.serviceRuns`](#routesserviceruns): Read the run segment IDs assigned to a service link, including edits in this script.
 - [`routes.measureEnds`](#routesmeasureends): Measure between two chosen run ends, as the editor's 3D run-end measurement does: the straight 3D distance, its length in plan and the height between them, each end at its own level's height.
 - [`routes.reviewSelection`](#routesreviewselection): Review native route connections.
 - [`routes.reviewProposals`](#routesreviewproposals): Several ways to run one service, side by side, before any is drawn.
 - [`routes.useProposal`](#routesuseproposal): Draws the way a person picked from `routes.reviewProposals`.
 - [`routes.suggestConduit`](#routessuggestconduit): Level, square routes for one conduit between two known ends, for a person to choose from.
+- [`routes.comparePreview`](#routescomparepreview): Compare a few routes a person has in mind for one level, rectangular profile run: open cable tray (`electrical.data_tray`) or a busway envelope (`electrical.busway_path`).
 - [`routes.along`](#routesalong): Heights are above `level` and may be any number inside the building's reach: from 30 m below its lowest level to 30 m above its highest (example `high-pipe-branch`).
 - [`routes.conduit`](#routesconduit): A conduit size: trade size and type (`"emt" | "rmc" | "imc" | "pvc" | "fmc"`).
 - [`routes.ductBank`](#routesductbank): A duct bank: `rows` x `columns` conduits of one size at `spacing` centre to centre, routed side by side along a level centreline at `height` (negative: below grade).
@@ -832,36 +835,36 @@ export default defineScript({
 
 ## routes.proposeSpools
 
-Divide pipe segments into prefab spools for a person to review: walks each connected run from an end through elbows and reducers, starts a new spool at a branch (splitAtBranches, default true) or before the segments' centreline length would pass maxLength. Segments are never cut: one longer than maxLength is its own spool with a longer_than_max problem. Numbers count up from startNumber (default SP-101), passing over numbers other segments already carry. Ids that aren't live pipe segments are named in problems. Writes nothing; store the result with routes.makeSpools.
+Divide pipe segments into prefab spools for a person to review: walks each connected run from an end through elbows and reducers, starts a new spool at a branch (splitAtBranches, default true) or before the segments' centreline length would pass maxLength. With splitLongSegments: true, over-long segments get legal field-joint split points in proposal.splits (clearing end fittings, hosted branches and minimum straight lengths) and are grouped into post-split spools; otherwise over-long segments stay whole with a longer_than_max problem. Numbers count up from startNumber (default SP-101), passing over numbers other segments already carry. Writes nothing; store the result with routes.makeSpools(ctx, proposal.spools, { splits: proposal.splits }).
 
 ```ts
 proposeSpools(ctx: ScriptContext, segmentIds: readonly string[], options?: ProposeSpoolsOptions): SpoolProposal
 ```
 
-Topics: spool, spools, prefab, prefabrication, shop drawing, spool sheet, cut length, cut list, pipe fabrication, take-out, field joint, shop weld
+Topics: spool, spools, prefab, prefabrication, shop drawing, spool sheet, cut length, cut list, pipe fabrication, take-out, field joint, shop weld, split segment, over-long pipe, maxLength
 
 <details><summary>Example script</summary>
 
 ```ts
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Prefab pipe spools, one shop sheet per spool with cut lengths.
+ * Prefab pipe spools, one shop sheet per spool with cut lengths, piece marks,
+ * cut-length dimensions on the isometric, over-long splitting, and fabricator
+ * take-out tables.
  *
- * The script routes a 4 in. steel chilled water header (20 ft, an elbow, then
+ * The script routes a 4 in. steel chilled water header (26 ft, an elbow, then
  * 10 ft) with a 2 in. branch off a tee, then asks for spools no longer than
- * 32 ft that split at branches. The header and its tee and elbow become one
- * spool; the branch is its own, joined to the header's tee in the field. It
- * stores them, reads each spool's cut list (centre to centre, less each
- * fitting's take-out), and draws a sheet per spool plus a spool schedule.
+ * 20 ft that split at branches and split any over-long segment cleanly
+ * (`splitLongSegments: true`). The 26 ft leg gets a planned field-joint split
+ * clear of its tee; `routes.makeSpools` applies the planned split and tags
+ * each spool. It reads each spool's cut list under both the default model
+ * take-outs and an explicit fabricator take-out table (`cutRule: "fabricator"`),
+ * and draws one shop sheet per spool plus a spool schedule.
  *
- * Each spool sheet also gets an isometric of the spool alone: a saved 3D view
- * cropped round the spool's pipe and fittings, with the other spool and
- * anything else in that box hidden in the view. Hiding needs the whole model,
- * so the script reads all of it; `isometric: false` leaves the block alone.
- *
- * Nothing on the sheets is typed in: each block reads the model at every
- * print, so stretching a leg or swapping a fitting changes the cut list, and
- * the isometric draws the spool's pipe from the model too.
+ * Each spool sheet gets an annotated isometric of the spool alone: a locked
+ * orthographic 3D view cropped round the spool's pipe and fittings with
+ * piece marks (`P1`, `P2`, ...), fitting marks (`F1`, `F2`, ...), and
+ * cut-length dimensions, with everything else in that box hidden in the view.
  *
  * Outside the building in the Showcase demo, on a separate synthetic system.
  *
@@ -874,14 +877,14 @@ export default defineScript({
   kind: "layout",
   reads: { all: true },
   parameters: {},
-  notes: { publicNote: "Worked example: prefab pipe spools with live cut lists, one sheet per spool." },
+  notes: { publicNote: "Worked example: prefab pipe spools with over-long splitting, fabricator take-outs, and annotated spool isometrics." },
   run(ctx) {
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
     const ft = (x: number, y: number) => ({ x: units.ft(700 + x), y: units.ft(700 + y) });
     const system = { id: ctx.id("spool-chws"), kind: "chilled_water_supply" as const, name: "Spool example CHWS" };
     const header = routes.along(ctx, {
       level, domain: "pipe", height: units.mm(2500), system, id: "spool-example-header",
-      size: routes.pipe(units.in(4), "steel"), points: [ft(0, 0), ft(20, 0), ft(20, 10)],
+      size: routes.pipe(units.in(4), "steel"), points: [ft(0, 0), ft(26, 0), ft(26, 10)],
     });
     const branch = routes.branch(ctx, {
       level, domain: "pipe", system, id: "spool-example-branch", trunk: header.segment(1),
@@ -889,25 +892,37 @@ export default defineScript({
     });
 
     const proposal = routes.proposeSpools(ctx, [header.segment(1), header.segment(2), branch.segment(1)], {
-      maxLength: units.ft(32), startNumber: "EX-101",
+      maxLength: units.ft(20), splitLongSegments: true, startNumber: "EX-101",
     });
+    ctx.report("Planned splits", proposal.splits ?? []);
     ctx.report("Proposed spools", proposal.spools.map((s) => ({ number: s.number, segments: s.segmentIds, fittings: s.fittingIds, centrelineFt: +(s.centrelineMm / 304.8).toFixed(2) })));
     ctx.report("Problems", proposal.problems);
-    routes.makeSpools(ctx, proposal.spools);
+    routes.makeSpools(ctx, proposal.spools, { splits: proposal.splits });
+
+    const fabricatorTable = {
+      name: "Shop Standard A",
+      weldGap: units.mm(3),
+      entries: [
+        { fittingType: "elbow" as const, nominal: units.in(4), takeout: units.in(6) },
+        { fittingType: "tee" as const, nominal: units.in(4), branchNominal: units.in(2), takeout: units.in(3.5), runHalf: units.in(4.125) },
+      ],
+    };
 
     for (const s of proposal.spools) {
       const t = routes.spoolTakeoff(ctx, s.number);
+      const fab = routes.spoolTakeoff(ctx, s.number, { cutRule: "fabricator", takeoutTable: fabricatorTable });
       ctx.report(`Spool ${s.number}`, {
-        pieces: t.pieces.map((p) => ({ mark: p.mark, size: p.size, segment: p.segmentId, piece: p.piece, cutIn: +(p.cutLengthMm / 25.4).toFixed(2) })),
-        fittings: t.fittings.map((f) => `${f.label} ${f.size}`),
+        pieces: t.pieces.map((p) => ({ mark: p.pieceMark, size: p.size, segment: p.segmentId, piece: p.piece, cutIn: +(p.cutLengthMm / 25.4).toFixed(2) })),
+        fabricatorCutIn: fab.pieces.map((p) => ({ mark: p.pieceMark, cutIn: +(p.cutLengthMm / 25.4).toFixed(2) })),
+        fittings: t.fittings.map((f) => `${f.mark} ${f.label} ${f.size}`),
         joints: { shop: t.joints.shop, field: t.joints.field, open: t.joints.open },
-        problems: t.problems.map((p) => p.message),
+        problems: [...t.problems, ...fab.problems].map((p) => p.message),
       });
     }
 
     const sheets = documents.spoolSheets(ctx, { spools: proposal.spools.map((s) => s.number), firstSheet: "X-601", scheduleSheet: "X-600" });
     ctx.report("Sheets", sheets);
-    ctx.label("Spool the example header and draw its shop sheets");
+    ctx.label("Split over-long pipe, spool the example header, and draw annotated shop sheets");
   },
 });
 ```
@@ -916,36 +931,36 @@ export default defineScript({
 
 ## routes.makeSpools
 
-Store spool numbers on their pipe segments (the fab.spool value); fittings go with their host segment, or the segment at their first port. Refuses, writing nothing, when a segment is already in another spool (clear it first) or a number is already on segments not listed. Every other value is kept. Takes routes.proposeSpools(...).spools as is. Returns the numbers stored.
+Store spool numbers on their pipe segments (the fab.spool value); fittings go with their host segment, or the segment at their first port. Pass { splits: proposal.splits } to apply planned field-joint splits from routes.proposeSpools(..., { splitLongSegments: true }) before tagging the resulting segments. Refuses, writing nothing, when a segment is already in another spool (clear it first) or a number is already on segments not listed. Every other value is kept. Returns the numbers stored.
 
 ```ts
-makeSpools(ctx: ScriptContext, spools: readonly { number: string; segmentIds: readonly string[] }[]): readonly string[]
+makeSpools(ctx: ScriptContext, spools: readonly { number: string; segmentIds: readonly string[] }[], options?: MakeSpoolsOptions): readonly string[]
 ```
 
-Topics: spool, spools, prefab, prefabrication, shop drawing, spool sheet, cut length, cut list, pipe fabrication, take-out, field joint, shop weld
+Topics: spool, spools, prefab, prefabrication, shop drawing, spool sheet, cut length, cut list, pipe fabrication, take-out, field joint, shop weld, split segment
 
 <details><summary>Example script</summary>
 
 ```ts
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Prefab pipe spools, one shop sheet per spool with cut lengths.
+ * Prefab pipe spools, one shop sheet per spool with cut lengths, piece marks,
+ * cut-length dimensions on the isometric, over-long splitting, and fabricator
+ * take-out tables.
  *
- * The script routes a 4 in. steel chilled water header (20 ft, an elbow, then
+ * The script routes a 4 in. steel chilled water header (26 ft, an elbow, then
  * 10 ft) with a 2 in. branch off a tee, then asks for spools no longer than
- * 32 ft that split at branches. The header and its tee and elbow become one
- * spool; the branch is its own, joined to the header's tee in the field. It
- * stores them, reads each spool's cut list (centre to centre, less each
- * fitting's take-out), and draws a sheet per spool plus a spool schedule.
+ * 20 ft that split at branches and split any over-long segment cleanly
+ * (`splitLongSegments: true`). The 26 ft leg gets a planned field-joint split
+ * clear of its tee; `routes.makeSpools` applies the planned split and tags
+ * each spool. It reads each spool's cut list under both the default model
+ * take-outs and an explicit fabricator take-out table (`cutRule: "fabricator"`),
+ * and draws one shop sheet per spool plus a spool schedule.
  *
- * Each spool sheet also gets an isometric of the spool alone: a saved 3D view
- * cropped round the spool's pipe and fittings, with the other spool and
- * anything else in that box hidden in the view. Hiding needs the whole model,
- * so the script reads all of it; `isometric: false` leaves the block alone.
- *
- * Nothing on the sheets is typed in: each block reads the model at every
- * print, so stretching a leg or swapping a fitting changes the cut list, and
- * the isometric draws the spool's pipe from the model too.
+ * Each spool sheet gets an annotated isometric of the spool alone: a locked
+ * orthographic 3D view cropped round the spool's pipe and fittings with
+ * piece marks (`P1`, `P2`, ...), fitting marks (`F1`, `F2`, ...), and
+ * cut-length dimensions, with everything else in that box hidden in the view.
  *
  * Outside the building in the Showcase demo, on a separate synthetic system.
  *
@@ -958,14 +973,14 @@ export default defineScript({
   kind: "layout",
   reads: { all: true },
   parameters: {},
-  notes: { publicNote: "Worked example: prefab pipe spools with live cut lists, one sheet per spool." },
+  notes: { publicNote: "Worked example: prefab pipe spools with over-long splitting, fabricator take-outs, and annotated spool isometrics." },
   run(ctx) {
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
     const ft = (x: number, y: number) => ({ x: units.ft(700 + x), y: units.ft(700 + y) });
     const system = { id: ctx.id("spool-chws"), kind: "chilled_water_supply" as const, name: "Spool example CHWS" };
     const header = routes.along(ctx, {
       level, domain: "pipe", height: units.mm(2500), system, id: "spool-example-header",
-      size: routes.pipe(units.in(4), "steel"), points: [ft(0, 0), ft(20, 0), ft(20, 10)],
+      size: routes.pipe(units.in(4), "steel"), points: [ft(0, 0), ft(26, 0), ft(26, 10)],
     });
     const branch = routes.branch(ctx, {
       level, domain: "pipe", system, id: "spool-example-branch", trunk: header.segment(1),
@@ -973,25 +988,229 @@ export default defineScript({
     });
 
     const proposal = routes.proposeSpools(ctx, [header.segment(1), header.segment(2), branch.segment(1)], {
-      maxLength: units.ft(32), startNumber: "EX-101",
+      maxLength: units.ft(20), splitLongSegments: true, startNumber: "EX-101",
     });
+    ctx.report("Planned splits", proposal.splits ?? []);
     ctx.report("Proposed spools", proposal.spools.map((s) => ({ number: s.number, segments: s.segmentIds, fittings: s.fittingIds, centrelineFt: +(s.centrelineMm / 304.8).toFixed(2) })));
     ctx.report("Problems", proposal.problems);
-    routes.makeSpools(ctx, proposal.spools);
+    routes.makeSpools(ctx, proposal.spools, { splits: proposal.splits });
+
+    const fabricatorTable = {
+      name: "Shop Standard A",
+      weldGap: units.mm(3),
+      entries: [
+        { fittingType: "elbow" as const, nominal: units.in(4), takeout: units.in(6) },
+        { fittingType: "tee" as const, nominal: units.in(4), branchNominal: units.in(2), takeout: units.in(3.5), runHalf: units.in(4.125) },
+      ],
+    };
 
     for (const s of proposal.spools) {
       const t = routes.spoolTakeoff(ctx, s.number);
+      const fab = routes.spoolTakeoff(ctx, s.number, { cutRule: "fabricator", takeoutTable: fabricatorTable });
       ctx.report(`Spool ${s.number}`, {
-        pieces: t.pieces.map((p) => ({ mark: p.mark, size: p.size, segment: p.segmentId, piece: p.piece, cutIn: +(p.cutLengthMm / 25.4).toFixed(2) })),
-        fittings: t.fittings.map((f) => `${f.label} ${f.size}`),
+        pieces: t.pieces.map((p) => ({ mark: p.pieceMark, size: p.size, segment: p.segmentId, piece: p.piece, cutIn: +(p.cutLengthMm / 25.4).toFixed(2) })),
+        fabricatorCutIn: fab.pieces.map((p) => ({ mark: p.pieceMark, cutIn: +(p.cutLengthMm / 25.4).toFixed(2) })),
+        fittings: t.fittings.map((f) => `${f.mark} ${f.label} ${f.size}`),
         joints: { shop: t.joints.shop, field: t.joints.field, open: t.joints.open },
-        problems: t.problems.map((p) => p.message),
+        problems: [...t.problems, ...fab.problems].map((p) => p.message),
       });
     }
 
     const sheets = documents.spoolSheets(ctx, { spools: proposal.spools.map((s) => s.number), firstSheet: "X-601", scheduleSheet: "X-600" });
     ctx.report("Sheets", sheets);
-    ctx.label("Spool the example header and draw its shop sheets");
+    ctx.label("Split over-long pipe, spool the example header, and draw annotated shop sheets");
+  },
+});
+```
+
+</details>
+
+## routes.split
+
+Split a straight duct or pipe segment into two joined pieces at distance `at` from its start (the `split_run` command). Keeps the size, system, connections and hosted branches clear of the cut. Returns { headId, tailId }.
+
+```ts
+split(ctx: ScriptContext, segmentId: string, at: Measure, options?: SplitRunOptions): { headId: string; tailId: string }
+```
+
+Topics: split, split run, split pipe, field joint, spool, cut segment, routing
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Prefab pipe spools, one shop sheet per spool with cut lengths, piece marks,
+ * cut-length dimensions on the isometric, over-long splitting, and fabricator
+ * take-out tables.
+ *
+ * The script routes a 4 in. steel chilled water header (26 ft, an elbow, then
+ * 10 ft) with a 2 in. branch off a tee, then asks for spools no longer than
+ * 20 ft that split at branches and split any over-long segment cleanly
+ * (`splitLongSegments: true`). The 26 ft leg gets a planned field-joint split
+ * clear of its tee; `routes.makeSpools` applies the planned split and tags
+ * each spool. It reads each spool's cut list under both the default model
+ * take-outs and an explicit fabricator take-out table (`cutRule: "fabricator"`),
+ * and draws one shop sheet per spool plus a spool schedule.
+ *
+ * Each spool sheet gets an annotated isometric of the spool alone: a locked
+ * orthographic 3D view cropped round the spool's pipe and fittings with
+ * piece marks (`P1`, `P2`, ...), fitting marks (`F1`, `F2`, ...), and
+ * cut-length dimensions, with everything else in that box hidden in the view.
+ *
+ * Outside the building in the Showcase demo, on a separate synthetic system.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- spool-sheets`.
+ */
+import { building, defineScript, documents, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: { publicNote: "Worked example: prefab pipe spools with over-long splitting, fabricator take-outs, and annotated spool isometrics." },
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const ft = (x: number, y: number) => ({ x: units.ft(700 + x), y: units.ft(700 + y) });
+    const system = { id: ctx.id("spool-chws"), kind: "chilled_water_supply" as const, name: "Spool example CHWS" };
+    const header = routes.along(ctx, {
+      level, domain: "pipe", height: units.mm(2500), system, id: "spool-example-header",
+      size: routes.pipe(units.in(4), "steel"), points: [ft(0, 0), ft(26, 0), ft(26, 10)],
+    });
+    const branch = routes.branch(ctx, {
+      level, domain: "pipe", system, id: "spool-example-branch", trunk: header.segment(1),
+      size: routes.pipe(units.in(2), "steel"), points: [ft(10, 0), ft(10, -5)],
+    });
+
+    const proposal = routes.proposeSpools(ctx, [header.segment(1), header.segment(2), branch.segment(1)], {
+      maxLength: units.ft(20), splitLongSegments: true, startNumber: "EX-101",
+    });
+    ctx.report("Planned splits", proposal.splits ?? []);
+    ctx.report("Proposed spools", proposal.spools.map((s) => ({ number: s.number, segments: s.segmentIds, fittings: s.fittingIds, centrelineFt: +(s.centrelineMm / 304.8).toFixed(2) })));
+    ctx.report("Problems", proposal.problems);
+    routes.makeSpools(ctx, proposal.spools, { splits: proposal.splits });
+
+    const fabricatorTable = {
+      name: "Shop Standard A",
+      weldGap: units.mm(3),
+      entries: [
+        { fittingType: "elbow" as const, nominal: units.in(4), takeout: units.in(6) },
+        { fittingType: "tee" as const, nominal: units.in(4), branchNominal: units.in(2), takeout: units.in(3.5), runHalf: units.in(4.125) },
+      ],
+    };
+
+    for (const s of proposal.spools) {
+      const t = routes.spoolTakeoff(ctx, s.number);
+      const fab = routes.spoolTakeoff(ctx, s.number, { cutRule: "fabricator", takeoutTable: fabricatorTable });
+      ctx.report(`Spool ${s.number}`, {
+        pieces: t.pieces.map((p) => ({ mark: p.pieceMark, size: p.size, segment: p.segmentId, piece: p.piece, cutIn: +(p.cutLengthMm / 25.4).toFixed(2) })),
+        fabricatorCutIn: fab.pieces.map((p) => ({ mark: p.pieceMark, cutIn: +(p.cutLengthMm / 25.4).toFixed(2) })),
+        fittings: t.fittings.map((f) => `${f.mark} ${f.label} ${f.size}`),
+        joints: { shop: t.joints.shop, field: t.joints.field, open: t.joints.open },
+        problems: [...t.problems, ...fab.problems].map((p) => p.message),
+      });
+    }
+
+    const sheets = documents.spoolSheets(ctx, { spools: proposal.spools.map((s) => s.number), firstSheet: "X-601", scheduleSheet: "X-600" });
+    ctx.report("Sheets", sheets);
+    ctx.label("Split over-long pipe, spool the example header, and draw annotated shop sheets");
+  },
+});
+```
+
+</details>
+
+## routes.setSpoolTakeouts
+
+Store (or clear with null) a fabricator fitting take-out table on a system (`fab.spool_takeouts`). Live `{spool_sheet.SP_101.fabricator}` blocks, `{spool_schedule.fabricator}` and `routes.spoolTakeoff(..., { cutRule: "fabricator" })` read this table; any fitting missing from the table is reported as `missing_takeout`, never invented.
+
+```ts
+setSpoolTakeouts(ctx: ScriptContext, systemId: string, table: SpoolTakeoutTableInput | null): { systemId: string }
+```
+
+Topics: spool, spools, take-out, takeout table, fabricator, cut rule, cut length, pipe fabrication, weld gap
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Prefab pipe spools, one shop sheet per spool with cut lengths, piece marks,
+ * cut-length dimensions on the isometric, over-long splitting, and fabricator
+ * take-out tables.
+ *
+ * The script routes a 4 in. steel chilled water header (26 ft, an elbow, then
+ * 10 ft) with a 2 in. branch off a tee, then asks for spools no longer than
+ * 20 ft that split at branches and split any over-long segment cleanly
+ * (`splitLongSegments: true`). The 26 ft leg gets a planned field-joint split
+ * clear of its tee; `routes.makeSpools` applies the planned split and tags
+ * each spool. It reads each spool's cut list under both the default model
+ * take-outs and an explicit fabricator take-out table (`cutRule: "fabricator"`),
+ * and draws one shop sheet per spool plus a spool schedule.
+ *
+ * Each spool sheet gets an annotated isometric of the spool alone: a locked
+ * orthographic 3D view cropped round the spool's pipe and fittings with
+ * piece marks (`P1`, `P2`, ...), fitting marks (`F1`, `F2`, ...), and
+ * cut-length dimensions, with everything else in that box hidden in the view.
+ *
+ * Outside the building in the Showcase demo, on a separate synthetic system.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- spool-sheets`.
+ */
+import { building, defineScript, documents, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: { publicNote: "Worked example: prefab pipe spools with over-long splitting, fabricator take-outs, and annotated spool isometrics." },
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const ft = (x: number, y: number) => ({ x: units.ft(700 + x), y: units.ft(700 + y) });
+    const system = { id: ctx.id("spool-chws"), kind: "chilled_water_supply" as const, name: "Spool example CHWS" };
+    const header = routes.along(ctx, {
+      level, domain: "pipe", height: units.mm(2500), system, id: "spool-example-header",
+      size: routes.pipe(units.in(4), "steel"), points: [ft(0, 0), ft(26, 0), ft(26, 10)],
+    });
+    const branch = routes.branch(ctx, {
+      level, domain: "pipe", system, id: "spool-example-branch", trunk: header.segment(1),
+      size: routes.pipe(units.in(2), "steel"), points: [ft(10, 0), ft(10, -5)],
+    });
+
+    const proposal = routes.proposeSpools(ctx, [header.segment(1), header.segment(2), branch.segment(1)], {
+      maxLength: units.ft(20), splitLongSegments: true, startNumber: "EX-101",
+    });
+    ctx.report("Planned splits", proposal.splits ?? []);
+    ctx.report("Proposed spools", proposal.spools.map((s) => ({ number: s.number, segments: s.segmentIds, fittings: s.fittingIds, centrelineFt: +(s.centrelineMm / 304.8).toFixed(2) })));
+    ctx.report("Problems", proposal.problems);
+    routes.makeSpools(ctx, proposal.spools, { splits: proposal.splits });
+
+    const fabricatorTable = {
+      name: "Shop Standard A",
+      weldGap: units.mm(3),
+      entries: [
+        { fittingType: "elbow" as const, nominal: units.in(4), takeout: units.in(6) },
+        { fittingType: "tee" as const, nominal: units.in(4), branchNominal: units.in(2), takeout: units.in(3.5), runHalf: units.in(4.125) },
+      ],
+    };
+
+    for (const s of proposal.spools) {
+      const t = routes.spoolTakeoff(ctx, s.number);
+      const fab = routes.spoolTakeoff(ctx, s.number, { cutRule: "fabricator", takeoutTable: fabricatorTable });
+      ctx.report(`Spool ${s.number}`, {
+        pieces: t.pieces.map((p) => ({ mark: p.pieceMark, size: p.size, segment: p.segmentId, piece: p.piece, cutIn: +(p.cutLengthMm / 25.4).toFixed(2) })),
+        fabricatorCutIn: fab.pieces.map((p) => ({ mark: p.pieceMark, cutIn: +(p.cutLengthMm / 25.4).toFixed(2) })),
+        fittings: t.fittings.map((f) => `${f.mark} ${f.label} ${f.size}`),
+        joints: { shop: t.joints.shop, field: t.joints.field, open: t.joints.open },
+        problems: [...t.problems, ...fab.problems].map((p) => p.message),
+      });
+    }
+
+    const sheets = documents.spoolSheets(ctx, { spools: proposal.spools.map((s) => s.number), firstSheet: "X-601", scheduleSheet: "X-600" });
+    ctx.report("Sheets", sheets);
+    ctx.label("Split over-long pipe, spool the example header, and draw annotated shop sheets");
   },
 });
 ```
@@ -1013,23 +1232,23 @@ Topics: spool, spools, prefab, clear spool, renumber spool
 ```ts
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Prefab pipe spools, one shop sheet per spool with cut lengths.
+ * Prefab pipe spools, one shop sheet per spool with cut lengths, piece marks,
+ * cut-length dimensions on the isometric, over-long splitting, and fabricator
+ * take-out tables.
  *
- * The script routes a 4 in. steel chilled water header (20 ft, an elbow, then
+ * The script routes a 4 in. steel chilled water header (26 ft, an elbow, then
  * 10 ft) with a 2 in. branch off a tee, then asks for spools no longer than
- * 32 ft that split at branches. The header and its tee and elbow become one
- * spool; the branch is its own, joined to the header's tee in the field. It
- * stores them, reads each spool's cut list (centre to centre, less each
- * fitting's take-out), and draws a sheet per spool plus a spool schedule.
+ * 20 ft that split at branches and split any over-long segment cleanly
+ * (`splitLongSegments: true`). The 26 ft leg gets a planned field-joint split
+ * clear of its tee; `routes.makeSpools` applies the planned split and tags
+ * each spool. It reads each spool's cut list under both the default model
+ * take-outs and an explicit fabricator take-out table (`cutRule: "fabricator"`),
+ * and draws one shop sheet per spool plus a spool schedule.
  *
- * Each spool sheet also gets an isometric of the spool alone: a saved 3D view
- * cropped round the spool's pipe and fittings, with the other spool and
- * anything else in that box hidden in the view. Hiding needs the whole model,
- * so the script reads all of it; `isometric: false` leaves the block alone.
- *
- * Nothing on the sheets is typed in: each block reads the model at every
- * print, so stretching a leg or swapping a fitting changes the cut list, and
- * the isometric draws the spool's pipe from the model too.
+ * Each spool sheet gets an annotated isometric of the spool alone: a locked
+ * orthographic 3D view cropped round the spool's pipe and fittings with
+ * piece marks (`P1`, `P2`, ...), fitting marks (`F1`, `F2`, ...), and
+ * cut-length dimensions, with everything else in that box hidden in the view.
  *
  * Outside the building in the Showcase demo, on a separate synthetic system.
  *
@@ -1042,14 +1261,14 @@ export default defineScript({
   kind: "layout",
   reads: { all: true },
   parameters: {},
-  notes: { publicNote: "Worked example: prefab pipe spools with live cut lists, one sheet per spool." },
+  notes: { publicNote: "Worked example: prefab pipe spools with over-long splitting, fabricator take-outs, and annotated spool isometrics." },
   run(ctx) {
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
     const ft = (x: number, y: number) => ({ x: units.ft(700 + x), y: units.ft(700 + y) });
     const system = { id: ctx.id("spool-chws"), kind: "chilled_water_supply" as const, name: "Spool example CHWS" };
     const header = routes.along(ctx, {
       level, domain: "pipe", height: units.mm(2500), system, id: "spool-example-header",
-      size: routes.pipe(units.in(4), "steel"), points: [ft(0, 0), ft(20, 0), ft(20, 10)],
+      size: routes.pipe(units.in(4), "steel"), points: [ft(0, 0), ft(26, 0), ft(26, 10)],
     });
     const branch = routes.branch(ctx, {
       level, domain: "pipe", system, id: "spool-example-branch", trunk: header.segment(1),
@@ -1057,25 +1276,37 @@ export default defineScript({
     });
 
     const proposal = routes.proposeSpools(ctx, [header.segment(1), header.segment(2), branch.segment(1)], {
-      maxLength: units.ft(32), startNumber: "EX-101",
+      maxLength: units.ft(20), splitLongSegments: true, startNumber: "EX-101",
     });
+    ctx.report("Planned splits", proposal.splits ?? []);
     ctx.report("Proposed spools", proposal.spools.map((s) => ({ number: s.number, segments: s.segmentIds, fittings: s.fittingIds, centrelineFt: +(s.centrelineMm / 304.8).toFixed(2) })));
     ctx.report("Problems", proposal.problems);
-    routes.makeSpools(ctx, proposal.spools);
+    routes.makeSpools(ctx, proposal.spools, { splits: proposal.splits });
+
+    const fabricatorTable = {
+      name: "Shop Standard A",
+      weldGap: units.mm(3),
+      entries: [
+        { fittingType: "elbow" as const, nominal: units.in(4), takeout: units.in(6) },
+        { fittingType: "tee" as const, nominal: units.in(4), branchNominal: units.in(2), takeout: units.in(3.5), runHalf: units.in(4.125) },
+      ],
+    };
 
     for (const s of proposal.spools) {
       const t = routes.spoolTakeoff(ctx, s.number);
+      const fab = routes.spoolTakeoff(ctx, s.number, { cutRule: "fabricator", takeoutTable: fabricatorTable });
       ctx.report(`Spool ${s.number}`, {
-        pieces: t.pieces.map((p) => ({ mark: p.mark, size: p.size, segment: p.segmentId, piece: p.piece, cutIn: +(p.cutLengthMm / 25.4).toFixed(2) })),
-        fittings: t.fittings.map((f) => `${f.label} ${f.size}`),
+        pieces: t.pieces.map((p) => ({ mark: p.pieceMark, size: p.size, segment: p.segmentId, piece: p.piece, cutIn: +(p.cutLengthMm / 25.4).toFixed(2) })),
+        fabricatorCutIn: fab.pieces.map((p) => ({ mark: p.pieceMark, cutIn: +(p.cutLengthMm / 25.4).toFixed(2) })),
+        fittings: t.fittings.map((f) => `${f.mark} ${f.label} ${f.size}`),
         joints: { shop: t.joints.shop, field: t.joints.field, open: t.joints.open },
-        problems: t.problems.map((p) => p.message),
+        problems: [...t.problems, ...fab.problems].map((p) => p.message),
       });
     }
 
     const sheets = documents.spoolSheets(ctx, { spools: proposal.spools.map((s) => s.number), firstSheet: "X-601", scheduleSheet: "X-600" });
     ctx.report("Sheets", sheets);
-    ctx.label("Spool the example header and draw its shop sheets");
+    ctx.label("Split over-long pipe, spool the example header, and draw annotated shop sheets");
   },
 });
 ```
@@ -1097,23 +1328,23 @@ Topics: spool, spools, prefab, spool list
 ```ts
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Prefab pipe spools, one shop sheet per spool with cut lengths.
+ * Prefab pipe spools, one shop sheet per spool with cut lengths, piece marks,
+ * cut-length dimensions on the isometric, over-long splitting, and fabricator
+ * take-out tables.
  *
- * The script routes a 4 in. steel chilled water header (20 ft, an elbow, then
+ * The script routes a 4 in. steel chilled water header (26 ft, an elbow, then
  * 10 ft) with a 2 in. branch off a tee, then asks for spools no longer than
- * 32 ft that split at branches. The header and its tee and elbow become one
- * spool; the branch is its own, joined to the header's tee in the field. It
- * stores them, reads each spool's cut list (centre to centre, less each
- * fitting's take-out), and draws a sheet per spool plus a spool schedule.
+ * 20 ft that split at branches and split any over-long segment cleanly
+ * (`splitLongSegments: true`). The 26 ft leg gets a planned field-joint split
+ * clear of its tee; `routes.makeSpools` applies the planned split and tags
+ * each spool. It reads each spool's cut list under both the default model
+ * take-outs and an explicit fabricator take-out table (`cutRule: "fabricator"`),
+ * and draws one shop sheet per spool plus a spool schedule.
  *
- * Each spool sheet also gets an isometric of the spool alone: a saved 3D view
- * cropped round the spool's pipe and fittings, with the other spool and
- * anything else in that box hidden in the view. Hiding needs the whole model,
- * so the script reads all of it; `isometric: false` leaves the block alone.
- *
- * Nothing on the sheets is typed in: each block reads the model at every
- * print, so stretching a leg or swapping a fitting changes the cut list, and
- * the isometric draws the spool's pipe from the model too.
+ * Each spool sheet gets an annotated isometric of the spool alone: a locked
+ * orthographic 3D view cropped round the spool's pipe and fittings with
+ * piece marks (`P1`, `P2`, ...), fitting marks (`F1`, `F2`, ...), and
+ * cut-length dimensions, with everything else in that box hidden in the view.
  *
  * Outside the building in the Showcase demo, on a separate synthetic system.
  *
@@ -1126,14 +1357,14 @@ export default defineScript({
   kind: "layout",
   reads: { all: true },
   parameters: {},
-  notes: { publicNote: "Worked example: prefab pipe spools with live cut lists, one sheet per spool." },
+  notes: { publicNote: "Worked example: prefab pipe spools with over-long splitting, fabricator take-outs, and annotated spool isometrics." },
   run(ctx) {
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
     const ft = (x: number, y: number) => ({ x: units.ft(700 + x), y: units.ft(700 + y) });
     const system = { id: ctx.id("spool-chws"), kind: "chilled_water_supply" as const, name: "Spool example CHWS" };
     const header = routes.along(ctx, {
       level, domain: "pipe", height: units.mm(2500), system, id: "spool-example-header",
-      size: routes.pipe(units.in(4), "steel"), points: [ft(0, 0), ft(20, 0), ft(20, 10)],
+      size: routes.pipe(units.in(4), "steel"), points: [ft(0, 0), ft(26, 0), ft(26, 10)],
     });
     const branch = routes.branch(ctx, {
       level, domain: "pipe", system, id: "spool-example-branch", trunk: header.segment(1),
@@ -1141,25 +1372,37 @@ export default defineScript({
     });
 
     const proposal = routes.proposeSpools(ctx, [header.segment(1), header.segment(2), branch.segment(1)], {
-      maxLength: units.ft(32), startNumber: "EX-101",
+      maxLength: units.ft(20), splitLongSegments: true, startNumber: "EX-101",
     });
+    ctx.report("Planned splits", proposal.splits ?? []);
     ctx.report("Proposed spools", proposal.spools.map((s) => ({ number: s.number, segments: s.segmentIds, fittings: s.fittingIds, centrelineFt: +(s.centrelineMm / 304.8).toFixed(2) })));
     ctx.report("Problems", proposal.problems);
-    routes.makeSpools(ctx, proposal.spools);
+    routes.makeSpools(ctx, proposal.spools, { splits: proposal.splits });
+
+    const fabricatorTable = {
+      name: "Shop Standard A",
+      weldGap: units.mm(3),
+      entries: [
+        { fittingType: "elbow" as const, nominal: units.in(4), takeout: units.in(6) },
+        { fittingType: "tee" as const, nominal: units.in(4), branchNominal: units.in(2), takeout: units.in(3.5), runHalf: units.in(4.125) },
+      ],
+    };
 
     for (const s of proposal.spools) {
       const t = routes.spoolTakeoff(ctx, s.number);
+      const fab = routes.spoolTakeoff(ctx, s.number, { cutRule: "fabricator", takeoutTable: fabricatorTable });
       ctx.report(`Spool ${s.number}`, {
-        pieces: t.pieces.map((p) => ({ mark: p.mark, size: p.size, segment: p.segmentId, piece: p.piece, cutIn: +(p.cutLengthMm / 25.4).toFixed(2) })),
-        fittings: t.fittings.map((f) => `${f.label} ${f.size}`),
+        pieces: t.pieces.map((p) => ({ mark: p.pieceMark, size: p.size, segment: p.segmentId, piece: p.piece, cutIn: +(p.cutLengthMm / 25.4).toFixed(2) })),
+        fabricatorCutIn: fab.pieces.map((p) => ({ mark: p.pieceMark, cutIn: +(p.cutLengthMm / 25.4).toFixed(2) })),
+        fittings: t.fittings.map((f) => `${f.mark} ${f.label} ${f.size}`),
         joints: { shop: t.joints.shop, field: t.joints.field, open: t.joints.open },
-        problems: t.problems.map((p) => p.message),
+        problems: [...t.problems, ...fab.problems].map((p) => p.message),
       });
     }
 
     const sheets = documents.spoolSheets(ctx, { spools: proposal.spools.map((s) => s.number), firstSheet: "X-601", scheduleSheet: "X-600" });
     ctx.report("Sheets", sheets);
-    ctx.label("Spool the example header and draw its shop sheets");
+    ctx.label("Split over-long pipe, spool the example header, and draw annotated shop sheets");
   },
 });
 ```
@@ -1168,36 +1411,36 @@ export default defineScript({
 
 ## routes.spoolTakeoff
 
-One spool's take-off, read from the model now: the cut list (one piece per straight run of pipe, mm, largest size first; a hosted tee or valve cuts its host in two and takes its own length out), the fittings, the joints (shop inside the spool, field where it meets other pipe, open at free ends, each counted once) and problems. cutRule "takeout" (default) is centre to centre less each fitting's take-out; "centre" is centre to centre. A fitting with no take-out to read is a missing_takeout problem, never a silent zero; a duct, flexible or zero-length segment is named and left out.
+One spool's take-off, read from the model now: the cut list (one piece per straight run of pipe with pieceMark P1.., mm, largest size first; a hosted tee or valve cuts its host in two and takes its own length out), the fittings (mark F1..), the joints (shop inside the spool, field where it meets other pipe, open at free ends, each counted once) and problems. cutRule "takeout" (default) is centre to centre less each fitting's model take-out (overridable via takeoutTable); "centre" is centre to centre; "fabricator" uses only takeoutTable (or the table stored on the system via routes.setSpoolTakeouts) and reports any missing entry as missing_takeout, never inventing numbers.
 
 ```ts
 spoolTakeoff(ctx: ScriptContext, number: string, options?: SpoolTakeoffOptions): SpoolTakeoff
 ```
 
-Topics: spool, spools, prefab, prefabrication, shop drawing, spool sheet, cut length, cut list, pipe fabrication, take-out, field joint, shop weld
+Topics: spool, spools, prefab, prefabrication, shop drawing, spool sheet, cut length, cut list, pipe fabrication, take-out, takeout table, fabricator, cut rule, weld gap, piece mark, field joint, shop weld
 
 <details><summary>Example script</summary>
 
 ```ts
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Prefab pipe spools, one shop sheet per spool with cut lengths.
+ * Prefab pipe spools, one shop sheet per spool with cut lengths, piece marks,
+ * cut-length dimensions on the isometric, over-long splitting, and fabricator
+ * take-out tables.
  *
- * The script routes a 4 in. steel chilled water header (20 ft, an elbow, then
+ * The script routes a 4 in. steel chilled water header (26 ft, an elbow, then
  * 10 ft) with a 2 in. branch off a tee, then asks for spools no longer than
- * 32 ft that split at branches. The header and its tee and elbow become one
- * spool; the branch is its own, joined to the header's tee in the field. It
- * stores them, reads each spool's cut list (centre to centre, less each
- * fitting's take-out), and draws a sheet per spool plus a spool schedule.
+ * 20 ft that split at branches and split any over-long segment cleanly
+ * (`splitLongSegments: true`). The 26 ft leg gets a planned field-joint split
+ * clear of its tee; `routes.makeSpools` applies the planned split and tags
+ * each spool. It reads each spool's cut list under both the default model
+ * take-outs and an explicit fabricator take-out table (`cutRule: "fabricator"`),
+ * and draws one shop sheet per spool plus a spool schedule.
  *
- * Each spool sheet also gets an isometric of the spool alone: a saved 3D view
- * cropped round the spool's pipe and fittings, with the other spool and
- * anything else in that box hidden in the view. Hiding needs the whole model,
- * so the script reads all of it; `isometric: false` leaves the block alone.
- *
- * Nothing on the sheets is typed in: each block reads the model at every
- * print, so stretching a leg or swapping a fitting changes the cut list, and
- * the isometric draws the spool's pipe from the model too.
+ * Each spool sheet gets an annotated isometric of the spool alone: a locked
+ * orthographic 3D view cropped round the spool's pipe and fittings with
+ * piece marks (`P1`, `P2`, ...), fitting marks (`F1`, `F2`, ...), and
+ * cut-length dimensions, with everything else in that box hidden in the view.
  *
  * Outside the building in the Showcase demo, on a separate synthetic system.
  *
@@ -1210,14 +1453,14 @@ export default defineScript({
   kind: "layout",
   reads: { all: true },
   parameters: {},
-  notes: { publicNote: "Worked example: prefab pipe spools with live cut lists, one sheet per spool." },
+  notes: { publicNote: "Worked example: prefab pipe spools with over-long splitting, fabricator take-outs, and annotated spool isometrics." },
   run(ctx) {
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
     const ft = (x: number, y: number) => ({ x: units.ft(700 + x), y: units.ft(700 + y) });
     const system = { id: ctx.id("spool-chws"), kind: "chilled_water_supply" as const, name: "Spool example CHWS" };
     const header = routes.along(ctx, {
       level, domain: "pipe", height: units.mm(2500), system, id: "spool-example-header",
-      size: routes.pipe(units.in(4), "steel"), points: [ft(0, 0), ft(20, 0), ft(20, 10)],
+      size: routes.pipe(units.in(4), "steel"), points: [ft(0, 0), ft(26, 0), ft(26, 10)],
     });
     const branch = routes.branch(ctx, {
       level, domain: "pipe", system, id: "spool-example-branch", trunk: header.segment(1),
@@ -1225,25 +1468,37 @@ export default defineScript({
     });
 
     const proposal = routes.proposeSpools(ctx, [header.segment(1), header.segment(2), branch.segment(1)], {
-      maxLength: units.ft(32), startNumber: "EX-101",
+      maxLength: units.ft(20), splitLongSegments: true, startNumber: "EX-101",
     });
+    ctx.report("Planned splits", proposal.splits ?? []);
     ctx.report("Proposed spools", proposal.spools.map((s) => ({ number: s.number, segments: s.segmentIds, fittings: s.fittingIds, centrelineFt: +(s.centrelineMm / 304.8).toFixed(2) })));
     ctx.report("Problems", proposal.problems);
-    routes.makeSpools(ctx, proposal.spools);
+    routes.makeSpools(ctx, proposal.spools, { splits: proposal.splits });
+
+    const fabricatorTable = {
+      name: "Shop Standard A",
+      weldGap: units.mm(3),
+      entries: [
+        { fittingType: "elbow" as const, nominal: units.in(4), takeout: units.in(6) },
+        { fittingType: "tee" as const, nominal: units.in(4), branchNominal: units.in(2), takeout: units.in(3.5), runHalf: units.in(4.125) },
+      ],
+    };
 
     for (const s of proposal.spools) {
       const t = routes.spoolTakeoff(ctx, s.number);
+      const fab = routes.spoolTakeoff(ctx, s.number, { cutRule: "fabricator", takeoutTable: fabricatorTable });
       ctx.report(`Spool ${s.number}`, {
-        pieces: t.pieces.map((p) => ({ mark: p.mark, size: p.size, segment: p.segmentId, piece: p.piece, cutIn: +(p.cutLengthMm / 25.4).toFixed(2) })),
-        fittings: t.fittings.map((f) => `${f.label} ${f.size}`),
+        pieces: t.pieces.map((p) => ({ mark: p.pieceMark, size: p.size, segment: p.segmentId, piece: p.piece, cutIn: +(p.cutLengthMm / 25.4).toFixed(2) })),
+        fabricatorCutIn: fab.pieces.map((p) => ({ mark: p.pieceMark, cutIn: +(p.cutLengthMm / 25.4).toFixed(2) })),
+        fittings: t.fittings.map((f) => `${f.mark} ${f.label} ${f.size}`),
         joints: { shop: t.joints.shop, field: t.joints.field, open: t.joints.open },
-        problems: t.problems.map((p) => p.message),
+        problems: [...t.problems, ...fab.problems].map((p) => p.message),
       });
     }
 
     const sheets = documents.spoolSheets(ctx, { spools: proposal.spools.map((s) => s.number), firstSheet: "X-601", scheduleSheet: "X-600" });
     ctx.report("Sheets", sheets);
-    ctx.label("Spool the example header and draw its shop sheets");
+    ctx.label("Split over-long pipe, spool the example header, and draw annotated shop sheets");
   },
 });
 ```
@@ -1655,6 +1910,76 @@ export default defineScript({
     const pick = found.suggestions[route - 1];
     if (!pick) throw new Error(`There are ${found.suggestions.length} clear routes. Give route a number from 1 to ${found.suggestions.length}, or 0.`);
     routes.along(ctx, { ...pick.route, id: "example-route-conduit" });
+  },
+});
+```
+
+</details>
+
+## routes.comparePreview
+
+Compare a few routes a person has in mind for one level, rectangular profile run: open cable tray (`electrical.data_tray`) or a busway envelope (`electrical.busway_path`). Draws nothing. Give the level, system, size (`routes.rect` or `routes.openRect`), elevation, the two ends, the walls and parts to keep clear of (`obstacles`, their ids) and `minimumClearance`: none has a default. Each choice is `{ id, via }`, the points between the ends. The kernel builds each on a copy with the same ends, height, system and section, and its outside is measured against each obstruction named. Each choice gets a status: `refused` (the kernel won't build it, in its own words, such as a bend the busway has no fitting for), `blocked` (it runs into an obstruction), `too_close` (nearer than the clearance), `unknown` (an obstruction isn't in the model, isn't a wall or part, or can't be measured: never `clear`) or `clear`. Each built choice reports `length` along the centreline, `straightLength` and `fittings`. `ranked` lists the clear ones by length, then fitting count; `best` is the one ranked first, or null when none is clear or two tie. Only the obstructions named are measured, and openings aren't taken as a way through a wall. Pass the chosen one's `route` to `routes.along`. Set reads: { all: true }.
+
+```ts
+comparePreview(ctx: ScriptContext, spec: RouteCompareSpec): RouteComparison
+```
+
+Topics: routes, cable tray, busway, data hall, profile route, route options, compare routes, alternatives, detour, obstacle, wall, clearance, blocked, too close, rank, preview, M-155
+
+Search phrases: compare route options past a wall, which busway route is clear, try several tray routes before drawing one
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Compare four routes for a busway past a wall.
+ *
+ * Draws a synthetic wall across the straight line between a busway's two
+ * ends, then asks routes.comparePreview about four routes a person has in
+ * mind: straight through, a tight detour, a wider one and a diagonal. Each is
+ * built on a copy and measured against the wall. The example stages the wall
+ * in either mode. Set draw_best to also stage the first-ranked busway route.
+ */
+import { building, defineScript, routes, units, type RouteChoiceResult } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  notes: { publicNote: "Draw a wall in a busway's way and compare four routes past it." },
+  reads: { all: true },
+  parameters: {
+    draw_best: { type: "boolean", label: "Draw the choice ranked first", default: false },
+  },
+  run(ctx, { draw_best }) {
+    if (ctx.model.find("example-compare-wall-1")) throw new Error("This model already has the example's wall. Use a fresh model.");
+    const at = (x: number, y: number) => ({ x: units.mm(-90_000 + x), y: units.mm(-90_000 + y) });
+    const detour = (y: number) => [at(1000, 0), at(1000, y), at(5000, y), at(5000, 0)];
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const wall = building.wall(ctx, { id: "example-compare-wall", level, from: at(3000, -1500), to: at(3000, 1500), height: units.mm(3600), thickness: units.mm(200) });
+
+    const compared = routes.comparePreview(ctx, {
+      level, system: { id: "example-compare-busway", kind: "electrical.busway_path", name: "Busway (compare example)" },
+      size: routes.rect(units.mm(200), units.mm(120)), elevation: units.mm(2800),
+      start: at(0, 0), end: at(6000, 0),
+      minimumClearance: units.mm(300), // The project's own figure goes here. The kit has no default.
+      obstacles: [wall],
+      choices: [
+        { id: "direct", via: [] },
+        { id: "shallow", via: detour(1700) },
+        { id: "north", via: detour(2500) },
+        { id: "diagonal", via: [at(1500, 0), at(3000, 2500), at(4500, 0)] },
+      ],
+    });
+    const row = (c: RouteChoiceResult) => ({
+      id: c.id, status: c.status, rank: c.rank, lengthM: c.length && Math.round(units.in_(c.length, "m") * 100) / 100,
+      straightM: c.straightLength && Math.round(units.in_(c.straightLength, "m") * 100) / 100, fittings: c.fittings, reasons: c.reasons,
+    });
+    ctx.report("Route options", { message: compared.message, best: compared.best, ranked: compared.ranked, choices: compared.choices.map(row), notChecked: compared.notChecked });
+
+    if (!draw_best) return;
+    const best = compared.choices.find((c) => c.id === compared.best);
+    if (!best) throw new Error("No single choice is ranked first, so nothing is drawn. Pick one and pass its route to routes.along.");
+    routes.along(ctx, { ...best.route, id: "example-compare-busway-run" });
   },
 });
 ```
@@ -3214,7 +3539,7 @@ export default defineScript({
 
 ## routes.connectInto
 
-Join open ends to a run with its fittings and slope. For a drawn path, give one end, a named run and up to 100 points. Heights are above the run's level. The last leg meets it squarely (duct-dogleg). Name a riser to cross levels (riser-datum-taps). Nearest stays on the source level. Automatic routing can tap a level trunk above or below. Pump discharges and pumped runs skip gravity slope automatically, or set pumped: true.
+Join open ends to a run with its fittings and slope. For a drawn path, give one end, a named run and up to 100 points. Heights are above the run's level. The last leg meets it squarely (duct-dogleg). Name a riser to cross levels (riser-datum-taps). An outlet that faces up goes up, turns and goes over, and joins the open foot of a riser that starts above it (upward-outlets). Nearest stays on the source level, and never joins one outlet into another's riser; name that riser to do it. Automatic routing can tap a level trunk above or below. Pump discharges and pumped runs skip gravity slope automatically, or set pumped: true.
 
 ```ts
 connectInto(ctx: ScriptContext, spec: { from: readonly { elementId: string; port: string }[]; into: string; id?: string; pumped?: boolean; points?: readonly { x: Measure; y: Measure; height?: Measure }[] }): string

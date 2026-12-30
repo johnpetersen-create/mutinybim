@@ -69,6 +69,7 @@ import { SIDE_RAIL_STRIP_PX } from './layout/ResizableSideRail'
 import { revealControl } from './layout/reveal-control'
 import { ModelStore, selectElement, selectUnitSystem, shallowArrayEqual, type ModelSelector } from './model-store'
 import { RunEndMeasurement, type RunEndPins } from './RunEndMeasurement'
+import type { HiddenServicesCallbacks, HiddenServicesIsolationRequest } from './inspector/HiddenServicesCard'
 import { createModelForIdsSelector, createSurfaceChromeSelector } from './surface-selectors-chrome'
 import { createCatalogSelector, createSystemsSelector, sameCounts, selectAddons, selectModelLevelNames, selectPlannedCounts, selectSite } from './state/surface-selectors'
 import { useModelSelector } from './use-model-selector'
@@ -81,7 +82,8 @@ import { useStableHandlers } from './stable-props'
 import type { QuestionCommand } from '../contracts/bim/questions/kernel'
 import { PdfCutsheetAction, PdfFileReview } from './questions/PdfCutsheetAction'
 import { selectionLabel as questionSelectionLabel } from './questions/question-rows'
-import { ask as askBranch, branchParent, type BranchChannel } from './branches/useBranches'
+import { ask as askBranch, branchParent, withBranch as upsertBranch, type BranchChannel, type BranchReverseMergeReply } from './branches/useBranches'
+import type { PullRequestDraftPrefill } from './pull-requests/PullRequestDesk'
 import { placementHint, catalogTarget, isCatalogPlan } from './parts-list/placement-target'
 import { useFirmPartLibrary } from './part-editor/use-firm-part-library'
 import { BranchHeader, CANT_START_BRANCHES } from './branches/BranchHeader'
@@ -667,9 +669,16 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   /** Active 3D Focus / X-Ray isolation state (dimming non-focused model geometry while framing target elements). */
   const [focusIsolation, setFocusIsolation] = useState<{
     readonly ids: readonly string[]
+    readonly frameIds?: readonly string[]
+    readonly ownerKey?: string
     readonly label: string
     readonly returnTo?: { readonly kind: 'hub'; readonly section: ProjectHubSection; readonly recordId?: string } | { readonly kind: 'sheet'; readonly sheetId: string }
   } | null>(null)
+  const focusIsolationRef = useRef(focusIsolation)
+  useEffect(() => {
+    focusIsolationRef.current = focusIsolation
+  }, [focusIsolation])
+  const hadFocusIsolationRef = useRef(false)
   /** Highlighted record id inside Project Hub when navigated from a drawing sheet's coordination strip. */
   const [hubFocusRecordId, setHubFocusRecordId] = useState<string | null>(null)
   /** The plan or section opened for editing in place on the open sheet (double-click), null when none. */
@@ -1104,7 +1113,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     setAssistantSelection(null)
     setSelection(null)
   }, [assistantScope])
-  const pendingMergeApprovals = usePendingMergeApprovals(projectId, Boolean(authorityModelId))
+  // BranchHeader already reads the native review list. Only legacy hosts
+  // use the checklist queue and its separate responsibility assignments.
+  const pendingMergeApprovals = usePendingMergeApprovals(projectId, Boolean(authorityModelId && !host.data.pullRequests))
   const lastAnnouncedApprovalCountRef = useRef(0)
   useEffect(() => {
     if (pendingMergeApprovals.count > lastAnnouncedApprovalCountRef.current) {
@@ -1236,6 +1247,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           const pose = pendingInspection.current
           pendingInspection.current = null
           await viewer.previewCameraPose(pose)
+          if (!placement.cancelled) cameraPlacing.current.didFitFree3d(viewer)
+          return
+        }
+        // An active X-ray isolation (e.g. "Behind this wall") owns the 3D framing on switch.
+        if (focusIsolationRef.current) {
+          const targets = focusIsolationRef.current.frameIds ?? focusIsolationRef.current.ids
+          await viewer.frameElements(targets, true)
           if (!placement.cancelled) cameraPlacing.current.didFitFree3d(viewer)
           return
         }
@@ -1531,7 +1549,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [])
 
   const openItem = useCallback(
-    (item: OpenItem, display?: ViewDisplay, remember = true) => {
+    (item: OpenItem, display?: ViewDisplay, remember = true, keepSelection = false) => {
       setLibraryOpen(false)
       const from = requested.kind === 'view' ? index?.views.find((v) => v.id === requested.id) : undefined
       if (item.kind === 'hub' && item.section === 'pull-requests') {
@@ -1559,7 +1577,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       // Keep the selected part and its travel overlay when switching between live model cameras.
       const travelView = item.kind === 'model' || (nextDisplay === 'model' && (view?.viewType === 'floor_plan' || view?.viewType === 'ceiling_plan' || view?.viewType === 'three_d'))
       const keepTravel = travelView && sessionRef.current?.viewer?.hasTravelGhost()
-      if (!keepTravel && !view?.props?.diagram && !from?.props?.diagram) setSelection(null)
+      if (!keepSelection && !keepTravel && !view?.props?.diagram && !from?.props?.diagram) setSelection(null)
       setPlaceLevel(null)
       setReturnSheet(null)
     },
@@ -1625,6 +1643,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   // The desk has its own Back and list navigation. Re-selecting a badge is
   // a new navigation even when the requested discussion id hasn't changed.
   const [pullNavigation, setPullNavigation] = useState(0)
+  const [pullDraftPrefill, setPullDraftPrefill] = useState<PullRequestDraftPrefill | null>(null)
   const openPullRequest = (id: string) => {
     setHubFocusRecordId(id)
     setPullNavigation(n => n + 1)
@@ -1815,16 +1834,25 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     if (!v) return
     if (!focusIsolation || !live3dOpen) {
       v.setFocusIsolation(null)
+      if (hadFocusIsolationRef.current) {
+        hadFocusIsolationRef.current = false
+        if (selection?.kind !== 'group') v.setGroupSelection(null)
+      }
       return
     }
+    hadFocusIsolationRef.current = true
     const idSet = new Set(focusIsolation.ids)
+    const frameIds = focusIsolation.frameIds ?? focusIsolation.ids
     v.setFocusIsolation(idSet)
     const timer = window.setTimeout(() => {
       v.setFocusIsolation(idSet)
-      void v.frameElements(focusIsolation.ids, true).catch(() => {})
+      void v.frameElements(frameIds, true).catch(() => {})
     }, 60)
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) setFocusIsolation(null)
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        setFocusIsolation(null)
+        setWitness(null)
+      }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => {
@@ -1832,7 +1860,55 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       window.removeEventListener('keydown', onKeyDown)
       v.setFocusIsolation(null)
     }
-  }, [focusIsolation, live3dOpen, viewer])
+  }, [focusIsolation, live3dOpen, viewer, selection?.kind])
+
+  const isolateHiddenServices = useCallback(
+    (request: HiddenServicesIsolationRequest) => {
+      const next = {
+        ids: [...request.ids],
+        frameIds: [...request.frameIds],
+        ownerKey: request.ownerKey,
+        label: request.label,
+      }
+      focusIsolationRef.current = next
+      setFocusIsolation(next)
+      if (!live3dOpen) openItem({ kind: 'model', mode: '3d' }, undefined, true, true)
+    },
+    [live3dOpen, openItem],
+  )
+
+  const exitHiddenServicesIsolation = useCallback(() => {
+    focusIsolationRef.current = null
+    setFocusIsolation(null)
+    setWitness(null)
+  }, [])
+
+  const focusSingleServiceIn3d = useCallback(
+    (id: string) => {
+      if (!live3dOpen) openItem({ kind: 'model', mode: '3d' }, undefined, true, true)
+      setWitness(id)
+      const v = viewer ?? sessionRef.current?.viewer ?? null
+      if (v) void v.frameElements([id], true).catch(() => {})
+    },
+    [live3dOpen, openItem, viewer],
+  )
+
+  const hiddenServicesCallbacks = useMemo<HiddenServicesCallbacks>(
+    () => ({
+      isolatedOwnerKey: focusIsolation?.ownerKey ?? null,
+      onIsolate: isolateHiddenServices,
+      onExitIsolation: exitHiddenServicesIsolation,
+      onXrayService: setWitness,
+      onFocusService: focusSingleServiceIn3d,
+      onSelectService: (id) => {
+        setWitness(null)
+        void sessionRef.current?.selectElement(id).catch((err: unknown) =>
+          console.error('[BuildingModelSurface] selecting hidden service failed', { id, err }),
+        )
+      },
+    }),
+    [focusIsolation?.ownerKey, isolateHiddenServices, exitHiddenServicesIsolation, focusSingleServiceIn3d],
+  )
 
   const focusElementsIn3d = useCallback(
     (
@@ -4566,6 +4642,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               projectName={projectName}
               projectId={projectId}
               proposalsRefreshKey={open.kind === 'hub' && open.section === 'pull-requests' ? -1 : proposalsRefreshKey}
+              onOpenPullRequest={id => {
+                closeCoordination()
+                openPullRequest(id)
+              }}
               onReviewProposal={(_branch, proposal) => {
                 if (host.data.pullRequests && proposal.pullNumber !== undefined) {
                   openPullRequest(proposal.id)
@@ -5182,22 +5262,23 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           )}
           {focusIsolation && live3dOpen && (
             <div
-              className="pointer-events-none absolute inset-x-3 top-3 z-20 flex justify-center"
+              className="pointer-events-none absolute top-3 z-20 flex justify-start"
+              style={{ left: 12, right: (propertiesOpen ? propertiesWidth : 0) + 210 }}
               data-testid="focus-isolation-hud"
             >
-              <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-full border bg-background/95 px-3 py-1.5 text-xs shadow-md backdrop-blur">
-                <Focus className="size-3.5 text-primary" aria-hidden />
-                <span className="font-medium">
+              <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1.5 rounded-full border bg-background/95 px-3 py-1.5 text-xs shadow-md backdrop-blur">
+                <Focus className="size-3.5 shrink-0 text-primary" aria-hidden />
+                <span className="font-medium whitespace-nowrap">
                   X-Ray Focus: {focusIsolation.ids.length} element{focusIsolation.ids.length === 1 ? '' : 's'}
                 </span>
-                <span className="max-w-xs truncate text-muted-foreground">({focusIsolation.label})</span>
+                <span className="max-w-36 truncate text-muted-foreground">({focusIsolation.label})</span>
                 <Button
                   size="sm"
                   variant="ghost"
                   className="h-6 px-2 text-xs"
                   onClick={() => {
                     const v = viewer ?? sessionRef.current?.viewer
-                    if (v) void v.frameElements(focusIsolation.ids, true)
+                    if (v) void v.frameElements(focusIsolation.frameIds ?? focusIsolation.ids, true)
                   }}
                 >
                   Reframe
@@ -5505,6 +5586,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                       openItem({ kind: 'model', mode: '3d' })
                     }}
                     requestMergePreview={requestMergePreview}
+                    draftPrefill={pullDraftPrefill}
                     onOpenPullRequestBranch={(branchId, pullId) => {
                       personChose(branchId)
                       setHubFocusRecordId(pullId ?? null)
@@ -5545,6 +5627,38 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     onCreateBranchFrom={(revision) => {
                       // A graph node is a concrete snapshot even if nobody saved a named version.
                       setStartFrom({ key: `history:${revision}`, nonce: Date.now() })
+                    }}
+                    onReversalBranchCreated={(reply: BranchReverseMergeReply) => {
+                      const created = reply.branch
+                      if (!created) return
+                      setKnownBranches((prev) => upsertBranch(prev, created))
+                      personChose(created.branchId)
+                      openBranch(created.branchId)
+                      if (host.data.pullRequests) {
+                        const sourceDesc = reply.sourceBranchName
+                          ? `${reply.sourceBranchName} (merge Rev ${reply.target.revision})`
+                          : `merge Rev ${reply.target.revision}`
+                        const keptLines = reply.keptLaterRevisions.length > 0
+                          ? [
+                              '',
+                              'Later work kept untouched:',
+                              ...reply.keptLaterRevisions.slice(0, 12).map((k) => `- Rev ${k.revision}: ${k.summary} (${k.actorName})`),
+                            ]
+                          : []
+                        const body = [
+                          `Reverses ${sourceDesc} originally merged by ${reply.target.actorName}.`,
+                          `Changes on Main: ${reply.deletes.length} removed, ${reply.edits.length} reverted, ${reply.creates.length} restored.`,
+                          ...keptLines,
+                        ].join('\n')
+                        setPullDraftPrefill({ branchId: created.branchId, title: created.name, body })
+                        openPullRequest('branch:' + created.branchId)
+                      } else {
+                        setPinnedComparison(null)
+                        setCompareBranchSeed(created.branchId)
+                        openItem({ kind: 'model', mode: '3d' })
+                        setReviewDrawer('branch_diff')
+                        setReviewRailExpandNonce((n) => n + 1)
+                      }
                     }}
                   />
                 )}
@@ -5963,6 +6077,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     onDrawOn={setPaintOn}
                     onRouteLike={routeLike}
                     onOpenView={(id) => openItem({ kind: 'view', id })}
+                    hiddenServices={hiddenServicesCallbacks}
                   />
                   )}
                   {workflows.properties}
@@ -6032,7 +6147,17 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           )}
           {showStats && !showDrawing && <ViewerStatsReadout feed={statsFeed} />}
           {!showDrawing && (
-            <ModelFromStore store={modelStore}>{(shown) => <DesignMetricsStrip projectId={projectId} model={shown} />}</ModelFromStore>
+            <ModelFromStore store={modelStore}>
+              {(shown) => (
+                <DesignMetricsStrip
+                  projectId={projectId}
+                  model={shown}
+                  versions={versionEntries}
+                  channel={syncChannel}
+                  historySupported={syncChannel?.revisionReadsAvailable() ?? false}
+                />
+              )}
+            </ModelFromStore>
           )}
           {coordinationOpen && (
             <ModelFromStore store={modelStore}>

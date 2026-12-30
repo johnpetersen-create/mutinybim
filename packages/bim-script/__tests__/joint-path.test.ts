@@ -156,3 +156,11 @@ it.each(["duplicate angle declaration", "saved angle below minimum"])("refuses a
     unresolvedEvidence: [{ obstacleId: "arm", reason: expect.any(String) }],
   });
 });
+
+it.each([100, 2e10, 1e12])("an arm %d mm up isn't proven clear of furniture whose height nobody stated", (offsetMm) => {
+  const m = model([-20_000, 0]);
+  const chair = row("chair", "component", { partition: { level: "Yard" }, category: "furniture", levelId: "L", position: { x: 2000, y: 1500 }, rotationDeg: 0, size: { x: 600, y: 600 } });
+  const swing = (more: object) => checkJointPathMove({ ...m, elements: { ...m.elements, arm: { ...m.elements.arm, offsetMm } as BimElement, ...more } }, path(start, frame(90, 0)), []);
+  const a = swing({ chair });
+  expect([swing({}).state, a.state, a.coverage.find(c => c.id === "chair")?.reason]).toEqual(["clear", "not-proven", expect.stringContaining("furniture-height-not-stated")]);
+});

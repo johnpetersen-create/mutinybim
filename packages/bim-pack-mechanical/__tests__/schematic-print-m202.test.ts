@@ -7,7 +7,7 @@
  * splitting a size, and the sheet prints without label collisions.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { createShowcaseDemoModel, RISER_TAKEOFF_SYSTEM } from "@permitzip/bim-first-party/seed";
+import { createShowcaseDemoModel, RISER_TAKEOFF_SYSTEM, UPWARD_OUTLETS_SYSTEM } from "@permitzip/bim-first-party/seed";
 import { diagramNodes, sheetProof } from "@permitzip/bim-kernel";
 import { isSchematicCategory, isSchematicLoopKind } from "../src/connections/couplings";
 import { findClearVerticalX, fitEdgeLabel } from "../src/diagrams/edge-labels";
@@ -30,7 +30,14 @@ describe("Showcase system schematics on M-202", () => {
     const hvac = hvacSystemSchematicGraph(model.elements, view.props.diagram.hints);
     const water = model.elements["view-diag-chw-hydronic"];
     if (water?.kind !== "view" || water.props?.diagram?.kind !== "hydronic_schematic") throw new Error("Expected the M-202 chilled water schematic");
-    const hydro = hydronicSchematicGraph(model.elements, water.props.diagram.hints);
+    const hints = water.props.diagram.hints;
+    expect(hints?.hidden).toContain(UPWARD_OUTLETS_SYSTEM);
+    const hydro = hydronicSchematicGraph(model.elements, hints);
+    const withPumps = hydronicSchematicGraph(model.elements, {
+      ...hints,
+      hidden: (hints?.hidden ?? []).filter((id) => id !== UPWARD_OUTLETS_SYSTEM),
+    });
+    expect(diagramNodes(withPumps).map((n) => n.name)).toEqual(expect.arrayContaining(["P-160A", "P-160B", "P-160C"]));
     for (const graph of [hvac, hydro]) {
       const names = diagramNodes(graph).map((n) => n.name);
       expect(names).not.toContain("WH-2");

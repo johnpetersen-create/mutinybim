@@ -293,6 +293,13 @@ export type ScriptBranchAction =
       readonly resolutions?: readonly ScriptBranchMergeIntoResolution[];
       readonly includeIds?: readonly string[];
       readonly closeSource?: boolean;
+    }
+  /** #1488: preview or start a reviewed reversal branch for a specific historical merge revision on Main. */
+  | {
+      readonly action: "reverse_merge";
+      readonly revision: number;
+      readonly name?: string;
+      readonly summary?: string;
     };
 
 /** A request to the authenticated host. No scene data or authority comes from the script. */
@@ -313,6 +320,19 @@ export const showcaseRequestSchema = z.discriminatedUnion("action", [
     listed: z.boolean(),
     portfolio: z.boolean(),
     consent: z.literal(true),
+  }),
+  z.strictObject({
+    action: z.literal("cover"),
+    id: z.uuid(),
+    link: z.uuid().nullable(),
+    coverVersion: z.union([z.literal("original"), z.uuid()]),
+    source: z.enum(["auto", "render"]),
+    file: z.string().trim().min(1).max(200).optional(),
+    consent: z.literal(true).optional(),
+  }).refine(r => (r.source === "render") === (r.file !== undefined), {
+    path: ["file"], message: "Pass a saved PNG id only when using a render.",
+  }).refine(r => r.link === null || r.consent === true, {
+    path: ["consent"], message: "Confirm permission to change the public cover.",
   }),
   z.strictObject({ action: z.literal("withdraw"), id: z.uuid(), link: z.uuid() }),
 ]);
@@ -615,6 +635,14 @@ export const scriptBranchActionSchema = z.discriminatedUnion("action", [
       resolutions: mergeIntoResolutionsInputSchema.optional(),
       includeIds: mergeIncludeIdsSchema.optional(),
       closeSource: z.boolean().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("reverse_merge"),
+      revision: z.number().int().min(1),
+      name: branchLabelText.optional(),
+      summary: branchSummaryText,
     })
     .strict(),
   z

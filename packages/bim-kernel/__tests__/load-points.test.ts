@@ -8,7 +8,7 @@
  * reads electrical records saved before trades. Golden numbers are the
  * issued 7492 sheet (fixtures/sample-market.ts).
  */
-import { DEFAULT_SETTINGS, applyChangeset, builtinPartType, canonicalJson, connectionTypeQuantityWarnings, executeCommand, fieldText, resolveField, catalogElementId, connectionTypeOf, connectionTypeTrade, connectionTypes, connectionTypesOfTrade, landMergePart, loadPointFindings, loadPointId, loadPointPlacementRows, loadPointPosition, loadPointsOfPart, plainElements, planCommit, readQuantityBag, readQuantityValue, recomputeDerived, type BimElement, type Changeset, type Command, type ModelState, type RunSegment, type ServiceCatalogElement, withUpgradePolicy } from "../src";
+import { declaredConnectionType, DEFAULT_SETTINGS, applyChangeset, builtinPartType, canonicalJson, connectionTypeQuantityWarnings, executeCommand, fieldText, resolveField, catalogElementId, connectionTypeOf, connectionTypeTrade, connectionTypes, connectionTypesOfTrade, landMergePart, loadPointFindings, loadPointId, loadPointPlacementRows, loadPointPosition, loadPointsOfPart, plainElements, planCommit, readQuantityBag, readQuantityValue, recomputeDerived, type BimElement, type Changeset, type Command, type ModelState, type RunSegment, type ServiceCatalogElement, withUpgradePolicy } from "../src";
 import { PipeHydraulicsEngine, pipeCarriesLine, PlumbingNetworkEngine, gasNetwork, type DrainageReport, type WaterReport } from "@permitzip/bim-pack-plumbing";
 import { STACK_TOTALS, stackLoadPointCommand, threeStoreyStack } from "./fixtures/three-storey-stack";
 import { buildGasLine, GAS_LINE_SYSTEM } from "./fixtures/gas-pe-line";
@@ -384,7 +384,7 @@ describe("hosts: follow, continue, lose", () => {
     expect(m.refused({ type: "create_load_point", points: [{ hostId: "d-s1", port: "end" }] }).code).toBe("in_use");
     expect(m.refused({ type: "create_load_point", points: [{ hostId: "d-s1", port: "start", connectionType: "ZZ9" }] }).message).toBe("There is no connection type ZZ9. Save it first (Connection types), or pick a starter one such as WC-FT, LAV or FD");
     m.ok({ type: "create_load_point", points: [{ hostId: "d-s1", port: "start", connectionType: "wc-ft" }] });
-    expect(m.summary).toEqual(["Placed Load point WC-FT (Water closet, flush tank)", "Added connection type WC-FT (Water closet, flush tank) from the starter list"]);
+    expect(m.summary).toEqual(["Placed Load point WC-FT (Water closet, flush tank, public)", "Added connection type WC-FT (Water closet, flush tank, public) from the starter list"]);
     expect(connectionTypeOf(m.head.elements, "WC-FT")?.comments).toBe("Starter values, verify for permit work");
     expect(m.refused({ type: "create_load_point", points: [{ hostId: "d-s1", port: "start" }] }).code).toBe("already_exists");
   });
@@ -615,7 +615,7 @@ describe("a point's connection type against its pipe's system", () => {
         warnings: ["Its own wsfu_cold (1.5 WSFU) doesn't count on SAN-1 (sanitary); this point adds 1 DFU there. If it is the fixture's cold water, put it on the cold water pipe"],
       },
       { id: ids[2], pipe_id: "hw-s1", mark: "WH-1", type: "WH-T", system: "DHW-1 (domestic hot water)", adds: "0 WSFU", loads: "199 MBH, min inlet 6.92 in. w.c. (0.25 psi)", warnings: ["WH-T (Water heater, tank) connects to DHW-1 (domestic hot water) but adds no hot water fixture units there"] },
-      { id: ids[3], pipe_id: "hw-s1", mark: "WC-1", type: "WC-FT", system: "DHW-1 (domestic hot water)", adds: "0 WSFU", loads: "WSFU 5 cold / 0 hot / 5 total, 4 DFU", warnings: ["WC-FT (Water closet, flush tank) connects to DHW-1 (domestic hot water) but adds no hot water fixture units there"] },
+      { id: ids[3], pipe_id: "hw-s1", mark: "WC-1", type: "WC-FT", system: "DHW-1 (domestic hot water)", adds: "0 WSFU", loads: "WSFU 5 cold / 0 hot / 5 total, 4 DFU", warnings: ["WC-FT (Water closet, flush tank, public) connects to DHW-1 (domestic hot water) but adds no hot water fixture units there"] },
       { id: ids[4], pipe_id: "cw-s1", mark: "P02-1", type: "P02", system: "DCW-1 (domestic cold water)", adds: "0 WSFU", loads: "1 DFU, 4 gal/h", warnings: ["P02 (Lavatory - ADA) connects to DCW-1 (domestic cold water) but adds no cold water fixture units there"] },
     ]);
   });
@@ -703,4 +703,10 @@ describe("a load counts on every service whose row names a quantity", () => {
     expect(lineWith("vent", "pipe", { dfu: 4 }).seg("p-s1").flow).toBe(0);
     expect(lineWith("process_water", "pipe", { dfu: 4 }).seg("p-s1").flow).toBe(0);
   });
+});
+
+it("keeps explicit connection types before catalog adoption across trades", () => {
+  expect(declaredConnectionType("WC-FT-PRIV", "WC-FT")).toBe("WC-FT-PRIV");
+  expect(declaredConnectionType("  ", "F225")).toBe("F225");
+  expect(declaredConnectionType(0, "")).toBeNull();
 });

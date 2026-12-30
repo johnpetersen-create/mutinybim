@@ -11,9 +11,11 @@ import { OccurrenceFaces } from "./faces";
 import { z } from "zod";
 import { Elevations, type Probe } from "./elevations";
 import { fitStraightBody, MAX_STRAIGHT_VERTICES } from "./straight-body";
+import { answerText } from "./answer";
+import { readOwners, type OwnerFacts } from "./owner-facts";
 import { readPartClasses, readSlabs, readStated, type ReadItems, type StatedFacts } from "./stated";
 
-type Indexed = Pick<LinkedSurfaceElement, "globalId" | "ifcClass" | "box" | "straight" | "trianglesMm" | "footprint" | "footprintHoles" | "footprintSource"> & StatedFacts & { roof?: 1 };
+type Indexed = Pick<LinkedSurfaceElement, "globalId" | "ifcClass" | "box" | "straight" | "trianglesMm" | "footprint" | "footprintHoles" | "footprintSource"> & StatedFacts & { roof?: 1; owner?: number };
 
 const probesSchema: z.ZodType<Probe[]> = z.array(z.object({ xMm: z.number(), yMm: z.number() }));
 const [input, dx, dy, dz, degrees, probes] = process.argv.slice(2);
@@ -103,6 +105,16 @@ try {
   } catch {
     for (const element of elements) for (const key of ["name", "number", "typeName", "storey", "isExternal", "uValueWPerM2K", "shgc", "hostGlobalId", "occupancyType", "occupants"] as const) delete element[key];
   }
+  // What says whose work each object is. Unread, the reader has its class alone, as it had before.
+  let owners: readonly OwnerFacts[] = [];
+  try {
+    const read = readOwners((list, config) => model.getItemsData(list, config), kept);
+    owners = read.facts;
+    elements.forEach((element, i) => {
+      const owner = read.of.get(kept[i]?.id ?? -1);
+      if (owner !== undefined) element.owner = owner;
+    });
+  } catch { /* As above. */ }
   // An IfcRoof with no geometry here is drawn by its parts: each slab is read as a roof, and the roof
   // itself lacks nothing once every part is a surface measured here. One with a body is read
   // from that, so being part of it says nothing more of a slab than the slab's own type does.
@@ -123,7 +135,7 @@ try {
   // A listed surface with no geometry never enters getItemsWithGeometry.
   // Without its extent no column can positively exclude an intersection.
   if (unmeasured > 0) samples?.incomplete();
-  process.stdout.write(JSON.stringify({ elements, columns: samples?.columns, skipped: ids.length - elements.length }));
+  process.stdout.write(answerText({ elements, owners, columns: samples?.columns, skipped: ids.length - elements.length }));
 } finally {
   model.dispose();
 }

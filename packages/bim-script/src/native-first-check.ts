@@ -55,20 +55,26 @@ function firstMatchingLine(lines: readonly string[], re: RegExp): number {
   return idx >= 0 ? idx + 1 : 1;
 }
 
-/** Only direct calls through a named kit import count. Keep source offsets for
+/** Resolve named kit imports and their direct const aliases. Keep source offsets for
  * diagnostics and leave the title/command heuristics on the original text. */
 function aliasedNativeCalls(source: string): string {
-  if (!/\bas\b/.test(source)) return "";
+  if (!/\bas\b|\bconst\b/.test(source) || !/\b(?:documents|cost)\b/.test(source)) return "";
   const { code, strings } = scriptSourceParts(source);
-  const aliases = new Map<string, string>();
+  const imports = new Map<string, string>();
   for (const match of code.matchAll(/\bimport\s*\{([^{}]*)\}\s*from\s*["']/g)) {
     if (strings.get(match.index + match[0].length - 1) !== SCRIPT_KIT_MODULE) continue;
     for (const item of (match[1] ?? "").split(",")) {
-      const binding = /^\s*(documents|cost)\s+as\s+([\w$]+)\s*$/.exec(item);
-      if (binding?.[1] && binding[2]) aliases.set(binding[2], binding[1]);
+      const binding = /^\s*(documents|cost)(?:\s+as\s+([\w$]+))?\s*$/.exec(item);
+      if (binding?.[1]) imports.set(binding[2] ?? binding[1], binding[1]);
     }
   }
-  if (!aliases.size) return "";
+  if (!imports.size) return "";
+  const aliases = new Map(imports);
+  // Require the entire initializer to be a kit namespace, never a property or expression.
+  for (const binding of code.matchAll(/\bconst\s+([\w$]+)\s*=\s*([\w$]+)\s*(?=[;,}])/g)) {
+    const namespace = imports.get(binding[2] ?? "");
+    if (namespace && binding[1]) aliases.set(binding[1], namespace);
+  }
   const calls: string[] = [];
   for (const call of code.matchAll(/(?<![.\w$])([a-zA-Z_$][\w$]*)\s*\.\s*([\w$]+)\s*\(/g)) {
     const namespace = aliases.get(call[1] ?? "");

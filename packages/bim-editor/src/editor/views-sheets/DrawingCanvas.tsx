@@ -1,7 +1,7 @@
 'use client'
 
 import { AlignmentGuides } from './AlignmentGuides'
-import { sheetAlignmentGuides, snapSheetAxis, snapSheetDelta, textBlockCorners, viewportFrameSize } from '@permitzip/bim-kernel'
+import { expandDetailGroups, sheetAlignmentGuides, snapSheetAxis, snapSheetDelta, textBlockCorners, viewportFrameSize } from '@permitzip/bim-kernel'
 import { DrawingScaleSelect } from './DrawingScaleSelect'
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -149,7 +149,7 @@ type Drag =
    * Placed linework, regions, components, dimensions or tags pressed with Select (or a note in a multi-pick):
    * a click selects, a drag past a few pixels moves them all with one Move command on release.
    */
-  | { readonly kind: 'items-move'; readonly ids: readonly string[]; readonly from: Vec2; readonly to: Vec2; readonly started: boolean; readonly collapseTo: string | null }
+  | { readonly kind: 'items-move'; readonly snapBox: Rect | null; readonly ids: readonly string[]; readonly from: Vec2; readonly to: Vec2; readonly started: boolean; readonly collapseTo: string | null }
   /** A grip on a selected dimension, tag or note leader. */
   | { readonly kind: 'grip'; readonly id: string; readonly grip: Grip; readonly to: Vec2 }
   /** A corner of a region or callout boundary being sketched (Edit Boundary), paper mm. */
@@ -362,6 +362,7 @@ const VIEW_DRAWING_TOOLS: ReadonlyArray<{ tool: Tool; label: string; icon: React
 const ANNOTATED_VIEW_TYPES: ReadonlySet<string> = new Set(['floor_plan', 'ceiling_plan', 'section', 'elevation'])
 /** How close a click must be to snap a dimension point, paper mm. */
 const SNAP_REACH_MM = 3
+const NOTE_EPS_MM = 1e-8
 /** How close a Tag click must be to an element, paper mm. */
 const TAG_REACH_MM = 8
 
@@ -912,6 +913,8 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
    */
   const openPlaced = useCallback(
     (viewportId: string, at?: Vec2 | null) => {
+      // An outside press can fail to save. The ensuing double click must keep that draft.
+      if (noteEdit) return
       const entry = placed.find((p) => p.viewport.id === viewportId)
       if (entry && doubleClickOpensView(entry.view)) {
         if (openScheduleCellInline(viewportId, at ?? null)) return
@@ -920,20 +923,13 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
       }
       activate(viewportId)
     },
-    [placed, openScheduleCellInline, activate, onOpenView],
+    [placed, openScheduleCellInline, activate, onOpenView, noteEdit],
   )
-
-  const finishEditing = useCallback(() => {
-    const was = active
-    setActiveId(null)
-    setTool('select')
-    setNoteEdit(null)
-    setSelection(was ? { kind: 'viewport', id: was.viewport.id } : null)
-  }, [active, setTool])
 
   /** Open a saved note in the in-place editor, unless someone else is editing it. */
   const editNote = useCallback(
     (item: DrawingItem) => {
+      if (noteEdit) return
       if (!canEdit) {
         toast.error(blockedReason)
         return
@@ -964,44 +960,54 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
       setSelection({ kind: 'item', id: item.id })
       setTool('select')
     },
-    [canEdit, blockedReason, locks, blocks, setTool, selfActorId, model],
+    [canEdit, blockedReason, locks, blocks, setTool, selfActorId, model, noteEdit],
   )
 
   /** Save the open note: one create, or one edit (plus a resize if its box changed while open). A refusal keeps the editor open with your text. */
   const commitNote = useCallback(
     (paragraphs: readonly NoteParagraph[]) => {
       const e = noteEdit
-      if (!e) return
+      if (!e) return true
       const content = normalizeParagraphs(paragraphs)
       const empty = noteText(content).trim().length === 0
       if (e.itemId === null) {
         if (empty) {
           setNoteEdit(null)
-          return
+          return true
         }
         const id = newId('note')
         if (send({ type: 'create_text_note', itemId: id, ownerId: e.ownerId, at: e.stored, width: e.width, height: e.height, textSize: e.size, paragraphs: paragraphsForCommand(content) }, 'add a note')) {
           setNoteEdit(null)
           setSelection({ kind: 'item', id })
+          return true
         }
-        return
+        return false
       }
       if (empty) {
         toast('A note needs some text. Type something, or press Delete after closing it to remove the note.')
-        return
+        return false
       }
       const saved = model.elements[e.itemId]
       const savedNote = saved?.kind === 'drawing_item' ? resolveNote(saved) : null
       const textChanged = canonicalJson(content) !== canonicalJson(normalizeParagraphs(e.initial))
-      const boxChanged = !savedNote || Math.abs(savedNote.note.box.width - e.width) > 1e-3 || savedNote.note.box.height !== e.height
+      const boxChanged = !savedNote || Math.abs(savedNote.note.box.width - e.width) > NOTE_EPS_MM || savedNote.note.box.height !== e.height
       const moved = e.stored !== e.startStored
       let ok = true
       if (textChanged && e.startedFrom) ok = send({ type: 'edit_text_note', itemId: e.itemId, expectedContent: e.startedFrom, paragraphs: paragraphsForCommand(content) }, 'edit the note')
       if (ok && (boxChanged || moved)) ok = send({ type: 'resize_text_note', itemId: e.itemId, width: e.width, height: e.height, ...(moved ? { at: e.stored } : {}) }, 'resize the note')
       if (ok) setNoteEdit(null)
+      return ok
     },
     [noteEdit, send, model],
   )
+
+  const finishEditing = useCallback(() => {
+    if (noteEdit && !commitNote(noteEdit.draft)) return
+    const was = active
+    setActiveId(null)
+    setTool('select')
+    setSelection(was ? { kind: 'viewport', id: was.viewport.id } : null)
+  }, [active, setTool, noteEdit, commitNote])
 
   const discardNote = useCallback(() => {
     if (noteEdit?.itemId === null || !noteEdit) {
@@ -1970,12 +1976,8 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
           else if (Math.abs(dx) < 1.5 && Math.abs(dy) > 3) snappedTo = { x: drag.from.x, y: snappedTo.y }
         }
         if (grid && !e.altKey) {
-          const firstId = drag.ids[0]
-          const item = firstId === undefined ? undefined : model.elements[firstId]
-          // A thin line's enlarged pointer target must never become a snap edge.
-          const box = item?.kind === 'drawing_item' && item.shape !== 'markup' ? itemHitBox(item, 0) : null
-          if (box) {
-            const snapped = snapTravel({ min: box, max: { x: box.x + box.w, y: box.y + box.h } }, drag.from, snappedTo)
+          if (drag.snapBox) {
+            const snapped = snapTravel(drag.snapBox, drag.from, snappedTo)
             if (!orthoOn || trackBaseDeg === 0) snappedTo = {
               x: orthoOn && snappedTo.x === drag.from.x ? drag.from.x : snapped.x,
               y: orthoOn && snappedTo.y === drag.from.y ? drag.from.y : snapped.y,
@@ -2002,7 +2004,10 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
             y: edge === 'bottom' ? start.height ?? start.contentHeight : 0,
           })
           const axis = (edge === 'bottom') === (start.rotation % 180 === 0) ? 'y' : 'x'
-          const snap = snapSheetAxis(grid, axis, [grip[axis]], delta[axis], snapReach)
+          // A drag along the edge can cross the drag threshold without
+          // changing size. Don't let a nearby guide introduce that change.
+          const snap = Math.abs(delta[axis]) < NOTE_EPS_MM ? null
+            : snapSheetAxis(grid, axis, [grip[axis]], delta[axis], snapReach)
           if (snap !== null) {
             delta[axis] = snap
             exact = true
@@ -2238,8 +2243,8 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
     }
     if (d.kind === 'note-size') {
       const f = d.frame
-      if (Math.abs(f.width - d.start.width) < 1e-8 && f.height === d.start.height) return
-      const moved = Math.hypot(f.origin.x - d.start.origin.x, f.origin.y - d.start.origin.y) > 1e-3
+      if (Math.abs(f.width - d.start.width) < NOTE_EPS_MM && f.height === d.start.height) return
+      const moved = Math.hypot(f.origin.x - d.start.origin.x, f.origin.y - d.start.origin.y) > NOTE_EPS_MM
       if (noteEdit && noteEdit.itemId === d.id) {
         setNoteEdit({ ...noteEdit, width: f.width, height: f.height, origin: f.origin, stored: moved ? toStored(f.origin) : noteEdit.stored })
         return
@@ -2489,7 +2494,16 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
       e.stopPropagation()
       return
     }
-    startDrag(e, { kind: 'items-move', ids: resolved.ids, from: at, to: at, started: false, collapseTo: resolved.collapseTo })
+    // Use the whole selection's paper bounds once per press. Include the
+    // same detail groups as Move and its ghost, excluding pick padding.
+    const snapBox = grid && polygonBounds(expandDetailGroups(items, resolved.ids).items.flatMap(item => {
+      if (item.shape === 'markup') return []
+      const block = item.shape === 'text' && blocks.get(item.id)
+      if (block) return [...textBlockCorners(block)]
+      const box = itemHitBox(item, 0)
+      return box ? [{ x: box.x, y: box.y }, { x: box.x + box.w, y: box.y + box.h }] : []
+    }))
+    startDrag(e, { kind: 'items-move', snapBox, ids: resolved.ids, from: at, to: at, started: false, collapseTo: resolved.collapseTo })
   }
 
   const grabNote = (item: DrawingItem, edge: NoteEdge, e: React.PointerEvent<SVGRectElement>) => {
@@ -2573,7 +2587,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
       canEdit={canEdit}
       blockedReason={blockedReason}
       onSelect={(e) => {
-        if (tool !== 'select' || e.button !== 0) return
+        if (tool !== 'select' || e.button !== 0 || noteEdit) return
         e.stopPropagation()
         // Handle double-click directly on pointerdown before startDrag calls root.setPointerCapture(), which retargets dblclick to the parent <svg>.
         if (e.detail >= 2 && !e.shiftKey) {
@@ -3011,7 +3025,12 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
                   fill="white"
                   fillOpacity={0.65}
                   data-testid="sheet-dim"
-                  onPointerDown={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => {
+                    e.stopPropagation()
+                    // The dimmer intercepts the canvas click-away handler. Save the
+                    // draft before leaving its view, keeping both open on refusal.
+                    if (noteEdit && e.button === 0) finishEditing()
+                  }}
                   onDoubleClick={finishEditing}
                 >
                   <title>Double-click outside the view to finish editing it</title>
@@ -5361,6 +5380,8 @@ function resizeFrame(start: NoteFrame, edge: NoteEdge, d: Vec2, exact = false): 
   // ARCH D clear margins can fall between the usual 0.1 mm increments.
   const size = (mm: number) => exact ? mm : Math.round(mm * 10) / 10
   const local = paperToBox({ rotation: start.rotation, origin: { x: 0, y: 0 } }, d)
+  // Returning to the same edge must not round a saved guide or make an auto height fixed.
+  if (Math.abs(edge === 'bottom' ? local.y : local.x) < NOTE_EPS_MM) return start
   const min = NOTE_LIMITS.minWidthMm
   if (edge === 'right') return { ...start, width: Math.max(min, size(start.width + local.x)) }
   if (edge === 'left') {

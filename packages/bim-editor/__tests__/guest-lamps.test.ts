@@ -4,7 +4,7 @@
  * (kernel `play/answers.ts`): the same lamps and breakers as for a member,
  * without the names, notes and light files they are read from.
  */
-import { EffectRun, effectLinksOf, elementsOfKind, elementValues, LampIndex, PartPlay, PLAY_MODEL_ID, playCopy, resolveViewProps, simulateWalkGame, updatePlayCopy, type BimElement, type Lamp, type ModelState, type PartInstance, type ViewAtmosphere, type WalkGame } from "@permitzip/bim-kernel";
+import { EffectRun, effectLinksOf, elementsOfKind, elementValues, isUnseen, LampIndex, PartPlay, PLAY_MODEL_ID, playCopy, resolveViewProps, simulateWalkGame, updatePlayCopy, type BimElement, type Lamp, type ModelState, type PartInstance, type ViewAtmosphere, type WalkGame } from "@permitzip/bim-kernel";
 import { withModelPacks } from "@permitzip/bim-kernel/packs";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
@@ -65,6 +65,7 @@ test("a guest gets the same light as a member, from what their view hides too", 
   expect(others.length).toBeGreaterThan(100);
   const said = JSON.stringify(copy.model);
   for (const { id, elementId } of everyone) if (!inRoom(elementId)) expect([id, said.includes(`"${id}"`)]).toEqual([id, false]);
+  expect(theirs.filter((lamp) => isUnseen(lamp.elementId ?? ""))).toEqual(others);
   for (const { id, elementId } of others) expect([id, elementId]).toEqual([expect.stringMatching(/^unseen-/), expect.stringMatching(/^unseen-/)]);
   expect(copy.leftOut.lamps).toBe(0);
 });

@@ -29,6 +29,7 @@ export const NO_HIDDEN_EDGE_CATEGORIES: ReadonlySet<ViewCategory> = new Set([
   'space_labels',
   'explicit_tags',
   'insulation',
+  'load_point',
 ])
 
 /** Every view category whose 3D edges can be dashed when hidden behind nearer elements. */

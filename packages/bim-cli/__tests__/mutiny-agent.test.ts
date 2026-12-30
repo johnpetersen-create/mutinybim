@@ -10,7 +10,7 @@ import path from "node:path";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import type { Receipt } from "@permitzip/bim-ai";
-import type { AgentResult } from "@permitzip/bim-agent";
+import { encodeRecordEntry, encodeRecordStart, type AgentResult } from "@permitzip/bim-agent";
 import { agentSummary, aiOptionsFor, endpointFromEnv, parseEndpointFile } from "../src/agent-command";
 import { runMutiny, type MutinyIo } from "../src/cli";
 
@@ -20,18 +20,28 @@ const ENDPOINT = {
 };
 
 function io(files: Record<string, string>, env: Record<string, string> = {}) {
+  const closed: string[] = [];
   const out: string[] = [];
   const err: string[] = [];
+  const written: Record<string, string> = { ...files };
   const value: MutinyIo = {
     repoRoot: path.resolve(__dirname, "../../.."),
-    readFile: async (f) => new TextEncoder().encode(files[f] ?? ""),
-    readFileIfExists: async (f) => (f in files ? new TextEncoder().encode(files[f]) : null),
-    writeFile: async () => { throw new Error("mutiny agent writes no file"); },
+    readFile: async (f) => new TextEncoder().encode(written[f] ?? ""),
+    readFileIfExists: async (f) => (f in written ? new TextEncoder().encode(written[f] ?? "") : null),
+    writeFile: async (f, bytes) => { written[f] = new TextDecoder().decode(bytes); },
+    openRecordFile: async (f) => {
+      if (f in written) return null;
+      written[f] = "";
+      return {
+        append: async bytes => { written[f] += new TextDecoder().decode(bytes); },
+        close: async () => { closed.push(f); },
+      };
+    },
     stdout: (t) => out.push(t),
     stderr: (t) => err.push(t),
     env,
   };
-  return { io: value, out, err };
+  return { io: value, out, err, written, closed };
 }
 
 const base = ["agent", "Add a level", "--model-server", "ws://127.0.0.1:9/sync", "--model", "m1"];
@@ -213,3 +223,95 @@ it("streams a loopback provider, stops on refusal, and cancels before executing 
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 }, 120_000);
+
+describe("mutiny agent --record, show, and replay", () => {
+  it("refuses to overwrite an existing --record file and preserves its bytes", async () => {
+    const t = io({ "ep.json": JSON.stringify(ENDPOINT), "existing.jsonl": "keep-me\n" });
+    expect(await runMutiny([...base, "--endpoint", "ep.json", "--record", "existing.jsonl"], t.io)).toBe(1);
+    expect(t.err.join("\n")).toContain("already exists");
+    expect(t.written["existing.jsonl"]).toBe("keep-me\n");
+  });
+
+  it("streams NDJSON via --record without secrets and displays complete & partial records via show", async () => {
+    const marker = "sk-secret-record-token-123456";
+    const server = createServer(async (req, res) => {
+      for await (const _chunk of req) { /* drain */ }
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write("data: " + JSON.stringify({ model: "served-m", choices: [{ index: 0, delta: { role: "assistant", content: "Plan: inspect levels." } }] }) + "\n\n");
+      res.write("data: " + JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 50, completion_tokens: 10 } }) + "\n\n");
+      res.end("data: [DONE]\n\n");
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const addr = server.address();
+      if (!addr || typeof addr === "string") throw new Error("No loopback listener");
+      const ep = JSON.stringify({ ...ENDPOINT, baseUrl: "http://127.0.0.1:" + addr.port + "/v1", limits: { retryWaitsMs: [], timeoutMs: 5000 } });
+      const t = io({ "ep.json": ep }, { MUTINYBIM_AI_KEY: marker });
+      const exit = await runMutiny([
+        "agent", `Inspect with ${marker} in /Users/alice/work.ifc`,
+        "--model-server", "ws://127.0.0.1:9/sync", "--model", "m1",
+        "--endpoint", "ep.json", "--max-steps", "1", "--record", "run.jsonl",
+      ], t.io);
+      expect(exit).toBe(0);
+      expect(t.closed).toEqual(["run.jsonl"]);
+      const saved = t.written["run.jsonl"];
+      expect(saved).toBeDefined();
+      expect(saved).not.toContain(marker);
+      expect(saved).not.toContain("alice");
+      expect(saved).toContain("[redacted]");
+      expect(saved).toContain("[path]");
+      const lines = saved!.trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+      expect(lines[0]).toMatchObject({ format: "mutinybim.agent-record/1", type: "start", modelId: "m1" });
+      expect(lines.some((l) => l.type === "reply")).toBe(true);
+      expect(lines.at(-1)).toMatchObject({ format: "mutinybim.agent-record/1", type: "finish" });
+
+      // `mutiny agent show` renders human-readable text and --json cleanly.
+      const showText = io({ "run.jsonl": saved! });
+      expect(await runMutiny(["agent", "show", "run.jsonl"], showText.io)).toBe(0);
+      expect(showText.out.join("\n")).toContain("Model: m1");
+      expect(showText.out.join("\n")).toContain("recorded reply for replay");
+
+      const showJson = io({ "run.jsonl": saved! });
+      expect(await runMutiny(["agent", "show", "run.jsonl", "--json"], showJson.io)).toBe(0);
+      expect(JSON.parse(showJson.out[0]!)).toMatchObject({ partial: false, openApplies: [] });
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 120_000);
+
+  it("shows partial/interrupted records with an open apply warning and refuses missing or malformed files", async () => {
+    const partialStream = [
+      encodeRecordStart({ runId: "killed-1", agentName: "mutiny agent", task: "Add wall", modelId: "m1" }),
+      encodeRecordEntry({ type: "plan", step: 1, text: "Add one wall." }),
+      encodeRecordEntry({ type: "apply-sent", step: 4, scriptDigest: "sha384:" + "a".repeat(96), outputHash: "sha256:" + "b".repeat(64), baseRevision: 2 }),
+    ].join("");
+    const t = io({ "partial.jsonl": partialStream });
+    expect(await runMutiny(["agent", "show", "partial.jsonl"], t.io)).toBe(0);
+    const out = t.out.join("\n");
+    expect(out).toContain("PARTIAL / INTERRUPTED RECORD");
+    expect(out).toContain("OPEN APPLY (step 4)");
+    expect(out).toContain("[OPEN — NO ANSWER RECORDED]");
+
+    const missing = io({});
+    expect(await runMutiny(["agent", "show", "missing.jsonl"], missing.io)).toBe(1);
+    expect(missing.err.join("\n")).toContain("There is no record file missing.jsonl.");
+
+    const broken = io({ "bad.jsonl": "{not json" });
+    expect(await runMutiny(["agent", "show", "bad.jsonl"], broken.io)).toBe(1);
+    expect(broken.err.join("\n")).toContain("not a valid agent run record");
+    expect(broken.written["bad.jsonl"]).toBe("{not json");
+  });
+
+  it("refuses invalid replay options and records without recorded AI replies", async () => {
+    const noReplies = encodeRecordStart({ runId: "r-0", agentName: "mutiny agent", task: "Do thing", modelId: "m1" });
+    const t = io({ "no-replies.jsonl": noReplies });
+    expect(await runMutiny(["agent", "replay", "no-replies.jsonl", "--model-server", "ws://127.0.0.1:9/sync", "--model", "m1", "--approve", "auto"], t.io)).toBe(2);
+    expect(t.err.join("\n")).toContain("An agent never approves its own edits.");
+
+    const u = io({ "no-replies.jsonl": noReplies });
+    expect(await runMutiny(["agent", "replay", "no-replies.jsonl", "--model-server", "ws://127.0.0.1:9/sync", "--model", "m1", "--approve", "never"], u.io)).toBe(1);
+    expect(u.err.join("\n")).toContain("no recorded AI replies to replay");
+  });
+});

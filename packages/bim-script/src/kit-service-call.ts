@@ -93,13 +93,14 @@ export interface ServiceCallSpec {
 
 /** Something the design keeps people from doing. */
 export interface ServiceStop {
-  /** One sentence, with both measurements in it. */
+  /** One sentence, with both measurements in it. Compare exact `needsMm` / `hasMm` rather than rounding this text into a decision. */
   readonly says: string;
   readonly part: string;
   /** Absent: it can't be carried, or doesn't reach. */
   readonly use?: string;
   /** What is in the way. */
   readonly elementIds: readonly string[];
+  /** Exact required and available distances in millimetres. */
   readonly needsMm?: number;
   readonly hasMm?: number;
   /** The steps nobody can do because of it, by label. */
@@ -111,11 +112,11 @@ export interface ServiceCall {
   readonly view: string;
   /** What will stop them, measured on the complete current model before this game is authored or updated. Empty: nothing measured does. The way there is not measured. */
   readonly stops: readonly ServiceStop[];
-  /** What nobody could measure, and why. It is neither passed nor failed. */
+  /** What nobody could measure, and why. Neither passed nor failed; consumers reporting a proven use should preserve each unknown reason. */
   readonly notChecked: readonly ServiceStop[];
   readonly ways: readonly {
     readonly label: string;
-    /** false: something on it was measured, and can't be done. null: nothing measured is in the way, but something on it couldn't be checked. */
+    /** false: something on it was measured, and can't be done. null: not proven (not permission to perform an action); its `game.stops` entry has `checked: false` and exploratory game play intentionally does not block it. Consumers reporting a proven use should require `possible === true`, preserve unknown reasons, and separately check travel/access as needed; this is not a design sign-off. */
     readonly possible: boolean | null;
     /** The names of what goes on each trip from the vehicle. */
     readonly trips: readonly (readonly string[])[];

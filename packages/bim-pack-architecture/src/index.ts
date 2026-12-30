@@ -28,6 +28,7 @@ export {
   type RafterInsulationBaysPreview,
 } from "./rafter-insulation-bays";
 export { DOOR_CLEARANCE_RULE, DOOR_CLEARANCE_RULES, DOOR_LANDING_SIDE_RULE, EXTERIOR_DOOR_LANDING_RULE, DOOR_LANDING_BASES, doorLandingOf, recordedLandingBasis, type DoorLandingBasis } from "./door-clearance-rule";
+export { DOOR_OPEN_OBSTACLE } from "./door-open-obstacles";
 export { CONSTRUCTABILITY_SHEET, CONSTRUCTABILITY_SHEET_ID, constructabilitySheetSpec } from "./constructability-sheet";
 export { TRIM_STOCK_SHEET, TRIM_STOCK_SHEET_ID, trimStockSheetSpec } from "./trim-stock-sheet";
 export { CURTAIN_WALL_PANELS_SHEET, CURTAIN_WALL_PANELS_SHEET_ID, curtainWallPanelSheetSpec } from "./curtain-wall-panel-sheet";
@@ -53,6 +54,7 @@ export { fallHazards, FALL_HAZARD_NOTE, SLAB_PART_NOT_WALKED, type FallHazardEdg
 export { SIMILAR_SPACES_FORM, SIMILAR_SPACES_FORM_WEIGHTS } from "./similar-spaces-form";
 export { roomConstraints, roomConstraintName, type RoomConstraints, type RoomConstraintsQuery, type RoomDoor, type RoomDoorLeaf, type RoomKeepOut, type RoomObstruction, type RoomWindow } from "./room-constraints";
 export { checkRoomLayout, type LayoutClash, type LayoutClashKind, type LayoutPiece, type LayoutPieceCheck, type LayoutStatus, type RoomLayoutCheck, type RoomLayoutQuery } from "./room-layout";
+export { proposeRoomLayout, type LayoutItem, type LayoutItemSearch, type LayoutProposal, type LayoutProposalQuery, type ProposedPiece } from "./room-layout-propose";
 export { ROOM_LAYOUT_SHEET, ROOM_LAYOUT_SHEET_ID } from "./room-layout-sheet";
 export { furnitureList, type FurnitureList, type FurnitureListLine, type FurnitureListOptions, type FurnitureProblem, type FurnitureProblemKind, type FurnitureRow } from "./furniture-list";
 export * from "./ffe-schedule";

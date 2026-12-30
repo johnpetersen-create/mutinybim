@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { installFirstPartyAddOns } from '@permitzip/bim-first-party'
-import { asElementId, asRevision, DEFAULT_SETTINGS, type BimElement, type Level, type ModelState, type Opening, type RunFitting, type RunSegment, type Wall } from '@permitzip/bim-kernel'
+import { asElementId, asRevision, DEFAULT_SETTINGS, type BimElement, type Component, type Level, type ModelState, type Opening, type RunFitting, type RunSegment, type Wall } from '@permitzip/bim-kernel'
 import CameraTools from '../src/editor/orientation/CameraTools'
 import { advanceWalker, walkFloor, walkingPose } from '../src/editor/orientation/floor-walk'
 import { defaultFlight, flightPose, pointAlong, traceCameraRoute, validFlight } from '../src/editor/orientation/camera-paths'
@@ -166,4 +166,47 @@ it('does not leak W or Escape from buttons inside the idle Camera tools card to 
 it('says a flyover or a route has nothing to follow instead of handing the camera an empty pose', () => {
   expect(() => flightPose([], 0)).toThrow('This flyover has no waypoints.')
   expect(() => pointAlong({ points: [], stations: [0], length: 0 }, 0)).toThrow('This camera path has no points to follow.')
+})
+
+it('stops the floor walk at cabinets, furniture and equipment in the walker band, steps over low floor items, and still walks through doorways', () => {
+  const onFloor = { level: floor.name, zone: 'Z1', discipline: 'architecture' } as const
+  const southWall: Wall = { ...record('w-s'), kind: 'wall', start: { x: 0, y: 0 }, end: { x: 8000, y: 0 }, height: 2700, thickness: 120, wallType: 'Wall', partition: onFloor }
+  const door: Opening = { ...record('d-1'), kind: 'opening', openingType: 'door', mark: 'D1', hostId: southWall.id, offset: 1500, width: 1000, height: 2100, position: { x: 1500, y: 0 } }
+  // Cabinet standing in the corridor at x in [3400, 4600], y in [700, 1300], height 900 mm (inside 50..1750 mm band).
+  const cabinet: Component = {
+    ...record('cab-1'), kind: 'component', category: 'casework', typeName: 'CAB-3', partition: onFloor,
+    position: { x: 4000, y: 1000 }, rotationDeg: 0, size: { x: 1200, y: 600 }, height: 900,
+  }
+  // Low mat / rug 20 mm tall (below 50 mm foot clearance) at x = 6000, y = 1000.
+  const rug: Component = {
+    ...record('rug-1'), kind: 'component', category: 'furniture', typeName: 'Rug', partition: onFloor,
+    position: { x: 6000, y: 1000 }, rotationDeg: 0, size: { x: 1000, y: 800 }, height: 20,
+  }
+  // High wall-mounted cabinet starting at 1850 mm above floor (above 1750 mm head band) at x = 2500, y = 1000.
+  const upperCab: Component = {
+    ...record('cab-hi'), kind: 'component', category: 'casework', typeName: 'Upper cabinet', partition: onFloor,
+    position: { x: 2500, y: 1000 }, rotationDeg: 0, size: { x: 800, y: 400 }, height: 600,
+    placement: { kind: 'point', levelId: floor.id, position: { x: 2500, y: 1000 }, offsetMm: 1850, rotationDeg: 0 },
+  }
+  const walk = walkFloor(modelWith(southWall, door, cabinet, rug, upperCab), floor)
+
+  // Cabinet blocks walking straight through (4000, 1000) and stops the walker before its face (x <= 3400 - 200).
+  expect(walk.clear({ x: 4000, y: 1000 })).toBe(false)
+  const hitCabinet = advanceWalker({ x: 2800, y: 1000, yaw: 0, pitch: 0 }, 2400, 0, walk.clear)
+  expect(hitCabinet.x).toBeLessThanOrEqual(3200 + 1)
+
+  // Walking diagonally slides along the cabinet's face rather than teleporting through it.
+  const slide = advanceWalker({ x: 3100, y: 1000, yaw: 0, pitch: 0 }, 1200, 600, walk.clear)
+  expect(slide.y).toBeGreaterThan(1000)
+  expect(walk.clear(slide)).toBe(true)
+
+  // Low floor item (< 50 mm) does not snag the walker.
+  expect(walk.clear({ x: 6000, y: 1000 })).toBe(true)
+  expect(advanceWalker({ x: 5200, y: 1000, yaw: 0, pitch: 0 }, 1600, 0, walk.clear).x).toBe(6800)
+
+  // High item (> 1750 mm) does not block the walker.
+  expect(walk.clear({ x: 2500, y: 1000 })).toBe(true)
+
+  // Doorway remains cleanly passable.
+  expect(advanceWalker({ x: 1500, y: -1200, yaw: 0, pitch: 0 }, 0, 2400, walk.clear).y).toBe(1200)
 })

@@ -1,6 +1,14 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
-import { canReadCostSource, costSourceFromTable, CostRateTableError, measureDefs, type CostRateTableSpec } from "../src";
+import {
+  canReadCostSource,
+  costSourceFromTable,
+  CostRateTableError,
+  measureDefs,
+  priceTakeoff,
+  type CostRateTableSpec,
+} from "../src";
+import { commit, levelRecord, modelOf, wallRecord } from "./q7-fixtures";
 
 const measures = new Map([
   ["qto.length", { kind: "length" }],
@@ -211,5 +219,233 @@ describe("costSourceFromTable", () => {
     const { report } = costSourceFromTable("Code,Item,Measure,Unit,Rate\nA,a,qto.length,ft,1\nB,b,qto.volume,yd3,1\nC,c,qto.volume,ft,1", spec, measureDefs());
     expect(report.accepted).toBe(2);
     expect(report.rejected).toEqual([{ row: 4, code: "C", why: 'unit "ft" isn\'t a volume, which qto.volume is' }]);
+  });
+});
+
+describe("costSourceFromTable: breakdown columns and breakdownGaps", () => {
+  const bCols = {
+    code: "Code", description: "Item", measure: "Measure", per: "Unit", rate: "Rate",
+    breakdown: {
+      material: "Mat", laborHours: "LabHrs", laborRate: "LabRate", crew: "Crew",
+      equipment: "Equip", subcontract: "Sub", indirectPct: "IndPct", markupPct: "MarkupPct",
+    },
+  };
+  const bSpec: CostRateTableSpec = { ...spec, columns: bCols };
+  const header = "Code,Item,Measure,Unit,Rate,Mat,LabHrs,LabRate,Crew,Equip,Sub,IndPct,MarkupPct";
+
+  it("parses exact minor-unit breakdown components, tracks breakdown rounding, and leaves flat rows without breakdown", () => {
+    const table = [
+      header,
+      "03 30 00,Wall,qto.length,ft,242.00,100.00,0.5,120.00,C-1,20.00,20.00,10,10",
+      "05 12 00,Beam,qto.length,ft,145.00,82.125,0.5,100.00,,12.875,,,",
+      "09 29 00,Flat,qto.area,ft2,4.50,,,,,,,,",
+    ].join("\n");
+    const { source, report } = costSourceFromTable(table, bSpec, measures);
+    expect(report.accepted).toBe(3);
+    expect(report.rejected).toEqual([]);
+    // 05 12 00 has fractional cents on material (82.125 -> 8213) and equipment (12.875 -> 1288).
+    expect(report.rounded).toBe(1);
+    expect(report.breakdownGaps).toBeUndefined();
+    const rates = source.rates();
+    expect(rates[0]?.breakdown).toEqual({
+      material: { minor: 10_000, currency: "USD" },
+      labor: { hoursPerUnit: 0.5, ratePerHour: { minor: 12_000, currency: "USD" }, crew: "C-1" },
+      equipment: { minor: 2_000, currency: "USD" },
+      subcontract: { minor: 2_000, currency: "USD" },
+      indirectPct: 10,
+      markupPct: 10,
+    });
+    expect(rates[1]?.breakdown).toEqual({
+      material: { minor: 8_213, currency: "USD" },
+      labor: { hoursPerUnit: 0.5, ratePerHour: { minor: 10_000, currency: "USD" } },
+      equipment: { minor: 1_288, currency: "USD" },
+    });
+    expect(rates[2]?.breakdown).toBeUndefined();
+  });
+
+  it("reports breakdownGaps on the import report and during priceTakeoff", () => {
+    const model = modelOf([
+      levelRecord(),
+      wallRecord("w1", { x: 0, y: 0 }, { x: 3048, y: 0 }, { classification: [{ system: "firm:csi_2018", code: "03 30 00" }] }),
+    ]);
+    const table = [
+      "Code,Item,Measure,Unit,Rate,Mat,LabHrs,LabRate,Equip",
+      "03 30 00,Wall,qto.length,ft,150.00,80.00,0.5,100.00,10.00",
+    ].join("\n");
+    const imported = costSourceFromTable(table, {
+      ...spec,
+      columns: {
+        code: "Code", description: "Item", measure: "Measure", per: "Unit", rate: "Rate",
+        breakdown: { material: "Mat", laborHours: "LabHrs", laborRate: "LabRate", equipment: "Equip" },
+      },
+    }, measureDefs());
+    // Parts sum to $80 + 0.5*$100 + $10 = $140 vs $150 unitRate -> $10 (1000 minor) gap.
+    expect(imported.report.breakdownGaps).toHaveLength(1);
+    expect(imported.report.breakdownGaps?.[0]).toMatchObject({
+      code: "03 30 00",
+      measure: "qto.length",
+      unitRate: { minor: 15_000, currency: "USD" },
+      builtUp: { minor: 14_000, currency: "USD" },
+      gapMinor: 1_000,
+    });
+    const priced = priceTakeoff(model, imported.source.id, "gc-1", { sources: [imported.source] });
+    expect(priced.breakdownGaps).toHaveLength(1);
+    expect(priced.breakdownGaps?.[0]).toMatchObject({ code: "03 30 00", gapMinor: 1_000 });
+    expect(priced.breakdownTotals).toBeDefined();
+    expect(priced.breakdownTotals?.laborHours).toBeCloseTo(5, 2);
+    expect(priced.total).toEqual({ minor: 150_000, currency: "USD" });
+  });
+
+  it("rejects malformed breakdown cells with clear per-row reasons", () => {
+    const table = [
+      header,
+      "A,a,qto.length,ft,100,abc,,,,,,,",
+      "B,b,qto.length,ft,100,,1.5,,,,,,",
+      "C,c,qto.length,ft,100,,,90,,,,,",
+      "D,d,qto.length,ft,100,,,,C-1,,,,",
+      "E,e,qto.length,ft,100,,-1,90,,,,,",
+      "F,f,qto.length,ft,100,50,,,,,,105,",
+      "G,g,qto.length,ft,100,50,,,,,,,10%",
+      "H,h,qto.length,ft,100,,,,,,,10,",
+    ].join("\n");
+    const { source, report } = costSourceFromTable(table, bSpec, measures);
+    expect(source.rates()).toEqual([]);
+    expect(report.rejected).toEqual([
+      { row: 2, code: "A", why: expect.stringContaining('breakdown material "abc"') },
+      { row: 3, code: "B", why: "breakdown laborHours and laborRate must both be given or both left blank" },
+      { row: 4, code: "C", why: "breakdown laborHours and laborRate must both be given or both left blank" },
+      { row: 5, code: "D", why: "breakdown crew needs laborHours and laborRate" },
+      { row: 6, code: "E", why: 'breakdown laborHours "-1" isn\'t a non-negative number' },
+      { row: 7, code: "F", why: expect.stringContaining('breakdown indirectPct "105"') },
+      { row: 8, code: "G", why: expect.stringContaining('breakdown markupPct "10%"') },
+      { row: 9, code: "H", why: "breakdown indirectPct or markupPct needs at least one direct cost column (material, labor, equipment or subcontract)" },
+    ]);
+  });
+
+  it("treats duplicate rows with identical rate but different breakdown as conflicting, and identical breakdowns as repeated", () => {
+    const table = [
+      "Code,Item,Measure,Unit,Rate,Mat,Equip",
+      "A,a,qto.length,ft,100,60,40",
+      "A,a,qto.length,ft,100,70,30",
+      "B,b,qto.length,ft,100,60,40",
+      "B,b,qto.length,ft,100,60.00,40.00",
+    ].join("\n");
+    const { source, report } = costSourceFromTable(table, {
+      ...spec,
+      columns: { code: "Code", description: "Item", measure: "Measure", per: "Unit", rate: "Rate", breakdown: { material: "Mat", equipment: "Equip" } },
+    }, measures);
+    expect(source.rates().map((r) => r.classification?.code)).toEqual(["B"]);
+    expect(report.repeated).toEqual([{ row: 5, sameAs: 4 }]);
+    expect(report.rejected).toEqual([
+      { row: 2, code: "A", why: "qto.length for this code has different rates on rows 2, 3" },
+      { row: 3, code: "A", why: "qto.length for this code has different rates on rows 2, 3" },
+    ]);
+  });
+
+  it("refuses invalid breakdown column specs upfront", () => {
+    expect(() => costSourceFromTable("Code,Measure,Unit,Rate,LabHrs\nA,qto.length,ft,10,1", {
+      ...spec,
+      columns: { code: "Code", measure: "Measure", per: "Unit", rate: "Rate", breakdown: { laborHours: "LabHrs" } },
+    }, measures)).toThrow(/laborHours and laborRate/);
+    expect(() => costSourceFromTable("Code,Measure,Unit,Rate,Crew\nA,qto.length,ft,10,C-1", {
+      ...spec,
+      columns: { code: "Code", measure: "Measure", per: "Unit", rate: "Rate", breakdown: { crew: "Crew" } },
+    }, measures)).toThrow(/crew needs laborHours and laborRate/);
+    expect(() => costSourceFromTable("Code,Measure,Unit,Rate\nA,qto.length,ft,10", {
+      ...spec,
+      columns: { code: "Code", measure: "Measure", per: "Unit", rate: "Rate", breakdown: { material: "Rate" } },
+    }, measures)).toThrow(/distinct column/);
+  });
+});
+
+describe("costSourceFromTable: model coverage summary", () => {
+  const sampleModel = () => modelOf([
+    levelRecord(),
+    wallRecord("w-coded-1", { x: 0, y: 0 }, { x: 5000, y: 0 }, { classification: [{ system: "firm:csi_2018", code: "03 30 00" }] }),
+    wallRecord("w-coded-2", { x: 0, y: 4000 }, { x: 5000, y: 4000 }, { classification: [{ system: "firm:csi_2018", code: "05 12 00" }] }),
+    wallRecord("w-coded-wrong-measure", { x: 0, y: 8000 }, { x: 5000, y: 8000 }, { classification: [{ system: "firm:csi_2018", code: "09 29 00" }] }),
+    wallRecord("w-uncoded", { x: 0, y: 12000 }, { x: 5000, y: 12000 }),
+  ]);
+
+  it("reports unmatchedModelKeys, unusedTableRows and untargetedElementCount for classification tables", () => {
+    const model = sampleModel();
+    const table = [
+      "Code,Item,Measure,Unit,Rate",
+      "03 30 00,Wall A,qto.length,ft,100",
+      "09 29 00,Board by mass,qto.mass,kg,5",
+      "99 99 99,Unused item,qto.count,ea,250",
+    ].join("\n");
+    const { report } = costSourceFromTable(table, { ...spec, coverage: true }, measureDefs(), model);
+    expect(report.coverage).toEqual({
+      modelKeys: 3,
+      matchedModelKeys: 1,
+      unmatchedModelKeys: [
+        { key: "05 12 00", groupLabel: "05 12 00", measures: expect.arrayContaining(["qto.length"]), elementCount: 1 },
+        { key: "09 29 00", groupLabel: "09 29 00", measures: expect.arrayContaining(["qto.length"]), elementCount: 1, tableMeasures: ["qto.mass"] },
+      ],
+      unusedTableRows: [
+        { row: 3, code: "09 29 00", measure: "qto.mass", per: "kg", description: "Board by mass" },
+        { row: 4, code: "99 99 99", measure: "qto.count", per: "ea", description: "Unused item" },
+      ],
+      untargetedElementCount: 1,
+    });
+    // Coverage never carries money amounts.
+    expect(JSON.stringify(report.coverage)).not.toContain("minor");
+  });
+
+  it("still lists all model keys when every table row is rejected", () => {
+    const model = sampleModel();
+    const { report } = costSourceFromTable("Code,Item,Measure,Unit,Rate\n03 30 00,Wall,qto.length,ft,", { ...spec, coverage: true }, measureDefs(), model);
+    expect(report.accepted).toBe(0);
+    expect(report.coverage?.modelKeys).toBe(3);
+    expect(report.coverage?.matchedModelKeys).toBe(0);
+    expect(report.coverage?.unmatchedModelKeys.map((k) => k.key)).toEqual(["03 30 00", "05 12 00", "09 29 00"]);
+    expect(report.coverage?.unusedTableRows).toEqual([]);
+  });
+
+  it("supports native selector coverage (classId) and refuses coverage without a model", () => {
+    const model = sampleModel();
+    const table = [
+      "Class,Measure,Unit,Rate",
+      "arch.wall,qto.length,ft,120",
+      "arch.slab,qto.area,ft2,45",
+    ].join("\n");
+    const { report } = costSourceFromTable(table, {
+      ...spec,
+      columns: { code: "Class", measure: "Measure", per: "Unit", rate: "Rate" },
+      target: { selector: "classId" },
+      coverage: true,
+    }, measureDefs(), model);
+    expect(report.coverage).toEqual({
+      modelKeys: 1,
+      matchedModelKeys: 1,
+      unmatchedModelKeys: [],
+      unusedTableRows: [{ row: 3, code: "arch.slab", measure: "qto.area", per: "ft2" }],
+      untargetedElementCount: 0,
+    });
+    expect(() => costSourceFromTable(table, { ...spec, columns: { code: "Class", measure: "Measure", per: "Unit", rate: "Rate" }, target: { selector: "classId" }, coverage: true }, measureDefs())).toThrow(/coverage needs a model/);
+  });
+
+  it("scopes coverage by phaseId and ignores Existing elements that stay", () => {
+    let model = modelOf([
+      levelRecord(),
+      wallRecord("w-exist", { x: 0, y: 0 }, { x: 5000, y: 0 }, { classification: [{ system: "firm:csi_2018", code: "01 00 00" }] }),
+      wallRecord("w-new", { x: 0, y: 4000 }, { x: 5000, y: 4000 }, { classification: [{ system: "firm:csi_2018", code: "03 30 00" }] }),
+    ]);
+    model = commit(model, { type: "set_element_phases", ids: ["w-exist"], phaseCreated: "phase-existing" });
+    const { report } = costSourceFromTable(
+      "Code,Item,Measure,Unit,Rate\n03 30 00,New wall,qto.length,ft,100",
+      { ...spec, coverage: { phaseId: "phase-new" } },
+      measureDefs(),
+      model,
+    );
+    expect(report.coverage).toEqual({
+      phaseId: "phase-new",
+      modelKeys: 1,
+      matchedModelKeys: 1,
+      unmatchedModelKeys: [],
+      unusedTableRows: [],
+      untargetedElementCount: 0,
+    });
   });
 });

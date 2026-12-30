@@ -32,6 +32,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.runInsulation`](#costruninsulation): How much insulation the duct and pipe runs carry, read from each run's own wrap or liner.
 - [`cost.tileLayout`](#costtilelayout): Lay a tile pattern over one slab, room or floor finish and count it: whole tiles, cut tiles by size, the smallest cut, and the tiles and boxes to order.
 - [`cost.versionDelta`](#costversiondelta): The quantity change between two saved versions of this model (what changed between issue 1 and issue 2 of a set).
+- [`cost.carbonDelta`](#costcarbondelta): Embodied carbon A1-A3 deltas over quantity delta lines (from cost.versionDelta or cost.quantityChange), evaluated in memory against a caller-supplied CarbonFactorSourceDef ({ id, source, version, effectiveDate?, factors() }).
 - [`cost.quantityChange`](#costquantitychange): The quantity change some elements make to the model as it stands: the model without them against the model with them (what an issue that added a storm network adds).
 - [`cost.quantityChangeBlock`](#costquantitychangeblock): A live quantity change table for a sheet (Showcase G-935), with the elements counted per kind beside it.
 - [`cost.gates`](#costgates): The model's gates (#2261): each frozen stage, oldest revision first, with its id, stage, label, purpose, the recorded lineage label (lineageId), revision, who froze it (frozenBy) and when (frozenAt), its digest, intact (whether the record still matches that digest) and how many quantity lines it holds.
@@ -51,7 +52,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.fundingMapDigest`](#costfundingmapdigest): Pin a retained funding classification map.
 - [`cost.reviewFunding`](#costreviewfunding): Report declared classifications, exact estimate lines, bounded saved quantity contributors and spatial split candidates.
 - [`cost.reconcile`](#costreconcile): Compare exact approved budget and detailed estimate snapshots with the same scope and currency.
-- [`cost.sourceFromTable`](#costsourcefromtable): A private price list from a pasted table of unit rates: CSV or tab-separated text with a header row, pasted into the script (scripts read no files, and a text parameter holds at most 400 characters), and columns naming the table's code, measure (qto.length, qto.area, qto.count, ...), per (unit), rate and optional description and currency columns. target says what the code column holds: { system } for classification codes, or { selector } for classId, groupKey, typeId, sizeGroup or systemKind.
+- [`cost.sourceFromTable`](#costsourcefromtable): A private price list from a pasted table of unit rates: CSV or tab-separated text with a header row, pasted into the script (scripts read no files, and a text parameter holds at most 400 characters), and columns naming the table's code, measure (qto.length, qto.area, qto.count, ...), per (unit), rate and optional description, currency and breakdown ({ material, laborHours, laborRate, crew, equipment, subcontract, indirectPct, markupPct }). target says what the code column holds: { system } for classification codes, or { selector } for classId, groupKey, typeId, sizeGroup or systemKind.
 - [`cost.checkReport`](#costcheckreport): Check a supplied budget or estimate's own arithmetic before it is pinned.
 - [`cost.reportDigest`](#costreportdigest): Pin a retained structured cost report's canonical JSON on the source side.
 
@@ -1458,7 +1459,7 @@ export default defineScript({
 
 ## cost.versionDelta
 
-The quantity change between two saved versions of this model (what changed between issue 1 and issue 2 of a set). Declare reads: { versionDelta: { from, to } } with each version's id or exact name from the Versions panel, earlier first; the host reads the model's history before the script runs, never a full diff. Returns the versions resolved, changedCount, elements (how many were added, modified and removed, in all and per kind in byKind, from the model diff), one line per measure and group (+98 ft of 15" reinforced concrete pipe) with the elements behind it, and the lines' digest. Quantities only: pass lines to cost.priceDelta with your own book. Measured with the model's add-ons in force. Refuses another model's version, a backwards pair, more than 20,000 changed elements or 5,000 lines, and a run loaded with a level or zone, in words.
+The quantity change between two saved versions of this model (what changed between issue 1 and issue 2 of a set). Declare reads: { versionDelta: { from, to } } with each version's id or exact name from the Versions panel, earlier first; the host reads the model's history before the script runs, never a full diff. Returns the versions resolved, changedCount, elements (how many were added, modified and removed, in all and per kind in byKind, from the model diff), one line per measure and group (+98 ft of 15" reinforced concrete pipe) with the elements behind it, and the lines' digest. Quantities only: pass lines to cost.priceDelta with your own book or cost.carbonDelta with your own A1-A3 factor source, and build a printable sheet with documents.changeSummarySheet. Measured with the model's add-ons in force. Refuses another model's version, a backwards pair, more than 20,000 changed elements or 5,000 lines, and a run loaded with a level or zone, in words.
 
 ```ts
 versionDelta(ctx: ScriptContext, spec?: VersionDeltaSpec): VersionDelta
@@ -1509,6 +1510,200 @@ export default defineScript({
       byKind: change.elements.byKind.map((row) => `${row.kind}: ${row.added} added, ${row.modified} modified, ${row.removed} removed`),
       lines: change.lines.map((line) => ({ change: line.label, elements: (line.contributors ?? []).map((c) => c.elementId) })),
       digest: change.digest,
+    });
+  },
+});
+```
+
+</details>
+
+## cost.carbonDelta
+
+Embodied carbon A1-A3 deltas over quantity delta lines (from cost.versionDelta or cost.quantityChange), evaluated in memory against a caller-supplied CarbonFactorSourceDef ({ id, source, version, effectiveDate?, factors() }). Ships no default factors and stores none in the model. Matches quantity lines with the same classification and native selector specificity rules as cost.priceDelta, converts units with bim-units, reports per-line kgCO2e delta and factor attribution, and explicitly lists unfactored lines and unit mismatches in unfactored (never silently zeroed). totalKgCO2e is null whenever no lines were factored. Scope is cradle-to-gate EN 15978 A1-A3; Module D and biogenic carbon are never netted into A1-A3. Pass the result to documents.changeSummarySheet.
+
+```ts
+carbonDelta(deltas: readonly (QuantityDelta | QuantityDeltaEvidence)[], source: CarbonFactorSourceDef): CarbonDelta
+```
+
+Topics: cost, carbon, embodied carbon, carbon delta, kgCO2e, CO2e, A1-A3, EN 15978, EPD, GWP, version delta, quantity delta, unfactored, factor source, sustainability
+
+Search phrases: embodied carbon delta between versions, compute kgCO2e delta from quantity changes, A1-A3 carbon delta for version change, carbon impact of design revision
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A printable Change Summary sheet with opt-in pricing, embodied carbon A1-A3
+ * deltas, Print Proof, and drawing-set attachment (#2274).
+ *
+ * Reads the quantity change for the Showcase C-101 storm network with
+ * `cost.quantityChange` (use `cost.versionDelta` identically for two saved
+ * versions on a model server). Evaluates an illustrative private price book
+ * with `cost.priceDelta` and an illustrative A1-A3 factor source with
+ * `cost.carbonDelta` — both stay in memory and are never stored in the model.
+ *
+ * By default (`showAmounts: false`), monetary amounts are withheld from the
+ * printed sheet. Set `showAmounts: true` to opt in to printing the priced
+ * columns and subtotal; unpriced and unfactored lines are called out explicitly
+ * and never silently zeroed. Attaches the new sheet to a saved drawing set and
+ * runs `documents.proofSheet` to verify zero collisions and zero overhangs.
+ *
+ * Run it: npm run example -- change-summary-sheet --showcase
+ */
+import {
+  cost,
+  defineScript,
+  documents,
+  type CarbonFactorSourceDef,
+  type CostSourceDef,
+} from "@permitzip/bim-script";
+
+const PARTY = { kind: "gc" as const, id: "illustrative-gc", label: "Illustrative Estimator (Made Up)" };
+
+// PLACEHOLDER rates for illustration only. Replace with your own private price book.
+const ILLUSTRATIVE_BOOK: CostSourceDef = {
+  id: "illustrative-storm-book",
+  party: PARTY,
+  visibility: { kind: "party_only" },
+  basis: "estimate",
+  currency: "USD",
+  effectiveDate: "2026-12-01",
+  rates: () => [
+    {
+      groupKey: "class:civil.storm_inlet",
+      measure: "qto.count",
+      per: "ea",
+      unitRate: { minor: 420_000, currency: "USD" },
+      provenance: { ownedBy: { party: PARTY.id }, source: "Illustrative (made up)", date: "2026-12-01" },
+    },
+    {
+      groupKey: "class:civil.manhole",
+      measure: "qto.count",
+      per: "ea",
+      unitRate: { minor: 680_000, currency: "USD" },
+      provenance: { ownedBy: { party: PARTY.id }, source: "Illustrative (made up)", date: "2026-12-01" },
+    },
+    {
+      classId: "mep.pipe",
+      measure: "qto.length",
+      per: "ft",
+      unitRate: { minor: 12_500, currency: "USD" },
+      provenance: { ownedBy: { party: PARTY.id }, source: "Illustrative (made up)", date: "2026-12-01" },
+    },
+    // Outfall is intentionally left unpriced so the sheet calls it out instead of printing $0.
+  ],
+};
+
+// PLACEHOLDER A1-A3 carbon factors for illustration only. Replace with project EPDs or ICE/EC3 data.
+const ILLUSTRATIVE_CARBON: CarbonFactorSourceDef = {
+  id: "illustrative-a1-a3-2026",
+  source: "Illustrative A1-A3 factors (made up)",
+  version: "2026.1",
+  effectiveDate: "2026-12-01",
+  factors: () => [
+    {
+      id: "fac-inlet",
+      groupKey: "class:civil.storm_inlet",
+      measure: "qto.count",
+      per: "ea",
+      kgCO2ePerUnit: 480,
+      module: "A1-A3",
+      description: "Precast concrete storm inlet (illustrative)",
+    },
+    {
+      id: "fac-manhole",
+      groupKey: "class:civil.manhole",
+      measure: "qto.count",
+      per: "ea",
+      kgCO2ePerUnit: 920,
+      module: "A1-A3",
+      description: "Precast concrete manhole (illustrative)",
+    },
+    {
+      id: "fac-rcp",
+      classId: "mep.pipe",
+      measure: "qto.length",
+      per: "m",
+      kgCO2ePerUnit: 64,
+      module: "A1-A3",
+      description: "Reinforced concrete storm pipe per metre (illustrative)",
+    },
+    // Outfall is intentionally left unfactored so the sheet reports partial coverage honestly.
+  ],
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  notes: {
+    publicNote:
+      "Build a printable Change Summary sheet with optional opt-in pricing, embodied carbon A1-A3 delta, drawing-set attachment, and Print Proof.",
+  },
+  parameters: {
+    added: {
+      type: "text",
+      label: "Elements the later issue added (ids, comma-separated)",
+      default: "ci-1,ci-2,smh-1,of-1,st-101-s1,st-102-s1,st-103-s1",
+      maxLength: 400,
+    },
+    from: { type: "text", label: "Earlier issue name", default: "Issue 1 (before storm)", maxLength: 80 },
+    to: { type: "text", label: "Later issue name", default: "Issue 2 (storm network)", maxLength: 80 },
+    showAmounts: { type: "boolean", label: "Opt in to print cost amounts on the sheet", default: false },
+  },
+  run(ctx, { added, from, to, showAmounts }) {
+    const ids = added
+      .split(",")
+      .map((id) => id.trim())
+      .filter((id) => id !== "");
+    const change = cost.quantityChange(ctx, { added: ids });
+    if (change.present.length === 0) {
+      ctx.label("None of the named elements is in this model: nothing placed");
+      ctx.report("Change summary", { created: false, reason: "None of the named elements exist in this model." });
+      return;
+    }
+
+    const priced = cost.priceDelta(ctx, change.lines, ILLUSTRATIVE_BOOK.id, PARTY.id, {
+      sources: [ILLUSTRATIVE_BOOK],
+    });
+    const carbon = cost.carbonDelta(change.lines, ILLUSTRATIVE_CARBON);
+
+    // Ensure a drawing set exists to attach the Change Summary sheet to.
+    const existingSheets = documents.sheets(ctx, { order: "number" });
+    const baseSheets = existingSheets.slice(0, 2).map((s) => s.id);
+    const setId = documents.sheetSet(ctx, {
+      name: "Issue 2 Revised Set",
+      purpose: "Revised drawing set with Change Summary",
+      sheets: baseSheets,
+    });
+
+    const page = documents.changeSummarySheet(ctx, {
+      number: "G-936A",
+      name: "CHANGE SUMMARY (OPT-IN COST & CARBON)",
+      change,
+      from,
+      to,
+      priced,
+      showAmounts,
+      carbon,
+      sheetSet: setId,
+    });
+
+    const proof = documents.proofSheet(ctx, page.sheetId);
+    ctx.label(`Change Summary sheet ${page.number} (${page.cost.state}, carbon ${page.carbon.state})`);
+    ctx.report("Change summary", {
+      sheetId: page.sheetId,
+      sheetNumber: page.number,
+      elements: page.elements,
+      costState: page.cost.state,
+      costTotal: page.cost.totalText,
+      unpricedLines: page.cost.unpricedLabels,
+      carbonState: page.carbon.state,
+      carbonTotalKgCO2e: page.carbon.totalKgCO2e,
+      unfactoredLines: page.carbon.unfactoredLabels,
+      attachedSheetSet: page.sheetSet,
+      proofCounts: proof.counts,
+      printHash: proof.printHash,
     });
   },
 });
@@ -2625,13 +2820,13 @@ export default defineScript({
 
 ## cost.sourceFromTable
 
-A private price list from a pasted table of unit rates: CSV or tab-separated text with a header row, pasted into the script (scripts read no files, and a text parameter holds at most 400 characters), and columns naming the table's code, measure (qto.length, qto.area, qto.count, ...), per (unit), rate and optional description and currency columns. target says what the code column holds: { system } for classification codes, or { selector } for classId, groupKey, typeId, sizeGroup or systemKind. Every unit must be a bim-units code that fits the measure, or one of your own unitSpellings ({ LF: "ft", SF: "ft2" }); nothing else is guessed. A blank or non-numeric rate, an unknown or wrong-kind unit, a row in another currency, or one code and measure with two different rates is listed in report.rejected by row number and why, and left out (never priced at $0). Rates are read to whole minor units, half away from zero (report.rounded counts them). report.digest pins the table (sha384); pass it back as digest to refuse a changed table. Nothing is stored in the model: price with cost.price(ctx, source.id, reader, { sources: [source] }), whose noRate lists the codes the table has no row for.
+A private price list from a pasted table of unit rates: CSV or tab-separated text with a header row, pasted into the script (scripts read no files, and a text parameter holds at most 400 characters), and columns naming the table's code, measure (qto.length, qto.area, qto.count, ...), per (unit), rate and optional description, currency and breakdown ({ material, laborHours, laborRate, crew, equipment, subcontract, indirectPct, markupPct }). target says what the code column holds: { system } for classification codes, or { selector } for classId, groupKey, typeId, sizeGroup or systemKind. Every unit must be a bim-units code that fits the measure, or one of your own unitSpellings ({ LF: "ft", SF: "ft2" }); nothing else is guessed. A blank or non-numeric rate, an unknown or wrong-kind unit, a row in another currency, a malformed breakdown, or one code and measure with two different rates is listed in report.rejected by row number and why, and left out (never priced at $0). Rates and breakdown money are read to whole minor units, half away from zero (report.rounded counts them); accepted rows whose breakdown disagrees with their unit rate are listed in report.breakdownGaps (and checked again by cost.price). Pass coverage: true (or { phaseId }; needs reads: { all: true }) for report.coverage with unmatchedModelKeys (model codes or selectors the table has no row for) and unusedTableRows (accepted rows nothing in the model uses). report.digest pins the table (sha384); pass it back as digest to refuse a changed table. Nothing is stored in the model: price with cost.price(ctx, source.id, reader, { sources: [source] }).
 
 ```ts
 sourceFromTable(ctx: ScriptContext, text: string, spec: CostRateTableSpec): CostRateTableImport
 ```
 
-Topics: cost, unit rates, rate table, price list, price book, CSV, tab-separated, spreadsheet, import, unit spellings, LF, SF, estimate, G-953
+Topics: cost, unit rates, rate table, price list, price book, CSV, tab-separated, spreadsheet, import, unit spellings, LF, SF, estimate, breakdown, material labor equipment, breakdownGaps, coverage, unused rows, unmatched codes, G-953
 
 <details><summary>Example script</summary>
 
@@ -2642,25 +2837,31 @@ Topics: cost, unit rates, rate table, price list, price book, CSV, tab-separated
  *
  * `cost.sourceFromTable` reads CSV or tab-separated text with a header row into a private price list. Every unit is
  * checked against the measure it prices, a spelling like "LF" is read only through your own `unitSpellings`, and
- * every row it can't use is listed with its row number and why. The table is pinned by its digest; nothing is
- * written to the model. Then `cost.price` prices as with any other book. Showcase sheet G-953 shows the same table.
+ * every row it can't use is listed with its row number and why. Optional breakdown columns (`material`, `laborHours`,
+ * `laborRate`, `equipment`, ...) populate `CostRateBreakdown` and report any disagreement with the unit rate in
+ * `report.breakdownGaps`. With `coverage: true`, `report.coverage` lists the model codes the table has no row for
+ * (`unmatchedModelKeys`) and accepted table rows nothing in the model uses (`unusedTableRows`). The table is pinned
+ * by its digest; nothing is written to the model. Then `cost.price` prices as with any other book. Showcase sheet
+ * G-953 shows the same table.
  *
  * Run: npm run example -- rate-table-pricing
  */
 import { cost, defineScript } from "@permitzip/bim-script";
 
-// A short, invented rate table (fictional rates, not from any published rate book). Two rows are wrong on purpose:
-// "SY" isn't a spelling the import knows, and 27 11 16 has no rate.
+// A short, invented rate table (fictional rates, not from any published rate book).
+// On purpose: "SY" isn't in unitSpellings, 27 11 16 has a blank rate, 22 30 00 has a breakdown that adds up to $9,000
+// against a $9,250 unit rate (flagged by breakdownGaps), and 09 91 00 is unused by the model (listed in unusedTableRows).
 const TABLE = [
-  "Code,Item,Measure,Unit,Rate",
-  "03 30 00,Cast-in-place concrete,qto.volume,CY,685.00",
-  "05 12 00,Structural steel framing,qto.length,LF,145.00",
-  "22 30 00,Domestic water heaters,qto.count,EA,9250",
-  "23 74 00,Packaged rooftop units,qto.count,EA,24250",
-  "26 24 00,Switchboards,qto.count,EA,85000",
-  "26 25 00,Enclosed bus assemblies,qto.length,LF,420.005",
-  "27 11 16,Cabinets and racks,qto.count,EA,",
-  "26 05 19,Building wire,qto.length,SY,2.10",
+  "Code,Item,Measure,Unit,Rate,Material,LaborHrs,LaborRate,Equipment",
+  "03 30 00,Cast-in-place concrete,qto.volume,CY,685.00,380.00,2.0,115.00,75.00",
+  "05 12 00,Structural steel framing,qto.length,LF,145.00,85.00,0.5,100.00,10.00",
+  "22 30 00,Domestic water heaters,qto.count,EA,9250,7000,15,120,200",
+  "23 74 00,Packaged rooftop units,qto.count,EA,24250,,,,",
+  "26 24 00,Switchboards,qto.count,EA,85000,,,,",
+  "26 25 00,Enclosed bus assemblies,qto.length,LF,420.005,,,,",
+  "09 91 00,Exterior painting,qto.area,SF,4.50,,,,",
+  "27 11 16,Cabinets and racks,qto.count,EA,,,,,",
+  "26 05 19,Building wire,qto.length,SY,2.10,,,,",
 ].join("\n");
 
 const READER = "gc-1";
@@ -2678,10 +2879,14 @@ export default defineScript({
       currency: "USD",
       effectiveDate: "2027-03-01",
       visibility: { kind: "party_only" },
-      columns: { code: "Code", description: "Item", measure: "Measure", per: "Unit", rate: "Rate" },
+      columns: {
+        code: "Code", description: "Item", measure: "Measure", per: "Unit", rate: "Rate",
+        breakdown: { material: "Material", laborHours: "LaborHrs", laborRate: "LaborRate", equipment: "Equipment" },
+      },
       target: { system: "firm:csi_2018" },
       // Your own spellings, shown back in report.spellings. Anything else must already be a bim-units code.
-      unitSpellings: { LF: "ft", CY: "yd3", EA: "ea" },
+      unitSpellings: { LF: "ft", SF: "ft2", CY: "yd3", EA: "ea" },
+      coverage: true,
     });
     ctx.report("Rate table import", {
       rows: imported.report.rows,
@@ -2691,6 +2896,9 @@ export default defineScript({
       digest: imported.report.digest,
       rejected: imported.report.rejected.map((r) => `row ${r.row} (${r.code}): ${r.why}`),
       spellings: imported.report.spellings.map((s) => `${s.from} → ${s.to}`),
+      breakdownGaps: (imported.report.breakdownGaps ?? []).map((g) => `${g.code}: gap ${g.gapMinor} minor`),
+      unmatchedModelKeys: (imported.report.coverage?.unmatchedModelKeys ?? []).map((k) => k.key),
+      unusedTableRows: (imported.report.coverage?.unusedTableRows ?? []).map((r) => `row ${r.row} (${r.code})`),
     });
 
     // Price with the imported table, as with any other book. Lines the table has no rate for are named, never $0.
@@ -2700,6 +2908,8 @@ export default defineScript({
       priced: [...new Set(priced.lines.map((l) => `${l.code} ${l.measure}`))].sort(),
       // The table's codes are CSI MasterFormat ones: these are the CSI codes the model measures with no row in the table.
       noRate: [...new Set(priced.noRate.filter((l) => l.system === "firm:csi_2018").map((l) => l.code))].sort(),
+      breakdownGaps: (priced.breakdownGaps ?? []).map((g) => g.code),
+      hasBreakdownTotals: priced.breakdownTotals !== undefined,
       total: priced.total,
     });
   },

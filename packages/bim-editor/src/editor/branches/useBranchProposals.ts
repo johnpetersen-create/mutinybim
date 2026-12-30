@@ -69,13 +69,16 @@ export function pullProposalsByBranch(pulls: readonly Pick<PullRequestView, 'bra
   return proposals
 }
 
+export type PendingPull = Pick<PullRequestView, 'id' | 'number' | 'title'>
+
 interface BranchReview {
+  readonly pending: readonly PendingPull[]
   readonly proposals: ReadonlyMap<string, BranchProposal>
   /** Only names the host already shared with this viewer for this model. */
   readonly names: ReadonlyMap<string, string>
 }
 
-const NONE: BranchReview = { proposals: new Map(), names: new Map() }
+const NONE: BranchReview = { pending: [], proposals: new Map(), names: new Map() }
 
 /**
  * Which branches of the project have a pending merge proposal,
@@ -93,11 +96,14 @@ export function useBranchProposals(projectId: string | undefined, enabled: boole
     if (!enabled || !projectId || !port) return
     const controller = new AbortController()
     const load = 'request' in port
-      ? port.request({ action: 'pullList' }).then(({ pulls, candidates }) => ({
+      ? port.request({ action: 'pullList' }).then(({ pulls, candidates, viewerId }) => ({
+          // The public discussion id survives refreshes. A proposal id is a different record.
+          pending: pulls.filter(p => p.status === 'open' && p.reviewers.some(r => r.id === viewerId && r.state === 'pending'))
+            .map(({ id, number, title }) => ({ id, number, title })),
           proposals: pullProposalsByBranch(pulls),
           names: new Map(candidates.map(person => [person.id, person.name])),
         }))
-      : fetchBranchProposalsFrom(port, projectId, controller.signal).then(rows => ({ proposals: pendingProposalsByBranch(rows), names: NONE.names }))
+      : fetchBranchProposalsFrom(port, projectId, controller.signal).then(rows => ({ ...NONE, proposals: pendingProposalsByBranch(rows) }))
     load.then(
       (review) => {
         if (!controller.signal.aborted) setAnswer({ projectId, port, channel, review })

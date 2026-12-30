@@ -12,16 +12,18 @@
  * framing set carried twice, a changed load and moved geometry.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { buildSheetBaseScene, DEFAULT_SETTINGS, levelOf, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, KINDS_ADDON_OWNED_FEATURE, PARTS_PACK_VALUES_FEATURE, withUpgradePolicy, type BimElement, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { BEAMS_END_CUTS_FEATURE, buildSheetBaseScene, DEFAULT_SETTINGS, levelOf, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, KINDS_ADDON_OWNED_FEATURE, PARTS_PACK_VALUES_FEATURE, withUpgradePolicy, type BimElement, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { building, checks, defineScript, routes, runScript, sliceModel, structural, units, type ScriptContext, type ScriptOutput } from "@permitzip/bim-script";
 import house from "../../bim-script/examples/residential-gravity-transfer";
 import { forceSum, GRAVITY_TRANSFER_PLAN_GRAPHICS, GRAVITY_TRANSFER_SHEET_ID, gravityTransferOf, gravityTransferSets, gravityTransferSheetSpec, TRANSFER_KEYS, type GravityTransferRead } from "../src";
 
+import { floorFrameAt, floorSupportOf } from "../src/wood-floor/floor-framing-from-model";
+import { trussBeamSupport } from "../src/truss-fit";
 import { skylightCommand, withSkylights } from "./fixtures/roof-skylight-pack";
 
 installFirstPartyAddOns();
 
-const FEATURES: string[] = [ELEMENTS_CREATE_FEATURE, ELEMENTS_CORE_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_PACK_VALUES_FEATURE, KINDS_ADDON_OWNED_FEATURE, "kinds:addon_shapes", "parts:unit_codes", "parts:long_text_values"];
+const FEATURES: string[] = [BEAMS_END_CUTS_FEATURE, ELEMENTS_CREATE_FEATURE, ELEMENTS_CORE_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_PACK_VALUES_FEATURE, KINDS_ADDON_OWNED_FEATURE, "kinds:addon_shapes", "parts:unit_codes", "parts:long_text_values"];
 const LB = 4.4482216152605;
 const lb = (n: number) => n / LB;
 const empty = (): ModelState => ({ modelId: "gravity-transfer", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS });
@@ -532,6 +534,20 @@ describe("gravity load transfer from the model", () => {
     };
     // Level, centred under the post: handed off to SB1.
     expect(middle(await floorOn({}))).toEqual({ to: ["SB1"], missing: [], handedOff: ["SB1"] });
+    // A 45 degree cut removes the corner below the post. Reversing the cut
+    // instead adds a bearing beyond the beam axis endpoint.
+    const skew = (endCutDeg: number, x: number) => floorOn({
+      from: { x: ft(4), y: inch(68) }, to: { x: inch(x), y: inch(68) }, width: inch(12), endCutDeg,
+    });
+    const clipped = await skew(45, 97);
+    const floor = floorSupportOf(clipped.elements, "SB1", floorFrameAt(0), 0, 200, undefined);
+    const truss = trussBeamSupport(clipped.elements, "SB1");
+    if ("error" in floor || "error" in truss) throw new Error("Missing SB1");
+    expect(floor.footprint).toEqual(truss.footprint);
+    expect(truss.footprint[1]!.x / 25.4).toBeCloseTo(91, 2);
+    expect(truss.footprint[2]!.x / 25.4).toBeCloseTo(103, 2);
+    expect(middle(clipped).handedOff).toEqual([]);
+    expect(middle(await skew(-45, 94)).handedOff).toEqual(["SB1"]);
     // 6 in. off the post's centre: past the 4 in. beam's top (2 in. each side, plus 1 in. slack), so on nothing.
     const off = middle(await floorOn({ from: { x: ft(4), y: inch(78) }, to: { x: ft(12), y: inch(78) } }));
     expect(off.handedOff).toEqual([]);
@@ -543,6 +559,8 @@ describe("gravity load transfer from the model", () => {
     const level = await floorOn({});
     const reviewed = await reviewedOn(level, "SB1");
     expect(readOf(reviewed).review.state).toBe("current");
+    const cut = edit(reviewed, { type: "set_beam_end_cuts", elementIds: ["SB1"], endCutDeg: 45 });
+    expect(readOf(cut).review).toMatchObject({ state: "stale", changed: ["geometry"] });
     const shifted = edit(reviewed, { type: "move_elements", ids: ["SB1"], delta: { x: 0, y: 25 } } as Command);
     expect(middle(shifted).handedOff).toEqual(["SB1"]);
     expect(readOf(shifted).review).toMatchObject({ state: "stale", changed: ["geometry"] });

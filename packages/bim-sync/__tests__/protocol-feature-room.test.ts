@@ -10,7 +10,7 @@ import type { Actor } from "@permitzip/bim-kernel";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { authorityProtocol } from "../../../services/bim-authority/src/authority-protocol";
 import {
-  BRANCHES_MERGE_INTO_FEATURE, BRANCHES_SESSIONS_FEATURE, BranchService, HISTORY_COVERAGE_READ_FEATURE, InMemoryBranchRegistry, InMemoryCommitStore, InMemoryLineageActs,
+  BRANCHES_MERGE_INTO_FEATURE, BRANCHES_MERGE_REVERSAL_FEATURE, BRANCHES_SESSIONS_FEATURE, BranchService, HISTORY_COVERAGE_READ_FEATURE, InMemoryBranchRegistry, InMemoryCommitStore, InMemoryLineageActs,
   MAX_PROTOCOL_FEATURES, MERGE_FEATURE, PROTOCOL_FEATURES, QUANTITY_DELTA_FEATURE, Sequencer, SyncHub, clientProtocol, kernelScheduleEvaluator, serverProtocol, storeHistory,
   type BranchServiceOptions, type HubOptions,
 } from "../src";
@@ -34,7 +34,7 @@ async function fullyServingHub(): Promise<SyncHub> {
   const registry = new InMemoryBranchRegistry();
   const branches: Required<BranchServiceOptions> = {
     modelId: model.modelId, registry, history: storeHistory(store), main: storeHistory(store), branch: null, rebaseReparents: true,
-    head: () => sequencer.head(), mainHead: () => sequencer.head(), historyOfBranch: unused, rebase: unused, mergeInto: { line: unused, decided: unused, land: unused }, reopenReview: unused,
+    head: () => sequencer.head(), mainHead: () => sequencer.head(), historyOfBranch: unused, rebase: unused, mergeInto: { line: unused, decided: unused, land: unused }, reverseMerge: { mainLine: unused, createReversalBranch: unused }, reopenReview: unused,
   };
   const lineages: Required<LineageServiceOptions> = {
     baseModelId: model.modelId, lineageId: "main", store: registry, acts: new InMemoryLineageActs(), line: unused, lander: unused, upgradePolicy: unused, now: unused,
@@ -87,7 +87,7 @@ describe("room in the protocol's feature list", () => {
     // Everything is really switched on: one feature from each optional service, and the model server's own.
     expect(features).toEqual(expect.arrayContaining([
       ...serverProtocol().features, PROTOCOL_FEATURES.pagedBoot, PROTOCOL_FEATURES.branchesImport, PROTOCOL_FEATURES.changesetPatch, PROTOCOL_FEATURES.saveReceipts,
-      BRANCHES_SESSIONS_FEATURE, HISTORY_COVERAGE_READ_FEATURE, BRANCHES_MERGE_INTO_FEATURE, PROTOCOL_FEATURES.branchesReopen, MERGE_FEATURE, QUANTITY_DELTA_FEATURE, LINEAGES_REVIEW_FEATURE, LINEAGES_ACCEPT_BACK_FEATURE,
+      BRANCHES_SESSIONS_FEATURE, HISTORY_COVERAGE_READ_FEATURE, BRANCHES_MERGE_INTO_FEATURE, BRANCHES_MERGE_REVERSAL_FEATURE, PROTOCOL_FEATURES.branchesReopen, MERGE_FEATURE, QUANTITY_DELTA_FEATURE, LINEAGES_REVIEW_FEATURE, LINEAGES_ACCEPT_BACK_FEATURE,
     ]));
     expectRoom("A model server that serves everything", features);
   });

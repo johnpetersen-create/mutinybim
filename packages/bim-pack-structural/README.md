@@ -63,6 +63,65 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   sit in one table, `ASCE7_22_ELF_EQ`. The sheet prints Ta, Cu·Ta when a
   computed period is given, and enough digits of Cs to check the printed V
   by hand. The calculation uses the unrounded Cs.
+- **Wind MWFRS directional pressures** (`struct.asce7_wind_mwfrs_directional`):
+  ASCE 7-22 Ch. 26 & Ch. 27 directional procedure velocity pressures `qz` / `qh`
+  (Eq. 26.10-1) and net design wind pressures `p = Kd·[q·G·Cp - qh·(±GCpi)]`
+  (Eq. 27.3-1) for both positive and negative internal pressure across named
+  windward, leeward, side wall and roof surfaces, run with `ctx.calc` and as a
+  live block (Showcase S-702). Every wind speed and code coefficient goes in
+  with its source (`{ value, source }`). Omitting `ke` uses conservative
+  `Ke = 1.0` (§26.9) with a "Not checked" warning.
+- **Diaphragm unit shear and chord force** (`struct.diaphragm_shear`):
+  simple-span flexible diaphragm statics between wall lines (`R = w·L/2`,
+  `v = R/B`, `M = w·L²/8`, `T = C = M/B`, `L/B`), taking either `w_plf` or
+  `f_kip` plus optional sourced capacities (`v_cap_plf`, `chord_cap_kip`).
+  Omitted capacities produce `null` utilization with a "Not checked" warning.
+  Shown live on Showcase S-703.
+- **Shear wall unit shear and hold-down tension**
+  (`struct.shear_wall_unit_shear`): segmented wall-line unit shear `v = V/ΣL`,
+  overturning moment `M_ot = v·L_i·h_i`, dead-load counter-moment `M_r`, and
+  net hold-down tension `T_hd = max(0, (M_ot - M_r)/L_i)` across named wall
+  segments. When dead load is given, `dead_load_factor` must be supplied with
+  its source; omitted dead loads or capacities produce `null` with a "Not
+  checked" warning. Shown live on Showcase S-703.
+- **Geotechnical bearing capacity and settlement** (`struct.geo_bearing_capacity_general`,
+  `struct.geo_consolidation_settlement`, `struct.geo_immediate_settlement`):
+  standalone shallow-foundation calcs run with `ctx.calc` (no model needed) and
+  as live calculation sheet blocks. General bearing capacity implements Vesic
+  (1973) and Meyerhof (1963) with shape, depth, inclination, eccentricity and
+  groundwater adjustments. Undrained clay (zero friction angle) uses total
+  overburden. The safety factor must be at least one. Primary consolidation
+  sums 1D Terzaghi settlement
+  across clay layers (NC, OC below `pc'`, and OC crossing `pc'`) with 2:1 or
+  Boussinesq center stress distribution. Supply nonoverlapping layers with
+  OCR at least one. Split layers at the influence depth and give each part
+  its own midpoint stresses. Immediate settlement computes elastic
+  half-space settlement with closed-form Timoshenko & Goodier / Steinbrenner /
+  Giroud influence factors, a rigid-footing approximation (0.93 times the
+  flexible average) or an explicit sourced `I_s`. Every soil parameter
+  and safety factor is given as `{ value, source }`: none are built in, and
+  omitted optional checks return `null` with a "Not checked" warning. Three
+  hand-worked reference cases ship with each calc.
+- **Modeled shear wall check** (`struct.shear_wall_from_model`): segmented
+  shear wall check fed directly from modeled `wall` elements and their hosted
+  `opening` elements (selected by `wall_ids`, or by `level` + `axis` +
+  `axis_coord_ft`, or an explicit wall snapshot for standalone verification),
+  plus a live calculation sheet block (`MODELED_SHEAR_WALL_SHEET`). Subtracts
+  hosted openings via `fullHeightPieces` for the active phase (or a supplied
+  `phase_id`) to derive solid full-height piers,
+  distributes sourced line shear proportionally by counted segment length
+  (equal unit shear `v = V / sum(L)`), screens aspect ratios `h/L` against an
+  optional sourced `aspect_ratio_limit`, computes overturning moment,
+  dead-load counter-moment, net hold-down tension and chord compression through
+  the shared `segmentOverturning` statics primitive, and checks unit shear
+  utilization against an optional sourced `unit_shear_capacity_plf` (reporting
+  `null` and a `"Not checked"` warning when omitted). Use `uplift_plf` for
+  uniform factored uplift per foot of solid pier before stabilizing dead load.
+  Supply `dead_load_factor` with its source for positive `dead_load_plf`. Set
+  `load_basis` and document alternatives with `dead_load_justification` when
+  the credit exceeds the ordinary wind stability screen. The chord arm equals
+  pier length less twice `hold_down_offset_in`. Five hand-worked reference
+  cases include a simultaneous gravity and uplift example.
 - **A standalone W-beam strength calc** (`struct.w_beam_strength`): explicit
   LRFD or ASD moment and shear demands, material properties, restraint inputs
   and a property-verified section catalogue are required. It applies AISC

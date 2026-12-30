@@ -3755,6 +3755,7 @@ test("showcase releases go through owner approval, reconnect and withdrawal over
     expect(prompts).toHaveLength(0);
     const saved = await apply(save);
     expect(saved).toMatchObject({ status: "saved", showcase: { link: null } });
+    expect(prompts[0]).toContain("This snapshot stays private. Publishing it requires separate approval.");
     const { id } = saved.showcase as { id: string };
     expect(await apply(save)).toMatchObject({ showcase: { id } });
     expect(prompts).toHaveLength(1);
@@ -3764,6 +3765,8 @@ test("showcase releases go through owner approval, reconnect and withdrawal over
     expect(await feed(portfolio)).toBe("[]");
     const published = await apply(publish);
     expect(published).toMatchObject({ status: "saved", showcase: { id, portfolio: true, listed: true } });
+    expect(prompts[1]).toContain("Make this saved walkthrough public, including its cover");
+    expect(prompts[1]).not.toContain("included drawings");
     expect(prompts[1]).toContain("Anyone with the link");
     expect(prompts[1]).toContain("Mutiny BIM homepage: Yes");
     expect(prompts[1]).toContain("Company portfolio: Yes");
@@ -3786,6 +3789,84 @@ test("showcase releases go through owner approval, reconnect and withdrawal over
     await client.close();
     await collaborator.close();
   }
+}, 300_000);
+
+test("a company owner with view access approves a public cover on the web without gaining model or release controls", async () => {
+  expect(await runner.availability()).toEqual({ ok: true });
+  if (!app) throw new Error("Missing host");
+  const { db, models } = app;
+  const publisher = await signUp("author@example.test", "Publisher");
+  const company = await signUp("portfolio@example.test", "Company owner");
+  confirmAddress(dataDir, "author@example.test");
+  confirmAddress(dataDir, "portfolio@example.test");
+  const author = await db.userByEmail("author@example.test");
+  const delegate = await db.userByEmail("portfolio@example.test");
+  if (!author || !delegate) throw new Error("Missing accounts");
+  const model = await makeModel(publisher, "Shared project");
+  const team = "252c848a-d65e-4412-8a21-4b5c8752ad15";
+  seedTeamShare(path.join(dataDir, "accounts.sqlite"), {
+    id: team, name: "Studio", ownerId: delegate.id, memberId: author.id, modelId: model, role: "view",
+  });
+  const { members } = await db.organizations.read(delegate.id, undefined, true);
+  expect(await db.organizations.change(delegate.id, { action: "assignRole", team, person: author.id,
+    since: members.find(m => m.id === author.id)!.since, previous: "member:", role: "manager", policy: null })).toBe(true);
+  expect((await db.accessTo(delegate.id, model))?.access).toBe("view");
+
+  const { main } = await models.host(model);
+  expect((await main.sequencer.submit({
+    actor: { id: author.id, name: "Publisher", kind: "human" }, idempotencyKey: "wall",
+    baseRevision: (await models.head(model)).revision,
+    command: commandSchema.parse({ type: "create_element", elementId: "public-wall", kind: "wall", levelId: "level-1",
+      size: { thicknessMm: 200 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 4000, y: 0 } } }),
+  })).status).toBe("committed");
+  const revision = (await models.head(model)).revision;
+  const route = "/models/" + model + "/releases";
+  const page = () => fetch(base + route, { headers: { cookie: publisher } }).then(r => r.text());
+  expect((await post(route, { action: "save", revision: String(revision), title: "Gallery", description: "",
+    organization: team, slug: "", file: "" }, publisher)).status).toBe(303);
+  const id = (await page()).match(/showcase-preview\/([a-f0-9-]+)/)?.[1];
+  if (!id) throw new Error("Missing private release");
+  expect((await post(route, { id, action: "publish", consent: "yes", portfolio: "yes" }, publisher)).status).toBe(303);
+  const link = (await page()).match(/showcase\/([a-f0-9-]+)/)?.[1];
+  if (!link) throw new Error("Missing public link");
+
+  const viewer = await connect(await signInAssistant(company));
+  const script = { source: KIT_EXAMPLE_SOURCES["showcase-release"], reads: {} };
+  const run = (values: Body) => call(viewer, "bim_run_script", { model_id: model, script, values });
+  const apply = (preview: Body) => call(viewer, "bim_apply_output", (preview.apply_with as { args: Body }).args);
+  try {
+    const status = await run({});
+    expect(status).toMatchObject({ status: "reported", showcase: {
+      delegated: true, releases: [{ id: link, link, coverVersion: "original" }], files: [], covers: [], organizations: [],
+    } });
+    expect(JSON.stringify(status)).not.toContain(id);
+    const values = { step: "cover", id: link, link, source: "auto", coverVersion: "original", consent: true };
+    expect(await run({ ...values, id })).toMatchObject({ status: "refused" });
+    expect(await run({ ...values, source: "render", file: "private-render" })).toMatchObject({ status: "refused" });
+    expect(await run({ step: "withdraw", id, link })).toMatchObject({ status: "refused" });
+
+    const change = await run(values);
+    expect(change).toMatchObject({ status: "previewed", showcase: { delegated: true, link, id: link } });
+    expect(JSON.stringify(change)).not.toContain(id);
+    const applying = apply(change);
+    const approval = await waitingApproval(company);
+    const approvalPage = await (await fetch(base + "/approvals/" + approval, { headers: { cookie: company } })).text();
+    expect(approvalPage).toContain("Change a public showcase cover");
+    expect(approvalPage).toContain(link);
+    expect(approvalPage).not.toContain(id);
+    await approveOnPage(company, approval);
+    const applied = await applying;
+    expect(applied).toMatchObject({ status: "saved", showcase: { delegated: true, id: link, link } });
+    expect(JSON.stringify(applied)).not.toContain(id);
+    expect(await run(values)).toMatchObject({ status: "refused" });
+    expect((await fetch(base + "/showcase/" + link + "/poster")).status).toBe(200);
+
+    const edit = await call(viewer, "bim_run_script", { model_id: model, script: {
+      source: LEVEL_SCRIPT("forbidden-level", "Forbidden", 5400), reads: { levels: true },
+    } });
+    expect(JSON.stringify(await apply(edit))).toContain("view-only");
+    expect((await models.head(model)).revision).toBe(revision);
+  } finally { await viewer.close(); }
 }, 300_000);
 
 test("hosted model access starts with an empty account, requires approval and never restores a revoked grant", async () => {

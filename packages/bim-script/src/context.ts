@@ -1,5 +1,6 @@
 import type { CalcDomain, CalcReferenceSummary, RunRequest, RunResult } from "@permitzip/bim-calc";
 import {
+  DOCUMENTS_SHEET_NUMBERING_SCOPE_FEATURE,
   GRAPH_DETERMINATIONS_FEATURE,
   ROUTING_DRAG_GRADE_FEATURE,
   isReadonlyArray,
@@ -651,7 +652,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   const ctx: ScriptContext = {
     history,
     kind,
-    model: sliceReader(input.slice, () => working),
+    model: sliceReader(input.slice, () => working, input.packs),
     partTravelContact(partId, positionId, target) {
       if (!input.slice.complete) return { kind: "not-checked", reason: "Travel needs the complete model. Request reads.all." };
       const part = working.elements[partId];
@@ -1250,7 +1251,16 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         if (nearest) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${nearest}`), result.error, site);
         const switchWords = addOnSwitchWords(input.slice, input.carriedAddOns, step, result.error);
         if (switchWords) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${switchWords}`), result.error, site);
-        throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${notOffered(step) ?? result.error.message}${missingTradesWords(input.slice)}`), result.error, site);
+        // A number clash names the existing sheet. A reused ID names the requested ID itself.
+        const [conflict] = result.error.elementIds;
+        const scopeHint = step.type === "create_sheet" && step.numberingScope === undefined &&
+          result.error.code === "already_exists" && conflict && conflict !== step.sheetId &&
+          serverReads(DOCUMENTS_SHEET_NUMBERING_SCOPE_FEATURE) && liveSheetById(working, conflict)
+          ? " To reuse a printed number across packages, give each package a distinct numberingScope on its sheets. Groups and sheet sets do not change numbering."
+          : "";
+        // Adding a trade cannot resolve an existing ID or number.
+        const hint = result.error.code === "already_exists" ? scopeHint : missingTradesWords(input.slice);
+        throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${notOffered(step) ?? result.error.message}${hint}`), result.error, site);
       }
       if (step.type === "undo") {
         // What the undo puts back, by id (#1335): restored elements keep their original ids.
@@ -1471,6 +1481,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
               : "Rebase current branch from Main"
             : chosen.action === "approve_merge"
               ? `Approve and merge ${chosen.branch ? `branch "${chosen.branch}"` : "current branch"}${chosen.note ? `: ${chosen.note}` : ""}`
+              : chosen.action === "reverse_merge"
+                ? `Propose reversal of merge Rev ${chosen.revision}${chosen.name ? ` on "${chosen.name}"` : ""}${chosen.summary ? `: ${chosen.summary}` : ""}`
               : chosen.target
                 ? `Propose merge into "${chosen.target}"${chosen.summary ? `: ${chosen.summary}` : ""}`
                 : chosen.summary

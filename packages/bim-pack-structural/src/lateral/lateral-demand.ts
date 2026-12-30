@@ -18,6 +18,10 @@
  *   tension      T = max(0, M/d - Ds, M/d - De)
  *   compression  C = max(0, M/d + Ds, M/d + De)
  *
+ * A supplied factored uniform uplift U acts at midspan, subtracting U/2 from each
+ * chord reaction. The two signed reactions then sum to f·D − U, including when
+ * both ends lift. Report the resulting maximum tension and compression separately.
+ *
  * These are gravity-plus-lateral forces in the one condition the resisting dead load factor describes: the one that
  * governs uplift. C is not the greatest chord compression with full gravity and live load. With no dead load factor
  * they are the lateral forces alone.
@@ -43,6 +47,8 @@ export interface OverturningInput {
   readonly offsetMm: number;
   readonly dead: SegmentDead;
   readonly deadFactor: number;
+  /** Upward resultant of the factored uniform vertical action, N, before the dead-load credit. */
+  readonly uniformUpliftN?: number;
   /** What the overturning is divided by where it is not the arm between the chords: a perforated wall's Co·Σb (SDPWS Eq. 4.3-8). */
   readonly coupleArmMm?: number;
 }
@@ -52,6 +58,8 @@ export type Overturning =
     readonly ok: true; readonly moment: number; readonly arm: number;
     /** The factored dead load's moment about the chord the wall rocks onto: the less of the two ways, N·mm. */
     readonly resisting: number;
+    /** Factored uniform uplift moment about either chord, N·mm. */
+    readonly upliftMoment: number;
     /** M/d, N. */
     readonly couple: number;
     /** The factored dead load's share at each chord, N, compression positive. They add up to it. */
@@ -62,13 +70,16 @@ export type Overturning =
 
 export function segmentOverturning(i: OverturningInput): Overturning {
   const arm = i.lengthMm - 2 * i.offsetMm;
-  if (!(arm > 0)) return { ok: false, why: "the stated hold-down offset, taken in from each end, leaves no arm on this segment" };
+  // A length in feet minus two equal offsets in inches can leave a positive
+  // floating-point remainder (e.g. 8 ft minus 2 x 48 in). No couple exists.
+  if (!(arm > 4 * Number.EPSILON * i.lengthMm)) return { ok: false, why: "the stated hold-down offset, taken in from each end, leaves no arm on this segment" };
   const moment = Math.abs(i.shear) * i.heightMm;
   const couple = moment / (i.coupleArmMm ?? arm);
   const end = (i.deadFactor * (i.dead.moment - i.dead.force * i.offsetMm)) / arm;
   const start = i.deadFactor * i.dead.force - end;
   const least = Math.min(start, end);
-  return { ok: true, moment, arm, resisting: least * arm, couple, deadAt: [start, end], tension: Math.max(0, couple - least), compression: Math.max(0, couple + Math.max(start, end)) };
+  const lift = (i.uniformUpliftN ?? 0) / 2;
+  return { ok: true, moment, arm, resisting: least * arm, upliftMoment: lift * arm, couple, deadAt: [start, end], tension: Math.max(0, couple + lift - least), compression: Math.max(0, couple + Math.max(start, end) - lift) };
 }
 
 /** lb in N. */

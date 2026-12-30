@@ -33,9 +33,16 @@ export interface CompactDecisionImpacts {
   readonly subject_ids: readonly string[];
 }
 
-/** How to read each impacted decision whole. No tool argument: the script API already has the read. */
+/** How to read each impacted decision whole: re-run with `governance: "full"` or query from a script. */
 export const GOVERNANCE_FULL_WITH =
-  'Counts cover listed decisions only. Before applying, read a few decision ids at a time with reads.ids and ctx.model.get(id). For subject summaries include determination, rule and requirement_state in reads.kinds and use ctx.decisions.query({ elementIds: subject_ids }).';
+  'Counts cover listed decisions only. Re-run bim_run_script with governance: "full" for impacted decision details and notices, or before applying read a few decision ids at a time with reads.ids and ctx.model.get(id). For subject summaries include determination, rule and requirement_state in reads.kinds and use ctx.decisions.query({ elementIds: subject_ids }).';
+
+/** Full governance payload returned when the caller explicitly requests `governance: "full"` on `bim_run_script`. */
+export interface FullGovernanceSummary {
+  readonly decisions: CompactDecisionImpacts;
+  readonly decision_impacts: readonly ScriptDecisionImpact[];
+  readonly notices: readonly string[];
+}
 
 /** How many not-superseded decisions a preview names by title. */
 export const TITLED_DECISIONS = 10;
@@ -60,7 +67,7 @@ export function compactDecisionImpacts(impacts: readonly ScriptDecisionImpact[])
   };
 }
 
-/** The `governance` block of a preview; nothing when the change reaches no earlier decision. */
+/** The compact `governance` block of a preview (default); nothing when the change reaches no earlier decision. */
 export function compactGovernance(report: Pick<ScriptImpactReport, "decisionImpacts">): { readonly governance?: { readonly decisions: CompactDecisionImpacts; readonly full_with: string } } {
   if (report.decisionImpacts.length === 0) return {};
   // Local rules gain a "rule:" prefix in storage. A listed id can therefore
@@ -72,6 +79,18 @@ export function compactGovernance(report: Pick<ScriptImpactReport, "decisionImpa
   }
   const full_with = byKind.size === 0
     ? GOVERNANCE_FULL_WITH
-    : `Counts cover listed decisions only. Some ids cannot be passed unchanged in reads.ids. Before applying, set reads.kinds to ${JSON.stringify([...byKind])}, put only ids that fit unchanged in reads.ids and call ctx.model.get(id) with each exact listed id.`;
+    : `Counts cover listed decisions only. Re-run bim_run_script with governance: "full" for impacted decision details and notices, or because some ids cannot be passed unchanged in reads.ids, before applying set reads.kinds to ${JSON.stringify([...byKind])}, put only ids that fit unchanged in reads.ids and call ctx.model.get(id) with each exact listed id.`;
   return { governance: { decisions: compactDecisionImpacts(report.decisionImpacts), full_with } };
+}
+
+/** The full `governance` block of a preview when the caller opts in with `governance: "full"`; private notes are never included. */
+export function fullGovernance(report: Pick<ScriptImpactReport, "decisionImpacts" | "notices">): { readonly governance?: FullGovernanceSummary } {
+  if (report.decisionImpacts.length === 0) return {};
+  return {
+    governance: {
+      decisions: compactDecisionImpacts(report.decisionImpacts),
+      decision_impacts: report.decisionImpacts,
+      notices: report.notices.filter((n) => n.startsWith("[decision:")),
+    },
+  };
 }

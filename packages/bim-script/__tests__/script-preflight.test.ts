@@ -70,6 +70,57 @@ describe("scriptPreflight: the manifest, checked from the source with defineScri
     expect(bad.ok).toBe(false);
     expect(runWords({ kind: "layout", parameters: { w: { type: "text" } as never }, run })).toBe(bad.ok ? "" : bad.message);
   });
+
+  it("catches a text parameter default over 400 characters whether literal, joined array, concatenated, repeated or from a top-level const", () => {
+    const longTable = Array.from({ length: 12 }, (_, i) => `0${i} 00 00,Item description ${i},qto.length,ft,145.00`).join("\n");
+    expect(longTable.length).toBeGreaterThan(400);
+    const expected = runWords({ kind: "layout", reads: { levels: true }, parameters: { rates: { type: "text", label: "Rates", default: longTable } }, run });
+
+    // 1. Direct string literal > 400 chars
+    const direct = script(`{ rates: { type: "text", label: "Rates", default: ${JSON.stringify(longTable)} } }`, '    ctx.report("n", values.rates);');
+    expect(scriptPreflight(direct).findings).toEqual([{ line: 5, rule: "parameters", message: expected }]);
+
+    // 2. Top-level const built with [...].join("\n") (the pasted rate table pattern)
+    const rows = longTable.split("\n").map((r) => JSON.stringify(r)).join(",\n  ");
+    const viaConst = [
+      'import { defineScript } from "@permitzip/bim-script";',
+      `const TABLE = [\n  ${rows},\n].join("\\n");`,
+      "export default defineScript({",
+      '  kind: "layout",',
+      "  reads: { levels: true },",
+      '  parameters: { rates: { type: "text", label: "Rates", default: TABLE } },',
+      '  run(ctx, values) { ctx.report("n", values.rates); },',
+      "});",
+    ].join("\n");
+    expect(scriptPreflight(viaConst).findings).toEqual([{ line: 19, rule: "parameters", message: expected }]);
+
+    // 3. Inline [...].join("\n")
+    const viaJoin = script(`{ rates: { type: "text", label: "Rates", default: [${longTable.split("\n").map((r) => JSON.stringify(r)).join(", ")}].join("\\n") } }`, '    ctx.report("n", values.rates);');
+    expect(scriptPreflight(viaJoin).findings).toEqual([{ line: 5, rule: "parameters", message: expected }]);
+
+    // 4. String concatenation and .repeat()
+    const viaConcat = script('{ rates: { type: "text", label: "Rates", default: "a".repeat(250) + "b".repeat(200) } }', '    ctx.report("n", values.rates);');
+    expect(scriptPreflight(viaConcat).findings).toHaveLength(1);
+    expect(scriptPreflight(viaConcat).findings[0]?.message).toContain("<=400");
+
+    // 5. maxLength > 400 is still caught even when default is a runtime expression
+    const badMax = script('{ rates: { type: "text", label: "Rates", maxLength: 500, default: String(Date.now()) } }', '    ctx.report("n", values.rates);');
+    expect(scriptPreflight(badMax).findings).toHaveLength(1);
+    expect(scriptPreflight(badMax).findings[0]?.message).toContain("parameters.rates.maxLength");
+
+    // 6. A short const table (<= 400 chars) passes cleanly
+    const shortConst = [
+      'import { defineScript } from "@permitzip/bim-script";',
+      'const TABLE = ["Code,Rate", "A,10"].join("\\n");',
+      "export default defineScript({",
+      '  kind: "layout",',
+      "  reads: { levels: true },",
+      '  parameters: { rates: { type: "text", label: "Rates", default: TABLE } },',
+      '  run(ctx, values) { ctx.report("n", values.rates); },',
+      "});",
+    ].join("\n");
+    expect(scriptPreflight(shortConst).findings).toEqual([]);
+  });
 });
 
 describe("scriptPreflight: ctx.params and ctx.parameters don't exist", () => {

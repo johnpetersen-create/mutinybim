@@ -103,6 +103,7 @@ export * from "./section-cut";
 export * from "./documents/component-catalog";
 export * from "./documents/spec-census";
 export * from "./documents/metrics-package";
+export * from "./documents/change-summary";
 export * from "./commands/views";
 export * from "./commands/batch";
 export * from "./schedules/schedule";
@@ -316,6 +317,7 @@ export * from "./use/usable";
 export * from "./play/face";
 export { sentOf, type Decided } from "./play/named";
 export { neverSeen } from "./play/values";
+export { isUnseen } from "./play/answer-record";
 export { playDisplayContext } from "./play/shown";
 export { GuestViewUnavailable } from "./play/shown";
 export { PLAY_MODEL_ID, makePlayCopy, playCopy, playStartView, updatePlayCopy, type PlayChange, type PlayCopy, type PlayLeftOut } from "./play/copy";
@@ -541,7 +543,7 @@ export {
 export {
   type SectionFrame3d, type SectionedStation, type SectionedSolidMesh, type AlignmentProfileStation,
   correspondingSectionProfiles, interpolateSectionProfile, triangulateProfileLoops, closedTriangleMeshVolumeM3,
-  computeTriangleMeshVolumeM3, signedTriangleMeshVolumeM3, tessellateSectionedSolid, sweepSectionAlongAlignment,
+  computeTriangleMeshVolumeM3, signedTriangleMeshVolumeM3, signedClosedTriangleMeshVolumeM3, tessellateSectionedSolid, sweepSectionAlongAlignment,
 } from "./math/sectioned-solid";
 export * from "./drawing/reviewed-title-block";
 export * from "./drawing/audience-issue";
@@ -553,6 +555,8 @@ export { inProcessModel } from "./graph/in-process-model";
 export * from "./drawing-setup";
 export * from "./model-change";
 export * from "./graph/model-diff";
+export * from "./graph/as-built-differences";
+export * from "./graph/feedback-log";
 export * from "./drawing/sheet-impact";
 export * from "./graph/unified-storybook";
 export { recordValidityOf, registerBedrockRelianceSources } from "./validity/record-reliance";

@@ -1,3 +1,4 @@
+import { declaredConnectionType } from "../catalog/key";
 import { canonicalJson } from "../canonical";
 import { catalogElementId, connectionTypeOf } from "../catalog/model";
 import { connectionTypeTrade, type ServiceCatalogElement } from "../catalog/types";
@@ -23,9 +24,8 @@ export function adoptPartStarterConnectionType(
   typeValues: Readonly<Record<string, unknown>>,
   values: Readonly<Record<string, unknown>>,
 ): string | null {
-  const own = values.connection_type;
-  const named = typeof own === "string" && own.trim() !== "" ? own : typeValues.default_connection_type;
-  if (typeof named !== "string" || named.trim() === "") return null;
+  const named = declaredConnectionType(values.connection_type, typeValues.default_connection_type);
+  if (!named) return null;
   const ctId = catalogElementId("connection_type", named);
   reader.find(ctId);
   if (connectionTypeOf(working, named)) return null;

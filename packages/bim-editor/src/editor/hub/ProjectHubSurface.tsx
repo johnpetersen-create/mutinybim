@@ -53,7 +53,7 @@ import { CodesGovernanceHubSection } from './CodesGovernanceHubSection'
 import { useHubRead } from './HubRead'
 import { BranchHistoryGraph } from './BranchHistoryGraph'
 import { PullRequestDesk, type PullRequestActions } from '../pull-requests/PullRequestDesk'
-import type { BranchChannel } from '../branches/useBranches'
+import type { BranchChannel, BranchReverseMergeReply } from '../branches/useBranches'
 
 export type HubDialogRequest =
   | 'phases'
@@ -94,6 +94,7 @@ interface Props extends PullRequestActions {
   readonly onCompareBranch?: (branchId: string) => void
   readonly onProposeMerge?: () => void
   readonly onCreateBranchFrom?: (revision: number, versionName?: string) => void
+  readonly onReversalBranchCreated?: (result: BranchReverseMergeReply) => void
 }
 
 interface SubmittalRecord {
@@ -194,6 +195,7 @@ function ProjectRecords({
   onCompareBranch,
   onProposeMerge,
   onCreateBranchFrom,
+  onReversalBranchCreated,
 }: Props) {
   const host = useEditorHost()
   const stages = useMemo(() => (model ? constructionStages(model.elements) : []), [model])
@@ -477,6 +479,7 @@ function ProjectRecords({
               onCompareBranch={onCompareBranch}
               onProposeMerge={onProposeMerge}
               onCreateBranchFrom={onCreateBranchFrom}
+              onReversalBranchCreated={onReversalBranchCreated}
               onShowInModel={onShowInModel}
               onOpenVersionsDialog={() => onOpenDialog('versions')}
             />

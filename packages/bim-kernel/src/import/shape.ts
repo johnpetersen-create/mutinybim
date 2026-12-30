@@ -1,5 +1,6 @@
+import { BEAM_END_CUT_MAX_DEG } from "../elements/beam-prism";
 import type { Vec2 } from "../types";
-import { OUTLINE_WITH_HOLES, type ImportExtrusion, type ImportGeometry, type ImportPoint, type ImportProduct, type ImportSweptDisk } from "./types";
+import { OUTLINE_WITH_HOLES, type ImportExtrusion, type ImportGeometry, type ImportPlacement, type ImportPoint, type ImportProduct, type ImportSweptDisk } from "./types";
 
 /**
  * The few readings of a solid every import rule shares, trade-free: a
@@ -691,6 +692,125 @@ export interface LayerStack extends VerticalPrism {
   readonly layers: readonly number[];
   /** The way the layers run (a unit vector in plan): the wall's length is along it. */
   readonly along: Vec2;
+}
+
+/**
+ * A level rectangular beam drawn as an upright prism whose ends are cut at an angle in plan (a mitred corner piece):
+ * its centreline from the middle of the start end edge to the middle of the far end edge, width between the two
+ * parallel long sides, vertical depth, signed plan end-cut angles (`startCutDeg` / `endCutDeg`, 0 = square), and the
+ * four plan corners for exact round-trip verification.
+ */
+export interface MitredBeamPrism {
+  readonly start: Vec2;
+  readonly end: Vec2;
+  readonly widthMm: number;
+  readonly depthMm: number;
+  readonly bottom: number;
+  readonly top: number;
+  readonly startCutDeg: number;
+  readonly endCutDeg: number;
+  readonly corners: readonly Vec2[];
+}
+
+/**
+ * An upright prism read as a level rectangular beam with plan-mitred ends, or a specific refusal reason when the
+ * upright prism's footprint cannot be represented as one straight beam of constant width (tapered, notched, cut
+ * sharper than 30° to its length, ambiguous diamond, or a tall vertical post). Null when the geometry is not an upright
+ * prism or is already a square-ended rectangle (handled by `straightSweep` / `lyingSweep`).
+ */
+export function mitredBeamPrism(
+  geometry: ImportGeometry,
+  placement?: ImportPlacement | null,
+): MitredBeamPrism | { readonly reason: string } | null {
+  const prism = verticalPrism(geometry);
+  if (!prism) return null;
+  const depthMm = prism.top - prism.bottom;
+  if (!(depthMm >= 1)) return null;
+  const corners = withoutPointsOnEdges(prism.outline);
+  if (corners.length === 4 && rectangleAxis(corners) !== null) return null;
+  if (corners.length !== 4) return { reason: "it isn't one straight piece with a constant section" };
+  const [a, b, c, d] = corners as [Vec2, Vec2, Vec2, Vec2];
+  const mid = (p: Vec2, q: Vec2): Vec2 => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
+  interface Candidate {
+    readonly start: Vec2;
+    readonly end: Vec2;
+    readonly u: Vec2;
+    readonly length: number;
+    readonly maxSide: number;
+    readonly widthMm: number;
+    readonly startCutDeg: number;
+    readonly endCutDeg: number;
+    readonly sharp: boolean;
+  }
+  const readPair = (p0: Vec2, p1: Vec2, q0: Vec2, q1: Vec2): Candidate | null => {
+    const ux = p1.x - p0.x;
+    const uy = p1.y - p0.y;
+    const lp = Math.hypot(ux, uy);
+    const lq = Math.hypot(q1.x - q0.x, q1.y - q0.y);
+    if (lp < 1 || lq < 1) return null;
+    const u = { x: ux / lp, y: uy / lp };
+    const n = { x: -u.y, y: u.x };
+    const across = (r: Vec2): number => (r.x - p0.x) * n.x + (r.y - p0.y) * n.y;
+    const d0 = across(q0);
+    const d1 = across(q1);
+    if (Math.abs(d0 - d1) > PARALLEL_MM || Math.abs(d0) < 1) return null;
+    const widthMm = (Math.abs(d0) + Math.abs(d1)) / 2;
+    const start = mid(q1, p0);
+    const end = mid(p1, q0);
+    const length = Math.hypot(end.x - start.x, end.y - start.y);
+    if (length < 1 || ((end.x - start.x) * u.x + (end.y - start.y) * u.y) / length < 0.999) return null;
+    const [startLeft, startRight, endLeft, endRight] = d0 > 0 ? [q1, p0, q0, p1] : [p0, q1, p1, q0];
+    const cutDeg = (left: Vec2, right: Vec2): number => {
+      const ex = left.x - right.x;
+      const ey = left.y - right.y;
+      return (Math.atan2(-(ex * u.x + ey * u.y), ex * n.x + ey * n.y) * 180) / Math.PI;
+    };
+    const startCutDeg = cutDeg(startLeft, startRight);
+    const endCutDeg = cutDeg(endLeft, endRight);
+    const maxCutDeg = Math.max(Math.abs(startCutDeg), Math.abs(endCutDeg));
+    // A long tapered beam has two parallel end edges, so reading across it yields a wide sliver (length << width).
+    // Real mitred corner pieces (e.g. 392 × 500 with a 45° cut) still have length >= width/2 and at least one side >= width.
+    if (length < widthMm / 2 || Math.max(lp, lq) < widthMm) return null;
+    if (length < widthMm && maxCutDeg < 5) return null;
+    const sharp = maxCutDeg > BEAM_END_CUT_MAX_DEG + 1e-6;
+    return { start, end, u, length, maxSide: Math.max(lp, lq), widthMm, startCutDeg, endCutDeg, sharp };
+  };
+  const candidates = [readPair(a, b, c, d), readPair(b, c, d, a)].filter((x): x is Candidate => x !== null);
+  if (candidates.length === 0) return { reason: "its footprint is tapered, not one straight piece of constant width" };
+  const usable = candidates.filter((x) => !x.sharp);
+  if (usable.length === 0) return { reason: "an end is cut sharper than 30 degrees to its length" };
+  const axis = placement && Math.abs(placement.xAxis.z) < 0.01 ? placement.xAxis : null;
+  const axisLen = axis ? Math.hypot(axis.x, axis.y) : 0;
+  const ax = axis && axisLen > 0.5 ? { x: axis.x / axisLen, y: axis.y / axisLen } : null;
+  let best: Candidate;
+  if (usable.length === 1) {
+    best = usable[0] as Candidate;
+  } else {
+    const [c0, c1] = usable as [Candidate, Candidate];
+    if (Math.abs(c0.length - c1.length) > SAME_LENGTH_MM) {
+      best = c0.length >= c1.length ? c0 : c1;
+    } else if (ax) {
+      const a0 = Math.abs(c0.u.x * ax.x + c0.u.y * ax.y) >= ALONG_COS;
+      const a1 = Math.abs(c1.u.x * ax.x + c1.u.y * ax.y) >= ALONG_COS;
+      if (a0 !== a1) best = a0 ? c0 : c1;
+      else return { reason: "its plan footprint is a diamond and does not say which way the beam runs" };
+    } else {
+      return { reason: "its plan footprint is a diamond and does not say which way the beam runs" };
+    }
+  }
+  // A tall vertical post whose cross-section happens to be a trapezoid stands upright, not horizontally.
+  if (depthMm > best.maxSide * 2) return { reason: "it slopes" };
+  let { start, end, startCutDeg, endCutDeg } = best;
+  const flip = () => {
+    [start, end] = [end, start];
+    [startCutDeg, endCutDeg] = [endCutDeg, startCutDeg];
+  };
+  if (ax && Math.abs(best.u.x * ax.x + best.u.y * ax.y) >= ALONG_COS) {
+    if (best.u.x * ax.x + best.u.y * ax.y < 0) flip();
+  } else if (Math.abs(start.x - end.x) > SAME_LENGTH_MM ? start.x > end.x : start.y > end.y) {
+    flip();
+  }
+  return { start, end, widthMm: best.widthMm, depthMm, bottom: prism.bottom, top: prism.top, startCutDeg, endCutDeg, corners };
 }
 
 /**

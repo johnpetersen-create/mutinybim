@@ -43,6 +43,7 @@ import {
 } from "@permitzip/bim-pack-plumbing";
 import { createShowcaseDemoModel } from "../src/seed";
 import { ROUTE_PROPOSALS } from "../src/seed/showcase-route-proposals";
+import { DOUBLE_FITTINGS_SYSTEM, DOUBLE_FITTINGS_VENT_SYSTEM } from "../src/seed/showcase-double-fittings";
 import { VENT_END_ATTIC, VENT_END_ROOM, VENT_OPEN_ENDS_DRAIN_SYSTEM, VENT_OPEN_ENDS_SYSTEM } from "../src/seed/showcase-vent-open-ends";
 
 describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () => {
@@ -334,7 +335,8 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
           "sys-s627-water", "sys-s649-water", "sys-s649-water-b", "sys-s650-flange", "sys-s650-small",
           "sys-s650-large", "sys-s649-drain", "sys-s649-drain-b", "imp.showcase-ifc-fittings.showcase-ifc-fittings-sanitary",
           "imp.showcase-ifc-pitched-reducer.showcase-ifc-pitched-reducer-sanitary", "sys-p117-sanitary", "sys-p151-angles", "sys-p153-unequal",
-          ROUTE_PROPOSALS.systemId, VENT_OPEN_ENDS_SYSTEM, VENT_OPEN_ENDS_DRAIN_SYSTEM, "sys-p112-cutback", ...RUN_PARTS_WATER_SYSTEMS, RUN_PARTS_STORM_SYSTEM, WALL_HEAD_SYSTEM], excludeCategories: [...RUN_PARTS_FAMILIES],
+          ROUTE_PROPOSALS.systemId, VENT_OPEN_ENDS_SYSTEM, VENT_OPEN_ENDS_DRAIN_SYSTEM, "sys-p112-cutback",
+          DOUBLE_FITTINGS_SYSTEM, DOUBLE_FITTINGS_VENT_SYSTEM, ...RUN_PARTS_WATER_SYSTEMS, RUN_PARTS_STORM_SYSTEM, WALL_HEAD_SYSTEM], excludeCategories: [...RUN_PARTS_FAMILIES],
       });
     }
 
@@ -565,7 +567,7 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
       ["vent_pipe_open_below_roof", `${VENT_END_ROOM}-s1`, VENT_OPEN_ENDS_SYSTEM],
     ]);
     // P-112 (#1304): the tub is vented past the in-line cleanout on its drain; the walk goes through the cleanout.
-    expect(Object.fromEntries(venting.fixtures.map((f) => [f.mark, f.ventedBy]))).toEqual({ "WC-1": "wet", "WC-2": "wet", "WC-3": "wet", "WC-4": "wet", "L-1": "own", "L-2": "own", "L-3": "own", "L-4": "own", "KS-1": "own", "KS-AAV": "dry", "LAV-AAV": "stack", "WC-1A": "dry", "WC-1B": "dry", "WC-P112": "dry", "L-P112": "own", "BT-P112": "dry" });
+    expect(Object.fromEntries(venting.fixtures.map((f) => [f.mark, f.ventedBy]))).toEqual({ "WC-1": "wet", "WC-2": "wet", "WC-3": "wet", "WC-4": "wet", "L-1": "own", "L-2": "own", "L-3": "own", "L-4": "own", "KS-1": "own", "KS-AAV": "dry", "LAV-AAV": "stack", "CW-P105": "stack", "LAV-P105": "stack", "WC-1A": "dry", "WC-1B": "dry", "WC-P112": "dry", "L-P112": "own", "BT-P112": "dry" });
     // The kitchenette sink joins the building drain downstream of the last wet-vented fixture on Level 1 (IPC 912.1): WC-1 at 4'-0", KS-1 at 3'-1".
     const drainJoint = (prefix: string) => Object.values(model.elements).find((el) => el.kind === "run_fitting" && el.id.startsWith(`${prefix}-`) && el.host?.segmentId === "san-main-s1");
     const ksJoint = drainJoint("san-ks1");

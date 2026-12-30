@@ -91,6 +91,47 @@ test("a review script sees the checked revision and skipped removals, without un
   expect("report" in output && output.report?.[0]?.value).toEqual(checks);
 });
 
+test("a live review distinguishes checks still running from checks the host did not supply", async () => {
+  const { pull, reads, input } = reviewFixture();
+  const script = defineScript({
+    kind: "layout", reads, parameters: {},
+    run(ctx) {
+      const current = pullRequests.get(ctx);
+      ctx.report("progress", { running: current?.checksRunning ?? null, checks: current?.checks ?? null });
+    },
+  });
+  const read = async (row: ScriptPullRequest) => {
+    const output = await runScript(script, { ...input, slice: { ...input.slice, pullRequests: [scriptPullRequestSchema.parse(row)] } });
+    return "report" in output && output.report?.[0]?.value;
+  };
+  expect(await read(pull)).toEqual({ running: null, checks: null });
+  expect(await read({ ...pull, checksRunning: true })).toEqual({ running: true, checks: null });
+});
+
+test("proposal previews and review scripts keep the checks that ran even when every count is zero", async () => {
+  const { pull, reads, input } = reviewFixture();
+  const counts = { error: 0, warning: 0, info: 0 };
+  const skipped = { ...counts, ran: false };
+  const checks = { revision: 3, complete: false, total: 0, words: "Checks incomplete.", counts, top: [] };
+  const groups = { clash: skipped, validation: skipped, sheet: skipped };
+  const preview = scriptPullRequestSchema.shape.checks.parse({
+    ...checks, sheets: ["A-101"],
+    checks: { ...groups, clash: { ...skipped, debug: "private", note: "Couldn't run: internal error details" } },
+  });
+  expect(preview).toEqual({ ...checks, checks: groups });
+  const partial = {
+    ...groups, validation: { ...counts, ran: true },
+    clash: { ...counts, ran: true, note: "Clash checks covered the first 10 of 20 eligible changes." },
+  };
+  const visible = scriptPullRequestSchema.parse({ ...pull, checks: { ...checks, checks: partial } });
+  const script = defineScript({
+    kind: "layout", reads, parameters: {},
+    run(ctx) { ctx.report("coverage", pullRequests.get(ctx)?.checks?.checks ?? null); },
+  });
+  const output = await runScript(script, { ...input, slice: { ...input.slice, pullRequests: [visible] } });
+  expect("report" in output && output.report?.[0]?.value).toEqual(partial);
+});
+
 test("scripts can explain destination roles without receiving admin identities or merge authority", async () => {
   const { pull, reads, input } = reviewFixture();
   const policy = { allowOwnerMerge: true, hasMergeAdmins: true };

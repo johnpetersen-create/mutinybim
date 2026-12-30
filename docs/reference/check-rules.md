@@ -138,7 +138,7 @@ Built in.
 | `wall-recess-fit` | warning | 1 | `default`, `coordination`, `issue` | none | A wall recess that isn't cut, is cut off, or is in the way of an opening, a wall or another recess |
 | `cast-in-host` | error | 2 | `default`, `coordination`, `issue` | none | A part cast into another element stands out of it by more than the tolerance (reinforcing in its pier), or a sleeve cast in doesn't go right through |
 | `ceiling-through-roof` | error | 2 | `default`, `coordination`, `issue`, `constructability` | none | A ceiling comes out through a roof, or lies above it |
-| `ceiling-no-opening` | warning | 2 | `default`, `coordination`, `issue` | [`cover_up_to_in`](#ceiling-no-opening) | A part passes through a ceiling with no opening that fits it |
+| `ceiling-no-opening` | warning | 3 | `default`, `coordination`, `issue` | [`cover_up_to_in`](#ceiling-no-opening) | A part passes through a ceiling with no opening that fits it, or equipment that goes above the ceiling hangs below it |
 | `ceiling-riser-opening` | info | 2 | `default`, `coordination`, `issue` | [`cover_up_to_in`](#ceiling-riser-opening) | A pipe or duct riser passes through a ceiling with no opening that fits it |
 | `wall-thickness-differs-from-type` | warning | 1 | `default`, `coordination`, `issue` | none | A wall's thickness differs from its type's |
 | `barrier-reversed-lap` | error | 1 | `default`, `coordination`, `issue` | none | A lap that leads water behind the piece below |
@@ -349,7 +349,7 @@ Built in.
 | `vent-roof-review` | warning | 2 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Open vent pipe at or below the modeled or linked roof, or no roof over a declared vent terminal or only a linked roof's bounds (IPC 903, vent terminals). Check the intended outlet and roof geometry |
 | `vent-header-sizing` | error | 2 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Vent header smaller than the summed fixture units of its stacks and the longest developed length need (IPC 904.5 / Table 906.1) |
 | `vent-header-review` | warning | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Vent header sizing needs review because the outlet path or table limit is uncertain (IPC 904.5 / Table 906.1) |
-| `common-vent` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | A short-pattern double sanitary tee may serve back-to-back water closets only if a project exception allows both horizontal developed lengths (IPC 706.3) |
+| `common-vent` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | A short-pattern double sanitary tee may not receive pumped discharge, and may serve back-to-back water closets only if a project exception allows both horizontal developed lengths (IPC 706.3) |
 | `zone-pressure-off-target` | warning | 1 | `default`, `issue` | none | A zone positive where it should be negative (or the reverse) |
 | `building-pressure-off-target` | warning | 1 | `default`, `issue` | none | The building's net air against its slightly positive target |
 | `pressurization-airflow-missing` | info | 1 | `default`, `issue` | none | An exhaust fan, makeup air unit or unit with no airflow typed |
@@ -544,7 +544,7 @@ A wall top stops short of the slab or flat roof over it. Pack `coordination`, wa
 
 ### ceiling-no-opening
 
-A part passes through a ceiling with no opening that fits it. Pack `coordination`, warning.
+A part passes through a ceiling with no opening that fits it, or equipment that goes above the ceiling hangs below it. Pack `coordination`, warning.
 
 | Parameter | Type | Default | Unit | Range | What it changes |
 | --- | --- | --- | --- | --- | --- |

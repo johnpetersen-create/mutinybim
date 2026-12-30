@@ -100,9 +100,26 @@ it.each([599, 600, 601])("600 mm use travel with %i mm measured room keeps conta
   const complete = checkUseMove(m, question, []);
   expect(complete.state).toBe(gap === 599 ? "blocked" : "clear");
   expect(complete.needsMm).toBe(600);
-  if (gap === 599) expect(complete.hasMm).toBeCloseTo(599, 6);
+  if (gap === 599) {
+    expect(complete.hasMm).toBeCloseTo(599, 6);
+    expect(complete.inTheWay).toMatchObject([{ obstacleId: "SCREEN", sure: true }]);
+  } else {
+    // 600 mm is flush (0 mm intrusion) and 601 mm has 1 mm separation: neither is blocked by an intrusion check.
+    expect(complete.hasMm).toBeNull();
+    expect(complete.inTheWay).toEqual([]);
+  }
+  expect(complete.notChecked).toEqual([]);
+
   const incomplete = checkUseMove(m, question, [{ id: "unloaded-link" }]);
   expect(incomplete.state).toBe(gap === 599 ? "blocked" : "not-proven");
+  expect(incomplete.needsMm).toBe(600);
+  if (gap === 599) {
+    expect(incomplete.hasMm).toBeCloseTo(599, 6);
+    expect(incomplete.inTheWay).toMatchObject([{ obstacleId: "SCREEN", sure: true }]);
+  } else {
+    expect(incomplete.hasMm).toBeNull();
+    expect(incomplete.inTheWay).toEqual([]);
+  }
   expect(incomplete.notChecked).toContainEqual(expect.objectContaining({ id: "unloaded-link" }));
 });
 
@@ -307,4 +324,10 @@ it("reads the model once for any number of uses", () => {
   expect(uses.check({ partId: "cabinet", use: "tray" }).state).toBe("blocked");
   expect(uses.check({ partId: "cabinet", use: "cover" })).toEqual(first);
   expect(reads).toBe(after);
+});
+
+it.each([3000, 2e10, 1e12])("a cover %d mm up isn't proven to have room over furniture whose height nobody stated", (offsetMm) => {
+  const m = scene({}, { at: { offsetMm } });
+  const chair = (y: number) => ({ ...m, elements: { ...m.elements, CHAIR: rec("CHAIR", "component", { partition: { level: "Roof" }, category: "furniture", levelId: "roof", position: { x: 41_000, y: -7_000 + y }, rotationDeg: 0, size: { x: 600, y: 600 } }) } });
+  expect([ask(m).state, ask(chair(-900)).state, ask(chair(-900)).says]).toEqual(["clear", "not-proven", expect.not.stringContaining("level")]);
 });

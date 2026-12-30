@@ -15,7 +15,7 @@ function fixture(model: string) {
 
 it("keeps the original types registered and resolves all manufacturer services and finishes", () => {
   const registered = new Set(builtinPartTypes().map(row => row.id));
-  expect(new Set(products.map(row => row.id)).size).toBe(27);
+  expect(new Set(products.map(row => row.id)).size).toBe(28);
   for (const { id, definition } of products) {
     const v = definition.typeValues;
     expect(registered.has(id)).toBe(true);

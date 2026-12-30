@@ -89,6 +89,18 @@ function renderControls() {
 const walkButton = () => screen.getByRole('button', { name: 'Walk the model' })
 
 describe('the Walk switch on the view toolbar', () => {
+  it('catches a walk that started between the toolbar render and subscription', () => {
+    let inside = false
+    const viewer = {
+      ...viewerWith(),
+      gameWalking: () => inside,
+      onGameWalkChange: () => { inside = true; return () => {} },
+    }
+    renderWith(viewer)
+    expect(walkButton()).toHaveTextContent('Exit')
+    expect(walkButton()).toHaveAttribute('aria-pressed', 'true')
+  })
+
   it('is there beside Home, not pressed', () => {
     renderControls()
     expect(walkButton()).toHaveAttribute('aria-pressed', 'false')

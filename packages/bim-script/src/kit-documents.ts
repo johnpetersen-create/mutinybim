@@ -4,17 +4,32 @@ import { projectIntake } from "./kit-project-intake";
 import { projectTemplates } from "./kit-project-template";
 import { runClashCheck } from "./kit-checks";
 import { readDecisionReach, traceFindings, type CoordinationTraceOptions, type DecisionReachSpec } from "./finding-trace";
+import { asBuiltDifferencesRead, feedbackLogScheduleRead, type AsBuiltDifferencesResult, type AsBuiltDifferencesSpec, type FeedbackLogScheduleResult, type FeedbackLogScheduleSpec } from "./kit-as-built";
 import type { DecisionReach } from "@permitzip/bim-kernel/findings";
 import type { ElementCoordinationTrace } from "@permitzip/bim-kernel";
 import { compareSubmittalRevisions, submittalCoverage, submittalLineReview, type SubmittalCoverage, type SubmittalCoverageScope, type SubmittalLineReview, type SubmittalLineReviewInput, type SubmittalRevisionCompareInput, type SubmittalRevisionComparison } from "@permitzip/bim-kernel";
 import { sheetCitationUpdates, isReadonlyArray, explainPlanVisibility, type PlanVisibilityReport } from "@permitzip/bim-kernel";
 import {
   censusSpecReferences,
+  changeSummary,
+  changeSummaryNoteCommands,
   isLiveElement,
   componentCatalogDigest,
   reviewComponentRatings,
+  type CarbonDelta,
+  type ChangeSummary,
+  type ChangeSummaryCarbonBlock,
+  type ChangeSummaryCarbonState,
+  type ChangeSummaryCostBlock,
+  type ChangeSummaryCostState,
+  type ChangeSummaryInput,
+  type ChangeSummaryRow,
+  type ChangeSummaryRowCarbonState,
+  type ChangeSummaryRowCostState,
+  type ChangeSummarySource,
   type ComponentRatingQuery,
   type PinnedComponentCatalog,
+  type PricedDelta,
   type SpecReferenceCensusReport,
   type SpecSheetTableSpec,
   type SpecSourceMeta,
@@ -127,6 +142,7 @@ import {
   scheduleTemplatesOf,
   SCHEDULE_CATEGORIES,
   SCHEDULE_CATEGORY_CLASSES,
+  SYSTEM_LINE_PATTERNS,
   scheduleFields as sheetListFields,
   layoutOneLine,
   modelAabb,
@@ -489,9 +505,11 @@ export interface ReferenceRegionReading {
   readonly name: string;
   /** The region on the page, in page units with y up. */
   readonly rect: { readonly min: { readonly x: number; readonly y: number }; readonly max: { readonly x: number; readonly y: number } };
-  /** Model mm per page unit inside the region. Pass it as `expectedMmPerUnit` to measure inside it. */
+  /** Model mm per page unit along X inside the region. Pass it as `expectedMmPerUnit` to measure inside it. */
   readonly mmPerUnit: number;
-  /** The drawing scale on paper it works out to, such as "1:20". */
+  /** Model mm per page unit along Y when calibrated for a stretched scan; null when uniform. Pass it as `expectedMmPerUnitY`. */
+  readonly mmPerUnitY: number | null;
+  /** The drawing scale on paper it works out to, such as "1:20" or "1:57 X / 1:60 Y". */
   readonly scale: string;
   /** The known distance it was calibrated from, in millimetres. */
   readonly distanceMm: number;
@@ -515,7 +533,7 @@ export interface ReferenceMeasurementReading {
   readonly review: "pending" | "accepted" | "omitted";
   readonly reviewNote: string | null;
   /** The named region of the page it was measured in, at that region's own scale. Null when the page's scale applied. */
-  readonly region: { readonly id: string; readonly name: string; readonly mmPerUnit: number } | null;
+  readonly region: { readonly id: string; readonly name: string; readonly mmPerUnit: number; readonly mmPerUnitY: number | null } | null;
 }
 
 /** A schedule of one v1 category (the older list format). */
@@ -1748,8 +1766,14 @@ export interface TagAuditSpec {
   readonly maxRows?: number;
 }
 
+const CALIBRATE_UNDERLAY_OPTIONS = knownOptionKeys<Omit<Extract<Command, { type: "calibrate_underlay" }>, "type">>({
+  underlayId: true, calibration: true, expectedDigest: true, modelAt: true, rotationDeg: true,
+});
 const REFERENCE_REGION_OPTIONS = knownOptionKeys<Omit<Extract<Command, { type: "calibrate_reference_region" }>, "type">>({
-  underlayId: true, regionId: true, name: true, expectedDigest: true, pageSize: true, rect: true, a: true, b: true, distanceMm: true,
+  underlayId: true, regionId: true, name: true, expectedDigest: true, pageSize: true, rect: true, a: true, b: true, distanceMm: true, calibrationY: true, diagonal: true,
+});
+const RECORD_REFERENCE_MEASUREMENT_OPTIONS = knownOptionKeys<Omit<Extract<Command, { type: "record_reference_measurement" }>, "type">>({
+  underlayId: true, measurementId: true, label: true, expectedDigest: true, expectedMmPerUnit: true, expectedMmPerUnitY: true, kind: true, pageSize: true, points: true, outlines: true, deductions: true,
 });
 const TAG_AUDIT_OPTIONS = knownOptionKeys<TagAuditSpec>({ schedule: true, sheets: true, maxRows: true });
 
@@ -1816,6 +1840,56 @@ export interface SiteSummarySheetSpec {
 }
 /** The summary as printed, with the sheet it went on. */
 export type SiteSummarySheet = SiteSummary & { readonly sheetId: string; readonly number: string };
+
+export type {
+  ChangeSummary,
+  ChangeSummaryCarbonBlock,
+  ChangeSummaryCarbonState,
+  ChangeSummaryCostBlock,
+  ChangeSummaryCostState,
+  ChangeSummaryRow,
+  ChangeSummaryRowCarbonState,
+  ChangeSummaryRowCostState,
+  ChangeSummarySource,
+};
+
+/** Input to `documents.changeSummarySheet`: a `cost.versionDelta` or `cost.quantityChange` read, plus opt-in pricing, optional carbon delta, and optional drawing-set attachment. */
+export interface ChangeSummarySheetSpec {
+  /** The new sheet's number, like "G-936". */
+  readonly number: string;
+  /** Sheet title. Default "CHANGE SUMMARY". */
+  readonly name?: string;
+  readonly id?: string;
+  /** Title block id (e.g. "arch_d_mutinybim", "ansi_b_mutinybim"). Defaults to the model's standard title block. */
+  readonly titleBlock?: SheetSpec["titleBlock"];
+  /** Sidebar discipline / group / sort order. Default: discipline "general", group "General". */
+  readonly discipline?: string;
+  readonly group?: string;
+  readonly sortOrder?: number;
+  /** Output of `cost.versionDelta(ctx)` or `cost.quantityChange(ctx, { added })`. */
+  readonly change: import("./kit-cost").VersionDelta | import("./kit-cost").QuantityChangeRead;
+  /** Override for the earlier version / issue label. Defaults to `change.fromName` (or "Earlier issue"). */
+  readonly from?: string;
+  /** Override for the later version / issue label. Defaults to `change.toName` (or "Later issue"). */
+  readonly to?: string;
+  /** Opt-in priced delta from `cost.priceDelta(...)`. Amounts are ONLY printed when `showAmounts: true`. */
+  readonly priced?: PricedDelta;
+  /** Print monetary amounts on the sheet. Default `false`: amounts are withheld and no money is stored in the model. */
+  readonly showAmounts?: boolean;
+  /** Optional embodied carbon A1-A3 delta from `cost.carbonDelta(change.lines, source)`. */
+  readonly carbon?: CarbonDelta;
+  /** Attach the new change summary sheet to an existing saved sheet set (by id or name), so it issues with the drawing set. */
+  readonly sheetSet?: string;
+  /** Where to insert the sheet in `sheetSet`: `"start"` or `"end"` (default `"end"`). */
+  readonly sheetSetPosition?: "start" | "end";
+}
+
+/** The generated change summary sheet metadata, plus the attached sheet set if requested. */
+export type ChangeSummarySheet = ChangeSummary & {
+  readonly sheetId: string;
+  readonly number: string;
+  readonly sheetSet?: { readonly id: string; readonly name: string; readonly sheetIds: readonly string[] };
+};
 
 /** One checked page: its sheet and the hash of what it printed. A `proofSheet` report is one. */
 export interface PageProof {
@@ -2041,8 +2115,12 @@ export interface ViewChanges {
    * Replaces the view's hidden drafting list (classic categories and granular toggles).
    */
   readonly hideDrafting?: readonly HideDrafting[];
-  /** Replaces the view's per-category and per-service (`"service:<id>"`) graphics overrides map. Pass `{}` to clear all overrides. */
-  readonly categoryOverrides?: Readonly<Record<string, CategoryOverrideSpec>>;
+  /**
+   * Merges per-category and per-service (`"service:<id>"`) graphics overrides into the view's existing overrides:
+   * categories omitted keep their overrides; named categories replace their override; `null` clears that single
+   * category (`{ pipe: null }`); `{}` or `null` clears every override on the view.
+   */
+  readonly categoryOverrides?: Readonly<Record<string, CategoryOverrideSpec | null>> | null;
   /** Optional custom closed polygon crop boundary (model coordinates, >= 3 corners); `null` resets to rectangular crop. */
   readonly cropPolygon?: readonly { readonly x: Measure; readonly y: Measure }[] | null;
   /** Partial diagram layout hints merged in place into a live diagram view (`compact`, `maxWidthMm`, `labels`, `textOffsets`, `pins`, etc.). */
@@ -2179,6 +2257,52 @@ function toCategoryOverrides(spec: Readonly<Record<string, CategoryOverrideSpec>
     };
   }
   return out;
+}
+
+function viewCategoryOverridesPatch(
+  ctx: ScriptContext,
+  viewId: string,
+  changes: NonNullable<ViewChanges["categoryOverrides"]> | null,
+): { readonly viewId: string; readonly categoryOverrides: NonNullable<ViewProps["categoryOverrides"]> } {
+  if (changes === null) {
+    const resolvedId = onWorking(ctx, "documents.setView", (m) => viewIn(m, viewId, "view").id);
+    return { viewId: resolvedId, categoryOverrides: {} };
+  }
+  if (typeof changes !== "object" || Array.isArray(changes)) {
+    throw new ScriptRunError("documents.setView: `categoryOverrides` must be an object mapping category ids to overrides (or null to clear all).");
+  }
+  const entries = Object.entries(changes);
+  if (entries.length === 0) {
+    const resolvedId = onWorking(ctx, "documents.setView", (m) => viewIn(m, viewId, "view").id);
+    return { viewId: resolvedId, categoryOverrides: {} };
+  }
+  const view = onWorking(ctx, "documents.setView", (m) => viewIn(m, viewId, "view"));
+  const next: Record<string, PatchCategoryOverride> = {};
+  for (const [id, o] of Object.entries(view.props?.categoryOverrides ?? {})) {
+    const { pattern, ...rest } = o;
+    if (pattern !== undefined) {
+      const known = SYSTEM_LINE_PATTERNS.find((p) => p === pattern);
+      if (!known) {
+        throw new ScriptRunError(`documents.setView: existing override for "${id}" uses line pattern "${pattern}" from a newer version; set its pattern explicitly or clear it with null.`);
+      }
+      next[id] = { ...rest, pattern: known };
+    } else {
+      next[id] = { ...rest };
+    }
+  }
+  for (const [id, spec] of entries) {
+    if (spec === undefined) continue;
+    if (spec === null) {
+      delete next[id];
+      continue;
+    }
+    const { singleLineBelow, ...rest } = spec;
+    next[id] = {
+      ...rest,
+      ...(singleLineBelow !== undefined ? { singleLineBelowMm: mm(singleLineBelow, `Single-line threshold for ${id}`) } : {}),
+    };
+  }
+  return { viewId: view.id, categoryOverrides: next };
 }
 
 /** A vertical orthographic view (section or elevation): the line it cuts/looks from, which side it faces, and how far it sees. */
@@ -2972,6 +3096,23 @@ const CAD_OPENING_OPTIONS = knownOptionKeys<OpeningFromCadSpec>({
 const BCF_IMPORT_PREVIEW_OPTIONS = knownOptionKeys<Pick<BcfImportScriptOptions, "projectId">>({ projectId: true });
 const BCF_IMPORT_APPLY_OPTIONS = knownOptionKeys<BcfImportScriptOptions>({ projectId: true, topics: true });
 const SITE_SUMMARY_SHEET_OPTIONS = knownOptionKeys<SiteSummarySheetSpec>({ number: true, name: true, id: true, parcelId: true, sources: true, proForma: true, showAmounts: true });
+const CHANGE_SUMMARY_SHEET_OPTIONS = knownOptionKeys<ChangeSummarySheetSpec>({
+  number: true,
+  name: true,
+  id: true,
+  titleBlock: true,
+  discipline: true,
+  group: true,
+  sortOrder: true,
+  change: true,
+  from: true,
+  to: true,
+  priced: true,
+  showAmounts: true,
+  carbon: true,
+  sheetSet: true,
+  sheetSetPosition: true,
+});
 const SPOT_ELEVATION_OPTIONS = knownOptionKeys<SpotElevationSpec>({ elementId: true, anchor: true, label: true });
 const SPOT_LABEL_OPTIONS = knownOptionKeys<NonNullable<SpotElevationSpec["label"]>>({ view: true, head: true, id: true });
 const TEMPLATE_OPTIONS = knownOptionKeys<TemplateScheduleSpec>({ template: true, name: true, filters: true, id: true });
@@ -4233,6 +4374,161 @@ export const documents = {
     return { ...summary, sheetId, number };
   },
 
+  /**
+   * Builds a printable Change Summary sheet from `cost.versionDelta(ctx)` or `cost.quantityChange(ctx, { added })`
+   * (#2274), showing element counts added/modified/removed per kind, quantity delta lines with contributor counts,
+   * opt-in priced columns (`priced` + `showAmounts: true`), and optional embodied carbon A1-A3 deltas (`carbon`).
+   *
+   * By default (`showAmounts` omitted or `false`), no monetary amounts are printed and no private prices are stored
+   * in the model. When `priced` is provided with `showAmounts: false`, cost reads "withheld". Unpriced and unfactored
+   * lines are explicitly called out, never silently zeroed; missing or unfactored carbon reads "Not estimated".
+   *
+   * Every note is validated against the sheet's drawing area before creation so the sheet passes `documents.proofSheet`
+   * with zero collisions and zero note overhangs. Pass `sheetSet` (id or name of an existing saved sheet set) to
+   * attach the sheet directly to a drawing set for printing/issuing.
+   */
+  changeSummarySheet(ctx: ScriptContext, spec: ChangeSummarySheetSpec): ChangeSummarySheet {
+    const helper = "documents.changeSummarySheet";
+    if (Array.isArray(ctx) || !spec || typeof spec !== "object") {
+      throw new ScriptRunError(
+        `${helper}(ctx, spec) takes your script's ctx, then { number, change, from?, to?, priced?, showAmounts?, carbon?, sheetSet? }.`,
+      );
+    }
+    assertKnownOptions(spec, CHANGE_SUMMARY_SHEET_OPTIONS, helper);
+    const number = typeof spec.number === "string" ? spec.number.trim() : "";
+    if (!number) throw new ScriptRunError(`${helper}: give the sheet a number, like "G-936".`);
+    const name = spec.name ?? "CHANGE SUMMARY";
+    nameFits("Sheet number", number, SHEET_NUMBER_MAX_CHARS);
+    nameFits("Sheet name", name, SHEET_NAME_MAX_CHARS);
+    if (spec.showAmounts !== undefined && typeof spec.showAmounts !== "boolean") {
+      throw new ScriptRunError(`${helper}: showAmounts must be true or false.`);
+    }
+    if (spec.sheetSetPosition !== undefined && spec.sheetSetPosition !== "start" && spec.sheetSetPosition !== "end") {
+      throw new ScriptRunError(`${helper}: sheetSetPosition must be "start" or "end".`);
+    }
+    if (spec.sheetSet !== undefined && (typeof spec.sheetSet !== "string" || spec.sheetSet.trim() === "")) {
+      throw new ScriptRunError(`${helper}: sheetSet must be the id or name of an existing saved sheet set.`);
+    }
+    const rawChange = spec.change as unknown;
+    if (
+      !rawChange ||
+      typeof rawChange !== "object" ||
+      !Array.isArray((rawChange as { lines?: unknown }).lines) ||
+      typeof (rawChange as { digest?: unknown }).digest !== "string" ||
+      !(rawChange as { elements?: unknown }).elements ||
+      typeof (rawChange as { elements?: unknown }).elements !== "object" ||
+      !Array.isArray((rawChange as { elements: { byKind?: unknown } }).elements.byKind)
+    ) {
+      throw new ScriptRunError(
+        `${helper}: change must be the result of cost.versionDelta(ctx) or cost.quantityChange(ctx, { added }).`,
+      );
+    }
+    if (spec.priced !== undefined) {
+      const p = spec.priced as unknown;
+      if (
+        !p ||
+        typeof p !== "object" ||
+        !Array.isArray((p as { lines?: unknown }).lines) ||
+        !Array.isArray((p as { noRate?: unknown }).noRate) ||
+        !(p as { source?: unknown }).source ||
+        !(p as { coverage?: unknown }).coverage
+      ) {
+        throw new ScriptRunError(`${helper}: priced must be the PricedDelta returned by cost.priceDelta(...).`);
+      }
+    }
+    if (spec.carbon !== undefined) {
+      const c = spec.carbon as unknown;
+      if (
+        !c ||
+        typeof c !== "object" ||
+        !Array.isArray((c as { lines?: unknown }).lines) ||
+        !Array.isArray((c as { unfactored?: unknown }).unfactored) ||
+        !(c as { source?: unknown }).source ||
+        !(c as { coverage?: unknown }).coverage
+      ) {
+        throw new ScriptRunError(`${helper}: carbon must be the CarbonDelta returned by cost.carbonDelta(...).`);
+      }
+    }
+
+    const isVersionDelta = "fromVersion" in spec.change && "toVersion" in spec.change;
+    const fromLabel =
+      (typeof spec.from === "string" && spec.from.trim() !== "" ? spec.from.trim() : undefined) ??
+      (isVersionDelta ? spec.change.fromName : "Earlier issue");
+    const toLabel =
+      (typeof spec.to === "string" && spec.to.trim() !== "" ? spec.to.trim() : undefined) ??
+      (isVersionDelta ? spec.change.toName : "Later issue");
+
+    const { basis, existingSet } = onWorking(ctx, helper, (model) => ({
+      basis: { modelId: model.modelId, revision: model.revision },
+      existingSet: spec.sheetSet !== undefined ? sheetSetIn(model, spec.sheetSet) : null,
+    }));
+
+    const summaryInput: ChangeSummaryInput = {
+      basis,
+      source: isVersionDelta ? "version_delta" : "quantity_change",
+      fromLabel,
+      toLabel,
+      ...(isVersionDelta
+        ? {
+            fromRevision: spec.change.fromRevision,
+            toRevision: spec.change.toRevision,
+            changedCount: spec.change.changedCount,
+          }
+        : { missing: spec.change.missing }),
+      elements: spec.change.elements,
+      lines: spec.change.lines,
+      digest: spec.change.digest,
+      ...(spec.priced !== undefined ? { priced: spec.priced } : {}),
+      ...(spec.showAmounts !== undefined ? { showAmounts: spec.showAmounts } : {}),
+      ...(spec.carbon !== undefined ? { carbon: spec.carbon } : {}),
+    };
+
+    const summary = changeSummary(summaryInput);
+    const sheetId = spec.id ?? ctx.id("sheet");
+    let notes: readonly Command[];
+    try {
+      notes = changeSummaryNoteCommands(summary, sheetId, `${sheetId}-chg`, spec.titleBlock);
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      throw new ScriptRunError(`${helper}: ${error.message}`);
+    }
+
+    ctx.edit({
+      type: "create_sheet",
+      sheetId,
+      number,
+      name,
+      ...(spec.titleBlock ? { titleBlock: spec.titleBlock } : {}),
+      discipline: spec.discipline ?? "general",
+      group: spec.group ?? "General",
+      ...(spec.sortOrder !== undefined ? { sortOrder: spec.sortOrder } : {}),
+    });
+    for (const command of notes) ctx.edit(command);
+
+    let attachedSheetSet: { readonly id: string; readonly name: string; readonly sheetIds: readonly string[] } | undefined;
+    if (existingSet) {
+      const currentIds = existingSet.sheetIds.map(String);
+      const nextIds = currentIds.includes(sheetId)
+        ? currentIds
+        : spec.sheetSetPosition === "start"
+          ? [sheetId, ...currentIds]
+          : [...currentIds, sheetId];
+      ctx.edit({
+        type: "update_sheet_set",
+        setId: existingSet.id,
+        sheetIds: nextIds,
+      });
+      attachedSheetSet = { id: existingSet.id, name: existingSet.name, sheetIds: nextIds };
+    }
+
+    return {
+      ...summary,
+      sheetId,
+      number,
+      ...(attachedSheetSet ? { sheetSet: attachedSheetSet } : {}),
+    };
+  },
+
   /** Merge one reviewed batch into the preceding page register. Unreviewed pages carry forward. */
   pageRevisionSet(previous: readonly PageProof[], reviewed: readonly PageProof[]): PageRevisionSet {
     const index = (pages: readonly PageProof[]) => {
@@ -4338,10 +4634,20 @@ export const documents = {
   /** Creates a live design metrics schedule (area by use and level, floors left out, counts; never cost). Returns its view id. */
   designMetricsSchedule,
   /**
+   * Calibrates a linked PDF, image, or CAD underlay by two points and a real distance, a printed scale, or CAD units.
+   * For stretched scans, pass `calibrationY` (a vertical reference distance) and an optional `diagonal` check on
+   * `method: "two_points"` so lengths and areas use independent X and Y scales.
+   */
+  calibrateUnderlay(ctx: ScriptContext, input: Omit<Extract<Command, { type: "calibrate_underlay" }>, "type">): void {
+    assertKnownOptions(input, CALIBRATE_UNDERLAY_OPTIONS, "documents.calibrateUnderlay");
+    ctx.edit({ ...input, type: "calibrate_underlay" });
+  },
+  /**
    * Names a rectangle of a calibrated, pinned PDF page that is drawn at its own scale (a 1:20 detail on a 1:100 plan),
-   * from two points inside it and the real distance between them. A measurement wholly inside the region then uses its
-   * scale (pass the region's `mmPerUnit` as `expectedMmPerUnit`); one that crosses its edge is refused. The same
-   * `regionId` again recalibrates it, and measurements taken in it go stale. Returns the region id.
+   * from two points inside it and the real distance between them. Pass optional `calibrationY` and `diagonal` for a
+   * stretched scan. A measurement wholly inside the region then uses its scale (pass the region's `mmPerUnit` as
+   * `expectedMmPerUnit`, and `mmPerUnitY` as `expectedMmPerUnitY` when stretched); one that crosses its edge is
+   * refused. The same `regionId` again recalibrates it, and measurements taken in it go stale. Returns the region id.
    */
   calibrateReferenceRegion(ctx: ScriptContext, input: Omit<Extract<Command, { type: "calibrate_reference_region" }>, "type" | "regionId"> & { readonly regionId?: string }): string {
     assertKnownOptions(input, REFERENCE_REGION_OPTIONS, "documents.calibrateReferenceRegion");
@@ -4355,13 +4661,15 @@ export const documents = {
       const page = model.elements[underlayId];
       if (!isLiveElement(page) || page.kind !== "drawing_underlay") throw new ScriptRunError(`documents.referenceRegions: "${underlayId}" is no linked drawing this script read. Add its id to reads.ids.`);
       return (page.referenceRegions ?? []).map((r) => ({
-        id: r.id, name: r.name, rect: { min: { ...r.rect.min }, max: { ...r.rect.max } }, mmPerUnit: r.mmPerUnit,
-        scale: referenceRegionScaleText(r.mmPerUnit), distanceMm: r.distanceMm,
+        id: r.id, name: r.name, rect: { min: { ...r.rect.min }, max: { ...r.rect.max } },
+        mmPerUnit: r.mmPerUnit, mmPerUnitY: r.mmPerUnitY ?? null,
+        scale: referenceRegionScaleText(r.mmPerUnit, r.mmPerUnitY), distanceMm: r.distanceMm,
       }));
     });
   },
   /** Records source geometry from a calibrated, pinned PDF. It stays pending until reviewed. */
   recordReferenceMeasurement(ctx: ScriptContext, input: Omit<Extract<Command, { type: "record_reference_measurement" }>, "type" | "measurementId"> & { readonly measurementId?: string }): string {
+    assertKnownOptions(input, RECORD_REFERENCE_MEASUREMENT_OPTIONS, "documents.recordReferenceMeasurement");
     const measurementId = input.measurementId ?? ctx.id("measurement");
     ctx.edit({ ...input, type: "record_reference_measurement", measurementId });
     return measurementId;
@@ -4379,7 +4687,7 @@ export const documents = {
         outlines: row.kind === "area" ? 1 + (row.otherOutlines?.length ?? 0) : 0,
         deductions: row.deductions?.length ?? 0,
         review: row.review, reviewNote: row.reviewNote ?? null,
-        region: row.region ? { id: row.region.id, name: row.region.name, mmPerUnit: row.region.mmPerUnit } : null,
+        region: row.region ? { id: row.region.id, name: row.region.name, mmPerUnit: row.region.mmPerUnit, mmPerUnitY: row.region.mmPerUnitY ?? null } : null,
       };
     });
   },
@@ -5044,6 +5352,7 @@ export const documents = {
     assertKnownOptions(changes, VIEW_CHANGE_OPTIONS, "documents.setView");
     if (changes.level !== undefined && changes.level !== null) throw new ScriptRunError("documents.setView: use level: null to clear a section or elevation filter. Use markerLevelId to place its marker on one floor.");
     const linked = changes.references === undefined ? undefined : viewReferencesPatch(ctx, viewId, changes.references);
+    const categoryPatch = changes.categoryOverrides === undefined ? undefined : viewCategoryOverridesPatch(ctx, viewId, changes.categoryOverrides);
     const showInDisciplines = changes.showInDisciplines;
     const sectionUpdate =
       showInDisciplines === undefined
@@ -5110,7 +5419,7 @@ export const documents = {
         ...(changes.partMarkFilter !== undefined ? { partMarkFilter: changes.partMarkFilter } : {}),
         ...(changes.typeMarkFallback !== undefined ? { typeMarkFallback: changes.typeMarkFallback } : {}),
         ...(changes.hideDrafting !== undefined ? { hideDrafting: [...changes.hideDrafting] } : {}),
-        ...(changes.categoryOverrides !== undefined ? { categoryOverrides: toCategoryOverrides(changes.categoryOverrides) } : {}),
+        ...(categoryPatch !== undefined ? { categoryOverrides: categoryPatch.categoryOverrides } : {}),
         ...(cropPolygon !== undefined ? { cropPolygon } : {}),
         ...(changes.diagramHints !== undefined ? { diagramHints: changes.diagramHints } : {}),
         ...(changes.locked !== undefined ? { locked: changes.locked } : {}),
@@ -5118,7 +5427,7 @@ export const documents = {
     };
     // Nothing named a change: no step, rather than an edit that changes nothing.
     if (Object.keys(props).length === 0) return;
-    ctx.edit({ type: "set_view_properties", viewId: linked?.viewId ?? viewId, props });
+    ctx.edit({ type: "set_view_properties", viewId: linked?.viewId ?? categoryPatch?.viewId ?? viewId, props });
   },
   /**
    * Hides linked elements in one view, one by one, by IFC GlobalId: an old
@@ -6167,6 +6476,25 @@ export const documents = {
    */
   decisionReach(ctx: ScriptContext, spec: DecisionReachSpec): DecisionReach {
     return readDecisionReach(ctx, spec);
+  },
+  /**
+   * Compare a baseline design snapshot against an as-built snapshot (#2261): classifies every changed element into
+   * `moved` (planar/vertical/3D displacement in mm), `resized` (before/after dimension summary), `retyped` (before/after
+   * type names), `added`, and `removed`, and joins all linked questions/field-verify notes, divergences, finding ledger
+   * decisions, and determinations. Any changed element without a linked recorded reason explicitly reports
+   * `hasRecordedReason: false` and `reasonSummary: "no recorded reason"`. Works across host saved versions or frozen
+   * gates (`reads.asBuiltDifferences`), in-script edits (`{ compareEdits: true }`), or explicit snapshots (`{ baseline }`).
+   */
+  asBuiltDifferences(ctx: ScriptContext, spec?: AsBuiltDifferencesSpec): AsBuiltDifferencesResult {
+    return asBuiltDifferencesRead(ctx, spec);
+  },
+  /**
+   * Live status-filterable feedback log schedule (#2261): reads all questions/RFIs, finding/clash decisions, Storybook
+   * determinations, and divergences filtered by `statuses`, `kinds`, and/or `elementIds`, and builds (or places onto
+   * `sheet`) a live `kernel.feedback_log` calculation block that updates automatically whenever any record changes.
+   */
+  feedbackLogSchedule(ctx: ScriptContext, spec?: FeedbackLogScheduleSpec): FeedbackLogScheduleResult {
+    return feedbackLogScheduleRead(ctx, spec);
   },
   /** Find every drawing sheet that draws any of `elementIds`: a placed view that would print it (level, view range, crop or cut, groups, phase, hidden categories), a detail that links it, or the sheet itself. */
   sheetsForElements(ctx: ScriptContext, elementIds: readonly string[]) {

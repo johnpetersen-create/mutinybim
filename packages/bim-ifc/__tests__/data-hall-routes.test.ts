@@ -228,9 +228,14 @@ it("restores every real Showcase tray and busway path with its native cutback fa
   expect(records.filter((r) => r.id.startsWith("g960-")).map((r) => r.id).sort()).toEqual([
     "g960-busway-f1", "g960-busway-s1", "g960-busway-s2", "g960-tray-f1", "g960-tray-s1", "g960-tray-s2",
   ]);
+  // M-155 follows the chosen detour past the comparison wall.
+  expect(records.filter((r) => r.id.startsWith("m155-busway-")).map((r) => r.id).sort()).toEqual([
+    "m155-busway-f1", "m155-busway-f2", "m155-busway-f3", "m155-busway-f4",
+    "m155-busway-s1", "m155-busway-s2", "m155-busway-s3", "m155-busway-s4", "m155-busway-s5",
+  ]);
   expect(totals).toEqual({
     "electrical.data_tray/run_segment": 14, "electrical.data_tray/run_fitting": 4,
-    "electrical.busway_path/run_segment": 60, "electrical.busway_path/run_fitting": 42,
+    "electrical.busway_path/run_segment": 65, "electrical.busway_path/run_fitting": 46,
   });
   // Each join between two profile pieces is one port connection, counted once from each side.
   const linkedEnds = records.reduce((n, row) => n + (row.kind === "run_segment" ? Object.values(row.links).filter(Boolean).length

@@ -46,6 +46,14 @@ async function signUp(name: string): Promise<{ cookie: string; id: string }> {
   return { cookie, id: account.id };
 }
 
+async function placeWall(model: string, owner: string, id: string, x: number, y: number, endX: number, endY: number) {
+  const { main } = await app.models.host(model);
+  const wall: Command = { type: "create_element", elementId: asElementId(id), kind: "wall", levelId: "level-1",
+    size: { thicknessMm: 200 }, placement: { kind: "line", start: { x, y }, end: { x: endX, y: endY } } };
+  expect((await main.sequencer.submit({ actor: { id: owner, name: "Author", kind: "human" },
+    idempotencyKey: id, baseRevision: (await app.models.head(model)).revision, command: wall })).status).toBe("committed");
+}
+
 test("only managers and owners of an organization with a share may represent it", () => {
   const team = { id: "org", name: "Company", owner: "A", size: 3, rights: [] };
   expect(canRepresent({ ...team, role: "owner", grant: "view" })).toBe(true);
@@ -63,6 +71,9 @@ test("only explicit releases can be opened and withdrawing retires every old lin
   const created = await form("/models", { name: "Private title", start: "blank" }, owner.cookie);
   const model = created.headers.get("location")?.match(/\/m\/([a-z0-9-]+)/)?.[1];
   if (!model) throw new Error("Expected a new model");
+  await placeWall(model, owner.id, "first", -4000, -3000, 4000, -3000);
+  await placeWall(model, owner.id, "second", -4000, -3000, -4000, 3000);
+  await placeWall(model, owner.id, "third", 4000, -3000, 4000, 3000);
   const revision = (await app.models.head(model)).revision;
   const route = "/models/" + model + "/releases";
   const prefix = owner.id + "/sets/projects/office/building-model/sets/";
@@ -97,9 +108,19 @@ test("only explicit releases can be opened and withdrawing retires every old lin
   expect(memberShare).not.toContain("who-can-open");
   expect(memberShare).not.toContain(route);
   expect(memberShare).not.toContain(id);
-  for (const endpoint of ["walk", "drawings"]) {
+  for (const endpoint of ["walk", "drawings", "poster"]) {
     expect((await fetch(base + "/showcase-preview/" + id + "/" + endpoint, member)).status).toBe(404);
   }
+  const preview = base + "/showcase-preview/" + id + "/poster";
+  expect((await fetch(preview)).status).toBe(404);
+  const privateImage = await fetch(preview, { headers: { cookie: owner.cookie } });
+  expect(privateImage.status).toBe(200);
+  expect(privateImage.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+  const png = Buffer.from(await privateImage.arrayBuffer());
+  expect(png.subarray(1, 4).toString()).toBe("PNG");
+  expect(png.readUInt32BE(16)).toBe(720);
+  expect(png.readUInt32BE(20)).toBe(450);
+  expect(png.toString("latin1")).not.toContain("Private title");
   await app.db.unshare(model, other.id, owner.id);
   expect((await fetch(base + "/showcase-preview/" + id + "/walk")).status).toBe(404);
   expect((await fetch(base + "/showcase/" + id + "/walk")).status).toBe(404);
@@ -117,21 +138,27 @@ test("only explicit releases can be opened and withdrawing retires every old lin
   expect(body).toContain('"modelId":"play"');
   expect(body).not.toContain("Private title");
   expect(body).not.toContain(owner.id);
-  const { main } = await app.models.host(model);
-  const wall: Command = { type: "create_element", elementId: asElementId("later-wall"), kind: "wall", levelId: "level-1",
-    size: { thicknessMm: 200 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 4000, y: 0 } } };
-  expect((await main.sequencer.submit({ actor: { id: owner.id, name: "Author", kind: "human" },
-    idempotencyKey: "wall", baseRevision: revision, command: wall })).status).toBe("committed");
+  const poster = base + "/showcase/" + link + "/poster";
+  const picture = await fetch(poster);
+  expect(picture.headers.get("content-type")).toBe("image/png");
+  expect(picture.headers.get("cache-control")).toBe("no-store");
+  expect(picture.headers.get("cross-origin-resource-policy")).toBe("cross-origin");
+  expect(Buffer.from(await picture.arrayBuffer()).equals(png)).toBe(true);
+  await placeWall(model, owner.id, "later-wall", 0, 0, 4000, 0);
+  expect(Buffer.from(await (await fetch(poster)).arrayBuffer()).equals(png)).toBe(true);
   expect(await (await fetch(walk)).text()).toBe(body);
   expect((await manage({ ...draft, revision: String((await app.models.head(model)).revision) })).status).toBe(409);
   expect((await manage({ action: "withdraw", id, link })).status).toBe(303);
   expect((await fetch(walk)).status).toBe(404);
   expect((await fetch(drawings)).status).toBe(404);
+  expect((await fetch(poster)).status).toBe(404);
   expect((await manage({ id, action: "publish", consent: "yes" })).status).toBe(409);
   const fresh = (await page()).match(/showcase-preview\/([a-f0-9-]+)/)?.[1];
   if (!fresh) throw new Error("Missing refreshed private preview");
   expect((await manage({ id: fresh, action: "publish", consent: "yes", listed: "yes" })).status).toBe(303);
   expect(await feed()).toContain("Test tour");
+  expect(await feed()).toContain('"hasPoster":true');
+  expect((await fetch(poster)).status).toBe(404);
   expect((await fetch(walk)).status).toBe(404);
   expect((await manage({ action: "withdraw", id, link })).status).toBe(409);
 }, 60_000);
@@ -145,6 +172,7 @@ test("portfolio publication requires a live grant and never opts into the genera
   const team = randomUUID();
   const orgs = app.db.organizations;
   expect(await orgs.change(owner.id, { action: "create", name: "Studio", team })).toBe(true);
+  await placeWall(model, owner.id, "studio-wall", 0, 0, 5000, 0);
   const route = "/models/" + model + "/releases";
   const save = { action: "save", title: "House", description: "Visit the house", organization: team, slug: "house",
     file: "", revision: String((await app.models.head(model)).revision) };
@@ -163,9 +191,11 @@ test("portfolio publication requires a live grant and never opts into the genera
   const link = tours.match(/"id":"([a-f0-9-]+)"/)?.[1];
   if (!link) throw new Error("Missing studio link");
   expect((await fetch(base + "/showcase/" + link + "/walk")).status).toBe(200);
+  expect((await fetch(base + "/showcase/" + link + "/poster")).status).toBe(200);
   expect(await orgs.change(owner.id, { action: "share", model, team, grant: null, previous: "view" })).toBe(true);
   expect(await (await fetch(catalog)).text()).toBe("[]");
   expect((await fetch(base + "/showcase/" + link + "/walk")).status).toBe(404);
+  expect((await fetch(base + "/showcase/" + link + "/poster")).status).toBe(404);
 }, 60_000);
 
 test("the script host and browser share one release, recheck authority, and reject stale decisions", async () => {
@@ -187,7 +217,7 @@ test("the script host and browser share one release, recheck authority, and reje
     const { run } = showcaseActions({
       origin: base, db: app.db, models: app.models, releases,
       revisionOf: (id, requested) => app.models.revisionOf(id, requested),
-      fileStore: { describe: async () => new Map() }, meshFiles: async () => null, allowSave: () => true,
+      fileStore: { describe: async () => new Map(), open: async () => { throw new Error("Unexpected render"); } }, meshFiles: async () => null, allowSave: () => true,
     });
     const live = async () => {};
     const revoked = async () => { throw new Error("Grant revoked"); };
@@ -232,6 +262,7 @@ test("the script host and browser share one release, recheck authority, and reje
     for (const feed of ["/api/showcases", "/api/showcases?organization=" + team]) {
       expect(await (await fetch(base + feed)).text()).toContain(link);
     }
+    expect((await fetch(url + "/poster")).status).toBe(404); // Empty model has no poster.
     const withdraw = { action: "withdraw", id, link } as const;
     await expect(act(withdraw)).resolves.toMatchObject({ link, url });
     await expect(act(withdraw, true, revoked)).rejects.toThrow("Grant revoked");
@@ -252,3 +283,131 @@ test("the script host and browser share one release, recheck authority, and reje
     releases.close();
   }
 }, 60_000);
+
+test("covers are private by default, pinned, versioned and revoked with both listings", async () => {
+  const owner = await signUp("Illustrator");
+  await app.db.confirmEmail(owner.id, "illustrator@example.test");
+  const other = await signUp("Bystander");
+  const created = await form("/models", { name: "Covers", start: "blank" }, owner.cookie);
+  const model = created.headers.get("location")?.match(/\/m\/([a-z0-9-]+)/)?.[1];
+  if (!model) throw new Error("No model");
+  const team = randomUUID();
+  const orgs = app.db.organizations;
+  expect(await orgs.change(owner.id, { action: "create", name: "Atelier", team })).toBe(true);
+  expect(await orgs.change(owner.id, { action: "share", model, team, grant: "view", previous: null })).toBe(true);
+  await placeWall(model, owner.id, "pinned", 0, 0, 6000, 0);
+  const revision = (await app.models.head(model)).revision;
+  const route = "/models/" + model + "/releases";
+  const manage = (data: Record<string, string>) => form(route, data, owner.cookie);
+  expect((await manage({ action: "save", revision: String(revision), title: "Gallery", organization: team,
+    description: "", slug: "", file: "" })).status).toBe(303);
+  const releases = new Showcases(path.join(dataDir, "showcases.sqlite"), app.db);
+  try {
+    const latest = () => releases.mine(model, owner.id)[0]!;
+    const first = latest();
+    const original = releases.poster(first);
+    expect(original).toBeTruthy();
+    const change = (item: typeof first, data: Buffer<ArrayBuffer> | null, cookie = owner.cookie, origin = base) =>
+      fetch(base + route + "/" + item.id + "/cover", { method: "POST", body: data, headers: {
+        cookie, origin, "content-type": "application/octet-stream", "x-cover-action": data ? "upload" : "auto",
+        "x-cover-version": item.coverVersion ?? "original", "x-cover-link": item.link ?? "private",
+      } });
+    const pixels = Buffer.alloc(960 * 540 * 3, 120);
+    expect((await change(first, pixels, other.cookie)).status).toBe(404);
+    expect((await change(first, pixels, owner.cookie, "https://elsewhere.test")).status).toBe(403);
+    expect((await change(first, Buffer.from("not pixels"))).status).toBe(400);
+    expect((await change(first, pixels)).status).toBe(204);
+    const draft = latest();
+    expect(draft.id).not.toBe(first.id);
+    expect(draft.customCover).toBe(true);
+    expect((await fetch(base + "/showcase-preview/" + draft.id + "/poster")).status).toBe(404);
+    const publish = { action: "publish", listed: "yes", portfolio: "yes", consent: "yes" };
+    expect((await manage({ ...publish, id: first.id })).status).toBe(409);
+    expect((await manage({ ...publish, id: draft.id })).status).toBe(303);
+    const live = latest();
+    expect((await change(draft, pixels)).status).toBe(409);
+    const url = base + "/showcase/" + live.link;
+    const read = async (suffix: string) => Buffer.from(await (await fetch(url + suffix)).arrayBuffer());
+    const walk = await read("/walk");
+    const uploaded = await read("/poster");
+    expect(uploaded.readUInt32BE(16)).toBe(960);
+    expect(uploaded.readUInt32BE(20)).toBe(540);
+    for (const org of ["", team]) expect(await releases.catalog(org, "")).toContainEqual(
+      expect.objectContaining({ id: live.link, hasPoster: true }));
+    expect((await change(live, pixels.fill(40))).status).toBe(204);
+    expect((await change(live, pixels)).status).toBe(409);
+    expect(await read("/poster")).not.toEqual(uploaded);
+    await placeWall(model, owner.id, "new", 0, 0, 0, 4500);
+    expect((await change(latest(), null)).status).toBe(204);
+    expect(await read("/poster")).toEqual(Buffer.from(original!));
+    expect(await read("/walk")).toEqual(walk);
+    expect(latest().link).toBe(live.link);
+    expect(await orgs.change(owner.id, { action: "share", model, team, grant: null, previous: "view" })).toBe(true);
+    expect((await change(latest(), pixels)).status).toBe(404);
+    expect((await fetch(url + "/poster")).status).toBe(404);
+    expect((await manage({ action: "withdraw", id: live.id, link: live.link! })).status).toBe(303);
+    expect((await fetch(url + "/poster")).status).toBe(404);
+  } finally { releases.close(); }
+}, 60_000);
+
+test("a company can delegate listed covers to viewers and revoke permission during generation", async () => {
+  const owner = await signUp("Curator");
+  const member = await signUp("Designer");
+  await app.db.confirmEmail(owner.id, "curator@example.test");
+  await app.db.confirmEmail(member.id, "designer@example.test");
+  const actor = await app.db.userById(member.id);
+  const created = await form("/models", { name: "House", start: "blank" }, owner.cookie);
+  const model = created.headers.get("location")?.match(/\/m\/([a-z0-9-]+)/)?.[1];
+  if (!model || !actor) throw new Error("Missing model or account");
+  const team = randomUUID(), id = randomUUID();
+  const { change } = app.db.organizations;
+  expect(await change(owner.id, { action: "create", team, name: "Office" })).toBe(true);
+  expect(await change(owner.id, { action: "invite", team, invitations: [{ id, email: "designer@example.test" }] })).toBe(true);
+  expect(await change(member.id, { action: "accept", id })).toBe(true);
+  expect(await change(owner.id, { action: "share", model, team, grant: "view", previous: null })).toBe(true);
+  await placeWall(model, owner.id, "house", 0, 0, 6000, 0);
+  const revision = (await app.models.head(model)).revision;
+  const route = "/models/" + model + "/releases";
+  const read = (url = route) => fetch(base + url, { headers: { cookie: member.cookie } });
+  const manage = (fields: Record<string, string>) => form(route, fields, owner.cookie);
+  const releases = new Showcases(path.join(dataDir, "showcases.sqlite"), app.db);
+  try {
+    const listed = () => releases.mine(model, owner.id).find(r => r.title === "Gallery")!;
+    for (const title of ["Gallery", "Link only", "Draft"]) {
+      expect((await manage({ action: "save", revision: String(revision), title, organization: team,
+        description: "", slug: "", file: "" })).status).toBe(303);
+      if (title === "Draft") continue;
+      const snapshot = releases.mine(model, owner.id).find(r => r.title === title)!;
+      expect((await manage({ action: "publish", id: snapshot.id, listed: title === "Gallery" ? "yes" : "", consent: "yes" })).status).toBe(303);
+    }
+    expect((await read()).status).toBe(403);
+    const policy = { admin: [], manager: [], member: ["covers" as const] };
+    expect(await change(owner.id, { action: "roles", team, previous: null, policy })).toBe(true);
+    const current = listed(), link = current.link!;
+    expect(await (await read("/models/" + model + "/share")).text()).toContain("Manage showcase covers");
+    const page = await (await read()).text();
+    expect(page).toContain(link);
+    expect(page).not.toContain(current.id);
+    expect(page).not.toMatch(/Link only|Draft|Withdraw/);
+    expect((await form(route, { action: "withdraw", id: current.id, link }, member.cookie)).status).toBe(403);
+    const upload = () => fetch(base + route + "/" + link + "/cover", { method: "POST", body: Buffer.alloc(960 * 540 * 3, 110),
+      headers: { cookie: member.cookie, origin: base, "content-type": "application/octet-stream", "x-cover-action": "upload",
+        "x-cover-version": current.coverVersion ?? "original", "x-cover-link": link } });
+    expect((await upload()).status).toBe(204);
+    expect((await upload()).status).toBe(409);
+    const saved = listed();
+    const { run } = showcaseActions({
+      origin: base, db: app.db, models: app.models, releases,
+      revisionOf: (key, requested) => app.models.revisionOf(key, requested),
+      fileStore: { describe: async () => new Map(), open: async () => { throw new Error("Unexpected render"); } },
+      meshFiles: async () => null, allowSave: () => true,
+    });
+    await expect(run(actor, model, revision, { action: "cover", id: link, link, coverVersion: saved.coverVersion!,
+      source: "auto", consent: true }, true, async () => {
+      expect(await change(owner.id, { action: "roles", team, previous: policy, policy: { ...policy, member: [] } })).toBe(true);
+    })).rejects.toMatchObject({ status: 409 });
+    expect(listed().coverVersion).toBe(saved.coverVersion);
+    expect((await read()).status).toBe(403);
+    expect((await upload()).status).toBe(404);
+  } finally { releases.close(); }
+}, 120_000);

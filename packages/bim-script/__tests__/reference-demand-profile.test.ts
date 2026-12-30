@@ -37,7 +37,9 @@ describe("demand profile reference entries", () => {
     ["maximum floor area", "civil.yieldStudy"],
     ["electrical.demand_area_zone", "electrical.setDemandProfile"],
     ["dwelling_optional", "ctx.read"],
+    ["dwelling_standard", "ctx.read"],
     ["E-204", "ctx.read"],
+    ["E-210", "ctx.read"],
   ])("%s finds %s in the first three", (query, name) => {
     expect(top(query)).toContain(name);
   });

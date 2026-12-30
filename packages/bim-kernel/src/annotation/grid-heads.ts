@@ -113,6 +113,37 @@ function isotonic(values: readonly number[], weights: readonly number[]): number
   return blocks.flatMap((b) => Array.from({ length: b.count }, () => b.sum / b.weight));
 }
 
+/** Space the crossings in a section's single top row, in paper mm. Keep the
+ * order along the cut (including both crossings of a curved grid). As on a
+ * plan, subtract the required gaps before fitting the nearest ordered row.
+ * Clamping that fit keeps the end heads inside the frame when the row fits.
+ */
+export function sectionGridHeadXs(crossings: readonly { x: number; label: string }[], radius: number, left: number, right: number): number[] {
+  const result = crossings.map(c => c.x);
+  if (crossings.length < 2) return result;
+  const row = crossings.map(({ x, label }, i) => ({ x, i, half: Math.max(radius, paperTextWidth(label, 2.6, true) / 2 + 0.4) }))
+    .sort((a, b) => a.x - b.x);
+  const offsets = [0];
+  let crowded = false;
+  for (let i = 1; i < row.length; i++) {
+    const a = nth(row, i - 1), b = nth(row, i);
+    const gap = a.half + b.half + GRID_HEAD_GAP_MM;
+    if (b.x - a.x < gap) crowded = true;
+    offsets.push(nth(offsets, i - 1) + gap);
+  }
+  if (!crowded) return result;
+  const start = left + nth(row, 0).half;
+  const end = right - nth(row, row.length - 1).half - nth(offsets, row.length - 1);
+  // An overfull row cannot fit at this scale. Keep every datum visible.
+  if (end < start) return result;
+  const fit = isotonic(row.map((c, i) => c.x - nth(offsets, i)), row.map(() => 1));
+  row.forEach((c, i) => {
+    const x = Math.min(end, Math.max(start, nth(fit, i))) + nth(offsets, i);
+    if (Math.abs(x - c.x) > 1e-6) result[c.i] = x;
+  });
+  return result;
+}
+
 /**
  * Place every grid head. Heads that already clear each other print straight.
  * Heads that touch are spread sideways by the least movement that leaves a

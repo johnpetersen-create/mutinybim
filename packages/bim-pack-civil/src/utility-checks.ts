@@ -495,12 +495,11 @@ export function analyzeSiteUtilities(
         ...(surfaceProfile ? { surfaceProfile } : {}),
       });
       if (coverResult.meetsMinCover === false && coverResult.minCoverMm !== null) {
-        const pt = coverResult.minCoverPointMm ?? {
-          x: (seg.start.x + seg.end.x) / 2,
-          y: (seg.start.y + seg.end.y) / 2,
-        };
-        const t = lengthMm > EPS && coverResult.minCoverStationMm !== null ? coverResult.minCoverStationMm / lengthMm : 0.5;
-        const crownZ = inverts.startMm + t * (inverts.endMm - inverts.startMm) + odMm;
+        // Both ends of a vertical drop have station zero. Use the kernel's
+        // first minimum sample so the marker points at the measured crown.
+        const minimum = coverResult.minCoverMm;
+        const sample = coverResult.samples.find(row => row.coverMm === minimum);
+        if (!sample) throw new Error("Minimum pipe cover has no matching measurement");
         coverIssues.push({
           segmentId: seg.id,
           serviceKind,
@@ -508,7 +507,7 @@ export function analyzeSiteUtilities(
           minCoverFt: coverResult.minCoverMm / FT_MM,
           requiredCoverFt: minRequiredCoverFt,
           shortfallFt: Math.max(0, (minRequiredCoverMm - coverResult.minCoverMm) / FT_MM),
-          atMm: { x: pt.x, y: pt.y, z: crownZ },
+          atMm: { ...sample.pointMm, z: sample.crownElevationMm },
           coverResult,
         });
       }

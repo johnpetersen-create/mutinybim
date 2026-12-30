@@ -21,7 +21,7 @@ export type LibraryWrite = "saved" | "partly_saved" | "unconfirmed";
 
 export function savedOutcome(applies: readonly AgentApply[], library: readonly LibraryWrite[] = []): string {
   const model = modelOutcome(applies, library.length > 0);
-  const rendering = applies.some((a) => a.status === "pending" && a.landed) ? " File rendering is still pending." : "";
+  const rendering = applies.some((a) => a.status === "pending" && a.landed) ? " File rendering or the check of what landed is still pending." : "";
   if (!library.length) return model + rendering;
   const saved = library.filter((status) => status === "saved").length;
   const partial = library.includes("partly_saved") ? " At least one part-library save was partial." : "";

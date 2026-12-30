@@ -460,11 +460,17 @@ export interface WallRecess {
 /** A cut, by `kind`. A kind this version doesn't know is kept as it is and reported, never drawn. */
 export type WallCut = WallRecess | { readonly id: string; readonly kind: string & {} };
 
-/** One station of a wall's body profile, mm: distance from its start, its base and top above its level. */
+/**
+ * One station of a wall's body profile, mm: distance from its start, its base and top above its level.
+ * When the top slopes linearly across the thickness, `leftTopMm` and `rightTopMm` hold the top heights on the
+ * left (`+n`) and right (`-n`) faces looking from `start` to `end`, and `topMm` is the centreline average.
+ */
 export interface WallBodyPoint {
   readonly atMm: number;
   readonly baseMm: number;
   readonly topMm: number;
+  readonly leftTopMm?: number;
+  readonly rightTopMm?: number;
 }
 
 export interface Slab extends ModelElementBase, ElementCore {
@@ -642,6 +648,15 @@ export interface Beam extends ModelElementBase, ElementCore {
   readonly sectionOutline?: readonly SectionPoint[];
   /** A void inside the outline: one closed ring, in the same frame. Its interior contributes no material. */
   readonly sectionHole?: readonly SectionPoint[];
+  /**
+   * Plan mitre angle at the start end, degrees from square (0 or absent: square).
+   * Positive rotates the end face counter-clockwise in plan (pulling the left side back and extending the right side);
+   * the same sign convention at both ends means reversing a beam swaps `startCutDeg` and `endCutDeg` without negating.
+   * Bounded to [-60, 60] (no sharper than 30° to the beam's length).
+   */
+  readonly startCutDeg?: number;
+  /** Plan mitre angle at the end, degrees from square (0 or absent: square). See `startCutDeg`. */
+  readonly endCutDeg?: number;
 }
 
 /** One level's piece of a vertical riser. All pieces sharing `riserId` are one riser through the building. */

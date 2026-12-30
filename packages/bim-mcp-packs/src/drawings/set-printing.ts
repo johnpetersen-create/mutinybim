@@ -1,6 +1,29 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { canonicalJson, sheetViewports, type ModelState, type Sheet, type SheetRevision, type ViewElement } from "@permitzip/bim-kernel";
+import {
+  ML_DSA_87_ALG,
+  buildRecordSetDeliverableMatrix,
+  canonicalJson,
+  checkRecordSetSource,
+  readRecordSetManifest,
+  readSignatureEnvelope,
+  recordSetDigest,
+  recordSetManifest,
+  recordSetPlan,
+  sheetHoldsRecordSetCheck,
+  sheetViewports,
+  verifyRecordSet,
+  writeSignatureEnvelope,
+  type ModelState,
+  type RecordSetManifest,
+  type RecordSetSigningMode,
+  type RecordSetSource,
+  type RecordSetSourceInput,
+  type Sheet,
+  type SheetRevision,
+  type SignatureEnvelopeJson,
+  type ViewElement,
+} from "@permitzip/bim-kernel";
 import {
   EMPTY_SHEET_SELECTION,
   compareWithPrint,
@@ -19,13 +42,13 @@ import {
 import { RenderJobError, SET_CHECK_STOPPED, SET_PRINT_STOPPED, savedDrawingsHere, type SavedDrawings } from "@permitzip/bim-mcp";
 import type { AgentSession } from "@permitzip/bim-sync";
 import { addRevisionCommand, nextRevisionNumber, sheetWithRevision } from "@permitzip/bim-editor-contracts/building-model/sheet-commands";
-import { issueSummarySchema, type IssueCheckResult, type IssueSetInput, type IssueSetResult, type IssueSummary, type PrintSetResult, type SetHistory } from "@permitzip/bim-editor-contracts/bim/drawing-set-results";
+import { issueSummarySchema, type IssueCheckResult, type IssueSetInput, type IssueSetResult, type IssueSummary, type IssuedRecordSetReceipt, type IssuedSheetFileLink, type PrintSetResult, type SetHistory } from "@permitzip/bim-editor-contracts/bim/drawing-set-results";
 import { issueHoldsForSheets } from "@permitzip/bim-kernel/questions";
 import { editIdempotencyKey, type BimCaller, type Extra } from "../runtime";
 import { sessionImages } from "../views/capabilities";
 import type { AgentSheetTitle } from "../views/sheet-title";
 import type { BlockSnapshotStore } from "./block-snapshots";
-import type { DrawingSetFiles, IssuedSheetRecorder, LinkedBackgroundsFor } from "./capabilities";
+import type { DrawingSetFiles, DrawingSetRecordSetHost, IssuedSheetRecorder, LinkedBackgroundsFor } from "./capabilities";
 
 /**
  * Printing and issuing a drawing set: the one command path behind the
@@ -68,6 +91,8 @@ export interface DrawingSetContext {
   readonly signal?: AbortSignal;
   /** V10: where each issued sheet's QR token and fingerprint are recorded. Absent: sheets print no Verify code. */
   readonly verify?: IssuedSheetRecorder;
+  /** Host-side record-set provenance and human signing (absent on agent sessions: agents can never sign). */
+  readonly recordSetHost?: DrawingSetRecordSetHost;
 }
 
 export type { IssueCheckResult, IssueSetInput, IssueSetResult, IssueSheetSummary, IssueSummary, PrintSetResult, SetHistory, SetSheetPage } from "@permitzip/bim-editor-contracts/bim/drawing-set-results";
@@ -196,7 +221,14 @@ export async function printDrawingSet(ctx: DrawingSetContext, open: OpenSession,
 }
 
 /** The sheets as they draw now against the last set print. */
-async function printCheck(ctx: DrawingSetContext, model: ModelState, sheets: readonly Sheet[], session: Partial<Pick<AgentSession, "requireOpen">>, purpose: "check" | "issue"): Promise<PrintComparison> {
+async function printCheck(
+  ctx: DrawingSetContext,
+  model: ModelState,
+  sheets: readonly Sheet[],
+  session: Partial<Pick<AgentSession, "requireOpen">>,
+  purpose: "check" | "issue",
+  knownLastPrint?: SetPrintRecord | null,
+): Promise<PrintComparison> {
   // An issue keeps its turn through both the digest and the final drawing.
   // A standalone check can be cancelled, including between async reads.
   const wait = purpose === "issue" ? { approved: true } : { signal: ctx.signal };
@@ -205,17 +237,32 @@ async function printCheck(ctx: DrawingSetContext, model: ModelState, sheets: rea
     session.requireOpen?.();
   };
   check();
-  const { opts } = await drawOptions(ctx, model, sheets);
+  // When the caller already read print history and no set print exists, skip digesting every sheet.
+  if (knownLastPrint === null) {
+    return compareWithPrint(sheets.map((sh) => ({ sheetId: sh.id, number: sh.number, digest: "" })), null);
+  }
+  const printedIds = knownLastPrint ? new Set(knownLastPrint.sheets.map((sh) => sh.sheetId)) : null;
+  const toDigest = printedIds ? sheets.filter((sh) => printedIds.has(sh.id)) : sheets;
+  let digestById = new Map<string, string>();
+  if (toDigest.length > 0) {
+    const { opts } = await drawOptions(ctx, model, toDigest);
+    check();
+    const digested = await (ctx.drawings ?? savedDrawingsHere).sheetDigests(model, { sheetIds: toDigest.map((sh) => sh.id), sheet: setDrawOptions(opts) }, wait);
+    check();
+    digestById = new Map(digested.map((d) => [d.sheetId, d.digest]));
+  }
+  const last = knownLastPrint !== undefined ? knownLastPrint : await latestSetPrint(ctx);
   check();
-  const now = await (ctx.drawings ?? savedDrawingsHere).sheetDigests(model, { sheetIds: sheets.map((sh) => sh.id), sheet: setDrawOptions(opts) }, wait);
-  check();
-  const last = await latestSetPrint(ctx);
-  check();
+  const now = sheets.map((sh) => ({ sheetId: sh.id, number: sh.number, digest: digestById.get(sh.id) ?? "" }));
   return compareWithPrint(now, last);
 }
 
 /** What issuing these sheets now would find, without issuing: the print check, the revision, the next revision number. */
-export async function checkDrawingSetIssue(ctx: DrawingSetContext, open: ReadSession, input: { readonly sheets?: readonly string[] }): Promise<IssueCheckResult> {
+export async function checkDrawingSetIssue(
+  ctx: DrawingSetContext,
+  open: ReadSession,
+  input: { readonly sheets?: readonly string[]; readonly lastPrint?: SetPrintRecord | null },
+): Promise<IssueCheckResult> {
   return open(async (s): Promise<IssueCheckResult> => {
     const model = await s.model();
     const { sheets, missing, ambiguous, duplicateNumber } = resolveSetSheetsChecked(model, input.sheets);
@@ -225,11 +272,12 @@ export async function checkDrawingSetIssue(ctx: DrawingSetContext, open: ReadSes
     if (sheets.length === 0) return { status: "refused", message: input.sheets === undefined ? "This model has no sheets to issue yet." : EMPTY_SHEET_SELECTION };
     const held = issueHoldsForSheets(model, sheets.map((sh) => sh.id));
     if (held.message) return { status: "refused", message: held.message };
-    const comparison = await printCheck(ctx, model, sheets, s, "check");
+    const comparison = await printCheck(ctx, model, sheets, s, "check", input.lastPrint);
     const current = await s.model();
     s.requireOpen?.();
     if (ctx.signal?.aborted) throw new RenderJobError(SET_CHECK_STOPPED);
     if (current.modelId !== model.modelId || current.revision !== model.revision) return { status: "refused", message: "Someone saved changes while the sheets were being checked. Check the set again." };
+    const provenance = ctx.recordSetHost ? await ctx.recordSetHost.provenance() : null;
     return {
       status: "ready",
       message: describePrintComparison(comparison),
@@ -237,15 +285,32 @@ export async function checkDrawingSetIssue(ctx: DrawingSetContext, open: ReadSes
       comparison,
       sheets: sheets.map((sh) => ({ number: sh.number, title: sh.title, lastRevision: sh.props?.revisions?.[sh.props.revisions.length - 1]?.number ?? null })),
       nextRevision: nextRevisionNumber(sheets),
+      ...(provenance
+        ? {
+            sourceInfo: {
+              lineageRole: provenance.lineageRole ?? null,
+              lineageName: provenance.lineageName ?? null,
+              isAsBuilt: provenance.lineageRole === "as_built",
+              savedVersions: provenance.savedVersions ?? [],
+            },
+          }
+        : {}),
+      ...(ctx.recordSetHost ? { recordSetSigningAvailable: Boolean(ctx.recordSetHost.sign) } : {}),
     };
   }).catch(refusedDrawing);
 }
 
 /** A stable issue id from the request, so a retried issue writes nothing new. */
 function issueIdFor(ctx: DrawingSetContext, input: IssueSetInput, sheetIds: readonly string[], revision: number): string {
-  const request = { name: input.name, sheets: sheetIds, addRevision: input.addRevision ?? null };
+  const request = input.purpose === "record"
+    ? { name: input.name, sheets: sheetIds, addRevision: input.addRevision ?? null, purpose: "record", recordSet: input.recordSet ?? null }
+    : { name: input.name, sheets: sheetIds, addRevision: input.addRevision ?? null };
   const h = sha256(canonicalJson({ who: ctx.who.runId, project: ctx.projectId, model: ctx.modelId, request, revision }));
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+function sourceInputOf(source: RecordSetSource): RecordSetSourceInput {
+  return source.kind === "as_built" ? "as_built" : { version: source.name };
 }
 
 const sameRow = (a: SheetRevision | undefined, b: SheetRevision | undefined) => Boolean(a && b && canonicalJson(a) === canonicalJson(b));
@@ -268,6 +333,24 @@ export async function issueDrawingSetFor(ctx: DrawingSetContext, open: OpenSessi
     if (missing.length > 0) return { status: "refused", message: `No sheet ${missing.map((m) => `"${m}"`).join(", ")}. List views and sheets first.` };
     if (duplicateNumber) return { status: "refused", message: duplicateNumber };
     if (sheets.length === 0) return { status: "refused", message: input.sheets === undefined ? "This model has no sheets to issue." : EMPTY_SHEET_SELECTION };
+    const isRecordSet = input.purpose === "record";
+    if (isRecordSet) {
+      if (!ctx.recordSetHost?.sign) {
+        return { status: "refused", message: "Not issued: Only people sign a record set. An agent can prepare it; the responsible person signs it on the host." };
+      }
+      if (!input.recordSet?.source) {
+        return { status: "refused", message: "Not issued: Choose where the record set comes from (an as-built copy or a named saved version)." };
+      }
+      const provenance = await ctx.recordSetHost.provenance();
+      const sourceCheck = checkRecordSetSource(input.recordSet.source, { modelRevision: input.expectedRevision, ...provenance });
+      if (!sourceCheck.ok) {
+        return { status: "refused", message: `Not issued: ${sourceCheck.reason ?? "The source could not be verified for a record set."}` };
+      }
+      const checkSheet = sheets.find((sh) => sheetHoldsRecordSetCheck(model, sh.id));
+      if (checkSheet) {
+        return { status: "refused", message: `Not issued: Sheet ${checkSheet.number} holds a record set check, which reads other sheets as they print. Leave it out of the record set.` };
+      }
+    }
     const held = issueHoldsForSheets(model, sheets.map((sh) => sh.id));
     if (held.message) return { status: "refused", message: held.message };
     const store = ctx.blockSnapshots;
@@ -386,9 +469,21 @@ export async function issueDrawingSetFor(ctx: DrawingSetContext, open: OpenSessi
       if (!saved.success) throw new Error("Cannot confirm the saved manifest for this issue.");
       issuedAt = saved.data.capturedAt;
     }
-    // V10: each sheet's own PDF (the files Verify recognises), then their fingerprints, before the issue is listed.
-    if (ctx.files.keepIssuedSheets || (ctx.verify && sheetCodes)) {
-      for (const f of files.sheetFiles) await ctx.files.put(`${issueDir}/sheets/${f.name}`, f.bytes, "application/pdf");
+    // V10 / #2294: each sheet's own PDF (the files Verify and record sets recognise), then their fingerprints, before the issue is listed.
+    const sheetFileLinks: IssuedSheetFileLink[] = [];
+    if (isRecordSet || ctx.files.keepIssuedSheets || (ctx.verify && sheetCodes)) {
+      for (const f of files.sheetFiles) {
+        const storedSheet = await ctx.files.put(`${issueDir}/sheets/${f.name}`, f.bytes, "application/pdf");
+        sheetFileLinks.push({
+          sheetId: f.sheetId,
+          number: f.number,
+          title: f.title,
+          file: `sheets/${f.name}`,
+          sha256: f.sha256,
+          sha512: f.sha512,
+          downloadUrl: storedSheet.downloadUrl,
+        });
+      }
     }
     if (ctx.verify && sheetCodes) {
       await ctx.verify.record({
@@ -399,6 +494,110 @@ export async function issueDrawingSetFor(ctx: DrawingSetContext, open: OpenSessi
         model: captured,
         sheets: files.sheetFiles.map((f) => ({ sheetId: f.sheetId, sha256: f.sha256, storagePath: `${issueDir}/sheets/${f.name}`, byteSize: f.bytes.byteLength })),
       });
+    }
+    let recordSetReceipt: IssuedRecordSetReceipt | undefined;
+    let recordSetSummary: IssueSummary["recordSet"] | undefined;
+    if (isRecordSet && input.recordSet && ctx.recordSetHost?.sign) {
+      const signingMode: RecordSetSigningMode = input.recordSet.signingMode ?? ML_DSA_87_ALG;
+      const plan = recordSetPlan(captured, {
+        from: sourceInputOf(input.recordSet.source),
+        sheets: issuedSheets.map((sh) => sh.id),
+        projectName: issueOpts.projectName,
+      });
+      if (!plan.ready) {
+        return { status: "refused", message: `Not issued: ${plan.problems.join(" ") || "The record set could not be planned."}` };
+      }
+      const pdfDigests = Object.fromEntries(files.sheetFiles.map((f) => [f.sheetId, `sha512:${f.sha512}`]));
+      const builtManifest = recordSetManifest(plan, {
+        name: input.name,
+        modelId: captured.modelId,
+        issuedAt,
+        pdfDigests,
+      });
+      const recordManifestPath = `${issueDir}/record-set.json`;
+      const recordSigPath = `${issueDir}/record-set-signature.json`;
+      const existingManifestBytes = await ctx.files.read(recordManifestPath);
+      const existingSigBytes = await ctx.files.read(recordSigPath);
+      let finalManifest: RecordSetManifest;
+      let finalEnvelope: SignatureEnvelopeJson;
+      let trustedKeys: readonly import("@permitzip/bim-kernel").MlDsa87PublicKey[];
+      let trustedInterimKeys: readonly import("@permitzip/bim-kernel").P384PublicKey[] | undefined;
+      if (existingManifestBytes && existingSigBytes) {
+        const parsedManifestJson: unknown = JSON.parse(dec.decode(existingManifestBytes));
+        const parsedSigJson: unknown = JSON.parse(dec.decode(existingSigBytes));
+        const readManifest = readRecordSetManifest(parsedManifestJson);
+        const readSig = readSignatureEnvelope(parsedSigJson);
+        if (!readManifest.ok || !readSig.ok) {
+          return { status: "refused", message: "Not issued: Stored record set manifest or signature could not be read." };
+        }
+        finalManifest = readManifest.value;
+        finalEnvelope = writeSignatureEnvelope(readSig.value);
+        const hostKeys = ctx.recordSetHost.trustedKeys ? await ctx.recordSetHost.trustedKeys() : { trustedKeys: [] };
+        trustedKeys = hostKeys.trustedKeys;
+        trustedInterimKeys = hostKeys.trustedInterimKeys;
+      } else {
+        const signed = await ctx.recordSetHost.sign({ manifest: builtManifest, signingMode, signedAt: issuedAt });
+        finalManifest = builtManifest;
+        finalEnvelope = signed.envelope;
+        trustedKeys = signed.trustedKeys;
+        trustedInterimKeys = signed.trustedInterimKeys;
+      }
+      const verifiedCheck = await verifyRecordSet(finalManifest, pdfDigests, finalEnvelope, {
+        trustedKeys,
+        ...(trustedInterimKeys ? { trustedInterimKeys } : {}),
+      });
+      if (verifiedCheck.status !== "signed" || !verifiedCheck.signer || !verifiedCheck.manifestDigest || !verifiedCheck.alg || !verifiedCheck.keyId) {
+        return { status: "refused", message: `Not issued: The record set signature failed verification (${verifiedCheck.reasons.join(" ") || verifiedCheck.status}).` };
+      }
+      const storedRecordManifest = await ctx.files.put(recordManifestPath, enc.encode(JSON.stringify(finalManifest, null, 2)), "application/json");
+      const storedRecordSig = await ctx.files.put(recordSigPath, enc.encode(JSON.stringify(finalEnvelope, null, 2)), "application/json");
+      const { matrix } = await buildRecordSetDeliverableMatrix({
+        projectId: ctx.projectId,
+        model: captured,
+        manifest: finalManifest,
+        envelope: finalEnvelope,
+        trustedKeys,
+        ...(trustedInterimKeys ? { trustedInterimKeys } : {}),
+        approvalRef: issueId,
+      });
+      const verifiedSigningMode: RecordSetSigningMode = verifiedCheck.signingMode ?? signingMode;
+      const manifestDigest = recordSetDigest(finalManifest);
+      const deliverableRows = matrix.rows.map((r) => ({
+        phase: r.phase,
+        discipline: r.discipline,
+        deliverable: r.deliverable,
+        label: r.label,
+        sheetNumber: r.sheet?.number ?? null,
+        status: r.status,
+        ...(r.approval?.signer ? { signerName: r.approval.signer.displayName ?? r.approval.signer.subject } : {}),
+        ...(r.approval?.alg ? { alg: r.approval.alg } : {}),
+        ...(r.approval?.manifestDigest ? { manifestDigest: r.approval.manifestDigest } : {}),
+      }));
+      recordSetReceipt = {
+        manifest: finalManifest,
+        signature: finalEnvelope,
+        manifestDigest,
+        alg: verifiedCheck.alg,
+        signingMode: verifiedSigningMode,
+        signer: verifiedCheck.signer,
+        keyId: verifiedCheck.keyId,
+        signedAt: verifiedCheck.signedAt ?? issuedAt,
+        manifestUrl: storedRecordManifest.downloadUrl,
+        signatureUrl: storedRecordSig.downloadUrl,
+        verified: verifiedCheck.status === "signed" && matrix.counts.signed === finalManifest.sheets.length,
+        deliverableRows,
+      };
+      recordSetSummary = {
+        manifestDigest,
+        alg: verifiedCheck.alg,
+        signingMode: verifiedSigningMode,
+        signerName: verifiedCheck.signer.displayName ?? verifiedCheck.signer.subject,
+        signedAt: verifiedCheck.signedAt ?? issuedAt,
+        source: finalManifest.source,
+        manifestFile: recordManifestPath,
+        signatureFile: recordSigPath,
+        verified: recordSetReceipt.verified,
+      };
     }
     // Frozen before the issue is listed, so a listed issue always has its block values; a retry fills in what's missing.
     const blockSnaps = blockSnapshotsAt(captured, issuedSheets.map((sh) => sh.id));
@@ -416,6 +615,8 @@ export async function issueDrawingSetFor(ctx: DrawingSetContext, open: OpenSessi
       issuedByName: ctx.byName,
       pdfFile: pdfPath,
       sheets: sheetRows.map(({ number, title, revision }) => ({ number, title, revision })),
+      ...(isRecordSet ? { purpose: "record" as const } : {}),
+      ...(recordSetSummary ? { recordSet: recordSetSummary } : {}),
     };
     // The summary publishes the issue in history. Concurrent callers may have
     // created different artifacts, but only one can publish the summary.
@@ -424,7 +625,7 @@ export async function issueDrawingSetFor(ctx: DrawingSetContext, open: OpenSessi
     const filed = await ctx.files.fileInProject({ storagePath: pdfPath, name: `${input.name}${revLabel} (model Rev ${files.manifest.modelRevision})`, sizeBytes: files.pdf.bytes.byteLength, sha256: files.pdf.sha256, userId: ctx.who.userId });
     return {
       status: again ? "already_issued" : "issued",
-      message: `${again ? "Already issued" : "Issued"} "${input.name}": ${sheetRows.length} sheet${sheetRows.length === 1 ? "" : "s"} from Rev ${files.manifest.modelRevision}.${blockSnaps.length > 0 ? ` Froze ${blockSnaps.length} live block${blockSnaps.length === 1 ? "" : "s"} as issued.` : ""}${filed.status === "not_filed" ? ` ${filed.reason}` : ` In the project Workspace › ${filed.folder}.`} The link works for ${Math.round(pdf.expiresInSeconds / 60)} minutes.`,
+      message: `${again ? "Already issued" : "Issued"}${recordSetReceipt ? " and signed record set" : ""} "${input.name}": ${sheetRows.length} sheet${sheetRows.length === 1 ? "" : "s"} from Rev ${files.manifest.modelRevision}.${recordSetReceipt ? ` Signed (${recordSetReceipt.alg.toUpperCase()}).` : ""}${blockSnaps.length > 0 ? ` Froze ${blockSnaps.length} live block${blockSnaps.length === 1 ? "" : "s"} as issued.` : ""}${filed.status === "not_filed" ? ` ${filed.reason}` : ` In the project Workspace › ${filed.folder}.`} The link works for ${Math.round(pdf.expiresInSeconds / 60)} minutes.`,
       issueId,
       revision: files.manifest.modelRevision,
       snapshotSha256: files.manifest.snapshotSha256,
@@ -438,6 +639,9 @@ export async function issueDrawingSetFor(ctx: DrawingSetContext, open: OpenSessi
       acceptedChangesSincePrint: accepted,
       blocksFrozen: blockSnaps.length,
       verifyLinks: sheetCodes ? files.sheetFiles.map((f) => ({ number: f.number, url: sheetCodes[f.sheetId] ?? "" })).filter((l) => l.url !== "") : [],
+      ...(sheetFileLinks.length > 0 ? { sheetFiles: sheetFileLinks } : {}),
+      ...(isRecordSet ? { purpose: "record" as const } : {}),
+      ...(recordSetReceipt ? { recordSet: recordSetReceipt } : {}),
     };
   }).catch((err: unknown) => {
     const { message } = refusedDrawing(err);
@@ -451,7 +655,7 @@ export async function drawingSetHistory(ctx: Pick<DrawingSetContext, "projectId"
   const print = await latestSetPrint(ctx);
   const folder = paths(ctx).issues;
   const listed = (await ctx.files.list(folder, ISSUES_SHOWN)).filter((f) => f.name.endsWith(".json"));
-  const issues: Array<IssueSummary & { downloadUrl: string }> = [];
+  const issues: Array<IssueSummary & { downloadUrl: string; recordSetManifestUrl?: string; recordSetSignatureUrl?: string }> = [];
   for (const f of listed) {
     const bytes = await ctx.files.read(`${folder}/${f.name}`);
     if (!bytes) continue;
@@ -460,7 +664,17 @@ export async function drawingSetHistory(ctx: Pick<DrawingSetContext, "projectId"
       console.error("[drawing-set] an issue summary couldn't be read; leaving it out of the history", { file: f.name, issue: parsed.error.issues[0] });
       continue;
     }
-    issues.push({ ...parsed.data, downloadUrl: (await ctx.files.link(parsed.data.pdfFile)).downloadUrl });
+    const rs = parsed.data.recordSet;
+    issues.push({
+      ...parsed.data,
+      downloadUrl: (await ctx.files.link(parsed.data.pdfFile)).downloadUrl,
+      ...(rs
+        ? {
+            recordSetManifestUrl: (await ctx.files.link(rs.manifestFile)).downloadUrl,
+            recordSetSignatureUrl: (await ctx.files.link(rs.signatureFile)).downloadUrl,
+          }
+        : {}),
+    });
   }
   issues.sort((a, b) => b.issuedAt.localeCompare(a.issuedAt));
   return {

@@ -269,6 +269,45 @@ describe("schedule engine v2", () => {
     expect(rows.highlights?.get("mbh")?.has("wh-2")).toBe(false);
   });
 
+  it("keeps imported separators inside a label distinct from the boundary between groups", () => {
+    const elements = freeze({
+      ...baseRecord(),
+      a: part("a", "t-wh", "B\u001fC", { zone: "A", mbh: 10 }),
+      b: part("b", "t-wh", "C", { zone: "A\u001fB", mbh: 20 }),
+      c: part("c", "t-wh", "C", { zone: "A\u001eSB", mbh: 30 }),
+      d: part("d", "t-wh", "D", { zone: "A", mbh: 40 }),
+    });
+    const rows = buildRowSet({ elements, connections: [] }, {
+      ...HEATERS_AND_PUMPS,
+      itemize: false,
+      groups: ["zone", "mark"].map((path) => ({ path, header: true, footer: true, totals: true })),
+    }, ctx(1, registry));
+    expect(new Set(rows.rowKeys).size).toBe(4);
+    expect(rows.rowKeys).toContain("grouped:A\u001fD");
+    expect(new Set(rows.groups?.filter((g) => g.depth === 1).map((g) => g.key)).size).toBe(4);
+  });
+
+  it("moves a row between distinct group labels that tie in natural order", () => {
+    const def: ScheduleDefinitionV2 = {
+      ...HEATERS_AND_PUMPS,
+      groups: [{ path: "zone", header: true, footer: true, totals: true }],
+    };
+    const elements = freeze({
+      ...baseRecord(),
+      a: part("a", "t-wh", "WH-1", { zone: "A01", mbh: 10 }),
+      b: part("b", "t-wh", "WH-2", { zone: "A01", mbh: 20 }),
+      c: part("c", "t-wh", "WH-3", { zone: "A01", mbh: 30 }),
+    });
+    const session = openSchedule({ elements, connections: [] }, def, ctx(1, registry));
+    const before = session.rows();
+    const next = commit(elements, [part("b", "t-wh", "WH-2", { zone: "A1", mbh: 20 }, 2)], []);
+    const model = { elements: next, connections: [] };
+    const rows = applyRowPatch(before, session.apply({ model, revision: 2, changedIds: ["b"] }));
+    expect(rows.rowKeys).toEqual(["a", "c", "b"]);
+    expect(rows.groups?.map((g) => [g.label, g.count])).toEqual([["ZONE: A01", 2], ["ZONE: A1", 1]]);
+    expect(comparable(rows)).toEqual(comparable(buildRowSet(model, def, ctx(2, registry))));
+  });
+
   it("a fixture edit patches only the heater that serves it", () => {
     const elements = sample();
     const s = openSchedule({ elements, connections: [] }, HEATERS_AND_PUMPS, ctx(1, registry));
@@ -503,6 +542,11 @@ describe("pins, units and paper", () => {
     expect(printed.rows.map((r) => r[0])).toEqual(["ZONE: NORTH", "WH-1", "WH-3", "TOTAL", "ZONE: SOUTH", "WH-2", "TOTAL", "GRAND TOTAL"]);
     expect(printed.rows[3]?.[1]).toBe("249 MBH");
     expect(printed.rowStyles).toEqual(["group", "item", "item", "footer", "group", "item", "footer", "total"]);
+    // Mark sorts within each zone even when it precedes the explicit zone direction.
+    const descending: ScheduleDefinitionV2 = { ...def, sort: [{ path: "mark", direction: "asc" }, { path: "zone", direction: "desc" }] };
+    const byZone = evaluateScheduleV2(buildRowSet({ elements }, descending, ctx(1, registry)), descending);
+    expect(byZone.rows.map((r) => r[0])).toEqual(["ZONE: SOUTH", "WH-2", "TOTAL", "ZONE: NORTH", "WH-1", "WH-3", "TOTAL", "GRAND TOTAL"]);
+    expect(byZone.rows[6]?.[1]).toBe("249 MBH");
     // In the sample nobody has a zone yet: the hide-when-empty NOTES column drops out.
     const noZones: ScheduleDefinitionV2 = { ...def, groups: [] };
     expect(evaluateScheduleV2(buildRowSet({ elements: sample(), connections: [] }, noZones, ctx(1, registry)), noZones).headings).toEqual(["MARK", "INPUT (MBH)", "SERVES SUM"]);

@@ -40,6 +40,7 @@
     "@permitzip/bim-cad": "*",
     "@permitzip/bim-editor": "*",
     "@permitzip/bim-first-party": "*",
+    "@permitzip/bim-ifc": "*",
     "@permitzip/bim-kernel": "*",
     "@permitzip/bim-library": "*",
     "@permitzip/bim-lint": "*",

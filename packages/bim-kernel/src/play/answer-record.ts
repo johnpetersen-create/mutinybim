@@ -65,6 +65,15 @@ function thingsIn(answer: Answer | null | undefined): Set<string> {
   return new Set([...neededIn(answer), ...by, ...[...uses, ...handles].map(({ elementId }) => elementId)]);
 }
 
+const UNSEEN = "unseen-";
+
+/**
+ * Whether this is a name a guest's copy gives to something their view hides: a lamp whose light still shines, or what
+ * something else runs with. The copy has no record of it. An element of the model can have any id, so
+ * one that has a record isn't hidden for being called this.
+ */
+export const isUnseen = (id: string): boolean => id.startsWith(UNSEEN);
+
 /**
  * Every answer whole, so that what a guest gets of one can follow what is
  * hidden. An answer names things by id, and a hidden thing's id says it is
@@ -118,7 +127,7 @@ export class Said {
   /** What a hidden thing goes by. */
   private unseen(id: string): string {
     let name = this.names.get(id);
-    if (name === undefined) this.names.set(id, (name = `unseen-${opaqueName(`${this.secret} ${id}`)}`));
+    if (name === undefined) this.names.set(id, (name = `${UNSEEN}${opaqueName(`${this.secret} ${id}`)}`));
     return name;
   }
 

@@ -127,6 +127,8 @@ describe("civil pack contract", () => {
       "civil.utility_ground_profile",
       "civil.cad_utility_revision",
       "civil.cad_survey_regrade",
+      "civil.cad_survey_new_pipe",
+      "civil.cad_survey_join",
       "civil.site_constraints",
       "civil.site_evidence_pins",
       "civil.plant_list",
@@ -150,6 +152,7 @@ describe("civil pack contract", () => {
       "civil.site_compliance",
       "civil.esc_summary",
       "civil.clear_vision",
+      "civil.path_review",
       "civil.plant_shade",
       "civil.plant_spread",
     ]);

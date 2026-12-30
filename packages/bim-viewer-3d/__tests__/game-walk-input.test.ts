@@ -36,6 +36,22 @@ describe("laptop controls in grounded Walk", () => {
     jest.clearAllMocks();
   });
 
+  it("leaves Escape and movement to an open dialog until focus returns to Walk", () => {
+    const dialog = document.body.appendChild(document.createElement("dialog"));
+    dialog.open = true;
+    const button = dialog.appendChild(document.createElement("button"));
+    const key = (code: string) => new KeyboardEvent("keydown", { code, bubbles: true, cancelable: true });
+    try {
+      expect(button.dispatchEvent(key("KeyW"))).toBe(true);
+      expect(button.dispatchEvent(key("Escape"))).toBe(true);
+      expect(walk.pose()).not.toBeNull();
+    } finally {
+      dialog.remove();
+    }
+    expect(window.dispatchEvent(key("Escape"))).toBe(false);
+    expect(walk.pose()).toBeNull();
+  });
+
   it("pinching changes only the lens, reverses cleanly and settles once on exit", () => {
     const eye = camera.position.clone();
     const rotation = camera.quaternion.toArray();
