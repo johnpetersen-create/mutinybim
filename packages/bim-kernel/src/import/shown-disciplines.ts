@@ -49,6 +49,9 @@ function nativeIfc(elements: ModelState["elements"], el: BimElement): { readonly
  *    given to it here adds;
  * 3. one drawn here: its stored discipline, and any its class adds;
  * 4. one stored under no discipline: every one.
+ *
+ * For the host's model. A guest's copy says less of what a file called a thing,
+ * so asked there it may name fewer.
  */
 export function shownDisciplinesOf(elements: ModelState["elements"], el: BimElement): readonly string[] {
   const systems = systemsOf(elements, el);
@@ -79,6 +82,6 @@ export function shownDisciplinesOf(elements: ModelState["elements"], el: BimElem
  * answers from the object's class alone.
  */
 export function linkedObjectDisciplines(el: Pick<LinkedSurfaceElement, "ifcClass" | "typeClass" | "predefinedType" | "systems" | "revitSystems">): readonly string[] {
-  const { disciplines, settledBy } = systemsOfLinked(el);
-  return ifcObjectDisciplines({ entity: el.ifcClass, typeEntity: el.typeClass ?? null, subtype: el.predefinedType ?? null, systems: disciplines, systemsKnown: settledBy !== null });
+  const { disciplines, systems, onlyWired } = systemsOfLinked(el);
+  return ifcObjectDisciplines({ entity: el.ifcClass, typeEntity: el.typeClass ?? null, subtype: el.predefinedType ?? null, systems: disciplines, systemsKnown: systems !== null, onlyWired });
 }

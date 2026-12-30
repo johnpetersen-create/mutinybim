@@ -22,10 +22,14 @@ const FIRE_PROTECTION_CLASSES: readonly ImportedClass[] = [
   { entity: "IfcSensor", only: ["FIRESENSOR", "HEATSENSOR", "SMOKESENSOR"] },
   { entity: "IfcUnitaryControlElement", only: ["ALARMPANEL", "GASDETECTIONPANEL"] },
   // A sprinkler pipe or a fire pump, when the file doesn't name its system or names one nobody here knows.
-  ...["IfcPipeFitting", "IfcTank", "IfcFlowMovingDevice", "IfcFlowStorageDevice"].map((entity): ImportedClass => ({ entity, unknownSystem: true })),
+  ...["IfcPipeFitting", "IfcTank", "IfcFlowMovingDevice", "IfcFlowStorageDevice", "IfcActuator", "IfcController"].map((entity): ImportedClass => ({ entity, unknownSystem: true })),
   { entity: "IfcPipeSegment", except: ["CULVERT", "GUTTER"], unknownSystem: true },
   { entity: "IfcValve", except: ["DRAWOFFCOCK", "FAUCET", "FLUSHING", "GASCOCK", "GASTAP"], unknownSystem: true },
   { entity: "IfcPump", except: ["SUMPPUMP"], unknownSystem: true },
+  { entity: "IfcFilter", except: ["AIRPARTICLEFILTER", "ODORFILTER"], unknownSystem: true },
+  { entity: "IfcFlowMeter", except: ["ENERGYMETER", "GASMETER"], unknownSystem: true },
+  { entity: "IfcFlowInstrument", except: ["AMMETER", "FREQUENCYMETER", "PHASEANGLEMETER", "POWERFACTORMETER", "VOLTMETER", "VOLTMETER_PEAK", "VOLTMETER_RMS"], unknownSystem: true },
+  { entity: "IfcSensor", except: ["FIRESENSOR", "HEATSENSOR", "SMOKESENSOR"], unknownSystem: true },
   // The systems of a file that are its work.
   { entity: IFC_SYSTEM, only: ["FIREPROTECTION", "SIGNAL"] },
   // The classes older files use for any service: the object's type or system says whose (`ifcObjectDisciplines`).

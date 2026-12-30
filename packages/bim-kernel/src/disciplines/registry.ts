@@ -190,6 +190,9 @@ export function importedClassDisciplines(entity: string, subtype: string | null,
   return classKey(entity) === UNIDENTIFIED ? ["all"] : disciplinesNaming(entity, subtype, false, set);
 }
 
+/** The disciplines whose own work wiring is: those that draw cables. */
+export const wiringDisciplines = (set?: PackSet): readonly string[] => importedClassDisciplines("IfcCableSegment", null, set);
+
 /** The disciplines an object of this class may also be when its system isn't known (`ImportedClass.unknownSystem`). */
 export function unknownSystemDisciplines(entity: string, subtype: string | null, set?: PackSet): readonly string[] {
   return disciplinesNaming(entity, subtype, true, set);

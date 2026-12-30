@@ -180,8 +180,7 @@ describe("an object of a linked file", () => {
     ["domestic hot water supply", { objectType: "Domestic Hot Water" }, [P]],
     ["domestic hot water return", { name: "Domestic Hot Water Return 1" }, [P]],
     ["domestic hot water, by IFC type", { predefinedType: "DOMESTICHOTWATER" }, [P]],
-    ["heating hot water supply", { objectType: "Heating Hot Water Supply" }, [M]],
-    ["heating hot water return", { objectType: "Heating Hot Water Return" }, [M]],
+    ["heating water supply", { objectType: "Heating Water Supply" }, [M]],
     ["hydronic return", { objectType: "Hydronic Return" }, [M]],
     ["hot water nobody says the use of", { name: "Hot Water Supply" }, []],
     // Words no service has settle nothing.
@@ -196,7 +195,7 @@ describe("an object of a linked file", () => {
   });
 
   it("never takes part of a word for a service, so a name nobody knows leaves every trade", () => {
-    expect(statedSystemDisciplines({ name: "Ventilation 1" })).toEqual({ disciplines: [], known: false });
+    expect(statedSystemDisciplines({ name: "Ventilation 1" })).toMatchObject({ disciplines: [], known: false });
     expect(sorted(linkedObjectDisciplines({ ifcClass: "IFCPIPESEGMENT", systems: [{ name: "Ventilation 1" }] }))).toEqual(sorted([M, P, F]));
     expect(sorted(linkedObjectDisciplines({ ifcClass: "IFCFLOWSEGMENT", systems: [{ name: "Ventilation 1" }] }))).toEqual(sorted([E, F, M, P]));
   });
@@ -279,7 +278,6 @@ describe("whose an object is, by its class and the systems its file names", () =
     ["a vent with a letter", pipe, [{ name: "Vent-B" }], [P]],
     ["two short words of one trade", pipe, [{ name: "Sanitary Vent 2" }], [P]],
     ["two systems in one name", pipe, [{ name: "Domestic Cold Water / Fire Protection Main" }], [M, P, F]],
-    ["two systems in one name, whatever its type", pipe, [{ name: "Domestic Cold Water & Fire Main", predefinedType: "DOMESTICCOLDWATER" }], [M, P, F]],
     ["two known systems in one name", pipe, [{ name: "Domestic Cold Water + Hydronic Supply" }], [M, P]],
     ["two of one trade in one name", pipe, [{ name: "Sanitary, Vent" }], [P]],
     ["a label with a comma", pipe, [{ name: "Fire protection, wet 2" }], [F]],
@@ -303,6 +301,56 @@ describe("whose an object is, by its class and the systems its file names", () =
     expect(sorted(linkedObjectDisciplines({ ifcClass: pipe, systems: [{ name: "Boiler Vent" }], revitSystems }))).toEqual(sorted([M, P]));
   });
 
+  /** Written out by hand: every other answer here is worked out by the code under test. In a file's system, and in Revit's words. */
+  const ANY = [M, P, F];
+  it.each<[LinkedSystem, readonly string[]]>([
+    // Settled: nothing is left over but a number, a letter or a place.
+    [{ name: "Domestic Cold Water" }, [P]], [{ name: "Domestic Cold Water 1" }, [P]], [{ name: "Unit B Domestic Cold Water" }, [P]], [{ name: "Domestic Cold Water Main" }, [P]],
+    [{ name: "Building 2 North Level 3 Hydronic Supply" }, [M]], [{ name: "Fire Protection Wet - Zone 4" }, [F]], [{ name: "DOMESTIC-COLD_WATER" }, [P]],
+    // A second system in the same name.
+    [{ name: "Domestic Cold Water - Fire Main" }, ANY], [{ name: "Domestic Cold Water; Fire Main" }, ANY], [{ name: "Domestic Cold Water and Fire Main" }, ANY], [{ name: "Domestic Cold Water / Fire Main" }, ANY],
+    [{ name: "Domestic Cold Water | Standpipe" }, ANY], [{ name: "Domestic Cold Water (Fire)" }, ANY], [{ name: "Domestic Cold Water Riser" }, ANY],
+    [{ name: "Domestic Cold Water / Fire Protection Wet" }, [P, F]], [{ name: "Domestic Cold Water Hydronic Supply" }, [M, P]],
+    // Words in any alphabet are words.
+    [{ name: "消防 / Domestic Cold Water" }, ANY], [{ name: "Domestic Cold Water 水" }, ANY], [{ name: "Пожарный Domestic Cold Water" }, ANY], [{ name: "Domestic Cold Water é" }, ANY],
+    // A kind or type nobody here recognises, beside a name they do.
+    [{ name: "Domestic Cold Water 1", objectType: "Sprinkler" }, ANY], [{ name: "Domestic Cold Water 1", predefinedType: "FUEL" }, ANY], [{ objectType: "Domestic Cold Water / Fire Main", predefinedType: "DOMESTICCOLDWATER" }, ANY],
+    // One that says nothing.
+    ...["Undefined", "Other", "USERDEFINED", "NotDefined", ""].flatMap((nothing): [LinkedSystem, readonly string[]][] => [[{ name: "Domestic Cold Water 1", objectType: nothing }, [P]], [{ name: "Domestic Cold Water 1", predefinedType: nothing }, [P]]]),
+    // A kind or type that is recognised, beside a name that isn't, or that names another's.
+    [{ name: "Fire Main", objectType: "Domestic Cold Water" }, [P]], [{ name: "Fire Main", predefinedType: "DOMESTICCOLDWATER" }, [P]], [{ name: "Hydronic Supply 2", objectType: "Domestic Cold Water" }, [M, P]],
+    // Heating, with a word more than the service's own name has.
+    [{ name: "Heating Hot Water Supply" }, ANY], [{ name: "Main 1" }, ANY], [{ name: "Site Sewer" }, ANY],
+    // Wiring says nothing of what a pipe carries.
+    [{ name: "Power 1" }, [E, ...ANY]], [{ predefinedType: "ELECTRICAL" }, [E, ...ANY]], [{ predefinedType: "CONTROL" }, [E, ...ANY]], [{ objectType: "Fire Alarm" }, [E, "fire_alarm", ...ANY]], [{ name: "Electric (site)" }, [C, ...ANY]],
+    [{ name: "Domestic Cold Water heat trace", predefinedType: "ELECTRICAL" }, [E, ...ANY]], [{ name: "Domestic Cold Water", predefinedType: "ELECTRICAL" }, [P, E]],
+  ])("a pipe, a fitting and a valve in %j", (stated, expected) => {
+    for (const facts of [{ ifcClass: pipe }, { ifcClass: "IFCPIPEFITTING", predefinedType: "BEND" }, { ifcClass: "IFCVALVE", predefinedType: "ISOLATING" }, { ifcClass: "IFCFLOWSEGMENT", typeClass: "IFCPIPESEGMENTTYPE", predefinedType: "RIGIDSEGMENT" }, { ifcClass: "IFCFLOWCONTROLLER", typeClass: "IFCVALVETYPE" }]) {
+      expect([facts, sorted(linkedObjectDisciplines({ ...facts, systems: [stated] }))]).toEqual([facts, sorted(expected)]);
+      expect([facts, sorted(linkedObjectDisciplines({ ...facts, revitSystems: [stated] }))]).toEqual([facts, sorted(expected)]);
+    }
+  });
+
+  it("a pipe the file only wires is settled by Revit's words, or by a second system of the file's", () => {
+    const wet = [{ objectType: "Fire Protection Wet" }], control = { predefinedType: "CONTROL" };
+    expect(sorted(linkedObjectDisciplines({ ifcClass: pipe, systems: [control], revitSystems: wet }))).toEqual(sorted([M, E, F]));
+    expect(sorted(linkedObjectDisciplines({ ifcClass: "IFCVALVE", systems: [{ name: "Power 1" }, { predefinedType: "DOMESTICCOLDWATER" }] }))).toEqual(sorted([P, E]));
+  });
+
+  it("wiring settles cable and conduit, whatever else they might be", () => {
+    for (const ifcClass of ["IFCCABLESEGMENT", "IFCCABLEFITTING", "IFCCABLECARRIERSEGMENT"]) expect(linkedObjectDisciplines({ ifcClass, systems: [{ name: "Power 1" }] })).toEqual([E]);
+  });
+
+  it.each<[string, string | undefined, readonly string[]]>([
+    ["IfcPipeSegment", undefined, ANY], ["IfcPipeFitting", undefined, ANY], ["IfcValve", undefined, ANY], ["IfcPump", undefined, ANY], ["IfcTank", undefined, ANY],
+    ["IfcFlowMovingDevice", undefined, ANY], ["IfcFlowStorageDevice", undefined, [E, ...ANY]], ["IfcFilter", undefined, ANY], ["IfcFlowMeter", undefined, [E, ...ANY]], ["IfcFlowInstrument", undefined, [E, ...ANY]],
+    ["IfcSensor", undefined, [E, M, F]], ["IfcActuator", undefined, [E, M, F]], ["IfcController", undefined, [E, M, F]],
+    // These are never a sprinkler system's.
+    ["IfcPump", "SUMPPUMP", [P]], ["IfcPipeSegment", "GUTTER", [P]], ["IfcPipeSegment", "CULVERT", [C]], ["IfcValve", "FAUCET", [P]], ["IfcValve", "GASTAP", [P]],
+  ])("with no system, %s %s", (entity, predefinedType, expected) => {
+    expect(sorted(linkedObjectDisciplines({ ifcClass: entity.toUpperCase(), ...(predefinedType ? { predefinedType } : {}) }))).toEqual(sorted(expected));
+  });
+
   it("for every class, with any system or two, always holds each known system's trades, and its own unless it is a piece of a run", () => {
     const systems: LinkedSystem[] = [...predefinedTypes("IfcDistributionSystem")].map((predefinedType) => ({ predefinedType }));
     systems.push({ name: "X-7" }, { name: "Boiler Vent" }, { name: "Domestic Cold Water / Fire Main" }, { objectType: "Fire Alarm" }, {});
@@ -313,8 +361,14 @@ describe("whose an object is, by its class and the systems its file names", () =
       const own = importedClassDisciplines(entity, null), piece = /(?:Segment|Fitting|Valve)$/.test(entity);
       for (const pair of pairs) {
         const all = linkedObjectDisciplines({ ifcClass: entity, systems: pair }), each = pair.map((one) => named.get(one));
-        const must = [...each.flatMap((one) => one?.disciplines ?? []), ...(piece && each.every((one) => one?.known) ? [] : own)];
+        const known = each.every((one) => one?.known) && !each.every((one) => one?.wired);
+        const must = [...each.flatMap((one) => one?.disciplines ?? []), ...(piece && known && own.length > 1 ? [] : own)];
         if (must.some((id) => !all.includes(id))) wrong.push([entity, pair, all]);
+      }
+      // A subtype may leave a piece to one discipline, which keeps it in any system.
+      for (const predefinedType of piece ? predefinedTypes(entity) : []) {
+        const its = importedClassDisciplines(entity, predefinedType);
+        if (its.length === 1) for (const one of systems) if (!linkedObjectDisciplines({ ifcClass: entity, predefinedType, systems: [one] }).includes(its[0] ?? "")) wrong.push([entity, predefinedType, one]);
       }
     }
     expect(wrong).toEqual([]);

@@ -94,6 +94,6 @@ it("a pipe in a system of a kind no service here has keeps every trade it may be
 it.each(PART_OF_A_WORD)("a pipe in \"%s\", which the importer takes for a vent, keeps every trade it may be when linked", (name) => {
   const row = bothWays("pipe").find(({ stated }) => stated.name === name);
   expect(row).toMatchObject({ kind: "vent", imported: ["plumbing"] });
-  expect(statedSystemDisciplines({ name })).toEqual({ disciplines: [], known: false });
+  expect(statedSystemDisciplines({ name })).toMatchObject({ disciplines: [], known: false });
   expect([...(row?.linked ?? [])].sort()).toEqual(["fire_protection", "mechanical", "plumbing"]);
 });

@@ -10,7 +10,7 @@
  * (`disciplineDraws`), where a class nobody names keeps its stored discipline.
  */
 import type { PackSet } from "../packs/set";
-import { disciplineCovers, importedClassDisciplines, unknownSystemDisciplines } from "./registry";
+import { disciplineCovers, importedClassDisciplines, unknownSystemDisciplines, wiringDisciplines } from "./registry";
 
 /** Every discipline, in a list of disciplines (`disciplineListCovers`). */
 const EVERY: readonly string[] = Object.freeze(["all"]);
@@ -30,6 +30,8 @@ export interface IfcObjectFacts {
   readonly systems?: readonly string[];
   /** Whether those are all its systems. False when one isn't known, and for an object in none. */
   readonly systemsKnown?: boolean;
+  /** Whether those systems are all wiring. */
+  readonly onlyWired?: boolean;
 }
 
 /** A type's class as the class of the objects it types (`IfcFanType` → `IfcFan`, `IfcDoorStyle` → `IfcDoor`). */
@@ -44,10 +46,12 @@ const classTyped = (typeEntity: string): string => typeEntity.replace(/(?:type|s
  *   the one its class names may still be who looks after it.
  * - Only a piece of a run that several disciplines draw is its systems' alone,
  *   and only when every one of them is known.
+ * - Wiring settles nothing of an object that isn't wiring itself: a valve with
+ *   a motor on a power system is still whoever's its pipe is.
  * - With a system that isn't known, or none, it also belongs to those whose own
  *   pieces often come that way (`ImportedClass.unknownSystem`).
  */
-export function ifcObjectDisciplines({ entity, subtype = null, typeEntity, systems = [], systemsKnown = false }: IfcObjectFacts, set?: PackSet): readonly string[] {
+export function ifcObjectDisciplines({ entity, subtype = null, typeEntity, systems = [], systemsKnown = false, onlyWired = false }: IfcObjectFacts, set?: PackSet): readonly string[] {
   const read = (name: string) => importedClassDisciplines(name, null, set);
   const typed = typeEntity ? classTyped(typeEntity) : null;
   const byType = typed === null ? [] : read(typed), byClass = read(entity);
@@ -55,7 +59,8 @@ export function ifcObjectDisciplines({ entity, subtype = null, typeEntity, syste
   const name = typed !== null && !isEvery(byType) && (isEvery(byClass) || byType.length <= byClass.length) ? typed : entity;
   const own = importedClassDisciplines(name, subtype, set);
   if (isEvery(own)) return EVERY;
-  if (systemsKnown && systems.length > 0) return IN_LINE.test(name) && own.length > 1 ? systems : [...new Set([...own, ...systems])];
+  const wirers = onlyWired ? wiringDisciplines(set) : [];
+  if (systemsKnown && systems.length > 0 && (!onlyWired || own.every((id) => wirers.includes(id)))) return IN_LINE.test(name) && own.length > 1 ? systems : [...new Set([...own, ...systems])];
   return [...new Set([...own, ...systems, ...unknownSystemDisciplines(name, subtype, set)])];
 }
 

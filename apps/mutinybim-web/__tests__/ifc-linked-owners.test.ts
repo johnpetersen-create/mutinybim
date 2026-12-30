@@ -128,7 +128,7 @@ test("a run only its neighbours settle has one trade imported, and keeps both li
 
 test("an object in several systems, or in one the file only names, says so to a script", async () => {
   const t = start();
-  const pipes = Object.fromEntries(["Two systems", "Own name", "Unknown name", "Revit list", "Half known", "Named only", "Disagreeing"].map((name, i) => [name, segment(t, "IFCPIPESEGMENT", name, [0, i * 1000, 3000], [3000, i * 1000, 3000], { r: 24.13 }).id]));
+  const pipes = Object.fromEntries(["Two systems", "Own name", "Unknown name", "Revit list", "Half known", "Named only", "Disagreeing", "Two names", "Wired"].map((name, i) => [name, segment(t, "IFCPIPESEGMENT", name, [0, i * 1000, 3000], [3000, i * 1000, 3000], { r: 24.13 }).id]));
   assign(t, pipes["Two systems"]!, "'CW-1',$,$,$,.DOMESTICCOLDWATER.");
   assign(t, pipes["Two systems"]!, "'H-1',$,$,$,.HEATING.");
   // An older file's plain system has only a name; one nobody knows leaves it to Revit's property.
@@ -142,6 +142,12 @@ test("an object in several systems, or in one the file only names, says so to a 
   t.pset("Mechanical", [pipes["Named only"]!], { "System Name": "S-1" });
   t.pset("Mechanical", [pipes["Disagreeing"]!], { "System Classification": "Sanitary" });
   t.pset("PSet_Revit_Mechanical", [pipes["Disagreeing"]!], { "System Classification": "Hydronic Supply" });
+  // One kind, and two sets that name different systems.
+  t.pset("Mechanical", [pipes["Two names"]!], { "System Classification": "Sanitary", "System Name": "S-1" });
+  t.pset("PSet_Revit_Mechanical", [pipes["Two names"]!], { "System Classification": "Sanitary", "System Name": "S-2" });
+  // The file's own system only wires it, though its IFC type is known: Revit's words are still read.
+  assign(t, pipes["Wired"]!, "'C-1',$,$,$,.CONTROL.");
+  t.pset("Mechanical", [pipes["Wired"]!], { "System Classification": "Fire Protection Wet" });
   const source = await linked(t.text());
   const read = Object.fromEntries((await asked(source, (ctx) => ctx.model.linkedElements())).map((el) => [el.name, { disciplines: [...el.disciplines].sort(), systems: el.systems }]));
   const both = ["mechanical", "plumbing"], any = ["fire_protection", ...both];
@@ -154,6 +160,8 @@ test("an object in several systems, or in one the file only names, says so to a 
     "Half known": { disciplines: any, systems: undefined },
     "Named only": { disciplines: any, systems: undefined },
     "Disagreeing": { disciplines: any, systems: undefined },
+    "Two names": { disciplines: any, systems: undefined },
+    "Wired": { disciplines: ["electrical", "fire_protection", "mechanical"], systems: [{ name: "Fire Protection Wet", objectType: "Fire Protection Wet" }] },
   });
 }, 60_000);
 

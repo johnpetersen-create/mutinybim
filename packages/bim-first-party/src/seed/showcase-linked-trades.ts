@@ -47,7 +47,7 @@ export function showcaseLinkedTradeRows(source: LinkedSurfaceSource = LINKED_SER
       ifcClass: el.ifcClass,
       typeClass: el.typeClass ?? "",
       subtype: el.predefinedType ?? "",
-      systems: (systemsOfLinked(el).settledBy ?? []).map((system) => system.predefinedType ?? system.objectType ?? system.name ?? "").join(", "),
+      systems: (systemsOfLinked(el).systems ?? []).map((system) => system.predefinedType ?? system.objectType ?? system.name ?? "").join(", "),
       disciplines: disciplines.includes("all") ? "Every discipline" : disciplines.map((id) => disciplineLabel(id)).sort().join(", "),
     };
   });

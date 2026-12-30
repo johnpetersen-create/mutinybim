@@ -1504,7 +1504,7 @@ export function sliceReader(slice: ModelSlice, current: () => ModelState, packs?
         const work = {
           disciplines,
           wanted: wanted === undefined || mayBeDisciplines(wanted, disciplines),
-          systems: systemsOfLinked(el).settledBy ?? undefined,
+          systems: systemsOfLinked(el).systems ?? undefined,
         };
         worked.set(said, work);
         return work;

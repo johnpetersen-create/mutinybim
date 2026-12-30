@@ -75,7 +75,7 @@ describe("the table of IFC classes and disciplines", () => {
   it("names only subtypes that exist, and a class once per discipline", () => {
     const rows = listDisciplines().flatMap((row) => (row.importedClasses ?? []).map((rule) => ({ of: row.id, ...rule })));
     expect(rows.flatMap(({ of, entity, only, except }) => [...(only ?? []), ...(except ?? [])].filter((t) => t !== "" && !predefinedTypes(entity).has(t)).map((t) => `${of} ${entity} ${t}`))).toEqual([]);
-    const keys = rows.map((r) => `${r.of} ${r.entity}`);
+    const keys = rows.map((r) => `${r.of} ${r.entity}${r.unknownSystem ? " in no known system" : ""}`);
     expect(keys.filter((key, i) => keys.indexOf(key) !== i)).toEqual([]);
   });
 
