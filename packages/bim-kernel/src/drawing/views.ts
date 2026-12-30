@@ -1204,9 +1204,9 @@ function partMarksShown(view: ViewElement): boolean {
 }
 
 /**
- * Which parts the view marks on its own (`partMarkFilter`). An imported object stored under none counts under the disciplines
- * that draw its IFC class in ink. One its file never identified is in ink on every plan but is no one discipline's, so naming
- * a discipline doesn't mark it, as a legend doesn't list it.
+ * Which parts the view marks on its own (`partMarkFilter`). An imported object stored under "general" also counts under the
+ * disciplines that draw its IFC class in ink; once it is given a discipline, only that one counts. One its file never
+ * identified is in ink on every plan but is no one discipline's, so only "general" (or "all") marks it, as a legend doesn't list it.
  */
 function partMarkedIn(model: ModelState, view: ViewElement): (part: PartInstance) => boolean {
   const { disciplines, categories } = view.props?.partMarkFilter ?? {};

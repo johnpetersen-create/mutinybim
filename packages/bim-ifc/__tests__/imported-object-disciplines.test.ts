@@ -482,8 +482,8 @@ describe("a copy on another level", () => {
 
 describe("a plan that marks only some disciplines' parts", () => {
   /** The marks a plan prints when it marks only `disciplines`, which the editor's own picks must agree with. */
-  const marks = (m: ModelState, plan: string, disciplines: readonly string[]) => {
-    const filtered = run(m, { type: "set_view_properties", viewId: plan, props: { partMarkFilter: { disciplines } } });
+  const marks = (m: ModelState, plan: string, disciplines: readonly string[], categories?: readonly string[]) => {
+    const filtered = run(m, { type: "set_view_properties", viewId: plan, props: { partMarkFilter: { disciplines, ...(categories ? { categories } : {}) } } });
     const printed = buildViewScene(filtered, plan, []).scene.primitives.flatMap((p) => (p.kind === "text" && NAMES.some((name) => name === p.text) ? [p.text] : []));
     const frame = frameForViewport(filtered, filtered.elements[plan.replace("plan", "vp")] as Viewport, view(filtered, plan));
     expect(planAutoPartMarks(filtered, view(filtered, plan), frame).map((hit) => hit.text).sort()).toEqual(printed.sort());
@@ -505,6 +505,23 @@ describe("a plan that marks only some disciplines' parts", () => {
     const given = (["proxy", "railing"] as const).reduce((m, name) => run(m, { type: "set_part_discipline", elementIds: [el(name).id], discipline: P }), model);
     expect(marks(given, `plan-${P}`, [P])).toEqual(["insulation", "proxy", "railing"]);
     expect(marks(given, `plan-${A}`, [A])).toEqual(inkOf(A).filter((name) => name !== "railing"));
+  });
+
+  it("goes by the same rule for a typical group's copies, a parent discipline and a category named as well", () => {
+    let unit = run(model, { type: "create_group", groupId: "unit", name: "Unit" });
+    unit = run(unit, { type: "assign_elements_to_group", ids: [el("railing").id], groupId: "unit" });
+    unit = run(unit, { type: "set_group_typical", groupId: "unit", mark: "1", array: { count: 2, columns: 2, spacingMm: { x: 0, y: 1000 } } });
+    const railings = (disciplines: readonly string[]) => {
+      const m = run(unit, { type: "set_view_properties", viewId: `plan-${A}`, props: { partMarkFilter: { disciplines } } });
+      return buildViewScene(m, `plan-${A}`, []).scene.primitives.filter((p) => p.kind === "text" && p.text === "railing").length;
+    };
+    expect([railings([A]), railings([S])]).toEqual([2, 0]);
+
+    const alarm = run(model, { type: "set_part_discipline", elementIds: [el("proxy").id], discipline: "fire_alarm" });
+    expect(marks(alarm, `plan-${F}`, [F])).toEqual(["proxy"]);
+
+    expect(marks(model, `plan-${S}`, [S], ["gen.generic_model"])).toEqual(inkOf(S));
+    expect(marks(model, `plan-${S}`, [S], ["equipment"])).toEqual([]);
   });
 });
 
