@@ -706,11 +706,13 @@ export class GeometryReader {
     if (profile.args[2]?.kind !== "null") {
       if (!this.readsAxisPlacement(profile.args[2], 2)) return null;
       const { o } = this.axis2(profile.args[2]);
-      if (Math.hypot(o.x, o.y) * scale > ON_PATH_MM) return null;
+      if (Math.hypot(o.x, o.y) * scale > ON_PATH_MM + 1e-9) return null;
     }
     const path = this.entity(solid.args[2]);
     if (path?.type !== "IFCTRIMMEDCURVE" || this.entity(path.args[0])?.type !== "IFCCIRCLE") return null;
-    const curve = this.readCurve3d(solid.args[2], own ? compose(frame, this.axis2(solid.args[1])) : frame, 0);
+    // Read about the body's own origin and placed after: far from the world's, two near points lose their direction.
+    const turned = { ...frame, o: { x: 0, y: 0, z: 0 } };
+    const curve = this.readCurve3d(solid.args[2], own ? compose(turned, this.axis2(solid.args[1])) : turned, 0);
     const sweepRad = curve?.arcs?.[0]?.sweepRad;
     if (!curve || curve.closed || sweepRad === undefined || !this.sweepsWhole(solid.args[3], solid.args[4], sweepRad)) return null;
     const { points } = curve;
@@ -721,7 +723,7 @@ export class GeometryReader {
     const step = sweepRad / (points.length - 1);
     const leaving = (a: ImportPoint, b: ImportPoint, c: ImportPoint) => norm(add(mul(add(b, mul(a, -1)), -Math.sin(1.5 * step)), mul(add(c, mul(b, -1)), Math.sin(0.5 * step))));
     return {
-      ends: [{ at: p0, out: leaving(p0, p1, p2) }, { at: q0, out: leaving(q0, q1, q2) }],
+      ends: [{ at: add(frame.o, p0), out: leaving(p0, p1, p2) }, { at: add(frame.o, q0), out: leaving(q0, q1, q2) }],
       sweepDeg: (sweepRad * 180) / Math.PI,
       bendRadiusMm: diskGap(p0, p1) / (2 * Math.sin(step / 2)),
       radiusMm: radius * mm,

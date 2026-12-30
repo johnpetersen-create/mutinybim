@@ -215,7 +215,9 @@ describe("an elbow drawn as one round section swept along one arc", () => {
     const f = elbow(t, [1000, 0, 3000], swept({ r: 100.4 }));
     join(t, a.ports[1]!, f.ports[0]!);
     join(t, f.ports[1]!, b.ports[0]!);
-    expect(fittings(plan(t))).toEqual([]);
+    const p = plan(t);
+    expect(fittings(p)).toEqual([]);
+    expect(linkedReasons(p)).toEqual([expect.stringMatching(/the runs it joins differ in size/)]);
   });
 
   /** The file with its angle unit stated. */
@@ -283,6 +285,35 @@ describe("an elbow drawn as one round section swept along one arc", () => {
   it("stays linked when a third opening is listed but joined to nothing", () => {
     const p = plan(corner({ openings: [[[-150, 0, 0], [-1, 0, 0]], [[0, 150, 0], [0, 1, 0]], [[150, 0, 0], [1, 0, 0]]] }));
     expect(fittings(p)).toEqual([]);
+  });
+});
+
+describe("each limit, wherever the elbow stands", () => {
+  const places: [string, P3][] = [["near the origin", [1000, 0, 3000]], ["high up", [1000, 0, 312345.678]], ["below ground", [-1234.567, 890.123, -45678.901]], ["far away", [7654321.987, -8765432.123, 98765.432]]];
+  const deg = (d: number) => (d * Math.PI) / 180;
+  /** By how much it is off, then the elbow or its ducts so. */
+  const limits: [string, number, (off: number) => Elbow][] = [
+    ["the arc's place", 1, (off) => ({ body: (t) => [arc(t, { position: t.axis3([0, 0, off]) })] })],
+    ["an opening's place", 1, (off) => ({ openings: [[[-150, 0, off], [-1, 0, 0]], [[0, 150, 0], [0, 1, 0]]] })],
+    ["an opening's direction", 0.5, (off) => ({ openings: [[[-150, 0, 0], [-Math.cos(deg(off)), 0, Math.sin(deg(off))]], [[0, 150, 0], [0, 1, 0]]] })],
+    // Turned about the middle of its openings, so its ends stay within 1 mm of them.
+    ["the way the arc faces", 0.5, (off) => {
+      const [c, s] = [Math.cos(deg(off)), Math.sin(deg(off))];
+      return { body: (t) => [arc(t, { position: t.axis3([75 * (c + s - 1), 75 * (1 + s - c), 0], [0, 0, 1], [c, s, 0]) })] };
+    }],
+    ["the section's width", 1, (off) => swept({ r: 100 + off / 2 })],
+  ];
+  it.each(limits.flatMap(([what, limit, make]) => places.map(([where, at]) => ({ what, where, limit, make, at }))))("takes $what at $limit off and not a hair more, $where", ({ limit, make, at }) => {
+    const drawn = (off: number) => {
+      const t = start();
+      const a = duct(t, "A", plus(at, [-1000, 0, 0]), plus(at, [-150, 0, 0]));
+      const b = duct(t, "B", plus(at, [0, 150, 0]), plus(at, [0, 1000, 0]));
+      const f = elbow(t, at, make(off));
+      join(t, a.ports[1]!, f.ports[0]!);
+      join(t, f.ports[1]!, b.ports[0]!);
+      return fittings(plan(t)).length;
+    };
+    expect([drawn(-limit), drawn(limit), drawn(limit + 0.0002), drawn(-limit - 0.0002)]).toEqual([1, 1, 0, 0]);
   });
 });
 

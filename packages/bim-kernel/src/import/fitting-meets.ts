@@ -48,6 +48,14 @@ const MEET_MM = 1;
 /** Two runs run straight on when their lines are within this of one line, degrees. */
 const STRAIGHT_DEG = 0.5;
 
+/**
+ * What working out a length or an angle from coordinates can add to it, mm and degrees: high up or far from the
+ * origin a distance of exactly 1 mm can come out as 1.0000000005. A limit is compared with this much to spare, so
+ * the same fitting is read the same wherever it stands.
+ */
+const ROUNDING = 1e-5;
+const within = (value: number, limit: number): boolean => value <= limit + ROUNDING;
+
 /** Whether the file leaves a fitting's kind unsaid (USERDEFINED says it is a kind of the file's own, so isn't). */
 function unsaid(type: string | null): boolean {
   return type === null || type === "NOTDEFINED";
@@ -68,8 +76,11 @@ function inBox(box: Box | null, p: ImportPoint, reach: number): boolean {
   return !!box && p.x >= box.min.x - reach && p.x <= box.max.x + reach && p.y >= box.min.y - reach && p.y <= box.max.y + reach && p.z >= box.min.z - reach && p.z <= box.max.z + reach;
 }
 
+/** The angle between two directions, degrees. */
+const angle = (a: ImportPoint, b: ImportPoint): number => (2 * Math.atan2(dist(unit(a), unit(b)), len(add(unit(a), unit(b)))) * 180) / Math.PI;
 /** Whether two directions are one, within `STRAIGHT_DEG`. */
-const alongside = (a: ImportPoint, b: ImportPoint): boolean => dot(unit(a), unit(b)) >= Math.cos((STRAIGHT_DEG * Math.PI) / 180);
+const alongside = (a: ImportPoint, b: ImportPoint): boolean => within(angle(a, b), STRAIGHT_DEG);
+const meets = (a: ImportPoint, b: ImportPoint): boolean => within(dist(a, b), MEET_MM);
 
 /**
  * Whether a round section is the size of a straight piece: as wide as it is drawn, or as the nominal size the file
@@ -79,33 +90,32 @@ const alongside = (a: ImportPoint, b: ImportPoint): boolean => dot(unit(a), unit
 function sizedAs(diameter: number, { far, sweep }: Meeting): boolean {
   if (sweep.section.shape !== "round") return false;
   const stated = far.runSizing?.nominalMm;
-  return [sweep.section.diameter, ...(stated === undefined ? [] : [stated, nominalDn(stated)])].some((d) => Math.abs(d - diameter) <= MEET_MM);
+  return [sweep.section.diameter, ...(stated === undefined ? [] : [stated, nominalDn(stated)])].some((d) => within(Math.abs(d - diameter), MEET_MM));
 }
 
 /**
  * A bend with no box, whose body is one arc that shows where it is instead. Each end of the arc lies on one of its
  * openings and on that run's end, and faces along the run; the arc turns as far as the runs do (a right angle or
- * less), and its section is as wide as theirs, which are one size: the bend takes its size from them. Its place, plane, way round and bend radius all follow from its ends
- * and how they face, so an arc drawn anywhere else, or turning any other way, isn't read.
+ * less), and its section is as wide as theirs (the fitting rule then gives it their size, and refuses it when they
+ * differ). Its place, plane, way round and bend radius all follow from its ends and how they face, so an arc drawn
+ * anywhere else, or turning any other way, isn't read.
  */
 function sweptBend(fitting: ImportProduct, reading: Reading): boolean {
   const arc = fitting.geometry.roundArc;
   const [a, b] = reading.moves;
   if (fitting.geometry.bounds || !arc || reading.type !== BEND || !a || !b) return false;
-  const turnDeg = (Math.acos(Math.max(-1, Math.min(1, -dot(a.meeting.out, b.meeting.out)))) * 180) / Math.PI;
-  if (turnDeg > 90 + STRAIGHT_DEG || Math.abs(arc.sweepDeg - turnDeg) > 2 * STRAIGHT_DEG) return false;
+  const turnDeg = angle(a.meeting.out, mul(b.meeting.out, -1));
+  if (!within(turnDeg, 90 + STRAIGHT_DEG) || !within(Math.abs(arc.sweepDeg - turnDeg), 2 * STRAIGHT_DEG)) return false;
   // A tighter bend would fold the section through itself.
-  if (arc.bendRadiusMm < arc.radiusMm) return false;
-  const [s, t] = [a.meeting.sweep.section, b.meeting.sweep.section];
-  if (s.shape !== "round" || t.shape !== "round" || Math.abs(s.diameter - t.diameter) > MEET_MM) return false;
+  if (!within(arc.radiusMm, arc.bendRadiusMm)) return false;
   const [first, last] = arc.ends;
-  const meets = ({ meeting, to }: Reading["moves"][number], end: ImportRoundArcEnd): boolean => {
+  const fits = ({ meeting, to }: Reading["moves"][number], end: ImportRoundArcEnd): boolean => {
     const { port, at, out } = meeting;
-    return !!port.position && !!port.direction && !!at && dist(port.position, at) <= MEET_MM && dist(end.at, port.position) <= MEET_MM && dist(end.at, at) <= MEET_MM
+    return !!port.position && !!port.direction && !!at && meets(port.position, at) && meets(end.at, port.position) && meets(end.at, at)
       && alongside(port.direction, mul(out, -1)) && alongside(end.out, port.direction) && alongside(end.out, mul(out, -1))
-      && sizedAs(2 * arc.radiusMm, meeting) && dot(sub(to, at), out) >= -1e-6;
+      && sizedAs(2 * arc.radiusMm, meeting) && dot(sub(to, at), out) >= -ROUNDING;
   };
-  return (meets(a, first) && meets(b, last)) || (meets(a, last) && meets(b, first));
+  return (fits(a, first) && fits(b, last)) || (fits(a, last) && fits(b, first));
 }
 
 /** Half a straight piece's section, corner to corner: how far off its line a point on its face can be. */
@@ -134,9 +144,9 @@ function meetingOf(fitting: ImportProduct, port: ImportPort, farPort: ImportPort
   const said = farPort.position ?? port.position;
   const meeting = (end: Meeting["end"], at: ImportPoint | null): Meeting => ({ port, farPort, far, sweep, end, at, out: end === "start" ? mul(axis, -1) : axis });
   if (said) {
-    if (port.position && farPort.position && dist(port.position, farPort.position) > MEET_MM) return null;
-    if (dist(said, sweep.start) <= MEET_MM) return meeting("start", sweep.start);
-    if (dist(said, sweep.end) <= MEET_MM) return meeting("end", sweep.end);
+    if (port.position && farPort.position && !meets(port.position, farPort.position)) return null;
+    if (meets(said, sweep.start)) return meeting("start", sweep.start);
+    if (meets(said, sweep.end)) return meeting("end", sweep.end);
     // On the piece's side: between its ends, on its face.
     const v = sub(said, sweep.start);
     const ahead = dot(v, axis);
@@ -227,7 +237,7 @@ function readFitting(meetings: readonly Meeting[]): Reading | null {
       return { type: TRANSITION, points: at(mul(add(toA, toB), 0.5), [a, b]), moves: [{ meeting: a, to: toA }, { meeting: b, to: toB }] };
     }
     const n = nearest(a.at, a.out, b.at, b.out);
-    if (!n || n.gap > MEET_MM) return null;
+    if (!n || !within(n.gap, MEET_MM)) return null;
     // Each drawn on along its own line, to where it comes nearest the other (so it keeps its slope exactly).
     const toA = add(a.at, mul(a.out, n.s));
     const toB = add(b.at, mul(b.out, n.t));
