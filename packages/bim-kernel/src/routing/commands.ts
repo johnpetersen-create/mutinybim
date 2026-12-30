@@ -25,11 +25,10 @@ import {
   isPlumbLeg,
   isVertical,
   leanDeg,
+  leansTooLittle,
   len3,
   linkAt,
   linksOf,
-  MIN_LEAN_DEG,
-  MIN_LEAN_SLACK_DEG,
   p3,
   partConnector,
   portInfo,
@@ -696,7 +695,7 @@ function pitchedPlanTurnDeg(a: RunPoint, c: RunPoint): number | null {
 function leanIssue(i: number, v: RunPoint): string | null {
   const slope = (Math.atan2(Math.abs(v.z), Math.hypot(v.x, v.y)) * 180) / Math.PI;
   const lean = leanDeg(v);
-  if (lean < MIN_LEAN_DEG - MIN_LEAN_SLACK_DEG) {
+  if (leansTooLittle(v)) {
     const off = lean < 0.01 ? "under 0.01°" : `${Math.floor(lean * 100 + 0.02) / 100}°`;
     return slope < 45
       ? `Leg ${i + 1} is ${off} off level; draw it level or at least half a degree off. Check the heights of its points`

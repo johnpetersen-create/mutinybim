@@ -72,6 +72,9 @@ export function leanDeg(v: RunPoint): number {
   return Math.min(slope, 90 - slope);
 }
 
+/** Whether a leg that is neither level nor upright leans less than a run may; one drawn exactly at the limit doesn't, at any elevation. */
+export const leansTooLittle = (v: RunPoint): boolean => leanDeg(v) < MIN_LEAN_DEG - MIN_LEAN_SLACK_DEG;
+
 const PLUMB_PLAN_TOLERANCE = 1e-6;
 
 /** Use the same centreline tolerance when moving a riser in plan or changing a network's elevation. */

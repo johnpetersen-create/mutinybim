@@ -14,7 +14,7 @@ import { familyMismatch, fittingFamily, missingFittingFamilyWords, paramIssue, r
 import { add3, dir3, dot3, isPlumbLeg, len3, p3, round3, scale3, segmentAxis, sub3, unit3, withLink } from "./geometry";
 import { lastResortFittingWords } from "./last-resort";
 import { RunPropagator, settleTransitionShifts, settledShiftWords } from "./propagate";
-import { branchClearance, runLabel } from "./validate";
+import { branchClearance, RUN_LEVEL_MM, runLabel } from "./validate";
 import { executePipeCommand, pipeCommandSchemas } from "./pipe/commands";
 import { pipeDesignSchema, serviceOf } from "./pipe/design";
 import { jointIssue, pipeFittingLabel, pipeParams } from "./pipe/families";
@@ -457,7 +457,7 @@ function jog(ctx: JogContext, seg: RunSegment, s: number, d: RunPoint, style: Of
     const legVec = style === "90" ? d : add3(scale3(u, dl), d);
     const leg = unit3(legVec);
     // Beside a sloping run the leg between the two bends takes a slope of its own, which an older app would refuse.
-    if (seg.domain === AIR_RUN_DOMAIN && Math.abs(legVec.z) >= 0.01 && !isPlumbLeg(legVec) && !isListedSlope(legVec) && !peerReads(ROUTING_ANY_SLOPE_FEATURE)) {
+    if (seg.domain === AIR_RUN_DOMAIN && Math.abs(legVec.z) >= RUN_LEVEL_MM && !isPlumbLeg(legVec) && !isListedSlope(legVec) && !peerReads(ROUTING_ANY_SLOPE_FEATURE)) {
       const slope = (Math.asin(Math.abs(leg.z)) * 180) / Math.PI;
       refuse("unsupported_geometry", `The piece between the two bends would slope at ${Math.round(slope * 10) / 10}°, and the model server or a connected app can't take a run at that slope yet. Update it, or offset ${name} with 90° bends`, [seg.id]);
     }

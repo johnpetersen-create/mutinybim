@@ -1,7 +1,8 @@
 import { domainWord } from "../routing/rules";
 import { AIR_RUN_DOMAIN, type RunSegment } from "../routing/types";
-import { isPlumbLeg, leanDeg, MIN_LEAN_DEG, sub3 } from "../routing/geometry";
+import { isPlumbLeg, leansTooLittle, sub3 } from "../routing/geometry";
 import { isListedSlope } from "../routing/pipe/turn-angles";
+import { RUN_LEVEL_MM } from "../routing/validate";
 
 /**
  * The import's note on air runs that come in at a slope none of the usual elbows make. The file may mean it (a run
@@ -15,10 +16,10 @@ export function slopedRunsNote(runs: readonly RunSegment[]): string | null {
   for (const r of runs) {
     if (r.domain !== AIR_RUN_DOMAIN || r.flex) continue;
     const v = sub3(r.end, r.start);
-    if (Math.abs(v.z) < 0.01 || isPlumbLeg(v) || isListedSlope(v)) continue;
+    if (Math.abs(v.z) < RUN_LEVEL_MM || isPlumbLeg(v) || isListedSlope(v)) continue;
     word = domainWord(r.domain);
     count++;
-    if (leanDeg(v) < MIN_LEAN_DEG) near++;
+    if (leansTooLittle(v)) near++;
   }
   if (count === 0) return null;
   const which = count === 1 ? `1 ${word} is` : `${count} ${word}s are`;

@@ -45,6 +45,19 @@ describe("a duct leg nearly level or nearly upright", () => {
   });
 });
 
+/** A leg 2.5 m long at height `z`, `lean` degrees off level or upright. At 0.5°, points kept to 0.001 mm put it a hair under. */
+const high = (z: number, lean: number, upright: boolean): Route => {
+  const mm = (v: number) => Math.round(v * 1000) / 1000;
+  const [run, rise] = [2500 * Math.cos(lean * RAD), 2500 * Math.sin(lean * RAD)];
+  return leg(0, { elevationMm: z, points: [{ x: 5000, y: 0, elevationMm: z }, { x: mm(5000 + (upright ? rise : run)), y: 0, elevationMm: mm(z + (upright ? run : rise)) }] });
+};
+describe.each([1000, 3000, 10000])("the half degree at elevation %d", (z) => {
+  it.each([["level", false], ["upright", true]] as const)("is taken exactly at the limit off %s, and refused just under it", (from, upright) => {
+    expect(typeof plan(start(), high(z, 0.5, upright))).toBe("object");
+    expect(plan(start(), high(z, 0.498, upright))).toMatch(new RegExp(`^Leg 1 is 0\\.49° off ${from}`));
+  });
+});
+
 describe("a slope no list holds", () => {
   it("is refused in plain words while a connected app can't take it", () => {
     expect(plan(start(), leg(20), OLDER)).toBe("Leg 1 slopes at 20°, and the model server or a connected app can't take a run at that slope yet. Update it, or draw the leg level, upright or at 15°, 22½°, 30°, 45°, 60°, 67½° or 75°");

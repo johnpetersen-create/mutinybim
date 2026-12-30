@@ -16,9 +16,9 @@ const SIZES: Readonly<Record<"duct" | "pipe" | "conduit", RunSize>> = {
 const base = { version: 0, authoredRev: {}, systemId: asElementId("s"), levelId: asElementId("L") } as const;
 
 /** A level run into an elbow, then a 2.5 m run `lean` degrees off upright. */
-function corner(domain: RunDomain, size: RunSize, lean: number) {
+function corner(domain: RunDomain, size: RunSize, lean: number, z = 1000) {
   const up = { x: Math.sin(lean * RAD), y: 0, z: Math.cos(lean * RAD) };
-  const at = { x: 0, y: 0, z: 1000 };
+  const at = { x: 0, y: 0, z };
   const elbow: RunFitting = {
     ...base, id: asElementId("elbow"), kind: "run_fitting", domain, fittingType: "elbow", label: "elbow", position: at,
     ports: [
@@ -57,6 +57,11 @@ describe.each(["duct", "pipe", "conduit"] as const)("%s that leans, in plan", (d
     const c = corner(domain, size, lean);
     expect(classifyRiseDrop(c.model, c.elbow)).toBeNull();
     expect(drawn(c).circles).toBe(0);
+  });
+
+  it.each([1000, 3000, 10000])("the half degree is a slope at elevation %d, and just under it is a riser", (z) => {
+    expect(drawn(corner(domain, size, 0.5, z)).circles).toBe(0);
+    expect(drawn(corner(domain, size, 0.498, z)).circles).toBeGreaterThan(0);
   });
 
   it("8° off upright: its line shows", () => {

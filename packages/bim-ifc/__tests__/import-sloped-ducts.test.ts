@@ -75,6 +75,19 @@ describe("a duct the file draws at a slope", () => {
     expect(notes(bringIn(file([at(0.3)])).p, SLOPE_NOTE)).toEqual(["1 duct is at an unusual slope, kept as the file draws it. It is within half a degree of level or upright; check that the file means it"]);
   });
 
+  it.each([1000, 3000, 10000])("counts one exactly half a degree off as far enough at elevation %d", (z) => {
+    const mm = (v: number) => Math.round(v * 1000) / 1000;
+    const far = 2500 * Math.cos(0.5 * RAD);
+    const off = 2500 * Math.sin(0.5 * RAD);
+    const t = start();
+    const made = [[mm(5000 + far), 0, mm(z + off)], [mm(5000 + off), 0, mm(z + far)]].map((end, i) =>
+      segment(t, "IFCDUCTSEGMENT", `Duct ${i}`, [5000, i * 1000, z], [end[0]!, i * 1000, end[2]!], ROUND));
+    t.pset("Mechanical", made.map((m) => m.id), SUPPLY);
+    const { p, landed } = bringIn(t.text());
+    expect(runs(landed.model)).toHaveLength(2);
+    expect(notes(p, SLOPE_NOTE)).toEqual(["2 ducts are at an unusual slope, kept as the file draws them"]);
+  });
+
   it("goes out and comes back at the same slope", () => {
     const first = bringIn(file([at(20), at(0.3), rising(0.11)]));
     const again = bringIn(exportIfc({ model: first.landed.model, project: { id: "slopes", name: "Slopes" }, timeStamp: "2026-12-30T00:00:00" }).text);
