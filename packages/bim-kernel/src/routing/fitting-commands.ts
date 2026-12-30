@@ -20,6 +20,7 @@ import { pipeDesignSchema, serviceOf } from "./pipe/design";
 import { jointIssue, pipeFittingLabel, pipeParams } from "./pipe/families";
 import { shortestStraightMm } from "./pipe/geometry";
 import { runInsulationSchema, runSizingCriteriaSchema } from "./run-insulation";
+import { requireRunHeights, runHeightSchema } from "./run-height";
 import { DUCT_MATERIALS, FITTING_SLOTS, ROUTING_PIPE_HEADINGS_FEATURE, type CoefficientTable, type FittingChoice, type FittingSlot, type MepSystem, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize, type SystemDesign } from "./types";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
@@ -102,7 +103,7 @@ export const fittingCommandSchemas = [
     fromMm: z.number().finite().positive(),
     toMm: z.number().finite().positive().optional(),
     /** New centreline height above the level floor (mm). */
-    elevationMm: z.number().finite().min(-30_000).max(30_000),
+    elevationMm: runHeightSchema,
     style: z.enum(["45", "90"]),
   }),
   ...pipeCommandSchemas,
@@ -550,6 +551,7 @@ function offsetRun(model: ModelState, cmd: Extract<FittingCommand, { type: "offs
 
 function changeElevation(model: ModelState, cmd: Extract<FittingCommand, { type: "change_elevation" }>): ExecuteResult {
   const seg = requireKind(new TrackedReader(model).get(asElementId(cmd.segmentId)), "run_segment");
+  requireRunHeights(model, seg.levelId, [cmd.elevationMm]);
   if (Math.abs(seg.start.z - seg.end.z) > 0.5) refuse("unsupported_geometry", `${runLabel(model.elements, seg)} isn't level; change the height of a level run`, [seg.id]);
   const dz = cmd.elevationMm - seg.start.z;
   if (Math.abs(dz) <= model.settings.connectorToleranceMm) refuse("invalid_value", `${runLabel(model.elements, seg)} is already at ${lengthText(cmd.elevationMm, unitSystemOf(model))}`, [seg.id]);

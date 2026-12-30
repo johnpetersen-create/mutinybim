@@ -85,7 +85,7 @@ export interface ExportApproximation {
   readonly elementId: string;
   /** The file's own class name it is written as ("IfcBuildingElementProxy"). */
   readonly entity: string;
-  /** What the writer did: "proxy", "predefined_type", "placeholder_body", "no_body", "mesh" (open: a writer may add others). */
+  /** What the writer did: "proxy", "predefined_type", "placeholder_body", "no_body", "mesh", "without_recesses" (open: a writer may add others). */
   readonly kind: string;
   readonly why: string;
 }

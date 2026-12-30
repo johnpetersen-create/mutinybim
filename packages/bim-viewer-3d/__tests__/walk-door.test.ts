@@ -269,3 +269,48 @@ it("leaves a box on the wall beside the leaf where it is, and swings a lever tha
   // Drawn off the wall's face, and its type says it is the door's.
   expect(at(0.09, true)).toBeGreaterThan(0.3);
 });
+
+it.each([false, true])("keeps the door's laid finish while it swings (whole-face painting: %s)", whole => {
+  const { scene, solids, sweeps, walk } = fixture("SINGLE_SWING_LEFT", true);
+  walk.dispose();
+  const finish = new THREE.MeshStandardMaterial();
+  const disposed = jest.spyOn(finish, "dispose");
+  const drawn = solids.map(s => {
+    const body = s.mesh!;
+    const indexed = new THREE.BufferGeometry()
+      .setAttribute("position", new THREE.BufferAttribute(body.positions, 3))
+      .setIndex(new THREE.BufferAttribute(body.indices, 1));
+    const geometry = whole ? indexed.toNonIndexed() : indexed;
+    const count = geometry.getAttribute("position").count;
+    // A cut of wood or the corners of an image, as laid on the closed door.
+    const uv = Float32Array.from({ length: count * 2 }, (_, i) => i / 512 + 0.25);
+    geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+    if (whole) geometry.setAttribute("uv1", new THREE.BufferAttribute(uv.map(n => 1 - n), 2));
+    return new THREE.Mesh(geometry, finish);
+  });
+  const released = drawn.map(m => jest.spyOn(m.geometry, "dispose"));
+  const channels = whole ? ["uv", "uv1"] : ["uv"];
+  const corners = (meshes: THREE.Mesh[]) => meshes.flatMap(({ geometry: g }) =>
+    Array.from({ length: g.index?.count ?? g.getAttribute("position").count }, (_, i) => {
+      const v = g.index?.getX(i) ?? i;
+      return ["position", ...channels].map(name => {
+        const a = g.getAttribute(name);
+        return a ? Array.from({ length: a.itemSize }, (_, k) => a.getComponent(v, k)).join(",") : "absent";
+      }).join("|");
+    })).sort();
+  const expected = corners(drawn);
+  const door = walkMover("door")!.start!({
+    elementId: "d", scene, colliders: new THREE.Group(), solids, material: () => finish, meshes: () => drawn, take: () => [],
+    how: { operation: "SINGLE_SWING_LEFT", along: { x: 1, y: 0 }, foot: { x: 3000, y: 0 }, widthMm: 1800, heightMm: 2100, sweeps },
+  })!;
+  door.step(0.65, {}, 1);
+  const moving: THREE.Mesh[] = [];
+  scene.traverse(o => { if (o instanceof THREE.Mesh && o.material === finish) moving.push(o); });
+  expect(moving.length).toBeGreaterThan(1);
+  expect(moving.every(m => channels.every(name => m.geometry.hasAttribute(name)))).toBe(true);
+  expect(corners(moving)).toEqual(expected);
+  door.dispose();
+  for (const spy of released) expect(spy).toHaveBeenCalledTimes(1);
+  expect(disposed).not.toHaveBeenCalled();
+  finish.dispose();
+});

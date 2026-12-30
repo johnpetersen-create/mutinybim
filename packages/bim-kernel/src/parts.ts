@@ -38,6 +38,7 @@ import { GEOMETRY_PART_MECHANISM_1_FEATURE, partModelHasFileSkins, partModelHasS
 import { PARTS_POSITION_VALUES_FEATURE } from "./part-model/clearance";
 import { PARTS_INTERACTION_GRIPS_FEATURE } from "./part-model/grips";
 import { partBehaviorIssues, partBehaviorsSchema } from "./part-model/behavior-point";
+import { hasEmissionFields, MATERIALS_EMISSION_FEATURE } from "./materials/material-fields";
 import { MATERIALS_PAINT_2_FEATURE } from "./materials/painting";
 import { isPartMaterialRef, materialsNeedPaint2, partBodyMaterials, PARTS_MATERIALS_FEATURE, partMaterialsSchema, partOwnMaterial } from "./materials/part-materials";
 import { PARTS_BEHAVIORS_FEATURE, type PartBehaviorSubject } from "./part-model/behaviors";
@@ -2675,6 +2676,7 @@ export function partTypeProtocolFeatures(def: PartTypeDefinition): string[] {
   if (def.interactions?.some(interactionNeedsFeature3)) out.push(PARTS_INTERACTIONS_3_FEATURE);
   if (def.behaviors) out.push(PARTS_BEHAVIORS_FEATURE);
   if (def.materials) out.push(PARTS_MATERIALS_FEATURE);
+  if (def.materials?.some(hasEmissionFields)) out.push(MATERIALS_EMISSION_FEATURE);
   if (materialsNeedPaint2(def.materials)) out.push(MATERIALS_PAINT_2_FEATURE);
   if ((def.sections && def.sections.length > 0) || (def.curves && Object.keys(def.curves).length > 0) || def.scheduleKey) {
     out.push(PARTS_SECTIONS_FEATURE);

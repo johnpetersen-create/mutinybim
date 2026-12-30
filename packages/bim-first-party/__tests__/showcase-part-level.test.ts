@@ -55,8 +55,12 @@ describe("Showcase M-215: move roof equipment to a lowered roof (set_part_level)
     expect(pieces(b)).toHaveLength(2);
     expect(b1!.levelId).toBe(a1!.levelId);
     expect([b1!.start.z, b1!.end.z]).toEqual([a1!.start.z, a1!.end.z]);
-    expect(b2!.start.z).toBeCloseTo(a2!.start.z, 3);
-    expect(b2!.end.z).toBeCloseTo(a2!.end.z - drop, 3);
+    // B's top piece is on Level 2 now (#278): compare where they are in the building.
+    expect([a2!.levelId, b2!.levelId]).toEqual(["L1", "L2"]);
+    const l2 = levelElevationOf(m.elements, "L2") - levelElevationOf(m.elements, "L1");
+    expect(b2!.start.z).toBeCloseTo(0, 3);
+    expect(b2!.start.z + l2).toBeCloseTo(a2!.start.z, 3);
+    expect(b2!.end.z + l2).toBeCloseTo(a2!.end.z - drop, 3);
     expect(b2!.end.z - b2!.start.z).toBeCloseTo(PART_LEVEL_FAN_STAND_MM, 3);
     expect(b1!.links.start).toEqual({ elementId: b("eg-1"), port: "neck" });
     expect(b2!.links.end).toEqual({ elementId: b("ef-2"), port: "inlet" });

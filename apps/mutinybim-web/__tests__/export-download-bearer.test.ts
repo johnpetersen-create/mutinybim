@@ -21,6 +21,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { commandSchema } from "@permitzip/bim-kernel";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { AgentSession } from "@permitzip/bim-sync";
 import WebSocket from "ws";
@@ -84,6 +85,23 @@ async function makeModel(cookie: string, name: string): Promise<string> {
   const id = response.headers.get("location")?.match(/\/m\/([a-z0-9-]+)/)?.[1];
   if (!id) throw new Error("no model id");
   return id;
+}
+
+/** The model's Main, open as in the owner's signed-in browser. */
+async function openMain(cookie: string, modelId: string, email: string): Promise<AgentSession> {
+  const principal = (await app!.db.userByEmail(email))!;
+  return AgentSession.open({
+    url: `${base.replace(/^http/, "ws")}/sync`, token: "local", modelId,
+    actor: { id: principal.id, kind: "human", name: principal.display_name }, timeoutMs: 4000,
+    socketFactory: (url, handles) => {
+      const ws = new WebSocket(url, { headers: { cookie } });
+      ws.on("open", handles.onOpen);
+      ws.on("message", (data) => handles.onMessage(data.toString()));
+      ws.on("close", (_code, reason) => handles.onClose(reason.toString()));
+      ws.on("error", (error) => handles.onClose(error.message));
+      return ws;
+    },
+  });
 }
 
 /** The person allows a new assistant (or CLI) with this scope; the code is swapped for an access token. */
@@ -220,19 +238,7 @@ test("a private copy's export takes a token that reaches that copy and refuses o
   const owner = await signUp(email, "Copy Owner");
   const stranger = await signUp("copy-stranger@example.test", "Copy Stranger");
   const baseId = await makeModel(owner, "Example Workshop");
-  const principal = (await app!.db.userByEmail(email))!;
-  const main = await AgentSession.open({
-    url: `${base.replace(/^http/, "ws")}/sync`, token: "local", modelId: baseId,
-    actor: { id: principal.id, kind: "human", name: principal.display_name }, timeoutMs: 4000,
-    socketFactory: (url, handles) => {
-      const ws = new WebSocket(url, { headers: { cookie: owner } });
-      ws.on("open", handles.onOpen);
-      ws.on("message", (data) => handles.onMessage(data.toString()));
-      ws.on("close", (_code, reason) => handles.onClose(reason.toString()));
-      ws.on("error", (error) => handles.onClose(error.message));
-      return ws;
-    },
-  });
+  const main = await openMain(owner, baseId, email);
   const made = async (name: string) => {
     const answer = await main.lineageRequest({ type: "lineage_create", name, role: "private_option" });
     if (answer.type !== "lineage_saved") throw new Error(JSON.stringify(answer));
@@ -276,23 +282,21 @@ export default defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx
 } });`;
 
 test("a script's render is saved as a Render file the signed-in browser downloads and a model token can't", async () => {
-  const ownerEmail = "render-owner@example.test";
-  const owner = await signUp(ownerEmail, "Render Owner");
+  const email = "render-owner@example.test";
+  const owner = await signUp(email, "Render Owner");
   const stranger = await signUp("render-stranger@example.test", "Render Stranger");
+  // One wall is enough to render: this test is about who may download the files.
+  // render-machine.test.ts renders a still of the whole Showcase, on a render machine.
   const modelId = await makeModel(owner, "Example Pavilion");
-  // Give both cameras real geometry without building and tracing the entire
-  // Showcase inside a test of the resulting files' download permissions.
-  const { main } = await app!.models.host(modelId);
-  const author = (await app!.db.userByEmail(ownerEmail))!;
-  expect(await main.sequencer.submit({
-    idempotencyKey: "pavilion-wall", baseRevision: 0,
-    actor: { id: author.id, name: author.display_name, kind: "human" },
-    command: {
-      type: "create_element", kind: "wall", elementId: "pavilion-wall", levelId: "level-1",
+  const main = await openMain(owner, modelId, email);
+  try {
+    const levelId = Object.values(main.model().elements).find((e) => e.kind === "level")!.id;
+    expect(await main.edit(commandSchema.parse({
+      type: "create_element", kind: "wall", elementId: "pavilion-wall", levelId,
       placement: { kind: "line", start: { x: -9000, y: 0 }, end: { x: 9000, y: 0 } },
       size: { thicknessMm: 200, heightMm: 6000 },
-    },
-  })).toMatchObject({ status: "committed" });
+    }), { idempotencyKey: "pavilion-wall" })).toMatchObject({ status: "saved" });
+  } finally { main.close(); }
   const ownerToken = await token(owner);
   const client = new Client({ name: "test-assistant", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", base), { requestInit: { headers: { authorization: `Bearer ${ownerToken}` } } }));

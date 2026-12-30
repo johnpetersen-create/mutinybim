@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { encodeTracerRuns, matchesTracerVolume, tracerBand, tracerVolumeBands } from "../src/tracer-volume";
+import { tracerPassageCells, matchPassages, tracerPassagesSchema, encodeTracerRuns, matchesTracerVolume, tracerBand, tracerVolumeBands } from "../src/tracer-volume";
 
 const volume = {
   runId: "flow", nx: 2, ny: 2, nz: 2, x0Mm: 0, y0Mm: 0, z0Mm: 500, dxMm: 300, dyMm: 300, dzMm: 200,
@@ -48,4 +48,23 @@ it("counts each exit once and never credits a station before mass passes its ups
   expect(accepts([{ ...station, upstream: [0, 0] }])).toBe(false);
   expect(accepts([{ ...station, passedFractions: [0] }])).toBe(false);
   expect(accepts([station, { ...station, label: "Second" }])).toBe(false);
+});
+
+it("ties every route cell to its actual sample time and keeps its position during filtering", () => {
+  const cell = { centerMm: [1, 2, 3], axis: [0, 1, 0], diameterMm: 152, lengthMm: 250 };
+  const p = tracerPassagesSchema.parse({ runId: "flow", method: "Test", watchedIds: ["fan"],
+    routes: [{ label: "A", cells: [cell] }, { label: "B", cells: [{ ...cell, centerMm: [1, 252, 3] }] }],
+    frames: [{ seconds: 0, bands: "AB" }, { seconds: .5, bands: encodeTracerRuns([2, 7]) }] });
+  const times = [{ seconds: 0 }, { seconds: .5 }];
+  expect(matchPassages(p, "flow", times)).toBe(true);
+  expect(tracerPassageCells(p, 1, 1).map(c => c.band)).toEqual([2, 7]);
+  expect(tracerPassageCells(p, 1, 5).map(c => c.band)).toEqual([0, 7]);
+  expect(tracerPassageCells(p, 1, 1, "A").map(c => c.band)).toEqual([2, 0]);
+  expect(matchPassages(p, "stale", times)).toBe(false);
+  expect(matchPassages(p, "flow", [times[0]!, { seconds: 1 }])).toBe(false);
+  expect(matchPassages({ ...p, routes: [p.routes[0]!, p.routes[0]!] }, "flow", times)).toBe(false);
+  for (const bands of ["//", "AA", "!!", "ABC"]) {
+    expect(matchPassages({ ...p, frames: [p.frames[0]!, { seconds: .5, bands }] }, "flow", times)).toBe(false);
+  }
+  expect(tracerPassagesSchema.safeParse({ ...p, routes: [{ label: "A", cells: [{ ...cell, axis: [0, 0, 0] }] }] }).success).toBe(false);
 });

@@ -106,7 +106,7 @@ export const OPERATION_FAMILIES: Readonly<Record<string, OperationFamily>> = {
   "resize_viewport": "geometry", "rotate_elements": "geometry", "route_flex": "geometry",
   "route_into_flex": "geometry", "route_run": "geometry", "set_element_anchor": "geometry",
   "set_element_placement": "geometry", "set_element_thickness": "geometry", "set_mounting_plane": "geometry",
-  "set_beam_depth": "geometry", "set_branch_system": "geometry", "set_opening_size": "geometry", "set_part_host": "geometry", "set_part_level": "geometry",
+  "set_beam_depth": "geometry", "set_branch_system": "geometry", "set_opening_size": "geometry", "set_part_host": "geometry", "set_part_level": "geometry", "set_run_level": "geometry",
   "set_part_position": "geometry", "set_pipe_sizes": "geometry", "set_project_origin": "geometry",
   "set_slab_edge_thickening": "geometry", "set_slope": "geometry", "set_straight_slider": "geometry",
   "set_survey_point": "geometry", "set_true_north": "geometry", "set_wall_cut": "geometry", "set_wall_end_attachment": "geometry",

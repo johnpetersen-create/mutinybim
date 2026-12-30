@@ -84,8 +84,8 @@ describe("feeder schedule cells", () => {
   });
 
   it("respects a two-pole catalog choice with no neutral", () => {
-    const { edit, cell } = fixture({ ...type, poles: 2, conductors: { sets: 1, phaseSize: "2", material: "cu" } });
-    expect(edit("conductors", "2#4")?.conductors).toEqual({ sets: 1, phaseSize: "4", material: "cu" });
+    const { edit, cell } = fixture({ ...type, poles: 2, conductors: { sets: 1, phaseSize: "2", neutralCount: 0, material: "cu" } });
+    expect(edit("conductors", "2#4")?.conductors).toEqual({ sets: 1, phaseSize: "4", neutralCount: 0, material: "cu" });
     expect(cell("conductors").command("4#4")).toMatch(/2 poles/);
     expect(edit("conductors", "3#4, #8 G")?.conductors).toEqual({ sets: 1, phaseSize: "4", neutralSize: "4", groundSize: "8", material: "cu" });
   });

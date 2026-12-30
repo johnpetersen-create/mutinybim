@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { matchesTracerVolume, tracerVolumeSchema, type TracerVolumeInput } from "./tracer-volume";
+import { matchPassages, tracerPassagesSchema, type TracerPassagesInput, matchesTracerVolume, tracerVolumeSchema, type TracerVolumeInput } from "./tracer-volume";
 import { z } from "zod";
 import {
   analysisInputDigest, asElementId, canonicalJson, clipPolygonToConvex, fineLengthText, isLiveElement, paperTextWidth, unitSystemOf, viewModelLevel,
@@ -68,7 +68,12 @@ const speed = { scale: z.enum(["low", "room"]).optional() };
 const speedInput = input.extend(speed);
 const tracerInput = input.extend(tracer).refine(hasSource, sourceIssue).refine(validPlayback, playbackIssue).refine(matchesTracerVolume, "Check the tracer volume grid, mask, run, outlets and bands against every playback frame.");
 const base = data.extend({ inputDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/) });
-const stored = z.discriminatedUnion("unit", [base.extend(speed), base.extend(tracer).refine(hasSource, sourceIssue).refine(validPlayback, playbackIssue).refine(matchesTracerVolume, "Check the tracer volume grid, mask, run, outlets and bands against every playback frame.")]);
+const stored = z.discriminatedUnion("unit", [base.extend(speed), base.extend({
+  ...tracer, passages: tracerPassagesSchema.optional(),
+}).refine(hasSource, sourceIssue).refine(validPlayback, playbackIssue)
+  .refine(matchesTracerVolume, "Check the tracer volume grid, mask, run, outlets and bands against every playback frame.")
+  .refine(s => !s.passages || (s.playback?.volume && matchPassages(s.passages, s.runId, s.playback.frames)
+    && s.passages.watchedIds.every(id => s.watchedIds.includes(id))), "Check passage samples and watches.")]);
 export const tracerSliceInputKeys = Object.freeze(Object.keys(tracerInput.shape));
 export type TracerSliceInput = z.input<typeof tracerInput>;
 /** Option names for readers that check input before accessing model data. */
@@ -194,6 +199,26 @@ export function tracerVolumeCommand(model: ModelState, viewId: string, spec: Tra
   const velocitySlice = { ...slice, watchedIds, inputDigest: analysisInputDigest(model, { watchedIds }),
     playback: { ...slice.playback, volume: volume.data } };
   if (!matchesTracerVolume(velocitySlice)) throw Error("Check the tracer volume grid, mask, source, outlets and bands against every playback frame.");
+  return { type: "set_view_properties" as const, viewId: asElementId(viewId), props: { velocitySlice } };
+}
+
+/** Attach solved round sections once. A fresh slice owns its own samples. */
+export function tracerPassagesCommand(model: ModelState, viewId: string, spec: TracerPassagesInput) {
+  const view = model.elements[viewId];
+  if (view?.kind !== "view" || !isLiveElement(view)) throw Error("Choose a live tracer plan.");
+  const slice = readTracerPlayback(model, view);
+  if (typeof slice === "string") throw Error(slice);
+  if (!slice.playback.volume) throw Error("Attach the matching tracer volume first.");
+  if (slice.passages) throw Error("This run already has passage samples.");
+  const parsed = tracerPassagesSchema.safeParse(spec);
+  if (!parsed.success || !matchPassages(parsed.data, slice.runId, slice.playback.frames)) {
+    throw Error("Match the volume run ID and every frame time. Give one band per cell in route order.");
+  }
+  const watchedIds = [...new Set([...slice.watchedIds, ...parsed.data.watchedIds])].sort();
+  if (watchedIds.length > 256 || watchedIds.some(k => k === viewId || !isLiveElement(model.elements[k]))) {
+    throw Error("Watch at most 256 existing inputs including the space and level. Leave out the plan.");
+  }
+  const velocitySlice = { ...slice, watchedIds, inputDigest: analysisInputDigest(model, { watchedIds }), passages: parsed.data };
   return { type: "set_view_properties" as const, viewId: asElementId(viewId), props: { velocitySlice } };
 }
 

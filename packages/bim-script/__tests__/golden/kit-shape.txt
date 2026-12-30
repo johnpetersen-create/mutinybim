@@ -372,6 +372,7 @@ civil.detentionRouting :: detentionRouting(ctx: ScriptContext, spec: CivilDetent
 civil.earthwork :: earthwork(ctx: ScriptContext, spec: CivilEarthworkSpec): RunResult
 civil.escTakeoff :: escTakeoff(ctx: ScriptContext, options?: CivilEscTakeoffSpec): RunResult
 civil.exportLandXml :: exportLandXml(ctx: ScriptContext, options?: CivilExportLandXmlSpec): unknown
+civil.exportLandXmlFile :: exportLandXmlFile(ctx: ScriptContext, spec?: CivilExportLandXmlFileSpec): ScriptExportRequest
 civil.featureLine :: featureLine(ctx: ScriptContext, spec: CivilFeatureLineSpec): string
 civil.featureLineExchange :: featureLineExchange(ctx: ScriptContext, spec?: CivilFeatureLineExchangeSpec): CivilFeatureLineExchange
 civil.fireFlow :: fireFlow(ctx: ScriptContext, spec: CivilFireFlowSpec): RunResult
@@ -810,7 +811,7 @@ drafting.path :: path(ctx: ScriptContext, spec: DraftPathSpec): DraftPlaced
 drafting.polygon :: polygon(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; center: PlanPoint; radius: Measure; sides: number; inscribed?: boolean; rotationDeg?: number; id?: string }): string[]
 drafting.rect :: rect(ctx: ScriptContext, spec: DraftStyleSpec & DraftRectGeometry & { view: string; id?: string }): string[]
 drafting.refreshStructuralSymbol :: refreshStructuralSymbol(ctx: ScriptContext, itemId: string): void
-drafting.region :: region(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; points?: readonly PlanPoint[]; rect?: DraftRectGeometry; hatch?: HatchPattern; tone?: RegionTone; grey?: number; masking?: boolean; boundary?: boolean; spacing?: Measure; id?: string }): string
+drafting.region :: region(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; points?: readonly PlanPoint[]; rect?: DraftRectGeometry; hatch?: HatchPattern; tone?: RegionTone; fillColour?: string; grey?: number; masking?: boolean; boundary?: boolean; spacing?: Measure; id?: string }): string
 drafting.regionBelow :: regionBelow(ctx: ScriptContext, spec: DraftRegionBelowSpec): DraftPlaced
 drafting.repeat :: repeat(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; symbol: string; from: PlanPoint; to: PlanPoint; spacing?: Measure; width?: Measure; height?: Measure; id?: string }): string
 drafting.spline :: spline(ctx: ScriptContext, spec: DraftStyleSpec & { view: string; points: readonly PlanPoint[]; closed?: boolean; id?: string }): string
@@ -829,6 +830,7 @@ electrical.conduitReview :: conduitReview(ctx: ScriptContext, segmentId: string)
 electrical.deviceLoadVa :: deviceLoadVa(ctx: ScriptContext, partId: string): Measure | null
 electrical.enablePhotometricOverlay :: enablePhotometricOverlay(ctx: ScriptContext, viewRef: string, spec: PhotometricOverlaySpec): void
 electrical.exportRadiance :: exportRadiance<T = unknown>(ctx: ScriptContext, spec?: RadianceExportSpec): T
+electrical.exportRadianceFile :: exportRadianceFile(ctx: ScriptContext, spec?: RadianceExportFileSpec): ScriptExportRequest
 electrical.insertDisconnect :: insertDisconnect(ctx: ScriptContext, equipmentRef: PlacedPart | string, spec?: InsertDisconnectSpec): InsertDisconnectResult
 electrical.loadBasis :: loadBasis(ctx: ScriptContext, spec: LoadBasisSpec): LoadBasisReport
 electrical.loadScenarios :: loadScenarios(ctx: ScriptContext, panel: string | PlacedPart, scenarios: readonly LoadScenarioSpec[]): LoadScenariosResult
@@ -1056,6 +1058,7 @@ rendering.setMaterialUv :: setMaterialUv(ctx: ScriptContext, elementIds: string 
 rendering.setSiteContext :: setSiteContext(ctx: ScriptContext, spec: SiteContextSpec): SiteVisualContext
 rendering.setSiteImageryGeoBounds :: setSiteImageryGeoBounds(ctx: ScriptContext, spec: SiteImageryGeoBoundsSpec): SiteImageryDrape
 rendering.setViewAtmosphere :: setViewAtmosphere(ctx: ScriptContext, viewId: string, atmosphere: ViewAtmosphere | null): void
+rendering.showcaseSnapshot :: showcaseSnapshot(ctx: ScriptContext): { revision: number, startViewId: string | null, records: number, shapes: number, omitted: { kinds: Readonly<Record<string, number>>, fileParts: number, pictures: number, sounds: number, lamps: number }, sceneJson: string }
 rendering.solarPosition :: solarPosition(ctx: ScriptContext, spec: SolarPositionSpec): SolarPosition
 rendering.stillSpec :: stillSpec(ctx: ScriptContext, spec?: StillSpecInput): StillRenderSpec
 rendering.visualAsset :: visualAsset(ctx: ScriptContext, id: string): RenderingVisualAssetDetail | null
@@ -1071,6 +1074,7 @@ routes.branch :: branch(ctx: ScriptContext, spec: Omit<RouteSpec, "points" | "tu
 routes.capEnd :: capEnd(ctx: ScriptContext, opts: CapEndOptions): void
 routes.catalogKey :: catalogKey(name: string): string
 routes.changeHeight :: changeHeight(ctx: ScriptContext, spec: ChangeHeightSpec): ChangedHeight
+routes.changeLevel :: changeLevel(ctx: ScriptContext, spec: { ids?: readonly string[]; prefixes?: readonly string[]; level: string; keep?: "elevation" | "offset" }): { levelId: string; keep: "elevation" | "offset"; elementIds: readonly string[] }
 routes.clearSpools :: clearSpools(ctx: ScriptContext, numbers: readonly string[]): readonly string[]
 routes.conduit :: conduit(tradeSize: Measure, type: ConduitType): RunSize
 routes.connectInto :: connectInto(ctx: ScriptContext, spec: { from: readonly { elementId: string; port: string }[]; into: string; id?: string; pumped?: boolean; points?: readonly { x: Measure; y: Measure; height?: Measure }[] }): string
@@ -1336,6 +1340,7 @@ thermal.placeVentilationChart :: placeVentilationChart(ctx: ScriptContext, sheet
 thermal.returnPlenum :: returnPlenum(ctx: ScriptContext, spec: ReturnPlenumSpec): ReturnPlenumPlaced
 thermal.roomGainSchedule :: roomGainSchedule(ctx: ScriptContext, spec: RoomGainScheduleSpec): void
 thermal.runEnergyPlus :: runEnergyPlus(ctx: ScriptContext, spec?: RunEnergyPlusSpec): ScriptAnalysisRequest
+thermal.setTracerPassages :: setTracerPassages(ctx: ScriptContext, viewId: string, spec: { runId: string, method: string, watchedIds: string[], routes: { label: string, cells: { centerMm: [number, number, number], axis: [number, number, number], diameterMm: number, lengthMm: number }[] }[], frames: { seconds: number, bands: string }[] }): void
 thermal.setTracerSlice :: setTracerSlice(ctx: ScriptContext, viewId: string, spec: { spaceId: string, solver: string, runId: string, ranAt: string, unit: "C/Cref", source: string, sourceColumn: number, sourceRow: number, reference: string, minutesAfterStop: number, x0Mm: number, y0Mm: number, zMm: number, dxMm: number, dyMm: number, rows: (number | null)[][], playback?: { stopSeconds: number, frames: { seconds: number, rows: (number | null)[][], remainingFraction?: number }[], outlets?: { label: string, removedFractions: number[] }[], volume?: { runId: string, nx: number, ny: number, nz: number, x0Mm: number, y0Mm: number, z0Mm: number, dxMm: number, dyMm: number, dzMm: number, sourceCell: number, outletCells: number[], mask: string, frames: string[] } }, watchedIds?: string[], replacesRunId?: string }): void
 thermal.setTracerVolume :: setTracerVolume(ctx: ScriptContext, viewId: string, spec: { runId: string, nx: number, ny: number, nz: number, x0Mm: number, y0Mm: number, z0Mm: number, dxMm: number, dyMm: number, dzMm: number, sourceCell: number, outletCells: number[], mask: string, frames: string[], downstream?: { method: string, watchedIds: string[], stations: { label: string, pointMm: [number, number, number], upstream: number[], passedFractions: number[] }[] } }): void
 thermal.setVelocitySlice :: setVelocitySlice(ctx: ScriptContext, viewId: string, spec: { spaceId: string, solver: string, runId: string, ranAt: string, unit: "m/s", x0Mm: number, y0Mm: number, zMm: number, dxMm: number, dyMm: number, rows: (number | null)[][], watchedIds?: string[], replacesRunId?: string, scale?: "low" | "room" }): void
@@ -1599,6 +1604,7 @@ set_record_notes (kernel)
 set_requirement_state (kernel)
 set_routing_zone_rules (kernel)
 set_run_insulation (add-on)
+set_run_level (kernel)
 set_run_support (kernel)
 set_sheet_properties (kernel)
 set_site_crs (kernel)

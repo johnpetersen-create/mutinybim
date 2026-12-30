@@ -12,7 +12,7 @@
 import { z } from "zod";
 import { DEFAULT_LINT_CONFIG, LintEngine, rulesFor } from "@permitzip/bim-lint";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
-import { adapterForService, derivedZoneRule, serviceById, tradeAdapter } from "@permitzip/bim-kernel";
+import { DISCIPLINE_POINT, adapterForService, derivedZoneRule, disciplineLabel, importedClassDisciplines, serviceById, tradeAdapter, type DisciplineDef } from "@permitzip/bim-kernel";
 import { activeLintRules } from "@permitzip/bim-lint";
 import { CALC_POINT, CODE_EDITION_POINT, DERIVED_ZONE_RULE_POINT, LINT_RULE_POINT, NETWORK_ADAPTER_POINT, PackSet, SERVICE_POINT, AGENT_TOOL_POINT, bindModelPacks, contribute, defineCalc, definePack, describePacks, runPackConformance, unbindModelPacks, withModelPacks, withPackSet, type RuleDef, type ServiceRow, type TradeAdapter } from "../src";
 import { FIRST_PARTY_ADDONS as FIRST_PARTY_PACKS } from "@permitzip/bim-first-party";
@@ -143,6 +143,26 @@ describe("c5p conformance", () => {
         "agent tool double has no description",
       ]),
     );
+  });
+
+  it("a discipline's list of IFC classes that can't be read is refused, and never stops the discipline table", () => {
+    const zz = (importedClasses: unknown) => definePack({ id: "zz", name: "Gizmos", version: "1.0.0", kernel: "^1.0.0" }, [
+      contribute(DISCIPLINE_POINT, [{ id: "zz.gizmos", label: "Gizmos", display: { colour: "#112233" }, importedClasses } as unknown as DisciplineDef]),
+    ]);
+    const ROW = "discipline zz.gizmos: importedClasses row 2 needs an entity, an IFC class name (IfcRailing), and only or except as lists of subtypes";
+    const good = { entity: "IfcGizmo", only: ["round"] };
+    for (const [list, problem] of [
+      ["IfcGizmo", "discipline zz.gizmos: importedClasses must be a list"],
+      [null, "discipline zz.gizmos: importedClasses must be a list"],
+      ...[{}, null, "IfcGizmo", { entity: "" }, { entity: "Gizmo" }, { entity: "IfcGizmo", only: "ROUND" }, { entity: "IfcGizmo", except: [7] }].map((row) => [[good, row], ROW] as const),
+    ] as const) {
+      expect(runPackConformance(zz(list)).problems).toEqual([problem]);
+      withPackSet(PackSet.create([zz(list)]), () => {
+        expect(disciplineLabel("zz.gizmos")).toBe("Gizmos");
+        expect(importedClassDisciplines("IfcGizmo", "ROUND")).toEqual(Array.isArray(list) ? ["zz.gizmos"] : []);
+      });
+    }
+    expect(runPackConformance(zz([good, { entity: "IfcRailing" }])).problems).toEqual([]);
   });
 
   it("a point this release doesn't read is reported", () => {

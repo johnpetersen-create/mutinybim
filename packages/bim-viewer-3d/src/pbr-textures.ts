@@ -129,7 +129,7 @@ function disposeCanvasTexture(tex: THREE.Texture): void {
   }
 }
 
-function resolvePatternVariant(pattern: MaterialPattern, materialId?: string): PatternVariant {
+function resolvePatternVariant(pattern: MaterialPattern, materialId?: string, finish?: MaterialDef | null): PatternVariant {
   const id = materialId ?? "";
   switch (pattern) {
     case "wood":
@@ -153,6 +153,7 @@ function resolvePatternVariant(pattern: MaterialPattern, materialId?: string): P
       if (/(ceramic|porcelain|subway|floor|bath|quarry|mosaic)/i.test(id)) return "ceramic";
       return "acoustic";
     case "fabric":
+      if (/carpet/i.test(id) || /carpet/i.test(finish?.id ?? "") || /carpet/i.test(finish?.name ?? "")) return "carpet";
       if (/(leather|saddle|cognac|hide)/i.test(id)) return "leather";
       return "boucle";
     case "insulation":
@@ -192,6 +193,7 @@ export function proceduralPbrMaps(
   pattern: MaterialPattern | undefined,
   colorHex: string,
   materialId?: string,
+  finish?: MaterialDef | null,
 ): PbrTextureSet | null {
   if (!pattern || pattern === "solid" || pattern === "glass" || pattern === "water") return null;
   if (typeof document === "undefined") return null;
@@ -202,7 +204,7 @@ export function proceduralPbrMaps(
   // material palette (~70–120 materials) so live scene materials never get
   // evicted mid-render.
   const maxEntries = constrained ? 96 : 192;
-  const variant = resolvePatternVariant(pattern, materialId);
+  const variant = resolvePatternVariant(pattern, materialId, finish);
   const key = `${pattern}:${variant}:${colorHex.toLowerCase()}:${size}`;
 
   const existing = PBR_CACHE.get(key);
@@ -372,7 +374,7 @@ export function buildPbrMaterial(options: BuildPbrMaterialOptions): THREE.MeshSt
 
   const pbrMaps =
     options.physical && pattern && !isTransparent
-      ? proceduralPbrMaps(pattern, colorHex, options.materialId)
+      ? proceduralPbrMaps(pattern, colorHex, options.materialId, matDef)
       : null;
   const basicMaps =
     !options.physical && pattern && !isTransparent

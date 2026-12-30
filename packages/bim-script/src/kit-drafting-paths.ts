@@ -101,6 +101,7 @@ export interface DraftRegionBelowSpec extends Appearance {
   /** How far below the path's lowest point the region reaches. */
   readonly depth: Measure;
   readonly hatch?: NonNullable<DraftRegionSpec["hatch"]>;
+  readonly fillColour?: string;
   readonly boundary?: boolean;
   readonly group?: string;
   readonly id?: string;
@@ -138,7 +139,7 @@ const TURN_KEYS = knownOptionKeys<DraftTurnSpec>({ angleDeg: true, bendRadius: t
 const TAIL_KEYS = knownOptionKeys<NonNullable<DraftPathSpec["cornerTails"]>>({ vertex: true, angleDeg: true, extension: true, separation: true });
 const REPEAT_KEYS = knownOptionKeys<DraftRepeatSpec>({ count: true, spacing: true, directionDeg: true });
 const DISTRIBUTE_KEYS = knownOptionKeys<DraftDistributeSpec>({ ...ITEM_KEYS, path: true, diameter: true, sides: true, count: true, spacing: true, align: true });
-const BELOW_KEYS = knownOptionKeys<DraftRegionBelowSpec>({ ...ITEM_KEYS, path: true, depth: true, hatch: true, boundary: true });
+const BELOW_KEYS = knownOptionKeys<DraftRegionBelowSpec>({ ...ITEM_KEYS, path: true, depth: true, hatch: true, fillColour: true, boundary: true });
 const MARKER_KEYS = knownOptionKeys<DraftElevationMarkerSpec>({
   ...ITEM_KEYS, at: true, elevation: true, level: true, label: true, glyph: true, side: true, lineLength: true, size: true, textHeight: true,
 });
@@ -293,7 +294,7 @@ export function regionBelow(d: DraftingEmit, ctx: ScriptContext, spec: DraftRegi
   const last = g[g.length - 1] as V2;
   const group = spec.group ?? ctx.id("region");
   const id = spec.id ?? `${group}-r`;
-  d.region(ctx, { view: spec.view, points: [...g, { x: last.x, y: floor }, { x: first.x, y: floor }].map(pt), ...(spec.hatch ? { hatch: spec.hatch } : {}), ...(spec.boundary !== undefined ? { boundary: spec.boundary } : {}), ...appearance(spec), group, id });
+  d.region(ctx, { view: spec.view, points: [...g, { x: last.x, y: floor }, { x: first.x, y: floor }].map(pt), ...(spec.hatch ? { hatch: spec.hatch } : {}), ...(spec.fillColour !== undefined ? { fillColour: spec.fillColour } : {}), ...(spec.boundary !== undefined ? { boundary: spec.boundary } : {}), ...appearance(spec), group, id });
   return { group, items: [id] };
 }
 

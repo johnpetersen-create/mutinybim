@@ -467,9 +467,7 @@ describe("mutiny export ifc and render sheet", () => {
     };
     const refused = await write({ cuts: [recess] });
     expect(refused.code).toBe(1);
-    expect(refused.err).toContain(`${wall.id} has a recess, and an IFC file would show the wall without it. No IFC4 file was written. Remove the recess first, then export again.`);
-    // The other schema would write the wall whole without a word.
-    expect(refused.err).not.toContain("IFC4X3");
+    expect(refused.err).toContain(`${wall.id} has a recess, and an IFC file would show the wall without it. No IFC4 file was written. Use IFC4X3_ADD2, which writes the wall without its recess and names it in the report, or remove the recess first.`);
     expect((await write({ cuts: [{ id: "g", kind: "groove" }] })).err).toContain(`${wall.id} has a cut that can't be read`);
     const { depthMm: _depth, ...missing } = recess;
     const unread = await write({ cuts: [missing] });

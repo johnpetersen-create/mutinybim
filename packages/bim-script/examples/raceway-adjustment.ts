@@ -14,7 +14,7 @@ export default defineScript({
       inputs: { conduit: "fmc", conductors: [{ size: "10", count: 6 }] } });
     ctx.report("FMC fill example (NEC 2023)", sample.ok ? sample.run.values : sample.reason);
     const review = electrical.conduitReview(ctx, segmentId);
-    ctx.report("Assigned circuits and fill", { links: review.linkIds, fill: review.status, edition: review.edition });
+    ctx.report("Assigned circuits and fill", { segmentId, links: review.linkIds, fill: review.status, edition: review.edition });
     ctx.report("Current-carrying conductors", review.adjustment);
   },
 });

@@ -236,6 +236,8 @@ export interface ViewerStats {
 }
 
 export interface ViewerOptions {
+  /** A read-only walk can be offline, with no shared presence to set the guest role. */
+  readonly guest?: boolean;
   /** URL of the Fragments worker (bundled with the app; never fetched from a CDN). */
   readonly workerUrl: string;
   /** Trusted decoder base URLs for compressed GLB assets, including site scatter. */
@@ -989,6 +991,7 @@ export class ModelViewer3D {
     private readonly container: HTMLElement,
     private readonly options: ViewerOptions,
   ) {
+    this.walksAsGuest = options.guest ?? false;
     this.elevations = options.elevations ?? DEFAULT_ELEVATIONS;
     this.palette = new ViewerPalette(options.colors);
     const redraw = () => this.requestRedraw();
@@ -5412,6 +5415,11 @@ export class ModelViewer3D {
   private solidMesh(solid: Solid, material: THREE.Material): THREE.Mesh {
     const mesh = new THREE.Mesh(this.surface(solid), material);
     ensureBoxUVs(mesh.geometry);
+    const view = this.lastAuthored?.view, el = view?.elements[solid.elementId];
+    if (view && el) {
+      const uv = resolveElementMaterialUvTransform(view, el);
+      if (!isIdentityMaterialUvTransform(uv)) applyMaterialUvTransform(mesh.geometry, uv);
+    }
     placeSolid(mesh, solid);
     return mesh;
   }
@@ -5558,7 +5566,7 @@ export class ModelViewer3D {
   shareWalk(publish: (pose: WalkPose | null) => void, count: (n: number) => void, guest = false) {
     this.endSharedWalk();
     if (!this.gameWalkOn) return;
-    this.walksAsGuest = guest;
+    this.walksAsGuest = guest || this.options.guest === true;
     const walk = new WalkTogether(this.scene, publish, count,
       () => this.walkUse?.takePending(), (action, pose, from) => {
         const receive = () => this.walkUse?.receive(action, pose, from);

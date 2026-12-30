@@ -11,6 +11,8 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import {
   BUILTIN_PART_TYPES,
+  MATERIALS_EMISSION_FEATURE,
+  partTypeProtocolFeatures,
   applyLibraryMaterialCommand,
   assemblyThermalSummary,
   canonicalJson,
@@ -20,6 +22,7 @@ import {
   projectAssetProvenance,
   projectLayerSets,
   projectMaterialEntryFromLibrary,
+  projectMaterialEntrySchema,
   projectMaterials,
   resolveElementSurfaceMaterial,
   type PartTypeDefinition,
@@ -88,6 +91,46 @@ describe("project materials and layer sets", () => {
       expect(projectMaterials(m.head).map((d) => d.id)).toEqual(["project.white_stucco", "project.xps_board"]);
       expect(projectLayerSets(m.head).map((s) => s.id)).toEqual(["project.stucco_ci_wall"]);
     });
+  });
+
+  it("keeps a lens colour and brightness in project and library copies, including zero", () => {
+    const m = twoLevels("lens");
+    for (const emissiveIntensity of [18, 0]) {
+      const glow = { emissive: "#ffb46b", emissiveIntensity };
+      m.ok({ type: "save_catalog_entry", entry: { type: "material", id: "project.lens", name: "Lens", color: "#fff4e6", ...glow } });
+      const def = materialIn(m.head.elements, "project.lens");
+      expect(def).toMatchObject(glow);
+      const body = libraryMaterialBody(def!, { scope: "personal" });
+      expect(projectMaterialEntryFromLibrary({ ...body, id: "lens-copy" })?.entry).toMatchObject(glow);
+      expect(projectMaterialEntryFromLibrary(body.material)?.entry).toMatchObject(glow);
+    }
+  });
+
+  it("only writes new light fields when the peer can keep them", () => {
+    const m = twoLevels("older-server");
+    const older = (feature: string) => feature !== MATERIALS_EMISSION_FEATURE;
+    m.ok({ type: "save_catalog_entry", entry: STUCCO }, older);
+    for (const glow of [{ emissive: "#ffb46b" }, { emissiveIntensity: 0 }]) {
+      expect(m.refused({ type: "save_catalog_entry", entry: { ...STUCCO, ...glow } }, older)).toMatch(/light emitted/);
+    }
+    const definition: PartTypeDefinition = {
+      familyName: "Light", typeName: "Head", category: "lighting_fixture",
+      typeParams: [], instanceParams: [], typeValues: {}, tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "1.0.0" },
+      geometry: [{ kind: "box", size: [88, 88, 2], center: [0, 0, 1], material: "part.lens" }],
+      materials: [{ id: "part.lens", name: "Lens", color: "#fff4e6", emissive: "#ffb46b" }],
+      symbol: [{ kind: "rect", center: [0, 0], size: [88, 88] }], connectors: [],
+    };
+    expect(partTypeProtocolFeatures(definition)).toContain(MATERIALS_EMISSION_FEATURE);
+    const save = { type: "save_part_types", types: [{ typeId: "test:light@1", definition }] };
+    expect(m.refused(save, older)).toMatch(/light emitted/);
+    m.ok(save);
+  });
+
+  it("rejects malformed light colours, invalid multipliers and unknown fields", () => {
+    for (const bad of [{ emissive: "orange" }, { emissiveIntensity: -1 }, { emissiveIntensity: Infinity },
+      { emissiveIntensity: NaN }, { emissiveIntensity: "2" }, { emissiveIntensitty: 2 }]) {
+      expect(projectMaterialEntrySchema.safeParse({ ...STUCCO, ...bad }).success).toBe(false);
+    }
   });
 
   it("refuses a malformed project material id and an unknown layer material, in words", () => {

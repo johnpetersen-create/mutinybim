@@ -3,7 +3,7 @@ import { elementInCrop } from "./element-in-crop";
 import { classesHiddenAboveCut, elementClass, elementLook } from "../categories/element";
 import { elementMarkText } from "../annotation/annotations";
 import { documentIndex } from "../commands/views";
-import { disciplineCovers } from "../disciplines/registry";
+import { disciplineDraws, drawnDisciplinesOf, importedDisciplinesOf } from "../import/imported-disciplines";
 import { lengthText, unitSystemOf } from "../display-units";
 import { resolveViewElement } from "../documents";
 import { viewLevelNames } from "../levels";
@@ -32,7 +32,13 @@ export interface PlanVisibilityElement {
   readonly id: string;
   readonly kind: string;
   readonly mark: string | null;
+  /** The discipline it is stored under. */
   readonly discipline: string;
+  /**
+   * The disciplines whose plans draw it in ink: the stored one, and for an imported object stored under "general" those
+   * its IFC class belongs to. `"all"`: every discipline's, for an object its file doesn't identify.
+   */
+  readonly drawnFor: readonly string[];
   readonly drawn: boolean;
   /** `halftone` is another discipline's work printed as reference; `ink` the view's own. Null when not drawn. */
   readonly tone: "ink" | "halftone" | null;
@@ -85,6 +91,8 @@ export function explainPlanVisibility(model: ModelState, viewId: string): PlanVi
   const standsOnLevel = (el: BimElement) => names === null || names.has((el.partition ?? DEFAULT_PARTITION).level);
 
   const tone = planToneResolver(model, view);
+  // An imported object of this discipline can still be here only as the floor below a ceiling plan, which prints as reference.
+  const isUnderlay = (el: BimElement) => outside?.(el) === true && standsOnLevel(el) && importedDisciplinesOf(model.elements, el) !== null;
   const elements: PlanVisibilityElement[] = [];
   for (const el of candidates) {
     if (el.kind === "view" || el.kind === "drawing_item") continue;
@@ -98,8 +106,9 @@ export function explainPlanVisibility(model: ModelState, viewId: string): PlanVi
       kind: el.kind,
       mark: markOf(el),
       discipline,
+      drawnFor: drawnDisciplinesOf(model.elements, el),
       drawn: isDrawn,
-      tone: isDrawn ? tone(el) : null,
+      tone: isDrawn ? (isUnderlay(el) ? "halftone" : tone(el)) : null,
       fromOtherLevel,
       reason: isDrawn ? "drawn" : passesFilters ? "outside the view crop" : hiddenReason(model, view, el, outside, aboveCut, fromOtherLevel),
     });
@@ -140,9 +149,14 @@ export function explainPlanVisibility(model: ModelState, viewId: string): PlanVi
     findings.push({ code: "discipline_unset", severity: "setting", message: "This plan has no discipline, so every discipline's runs print in ink.", fix: "Set the plan's discipline (for a foundation plan, structure)." });
   }
   const selected = props.discipline;
-  const foreign = selected ? elements.filter((e) => e.drawn && e.tone === "halftone" && !disciplineCovers(selected, e.discipline)) : [];
+  const isForeign = (id: string) => {
+    const el = model.elements[id];
+    return selected !== undefined && el !== undefined && !disciplineDraws(selected, model.elements, el);
+  };
+  const foreign = elements.filter((e) => e.drawn && e.tone === "halftone" && isForeign(e.id));
   if (foreign.length > 0) {
-    const names = [...new Set(foreign.map((e) => e.discipline))].sort().join(", ");
+    // An object stored under "general" is named by whose it is, where its IFC class says.
+    const names = [...new Set(foreign.flatMap((e) => (e.drawnFor.length > 1 ? e.drawnFor.slice(1) : e.drawnFor)))].sort().join(", ");
     findings.push({
       code: "other_discipline_drawn",
       severity: "setting",

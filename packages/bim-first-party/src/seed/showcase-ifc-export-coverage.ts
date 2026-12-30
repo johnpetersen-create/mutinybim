@@ -23,7 +23,7 @@ export const IFC_EXPORT_COVERAGE_SHOWCASE_TABLE = TABLE;
 export const IFC_EXPORT_APPROXIMATED_SHOWCASE_TABLE = APPROXIMATED;
 
 /** What the IFC writer can do instead of writing an element as the model has it, in the order the sheet lists them. */
-export const IFC_APPROXIMATION_KINDS = ["proxy", "predefined_type", "placeholder_body", "no_body", "mesh"] as const;
+export const IFC_APPROXIMATION_KINDS = ["proxy", "predefined_type", "placeholder_body", "no_body", "mesh", "without_recesses"] as const;
 
 /** Each kind in words, for the sheet. */
 export const IFC_APPROXIMATION_WORDS: Readonly<Record<(typeof IFC_APPROXIMATION_KINDS)[number], string>> = {
@@ -32,6 +32,7 @@ export const IFC_APPROXIMATION_WORDS: Readonly<Record<(typeof IFC_APPROXIMATION_
   placeholder_body: "A box, a flat body or a leg per port, not its shape",
   no_body: "Written with no body",
   mesh: "Its modelled solid written as triangles",
+  without_recesses: "A wall written whole, without its recesses",
 };
 
 /** One kind of approximation on the sheet: the IFC classes of the Showcase elements the writer treats that way. */

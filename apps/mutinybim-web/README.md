@@ -1786,3 +1786,13 @@ If another connection is waiting for approval, let that request finish and
 check Files before retrying. The host keeps the bytes in memory. Start again after a host restart.
 Use the browser's Files page for larger PDFs. File extension and header/trailer
 checks do not certify that a PDF is safe or that its contents are correct.
+
+## Showcase releases
+
+Use **My models → Share → Manage releases** as the confirmed owner. Save a private copy of Main, open the preview and check the walk and the entire PDF before publishing. The server accepts only a printed, issued or exported PDF from this model and revision. Check title blocks, addresses and signatures. The guest projection includes all shared game views. A view crop is not a confidentiality boundary. Never publish a building that must remain confidential.
+
+Use `rendering.showcaseSnapshot(ctx)` with `reads: { all: true }` to inspect the private guest projection and missing assets in a script. The example `showcase-snapshot` reports counts. The host rebuilds from the saved revision and accepts no scene bytes from a script. Choose a starting room with `rendering.walkthroughPreset(ctx, { id: "guest-start", roomId })`.
+
+An unlisted public link works for anyone who has it. Copy the iframe into an HTTPS page. The Mutiny gallery and the organization portfolio are separate opt-ins. Company credit requires a current owner or manager of a shared organization. A portfolio site can fetch `/api/showcases?organization=<organization UUID>` without credentials and optionally pass a project slug in `slug`. The general gallery uses `/api/showcases`. Both return at most 24 releases, newest first. Build links from the app origin and `/showcase/<id>`. Check authority by organization ID, never by name. Withdrawal retires the URL, including its PDF and shape routes. It cannot recall downloaded copies.
+
+Back up `showcases.sqlite` on the same persistent volume as the single web authority. It holds immutable compressed guest scenes and their shape bytes. The chosen PDF remains in the existing file store, pinned by file ID, revision and content hash. The limits are 32 snapshots and 256 MiB per owner, 64 MiB per walk with shapes, 96 MiB of raw scene JSON and 1 GiB of snapshot payload per installation. Replicated hosts need shared release storage before enabling these routes.

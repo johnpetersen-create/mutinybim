@@ -1,7 +1,7 @@
 'use client'
 // SPDX-License-Identifier: Apache-2.0
 import { useLayoutEffect, useMemo, useState } from 'react'
-import { tracerVolumeBands, VOLUME_THRESHOLDS, type TracerVolumeInput } from '@permitzip/bim-pack-thermal'
+import { tracerPassageCells, type TracerPassagesInput, tracerVolumeBands, VOLUME_THRESHOLDS, type TracerVolumeInput } from '@permitzip/bim-pack-thermal'
 import { Button } from '../../ui/button'
 import type { RailSectionProps } from '../contributions/types'
 
@@ -12,20 +12,26 @@ const colors = ['#4279d8', '#2fc1fa', '#36e8bb', '#bcdc40', '#ffcc39', '#ff7629'
 const pins = ['#00e7ff', '#ffc531', '#f584ff', '#88fa5b', '#ff9066', '#a5a6ff', '#ff3978', '#c7f6ff']
 const removed = (o: Outlet, i: number) => i > 0 ? (o.removedFractions[i] ?? 0) - (o.removedFractions[i - 1] ?? 0) : 0
 
-export function TracerVolume({ volume, outlets, index, viewer, active, source }: {
-  volume: TracerVolumeInput; outlets: Outlet[]; index: number; viewer: Viewer; active: boolean; source: string
+export function TracerVolume({ volume, passages, outlets, index, viewer, active, source }: {
+  volume: TracerVolumeInput; passages?: TracerPassagesInput | undefined; outlets: Outlet[]; index: number; viewer: Viewer; active: boolean; source: string
 }) {
   const [minimum, setMinimum] = useState(1)
   const [focus, setFocus] = useState<number | null>(null)
+  const [route, setRoute] = useState<string>()
+  const [showGrid, setShowGrid] = useState(true)
+  const [showCells, setShowCells] = useState(true)
+  const roundCells = useMemo(() => passages && showCells
+    ? tracerPassageCells(passages, index, minimum, route) : [], [passages, showCells, index, minimum, route])
   const { downstream } = volume
   const readings = useMemo(() => [...outlets, ...(downstream?.stations.map(s =>
     ({ label: s.label, removedFractions: s.passedFractions })) ?? [])], [outlets, downstream])
   const peak = useMemo(() => Math.max(0, ...readings.flatMap(o => o.removedFractions.map((_, i) => removed(o, i)))), [readings])
   const bands = useMemo(() => {
+    if (!showGrid) return new Uint8Array(volume.nx * volume.ny * volume.nz)
     const result = tracerVolumeBands(volume, index)
     if (minimum > 1) for (let i = 0; i < result.length; i++) if ((result[i] ?? 0) < minimum) result[i] = 0
     return result
-  }, [volume, index, minimum])
+  }, [volume, index, minimum, showGrid])
   const { nx, ny, nz, x0Mm, y0Mm, z0Mm, dxMm, dyMm, dzMm, sourceCell, outletCells } = volume
   useLayoutEffect(() => () => viewer.setScalarField(null), [viewer])
   useLayoutEffect(() => {
@@ -41,13 +47,29 @@ export function TracerVolume({ volume, outlets, index, viewer, active, source }:
       return [{ pointMm: s.pointMm, color: pins[i % pins.length] ?? '#fff', strength: peak ? removed(o, index) / peak : 0 }]
     }) ?? []
     if (focus === null) markers.push({ cell: sourceCell, outer: true, color: '#ffffff', strength: active ? 1 : 0 })
-    viewer.setScalarField({ nx, ny, nz, x0Mm, y0Mm, z0Mm, dxMm, dyMm, dzMm, bands, colors, markers: [...markers, ...stations] })
-  }, [viewer, bands, index, active, outlets, readings, downstream, peak, focus, nx, ny, nz, x0Mm, y0Mm, z0Mm, dxMm, dyMm, dzMm, sourceCell, outletCells])
+    viewer.setScalarField({ nx, ny, nz, x0Mm, y0Mm, z0Mm, dxMm, dyMm, dzMm, bands, colors, roundCells, markers: [...markers, ...stations] })
+  }, [viewer, bands, roundCells, index, active, outlets, readings, downstream, peak, focus, nx, ny, nz, x0Mm, y0Mm, z0Mm, dxMm, dyMm, dzMm, sourceCell, outletCells])
   return <div className="grid min-w-0 gap-2 tabular-nums">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <strong>{nx} × {ny} × {nz} cells</strong>
       <Button type="button" size="sm" variant="outline" onClick={() => { void viewer.frameScalarField() }}>Frame volume</Button>
     </div>
+    {passages && <>
+      <div className="flex flex-wrap gap-1">
+        <Button type="button" size="sm" aria-pressed={showGrid} variant={showGrid ? 'secondary' : 'outline'}
+          onClick={() => { setShowGrid(!showGrid); if (showGrid) setShowCells(true) }}>Volume</Button>
+        <Button type="button" size="sm" aria-pressed={showCells} variant={showCells ? 'secondary' : 'outline'}
+          onClick={() => { setShowCells(!showCells); if (showCells) setShowGrid(true) }}>Passages</Button>
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {passages.routes.map(r => <Button key={r.label} type="button" size="sm" className="h-auto max-w-full px-1 text-xs"
+          variant={route === r.label ? 'secondary' : 'outline'} aria-pressed={route === r.label}
+          onClick={() => { setShowCells(true); setRoute(route === r.label ? undefined : r.label) }}>
+          <span className="truncate">{r.label}</span>
+        </Button>)}
+      </div>
+      <p>Select a passage to isolate it. {passages.method}</p>
+    </>}
     <p>Through model · show at or above {Number(((VOLUME_THRESHOLDS[minimum - 1] ?? 0) * 100).toFixed(2))}% of reference</p>
     <div className="grid grid-cols-7 text-center">
       {VOLUME_THRESHOLDS.map((value, i) => {

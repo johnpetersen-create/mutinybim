@@ -24,6 +24,12 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "export-landxml", title: "Export LandXML 1.2 as a downloadable file", fixture: "showcase",
+    builds: "Queues a host-written LandXML 1.2 .xml file export (civil.exportLandXmlFile) covering the saved model's grading TIN surfaces, alignments, and civil pipe networks without overflowing ctx.report.",
+    topics: ["civil", "landxml", "export", "file", "civil 3d", "surface", "pipe network", "alignment", "civil.exportLandXmlFile", "documents.exportModel"] },
+  { name: "export-radiance", title: "Export a Radiance scene ZIP archive", fixture: "showcase",
+    builds: "Queues a host-written LBNL Radiance .zip archive (electrical.exportRadianceFile) containing sky.rad, materials.rad, geometry.rad, luminaires.rad, sensors.pts, commands.txt, and ies/*.ies ready for oconv and rtrace.",
+    topics: ["electrical", "radiance", "photometrics", "daylight", "lighting", "ies", "zip", "oconv", "rtrace", "export", "electrical.exportRadianceFile", "documents.exportModel"] },
   { name: "pipe-plan-headings", title: "Straight pipe in a skewed plan",
     builds: "Draws 10, 15 and 21.3 degree straight cold-water spokes on one opted-in pipe system, shows resetting and restoring its policy, and reports unchanged discrete elbow turn rules. The matching synthetic saved pipes are on Showcase P-140; no connected network or sizing claim.",
     topics: ["pipe", "routing", "plan headings", "working angle", "skewed", "spokes", "P-140"] },
@@ -262,6 +268,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "air-schematic-fit", title: "Fit a supply air schematic to its sheet",
     builds: "Builds one supply system (a rooftop unit into a two-outlet fitting, a main stepping down with a round tap, a volume damper and a diffuser at each step, capped trunk ends, a 13 7/8\" wide trunk) and places its live air schematic three ways with documents.diagram({ kind: \"air_schematic\" }): as drawn, fitted with maxWidthMm (stations tighten to size over airflow, then the line wraps onto rows joined by lettered marks) with hints.title over it and hints.notes under it as a numbered block, and as sheet 2 of 2 with sheetCount / sheetIndex / sheetNumbers and CONT. ON SHEET / CONT. FROM SHEET marks. documents.printedSize reports the fitted size (the drawing plus an 8 mm margin each side) and places it. Each damper and the two-outlet fitting is one station with one mark; a capped end is a bar with no airflow and is never the critical end; a size the sheet font has no fraction for prints 13-7/8\".",
     topics: ["air schematic", "air_schematic", "metric air schematic", "airflow in L/s", "fit to sheet", "maxWidthMm", "compact", "sheetIndex", "sheetCount", "sheetNumbers", "multi-sheet", "continuation", "CONT. ON SHEET", "wrap", "diagram title", "diagram notes", "title", "notes", "printedSize", "printed size", "too wide", "wider than the sheet", "balancing damper", "volume damper", "inline part", "two-outlet fitting", "wye", "cap", "capped end", "0 CFM", "critical path", "fraction", "7/8", "vulgar fraction", "duct size label"] },
+  { name: "run-level", title: "Put the top of a stack on the floor it passes",
+    builds: "Draws a vent stack from Level 1 up through Level 2 with a branch near the top, then puts the upper piece on Level 2 with routes.changeLevel. The pipe stays where it is, still joined below and to its branch; its height now reads from Level 2.",
+    topics: ["change level", "changeLevel", "rehost", "rehost pipe", "rehost run", "run level", "stack section", "set_run_level", "keep elevation", "move run to another level"] },
   { name: "change-level", title: "Move roof equipment to a lowered roof",
     builds: "Lowers the equipment on a roof by 4'-0\" to a new roof level with equipment.changeLevel: EF-1 goes from its cap slab onto the new roof's cap slab and still stands on it, HP-1 keeps its 2'-4\" stand and the refrigerant line set it is the source of to AH-1 indoors, and EF-2 takes the exhaust riser from a Level 1 ceiling grille with it (the riser shrinks 4'-0\" and stays joined). Each part keeps its id, type, mark, values, position and rotation, in one undo step; keep: \"elevation\" instead keeps where it is in the building.",
     topics: ["change level", "changeLevel", "set_part_level", "move to another level", "move to level", "relevel", "re-level", "different level", "roof lowered", "lower the roof", "roof level changed", "new roof level", "move roof equipment", "rooftop equipment", "exhaust fan", "heat pump", "cap slab", "rehost slab", "onSlab", "keep elevation", "keep offset", "service link kept", "line set", "riser shrinks", "level revision"] },
@@ -385,6 +394,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "native-roof-clash", title: "Check a duct crossing a native roof", fixture: "showcase",
     builds: "Preview two trial ducts at the wing roof on M-212. Only the duct crossing the roof material should clash. Discard the preview.",
     topics: ["roof clash", "native roof", "roof penetration", "duct through roof", "roof clearance", "sloped roof", "M-212", "checks.clashReport"] },
+  { name: "high-pipe-branch", title: "A branch 33 m above the level its pipe belongs to",
+    builds: "A cold water main 33,000 mm above Level 1 that still belongs to Level 1, and a branch joined to it at the same height. Run heights are checked against the building's lowest and highest levels, with 30 m to spare either way, not against a fixed 30 m from the run's own level.",
+    topics: ["high-rise", "tall building", "30 m limit", "30000 mm", "height limit", "route height", "tower", "routes.branch", "high pipe", "run far above its level"] },
   { name: "cast-in-cage", title: "A reinforcing cage cast into its pier",
     builds: "Two concrete piers with a cage in each and a pipe through the first. Before the cages name their piers (equipment.castIn) a clash check lists both cages against their own concrete. After, the cage that fits is quiet, the one 9 in. too long is a cast-in-host error that says so, and the pipe still hits the first pier and its cage.",
     topics: ["cast in", "equipment.castIn", "embedded", "rebar cage", "rebar clash", "reinforcing in concrete", "cage in pier", "cast-in-host", "intended overlap", "clash", "checks.clashReport"] },
@@ -592,6 +604,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "painted-trampoline", title: "A detailed part with everything on it painted", builds: "A gym trampoline as closely modelled as its shop drawing: a bent tube frame, sleeves, bolts and feet, 72 coil springs, a stitched mat with a drawn badge, a vinyl pad with welded seams and a rating plate. Its finishes are its own, drawn as data in the script. A second one gets a red pad with parts.paint. Step onto the mat in a walk to bounce.", topics: ["texture", "paint", "painting", "material", "finish", "logo", "label", "detailed part", "high detail", "photorealistic", "game", "trampoline", "spring", "walk", "interaction", "parts.paint", "PartBuilder.material"] },
   { name: "site-vehicles", title: "Scissor lift, pickup and pallet jack to drive, and a dock leveler", builds: "A scissor lift whose driver rides the platform up with their hands on its controls and steps off onto a mezzanine, buttons that call it, a crew-cab pickup truck with a seat, a steering wheel, front wheels that steer and a tailgate, a hand pallet jack that is walked with, pumped up by its handle and lifts a loaded pallet, and a loading dock whose leveler rises, folds its lip out and settles on a truck. All of it stops short of people. Press W in 3D, walk up to the lift or the pickup and press E.", topics: ["vehicle", "drive", "pickup truck", "car", "steering wheel", "tailgate", "pallet jack", "hand truck", "pallet", "pump", "scissor lift", "aerial lift", "platform", "mezzanine", "dock leveler", "loading dock", "call button", "signal", "wheels", "steering", "hydraulic ram", "grips", "hands", "game", "walk", "play", "interactive parts", "joints", "closures", "loft", "pattern"] },
   { name: "work-big-machines", title: "Read how far four big machines go in the Showcase", fixture: "showcase", builds: "On Showcase sheet G-454, reads both ends of every control on a hangar door, a counterweight bridge, a gantry crane and a luffing jib crane, and works out where each end puts the machine. Then opens and shuts the door, raises and lowers the bridge and pulls the gantry crane's levers, as a person walking would. Changes nothing.", topics: ["machine", "hangar door", "bascule bridge", "drawbridge", "counterweight", "gantry crane", "stationary controls", "jib crane", "crane", "hoist", "winch", "rope", "sheave", "reach", "luffing", "slew", "lever", "interactive parts", "game", "walk", "use.play", "G-454"] },
+  { name: "showcase-snapshot", title: "Prepare a showcase release", fixture: "showcase",
+    builds: "Reports the arrival view, geometry count and omissions for a private walk snapshot. Publishing remains a separate owner choice.",
+    topics: ["public showcase", "release", "walkthrough", "embed", "portfolio", "snapshot"] },
   { name: "after-hours-walk", title: "Look of a place: time of day, dark, fog, lamps, flashlight", builds: "One room with four lamps and two walks: an afternoon, and after hours with nearly no daylight, fog, warm dim lamps that dip now and then, and a flashlight the walker switches with 1. Each setting is a number to change.", topics: ["walk", "mood", "look", "darkness", "fog", "time of day", "lamp color", "exposure", "flicker", "flashlight", "atmosphere", "night", "game", "lighting"] },
   { name: "check-articulated-yard", title: "Replay a changing-articulation yard vehicle beside two posts", fixture: "showcase", builds: "G-473 depicts the declared chassis rectangles and alternate posts. Independently checks a clear route and an interior rear-body strike even though both parked ends clear. Reports the actual checked prefix and contact, with separate steady turning requirement. Changes nothing.", topics: ["articulated loader", "unequal axle spans", "changing hinge", "yard vehicle", "turning circle", "checks.articulatedYard", "G-473"] },
   { name: "check-steer-slew", title: "Steer an articulated loader where it stands", builds: "Replays the four declarations drawn on G-474. An open yard and a post just past the bumper are clear. A post in the turn is hit. A block that touches the body's side is not proven. Checks declared outlines only and changes nothing.", topics: ["articulated steering", "hinge slew", "loader", "steer in place", "near miss", "checks.steerSlew", "G-474"] },
@@ -978,8 +993,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "track-supply",
     title: "Supply two track heads through their rail",
-    builds: "Circuit one powered rail and report the 100 VA contributed by two mounted heads.",
-    topics: ["supply from host", "powered rail", "track lighting", "track head", "inherited circuit", "host supply", "supplyFromHost", "uncircuited"],
+    builds: "Circuit one powered rail, check the two heads still contribute 100 VA, and optionally render their glowing lenses at dusk.",
+    topics: ["supply from host", "powered rail", "track lighting", "track head", "glowing lens", "emissive material", "rendering.defineMaterial", "inherited circuit", "host supply", "supplyFromHost", "uncircuited"],
   },
   {
     name: "bollard-reader",
@@ -992,6 +1007,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Draft from the shared view only",
     builds: "A report-only draft for an outside reader: public-note excerpts by page, and a count of the private notes it could not see. Showcase G-925 shows it for RPZ-1.",
     topics: ["sharedOnly", "shared view", "private notes", "outside reader", "owner", "permit reviewer", "draft", "privacy"],
+  },
+  {
+    name: "region-colours",
+    title: "Independent outline and hatch/fill colours on 2D regions",
+    builds: "A plan placed on a sheet with a red-hatched setback region under an independent blue dashed outline and a green solid-filled zone under an orange outline, keeping Black-only print monochrome.",
+    topics: ["region colour", "region color", "hatch colour", "hatch color", "fill colour", "fill color", "outline colour", "setback hatch", "filled region", "drafting.region", "colour", "fillColour", "monochrome"],
   },
   {
     name: "duct-dogleg",
@@ -1710,6 +1731,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "egress-designated-exits", title: "Egress lighting at designated exits",
     builds: "Compare automatic exit discharge with two single-door checks. The projecting exit discharges above a buried slab.",
     topics: ["egress lighting", "designated exit", "exit discharge", "exit door", "emergency lighting", "projecting exit", "buried slab", "exit over footing", "door setback", "exit_door_not_exterior"] },
+  { name: "mark-one-trade", title: "Mark only one trade's parts on a plan",
+    builds: "Two plans of a small room with a floor drain, a lavatory and a panel. The plumbing plan sets partMarkFilter: { disciplines: [\"plumbing\"] }, so the panel still draws but prints no mark. The second plan has no filter and marks all three.",
+    topics: ["partMarkFilter", "part marks", "filter marks", "marks by trade", "marks by discipline", "marks by category", "hide background marks", "equipment marks", "documents.setView", "plumbing plan"] },
   { name: "leave-blank-marks", title: "Leave a blank mark blank instead of printing the type mark",
     builds: "Two unit heaters of one type marked UH: one is UH-1, the other has no mark of its own. One plan sets typeMarkFallback: false and prints only UH-1. A second plan keeps the default and prints UH on the unmarked heater.",
     topics: ["typeMarkFallback", "blank mark", "type mark", "suppress mark", "empty mark", "hide type mark", "part marks", "documents.setView"] },
@@ -1747,6 +1771,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     fixture: "showcase",
     builds: "Inspect the HP-1 segment on E-104. Report the assignment, conductor fill and grouping factor or the reason a check is unverified. No edits.",
     topics: ["conduit fill", "shared raceway", "current carrying conductors", "CCC", "conduit derating", "ampacity adjustment", "neutral duty", "310.15(C)(1)", "electrical.conduitReview"],
+  },
+  {
+    name: "phase-only-fill",
+    title: "Check EMT fill for a phase-only branch",
+    fixture: "showcase",
+    builds: "Preview a WH-1 span with three phases, zero neutrals and an equipment ground. Check installed fill and the current-carrying count together.",
+    topics: ["phase only", "no neutral", "zero neutrals", "neutralCount", "phaseOnlyLinkIds", "electrical.conduitReview", "feeder type"],
   },
   {
     name: "wireway-fill",
@@ -3419,6 +3450,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["ifc", "import", "imported", "property set", "pset", "quantity set", "qto", "IfcElementQuantity", "type properties", "kept data", "source data", "round trip"],
   },
   {
+    name: "imported-object-disciplines",
+    title: "See whose plans draw an imported object in ink",
+    builds: "Draws the objects imported on Showcase G-921 on an architectural, a structural and a plumbing plan and reports, for each object, the discipline it is stored under, the disciplines its IFC class belongs to and its tone on each plan. The planters and the boulder, which their file calls only objects, are in ink on all three; the roof plate, an IFC slab, is grey on the plumbing plan.",
+    fixture: "showcase",
+    topics: ["ifc", "import", "imported", "generic model", "discipline", "trade", "halftone", "grey", "faded", "plan visibility", "drawnFor", "IfcBuildingElementProxy", "IfcSlab"],
+  },
+  {
     name: "ifc-mesh",
     title: "Read the mesh file of an object imported as a free-form mesh",
     builds: "Reads the two planters and the faceted boulder on Showcase G-921, imported from an IFC file whose shapes were triangles: each part's mesh file digest, triangle and corner counts, box, volume and surface measured from the mesh, and that the two planters share one file. Makes no edits.",
@@ -3435,9 +3473,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "ifc-holes",
     title: "List the holes an imported wall and slab came in with",
-    builds: "Reads the imported wall and floor slab on Showcase G-914, whose IFC openings nothing fills: the wall's own openings (each with the file's GlobalId) along it and above its base, and the slab's holes as corners and area. Makes no edits.",
+    builds: "Reads the imported wall and floor slab on Showcase G-914, whose IFC openings nothing fills: the wall's own openings (each with the file's GlobalId) along it and above its base, its niche as a recess, and the slab's holes as corners and area. Makes no edits.",
     fixture: "showcase",
-    topics: ["ifc", "import", "imported", "opening", "empty opening", "IfcOpeningElement", "hole", "slab hole", "shaft", "pass-through"],
+    topics: ["ifc", "import", "imported", "opening", "empty opening", "IfcOpeningElement", "hole", "slab hole", "shaft", "pass-through", "niche", "recess"],
   },
   {
     name: "ifc-profiles",

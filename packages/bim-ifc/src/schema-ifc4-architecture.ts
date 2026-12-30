@@ -262,8 +262,8 @@ export function assertIfc4ArchitectureSource(model: ModelState, projectName: str
         reject(`${el.id} is not a straight, constant-height wall based at its storey.`);
       }
       const cut = cutWallReason(model.elements, el);
-      // No IFC version holds a recess yet, so another one would write the wall whole without saying so.
-      if (cut === "recess") reject(`${el.id} has a recess, and an IFC file would show the wall without it.`, "Remove the recess first, then export again.");
+      // This profile writes only what it can hold exactly. IFC4X3 writes the wall whole, and its report names it.
+      if (cut === "recess") reject(`${el.id} has a recess, and an IFC file would show the wall without it.`, "Use IFC4X3_ADD2, which writes the wall without its recess and names it in the report, or remove the recess first.");
       if (cut === "unread") reject(`${el.id} has a cut that can't be read, so the shape of the wall isn't known.`, "Remove that cut first, then export again.");
       if (p?.kind === "line" && p.levelId !== levelId) reject(`${el.id} names different placement and containment storeys.`);
       // The STEP writer uses the wall endpoints. A conflicting saved placement would silently disappear.

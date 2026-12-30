@@ -561,6 +561,18 @@ test("a download's name, a size and a kind read plainly", () => {
   expect(downloadName("Sample Pavilion", { name: "entry.png", revision: 5, content_type: "image/png" })).toBe("Sample-Pavilion-entry-rev5.png");
   expect(downloadName("Sample Pavilion", { name: "approach.zip", revision: 5, content_type: "application/zip" })).toBe("Sample-Pavilion-approach-rev5.zip");
   expect([isBearerExport("export_render", "image/png"), isBearerExport("export_render", "application/zip"), isBearerExport("export_3d", "model/gltf-binary")]).toEqual([false, false, true]);
+  // LandXML and Radiance file exports get their own kinds, groups, and extensions, and require signed-in browser access.
+  expect([modelExportKind("landxml"), modelExportKind("civil.landxml"), modelExportKind("radiance"), modelExportKind("electrical.radiance")]).toEqual([
+    "export_landxml", "export_landxml", "export_radiance", "export_radiance",
+  ]);
+  expect([fileKindLabel("export_landxml"), fileKindLabel("export_radiance")]).toEqual(["LandXML export", "Radiance scene"]);
+  expect(fileKindHint({ kind: "export_landxml", revision: 9 })).toBe("LandXML export: LandXML 1.2 surfaces, alignments, and pipe networks exported from the model at Rev 9.");
+  expect(fileKindHint({ kind: "export_radiance", revision: 9 })).toBe("Radiance scene: ZIP archive of LBNL Radiance .rad, .ies, and .pts files exported from the model at Rev 9.");
+  expect(fileGroups([of("a", "export_radiance"), of("b", "export_landxml"), of("c", "export_3d")]).map((g) => g.title)).toEqual([
+    "3D exports", "LandXML exports", "Radiance scenes",
+  ]);
+  expect(downloadName("Sample Site", { name: "site-export.xml", revision: 9, content_type: "application/xml" })).toBe("Sample-Site-site-export-rev9.xml");
+  expect([isBearerExport("export_landxml", "application/xml"), isBearerExport("export_radiance", "application/zip")]).toEqual([false, false]);
 });
 
 test("the base model file store refuses private-copy exports and drawing PDFs before writing bytes", async () => {

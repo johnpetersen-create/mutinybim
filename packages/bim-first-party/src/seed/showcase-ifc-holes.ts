@@ -5,7 +5,7 @@ import { landImport, planIfcImport, polygonAreaAndCentroid, type Command, type I
  * G-914: openings with nothing in them, brought in from an IFC file. A wall and a floor slab come in through the
  * importer as they would from another tool's file, each with the openings the file cuts through it as opening elements
  * no door or window fills. The wall's pass-through, services hole and end doorway come in as the wall's own openings,
- * each with its GlobalId; the slab's shaft and L-shaped stair hole come in as holes in the slab.
+ * each with its GlobalId, and its niche, which stops part way through, as a recess in its south face; the slab's shaft and L-shaped stair hole come in as holes in the slab.
  *
  * South of them, a wall of two leaves with a window standing in the cavity between them, linked to neither. Both leaves
  * come in, with no hole the file doesn't have, and the window stays on the linked model: a window here is drawn in the
@@ -27,6 +27,8 @@ export const IFC_HOLES_SLAB_ID = `imp.${SOURCE_KEY}.${SLAB_GLOBAL_ID}`;
 /** The three openings in the wall, by their GlobalIds in the file. */
 const OPENING_GLOBAL_IDS = ["3hOlEsPaSs0dQX3x8vUa1L", "3hOlEsDuCt0dQX3x8vUa1L", "3hOlEsArCh0dQX3x8vUa1L"] as const;
 export const IFC_HOLES_OPENING_IDS = OPENING_GLOBAL_IDS.map((g) => `imp.${SOURCE_KEY}.${g}`);
+/** The niche in the wall's south face, 80 deep, by its GlobalId: the recess it comes in as has it for its id. */
+export const IFC_HOLES_NICHE_GLOBAL_ID = "3hOlEsNiCh0dQX3x8vUa1L";
 /** The two-leaf wall: its inner leaf, whole, and its outer leaf in two pieces, one each side of the window. */
 const LEAF_GLOBAL_IDS = ["3hOlEsInNr0dQX3x8vUa1L", "3hOlEsOuTa0dQX3x8vUa1L", "3hOlEsOuTb0dQX3x8vUa1L"] as const;
 export const IFC_CAVITY_LEAF_IDS = LEAF_GLOBAL_IDS.map((g) => `imp.${SOURCE_KEY}.${g}`);
@@ -97,6 +99,8 @@ function importedProducts(): ImportProduct[] {
       wallHole(duct, "S-1", 3000, 3400, 1800, 2100),
       // A doorless doorway at the wall's end: the file's box runs 300 past it, and only what is in the wall is cut.
       wallHole(arch, "P-2", 4900, 6300, 0, 2100),
+      // A niche 800 wide, 700 to 2000 up and 80 into the south face; the file's box starts 100 in front of it.
+      emptyOpening(IFC_HOLES_NICHE_GLOBAL_ID, "N-1", [[X0 + 3700, Y0 - THICK / 2 - 100], [X0 + 4500, Y0 - THICK / 2 - 100], [X0 + 4500, Y0 - THICK / 2 + 80], [X0 + 3700, Y0 - THICK / 2 + 80]], 700, 2000),
     ], "STANDARD");
   // A 6000 x 4000 slab 200 thick, its top on the level, north of the wall: a 1000 x 1500 shaft and an L-shaped stair hole.
   const sx = X0, sy = Y0 + 1000;
@@ -171,10 +175,10 @@ export function showcaseIfcHolesSheet(): Command[] {
       type: "create_text_note", itemId: "note-g914-ifc-holes", ownerId: SHEET, at: { x: 19, y: 21 }, width: 330, textSize: 2.6,
       paragraphs: [
         { runs: [{ text: "OPENINGS NOTHING FILLS, FROM AN IFC FILE (mm)", bold: true }] },
-        { runs: [{ text: "Wall W-IFC-2: pass-through P-1 (1200 x 2400), services hole S-1 (400 x 300 at 1800) and doorway P-2, whose box runs 300 past the wall's end and is cut to it. Each is the wall's own opening, with its file GlobalId." }] },
-        { runs: [{ text: "Floor F-IFC-1: shaft SH-1 and the L-shaped stair hole ST-1 are holes in the slab. A round, sloped or part-way opening, or one at the edge, keeps its host linked and says why." }] },
+        { runs: [{ text: "Wall W-IFC-2: pass-through P-1 (1200 x 2400), services hole S-1 (400 x 300 at 1800) and doorway P-2, whose box runs 300 past the wall's end and is cut to it. Each is the wall's own opening, with its file GlobalId. Niche N-1 (800 x 1300 at 700) is only 80 deep, so it is a recess in the south face." }] },
+        { runs: [{ text: "Floor F-IFC-1: shaft SH-1 and the L-shaped stair hole ST-1 are holes in the slab. A round or sloped opening keeps its host linked and says why; so does one at a slab's edge or part way through a slab." }] },
         { runs: [{ text: "Two-leaf wall W-IFC-3 to W-IFC-5 (plan at right): window WN-1 stands in the cavity, in front of the inner leaf. A window here is drawn in the middle of its wall, 220 off, so it stays linked, says why, and cuts no hole in the leaf." }] },
-        { runs: [{ text: "Run ifc-holes to list them with ifc.holes(ctx, id)." }] },
+        { runs: [{ text: "Run ifc-holes to list them with ifc.holes(ctx, id) and building.wallRecesses(ctx, id)." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g914-ifc-holes-elev", sheetId: SHEET, viewId: ELEVATION, center: { x: 252, y: 110 }, scale: 50, title: "none" },

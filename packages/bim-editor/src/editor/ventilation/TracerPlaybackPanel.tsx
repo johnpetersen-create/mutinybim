@@ -46,7 +46,12 @@ type Series = Exclude<ReturnType<typeof readTracerPlayback>, string>
 
 function Player({ model, series, scalarViewer, onOpenModel3d }: Props & { series: Series }) {
   const { frames, stopSeconds } = series.playback
-  const { index, frame, last, rate, setRate, playing, setPlaying, seek } = useSampleClock(frames, 120)
+  // Rapid startup and widely spaced late samples can share one recording.
+  // A fixed frame cadence is explicit and leaves the displayed solver time intact.
+  const [stepped, setStepped] = useState(!!series.passages)
+  const clock = useMemo(() => stepped ? frames.map((_, i) => ({ seconds: i })) : frames, [frames, stepped])
+  const { index, last, rate, setRate, playing, setPlaying, seek } = useSampleClock(clock, stepped ? 4 : 120)
+  const frame = frames[index]
   const [show, setShow] = useState(false)
   const volume = series.playback.volume
   const visible = show && scalarViewer && volume
@@ -68,9 +73,13 @@ function Player({ model, series, scalarViewer, onOpenModel3d }: Props & { series
     <div className="grid grid-cols-[auto_auto_1fr] items-center gap-1">
       <Button type="button" size="sm" onClick={() => { if (index === last) seek(0); setPlaying(!playing) }}>{playing ? 'Pause' : 'Play'}</Button>
       <Button type="button" size="sm" variant="outline" onClick={() => { setPlaying(false); seek(0) }}>Stop</Button>
-      <Select value={String(rate)} onValueChange={v => setRate(Number(v))}>
+      <Select value={stepped ? 'step' : String(rate)} onValueChange={v => {
+        if (stepped !== (v === 'step')) seek(index)
+        setStepped(v === 'step')
+        setRate(v === 'step' ? 4 : Number(v))
+      }}>
         <SelectTrigger size="sm" aria-label="Tracer speed" className="min-w-0 px-1"><SelectValue /></SelectTrigger>
-        <SelectContent>{[1, 30, 60, 120, 300, 600].map(n => <SelectItem key={n} value={String(n)}>{n}×</SelectItem>)}</SelectContent>
+        <SelectContent>{series.passages && <SelectItem value="step">4 fps</SelectItem>}{[1, 30, 60, 120, 300, 600].map(n => <SelectItem key={n} value={String(n)}>{n}×</SelectItem>)}</SelectContent>
       </Select>
       <span className="col-span-3 text-xs tabular-nums">Frame {index + 1} / {frames.length} · Print at {stopSeconds + 60 * series.minutesAfterStop} s</span>
     </div>
@@ -79,7 +88,7 @@ function Player({ model, series, scalarViewer, onOpenModel3d }: Props & { series
         if (!scalarViewer) onOpenModel3d?.()
         setShow(!visible)
       }}>{visible ? 'Show plan slice' : 'Show tracer in 3D'}</Button>}
-    {visible && scalarViewer ? <TracerVolume volume={visible} index={index} active={elapsed < 0}
+    {visible && scalarViewer ? <TracerVolume volume={visible} passages={series.passages} index={index} active={elapsed < 0}
       viewer={scalarViewer} source={series.source} outlets={series.playback.outlets ?? []} /> : <>
       {series.playback.outlets && <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums">
         <span>Out through each outlet · cumulative % of full release</span>

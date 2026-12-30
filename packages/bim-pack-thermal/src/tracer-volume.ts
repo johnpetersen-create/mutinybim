@@ -149,3 +149,46 @@ export function matchesTracerVolume(s: Plane) {
     });
   });
 }
+
+// A second mesh can share the sampled clock without resampling the regular
+// grid. Each value covers one actual cylindrical control volume.
+const point = z.tuple([coordinate, coordinate, coordinate]);
+const section = z.strictObject({
+  centerMm: point, diameterMm: spacing, lengthMm: spacing,
+  axis: point.refine(v => Math.hypot(...v) > 1e-9, "Give a nonzero passage direction."),
+});
+const channel = z.strictObject({
+  label: z.string().trim().min(1).max(32).regex(/^[^\r\n]+$/),
+  cells: z.array(section).min(1).max(4096),
+});
+export const tracerPassagesSchema = z.strictObject({
+  runId: z.string().min(1).max(32),
+  method: z.string().trim().min(1).max(200).regex(/^[^\r\n]+$/),
+  watchedIds: z.array(z.string().trim().min(1).max(160)).min(1).max(128),
+  routes: z.array(channel).min(1).max(32),
+  frames: z.array(z.strictObject({ seconds: z.number().nonnegative().max(1e6), bands: packed })).min(2).max(120),
+});
+export type TracerPassagesInput = z.input<typeof tracerPassagesSchema>;
+export const tracerPassagesKeys = Object.freeze(Object.keys(tracerPassagesSchema.shape));
+
+export function matchPassages(p: TracerPassagesInput, runId: string, times: readonly { seconds: number }[]) {
+  const n = p.routes.reduce((sum, r) => sum + r.cells.length, 0);
+  if (p.runId !== runId || n > 4096 || p.frames.length !== times.length ||
+      new Set(p.routes.map(r => r.label.toLowerCase())).size !== p.routes.length ||
+      p.frames.reduce((sum, f) => sum + f.bands.length, 0) > 256000) return false;
+  const dest = new Uint8Array(n);
+  return p.frames.every((f, i) => times[i]?.seconds === f.seconds && expand(f.bands, dest, 7));
+}
+
+export function tracerPassageCells(p: TracerPassagesInput, frame: number, minimum: number, route?: string) {
+  const n = p.routes.reduce((sum, r) => sum + r.cells.length, 0);
+  if (n < 1 || n > 4096) throw Error("Invalid passage cell count.");
+  const codes = new Uint8Array(n);
+  const f = p.frames[frame];
+  if (!f || !expand(f.bands, codes, 7)) throw Error("Invalid passage samples.");
+  let i = 0;
+  return p.routes.flatMap(r => r.cells.map(c => {
+    const code = codes[i++] ?? 0;
+    return { ...c, band: code >= minimum && (!route || r.label === route) ? code : 0 };
+  }));
+}

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+import { sampleFinish, type FinishSample } from "./finish-sample";
+
 /**
  * A CPU path tracer for presentation stills and flythrough frames, run in a
- * render job (`render/job.ts`) on a model's saved revision. It has no
- * dependencies, so the job's worker thread loads nothing of the model.
+ * render job (`render/job.ts`) on a model's saved revision. It uses only
+ * numeric inputs and geometry helpers. The worker loads no model or files.
  *
  * What it computes, honestly:
  * - Monte Carlo path tracing over the same triangle mesh the GLB export
@@ -15,7 +17,7 @@
  *   what it faces: each diffuse hit samples one glowing triangle, picked by
  *   its power, and weighs it against the bounce ray that could also find it
  *   (multiple importance sampling, power heuristic).
- * - Surfaces: Lambertian diffuse with the material's base color; metallic
+ * - Surfaces: Lambertian diffuse with the base color or built-in scan; metallic
  *   surfaces reflect a roughness-blurred mirror lobe; a see-through material
  *   with optical properties reflects and refracts at its interfaces.
  * - Several bounces of indirect light, Russian roulette after the second.
@@ -39,11 +41,13 @@ export interface TraceMesh {
   /** Triangle vertex indices, 3 per triangle. */
   readonly indices: Uint32Array;
   /** Material index per triangle. */
-  readonly triMaterials: Uint16Array;
+  readonly triMaterials: Uint16Array | Uint32Array;
   /** Per material: linear r, g, b, alpha, metallic, roughness. */
   readonly materials: Float32Array;
   /** Per material, index of refraction and transmission. Zero index uses legacy alpha. */
   readonly optics?: Float32Array;
+  /** Optional repeating built-in finish indexed by material. */
+  readonly scans?: readonly (FinishSample | null)[];
   /**
    * Per material: emitted radiance, linear r, g, b (the emissive colour times
    * its intensity; zero for a material that gives off no light). Absent: no
@@ -682,6 +686,8 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
   const sunTan = Math.tan(lighting.sunAngularRadius);
   const mats = scene.mesh.materials;
   const optics = scene.mesh.optics;
+  const scans = scene.mesh.scans;
+  const color = new Float32Array(3);
   const triMat = scene.mesh.triMaterials;
   const nrm = scene.mesh.normals;
   const idx = scene.mesh.indices;
@@ -734,7 +740,8 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
           const tri = order[leaf] ?? NaN;
           const material = triMat[tri] ?? NaN;
           const m = material * 6;
-          const ar = mats[m] ?? NaN, ag = mats[m + 1] ?? NaN, ab = mats[m + 2] ?? NaN, alpha = mats[m + 3] ?? NaN, metal = mats[m + 4] ?? NaN, rough = mats[m + 5] ?? NaN;
+          let ar = mats[m] ?? NaN, ag = mats[m + 1] ?? NaN, ab = mats[m + 2] ?? NaN;
+          const alpha = mats[m + 3] ?? NaN, metal = mats[m + 4] ?? NaN, rough = mats[m + 5] ?? NaN;
           const hx = ox + dx * hitT, hy = oy + dy * hitT, hz = oz + dz * hitT;
           // See-through: continue straight on, tinted, with probability 1 - alpha.
           const ior = optics?.[material * 2] ?? 0;
@@ -755,6 +762,13 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
           let gx = e1y * e2z - e1z * e2y;
           let gy = e1z * e2x - e1x * e2z;
           let gz = e1x * e2y - e1y * e2x;
+          const scan = scans?.[material];
+          if (scan) {
+            sampleFinish(color, scan, hx, hy, hz, gx, gy, gz);
+            ar = color[0] ?? ar;
+            ag = color[1] ?? ag;
+            ab = color[2] ?? ab;
+          }
           const gl = Math.hypot(gx, gy, gz) || 1;
           gx /= gl; gy /= gl; gz /= gl;
           const leaving = gx * dx + gy * dy + gz * dz > 0;

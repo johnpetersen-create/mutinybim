@@ -13,6 +13,7 @@ export { ELECTRICAL_LAMPS } from "./lamps";
 export * from "./exterior";
 export * from "./calcs";
 export * from "./radiance-export";
+export * from "./radiance-export-target";
 export * from "./plan-overlay";
 export * from "./schedules";
 export { LIGHTING_SHEET_CHECK, LIGHTING_SHEET_CHECK_ID, lightingSheetCheckSpec } from "./sheet-check";

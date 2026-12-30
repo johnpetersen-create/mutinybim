@@ -779,6 +779,13 @@ export interface PartInstance extends ModelElementBase, ClassifiedCore {
    * through `placementOf` / `isPlaced`.
    */
   readonly planned?: PlannedPlacement;
+  /**
+   * Only in a guest's copy (play/): the disciplines whose views draw this part
+   * as their own work besides its stored one (`"all"`: every one). A guest's
+   * type doesn't say which IFC class it came from, so the copy brings the
+   * answer. Not read on any other part (`importedDisciplinesOf`).
+   */
+  readonly drawnFor?: readonly string[];
 }
 
 export type ParamValue = number | string | boolean;

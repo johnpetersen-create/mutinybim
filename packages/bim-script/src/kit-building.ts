@@ -6179,7 +6179,7 @@ export interface PlaceSpec {
   readonly onPointComponent?: string;
   /** Keep the supplied plan point and level height. Opt in to moving with a straight beam in plan. */
   readonly onBeam?: BeamMountSpec;
-  /** Registered discipline for this instance. Omit to use the part category’s discipline. */
+  /** Registered discipline for this instance. Omit to use the part category’s discipline. `"general"` names none: a part whose type came from IFC is then drawn in ink by the disciplines its IFC class belongs to, and any other part only by a view set to `general` or to no discipline. */
   readonly discipline?: PlacePart["discipline"];
   readonly zone?: string;
   readonly id?: string;

@@ -2567,15 +2567,15 @@ export default defineScript({
 
 ## building.scanDeviation
 
-How far each named wall's faces sit from the linked scan: for each wall, the scan points nearer its faces than any other named wall's (within `search`, default 150 mm, between its base and top less 100 mm so floor and ceiling points don't count), with their mean, 95th percentile and largest distance in mm, how many are beyond `tolerance`, and `status` within, beyond (the largest distance is over the tolerance) or no_points. Reads walls as they stand in the run, so walls the script just placed count. A read: nothing is stored.
+How far each named wall's faces sit from the linked scan: for each wall, the scan points nearer its faces than any other named wall's (within `search`, default 150 mm, between its base and top less 100 mm so floor and ceiling points don't count), with their mean, 95th percentile and largest distance in mm, how many are beyond `tolerance`, and `status` within, beyond (the largest distance is over the tolerance) or no_points. The status covers only what the scan measured, so each wall also gives `measuredMm`, `unmeasured` (each length from its start, over `gap`, default 250 mm, with no point at any height on either face) and `facesSeen` (1 when the scan saw one side). `partlyMeasured` counts walls with an unmeasured length. The points can't say why a length is unmeasured: it can be hidden, out of reach, an opening or not there. Reads walls as they stand in the run, so walls the script just placed count. A read: nothing is stored.
 
 ```ts
 scanDeviation(ctx: ScriptContext, spec: ScanDeviationSpec): ScanDeviationReport
 ```
 
-Topics: point cloud, deviation, as-built, tolerance, scan to model, flatness, verify walls
+Topics: point cloud, deviation, occlusion, unmeasured, scan coverage, as-built, tolerance, scan to model, flatness, verify walls
 
-Search phrases: compare walls to the scan, how far is the wall from the point cloud, scan deviation report
+Search phrases: compare walls to the scan, how far is the wall from the point cloud, scan deviation report, which parts of the wall did the scan miss
 
 <details><summary>Example script</summary>
 
@@ -2588,7 +2588,7 @@ export default defineScript({
   run(ctx) {
     const cut = building.scanSlice(ctx, { link: "showcase-scan", level: "Level 1", at: units.m(1.2), thickness: units.mm(100) });
     const walls = building.fitWalls(ctx, cut).filter((c) => c.thickness).map((c, i) => building.wall(ctx, { id: "scan-wall-" + (i + 1), level: "Level 1", from: c.from, to: c.to, thickness: c.thickness!, height: units.m(2.7) }));
-    ctx.report("Deviation", building.scanDeviation(ctx, { link: "showcase-scan", walls, tolerance: units.mm(10) }).walls);
+    ctx.report("Deviation", building.scanDeviation(ctx, { link: "showcase-scan", walls, tolerance: units.mm(10), gap: units.mm(300) }).walls);
   },
 });
 ```
@@ -4093,13 +4093,13 @@ export default defineScript({
 
 ## building.egressRoutes
 
-Walks ways out that you name stop by stop, such as a room, its door, a stair and the last door, and measures each. Stops are ids, room numbers, or door and stair marks. A stair must be named between two levels. Each stretch on a floor is walked for a body of the width you give, past everything modeled from 50 mm to 2 m above the floor and round holes in it; each stair is measured up its slope. Status, for each stretch and the whole route: continuous (a clear way was found), obstructed (something in blockedBy closes it, or a stair is narrower than width) or unknown (neither is shown, or something on the level couldn't be read), with the basis in words. lengthMm is null until every stretch is continuous. shared says how far two routes from one place run together. Give longest and longestShared to compare; no code limit is assumed. unreadIds makes a walk unknown until you look at each and list it in setAside. Not read: locks, swings, headroom, rails, ramps and signs. It is not a code check. To find the nearest door on one level use building.pathOfTravel. For a live sheet: documents.placeCalcBlock(ctx, sheet, "architecture.egress_routes", at, { options: { routes: "Office: 201 > ST-1 > D9", widthMm: 915 } }). Set reads: { all: true }. Edits nothing.
+Walks ways out that you name stop by stop, such as a room, its door, a stair and the last door, and measures each. Stops are ids, room numbers, or door and stair marks. A stair must be named between two levels. Each stretch on a floor is walked for a body of the width you give, past everything modeled from 50 mm to 2 m above the floor and round holes in it; each stair is measured up its slope. Status, for each stretch and the whole route: continuous (a clear way was found), obstructed (something in blockedBy closes it, or a stair is narrower than width) or unknown (neither is shown, or something on the level couldn't be read), with the basis in words. lengthMm is null until every stretch is continuous. shared says how far two routes from one place run together. Give longest and longestShared to compare; no code limit is assumed. unreadIds makes a walk unknown until you look at each and list it in setAside. A walk is also unknown when a body in a linked model stands on the way found (linkedNearIds, which setAside takes too) or a linked model wasn't fully read (linkedUnread). Only a unique id can be set aside. The live sheet has no linked geometry, so links named by the model make walks unknown there. Each walk's doors say how each door opens for that direction of travel: with_travel, against_travel, both, no_swing or unknown. That is a fact, not a verdict, and changes no status. Not read: locks, headroom, rails, ramps and signs. It is not a code check. To find the nearest door on one level use building.pathOfTravel. For a live sheet: documents.placeCalcBlock(ctx, sheet, "architecture.egress_routes", at, { options: { routes: "Office: 201 > ST-1 > D9", widthMm: 915 } }). Set reads: { all: true }. Edits nothing.
 
 ```ts
 egressRoutes(ctx: ScriptContext, spec: EgressRoutesSpec): EgressReport
 ```
 
-Topics: egress route, egress, exit route, way out, travel distance, common path, exit access, evacuation route, route through a stair, escape route, blocked exit, A-1150
+Topics: egress route, egress, exit route, way out, travel distance, common path, exit access, evacuation route, route through a stair, escape route, blocked exit, door swing in the direction of egress, linked model, A-1150
 
 <details><summary>Example script</summary>
 

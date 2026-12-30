@@ -1,7 +1,8 @@
 /** @jest-environment node */
-import { asElementId } from "@permitzip/bim-kernel";
+import { asElementId, withUpgradePolicy } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import phaseOnly from "../examples/phase-only-fill";
 import feederSchedule from "../examples/feeder-schedule";
 import { referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 import { defineScript, routes, runScript, sliceModel, type ScriptDefinition } from "../src";
@@ -21,6 +22,23 @@ function site(withTurn = false) {
     slice: sliceModel(b.head, def.manifest.reads), values: {}, scriptHash: "sha256:service-runs",
   });
 }
+
+test("phase-only-fill uses the catalog set and native segment assignment", async () => {
+  const b = referenceDistribution();
+  b.ok({ type: "create_level", levelId: "L1", name: "Test level", elevationMm: 4000 });
+  const elementId = b.place("wh-1", "mech3", { voltage: 480, load_va: 18000 });
+  b.ok({ type: "create_service_link", sourceId: "h1", linkId: "ckt-hp-wh", positions: [2, 4, 6],
+    members: [{ elementId }], electrical: { ratingA: 30 } });
+  withUpgradePolicy(() => true, () => b.ok({ type: "record_determination", determinationId: "code", subject: { kind: "model" }, key: "code_of_record.electrical",
+    value: "NEC", edition: "2023", status: "recorded", reasoning: "Test", decidedBy: "Test", confidence: "high", inputs: [] }));
+  const out = await runScript(phaseOnly, {
+    slice: sliceModel(b.head, phaseOnly.manifest.reads), values: {}, scriptHash: "sha256:phase-only-fill",
+  });
+  expect(out).toMatchObject({ kind: "edits", report: [{ label: "WH-1 fill", value: {
+    phaseOnly: ["ckt-hp-wh"], conductors: 4, areaIn2: expect.closeTo(0.0844, 8), fill: "within_limit",
+    adjustment: { status: "screen", currentCarrying: 3, factor: 1 },
+  } }] });
+});
 
 test("a service script sees assignment changes immediately", async () => {
   const run = site();

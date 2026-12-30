@@ -79,6 +79,7 @@ export {
   type DisciplineDisplay,
   type DisciplineGroup,
   type DisciplineIfcHint,
+  type ImportedClass,
   disciplineLabel,
   disciplineCovers,
   RESPONSIBILITY_FEATURE,

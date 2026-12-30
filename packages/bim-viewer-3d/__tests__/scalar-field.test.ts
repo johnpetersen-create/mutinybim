@@ -68,3 +68,51 @@ it("frames a separately sampled world point outside the scalar grid", () => {
   expect(() => field.update({ ...grid, markers: [{ pointMm: [0, NaN, 0], color: "blue", strength: 0 }] })).toThrow();
   field.dispose();
 });
+
+const sample = {
+  centerMm: [6000, 7000, 8000], axis: [0, 3, 4], diameterMm: 200, lengthMm: 1000, band: 0,
+} as const;
+
+it("frames the full sample extent at zero and displays only the directly sampled cells", () => {
+  const field = new ScalarField({ ...grid, roundCells: [sample, sample] });
+  const cells = field.scene.children[2] as THREE.InstancedMesh;
+  expect(cells.visible).toBe(false);
+  const bounds = field.bounds();
+  expect(bounds.max.x).toBeCloseTo(6.1);
+  expect(bounds.max.y).toBeCloseTo(8.46);
+  expect(bounds.min.z).toBeCloseTo(-7.38);
+  field.update({ ...grid, roundCells: [sample, { ...sample, band: 6 }] });
+  expect(field.scene.children[2]).toBe(cells);
+  expect(cells.visible).toBe(true);
+  expect(cells.count).toBe(1);
+  expect(field.bounds().equals(bounds)).toBe(true);
+  const matrix = new THREE.Matrix4(), color = new THREE.Color();
+  cells.getMatrixAt(0, matrix);
+  cells.getColorAt(0, color);
+  expect(color.getHex()).toBe(new THREE.Color("orange").getHex());
+  const tip = new THREE.Vector3(0, .5, 0).applyMatrix4(matrix);
+  expect(tip.distanceTo(new THREE.Vector3(6, 8.4, -7.3))).toBeLessThan(1e-6);
+  expect(new THREE.Vector3().setFromMatrixScale(matrix).distanceTo(new THREE.Vector3(.2, 1, .2))).toBeLessThan(1e-6);
+  const dispose = jest.spyOn(cells, "dispose");
+  field.update(grid);
+  expect(dispose).toHaveBeenCalledTimes(1);
+  expect(field.scene.children).toHaveLength(2);
+  expect(field.bounds().max.x).toBeLessThan(2);
+  field.dispose();
+});
+
+it("bounds the sample batch and rejects missing axes, invalid dimensions and unlisted bands", () => {
+  const field = new ScalarField(grid);
+  expect(() => field.update({ ...grid, roundCells: [{ ...sample, axis: [0, 0, 0] }] })).toThrow();
+  expect(() => field.update({ ...grid, roundCells: [{ ...sample, diameterMm: NaN }] })).toThrow();
+  expect(() => field.update({ ...grid, roundCells: [{ ...sample, lengthMm: -1 }] })).toThrow();
+  expect(() => field.update({ ...grid, roundCells: [{ ...sample, band: 8 }] })).toThrow();
+  const full = Array.from({ length: 4096 }, () => ({ ...sample, band: 1 }));
+  field.update({ ...grid, roundCells: full });
+  const cells = field.scene.children[2] as THREE.InstancedMesh;
+  expect(cells.count).toBe(4096);
+  expect(() => field.update({ ...grid, roundCells: [...full, sample] })).toThrow();
+  const released = jest.spyOn(cells.geometry, "dispose");
+  field.dispose();
+  expect(released).toHaveBeenCalledTimes(1);
+});

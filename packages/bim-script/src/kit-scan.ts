@@ -1,8 +1,10 @@
 import {
   fitWallCandidates,
+  lengthText,
   levelOf as levelOfElement,
   scanCut,
   scanWallDeviation,
+  unitSystemOf,
   wallBodyProfile,
   type ScanBasis,
   type ScanCloud,
@@ -97,6 +99,8 @@ export interface ScanDeviationSpec {
   readonly tolerance: Measure;
   /** How far from a face a scan point still counts (default 150 mm). */
   readonly search?: Measure;
+  /** A length of wall longer than this with no scan point is listed as unmeasured (default 250 mm). Not less than twice the sample's spacing. */
+  readonly gap?: Measure;
 }
 
 /** `building.scanDeviation`'s report. */
@@ -105,11 +109,14 @@ export interface ScanDeviationReport {
   readonly toleranceMm: number;
   readonly walls: readonly WallDeviation[];
   readonly beyond: number;
+  /** The gap used, and how many walls have a length the scan didn't measure. A within status doesn't cover it. */
+  readonly gapMm: number;
+  readonly partlyMeasured: number;
 }
 
 const SLICE_OPTIONS = knownOptionKeys<Parameters<typeof scanSlice>[1]>({ link: true, at: true, thickness: true, level: true });
 const FIT_OPTIONS = knownOptionKeys<FitWallsSpec>({ minLength: true, minThickness: true, maxThickness: true, faceTolerance: true, gap: true });
-const DEVIATION_OPTIONS = knownOptionKeys<ScanDeviationSpec>({ link: true, walls: true, tolerance: true, search: true });
+const DEVIATION_OPTIONS = knownOptionKeys<ScanDeviationSpec>({ link: true, walls: true, tolerance: true, search: true, gap: true });
 
 function lengthMm(m: Measure, what: string): number {
   if (!m || m.kind !== "length") throw new ScriptRunError(`${what} is a length, such as units.mm(50).`);
@@ -183,7 +190,7 @@ export function fitWalls(_ctx: ScriptContext, slice: ScanSlice, spec: FitWallsSp
 
 /**
  * How far each wall's faces sit from the linked scan: mean, 95th percentile and largest distance, and whether the
- * largest is within the tolerance. Reads the walls as they stand in this run, so walls the script just placed count.
+ * largest is within the tolerance, with the lengths no scan point measured. Reads the walls as they stand in this run, so walls the script just placed count.
  */
 export function scanDeviation(ctx: ScriptContext, spec: ScanDeviationSpec): ScanDeviationReport {
   assertKnownOptions(spec, DEVIATION_OPTIONS, "building.scanDeviation");
@@ -191,6 +198,13 @@ export function scanDeviation(ctx: ScriptContext, spec: ScanDeviationSpec): Scan
   const toleranceMm = lengthMm(spec.tolerance, "Tolerance");
   if (!(toleranceMm > 0)) throw new ScriptRunError("Tolerance is more than 0.");
   const searchMm = spec.search === undefined ? 150 : lengthMm(spec.search, "Search distance");
+  // Thinning alone leaves gaps near the spacing, so a finer gap would call a fully scanned wall unmeasured.
+  const leastGapMm = 2 * cloud.voxelMm;
+  const gapMm = spec.gap === undefined ? Math.max(250, leastGapMm) : lengthMm(spec.gap, "Gap");
+  if (!(gapMm > 0) || gapMm < leastGapMm) {
+    const [least, spacing] = onWorking(ctx, "building.scanDeviation", (model) => [leastGapMm, cloud.voxelMm].map((v) => lengthText(v, unitSystemOf(model))));
+    throw new ScriptRunError(`Gap is at least ${least} for this scan: its sample has a point about every ${spacing}.`);
+  }
   if (!spec.walls?.length || spec.walls.length > 500) throw new ScriptRunError("Name 1 to 500 walls to check against the scan.");
   const walls = onWorking(ctx, "building.scanDeviation", (model) => spec.walls.map((id) => {
     const el = model.elements[id];
@@ -199,11 +213,13 @@ export function scanDeviation(ctx: ScriptContext, spec: ScanDeviationSpec): Scan
     const level = levelOfElement(model.elements, el);
     const z = level?.elevationMm ?? 0;
     const profile = wallBodyProfile(wall);
-    const base = profile ? Math.min(...profile.map((p) => p.baseMm)) : 0;
-    const top = profile ? Math.max(...profile.map((p) => p.topMm)) : wall.height;
+    const path = wall.placement?.kind === "path" ? wall.placement : undefined;
+    const base = profile ? Math.min(...profile.map((p) => p.baseMm)) : path?.offsetMm ?? 0;
+    const top = profile ? Math.max(...profile.map((p) => p.topMm)) : base + wall.height;
     return { id, start: wall.start, end: wall.end, thicknessMm: wall.thickness, baseMm: z + base, topMm: z + top,
+      ...(path ? { path } : {}),
       ...(profile ? { profile: profile.map((p) => ({ ...p, baseMm: z + p.baseMm, topMm: z + p.topMm })) } : {}) };
   }));
-  const rows = scanWallDeviation(cloud.points, walls, toleranceMm, { searchMm });
-  return { link: cloud.linkId, toleranceMm, walls: rows, beyond: rows.filter((r) => r.status === "beyond").length };
+  const rows = scanWallDeviation(cloud.points, walls, toleranceMm, { searchMm, gapMm });
+  return { link: cloud.linkId, toleranceMm, walls: rows, beyond: rows.filter((r) => r.status === "beyond").length, gapMm, partlyMeasured: rows.filter((r) => r.unmeasured.length > 0).length };
 }

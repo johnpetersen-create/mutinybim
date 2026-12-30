@@ -1,5 +1,6 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
+import { checkedJunctions } from "./junction-coverage";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
@@ -89,7 +90,7 @@ export default defineScript({ kind: "layout", reads: ${JSON.stringify(reads)}, p
     } });
     const response = JSON.parse((content as { text: string }[])[0]!.text) as { status: string; clashes: Record<string, unknown> };
     expect(response.status).toBe("previewed");
-    return response.clashes;
+    return checkedJunctions(response.clashes, level !== undefined, checkLevel ?? level);
   }
   try {
     const full = await report("touched");

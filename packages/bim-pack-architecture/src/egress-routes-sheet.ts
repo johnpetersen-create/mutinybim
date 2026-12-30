@@ -38,6 +38,9 @@ export function egressRouteSheetSpec(model: ModelState, request: CalcSheetBuildR
   const units = unitSystemOf(model), long = (mm: number): string => lengthText(mm, units);
   const nameOf = (id: ElementId): string => { const el = model.elements[id], mark = el && "mark" in el ? el.mark : undefined; return typeof mark === "string" && mark.trim() !== "" ? mark.trim() : id; };
   const some = (ids: readonly string[]): string => `${ids.slice(0, 3).join(", ")}${ids.length > 3 ? ` and ${ids.length - 3} more` : ""}`;
+  // List missing links once, keeping the reason on each affected leg. Keep
+  // the full explanation when host geometry or a nearby body is also in doubt.
+  const links = report.linkedUnread.length ? ` Unread links: ${some(report.linkedUnread)}.` : "";
   const open = report.routes.filter((r) => r.status !== "continuous").length;
   const over = report.routes.filter((r) => r.overLongest === true).length + report.shared.filter((s) => s.over === true).length;
   const limit = (v: unknown): string => (typeof v === "number" ? `${long(v)}, as you gave it` : "not given, so not compared");
@@ -50,14 +53,16 @@ export function egressRouteSheetSpec(model: ModelState, request: CalcSheetBuildR
       { key: "open", label: "Routes not shown to be continuous", unit: "1", bind: { from: "typed", value: open }, basis: `of ${report.routes.length} named by a person` },
     ],
     lookups: [], steps: [], checks: [],
-    citations: [{ section: "Read from", note: "Everything modeled between 50 mm and 2 m above the floor, and holes in it. Not read: door locks and swings, headroom, rails, ramps, signs, lighting and people. No code is applied." }],
+    citations: [{ section: "Read from", note: `Host geometry 50 mm to 2 m above the floor and openings.${links} Excludes locks, headroom, rails, ramps, signs, lighting and people. No code is applied.` }],
     sections: [
       { title: "Routes", headers: ["Route", "Result", "Length"], rows: report.routes.map((r) => [r.name, WORDS[r.status], r.lengthMm === null ? "Not measured" : `${long(r.lengthMm)}${r.overLongest ? ", over your longest" : ""}`]) },
       {
         title: "Stretch by stretch", headers: ["Route", "From", "To", "Length", "Narrowest", "Basis"],
         rows: report.routes.flatMap((r) => r.legs.map((l) => [
           r.name, l.from, `${l.to}${l.kind === "stair" ? ` by ${l.through.join("")}` : l.through.length > 0 ? ` through ${l.through.join(", ")}` : ""}`, l.lengthMm === null ? "-" : long(l.lengthMm), l.narrowestMm === null ? "-" : long(l.narrowestMm),
-          `${WORDS[l.status]}. ${l.basis}${l.blockedBy.length > 0 ? ` In the way: ${some(l.blockedBy.map(nameOf))}.` : ""}`,
+          links && l.status === "unknown" && l.lengthMm !== null && !l.linkedNear.length && !report.unreadIds.length
+            ? "Not known. Check linked models."
+            : `${WORDS[l.status]}. ${l.basis}${l.blockedBy.length > 0 ? ` In the way: ${some(l.blockedBy.map(nameOf))}.` : ""}`,
         ])),
       },
       ...(report.shared.length > 0 ? [{ title: "Routes from one place", headers: ["Routes", "Same until", "Length together"], rows: report.shared.map((s) => [s.routes.join(" and "), s.until ?? "They part at once", `${long(s.lengthMm)}${s.over ? ", over your longest" : ""}`]) }] : []),
@@ -77,5 +82,5 @@ export const EGRESS_ROUTE_SHEET: CalcSheetTemplateRow = {
   discipline: "architecture",
   build: (model, request) => egressRouteSheetSpec(model, request),
   // Anything placed or moved on a level can close a route.
-  additionalReads: () => (el: BimElement) => isLiveElement(el) && !NOT_STANDING.has(el.kind),
+  additionalReads: () => (el: BimElement) => isLiveElement(el) && (el.kind === "view" ? !!el.props?.references : !NOT_STANDING.has(el.kind)),
 };

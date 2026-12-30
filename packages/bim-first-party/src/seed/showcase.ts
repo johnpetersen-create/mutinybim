@@ -742,6 +742,15 @@ const GUARD_H = Math.round(3.5 * FT);
 
 const pt = (x: number, y: number): Vec2 => ({ x: Math.round(x), y: Math.round(y) });
 
+// A standalone IFC cut detail to the west of the building on E-101.
+const studioMin = pt(-7 * FT, 17 * FT);
+const studioMax = pt(studioMin.x + INT_T, 24 * FT);
+export const SHOWCASE_STUDIO_IFC = { modelId: "showcase-architecture", label: "Studio IFC", elements: [{
+  globalId: "7YvctVUKr0kugbFTf53O9L", name: "Studio divider", ifcClass: "IFCWALL", kind: "wall",
+  box: [studioMin.x, studioMin.y, 0, studioMax.x, studioMax.y, H1],
+}] } as const;
+
+
 // A-102. The perimeter stays level and four planes fall at 2% or more to a level
 // sump round RTU-1, where its curbs and the gas bore meet the roof's underside.
 const eastRoof = [pt(W_MAIN, 0), pt(W_ALL, 0), pt(W_ALL, D_ALL), pt(W_MAIN, D_ALL)] as const;
@@ -2164,7 +2173,11 @@ function buildShowcase(modelId: string): ModelState {
   }
   const trackType = (rail: boolean): PartTypeDefinition => ({
     familyName: "Gallery track", typeName: rail ? "Powered rail" : "Spot head", category: rail ? "electrical_device" : "lighting_fixture",
-    geometry: [{ kind: "box", center: [0, 0, rail ? 20 : 60], size: rail ? [1800, 40, 40] : [100, 100, 120] }],
+    geometry: rail ? [{ kind: "box", center: [0, 0, 20], size: [1800, 40, 40] }] : [
+      { kind: "box", center: [0, 0, 61], size: [100, 100, 118] },
+      { kind: "box", center: [0, 0, 1], size: [88, 88, 2], material: "part.lens" },
+    ],
+    ...(!rail ? { materials: [{ id: "part.lens", name: "Warm opal lens", color: "#fff4e6", roughness: 0.2, emissive: "#ffb46b", emissiveIntensity: 2.4 }] } : {}),
     symbol: [{ kind: "rect", center: [0, 0], size: rail ? [1800, 40] : [100, 100] }],
     connectors: [{ id: "power", label: "Power", domain: "electrical", systemKind: "power", position: [0, 0, rail ? 40 : 120],
       direction: [0, 0, 1], shape: "none", voltage: 120, poles: 1, flow: rail ? 0 : 50 }],
@@ -2191,13 +2204,7 @@ function buildShowcase(modelId: string): ModelState {
     typeValues: { ...discNf30.definition.typeValues, bus_rating: 100, mains: "100A MCB" },
   };
   const rec = mustBuiltin("builtin:duplex-receptacle@1");
-  // A standalone IFC cut detail to the west of the building on E-101.
-  const studioMin = pt(-7 * FT, 17 * FT);
-  const studioMax = pt(studioMin.x + INT_T, 24 * FT);
-  const studioWalls = extractLinkedWalls([{ modelId: "showcase-architecture", label: "Studio IFC", elements: [{
-    globalId: "7YvctVUKr0kugbFTf53O9L", name: "Studio divider", ifcClass: "IFCWALL", kind: "wall",
-    box: [studioMin.x, studioMin.y, 0, studioMax.x, studioMax.y, H1],
-  }] }]);
+  const studioWalls = extractLinkedWalls([SHOWCASE_STUDIO_IFC]);
   const studioDevice = pt(studioMin.x - FT, 20.5 * FT);
   const studioSnap = snapToLinkedWallFace(studioDevice, studioWalls);
   if (!studioSnap) throw new Error("Missing studio partition face");
@@ -3824,8 +3831,8 @@ function buildShowcase(modelId: string): ModelState {
       type: "save_catalog_entry",
       entry: {
         type: "feeder_type", mark: "F125", ratingA: 125, poles: 3,
-        conductors: { sets: 1, phaseSize: "1", groundSize: "6", material: "cu" },
-        insulation: "THHN", conduit: { type: "RMC", tradeSize: "2" }, conduitBelowGrade: null, description: "Transformer primary",
+        conductors: { sets: 1, phaseSize: "1", neutralCount: 0, groundSize: "6", material: "cu" },
+        insulation: "THHN", conduit: { type: "RMC", tradeSize: "2" }, conduitBelowGrade: null, description: "Transformer primary, no neutral",
       },
     },
     { type: "create_service_link", linkId: "fdr-hp1", sourceId: "mdp", positions: [1, 3, 5], electrical: { ratingA: 225, feederType: "F225" }, description: "Feeder to Panel HP-1 (480Y/277V)", members: [{ elementId: "hp-1", connector: "feeder" }] },

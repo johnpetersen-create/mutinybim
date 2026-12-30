@@ -78,6 +78,7 @@ import {
   scriptSiteZoneCopy,
   MAX_SCRIPT_BCF_TOPICS,
   pdfExportIssue,
+  exportOptionsSchema,
   MAX_SCRIPT_RENDERS,
   MAX_SCRIPT_REPORT_BYTES,
   MAX_SCRIPT_REPORTS,
@@ -1014,6 +1015,16 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
           throw new ScriptRunError("IFC record evidence needs 1 to 32 exact record IDs, at most 200 characters each.");
         }
       }
+      let options: Readonly<Record<string, unknown>> | undefined;
+      if (request.options !== undefined) {
+        const parsedOptions = exportOptionsSchema.safeParse(request.options);
+        if (!parsedOptions.success) {
+          throw new ScriptRunError(
+            `ctx.export options: ${parsedOptions.error.issues.map((i) => `${i.path.join(".") || "options"}: ${i.message}`).join("; ")}.`,
+          );
+        }
+        options = parsedOptions.data;
+      }
       exportsList.push({
         target,
         scope: cleanScope,
@@ -1036,6 +1047,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         ...(request.questions !== undefined ? { questions: request.questions.map((q) => q.trim()) } : {}),
         ...(findings !== undefined ? { findings: structuredClone(findings) } : {}),
         ...(request.metrics !== undefined ? { metrics: structuredClone(request.metrics) } : {}),
+        ...(options !== undefined ? { options: structuredClone(options) } : {}),
         ...(render ? { render } : {}),
       });
     },

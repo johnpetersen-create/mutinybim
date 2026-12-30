@@ -318,6 +318,8 @@ export function describeCommand(view: ModelState | null, command: Command): stri
       return `system change past ${name(command.takeoffId)}`
     case 'attach_run_face':
       return 'mount on run'
+    case 'set_run_level':
+      return `level change on ${many(command.ids)}`
     case 'join_parts':
       return 'join end to end'
     case 'disconnect_run':

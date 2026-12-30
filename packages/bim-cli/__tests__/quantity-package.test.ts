@@ -13,6 +13,11 @@ import { modelFileText } from "../src/model-file";
 import { makeQuantityPackage, makeQuantityPackageSet, readQuantityPackageSelection } from "../src/quantity-package";
 import { staticWorkbook } from "../src/workbook";
 
+jest.mock("@permitzip/bim-mcp", () => ({
+  ...jest.requireActual("@permitzip/bim-mcp"),
+  solidEngineFor: jest.fn(jest.requireActual("@permitzip/bim-mcp").solidEngineFor),
+}));
+
 const repoRoot = path.resolve(__dirname, "../../..");
 const args = [
   "export", "quantities", "model.json", "--sheet", "Q-101", "--schedule", "lower-wall-quantities",
@@ -263,3 +268,21 @@ test("an empty selection cannot silently fall back to a single sheet", async () 
   expect(result.errors.join(" ")).toContain("--selection");
   expect(result.files.has("handoff.zip")).toBe(false);
 });
+
+test("quantity packages preserve simplified-geometry warnings with the exported drawing", async () => {
+  const warning = "The solid geometry engine didn't load. Check the simplified drawing.";
+  const mcp = await import("@permitzip/bim-mcp");
+  const load = jest.mocked(mcp.solidEngineFor).mockResolvedValue(warning);
+  try {
+    for (const result of [await cli(), await cli({}, setArgs, selected)]) {
+      expect(result.code).toBe(0);
+      expect(result.errors).toEqual([warning]);
+      expect(JSON.parse(result.output.join("")).receipt.warnings).toEqual([warning]);
+      const zip = result.files.get("handoff.zip");
+      if (!zip) throw new Error("Missing quantity package");
+      expect(json(unzipSync(zip), "receipt.json").warnings).toEqual([warning]);
+    }
+  } finally {
+    load.mockImplementation(jest.requireActual("@permitzip/bim-mcp").solidEngineFor);
+  }
+}, 120_000);
