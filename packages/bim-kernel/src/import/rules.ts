@@ -2339,7 +2339,7 @@ function pointFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level, sh
       if (!same && !sameSize(onItsSide(a.size), b.size)) return fail("it is written as a bend, but the runs it joins differ in size");
       // Its runs are one size by now, so a size written on either of them is written for both.
       const written = ctx.arcSizesMm ? p.ports.flatMap((port) => ctx.joinedTo(port).flatMap((join) => join.product.writtenSizesMm ?? [])) : [];
-      if (ctx.arcSizesMm?.some((mm) => !fitsRun(mm, a.size, written))) return fail("the size the file writes on it isn't the size of the runs it joins");
+      if (ctx.arcSizesMm?.some((mm) => !fitsRun(mm, a.size, written))) return fail("the size the file writes on it doesn't match the size written on the runs it joins, or their nominal size");
       if (a.run && b.run && turnedFromEachOther(a.run.segment, b.run.segment)) return fail(TURNED_APART);
       const turn = 180 - between;
       // A fitting made for set angles (a quarter or an eighth bend) keeps the angle it is made for; laid to a pitch it turns a little off that.

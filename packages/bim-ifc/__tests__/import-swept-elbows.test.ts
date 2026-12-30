@@ -246,7 +246,7 @@ describe("an elbow drawn as one round section swept along one arc", () => {
   const PVC_2 = { name: "PVC", od: 60.325 };
   const COPPER_2 = { name: "Copper", od: 53.975 };
   const COPPER_HALF = { name: "Copper", od: 15.875 };
-  const OTHER_SIZE = "the size the file writes on it isn't the size of the runs it joins";
+  const OTHER_SIZE = "the size the file writes on it doesn't match the size written on the runs it joins, or their nominal size";
 
   it.each<[string, Parameters<typeof labelled>[0]]>([
     ["2 in. PVC and its elbow both written 51 mm", { ...PVC_2, label: "51 mm\u00f8", own: twice("51 mm") }],
