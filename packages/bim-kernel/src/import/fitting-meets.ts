@@ -123,23 +123,32 @@ function sweptBend(fitting: ImportProduct, reading: Reading): boolean {
  * fitting, read or not, a cap, a piece) comes in at the end as the file draws it, so moving that end could lose it.
  * `joined`: the products joined to each connection point, whichever side the file writes the join on.
  */
-function aloneAtItsEnds(fitting: ImportProduct, reading: Reading, joined: ReadonlyMap<string, ReadonlySet<ImportProduct>>): boolean {
+function aloneAtItsEnds(fitting: ImportProduct, reading: Reading, joined: Joined): boolean {
   return reading.moves.every(({ meeting: { at, far, farPort } }) =>
-    far.ports.every((port) => (port.id !== farPort.id && !(at && port.position && meets(port.position, at)))
-      || [...(joined.get(port.id) ?? [])].every((other) => other === fitting)));
+    far.ports.every((port) => (joined.get(port.id) ?? []).every((other) => {
+      // Where the join is: a point with no place of its own is where what it joins says.
+      const where = port.position ?? other.port.position;
+      return other.product === fitting || (port.id !== farPort.id && !(at && where && meets(where, at)));
+    })));
 }
 
-/** The products joined to each connection point, by its id. */
-function joinedAt(products: readonly ImportProduct[], owners: ReadonlyMap<string, { readonly product: ImportProduct }>): ReadonlyMap<string, ReadonlySet<ImportProduct>> {
-  const out = new Map<string, Set<ImportProduct>>();
-  const note = (id: string, product: ImportProduct) => {
+interface Owner {
+  readonly product: ImportProduct;
+  readonly port: ImportPort;
+}
+type Joined = ReadonlyMap<string, readonly Owner[]>;
+
+/** What is joined to each connection point, by its id. */
+function joinedAt(products: readonly ImportProduct[], owners: ReadonlyMap<string, Owner>): Joined {
+  const out = new Map<string, Owner[]>();
+  const note = (id: string, owner: Owner) => {
     const known = out.get(id);
-    if (known) known.add(product);
-    else out.set(id, new Set([product]));
+    if (known) known.push(owner);
+    else out.set(id, [owner]);
   };
   for (const product of products) for (const port of product.ports) for (const id of port.connectedTo) {
-    note(id, product);
-    const other = owners.get(id)?.product;
+    note(id, { product, port });
+    const other = owners.get(id);
     if (other) note(port.id, other);
   }
   return out;
@@ -240,6 +249,8 @@ function faceHit(run: StraightSweep, from: ImportPoint, dir: ImportPoint): Impor
 interface Reading {
   readonly type: string;
   readonly tapDepthMm?: number;
+  /** For a bend read from its arc: the sizes the file writes on it, for the fitting rule to compare with its runs'. */
+  readonly arcSizesMm?: readonly number[];
   /** Each connection point given a place (the fitting's and the far ones), by id. */
   readonly points: ReadonlyMap<string, ImportPoint>;
   /** The run ends drawn on, each to its point. */
@@ -313,7 +324,7 @@ export function settleRank(reading: Reading | undefined): number {
 export function meetAtFittings(products: readonly ImportProduct[], isFitting: (p: ImportProduct) => boolean, isRun: (p: ImportProduct) => boolean): ReadonlyMap<string, Reading> {
   const fittings = products.filter((p) => (unsaid(p.predefinedType) || (p.predefinedType === JUNCTION && !p.fittingMake && p.ports.length === 2)) && p.ports.length > 0 && isFitting(p));
   if (fittings.length === 0) return new Map();
-  const owners = new Map<string, { readonly product: ImportProduct; readonly port: ImportPort }>();
+  const owners = new Map<string, Owner>();
   for (const product of products) for (const port of product.ports) owners.set(port.id, { product, port });
   const sweeps = new Map<string, StraightSweep | null>();
   const sweepOf = (p: ImportProduct): StraightSweep | null => {
@@ -326,7 +337,9 @@ export function meetAtFittings(products: readonly ImportProduct[], isFitting: (p
   const readings = new Map<string, Reading>();
   /** Each run end that moves, by run and end, with the fittings that move it: an end two fittings move moves for neither. */
   const movedBy = new Map<string, string[]>();
-  let joined: ReadonlyMap<string, ReadonlySet<ImportProduct>> | undefined;
+  let joined: Joined | undefined;
+  /** The fittings read from their arc. */
+  const swept = new Set<string>();
   for (const fitting of fittings) {
     const meetings: Meeting[] = [];
     for (const port of fitting.ports) {
@@ -338,7 +351,7 @@ export function meetAtFittings(products: readonly ImportProduct[], isFitting: (p
       meetings.push(meeting);
     }
     if (meetings.length !== fitting.ports.length) continue;
-    const reading = readFitting(meetings) ?? readCap(fitting, meetings);
+    let reading = readFitting(meetings) ?? readCap(fitting, meetings);
     if (!reading) continue;
     // A declared junction already has a rule. Only reseat a physical collar if its one
     // straight sweep exactly bridges the verified branch section and the trunk face.
@@ -355,6 +368,8 @@ export function meetAtFittings(products: readonly ImportProduct[], isFitting: (p
     const box = fitting.geometry.bounds;
     if (sweptBend(fitting, reading)) {
       if (!aloneAtItsEnds(fitting, reading, (joined ??= joinedAt(products, owners)))) continue;
+      swept.add(fitting.sourceId);
+      reading = { ...reading, arcSizesMm: fitting.writtenSizesMm ?? [] };
     } else if (reading.moves.some(({ meeting, to }) => !meeting.at || !inBox(box, meeting.at, MEET_MM)
       || !inBox(box, to, MEET_MM) || dot(sub(to, meeting.at), meeting.out) < -1e-6)) continue;
     readings.set(fitting.sourceId, reading);
@@ -363,7 +378,13 @@ export function meetAtFittings(products: readonly ImportProduct[], isFitting: (p
       movedBy.set(key, [...(movedBy.get(key) ?? []), fitting.sourceId]);
     }
   }
-  for (const by of movedBy.values()) if (by.length > 1) for (const id of by) readings.delete(id);
+  // An arc's reading gives way first, so that it takes nothing else with it.
+  const contested = [...movedBy.values()].filter((by) => by.length > 1);
+  for (const by of contested) for (const id of by) if (swept.has(id)) readings.delete(id);
+  for (const by of contested) {
+    const others = by.filter((id) => !swept.has(id));
+    if (others.length > 1) for (const id of others) readings.delete(id);
+  }
   return readings;
 }
 
@@ -388,6 +409,7 @@ export function stageFitting(product: ImportProduct, reading: Reading, ctx: Impo
   const staged: ImportRuleContext = {
     ...ctx,
     ...(reading.tapDepthMm !== undefined && { tapDepthMm: reading.tapDepthMm }),
+    ...(reading.arcSizesMm && { arcSizesMm: reading.arcSizesMm }),
     converted: (id) => runs.get(id) ?? ctx.converted(id),
     joinedTo: (port) => ctx.joinedTo(port).map((join) => ({ ...join, port: position(join.port) })),
   };

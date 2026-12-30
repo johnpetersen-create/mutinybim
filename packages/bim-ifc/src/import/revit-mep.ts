@@ -160,10 +160,10 @@ export function revitNominalMm(values: readonly Property[]): number | null | und
 const DIAMETER_MARKS = new RegExp(DIAMETER_SUFFIX.source.slice(0, -1), "gi");
 
 /**
- * The sizes a fitting states, mm as written: its `Size` label, which has a part for each opening (`15 mmø-15 mmø`), and
+ * The sizes written on a run or a fitting, mm as written: its `Size` label, which on a fitting has a part for each opening (`15 mmø-15 mmø`), and
  * a nominal diameter written as a length (`metres` reads one). What can't be read as a size is left out.
  */
-export function fittingSizesMm<T extends Property>(values: readonly T[], metres: (value: T) => number | undefined): number[] {
+export function writtenSizesMm<T extends Property>(values: readonly T[], metres: (value: T) => number | undefined): number[] {
   const out: number[] = [];
   for (const v of values) {
     if (!SIZE_SET.test(v.set)) continue;

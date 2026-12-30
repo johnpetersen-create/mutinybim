@@ -7,7 +7,7 @@
  *
  * Fails before the change: every such elbow stayed linked.
  */
-import { keptSetsCurrent, keptSetsOf, landImport, validateModel, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { keptSetsCurrent, keptSetsOf, landImport, pipeSpec, validateModel, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { exportIfc, exportIfcOntoBase, importIfc } from "../src";
 import { bytesOfText, textOfBytes } from "../src/step-patch";
 import { hostModel, type IfcText } from "./i9-fixtures";
@@ -223,6 +223,77 @@ describe("an elbow drawn as one round section swept along one arc", () => {
     expect(pipes(60.325, '2"', "Pipe", own)).toHaveLength(count);
   });
 
+  /** Two pipes of a material, `label` written on them, and an elbow as wide as they are, or `wide`, with `own` written on it. `corner`: the pipes drawn to the corner. */
+  function labelled(o: { name: string; od: number; label?: string; own?: string; wide?: number; kind?: string; toCorner?: boolean; labels?: readonly [string, string] }) {
+    const t = start();
+    const bend = Math.max(90, o.od * 1.5);
+    const short = o.toCorner ? 0 : bend;
+    const upper = segment(t, "IFCPIPESEGMENT", "Pipe", [0, 0, 3000], [1000 - short, 0, 3000], { r: o.od / 2 });
+    const lower = segment(t, "IFCPIPESEGMENT", "Pipe", [1000, short, 3000], [1000, 1000, 3000], { r: o.od / 2 });
+    const id = t.product("Level 1", "IFCPIPEFITTING", "Bend", [1000, 0, 3000], t.body([arc(t, { r: (o.wide ?? o.od) / 2, bend })], "Body", "AdvancedSweptSolid"), o.kind ?? "$");
+    join(t, upper.ports[1]!, port(t, id, "Port 1", [1000 - short, 0, 3000], [-1, 0, 0]));
+    join(t, port(t, id, "Port 2", [1000, short, 3000], [0, 1, 0]), lower.ports[0]!);
+    t.pset("Mechanical", [upper.id, lower.id, id], { "System Classification": "Domestic Cold Water", "System Name": "Cold 1" });
+    material(t, o.name, [upper.id, lower.id, id]);
+    const [one, two] = o.labels ?? [o.label, o.label];
+    if (one) t.pset("Dimensions", [upper.id], { Size: one });
+    if (two) t.pset("Dimensions", [lower.id], { Size: two });
+    if (o.own) t.pset("Dimensions", [id], { Size: o.own });
+    const p = plan(t);
+    return { runs: segments(p).length, bends: fittings(p).length, why: linkedReasons(p) };
+  }
+  const twice = (label: string) => `${label}\u00f8-${label}\u00f8`;
+  const PVC_2 = { name: "PVC", od: 60.325 };
+  const COPPER_2 = { name: "Copper", od: 53.975 };
+  const COPPER_HALF = { name: "Copper", od: 15.875 };
+  const OTHER_SIZE = "the size the file writes on it isn't the size of the runs it joins";
+
+  it.each<[string, Parameters<typeof labelled>[0]]>([
+    ["2 in. PVC and its elbow both written 51 mm", { ...PVC_2, label: "51 mm\u00f8", own: twice("51 mm") }],
+    ["2 in. copper and its elbow both written by their outside diameter", { ...COPPER_2, label: "54 mm\u00f8", own: twice("54 mm") }],
+    ["2 in. copper with its outside diameter written on one pipe only", { ...COPPER_2, labels: ["54 mm\u00f8", '2"\u00f8'], own: twice("54 mm") }],
+    ["2 in. written 51 mm on the elbow alone", { ...PVC_2, label: '2"\u00f8', own: twice("51 mm") }],
+    ["4 in. written 102 mm on the elbow alone", { name: "PVC", od: 114.3, label: '4"\u00f8', own: twice("102 mm") }],
+    ["1/2 in. written 13 mm on the elbow alone", { ...COPPER_HALF, label: '1/2"\u00f8', own: twice("13 mm") }],
+    ["an elbow written once for both openings", { ...PVC_2, label: '2"\u00f8', own: "50 mm\u00f8" }],
+  ])("comes in: %s", (_, o) => {
+    expect(labelled(o)).toEqual({ runs: 2, bends: 1, why: [] });
+  });
+
+  it.each<[string, Parameters<typeof labelled>[0]]>([
+    ["a 3/8 in. elbow, as wide as 1/2 in. is nominally, between 1/2 in. pipes", { ...COPPER_HALF, label: '1/2"\u00f8', wide: 12.7, own: twice('3/8"') }],
+    ["the same by its metric name", { ...COPPER_HALF, label: '1/2"\u00f8', wide: 12.7, own: twice("10 mm") }],
+    ["one opening of another size", { ...PVC_2, label: "51 mm\u00f8", own: "51 mm\u00f8-38 mm\u00f8" }],
+  ])("stays linked: %s", (_, o) => {
+    expect(labelled(o)).toEqual({ runs: 2, bends: 0, why: [OTHER_SIZE] });
+  });
+
+  it("can't tell a 3/8 in. elbow from a 1/2 in. one by its width when the file writes no size on it", () => {
+    expect(labelled({ ...COPPER_HALF, label: '1/2"\u00f8', wide: 12.7 }).bends).toBe(1);
+  });
+
+  it.each([undefined, "51 mm", "40 mm", '3"'])("leaves an elbow the file calls a bend as it was, whatever size is written on it (%s)", (own) => {
+    // Its pipes are drawn to the corner, so it never needed its arc.
+    expect(labelled({ ...PVC_2, kind: ".BEND.", toCorner: true, ...(own ? { own: twice(own) } : {}) })).toEqual({ runs: 2, bends: 1, why: [] });
+  });
+
+  it.each(["pvc", "copper"])("brings in every %s elbow it brings in with no size on it, when the size is the one on its pipes", (id) => {
+    const product = pipeSpec(id)!;
+    const name = id === "pvc" ? "PVC" : "Copper";
+    let came = 0;
+    for (const row of product.sizes) {
+      const nominal = row.nominalIn * 25.4;
+      const labels = [`${row.nominalIn}"`, `${nominal.toFixed(1)} mm`, `${Math.round(nominal)} mm`, `${Math.round(row.odMm)} mm`, `${row.odMm.toFixed(1)} mm`];
+      for (const label of labels) {
+        const pipe = { name, od: row.odMm, label: `${label}\u00f8` };
+        const without = labelled(pipe);
+        expect([label, labelled({ ...pipe, own: twice(label) })]).toEqual([label, without]);
+        came += without.bends;
+      }
+    }
+    expect(came).toBeGreaterThan(product.sizes.length);
+  });
+
   it("stays linked between ducts of two sizes, even when it is near both", () => {
     const t = start();
     const a = duct(t, "A", [0, 0, 3000], [850, 0, 3000], 100);
@@ -436,6 +507,18 @@ describe("a duct's end something else is joined to", () => {
     };
     expect(chain(false).kinds).toHaveLength(2);
     expect(chain(true)).toEqual(chain(false));
+  });
+
+  it("leaves a box elbow there that is joined to a second point of the duct, one with no place of its own", () => {
+    const shared = (withSwept: boolean) => {
+      const { t, a, b } = between(withSwept ? [{}] : []);
+      const f = elbow(t, [1000, 0, 3000], boxed);
+      join(t, port(t, a.id, "Second", null), f.ports[0]!);
+      join(t, f.ports[1]!, port(t, b.id, "Second", null));
+      return met(plan(t));
+    };
+    expect(shared(false).kinds).toHaveLength(1);
+    expect(shared(true)).toEqual(shared(false));
   });
 
   it("leaves a cap on that end where it comes in without the elbow", () => {
