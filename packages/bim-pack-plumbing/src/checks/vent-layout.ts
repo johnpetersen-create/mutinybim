@@ -2,6 +2,7 @@ import { ipcTables, nominalLabel } from "@permitzip/bim-calc";
 import {
   elementsOfKind,
   fittingFamily,
+  fittingBody,
   highestRoofAt,
   lengthText,
   levelsNameUnreadLink,
@@ -272,7 +273,8 @@ interface Fixture {
   readonly island: boolean;
   readonly drainNode: string;
   readonly drainAt: P3;
-  readonly trapIn: number;
+  trapIn: number;
+  outletToWeirMm?: number;
   readonly rimZ: number;
   /** Whether the fixture gives a rim or a height. Without either, `rimZ` is only its base. */
   readonly rimKnown: boolean;
@@ -839,14 +841,17 @@ function walkFixture(net: Dwv, f: Fixture): void {
   const tailMax = net.rules.venting.fixtureOutletToTrapMaxIn * MM_PER_IN;
   let pos = f.drainAt;
   let trapZ = f.drainAt.z;
+  let beforeWeir = 0;
   let arm = 0;
   let vertical = 0;
   let inTail = true;
+  let straightDrop = true;
   let tail = 0;
   const move = (to: P3, isVerticalPipe: boolean) => {
     const d = dist(pos, to);
     if (d < 1e-6) return;
     const drop = pos.z - to.z;
+    if (!isVerticalPipe || drop <= 0) straightDrop = false;
     if (inTail && isVerticalPipe && drop > 0 && tail + drop <= tailMax + 1e-6) {
       // The tailpiece: from the fixture outlet straight down to the trap.
       tail += drop;
@@ -861,7 +866,7 @@ function walkFixture(net: Dwv, f: Fixture): void {
   };
   const done = (vent: VentPoint | null) => {
     f.vent = vent;
-    f.armMm = arm;
+    f.armMm = Math.max(0, arm - beforeWeir);
     f.fallMm = Math.max(0, trapZ - pos.z);
     f.verticalDropMm = vertical;
   };
@@ -934,6 +939,22 @@ function walkFixture(net: Dwv, f: Fixture): void {
         const start = net.ventTakeoffAt(node, new Set([prev]));
         if (!fit.host) {
           move(at, false);
+          // Only replace the inferred datum at the first turn below the outlet.
+          // Even an overlong tailpiece is upstream of this measured arm.
+          if (straightDrop && fit.fittingType === "elbow" && fit.family && fittingFamily(fit.family)?.pipe?.form === "trap") {
+            const inlet = fit.ports.find(p => p.direction.z > 0.999999 && p.link?.elementId === prev);
+            const crest = fittingBody(els, fit).outletCrest;
+            if (inlet && crest) {
+              f.trapIn = nominalInOf(inlet.size);
+              f.outletToWeirMm = f.drainAt.z - (at.z + crest.invertRiseMm);
+              trapZ = at.z + crest.riseMm;
+              arm = 0;
+              vertical = 0;
+              beforeWeir = crest.alongMm;
+              inTail = false;
+              straightDrop = false;
+            }
+          }
           if (start !== null) return done({ kind: "dry", at, elementId: node, ventStart: start, downstream: false, hostSegId: null, hostS: 0, entryId });
           // Another drain meeting this one at the same fitting.
           const others = (net.children.get(node) ?? []).filter((k) => k !== prev);
@@ -1806,6 +1827,20 @@ function checkTrapArms(net: Dwv, limits: ReadonlyMap<number, number>, out: VentL
     const at = f.vent.at;
     const base = { anchorId: f.part.id, systemId: f.systemId, at };
     const what = `${f.name} (${CLASS_LABEL[f.cls]}, ${inchText(f.trapIn)} trap)`;
+    const maxDrop = vr.fixtureOutletToTrapMaxIn * MM_PER_IN;
+    if (!own && f.outletToWeirMm !== undefined && f.outletToWeirMm > maxDrop + 1e-6) {
+      const source = net.rules.codeBasis === "IPC 2021" && vr.fixtureOutletToTrapMaxIn === 24 ? "IPC 1002.1" : "project outlet-to-trap limit";
+      out.push({
+        ...base,
+        rule: "fixture-drain-vertical-before-vent",
+        code: "drain_vertical_before_vent",
+        severity: "error",
+        ...firstOf(f.armIds, LIST_CAP, [f.part.id]),
+        message: `${what} outlet to trap weir exceeds ${net.len(maxDrop)} by ${f.outletToWeirMm - maxDrop < 1 ? "<1 mm" : net.len(f.outletToWeirMm - maxDrop)} (${source})`,
+        cite: `${net.rules.codeBasis} / ${source}`,
+        fixHint: "raise the trap and its arm, then check the weir height and vent connection",
+      });
+    }
     if (!own && f.verticalDropMm > TOL_MM) {
       out.push({
         ...base,

@@ -24,6 +24,12 @@ function apply(model: ModelState, cmd: Parameters<typeof executeCommand>[1]): Mo
   return { ...res.model, revision: (model.revision + 1) as ModelState["revision"] };
 }
 
+it("refuses a PDF when a plan part needed the missing geometry engine", async () => {
+  const scene = buildSheetScene(createDemoModel(), demoSheetDefinition());
+  const incomplete = { ...scene, missingPlanParts: ["part"] };
+  await expect(renderSheetPdf(incomplete, { title: "t", modelRevision: 0, snapshotSha256: "x", renderer: "t" })).rejects.toThrow(/geometry engine/);
+});
+
 describe("live documents follow the model", () => {
   it("a branch slide updates its tag position and both affected dimensions", () => {
     const sheet = demoSheetDefinition();
@@ -92,6 +98,16 @@ describe("issued drawings are pinned and immutable", () => {
     await expect(renderSheetPdf(tampered, { title: "t", modelRevision: 0, snapshotSha256: "x", renderer: "t" })).rejects.toBeInstanceOf(DetailHashMismatchError);
     await copyFile(path.join(DETAILS_DIR, "typ-branch-takeoff.pdf"), path.join(os.tmpdir(), "detail-copy.pdf"));
   });
+});
+
+it("selects the entire set only when the sheet list is omitted", () => {
+  let model: ModelState = { modelId: "sets", revision: 0 as ModelState["revision"], settings: DEFAULT_SETTINGS, elements: {}, connections: [] };
+  for (const number of ["P-101", "M-101"]) {
+    model = apply(model, { type: "create_sheet", sheetId: number, number, name: "Plan" });
+  }
+  expect(resolveSetSheets(model, undefined).sheets.map(s => s.number)).toEqual(["P-101", "M-101"]);
+  expect(resolveSetSheets(model, ["P-101"]).sheets.map(s => s.number)).toEqual(["P-101"]);
+  expect(resolveSetSheets(model, [])).toEqual({ sheets: [], missing: [] });
 });
 
 it("resolves exact and pasted sheet IDs before numbers and withholds ambiguous legacy numbers", () => {

@@ -286,13 +286,14 @@ function feederFromReport(model: ModelState, nec: NecEdition, panelId: string, r
   const per = vaPerAmp(info.supply);
   const continuousA = report.demand.continuousVa / per;
   const noncontinuousA = Math.max(0, report.demand.demandVa - report.demand.continuousVa) / per;
-  const sized = proposeFeederType(nec, PERMITZIP_DESIGN_CRITERIA, { system: info.supply, continuousA, noncontinuousA, ...(options.lengthFt ? { lengthFt: options.lengthFt } : {}), ...(options.material ? { material: options.material } : {}), ...(options.conduit ? { conduit: options.conduit } : {}) });
+  const sized = proposeFeederType(nec, PERMITZIP_DESIGN_CRITERIA, { system: info.supply, report, continuousA, noncontinuousA, ...(options.lengthFt ? { lengthFt: options.lengthFt } : {}), ...(options.material ? { material: options.material } : {}), ...(options.conduit ? { conduit: options.conduit } : {}) });
   if (!sized.entry) return { for: info.name, refused: sized.refusal };
   // Report the actual circuit result, without repeating its continuous
   // factor here or treating a rounded device rating as the load.
   const { demandVa, continuousVa, sizingVa, notes } = report.demand;
   const loadBasis = { demandVa, continuousVa, sizingVa, feederSizingVa: sized.run.detail.requiredA * per, notes, ...(report.demand.areaBasis ? { areaBasis: report.demand.areaBasis } : {}) };
   const issues = sized.run.issues.map((i) => i.message);
+  if (sized.phaseNote) issues.push(sized.phaseNote);
   const smaller = installed?.breakerA != null && sized.entry.ratingA < installed.breakerA;
   if (smaller) issues.unshift(`The proposed ${sized.entry.ratingA} A feeder is smaller than the ${installed.breakerA} A breaker installed on ${installed.link}${installed.conductors ? ` (${installed.conductors})` : ""}. Keep the installed feeder unless the load is verified complete and the smaller size is intended.`);
   return {
@@ -636,13 +637,13 @@ function outageRead(model: ModelState, input: unknown, scope?: PackReadScope) {
     const target = traceTarget(distributionEquipment(els), panel, (item) => item.name);
     if (!target) return noPanel(els, panel);
     if ("refused" in target) return target;
-    return outageFrom(els, { partId: target.id as ElementId }) ?? noPanel(els, panel);
+    return outageFrom(els, { partId: target.id as ElementId }) ?? { refused: `Panel "${panel}" is demolished. Choose a panel that remains in the model.` };
   }
   const links = elementsOfKind(els, "service_link").filter((link) => linkAdapterId(link) === "electrical");
   const link = traceTarget(links, selector, (item) => serviceLinkName(els, item));
   if (link && "refused" in link) return link;
-  const report = link ? outageFrom(els, { linkId: link.id }) : null;
-  return report ?? { refused: `No electrical circuit or feeder "${selector}". Give a link id, or its drawn name as the panel schedule prints it ("HP-1-1,3,5").` };
+  if (link) return outageFrom(els, { linkId: link.id }) ?? { refused: `Cannot trace "${selector}". Check for a demolished circuit or a missing or demolished source.` };
+  return { refused: `No electrical circuit or feeder "${selector}". Give a link id, or its drawn name as the panel schedule prints it ("HP-1-1,3,5").` };
 }
 
 const STANDBY_INPUT = z

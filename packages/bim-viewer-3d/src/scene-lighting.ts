@@ -1534,7 +1534,7 @@ export class SceneLightingController {
     this.lastCamDir.copy(this.scratchDir);
 
     this.projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    this.frustum.setFromProjectionMatrix(this.projScreenMatrix);
+    this.frustum.setFromProjectionMatrix(this.projScreenMatrix, camera.coordinateSystem, camera.reversedDepth);
 
     // Focus point blends orbit target & camera position so zooming close to a wall prioritizes fixtures right in front of you
     const camToTargetDist = camera.position.distanceTo(orbitTarget);

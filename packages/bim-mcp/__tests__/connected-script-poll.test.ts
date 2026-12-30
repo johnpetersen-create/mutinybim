@@ -152,6 +152,8 @@ describe("pending read-only renders", () => {
   });
 
   it.each([
+    { ...printing, resume_render: { run_id: "run_123456781234567812345678", revision: 2 } },
+    { ...printing, resume_render: { run_id: printing.run_id, revision: -1 } },
     { ...printing, run_id: "" },
     { ...printing, model_id: "another-model" },
     { ...printing, waiting_for: "approval" },
@@ -160,6 +162,19 @@ describe("pending read-only renders", () => {
     call.mockResolvedValueOnce(reply(receipt));
     expect(await run()).toMatchObject({ ok: false, preview: receipt, applied: null });
     expect(call).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses the named render receipt when offered", async () => {
+    const { call, run } = print();
+    const run_id = "run_123456781234567812345678";
+    const resume_render = { run_id, revision: 2 };
+    call.mockResolvedValueOnce(reply({ ...printing, run_id, resume_render })).mockResolvedValueOnce(reply({ ...printed, run_id }));
+    const result = run();
+    await jest.advanceTimersByTimeAsync(250);
+    expect(await result).toMatchObject({ ok: true, preview: { run_id }, applied: null });
+    expect(call.mock.calls[2]?.[0]).toEqual({
+      name: "bim_run_script", arguments: { ...target, script: { source: "print" }, values: { sheets: 2 }, resume_render },
+    });
   });
 
   it.each([

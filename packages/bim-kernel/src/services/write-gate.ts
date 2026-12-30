@@ -1,6 +1,7 @@
 import { isReadonlyArray } from "../is-readonly-array";
 import { sameCanonicalJson } from "../canonical";
 import { PARTS_SAVED_SLIDER_FEATURE, savedSliderProblem, sliderOwners, storedSliderParentRef } from "../straight-slider";
+import { PARTS_SAVED_OPERATIONS_FEATURE } from "../saved-operations";
 import { refuse, registerEditHook } from "../command-core";
 import { stepAllowed, writerReads, type SchemaStep } from "../schema-version/registry";
 import { legacyLinkShape, type ServiceLink } from "../connections/types";
@@ -15,6 +16,7 @@ import { BUILTIN_LIBRARY_VERSION } from "../library/builtin";
 import { GEOMETRY_PART_SKIN_1_FEATURE, GEOMETRY_PART_SKIN_2_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE } from "../part-model/schema-2";
 import { GEOMETRY_PART_MECHANISM_1_FEATURE, isPartModel3, isSolidProgramModel, partModelHasFileSkins, partModelHasSkins } from "../part-model/schema-3";
 import { PARTS_POSITION_VALUES_FEATURE } from "../part-model/clearance";
+import { hasEmissionFields, MATERIALS_EMISSION_FEATURE } from "../materials/material-fields";
 import { MATERIALS_PAINT_2_FEATURE } from "../materials/painting";
 import { materialsNeedPaint2, PARTS_MATERIALS_FEATURE } from "../materials/part-materials";
 import { PARTS_INTERACTION_GRIPS_FEATURE } from "../part-model/grips";
@@ -445,6 +447,12 @@ const PART_FEATURE_GATES: readonly PartFeatureGate[] = [
     cant: "doesn't store parts with materials of their own",
   },
   {
+    feature: MATERIALS_EMISSION_FEATURE,
+    needed: (d) => d.materials?.some(hasEmissionFields) ?? false,
+    unchanged: (n, p) => sameCanonicalJson(p.materials, n.materials),
+    cant: "doesn't store light emitted by materials",
+  },
+  {
     feature: MATERIALS_PAINT_2_FEATURE,
     needed: (d) => materialsNeedPaint2(d.materials),
     unchanged: (n, p) => sameCanonicalJson(p.materials, n.materials),
@@ -538,6 +546,9 @@ function checkTouched(base: Readonly<Record<string, BimElement>>, working: Recor
       const prior = base[id];
       if (!sameCanonicalJson(next.straightSlider,prior?.kind === "part" ? prior.straightSlider : undefined) && !peerReads(PARTS_SAVED_SLIDER_FEATURE)) {
         refuse("invalid_value",`${recordName(next)}'s named slider can't be changed by this older model version.`,[next.id]);
+      }
+      if (!sameCanonicalJson(next.savedOperations, prior?.kind === "part" ? prior.savedOperations : undefined) && !peerReads(PARTS_SAVED_OPERATIONS_FEATURE)) {
+        refuse("invalid_value", `${recordName(next)}'s saved operations can't be changed by this older model version.`, [next.id]);
       }
     }
     if (next.kind === "part" && next.connectorDispositions !== undefined) {

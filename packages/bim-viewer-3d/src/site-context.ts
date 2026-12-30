@@ -4,7 +4,10 @@ import { isInstancedMesh, isLine, isMaterial, isMesh, isPoints } from "./scene-o
 import {
   elementKindTable,
   kindsWrittenSince,
+  LEGACY_MAX_SITE_MASSING,
+  MASSING_LOD_NEAR_MM,
   materialOf,
+  orientedMassingBox,
   parseHexColor,
   querySurfaceElevation,
   querySurfaceElevations,
@@ -413,6 +416,8 @@ export class SiteContextRenderer {
   private visibility: SiteContextVisibility = { ...DEFAULT_SITE_CONTEXT_VISIBILITY };
   private lastModel: ModelState | null = null;
   private lastVisualContextRef: SiteVisualContext | undefined = undefined;
+  private lastBasePointX = Number.NaN;
+  private lastBasePointY = Number.NaN;
   private lastFingerprint: string | null = null;
   private lastReads: ElementReads | null = null;
   private lastTable: ReturnType<typeof elementKindTable> | null = null;
@@ -503,10 +508,13 @@ export class SiteContextRenderer {
   private syncInScope(model: ModelState, force: boolean): boolean {
     const previous = this.lastModel;
     this.lastModel = model;
-    const vc = siteOf(model).visualContext;
+    const site = siteOf(model);
+    const vc = site.visualContext;
+    const basePoint = site.basePoint;
     const table = elementKindTable();
     const finishes = this.finishes?.() !== undefined && Boolean(vc?.scatterGroups?.length);
-    const reusable = !force && finishes === this.lastFinishes && table === this.lastTable && previous && this.lastReads &&
+    const sameBasePoint = basePoint.x === this.lastBasePointX && basePoint.y === this.lastBasePointY;
+    const reusable = !force && sameBasePoint && finishes === this.lastFinishes && table === this.lastTable && previous && this.lastReads &&
       sameSiteInputs(previous.elements, model.elements, this.lastReads);
     if (reusable && vc === this.lastVisualContextRef) return false;
 
@@ -520,6 +528,8 @@ export class SiteContextRenderer {
     this.clearBuiltContent();
     const generation = ++this.buildGeneration;
     this.lastVisualContextRef = vc;
+    this.lastBasePointX = basePoint.x;
+    this.lastBasePointY = basePoint.y;
     this.lastFingerprint = fingerprint;
     this.lastTable = table;
     this.lastFinishes = finishes;
@@ -529,7 +539,7 @@ export class SiteContextRenderer {
       if (!vc) return;
       const tracked = { ...model, elements };
       if (vc.imageryDrape) this.buildImageryDrape(tracked, vc.imageryDrape, generation);
-      if (vc.surroundingMassing?.length) this.buildSurroundingMassing(tracked, vc.surroundingMassing);
+      if (vc.surroundingMassing?.length) this.buildSurroundingMassing(tracked, vc.surroundingMassing, basePoint);
       if (vc.scatterGroups?.length) this.buildScatterGroups(tracked, vc.scatterGroups, generation);
     }).reads;
     return true;
@@ -543,6 +553,8 @@ export class SiteContextRenderer {
     this.clearBuiltContent();
     this.group.parent?.remove(this.group);
     this.lastVisualContextRef = undefined;
+    this.lastBasePointX = Number.NaN;
+    this.lastBasePointY = Number.NaN;
     this.lastFingerprint = null;
     this.lastModel = null;
     this.lastTable = null;
@@ -706,79 +718,186 @@ export class SiteContextRenderer {
   private buildSurroundingMassing(
     model: ModelState,
     massingList: readonly SiteContextMassing[],
+    basePoint: Vec2,
   ): void {
+    interface PreparedMassing {
+      readonly block: SiteContextMassing;
+      readonly outline: readonly Vec2[];
+      readonly center: Vec2;
+      readonly distMm: number;
+      readonly baseElevMm: number;
+      readonly matKey: string;
+      readonly colorHex: number;
+      readonly roughness: number;
+      readonly metalness: number;
+      readonly opacity: number;
+    }
+
+    const sanitized: { block: SiteContextMassing; outline: readonly Vec2[]; center: Vec2; needsTerrain: boolean }[] = [];
+    const terrainPoints: Vec2[] = [];
     for (const block of massingList) {
       if (!Number.isFinite(block.heightMm) || block.heightMm <= 0) continue;
       const outline = sanitizeOutline(block.outline);
-      const [first, ...rest] = outline;
-      if (!first || outline.length < 3) continue;
+      if (outline.length < 3) continue;
+      const center = outlineCentroid(outline);
+      const needsTerrain = block.baseElevationMm === undefined || !Number.isFinite(block.baseElevationMm);
+      if (needsTerrain) terrainPoints.push(center);
+      sanitized.push({ block, outline, center, needsTerrain });
+    }
+    if (sanitized.length === 0) return;
 
+    const terrainSamples = terrainPoints.length > 0
+      ? querySurfaceElevations(model.elements, terrainPoints, { includeSlope: false })
+      : [];
+    let terrainIdx = 0;
+
+    const prepared: PreparedMassing[] = [];
+    for (const item of sanitized) {
+      const { block, outline, center, needsTerrain } = item;
       let baseElevMm: number;
-      if (block.baseElevationMm !== undefined && Number.isFinite(block.baseElevationMm)) {
+      if (!needsTerrain && block.baseElevationMm !== undefined) {
         baseElevMm = block.baseElevationMm;
       } else {
-        const center = outlineCentroid(outline);
-        const sample = querySurfaceElevation(model.elements, center.x, center.y, { includeSlope: false });
+        const sample = terrainSamples[terrainIdx++];
         baseElevMm = sample ? sample.elevationMm : 0;
       }
-
-      const shape = new THREE.Shape();
-      shape.moveTo(first.x * MM, first.y * MM);
-      for (const p of rest) shape.lineTo(p.x * MM, p.y * MM);
-      shape.closePath();
-
-      const extrudeGeo = new THREE.ExtrudeGeometry(shape, {
-        depth: block.heightMm * MM,
-        bevelEnabled: false,
-      });
-      // Rotate (+X, +Y, +Z_depth) -> (+X, +Z_depth up, -Y north) matching kernelToScene.
-      extrudeGeo.rotateX(-Math.PI / 2);
-      extrudeGeo.translate(0, baseElevMm * MM, 0);
-      extrudeGeo.computeVertexNormals();
-
       const matDef = block.materialId ? materialOf(block.materialId) : null;
-      const colorHex =
-        (matDef ? parseHexColor(matDef.color) : null) ?? DEFAULT_MASSING_COLOR_HEX;
-      const opacity =
-        matDef?.opacity !== undefined && Number.isFinite(matDef.opacity)
-          ? clamp(matDef.opacity, 0.05, 1)
-          : 1;
+      const colorHex = (matDef ? parseHexColor(matDef.color) : null) ?? DEFAULT_MASSING_COLOR_HEX;
+      const opacity = matDef?.opacity !== undefined && Number.isFinite(matDef.opacity) ? clamp(matDef.opacity, 0.05, 1) : 1;
+      const roughness = matDef?.roughness !== undefined ? clamp(matDef.roughness, 0.2, 1) : 0.9;
+      const metalness = matDef?.metalness !== undefined ? clamp(matDef.metalness, 0, 1) : 0;
+      const matKey = `${colorHex}:${roughness.toFixed(2)}:${metalness.toFixed(2)}:${opacity.toFixed(2)}`;
+      const distMm = Math.hypot(center.x - basePoint.x, center.y - basePoint.y);
+      prepared.push({ block, outline, center, distMm, baseElevMm, matKey, colorHex, roughness, metalness, opacity });
+    }
 
-      const meshMat = new THREE.MeshStandardMaterial({
-        color: colorHex,
-        roughness: matDef?.roughness !== undefined ? clamp(matDef.roughness, 0.2, 1) : 0.9,
-        metalness: matDef?.metalness !== undefined ? clamp(matDef.metalness, 0, 1) : 0,
-        transparent: opacity < 0.999,
-        opacity,
-        polygonOffset: true,
-        polygonOffsetFactor: 1,
-        polygonOffsetUnits: 1,
-      });
+    // Shared materials across all massing blocks to avoid O(N) shader/material allocation.
+    const materials = new Map<string, THREE.MeshStandardMaterial>();
+    const materialFor = (p: PreparedMassing): THREE.MeshStandardMaterial => {
+      let mat = materials.get(p.matKey);
+      if (!mat) {
+        mat = new THREE.MeshStandardMaterial({
+          color: p.colorHex,
+          roughness: p.roughness,
+          metalness: p.metalness,
+          transparent: p.opacity < 0.999,
+          opacity: p.opacity,
+          polygonOffset: true,
+          polygonOffsetFactor: 1,
+          polygonOffsetUnits: 1,
+        });
+        materials.set(p.matKey, mat);
+      }
+      return mat;
+    };
 
-      const mesh = new THREE.Mesh(extrudeGeo, meshMat);
-      mesh.name = `site-massing:${block.id}`;
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      mesh.userData = {
-        isSiteContext: true,
-        siteMassingId: block.id,
-        ...(block.label ? { label: block.label } : {}),
-      };
+    // Keep full extruded meshes with edges for up to 256 near-site buildings (<= 150 m);
+    // distant or overflow campus/downtown buildings batch into GPU InstancedMesh oriented boxes.
+    const sorted = [...prepared].sort((a, b) => a.distMm - b.distMm || a.block.id.localeCompare(b.block.id));
+    const detailed: PreparedMassing[] = [];
+    const instancedByMat = new Map<string, { mat: THREE.MeshStandardMaterial; items: PreparedMassing[] }>();
+    for (const item of sorted) {
+      if (item.distMm <= MASSING_LOD_NEAR_MM && detailed.length < LEGACY_MAX_SITE_MASSING) {
+        detailed.push(item);
+      } else {
+        const mat = materialFor(item);
+        let bucket = instancedByMat.get(item.matKey);
+        if (!bucket) {
+          bucket = { mat, items: [] };
+          instancedByMat.set(item.matKey, bucket);
+        }
+        bucket.items.push(item);
+      }
+    }
 
-      const edgesGeo = new THREE.EdgesGeometry(extrudeGeo, MASSING_EDGE_THRESHOLD_DEG);
+    if (detailed.length > 0) {
       const edgesMat = new THREE.LineBasicMaterial({
         color: MASSING_EDGE_COLOR_HEX,
         transparent: true,
         opacity: 0.38,
       });
-      const edges = new THREE.LineSegments(edgesGeo, edgesMat);
-      edges.name = `site-massing-edges:${block.id}`;
-      edges.userData = {
-        isSiteContext: true,
-        siteMassingId: block.id,
-      };
+      for (const item of detailed) {
+        const { block, outline, baseElevMm } = item;
+        const [first, ...rest] = outline;
+        if (!first) continue;
+        const shape = new THREE.Shape();
+        shape.moveTo(first.x * MM, first.y * MM);
+        for (const p of rest) shape.lineTo(p.x * MM, p.y * MM);
+        shape.closePath();
 
-      this.massingGroup.add(mesh, edges);
+        const extrudeGeo = new THREE.ExtrudeGeometry(shape, {
+          depth: block.heightMm * MM,
+          bevelEnabled: false,
+        });
+        // Rotate (+X, +Y, +Z_depth) -> (+X, +Z_depth up, -Y north) matching kernelToScene.
+        extrudeGeo.rotateX(-Math.PI / 2);
+        extrudeGeo.translate(0, baseElevMm * MM, 0);
+        extrudeGeo.computeVertexNormals();
+
+        const mesh = new THREE.Mesh(extrudeGeo, materialFor(item));
+        mesh.name = `site-massing:${block.id}`;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.userData = {
+          isSiteContext: true,
+          siteMassingId: block.id,
+          ...(block.label ? { label: block.label } : {}),
+        };
+
+        const edgesGeo = new THREE.EdgesGeometry(extrudeGeo, MASSING_EDGE_THRESHOLD_DEG);
+        const edges = new THREE.LineSegments(edgesGeo, edgesMat);
+        edges.name = `site-massing-edges:${block.id}`;
+        edges.userData = {
+          isSiteContext: true,
+          siteMassingId: block.id,
+        };
+
+        this.massingGroup.add(mesh, edges);
+      }
+    }
+
+    if (instancedByMat.size > 0) {
+      const unitBox = new THREE.BoxGeometry(1, 1, 1);
+      const pos = new THREE.Vector3();
+      const quat = new THREE.Quaternion();
+      const euler = new THREE.Euler(0, 0, 0, "YXZ");
+      const scale = new THREE.Vector3();
+      const mat4 = new THREE.Matrix4();
+
+      for (const [matKey, bucket] of instancedByMat) {
+        const matrices: THREE.Matrix4[] = [];
+        const ids: string[] = [];
+        for (const item of bucket.items) {
+          const obb = orientedMassingBox(item.outline);
+          if (!obb) continue;
+          const heightM = item.block.heightMm * MM;
+          const [sx, sy, sz] = kernelToScene(obb.centerX, obb.centerY, item.baseElevMm);
+          pos.set(sx, sy + heightM / 2, sz);
+          // Model +Y maps to scene -Z, so CCW rotation in model XY is +angleRad around scene +Y.
+          euler.set(0, obb.angleRad, 0);
+          quat.setFromEuler(euler);
+          scale.set(obb.widthMm * MM, heightM, obb.depthMm * MM);
+          mat4.compose(pos, quat, scale);
+          matrices.push(mat4.clone());
+          ids.push(item.block.id);
+        }
+        if (matrices.length === 0) continue;
+        const im = new THREE.InstancedMesh(unitBox, bucket.mat, matrices.length);
+        im.name = `site-massing-instanced:${matKey}`;
+        im.castShadow = false;
+        im.receiveShadow = true;
+        im.userData = {
+          isSiteContext: true,
+          siteMassingIds: ids,
+          instancedMassingLod: true,
+        };
+        matrices.forEach((m, i) => {
+          im.setMatrixAt(i, m);
+        });
+        im.instanceMatrix.needsUpdate = true;
+        im.computeBoundingSphere();
+        this.massingGroup.add(im);
+      }
     }
   }
 

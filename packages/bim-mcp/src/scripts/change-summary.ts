@@ -77,6 +77,9 @@ export const BRANCH_MERGE_INTO_APPROVAL_REASON = "Merging one branch into anothe
 
 export const BRANCH_PROPOSAL_APPROVAL_REASON = "Saving a proposal requires approval each time. This does not approve or apply the merge.";
 
+/** #850: approving and landing a hosted branch merge into Main or its parent always asks a person. */
+export const BRANCH_APPROVE_MERGE_APPROVAL_REASON = "Approving and merging a hosted branch into Main (or its parent branch) changes the target line and requires explicit human approval every time.";
+
 export function branchActionChange(output: Extract<ScriptOutput, { kind: "branch_action" }>): ScriptChangeReport {
   const summary: ScriptChangeSummary = { creates: 0, edits: 0, deletes: 0, crossSystem: false, touchesSignoffs: false, insidePreviewedScope: true };
   const tier: ScriptApprovalTier =
@@ -84,6 +87,8 @@ export function branchActionChange(output: Extract<ScriptOutput, { kind: "branch
       ? { tier: "ask_every_time", reasons: ["Publishing a comment to a model pull request requires approval each time."] }
       : output.branchAction.action === "propose_merge"
       ? { tier: "ask_every_time", reasons: [BRANCH_PROPOSAL_APPROVAL_REASON] }
+      : output.branchAction.action === "approve_merge"
+        ? { tier: "ask_every_time", reasons: [BRANCH_APPROVE_MERGE_APPROVAL_REASON] }
       : output.branchAction.action === "close"
         ? { tier: "ask_every_time", reasons: [BRANCH_CLOSE_APPROVAL_REASON] }
         : output.branchAction.action === "merge_into"

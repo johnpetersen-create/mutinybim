@@ -31,9 +31,14 @@ Use a survey for design levels. Six seconds cover the complete terrain read.
 Missing or unsupported ranges, partial coverage and timeouts withhold the
 grid. A response containing simulated layers also stays preview-only.
 
-The handler lives in `packages/bim-site-context`. The hosted web app mounts it
-too, with Open-Elevation only. A host can inject a trusted `DemSource` via
-`createSiteContextHandler`.
+The handler and both built-in sources (`openElevation` and `copernicusGlo30`)
+live in `packages/bim-site-context`. Both the local dev server and the hosted
+web app mount `createSiteContextHandler`, defaulting to Open-Elevation and
+selecting Copernicus GLO-30 when `BIM_DEM_SOURCE=copernicus-glo30` is set on
+the server. A host can also inject a trusted `DemSource` via
+`createSiteContextHandler`. Multi-tile elevation mosaics can be stitched into
+one Civil grading surface through `ingestDemTilesToLocalPoints`,
+`ingestDemTilesToGradingSurface`, or `rendering.importSiteDemGrid(ctx, tiles)`.
 Report finite elevations in metres at the provided batch indices. Respect
 the shared abort signal and leave missing indices unset. Supply a source
 notice and native resolution. No provider URL is accepted from the browser.

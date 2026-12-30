@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { asRevision, buildCategoryRegistry, builtinRegistry, documentIndex, executeCommand, setOrder, type ModelState, type ViewBackgrounds } from "@permitzip/bim-kernel";
+import { asRevision, buildCategoryRegistry, builtinRegistry, DEFAULT_PARTITION, documentIndex, executeCommand, partitionMembers, setOrder, type ModelState, type ViewBackgrounds } from "@permitzip/bim-kernel";
 import { savedDrawingsApart, savedDrawingsHere, ViewRenderers, type BimCaller, type SavedDrawings } from "@permitzip/bim-mcp";
 import { startInMemoryModelServer } from "@permitzip/bim-mcp/local";
 import { AgentSession } from "@permitzip/bim-sync";
@@ -25,6 +25,7 @@ import { registerBimDrawingSetTools } from "../src/drawings/drawing-set";
 import { localDrawingSetToolsHost, memoryDrawingSetFiles } from "../src/drawings/local";
 import { localViewToolsHost } from "../src/views/local";
 import { registerBimViewTools } from "../src/views/views";
+import { cutTo } from "../../bim-first-party/testing/showcase";
 import { loadSolidEngine } from "../../bim-mcp/src/render/solid-engine";
 
 const PROJECT = "00000000-0000-4000-8000-000000000001";
@@ -66,15 +67,38 @@ function drawnModel(): ModelState {
   return { ...made.model, elements: { ...made.model.elements, [view.id]: { ...view, props: { ...props, categoryOverrides: { "firm.diffuser": { visible: false } } } } } };
 }
 
+/** Keep the actual sheets with their placed views, live blocks, tags and
+ * referenced records. Each host reads its own committed head on every call. */
+function sheetsModel(campus: ModelState, numbers: readonly string[], context: readonly string[] = []): ModelState {
+  const docs = documentIndex(campus);
+  const ids = [...context];
+  const keep = (id: string) => {
+    ids.push(id);
+    for (const item of docs.itemsByOwner.get(id) ?? []) ids.push(item.id);
+  };
+  for (const sheet of docs.sheets) {
+    if (!numbers.includes(sheet.number)) continue;
+    keep(sheet.id);
+    for (const viewport of docs.viewportsBySheet.get(sheet.id) ?? []) {
+      ids.push(viewport.id);
+      keep(viewport.viewId);
+    }
+  }
+  return cutTo(campus, ids);
+}
+
 describe("printed sheets and sets, apart", () => {
   const renderers = new ViewRenderers({ timeoutMs: 110_000 });
   const quick = new ViewRenderers({ timeoutMs: 1, printTimeoutMs: 1, printSheetMs: 0 });
+  let campus: ModelState;
   let model: ModelState;
   let dir: string;
 
   beforeAll(async () => {
     await loadSolidEngine();
-    model = drawnModel();
+    campus = drawnModel();
+    // The concurrent editor changes P-102 while the three sheets are checked.
+    model = sheetsModel(campus, [...SHEETS, "P-102"]);
     dir = mkdtempSync(join(tmpdir(), "sets-apart-"));
   }, 120_000);
   afterAll(() => {
@@ -100,9 +124,9 @@ describe("printed sheets and sets, apart", () => {
   });
 
   /** A host of its own, drawing with `drawings`, and what reached its storage. */
-  async function host(drawings: SavedDrawings, images: (fileId: string) => Promise<Uint8Array> = async () => PNG, dropAt?: "reserve" | "firmClasses") {
+  async function host(drawings: SavedDrawings, images: (fileId: string) => Promise<Uint8Array> = async () => PNG, dropAt?: "reserve" | "firmClasses", start = model) {
     const models = startInMemoryModelServer();
-    await models.seed(model);
+    await models.seed(start);
     const files = memoryDrawingSetFiles();
     const blocks = memoryBlockSnapshotStore();
     const recorded: Omit<RecordSheetsInput, "model">[] = [];
@@ -152,6 +176,22 @@ describe("printed sheets and sets, apart", () => {
   /** What a print or an issue leaves behind. */
   const left = (h: Awaited<ReturnType<typeof host>>) => ({ files: [...h.files.files.keys()], filed: [...h.files.filed.keys()], recorded: h.recorded, blocks: h.blocks.rows, sheetPdfs: h.sheetPdfs });
   const NOTHING = { files: [], filed: [], recorded: [], blocks: [], sheetPdfs: [] };
+
+  it("refuses an empty sheet selection before printing, checking or adding a revision", async () => {
+    const h = await host(savedDrawingsHere);
+    try {
+      const { revision } = await h.head();
+      const refusal = { refused: expect.stringContaining("No sheets selected") };
+      expect(await h.call("bim_print_set_pdf", { sheets: [] })).toEqual(refusal);
+      expect(await h.call("bim_set_issue_status", { sheets: [] })).toEqual(refusal);
+      expect(await h.call("bim_issue_set", {
+        name: "Permit", sheets: [], expected_revision: revision, add_revision: ROW, accept_changes_since_print: true,
+      })).toEqual(refusal);
+      expect((await h.head()).revision).toBe(revision);
+      expect(h.reserved).toEqual([]);
+      expect(left(h)).toEqual(NOTHING);
+    } finally { await h.close(); }
+  });
 
   it("draws apart unless the host says otherwise", () => {
     expect(localViewToolsHost(dir).drawings).toBe(savedDrawingsApart);
@@ -432,12 +472,16 @@ describe("printed sheets and sets, apart", () => {
   }, 60_000);
 
   it("leaves the server free to answer while a set past 32 sheets prints", async () => {
-    const h = await host(renderers);
+    // Print the same forty sheets with the main building on every level.
+    // Unrelated study groups and other sheets grow with every new example.
+    const sheets = setOrder(documentIndex(campus).sheets).slice(0, 40).map((s) => s.number);
+    const building = partitionMembers(campus, (p) => p.zone === DEFAULT_PARTITION.zone)
+      .filter((e) => !e.groupId).map((e) => e.id);
+    const h = await host(renderers, undefined, undefined, sheetsModel(campus, sheets, building));
     const server = createServer((_req, res) => res.end("ok"));
     await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
     try {
-      const sheets = setOrder(documentIndex(model).sheets).slice(0, 40).map((s) => s.number);
       let printing = true;
       const printed = h.call("bim_print_set_pdf", { sheets }).finally(() => { printing = false; });
       const waits: number[] = [];

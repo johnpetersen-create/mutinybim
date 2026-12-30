@@ -15,7 +15,7 @@
  * a body too large, another build and a clock far off are refused in words.
  */
 import { createHash, createHmac, randomUUID } from "node:crypto";
-import { createServer as createHttpServer } from "node:http";
+import { createServer as createHttpServer, type ServerResponse } from "node:http";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -339,6 +339,50 @@ describe("a script on the script machine", () => {
       await new Promise<void>((r) => imposter.close(() => r()));
     }
   });
+
+  it.each([
+    ["a request accepted and dropped before headers", "no response headers", (res: ServerResponse) => res.destroy()],
+    ["an empty reply", "it answered HTTP 200 with an empty reply", (res: ServerResponse) => void res.writeHead(200).end()],
+    ["a reply cut off partway", "its answer was cut off", (res: ServerResponse) => {
+      res.writeHead(200, { "content-type": "application/json", "content-length": "500" });
+      res.write('{"status":"done"', () => res.destroy());
+    }],
+  ])("%s says which it was, never that the script didn't run, and gives a reference the log also has (#387)", async (_name, words, answer) => {
+    const paths = new Set<string>();
+    const server = createHttpServer((req, res) => {
+      paths.add(String(req.url));
+      req.resume();
+      req.on("end", () => answer(res));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const { port } = server.address() as { port: number };
+    const lines: string[] = [];
+    try {
+      const result = await scriptMachineRunner({ url: `http://127.0.0.1:${port}`, secret: SECRET, wakeMs: 300, log: (l) => lines.push(l) }).run({ source: PART, scriptHash: "sha256:empty", values: {}, slice: EMPTY });
+      const [path = ""] = paths;
+      const run = path.replace("/v1/runs/", "").slice(0, 8);
+      expect(paths.size).toBe(1); // Sent again under one id, which a machine runs once.
+      expect(result).toMatchObject({ ok: false, code: "runner_error", message: expect.stringContaining(words) });
+      expect(result).toMatchObject({ message: expect.stringContaining(`Whether the script ran there isn't known, but a run saves nothing`) });
+      expect(result).toMatchObject({ message: expect.stringContaining(`reference: run ${run}.`) });
+      expect(lines).toEqual([expect.stringContaining(`run ${run}`)]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
+
+  it("an empty reply to a run the machine did take: the same id again reads it, and it runs once (#387)", async () => {
+    let runs = 0;
+    const real = await machine({ box: { run: async () => (runs++, { ok: true, output: NOTHING, bytes: 2, ms: 1 }) } });
+    let emptied = 0;
+    const flaky: typeof fetch = async (input, init) => {
+      const res = await fetch(input, init);
+      return init?.method === "PUT" && emptied++ === 0 ? new Response(null, { status: 200 }) : res;
+    };
+    expect(await scriptMachineRunner({ url: real.url, secret: SECRET, wakeMs: 10_000, fetch: flaky }).run({ source: PART, scriptHash: "sha256:once", values: {}, slice: EMPTY })).toMatchObject({ ok: true, output: NOTHING });
+    expect(runs).toBe(1);
+  }, 30_000);
 
   it("refuses an unsigned request and has nothing to say to a stranger", async () => {
     const started = await machine();

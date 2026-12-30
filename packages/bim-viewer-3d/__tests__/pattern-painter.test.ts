@@ -139,3 +139,31 @@ it("knows a pattern's relief without painting it", () => {
   expect(patternRelief("wood", "default")).toBe(wood.normalScale);
   expect(patternRelief("brick", "default")).toBe(1.25);
 });
+
+it("paints carpet at the specified repeat without borrowing the upholstery weave", async () => {
+  withWorker();
+  const fabric = (id: string, name: string, tile?: number) => buildPbrMaterial({
+    group: "slab", color: 0x786e5a, roughness: 0.9, metalness: 0, physical: true, materialId: id,
+    matDef: { id, name, color: "#786e5a", pattern: "fabric", ...(tile ? { textures: { tileWidthMm: tile, tileHeightMm: tile } } : {}) },
+  });
+  const seat = fabric("part.chair", "Upholstery");
+  const floor = fabric("project.classroom_carpet", "Heather");
+  const tile = fabric("part.cpt_1", "Carpet tile", 500);
+  expect(workers[0]!.jobs.map(({ job }) => job.variant)).toEqual(["boucle", "carpet"]);
+  expect(floor.normalScale.x).toBeLessThan(seat.normalScale.x);
+  expect(tile.normalScale).toEqual(floor.normalScale);
+  for (const map of maps(tile)) expect(map!.repeat.toArray()).toEqual([3, 3]);
+  workers[0]!.paint();
+  workers[0]!.paint();
+  await patternsPainted();
+  expect(canvasOf(tile.map)).toBe(canvasOf(floor.map));
+  expect(canvasOf(floor.map)).not.toBe(canvasOf(seat.map));
+});
+
+it("keeps the same carpet nap at corresponding points on both texture budgets", () => {
+  const carpet = (size: number) => synthesizePatternBuffers("fabric", "carpet", [120, 110, 90], size);
+  const small = carpet(256), large = carpet(512);
+  expect(small.roughness.every((r) => r > 230)).toBe(true);
+  expect(new Set(small.height).size).toBeGreaterThan(20);
+  expect(small.height.every((h, i) => h === large.height[Math.floor(i / 256) * 1024 + (i % 256) * 2])).toBe(true);
+});

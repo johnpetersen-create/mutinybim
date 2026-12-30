@@ -168,7 +168,7 @@ describe("a run through a wall opening made for it", () => {
       const hard = got.filter((f) => f.rule === "clash-hard");
       expect(hard).toHaveLength(1);
       expect(hard[0]!.message).toMatch(/passes .* into wall Wall$/);
-      expect(hard[0]!.hint).toMatch(/^if it is meant to pass, add a wall opening there \(building\.wallOpening\)/);
+      expect(hard[0]!.hint).toMatch(/^if it is meant to pass, add a wall opening there \(building\.wallOpening(?: or building\.penetration)?\)/);
     }
   });
   it("a duct whose open end stops inside the wall passes, whichever end of it stops there", () => {

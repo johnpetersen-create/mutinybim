@@ -95,7 +95,9 @@ export function sewagePumpFlowCheck(elements: Elements, pumpId: ElementId, table
   const pump = sewagePumpOf(elements, pumpId);
   const base = sewagePumpCheck(elements, pumpId);
   if (!pump || !base) return null;
-  const dfu = Math.round(base.dfu * 100) / 100;
+  // A load just above a row must use the next row, even at the end of the table.
+  const { dfu } = base;
+  const units = dfu.toLocaleString("en-US", { maximumFractionDigits: 9 });
   let inflow: number;
   let from: Extract<PumpFlowCheck, { kind: "checked" }>["from"];
   if (pump.inflowGpm !== null) {
@@ -107,12 +109,12 @@ export function sewagePumpFlowCheck(elements: Elements, pumpId: ElementId, table
     const source = table.citation ? `${table.citation.section}${table.citation.edition ? ` (${table.citation.edition})` : ""}` : null;
     if (!source) return { kind: "needs_table", pumpId, dfu, message: `Can't check this pump yet: ${table.label} needs its source` };
     const hit = tableFlow(table, dfu);
-    if (!hit) return { kind: "needs_table", pumpId, dfu, message: `Can't check this pump yet: ${table.label} stops below ${n(dfu)} drainage units` };
+    if (!hit) return { kind: "needs_table", pumpId, dfu, message: `Can't check this pump yet: ${table.label} stops below ${units} drainage units` };
     inflow = hit.gpm;
     from = { kind: "table", table: table.label, source, rowDfu: hit.rowDfu };
   }
   const verdict = pumpAgainstInflow({ inflowGpm: inflow, headFt: pump.headFt, ratedGpm: pump.ratedGpm, ratedHeadFt: pump.ratedHeadFt });
-  const why = from.kind === "typed" ? "typed" : `${n(dfu)} drainage units, ${from.table}, ${from.source}`;
+  const why = from.kind === "typed" ? "typed" : `${units} drainage units, ${from.table}, ${from.source}`;
   const message =
     verdict.kind === "ok"
       ? `Inflow ${n(inflow)} gpm (${why}) against ${pump.label}'s ${n(pump.ratedGpm ?? 0)} gpm at ${n(pump.ratedHeadFt ?? 0)} ft: passes`

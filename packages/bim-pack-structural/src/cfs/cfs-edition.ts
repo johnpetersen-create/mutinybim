@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
 import { codeOfRecordOf, isDeterminationRecord, type BimElement } from "@permitzip/bim-kernel";
+import type { CfsCheck } from "./cfs-check";
 import { codeRecordFor, codeRecordIds, type CodeRecordRead } from "../code-record";
 
 /**
  * Which editions a steel design was worked out under, and what stops one from
  * standing in for another. AISI S240 and S400 come out together, and each
  * edition of one is written against the same edition of the other, so a year
- * names both. Only 2015 is worked out. 2020 is read, named and refused.
+ * names both. Both years are worked out, alone and in a model, and the year
+ * comes from the project's Code of Record there. A year alone never closes a
+ * check: what 2020 asks for besides (the finish, the building's lean) is asked
+ * for, and what isn't covered says so. docs/review/cfs-verification/EDITIONS.md
+ * goes clause by clause.
  *
  * A design under 2015 adds nothing to a fingerprint, so what was accepted
  * before editions were tracked is still accepted. Any other edition is added.
@@ -16,18 +21,15 @@ import { codeRecordFor, codeRecordIds, type CodeRecordRead } from "../code-recor
 type Elements = Readonly<Record<string, BimElement>>;
 
 export const CFS_S100_RULE = "struct.cfs_member";
-export const CFS_IMPLEMENTED = [
-  { family: "aisi_s100", edition: "2016", rule: CFS_S100_RULE },
-  { family: "aisi_s240", edition: "2015", rule: CFS_S100_RULE },
-  { family: "aisi_s400", edition: "2015", rule: CFS_S100_RULE },
-] as const;
-
 export const CFS_FRAMING_EDITIONS = ["2015", "2020"] as const;
 export type CfsFramingEdition = (typeof CFS_FRAMING_EDITIONS)[number];
 export const cfsFramingEditionSchema = z.enum(CFS_FRAMING_EDITIONS);
 const BUILT: CfsFramingEdition = "2015";
-/** Every edition that can be read off a record, built or not: to name the two of a pair that don't match. */
-const READABLE = CFS_FRAMING_EDITIONS.flatMap((edition) => (["aisi_s240", "aisi_s400"] as const).map((family) => ({ family, edition, rule: CFS_S100_RULE })));
+export const CFS_IMPLEMENTED = [
+  { family: "aisi_s100", edition: "2016", rule: CFS_S100_RULE },
+  ...CFS_FRAMING_EDITIONS.flatMap((edition) =>
+    (["aisi_s240", "aisi_s400"] as const).map((family) => ({ family, edition, rule: CFS_S100_RULE }))),
+] as const;
 
 /** "AISI S400-15" of S400 and 2015. */
 export const cfsStandard = (standard: "S240" | "S400", edition: string): string => `AISI ${standard}-${edition.slice(2)}`;
@@ -53,11 +55,9 @@ export function cfsCodes(elements: Elements, seismic: boolean): CfsCodes {
   const s240 = codeRecordFor(elements, "aisi_s240", CFS_S100_RULE, CFS_IMPLEMENTED);
   const s400 = seismic ? codeRecordFor(elements, "aisi_s400", CFS_S100_RULE, CFS_IMPLEMENTED) : null;
   const edition = (r: CodeRecordRead | null) => (r?.ok ? r.record.edition : null);
-  const readable = (family: "aisi_s240" | "aisi_s400", read: CodeRecordRead) =>
-    edition(!read.ok && read.state === "unsupported" ? codeRecordFor(elements, family, CFS_S100_RULE, READABLE) : read);
-  const a = s400 && readable("aisi_s240", s240);
-  const b = s400 && readable("aisi_s400", s400);
-  const mixed = a && b && a !== b ? `The project records ${cfsStandard("S240", a)} with ${cfsStandard("S400", b)}. Each is written against the other's same edition, so they can't be used together.` : null;
+  const framing = edition(s240);
+  const seismicEdition = edition(s400);
+  const mixed = framing && seismicEdition && framing !== seismicEdition ? `The project records ${cfsStandard("S240", framing)} with ${cfsStandard("S400", seismicEdition)}. Each is written against the other's same edition, so they can't be used together.` : null;
   const first = s100.ok && !s240.ok ? s240 : s100;
   const records: string[] = [];
   const unavailable: string[][] = [];
@@ -77,9 +77,9 @@ export function cfsCodes(elements: Elements, seismic: boolean): CfsCodes {
   }
   return {
     records, unavailable,
-    code: mixed && !first.ok && first === s240 ? { ...first, reason: `${first.reason} ${mixed}` } : first,
-    seismicReason: mixed && s400 ? [...(s400.ok ? [] : [s400.reason]), mixed].join(" ") : s400 && !s400.ok ? s400.reason : null,
-    editions: { s100: edition(s100), s240: edition(s240), s400: edition(s400) },
+    code: first,
+    seismicReason: s400 && !s400.ok ? s400.reason : mixed,
+    editions: { s100: edition(s100), s240: framing, s400: seismicEdition },
   };
 }
 
@@ -90,7 +90,7 @@ export const editionMarks = (e: CfsEditions): readonly string[] =>
 /** The clauses a sheet names. A clause number is listed only for an edition that is worked out. */
 const SHEET_CLAUSES: Readonly<Record<CfsFramingEdition, { readonly wall: string; readonly deck: string; readonly seismic: string }>> = {
   "2015": { wall: "S240-15 B1.2.3, B3.2.5, B3.3, B3.4, C3.4.3, B5", deck: "S240-15 B1.3.2", seismic: "S400-15 E1 to E3, E6" },
-  "2020": { wall: "S240-20", deck: "S240-20", seismic: "S400-20" },
+  "2020": { wall: "S240-20 B1.2.3, B3.2.5, B3.3, B3.4, C3.4.3, B5", deck: "S240-20 B1.3.2", seismic: "S400-20 B3, E1 to E3, E6" },
 };
 export function sheetClauses(e: CfsEditions, of: "wall" | "deck"): string {
   const edition = cfsFramingEditionSchema.safeParse(e.s240);
@@ -114,29 +114,84 @@ interface WallUnderEdition {
   readonly above?: { readonly edition?: CfsFramingEdition | undefined } | undefined;
 }
 
+/** S400-20 E3.3.3: the factor's ceiling, and the least a finish counts for, as a share of the bare wall's strength. */
+const MOST = 1.8;
+const LEAST_FINISH = 0.2;
+/** Over this the ceiling is under the strap plus its least finish. The standard's table stops at 1.5. */
+export const STRAP_RY_MOST = MOST - LEAST_FINISH;
+
+export interface StrapWallExpected {
+  /** Expected strength over nominal, S400-20 Eq. E3.3.3-1. */
+  readonly factor: number;
+  /** The finish it counts, lb per ft of wall. Less than was stated where the ceiling governs. */
+  readonly finishPlf: number;
+  /** What set the finish's part: what was stated, the least allowed, or the ceiling. */
+  readonly governs: "stated" | "least" | "ceiling";
+}
+/** S400-20 E3.3.3 for a strap wall of nominal strength `nominalPlf`: its straps' expected yield with the finish, at most 1.8. */
+export function strapWallExpected(ry: number, nominalPlf: number, finish: z.output<typeof cfsFinishSchema>): StrapWallExpected {
+  const stated = finish.kind === "stated" ? finish.meanPlf : 0;
+  const least = LEAST_FINISH * nominalPlf;
+  const raw = ry + Math.max(stated, least) / nominalPlf;
+  const factor = Math.min(MOST, raw);
+  return { factor, finishPlf: (factor - ry) * nominalPlf, governs: raw > MOST ? "ceiling" : stated > least ? "stated" : "least" };
+}
+
 /** Left out, a wall is worked out under 2015, as it was before an edition could be stated. */
 export const cfsEditionOf = (i: { readonly edition?: CfsFramingEdition | undefined }): CfsFramingEdition => i.edition ?? BUILT;
 
+export interface SheathedWallExpected {
+  /** Expected strength over nominal, S400-20 Eq. E1.3.3-1 or E2.3.3-1. */
+  readonly factor: number;
+  /** The same with the table's strength per foot under the line, as the equation is printed. Less than `factor` where the wall has less than the table. */
+  readonly asPrinted: number;
+  readonly governs: "stated" | "least" | "ceiling";
+}
+/** S400-20 Table C-B3.3-1: how much stronger wood panels and steel sheet tested than the tables say, and the least their finish counts for. */
+const SHEATHING_BIAS = 1.1;
+const LEAST_SHEATHED_FINISH = 0.1;
 /**
- * What S400-20 would divide by for this sheathed wall, and why it can't be used
- * yet. Its factor adds the finish to the table's strength per foot, which is
- * the wall's own strength only for a blocked Type I wall no more than twice as
- * tall as long, sheathed on one face. Elsewhere the text and the wall part.
+ * S400-20 E1.3.3 and E2.3.3 for wood panels and steel sheet. The equation
+ * divides the finish by the table's strength per foot. A wall that is slender,
+ * unblocked or has openings has less than that, and one sheathed on both faces
+ * has more. The text doesn't say which counts, so the finish is divided by the
+ * least of them: `ownPlf` is one face of this wall after every reduction. That
+ * is never under the printed equation, and never over its ceiling.
  */
-export function sheathedNotSettled(i: { readonly type: "I" | "II"; readonly blocked: boolean; readonly faces: 1 | 2; readonly aspect: number; readonly material: "wood" | "steel" | "gypsum" | "fiberboard" }): string | null {
-  // Gypsum and fiberboard keep one flat factor, 1.5, with no finish in it.
-  if (i.material === "gypsum" || i.material === "fiberboard") return null;
-  const at = i.material === "wood" ? "E1.3.3" : "E2.3.3";
-  if (i.type === "II") return `S400-20 ${at} divides by the table's strength, and a Type II wall has less than that after its openings`;
-  if (i.aspect > 2 + 1e-9) return `S400-20 ${at} divides by the table's strength, and a wall over twice as tall as it is long has less`;
-  if (!i.blocked) return `S400-20 ${at} divides by the table's strength, and an unblocked wall has less`;
-  if (i.faces === 2) return `S400-20 ${at} doesn't say whether its strength per foot is one face's or both`;
-  if (i.material === "steel") return "S400-20 E2.3.3 names the wood panels' table for a steel sheet wall, and its commentary names the steel sheet table";
-  return null;
+export function sheathedWallExpected(tablePlf: number, ownPlf: number, finish: z.output<typeof cfsFinishSchema>): SheathedWallExpected {
+  const stated = finish.kind === "stated" ? finish.meanPlf : 0;
+  const least = LEAST_SHEATHED_FINISH * tablePlf;
+  const counts = Math.max(stated, least);
+  const raw = SHEATHING_BIAS + counts / Math.min(ownPlf, tablePlf);
+  return { factor: Math.min(MOST, raw), asPrinted: Math.min(MOST, SHEATHING_BIAS + counts / tablePlf), governs: raw > MOST ? "ceiling" : stated > least ? "stated" : "least" };
 }
 
-/** Why a stand-alone wall can't be worked out under the edition stated, or null. */
-export function editionRefusal(i: WallUnderEdition, wall: { readonly clause: string; /** Its expected strength counts the finish. */ readonly finish: boolean; readonly notSettled?: string | null }): string | null {
+/** S240-15 clauses the program uses that say the same, under the same number, in S240-20. One that isn't here was not compared, so it can't be used under 2020. */
+const SAME_IN_2020: ReadonlySet<string> = new Set([
+  "B1.2.2", "B1.2.2.4", "B1.2.3", "B1.3.1", "B1.3.2", "B3.2.1.1(b)", "B3.2.5.1", "B3.2.5.1(c)", "B3.2.5.2", "B3.3.1.1", "B3.3.1.5", "B3.3.2.1", "B3.3.2.3", "B3.3.2.5", "B3.4.1", "B3.5", "C3.4.3",
+]);
+
+/**
+ * Checks written against S240-15, under the edition a project records. Rules
+ * that changed are worked out where they are used. The rest keep their numbers
+ * and are cited to the edition, and one nobody compared is left open.
+ */
+export function underEdition(checks: readonly CfsCheck[], edition: CfsFramingEdition): CfsCheck[] {
+  if (edition === BUILT) return [...checks];
+  const now = (text: string) => text.replaceAll("S240-15", "S240-20");
+  return checks.map((c) => {
+    const unknown = [...c.clause.matchAll(/S240-15 ([A-Z][\w.]*(?:\(\w\))?)/g)].map((m) => m[1] ?? "").find((x) => !SAME_IN_2020.has(x));
+    if (unknown) return { ...c, status: "unsupported" as const, capacity: null, ratio: null, clause: now(c.clause), how: `S240-20 ${unknown} was not compared with the 2015 rule this uses.` };
+    // Only the clause is ours to relabel. Narratives can quote a detail or source verbatim.
+    return { ...c, clause: now(c.clause) };
+  });
+}
+
+/** The recorded edition of S240 as a check takes it. Not one that is worked out: 2015's, which never runs, because the record is refused first. */
+export const framingEdition = (e: CfsEditions): CfsFramingEdition => cfsFramingEditionSchema.catch(BUILT).parse(e.s240);
+
+/** Why a wall can't be worked out under the edition stated, or null. */
+export function editionRefusal(i: WallUnderEdition, wall: { readonly clause: string; /** Its expected strength counts the finish. */ readonly finish: boolean }): string | null {
   const edition = cfsEditionOf(i);
   const over = i.above ? cfsEditionOf(i.above) : edition;
   if (i.above && !i.above.edition && edition !== BUILT) return `State the edition the story above was worked out under (above.edition). Left out it means ${BUILT}, and this wall is ${edition}.`;
@@ -146,6 +201,6 @@ export function editionRefusal(i: WallUnderEdition, wall: { readonly clause: str
   const standard = cfsStandard(i.basis === "seismic" ? "S400" : "S240", edition);
   if (i.basis === "seismic" && wall.finish && !i.finish) return `State the finish's mean shear strength and its source, or that there is none (finish). ${standard} ${wall.clause} counts it in what the rest of the wall has to hold, and it isn't guessed here.`;
   if (i.basis === "other" && i.finish) return `${standard} doesn't count the finish in a wall that isn't seismic. Leave finish out.`;
-  if (i.basis === "seismic" && wall.notSettled) return `Not covered: ${wall.notSettled}.`;
-  return `${standard} ${wall.clause} is not worked out here yet, and the ${BUILT} edition's result doesn't stand in for it.`;
+  if (i.finish && !wall.finish) return `${standard} ${wall.clause} has one factor for gypsum and fiberboard, with no finish in it. Leave finish out.`;
+  return null;
 }

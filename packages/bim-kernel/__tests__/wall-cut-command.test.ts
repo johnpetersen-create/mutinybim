@@ -285,5 +285,18 @@ describe("set_wall_cut", () => {
       expect(told).toHaveLength(6);
       expect(told[5]).toBe("3 more changes to recesses; run the model checks to see which don't fit");
     });
+
+    it("names what is lost before what is cut again, also when there are more than five", () => {
+      const m = wall();
+      const spoiled = Array.from({ length: 6 }, (_, i) => ({ ...box, id: `r${i}`, depthMm: 500, fromMm: 100 + i * 700, toMm: 700 + i * 700 }));
+      const lost = { ...box, id: "z", fromMm: 5000, toMm: 5500 };
+      store(m, { cuts: [...spoiled, lost] as unknown as readonly WallCut[] });
+      const before = m.head;
+      store(m, { cuts: [...spoiled.map((c) => ({ ...c, depthMm: 100 })), { ...lost, depthMm: 500 }] as unknown as readonly WallCut[] });
+      const told = recessNotes(before, m.head, ["w-1"]);
+      expect(told[0]).toMatch(/^Recess z in .* is no longer cut/);
+      expect(told[1]).toMatch(/^Recess r0 in .* is cut again/);
+      expect(told).toHaveLength(6);
+    });
   });
 });

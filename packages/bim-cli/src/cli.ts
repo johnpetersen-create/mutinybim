@@ -61,11 +61,13 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   auth login --model <id> --links              also allow immediate IFC link changes
   files ifc-list | ifc-link <file> [--reference <id>] | ifc-update <id> --patch <json> | ifc-unlink <id>
   auth login --model <id> --files              allow Main file access and proposed edits
-  files list --model <id> [--page <n>]         list uploaded sources and media
-  files put <path> --model <id>                upload to shared model files
+  files list --model <id> [--page <n>]         list uploaded sources, briefs and media
+  files put <path> --model <id> [--audience all|editors]
+                                               upload a source file or plain-text brief
+  files audience <file-id> --model <id> --to <all|editors> [--confirm-shared]
   files get <file-id> --model <id> --out <new path>
-  files link <file-id> --model <id> --level <name> [--unit mm | --scale 1:100] [--page 1] [--apply]
-  files reload <file-id> --model <id> --underlay <id> --expected <digest> [--unit mm] [--apply]
+  files link <file-id> --model <id> --level <name> [--unit mm | --scale 1:100] [--page 1] [--confirm-shared] [--apply]
+  files reload <file-id> --model <id> --underlay <id> --expected <digest> [--unit mm] [--confirm-shared] [--apply]
   auth login [--model <id> [--branch <id> | --member]]  browser sign-in, read only by default
   auth login --native --member --server <origin>  standalone account, use --native on each command
   auth token --model <id> [--branch <id>]       authorize a short-lived token for a pipe
@@ -106,6 +108,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
                                                 --out <file.zip> [--snapshot-sha256 <hash>]
   export quantities <file> --selection <pairs.json> --revision <n> --out <file.zip>
                                                 exact sheet/schedule pairs from one saved revision
+  export asset-register <file> --out <new.xlsx> [--categories a,b] [--families a,b] [--spaces id,id]
+                                                the asset register as a COBie-shaped handover workbook; MISSING where the model holds no value
   render sheet <number | id> --model <file> --out <file.svg | .png | .pdf> [--dpi n]
   source <health | preview | apply | history | verify | undo-preview | undo> <manifest.json>
                                                 review exact local source mounts and reversible aliases
@@ -120,8 +124,9 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   template help                                 preview a value-free reference template or scaffold a new workspace
   variants help                                prepare two restricted review PDFs from one retained snapshot
   intake help                                   read the project intake board or preview a discipline brief
-  mcp <file> [mutinybim-mcp options: --http --port --approve --read-only --no-scripts --runner --packs]
-                                                the tool server on this file; each saved change is written to it
+  mcp [<file>] [mutinybim-mcp options: --http --port --model --model-server --approve --read-only --no-scripts --runner --packs]
+                                                the core tool server over stdio (or --http): on <file> (saves changes back),
+                                                or on an in-memory starter model when no file is given; \`mutiny mcp --help\` for options
   agent "<task>" --model-server ws://host:port/sync --model <id> [--endpoint <ai-endpoint.json>] [--approve ask|checks]
     [--max-steps n]                             an AI works on a running model through the core tools; keys come from
                                                 the environment variable the endpoint file names; ask: you approve each edit
@@ -507,11 +512,40 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
       packed = await makeQuantityPackage(model, { ...snapshot, ...source });
       contents = `quantity workbook, drawing and report for ${source.sheet}, revision ${model.revision}`;
     }
+    for (const warning of packed.receipt.warnings ?? []) io.stderr(warning);
     if (!await io.writeNewFile(target, packed.bytes)) throw new Refusal(`${target} is already there. Choose another filename.`);
     out({ status: "written", file: target, receipt: packed.receipt }, `Wrote ${target}: ${contents}.`);
     return 0;
   }
-  if (format !== "ifc") throw new UsageError("mutiny export ifc <file> --out <file.ifc>, or mutiny export quantities.");
+  if (format === "asset-register") {
+    checkLocalExport(p, ["categories", "families", "spaces"]);
+    const target = p.named.get("out");
+    if (!file || !target || !/\.xlsx$/i.test(target)) {
+      throw new UsageError("mutiny export asset-register <file> --out <new.xlsx> [--categories a,b] [--families a,b] [--spaces id,id]");
+    }
+    if (!io.writeNewFile) throw new Refusal("This host cannot write a new workbook without replacing an existing file.");
+    if (await io.readFileIfExists(target)) throw new Refusal(`${target} is already there. Choose another filename.`);
+    const model = await readModel(io, file);
+    const { AssetHandoverExportError, assetHandoverOptions, assetHandoverXlsx } = await import("./asset-handover-export");
+    let written: ReturnType<typeof assetHandoverXlsx>;
+    try {
+      written = assetHandoverXlsx(model, assetHandoverOptions(p.named));
+    } catch (error) {
+      if (error instanceof AssetHandoverExportError) throw new UsageError(error.message);
+      throw error;
+    }
+    if (!await io.writeNewFile(target, written.bytes)) throw new Refusal(`${target} is already there. Choose another filename.`);
+    const { counts, sheets } = written.workbook;
+    // A large system can occupy several worksheet rows under one unique name.
+    const systems = new Set(sheets.find((s) => s.name === "System")?.rows.map(([name]) => name)).size;
+    const summary = sheets.find((s) => s.name === "Contents")?.rows.filter((r) => r[0] === "Summary").map((r) => `  ${String(r[2])}`) ?? [];
+    out(
+      { status: "written", file: target, revision: model.revision, profile: written.workbook.profile, counts },
+      [`Wrote ${target}: ${plural(counts.Component ?? 0, "asset")} of ${plural(counts.Type ?? 0, "type")}, ${plural(systems, "system")}, ${plural(counts.Job ?? 0, "maintenance task")}, ${plural(counts.Gaps ?? 0, "gap")}, from revision ${model.revision}.`, ...summary].join("\n"),
+    );
+    return 0;
+  }
+  if (format !== "ifc") throw new UsageError("mutiny export ifc <file> --out <file.ifc>, mutiny export quantities, or mutiny export asset-register.");
   if (!remote) checkLocalExport(p, ["schema", "name", "time", "base", "base-placement", "keep-original"]);
   if (p.named.has("base") || p.named.has("base-placement") || p.on.has("keep-original")) {
     const { BaseExportRefusal, BaseExportUsage, exportOntoBase } = await import("./base-export");
@@ -527,7 +561,7 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
   if (!target) throw new UsageError("Give --out <file.ifc>.");
   const { exportIfc, exportIfc4Architecture, Ifc4ArchitectureRefusal, IFC4_ARCHITECTURE_SCHEMA, IFC_SCHEMA } = await import("@permitzip/bim-ifc");
   const schema = p.named.get("schema")?.toUpperCase() ?? IFC_SCHEMA;
-  if (schema !== IFC_SCHEMA && schema !== IFC4_ARCHITECTURE_SCHEMA) throw new UsageError("--schema takes IFC4X3_ADD2 or IFC4 (bounded architecture, services, equipment and site).");
+  if (schema !== IFC_SCHEMA && schema !== IFC4_ARCHITECTURE_SCHEMA) throw new UsageError("--schema takes IFC4X3_ADD2 or IFC4 (bounded architecture, services, equipment, tray, busway and site).");
   const model = remote ?? await readModel(io, file);
   if (!remote && file && (resolve(file) === resolve(target) || await io.sameFile?.(file, target))) {
     throw new Refusal("The IFC output would replace the input model. Choose another filename.");
@@ -565,6 +599,10 @@ async function cmdRender(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
   const sheet = sheets.find((s) => s.id.toLowerCase() === want) ?? sheets.find((s) => s.number.toLowerCase() === want);
   if (!sheet) throw new Refusal(sheets.length > 0 ? `${file} has no sheet ${which ?? "(none named)"}. Its sheets: ${sheets.map((s) => `${s.number} (${s.title})`).join(", ")}.` : `${file} has no sheets yet.`);
   const ext = (target.match(/\.([a-z]+)$/i)?.[1] ?? "").toLowerCase();
+  if (ext !== "svg" && ext !== "png" && ext !== "pdf") throw new UsageError(`--out ends in .svg, .png or .pdf; not ${target}.`);
+  const { solidEngineFor } = await import("@permitzip/bim-mcp");
+  const engineWarning = await solidEngineFor(model);
+  if (engineWarning) io.stderr(engineWarning);
   const scene = () => buildSheetSceneFor(model, sheet.id, { projectName: "" });
   let bytes: Uint8Array;
   if (ext === "svg") bytes = encode(sceneToSvg(scene()));
@@ -574,24 +612,51 @@ async function cmdRender(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
     const [image] = await renderScriptRequests(model, [{ kind: "sheet", targetId: sheet.id, label: sheet.number, dpi, maxPx: 8000 }]);
     if (!image) throw new Error(`Sheet ${sheet.number} didn't render.`);
     bytes = image.png;
-  } else if (ext === "pdf") {
+  } else {
     const { renderSheetPdf } = await import("@permitzip/bim-sheets");
     const snapshotSha256 = createHash("sha256").update(canonicalJson(model)).digest("hex");
     bytes = (await renderSheetPdf(scene(), { title: `${sheet.number} ${sheet.title}`, modelRevision: model.revision, snapshotSha256, renderer: "mutiny" })).bytes;
-  } else throw new UsageError(`--out ends in .svg, .png or .pdf; not ${target}.`);
+  }
   await io.writeFile(target, bytes);
-  out({ status: "written", file: target, sheet, bytes: bytes.length }, `Wrote ${target}: sheet ${sheet.number} ${sheet.title}.`);
+  out(
+    { status: "written", file: target, sheet, bytes: bytes.length, ...(engineWarning ? { warnings: [engineWarning] } : {}) },
+    `Wrote ${target}: sheet ${sheet.number} ${sheet.title}.`,
+  );
   return 0;
 }
 
+const MCP_USAGE =
+  "usage: mutiny mcp [<file>] [--http [--port 3333] [--host 127.0.0.1]] [--model <id> ...] [--model-server ws://host:port/sync] [--approve ask|auto] [--read-only] [--no-scripts] [--runner local|container [--runner-image <tag>]] [--packs none|all|<family,…>] [--files <dir>] [--render-url <url>]\n\n" +
+  "With <file>, serves that model file and writes each approved change back to it (refuses --model and --model-server).\n" +
+  "Without <file>, starts the core MCP server over stdio (or --http) with an in-memory starter model (default \"demo\") or --model-server.";
+
 async function cmdMcp(io: MutinyIo, rest: readonly string[]): Promise<number> {
-  const [file, ...flags] = rest;
-  if (!file || file.startsWith("--")) throw new UsageError("mutiny mcp <file> [--http [--port 3333]] [--approve ask|auto] [--read-only] [--no-scripts] [--runner local|container] [--packs <family,…>]");
-  if (flags.includes("--model") || flags.includes("--model-server")) throw new UsageError("mutiny mcp serves the one model in its file; --model and --model-server are mutinybim-mcp's.");
+  const [first, ...tail] = rest;
+  if (first === "help" || first === "--help" || first === "-h") {
+    io.stdout(MCP_USAGE);
+    return 0;
+  }
+  const hasFile = first !== undefined && !first.startsWith("-");
+  const file = hasFile ? first : undefined;
+  const flags = hasFile ? tail : rest;
+  if (file !== undefined && (flags.includes("--model") || flags.includes("--model-server"))) {
+    throw new UsageError("mutiny mcp serves the one model in its file; --model and --model-server are for in-memory or remote mode (omit <file>).");
+  }
   const { parseArgs: parseMcpArgs, startCli, startInMemoryModelServer } = await import("@permitzip/bim-mcp/local");
-  const { modelFileText } = await import("./model-file");
   const options = parseMcpArgs(flags);
   if ("error" in options) throw new UsageError(options.error.replace(/usage: mutinybim-mcp.*/s, "").trim());
+  await prepareModel();
+  if (file === undefined) {
+    const started = await startCli(options, io.repoRoot, io.packsFor);
+    io.stderr(`[mutiny] serving ${options.models.join(", ")}${started.url ? ` at ${started.url}` : " on stdio"}. Stop with Ctrl+C.`);
+    try {
+      await (io.untilStopped ? io.untilStopped() : new Promise<void>(() => {}));
+    } finally {
+      await started.close();
+    }
+    return 0;
+  }
+  const { modelFileText } = await import("./model-file");
   const model = await readModel(io, file);
   let backedUp = false;
   let writing: Promise<void> = Promise.resolve();
@@ -655,8 +720,12 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
       if (rest[0] !== "gantt") throw new UsageError("Use mutiny schedule gantt.");
       return await (await import("./styled-gantt")).runStyledGanttCommand(rest.slice(1), io);
     }
-    if (command === "mcp" || command === "agent") await prepareModel();
+    if (command === "mcp" && (rest[0] === "help" || rest[0] === "--help" || rest[0] === "-h")) {
+      io.stdout(MCP_USAGE);
+      return 0;
+    }
     if (command === "mcp") return await cmdMcp(io, rest);
+    if (command === "agent") await prepareModel();
     if (command === "agent") {
       const { AgentRefusal, AgentUsageError, runAgentCommand } = await import("./agent-command");
       try {

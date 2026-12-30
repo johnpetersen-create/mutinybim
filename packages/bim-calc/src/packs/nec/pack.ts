@@ -11,7 +11,7 @@ import * as tables from "./tables";
 export const NEC_EDITIONS = ["2020", "2023"] as const;
 export type NecEditionYear = (typeof NEC_EDITIONS)[number];
 
-export const NEC_PACK_VERSION = "2026.12.29";
+export const NEC_PACK_VERSION = "2026.12.29.1";
 
 export type NecClause =
   | "ampacity_table"

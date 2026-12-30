@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Progress } from "@modelcontextprotocol/sdk/types.js";
+import { AgentSession, agentActor } from "@permitzip/bim-sync";
 import type { ModelState } from "@permitzip/bim-kernel";
 import { LOCAL_SCHEMAS, createBimToolServer, type BimToolHost, type ToolResult } from "../src";
 import { runExample } from "../src/examples";
@@ -129,7 +130,7 @@ describe("bim_run_script answers pending while it renders", () => {
   });
 
   const png = encodePng(new Uint8Array(24 * 16 * 3), 24, 16);
-  const savedStills = (batch: Uint8Array[], previewStill = true) => exportScriptRequests(model,
+  const savedStills = (batch: Uint8Array[], previewStill = true, head = model) => exportScriptRequests(head,
     batch.map((_, i) => ({
       target: "still", scope: { kind: "model" }, label: String(i),
       render: { kind: "still", width: 24, height: 16, samples: 1, bounces: 1 },
@@ -194,13 +195,17 @@ describe("bim_run_script answers pending while it renders", () => {
     expect(pending).toMatchObject({ status: "pending", progress_percent: 50 });
     await first.close();
     const other = await session("another");
+    expect((await other.call({ ...args, resume_render: pending.resume_render })).status).toBe("refused");
+    expect(write).toHaveBeenCalledTimes(1);
     const distinct = await other.call(args);
     expect(distinct.status).toBe("pending");
     expect(distinct.run_id).not.toBe(pending.run_id);
     await other.close();
     const again = await session("grant");
     try {
-      expect(await again.call(args)).toMatchObject({ status: "pending", run_id: pending.run_id, progress_percent: 50 });
+      expect(await again.call({ ...args, resume_render: pending.resume_render })).toMatchObject({
+        status: "pending", run_id: pending.run_id, progress_percent: 50, resume_render: pending.resume_render,
+      });
       expect(write).toHaveBeenCalledTimes(2);
       finish.resolve();
       allowed = false;
@@ -210,6 +215,74 @@ describe("bim_run_script answers pending while it renders", () => {
       expect(await again.call(args)).toMatchObject({ status: "reported", run_id: pending.run_id, still_preview: { image_index: 1, file_index: 1 } });
       expect(again.images).toEqual([Buffer.from(png).toString("base64")]);
       expect(write).toHaveBeenCalledTimes(2);
+    } finally {
+      finish.resolve();
+      kept.dispose();
+    }
+  }, 120_000);
+
+  it("retrieves a named pending still after another save without treating the next request as a retry", async () => {
+    const kept = createLocalHost({ server: models, repoRoot: REPO_ROOT, runner, exportsDir });
+    const ledger = createApplyLedger({ answerMs: ANSWER_MS });
+    const renders = createApplyLedger({ tool: "bim_run_script", answerMs: ANSWER_MS });
+    const finish = Promise.withResolvers<void>();
+    const published = Promise.withResolvers<void>();
+    const write = jest.fn(async (_extra: unknown, _args: unknown, head: ModelState) => {
+      reportLongCallProgress({ done: 0.5, message: "Rendering Pavilion" });
+      await finish.promise;
+      const files = await savedStills([png], true, head);
+      published.resolve();
+      return files;
+    });
+    let allowed = true;
+    const session = () => connect({
+      previews: kept.previews!, exportFiles: write, canReadApplyResult: async () => allowed,
+      applyResume: { scopeId: "owner-grant", ledger, renders },
+    });
+    const target = { model_id: model.modelId, branch: "main" };
+    try {
+      const first = await session();
+      const source = RENDER.replace('ctx.label("Render the pavilion")', 'ctx.report("Current review", "Pavilion")');
+      const checked = await first.check({ ...target, script: { source } });
+      const args = { ...target, script: { id: checked.script_id } };
+      const start = await first.call(args);
+      expect(start.status).toBe("pending");
+      await first.close();
+      finish.resolve();
+      await published.promise;
+      const editor = await AgentSession.open({
+        url: models.url, token: "local", modelId: model.modelId,
+        actor: agentActor("other-user", "concurrent-edit", "Other editor"), socketFactory: models.socketFactory,
+      });
+      try {
+        const saved = await editor.edit({ type: "create_level", levelId: "upper", name: "Upper", elevationMm: 4000 }, { idempotencyKey: "render-test-upper" });
+        expect(saved.status).toBe("saved");
+      } finally {
+        editor.close();
+      }
+      const again = await session();
+      const resume_render = { run_id: start.run_id, revision: model.revision };
+      const poll = { ...args, resume_render };
+      expect(start.resume_render).toEqual(resume_render);
+      expect((await again.call({ ...args, resume_render: { ...resume_render, revision: model.revision + 1 } })).status).toBe("refused");
+      expect((await again.call({ ...args, resume_render: { ...resume_render, run_id: "run_000000000000000000000000" } })).status).toBe("refused");
+      allowed = false;
+      expect((await again.call(poll)).status).toBe("refused");
+      expect(again.images).toEqual([]);
+      allowed = true;
+      const receipt = await again.call(poll);
+      expect(receipt).toMatchObject({
+        status: "reported", run_id: start.run_id, revision: model.revision, current_revision: model.revision + 1,
+        exported_files: [{ revision: model.revision }],
+      });
+      expect(receipt).not.toHaveProperty("report");
+      expect(again.images).toHaveLength(1);
+      expect(write).toHaveBeenCalledTimes(1);
+      expect((await again.call(poll)).status).toBe("refused");
+      expect(write).toHaveBeenCalledTimes(1);
+      await again.call(args);
+      expect(write).toHaveBeenCalledTimes(2);
+      expect(write.mock.calls[1]?.[2].revision).toBe(model.revision + 1);
     } finally {
       finish.resolve();
       kept.dispose();

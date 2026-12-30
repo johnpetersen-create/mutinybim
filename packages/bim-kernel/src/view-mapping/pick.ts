@@ -47,7 +47,7 @@ const PLAN_ONLY = new Set<BimElement["kind"]>(["opening", "room", "space", "zone
 /** Picked only when nothing else is under the pointer (they cover whole rooms, zones, and floors). */
 const BACKGROUND = new Set<BimElement["kind"]>(["room", "space", "zone", "ceiling", "grid"]);
 /** Changes to these never change what a drawing can pick. */
-const INERT = new Set<BimElement["kind"]>(["view", "view_template", "viewport", "sheet", "drawing_item", "mep_system", "tag", "dimension"]);
+const INERT = new Set<BimElement["kind"]>(["view", "view_template", "viewport", "sheet", "sheet_set", "drawing_item", "mep_system", "tag", "dimension"]);
 
 /**
  * True when the kind's row makes its records pickable: `pickShape` says where

@@ -66,6 +66,25 @@ function points(n: number): Array<{ x: number; y: number }> {
 describe("c5s surfacesAt per linked revision", () => {
   const source = tower(50_000);
 
+  it("keeps two complete placements of the same file revision in separate bays", () => {
+    const model = host();
+    const placed = (linkId: string, x: number): LinkedSurfaceSource => ({
+      linkId, modelId: "module", revision: "v1", label: "Module",
+      elements: [{ globalId: "ceiling", name: "Ceiling", ifcClass: "IfcCovering", kind: "covering",
+        box: [x, 0, 2700, x + 2000, 2000, 2800] }],
+    });
+    const west = placed("west", 0), east = placed("east", 10000);
+    const ceiling = (x: number, sources: LinkedSurfaceSource[]) => {
+      const result = surfacesAt(model, { point: { x, y: 1000 }, levelId: asElementId("lvl-0") }, sources);
+      if (!result.ok) throw new Error(result.reason);
+      return result.ceiling?.elevationMm;
+    };
+    expect(ceiling(1000, [west])).toBe(2700);
+    expect(ceiling(11000, [west, east])).toBe(2700);
+    expect(ceiling(1000, [{ ...east }])).toBeUndefined();
+    expect(ceiling(1000, [{ ...west }])).toBe(2700);
+  });
+
   it("answers as the old scan does at every point and level, with and without a revision", () => {
     const m = host();
     const withRevision: LinkedSurfaceSource = { ...source, revision: "sha-1" };

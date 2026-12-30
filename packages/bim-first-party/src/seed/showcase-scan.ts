@@ -118,6 +118,22 @@ export function showcaseScanCandidateRows(candidates: readonly WallFit[] = showc
 /** The deviation table's rows: each two-face candidate as if placed full height, against the whole sample. */
 export function showcaseScanDeviationRows(cloud: ScanCloud = showcaseScanCloud(), candidates: readonly WallFit[] = showcaseScanCandidates(cloud), toleranceMm = 10): Record<string, string>[] {
   const walls = candidates.flatMap((c, i) => (c.thicknessMm === null ? [] : [{ id: String(i + 1), start: c.start, end: c.end, thicknessMm: c.thicknessMm, baseMm: 0, topMm: 2700 }]));
+  return deviationRows(cloud, walls, toleranceMm);
+}
+
+/** How much too long the sheet draws one wall, mm, to show a length the scan never measured. */
+const OVERRUN_MM = 1500;
+
+/** The first candidate drawn too long past its end, on its own. */
+export function showcaseScanOverrunRow(cloud: ScanCloud, candidates: readonly WallFit[]): Record<string, string>[] {
+  const c = candidates.find((w) => w.thicknessMm !== null);
+  if (!c || c.thicknessMm === null) return [];
+  const k = 1 + OVERRUN_MM / c.lengthMm;
+  const end = { x: c.start.x + (c.end.x - c.start.x) * k, y: c.start.y + (c.end.y - c.start.y) * k };
+  return deviationRows(cloud, [{ id: `${candidates.indexOf(c) + 1}, DRAWN ${m(OVERRUN_MM)} M TOO LONG`, start: c.start, end, thicknessMm: c.thicknessMm, baseMm: 0, topMm: 2700 }], 10);
+}
+
+function deviationRows(cloud: ScanCloud, walls: Parameters<typeof scanWallDeviation>[1], toleranceMm: number): Record<string, string>[] {
   return scanWallDeviation(cloud.points, walls, toleranceMm).map((d) => ({
     no: d.wallId,
     points: String(d.pointCount),
@@ -125,6 +141,7 @@ export function showcaseScanDeviationRows(cloud: ScanCloud = showcaseScanCloud()
     p95: d.p95Mm === null ? "" : d.p95Mm.toFixed(1),
     max: d.maxMm === null ? "" : d.maxMm.toFixed(1),
     beyond: String(d.beyondTolerance),
+    unmeasured: d.unmeasured.length ? d.unmeasured.map((u) => `${m(u.fromMm)} to ${m(u.toMm)}`).join("; ") : "None",
     status: d.status === "within" ? `Within ${toleranceMm} mm` : d.status === "beyond" ? `Beyond ${toleranceMm} mm` : "No points",
   }));
 }
@@ -147,6 +164,7 @@ const DEVIATION_COLUMNS = [
   { key: "p95", label: "95% (MM)" },
   { key: "max", label: "MAX (MM)" },
   { key: "beyond", label: "BEYOND TOLERANCE" },
+  { key: "unmeasured", label: "NOT MEASURED (M ALONG)" },
   { key: "status", label: "RESULT" },
 ];
 
@@ -177,9 +195,10 @@ export function showcaseScanToWallsSheet(): Command[] {
       `A 100 mm cut at 1.2 m above Level 1 through a ${cloud.points.length / 3}-point sample of the ${cloud.pointCount}-point file. Coordinates are in the model, after the stated placement.`,
       "Two faces a wall's thickness apart make one candidate on the line between them. CONFIDENCE scores the geometric fit from 0 to 1. Review both faces before placement.",
     ]),
-    table(DEVIATION, "Deviation from the scan, tolerance 10 mm", DEVIATION_COLUMNS, showcaseScanDeviationRows(cloud, candidates), [
+    table(DEVIATION, "Deviation from the scan, tolerance 10 mm", DEVIATION_COLUMNS, [...showcaseScanDeviationRows(cloud, candidates), ...showcaseScanOverrunRow(cloud, candidates)], [
       "Each candidate as if placed from the floor to 2.7 m. A scan point counts for the wall whose face it is nearest, floor and ceiling left out.",
       "RESULT compares the largest distance with the tolerance. The east wall bows 12 mm at its middle in the scan, so the straight wall fitted to it is beyond 10 mm; a stray point near a corner can tip another.",
+      "NOT MEASURED lists lengths over 250 mm with no scan point, from the wall's start. RESULT doesn't cover them. The last row draws one wall too long to show it.",
     ]),
     { type: "create_sheet", sheetId: SHEET, number: "G-928", name: "SCAN TO WALLS", discipline: "general", group: "General", sortOrder: 928, titleBlock: "ansi_b_mutinybim" },
     {

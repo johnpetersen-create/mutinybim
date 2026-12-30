@@ -45,7 +45,7 @@ const SPANS_EXAMPLE: CfsSpansInput = {
   braces: { topIn: "held", bottomIn: 48, source: "SAMPLE: sheathed floor, bottom flange blocked at 4 ft" }, freeEndHeld: true, service: { steadyPlf: 0, patternPlf: 53.3, spanOver: 480, source: "SAMPLE: L/480 live" },
 };
 export const CFS_SPANS_CALC = defineCalc({
-  id: "struct.cfs_spans", version: "1.0.0", domain: "struct", title: "Cold-formed steel over several supports (AISI S100-16)",
+  id: "struct.cfs_spans", version: "1.1.0", domain: "struct", title: "Cold-formed steel over several supports (AISI S100-16)",
   summary: "One lipped C-section joist, girt or stud over up to six spans with overhangs at either end: moments both ways, shear, the web at every support, each with the moment there, uplift at a support, and deflection. Live load is placed on every combination of spans. Rigid supports, one section throughout, and no moment redistribution.",
   codeFamily: null, needsModel: false, input: cfsSpansSchema, example: SPANS_EXAMPLE,
   run: (input: z.output<typeof cfsSpansSchema>) => report<CfsSpansResult>(checkCfsSpans(input), AID, (r): CalcValue[] => [
@@ -59,7 +59,7 @@ const COLUMN_EXAMPLE: CfsBuiltUpColumnInput = {
   fasteners: { spacingIn: 12, availableLb: 900, source: "SAMPLE: two No. 10 screws, from no maker" }, ends: { kind: "seated", gapIn: 0.0625, source: "SAMPLE: both studs tight in the track over concrete" },
 };
 export const CFS_BUILT_UP_COLUMN_CALC = defineCalc({
-  id: "struct.cfs_built_up_column", version: "1.0.0", domain: "struct", title: "Two studs back to back as a column (AISI S100-16 I1.2)",
+  id: "struct.cfs_built_up_column", version: "1.2.0", domain: "struct", title: "Two studs back to back as a column (AISI S100-16 I1.2)",
   summary: "Two equal lipped C-sections with their webs together. They count as one section only where the fasteners' spacing and strength and the tied ends meet I1.2, with the slenderness it adjusts. Otherwise the pair is two studs side by side, and the result says why.",
   codeFamily: null, needsModel: false, input: cfsBuiltUpColumnSchema, example: COLUMN_EXAMPLE,
   run: (input: z.output<typeof cfsBuiltUpColumnSchema>) => report<CfsBuiltUpColumn>(checkBuiltUpColumn(input), AID, (r): CalcValue[] => [{ key: "acts", label: "The pair acts", value: r.acts, unit: null, cite: cite("I1.2") }, ...r.why.slice(0, 1).map((w): CalcValue => ({ key: "why", label: "Why", value: w, unit: null, cite: cite("I1.2") }))]),
@@ -70,15 +70,15 @@ const HEADER_EXAMPLE: CfsHeaderInput = {
   service: { uniformPlf: 600, spanOver: 360, source: "SAMPLE" },
 };
 export const CFS_HEADER_CALC = defineCalc({
-  id: "struct.cfs_header", version: "1.0.0", domain: "struct", title: "Box or back-to-back steel header (AISI S240-15 B3.3)",
-  summary: "Two C-sections assembled as a box or back to back, as the standard's figures show: bending without lateral buckling, shear, the webs under bearings and concentrated loads with the help B3.3.2 gives a box header's track, the fasteners that join the pair, and deflection.",
+  id: "struct.cfs_header", version: "1.1.0", domain: "struct", title: "Box or back-to-back steel header (AISI S240-15 or S240-20 B3.3)",
+  summary: "Two C-sections assembled as a box or back to back, as the standard's figures show: bending without lateral buckling, shear, the webs under bearings and concentrated loads with the help B3.3.2 gives a box header's track, the fasteners that join the pair, and deflection. The rules are the same in both editions of S240; edition says which one is cited.",
   codeFamily: null, needsModel: false, input: cfsHeaderSchema, example: HEADER_EXAMPLE,
   run: (input: z.output<typeof cfsHeaderSchema>) => report<CfsHeader>(checkCfsHeader(input), AID, (r): CalcValue[] => [lb("end_reaction", "Load at each end", r.endReactionLb)]),
 });
 
 const TRACK_EXAMPLE: CfsTrackInput = { ...steel, designation: "600T150-54", use: "between_studs", spanIn: 16, points: [{ atIn: 5, loadLb: 250 }] };
 export const CFS_TRACK_CALC = defineCalc({
-  id: "struct.cfs_track", version: "1.0.0", domain: "struct", title: "Track in bending (AISI S100-16, S240-15)",
+  id: "struct.cfs_track", version: "1.1.0", domain: "struct", title: "Track in bending (AISI S100-16, S240-15 or S240-20)",
   summary: "A track bent by a load that lands between two studs, by studs that pull between its anchors, or across an opening by load on the wall. Weak-axis and strong-axis bending of the plain channel with local and lateral buckling, shear, and both together. A load within 3/4 in of a stud's center is in line and bends nothing.",
   codeFamily: null, needsModel: false, input: cfsTrackSchema, example: TRACK_EXAMPLE,
   run: (input: z.output<typeof cfsTrackSchema>) => report<CfsTrackResult>(checkCfsTrack(input), AID, (r): CalcValue[] => [lb("reaction", "Most on one support", r.reactionLb), { key: "moment", label: "Moment under the load", value: Math.round(r.momentsLbFt.underLoad), unit: "lbf.ft", cite: FROM_STATED_LOADS }]),
@@ -103,13 +103,13 @@ const SHEAR_EXAMPLE: CfsShearWallInput = {
   holdDown: { availableLb: 4000, stretchIn: 0.1, source: "SAMPLE, from no maker" }, shearAnchorage: { availableLb: 2500, source: "SAMPLE" }, collector: { share: 0.5, availableLb: 1500, source: "SAMPLE" }, drift: { amplify: 1, limitIn: 0.54, source: "SAMPLE: height over 200" },
 };
 export const CFS_SHEAR_WALL_CALC = defineCalc({
-  id: "struct.cfs_shear_wall", version: "1.1.0", domain: "struct", title: "Sheathed steel shear wall (AISI S400-15 E1, E2, E6; S240-15 B5.2)",
-  summary: "One story of a Type I or Type II wall sheathed with wood panels, steel sheet, gypsum or fiberboard. The engineer types the nominal strength in with its document, table, row and limits. Checks the row's framing, shape and spacing limits, wall shear, chords, hold-downs, track anchorage, collector and, for blocked Type I walls of wood or steel, drift. Seismic walls hold the wall's expected strength. Type II is limited to wood and steel, with its opening factor worked out.",
+  id: "struct.cfs_shear_wall", version: "1.3.0", domain: "struct", title: "Sheathed steel shear wall (AISI S400-15 or S400-20 E1, E2, E6; S240-15 or S240-20 B5.2)",
+  summary: "One story of a Type I or Type II wall sheathed with wood panels, steel sheet, gypsum or fiberboard. The engineer types the nominal strength in with its document, table, row and limits. Checks the row's framing, shape and spacing limits, wall shear, chords, hold-downs, track anchorage, collector and, for blocked Type I walls of wood or steel, drift. Seismic walls hold the wall's expected strength. Under S400-20 (edition 2020) that comes from the stated finish, for wood and steel sheet, and is 1.5 times nominal for gypsum and fiberboard. Under 2020 every wall also has to say whether its shear has the building's lean (P-Delta) in it, or give the B2 that multiplies it. Type II is limited to wood and steel, with its opening factor worked out.",
   codeFamily: null, needsModel: false, input: cfsShearWallSchema, example: SHEAR_EXAMPLE,
   run: (input: z.output<typeof cfsShearWallSchema>) => report<CfsShearWallResult>(checkCfsShearWall(input), AID, (r): CalcValue[] => [
     editionValue(input.basis === "seismic" ? "S400" : "S240", r),
-    lb("nominal", "Nominal shear strength", r.nominalLb), lb("design_shear", "Shear the chords and hold-downs are designed for", r.designShearLb), lb("chord_compression", "Chord compression", r.chordCompressionLb), lb("uplift", "Uplift at the hold-down", r.upliftLb),
-    ...(r.openingFactor < 1 ? [<CalcValue>{ key: "opening_factor", label: "Factor for openings", value: Math.round(r.openingFactor * 1000) / 1000, unit: "1", cite: cite("S400-15 C-E1.3.1.2") }] : []),
+    lb("nominal", "Nominal shear strength", r.nominalLb), ...(r.expected ? [<CalcValue>{ key: "expected_factor", label: "Expected strength over nominal", value: Math.round(r.expected.factor * 1000) / 1000, unit: "1", cite: cite(`S400-20 ${input.sheathing.material === "steel" ? "E2" : "E1"}.3.3`) }] : []), ...(r.sway?.kind === "factor" ? [{ ...lb("shear_with_lean", "Stated shear times B2", r.sway.shearLb), cite: cite("C1.2.1.1") }] : []), lb("design_shear", "Shear the chords and hold-downs are designed for", r.designShearLb), lb("chord_compression", "Chord compression", r.chordCompressionLb), lb("uplift", "Uplift at the hold-down", r.upliftLb),
+    ...(r.openingFactor < 1 ? [<CalcValue>{ key: "opening_factor", label: "Factor for openings", value: Math.round(r.openingFactor * 1000) / 1000, unit: "1", cite: cite(`S400-${r.edition.slice(2)} C-E1.3.1.2`) }] : []),
     ...(r.deflectionIn === null ? [] : [<CalcValue>{ key: "deflection", label: "Deflection at the stated shear", value: Math.round(r.deflectionIn * 1000) / 1000, unit: "in", cite: citeChecks(r.checks, cite) }]),
   ]),
 });

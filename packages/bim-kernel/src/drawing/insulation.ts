@@ -3,7 +3,7 @@ import { flexPlanLines, flexRings } from "../routing/flex";
 import { len3, p3, scale3 } from "../routing/geometry";
 import type { BimElement, ModelState, RunFitting, RunSegment, Vec2 } from "../types";
 import { projectSolid, type Projector } from "./projection";
-import { ringPoints, type ElementSolid, type Piece } from "./solids";
+import { loft, ringPoints, type ElementSolid, type Piece } from "./solids";
 import type { LineFn } from "./runs";
 
 /**
@@ -105,7 +105,7 @@ export function insulationSolid(model: Pick<ModelState, "elements">, el: BimElem
     for (let i = 0; i + 1 < tube.rings.length; i++) {
       const r0 = tube.rings[i];
       const r1 = tube.rings[i + 1];
-      if (r0 && r1) pieces.push({ r0: ringPoints(lift(r0)), r1: ringPoints(lift(r1)), smooth: r0.shape !== "rect", edge0: false, edge1: false });
+      if (r0 && r1) pieces.push(loft(lift(r0), lift(r1), false, false));
     }
   }
   return { owner: el.id, category: el.kind === "run_segment" ? "duct" : "duct_fitting", role: "mep", pieces };

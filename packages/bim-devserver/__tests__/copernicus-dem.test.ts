@@ -119,3 +119,85 @@ it("refuses a tile whose width isn't a whole number, instead of reporting made-u
   header.writeDoubleLE(1 / 10.5, pixelScaleAt);
   expect(await read()).toEqual([]);
 });
+
+it("scales Copernicus grid density across 100 m, 500 m, 2 km and 10 km radii and reads across a four-tile intersection", async () => {
+  // Multi-tile fixture serving all 4 tiles meeting at (43 N, -80 W) and all 16 blocks per tile.
+  const tileOrigin = { latitudeDeg: 43, longitudeDeg: -80 };
+  const makeMultiTileFetch = () => {
+    const raw = Buffer.alloc(1024 ** 2 * 4);
+    const pixel = Buffer.alloc(4);
+    pixel.writeFloatBE(125.5);
+    for (let y = 0; y < 1024; y++) {
+      for (let x = 0; x < 1024; x++) {
+        for (let b = 0; b < 4; b++) raw[y * 4096 + x + 1024 * b] = pixel[b]!;
+      }
+      for (let i = y * 4096 + 4095; i > y * 4096; i--) raw[i] = raw[i]! - raw[i - 1]!;
+    }
+    const blockBytes = deflateSync(raw);
+    const makeHeader = (west: number, south: number) => {
+      const header = Buffer.alloc(16384);
+      header.writeUInt32LE(0x002a4949);
+      header.writeUInt32LE(8, 4);
+      let fields = 0, offset = 512;
+      const field = (tag: number, values: number[], real = false) => {
+        const at = 10 + fields++ * 12;
+        header.writeUInt16LE(tag, at);
+        header.writeUInt16LE(real ? 12 : 4, at + 2);
+        header.writeUInt32LE(values.length, at + 4);
+        if (values.length === 1 && !real) header.writeUInt32LE(values[0]!, at + 8);
+        else {
+          header.writeUInt32LE(offset, at + 8);
+          for (const value of values) offset = real ? header.writeDoubleLE(value, offset) : header.writeUInt32LE(value, offset);
+        }
+      };
+      for (const [tag, value] of [[256, 3600], [257, 3600], [258, 32], [259, 8], [277, 1], [317, 3], [322, 1024], [323, 1024], [339, 3]] as const) {
+        field(tag, [value]);
+      }
+      field(324, Array(16).fill(20000));
+      field(325, Array(16).fill(blockBytes.length));
+      field(33550, [1 / 3600, 1 / 3600, 0], true);
+      field(33922, [0, 0, 0, west, south + 1, 0], true);
+      field(34735, [1, 1, 0, 2, 1025, 0, 1, 2, 2048, 0, 1, 4326]);
+      header.writeUInt16LE(fields, 8);
+      return header;
+    };
+    const headers = new Map<string, Buffer>([
+      ["N42_00_W080_00", makeHeader(-80, 42)],
+      ["N42_00_W081_00", makeHeader(-81, 42)],
+      ["N43_00_W080_00", makeHeader(-80, 43)],
+      ["N43_00_W081_00", makeHeader(-81, 43)],
+    ]);
+    const touchedTiles = new Set<string>();
+    const fetchImpl: typeof fetch = async (url, init) => {
+      const m = String(url).match(/([NS]\d{2}_00_[EW]\d{3}_00)/);
+      const key = m?.[1] ?? "";
+      const hdr = headers.get(key);
+      if (!hdr) return new Response(null, { status: 404 });
+      touchedTiles.add(key);
+      const range = new Headers(init?.headers).get("range")!;
+      const body = range === "bytes=0-16383" ? hdr : blockBytes;
+      return new Response(new Uint8Array(body), {
+        status: 206,
+        headers: { etag: `"${key}"`, "content-length": String(body.length), "content-range": `${range.replace("=", " ")}/500000` },
+      });
+    };
+    return { fetchImpl, touchedTiles };
+  };
+
+  const { fetchImpl, touchedTiles } = makeMultiTileFetch();
+  const source = copernicusGlo30();
+  for (const [radiusM, expectedDim] of [[100, 9], [500, 35], [2_000, 61], [10_000, 61]] as const) {
+    const { demGrid, demCoverage } = await fetchSiteDem(fetchImpl, tileOrigin, radiusM, source);
+    expect(demCoverage).toMatchObject({
+      dimension: expectedDim,
+      requested: expectedDim ** 2,
+      received: expectedDim ** 2,
+      status: "complete",
+    });
+    expect(demGrid?.cols).toBe(expectedDim);
+    expect(demGrid?.rows).toBe(expectedDim);
+    expect(demGrid?.elevationsM[0]).toBe(125.5);
+    expect(demGrid?.demSource?.spacingM).toBeCloseTo((2 * radiusM) / (expectedDim - 1), 6);
+  }
+  expect(touchedTiles.size).toBe(4);
+});

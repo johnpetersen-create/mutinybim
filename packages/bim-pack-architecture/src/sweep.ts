@@ -1,6 +1,6 @@
 import { SWEEP_SECTION_MAX_CORNERS, asElementId, geometryAt, sectionSweepProblem, sweepOffsetLine, sweepSection, type BimElement, type ElementKindItem, type KindSolidShape, type ParamValue, type PlanGraphic, type StoredAddOnElement, type Vec2 } from "@permitzip/bim-kernel";
 import { creationOnlyValueRefusal } from "./creation-only";
-import { encodeRailingPath, parseRailingPath } from "./railing";
+import { parseRailingPath } from "./railing";
 
 /**
  * A profile swept along a path (`architecture.sweep` → `IfcCovering` MOLDING): a cornice or band course run along a
@@ -13,7 +13,7 @@ import { encodeRailingPath, parseRailingPath } from "./railing";
 
 export const SWEEP_KIND = "architecture.sweep";
 /**
- * The plan path as text, `"x,y;x,y;…"` mm (`encodeSweepPoints`), beside a `line` placement: read when the sweep is
+ * The plan path as text, `"x,y;x,y;…"` mm (`encodeRailingPath`), beside a `line` placement: read when the sweep is
  * made. Kept for older peers and saved commands; it is a value, so it holds at most 400 characters (about eight points
  * at building coordinates). A longer path is drawn with a `polyline` placement (`elements:create_polyline`), which
  * carries up to `SWEEP_PATH_MAX_POINTS` (512) points as plan geometry.
@@ -25,12 +25,12 @@ export const SWEEP_PATH_KEY = "architecture.sweep_path";
  * `SWEEP_SECTION_MAX_CORNERS` (128) corners travels whole; an older peer takes 400 characters, about 30 to 40 corners.
  */
 export const SWEEP_SECTION_KEY = "architecture.sweep_section";
-/** The widest corner a section's text holds: 0.1 mm, as far from the path as a corner may be (20 m). */
-const WIDEST_SECTION_CORNER = "-19999.9,-19999.9";
+/** The widest corner a section's text holds: 0.001 mm, as far from the path as a corner may be (20 m). */
+const WIDEST_SECTION_CORNER = "-19999.999,-19999.999";
 /**
  * The most characters `architecture.sweep_section` holds: `SWEEP_SECTION_MAX_CORNERS` corners and the first one
  * repeated, each the widest a corner can be written (`encodeSweepPoints`), so every section the sweep takes fits
- * (2,321). A 128-corner round section 12 in. across takes about 1,400 to 1,500.
+ * (2,837). A 128-corner round section 12 in. across takes about 1,900 to 2,000.
  */
 export const SWEEP_SECTION_MAX_LENGTH = (SWEEP_SECTION_MAX_CORNERS + 1) * (WIDEST_SECTION_CORNER.length + 1) - 1;
 
@@ -58,10 +58,16 @@ type Elements = Readonly<Record<string, BimElement>>;
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const isPoint = (v: unknown): v is Vec2 => typeof v === "object" && v !== null && num((v as { x?: unknown }).x) !== null && num((v as { y?: unknown }).y) !== null;
+/** The path is kept to 0.1 mm, as walls and railings are. */
 const tenth = (v: number): number => Math.round(v * 10) / 10 + 0;
+/**
+ * A section is kept to 0.001 mm: its sizes are small, and 1/4 in. is 6.35 mm. Half a unit rounds away from zero, so a
+ * section mirrored to the other side of the path keeps the same size.
+ */
+const sectionMm = (v: number): number => (Math.sign(v) * Math.round(Math.abs(v) * 1000)) / 1000 + 0;
 
-/** Encode a plan path or a section as `"x,y;x,y;…"` (0.1 mm) for a command's values. */
-export const encodeSweepPoints: (points: readonly Vec2[]) => string = encodeRailingPath;
+/** Encode a sweep's section as `"x,y;x,y;…"` (0.001 mm) for a command's values. */
+export const encodeSweepPoints = (points: readonly Vec2[]): string => points.map((p) => `${sectionMm(p.x)},${sectionMm(p.y)}`).join(";");
 
 /** Decode `"x,y;x,y;…"` (or a JSON point list) into points, or null. */
 export function parseSweepPoints(raw: unknown): readonly Vec2[] | null {
@@ -107,7 +113,7 @@ export function trimProfileSection(shape: TrimProfileShape, projectionMm?: numbe
         return Array.from({ length: 13 }, (_, i): [number, number] => [p * Math.cos((Math.PI * i) / 12), h * Math.sin((Math.PI * i) / 12)]);
     }
   })();
-  return pts.map(([x, y]) => ({ x: tenth(x), y: tenth(y) }));
+  return pts.map(([x, y]) => ({ x: sectionMm(x), y: sectionMm(y) }));
 }
 
 /** A stored record as a sweep, or null when it isn't one in this shape (kept as stored). */
@@ -209,7 +215,7 @@ export const SWEEP_KIND_ROW: ElementKindItem = {
         ? (placement.closed ? [...placement.points, geometryAt(placement.points, 0)] : placement.points)
         : (parseSweepPoints(input.values?.[SWEEP_PATH_KEY]) ?? [placement.start, placement.end]);
       const path = rawPath.map((p) => ({ x: tenth(p.x), y: tenth(p.y) }));
-      const outline = section.map((p) => ({ x: tenth(p.x), y: tenth(p.y) }));
+      const outline = section.map((p) => ({ x: sectionMm(p.x), y: sectionMm(p.y) }));
       const baseOffsetMm = num(input.values?.["architecture.base_offset_mm"]) ?? 0;
       const problem = sectionSweepProblem(outline, path.map((p) => ({ ...p, z: 0 })));
       if (problem) return { refused: problem };

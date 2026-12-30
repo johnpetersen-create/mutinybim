@@ -80,7 +80,9 @@ function family(s: Spec): FittingFamily {
   // A continuous bend has one geometric input. Its radius fixes both tangent points.
   if (s.info.form === "bend" && s.info.rOverD !== undefined) params.push(rOverDParam(s.info.rOverD, continuous ? 100 : 6));
   params.push(...(s.extra ?? []));
-  if (!continuous) params.push(takeoutParam);
+  if (s.info.form === "trap" && s.types.includes("elbow")) {
+    params.push({ ...takeoutParam, label: "Inlet take-out above arm (0: one outside diameter)" });
+  } else if (!continuous) params.push(takeoutParam);
   const isBranch = s.types.some((t) => t === "tee" || t === "wye");
   return {
     id: s.id,
@@ -391,8 +393,15 @@ export const PIPE_FITTING_FAMILIES: readonly FittingFamily[] = [
   // Use the generic valve envelope only. The selected valve and setting determine its loss.
   family({ id: "pipe.valve.balancing", name: "Balancing valve", trade: "Balancing valve",
     types: ["accessory"], loss: "coefficient_required",
-    info: water("inline", { accessory: "valve", layingOverOd: 2.6 }),
+    info: water("inline", { accessory: "valve", layingOverOd: 2.6, sizesIn: { min: 0.5, max: 4 } }),
     description: "Adjusts branch flow. Supply a verified loss coefficient for the selected valve setting." }),
+  // Selected on the existing turn below a fixture. No change to automatic drain turns.
+  family({ id: "dwv.fixture_p_trap", name: "Fixture P-trap", trade: "Fixture P-trap",
+    types: ["elbow"], angles: "90", loss: "not_calculated",
+    info: dwv("trap", { services: ["drainage"], materials: ["pvc", "abs"], joints: ["solvent_weld"],
+      sizesIn: { min: 1.25, max: 2 }, direction: { vh: true, hv: false, hh: false } }),
+    extra: [{ key: "seal_mm", label: "Trap seal depth", kind: "number", unit: "mm", default: 63.5, min: 50.8, max: 101.6 }],
+    description: "Joins the tailpiece directly to the drain arm. Generic dimensions. Verify the actual fitting, joints and seal before fabrication." }),
 ];
 
 // ------------------------------------------------------------------ slot defaults
@@ -520,7 +529,7 @@ export function pipeFamilyFit(family: FittingFamily, f: FittingFitContext): stri
       if (Math.abs(branchAngle - 90) <= 1) {
         return `A ${family.name.toLowerCase()} takes its branch at ${info.branch.angleDeg}°; this branch leaves square to the run, so use a combination wye & 1/8 bend`;
       }
-      return `A ${family.name.toLowerCase()} takes its branch at ${info.branch.angleDeg}°; this branch leaves at ${Math.round(branchAngle)}°, so use a wye (${Math.round(branchAngle)}°)`;
+      return `A ${family.name.toLowerCase()} takes its branch at ${info.branch.angleDeg}°; this branch leaves at ${Math.round(branchAngle * 10) / 10}°${Math.abs(branchAngle - 45) <= 1 ? ", so use a wye" : ""}`;
     }
   }
   return null;

@@ -42,6 +42,7 @@ const RunProperties = dynamic(() => import('./RunProperties').then((m) => m.RunP
 // Reads the firm library only when a placed part is selected.
 const PartUpdateReview = dynamic(() => import('./part-editor/PartUpdateReview').then((m) => m.PartUpdateReview), { ssr: false })
 const SavedSliderCard = dynamic(() => import('./inspector/SavedSliderCard').then((m) => m.SavedSliderCard), { ssr: false })
+const SavedOperationsCard = dynamic(() => import('./inspector/SavedOperationsCard').then((m) => m.SavedOperationsCard), { ssr: false })
 
 const INSPECTOR_BLOCKED = "Live editing isn't connected, so changes can't be saved"
 
@@ -291,6 +292,13 @@ export function SelectionPanel({
         {el.straightSlider !== undefined && (
           <SavedSliderCard model={sliderModel} part={el}
             onPark={canEdit ? () => session.submitCommand({ type: 'park_straight_slider', childId: el.id }, 'Realign saved slider') : undefined} />
+        )}
+        {el.savedOperations && el.savedOperations.length > 0 && (
+          <SavedOperationsCard
+            model={view}
+            part={el}
+            onSelect={(ids) => void session.selectGroup('box', ids, null)}
+          />
         )}
       </PartProperties>
     )

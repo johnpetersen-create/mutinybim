@@ -179,6 +179,11 @@ function arcFraction(c: GridArc, angle: number): number | null {
   return d - span <= slack ? 1 : TURN - d <= slack ? 0 : null;
 }
 
+/** Where a point squares onto an arc's sweep (0 start, 1 end, within 0.5 mm of an end counts), or null past its drawn ends. */
+export function gridArcFractionAt(c: GridArc, q: Vec2): number | null {
+  return arcFraction(c, Math.atan2(q.y - c.center.y, q.x - c.center.x));
+}
+
 /** The points of a grid line that bound it: its ends, and where an arc reaches furthest east, north, west and south. */
 export function gridCurveExtremes(c: GridCurve): Vec2[] {
   if (c.kind === "line") return [c.start, c.end];

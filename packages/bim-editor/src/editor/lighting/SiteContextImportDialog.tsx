@@ -786,7 +786,7 @@ export function SiteContextImportDialog({
 
             {includeTerrain && (
               <p className="text-xs text-muted-foreground">
-                Live Open-Elevation uses up to 49 of 500 monthly coordinates per IP. Terrain is approximate, not survey.
+                Live terrain scales up to 61×61 on Copernicus GLO-30 (30 m) or stays 7×7 (49 of 500 monthly coordinates/IP) on Open-Elevation. Approximate, not survey.
               </p>
             )}
             <div className="flex items-center justify-end">
@@ -842,7 +842,11 @@ export function SiteContextImportDialog({
                   </Badge>
                   <Badge variant="secondary" data-testid="site-context-preview-dem">
                     {fetchedPreview.demGrid
-                      ? `DEM ${fetchedPreview.demGrid.cols}×${fetchedPreview.demGrid.rows}`
+                      ? `DEM ${fetchedPreview.demGrid.cols}×${fetchedPreview.demGrid.rows}${
+                          fetchedPreview.demGrid.demSource?.spacingM !== undefined
+                            ? ` · ${fetchedPreview.demGrid.demSource.spacingM.toFixed(1)} m`
+                            : ''
+                        }`
                       : 'No DEM'}
                   </Badge>
                   <Badge variant="secondary" data-testid="site-context-preview-imagery">

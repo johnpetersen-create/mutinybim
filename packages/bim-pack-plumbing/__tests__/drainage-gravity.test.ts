@@ -73,6 +73,27 @@ describe("floors against the sewer (6144: the manhole was found above the baseme
     expect(drainageParts(b.head.elements)).toEqual({ sewerConnections: ["mh-1"], pumps: ["sgp-1"], valves: ["bwv-1"] });
   });
 
+  it("omits floors served entirely by another sewer and keeps shared floors", () => {
+    const b = new DrainageBuilding();
+    b.manhole({ invertFt: -12, rimFt: -11 }, "mh-1", "MH-1");
+    b.manhole({ invertFt: -8.5, rimFt: -2 }, "mh-2", "MH-2");
+    b.drains("deep", "lvl-b", 1, 4, "mh-1");
+    b.drains("upper", "lvl-1", 1, 2, "mh-1");
+    b.drains("shallow", "lvl-b", 1, 2, "mh-2");
+    b.drains("unassigned", "lvl-b", 1, 3);
+    b.pump("sgp-1", "SGP-1", { backwater_valve: true });
+    b.valve("bwv-1", "BWV-1");
+    b.drains("pumped", "lvl-b", 1, 2, "sgp-1");
+    b.drains("valved", "lvl-b", 1, 2, "bwv-1");
+    const conn = sewerConnectionOf(b.head.elements, "mh-2");
+    if (!conn) throw new Error("no sewer connection");
+    expect(floorsAgainstSewer(b.head.elements, conn)).toMatchObject([{
+      loadIds: ["pumped-1", "shallow-1", "unassigned-1", "valved-1"],
+      needPump: ["shallow-1", "unassigned-1", "valved-1"],
+      needValve: ["shallow-1", "unassigned-1"],
+    }]);
+  });
+
   it("a model with no drainage parts has none, and rows typed in a table sit on no floor", () => {
     const b = new DrainageBuilding();
     b.rows("row", 3, 2);

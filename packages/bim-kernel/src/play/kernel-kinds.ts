@@ -12,6 +12,7 @@ import { partWithoutPictures } from "../materials/part-materials";
 import { forkLoadOf } from "../part-model/load";
 import { isStudSpaceLayer } from "../elements/material-layers";
 import { layerSetOfEntry, materialDefOfEntry, PROJECT_LAYER_SET_ENTRY_TYPE, PROJECT_MATERIAL_ENTRY_TYPE } from "../materials/project";
+import { classDisciplinesOf } from "../import/imported-disciplines";
 import { usablesOf } from "../use/usable";
 import { wallCutsOf } from "../hosting/wall-cuts";
 import type { KindPlayFace, PlayContext } from "./face";
@@ -93,7 +94,7 @@ function playView(view: KindOf<"view">, ctx: PlayContext): Partial<KindOf<"view"
   // Nobody arrives in the others, so where they look from stays behind.
   if (view.id !== ctx.startViewId) delete props.camera3d;
   // What another view shows, or something drawn needs, is hidden here and sent. Of the rest a guest isn't told that it is there.
-  for (const key of ["hiddenElementIds", "halftoneElementIds"] as const) {
+  for (const key of ["hiddenElementIds", "halftoneElementIds", "hatchedElementIds"] as const) {
     const sent = from[key]?.filter((id) => ctx.sent(id));
     if (sent?.length) props[key] = sent;
   }
@@ -201,8 +202,10 @@ export const KERNEL_PLAY: Readonly<Partial<Record<Kernel, KindPlayFace | false>>
         const type = ctx.elements[part.typeId];
         const own = type?.kind === "part_type" ? playPartType(type.definition, ctx.viewWords).values : undefined;
         const { host } = part;
+        // Whose drawings show it, worked out here: the IFC class that says so stays behind.
+        const drawnFor = classDisciplinesOf(ctx.elements, part);
         // What it stands on in a linked file has that file's name on it, and where it stands is its own.
-        return { ...markShown(part, ctx), values: playValues(part.values, own), ...(host && !("linkedModelId" in host) ? { host: playHost(host) } : {}) };
+        return { ...markShown(part, ctx), values: playValues(part.values, own), ...(host && !("linkedModelId" in host) ? { host: playHost(host) } : {}), ...(drawnFor ? { drawnFor } : {}) };
       },
     }),
     play("part_type", [], { shape: (type, ctx) => (ctx.usesType(type.id) ? { definition: withKeptLook(playPartType(type.definition, ctx.viewWords).definition, ctx.elements) } : null),

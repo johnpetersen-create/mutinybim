@@ -248,16 +248,28 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     room = (await runExample(GLOW_ROOM, { repoRoot: REPO_ROOT, modelId: "glow-room", runner })).model;
   }, 120_000);
 
-  const inside = (): ScriptExportRequest => ({
+  const inside = (emitterDimmer = 1): ScriptExportRequest => ({
     target: "still",
     scope: { kind: "model" },
     label: "Glow room",
     render: {
       kind: "still", width: 64, height: 40, samples: 8, bounces: 2,
       camera: { eyeMm: { x: 600, y: 600, z: 1500 }, targetMm: { x: 4300, y: 3000, z: 900 }, fovDeg: 75 },
-      atmosphere: { lightingPreset: "night_blackout", useSolarTime: false },
+      atmosphere: { lightingPreset: "night_blackout", useSolarTime: false, emitterDimmer },
     },
   });
+
+  it("honor the view dimmer on a threaded still without changing the room", async () => {
+    const off = await renderPresentation(room, inside(0), { threads: 2 });
+    expect(off.metadata.render).toMatchObject({ glowing_triangles: 0 });
+    expect(off.summary).toContain("emitter brightness 0%");
+    const half = await renderPresentation(room, inside(0.5), { threads: 2 });
+    const full = await renderPresentation(room, inside(), { threads: 1 });
+    const luma = (job: typeof full) => Number((job.metadata.render as Record<string, unknown>).mean_luma);
+    expect(luma(half)).toBeGreaterThan(luma(off));
+    expect(luma(full)).toBeGreaterThan(luma(half));
+    expect(half.summary).toContain("emitter brightness 50%");
+  }, 60_000);
 
   it("light the room they're in, the same on one thread and several", async () => {
     const one = await renderPresentation(room, inside(), { threads: 1 });
@@ -338,6 +350,14 @@ describe("render light", () => {
     expect(renderLighting(model, { useSolarTime: true }).words).toMatch(/^sun at 14:00 on day 172/);
     expect(renderLighting(model, { localTimeHours: 23.9999 }).words).toMatch(/^sun at 00:00/);
     expect(renderLighting(model, { lightingPreset: "dusk", localTimeHours: 16.9999, useSolarTime: false }).words).toBe("dusk light preset");
+  });
+
+  it("keeps daylight and exposure unchanged when the lamps dim at noon and midnight", () => {
+    for (const localTimeHours of [12, 0]) {
+      const before = renderLighting(model, { localTimeHours, exposureOffset: 1 }).lighting;
+      const after = renderLighting(model, { localTimeHours, exposureOffset: 1, emitterDimmer: 0.3 }).lighting;
+      expect(after).toEqual({ ...before, emitterDimmer: 0.3 });
+    }
   });
 
   it("puts the noon preset's sun high in the sky and the night preset's light far dimmer", () => {

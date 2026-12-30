@@ -1,4 +1,4 @@
-import { declaredConnectorDemand, isSourceNode, isSupplyDeliveryKind, lengthText, levelElevationOf, orphanedFittingReason, partOpenConnectors, parallelSupplyBalance, pipeComponent, pipeNodeId, quantityText, routingIssues, runLoadTree, runNeighbours, runOpenEnds, segmentAxisLengthMm, serviceById, unitSystemOf, type BimElement, type RunIssue } from "@permitzip/bim-kernel";
+import { declaredConnectorDemand, isSourceNode, isSupplyDeliveryKind, lengthText, levelElevationOf, orphanedFittingReason, partOpenConnectors, parallelSupplyBalance, pipeComponent, pipeNodeId, quantityText, routingIssues, runLoadTree, runNeighbours, runOpenEnds, segmentAxisLengthMm, serviceById, supplySourceNodes, unitSystemOf, type BimElement, type RunIssue } from "@permitzip/bim-kernel";
 import { partPrimitives } from "../../shapes";
 import { clip, feet } from "../format";
 import { emitNotChecked } from "../not-checked";
@@ -150,7 +150,7 @@ export const systemRules: readonly RuleDef[] = [
   },
   {
     id: "parallel-supply-flow",
-    version: 1,
+    version: 2,
     pack: "systems",
     severity: "warning",
     title: "Stored pipe flow counts from one source on a shared supply header",
@@ -170,7 +170,7 @@ export const systemRules: readonly RuleDef[] = [
         if (seen.has(id) || segment?.kind !== "run_segment" || !(segment.flow > 0)) continue;
         const nodes = pipeComponent(elements, id);
         for (const node of nodes) seen.add(node);
-        const sources = nodes.filter(node => isSourceNode(elements, node));
+        const sources = supplySourceNodes(elements, nodes, el.systemKind);
         const first = sources[0];
         if (sources.length < 2 || !first) continue;
         const { demand, complete, peaks } = parallelSupplyBalance(elements, runLoadTree(elements, first));
@@ -192,7 +192,7 @@ export const systemRules: readonly RuleDef[] = [
           at: atOf(ctx, elements[legs[0] ?? ""] ?? segment),
           message: peaks
             ? `${total}Stored flows differ from the source designs. Recalculate the run before sizing.`
-            : `${total}Stored flows count from one source by ID. Verify the split before sizing the supply legs.`,
+            : `${total}${sources.length} sources feed this header. Stored flows count from one ${isSourceNode(elements, first) ? "source" : "starting point"} chosen by ID. Verify the split before sizing the supply legs.`,
         });
       }
     },

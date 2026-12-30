@@ -9,7 +9,7 @@
  */
 import { DEFAULT_SETTINGS, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
-import { building, defineScript, documents, equipment, kitDeclarations, parts, runScript, schedule, searchReference, sliceModel, units, type AssetRegister } from "../src";
+import { building, defineScript, documents, equipment, kitDeclarations, parts, runScript, schedule, searchReference, sliceModel, units, type AssetHandoverWorkbook, type AssetRegister } from "../src";
 
 const FEATURES = Object.values(PROTOCOL_FEATURES);
 
@@ -103,7 +103,19 @@ describe("asset register in the kit (#2263)", () => {
     await expect(run((ctx) => { place(ctx); parts.setAssetCare(ctx, "t.pump", { warrantyStart: "soon" }); })).rejects.toThrow(/parts\.setAssetCare: Pump Inline: "soon" isn't a date written YYYY-MM-DD/);
     await expect(run((ctx) => { place(ctx); parts.setWarrantyStart(ctx, "P-1", "2027-01-01"); })).rejects.toThrow(/keeps one warranty start for every unit/);
     await expect(run((ctx) => { place(ctx); schedule.assetRegister(ctx, { categories: ["boiler" as never] }); })).rejects.toThrow(/"boiler" isn't a part category/);
-    await expect(run((ctx) => { place(ctx); schedule.assetRegister(ctx, { space: ["x"] } as never); })).rejects.toThrow(/space isn't an option/);
+    await expect(run((ctx) => { place(ctx); schedule.assetRegister(ctx, { space: ["x"] } as never); })).rejects.toThrow(/Unknown schedule\.assetRegister option "space" .*"spaces"/);
+  });
+
+  it("rejects schedule creation keys and arrays as filters before returning an unfiltered register", async () => {
+    for (const read of [schedule.assetHandover, schedule.assetRegister]) {
+      await expect(run((ctx) => { read(ctx, { id: "P-1" } as never); })).rejects.toThrow(/Unknown .* option "id"/);
+      await expect(run((ctx) => { read(ctx, { name: "Pump" } as never); })).rejects.toThrow(/Unknown .* option "name"/);
+      await expect(run((ctx) => { read(ctx, [] as never); })).rejects.toThrow(/options as an object/);
+    }
+    await run((ctx) => {
+      place(ctx);
+      expect(documents.assetRegisterSchedule(ctx, { id: "register", name: "Register" })).toBe("register");
+    });
   });
 
   it("refuses to read the register from a slice that would make spaces or systems read missing", async () => {
@@ -134,11 +146,34 @@ describe("asset register in the kit (#2263)", () => {
     expect(reg!.problems).toEqual([]);
   });
 
+  it("lays the same register out as a handover workbook's sheets", async () => {
+    let reg: AssetRegister | undefined;
+    let book: AssetHandoverWorkbook | undefined;
+    await run((ctx) => {
+      const space = place(ctx);
+      parts.setAssetCare(ctx, "t.pump", { warrantyStartPerUnit: true, warrantyYears: 2, maintenance: [{ task: "Check seal", intervalMonths: 6 }] });
+      parts.setWarrantyStart(ctx, "P-1", "2027-07-15");
+      reg = schedule.assetRegister(ctx, { spaces: [space] });
+      book = schedule.assetHandover(ctx, { spaces: [space] });
+    });
+    expect(book!.sheets.map((s) => s.name)).toEqual(["Contents", "Type", "Component", "System", "Job", "Gaps"]);
+    const component = book!.sheets.find((s) => s.name === "Component")!;
+    expect(component.rows.map((r) => r[0])).toEqual(reg!.rows.map((r) => r.mark));
+    expect(component.rows[0]?.[component.columns.indexOf("WarrantyEndDate")]).toBe("2029-07-15");
+    expect(component.rows[1]?.[component.columns.indexOf("WarrantyEndDate")]).toBe("MISSING");
+    expect(book!.sheets.find((s) => s.name === "Job")!.rows).toEqual([["Check seal", "Pump: Inline", 6, "month", "", "t.pump#1"]]);
+    await expect(run((ctx) => { schedule.assetHandover(ctx); }, { kinds: ["part", "part_type"] })).rejects.toThrow(/schedule\.assetHandover reads each part's type/);
+    await expect(run((ctx) => { schedule.assetHandover(ctx, { categories: ["boiler" as never] }); })).rejects.toThrow(/schedule\.assetHandover: "boiler" isn't a part category/);
+  });
+
   it("is in the reference and the declarations", () => {
     const decl = kitDeclarations();
     expect(decl).toContain("assetRegister(ctx: ScriptContext, options?: AssetRegisterReadOptions): AssetRegister");
     expect(decl).toContain("setAssetCare(ctx: ScriptContext, partTypeRef: string, input: AssetCareInput)");
     expect(decl).toContain("export interface AssetRegisterRow");
+    expect(decl).toContain("assetHandover(ctx: ScriptContext, options?: AssetRegisterReadOptions): AssetHandoverWorkbook");
+    expect(decl).toContain("export interface AssetHandoverWorkbook");
+    expect(searchReference("asset register handover spreadsheet cobie").map((h) => h.name)).toEqual(expect.arrayContaining(["schedule.assetHandover"]));
     expect(searchReference("asset register warranty handover").map((h) => h.name)).toEqual(expect.arrayContaining(["schedule.assetRegister"]));
   });
 });

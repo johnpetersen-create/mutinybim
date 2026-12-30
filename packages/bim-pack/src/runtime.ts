@@ -79,6 +79,7 @@ export {
   type DisciplineDisplay,
   type DisciplineGroup,
   type DisciplineIfcHint,
+  type ImportedClass,
   disciplineLabel,
   disciplineCovers,
   RESPONSIBILITY_FEATURE,
@@ -193,6 +194,7 @@ export { SECTION_PARAMETER_POINT, type SectionParameterInput, type SectionParame
 export { LINKED_PLAN_DISPLAY_POINT, linkedPlanDisplay, linkedPlanPlacement, type LinkedPlanDisplayRow, type LinkedPlanDisplay, type LinkedPlanRule, type LinkedPlanRange, type LinkedPlanPlacement } from "@permitzip/bim-kernel";
 export { LINKED_REFERENCE_POINT, linkedReferenceRules, type LinkedReferenceRow, type LinkedReferenceRule, type LinkedReferenceRules, type LinkedEnvelopeRole } from "@permitzip/bim-kernel";
 export { CLASS_SOLIDS_POINT, SOLID_LOOKS, type ClassSolidsRow, type ClassSolidPart, type ClassSolidsFace, type SolidLook } from "@permitzip/bim-kernel";
+export { CLASS_CLEARANCES_POINT, classClearancesOf, hasClassClearances, type ClassClearanceZone, type ClassClearancesFace, type ClassClearancesRow } from "@permitzip/bim-kernel";
 export { LOOKUP_TABLE_ITEM_TYPE, lookupTableSchema, type LookupTable, lookupTableProblems, lookupTable } from "@permitzip/bim-kernel/policy";
 // Contract 1.12.0 (round 14 wave 0).
 export { LIBRARY_ROWS_POINT, LIBRARY_ROW_SECTIONS, LIBRARY_ADDON_ROWS_FEATURE, type LibraryRow, type LibraryRowSection, type AddonLibraryRows, libraryRowsOf } from "@permitzip/bim-kernel";

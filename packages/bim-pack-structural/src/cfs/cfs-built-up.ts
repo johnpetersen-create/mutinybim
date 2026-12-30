@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
 import { availableStrength, CheckList, type CfsCheck } from "./cfs-check";
+import { cfsEditionOf, underEdition } from "./cfs-edition";
 import { cfsHoleSchema, cfsMemberSchema, shapeOf } from "./cfs-member";
 import { cfsGross, type CfsShape } from "./cfs-section";
 import { axialCompression, CFS_E, CFS_G, effectiveArea, effectiveBending, lateralStress, serviceInertia, shortColumnCaution, strongAxisBending, webCrippling, webShear, type CfsMaterial, type CfsStrength } from "./cfs-strength";
@@ -19,7 +20,7 @@ import { axialCompression, CFS_E, CFS_G, effectiveArea, effectiveBending, latera
 const plus = z.number().finite().positive();
 const words = z.string().trim().min(3).max(300);
 const member = cfsMemberSchema.shape;
-const steel = { designation: member.designation, dimensions: member.dimensions, fyKsi: member.fyKsi, fuKsi: member.fuKsi, materialSource: words, method: member.method, combination: words, loadSource: words };
+const steel = { edition: member.edition, designation: member.designation, dimensions: member.dimensions, fyKsi: member.fyKsi, fuKsi: member.fuKsi, materialSource: words, method: member.method, combination: words, loadSource: words };
 
 export const cfsBuiltUpColumnSchema = z.strictObject({
   ...steel,
@@ -57,6 +58,12 @@ export interface CfsBuiltUpColumn {
   readonly slendernessTogether: number;
 }
 
+/** Whether a finished list is complete and passes, read again after an edition may have opened one of its checks. */
+const judged = (checks: readonly CfsCheck[]) => {
+  const complete = checks.length > 0 && checks.every((c) => c.status === "ok" || c.status === "over");
+  return { checks, complete, passes: complete && checks.every((c) => c.status === "ok") };
+};
+
 /** Two C-sections back to back, each about its own web's outer face where they touch. */
 export function backToBack(s: CfsShape) {
   const g = cfsGross(s);
@@ -67,12 +74,18 @@ export function backToBack(s: CfsShape) {
   return {
     areaIn2, ixIn4, iyIn4, rxIn: g.rxIn, ryIn: Math.sqrt(iyIn4 / areaIn2), roIn: Math.sqrt((ixIn4 + iyIn4) / areaIn2), jIn4: 2 * g.jIn4,
     // Each stud turns about the shared line and warps by itself: its own warping, and bending of its shear center's sideways path.
-    cwIn6: 2 * (g.cwIn6 + g.ixIn4 * (g.mIn + s.thicknessIn / 2) ** 2),
+    // The shear center is behind the web, on the other stud's side of the line where they touch, so half a thickness comes off.
+    cwIn6: 2 * (g.cwIn6 + g.ixIn4 * (g.mIn - s.thicknessIn / 2) ** 2),
     riIn: Math.min(g.rxIn, g.ryIn),
   };
 }
 
 export function checkBuiltUpColumn(i: z.output<typeof cfsBuiltUpColumnSchema>): CfsBuiltUpColumn | { refused: string } {
+  const r = pairChecks(i);
+  return "refused" in r ? r : { ...r, ...judged(underEdition(r.checks, cfsEditionOf(i))) };
+}
+
+function pairChecks(i: z.output<typeof cfsBuiltUpColumnSchema>): CfsBuiltUpColumn | { refused: string } {
   const p = shapeOf(i);
   if (!p.ok) return { refused: p.reason };
   const s = p.shape;
@@ -111,7 +124,7 @@ export function checkBuiltUpColumn(i: z.output<typeof cfsBuiltUpColumnSchema>): 
   if (e.kind === "none") missed.push("the ends are not tied (I1.2(b))");
   else if (e.kind === "fastened" && (e.spacingIn > 4 * e.diameterIn + 1e-9 || e.lengthIn < 1.5 * width - 1e-9)) missed.push(`the end fasteners need to be within ${(4 * e.diameterIn).toFixed(2)} in of each other for ${(1.5 * width).toFixed(1)} in (I1.2(b))`);
   else if (e.kind === "welded" && e.lengthIn < width - 1e-9) missed.push(`the end welds are shorter than ${width.toFixed(2)} in (I1.2(b))`);
-  else if (e.kind === "seated" && e.gapIn > 0.125 + 1e-9) missed.push("the studs aren't seated within 1/8 in (S240-15 B1.3.1, C3.4.3)");
+  else if (e.kind === "seated" && e.gapIn > 0.125 + 1e-9) missed.push(`the studs aren't seated within 1/8 in (S240-${cfsEditionOf(i).slice(2)} B1.3.1, C3.4.3)`);
   if (i.fasteners.availableLb < need) missed.push(`a fastener place carries ${Math.round(i.fasteners.availableLb)} lb and ${Math.round(need)} lb is needed (I1.2(c))`);
 
   const list = new CheckList(i.method);
@@ -169,6 +182,11 @@ export interface CfsHeader { readonly shape: CfsShape; readonly checks: readonly
 
 /** A back-to-back or box header to S240-15 B3.3.1 and B3.3.2: no lateral buckling once it is assembled as the standard's figures show. */
 export function checkCfsHeader(i: z.output<typeof cfsHeaderSchema>): CfsHeader | { refused: string } {
+  const r = headerChecks(i);
+  return "refused" in r ? r : { ...r, ...judged(underEdition(r.checks, cfsEditionOf(i))) };
+}
+
+function headerChecks(i: z.output<typeof cfsHeaderSchema>): CfsHeader | { refused: string } {
   const p = shapeOf(i);
   if (!p.ok) return { refused: p.reason };
   const s = p.shape;

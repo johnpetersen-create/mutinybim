@@ -34,6 +34,27 @@ export function convexHullCcw(points: readonly Vec2[]): Vec2[] {
   return [...lower, ...upper];
 }
 
+/** Whether two entries are at least the given distance apart in plan.
+ * A first-point scan usually suffices. For clustered points, rotating calipers
+ * on the convex hull bound the total work to O(n log n), independent of order. */
+export function hasPointPairAtLeast(points: readonly Vec2[], minimumDistance: number): boolean {
+  const first = points[0];
+  if (!first || points.length < 2) return false;
+  if (points.some((p) => distance(first, p) >= minimumDistance)) return true;
+  const hull = convexHullCcw(points);
+  const at = (i: number): Vec2 => hull[i % hull.length] as Vec2;
+  let j = 1;
+  for (let i = 0; i < hull.length; i++) {
+    const a = at(i), b = at(i + 1);
+    const area = (k: number) => turn(a, b, at(k));
+    // For each edge, check both ends against the opposite vertex or parallel edge.
+    while (j + 1 < i + hull.length && area(j + 1) > area(j)) j++;
+    if (distance(a, at(j)) >= minimumDistance || distance(b, at(j)) >= minimumDistance) return true;
+    if (area(j + 1) === area(j) && (distance(a, at(j + 1)) >= minimumDistance || distance(b, at(j + 1)) >= minimumDistance)) return true;
+  }
+  return false;
+}
+
 export function pointInOutline(q: Vec2, outline: readonly Vec2[]): boolean {
   let inside = false;
   for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
@@ -331,3 +352,5 @@ export function segmentCovered3(
   }
   return false;
 }
+
+export { FINISH_UV_MM, finishFace, finishU, finishV, srgbToLinear } from "./materials/finish-mapping";

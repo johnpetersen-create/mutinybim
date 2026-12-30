@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { FramingOpeningInput } from "../wood-framing/wall-framing-members";
 import { sectionFor, selectedProduct } from "./cfs-catalog";
+import { productSource } from "./cfs-product-check";
 import { checkCfsMember, type CfsCheck, type CfsEnd, type CfsMemberParsed, type CfsMemberResult } from "./cfs-member";
-import type { CfsEditions } from "./cfs-edition";
+import { framingEdition, underEdition, type CfsEditions } from "./cfs-edition";
 import { cfsGross } from "./cfs-section";
 import type { CfsWallMember, CfsWallRole } from "./cfs-wall-members";
 import type { CfsWallDesign, CfsWallSettings } from "./cfs-wall-settings";
@@ -149,7 +150,8 @@ export function designCfsWall(
     return { rows: [], items, coverage, engineering: "none", orphans: [], panels: [] };
   }
 
-  const strength = (designation: string) => { const p = selectedProduct(s.products, designation); return { fyKsi: p?.fyKsi ?? d.fyKsi, fuKsi: p?.fuKsi ?? d.fuKsi, ...(p?.dimensions ? { dimensions: { ...p.dimensions, source: p.source } } : {}), materialSource: p ? `${p.maker}${p.productId ? ` ${p.productId}` : ""}, ${p.source}`.slice(0, 200) : d.materialSource }; };
+  const s240 = framingEdition(size.editions);
+  const strength = (designation: string) => { const p = selectedProduct(s.products, designation); return { fyKsi: p?.fyKsi ?? d.fyKsi, fuKsi: p?.fuKsi ?? d.fuKsi, ...(p?.dimensions ? { dimensions: { ...p.dimensions, source: p.source } } : {}), materialSource: p ? productSource(p) : d.materialSource }; };
   const rows: CfsDesignRow[] = [];
   const row = (target: string, designation: string, keys: readonly string[], unbracedMm: number | null, input: Omit<CfsMemberParsed, "designation" | "fyKsi" | "fuKsi" | "materialSource" | "dimensions"> | string): void => {
     const base = { target, designation, members: keys, unbracedMm };
@@ -170,7 +172,7 @@ export function designCfsWall(
   const hole = p ? { depthIn: p.widthIn, lengthIn: p.lengthIn, spacingIn: p.spacingIn, endClearIn: Math.min(p.firstIn - p.lengthIn / 2, p.endClearIn) } : undefined;
   const holeIn = (m: CfsWallMember) => (hole && m.punchoutsMm?.length ? { hole } : {});
   const seated = (place: "interior" | "opening_lips"): CfsEnd | undefined =>
-    track.ok ? { kind: "track", thicknessIn: track.shape.thicknessIn, fuKsi: trackProduct?.fuKsi ?? d.trackFuKsi, place, ...(d.seat ? { seat: d.seat } : {}) } : undefined;
+    track.ok ? { kind: "track", thicknessIn: track.shape.thicknessIn, fuKsi: trackProduct?.fuKsi ?? d.trackFuKsi, place, ...(s240 === "2020" ? { flangeIn: track.shape.flangeIn } : {}), ...(d.seat ? { seat: d.seat } : {}) } : undefined;
   const trackFy = trackProduct?.fyKsi ?? d.trackFyKsi;
   const slip: CfsEnd | undefined = track.ok && l.slipGapMm > 0 && trackFy !== undefined
     ? { kind: "slip_track", thicknessIn: track.shape.thicknessIn, fyKsi: trackFy, legIn: track.shape.flangeIn, gapIn: l.slipGapMm / IN, studSpacingIn: l.spacingMm / IN } : undefined;
@@ -181,7 +183,7 @@ export function designCfsWall(
     return { ...(end ? { end } : {}), ...(slip ? { top: slip } : {}) };
   };
   const slipOpen = l.slipGapMm > 0 && !slip ? "State the slip track's yield strength (trackFyKsi): its leg bends under the stud's reaction." : null;
-  const common = { method: d.method, combination: d.combination, loadSource: d.loadSource, flangeBraced: false, axialLb: 0, uniformPlf: 0, momentLbFt: 0, count: 1 as const };
+  const common = { ...(s240 === "2020" ? { edition: s240 } : {}), ...(d.directStrength ? { directStrength: d.directStrength } : {}), method: d.method, combination: d.combination, loadSource: d.loadSource, flangeBraced: false, axialLb: 0, uniformPlf: 0, momentLbFt: 0, count: 1 as const };
   const service = (psf: number | undefined, tributaryMm: number) => (psf !== undefined && d.spanOver ? { service: { uniformPlf: (psf * tributaryMm) / FT, spanOver: d.spanOver, source: d.loadSource } } : {});
 
   // Bracing: what each counted piece must hold, against what the engineer states it can.
@@ -251,7 +253,7 @@ export function designCfsWall(
     const over = checks.filter((c) => c.status === "over");
     const designation = members.find((m) => m.role === "bridging" || m.role === "strap")?.designation ?? "-";
     rows.push({
-      target: "Bridging as bracing", designation, members: counted.flatMap((x) => x.members), result: null, checks, unbracedMm: null,
+      target: "Bridging as bracing", designation, members: counted.flatMap((x) => x.members), result: null, checks: underEdition(checks, s240), unbracedMm: null,
       ...(codeReason ? { status: "not_checked" as const, why: codeReason } : over.length ? { status: "over" as const, why: `${over.map((c) => `${c.label.toLowerCase()} at ${(c.ratio ?? 0).toFixed(2)}`).join(", ")}. The studs are checked without the failed pieces` }
         : !counted.length ? { status: "not_checked" as const, why: `None of the pieces drawn is one stated as anchored: ${pieces.slice(0, 4).map((x) => x.key).join(", ")}.` }
         : { status: "ok" as const, why: `${counted.length} of ${pieces.length} pieces anchored, worst ratio ${Math.max(...checks.map((c) => c.ratio ?? 0)).toFixed(2)}` }),

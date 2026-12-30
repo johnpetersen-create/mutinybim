@@ -122,3 +122,36 @@ export function optInListDrift(mine: readonly OptInAddOn[], theirs: readonly Opt
   for (const b of theirs) if (!mine.some((a) => a.id === b.id)) problems.push(`${names.theirs} carries ${words(b)} and ${names.mine} doesn't`);
   return problems;
 }
+
+/**
+ * How a model server responds when a model uses an add-on the server doesn't have (#2728):
+ * - `"open"` (default): log and open without the missing add-ons.
+ * - `"refuse"`: refuse to open the model and tell the person which add-ons are missing.
+ */
+export const MISSING_ADDONS_ENV = "MUTINYBIM_MISSING_ADDONS";
+export type MissingAddOnsPolicy = "open" | "refuse";
+export const MISSING_ADDONS_PREFIX = "This model uses add-ons this server doesn't have:";
+
+/** Reads `MUTINYBIM_MISSING_ADDONS` from an environment map (`"open"` default, or `"refuse"`). Throws on any other value. */
+export function missingAddOnsPolicy(env: Readonly<Record<string, string | undefined>>): MissingAddOnsPolicy {
+  const raw = env[MISSING_ADDONS_ENV]?.trim();
+  if (!raw || raw === "open") return "open";
+  if (raw === "refuse") return "refuse";
+  throw new Error(`${MISSING_ADDONS_ENV} must be "open" or "refuse" (got ${JSON.stringify(raw)}).`);
+}
+
+/** The person-facing refusal sentence naming every add-on pin the server lacks. */
+export function missingAddOnsMessage(missing: readonly { readonly id: string; readonly version: string }[]): string {
+  const list = missing.map((p) => `${p.id} ${p.version}`).join(", ");
+  return `${MISSING_ADDONS_PREFIX} ${list}. Ask whoever runs the server to add them.`;
+}
+
+/** Thrown when a server with `MUTINYBIM_MISSING_ADDONS=refuse` is asked to open a model whose add-ons it lacks. */
+export class MissingAddOnsError extends Error {
+  readonly missing: readonly { readonly id: string; readonly version: string }[];
+  constructor(missing: readonly { readonly id: string; readonly version: string }[]) {
+    super(missingAddOnsMessage(missing));
+    this.name = "MissingAddOnsError";
+    this.missing = missing;
+  }
+}

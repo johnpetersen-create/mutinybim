@@ -36,7 +36,7 @@ import {
 import { installFirstPartyPacks } from "@permitzip/bim-kernel/packs";
 import { MECHANICAL_PACK } from "@permitzip/bim-pack-mechanical";
 import { PLUMBING_GAS_PACK, REGULATOR_PARAMS } from "../src";
-import { pipeReadings, type PipeReading } from "../../bim-kernel/__tests__/fixtures/p10-pipe-readings";
+import { expectedPipeReadings, pipeReadings, type PipeReading } from "../../bim-kernel/__tests__/fixtures/p10-pipe-readings";
 import { matrices } from "./fixtures/p12-family-matrices";
 
 interface R11 {
@@ -76,7 +76,7 @@ describe("p12-old-models-open-identically", () => {
   beforeAll(() => installFirstPartyPacks([PLUMBING_GAS_PACK]));
 
   // Families and system kinds added after round 11 (new rows; every round 11 row stays byte for byte, in order).
-  const ADDED_AFTER_R11 = new Set(["dwv.sixth_bend", "pipe.water.elbow_22", ...DOUBLE_FAMILIES_1176, ...MATERIAL_TRANSITIONS, "pipe.water.pex_bend_45", "pipe.water.pex_bend_90", "pipe.valve.study_ball", "pipe.valve.study_gate", "pipe.valve.balancing"]);
+  const ADDED_AFTER_R11 = new Set(["dwv.sixth_bend", "pipe.water.elbow_22", ...DOUBLE_FAMILIES_1176, ...MATERIAL_TRANSITIONS, "pipe.water.pex_bend_45", "pipe.water.pex_bend_90", "pipe.valve.study_ball", "pipe.valve.study_gate", "pipe.valve.balancing", "dwv.fixture_p_trap"]);
   const ADDED_KINDS_AFTER_R11 = new Set(["compressed_air", "vacuum", "process_water"]);
   const pipeFamilies = (): FittingFamily[] => fittingFamilies().filter((f) => f.domain === "pipe" && !ADDED_AFTER_R11.has(f.id));
   const r11Kinds = SYSTEM_KINDS.filter((k) => !ADDED_KINDS_AFTER_R11.has(k));
@@ -112,6 +112,7 @@ describe("p12-old-models-open-identically", () => {
   it.each(stored.map((f) => [f.scenario, f] as const))("%s: every pipe and fitting reads as round 9 read it", (_name, fx) => {
     const now = pipeReadings(fx.head);
     expect(Object.keys(now.elements)).toEqual(Object.keys(fx.expected.elements));
-    for (const [id, want] of Object.entries(fx.expected.elements)) expect({ id, ...now.elements[id] }).toEqual({ id, ...want });
+    const expectedElements = expectedPipeReadings(fx.scenario, fx.head, fx.expected.elements);
+    for (const [id, want] of Object.entries(expectedElements)) expect({ id, ...now.elements[id] }).toEqual({ id, ...want });
   });
 });

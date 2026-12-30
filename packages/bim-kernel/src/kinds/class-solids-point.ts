@@ -50,6 +50,9 @@ export interface ClassSolidPart {
   /** Contract 1.15.0: the returned prismatic pieces use a resolved engineering section, not a drawing fallback.
    * Derived provider evidence only; not a document or storage field. */
   readonly resolvedSection?: true;
+  /** Plain-words basis when this provider substituted an assumed dimension (e.g. default thickness) for an unstated value.
+   * Derived provider evidence only; not a document or storage field. */
+  readonly assumed?: string;
 }
 
 /** Null defers to the kind. An empty array withholds an unverified body from checks. */
@@ -73,6 +76,8 @@ export interface ClassSolidsRow {
   readonly solids: ClassSolidsFace;
   /** Contract 1.22.0. How a framed host of this class (a storefront) is framed, so its plan matches its body. Absent or null: the usual frame. */
   readonly framing?: (el: BimElement, elements: Readonly<Record<string, BimElement>>) => FramedSettings | null;
+  /** Plain-words reason why this class withholds a check solid for `el` (e.g. a required thickness, height, or length is unstated); null when complete or not withheld. */
+  readonly missingBody?: (el: BimElement, elements: Readonly<Record<string, BimElement>>) => string | null;
   /** A catalogue also used by plain members through this field. Null for a free-form name. */
   readonly sectionCatalogue?: {
     readonly kind: "beam" | "column";
@@ -105,6 +110,7 @@ export function classSolidsRowProblems(rows: readonly ClassSolidsRow[]): string[
     }
     if (typeof row.solids !== "function") out.push(`class body ${row.classId}: solids must be a function`);
     if (row.framing !== undefined && typeof row.framing !== "function") out.push(`class body ${row.classId}: framing must be a function`);
+    if (row.missingBody !== undefined && typeof row.missingBody !== "function") out.push(`class body ${row.classId}: missingBody must be a function`);
   }
   return out;
 }
@@ -178,6 +184,11 @@ export function classSolidsFace(el: BimElement, elements: Readonly<Record<string
 /** How `el`'s class frames it (`ClassSolidsRow.framing`), for `framedLayoutOf`; undefined for the usual frame. */
 export function classFramingOf(el: BimElement, elements: Readonly<Record<string, BimElement>>, registry: Registry): FramedSettings | undefined {
   return classRowOf(el, elements, registry)?.framing?.(el, elements) ?? undefined;
+}
+
+/** Plain-words reason why `el`'s class withholds a check body (`ClassSolidsRow.missingBody`), or null when complete or not withheld. */
+export function classMissingBodyOf(el: BimElement, elements: Readonly<Record<string, BimElement>>, registry: Registry): string | null {
+  return classRowOf(el, elements, registry)?.missingBody?.(el, elements) ?? null;
 }
 
 export type ClassSolidPurpose = "display" | "check";

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { elementsOfKind, type BimElement } from "@permitzip/bim-kernel";
+import { elementsOfKind, readingKinds, type BimElement } from "@permitzip/bim-kernel";
 import { cfsLoadCaseSchema, cfsPlacedLoadSchema } from "./cfs-deck-loads";
 import type { PackParameterSet } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { cfsConnectorProductSchema, cfsInstalledSchema } from "./cfs-connector";
 import { jsonParameters, partKeys, readJson, writeJson, type JsonField } from "../json-parts";
 import { cfsDimensionsSchema, cfsProductSchema, cfsRollFormerSchema, sectionFor, selectedProduct, twiceSelected, type CfsProduct, type CfsRollFormer } from "./cfs-catalog";
+import { cfsDirectStrengthSchema } from "./cfs-direct-strength";
 import { designationKey, parseCfsDesignation, type CfsEnteredDimensions, type CfsParse } from "./cfs-section";
 
 /**
@@ -118,6 +119,8 @@ export type CfsDeckItemKind = (typeof CFS_DECK_ITEMS)[number] | (typeof CFS_TRUS
 
 const design = z.strictObject({
   method: z.enum(["ASD", "LRFD"]), combination: words, loadSource: words,
+  /** Joists, rafters, beams, ties and posts by S100's Direct Strength Method. Left out: the Effective Width Method. */
+  directStrength: cfsDirectStrengthSchema.optional(),
   fyKsi: z.number().finite().min(25).max(80), fuKsi: z.number().finite().min(30).max(100), materialSource: words,
   /** On plan, in the stated combination: what is always there, and what may sit on any spans. */
   steadyPsf: psf, patternPsf: psf,
@@ -343,7 +346,8 @@ export function cfsDeckGuestRecord(s: CfsDeckSettings, layout: unknown, shapes: 
 
 const index = new WeakMap<object, ReadonlyMap<string, readonly string[]>>();
 /** Every floor and roof with a steel framing set, joined roofs too: its sets in id order. The first frames it. */
-export function cfsDeckIndex(elements: Readonly<Record<string, BimElement>>): ReadonlyMap<string, readonly string[]> {
+export function cfsDeckIndex(view: Readonly<Record<string, BimElement>>): ReadonlyMap<string, readonly string[]> {
+  const elements = readingKinds(view, ["component"]);
   const hit = index.get(elements);
   if (hit) return hit;
   const out = new Map<string, string[]>();

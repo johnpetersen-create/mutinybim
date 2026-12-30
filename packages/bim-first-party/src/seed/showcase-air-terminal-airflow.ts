@@ -117,6 +117,7 @@ export function showcaseAirTerminalAirflowSheet(ids: readonly string[]): readonl
         { runs: [{ text: "SHOWCASE: DESIGN AIRFLOW ON LIBRARY AIR TERMINALS", bold: true }] },
         { runs: [{ text: `After mechanical.connectDiffusers routes EG-1 to EG-3, mechanical.setTerminalAirflow sets each grille to ${AIRFLOW_BATH_CFM} CFM without reconnecting it. This library type has no airflow parameter, so each grille stores its rate as mechanical.airflow.` }] },
         { runs: [{ text: `At ${AIRFLOW_BATH_CFM} CFM per grille, the upstream duct carries ${AIRFLOW_BATH_CFM * AIRFLOW_GRILLES.length} CFM. The schedule lists each grille's airflow and the total that mechanical.sizeDucts uses to size the run.` }] },
+        { runs: [{ text: "Nobody set sizing criteria on this system, so sizeDucts uses general values for its kind, and its answer says so. It isn't ACCA Manual D, and the size leaves out fittings and grilles." }] },
         { runs: [{ text: "The air-terminal-design-airflow example builds this from a script. Check the exhaust rate the code and the project's engineer require." }] },
       ],
     },

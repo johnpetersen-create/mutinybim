@@ -108,3 +108,36 @@ describe("the people in a room's loads", () => {
     }
   });
 });
+
+it("sizes heating at the room heating setpoint independently of cooling", () => {
+  const rooms = model({ use: OFFICE, values: { "mechanical.heating_setpoint_c": 20 } });
+  const run = (indoorCoolingTempC: number, indoorHeatingTempC?: number) => evaluateAnalyticalDesignDaySpaces({
+    model: rooms, indoorCoolingTempC, ...(indoorHeatingTempC !== undefined ? { indoorHeatingTempC } : {}),
+  }).spaces[0]!.airflowBasis;
+  const room = run(24);
+  const summer = run(28);
+  const winter = run(24, 22);
+  expect(room.roomHeatingW).toBeGreaterThan(0);
+  // At 20 °C, 50% RH and sea level the dry-air density is about 1.19020 kg/m³.
+  expect(room.heatingM3PerS).toBeCloseTo(room.roomHeatingW / (1.19020 * 1006 * 18.9), 6);
+  expect(summer.heatingM3PerS).toBe(room.heatingM3PerS);
+  expect(run(24, 20)).toEqual(room);
+  expect(winter.heatingM3PerS).toBeGreaterThan(room.heatingM3PerS);
+  expect(winter.coolingM3PerS).toBe(room.coolingM3PerS);
+});
+
+it("uses each room's cooling setpoint for the air density that converts its loads to supply airflow", () => {
+  const rooms = model({ use: OFFICE, values: { "mechanical.cooling_setpoint_c": 26 } }, { use: OFFICE });
+  const run = (indoorCoolingTempC?: number) => evaluateAnalyticalDesignDaySpaces({
+    model: rooms, ...(indoorCoolingTempC !== undefined ? { indoorCoolingTempC } : {}),
+  }).spaces;
+  const [warm, standard] = run();
+  const [override] = run(26);
+  const [, control] = run(23.9);
+  // At 26 °C and 50% RH the dry-air density is about 1.16037 kg/m³.
+  expect(warm!.airflowBasis.coolingM3PerS).toBeCloseTo(warm!.airflowBasis.roomCoolingSensibleW / (1.16037 * 1006 * 11.1), 6);
+  expect(warm!.airflowBasis).toEqual(override!.airflowBasis);
+  expect(warm!.supplyAirflowM3PerS).toBe(override!.supplyAirflowM3PerS);
+  expect(standard!.airflowBasis).toEqual(control!.airflowBasis);
+  expect(warm!.airflowBasis.coolingSupplyTempC).toBeGreaterThan(standard!.airflowBasis.coolingSupplyTempC);
+});

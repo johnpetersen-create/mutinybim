@@ -28,6 +28,7 @@ import { meetAtFittings, settleRank, stageFitting } from "./fitting-meets";
 import { settleBoxRuns } from "./box-run-line";
 import { runSweep } from "./shape";
 import { type FileJoins, SQUARE_DEG, squareNearRuns } from "./square-runs";
+import { type AsDrawn, keptDrawnNote, levelledNote, levelNearRun, levelWithoutLoss, recordLevelled, type LevelledRuns } from "./level-runs";
 import { settleDrainSlopes } from "./drain-slopes";
 import { closeLinks } from "./links";
 import { floorOffsetNote, LEVEL_OFFSET_NOTE_MM, type FloorsBefore } from "./floor-offset";
@@ -80,6 +81,8 @@ export interface PlanImportOptions {
   readonly blockedPartDisciplines?: ReadonlyMap<string, string>;
   /** The destination can't store classification codes yet, in words: the file's codes are all left out with this reason (#2145). */
   readonly classificationBlocked?: string;
+  /** The destination can't store recesses in walls yet, in words: a wall that needs one stays linked with this reason. */
+  readonly wallCutsBlocked?: string;
   /**
    * The caller can keep mesh files (`part-model/mesh-file.ts`): a product whose shape is a free-form mesh may then
    * convert, its file handed back in `IfcImportPlan.meshFiles` to store before the records land. Absent: such a
@@ -196,10 +199,18 @@ function clashReason(id: string): string {
 }
 
 export function planIfcImport(source: ImportSource, opts: PlanImportOptions): IfcImportPlan {
-  return withModelStatePacks(opts.model, () => planInScope(source, opts));
+  return withModelStatePacks(opts.model, () => levelWithoutLoss(opts.model, (asDrawn) => planInScope(source, opts, asDrawn)).plan);
 }
 
-function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPlan {
+/** One planning of a file: its plan, the plan's records, and the runs it set level. */
+export interface ImportRound {
+  readonly plan: IfcImportPlan;
+  readonly records: IfcImportPlan["records"];
+  readonly levelled: LevelledRuns;
+}
+
+/** The file planned once, with the model's packs in force. `asDrawn`: runs not to set level (`level-runs.ts`). `planIfcImport` picks among such rounds. */
+export function planInScope(given: ImportSource, opts: PlanImportOptions, asDrawn: AsDrawn): ImportRound {
   const source = settleBoxRuns(given);
   const registry = opts.registry ?? activeClassRegistry();
   const rules = opts.rules ?? activePackSet().items(IFC_IMPORT_RULE_POINT);
@@ -270,6 +281,9 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
   // Where each planned record is, worked out on the first replacement (a file with no joins never builds it).
   let placeOf: Map<string, number> | null = null;
   const changedBodies = new Set<ElementId>();
+  const levelled: LevelledRuns = new Map();
+  /** Runs that would have been set level, had they not been left as drawn. */
+  let keptDrawn = 0;
   /** A revised record, in the place of the one with its id. */
   const replace = (r: BimElement) => {
     placeOf ??= new Map(records.map((have, i) => [have.id, i]));
@@ -766,6 +780,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
         return made;
       },
       ...(opts.meshFiles ? { meshFile } : {}),
+      ...(opts.wallCutsBlocked ? { wallCutsBlocked: opts.wallCutsBlocked } : {}),
       values: (p) => mappedValues(withPackParameters(registry), cls.id, p, note),
       saysClass: (p, recognisedAs) => saysClass(p, mappedValues(withPackParameters(registry), cls.id, p), cls.id, recognisedAs, registry),
       provenance: (p) => ({ ifcGlobalId: p.sourceId, ifcReferenceId: opts.referenceId, source: source.id }),
@@ -779,7 +794,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     let result;
     let convertedClass = cls.id;
     try {
-      staged = proposal ? stageFitting(product, proposal, ctx, hosts) : null;
+      staged = proposal ? stageFitting(product, proposal, ctx, hosts, asDrawn) : null;
       result = choice.rule.convert(staged?.product ?? product, staged?.ctx ?? ctx);
     } catch (err) {
       console.error("[bim-kernel/import] an import rule threw; the product stays linked", { rule: choice.rule.id, entity: product.entity, sourceId: product.sourceId, err });
@@ -836,8 +851,16 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     }
     // Its build-up, on its own record (the last); the layer set and materials it names are planned ahead of it.
     const layered = layerPlanner.attach(product, named.records[named.records.length - 1]);
-    const made = layered === named.records[named.records.length - 1] || !layered ? named : { ...named, records: [...named.records.slice(0, -1), layered] };
+    let made = layered === named.records[named.records.length - 1] || !layered ? named : { ...named, records: [...named.records.slice(0, -1), layered] };
     for (const part of result.madeOf ?? []) cameWith.set(part, product.sourceId);
+    // A run drawn a hair off level comes in level (`level-runs.ts`), before anything is joined to it.
+    const drawn = made.records[made.records.length - 1];
+    const flat = drawn?.kind === "run_segment" ? levelNearRun(drawn) : null;
+    if (flat && asDrawn.has(flat.id)) keptDrawn++;
+    else if (flat && drawn?.kind === "run_segment") {
+      made = { ...made, records: [...made.records.slice(0, -1), flat] };
+      recordLevelled(levelled, flat.id, Math.max(Math.abs(flat.start.z - drawn.start.z), Math.abs(flat.end.z - drawn.end.z)));
+    }
     const own = made.records[made.records.length - 1];
     // A run that came in only by the person's choice says so, next to what the file said.
     const choices = own?.kind === "run_segment" ? [...(materialChoice ? [materialChoice.choice] : []), ...(sizeChoice ? [sizeChoice] : [])] : [];
@@ -866,6 +889,7 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       if (own.host) hosts.add(own.host.segmentId);
       if (staged && proposal) {
         for (const run of staged.runs.values()) replace(run);
+        for (const { id, movedMm } of staged.levelled) recordLevelled(levelled, id, movedMm);
         for (const [id, point] of proposal.points) acceptedPoints.set(id, point);
         if (staged.origins.length > 0) {
           // A run extended into a fitting no longer has its source quantities.
@@ -918,6 +942,10 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
   // Drains at exactly their least slope, once their ends are final (`drain-slopes.ts`).
   settleDrainSlopes(records, opts.model, replace, note);
   if (square.count > 0) note(`${square.count === 1 ? "1 run the file draws" : `${square.count} runs the file draws`} within ${SQUARE_DEG}° of straight up and down, or of a 45° heading in plan, ${square.count === 1 ? "was" : "were"} set square, no end moved more than the model's connector tolerance`);
+  const kept = keptDrawnNote(keptDrawn);
+  if (kept) note(kept);
+  const level = levelled.size > 0 ? levelledNote(records.filter((r) => r.kind === "run_segment"), levelled, units) : null;
+  if (level) note(level);
 
   // A wall's end cut at an angle isn't kept on the wall: the model draws it again where the wall meets its neighbour.
   // Once every wall is planned, say so for each such wall that won't be drawn as the file has it.
@@ -931,6 +959,12 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
       const text = joins ? angledEndNote(wall.label, wall.footprint, joins, units, wall.stepped === true) : null;
       if (text) note(text);
     }
+  }
+
+  const recessed = records.flatMap((r) => (r.kind === "wall" && r.cuts ? [r.cuts.length] : []));
+  if (recessed.length > 0) {
+    const n = recessed.reduce((sum, c) => sum + c, 0);
+    note(`${n === 1 ? "1 opening that stops" : `${n} openings that stop`} part way through a wall came in as ${n === 1 ? "a recess" : `recesses, in ${plural(recessed.length, "walls")}`}`);
   }
 
   // Groups, after every product: each asks for its class and that class's rule as a product does.
@@ -1109,7 +1143,8 @@ function planInScope(given: ImportSource, opts: PlanImportOptions): IfcImportPla
     ? { total: source.products.length + source.unreadable.reduce((total, entry) => total + entry.count, 0), rows: [...convertedRows, ...linkedRows, ...source.unreadableObjects] }
     : undefined;
   const storeyLevels = new Map([...storeyLevel].map(([storey, level]) => [storey, level.id]));
-  return { records, converted, storeyLevels, ...(counted ? { convertedByClass: ordered.map(([key]) => counted.get(key) ?? []) } : {}), ...(linked ? { linked } : {}), ...(meshFiles.size > 0 ? { meshFiles } : {}), report: finalReport, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
+  const plan: IfcImportPlan = { records, converted, storeyLevels, ...(counted ? { convertedByClass: ordered.map(([key]) => counted.get(key) ?? []) } : {}), ...(linked ? { linked } : {}), ...(meshFiles.size > 0 ? { meshFiles } : {}), report: finalReport, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
+  return { plan, records, levelled };
 }
 
 /**

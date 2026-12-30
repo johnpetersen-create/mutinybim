@@ -19,6 +19,8 @@ import {
   executeCommand,
   frameForViewport,
   sheetPaper,
+  sheetScaleText,
+  type Sheet,
   type Viewport,
 } from "../src";
 import { Building, referenceBuilding } from "./fixtures/electrical-building";
@@ -181,5 +183,47 @@ describe("rendering a stored oversized viewport (E-701 as it sits in the model t
     expect(texts.some((t) => t.startsWith("1  "))).toBe(true);
     expect(texts.some((t) => /[A-Z]/.test(t) && !t.startsWith("1  ") && t !== "MUTINYBIM")).toBe(true);
     expect(visibleInk(scene)).toBeGreaterThan(4);
+  });
+});
+
+describe("paper calibration bar at two scales vs unscaled diagram (#2395)", () => {
+  const lineLenMm = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(b.x - a.x, b.y - a.y);
+
+  it("renders a 100 mm model-space bar at 100 mm on paper (1:1) and 50 mm on paper (1:2), while a diagram sheet reports scale NONE", () => {
+    const b = withDiagramSheet(referenceBuilding());
+    // Metric unit system so title-block scale prints clean ratio labels (1:1, 1:2, NONE).
+    b.head = { ...b.head, settings: { ...b.head.settings, unitSystem: "metric" } };
+
+    // A diagram-only sheet has no drawing scale: sheetScaleText returns "NONE" (never a fictitious scale).
+    b.ok({ type: "place_viewport", viewportId: "vp-diagram", sheetId: "s-e701", viewId: "v-one-line", center: { x: 381, y: 254 } });
+    const diagramSheet = b.head.elements["s-e701"] as Sheet;
+    expect(sheetScaleText(b.head, diagramSheet)).toBe("NONE");
+
+    // Two scaled floor-plan views containing the exact same 100 mm model-space calibration bar: (1000, 1000) -> (1100, 1000).
+    // Diff the sheet's rendered line primitives before vs after adding the bar so we measure the exact rendered bar, not an assumption.
+    const lineKey = (p: Extract<ReturnType<typeof buildSheetSceneFor>["primitives"][number], { kind: "line" }>) =>
+      `${p.a.x.toFixed(3)},${p.a.y.toFixed(3)}->${p.b.x.toFixed(3)},${p.b.y.toFixed(3)}`;
+    const linesOf = (scene: ReturnType<typeof buildSheetSceneFor>) =>
+      scene.primitives.filter((p): p is Extract<typeof p, { kind: "line" }> => p.kind === "line");
+
+    b.ok({ type: "create_view", viewId: "v-bar-1", name: "Calibration bar 1:1", viewType: "floor_plan", props: { level: "Level 1", scale: 1 }, crop: { min: { x: 950, y: 950 }, max: { x: 1150, y: 1050 } } });
+    b.ok({ type: "create_sheet", sheetId: "s-cal-1", number: "G-901", name: "Calibration bar 1:1" });
+    b.ok({ type: "place_viewport", viewportId: "vp-cal-1", sheetId: "s-cal-1", viewId: "v-bar-1", center: { x: 250, y: 200 }, scale: 1 });
+    const base1 = new Set(linesOf(buildSheetSceneFor(b.head, "s-cal-1", { projectName: "Test" })).map(lineKey));
+    b.ok({ type: "add_drawing_item", itemId: "bar-1", ownerId: "v-bar-1", shape: "line", points: [{ x: 1000, y: 1000 }, { x: 1100, y: 1000 }] });
+    const added1 = linesOf(buildSheetSceneFor(b.head, "s-cal-1", { projectName: "Test" })).filter((l) => !base1.has(lineKey(l)));
+    expect(added1).toHaveLength(1);
+    expect(lineLenMm(added1[0]!.a, added1[0]!.b)).toBeCloseTo(100, 4);
+    expect(sheetScaleText(b.head, b.head.elements["s-cal-1"] as Sheet)).toBe("1:1");
+
+    b.ok({ type: "create_view", viewId: "v-bar-2", name: "Calibration bar 1:2", viewType: "floor_plan", props: { level: "Level 1", scale: 2 }, crop: { min: { x: 950, y: 950 }, max: { x: 1150, y: 1050 } } });
+    b.ok({ type: "create_sheet", sheetId: "s-cal-2", number: "G-902", name: "Calibration bar 1:2" });
+    b.ok({ type: "place_viewport", viewportId: "vp-cal-2", sheetId: "s-cal-2", viewId: "v-bar-2", center: { x: 250, y: 200 }, scale: 2 });
+    const base2 = new Set(linesOf(buildSheetSceneFor(b.head, "s-cal-2", { projectName: "Test" })).map(lineKey));
+    b.ok({ type: "add_drawing_item", itemId: "bar-2", ownerId: "v-bar-2", shape: "line", points: [{ x: 1000, y: 1000 }, { x: 1100, y: 1000 }] });
+    const added2 = linesOf(buildSheetSceneFor(b.head, "s-cal-2", { projectName: "Test" })).filter((l) => !base2.has(lineKey(l)));
+    expect(added2).toHaveLength(1);
+    expect(lineLenMm(added2[0]!.a, added2[0]!.b)).toBeCloseTo(50, 4);
+    expect(sheetScaleText(b.head, b.head.elements["s-cal-2"] as Sheet)).toBe("1:2");
   });
 });

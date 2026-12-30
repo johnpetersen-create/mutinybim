@@ -118,6 +118,7 @@ export const SCREENS = contributionsFrom(ADDON_UI, {
         return ControlPointsSection
       }),
     'control-point': () => import('./ControlPointsFields').then((m) => m.ControlPointSection),
+    'tracer-3d': () => import('./TracerPlaybackPanel').then(m => m.TracerPlaybackRail),
     [THERMAL_LOADS_RAIL_ID]: () =>
       import('./ThermalLoadsPanel').then((m) => {
         function ThermalLoadsSection(props: RailSectionProps) {

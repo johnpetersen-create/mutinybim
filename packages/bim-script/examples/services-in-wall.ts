@@ -1,6 +1,6 @@
 /**
  * Before cutting a wall: what is inside it. An 8 in. wall with a cold water
- * pipe through it, a 3/4 in. conduit and a receptacle on panel circuit LP-1-3 in
+ * pipe and tee through it, a 3/4 in. conduit and a receptacle on panel circuit LP-1-3 in
  * it, and a supply duct running 3 in. off its north face. The script plans a
  * 12 in. square opening where a new duct should pass and lists what that
  * opening would cut, then reads the whole wall from its north face.
@@ -24,10 +24,16 @@ export default defineScript({
     const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
     const wall = building.wall(ctx, { level, from: p(0, 0), to: p(20, 0), thickness: inch(8), height: ft(10) });
 
-    routes.along(ctx, {
+    const main = routes.along(ctx, {
       level, domain: "pipe", size: routes.pipe(inch(1), "copper"), height: ft(4), insulation: null,
       system: { id: "services-in-dcw", kind: "domestic_cold_water", name: "Domestic cold water" },
       points: [p(5, -3), p(5, 3)],
+    });
+    // The wall contains the tee's body even though its branch port sits on the main's axis.
+    routes.branch(ctx, {
+      level, domain: "pipe", trunk: main.segment(1), size: routes.pipe(inch(0.5), "copper"), insulation: null,
+      system: { id: "services-in-dcw", kind: "domestic_cold_water" },
+      points: [p(5, 0), p(2, 0)],
     });
     const conduit = routes.along(ctx, {
       level, domain: "conduit", size: routes.conduit(inch(0.75), "emt"), height: ft(4.5),

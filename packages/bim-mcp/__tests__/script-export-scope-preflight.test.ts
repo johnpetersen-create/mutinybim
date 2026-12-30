@@ -2,8 +2,8 @@
  * @jest-environment node
  *
  * A file request its format can't write is refused before any work is done
- * (#1958). IFC writes the whole model or chosen elements, so IFC of one level can never
- * succeed.
+ * (#1958). IFC writes the whole model, one level, one view or chosen elements,
+ * so IFC of one sheet can never succeed.
  *
  * Fails on main: a script that edits the model and asks for that file is
  * offered for approval, the edit is saved, and only then does the file fail.
@@ -30,7 +30,7 @@ function bodyOf(result: unknown): Body {
 }
 
 const MODEL_IFC: ScriptExportRequest = { target: "ifc", scope: { kind: "model" }, label: "Whole model" };
-const LEVEL_IFC: ScriptExportRequest = { target: "ifc", scope: { kind: "level", levelId: "L1" }, label: "Level 1 only" };
+const SHEET_IFC: ScriptExportRequest = { target: "ifc", scope: { kind: "sheet", sheetId: "S-1" }, label: "Sheet S-1 only" };
 const LEVEL_GLB: ScriptExportRequest = { target: "glb", scope: { kind: "level", levelId: "L1" }, label: "Level 1 mesh" };
 
 const script = (edit: boolean, requests: readonly ScriptExportRequest[], commands: readonly Command[] = []) => ({
@@ -91,9 +91,9 @@ describe("file requests a format can't write", () => {
 
   it("does not offer an edit for approval when its file can never be written", async () => {
     const before = (await models.head("demo"))!.revision;
-    const preview = await call("bim_run_script", { model_id: "demo", script: script(true, [LEVEL_IFC]) });
+    const preview = await call("bim_run_script", { model_id: "demo", script: script(true, [SHEET_IFC]) });
     expect(preview).toMatchObject({ status: "has_issues", export_manifest: { status: "not_ready" } });
-    expect(preview.message).toBe('File request "Level 1 only" can\'t be written: IFC writes the whole model or chosen elements, not one level.');
+    expect(preview.message).toBe('File request "Sheet S-1 only" can\'t be written: IFC writes the whole model or one level or one view or chosen elements, not one sheet.');
     expect(preview.apply_with).toBeUndefined();
     expect((await models.head("demo"))!.revision).toBe(before);
     expect(exporterCalls).toBe(0);
@@ -162,16 +162,16 @@ describe("file requests a format can't write", () => {
   }, 120_000);
 
   it("names the bad request of a read-only batch", async () => {
-    const answer = await call("bim_run_script", { model_id: "demo", script: script(false, [MODEL_IFC, LEVEL_IFC]) });
+    const answer = await call("bim_run_script", { model_id: "demo", script: script(false, [MODEL_IFC, SHEET_IFC]) });
     expect(answer.exported_files).toBeUndefined();
-    expect(answer.export_note).toContain('File request "Level 1 only" can\'t be written: IFC writes the whole model or chosen elements, not one level. Nothing was written.');
+    expect(answer.export_note).toContain('File request "Sheet S-1 only" can\'t be written: IFC writes the whole model or one level or one view or chosen elements, not one sheet. Nothing was written.');
   }, 120_000);
 
   it("refuses before the first file of the batch is built", async () => {
     const model = (await models.head("demo"))!;
     // Building any file reads the project's name first; the refusal comes before that.
     const project = { id: "p", get name(): string { throw new Error("a file was built"); } };
-    await expect(exportScriptRequests(model, [MODEL_IFC, LEVEL_IFC], { project })).rejects.toThrow(/Level 1 only.*Nothing was written\./);
+    await expect(exportScriptRequests(model, [MODEL_IFC, SHEET_IFC], { project })).rejects.toThrow(/Sheet S-1 only.*Nothing was written\./);
   });
 
   it.each(["glb", "obj", "stl", "usdz"])("refuses a wholly missing %s selection before writing a batch, but keeps partial selections", async (target) => {
@@ -187,7 +187,12 @@ describe("file requests a format can't write", () => {
     const model = (await models.head("demo"))!;
     expect(await exportScopeIssue(model, [{ target: "acme.scan", scope: { kind: "level", levelId: "L1" }, label: "Scan" }])).toBeNull();
     expect(await exportScopeIssue(model, [{ target: "pdf", scope: { kind: "sheet", sheetId: "s1" }, label: "M-101" }])).toBeNull();
+    expect(await exportScopeIssue(model, [{ target: "pdf", scope: { kind: "view", viewId: "v1" }, label: "Plan" }])).toBeNull();
+    expect(await exportScopeIssue(model, [{ target: "png", scope: { kind: "sheet", sheetId: "s1" }, label: "M-101" }])).toBeNull();
+    expect(await exportScopeIssue(model, [{ target: "png", scope: { kind: "view", viewId: "v1" }, label: "Plan" }])).toBeNull();
     expect(await exportScopeIssue(model, [{ target: "pdf", scope: { kind: "level", levelId: "L1" }, label: "Plan" }]))
-      .toBe('File request "Plan" can\'t be written: PDF requires a sheet scope, not one level.');
+      .toBe('File request "Plan" can\'t be written: PDF requires a sheet or view scope, not one level.');
+    expect(await exportScopeIssue(model, [{ target: "png", scope: { kind: "model" }, label: "Whole" }]))
+      .toBe('File request "Whole" can\'t be written: PNG requires a sheet or view scope, not the whole model.');
   });
 });

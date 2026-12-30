@@ -11,6 +11,7 @@ import { contactInfo, holeRuleRows, type HoleRuleSpec, type ServiceContactInfo }
 import { slopeInPerFt, type Slope } from "./kit-routes";
 import { applyRouteEdits, aroundOf, build, commandsFor, digest, len, lengthMm, readBuilt, searchRun, whole, type Around, type BuiltConflict } from "./kit-service-routes";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { routeLinkLimits } from "./route-link-coverage";
 import { onCompleteWorking, withWorkingEdits } from "./working";
 
 /**
@@ -567,7 +568,7 @@ export const serviceNetworks = {
       const allowed = [...new Map(now.contacts.filter((c) => c.class !== "intended").map((c) => { const k = allowsOf(c); return [`${k}|${c.role}`, { member: `${c.role.replace(/_/g, " ")} ${c.size}`.trim(), allows: ALLOWS[k] ?? "" }] as const; })).values()];
       const limits = (tried: number, more: readonly string[] = []) => [
         `${tried} of at most ${maxTries} layouts were built and measured, in steps of one move, keeping the best ${BEAM} each time and at most ${DEPTH} steps deep. Another layout may be shorter, or clear where these aren't.`,
-        `Another line round was searched for at most ${LINE_SEARCHES} pieces.`, `Nothing moved more than ${fineLengthText(w.reach, units)} in one step.`, ...CANT, ...more, ...(w.around.unreadLinks.length ? [`Linked models weren't read: ${w.around.unreadLinks.join(", ")}.`] : []),
+        `Another line round was searched for at most ${LINE_SEARCHES} pieces.`, `Nothing moved more than ${fineLengthText(w.reach, units)} in one step.`, ...CANT, ...more, ...routeLinkLimits(ctx, w.around.unreadLinks),
       ];
       const common = { networks: w.infos, conflicts: wrong.map((c) => ({ elements: c.ids, text: c.text })), allowed, spec };
       if (wrong.length === 0) return { ...common, basis: w.basis(), status: "not_needed", message: "These services are clear where they are.", suggestions: [], rejected: [], limits: limits(0) };

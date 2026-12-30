@@ -53,6 +53,20 @@ describe("which NEC edition", () => {
 });
 
 describe("inputs", () => {
+  it("sizes ordinary FMC by fill only in the supported edition", () => {
+    const inputs = { conduit: "fmc", conductors: [{ size: "10", count: 6 }] };
+    const result = registry.run({ calc: "nec.conduit_fill", necEdition: "2023", inputs });
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.run.values).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: "area_in2", value: 0.1266 }),
+      expect.objectContaining({ key: "conduit", value: "1/2 in FMC" }),
+    ]));
+    expect(registry.run({ calc: "nec.conduit_fill", necEdition: "2020", inputs })).toMatchObject({
+      ok: true, run: { issues: [expect.objectContaining({ severity: "error", message: expect.stringContaining("2020") })] },
+    });
+    expect(registry.run({ calc: "nec.size_circuit", necEdition: "2023", inputs: { ...FEEDER, conduit: "fmc" } }).ok).toBe(false);
+  });
+
   it("names the bad field in words", () => {
     const r = registry.run({ calc: "nec.voltage_drop", inputs: { size: "13", system: "1ph_2w", voltage_v: 277, load_a: 16, length_ft: 300 }, necEdition: "2023" });
     expect(!r.ok && r.reason).toMatch(/^The inputs for Voltage drop \(NEC Chapter 9 Table 9\) aren't valid: size: "13" isn't a conductor size/);
@@ -180,6 +194,7 @@ describe("the catalogue", () => {
       "struct.cfs_header",
       "struct.cfs_member",
       "struct.cfs_prescriptive",
+      "struct.cfs_section",
       "struct.cfs_select",
       "struct.cfs_shear_wall",
       "struct.cfs_spans",

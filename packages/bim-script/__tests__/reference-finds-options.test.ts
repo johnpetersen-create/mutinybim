@@ -208,6 +208,8 @@ describe("reference-finds-options", () => {
     const recipe = KIT_RECIPES.find((r) => r.name === hit?.name);
     expect(recipe?.uses).toContain("documents.exportModel");
     expect(recipe?.example).toContain('format: "ifc"');
+    expect(recipe?.steps.join(" ")).toContain("scope: { level: levelId }");
+    expect(recipe?.steps.join(" ")).toContain("scope: { view: viewId }");
     expect(recipe?.steps.join(" ")).toContain("Export IFC");
   });
 

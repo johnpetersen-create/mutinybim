@@ -59,10 +59,27 @@ function inches(b: PaperBox) {
   return { min: { x: r(b.min.x), y: r(b.min.y) }, max: { x: r(b.max.x), y: r(b.max.y) } };
 }
 
-async function keep(store: StoreProjectFile, extra: Extra, projectId: string, kind: string, name: string, revision: number, png: Buffer) {
+async function keep(
+  store: StoreProjectFile,
+  extra: Extra,
+  projectId: string,
+  kind: "view" | "sheet",
+  modelId: string,
+  name: string,
+  label: string,
+  revision: number,
+  png: Buffer,
+) {
   const sha = createHash("sha256").update(png).digest("hex");
   const safe = name.replace(/[^\w.-]/g, "_").slice(0, 80);
-  const stored = await store(extra, projectId, `projects/${projectId}/building-model/images/${kind}-${safe}-rev${revision}-${sha.slice(0, 12)}.png`, new Uint8Array(png), "image/png");
+  const stored = await store(
+    extra,
+    projectId,
+    `projects/${projectId}/building-model/images/${kind}-${safe}-rev${revision}-${sha.slice(0, 12)}.png`,
+    new Uint8Array(png),
+    "image/png",
+    { modelId, revision, label, fileName: `${kind}-${safe}.png`, target: kind === "sheet" ? "sheet_png" : "view_png" },
+  );
   return { download_url: stored.downloadUrl, link_minutes: Math.round(stored.expiresInSeconds / 60) };
 }
 
@@ -104,14 +121,14 @@ export function registerBimRenderTools(server: McpServer, caller: ResolveBimCall
             ...(args.region_in ? { regionMm: paperMm(args.region_in) } : {}),
           }, { categories: graphics.categories, signal: extra.signal });
           s.requireOpen();
-          return { view, picture, linkedMissing: linked.missing, graphicsNote: graphics.note };
+          return { modelId: model.modelId, view, picture, linkedMissing: linked.missing, graphicsNote: graphics.note };
         });
         if (typeof drawn === "string") return failure(drawn);
-        const { view, picture, linkedMissing, graphicsNote } = drawn;
+        const { modelId, view, picture, linkedMissing, graphicsNote } = drawn;
         const { image, revision, paper, highlighted, focusOutside: outside } = picture;
         const notInView = [...new Set([...picture.notHighlighted, ...picture.focusMissing])];
         const regionName = args.region_ft ? "region_ft" : "region_in";
-        const kept = args.keep_copy ? await keep(stores.storeProjectFile, extra, args.project_id, "view", view.name, revision, image.png) : null;
+        const kept = args.keep_copy ? await keep(stores.storeProjectFile, extra, args.project_id, "view", modelId, view.name, `View ${view.name}`, revision, image.png) : null;
         return imageResult(
           {
             status: "drawn",
@@ -170,12 +187,12 @@ export function registerBimRenderTools(server: McpServer, caller: ResolveBimCall
             ...(args.region_in ? { regionMm: paperMm(args.region_in) } : {}),
           }, { categories: graphics.categories, signal: extra.signal });
           s.requireOpen();
-          return { number: sheet.number, title: sheet.title, picture, linkedMissing: linked.missing, printedTitle: titleBlockValues(sheet, titleBlock), graphicsNote: graphics.note };
+          return { modelId: model.modelId, number: sheet.number, title: sheet.title, picture, linkedMissing: linked.missing, printedTitle: titleBlockValues(sheet, titleBlock), graphicsNote: graphics.note };
         });
         if (typeof drawn === "string") return failure(drawn);
-        const { number, title, picture, linkedMissing, printedTitle, graphicsNote } = drawn;
+        const { modelId, number, title, picture, linkedMissing, printedTitle, graphicsNote } = drawn;
         const { image, revision, paper, highlighted, notHighlighted } = picture;
-        const kept = args.keep_copy ? await keep(stores.storeProjectFile, extra, args.project_id, "sheet", number, revision, image.png) : null;
+        const kept = args.keep_copy ? await keep(stores.storeProjectFile, extra, args.project_id, "sheet", modelId, number, title ? `Sheet ${number} (${title})` : `Sheet ${number}`, revision, image.png) : null;
         return imageResult(
           {
             status: "drawn",
@@ -220,12 +237,18 @@ export function registerBimRenderTools(server: McpServer, caller: ResolveBimCall
           const graphics = await drawingCategoriesFor(extra, [view], stores.firmClasses);
           const pdf = await drawings.viewPdf(model, { viewId, title: view.name, backgrounds: linked.backgrounds[viewId] ?? [], fontDir: NOTE_FONTS_DIR }, { categories: graphics.categories, signal: extra.signal });
           s.requireOpen();
-          return { name: view.name, revision: model.revision, bytes: pdf.bytes, paper: pdf.paper, linkedMissing: linked.missing, graphicsNote: graphics.note };
+          return { modelId: model.modelId, name: view.name, revision: model.revision, bytes: pdf.bytes, paper: pdf.paper, linkedMissing: linked.missing, graphicsNote: graphics.note };
         });
         if (!printed) return failure(`No view "${args.view}". List views and sheets first.`);
         const sha256 = createHash("sha256").update(printed.bytes).digest("hex");
         const safe = printed.name.replace(/[^\w.-]/g, "_").slice(0, 80);
-        const stored = await stores.storeSheetPdf(extra, args.project_id, `projects/${args.project_id}/building-model/views/${safe}-rev${printed.revision}-${sha256.slice(0, 12)}.pdf`, printed.bytes);
+        const stored = await stores.storeSheetPdf(
+          extra,
+          args.project_id,
+          `projects/${args.project_id}/building-model/views/${safe}-rev${printed.revision}-${sha256.slice(0, 12)}.pdf`,
+          printed.bytes,
+          { modelId: printed.modelId, revision: printed.revision, label: `${printed.name} (PDF)`, fileName: `${safe}.pdf`, target: "view_pdf" },
+        );
         return text({
           status: "printed",
           message: `Printed ${printed.name} from saved Rev ${printed.revision}. The link works for ${Math.round(stored.expiresInSeconds / 60)} minutes.`,

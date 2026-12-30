@@ -26,7 +26,8 @@ test("manufacturer options retain the original library type and use distinct, tr
 });
 
 test.each(["equipment-connection-1p", "equipment-connection-2p", "equipment-connection-3p",
-  "meter-stack-4gang-208", "meter-stack-6gang-208"])("%s offers the current pair and preserves the original product and starter", slug => {
+  "meter-stack-4gang-208", "meter-stack-6gang-208", "transformer-45kva", "transformer-75kva",
+  "transformer-112_5kva", "ats-400-480", "generator-150kw-480"])("%s offers the current pair and preserves the original product and starter", slug => {
   const base = "builtin:" + slug;
   const current = products.find(row => row.definition.typeValues.reference_type === base + "@2")!;
   expect(current.id).toMatch(/@2$/);
@@ -105,7 +106,7 @@ test.each([
 });
 
 test("the 480Y/277 V starter has a matching three-phase diesel option and distinct alternatives", () => {
-  const options = products.filter(row => row.definition.typeValues.reference_type === "builtin:generator-150kw-480@1");
+  const options = products.filter(row => row.definition.typeValues.reference_type === "builtin:generator-150kw-480@2");
   const gen = options.find(row => row.definition.typeValues.model_number === "C150D6D B943-2 · 480 V diesel")!.definition;
   expect(options.map(row => row.definition.typeValues)).toEqual(expect.arrayContaining([
     expect.objectContaining({ voltage: 240, phases: "1", fuel: "Diesel" }),
@@ -133,10 +134,9 @@ test("the 480Y/277 V starter has a matching three-phase diesel option and distin
 
 /**
  * Generic small air terminals (small diffusers, sidewall registers, return
- * filter grilles, wall caps and intake hoods) and the generic shower tray,
- * which have no sourced product option yet. A product option needs a manufacturer's cut sheet; none is
- * invented here. Remove an id when its product lands: the test below fails
- * while a listed id is already covered.
+ * filter grilles, wall caps and intake hoods), the shower tray and the
+ * condensate pump have no sourced option yet. Each product needs a
+ * manufacturer's cut sheet. Remove an id when its product lands.
  */
 const AWAITING_PRODUCT = new Set([
   "builtin:supply-diffuser-10@1",
@@ -152,6 +152,8 @@ const AWAITING_PRODUCT = new Set([
   "builtin:intake-hood-6@1",
   "builtin:intake-hood-8@1",
   "builtin:plumbing-shower@1",
+  "builtin:panelboard-250-400-mcb@1",
+  "builtin:plumbing-condensate-pump@1",
 ]);
 
 /**
@@ -169,10 +171,18 @@ const STRUCTURAL = new Set<string>(STRUCTURAL_VISUAL_PIECES.map((piece) => struc
 /** Parametric custom joinery built from sheet stock to instance dimensions: no manufacturer cut sheet or connectors. */
 const MILLWORK = new Set<string>([OPEN_SHELF_CABINET_TYPE_ID]);
 
+/**
+ * Hangers, conduit boxes and parapet scuppers are bought by size from any maker, or made to the drawing. Each type is a
+ * named size and carries no maker, model or rating, so nothing in it stands for one.
+ */
+const BY_SIZE = new Set(entries.map((row) => row.id).filter((id) => /^builtin:(hanger-|conduit-(junction|pull)-box-|roof-scupper-overflow@|overflow-downspout-nozzle@)/.test(id)));
+
 test("every starter has a documented product choice and explicit connector flow", () => {
   const covered = new Set(products.map(row => row.definition.typeValues.reference_type));
   const starters = entries.filter(row => !row.definition.typeValues.reference_type);
-  expect(starters.filter(row => !covered.has(row.id) && !AWAITING_PRODUCT.has(row.id) && !LANDSCAPE.has(row.id) && !AVATARS.has(row.id) && !STRUCTURAL.has(row.id) && !MILLWORK.has(row.id)).map(row => row.id)).toEqual([]);
+  expect(starters.filter(row => !covered.has(row.id) && !AWAITING_PRODUCT.has(row.id) && !LANDSCAPE.has(row.id) && !AVATARS.has(row.id) && !STRUCTURAL.has(row.id) && !MILLWORK.has(row.id) && !BY_SIZE.has(row.id)).map(row => row.id)).toEqual([]);
+  expect(BY_SIZE.size).toBe(20);
+  expect(starters.filter(row => BY_SIZE.has(row.id)).flatMap(row => Object.keys(row.definition.typeValues).filter(key => /manufacturer|model|rating|capacity|load/.test(key)))).toEqual([]);
   expect(starters.filter(row => STRUCTURAL.has(row.id) && !covered.has(row.id) && row.definition.connectors.length === 0)).toHaveLength(STRUCTURAL.size);
   expect(starters.filter(row => MILLWORK.has(row.id) && !covered.has(row.id) && row.definition.connectors.length === 0)).toHaveLength(MILLWORK.size);
   expect(starters.filter(row => AVATARS.has(row.id)).map(row => row.definition.connectors.length)).toEqual([0, 0, 0]);

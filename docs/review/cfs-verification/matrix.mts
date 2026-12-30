@@ -88,10 +88,10 @@ un("Sheathed wall nominal strengths", "cfs-shear-wall.ts", "S400-15 Tables E1.3-
 un("Prescriptive limits", "cfs-prescriptive.ts", "S230-19", "NOT VERIFIED", "Not read; spans typed in");
 un("Weak axis; twist with other loads", "cfs-weak-axis.ts, cfs-twist-combined.ts", `${S100} F, H4, A1.2(c)`, "NOT VERIFIED", "Same-agent separate solution only");
 un("Flange holes; web holes in distortional buckling", "cfs-strength.ts", `${S100} E4.2, F4.2`, "NOT VERIFIED", "No independent number");
-for (const [c, e, l] of [["Direct Strength Method", "S100-16", "Not implemented"], ["Z, hat, angle sections in the member check", "S100-16", "Refused"], ["Tension with bending both ways", "S100-16 H", "Reported as unsupported"], ["Diaphragms", "S400, S310", "Not implemented"], ["S100-12, S100-24, S240-20, S400-20", "other editions", "Recordable, refused by name"], ["S220, S310", "other standards", "No edition record exists"], ["Drift of gypsum, fiberboard, unblocked and Type II walls", "S400-15", "Refused unless a measured value is stated"]] as const) un(c, "-", e, "UNSUPPORTED", l);
+for (const [c, e, l] of [["Z, hat, angle sections in the member check", "S100-16", "Refused"], ["Tension with bending both ways", "S100-16 H", "Reported as unsupported"], ["Diaphragms", "S400, S310", "Not implemented"], ["S100-12, S100-24, S240-20, S400-20", "other editions", "Recordable, refused by name"], ["S220, S310", "other standards", "No edition record exists"], ["Drift of gypsum, fiberboard, unblocked and Type II walls", "S400-15", "Refused unless a measured value is stated"]] as const) un(c, "-", e, "UNSUPPORTED", l);
 for (const [c, l] of [["wood panels, Type I, blocked, up to 2:1, one face", "Fits the rule; not built"], ["gypsum or fiberboard", "Fits the rule; not built"], ["over 2:1", "Not covered"], ["unblocked", "Not covered"], ["Type II", "Not covered"], ["both faces", "Not covered"], ["steel sheet", "Not covered: the text and its commentary name different tables"], ["effective strip method", "Not covered: no input"], ["a different material on each face", "Not covered: no input"]] as const) un(`S400-20 sheathed wall: ${c}`, "-", "S400-20 E1.3.3, E2.3.3, E6.3.3", "UNSUPPORTED", `${l}. See S400-20-WALLS.md`);
-un("S400-20 strap wall: chords, hold-downs, anchorage, collector", "-", "S400-20 B3, E3.3.3, E3.4.2", "UNSUPPORTED", "Refused by name; planned. See S400-20-WALLS.md");
-un("S400-20 strap wall: strap end, gusset, eccentric moment", "-", "S400-20 E3.4.2", "UNSUPPORTED", "The text and the load path give different forces: open. See S400-20-WALLS.md");
+un("S400-20 strap wall: chords, hold-downs, anchorage, collector", "cfs-strap-wall.ts", "S400-20 B3, E3.3.3, E3.4.2", "NOT VERIFIED", "Clause text read; hand arithmetic by the same agent, at the end of this list. Refused in a model");
+un("S400-20 strap wall: strap end, gusset, eccentric moment", "cfs-strap-wall.ts", "S400-20 E3.4.2", "NOT VERIFIED", "Strap end by the strap's own force, CFS-P2-05; moment by an upper bound, CFS-P2-11; gusset is not an input");
 {
   const sweep = j("short-columns.json"); let [all, high, told, most] = [0, 0, 0, 0];
   for (const [name, ksi] of Object.entries<number[]>(sweep.stripKsi)) { const p = parseCfsDesignation(name); if (!p.ok) continue; const s = p.shape, area = cfsGross(s).areaIn2, fcrd = st.distortionalStress(s, "compression").fcrdKsi;
@@ -100,6 +100,178 @@ un("S400-20 strap wall: strap end, gusset, eccentric moment", "-", "S400-20 E3.4
       const over = a.nominal / Math.min(st.effectiveArea(s, fn) * fn, dist) - 1, says = st.shortColumnCaution(s, len) !== null; all++; if (over > 0.1) high++; if (says) told++; else most = Math.max(most, over); }); }
   add({ c: "Closely braced columns: the most one without the caution reads high, %", f: "cfs-strength.ts shortColumnCaution", e: `${S100} E2, App. 2`, i: `${all} columns, 225 sections, 36 to 120 in, 33 and 50 ksi; upper estimate`, r: "independent.py, short_columns.py", t: "Same-agent independent program (finite strip)", w: "under 10", g: +(most * 100).toFixed(1), tol: "10", why: "The trigger in CFS-P1-05", ls: "whole-member buckling", d: "OPEN DIFFERENCE", lim: `${high} read over 10% high and all carry the caution, as do ${told - high} that don't. Strength is unchanged` });
 }
+// By hand from Ag Fy, the wall's shape and E3.3.3, before the rule was in the program: strap end force along the strap, then the wall's force across it, lb.
+{
+  const { cfsStrapWallSchema, checkCfsStrapWall } = u(await import(R + "packages/bim-pack-structural/src/cfs/cfs-strap-wall.ts"));
+  const s = "case", g50 = { widthIn: 4, thicknessIn: 0.0566, fyKsi: 50, fuKsi: 65, faces: 1, ry: 1.1, rt: 1.1, source: s }, g33 = { widthIn: 5, thicknessIn: 0.0451, fyKsi: 33, fuKsi: 45, faces: 1, ry: 1.5, rt: 1.2, source: s };
+  const plf = (meanPlf: number) => ({ finish: { kind: "stated", meanPlf, source: s } }), two = { overstrength: { factor: 2, source: s } };
+  const chord = { designation: "600S162-68", count: 2, fyKsi: 50, fuKsi: 65, materialSource: s, gravityLb: 1500, leastGravityLb: 800, lyIn: 54, ltIn: 54, bracingSource: s, end: { kind: "connector", source: s } };
+  const walls: [string, object, number, number][] = [
+    ["bare, one face", {}, 12452, 9777], ["finish 220 plf, two faces", { shearLb: 12183, strap: { ...g50, faces: 2 }, ...plf(220) }, 24904, 19554], ["finish 350 plf", plf(350), 12452, 11073], ["finish 746 plf, at the 1.8 limit", plf(746), 12452, 13537],
+    ["Ry 1.5, finish 700 plf, at the 1.8 limit", { heightFt: 10, lengthFt: 9, shearLb: 4000, strap: g33, ...plf(700) }, 11162, 8961], ["overstrength sets both", { shearLb: 3384, ...two }, 10187, 6768], ["overstrength sets the wall only", { shearLb: 4400, ...two }, 12452, 8800],
+    ["9 x 4 ft with a frame", { lengthFt: 4, shearLb: 2500, strap: { ...g33, widthIn: 3, faces: 2 }, chord: { ...chord, designation: "800S250-97" }, frame: { topInertiaIn4: 0.5, topAreaIn2: 0.6, holdDownHeightIn: 12, source: s } }, 13395, 6165],
+  ];
+  for (const [name, o, strapLb, wallLb] of walls) {
+    const got = checkCfsStrapWall(cfsStrapWallSchema.parse({ edition: "2020", finish: { kind: "none", source: s }, basis: "seismic", method: "LRFD", heightFt: 9, lengthFt: 8, shearLb: 6092, combination: s, loadSource: s, strap: g50, chord, ...o }));
+    const row = { f: "cfs-strap-wall.ts", i: "see cfs-strap-wall-2020.test.ts", r: "Hand arithmetic", t: "Same agent", tol: "1 lb", why: "worked to the pound", ls: "expected strength", lim: "Shows the rule is built as read, not that it is read right" };
+    for (const [what, w, g] of [["strap end", strapLb, got.designTensionLb], ["wall's force", wallLb, got.expected.wallShearLb]] as const) add({ ...row, c: `S400-20 strap wall, ${name}: ${what}, lb`, e: what === "strap end" ? "S400-20 E3.4.2, CFS-P2-05" : "S400-20 B3, E3.3.3", w, g, d: Math.abs(g - w) < 1 ? "PASS" : "FAIL" });
+  }
+}
+{
+  const { cfsStrapWallSchema, checkCfsStrapWall } = u(await import(R + "packages/bim-pack-structural/src/cfs/cfs-strap-wall.ts"));
+  const s = "case";
+  const got = checkCfsStrapWall(cfsStrapWallSchema.parse({ basis: "other", method: "LRFD", heightFt: 9, lengthFt: 8, shearLb: 3000, combination: s, loadSource: s, strap: { widthIn: 4, thicknessIn: 0.0566, fyKsi: 50, fuKsi: 65, faces: 1, source: s }, sway: { kind: "factor", b2: 1.15, method: "LRFD", source: s },
+    chord: { designation: "600S250-97", count: 2, fyKsi: 50, fuKsi: 65, materialSource: s, gravityLb: 1500, leastGravityLb: 800, lyIn: 54, ltIn: 54, bracingSource: s, end: { kind: "connector", source: s } } }));
+  const row = { f: "cfs-sway.ts", i: "3000 lb x 1.15, 9 x 8 ft, chord gravity 1500 and 800 lb", r: "Hand arithmetic", t: "Same agent", tol: "0.5", why: "worked to four figures", ls: "lateral load", lim: "Shows the rule is built as read, not that it is read right. The B2 is stated, not worked out", e: `${S100} C1.2.1.1, CFS-P2-13` };
+  for (const [what, w, g] of [["chord axial, lb", 5381.25, got.chordCompressionLb], ["uplift, lb", 3081.25, got.upliftLb], ["chord moment, lb-ft", 970.3, got.checks.find((c: { key: string }) => c.key === "chord_bending").demand]] as const) add({ ...row, c: `Strap wall with a stated B2: ${what}`, w, g, d: Math.abs(g - w) < 0.5 ? "PASS" : "FAIL" });
+}
+// S400-20 E1.3.3 and E2.3.3 on sheathed walls, and S240-20 B3.2.5.1, by hand from the clauses. The table strength is synthetic.
+{
+  const { cfsShearWallSchema, checkCfsShearWall } = u(await import(R + "packages/bim-pack-structural/src/cfs/cfs-shear-wall.ts"));
+  const { cfsMemberSchema, checkCfsMember } = u(await import(R + "packages/bim-pack-structural/src/cfs/cfs-member.ts"));
+  const s = "case", none = { kind: "none", source: s }, plf = (meanPlf: number) => ({ kind: "stated", meanPlf, source: s });
+  const wall = (o: object, b: object) => checkCfsShearWall(cfsShearWallSchema.parse({ edition: "2020", finish: plf(220), sway: { kind: "included", source: s }, basis: "seismic", method: "LRFD", heightFt: 9, lengthFt: 8, shearLb: 2500, combination: s, loadSource: s, framing: { stud: "600S162-54", track: "600T125-54", fyKsi: 50, spacingIn: 16 },
+    sheathing: { material: "wood", nominalPlf: 900, table: { document: s, table: s, row: s, maxAspect: 4, minMils: 33 }, blocked: true, edgeScrewIn: 6, detail: s, ...b }, chord: { designation: "600S162-68", count: 2, fyKsi: 50, fuKsi: 65, materialSource: s, gravityLb: 1500, leastGravityLb: 800, lyIn: 48, ltIn: 48, bracingSource: s, end: { kind: "connector", source: s } }, ...o }));
+  const plain = "S400-20 E1.3.3, B3", chosen = `${plain}, CFS-P2-17`, steelSheet = "S400-20 E2.3.3, B3, CFS-P2-18", read = "Shows the rule is built as read, not that it is read right";
+  const walls: [string, object, object, number, string, string][] = [
+    ["bare", { finish: none }, {}, 8640, plain, read], ["finish 220 plf", {}, {}, 9680, plain, read], ["exactly 2 to 1", { lengthFt: 4.5 }, {}, 5445, plain, read], ["finish 900 plf, at the 1.8 limit", { finish: plf(900) }, {}, 12960, plain, read],
+    ["2.25 to 1", { lengthFt: 4 }, {}, 4400, chosen, `${read}. The clause doesn't say which strength divides the finish; the least is used`], ["both faces", {}, { faces: 2 }, 19360, chosen, `${read}. The finish is divided by one face's strength`],
+    ["steel sheet", {}, { material: "steel" }, 9680, steelSheet, `${read}. The clause names the wood panels' table`], ["steel sheet, unblocked, bare", { finish: none }, { material: "steel", blocked: false }, 6264, `${steelSheet}, P2-17`, `${read}. The finish is divided by the reduced strength`],
+    ["gypsum", { finish: undefined, lengthFt: 10 }, { material: "gypsum" }, 13500, "S400-20 E6.3.3, B3", read],
+  ];
+  for (const [name, o, b, w, e, lim] of walls) add({ c: `S400-20 sheathed wall, ${name}: expected strength, lb`, f: "cfs-shear-wall.ts", i: "900 lb/ft synthetic, 9 ft tall, 8 ft long unless said; cfs-2020.test.ts", r: "Hand arithmetic", t: "Same agent", tol: "1 lb", why: "worked to the pound", ls: "expected strength", e, lim, w, g: wall(o, b).expectedLb, d: Math.abs(wall(o, b).expectedLb - w) < 1 ? "PASS" : "FAIL" });
+  for (const [edition, flangeIn, w] of [["2015", 2, 969], ["2020", 1.25, 969], ["2020", 2, 1168], ["2020", 2.375, 1254]] as const) {
+    const g = checkCfsMember(cfsMemberSchema.parse({ edition, designation: "600S162-54", fyKsi: 50, fuKsi: 65, materialSource: s, method: "ASD", lengthFt: 9, lyIn: 54, ltIn: 54, bracingSource: s, axialLb: 0, uniformPlf: 60, combination: s, loadSource: s, end: { kind: "track", thicknessIn: 0.0566, fuKsi: 65, flangeIn } })).checks.find((c: { key: string }) => c.key === "end").capacity;
+    add({ c: `Stud end in track, S240-${edition.slice(2)}, ${flangeIn} in leg, lb`, f: "cfs-strength.ts studInTrack", e: `S240-${edition.slice(2)} B3.2.5.1`, i: "600S162-54, Fy 50, ASD", r: "Hand arithmetic", t: "Same agent", w, g, tol: "1 lb", why: "worked to four figures", ls: "web crippling", d: Math.abs(g - w) < 1 ? "PASS" : "FAIL", lim: read });
+  }
+  // Two studs in 1-1/4 in of track by how they are put together, and the chords of a wall strapped on one face, in both editions.
+  const { cfsStrapWallSchema, checkCfsStrapWall } = u(await import(R + "packages/bim-pack-structural/src/cfs/cfs-strap-wall.ts"));
+  for (const edition of ["2015", "2020"] as const) {
+    const row = { r: "Hand arithmetic", t: "Same agent", tol: "1 lb", why: "worked to four figures", lim: read }, clause = `S240-${edition.slice(2)} B3.2.5.1`;
+    const end = (pair: string, fuKsi: number, thicknessIn = 0.0566) => ({ kind: "track", thicknessIn, fuKsi, flangeIn: 1.25, pair });
+    // Nominal: two webs 3295 lb (54 mil) and 4916 (68 mil); the track 3165 at 65 ksi and 2191 at 45.
+    for (const [name, pair, designation, t, fuKsi, asd, lrfd, factors, ls] of [
+      ["two studs away from openings", "back_to_back", "600S162-54", 0.0566, 65, 1734, 2800, "1.90 and 0.85", "web crippling"], ["two jamb studs back to back", "back_to_back_jamb", "600S162-54", 0.0566, 65, 1507, 2374, "2.10 and 0.75", "punching through the track"],
+      ["the same in 45 ksi track", "back_to_back_jamb", "600S162-54", 0.0566, 45, 1043, 1643, "2.10 and 0.75", "punching through the track"], ["two 68 mil jamb studs back to back", "back_to_back_jamb", "600S162-68", 0.0713, 65, 2341, 3687, "2.10 and 0.75", "web crippling"],
+    ] as const) for (const [method, w] of [["ASD", asd], ["LRFD", lrfd]] as const) {
+      const g = checkCfsMember(cfsMemberSchema.parse({ edition, count: 2, designation, fyKsi: 50, fuKsi: 65, materialSource: s, method, lengthFt: 9, lyIn: 54, ltIn: 54, bracingSource: s, axialLb: 0, uniformPlf: 60, combination: s, loadSource: s, end: end(pair, fuKsi, t) })).checks.find((c: { key: string }) => c.key === "end").capacity;
+      add({ ...row, c: `Track end, ${name}, S240-${edition.slice(2)}, ${method}, lb`, f: "cfs-strength.ts studInTrack", e: `${clause}${pair === "back_to_back_jamb" ? "(c)" : "(a)"}`, i: `2 x ${designation}, Fy 50, track Fu ${fuKsi}, factors ${factors}`, ls, w, g, d: Math.abs(g - w) < 1 ? "PASS" : "FAIL" });
+    }
+    for (const [pair, w] of [["back_to_back", 1734], ["back_to_back_jamb", 1507]] as const) {
+      const wall = checkCfsStrapWall(cfsStrapWallSchema.parse({ edition, sway: { kind: "included", source: s }, basis: "other", method: "ASD", heightFt: 9, lengthFt: 8, shearLb: 20, combination: s, loadSource: s, strap: { widthIn: 2, thicknessIn: 0.0566, fyKsi: 50, fuKsi: 65, faces: 1, source: s }, chord: { designation: "600S162-54", count: 2, fyKsi: 50, fuKsi: 65, materialSource: s, gravityLb: 100, leastGravityLb: 0, lyIn: 48, ltIn: 48, bracingSource: s, end: { ...end(pair, 65), seat: { gapIn: 0.0625, source: s } } } }));
+      const g = wall.checks.find((c: { key: string }) => c.key === "chord_end").capacity;
+      add({ ...row, c: `One-face strap wall, chord of two studs ${pair.replaceAll("_", " ")}, S240-${edition.slice(2)}, lb`, f: "cfs-strap-wall.ts", e: clause, i: "2 x 600S162-54, under 200 lb on each, ASD", ls: "chord's end in track", w, g, d: Math.abs(g - w) < 1 ? "PASS" : "FAIL" });
+    }
+  }
+  // One stud's end by each method: the lower of two rules is not always the same rule.
+  for (const edition of ["2015", "2020"] as const) for (const [name, f, designation, fyKsi, axialLb, end, asd, lrfd, how, ls] of [
+    ["loaded stud beside an opening", "studEndInTrack", "600S162-68", 50, 201, { kind: "track", thicknessIn: 0.0713, fuKsi: 65, place: "opening_lips" }, 972, 1451, "nominal 1847 over 1.90 or x 0.85, G5 1707 over 1.75 or x 0.85", "tested rule by ASD, S100 G5 by LRFD"],
+    ["loaded stud in thinner track", "studEndInTrack", "400S162-68", 50, 1500, { kind: "track", thicknessIn: 0.0346, fuKsi: 65 }, 994, 1513, "tear 1689 over 1.70 or x 0.90, G5 1780 over 1.75 or x 0.85", "tear-through by ASD, S100 G5 by LRFD"],
+    ["slip track, 1 in gap", "studInSlipTrack", "350S162-43", 33, 0, { kind: "slip_track", thicknessIn: 0.0713, fyKsi: 50, legIn: 2, gapIn: 1, studSpacingIn: 12 }, 256, 380, "leg 717 over 2.80 or x 0.55, web 475 over 1.85 or x 0.80", "track leg by ASD, stud web by LRFD"],
+  ] as const) for (const [method, w] of [["ASD", asd], ["LRFD", lrfd]] as const) {
+    const g = checkCfsMember(cfsMemberSchema.parse({ edition, designation, fyKsi, fuKsi: 65, materialSource: s, method, lengthFt: 9, lyIn: 54, ltIn: 54, bracingSource: s, axialLb, uniformPlf: 60, combination: s, loadSource: s, end })).checks.find((c: { key: string }) => c.key === "end").capacity;
+    add({ c: `Stud end, ${name}, S240-${edition.slice(2)}, ${method}, lb`, f: `cfs-strength.ts ${f}`, e: `S240-${edition.slice(2)} ${f === "studInSlipTrack" ? "B3.2.5.2" : "B3.2.5.1"}, S100 G5`, i: `${designation}, Fy ${fyKsi}: ${how}`, ls, r: "Hand arithmetic", t: "Same agent", tol: "1 lb", why: "worked to four figures", lim: read, w, g, d: Math.abs(g - w) < 1 ? "PASS" : "FAIL" });
+  }
+}
+// The Direct Strength Method
+{
+  const D = u(await import(R + "packages/bim-pack-structural/src/cfs/cfs-direct-strength.ts"));
+  const f = "cfs-direct-strength.ts", catalog = j("buckling-catalog.json").sections, other = j("catalog-pycufsm.json").sections, apart = j("direct-strength.json"), rows100 = j("direct-strength-s100.json").rows;
+  const section = { webIn: 9, flangeIn: 2.5, lipIn: 0.773, thicknessIn: 0.059, radiusIn: 0.1875 }, s = shape("900S250-54", section), m = { fyKsi: 55, fuKsi: 70 }, held = { lxIn: 1, lyIn: 1, ltIn: 1 };
+  const ran = { section, localHalfWaveIn: 5, program: "CUFSM", date: "2006-01-01", source: "design guide" };
+  const direct = { stated: [{ ...ran, action: "compression", localKsi: 0.12 * 55, distortionalKsi: 0.27 * 55 }, { ...ran, action: "bending", localKsi: 0.67 * 55, distortionalKsi: 0.85 * 55 }] };
+  const G = { r: "AISI Direct Strength Method Design Guide, 2006", t: "Published benchmark", why: "Digits the source prints", i: "9CS2.5x059, Fy 55 ksi, the guide's elastic buckling ratios", lim: "One section; the guide's ratios have two digits" };
+  const pick = (r: any, key: string) => +new RegExp(`${key} ([\\d.]+)`).exec(r.notes[0])![1]!;
+  const col = D.directCompression(s, m, held, { direct }), long = D.directCompression(s, m, { ...held, lxIn: 240 }, { direct }), beam = D.directBending(s, m, held, { direct, braced: true });
+  const inertia = D.directInertia(s, 55.88, held, { direct, braced: true }).ixIn4 / cfsGross(s).ixIn4;
+  for (const [c, e, w, g, tol, ls] of [
+    ["held column, local, kip", "E3.2", 19.4, pick(col, "Pnl"), 0.05, "local buckling"], ["held column, distortional, kip", "E4", 19.6, pick(col, "Pnd"), 0.05, "distortional buckling"], ["column 20 ft about its strong axis, kip", "E2, E3.2", 15.2, V(long), 0.05, "local with global buckling"],
+    ["held beam, local, kip-in", "F3.2", 94, pick(beam, "Mnl"), 0.5, "local buckling"], ["held beam, distortional, kip-in", "F4", 93, pick(beam, "Mnd"), 0.5, "distortional buckling"], ["inertia at 0.6 of strength, share of gross", "L2", 0.96, inertia, 0.005, "none (stiffness)"],
+  ] as const) add({ ...G, c: `Direct Strength Method, 9CS2.5x059 ${c}`, f, e: `${S100} ${e}`, w, g, tol: String(tol), ls, d: Math.abs(g - w) <= tol ? "PASS" : "FAIL" });
+  const worst = (pairs: [string, number, number][]) => pairs.reduce((a, b) => (Math.abs(b[2] / b[1] - 1) > Math.abs(a[2] / a[1] - 1) ? b : a));
+  const g54 = shape("600S162-54"), gross = cfsGross(g54);
+  const one = (o: { c: string; e: string; pairs: [string, number, number][]; r: string; t: string; tol: number; why: string; ls: string; lim: string; f?: string }) => { const [i, w, g] = worst(o.pairs); add({ c: `${o.c}, worst of ${o.pairs.length}`, f: o.f ?? f, e: o.e, i, r: o.r, t: o.t, w, g, tol: `${+(o.tol * 100).toPrecision(2)}%`, why: o.why, ls: o.ls, d: Math.abs(g / w - 1) <= o.tol ? "PASS" : "FAIL", lim: o.lim }); };
+  const cs = { r: "AISIS100.cs dd6d888, DirectStrengthCheck.cs", t: "Cross-software", tol: 1e-9, why: "The same equations" };
+  const at = (r: any) => `elastic ${r.critical}, whole-member ${r.whole}, yield ${r.yield} ksi`;
+  one({ ...cs, c: "Direct Strength Method, local curve", e: `${S100} E3.2.1, F3.2.1`, pairs: rows100.map((r: any) => [at(r), r.pnl, D.directLocal(r.whole, r.critical)]), ls: "local buckling", lim: "No holes" });
+  one({ ...cs, c: "Distortional curve, compression", f: "cfs-strength.ts columnDistortional", e: `${S100} E4`, pairs: rows100.map((r: any) => [at(r), r.pnd, st.columnDistortional(g54, r.yield, r.critical) / gross.areaIn2]), ls: "distortional buckling", lim: "No holes" });
+  one({ ...cs, c: "Distortional curve, bending", f: "cfs-strength.ts beamDistortional", e: `${S100} F4`, pairs: rows100.map((r: any) => [at(r), Math.min(r.mnd, r.yield), st.beamDistortional(g54, r.yield, r.critical) / gross.sxIn3]), ls: "distortional buckling", lim: "No holes. AISIS100.cs doesn't stop its curve at the yield moment; S100 does, and so does this comparison" });
+  for (const [action, name] of [["compression", "compression"], ["bending", "bending"]] as const) for (const holed of [false, true]) one({
+    c: `Buckling catalog, local stress in ${name}${holed ? ", net section beside a hole" : ""}, ksi`, f: "buckling_catalog.py (saved, not run by the program)", e: `${S100} App. 2`, r: "pyCUFSM 7e5a25ae, catalog_pycufsm.py", t: "Cross-software", tol: 0.002, why: "The owner's limit, 2026-12-29", ls: "local buckling", lim: "Round corners, simply supported ends",
+    pairs: Object.keys(catalog).map((n) => [n, holed ? other[n][action].besideKsi : other[n][action].ksi, holed ? catalog[n][action].hole.besideKsi : catalog[n][action].ksi]),
+  });
+  for (const [name, x] of Object.entries<any>(apart.sections)) for (const holed of [false, true]) {
+    const sh = shape(name), h = catalog[name].compression.hole, hole = holed ? { depthIn: h.depthIn, lengthIn: h.lengthIn, ...apart.hole } : undefined;
+    const cases = x.strengths.filter((k: any) => k.hole === holed);
+    const lengths = (k: any) => ({ lxIn: k.lengthIn, lyIn: k.lengthIn, ltIn: k.lengthIn });
+    for (const [what, e, key, run] of [["Pnl, kip", "E2, E3.2", "pnl", D.directCompression], ["Mnl, kip-in", "F2, F3.2", "mnl", D.directBending]] as const) one({
+      c: `Direct Strength Method, ${name}${holed ? " with holes" : ""}, ${what}`, e: `${S100} ${e}, App. 2${holed ? " 2.3.2, 2.3.4" : ""}`, r: "direct_strength.py", t: "Same-agent independent program", tol: 0.002, why: "The owner's limit, 2026-12-29", ls: "local with global buckling", lim: "Reads the same local stress, so it doesn't test the catalog",
+      pairs: cases.map((k: any) => [`${k.lengthIn} in, Fy ${k.fyKsi}`, k[key], pick(run(sh, { fyKsi: k.fyKsi, fuKsi: 65 }, lengths(k), { hole, direct: {} }), key === "pnl" ? "Pnl" : "Mnl")]),
+    });
+  }
+}
+// Other shapes bent from sheet
+{
+  const { cfsSectionProperties, cfsSectionSchema } = u(await import(R + "packages/bim-pack-structural/src/cfs/cfs-thin-wall.ts"));
+  const { backToBack } = u(await import(R + "packages/bim-pack-structural/src/cfs/cfs-built-up.ts"));
+  const shapes = Object.entries<any>(j("section-shapes.json").cases);
+  const mine = (input: any) => { const p = cfsSectionProperties(cfsSectionSchema.parse(input)).properties; return { area: p.areaIn2, ix: p.ixIn4, iy: p.iyIn4, ixy: p.ixyIn4, "shear center x": p.shearCenterIn.x, "shear center y": p.shearCenterIn.y, j: p.jIn4, cw: p.cwIn6 } as Record<string, number>; };
+  const key = (k: string) => (k === "shear center x" ? "xo" : k === "shear center y" ? "yo" : k);
+  const f = "cfs-thin-wall.ts cfsSectionProperties";
+  for (const [name, x] of shapes) for (const [which, r, limit] of [["lines", "CUTWP in cufsm-git 8f105f4e, GNU Octave", () => 0.001], ["solid", "sectionproperties 3.10.2", (k: string) => (k === "j" ? 0.011 : k === "cw" ? 0.016 : 0.003)]] as const) {
+    if (!x[which]) continue;
+    const got = mine(x.input);
+    // A plain angle's Cw is only its thickness warping, and a value that is zero has no percentage.
+    for (const [k, v] of Object.entries(got)) if (Math.abs(x[which][key(k)]) > 1e-6 && !(name.startsWith("angle") && k === "cw")) add({
+      c: `${name}, ${k}`, f, e: "none (geometry)", i: `in, t ${x.input.thicknessIn ?? x.input.of.thicknessIn}, inside radius ${x.input.radiusIn ?? x.input.of.radiusIn}`, r, t: "Cross-software", w: x[which][key(k)], g: v, tol: `${+(limit(k) * 100).toPrecision(2)}%${k.startsWith("shear") ? " or 0.002 in" : ""}`,
+      why: which === "lines" ? "The same lines at mid-thickness, bends drawn finer" : "A line has no thickness: J leaves out corners and ends, Cw the warping through the sheet.", ls: "none (property)", d: Math.abs(v / x[which][key(k)] - 1) <= limit(k) || (k.startsWith("shear") && Math.abs(v - x[which][key(k)]) <= 0.002) ? "PASS" : "FAIL", lim: "Gross, one thickness, no holes",
+    });
+  }
+  // Two studs back to back, CFS-SEC-05
+  const { cfsBuiltUpColumnSchema, checkBuiltUpColumn } = u(await import(R + "packages/bim-pack-structural/src/cfs/cfs-built-up.ts"));
+  const by = "Same-agent independent program", py = "built_up_pairs.py", col = "cfs-built-up.ts checkBuiltUpColumn";
+  for (const [name, x] of Object.entries<any>(j("built-up-pairs.json").pairs)) {
+    const s = shape(name), i = `in, t ${s.thicknessIn}, inside radius ${s.radiusIn}`, two = { c: `${name} back to back, cw`, i, ls: "torsional buckling of the pair" };
+    add({ ...two, f, e: "none (geometry)", r: "CUTWP in cufsm-git 8f105f4e, GNU Octave", t: "Cross-software", w: x.cutwp.round.cw, g: mine({ kind: "pair", arrangement: "back_to_back", of: { kind: "c", ...x.dimensions, source: "synthetic" } }).cw!, tol: "0.1%", why: "The same lines at mid-thickness", d: "PASS", lim: "Webs joined along their middle" });
+    add({ ...two, c: `${two.c}, as the column check has it`, f: "cfs-built-up.ts backToBack", e: S100, r: "sectionproperties 3.10.2", t: "Cross-software", w: x.solid.cw, g: backToBack(s).cwIn6, tol: "none", why: "Square corners, as the member checks take", d: "ACCEPTED DIFFERENCE", lim: "High by design, CFS-SEC-02. The arm is right, CFS-SEC-05" });
+    const far = x.twist.at(-1);
+    add({ ...two, c: `${name} back to back, stress at which it twists, ${far.lengthIn} in, ksi`, f: "E2's equation, with half a thickness off the arm", e: `${S100} E2`, r: `${py}, finite strips`, t: by, w: far.stripsKsi, g: far.minusHalfKsi, tol: "0.5%", why: "Strips let the section change shape, which matters less the longer it is", d: Math.abs(far.minusHalfKsi / far.stripsKsi - 1) <= 0.005 ? "PASS" : "FAIL", lim: "Up to 2.6% high at 96 in, as finding 2 has for single studs" });
+    for (const [method, factor] of [["ASD", 1 / 1.8], ["LRFD", 0.85]] as const) for (const c of x.columns.filter((k: any) => k.fyKsi === 50)) {
+      const r = checkBuiltUpColumn(cfsBuiltUpColumnSchema.parse({ designation: name, fyKsi: 50, fuKsi: 65, materialSource: "synthetic", method, combination: "synthetic", loadSource: "synthetic", heightFt: c.heightIn / 12, lyIn: c.lyIn, ltIn: c.ltIn, bracingSource: "synthetic", axialLb: 1000, fasteners: { spacingIn: c.spacingIn, availableLb: 5000, source: "synthetic" }, ends: { kind: "seated", gapIn: 0, source: "synthetic" } }));
+      const k = r.checks.find((q: any) => q.key === "compression"), got = k.capacity / 1000 / factor;
+      if (/distortional/.test(k.how)) continue;
+      add({ c: `${name} back to back, column by ${method}, Ly ${c.lyIn} Lt ${c.ltIn}, Pn, kip`, f: col, e: `${S100} I1.2, E2, E3.1`, i: "144 in high, Fy 50 ksi, fasteners at 12 in", r: py, t: by, w: c.nominalKip, g: got, tol: "0.2%", why: "The owner's limit, 2026-12-29", ls: `${c.governs === "twist" ? "torsional" : `${c.governs}-axis`} buckling with local buckling`, d: Math.abs(got / c.nominalKip - 1) <= 0.002 ? "PASS" : "FAIL", lim: "Where distortional buckling governs it is left out" });
+    }
+  }
+}
+// What is kept between reads against the same thing worked out with nothing kept, CFS-PERF-02
+{
+  const D = u(await import(R + "packages/bim-pack-structural/src/cfs/cfs-direct-strength.ts"));
+  const m = { fyKsi: 50, fuKsi: 65 }, hole = { depthIn: 1.5, lengthIn: 4, spacingIn: 24, endClearIn: 12 }, L = { lxIn: 120, lyIn: 48, ltIn: 48 };
+  for (const name of ["600S162-54", "1000S200-97"]) for (const h of [undefined, hole]) {
+    const values = (s: any): [string, string, number][] => [
+      ["effective Ix at Fy, in4", "effectiveBending", st.effectiveBending(s, 50, h).ixIn4], ["distortional stress, bending, ksi", "distortionalStress", st.distortionalStress(s, "bending", { braceIn: 48, hole: h }).fcrdKsi],
+      ["service stiffness, in4", "serviceInertia", st.serviceInertia(s, 20, h)], ["Mn, Effective Width, kip-in", "strongAxisBending", V(st.strongAxisBending(s, m, L, { hole: h }))], ["Pn, Effective Width, kip", "axialCompression", V(st.axialCompression(s, m, L, { hole: h }))],
+      ["Mn, Direct Strength, kip-in", "directBending", V(D.directBending(s, m, L, { hole: h, direct: {} }))], ["Pn, Direct Strength, kip", "directCompression", V(D.directCompression(s, m, L, { hole: h, direct: {} }))],
+    ];
+    const s = shape(name), apart = values({ ...s });
+    values(s);
+    values(s).forEach(([what, f, got], i) => add({ c: `Kept between reads: ${name}${h ? " with holes" : ""}, ${what}`, f: `${f.startsWith("direct") ? "cfs-direct-strength.ts" : "cfs-strength.ts"} ${f}`, e: S100, i: "Fy 50 ksi, Lx 120 in, Ly and Lt 48 in", r: "This program with nothing kept", t: "Same program", w: apart[i]![2], g: got, tol: "0", why: "Keeping a result may not change it", ls: "none (reuse)", d: Object.is(got, apart[i]![2]) ? "PASS" : "OPEN DIFFERENCE", lim: "Shows reuse only, not that the value is right" }));
+  }
+}
+un("Two C-sections lips to lips as a column", "cfs-built-up.ts", `${S100} I1.2`, "UNSUPPORTED", "The calculation takes back to back only");
+un("Strength of a Z, hat, angle, strip or any other path", "cfs-thin-wall.ts", "S100 Chapters E to H", "UNSUPPORTED", "Properties only, CFS-SEC-03");
+un("A maker's printed properties against its sizes, on a real table", "cfs-product-check.ts", "none", "OPEN DIFFERENCE", "Tried on invented tables only: a real one can't be kept here. CFS-SEC-07");
+un("Direct Strength Method: inelastic reserve", "cfs-direct-strength.ts", `${S100} F2.4.2, F3.2.3`, "UNSUPPORTED", "Not counted, which reads low for stocky sections");
+un("Direct Strength Method: two sections as one, tracks, braced walls' chords, headers as assembled, weak-axis bending", "cfs-direct-strength.ts", S100, "UNSUPPORTED", "Effective Width Method, CFS-DSM-07");
+un("Direct Strength Method with holes: strength of the whole member against a test or another program", "cfs-direct-strength.ts averagedForHoles", `${S100} App. 2 2.3.2`, "OPEN DIFFERENCE", "Compared only with direct_strength.py, by the same agent. Reads a median 15% over the Effective Width Method in compression");
+un("Two studs in track thinner than they are, or a back-to-back jamb in thicker track or a longer leg", "cfs-strength.ts studInTrack", "S240-15 and -20 B3.2.5.1", "UNSUPPORTED", "Refused in both editions, CFS-P2-26");
+un("LRFD tension where yielding and rupture are nearly equal: picked by the ASD value", "cfs-strength.ts axialTension", "S100 D2, D3", "OPEN DIFFERENCE", "At most 0.2% high, only where net rupture is 1.198 to 1.2 times gross yield. ASD is right. CFS-P2-28");
+un("B2 from a story's gravity load and drift", "cfs-sway.ts", `${S100} C1.2.1.2`, "UNSUPPORTED", "The engineer states it, CFS-P2-13");
+un("Drift of Type II, unblocked, gypsum and fiberboard walls", "cfs-shear-wall.ts", "S400-20 E1.4.2.3, E2.4.2.3, E6.4.1.4", "UNSUPPORTED", "No equation in the standard. A test or analysis is stated");
+un("Openings inside a Type I wall", "cfs-shear-wall.ts", "S400-20 E1.4.1", "UNSUPPORTED", "Force transfer around them isn't worked out");
+un("Webs with h/t from 200 to 260", "cfs-strength.ts webCrippling", "S240-20 B1.6", "UNSUPPORTED", "Refused in both editions, CFS-P2-22");
+un("15% more bending in floor joists", "cfs-deck-design.ts", "S240-20 B2.2.1", "UNSUPPORTED", "Optional and left out, CFS-P2-22");
 const q = (x: string) => (/[",\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x);
 writeFileSync(join(import.meta.dirname, "matrix.csv"), [cols, ...rows].map((r) => r.map(q).join(",")).join("\n") + "\n");
 const by: Record<string, number> = {}; rows.forEach((r) => (by[r[14]!] = (by[r[14]!] ?? 0) + 1)); console.log(rows.length, by);

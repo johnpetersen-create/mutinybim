@@ -31,14 +31,14 @@ const run = (severity: "error" | "warning", rule: string) => (ctx: RuleContext, 
 const dependencyIds = (model: ModelState, el: BimElement): readonly string[] => cfsDeckOf(model.elements, el)?.dependsOn ?? [];
 
 export const cfsDeckInputsRule = (pack: string): RuleDef => ({
-  id: CFS_DECK_INPUTS_RULE_ID, version: 1, pack, severity: "error",
+  id: CFS_DECK_INPUTS_RULE_ID, version: 2, pack, severity: "error",
   title: "Steel floor or roof framing that can't be framed: a member over no support, a valley, an opening it can't frame, a floor or roof also framed in wood, or a member over its strength",
   scope: "element", kinds: ["component"], dependencyIds,
   limits: "Only the floors, roofs, sizes, supports and loads an engineer states. Strength covers members to AISI S100-16, and connections against the strength stated for them.",
   run: run("error", CFS_DECK_INPUTS_RULE_ID),
 });
 export const cfsDeckReviewRule = (pack: string): RuleDef => ({
-  id: CFS_DECK_REVIEW_RULE_ID, version: 1, pack, severity: "warning",
+  id: CFS_DECK_REVIEW_RULE_ID, version: 2, pack, severity: "warning",
   title: "Steel floor or roof framing to review: a member or connection not checked, a support that does not bear, sizes accepted for other loads, a section the roll former can't make, or saved parts that no longer match",
   scope: "element", kinds: ["component"], dependencyIds,
   // The set need not have a body near a changed member. Named dependencies

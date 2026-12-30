@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  areaConvexPieces, doorwayObstructions, findPathsOfTravel, flatSlabTopOffsetMm, isLiveElement, levelOf, openingThroat, outlineAreaMm2, planHostHoles, planObstaclesInBand, recordsOfKinds, segmentOutlineDistance, slabIsSloped, slabMaterialProblem, spaceOutlines, standingPoint, unitSystemOf, elementsOfKind,
-  type BimElement, type ElementId, type ModelState, type PathOfTravelPoint, type PlanObstacle, type PlanObstacleRead, type Vec2,
+  areaConvexPieces, closestSegmentPair3, doorwayObstructions, findPathsOfTravel, flatSlabTopOffsetMm, isLiveElement, levelOf, linkedBodyBounds, openingThroat, outlineAreaMm2, planHostHoles, planObstaclesInBand, recordsOfKinds, segmentOutlineDistance, slabIsSloped, slabMaterialProblem, spaceOutlines, standingPoint, unitSystemOf, elementsOfKind,
+  isLinkedSpace, linkedElementKey, OutlineGrid, REFERENCE_GRID_MM, summarizeLinkedModels,
+  type BimElement, type ElementId, type LinkedSurfaceSource, type ModelState, type PathOfTravelPoint, type PlanObstacle, type PlanObstacleRead, type Vec2,
 } from "@permitzip/bim-kernel";
 import { resolvedStair } from "./building-code-geometry";
+import { doorLeafSweeps } from "./graphics";
 import { asStair, STAIR_KIND } from "./kinds";
 
 /**
@@ -23,16 +25,29 @@ export interface EgressRouteOptions {
   readonly widthMm: number;
   /** The width kept clear in a doorway, mm. Default: `widthMm`. */
   readonly doorWidthMm?: number;
-  /** Things that can't be read, such as a ground surface, that a person looked at and says are not in the way. */
+  /** Ids in unreadIds or linkedNearIds that a person checked and found out of the way. */
   readonly setAside?: readonly string[];
   /** The longest a route may be, mm. */
   readonly longestMm?: number;
   /** The longest two routes from one place may run together, mm. */
   readonly longestSharedMm?: number;
+  /** What the host read of the linked models. Their bodies are only outlines here, so one near a walk makes it unknown, never obstructed. */
+  readonly linked?: readonly LinkedSurfaceSource[];
+  /** Names of linked models that weren't read, or not all of them. Any makes every walk unknown. */
+  readonly linkedUnread?: readonly string[];
+  /** The host could not supply every linked body, even if it named no unread links. */
+  readonly linkedIncomplete?: boolean;
 }
 
 /** `continuous`: a clear way was found and measured. `obstructed`: something named is in it. `unknown`: neither is shown. */
 export type EgressStatus = "continuous" | "obstructed" | "unknown";
+
+/**
+ * How a door opens for someone walking the route: `with_travel` away from them, `against_travel` toward them, `both` ways,
+ * or `no_swing` for one that slides, folds, rolls or revolves. `unknown` when the door or the way through it can't be read.
+ */
+export type EgressDoorOpens = "with_travel" | "against_travel" | "both" | "no_swing" | "unknown";
+export interface EgressDoor { readonly id: ElementId; readonly name: string; readonly leaves: number; readonly opens: EgressDoorOpens }
 
 export interface EgressLeg {
   readonly kind: "walk" | "stair";
@@ -45,12 +60,16 @@ export interface EgressLeg {
   readonly lengthMm: number | null;
   /** The doors it goes through, in order. */
   readonly through: readonly string[];
+  /** Each door this stretch goes through or ends at, and how it opens. A fact to check against your own rules: it changes no status. */
+  readonly doors: readonly EgressDoor[];
   /** The narrowest place outside a doorway, mm. For a stair, its width. */
   readonly narrowestMm: number | null;
   /** In plan, model coordinates. */
   readonly points: readonly Vec2[];
   /** What is in the way, when it is known. */
   readonly blockedBy: readonly ElementId[];
+  /** Bodies in linked models at walking height on the way found, as `linked:<link>:<GlobalId>`. */
+  readonly linkedNear: readonly string[];
 }
 
 export interface EgressRoute {
@@ -71,6 +90,10 @@ export interface EgressReport {
   readonly unreadIds: readonly string[];
   /** The ones a person set aside, so they didn't make a walk unknown. */
   readonly setAsideIds: readonly string[];
+  /** Linked bodies on a way found that no person has set aside. */
+  readonly linkedNearIds: readonly string[];
+  /** Linked models that weren't read, or not all of them. */
+  readonly linkedUnread: readonly string[];
 }
 
 /** Above the floor: lower is stepped over, higher is walked under, mm. */
@@ -79,6 +102,8 @@ const BAND_MM = { bottomMm: 50, topMm: 2000 };
 const HOLE_MM = 300;
 /** Room kept between a stair and where someone turns onto it, mm. */
 const STEP_OFF_MM = 10;
+/** How far off a door's line a point must be to say which side of the door it is on, mm. */
+const SIDE_MM = 50;
 
 type Stop =
   | { readonly kind: "place"; readonly id: ElementId; readonly name: string; readonly levelId: ElementId; readonly door: boolean; at(read: LevelRead): Vec2 | null }
@@ -89,6 +114,83 @@ interface Here { readonly id: ElementId; readonly name: string; readonly at: Vec
 interface LevelRead { readonly obstacles: readonly PlanObstacle[]; readonly read: PlanObstacleRead }
 /** A door passed, or a stair stepped on or off, and how far along the route it is. Two routes share it when `key` is the same. */
 interface Passed { readonly key: string; readonly name: string; readonly alongMm: number }
+
+/** A linked body that could stand in a way, in plan and in height. */
+interface LinkedBody {
+  readonly key: string; readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number;
+  readonly fitted?: { readonly hull: readonly Vec2[]; readonly from: Vec2; readonly to: Vec2; readonly radius: number };
+}
+interface LinkedRead {
+  readonly grid: OutlineGrid<LinkedBody>;
+  readonly occurrences: ReadonlyMap<string, number>;
+}
+
+// One plan index per immutable host snapshot. Reference snapping would discard
+// bodies outside its class rules and coalesce duplicate IFC ids.
+const indexedLinks = new WeakMap<LinkedSurfaceSource, LinkedRead>();
+
+function linkedBodies(source: LinkedSurfaceSource): LinkedRead {
+  const held = indexedLinks.get(source);
+  if (held) return held;
+  const grid = new OutlineGrid<LinkedBody>(REFERENCE_GRID_MM, () => false);
+  const occurrences = new Map<string, number>();
+  for (const e of source.elements) {
+    if (isLinkedSpace(e)) continue;
+    const key = linkedElementKey({ sourceId: source.linkId ?? source.modelId, globalId: e.globalId });
+    occurrences.set(key, (occurrences.get(key) ?? 0) + 1);
+    const [x0, y0, z0, x1, y1, z1] = linkedBodyBounds(e), hull = e.hull ?? [], ring: Vec2[] = [];
+    for (let i = 0; i + 1 < hull.length; i += 2) ring.push({ x: hull[i] ?? 0, y: hull[i + 1] ?? 0 });
+    // Index the fitted extent as well as the mesh. An inscribed hull can stop a cell short.
+    const bounds = [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+    if (ring.length >= 3 && e.straight?.shape === "round") {
+      const { from, to, widthMm } = e.straight;
+      grid.add({ key, outline: bounds, z0, z1, fitted: {
+        hull: ring, from: { x: from[0], y: from[1] }, to: { x: to[0], y: to[1] }, radius: widthMm / 2,
+      } });
+    } else grid.add({ key, outline: ring.length >= 3 ? ring : bounds, z0, z1 });
+  }
+  const read = { grid, occurrences };
+  indexedLinks.set(source, read);
+  return read;
+}
+
+/** Direct calculations and live sheets must also account for unloaded references. */
+function unreadLinks(model: ModelState, options: EgressRouteOptions): string[] {
+  const unread = new Set(options.linkedUnread), supplied = new Set<string>();
+  for (const source of options.linked ?? []) {
+    supplied.add(source.modelId);
+    if (source.linkId) supplied.add(source.linkId);
+    if (source.partlyRead || (!source.elements.length && !source.verifiedEmpty)) unread.add(source.label || source.linkId || source.modelId);
+  }
+  if (options.linkedIncomplete && !unread.size) unread.add("some not named");
+  for (const ref of summarizeLinkedModels([], model.elements)) if (!supplied.has(ref.id)) unread.add(ref.name);
+  return [...unread].sort();
+}
+
+/** How a door opens for someone walking `route`, from which side of the door they come. */
+function doorOpens(model: ModelState, id: ElementId, center: Vec2 | undefined, route: readonly Vec2[]): Pick<EgressDoor, "leaves" | "opens"> {
+  const el = model.elements[id], sweeps = el ? doorLeafSweeps(el, model.elements) : null, [leaf] = sweeps ?? [];
+  if (!sweeps) return { leaves: 0, opens: "unknown" };
+  if (!leaf) return { leaves: 0, opens: "no_swing" };
+  // A double-acting leaf has two sweeps, one on each face of the wall.
+  if (sweeps.some((s) => s.out.x * leaf.out.x + s.out.y * leaf.out.y < 0)) return { leaves: sweeps.length / 2, opens: "both" };
+  const first = route[0], last = route.at(-1);
+  if (!center || !first || !last) return { leaves: sweeps.length, opens: "unknown" };
+  const across = (p: Vec2): number => (p.x - center.x) * leaf.out.x + (p.y - center.y) * leaf.out.y;
+  // Walk back from the door to the nearest point clearly on one side, else on from it.
+  const upto = along(route, center);
+  let done = 0, before = 0, after = 0;
+  route.forEach((p, i) => {
+    const prev = route[i - 1];
+    if (prev) done += Math.hypot(p.x - prev.x, p.y - prev.y);
+    const off = across(p);
+    if (Math.abs(off) < SIDE_MM) return;
+    if (done <= upto) before = off;
+    else if (after === 0) after = off;
+  });
+  const travel = before !== 0 ? -before : after;
+  return { leaves: sweeps.length, opens: travel === 0 ? "unknown" : travel > 0 ? "with_travel" : "against_travel" };
+}
 
 const nameOfLevel = (model: ModelState, id: ElementId): string => { const l = model.elements[id]; return l?.kind === "level" ? l.name : id; };
 const lengthOf = (pts: readonly Vec2[]): number => pts.reduce((sum, p, i) => { const a = pts[i - 1]; return a ? sum + Math.hypot(p.x - a.x, p.y - a.y) : 0; }, 0);
@@ -185,15 +287,36 @@ export function egressRoutes(model: ModelState, options: EgressRouteOptions): Eg
   const names = options.routes.map((r) => r.name.trim());
   if (names.some((n) => n === "") || new Set(names).size < names.length) return { refused: "Give every route its own name." };
 
-  const aside = new Set(options.setAside), gone = [...aside].filter((id) => model.elements[id] === undefined);
+  const links = (options.linked ?? []).map(linkedBodies), linkedAside: string[] = [], gone: string[] = [];
+  const aside = new Set(options.setAside);
+  for (const id of aside) {
+    const matches = links.reduce((n, link) => n + (link.occurrences.get(id) ?? 0), 0);
+    if (matches > 1 || (matches && model.elements[id])) return { refused: `${id} names more than one thing. Give a unique id to set aside.` };
+    if (matches) linkedAside.push(id);
+    else if (model.elements[id] === undefined) gone.push(id);
+  }
   if (gone.length > 0) return { refused: `${gone.join(", ")} to set aside ${gone.length === 1 ? "isn't" : "aren't"} in the model.` };
+  const linkedUnread = unreadLinks(model, options);
   const find = stopFinder(model), levels = new Map<ElementId, LevelRead>(), units = unitSystemOf(model);
   const levelRead = (id: ElementId): LevelRead => { const had = levels.get(id); if (had) return had; const read = readLevel(model, id); levels.set(id, read); return read; };
   const doorName = (read: PlanObstacleRead, id: string): string => read.openings.find((o) => o.id === id)?.mark || id;
 
+  /** Linked bodies at walking height within half the route's width of the way found. */
+  const linkedOn = (levelId: ElementId, route: readonly Vec2[]): readonly string[] => {
+    const level = model.elements[levelId], base = level?.kind === "level" ? level.elevationMm : 0;
+    const near = new Set<string>();
+    for (const { grid } of links) {
+      for (const body of grid.candidates(route, widthMm / 2)) {
+        if (body.z1 <= base + BAND_MM.bottomMm || body.z0 >= base + BAND_MM.topMm || aside.has(body.key)) continue;
+        if (route.some((p, i) => { const a = route[i - 1]; return a !== undefined && nearLinkedBody(a, p, body, widthMm / 2); })) near.add(body.key);
+      }
+    }
+    return [...near].sort();
+  };
+
   const walk = (levelId: ElementId, from: Here, to: Here): { readonly leg: EgressLeg; readonly passed: readonly Passed[] } => {
     const { read, obstacles } = levelRead(levelId);
-    const leg = (status: EgressStatus, basis: string, more: Partial<EgressLeg> = {}): EgressLeg => ({ kind: "walk", from: from.name, to: to.name, levelId, status, basis, lengthMm: null, through: [], narrowestMm: null, points: [], blockedBy: [], ...more });
+    const leg = (status: EgressStatus, basis: string, more: Partial<EgressLeg> = {}): EgressLeg => ({ kind: "walk", from: from.name, to: to.name, levelId, status, basis, lengthMm: null, through: [], narrowestMm: null, points: [], doors: [], blockedBy: [], linkedNear: [], ...more });
     if (!from.at || !to.at) return { leg: leg("unknown", `${from.at ? to.name : from.name} has no place to stand that could be read.`), passed: [] };
     const start: PathOfTravelPoint = { id: from.name, at: from.at, ...(from.door ? { snapMm: 0 } : {}) }, end: PathOfTravelPoint = { id: to.name, at: to.at, ...(to.door ? { snapMm: 0 } : {}) };
     const search = (standing: readonly PlanObstacle[]) => findPathsOfTravel({ unitSystem: units, obstacles: standing, origins: [start], targets: [end], widthMm, throats: read.openings.map((o) => openingThroat(o, widthMm / 2, doorMm)) });
@@ -201,10 +324,18 @@ export function egressRoutes(model: ModelState, options: EgressRouteOptions): Eg
     if (route?.status === "reached") {
       const through = route.through.filter((id) => id !== to.id && id !== from.id);
       const passed = through.map((id): Passed => ({ key: id, name: doorName(read, id), alongMm: along(route.route, read.openings.find((o) => o.id === id)?.center ?? route.route[0] ?? { x: 0, y: 0 }) }));
-      const more = { lengthMm: route.lengthMm + route.startMovedMm, points: route.route, through: passed.map((p) => p.name), narrowestMm: route.narrowest?.widthMm ?? null };
+      const doorIds = [...(from.door ? [from.id] : []), ...through as ElementId[], ...(to.door ? [to.id] : [])];
+      const doors = doorIds.map((id): EgressDoor => ({ id, name: doorName(read, id), ...doorOpens(model, id, read.openings.find((o) => o.id === id)?.center, route.route) }));
+      const linkedNear = linkedOn(levelId, route.route);
+      const more = { doors, linkedNear, lengthMm: route.lengthMm + route.startMovedMm, points: route.route, through: passed.map((p) => p.name), narrowestMm: route.narrowest?.widthMm ?? null };
       const unread = read.unread.filter((id) => !aside.has(id)).length;
-      return unread > 0
-        ? { leg: leg("unknown", `A way was found, but ${unread} ${unread === 1 ? "thing" : "things"} on ${nameOfLevel(model, levelId)} couldn't be read.`, more), passed }
+      const doubts = [
+        ...(unread > 0 ? [`${unread} ${unread === 1 ? "thing" : "things"} on ${nameOfLevel(model, levelId)} couldn't be read`] : []),
+        ...(linkedNear.length > 0 ? [`${linkedNear.length} linked ${linkedNear.length === 1 ? "body stands" : "bodies stand"} on it, and an opening in one can't be seen from here`] : []),
+        ...(linkedUnread.length > 0 ? [`linked models weren't fully read (${linkedUnread.slice(0, 3).join(", ")}${linkedUnread.length > 3 ? ` and ${linkedUnread.length - 3} more` : ""})`] : []),
+      ];
+      return doubts.length > 0
+        ? { leg: leg("unknown", `A way was found, but ${doubts.join("; ")}.`, more), passed }
         : { leg: leg("continuous", "A clear way was found and measured.", more), passed };
     }
     const inside = route?.status === "no_route" ? [route.inside as ElementId] : [];
@@ -252,8 +383,8 @@ export function egressRoutes(model: ModelState, options: EgressRouteOptions): Eg
       const wide = stop.widthMm >= widthMm - 1e-6, lengthMm = stop.lengthMm + 2 * clear;
       legs.push({
         kind: "stair", from: nameOfLevel(model, on.levelId), to: nameOfLevel(model, off.levelId), levelId: here.levelId, status: wide ? "continuous" : "obstructed",
-        basis: wide ? "Measured up the slope of its flights and across its landings. Headroom and rails aren't read." : "It is narrower than the width you gave.",
-        lengthMm: wide ? lengthMm : null, through: [stop.name], narrowestMm: stop.widthMm, points: up ? stop.path : [...stop.path].reverse(), blockedBy: wide ? [] : [stop.id],
+        basis: wide ? "Measured up the slope of its flights and across its landings. Headroom, rails and linked models aren't read." : "It is narrower than the width you gave.",
+        lengthMm: wide ? lengthMm : null, through: [stop.name], narrowestMm: stop.widthMm, points: up ? stop.path : [...stop.path].reverse(), doors: [], blockedBy: wide ? [] : [stop.id], linkedNear: [],
       });
       so += lengthMm;
       passed.push({ key: `${stop.id} to ${off.levelId}`, name: stop.name, alongMm: so });
@@ -274,11 +405,23 @@ export function egressRoutes(model: ModelState, options: EgressRouteOptions): Eg
     shared.push({ routes: [a.name, b.name], until: n === 0 ? null : a.passed[n - 1]?.name ?? null, lengthMm, over: options.longestSharedMm === undefined ? null : lengthMm > options.longestSharedMm + 1e-6 });
   }));
   const unread = [...new Set([...levels.values()].flatMap((l) => l.read.unread))].sort();
-  return { routes, shared, unreadIds: unread.filter((id) => !aside.has(id)), setAsideIds: unread.filter((id) => aside.has(id)) };
+  return { routes, shared, unreadIds: unread.filter((id) => !aside.has(id)), setAsideIds: [...unread.filter((id) => aside.has(id)), ...linkedAside].sort(),
+    linkedNearIds: [...new Set(routes.flatMap((route) => route.legs.flatMap((l) => l.linkedNear)))].sort(), linkedUnread };
 }
 
 /** Whether a stretch passes within `nearMm` of a convex outline. */
 function crossesNear(a: Vec2, b: Vec2, ring: readonly Vec2[], nearMm: number): boolean {
   const beyond = (axis: "x" | "y"): boolean => ring.every((p) => p[axis] > Math.max(a[axis], b[axis]) + nearMm) || ring.every((p) => p[axis] < Math.min(a[axis], b[axis]) - nearMm);
   return !beyond("x") && !beyond("y") && segmentOutlineDistance(a, b, ring) < nearMm;
+}
+
+/** Keep observed geometry. For round services also check the fitted radius in
+ * plan, bounded by the measured ends. A near miss at a sloped end may need review. */
+function nearLinkedBody(a: Vec2, b: Vec2, body: LinkedBody, nearMm: number): boolean {
+  const fit = body.fitted;
+  if (!fit) return crossesNear(a, b, body.outline, nearMm);
+  if (crossesNear(a, b, fit.hull, nearMm)) return true;
+  if (!crossesNear(a, b, body.outline, nearMm)) return false;
+  const { distanceSquared } = closestSegmentPair3({ ...a, z: 0 }, { ...b, z: 0 }, { ...fit.from, z: 0 }, { ...fit.to, z: 0 });
+  return distanceSquared < (nearMm + fit.radius) ** 2;
 }

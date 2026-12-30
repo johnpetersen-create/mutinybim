@@ -116,6 +116,27 @@ describe("sheet-owned drawing items", () => {
   });
 });
 
+it("finds a viewport with its sheet and leaves the placed view and review scope alone", () => {
+  const b = new Building();
+  b.ok({ type: "create_sheet", sheetId: "sheet", number: "A-201", name: "Framing", discipline: "structure" });
+  b.ok({ type: "create_view", viewId: "detail", viewType: "detail", name: "Flashing", props: { discipline: "architecture" } });
+  b.ok({ type: "place_viewport", viewportId: "vp", sheetId: "sheet", viewId: "detail", center: { x: 300, y: 250 } });
+  const m = b.head;
+  const vp = m.elements.vp;
+  if (vp?.kind !== "viewport") throw new Error("Missing viewport");
+
+  expect(queryElements(m, { discipline: "structure" }).rows.map(r => r.id).sort()).toEqual(["sheet", "vp"]);
+  expect(inspectNetwork(m, "vp")?.element.area).toBe("project|documents|structure");
+  expect(inspectNetwork(m, "detail")?.element.area).toBe("project|documents|architecture");
+  expect(summarizeModel(m).areas).toContainEqual({ level: "project", zone: "documents", discipline: "structure", elements: 2 });
+  expect(modelCoverageContext(m).disciplineOf(vp)).toBe("mechanical");
+  expect(elementDiscipline(vp)).toBe("mechanical");
+  expect(elementDiscipline({ ...vp, partition: { ...partitionOf(vp), discipline: "civil" } }, m.elements)).toBe("civil");
+
+  b.ok({ type: "set_sheet_properties", sheetId: "sheet", discipline: null });
+  expect(queryElements(b.head, { kinds: ["viewport"], discipline: "architecture" }).total).toBe(1);
+});
+
 describe("routed system discipline", () => {
   const building = new Building();
   for (const [id, kind, y] of [["loop", "domestic_hot_water_return", 0], ["cool", "hydronic_return", 500]] as const) {

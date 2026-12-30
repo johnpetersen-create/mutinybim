@@ -16,7 +16,7 @@ import { TooltipProvider } from '@permitzip/bim-ui'
 import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost } from '../src/host/local'
 import { TitleBlocksSection } from '../src/editor/views-sheets/TitleBlocksSection'
-import { createStarterGraphicTitleBlock } from '../src/editor/views-sheets/TitleBlockGraphicDialog'
+import { createStarterGraphicTitleBlock, TitleBlockSvgPreview } from '../src/editor/views-sheets/TitleBlockGraphicDialog'
 import type { TitleBlockList } from '../src/editor/views-sheets/title-blocks-client'
 
 beforeAll(() => {
@@ -269,4 +269,19 @@ describe('wave7-title-block-section-1063', () => {
     )
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
+})
+
+it('previews default guides and hides custom guides with the drawing area', () => {
+  const definition = createStarterGraphicTitleBlock('bottom')
+  const view = render(<TitleBlockSvgPreview definition={definition} />)
+  const lines = () => screen.getByTestId('alignment-guides').querySelectorAll('line')
+  // Four cells with two clear edges each, five boundaries and four centers, plus five horizontal guides.
+  expect(lines()).toHaveLength(22)
+  const custom = { ...definition, alignmentGuides: { columns: 2, rows: 1, centerlines: false } }
+  view.rerender(<TitleBlockSvgPreview definition={custom} />)
+  expect(lines()).toHaveLength(5)
+  view.rerender(<TitleBlockSvgPreview definition={custom} showDrawingArea={false} />)
+  expect(screen.queryByTestId('alignment-guides')).toBeNull()
+  view.rerender(<TitleBlockSvgPreview definition={custom} compact />)
+  expect(screen.queryByTestId('alignment-guides')).toBeNull()
 })

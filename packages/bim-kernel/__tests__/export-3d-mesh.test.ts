@@ -173,11 +173,34 @@ function parseGlbJson(bytes: Uint8Array): { json: Record<string, unknown>; bin: 
 describe("3D mesh export targets (glb, obj, stl)", () => {
   afterEach(() => setPartMeshProvider(null));
 
+  it("warns once when painted lettering drops out of a mesh, only for the selected finishes", () => {
+    const base = buildModel();
+    const type = base.elements["type-rtu"], part = base.elements["rtu-1"];
+    if (type?.kind !== "part_type" || part?.kind !== "part") throw new Error("expected part and type");
+    const { model: _model, ...definition } = type.definition;
+    const replacement: PartTypeElement = { ...type, definition: {
+      ...definition,
+      materials: [{ id: "part.sign", name: "Sign", color: "#eeeeee", textures: { fit: "once", paint: {
+        color: { width: 128, height: 48, marks: [{ kind: "text", x: 64, y: 24, height: 20, text: "Entry", fill: "#aa1111" }] },
+      } } }],
+      geometry: [{ kind: "box", center: [0, 0, 80], size: [400, 40, 160], material: "part.sign" }],
+    } };
+    const second = { ...part, id: asElementId("second"), position: { x: 12000, y: 6000 } };
+    const model: ModelState = { ...base, elements: { ...base.elements, [type.id]: replacement, [second.id]: second } };
+    const selected = { kind: "elements" as const, ids: [part.id, second.id] };
+    const scene = extractExportScene(model, selected, { separatePartMaterials: true });
+    expect(scene.materials[0]?.hexColor).toBe("#eeeeee");
+    expect(scene.warnings.filter(w => w.includes("painted lettering"))).toHaveLength(1);
+    const other = extractExportScene(model, { kind: "elements", ids: [asElementId("w-1")] });
+    expect(other.triangleCount).toBeGreaterThan(0);
+    expect(other.warnings.join(" ")).not.toContain("painted lettering");
+  });
+
   it("keeps the lens distinct from the shell within one named part, unless the instance is painted", () => {
     const finishes = definePack({ id: "finish", name: "Finishes", version: "1.0.0", kernel: "^1.11.0" }, [
       contribute(MATERIAL_POINT, [
         { id: "finish.lens", name: "Lens", color: "#eeeeee", emissive: "#ff0000", emissiveIntensity: 2 },
-        { id: "finish.shell", name: "Shell", color: "#aa9977" },
+        { id: "finish.shell", name: "Shell", color: "#aa9977", textures: { scan: true, albedo: "/mutinybim/finishes/brick-color.15751ecef9.webp", tileWidthMm: 1400, tileHeightMm: 1400 } },
       ]),
     ]);
     const base = buildModel();
@@ -202,6 +225,10 @@ describe("3D mesh export targets (glb, obj, stl)", () => {
         expect(json.meshes).toMatchObject([{ primitives: [{ material: 0 }, { material: 1 }] }]);
         expect(scene.materials.map(m => m.name)).toEqual(["Shell", "Lens"]);
         expect(scene.materials[0]).not.toHaveProperty("emissiveFactor");
+        expect(scene.materials[0]).not.toHaveProperty("scan");
+        const still = extractExportScene(model, scope, { separatePartMaterials: true, physicalFinishes: true });
+        expect(still.materials[0]?.scan).toMatchObject({ widthMm: 1400, heightMm: 1400, rotationDeg: null });
+        expect(still.materials[1]?.scan).toBeUndefined();
         expect(scene.materials[1]).toMatchObject({ emissiveFactor: [1, 0, 0], emissiveStrength: 2 });
         expect(scene.nodes[0]?.materialGroups?.map(g => g.indexCount)).toEqual([72, 36]);
         const read = readGltf(bytes, { mmPerUnit: 1000, upAxis: "y" });
@@ -490,6 +517,18 @@ describe("3D mesh export targets (glb, obj, stl)", () => {
       const plain = glbOf(withPart(rtu));
       expect(plain.json.meshes[0]!.primitives.map((p) => plain.json.materials[p.material]!.name)).toEqual(["Equipment default", "Galvanized Steel"]);
     });
+  });
+
+  it("uses bare duct metal for presentation renders while keeping the default export's system tint", () => {
+    const model = buildModel();
+    const scope = { kind: "elements", ids: [asElementId("r1-s1")] } as const;
+    const colored = extractExportScene(model, scope).materials[0];
+    const physical = extractExportScene(model, scope, { physicalFinishes: true }).materials[0];
+    expect(colored?.id).toMatch(/^system:/);
+    expect(physical?.id).toBe("mat:mechanical.spiral_duct");
+    expect(physical?.name).not.toEqual(colored?.name);
+    expect(physical?.hexColor).not.toEqual(colored?.hexColor);
+    expect(extractExportScene(model, scope).materials[0]).toEqual(colored);
   });
 
   it("keeps isolated closed ducts watertight and outward under a rigid move", () => {

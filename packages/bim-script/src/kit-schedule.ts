@@ -22,7 +22,7 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import type { ScriptStageAtRow } from "./slice";
 import { billOfMaterialsRead, longLeadTimelineRead } from "./kit-bill-of-materials";
-import { assetRegisterRead } from "./kit-asset-register";
+import { assetHandoverRead, assetRegisterRead } from "./kit-asset-register";
 import { installStatusKit } from "./kit-install-status";
 import { onWorking, sliceOf, workingSlice } from "./working";
 
@@ -283,6 +283,15 @@ export const schedule = {
    * `summary` says what share of rows lacks it. Stored values it can't read are in `problems`.
    */
   assetRegister: assetRegisterRead,
+
+  /**
+   * The asset register as a handover workbook's sheets: Contents, then COBie-shaped Type, Component,
+   * System and Job sheets, then Gaps (each value the model doesn't hold, each unreadable part, each part
+   * not placed yet). Same options and reads as `assetRegister`. MISSING marks a value the model doesn't
+   * hold; VARIES BY UNIT a type value the units differ on. Cells only; `mutiny export asset-register`
+   * writes them as an .xlsx workbook.
+   */
+  assetHandover: assetHandoverRead,
 
   /**
    * Record elements installed or inspected on a day (#2291), or with `replace: true` back to not started. Each step

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { stockSizeText, unitSystemOf } from "../display-units";
 import { referenceHandoffRow } from "../qto/reference-row";
+import { referenceRegionScaleText } from "../spaces/reference-measurement";
 import { isLiveElement } from "../store";
 import type { CalcSheetTemplateRow } from "./point";
 
@@ -31,7 +32,8 @@ export const REFERENCE_AREA_SHEET: CalcSheetTemplateRow = {
       ["Measurement", cell(row.label)],
       ["Page", `${cell(row.source.name ?? row.source.ref)}, page ${row.source.page}`],
       // A page unit can be smaller than a drawing increment. Preserve fractional dimensions.
-      ["Recorded scale", `1 page unit = ${stockSizeText(row.calibration.mmPerUnit, unitSystemOf(model))}`],
+      ["Recorded scale", `1 page unit = ${stockSizeText(row.region?.mmPerUnit ?? row.calibration.mmPerUnit, unitSystemOf(model))}`],
+      ["Scale from", row.region ? `${cell(row.region.name)} (${referenceRegionScaleText(row.region.mmPerUnit)})` : "The page"],
       ["Outlines", String(1 + (row.otherOutlines?.length ?? 0))],
       ["Deductions", String(row.deductions?.length ?? 0)],
       ["Outlines' area (gross)", m2(row.gross ?? row.value)],

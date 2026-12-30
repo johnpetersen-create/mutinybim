@@ -24,6 +24,12 @@ export const RUN_END_MEASURE_TO: RunEndAnchor = { elementId: `${RUN_END_MEASURE_
 /** The angular dimension: the first elbow, a point on the straight line carried on east, and a point on the offset. */
 export const RUN_END_MEASURE_ANGLE_POINTS = [pt(6, 0), pt(9, 0), pt(8, 2)] as const;
 
+/** #277: a main 33 m above Level 1 that still belongs to Level 1, and the branch joined to it, 14 ft north of the other runs. */
+export const HIGH_RUN_MAIN = "p120-high-main";
+export const HIGH_RUN_BRANCH = "p120-high-branch";
+export const HIGH_RUN_MM = 33_000;
+export const HIGH_RUN_SECTION = "view-p120-high-branch";
+
 const COLD_WATER = { id: RUN_END_MEASURE_SYSTEM, kind: "domestic_cold_water" as const, name: "Cold water (P-120 run-end demo)" };
 const copper = { shape: "pipe" as const, nominalMm: IN, material: "copper" as const };
 
@@ -36,6 +42,8 @@ export function showcaseRunEndMeasureRuns(): readonly Command[] {
   return [
     { type: "route_run", idPrefix: RUN_END_MEASURE_LOW, levelId: "L1", domain: "pipe", size: copper, system: COLD_WATER, elevationMm: Math.round(9 * FT), points: [pt(0, 0), pt(6, 0), pt(10, 4), pt(16, 4)] },
     { type: "route_run", idPrefix: RUN_END_MEASURE_HIGH, levelId: "L1", domain: "pipe", size: copper, system: COLD_WATER, elevationMm: Math.round(11 * FT), points: [pt(18, 5.5), pt(24, 5.5)] },
+    { type: "route_run", idPrefix: HIGH_RUN_MAIN, levelId: "L1", domain: "pipe", size: { ...copper, nominalMm: 2 * IN }, system: COLD_WATER, elevationMm: HIGH_RUN_MM, points: [pt(0, 20), pt(16, 20)] },
+    { type: "route_run", idPrefix: HIGH_RUN_BRANCH, levelId: "L1", domain: "pipe", size: copper, system: COLD_WATER, elevationMm: HIGH_RUN_MM - 6 * FT, from: { kind: "run_branch", segmentId: `${HIGH_RUN_MAIN}-s1`, face: "bottom" }, points: [pt(8, 20), pt(14, 20)] },
   ];
 }
 
@@ -76,8 +84,18 @@ export function showcaseRunEndMeasureSheet(model: ModelState): readonly Command[
       { id: "low", at: pt(1, -1.6), text: "LOW RUN, 9'-0\" UP: OPEN END AT EAST" },
       { id: "high", at: pt(17, 7), text: "HIGH RUN, 11'-0\" UP: START AT WEST" },
     ].map(({ id, at, text }): Command => ({ type: "add_drawing_item", itemId: `tag-p120-${id}`, ownerId: RUN_END_MEASURE_PLAN, shape: "text", points: [at], text, textSize: 2.2 })),
+    // South of the high main, looking north: Level 1 at the bottom, the main and its branch 33 m up.
+    {
+      type: "create_view",
+      viewId: HIGH_RUN_SECTION,
+      name: "Branch 33 m above Level 1",
+      viewType: "section",
+      crop: { min: { x: 0, y: -3 * FT }, max: { x: 24 * FT, y: 115 * FT } },
+      props: { scale: 96, discipline: "plumbing", showLineCodes: false, groupDisplay: { [groupId]: "show" }, section: { start: pt(-4, 18), end: pt(20, 18), depthMm: 4 * FT, direction: 1, referencingViewId: RUN_END_MEASURE_PLAN, showInDisciplines: [] } },
+    },
     { type: "create_sheet", sheetId: RUN_END_MEASURE_SHEET, number: "P-120", name: "PIPE ENDS & OFFSET ANGLE", discipline: "plumbing", group: "Plumbing", sortOrder: 620 },
     { type: "place_viewport", viewportId: "vp-p120-run-ends", sheetId: RUN_END_MEASURE_SHEET, viewId: RUN_END_MEASURE_PLAN, center: { x: 380, y: 330 }, scale: 24 },
+    { type: "place_viewport", viewportId: "vp-p120-high-branch", sheetId: RUN_END_MEASURE_SHEET, viewId: HIGH_RUN_SECTION, center: { x: 720, y: 330 }, scale: 96 },
     {
       type: "create_text_note",
       itemId: RUN_END_MEASURE_NOTE,
@@ -91,6 +109,7 @@ export function showcaseRunEndMeasureSheet(model: ModelState): readonly Command[
         { runs: [{ text: `3D distance ${both(n.distanceMm)}. In plan ${both(n.planMm)}. Height between them ${both(n.heightMm)}. Angle between the directions into the two runs ${Math.round(n.angleDeg * 10) / 10} degrees: they lie on parallel lines, one going each way.` }] },
         { runs: [{ text: "The dimension at the first elbow is drafting.dimension with kind \"angular\": the elbow, a point on the line carried on east and a point on the offset. It prints the 45 degree turn." }] },
         { runs: [{ text: "These are centreline numbers, not clearance or length along a run. The read uses the saved model: after a script stages an edit it says not measured, as it does for a missing run or level. The run-end-measure script shows both calls." }] },
+        { runs: [{ text: "SECTION AT RIGHT: A BRANCH 33 M ABOVE ITS LEVEL. ", bold: true }, { text: "The 2\" main and the 1\" branch under it belong to Level 1, 33,000 mm below. A run height is checked against the building, 30 m past its lowest and highest levels, not against 30 m from the run's own level. The high-pipe-branch script draws one." }] },
       ],
     },
   ];

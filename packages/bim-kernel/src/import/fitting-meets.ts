@@ -1,8 +1,9 @@
 import type { ExtensionOrigin } from "./extension-origins";
-import type { RunSegment } from "../types";
+import type { ElementId, RunSegment } from "../types";
 import type { ImportRuleContext } from "./rule-point";
 import { importedRunPoint } from "./rules";
 import type { ImportPoint, ImportPort, ImportProduct } from "./types";
+import { type AsDrawn, drawnOnLevel } from "./level-runs";
 import { runSweep, straightSweep, type StraightSweep } from "./shape";
 import { capFace, offsetFaceHit } from "./fitting-kinds";
 
@@ -282,16 +283,21 @@ export function meetAtFittings(products: readonly ImportProduct[], isFitting: (p
 }
 
 /** The fitting rule alone sees these proposed run ends and ports. Commit both ends only with a converted fitting. */
-export function stageFitting(product: ImportProduct, reading: Reading, ctx: ImportRuleContext, hosts: ReadonlySet<string>) {
+export function stageFitting(product: ImportProduct, reading: Reading, ctx: ImportRuleContext, hosts: ReadonlySet<string>, asDrawn: AsDrawn) {
   const runs = new Map<string, RunSegment>();
   const origins: ExtensionOrigin[] = [];
+  /** Runs an end of which was kept at the run's own height, off the point the fitting meets it at. */
+  const levelled: { readonly id: ElementId; readonly movedMm: number }[] = [];
   for (const { meeting, to } of reading.moves) {
     const run = ctx.converted(meeting.far.sourceId);
     const level = ctx.level(meeting.far);
     // A branch's station is measured from its host's start. Do not move that start after seating a branch.
     if (!meeting.end || run?.kind !== "run_segment" || !level || (meeting.end === "start" && hosts.has(run.id))) return null;
     origins.push({ segmentId: run.id, end: meeting.end, point: run[meeting.end] });
-    runs.set(meeting.far.sourceId, { ...run, [meeting.end]: importedRunPoint(to, level.elevationMm) });
+    const point = importedRunPoint(to, level.elevationMm);
+    const drawnTo = asDrawn.has(run.id) ? point : drawnOnLevel(run, meeting.end, point);
+    if (drawnTo !== point) levelled.push({ id: run.id, movedMm: Math.abs(drawnTo.z - point.z) });
+    runs.set(meeting.far.sourceId, { ...run, [meeting.end]: drawnTo });
   }
   const position = (port: ImportPort): ImportPort => ({ ...port, position: reading.points.get(port.id) ?? port.position });
   const staged: ImportRuleContext = {
@@ -300,5 +306,5 @@ export function stageFitting(product: ImportProduct, reading: Reading, ctx: Impo
     converted: (id) => runs.get(id) ?? ctx.converted(id),
     joinedTo: (port) => ctx.joinedTo(port).map((join) => ({ ...join, port: position(join.port) })),
   };
-  return { product: { ...product, predefinedType: reading.type, ports: product.ports.map(position) }, ctx: staged, runs, origins };
+  return { product: { ...product, predefinedType: reading.type, ports: product.ports.map(position) }, ctx: staged, runs, origins, levelled };
 }

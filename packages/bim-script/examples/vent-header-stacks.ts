@@ -64,8 +64,8 @@ export default defineScript({
       items: [{ label: "Bath group", service: "sanitary", values: { dfu: 5, sizes: { w: '3"' } } }],
     });
 
-    // The building drain under Level 1, falling west to the street; each stack rises from a wye on it.
-    const drain = routes.along(ctx, { level: ground, domain: "pipe", size: pipe(4), system: sanitary, height: ft(-3), slope: { rise: inch(0.125), per: ft(1) }, flow: "against_points", points: [{ x: ft(x0 - 10), y: ft(y0) }, { x: ft(x0 + 32), y: ft(y0) }] });
+    // The 6 in. building drain falls west to the street. Size the vent header on the three 4 in. stacks.
+    const drain = routes.along(ctx, { level: ground, domain: "pipe", size: pipe(6), system: sanitary, height: ft(-3), slope: { rise: inch(0.125), per: ft(1) }, flow: "against_points", points: [{ x: ft(x0 - 10), y: ft(y0) }, { x: ft(x0 + 32), y: ft(y0) }] });
     // 1/8 in per ft is the code's least slope for 3 in. and larger: say so before laying 4 in. pipe at it.
     plumbing.setSystemDesign(ctx, sanitary.id, { slopes: [{ maxNominalIn: 2.5, inPerFt: 0.25 }, { maxNominalIn: 12, inPerFt: 0.125 }] });
     const stackXs = [0, 15, 30];

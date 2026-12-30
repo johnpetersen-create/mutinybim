@@ -1,6 +1,7 @@
 import { activeServiceRegistry, serviceById, FormulaError, linkAdapterId, linkServing, paramValue, resolveConnectors, type ResolvedConnector, type BimElement, type PartInstance, type PartTypeElement, type ServiceLink, connectionTypeOf, partConnectionTypeName, type ConnectionTypeEntry } from "@permitzip/bim-kernel";
 import { DISCONNECT_STOCK, DISCONNECT_VOLTAGES } from "../library/disconnect-stock";
 import { electricalFieldsOf } from "../catalog/connection-fields";
+import { DEFAULT_SUPPLY_STANDARD, supplyStandardOf, type SupplyStandard } from "../catalog/supply-standard";
 
 /**
  * Voltage systems and what may be served from what. Nominal voltages only;
@@ -26,7 +27,15 @@ export function voltageSystemLabel(s: VoltageSystem): string {
 }
 
 /** The nominal system voltage a nameplate voltage runs on, or null when it matches none. */
-export function nominalVoltage(v: number): number | null {
+export function nominalVoltage(v: number, standard: SupplyStandard = DEFAULT_SUPPLY_STANDARD): number | null {
+  if (standard === "iec_400_230") {
+    const iecBands: ReadonlyArray<readonly [number, number, number]> = [
+      [216, 250, 230],
+      [360, 430, 400],
+    ];
+    for (const [lo, hi, nominal] of iecBands) if (v >= lo && v <= hi) return nominal;
+    return null;
+  }
   const bands: ReadonlyArray<readonly [number, number, number]> = [
     [110, 127, 120],
     [190, 215, 208],
@@ -41,9 +50,21 @@ export function nominalVoltage(v: number): number | null {
 }
 
 /** A system from its line-to-line voltage and phase count, the way panel types describe themselves. */
-export function voltageSystemFrom(voltage: number, phases: 1 | 3, wires?: number): VoltageSystem | null {
-  const ll = nominalVoltage(voltage);
+export function voltageSystemFrom(voltage: number, phases: 1 | 3, wires?: number, standard: SupplyStandard = DEFAULT_SUPPLY_STANDARD): VoltageSystem | null {
+  const ll = nominalVoltage(voltage, standard);
   if (ll === null) return null;
+  if (standard === "iec_400_230") {
+    if (phases === 3) {
+      if (ll !== 400 || (wires !== undefined && wires !== 3 && wires !== 4)) return null;
+      return wires === 3
+        ? { lineToLine: 400, lineToNeutral: null, phases: 3, wires: 3 }
+        : { lineToLine: 400, lineToNeutral: 230, phases: 3, wires: 4 };
+    }
+    if (wires !== undefined && wires !== 2) return null;
+    if (ll === 230) return { lineToLine: 230, lineToNeutral: 230, phases: 1, wires: 2 };
+    if (ll === 400) return { lineToLine: 400, lineToNeutral: null, phases: 1, wires: 2 };
+    return null;
+  }
   if (phases === 3) {
     if (wires === 3) return { lineToLine: ll, lineToNeutral: null, phases: 3, wires: 3 };
     const ln = ll === 208 ? 120 : ll === 480 ? 277 : ll === 600 ? 347 : ll === 240 && wires === 4 ? 120 : null;
@@ -140,22 +161,34 @@ function phasesOf(v: number | null): 1 | 3 | null {
   return v === 1 || v === 3 ? v : null;
 }
 
-/** "120/208Y 3PH 4W", "277/480 V 1Ø 3W", "480V 3PH 3W" written in a voltage-system parameter. */
-export function parseVoltageSystem(text: string): VoltageSystem | null {
+/** "120/208Y 3PH 4W", "277/480 V 1Ø 3W", "480V 3PH 3W", or "400Y/230V 3PH 4W" (under `iec_400_230`) written in a voltage-system parameter. */
+export function parseVoltageSystem(text: string, standard: SupplyStandard = DEFAULT_SUPPLY_STANDARD): VoltageSystem | null {
   const t = text.toUpperCase();
   // A partial number can fall into a supported band (12470 → 124 → 120).
   // Reject grouped voltages and kV labels before reading whole volt tokens.
   if (/\d[.,\s]\d{3}|KV\b/.test(t)) return null;
   let ll = 0;
+  let lowest = Infinity;
   for (const [token] of t.matchAll(/\d{3,}/g)) {
     if (token.length > 3) return null;
     ll = Math.max(ll, Number(token));
+    lowest = Math.min(lowest, Number(token));
   }
   if (!ll) return null;
+  if (standard === "iec_400_230") {
+    // The three-digit scan alone loses a short neutral (400Y/24) and treats 400Y/400 as one voltage.
+    const pair = /(\d+)\s*Y?\s*\/\s*(\d+)/.exec(t);
+    if (pair) {
+      const a = Number(pair[1]), b = Number(pair[2]);
+      if (nominalVoltage(Math.min(a, b), standard) !== 230 || nominalVoltage(Math.max(a, b), standard) !== 400) return null;
+    }
+    if (lowest !== ll && nominalVoltage(lowest, standard) !== 230) return null;
+  }
   const phases = /(^|[^0-9])1\s*(PH|Ø|PHASE)/.test(t) ? 1 : /(^|[^0-9])3\s*(PH|Ø|PHASE)|Y/.test(t) ? 3 : null;
-  const wires = /([234])\s*W/.exec(t)?.[1];
+  // Pass explicit IEC wire counts through to voltageSystemFrom, including unsupported ones.
+  const wires = (standard === "iec_400_230" ? /(\d+)\s*W/ : /([234])\s*W/).exec(t)?.[1];
   if (phases === null) return null;
-  return voltageSystemFrom(ll, phases, wires === undefined ? undefined : Number(wires));
+  return voltageSystemFrom(ll, phases, wires === undefined ? undefined : Number(wires), standard);
 }
 
 function partName(type: PartTypeElement, part: PartInstance): string {
@@ -232,7 +265,7 @@ function threeWireGear(voltage: number | null, phases: number | null, wires: num
   return { lineToLine: 4160, lineToNeutral: null, phases: 3, wires: 3 };
 }
 
-function transformerPrimary(type: PartTypeElement, part: PartInstance, phases: number | null): VoltageSystem | null {
+function transformerPrimary(type: PartTypeElement, part: PartInstance, phases: number | null, standard: SupplyStandard): VoltageSystem | null {
   const text = str(type, part, "primary_system");
   const voltage = num(type, part, "primary_voltage");
   const primaryPhases = num(type, part, "primary_phases");
@@ -240,9 +273,9 @@ function transformerPrimary(type: PartTypeElement, part: PartInstance, phases: n
     return threeWireGear(voltage, primaryPhases ?? phases, num(type, part, "primary_wires"));
   }
   if (voltage !== null && voltage > 1000) return null;
-  if (text) return parseVoltageSystem(text);
+  if (text) return parseVoltageSystem(text, standard);
   const pph = phasesOf(primaryPhases) ?? phasesOf(phases) ?? 3;
-  return voltage !== null ? voltageSystemFrom(voltage, pph, pph === 3 ? 3 : 2) : null;
+  return voltage !== null ? voltageSystemFrom(voltage, pph, pph === 3 ? 3 : 2, standard) : null;
 }
 
 /**
@@ -254,6 +287,7 @@ function transformerPrimary(type: PartTypeElement, part: PartInstance, phases: n
 export function distributionOf(elements: Elements, part: PartInstance): DistributionInfo | null {
   const type = typeOf(elements, part);
   if (!type || type.definition.category !== "electrical_equipment") return null;
+  const standard = supplyStandardOf(elements);
   const kva = ratingKva(type, part);
   const kind = kindOf(type, kva);
   const phaseCount = num(type, part, "phases");
@@ -278,9 +312,9 @@ export function distributionOf(elements: Elements, part: PartInstance): Distribu
     const secondaryText = str(type, part, "secondary_system");
     const sv = num(type, part, "secondary_voltage", "voltage");
     const sph = phasesOf(num(type, part, "secondary_phases")) ?? phases ?? 3;
-    const supply = transformerPrimary(type, part, phaseCount);
+    const supply = transformerPrimary(type, part, phaseCount, standard);
     if (sv !== null && sv > 1000) return null;
-    const system = secondaryText ? parseVoltageSystem(secondaryText) : sv !== null ? voltageSystemFrom(sv, sph) : null;
+    const system = secondaryText ? parseVoltageSystem(secondaryText, standard) : sv !== null ? voltageSystemFrom(sv, sph, undefined, standard) : null;
     if (!supply || !system) return null;
     return { kind, name, system, supply, spaces: null, busA: null, mainA: null, kva, input, alternateInput: null, port: "secondary", ocpdRole: "passthrough" };
   }
@@ -293,7 +327,7 @@ export function distributionOf(elements: Elements, part: PartInstance): Distribu
     system = hasPositions(kind) ? threeWireGear(v, phaseCount, wires) : null;
   } else {
     if (v !== null && v > 1000) return null;
-    system = text ? parseVoltageSystem(text) : v !== null && phases !== null ? voltageSystemFrom(v, phases, wires) : null;
+    system = text ? parseVoltageSystem(text, standard) : v !== null && phases !== null ? voltageSystemFrom(v, phases, wires, standard) : null;
   }
   if (!system) return null;
   if (!hasPositions(kind)) {
@@ -331,9 +365,10 @@ export function disconnectStarter(
     if (ports.length > 1) return { refused: `${who} has multiple power connectors. Connect its intended input before inserting a disconnect.` };
     const demand = ports[0] ? electricalConnectorOf(elements, load, ports[0]) : null;
     if (!demand || !(demand.voltage > 0)) return { refused: `Check the power connector voltage and poles on ${who} before selecting a disconnect.` };
+    const standard = supplyStandardOf(elements);
     const matches = DISCONNECT_VOLTAGES.filter(v => {
-      const system = voltageSystemFrom(v, 3);
-      return system && !loadRefusal(who, demand, "Starter", system);
+      const system = voltageSystemFrom(v, 3, undefined, standard);
+      return system && !loadRefusal(who, demand, "Starter", system, standard);
     });
     const candidate = matches[0];
     if (!candidate || matches.length !== 1) return { refused: `Cannot select a unique disconnect for ${who} (${ratedVoltageText(demand)} V). Specify a supply or a compatible switch type.` };
@@ -507,8 +542,8 @@ function partConnectors(elements: Elements, part: PartInstance, type: PartTypeEl
   return entry;
 }
 
-function equipmentConnectionOf(entry: PartConnectors, part: PartInstance): ElectricalDemand | null {
-  if (entry.equipment === undefined) entry.equipment = equipmentConnection(entry.type, part);
+function equipmentConnectionOf(elements: Elements, entry: PartConnectors, part: PartInstance): ElectricalDemand | null {
+  if (entry.equipment === undefined) entry.equipment = equipmentConnection(entry.type, part, supplyStandardOf(elements));
   return entry.equipment;
 }
 
@@ -518,7 +553,7 @@ export function electricalConnectorOf(elements: Elements, part: PartInstance, co
   const entry = partConnectors(elements, part, type);
   const connectors = entry.electrical;
   const c = connectors.find((x) => x.id === connector);
-  if (!c) return connector === EQUIPMENT_CONNECTOR && connectors.length === 0 ? equipmentConnectionOf(entry, part) : null;
+  if (!c) return connector === EQUIPMENT_CONNECTOR && connectors.length === 0 ? equipmentConnectionOf(elements, entry, part) : null;
   // The device's connection type names its voltage and poles (on its first power connector).
   const ct = connectors[0]?.id === c.id ? connectionTypeOfPart(elements, part) : null;
   if (ct) return { connector: c.id, voltage: electricalFieldsOf(ct).voltage, poles: ct.poles };
@@ -547,7 +582,7 @@ export function electricalConnectorIds(elements: Elements, part: PartInstance): 
   if (!type) return [];
   const entry = partConnectors(elements, part, type);
   const ids = entry.electrical.map((c) => c.id);
-  if (ids.length === 0 && equipmentConnectionOf(entry, part)) return [EQUIPMENT_CONNECTOR];
+  if (ids.length === 0 && equipmentConnectionOf(elements, entry, part)) return [EQUIPMENT_CONNECTOR];
   return ids;
 }
 
@@ -563,7 +598,7 @@ const EQUIPMENT_CATEGORIES: ReadonlySet<string> = new Set(["mechanical_equipment
  * come from its phase parameter (3 for three-phase; one for a 120 / 277 V
  * single-phase unit, two otherwise).
  */
-function equipmentConnection(type: PartTypeElement, part: PartInstance): ElectricalDemand | null {
+function equipmentConnection(type: PartTypeElement, part: PartInstance, standard: SupplyStandard): ElectricalDemand | null {
   if (!EQUIPMENT_CATEGORIES.has(type.definition.category)) return null;
   const { volts: listed, phase: listedPhase } = ratingsListed(type, part, undefined);
   const voltage = num(type, part, "voltage") ?? (listed.length > 0 ? (listed[listed.length - 1] as number) : null);
@@ -572,8 +607,11 @@ function equipmentConnection(type: PartTypeElement, part: PartInstance): Electri
   if (rated === null) return null;
   const phase = num(type, part, "phases", "phase") ?? listedPhase;
   if (listedPhase !== undefined && phase !== listedPhase) return null;
-  const nominal = nominalVoltage(voltage);
-  const poles = phase === 3 ? 3 : phase === 1 ? (nominal === 120 || nominal === 277 || nominal === 347 ? 1 : 2) : nominal !== null && nominal >= 440 ? 3 : nominal === 120 || nominal === 277 ? 1 : 2;
+  const nominal = nominalVoltage(voltage, standard);
+  const poles =
+    standard === "iec_400_230"
+      ? (phase === 3 ? 3 : phase === 1 ? (nominal === 230 ? 1 : 2) : nominal === 400 ? 3 : nominal === 230 ? 1 : 2)
+      : (phase === 3 ? 3 : phase === 1 ? (nominal === 120 || nominal === 277 || nominal === 347 ? 1 : 2) : nominal !== null && nominal >= 440 ? 3 : nominal === 120 || nominal === 277 ? 1 : 2);
   return demandOf(EQUIPMENT_CONNECTOR, voltage, poles, listed);
 }
 
@@ -599,23 +637,28 @@ function refusalAt(who: string, v: number, volts: string, poles: number, offered
   return null;
 }
 
+export function standardForSystem(system: VoltageSystem, standard?: SupplyStandard): SupplyStandard {
+  return standard ?? (system.lineToLine === 400 || system.lineToNeutral === 230 ? "iec_400_230" : DEFAULT_SUPPLY_STANDARD);
+}
+
 /**
  * Why `source` (supplying `system`) can't serve a load connector, in plain
  * words, or null when it can. A device rated at several voltages (208/230 V)
  * is served when any one of them runs on the system with its poles; a
  * refusal then names every rating.
  */
-export function loadRefusal(who: string, d: ElectricalDemand, sourceName: string, system: VoltageSystem): string | null {
+export function loadRefusal(who: string, d: ElectricalDemand, sourceName: string, system: VoltageSystem, standard?: SupplyStandard): string | null {
+  const effective = standardForSystem(system, standard);
   const offered = `${sourceName} is ${voltageSystemLabel(system)}`;
   const ratings = ratedVoltages(d);
-  const standard = ratings.flatMap((r) => {
-    const v = nominalVoltage(r);
+  const standardVolts = ratings.flatMap((r) => {
+    const v = nominalVoltage(r, effective);
     return v === null ? [] : [v];
   });
-  if (standard.length === 0) return `${who} is rated ${ratedVoltageText(d)} V, which is not a standard system voltage; correct its voltage before circuiting it`;
-  const volts = ratings.length > 1 ? ratedVoltageText(d) : String(standard[0]);
+  if (standardVolts.length === 0) return `${who} is rated ${ratedVoltageText(d)} V, which is not a standard system voltage; correct its voltage before circuiting it`;
+  const volts = ratings.length > 1 ? ratedVoltageText(d) : String(standardVolts[0]);
   let first: string | null = null;
-  for (const v of standard) {
+  for (const v of standardVolts) {
     const why = refusalAt(who, v, volts, d.poles, offered, system);
     if (why === null) return null;
     first ??= why;
@@ -626,13 +669,14 @@ export function loadRefusal(who: string, d: ElectricalDemand, sourceName: string
 /**
  * The nameplate voltage a device runs at on a system: for a dual-rated
  * device, the rating the system supplies (208 on a 120/208 V panel, 230 on
- * 120/240 V); else its one voltage. Load VA from nameplate amps and motor
+ * 120/240 V or 400Y/230 V); else its one voltage. Load VA from nameplate amps and motor
  * tables uses it, so line current is read at the voltage the circuit has.
  */
-export function ratedVoltageOn(d: ElectricalDemand, system: VoltageSystem): number {
+export function ratedVoltageOn(d: ElectricalDemand, system: VoltageSystem, standard?: SupplyStandard): number {
+  const effective = standardForSystem(system, standard);
   if (!d.ratings) return d.voltage;
   for (const r of d.ratings) {
-    const v = nominalVoltage(r);
+    const v = nominalVoltage(r, effective);
     if (v !== null && refusalAt("", v, "", d.poles, "", system) === null) return r;
   }
   return d.voltage;

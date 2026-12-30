@@ -27,9 +27,13 @@ workflow also publishes, with only its own short-lived token:
 
 - the `@permitzip/bim-*` packages and `@permitzip/bim-authority` to GitHub
   Packages (`https://npm.pkg.github.com`);
-- the model server image `ghcr.io/permitzip/mutinybim-authority:v<version>`.
+- the model server image `ghcr.io/permitzip/mutinybim-authority:v<version>`;
+- the headless CLI and core MCP image `ghcr.io/permitzip/mutinybim-headless:v<version>`
+  (verified with `mutiny examples`, `mutiny check`, an example on the Showcase,
+  and a live `mutiny mcp` stdio check before publishing; see
+  [Headless image and CI recipe](HEADLESS-CI.md)).
 
-Both carry GitHub build attestations once the repository is public:
+All of them carry GitHub build attestations once the repository is public:
 `gh attestation verify <file or oci://image> --repo permitzip/mutinybim`.
 A rerun skips versions that are already published, and a failed publish tags
 nothing, so the next run tries the same version again.

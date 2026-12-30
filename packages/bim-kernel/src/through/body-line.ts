@@ -3,8 +3,11 @@ import { ceilingBody } from "../drawing/layer-bodies";
 import { elementSolid, type Piece } from "../drawing/solids";
 import { levelOf } from "../fields/providers/level-room";
 import { convexHullCcw, distanceToOutline, pointInOutline, segmentSpansInOutline } from "../geometry";
+import { kindRowOf } from "../kinds/rows";
 import { viewFloorMm } from "../levels";
 import { phaseStandingOf } from "../organization/standing";
+import { activePackSet } from "../packs/scope";
+import type { PackSet } from "../packs/set";
 import { areaConvexPieces, isConvexRing } from "../placement/area-pieces";
 import { slabTop } from "../placement/slab-top";
 import type { RunPoint } from "../routing/types";
@@ -37,12 +40,47 @@ interface Prism {
   readonly top: BodyPlane;
 }
 
+/** One upward-facing triangle of an open height surface, indexed in plan. */
+interface SurfaceTri {
+  readonly ax: number;
+  readonly ay: number;
+  readonly az: number;
+  readonly bx: number;
+  readonly by: number;
+  readonly bz: number;
+  readonly cx: number;
+  readonly cy: number;
+  readonly cz: number;
+  readonly det: number;
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+}
+
+/** Plan spatial grid over an open height surface's triangles (solid everywhere at or below the surface). */
+interface SurfaceGrid {
+  readonly tris: readonly SurfaceTri[];
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+  readonly gridN: number;
+  readonly cellW: number;
+  readonly cellH: number;
+  readonly cells: ReadonlyMap<number, readonly number[]>;
+  readonly stamp: Uint32Array;
+  queryStamp: number;
+}
+
 /** One element as straight lines meet it. */
 export interface LineBody {
   readonly id: string;
   readonly prisms: readonly Prism[];
   /** Triangles, nine numbers each (three corners). */
   readonly tris: Float64Array;
+  /** Present when `tris` comes from an open height surface (`WorldMesh.surface`). */
+  readonly surface?: SurfaceGrid;
   readonly min: Point3;
   readonly max: Point3;
 }
@@ -57,11 +95,11 @@ interface PlanBox {
 
 type Elements = ModelState["elements"];
 
-const BODY_CACHE = new WeakMap<Elements, Map<string, LineBody | null>>();
-const PLAN_CACHE = new WeakMap<Elements, readonly PlanBox[]>();
+const BODY_CACHE = new WeakMap<Elements, WeakMap<PackSet, Map<string, LineBody | null>>>();
+const PLAN_CACHE = new WeakMap<Elements, WeakMap<PackSet, readonly PlanBox[]>>();
 const EPS_T = 1e-6;
 /** Records that are never a body in the building, whatever else they say. */
-export const NO_BODY_KINDS: readonly string[] = ["load_point", "view", "view_template", "sheet", "viewport", "drawing_item", "level", "tag", "dimension", "grid"];
+export const NO_BODY_KINDS: readonly string[] = ["load_point", "view", "view_template", "sheet", "sheet_set", "viewport", "drawing_item", "level", "tag", "dimension", "grid"];
 const NO_BODY: ReadonlySet<string> = new Set(NO_BODY_KINDS);
 
 const plane = (c: number, ax = 0, ay = 0): BodyPlane => ({ c, ax, ay });
@@ -181,9 +219,62 @@ function faceOut(tris: number[], from: number): void {
   }
 }
 
+function buildSurfaceGrid(tris: Float64Array, from: number): SurfaceGrid | undefined {
+  const list: SurfaceTri[] = [];
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (let i = from; i + 8 < tris.length; i += 9) {
+    const ax = tris[i] ?? 0;
+    const ay = tris[i + 1] ?? 0;
+    const az = tris[i + 2] ?? 0;
+    const bx = tris[i + 3] ?? 0;
+    const by = tris[i + 4] ?? 0;
+    const bz = tris[i + 5] ?? 0;
+    const cx = tris[i + 6] ?? 0;
+    const cy = tris[i + 7] ?? 0;
+    const cz = tris[i + 8] ?? 0;
+    const det = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    if (Math.abs(det) <= 1e-6) continue;
+    const tMinX = Math.min(ax, bx, cx);
+    const tMinY = Math.min(ay, by, cy);
+    const tMaxX = Math.max(ax, bx, cx);
+    const tMaxY = Math.max(ay, by, cy);
+    if (tMinX < minX) minX = tMinX;
+    if (tMinY < minY) minY = tMinY;
+    if (tMaxX > maxX) maxX = tMaxX;
+    if (tMaxY > maxY) maxY = tMaxY;
+    list.push({ ax, ay, az, bx, by, bz, cx, cy, cz, det, minX: tMinX, minY: tMinY, maxX: tMaxX, maxY: tMaxY });
+  }
+  if (list.length === 0 || !Number.isFinite(minX)) return undefined;
+  const gridN = Math.max(1, Math.min(64, Math.ceil(Math.sqrt(list.length))));
+  const cellW = Math.max(1, maxX - minX) / gridN;
+  const cellH = Math.max(1, maxY - minY) / gridN;
+  const clamp = (v: number) => Math.max(0, Math.min(gridN - 1, v));
+  const cells = new Map<number, number[]>();
+  for (let k = 0; k < list.length; k++) {
+    const t = list[k] as SurfaceTri;
+    const ix0 = clamp(Math.floor((t.minX - minX) / cellW));
+    const ix1 = clamp(Math.floor((t.maxX - minX) / cellW));
+    const iy0 = clamp(Math.floor((t.minY - minY) / cellH));
+    const iy1 = clamp(Math.floor((t.maxY - minY) / cellH));
+    for (let ix = ix0; ix <= ix1; ix++) {
+      for (let iy = iy0; iy <= iy1; iy++) {
+        const key = iy * gridN + ix;
+        const bucket = cells.get(key);
+        if (bucket) bucket.push(k);
+        else cells.set(key, [k]);
+      }
+    }
+  }
+  return { tris: list, minX, minY, maxX, maxY, gridN, cellW, cellH, cells, stamp: new Uint32Array(list.length), queryStamp: 0 };
+}
+
 function buildBody(model: ModelState, el: BimElement): LineBody | null {
   const prisms: Prism[] = [];
   const tris: number[] = [];
+  let surfaceStart: number | null = null;
   const ceiling = asCeiling(el);
   if (el.kind === "slab") {
     const pr = slabPrism(model, el);
@@ -211,26 +302,57 @@ function buildBody(model: ModelState, el: BimElement): LineBody | null {
     if (solid.mesh) {
       const { positions, indices } = solid.mesh;
       const from = tris.length;
+      const isSurface = solid.mesh.surface === true;
       for (let i = 0; i + 2 < indices.length; i += 3) {
-        for (let k = 0; k < 3; k++) {
-          const v = (indices[i + k] as number) * 3;
-          tris.push(positions[v] as number, positions[v + 1] as number, positions[v + 2] as number);
+        const v0 = (indices[i] as number) * 3;
+        const v1 = (indices[i + 1] as number) * 3;
+        const v2 = (indices[i + 2] as number) * 3;
+        const ax = positions[v0] as number;
+        const ay = positions[v0 + 1] as number;
+        const az = positions[v0 + 2] as number;
+        let bx = positions[v1] as number;
+        let by = positions[v1 + 1] as number;
+        let bz = positions[v1 + 2] as number;
+        let cx = positions[v2] as number;
+        let cy = positions[v2 + 1] as number;
+        let cz = positions[v2 + 2] as number;
+        // Open height surfaces have no enclosed volume; keep every triangle facing upward (+Z) instead of running closed-volume faceOut.
+        if (isSurface && (bx - ax) * (cy - ay) - (by - ay) * (cx - ax) < 0) {
+          const tx = bx;
+          const ty = by;
+          const tz = bz;
+          bx = cx;
+          by = cy;
+          bz = cz;
+          cx = tx;
+          cy = ty;
+          cz = tz;
         }
+        tris.push(ax, ay, az, bx, by, bz, cx, cy, cz);
       }
-      faceOut(tris, from);
+      if (isSurface) surfaceStart = from;
+      else faceOut(tris, from);
     }
   }
   const flat = Float64Array.from(tris);
   const b = boundsOf(prisms, flat);
-  return b ? { id: el.id, prisms, tris: flat, min: b.min, max: b.max } : null;
+  if (!b) return null;
+  const surface = surfaceStart !== null ? buildSurfaceGrid(flat, surfaceStart) : undefined;
+  return { id: el.id, prisms, tris: flat, ...(surface ? { surface } : {}), min: b.min, max: b.max };
 }
 
-/** The element as lines meet it, built once per revision. Null when it has no body. */
+/** The element as lines meet it, built once per revision and active pack set. Null when it has no body. */
 export function lineBodyOf(model: ModelState, id: string): LineBody | null {
-  let cache = BODY_CACHE.get(model.elements);
+  const packs = activePackSet();
+  let byPack = BODY_CACHE.get(model.elements);
+  if (!byPack) {
+    byPack = new WeakMap();
+    BODY_CACHE.set(model.elements, byPack);
+  }
+  let cache = byPack.get(packs);
   if (!cache) {
     cache = new Map();
-    BODY_CACHE.set(model.elements, cache);
+    byPack.set(packs, cache);
   }
   if (cache.has(id)) return cache.get(id) ?? null;
   const el = model.elements[id];
@@ -243,19 +365,31 @@ function isDeleted(el: BimElement): boolean {
   return "deleted" in el && el.deleted === true;
 }
 
-/** Plan bounds of every element that may have a body, once per model revision. */
+/** Plan bounds of every element that may have a body, once per model revision and active pack set. */
 export function bodyPlanBoxes(model: ModelState): readonly PlanBox[] {
-  const cached = PLAN_CACHE.get(model.elements);
+  const packs = activePackSet();
+  let byPack = PLAN_CACHE.get(model.elements);
+  const cached = byPack?.get(packs);
   if (cached) return cached;
+  const standing = phaseStandingOf(model, { phaseFilterId: COMPLETE });
   const out: PlanBox[] = [];
   for (const el of readonlyElementValues(model.elements)) {
     if (NO_BODY.has(el.kind) || isDeleted(el)) continue;
+    const surfaceBounds = kindRowOf(el.kind)?.surfaceQuery?.(el, model.elements)?.boundsMm();
+    if (surfaceBounds) {
+      out.push({ id: el.id, minX: surfaceBounds.minX, minY: surfaceBounds.minY, maxX: surfaceBounds.maxX, maxY: surfaceBounds.maxY });
+      continue;
+    }
     // Insertion points and path endpoints cannot bound wide parts or curved
     // routes. Keep just the extents here and build ray geometry on demand.
-    const box = el.kind === "slab" || el.kind === "ceiling" ? lineBodyOf(model, el.id) : elementsAabb(model, [el.id], { solidOnly: true });
+    const box = el.kind === "slab" || el.kind === "ceiling" ? lineBodyOf(model, el.id) : elementsAabb(model, [el.id], { solidOnly: true, standing });
     if (box) out.push({ id: el.id, minX: box.min.x, minY: box.min.y, maxX: box.max.x, maxY: box.max.y });
   }
-  PLAN_CACHE.set(model.elements, out);
+  if (!byPack) {
+    byPack = new WeakMap();
+    PLAN_CACHE.set(model.elements, byPack);
+  }
+  byPack.set(packs, out);
   return out;
 }
 
@@ -530,17 +664,158 @@ export function bodyMeetsCylinder(body: LineBody, at: Point3, axis: Point3, fram
   return false;
 }
 
+function nextSurfaceStamp(grid: SurfaceGrid): number {
+  grid.queryStamp = (grid.queryStamp + 1) >>> 0;
+  if (grid.queryStamp === 0) {
+    grid.stamp.fill(0);
+    grid.queryStamp = 1;
+  }
+  return grid.queryStamp;
+}
+
+/**
+ * First parameter on (0, 1) where segment a→b dips `tolMm` below an open height
+ * surface over any of its triangles (solid everywhere at or below the surface).
+ */
+function surfaceFirstMeeting(grid: SurfaceGrid, a: Point3, b: Point3, tolMm: number): number | null {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const dz = b.z - a.z;
+  const pad = 1e-3;
+  const segMinX = Math.min(a.x, b.x) - pad;
+  const segMaxX = Math.max(a.x, b.x) + pad;
+  const segMinY = Math.min(a.y, b.y) - pad;
+  const segMaxY = Math.max(a.y, b.y) + pad;
+  if (segMaxX < grid.minX || segMinX > grid.maxX || segMaxY < grid.minY || segMinY > grid.maxY) return null;
+
+  const clamp = (v: number) => Math.max(0, Math.min(grid.gridN - 1, v));
+  const col = (x: number) => clamp(Math.floor((x - grid.minX) / grid.cellW));
+  const row = (y: number) => clamp(Math.floor((y - grid.minY) / grid.cellH));
+  const stamp = nextSurfaceStamp(grid);
+  let best: number | null = null;
+  const planLen = Math.hypot(dx, dy);
+
+  const testTri = (t: SurfaceTri): void => {
+    if (segMaxX < t.minX || segMinX > t.maxX || segMaxY < t.minY || segMinY > t.maxY) return;
+    const inv = 1 / t.det;
+    const uA = ((a.x - t.ax) * (t.cy - t.ay) - (a.y - t.ay) * (t.cx - t.ax)) * inv;
+    const vA = ((t.bx - t.ax) * (a.y - t.ay) - (t.by - t.ay) * (a.x - t.ax)) * inv;
+    if (planLen < 1e-3) {
+      if (uA < -1e-6 || vA < -1e-6 || uA + vA > 1 + 1e-6) return;
+      const zTri = t.az + uA * (t.bz - t.az) + vA * (t.cz - t.az);
+      const hit = positiveOn(zTri - a.z - tolMm, -dz, EPS_T, 1 - EPS_T);
+      if (hit && (best === null || hit[0] < best)) best = hit[0];
+      return;
+    }
+    const wA = 1 - uA - vA;
+    const uB = ((b.x - t.ax) * (t.cy - t.ay) - (b.y - t.ay) * (t.cx - t.ax)) * inv;
+    const vB = ((t.bx - t.ax) * (b.y - t.ay) - (t.by - t.ay) * (b.x - t.ax)) * inv;
+    const wB = 1 - uB - vB;
+    const edge = -1e-7;
+    let t0 = EPS_T;
+    let t1 = 1 - EPS_T;
+    for (const [p, q] of [[uA, uB], [vA, vB], [wA, wB]] as const) {
+      if (p < edge && q < edge) return;
+      if (p < edge) t0 = Math.max(t0, (edge - p) / (q - p));
+      else if (q < edge) t1 = Math.min(t1, (edge - p) / (q - p));
+      if (t0 >= t1) return;
+    }
+    const zTri0 = t.az + uA * (t.bz - t.az) + vA * (t.cz - t.az);
+    const zTri1 = t.az + uB * (t.bz - t.az) + vB * (t.cz - t.az);
+    const hit = positiveOn(zTri0 - a.z - tolMm, (zTri1 - zTri0) - dz, t0, t1);
+    if (hit && (best === null || hit[0] < best)) best = hit[0];
+  };
+
+  if (planLen < 1e-3) {
+    const bucket = grid.cells.get(row(a.y) * grid.gridN + col(a.x));
+    if (bucket) for (const k of bucket) testTri(grid.tris[k] as SurfaceTri);
+    return best;
+  }
+
+  const [west, east] = a.x <= b.x ? [a, b] : [b, a];
+  const wx = east.x - west.x;
+  const wy = east.y - west.y;
+  const ix0 = col(Math.max(grid.minX, west.x - pad));
+  const ix1 = col(Math.min(grid.maxX, east.x + pad));
+  for (let ix = ix0; ix <= ix1; ix++) {
+    const yAt = (x: number) => west.y + Math.max(0, Math.min(1, (x - west.x) / wx)) * wy;
+    const y0 = wx > pad ? yAt(grid.minX + ix * grid.cellW - pad) : west.y;
+    const y1 = wx > pad ? yAt(grid.minX + (ix + 1) * grid.cellW + pad) : east.y;
+    const iy0 = row(Math.min(y0, y1) - pad);
+    const iy1 = row(Math.max(y0, y1) + pad);
+    for (let iy = iy0; iy <= iy1; iy++) {
+      const bucket = grid.cells.get(iy * grid.gridN + ix);
+      if (!bucket) continue;
+      for (const k of bucket) {
+        if (grid.stamp[k] === stamp) continue;
+        grid.stamp[k] = stamp;
+        testTri(grid.tris[k] as SurfaceTri);
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Elevation of an open height surface at `p` (within `nearMm` horizontally and
+ * vertically of a triangle's top face), or null when `body` is not a surface or
+ * no face lies that close.
+ */
+export function surfaceTopAt(body: LineBody | undefined, p: Point3, nearMm: number): number | null {
+  const grid = body?.surface;
+  if (!grid) return null;
+  if (p.x < grid.minX - nearMm || p.x > grid.maxX + nearMm || p.y < grid.minY - nearMm || p.y > grid.maxY + nearMm) return null;
+  const clamp = (v: number) => Math.max(0, Math.min(grid.gridN - 1, v));
+  const ix0 = clamp(Math.floor((p.x - nearMm - grid.minX) / grid.cellW));
+  const ix1 = clamp(Math.floor((p.x + nearMm - grid.minX) / grid.cellW));
+  const iy0 = clamp(Math.floor((p.y - nearMm - grid.minY) / grid.cellH));
+  const iy1 = clamp(Math.floor((p.y + nearMm - grid.minY) / grid.cellH));
+  const stamp = nextSurfaceStamp(grid);
+  let best: number | null = null;
+  for (let ix = ix0; ix <= ix1; ix++) {
+    for (let iy = iy0; iy <= iy1; iy++) {
+      const bucket = grid.cells.get(iy * grid.gridN + ix);
+      if (!bucket) continue;
+      for (const k of bucket) {
+        if (grid.stamp[k] === stamp) continue;
+        grid.stamp[k] = stamp;
+        const t = grid.tris[k] as SurfaceTri;
+        if (p.x < t.minX - nearMm || p.x > t.maxX + nearMm || p.y < t.minY - nearMm || p.y > t.maxY + nearMm) continue;
+        const inv = 1 / t.det;
+        const u = ((p.x - t.ax) * (t.cy - t.ay) - (p.y - t.ay) * (t.cx - t.ax)) * inv;
+        const v = ((t.bx - t.ax) * (p.y - t.ay) - (t.by - t.ay) * (p.x - t.ax)) * inv;
+        const w = 1 - u - v;
+        if (u < -1e-6 || v < -1e-6 || w < -1e-6) {
+          const outline = [{ x: t.ax, y: t.ay }, { x: t.bx, y: t.by }, { x: t.cx, y: t.cy }];
+          if (distanceToOutline({ x: p.x, y: p.y }, outline) > nearMm) continue;
+        }
+        const lo = Math.min(t.az, t.bz, t.cz);
+        const hi = Math.max(t.az, t.bz, t.cz);
+        const z = Math.max(lo, Math.min(hi, t.az + u * (t.bz - t.az) + v * (t.cz - t.az)));
+        if (Math.abs(z - p.z) <= nearMm && (best === null || Math.abs(z - p.z) < Math.abs(best - p.z))) best = z;
+      }
+    }
+  }
+  return best;
+}
+
 /** First parameter on (0, 1) where segment a→b meets the body, `tolMm` inside its flat faces, or null. */
 export function firstMeeting(body: LineBody, a: Point3, b: Point3, tolMm: number): number | null {
-  if (!rayIntersectsAabb(body.min.x - tolMm, body.max.x + tolMm, body.min.y - tolMm, body.max.y + tolMm, body.min.z - tolMm, body.max.z + tolMm, a.x, a.y, a.z, b.x - a.x, b.y - a.y, b.z - a.z)) return null;
+  const zMin = body.surface ? Math.min(body.min.z, a.z, b.z) - tolMm - 1 : body.min.z - tolMm;
+  if (!rayIntersectsAabb(body.min.x - tolMm, body.max.x + tolMm, body.min.y - tolMm, body.max.y + tolMm, zMin, body.max.z + tolMm, a.x, a.y, a.z, b.x - a.x, b.y - a.y, b.z - a.z)) return null;
   let best: number | null = null;
   for (const pr of body.prisms) {
     const t = prismHit(pr, a, b, tolMm);
     if (t !== null && (best === null || t < best)) best = t;
   }
-  for (let i = 0; i + 8 < body.tris.length; i += 9) {
-    const t = triHit(body.tris, i, a, b);
+  if (body.surface) {
+    const t = surfaceFirstMeeting(body.surface, a, b, tolMm);
     if (t !== null && (best === null || t < best)) best = t;
+  } else {
+    for (let i = 0; i + 8 < body.tris.length; i += 9) {
+      const t = triHit(body.tris, i, a, b);
+      if (t !== null && (best === null || t < best)) best = t;
+    }
   }
   return best;
 }

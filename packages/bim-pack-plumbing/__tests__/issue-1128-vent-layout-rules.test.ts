@@ -139,6 +139,36 @@ describe("trap-arm-length (IPC Table 909.1)", () => {
     return b;
   };
 
+  it.each([575, 600, 645])("checks a %d mm tail to the actual weir and reads the trap size past a reducer", (drop) => {
+    const b = new VentBuilding();
+    trunk(b);
+    dryVentedLav(b, "lav-1", 5 * FT);
+    const x = 10 * FT;
+    onTrunk(b, "basin", "pt-lav-small", LAV_NO_VENT, x, 4, { offsetMm: trunkZ(x) + IN + drop });
+    const turn = Object.values(b.head.elements).find(e => e.kind === "run_fitting" && e.fittingType === "elbow" && e.id.startsWith("basin-d-"));
+    if (!turn) throw new Error("Missing basin turn");
+    b.ok({ type: "swap_fitting", fittingId: turn.id, family: "dwv.fixture_p_trap" });
+    const arm = analyzeVentLayout(b.head).fixtures.find(f => f.fixtureId === "basin");
+    expect(arm?.trapIn).toBe(1.5);
+    expect(arm?.trapArmMm).toBe(Math.round(Math.hypot(4 * FT, IN) - 2.65 * 48.26));
+    expect(arm?.fallMm).toBe(23);
+    const hits = of(checkVentLayout(b.head), "fixture-drain-vertical-before-vent").filter(f => f.elementIds.includes("basin"));
+    expect(hits).toHaveLength(drop > 575 ? 1 : 0);
+    if (drop > 575) expect(hits[0]?.message).toMatch(/weir.*1002.1/);
+  });
+
+  it("uses the explicit outlet weir when the tailpiece ends in a fixture trap", () => {
+    const b = scene(6.4);
+    const elbow = Object.values(b.head.elements).find(e => e.kind === "run_fitting" && e.fittingType === "elbow" && e.id.startsWith("tub-1-d-"));
+    if (!elbow) throw new Error("Missing tub elbow");
+    b.ok({ type: "swap_fitting", fittingId: elbow.id, family: "dwv.fixture_p_trap" });
+    const tub = analyzeVentLayout(b.head).fixtures.find(f => f.fixtureId === "tub-1");
+    // The weir lies about 128 mm beyond the virtual corner on 1½ inch PVC.
+    expect(tub?.trapArmMm).toBe(Math.round(6.4 * FT - 128));
+    expect(tub?.fallMm).toBe(38);
+    expect(of(checkVentLayout(b.head), "trap-arm-length")).toEqual([]);
+  });
+
   it("a 1-1/2 in. tub trap 6.4 ft from the wet vent is reported; the walk measured 6.4 ft", () => {
     const b = scene(6.4);
     const found = of(checkVentLayout(b.head), "trap-arm-length");
@@ -744,6 +774,8 @@ describe("vent-header-sizing (IPC 904.5 / Table 906.1)", () => {
    */
   const scene = (headerIn: number, terminalFt = 14, outlet: "free" | "cap" | "closed-part" | "vtr" = "free") => {
     const b = new VentBuilding();
+    // The long Table 906.1 cases rise through a tall building and end a foot above its roof.
+    if (terminalFt > 14) b.ok({ type: "create_level", levelId: "roof", name: "Roof", elevationMm: (terminalFt - 1) * FT });
     b.ok({ type: "route_run", idPrefix: "stk-a", levelId: "lvl-1", domain: "pipe", size: PVC(3), elevationMm: 9 * FT, flow: "with_points", system: SAN, points: [{ x: 0, y: 0, elevationMm: 9 * FT }, { x: 0, y: 0, elevationMm: -4 * FT }, { x: 40 * FT, y: 0, elevationMm: -4 * FT }] });
     b.ok({ type: "route_run", idPrefix: "stk-b", levelId: "lvl-1", domain: "pipe", size: PVC(3), elevationMm: 9 * FT, flow: "with_points", system: SAN, points: [{ x: 20 * FT, y: 5 * FT, elevationMm: 9 * FT }, { x: 20 * FT, y: 5 * FT, elevationMm: -4 * FT }, { x: 20 * FT, y: 0, elevationMm: -4 * FT }], to: { kind: "run_branch", segmentId: "stk-a-s2" } });
     const wc = (id: string, x: number, y: number, stack: string) => {
@@ -786,6 +818,8 @@ describe("vent-header-sizing (IPC 904.5 / Table 906.1)", () => {
 
   it.each([900, 1600])("asks for review beyond the 3 in., 21 DFU row without borrowing a larger stack row (%i ft terminal)", (ft) => {
     const b = scene(2, ft);
+    const outlet = Object.values(b.head.elements).find((el) => el.kind === "run_segment" && el.id.startsWith("sv-a-") && el.end.z > 11 * FT);
+    expect(outlet).toMatchObject({ end: { z: expect.closeTo(ft * FT, 3) } });
     const rule = "vent-header-review";
     expect(of(checkVentLayout(b.head), rule)).toMatchObject([{ code: "vent_header_limit_unknown", severity: "warning", message: expect.stringContaining("Table 906.1") }]);
     expect(lint(b.head).filter((f) => f.rule === rule)).toMatchObject([{ subject: "vent_header_limit_unknown", severity: "warning", fix: { tool: "bim_run_script" } }]);

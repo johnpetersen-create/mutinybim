@@ -14,12 +14,13 @@ export { BASE_REVISION, BRANCH_ARG, TRADE_BASE_REVISION, TRADE_TARGET, PROJECT_S
 export { interestOf, withAreaSessionVia, type SessionOpener } from "./area";
 export { resolveAreaLevel, resolveLevelRef } from "./level-ref";
 export { registerBimScriptTools, approvalIo, SEALED_MACHINE_WORDS, type ScriptToolHelpers, type ScriptToolOptions } from "./scripts/tools";
+export { CONFIRM_NEXT as CONFIRM_APPLY_NEXT, INSPECT_NEXT as INSPECT_APPLY_NEXT } from "./scripts/saved-earlier";
 export { APPLY_ANSWER_MS, createApplyLedger, type ApplyLedger } from "./scripts/apply-ledger";
 export { renderScriptRequests, type RenderScriptRequestsOptions } from "./scripts/render-images";
 export { ShortOfMemoryError } from "./render/words";
 export { CHILD_MEMORY, CHILD_SHARES, ChildMemory, MemoryShare, SHORT_FOR_NOW, childMemory, childMemoryLimitMb, execNodeWithin, residentMb, residentTreeMb, type MemoryAsk } from "./child-memory";
 export { RenderJobError, type PresentationRenderArtifact, type PresentationRenderOptions, type PresentationRenderer } from "./render/job";
-export { loadSolidEngine } from "./render/solid-engine";
+export { loadSolidEngine, solidEngineFor } from "./render/solid-engine";
 export { VIEW_RENDER_LIMITS, ViewRenderers, printPdfsApart, proposalChecksApart, renderViewsApart, savedDrawingsApart, savedImageApart, type RenderViewsOptions, type ViewRenderLimits } from "./render/views";
 export { SET_CHECK_STOPPED, SET_PRINT_STOPPED, SHEET_PRINT_STOPPED, savedDrawingsHere, type DrawOptions, type DrawnImage, type DrawnPdf, type DrawnSet, type DrawnSheetPdf, type ImageDrawing, type ModelImageDrawing, type SavedDrawings, type SetDrawing, type SetDrawOptions, type SheetDigestsDrawing, type SheetImageDrawing, type SheetPdfDrawing, type ViewImageDrawing, type ViewPdfDrawing } from "./render/saved-drawings";
 export type { ModelPictureKind } from "./render/model-picture";

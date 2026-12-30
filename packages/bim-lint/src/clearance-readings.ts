@@ -10,7 +10,7 @@ import { aabbOfPoints, facetDepthMm, growAabb, type Aabb, type Convex, type Pair
 import { leastNeighborGapMm, measureNeighborPair, type MeasuredBody } from "./measure-bodies";
 import { coarsePieces, elementName, elementShape, isTangentJoint, partShapeBasis, type BodyRole, type ElementShape } from "./shapes";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
-import { bodyJoint, coexist } from "./body-pairs";
+import { bodyJoint, coexist, heldToStructure } from "./body-pairs";
 import { expectsBody } from "./nearby-bodies";
 import { UniformGrid } from "./spatial/grid";
 
@@ -168,7 +168,7 @@ export function clearanceReadings(elements: Elements, id: string, options: Clear
     const other = placed[slot];
     if (!other || other === own || isAnalyticalStandIn(other.el) || !coexist(model, id, other.el.id)) continue;
     if (!other.shape) { unread.push(other.el.id); continue; }
-    const clearanceMm = STRUCTURE.has(own.shape.role) || STRUCTURE.has(other.shape.role) ? structure : soft;
+    const clearanceMm = heldToStructure(elements, { el: own.el, role: own.shape.role }, { el: other.el, role: other.shape.role }) ? structure : soft;
     let theirs;
     try {
       if (joined(id, other.el.id)) continue;
@@ -220,7 +220,7 @@ export interface ClearanceEvidence {
   readonly status: ClearanceEvidenceStatus;
   readonly first: ClearanceEvidenceBody;
   readonly second: ClearanceEvidenceBody;
-  /** The clearance the soft clash check holds this pair to (to structure, else between services); null when not measured. */
+  /** The clearance the soft clash check holds this pair to (to structure, else between services, as a panel beside a member brought in from IFC is); null when not measured. */
   readonly clearanceMm: number | null;
   /**
    * `measured`: the gap on the solids, the most the real gap can be. `broad_phase_only`: the gap between boxes or
@@ -304,7 +304,8 @@ export function clearanceEvidence(elements: Elements, firstId: string, secondId:
   }
   if (!coexist(model, firstId, secondId)) return out("unsupported", "The two are in phases that never stand together, so the check does not compare them.");
   for (const b of [first, second]) if (b.read === "unread") return out("unread", `${b.name}'s body could not be worked out, so the gap is not known. It is not clear.`);
-  const clearanceMm = first.role === "structure" || second.role === "structure" ? structure : soft;
+  const body = (id: string) => ({ el: elements[id], role: byId.get(id)?.shape?.role });
+  const clearanceMm = heldToStructure(elements, body(firstId), body(secondId)) ? structure : soft;
   if (joined(firstId, secondId)) return out("unsupported", "The two are joined end to end, so the clash check leaves the pair out.");
   const r = (v: number) => Math.round(v * 100) / 100;
   if (!first.pieces || !second.pieces) {

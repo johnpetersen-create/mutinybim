@@ -41,7 +41,7 @@ let port = 0;
 let app: App;
 let base = "";
 
-async function start(applyAnswerMs?: number): Promise<void> {
+async function start(applyAnswerMs?: number, restartGraceMs = 100): Promise<void> {
   const config = (p: number): WebConfig => ({ port: p, host: "127.0.0.1", origin: `http://127.0.0.1:${p}`, dataDir, modelLimit: 5, signupOpen: true, providers: [], quote: null, secure: false });
   if (!port) {
     const probe = createApp(config(0), { editor: false, scripts });
@@ -51,7 +51,7 @@ async function start(applyAnswerMs?: number): Promise<void> {
     port = address.port;
     await probe.close();
   }
-  app = createApp(config(port), { editor: false, scripts, approvalWaitMs: 60_000, ...(applyAnswerMs === undefined ? {} : { applyAnswerMs }) });
+  app = createApp(config(port), { editor: false, scripts, approvalWaitMs: 60_000, restartGraceMs, ...(applyAnswerMs === undefined ? {} : { applyAnswerMs }) });
   await app.listen();
   base = `http://127.0.0.1:${port}`;
 }
@@ -141,6 +141,12 @@ async function waitingApply(sam: Awaited<ReturnType<typeof person>>, client: Cli
   return { answer, id: String(id) };
 }
 
+// Compile the local script bundle outside the first client's request deadline,
+// including when an individual restart or approval regression runs on its own.
+beforeAll(async () => {
+  expect(await runner.availability()).toMatchObject({ ok: true });
+}, 120_000);
+
 beforeEach(async () => {
   dataDir = await mkdtemp(path.join(os.tmpdir(), "mutinybim-web-busy-"));
   port = 0;
@@ -203,9 +209,6 @@ test("a preview that is running gets its answer after thirty more sessions start
 test("thirty sessions can work at once, the next is told to wait, and a call that ends in any way makes room", async () => {
   await start();
   const sam = await person();
-  // Running just this test also builds the local script bundle. Have it
-  // ready before starting the first client's request deadline.
-  expect(await runner.availability()).toMatchObject({ ok: true });
   // This test measures session admission. Run this person's preview once,
   // then give each identical request a separate copy of its real script
   // result. All clients still pass through the gate and preview the edits
@@ -367,4 +370,71 @@ test("with no room to open a model, a page and an assistant hear why", async () 
   full.mockRestore();
   summary.mockRestore();
   expect(await sam.preview(client)).toMatchObject({ status: "previewed" });
+}, 120_000);
+
+// #387: the answer used to be an event stream with nothing in it, which an assistant reads as an empty reply.
+test("a preview running when the server restarts is answered in words, and runs when it is sent again", async () => {
+  await start();
+  const sam = await person();
+  holding = true;
+  const answer = sam.preview(await connect(sam.access));
+  await until("the script starts", () => held.length === 1);
+  const closed = app.close();
+  expect(await Promise.race([answer, later(5_000)])).toEqual({ message: expect.stringMatching(/^The server restarted before this call was answered\. A run doesn't edit the model.* Reference: [0-9a-f]{8}\.$/) });
+  holding = false;
+  held[0]?.go();
+  await closed;
+  await start();
+  expect(await sam.preview(await connect(sam.access))).toMatchObject({ status: "previewed" });
+  expect(await sam.revision()).toBe(0);
+}, 120_000);
+
+test("an apply waiting when the server restarts isn't called saved or lost, and the same call again saves it once", async () => {
+  await start(30_000);
+  const sam = await person();
+  const client = await connect(sam.access);
+  const previewed = await sam.preview(client);
+  const { args } = previewed.apply_with as { args: Body };
+  const answer = call(client, "bim_apply_output", args);
+  await until("an approval request", async () => Boolean(await sam.waiting()));
+  const closed = app.close();
+  const { message } = await answer;
+  expect(message).toContain("It may or may not have saved.");
+  expect(message).toContain("call bim_apply_output again with exactly the same apply_with.args");
+  expect(message).toContain("Check the model and any requested files or analyses before retrying.");
+  expect(message).not.toContain("won't save it twice");
+  await closed;
+  await start(30_000);
+  expect(await sam.revision()).toBe(0);
+  const again = async () => {
+    const reply = call(await connect(sam.access), "bim_apply_output", args);
+    let done = false;
+    void reply.finally(() => { done = true; });
+    await until("an approval request or an answer", async () => {
+      const id = done ? undefined : await sam.waiting();
+      if (id) await post(`/approvals/${id}`, { decision: "approve" }, sam.cookie);
+      return done;
+    });
+    return reply;
+  };
+  expect(await again()).toMatchObject({ status: "saved" });
+  expect(await sam.revision()).toBe(1);
+  // Once more, as after an answer that was lost once it had saved.
+  await app.close();
+  await start(30_000);
+  await again();
+  expect(await sam.revision()).toBe(1);
+}, 180_000);
+
+test("a preview whose session is closed under it is answered in words", async () => {
+  await start();
+  const sam = await person();
+  holding = true;
+  const client = await connect(sam.access);
+  const answer = sam.preview(client);
+  await until("the script starts", () => held.length === 1);
+  const { transport } = client;
+  if (!(transport instanceof StreamableHTTPClientTransport)) throw new Error("no transport");
+  await transport.terminateSession();
+  expect(await Promise.race([answer, later(5_000)])).toEqual({ message: expect.stringMatching(/^The connection to this call's session closed before it was answered\. A run doesn't edit the model/) });
 }, 120_000);

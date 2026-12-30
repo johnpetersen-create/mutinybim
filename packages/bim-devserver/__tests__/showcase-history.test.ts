@@ -2,7 +2,7 @@
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { buildHistoryGraph, collapseHistoryRows } from "@permitzip/bim-kernel";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
-import { attach, avery, expectAnswer, settle } from "../../bim-sync/__tests__/support/b8-branch-host";
+import { attach, avery, expectAnswer } from "../../bim-sync/__tests__/support/b8-branch-host";
 import { LocalMerges } from "../src/local-merges";
 import { seedShowcaseCopies } from "../src/showcase-copies";
 import { seedShowcaseHistory } from "../src/showcase-history";
@@ -23,8 +23,8 @@ test("the local showcase exercises paged history, rollups, divergent edits and r
   expect(new Set(branches.map(b => b.baseRevision)).size).toBeGreaterThan(4);
   expect(versions.length).toBeGreaterThanOrEqual(5);
 
-  const { client } = attach(host.main.hub, avery, "history", { modelId });
-  await settle();
+  const { client, admission } = attach(host.main.hub, avery, "history", { modelId });
+  expect(await admission).toBe("live");
   const log = expectAnswer(await client.request({ type: "history_log", limit: 80, includeBranches: true }), "history_log_result");
   client.dispose();
   const graph = buildHistoryGraph({ ...log, mainModelId: modelId, branches, versions });
@@ -98,8 +98,8 @@ test("the local showcase exercises paged history, rollups, divergent edits and r
   expect(layout.rowIndexByNodeId.size).toBe(graph.nodes.length);
   const conflict = branches.find(b => b.name.includes("Independent secondary"))!;
   const served = await host.open(conflict.modelId);
-  const branch = attach(served!.hub, avery, "conflict", { modelId: conflict.modelId }).client;
-  await settle();
+  const { client: branch, admission: branchAdmission } = attach(served!.hub, avery, "conflict", { modelId: conflict.modelId });
+  expect(await branchAdmission).toBe("live");
   const preview = await branch.mergeRequest({ type: "merge_preview" });
   branch.dispose();
   if (preview.type !== "merge_preview_result") throw new Error(JSON.stringify(preview));

@@ -13,6 +13,8 @@ export function referenceHandoffRow(u: DrawingUnderlay, r: ReferenceMeasurement,
       sourceOrigin: r.calibration.sourceOrigin, modelOrigin: r.calibration.modelOrigin,
       mmPerUnit: r.calibration.mmPerUnit, rotationDeg: r.calibration.rotationDeg, method: r.calibration.method,
     },
+    // A measurement taken inside a named region was measured at the region's scale, not the page's.
+    ...(r.region ? { region: { id: r.region.id, name: r.region.name, rect: r.region.rect, mmPerUnit: r.region.mmPerUnit } } : {}),
     pageSize: r.pageSize,
     points: r.points,
     ...(r.otherOutlines ? { otherOutlines: r.otherOutlines } : {}),

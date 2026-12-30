@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 430" width="880" height="430" role="img" aria-labelledby="title desc">
+  <title id="title">Two different PDF intake warnings in Link CAD / Vector PDF: vector linework without usable text vs. no vector linework</title>
+  <desc id="desc">Comparison of three synthetic PDF cases for a drawing with one 10-foot line and one label VAV-1: normal vector PDF with text (1 segment, 1 label), vector PDF with stroked or unreadable text (linework kept, check labels on the original), and rasterized PDF (no vector linework found).</desc>
+
+  <style>
+    .bg { fill: #ffffff; }
+    .heading { font: 700 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0f172a; }
+    .sub { font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #475569; }
+    .card { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1.4; rx: 8; }
+    .card-warn { fill: #fffbeb; stroke: #f59e0b; stroke-width: 1.5; rx: 8; }
+    .card-err { fill: #fef2f2; stroke: #ef4444; stroke-width: 1.5; rx: 8; }
+    .title-ok { font: 700 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #15803d; }
+    .title-warn { font: 700 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #b45309; }
+    .title-err { font: 700 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #b91c1c; }
+    .label { font: 600 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0f172a; }
+    .body { font: 400 11.2px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #334155; }
+    .mono { font: 600 10.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #1e293b; }
+  </style>
+
+  <rect class="bg" x="0" y="0" width="880" height="430"/>
+
+  <!-- Header -->
+  <text class="heading" x="28" y="30">Reading PDF Intake Warnings Before Linking an Underlay (Synthetic Example)</text>
+  <text class="sub" x="28" y="49">Synthetic sheet: one 10'-0" line and one tag ("VAV-1"). Compare what Link CAD / Vector PDF extracts in each case.</text>
+
+  <!-- CASE 1: Normal vector PDF with text -->
+  <rect class="card" x="28" y="68" width="262" height="278"/>
+  <text class="title-ok" x="44" y="92">1. Vector PDF + PDF Text</text>
+  <rect x="44" y="106" width="230" height="72" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" rx="4"/>
+  <line x1="64" y1="146" x2="254" y2="146" stroke="#0f172a" stroke-width="2.4"/>
+  <text class="mono" x="159" y="135" text-anchor="middle">VAV-1 (PDF text)</text>
+  <text class="body" x="44" y="198">Summary before linking:</text>
+  <text class="mono" x="44" y="214">1 segment · 2 layers · 1 label</text>
+  <text class="label" x="44" y="242" style="fill:#15803d;">Warning: None</text>
+  <text class="body" x="44" y="262">Both the 10'-0" line and the</text>
+  <text class="body" x="44" y="278">"VAV-1" text label import cleanly.</text>
+
+  <!-- CASE 2: Vector linework kept, usable text missing -->
+  <rect class="card-warn" x="309" y="68" width="262" height="278"/>
+  <text class="title-warn" x="325" y="92">2. Linework Kept, Text Missing</text>
+  <rect x="325" y="106" width="230" height="72" fill="#ffffff" stroke="#f59e0b" stroke-width="1.1" rx="4"/>
+  <line x1="345" y1="146" x2="535" y2="146" stroke="#0f172a" stroke-width="2.4"/>
+  <text class="body" x="440" y="134" text-anchor="middle" style="fill:#b45309;font-style:italic;">"VAV-1" outlined / unreadable</text>
+  <text class="body" x="325" y="198">Summary before linking:</text>
+  <text class="mono" x="325" y="214">1+ segments · 2 layers</text>
+  <text class="label" x="325" y="242" style="fill:#b45309;">Warning 1 (check labels)</text>
+  <text class="body" x="325" y="260">Linework extracted, but no usable</text>
+  <text class="body" x="325" y="275">text was found. Missing labels do</text>
+  <text class="body" x="325" y="290">NOT mean zero tagged items —</text>
+  <text class="body" x="325" y="305">verify tags on the original sheet.</text>
+
+  <!-- CASE 3: No vector linework found -->
+  <rect class="card-err" x="590" y="68" width="262" height="278"/>
+  <text class="title-err" x="606" y="92">3. No Vector Linework Found</text>
+  <rect x="606" y="106" width="230" height="72" fill="#f1f5f9" stroke="#ef4444" stroke-width="1.1" stroke-dasharray="5 3" rx="4"/>
+  <text class="body" x="721" y="146" text-anchor="middle" style="fill:#b91c1c;">Raster bitmap / image only</text>
+  <text class="body" x="606" y="198">Summary before linking:</text>
+  <text class="mono" x="606" y="214">0 segments · 2 layers</text>
+  <text class="label" x="606" y="242" style="fill:#b91c1c;">Warning 2 (possible scan):</text>
+  <text class="body" x="606" y="260">No vector linework was found on</text>
+  <text class="body" x="606" y="275">this PDF page (it may be a raster</text>
+  <text class="body" x="606" y="290">scan). No vector paths can be</text>
+  <text class="body" x="606" y="305">snapped from this page.</text>
+
+  <!-- Footer reminder -->
+  <rect x="28" y="362" width="824" height="48" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" rx="6"/>
+  <text class="label" x="44" y="384">Where to check before linking: open Link CAD (DWG / DXF) or Scaled PDF → inspect the parsed summary and the</text>
+  <text class="body" x="44" y="400">"Some drawing content may not be shown" alert before clicking Link. Check the original sheet for tags before relying on a count.</text>
+</svg>

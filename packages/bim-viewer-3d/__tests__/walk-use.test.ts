@@ -5,6 +5,7 @@ import { findWalkTarget, WalkUse, type WalkTarget } from "../src/walk-use";
 import { WalkThermostat } from "../src/walk-thermostat";
 import { WalkDoor } from "../src/walk-door";
 import type { WalkPrompt } from "../src/walk-play";
+import { madeHands } from "./made-hands";
 
 const camera = new THREE.PerspectiveCamera(60, 1.6, .01, 100);
 camera.position.y = 1.6;
@@ -130,8 +131,14 @@ it("uses the part the walker faces before a door beside it, reaches for it, and 
   try {
     use.setTargets([{ ...fixture, open }]);
     use.step(.1);
+    use.show(true);
+    expect(use.hands.group.visible).toBe(true);
+    use.show(true, true);
+    expect(use.hands.group.visible).toBe(false);
     expect(report).toHaveBeenLastCalledWith("Open · Panel door", true);
     key();
+    use.show(true, true);
+    expect(use.hands.group.visible).toBe(true);
     expect(open).not.toHaveBeenCalled();
     expect(take).toHaveBeenCalledTimes(1);
     expect(take.mock.calls[0]?.[0]).toMatchObject({ grip: { kind: "press" }, frame: { position: prompt.at } });
@@ -422,4 +429,64 @@ it("names a repeated action once and keeps the target and custom Walk hints when
     controller.step(.1);
     expect(report).toHaveBeenLastCalledWith("Locked · Gate", false);
   } finally { controller.dispose(); }
+});
+
+it("keeps doors, thermostats, parts and prompts working identically when first-person hands are hidden", () => {
+  madeHands();
+  const scene = new THREE.Scene();
+  const report = jest.fn();
+  const restore = jest.fn();
+  const open = jest.fn(() => ({ door: plainDoor(scene), restore }));
+  const use = new WalkUse(scene, camera, document.createElement("canvas"), () => true, report);
+  const [mesh] = use.hands.group.children;
+  const key = (code: string) => window.dispatchEvent(new KeyboardEvent("keydown", { code }));
+  try {
+    use.setTargets([{ ...fixture, open }]);
+    use.step(.1);
+    use.show(true);
+    expect(use.hands.group.visible).toBe(true);
+    expect(mesh?.visible).toBe(true);
+    expect(report).toHaveBeenLastCalledWith("Open door", true);
+
+    use.hands.setShown(false);
+    use.show(true);
+    expect(use.hands.group.visible).toBe(false);
+    expect(mesh?.visible).toBe(false);
+
+    // Open and close the door while hands are hidden: hand group & mesh stay hidden even while reaching.
+    key("KeyE");
+    expect(use.hands.busy()).toBe(true);
+    use.show(true);
+    expect(use.hands.group.visible).toBe(false);
+    expect(mesh?.visible).toBe(false);
+    use.show(true, true);
+    expect(use.hands.group.visible).toBe(false);
+    expect(use.pending).toMatchObject({ kind: "door", id: "door", value: 1 });
+    for (let i = 0; i < 12; i++) use.step(.1);
+    expect(open).toHaveBeenCalledTimes(1);
+
+    key("KeyE");
+    for (let i = 0; i < 12; i++) use.step(.1);
+    expect(use.pending).toMatchObject({ kind: "door", id: "door", value: 0, seq: 2 });
+    expect(restore).toHaveBeenCalledTimes(1);
+
+    // Thermostat adjustments still work while hands are hidden.
+    const show = jest.spyOn(WalkThermostat.prototype, "show").mockImplementation(() => true);
+    try {
+      use.setTargets([{ ...fixture, kind: "thermostat", point: new THREE.Vector3(0, 1.6, -1) }]);
+      key("Equal");
+      expect(use.pending).toMatchObject({ kind: "thermostat", value: 73 });
+      use.show(true);
+      expect(show).toHaveBeenLastCalledWith(camera, expect.any(THREE.Vector3), "D", 73);
+      expect(use.hands.group.visible).toBe(false);
+    } finally {
+      show.mockRestore();
+    }
+
+    // Re-enabling hands restores hand visibility cleanly.
+    use.hands.setShown(true);
+    use.show(true);
+    expect(use.hands.group.visible).toBe(true);
+    expect(mesh?.visible).toBe(true);
+  } finally { use.dispose(); }
 });

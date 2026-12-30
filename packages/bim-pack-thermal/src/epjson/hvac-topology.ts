@@ -658,6 +658,11 @@ const NOT_A_UNIT: Record<Exclude<EquipmentEvidence, "works">, string> = {
   none: "nothing in its data says it heats, cools or moves air or water. If it is a unit, give its type ratings with PartBuilder.hvacRatings, or set the zone's servedBy",
 };
 
+/** A unit can also be assigned to a fire area without serving its rooms with air. */
+function isAirZone(zone: Zone): boolean {
+  return zone.purpose === "thermal" || zone.purpose === "ventilation";
+}
+
 /**
  * Its data decides first: sections, connectors, ratings and curves
  * (`equipmentEvidence`). Its name and mark only tell apart parts that
@@ -1143,7 +1148,7 @@ export function compileHvacTopologyToEpJson(
   // 1. Inventory all placed mechanical parts and mechanical ServiceLinks
   const resolvedParts = new Map<ElementId, ResolvedPart>();
   const allParts = [...elementsOfKind(model.elements, "part")].sort((a, b) => byLex(a.id, b.id));
-  const servers = new Set([...elementsOfKind(model.elements, "zone")].map((z) => z.servedBy));
+  const servers = new Set([...elementsOfKind(model.elements, "zone")].filter(isAirZone).map((z) => z.servedBy));
   /** Parts named or filed like a unit whose data doesn't show one, with why. */
   const leftOutParts: Array<{ readonly part: PartInstance; readonly reason: string }> = [];
   for (const part of allParts) {
@@ -1312,7 +1317,7 @@ export function compileHvacTopologyToEpJson(
   const zonesServedByPart = (partId: ElementId): readonly Zone[] => {
     let zs = servedZonesCache.get(partId);
     if (!zs) {
-      zs = zonesServedBy(model.elements, partId);
+      zs = zonesServedBy(model.elements, partId).filter(isAirZone);
       servedZonesCache.set(partId, zs);
     }
     return zs;

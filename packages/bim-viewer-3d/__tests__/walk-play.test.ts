@@ -158,13 +158,13 @@ describe("a part used while walking", () => {
     expect(play.use(walk, camera)).toMatchObject({ state: 1 });
     tick(0.6);
     const water = stream();
-    if (!(water instanceof THREE.InstancedMesh)) throw new Error("The open valve should start running water");
-    expect(water.count).toBeLessThanOrEqual(192);
+    if (!(water instanceof THREE.Mesh)) throw new Error("The open valve should start running water");
+    expect(water.geometry.index!.count).toBeGreaterThan(0);
     const at = new THREE.Vector3(0, 0, 996).applyMatrix4(water.matrix);
     expect(at.x).toBeCloseTo(1);
     expect(at.y).toBeCloseTo(0.996);
     expect(at.z).toBeCloseTo(0.5);
-    const dispose = jest.spyOn(water, "dispose");
+    const dispose = jest.spyOn(water.geometry, "dispose");
     redrawWith({ ...model });
     expect(dispose).toHaveBeenCalledTimes(1);
     expect(stream()).toBeDefined();

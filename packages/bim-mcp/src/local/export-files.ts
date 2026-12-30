@@ -6,7 +6,7 @@ import type { ModelState } from "@permitzip/bim-kernel";
 import type { LocalMeshFiles } from "./mesh-files";
 import type { ScriptFileExporter } from "../host";
 import type { PresentationRenderer } from "../render/job";
-import { printPdfsApart } from "../render/views";
+import { printPdfsApart, renderViewsApart } from "../render/views";
 import { exportScriptRequests } from "../scripts/export-files";
 
 /** The folder-safe model name the local exporter files under. */
@@ -42,6 +42,8 @@ export function localScriptFileExporter(outDir: string = path.join(/*turbopackIg
       previewStill: context?.approvedWrite === false,
       project: { id: localExportProjectId(args, model) },
       pdfPrinter: printPdfsApart,
+      imageRenderer: renderViewsApart,
+      ...(context?.linkedSources?.length ? { linked3d: context.linkedSources } : {}),
       ...(context?.signal ? { signal: context.signal } : {}),
       ...(renderer ? { renderer } : {}),
       async persist(artifact) {

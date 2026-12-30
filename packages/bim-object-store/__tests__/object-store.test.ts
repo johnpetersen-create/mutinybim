@@ -225,14 +225,117 @@ describe("disk store", () => {
   it("lists only files whose whole key it can open", async () => {
     const root = path.join(dir, "store");
     const deep = Array.from({ length: 5 }, () => "d".repeat(200));
-    await mkdir(path.join(root, ...deep), { recursive: true });
-    // 1004 bytes of folders, then a 30-byte name: over the limit only as a whole key.
-    await writeFile(path.join(root, ...deep, `${"n".repeat(25)}.json`), "{}");
-    await writeFile(path.join(root, ...deep, "ok.json"), "{}");
     const store = diskObjectStore(root);
+    // 1004 bytes of folders, then a 30-byte name: over the 1024-byte limit only as a whole key.
+    const overLimitKey = `${deep.join("/")}/${"n".repeat(25)}.json`;
+    const validKey = `${deep.join("/")}/ok.json`;
+    let createdLiteral = false;
+    try {
+      await mkdir(path.join(root, ...deep), { recursive: true });
+      await writeFile(path.join(root, ...deep, `${"n".repeat(25)}.json`), "{}");
+      await writeFile(path.join(root, ...deep, "ok.json"), "{}");
+      createdLiteral = true;
+    } catch (error) {
+      // macOS PATH_MAX (1024) refuses creating a >1024-byte literal directory; exercise the same listing invariant
+      // via the overflow store (over-limit key alongside valid near-limit key) plus a literal unopenable filename.
+      if ((error as NodeJS.ErrnoException)?.code !== "ENAMETOOLONG") throw error;
+      expect(await store.put(validKey, bytes("{}"))).toEqual(ok({ existed: false }));
+      const overflowDir = path.join(root, ".partial-overflow");
+      await writeFile(path.join(overflowDir, "overlimit.bin"), "{}");
+      await writeFile(path.join(overflowDir, "overlimit.key"), overLimitKey, "utf8");
+      await mkdir(path.join(root, "literal"), { recursive: true });
+      await writeFile(path.join(root, "literal", "bad\\name.json"), "{}");
+      await writeFile(path.join(root, "literal", "ok.json"), "{}");
+      expect(valueOrThrow(await store.list("literal")).objects.map((o) => o.name)).toEqual(["ok.json"]);
+    }
     const listed = valueOrThrow(await store.list(deep.join("/")));
     expect(listed.objects.map((o) => o.name)).toEqual(["ok.json"]);
     expect((await store.getBytes(listed.objects[0]?.key ?? "")).ok).toBe(true);
+    if (createdLiteral) expect(listed.objects[0]?.key).toBe(validKey);
+  });
+
+  it("keeps overflow files and directories mutually exclusive in either creation order", async () => {
+    const store = diskObjectStore(path.join(dir, "store"));
+    const key = "z".repeat(300);
+    valueOrThrow(await store.put(key, bytes("file")));
+    expect((await store.put(`${key}/nested`, bytes("bad"))).ok).toBe(false);
+    expect(text(valueOrThrow(await store.getBytes(key)))).toBe("file");
+    valueOrThrow(await store.delete(key));
+    valueOrThrow(await store.put(`${key}/nested`, bytes("ok")));
+    expect((await store.put(key, bytes("bad"))).ok).toBe(false);
+    expect(text(valueOrThrow(await store.getBytes(`${key}/nested`)))).toBe("ok");
+  });
+
+  it("refuses linked overflow directories on root listing", async () => {
+    const root = path.join(dir, "store");
+    const outside = path.join(dir, "elsewhere");
+    await mkdir(root);
+    await mkdir(outside);
+    await symlink(outside, path.join(root, ".partial-overflow"), "junction");
+    expect(await diskObjectStore(root).list("")).toMatchObject({ ok: false, error: { _tag: "ObjectStoreUnavailable" } });
+  });
+
+  it("does not delete a different prefix through a misfiled overflow label", async () => {
+    const root = path.join(dir, "store");
+    const store = diskObjectStore(root);
+    const key = "z".repeat(300);
+    valueOrThrow(await store.put(key, bytes("keep")));
+    const overflow = path.join(root, ".partial-overflow");
+    const label = (await readdir(overflow)).find(name => name.endsWith(".key"));
+    if (!label) throw new Error("missing overflow label");
+    await writeFile(path.join(overflow, label), `other/${key}`);
+    valueOrThrow(await store.deletePrefix("other"));
+    expect(text(valueOrThrow(await store.getBytes(key)))).toBe("keep");
+  });
+
+  it("round-trips valid near-limit scoped keys under tight physical path limits (write, read, list, delete, symlink guard)", async () => {
+    const root = path.join(dir, "store");
+    // Exercise the overflow adapter deterministically on both Linux and macOS (maxPathBytes: 180 forces overflow).
+    const store = diskObjectStore(root, { maxPathBytes: 180 });
+    const view = scopedObjectStore(store, valueOrThrow(parseObjectKey("audit/view")));
+    const segments = Array.from({ length: 10 }, () => "k".repeat(100)).join("/");
+    const nearLimit = `${segments}/abc`;
+    const sibling = `${segments}/def`;
+    const singleLongSegment = "x".repeat(1013); // 1013 + "audit/view/" (11) = 1024 bytes
+
+    expect(await view.put(nearLimit, bytes("hello"))).toEqual(ok({ existed: false }));
+    expect(await view.put(nearLimit, bytes("dup"), { ifAbsent: true })).toEqual(ok({ existed: true }));
+    expect(await view.put(sibling, bytes("world"))).toEqual(ok({ existed: false }));
+    expect(await view.put(singleLongSegment, bytes("single"))).toEqual(ok({ existed: false }));
+
+    expect(valueOrThrow(await view.head(nearLimit))).toEqual(expect.objectContaining({ key: nearLimit, sizeBytes: 5 }));
+    expect(text(valueOrThrow(await view.getBytes(nearLimit)))).toBe("hello");
+    expect(text(valueOrThrow(await view.getBytes(singleLongSegment)))).toBe("single");
+    const streamed = valueOrThrow(await view.get(nearLimit));
+    expect(streamed?.info.sizeBytes).toBe(5);
+    const reader = streamed?.body.getReader();
+    const chunk = await reader?.read();
+    expect(text(chunk?.value ?? null)).toBe("hello");
+    await reader?.cancel();
+
+    expect(valueOrThrow(await view.list(segments)).objects.map((o) => o.name)).toEqual(["abc", "def"]);
+    expect(valueOrThrow(await view.list("")).folders).toContain("k".repeat(100));
+    expect(valueOrThrow(await view.list("")).objects.map((o) => o.name)).toContain(singleLongSegment);
+
+    // Deleting one key leaves its sibling intact; deletePrefix removes the rest cleanly.
+    expect(await view.delete(nearLimit)).toEqual(ok(undefined));
+    expect(await view.head(nearLimit)).toEqual(ok(null));
+    expect(text(valueOrThrow(await view.getBytes(sibling)))).toBe("world");
+    expect(await view.deletePrefix("k".repeat(100))).toEqual(ok(undefined));
+    expect(valueOrThrow(await view.list(segments)).objects).toEqual([]);
+    expect(text(valueOrThrow(await view.getBytes(singleLongSegment)))).toBe("single");
+    expect(await view.delete(singleLongSegment)).toEqual(ok(undefined));
+    expect(valueOrThrow(await view.list("")).objects).toEqual([]);
+
+    // Symlink at an ancestor still blocks overflow reads/writes.
+    const outside = path.join(dir, "outside");
+    await mkdir(outside, { recursive: true });
+    await symlink(outside, path.join(root, "escape"));
+    const blocked = await store.put(`escape/${"z".repeat(300)}`, bytes("no"));
+    expect(blocked).toEqual({
+      ok: false,
+      error: expect.objectContaining({ _tag: "ObjectStoreUnavailable", detail: "the path passes through a symbolic link, which the store doesn't follow" }),
+    });
   });
 
   it("refuses to write once over a folder, and deletes only folders by prefix", async () => {

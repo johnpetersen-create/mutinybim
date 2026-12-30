@@ -5,11 +5,11 @@ dependency of it. Commits and license files are at the end.
 
 | Project | License | Decision | Ran it? | What it gave |
 | --- | --- | --- | --- | --- |
-| thinwalled/cufsm-git `8f105f4e` | MIT | Benchmark source | Its stored output was read; MATLAB not available | Checks the finite strip program at 198 points. Its examples include AISI's design guide, which can't be copied |
-| robbievanleeuwen/section-properties `b68d556e` | MIT | Verification tool | Yes, release 3.10.2 | A, I, J, Cw, shear center with true corners |
+| thinwalled/cufsm-git `8f105f4e` | MIT | Benchmark source | Its stored output was read; MATLAB not available | Checks the finite strip program at 198 points. Its examples include AISI's design guide, which can't be copied. Its `analysis/cutwp_prop2.m` was run unchanged in GNU Octave for the section shapes and the paired studs |
+| robbievanleeuwen/section-properties `b68d556e` | MIT | Verification tool | Yes, release 3.10.2 | A, I, J, Cw, shear center with true corners; ten other shapes in `section_shapes.py` |
 | JWock82/Pynite `b4d606f6` | MIT | Verification tool | Yes, release 3.4.0 | Continuous beams and a frame |
 | runtosolve/AISIS100.cs `dd6d888e` | MIT | Verification tool, in part | Yes; its own 174 tests pass | Buckling, web crippling, screw shear. **Not** shear, pull-out or pull-over |
-| brookshsmith/pyCUFSM `7e5a25ae` | LGPL-3.0 | Verification tool, curves only | Yes | Same curves as CUFSM. Modal split unusable. Its README names ClearCalcs as home; owner not confirmed |
+| brookshsmith/pyCUFSM `7e5a25ae` | LGPL-3.0 | Verification tool, curves only | Yes | Same curves as CUFSM. Modal split unusable. Its section properties can't be used: Cw is always 0, and Ixy is wrong for sloped pieces. Its README names ClearCalcs as home; owner not confirmed |
 | berkeboranozdemir/Sectalix `5e4eb812` | MIT | Not needed | No | Same job as sectionproperties, which is better established |
 | connorferster/handcalcs `1af5a708` | Apache-2.0 | Architectural reference | No | Report layout: equation, values, result on one line |
 | skyciv/skyciv-ai-skills `3fb2d020` | MIT | Architectural reference | No | Input shapes. The solver is hosted, so nothing can be checked offline |
@@ -28,7 +28,8 @@ dependency of it. Commits and license files are at the end.
 | AISIS100.cs `ChapterGShearWebCripplingTorsion` | `cfs-strength.ts` `webCrippling`; not `webShear` | Equations | Done |
 | AISIS100.cs `ChapterJConnections` | `cfs-strength.ts` `screwShear`; not `screwTension` | Equations | Done |
 | pyCUFSM constrained modes | `cfs-strength.ts` `distortionalStress` | Modal split | **Blocked** |
-| pyCUFSM or CUFSM signature curves | A future buckling data file | Offline data for DSM | Phase 2 or later |
+| pyCUFSM signature curves | `cfs-buckling-catalog.generated.ts`, `buckling_catalog.py` | Offline check of the stored buckling stresses | Done |
+| AISIS100.cs `ChapterECompression`, `ChapterFFlexure` local and distortional curves | `cfs-direct-strength.ts` `directLocal`, `cfs-strength.ts` `columnDistortional`, `beamDistortional` | Equations | Done |
 | handcalcs rendering | Calculation reports | Layout idea | Later |
 | None found | `cfs-built-up.ts`, `cfs-shear-wall.ts`, `cfs-prescriptive.ts`, `cfs-track.ts` | - | Gap |
 

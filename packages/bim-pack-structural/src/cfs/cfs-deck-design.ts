@@ -2,6 +2,8 @@
 import type { Vec2 } from "@permitzip/bim-kernel";
 import { insidePolygon } from "../wood-floor/floor-framing-members";
 import { selectedProduct } from "./cfs-catalog";
+import { productSource } from "./cfs-product-check";
+import { underEdition, type CfsFramingEdition } from "./cfs-edition";
 import { checkCfsMember, type CfsCheck } from "./cfs-member";
 import { checkPairTies, checkStep } from "./cfs-deck-extras";
 import { checkCfsConnector } from "./cfs-connector";
@@ -167,7 +169,7 @@ const plus = (a: Five, b: Five): Five => [a[0] + b[0], a[1] + b[1], a[2] + b[2],
 const by = (a: Five, f: number): Five => [a[0] * f, a[1] * f, a[2] * f, a[3] * f, a[4] * f];
 const round = (v: number): number => Math.round(v * 1e4) / 1e4;
 
-export function designCfsDeck(s: CfsDeckSettings, members: readonly CfsDeckMember[], area: DeckArea | null, codeReason: string | null): CfsDeckDesignRead {
+export function designCfsDeck(s: CfsDeckSettings, members: readonly CfsDeckMember[], area: DeckArea | null, codeReason: string | null, s240: CfsFramingEdition = "2015"): CfsDeckDesignRead {
   const d = s.design;
   const beams = beamsOf(members);
   const items = itemsOf(s, d, members);
@@ -178,7 +180,7 @@ export function designCfsDeck(s: CfsDeckSettings, members: readonly CfsDeckMembe
   const regions = regionsOf(members, area);
   const strips = stripsOf(regions);
   const checked = new Map<string, Pick<CfsDeckRow, "checks" | "status" | "why">>();
-  const strength = (designation: string) => { const p = selectedProduct(s.products, designation); return { designation, fyKsi: p?.fyKsi ?? d.fyKsi, fuKsi: p?.fuKsi ?? d.fuKsi, ...(p?.dimensions ? { dimensions: { ...p.dimensions, source: p.source } } : {}), materialSource: p ? `${p.maker}${p.productId ? ` ${p.productId}` : ""}, ${p.source}`.slice(0, 200) : d.materialSource }; };
+  const strength = (designation: string) => { const p = selectedProduct(s.products, designation); return { designation, ...(d.directStrength ? { directStrength: d.directStrength } : {}), fyKsi: p?.fyKsi ?? d.fyKsi, fuKsi: p?.fuKsi ?? d.fuKsi, ...(p?.dimensions ? { dimensions: { ...p.dimensions, source: p.source } } : {}), materialSource: p ? productSource(p) : d.materialSource }; };
   const placed = (d.placed ?? []).map((load) => ({ load, ...placeOnMembers(load, regions) }));
 
   const carrierOf = carrierAmong(beams);
@@ -441,7 +443,7 @@ export function designCfsDeck(s: CfsDeckSettings, members: readonly CfsDeckMembe
       if (codeReason || lb <= 0) { single.push({ ...base, checks: [], status: "not_checked", why: codeReason ?? "No load lands on it.", idle: !codeReason }); continue; }
       const long = b.first.lengthMm / IN;
       const stated = d.connections.post_ends;
-      // A pair is worth its two halves, each braced by nothing: S240-15 B1.3.2.
+      // A pair is worth its two halves, each braced by nothing: S240 B1.3.2, both editions.
       const r = checkCfsMember({ ...strength(b.first.designation), count: b.plies.length === 2 ? 2 : 1, method: d.method, lengthFt: long / 12, lyIn: long, ltIn: long, bracingSource: "none counted: the whole height", flangeBraced: false, axialLb: lb, uniformPlf: 0, momentLbFt: 0, combination: d.combination, loadSource: "taken down from the members on it", end: { kind: "connector", source: (stated && "product" in stated ? stated.product.document : stated?.source) ?? "stated apart" } });
       if ("refused" in r) { single.push({ ...base, checks: [], status: "not_checked", why: r.refused }); continue; }
       // Its ends are a connection of their own, below.
@@ -471,7 +473,7 @@ export function designCfsDeck(s: CfsDeckSettings, members: readonly CfsDeckMembe
   });
   const supportLoads = [...below].map(([id, w]) => ({ id, mostLb: w.most, upliftLb: w.up, places: w.places, steadyLb: w.steady })).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
   const engineering = rows.some((r) => r.status === "over") ? "over" : !rows.length || rows.some((r) => r.status !== "ok") || items.some((i) => i.status === "open") ? "open" : "complete";
-  return { rows, items, coverage, engineering, orphans, supportLoads };
+  return { rows: s240 === "2015" ? rows : rows.map((r) => ({ ...r, checks: underEdition(r.checks, s240) })), items, coverage, engineering, orphans, supportLoads };
 }
 
 type Single = CfsDeckRow & { readonly idle?: boolean };
@@ -566,7 +568,7 @@ function alongSlope(i: CfsSpansParsed, longestFt: number, top: number | "held", 
   // Weak-axis buckling moves both flanges, so the farther apart of the two sets of braces is the length.
   const free = Math.min(wholeIn, Math.max(top === "held" ? 1 : top, bottom === "held" ? 1 : bottom));
   const r = checkCfsMember({
-    designation: i.designation, ...(i.dimensions ? { dimensions: i.dimensions } : {}), count: i.count, fyKsi: i.fyKsi, fuKsi: i.fuKsi, materialSource: i.materialSource, method: i.method, lengthFt: longestFt, lyIn: free, ltIn: free,
+    designation: i.designation, ...(i.dimensions ? { dimensions: i.dimensions } : {}), count: i.count, fyKsi: i.fyKsi, fuKsi: i.fuKsi, materialSource: i.materialSource, method: i.method, ...(i.directStrength ? { directStrength: i.directStrength } : {}), lengthFt: longestFt, lyIn: free, ltIn: free,
     bracingSource: i.braces.source, flangeBraced: top === "held" && bottom === "held", axialLb, uniformPlf: 0, momentLbFt, combination: i.combination, loadSource: i.loadSource,
   });
   if ("refused" in r) return [{ key: "compression", label: "Push along the slope", status: "unsupported", demand: axialLb, capacity: null, unit: "lbf", ratio: null, clause: "H1.2", how: r.refused }];

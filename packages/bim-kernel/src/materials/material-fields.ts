@@ -30,9 +30,19 @@ const texturesSchema = z
   .refine((t) => !t.faces || t.fit === "once", 'A paint on some faces only is laid once on each: give fit "once"')
   .refine((t) => t.cutout === undefined || t.paint?.color, "cutout goes by what paint.color leaves clear; give that too");
 
+/** Older peers reject both fields, even when brightness is zero. */
+export const MATERIALS_EMISSION_FEATURE = "materials:emission_1";
+
+export function hasEmissionFields(material: object): boolean {
+  return ("emissive" in material && material.emissive !== undefined) ||
+    ("emissiveIntensity" in material && material.emissiveIntensity !== undefined);
+}
+
 export const MATERIAL_FIELDS = {
   category: z.string().trim().min(1).max(60).optional(),
   color: hexColor,
+  emissive: hexColor.optional(),
+  emissiveIntensity: z.number().finite().min(0, "Use zero or a positive brightness multiplier").optional(),
   roughness: unit.optional(),
   metalness: unit.optional(),
   opacity: z.number().finite().gt(0).max(1).optional(),

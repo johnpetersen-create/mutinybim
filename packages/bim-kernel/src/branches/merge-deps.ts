@@ -108,7 +108,9 @@ function namedElements(el: BimElement): ElementId[] {
 export function mergeReferencedIds(el: BimElement): ElementId[] {
   const out = new Set(hostRefs(el));
   if (el.kind === "view" && el.props?.markerLevelId) out.add(asElementId(el.props.markerLevelId));
+  if (el.kind === "sheet_set") for (const sheetId of el.sheetIds) out.add(sheetId);
   if (el.kind === "part" && el.supportedRunId) out.add(el.supportedRunId);
+  if (el.kind === "part" && el.castInId) out.add(el.castInId);
   const guide = el.kind === "part" ? idAt(storedSliderParentRef(el), "partId") : null;
   if (guide) out.add(guide);
   for (const id of namedElements(el)) out.add(id);

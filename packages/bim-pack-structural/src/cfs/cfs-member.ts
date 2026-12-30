@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
 import { availableStrength, factorText, type CfsCheck } from "./cfs-check";
+import { cfsEditionOf, cfsFramingEditionSchema, underEdition } from "./cfs-edition";
 import { coldWorkYield } from "./cfs-cold-work";
-import { parseCfsDesignation, cfsGross, type CfsShape } from "./cfs-section";
+import { cfsDirectStrengthSchema, directBending, directCompression, directInertia } from "./cfs-direct-strength";
+import { canRoll, cfsProductSchema, cfsRollFormerSchema, evidenceOf, type CfsRolling } from "./cfs-catalog";
+import { productSource, publishedConflict } from "./cfs-product-check";
+import { parseCfsDesignation, cfsGross, designationKey, type CfsShape } from "./cfs-section";
 import {
-  axialCompression, axialTension, CFS_E, endBearing, screwShear, screwTension, serviceInertia, shortColumnCaution, strongAxisBending, studEndInTrack, studInSlipTrack, webCrippling, webShear,
+  axialCompression, axialTension, CFS_E, endBearing, screwShear, screwTension, serviceInertia, shortColumnCaution, strongAxisBending, STUD_PAIRS, studEndInTrack, studInSlipTrack, webCrippling, webShear,
   type CfsHole, type CfsMaterial, type CfsStrength,
 } from "./cfs-strength";
 
@@ -29,6 +33,10 @@ const words = z.string().trim().min(3).max(300);
 export const cfsEndSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("track"), thicknessIn: inches, fuKsi: inches, place: z.enum(["interior", "opening_lips", "opening_web"]).default("interior"),
+    /** The track's leg. S240-20 counts all of it under a single stud away from openings. Left out, 1-1/4 in counts. */
+    flangeIn: inches.optional(),
+    /** Two studs only: how they are put together. Back to back beside an opening they can punch through the track. */
+    pair: z.enum(STUD_PAIRS).optional(),
     /** Under an axial load: the largest gap allowed between the stud's cut end and the track's web, and where that is specified. */
     seat: z.strictObject({ gapIn: z.number().finite().nonnegative().max(0.5), source: words }).optional(),
   }),
@@ -41,6 +49,8 @@ export type CfsEnd = z.output<typeof cfsEndSchema>;
 export const cfsHoleSchema = z.strictObject({ depthIn: inches, lengthIn: inches, spacingIn: inches, endClearIn: inches });
 
 export const cfsMemberSchema = z.strictObject({
+  /** The edition of S240 its ends, sheathing and framing rules come from. Left out: 2015. S100 is the same for both. */
+  edition: cfsFramingEditionSchema.optional(),
   designation: z.string().trim().min(6).max(20),
   /** From the maker's own literature, where they differ from the trade's usual ones. */
   dimensions: z.strictObject({ webIn: inches.optional(), flangeIn: inches.optional(), lipIn: inches.optional(), radiusIn: inches.optional(), thicknessIn: inches.optional(), source: words }).optional(),
@@ -50,6 +60,8 @@ export const cfsMemberSchema = z.strictObject({
   fuKsi: inches.max(100),
   materialSource: words,
   method: z.enum(["ASD", "LRFD"]),
+  /** Work out compression, strong-axis bending and deflection by the Direct Strength Method. Left out: the Effective Width Method. S100 B4 takes either. */
+  directStrength: cfsDirectStrengthSchema.optional(),
   lengthFt: z.number().finite().positive().max(60),
   /** Between braces against weak-axis buckling, and against twist. */
   lyIn: inches,
@@ -124,6 +136,14 @@ export function shapeOf(input: Pick<CfsMemberParsed, "designation" | "dimensions
 }
 
 export function checkCfsMember(input: CfsMemberParsed): CfsMemberResult | { refused: string } {
+  const r = memberChecks(input);
+  if ("refused" in r || cfsEditionOf(input) === "2015") return r;
+  const checks = underEdition(r.checks, cfsEditionOf(input));
+  const lost = checks.some((c, k) => c.status !== r.checks[k]?.status);
+  return { ...r, checks, ...(lost ? { complete: false, passes: false } : {}) };
+}
+
+function memberChecks(input: CfsMemberParsed): CfsMemberResult | { refused: string } {
   const parsed = shapeOf(input);
   if (!parsed.ok) return { refused: parsed.reason };
   const { shape } = parsed;
@@ -137,6 +157,7 @@ export function checkCfsMember(input: CfsMemberParsed): CfsMemberResult | { refu
   const g = cfsGross(shape);
   const checks: CfsCheck[] = [];
   const kPhi = input.kPhi?.value;
+  const direct = input.directStrength;
 
   // Demand on one of the members, kips and inches.
   const w = input.uniformPlf / 12000 / count;
@@ -150,7 +171,7 @@ export function checkCfsMember(input: CfsMemberParsed): CfsMemberResult | { refu
     key: string, label: string, unit: CfsCheck["unit"], demand: number, s: CfsStrength, scale = 1000,
   ): number | null => {
     if (!s.ok) {
-      checks.push({ key, label, status: "unsupported", demand: demand * scale * count, capacity: null, unit, ratio: null, clause: s.clause, how: s.reason });
+      checks.push({ key, label, status: s.open ? "not_checked" : "unsupported", demand: demand * scale * count, capacity: null, unit, ratio: null, clause: s.clause, how: s.reason });
       return null;
     }
     const capacity = availableStrength(s, method);
@@ -167,13 +188,16 @@ export function checkCfsMember(input: CfsMemberParsed): CfsMemberResult | { refu
   const [lyIn, ltIn] = sheet ? [2 * sheet.fastenerSpacingIn, 2 * sheet.fastenerSpacingIn] : [input.lyIn, input.ltIn];
   const cold = (use: "compression" | "bending"): { m: CfsMaterial; note: string[] } => {
     if (!input.coldWork) return { m, note: [] };
+    if (direct) return { m, note: ["cold work is not counted with the Direct Strength Method"] };
     const c = hole ? { refused: "a punched web is always reduced" } : coldWorkYield(shape, m, use);
     return "refused" in c ? { m, note: [`cold work adds nothing: ${c.refused}`] } : { m: { ...m, fyKsi: c.fyaKsi }, note: [`Fya ${c.fyaKsi.toFixed(1)} ksi with cold work (A3.3.2)`] };
   };
   const noted = (s: CfsStrength, note: string[]): CfsStrength => (s.ok && note.length ? { ...s, notes: [...s.notes, ...note] } : s);
   const [forBending, forAxial] = [cold("bending"), cold("compression")];
-  const bending = noted(strongAxisBending(shape, forBending.m, { lyIn, ltIn }, { hole, kPhi, braced: input.flangeBraced || !!sheet }), forBending.note);
-  const bracedLocal = strongAxisBending(shape, m, { lyIn: 1, ltIn: 1 }, { hole, kPhi: 1e6, braced: true });
+  const flangeHeld = input.flangeBraced || !!sheet;
+  const bending = noted(direct ? directBending(shape, m, { lyIn, ltIn }, { hole, kPhi, direct, braced: flangeHeld }) : strongAxisBending(shape, forBending.m, { lyIn, ltIn }, { hole, kPhi, braced: flangeHeld }), forBending.note);
+  const bracedLocal = direct ? directBending(shape, m, { lyIn, ltIn }, { hole, direct, localOnly: true }) : strongAxisBending(shape, m, { lyIn: 1, ltIn: 1 }, { hole, kPhi: 1e6, braced: true });
+  const pressed = (): CfsStrength => noted(direct ? directCompression(shape, m, { lxIn: L, lyIn, ltIn }, { hole, kPhi, direct }) : axialCompression(shape, forAxial.m, { lxIn: L, lyIn, ltIn }, { hole, kPhi }), forAxial.note);
   const shearStrength = webShear(shape, m, hole);
   const ma = moment > 0 ? add("bending", "Strong-axis bending", "lbf.ft", moment, bending, 1000 / 12) : null;
   const va = shear > 0 ? add("shear", "Shear", "lbf", shear, shearStrength) : null;
@@ -182,7 +206,8 @@ export function checkCfsMember(input: CfsMemberParsed): CfsMemberResult | { refu
     const label = "Bending with twist";
     const open = (reason: string): CfsStrength => ({ ok: false, clause: "H4", reason });
     const more = input.twist.combined;
-    if (more && axial >= 0 && (axial > 0 || input.weakAxis)) twistWithMore = more.source;
+    if (direct && more && axial >= 0 && (axial > 0 || input.weakAxis)) add("twist", label, "lbf.ft", moment, { ok: false, clause: "A1.2(c)", reason: "Twist with an axial load or with bending both ways is analyzed with the Effective Width Method's strengths. Leave directStrength out, or load the member through its shear center." }, 1000 / 12);
+    else if (more && axial >= 0 && (axial > 0 || input.weakAxis)) twistWithMore = more.source;
     else if (input.weakAxis) add("twist", label, "lbf.ft", moment, open("Section H4 does not cover twist with bending both ways. Load the member through its shear center, or analyze it."), 1000 / 12);
     else if (axial !== 0) add("twist", label, "lbf.ft", moment, open("Section H4 does not cover twist with an axial load. Load the member through its shear center, or analyze it."), 1000 / 12);
     else if (!bracedLocal.ok) add("twist", label, "lbf.ft", moment, bracedLocal, 1000 / 12);
@@ -214,7 +239,7 @@ export function checkCfsMember(input: CfsMemberParsed): CfsMemberResult | { refu
   }
 
   if (axial > 0) {
-    const pa = add("compression", "Axial compression", "lbf", axial, noted(axialCompression(shape, forAxial.m, { lxIn: L, lyIn, ltIn }, { hole, kPhi }), forAxial.note));
+    const pa = add("compression", "Axial compression", "lbf", axial, pressed());
     // Sheathing holds a stud all along, which is not what the comparison behind this looked at.
     const caution = sheet || pa === null ? null : shortColumnCaution(shape, { lyIn, ltIn });
     const last = checks.at(-1);
@@ -242,7 +267,7 @@ export function checkCfsMember(input: CfsMemberParsed): CfsMemberResult | { refu
   } else if (axial < 0) {
     const tension: CfsStrength = input.netAreaIn2 === undefined
       ? { ok: false, clause: "D3", reason: "State the net area at the connection." }
-      : axialTension(shape, m, input.netAreaIn2);
+      : axialTension(shape, m, input.netAreaIn2, method);
     const ta = add("tension", "Axial tension", "lbf", -axial, tension);
     if (weak) checks.push({ key: "tension_bending", label: "Tension with bending both ways", status: "unsupported", demand: null, capacity: null, unit: "1", ratio: null, clause: "H1.1", how: "Not worked out here." });
     else if (ta !== null && ma !== null) {
@@ -258,7 +283,7 @@ export function checkCfsMember(input: CfsMemberParsed): CfsMemberResult | { refu
   if (twistWithMore !== null && input.twist) {
     const label = axial > 0 ? "Compression and bending with twist" : "Bending both ways with twist";
     const strong = bending.ok ? availableStrength(bending, method) : null;
-    const column = axial > 0 ? axialCompression(shape, forAxial.m, { lxIn: L, lyIn, ltIn }, { hole, kPhi }) : null;
+    const column = axial > 0 ? pressed() : null;
     // The twist can press either edge, so the weaker way stands.
     const ways = (["web", "tips"] as const).map((face) => weakAxisBending(shape, m, { side: face, lxIn: L, ltIn, ...(hole ? { hole } : {}), ...(side?.fcrdKsi ? { fcrdKsi: side.fcrdKsi } : {}) }));
     const warping = bimomentStrength(shape, m, hole);
@@ -303,8 +328,8 @@ export function checkCfsMember(input: CfsMemberParsed): CfsMemberResult | { refu
       const label = `Reaction on the web, ${where}`;
       if (!end) open("", label, shear, "G5", "State how the ends are held: in track, on a bearing or by a connector.");
       else if (end.kind === "connector") { external.push(`${label}: ${end.source}`); open("", label, shear, "-", `The reaction leaves through a connector: ${end.source}. Check it there.`); }
-      else if (end.kind === "track") add(key, label, "lbf", shear, studEndInTrack(shape, m, end, end.place, Math.max(0, axial), hole));
-      else if (end.kind === "slip_track") add(key, label, "lbf", shear, studInSlipTrack(shape, m, end, Math.max(0, axial)));
+      else if (end.kind === "track") add(key, label, "lbf", shear, studEndInTrack(shape, m, { ...end, studs: count }, end.place, Math.max(0, axial), hole, cfsEditionOf(input), method));
+      else if (end.kind === "slip_track") add(key, label, "lbf", shear, studInSlipTrack(shape, m, end, Math.max(0, axial), method));
       else add(key, label, "lbf", shear, webCrippling(shape, m, end.lengthIn, "end-one-flange", { hole }));
     }
     if (axial !== 0) {
@@ -313,7 +338,7 @@ export function checkCfsMember(input: CfsMemberParsed): CfsMemberResult | { refu
       if (!end) open(suffix, label, Math.abs(axial), "S240-15 C3.4.3", "State how the axial load leaves the ends.");
       else if (end.kind === "connector") { external.push(`${label}: ${end.source}`); open(suffix, label, Math.abs(axial), "-", `The load leaves through a connector: ${end.source}. Check it there.`); }
       else if (axial < 0) open(suffix, label, -axial, "J4", "Uplift leaves a track through its screws and anchors. Give the end as a connector, with where it is checked.");
-      else if (end.kind === "slip_track") add(`${key}${suffix}`, label, "lbf", axial, studInSlipTrack(shape, m, end, axial));
+      else if (end.kind === "slip_track") add(`${key}${suffix}`, label, "lbf", axial, studInSlipTrack(shape, m, end, axial, method));
       else if (end.kind === "bearing") open(suffix, label, axial, "-", "An axial load does not leave through a web bearing. Say what takes it.");
       else if (!end.seat) open(suffix, label, axial, "S240-15 C3.4.3", "State the largest gap allowed between the stud and the track's web, and where it is specified.");
       else if (shape.mils <= 54 && end.seat.gapIn > 0.125 + 1e-9) checks.push({ key: `${key}${suffix}`, label, status: "over", demand: end.seat.gapIn, capacity: 0.125, unit: "in", ratio: end.seat.gapIn / 0.125, clause: "S240-15 C3.4.3", how: "the gap at the seat is more than the 1/8 in an axially loaded stud may have" });
@@ -322,9 +347,13 @@ export function checkCfsMember(input: CfsMemberParsed): CfsMemberResult | { refu
   }
   if (input.service && input.service.uniformPlf > 0) {
     const ws = input.service.uniformPlf / 12000 / count;
-    const deflection = (5 * ws * L ** 4) / (384 * CFS_E * serviceInertia(shape, (ws * L ** 2) / 8, hole));
+    const inertia = direct ? directInertia(shape, (ws * L ** 2) / 8, { lyIn, ltIn }, { hole, kPhi, direct, material: m, braced: flangeHeld }) : { ixIn4: serviceInertia(shape, (ws * L ** 2) / 8, hole) };
     const limit = L / input.service.spanOver;
-    checks.push({ key: "deflection", label: "Deflection", status: deflection <= limit ? "ok" : "over", demand: deflection, capacity: limit, unit: "in", ratio: deflection / limit, clause: "L2", how: `span over ${input.service.spanOver}, effective section at the service moment` });
+    if ("missing" in inertia) checks.push({ key: "deflection", label: "Deflection", status: "not_checked", demand: null, capacity: limit, unit: "in", ratio: null, clause: "L2", how: inertia.missing });
+    else {
+      const deflection = (5 * ws * L ** 4) / (384 * CFS_E * inertia.ixIn4);
+      checks.push({ key: "deflection", label: "Deflection", status: deflection <= limit ? "ok" : "over", demand: deflection, capacity: limit, unit: "in", ratio: deflection / limit, clause: "L2", how: `span over ${input.service.spanOver}, ${direct ? "Direct Strength Method stiffness" : "effective section"} at the service moment` });
+    }
   } else if (w > 0) {
     checks.push({ key: "deflection", label: "Deflection", status: "not_checked", demand: null, capacity: null, unit: "in", ratio: null, clause: "L2", how: "State the service load and the limit." });
   }
@@ -332,7 +361,7 @@ export function checkCfsMember(input: CfsMemberParsed): CfsMemberResult | { refu
     if (!sheet.bare) checks.push({ key: "bare", label: "The stud with its sheathing gone", status: "not_checked", demand: null, capacity: null, unit: "1", ratio: null, clause: "S240-15 B1.2.2.4", how: "State the loads of 1.2D + (0.5L or 0.2S) + 0.2W." });
     else if (sheet.bare.axialLb > 0 || sheet.bare.uniformPlf > 0) {
       const { sheathing: _s, service: _v, twist: _t, weakAxis: _w, concentrated: _c, coldWork: _k, ...rest } = input;
-      const bare = checkCfsMember({ ...rest, method: "LRFD", axialLb: sheet.bare.axialLb, uniformPlf: sheet.bare.uniformPlf, momentLbFt: 0, flangeBraced: false, loadSource: sheet.bare.source });
+      const bare = memberChecks({ ...rest, method: "LRFD", axialLb: sheet.bare.axialLb, uniformPlf: sheet.bare.uniformPlf, momentLbFt: 0, flangeBraced: false, loadSource: sheet.bare.source });
       if ("refused" in bare) checks.push({ key: "bare", label: "The stud with its sheathing gone", status: "unsupported", demand: null, capacity: null, unit: "1", ratio: null, clause: "S240-15 B1.2.2.4", how: bare.refused });
       else for (const c of bare.checks) if (["bending", "compression", "axial_bending"].includes(c.key)) checks.push({ ...c, key: `bare_${c.key}`, label: `Without its sheathing: ${c.label.toLowerCase()}`, clause: `S240-15 B1.2.2.4, S100 ${c.clause}` });
     }
@@ -352,7 +381,12 @@ export const cfsSelectSchema = z.strictObject({
     availability: z.enum(["verified", "unverified"]).default("unverified"),
     source: words.optional(),
     fyKsi: inches.max(80).optional(),
-  })).min(1).max(60),
+    /** A maker's product of that designation: its own sizes, strength, status and source are used, and none of the three above. */
+    product: cfsProductSchema.optional(),
+  }).refine((c) => !c.product || designationKey(c.product.designation) === designationKey(c.designation), "the product is another designation")
+    .refine((c) => !c.product || (c.availability === "unverified" && c.source === undefined && c.fyKsi === undefined), "a product brings its own status, source and yield strength")).min(1).max(60),
+  /** A machine the section has to come off: one it can't roll is rejected, and anything unknown is said. */
+  rollFormer: cfsRollFormerSchema.optional(),
   /** Leave unverified products out of the choice, and say so. */
   verifiedOnly: z.boolean().default(false),
 });
@@ -360,6 +394,11 @@ export type CfsSelectInput = z.input<typeof cfsSelectSchema>;
 
 export interface CfsCandidate {
   designation: string;
+  /** The maker's product, and how far its record can be relied on. */
+  product?: string;
+  evidence?: string;
+  /** What the stated roll former says of it. */
+  rolling?: CfsRolling;
   weightLbPerFt: number | null;
   worst: number | null;
   governs: string | null;
@@ -372,18 +411,27 @@ export interface CfsCandidate {
 /** Every candidate with its verdict, lightest that fits first. A list to choose from: it changes nothing. */
 export function selectCfsSection(input: z.output<typeof cfsSelectSchema>): CfsCandidate[] {
   const rows = input.candidates.map((c): CfsCandidate => {
-    const blank = { designation: c.designation, weightLbPerFt: null, worst: null, governs: null };
-    const r = checkCfsMember({ ...input.member, designation: c.designation, fyKsi: c.fyKsi ?? input.member.fyKsi });
+    const p = c.product;
+    const blank = { designation: c.designation, ...(p ? { product: `${p.maker}${p.productId ? ` ${p.productId}` : ""}`, evidence: evidenceOf(p) } : {}), weightLbPerFt: null, worst: null, governs: null };
+    const r = checkCfsMember({
+      ...input.member, designation: c.designation, fyKsi: p?.fyKsi ?? c.fyKsi ?? input.member.fyKsi,
+      ...(p ? { fuKsi: p.fuKsi ?? input.member.fuKsi, materialSource: productSource(p), ...(p.dimensions ? { dimensions: { ...p.dimensions, source: p.source } } : {}) } : {}),
+    });
     if ("refused" in r) return { ...blank, verdict: "rejected", reason: r.refused };
     const worst = [...r.checks].sort((a, b) => (b.ratio ?? -1) - (a.ratio ?? -1))[0];
+    const rolling = input.rollFormer ? canRoll(c.designation, c.fyKsi ?? input.member.fyKsi, input.rollFormer, p ? [{ ...p, selected: true }] : []) : null;
     const caution = r.checks.find((k) => k.caution)?.caution;
-    const row = { ...blank, ...(caution ? { caution } : {}), weightLbPerFt: cfsGross(r.shape).weightLbPerFt, worst: r.worst, governs: worst?.label ?? null };
+    const row = { ...blank, ...(caution ? { caution } : {}), ...(rolling ? { rolling } : {}), weightLbPerFt: cfsGross(r.shape).weightLbPerFt, worst: r.worst, governs: worst?.label ?? null };
     const over = r.checks.filter((k) => k.status === "over");
     if (over.length) return { ...row, verdict: "rejected", reason: over.map((k) => `${k.label} at ${(k.ratio ?? 0).toFixed(2)}`).join(", ") };
     const open = r.checks.find((k) => k.status === "unsupported" || k.status === "not_checked");
     if (!r.complete && open) return { ...row, verdict: "rejected", reason: `${open.label} not checked: ${open.how}` };
-    if (input.verifiedOnly && c.availability !== "verified") return { ...row, verdict: "rejected", reason: "Its availability is not verified." };
-    return { ...row, verdict: "fits", reason: c.availability === "verified" ? `Available per ${c.source ?? "a source not stated"}` : "Works by calculation. Confirm a supplier rolls it." };
+    const off = p ? publishedConflict(p) : null;
+    if (off) return { ...row, verdict: "rejected", reason: off };
+    if (rolling?.answer === "cannot") return { ...row, verdict: "rejected", reason: `The roll former can't make it: ${rolling.reasons.join("; ")}` };
+    if (input.verifiedOnly && (p ? p.status : c.availability) !== "verified") return { ...row, verdict: "rejected", reason: p ? "The product is not verified against its maker's document." : "Its availability is not verified." };
+    const machine = rolling && rolling.answer !== "can" ? ` Whether the machine makes it is ${rolling.answer}: ${rolling.reasons.join("; ")}.` : "";
+    return { ...row, verdict: "fits", reason: (p ? `${blank.product}, ${evidenceOf(p)}, per ${p.source}.` : c.availability === "verified" ? `Available per ${c.source ?? "a source not stated"}` : "Works by calculation. Confirm a supplier rolls it.") + machine };
   });
   return rows.sort((a, b) =>
     (a.verdict === "fits" ? 0 : 1) - (b.verdict === "fits" ? 0 : 1) ||

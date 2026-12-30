@@ -115,6 +115,9 @@ export default defineScript({
 const CHECKS: readonly (readonly [string, string])[] = [
   // The package can return narrower values (fixed octave centres, source and ventilation literals).
   // Every exported result must still fit the declaration a script author sees.
+  ["ScanDeviationSpec", "Same<K.ScanDeviationSpec, R.ScanDeviationSpec>"],
+  ["ScanDeviationReport", "Same<K.ScanDeviationReport, R.ScanDeviationReport>"],
+  ["WallDeviation", "Same<K.WallDeviation, R.ScanDeviationReport['walls'][number]>"],
   ["ReflectionPointMm", "Same<K.ReflectionPointMm, R.ReflectionPointMm>"],
   ["ReflectionResult", "R.ReflectionResult extends K.ReflectionResult ? true : false"],
   ["RoomResponse", "R.RoomResponse extends K.RoomResponse ? true : false"],
@@ -130,6 +133,8 @@ const CHECKS: readonly (readonly [string, string])[] = [
   ["StructuralSimpleBeamInput", "Same<Parameters<typeof K.structural.simpleBeamFromCriteria>[1], R.StructuralSimpleBeamFromCriteriaInput>"],
   // The nested calculation uses the same public RunResult as ctx.calc.
   ["StructuralSimpleBeamResult", 'Same<Omit<K.StructuralSimpleBeamFromCriteriaResult, "calculation">, Omit<R.StructuralSimpleBeamFromCriteriaResult, "calculation">>'],
+  ["SimpleBeamReactionBoundsInput", "Same<Parameters<typeof K.structural.simpleBeamReactionBounds>[0], R.SimpleBeamReactionBoundsInput>"],
+  ["SimpleBeamReactionBoundsResult", "Same<ReturnType<typeof K.structural.simpleBeamReactionBounds>, R.SimpleBeamReactionBoundsResult>"],
   // What a script draws and moves a character with.
   ["PartAvatarSpec", "Same<K.PartAvatarSpec, NonNullable<Parameters<R.PartBuilder[\"avatar\"]>[0]>>"],
   ["PartSkinSpec", "Same<K.PartSkinSpec, Parameters<R.PartBuilder[\"skin\"]>[0]>"],
@@ -175,6 +180,9 @@ const CHECKS: readonly (readonly [string, string])[] = [
   ["LinkedDetailElementRef", "Same<K.LinkedDetailElementRef, G.LinkedDetailElementRef>"],
   ["SheetLayoutInspection", "Same<K.SheetLayoutInspection, R.SheetLayoutInspection>"],
   ["ScriptExportEvidence", 'Same<Pick<K.ScriptExportRequest, "recordEvidenceIds">, Pick<R.ScriptExportRequest, "recordEvidenceIds">>'],
+  ["ScriptExportOptions", 'Same<Pick<K.ScriptExportRequest, "options">, Pick<R.ScriptExportRequest, "options">>'],
+  ["CivilExportLandXmlFileSpec", "Same<K.CivilExportLandXmlFileSpec, NonNullable<Parameters<typeof R.civil.exportLandXmlFile>[1]>>"],
+  ["RadianceExportFileSpec", "Same<K.RadianceExportFileSpec, NonNullable<Parameters<typeof R.electrical.exportRadianceFile>[1]>>"],
   ["ExportModelSpec", "Same<K.ExportModelSpec, NonNullable<Parameters<typeof R.documents.exportModel>[1]>>"],
   ["SheetLayoutItemBox", "Same<K.SheetLayoutItemBox, R.SheetLayoutItemBox>"],
   ["InsertDisconnectSpec", "Same<K.InsertDisconnectSpec, R.InsertDisconnectSpec>"],

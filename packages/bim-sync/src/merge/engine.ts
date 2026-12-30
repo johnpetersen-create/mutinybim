@@ -11,6 +11,7 @@ import {
   mergeDependencies,
   mergeElementName,
   mergeParts,
+  mergeRecordDigest,
   partDeltaDigest,
   modelCoverageContext,
   settingsDeltaDigest,
@@ -217,11 +218,29 @@ export async function computeMerge(sides: MergeSides, snapshot: ApprovalSnapshot
     source: { modelId: sides.branch.modelId, start: sides.branch, head: branchHead, from: base, base: (id) => atBase[id] ?? null, changes: branchChanges, now: (id) => atBranch[id] ?? null },
     target: { sharedRevision: pin, after: pin, changes: mainChanges, now: (id) => atMain[id] ?? null },
   });
+  const digests = await recordDigests(Object.values(atBranch));
   return timedWork("compare a branch with its parent", both.length, () =>
-    mergeOf(sides, snapshot, { through, base, mainHead, branchHead, fork, mainChanges, branchChanges, onBranch, onMain, both, atBase, atMain, atBranch, ...settings }));
+    mergeOf(sides, snapshot, { digests, through, base, mainHead, branchHead, fork, mainChanges, branchChanges, onBranch, onMain, both, atBase, atMain, atBranch, ...settings }));
 }
 
 type Records = Record<string, BimElement | null>;
+
+/** Lets other work in after this long. */
+const PAUSE_AFTER_MS = 12;
+
+/** Each record's digest, for this comparison alone. They are most of its work on a large branch, so they are worked out in turns. */
+async function recordDigests(records: readonly (BimElement | null)[]): Promise<ReadonlyMap<BimElement, string>> {
+  const digests = new Map<BimElement, string>();
+  let since = performance.now();
+  for (const record of records) {
+    if (record === null) continue;
+    digests.set(record, mergeRecordDigest(record));
+    if (performance.now() - since < PAUSE_AFTER_MS) continue;
+    await new Promise<void>((resume) => setTimeout(resume, 0));
+    since = performance.now();
+  }
+  return digests;
+}
 
 /** The comparison itself, in one piece, from what both histories answered. */
 function mergeOf(sides: MergeSides, snapshot: ApprovalSnapshot, held: {
@@ -232,8 +251,9 @@ function mergeOf(sides: MergeSides, snapshot: ApprovalSnapshot, held: {
   readonly atBase: Records; readonly atMain: Records; readonly atBranch: Records;
   readonly baseSettings: ModelSettings; readonly mainSettings: ModelSettings;
   readonly through: ReceivedByTarget | undefined;
+  readonly digests: ReadonlyMap<BimElement, string>;
 }): ComputedMerge {
-  const { through, base, mainHead, branchHead, fork, mainChanges, branchChanges, onBranch, onMain, both, atBase, atMain, atBranch, baseSettings, mainSettings } = held;
+  const { digests: recordDigest, through, base, mainHead, branchHead, fork, mainChanges, branchChanges, onBranch, onMain, both, atBase, atMain, atBranch, baseSettings, mainSettings } = held;
   const read = (rec: Records) => (id: ElementId) => rec[id] ?? null;
   // Unchanged ids have the same value in both heads. Use the held branch
   // kind index for those only, and Main's exact history for every touched id.
@@ -282,7 +302,7 @@ function mergeOf(sides: MergeSides, snapshot: ApprovalSnapshot, held: {
   const subjectById = new Map(subjects.map((el) => [el.id, el]));
   const digestNow = (p: MergePart) => p.discipline === MODEL_SETTINGS_DISCIPLINE
     ? settingsDeltaDigest(base, branchSettings, since.settingsLandedAt)
-    : partDeltaDigest(p, base, read(atBranch), since.landedAt);
+    : partDeltaDigest(p, base, read(atBranch), since.landedAt, (record) => recordDigest.get(record) ?? mergeRecordDigest(record));
   const digests = new Map<MergePart, string>(parts.map((p) => [p, digestNow(p)]));
   const digestOf = (p: MergePart) => digests.get(p) ?? digestNow(p);
   const evaluator = approvalEvaluator(parts, { ...snapshot, ruleFor: ruleReader(snapshot.rules), changedSince: () => new Set(), digestOf });

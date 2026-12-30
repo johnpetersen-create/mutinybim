@@ -96,7 +96,7 @@ export function slideLine(part: PartInstance, local: Vec3, at: RigidMove | undef
   return way && finite(way) ? way : null;
 }
 // Explicitly nonphysical records; unknown/new kinds are NOT silently omitted.
-export const nonphysical: ReadonlySet<string> = new Set(["level","part_type","element_type","view","view_template","sheet","tag","dimension","viewport",
+export const nonphysical: ReadonlySet<string> = new Set(["level","part_type","element_type","view","view_template","sheet","sheet_set","tag","dimension","viewport",
   "drawing_item","grid","room","space","zone","space_separator","reference_plane","mounting_plane","mep_system","service_link",
   // Typed model metadata: service sizing records/demand anchors, project coordinate datums,
   // records of decisions/lifecycle, and an underlay drawn as a 2-D reference only. No

@@ -4,6 +4,7 @@ import { parameterUnit, PARAM_UNIT_BINDINGS, toSI, type Kind, type UnitCode } fr
 import { PARAM_NAME } from "../../part-dim";
 import { paramUnitBinding, paramValue, type ParamDef } from "../../parts";
 import type { FieldDef, FieldReadContext, FieldValue, Registry, RelationshipDef } from "../../registry/types";
+import { elementKindTable } from "../../registry/element-kind-point";
 import { elementsOfKind, elementValues } from "../../store";
 import type { BimElement, ModelState, ParamValue } from "../../types";
 import { storedOrTypeValue, valuesTypeOf } from "../../fields/pack-parameters";
@@ -186,6 +187,26 @@ const LEGACY_QUANTITIES: Readonly<Record<string, { readonly kind: Kind; readonly
   friction_in_per_100ft: { kind: "pressure_gradient", unit: "in_wc/100ft", label: "FRICTION (IN/100 FT)" },
   count: { kind: "count", unit: "ea", label: "COUNT" },
 };
+
+/**
+ * A built-in column can use a pack field's total rule when it names that
+ * class's authored value. Never infer one from the units alone: a total
+ * carried along a run can recur on every segment. A declared part parameter
+ * of the same name still wins, just as it does when reading the rows.
+ */
+export function storedScheduleQuantityField(registry: Registry, elements: Elements, classes: readonly string[], path: string): FieldDef | undefined {
+  const [id] = classes;
+  if (!id || classes.length !== 1 || !Object.hasOwn(LEGACY_QUANTITIES, path)) return undefined;
+  const kinds = registry.getClass(id)?.recognize?.elementKinds ?? [];
+  const [kind] = kinds;
+  if (!kind || kinds.length !== 1) return undefined;
+  const value = elementKindTable().valueOf(kind, path);
+  if (!value?.authored || value.stored !== path) return undefined;
+  const field = registry.field(id, value.key);
+  if (!field || field.valueType !== "quantity" || field.kind !== LEGACY_QUANTITIES[path]?.kind) return undefined;
+  const type = new FieldReaders(registry, () => elements).parameter(classes, path)?.type;
+  return type?.kind === field.kind && type?.writer === null ? field : undefined;
+}
 
 function paramUnitSignature(def: ParamDef): string | null {
   if (def.kind === "length") return "length:mm";

@@ -29,3 +29,33 @@ it("a passing center cannot score while the sphere clips the edge", () => {
   const off = new WalkFlight(shot, at(4000, 190), at(0), 0, 59);
   expect(off.at(3).through).toBe(false);
 });
+
+it("keeps tangential momentum on a grazing impact, rolls to rest and agrees across display rates", () => {
+  const roll = { ...shot, radiusMm: 240, releaseMm: 250, speedMmPerSec: 2000, openingMm: 300, bounce: 0 };
+  const launch = () => new WalkFlight(roll, at(30000), at(0), 0, 0);
+  const slow = launch(), fast = launch();
+  const first = slow.at(0.1);
+  expect(first.settled).toBe(false);
+  expect(first.center.z).toBe(240);
+  expect(first.center.x).toBeGreaterThan(175);
+  const mid = slow.at(0.6);
+  expect(mid.center.x).toBeGreaterThan(600);
+  expect(mid.center.z).toBe(240);
+  for (let i = 1; i <= 72; i++) fast.at(i / 120);
+  expect(fast.at(0.6)).toEqual(mid);
+  const end = slow.at(6);
+  expect(end.settled).toBe(true);
+  expect(end.center.x).toBeGreaterThan(mid.center.x);
+  expect(slow.at(8)).toEqual(end);
+});
+
+it("starts with backspin then rolls forward without mutating previous frames", () => {
+  const path = new WalkFlight({ ...shot, bounce: 0, speedMmPerSec: 2000 }, at(30000), at(0), 0, 0);
+  const early = path.at(0.1);
+  expect(early.spin[1]).toBeLessThan(0);
+  const before = [...early.spin];
+  const a = path.at(0.7).spin, b = path.at(0.8).spin;
+  expect(b[1] * a[3] - a[1] * b[3]).toBeGreaterThan(0);
+  expect(Math.hypot(...path.at(7).spin)).toBeCloseTo(1, 10);
+  expect(early.spin).toEqual(before);
+});

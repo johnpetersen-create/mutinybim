@@ -1,5 +1,5 @@
 import { paramValue, type PackParameterSet, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
-import { parseVoltageSystem, type DistributionInfo } from "../connections/systems";
+import { nominalVoltage, parseVoltageSystem, standardForSystem, type DistributionInfo } from "../connections/systems";
 
 const location = "electrical.secondary_bond";
 const conductor = "electrical.grounding_electrode_conductor";
@@ -42,9 +42,11 @@ export function secondaryBond(part: PartInstance, type: PartTypeElement | null, 
   // Match only the final winding, then use the common system parser for phase and wire count.
   // Require one Y, on the line-to-line voltage, and check both explicit values against the secondary.
   const pair = /\b(\d+(?:\.\d+)?)\s*(Y)?\s*\/\s*(\d+(?:\.\d+)?)\s*(Y)?\s*V?(?:\s+3\s*(?:PH(?:ASE)?|Ø)\s+4\s*W)?\s*$/i.exec(String(system));
-  const winding = pair && parseVoltageSystem(pair[0]);
+  const standard = standardForSystem(info.system);
+  const winding = pair && parseVoltageSystem(pair[0], standard);
+  const volts = (raw: string | undefined) => standard === "iec_400_230" ? nominalVoltage(Number(raw), standard) : Number(raw);
   const namedWye = pair && !!pair[2] !== !!pair[4] && winding?.phases === 3 && winding.wires === 4 && info.system.wires === 4 &&
-    Number(pair[pair[2] ? 1 : 3]) === info.system.lineToLine && Number(pair[pair[2] ? 3 : 1]) === info.system.lineToNeutral;
+    volts(pair[pair[2] ? 1 : 3]) === info.system.lineToLine && volts(pair[pair[2] ? 3 : 1]) === info.system.lineToNeutral;
   if (!namedWye && !label) return null;
   return { ground: false, label: [label, "VERIFY BOND LOCATION"].filter(Boolean).join(" - ") };
 }

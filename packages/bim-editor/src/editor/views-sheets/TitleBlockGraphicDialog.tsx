@@ -234,7 +234,7 @@ export function TitleBlockSvgPreview({
           ) : null,
         )}
         {scene.primitives.map(renderPrimitive)}
-        {!compact && definition.alignmentGuides && <AlignmentGuides grid={sheetAlignmentGuides({
+        {!compact && showDrawingArea && <AlignmentGuides grid={sheetAlignmentGuides({
           props: { titleBlockRow: { id: 'preview', name: 'Preview', revision: 1, definition }, showAlignmentGuides: true },
         })} />}
       </svg>

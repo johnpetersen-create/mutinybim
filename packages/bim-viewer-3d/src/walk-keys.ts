@@ -33,7 +33,7 @@ export function walkKeyOf(code: string): WalkKey | null {
 
 /** A focused control that has its own use for the arrow keys, or a dialog over the view. */
 export function arrowsBelongTo(target: EventTarget | null): boolean {
-  return typeof Element !== "undefined" && target instanceof Element && target.closest('[role="slider"], [role="separator"], [role="listbox"], [role="combobox"], [role="tree"], [role="grid"], [role="menu"], [role="menubar"], [role="tablist"], [role="radiogroup"], [role="dialog"], [role="alertdialog"]') !== null;
+  return typeof Element !== "undefined" && target instanceof Element && target.closest('[role="toolbar"], [role="spinbutton"], [role="treegrid"], [role="slider"], [role="separator"], [role="listbox"], [role="combobox"], [role="tree"], [role="grid"], [role="menu"], [role="menubar"], [role="tablist"], [role="radiogroup"], [role="dialog"], [role="alertdialog"]') !== null;
 }
 
 export type LookKey = "left" | "right" | "up" | "down";

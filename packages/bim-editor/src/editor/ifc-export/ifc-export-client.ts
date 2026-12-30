@@ -1,7 +1,7 @@
 'use client'
 
 import type { z } from 'zod'
-import type { EditorDataAnswer, EditorDataHost } from '@permitzip/bim-editor-host'
+import type { EditorDataAnswer, EditorDataHost, EditorIfcExportScope } from '@permitzip/bim-editor-host'
 import { EditorServiceUnavailableError } from '@permitzip/bim-editor/host/unavailable'
 import { ifcExportDownloadSchema, ifcExportListSchema, ifcExportViewSchema, type IfcExportView } from '../../contracts/building-model/ifc-export-contract'
 
@@ -52,6 +52,7 @@ export interface IfcExportSource {
   readonly isCurrent?: () => boolean
   readonly signal?: AbortSignal
   readonly project?: { readonly name: string; readonly number?: string }
+  readonly scope?: EditorIfcExportScope
 }
 
 export async function startIfcExportFrom(port: IfcExportPort, projectId: string, modelId: string, saved?: IfcExportSource): Promise<IfcExportView> {

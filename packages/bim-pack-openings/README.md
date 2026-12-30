@@ -172,6 +172,75 @@ The handover read does not infer a site inspection, issue a compliance verdict, 
 Supply `readBy: "geometric"`, `"visual"`, or `"held"` only when known. Omission returns `not_recorded`.
 Blank annotation, explicit NR/zero, and held/unreadable are distinct. None is reported as a rated duration.
 
+#### Reading guide: missing door rating vs. explicit "Not rated" (`openings.door_rating_handover`)
+
+A blank rating and an explicit non-rated entry are both unrated, but they point to different next steps. Using the
+existing `#994` behavior (`openings.door_rating_handover`, backed by `src/ratings.ts` and `src/rating-handover.ts`),
+compare two synthetic doors from the Openings Showcase (`OP-2` and `OP-3`, also used by
+[`packages/bim-script/examples/opt-in/openings-door-rating-handover.ts`](../bim-script/examples/opt-in/openings-door-rating-handover.ts)):
+
+- **`op-door-2` (mark `OP-2`) — explicit non-rated entry:** `arch.fire_rating` is saved on the door instance as `"NR"`.
+- **`op-door-3` (mark `OP-3`) — missing / blank rating:** no fire rating is saved on the door or its type (absent, `null`, or blank text).
+
+```ts
+// reads: { kinds: ["opening", "element_type", "part_type"] }
+ctx.report("Door rating handover", ctx.read("openings.door_rating_handover", {
+  doors: [
+    { elementId: "op-door-2", readBy: "visual" },
+    { elementId: "op-door-3" },
+  ],
+}));
+```
+
+Returned handover rows:
+
+```json
+{
+  "doors": [
+    {
+      "elementId": "op-door-2",
+      "mark": "OP-2",
+      "readBy": "visual",
+      "status": "explicit_not_rated",
+      "rating": null,
+      "annotation": { "from": "instance", "key": "arch.fire_rating", "raw": "NR" }
+    },
+    {
+      "elementId": "op-door-3",
+      "mark": "OP-3",
+      "readBy": "not_recorded",
+      "status": "unannotated",
+      "rating": null,
+      "annotation": null
+    }
+  ]
+}
+```
+
+How to read each row:
+
+| Field / outcome | `op-door-2` (`OP-2`) | `op-door-3` (`OP-3`) | What it tells the reader |
+| --- | --- | --- | --- |
+| `status` | `"explicit_not_rated"` | `"unannotated"` | `OP-2` has an explicit recorded non-rated status; `OP-3` has no rating written and **needs source verification**. |
+| `annotation` | `{ from: "instance", key: "arch.fire_rating", raw: "NR" }` | `null` | `from` shows whether the value came from the door (`"instance"`) or an inherited `"type"`. `null` means nothing was written on either. |
+| `rating` | `null` | `null` | Unknown or non-rated values are never reported as a `0 h` rated duration. |
+| `readBy` | `"visual"` | `"not_recorded"` | Echoes only what the caller supplied (`"geometric"`, `"visual"`, or `"held"`). Omission stays `"not_recorded"`; no site inspection is inferred. |
+
+Notes on `#994` edge cases and boundaries:
+
+- **Recognized explicit non-rated entries vs. `"Not rated"` text:** `src/ratings.ts` classifies `"NR"`, `"non-rated"`,
+  `"unrated"`, `"none"`, `"N/A"`, `"NA"`, `"-"`, `0`, and `"0 min"` / `"0 h"` (case-insensitive, trimmed) as
+  `status: "explicit_not_rated"`. The literal two-word phrase `"Not rated"` (with a space) is **not** in that token
+  list, so saving `"Not rated"` returns `status: "held"` (`reason: "The saved annotation doesn't read as a fire
+  rating."`, with `annotation.raw: "Not rated"`) instead of guessing. Record `"NR"` or `"non-rated"` (or `0`) when you
+  want an explicit non-rated entry recognized as `explicit_not_rated`, and treat any `held` row as needing review
+  (including a door whose inherited `typeId` was omitted from the script's `reads`).
+- **Neither row is a wall/door compliance verdict:** `openings.door_rating_handover` does not read host walls, does not
+  load a rating table, and never says whether a door passes or fails. Both `explicit_not_rated` and `unannotated` tell
+  you only what is recorded on the door (and whether to go check the source documents). Separately, if a host wall is
+  rated and a rating table is saved in the model, `openings.door_rating_mismatch` checks both unrated kinds against
+  that table while keeping them distinct in its message (`marked not rated ("NR")` vs. `no fire rating written`).
+
 - A bad input (a misspelt field, a value of the wrong type, a blank id) is refused in words, which fails the run with
   them.
 - A read sees only what the script's reads bring. An element outside them is absent from the model the read gets, and

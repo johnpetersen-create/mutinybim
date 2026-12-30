@@ -125,9 +125,10 @@ pass from its own settings.
   `MUTINYBIM_WEB_LINK_KEY` (no key: the feature is off).
 - The list, under local ids (`lk-…`), cached for up to one minute.
   An explicit refresh or assistant list request checks the host again.
-  Assistants can pass `model_id: "list"` to `bim_model_summary` for the first
-  40 linked models per host. When more are available, follow the prompt
-  with `model_id: "list:2"` and continue until there is no next page.
+  Assistants can pass `model_id: "list"` to `bim_model_summary`. Each page
+  includes up to 40 owned and shared models combined, plus up to 40 linked
+  models per host. When more are available, follow the prompt with
+  `model_id: "list:2"` and continue until there is no next page.
 - Nothing else from the host: no model contents, no files.
 
 ## Testing a host

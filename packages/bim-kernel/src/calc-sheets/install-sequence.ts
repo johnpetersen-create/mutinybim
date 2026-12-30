@@ -412,9 +412,10 @@ export interface InstallStepPictures {
   readonly scale: number;
   /**
    * Per step, in order: what isn't in yet once the step is done (later steps' elements, members no step names), hidden;
-   * and what earlier steps put in, greyed (drawn halftone), so the step's own elements stand out in ink.
+   * what earlier steps put in, greyed (drawn halftone); and the step's own elements, hatched, so they stand out in ink
+   * and still read on a black and white print.
    */
-  readonly steps: readonly { readonly number: number; readonly name: string; readonly center: { x: number; y: number }; readonly hidden: readonly string[]; readonly greyed: readonly string[] }[];
+  readonly steps: readonly { readonly number: number; readonly name: string; readonly center: { x: number; y: number }; readonly hidden: readonly string[]; readonly greyed: readonly string[]; readonly hatched: readonly string[] }[];
 }
 
 /** Paper size of one picture's cell, mm. */
@@ -434,9 +435,10 @@ const FT_MM = 304.8;
 
 /**
  * The per-step pictures for `input`, or null when no member has a body to crop round. Step N hides every member and
- * step element that isn't in once step N is done, so its picture shows what the crew has put in so far, and greys what
- * earlier steps put in, so the step's own elements are the ones in ink. An element named again in step N is step N's.
- * Only ids in the model are hidden or greyed (a view's lists name elements). Views are named by `sheetNumber` and step, so a second sheet
+ * step element that isn't in once step N is done, so its picture shows what the crew has put in so far, greys what
+ * earlier steps put in, and hatches the step's own elements, so they are the ones in ink and read on paper without
+ * colour. An element named again in step N is step N's.
+ * Only ids in the model are hidden, greyed or hatched (a view's lists name elements). Views are named by `sheetNumber` and step, so a second sheet
  * for the same assembly does not collide with the first (view names are unique; sheet numbers are refused when taken).
  */
 export function installStepPictures(model: ModelState, raw: InstallSequenceInput, sheetNumber: string, grid = CELLS): InstallStepPictures | null {
@@ -469,6 +471,7 @@ export function installStepPictures(model: ModelState, raw: InstallSequenceInput
   const scale = PICTURE_SCALES.find((s) => width / s <= grid.width * 0.85 && height / s <= grid.height * 0.75) ?? 192;
   const installed = new Set<string>();
   const steps = input.steps.map((s, i) => {
+    const own = new Set(s.elements);
     const earlier = new Set(installed);
     for (const id of s.elements) {
       installed.add(id);
@@ -479,6 +482,7 @@ export function installStepPictures(model: ModelState, raw: InstallSequenceInput
       number: i + 1, center, name: `${sheetNumber.trim()} step ${i + 1}: ${s.title}`.slice(0, 120),
       hidden: everything.filter((id) => !installed.has(id)),
       greyed: everything.filter((id) => earlier.has(id)),
+      hatched: everything.filter((id) => own.has(id)),
     };
   });
   return { cropBox, scale, steps };

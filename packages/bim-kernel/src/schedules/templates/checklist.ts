@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { checklistLevels, checklistTemplateProblem, type ChecklistTemplate } from "../../checklists/checklist";
+import { checklistGrids, checklistLevels, checklistStages, checklistTemplateProblem, type ChecklistTemplate } from "../../checklists/checklist";
 import { fieldProviderRegistry } from "../../fields/providers";
 import { PLACEMENT_PLANNED } from "../../fields/providers/placement";
 import type { Registry } from "../../registry/types";
+import type { ConstructionStageElement } from "../../qto/types";
 import type { BimElement, Level } from "../../types";
 import type { ScheduleColumnDef, ScheduleDefinitionV2, ScheduleFilter } from "../definition";
 
@@ -14,6 +15,7 @@ import type { ScheduleColumnDef, ScheduleDefinitionV2, ScheduleFilter } from "..
  * the grid, prints on a sheet and reads back with `documents.scheduleRows`.
  * The elements and their order are the ones `checklist` returns; a value
  * the model doesn't hold prints NO TAG, NO ROOM or NO SHEET, never a blank.
+ * A template that names grid locations prints a GRID column too.
  */
 
 export const CHECKLIST_SCHEDULE_TEMPLATE_ID = "checklists.checklist";
@@ -23,6 +25,7 @@ export const CHECKLIST_NO_TAG = "NO TAG";
 export const CHECKLIST_NO_LEVEL = "NO LEVEL";
 export const CHECKLIST_NO_ROOM = "NO ROOM";
 export const CHECKLIST_NO_SHEET = "NO SHEET";
+export const CHECKLIST_NO_GRID = "NO GRID";
 /** The id of the schedule column for the template's n-th check (from 1). */
 export const checklistItemColumnId = (n: number): string => `check_${n}`;
 
@@ -50,6 +53,15 @@ export function checklistScheduleDefinition(
     const ids = (checklistLevels(elements, filter.levels) as readonly Level[]).map((l) => l.id);
     filters.push(ids.length ? { path: "level_id", op: "in", value: ids } : NONE);
   }
+  // By id, so a renamed stage keeps its checklist.
+  if (filter.stages !== undefined) {
+    const ids = (checklistStages(elements, filter.stages) as readonly ConstructionStageElement[]).map((st) => st.id);
+    filters.push(ids.length ? { path: "construction_stage_id", op: "in", value: ids } : NONE);
+  }
+  if (filter.grids !== undefined) {
+    const names = checklistGrids(elements, filter.grids) as readonly string[];
+    filters.push(names.length ? { path: "grid_location", op: "in", value: [...names] } : NONE);
+  }
   const items = template.items.map((i) => i.trim());
   return {
     name: template.name.trim(),
@@ -60,6 +72,7 @@ export function checklistScheduleDefinition(
       or("type", "TYPE", "type_name", "—", 24),
       or("level", "LEVEL", "level", CHECKLIST_NO_LEVEL, 16),
       or("room", "ROOM", "room", CHECKLIST_NO_ROOM, 30),
+      ...(filter.grids !== undefined ? [or("grid", "GRID", "grid_location", CHECKLIST_NO_GRID, 14)] : []),
       or("sheet", "SHEET", "sheet", CHECKLIST_NO_SHEET, 18),
       ...items.map((item, i): ScheduleColumnDef => ({ id: checklistItemColumnId(i + 1), kind: "formula", heading: item.toUpperCase(), expression: `"${CHECKLIST_BOX}"`, widthMm: 28 })),
       { id: "by", kind: "formula", heading: "INITIALS / DATE", expression: `""`, widthMm: 26 },

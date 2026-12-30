@@ -12,7 +12,9 @@ export function stringifyToolJson(value: unknown, compactThreshold = COMPACT_JSO
   const compact = JSON.stringify(value);
   if (compact === undefined) return "null";
   if (compact.length > compactThreshold) return compact;
-  return JSON.stringify(value, null, 2);
+  // Indentation alone can take a deeply nested preview past the same budget.
+  const indented = JSON.stringify(value, null, 2);
+  return indented.length > compactThreshold ? compact : indented;
 }
 
 export function text(value: unknown) {

@@ -37,6 +37,42 @@ let last: ReturnType<typeof rig> | null = null;
 const start = (walls?: readonly THREE.Mesh[]) => (last = rig(walls));
 afterEach(() => { for (const code of ["KeyW", "KeyS", "ShiftLeft", "KeyC", "Space"]) last?.key("keyup", code); last?.walk.stop(); last = null; window.matchMedia = matchMedia; });
 
+it.each(["radio", "tab", "option", "treeitem", "menuitemradio", "menuitemcheckbox"])("leaves Space to a focused %s", role => {
+  const { airborne, jump, run } = start();
+  const control = document.body.appendChild(document.createElement("div"));
+  try {
+    control.setAttribute("role", role);
+    const icon = control.appendChild(document.createElement("span"));
+    expect(icon.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", bubbles: true, cancelable: true }))).toBe(true);
+    run(0.1);
+    expect(airborne()).toBe(false);
+    jump();
+    run(0.1);
+    expect(airborne()).toBe(true);
+  } finally { control.remove(); }
+});
+
+it.each(["listbox", "tree", "combobox"])("leaves Space with focus on a %s using an active descendant", role => {
+  const { walk, camera, key } = start();
+  const control = document.body.appendChild(document.createElement("div"));
+  try {
+    control.tabIndex = 0;
+    control.setAttribute("role", role);
+    const item = control.appendChild(document.createElement("div"));
+    item.id = "walk-choice";
+    item.setAttribute("role", role === "tree" ? "treeitem" : "option");
+    control.setAttribute("aria-activedescendant", item.id);
+    control.focus();
+    walk.ride(camera.rotation.y);
+    expect(control.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", bubbles: true, cancelable: true }))).toBe(true);
+    expect(walk.steering().brake).toBe(false);
+    key("keydown", "Space");
+    expect(walk.steering().brake).toBe(true);
+    key("keyup", "Space");
+    expect(walk.steering().brake).toBe(false);
+  } finally { control.remove(); }
+});
+
 it("keeps its way through a jump when the keys come up, and stops once it lands", () => {
   const { key, run, jump, airborne } = start();
   key("keydown", "KeyW");

@@ -14,8 +14,10 @@ import type { DeletePlan } from './model-session'
 
 export type DeletePolicy = 'refuse' | 'disconnect' | 'cascade'
 
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+
 /** Building Model › Delete: what else goes with it, before anything is deleted. */
-export function DeleteConfirmDialog({ pending, onClose, onConfirm }: { readonly pending: { readonly title: string; readonly plan: DeletePlan } | null; readonly onClose: () => void; readonly onConfirm: (policy: DeletePolicy) => void }) {
+export function DeleteConfirmDialog({ pending, onClose, onConfirm }: { readonly pending: { readonly title: string; readonly plan: DeletePlan } | null; readonly onClose: () => void; readonly onConfirm: (policy: DeletePolicy, ids?: readonly string[]) => void }) {
   return (
     <AlertDialog open={pending !== null} onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent data-testid="delete-confirmation">
@@ -53,6 +55,12 @@ export function DeleteConfirmDialog({ pending, onClose, onConfirm }: { readonly 
                       {pending.plan.dependents.length > 8 && <li>and {pending.plan.dependents.length - 8} more</li>}
                     </ul>
                   )}
+                  {pending.plan.keepConnected && (
+                    <p data-testid="delete-keep-connected-note">
+                      Or keep what is connected: {count(pending.plan.keepConnected.takeoffs, 'fitting')} on it {pending.plan.keepConnected.takeoffs === 1 ? 'goes' : 'go'}, {count(pending.plan.keepConnected.runs, 'connected piece')} {pending.plan.keepConnected.runs === 1 ? 'stays' : 'stay'} and {count(pending.plan.keepConnected.opens, 'end')} {pending.plan.keepConnected.opens === 1 ? 'is' : 'are'} left open
+                      {pending.plan.keepConnected.tags > 0 ? `. ${count(pending.plan.keepConnected.tags, 'tag')} on what is deleted ${pending.plan.keepConnected.tags === 1 ? 'goes' : 'go'} too` : ''}.
+                    </p>
+                  )}
                   <p>You can undo this.</p>
                 </>
               )}
@@ -69,6 +77,11 @@ export function DeleteConfirmDialog({ pending, onClose, onConfirm }: { readonly 
           {pending?.plan.kind === 'dependents' && pending.plan.canTakeAll && (
             <AlertDialogAction variant="destructive" onClick={() => onConfirm('cascade')} data-testid="delete-take-all">
               Delete all of these
+            </AlertDialogAction>
+          )}
+          {pending?.plan.kind === 'dependents' && pending.plan.keepConnected && (
+            <AlertDialogAction variant="outline" onClick={() => onConfirm('disconnect', pending.plan.kind === 'dependents' ? pending.plan.keepConnected?.ids : undefined)} data-testid="delete-keep-connected">
+              Delete it, keep connected runs
             </AlertDialogAction>
           )}
           {pending?.plan.kind === 'dependents' && (

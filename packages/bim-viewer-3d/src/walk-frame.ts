@@ -3,10 +3,12 @@
 
 /** As many pixels as a 1080p screen. A sharper or larger screen shows the same picture scaled up. */
 const PIXELS = 1920 * 1080;
+/** A software renderer shades every sample on the CPU. The first step draws a quarter of these pixels. */
+const SOFTWARE_PIXELS = 512 * 288;
 
 /** The pixel ratio to draw a walk at in a view this large, CSS pixels. Never more than `ratio`. */
-export function walkPixelRatio(ratio: number, width: number, height: number): number {
-  return Math.min(ratio, Math.sqrt(PIXELS / Math.max(1, width * height)));
+export function walkPixelRatio(ratio: number, width: number, height: number, software = false): number {
+  return Math.min(ratio, Math.sqrt((software ? SOFTWARE_PIXELS : PIXELS) / Math.max(1, width * height)));
 }
 
 /** Keep a pixel on each axis. A fixed 0.5 minimum would cancel every detail step on a 4K walk. */

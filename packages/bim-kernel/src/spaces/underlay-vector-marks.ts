@@ -56,9 +56,16 @@ const TURN_DEG = [0, 90, 180, 270] as const;
 /** Mirroring across the vertical axis, then turning by t, mirrors across the line at 90 + t/2 degrees. */
 const MIRROR_AXIS_DEG = [90, 135, 0, 45] as const;
 
-type Point = readonly [bigint, bigint];
-interface Chain { readonly points: readonly Point[]; readonly closed: boolean }
-type ChainRead = { readonly ok: true; readonly chain: Chain } | { readonly ok: false; readonly reason: string };
+/** A point in thousandths of a page point. */
+export type VectorMarkPoint = readonly [bigint, bigint];
+type Point = VectorMarkPoint;
+export interface VectorMarkChain { readonly points: readonly Point[]; readonly closed: boolean }
+type Chain = VectorMarkChain;
+/** A picked mark read as one chain, with the layer index its segments are on. */
+export type VectorMarkChainRead =
+  | { readonly ok: true; readonly chain: Chain; readonly layer: number }
+  | { readonly ok: false; readonly reason: string };
+type ChainRead = VectorMarkChainRead;
 
 const key = (p: Point) => `${p[0]},${p[1]}`;
 
@@ -71,7 +78,7 @@ function stored(v: number): bigint | null {
 }
 
 /** Read picked segments as one simple open chain or one closed loop, in walking order. */
-function readChain(vectors: UnderlayVectorData, picked: readonly number[], name: string): ChainRead {
+export function readVectorMarkChain(vectors: UnderlayVectorData, picked: readonly number[], name: string): ChainRead {
   if (!Array.isArray(picked) || picked.length < MIN_SEGMENTS || picked.length > MAX_SEGMENTS) {
     return { ok: false, reason: `Pick ${MIN_SEGMENTS} to ${MAX_SEGMENTS} segments for the ${name}.` };
   }
@@ -123,7 +130,7 @@ function readChain(vectors: UnderlayVectorData, picked: readonly number[], name:
     if (!(closed && here === start)) points.push(there);
   }
   if (used.size !== ends.length) return { ok: false, reason: `The ${name}'s segments don't join into one chain.` };
-  return { ok: true, chain: { points, closed } };
+  return { ok: true, chain: { points, closed }, layer: layer ?? 0 };
 }
 
 /** Quarter turns counterclockwise, after an optional mirror across the page's vertical axis. */
@@ -217,12 +224,12 @@ export function reviewUnderlayVectorMarks(model: Pick<ModelState, "elements">, s
 
 /** The same comparison on a PDF page's stored vectors, before they are linked. */
 export function reviewVectorMarks(vectors: UnderlayVectorData, spec: Omit<VectorMarkReviewSpec, "underlayId">): VectorMarkReview {
-  const exemplar = readChain(vectors, spec.exemplar, "exemplar");
+  const exemplar = readVectorMarkChain(vectors, spec.exemplar, "exemplar");
   if (!exemplar.ok) return unavailable(exemplar.reason);
   if (Array.isArray(spec.candidate) && spec.candidate.length <= MAX_SEGMENTS && spec.exemplar.some((i) => spec.candidate.includes(i))) {
     return unavailable("The exemplar and the candidate share a segment.");
   }
-  const candidate = readChain(vectors, spec.candidate, "candidate");
+  const candidate = readVectorMarkChain(vectors, spec.candidate, "candidate");
   if (!candidate.ok) {
     // A malformed pick is the script's to fix; a real mark that doesn't join up is simply not a copy.
     return /branch|join/.test(candidate.reason) ? { status: "no_match", reason: candidate.reason } : unavailable(candidate.reason);

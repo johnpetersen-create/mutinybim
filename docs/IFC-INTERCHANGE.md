@@ -30,6 +30,15 @@ node packages/bim-cli/bin/mutiny.mjs new equipment.model.json --example ifc-inte
 node packages/bim-cli/bin/mutiny.mjs export ifc equipment.model.json --schema IFC4 --out equipment.ifc
 ```
 
+## Cable tray and busway with their bends
+
+The profile also writes an open data cable tray (`electrical.data_tray`) and an enclosed busway coordination envelope (`electrical.busway_path`), the two profile paths described in [data hall routing](DATA-HALL-ROUTING.md). Tray straights are `IfcCableCarrierSegment` CABLETRAYSEGMENT and its bends `IfcCableCarrierFitting` BEND, on a DATA system with cable carrier ports. Busway straights are `IfcCableSegment` BUSBARSEGMENT and its bends a user-defined `IfcCableFitting` named as a coordination envelope, on an ELECTRICAL system with cable ports. Straights are swept solids and bends are open tessellated surfaces, as for ducts. A tray needs a wall thinner than its height and half its width. A busway envelope has no wall. Only the registered 90° plan bend of each path is written, joined at both ends on the same storey and system. Branches, rises, caps, devices, other turns and a piece on another path's system stop the export with the reason. The busway is not a product, and nothing here rates capacity, fill or clearance. Showcase G-960 draws both paths and their bends in plan and lists their IFC classes.
+
+```sh
+node packages/bim-cli/bin/mutiny.mjs new tray-busway.model.json --example ifc-interchange-tray-busway
+node packages/bim-cli/bin/mutiny.mjs export ifc tray-busway.model.json --schema IFC4 --out tray-busway.ifc
+```
+
 ## Text and remote models
 
 The bounded IFC4 profile rejects unpaired UTF-16 surrogates in STEP attributes. Both exporters write supplementary characters as STEP `X4` escapes so independent readers can recover the original text.
@@ -49,6 +58,7 @@ It imports the original again and compares the imported records with the model. 
 - Locks don't stop the export. The report says they aren't in the file.
 - A model whose active phase or group wasn't the default when the file was imported stops, because every object got that phase or group. `--keep-original` doesn't change that.
 - If the link was moved or turned before the import, give its place with `--base-placement x,y,z,degrees` (metres, then degrees). When every object is off by one shift, the error suggests the numbers. **Use them only if the link was moved in the app.** An original whose storey was shifted sideways with everything on it looks the same, and is accepted with those numbers. The report names the place that was used. A model where you moved every object by one shift looks the same, so it stops too.
+- The link's place is where the linked IFC sat in the model when it was imported. An object without property sets doesn't show it for sure, because somebody can have moved that object to where the file has it. So without `--base-placement`, when only such objects are in place and more others are moved or turned together, the export stops. If the link was moved before the import and not since, read its exact place in the app: **Linked models**, then **Adjust position**. The app shows where the link is now, not where it was at the import, and for a link that MutinyBIM placed by itself, such as from Autodesk Docs in an app that offers that, only the adjustment to that place. The error also suggests a place to try. **That number is wrong if those objects were also moved in the model**, and it is rounded, so it can miss the exact place. Untouched objects can then seem to differ, and the export asks for `--keep-original`; give the exact place first. If the link was never moved and you moved those objects together, give `--base-placement 0,0,0,0`; the error leaves that out when objects with property sets don't fit there. When no more are moved together than are in place, the moves are written with the link at 0,0,0,0. Whenever something is written as moved and only such objects support the place, given or not, the report says that nothing certain shows it. With the import's record none of this is needed.
 - `--schema`, `--name` and `--time` aren't allowed with `--base`: the original decides them. Its header and owner history stay as they are.
 
 ### With the import's record

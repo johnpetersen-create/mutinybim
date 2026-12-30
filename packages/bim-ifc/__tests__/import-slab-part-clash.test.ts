@@ -20,11 +20,11 @@ type V = readonly [number, number, number];
 
 const opts = { model: hostModel(), referenceId: "ref", sourceKey: "clash", sourceId: "v1", label: "Other tool", disciplines: ["architecture"], meshFiles: true };
 
-/** A plate 4 m along x and 1 m deep, 200 thick, its far side leaning 50 mm (so no native slab holds it), its underside 20 mm down into the wall. */
+/** A plate 4 m along x and 1 m deep, 200 thick, its far side and one end leaning 50 mm (so neither a native slab nor an extrusion holds it, and it comes in as a mesh), its underside 20 mm down into the wall. */
 function plateFaces(x0: number): V[][][] {
   const z0 = 2980;
   const bottom: V[] = [[x0, -500, z0], [x0 + 4000, -500, z0], [x0 + 4000, 500, z0], [x0, 500, z0]];
-  const top: V[] = [[x0, -500, z0 + 200], [x0 + 4000, -500, z0 + 200], [x0 + 4000, 450, z0 + 200], [x0, 450, z0 + 200]];
+  const top: V[] = [[x0, -500, z0 + 200], [x0 + 3950, -500, z0 + 200], [x0 + 3950, 450, z0 + 200], [x0, 450, z0 + 200]];
   const sides = bottom.map((a, i) => [[a, bottom[(i + 1) % 4]!, top[(i + 1) % 4]!, top[i]!]]);
   return [[[...bottom].reverse()], [[...top]], ...sides];
 }
@@ -64,7 +64,7 @@ afterEach(() => {
 describe("a slab imported as a generic model is building fabric in clash checks", () => {
   it("control: the same plates from another class are checked as services and clash", async () => {
     // Before the geometry engine loads, each plate is its file's plan hull, an outline: an overlap is a place to look.
-    const got = land(file("IFCMEMBER", ".MULLION."));
+    const got = land(file("IFCPLATE", ".SHEET."));
     expect(got.parts).toBe(2);
     expect(clashes(got.model)).toContain("clash-outline");
     expect(clashes(got.model)).not.toContain("clash-hard");
@@ -81,7 +81,7 @@ describe("a slab imported as a generic model is building fabric in clash checks"
   });
 
   it("a finish laid into a slab plate meets it by design, as on a native slab; on other plates it clashes", () => {
-    const control = land(file("IFCMEMBER", ".MULLION.", true));
+    const control = land(file("IFCPLATE", ".SHEET.", true));
     expect(control.parts).toBe(3);
     const finishClashes = (model: ModelState) => {
       const engine = new LintEngine();

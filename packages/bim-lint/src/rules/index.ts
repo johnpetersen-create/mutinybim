@@ -1,5 +1,6 @@
 import { connectorRules } from "./connector-integrity";
 import { coordinationRules } from "./packs/coordination";
+import { linkedCopyRules } from "./packs/linked-copies";
 import { documentRules } from "./packs/documents";
 import { envelopeRules } from "./packs/envelope";
 import { placementRules } from "./packs/placement";
@@ -12,6 +13,7 @@ import { wallFloorJunctionRules } from "./packs/wall-floor-junctions";
 import { wallJunctionRules } from "./packs/wall-junctions";
 import { wallRecessFitRule } from "./packs/wall-recess-fit";
 import { wallTopStructureGapRule } from "./packs/wall-top-structure-gap";
+import { castInHostRule } from "./packs/cast-in-host";
 import { ceilingThroughRoofRule } from "./packs/shell-crossings";
 import { ceilingCrossingRules } from "./packs/ceiling-crossings";
 import { typicalRules } from "./packs/typicals";
@@ -26,6 +28,7 @@ import type { RuleDef } from "./registry";
  */
 const BUILTIN_GROUPS: readonly (readonly [readonly RuleDef[], number])[] = [
   [coordinationRules, 100],
+  [linkedCopyRules, 105],
   [placementRules, 200],
   [clearanceRules, 300],
   [systemRules, 400],
@@ -40,6 +43,7 @@ const BUILTIN_GROUPS: readonly (readonly [readonly RuleDef[], number])[] = [
   [[wallTopStructureGapRule], 1285],
   [[wallEndJunctionRule], 1290],
   [[wallRecessFitRule], 1292],
+  [[castInHostRule], 1294],
   [[ceilingThroughRoofRule], 1295],
   [ceilingCrossingRules, 1296],
   [typeSizeRules, 1297],

@@ -11,11 +11,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`equipment.reviewSubsystemAssembly`](#equipmentreviewsubsystemassembly): Review named service boundaries between separately defined native subsystem groups.
 - [`equipment.reviewSubsystem`](#equipmentreviewsubsystem): Reviews exact type, zone, mount, world connector pose and opening profile.
 - [`equipment.place`](#equipmentplace): Set the primary material at placement with `values: { "material.id": "architecture.vitreous_china" }` alongside declared instance parameters.
+- [`equipment.castIn`](#equipmentcastin): Says which one element parts are cast into: a reinforcing cage in its pier, an embedded plate in its wall.
 - [`equipment.hostOnWall`](#equipmenthostonwall): Re-hosts existing placed parts flush onto a wall finish face (`wall_face` host), moving and orienting each part onto the finish face (`"nearest"` snaps each part to its closest wall) so wall-anchored symbols clear the wall thickness and follow future wall edits.
 - [`equipment.hostOnLinkedWall`](#equipmenthostonlinkedwall): Snap existing parts to the nearest wall face in a specific linked IFC instance.
 - [`equipment.changeType`](#equipmentchangetype): Points placed equipment at another type.
 - [`equipment.setHost`](#equipmentsethost): Stands placed parts on a slab or roof (`onSlab`), or takes them off it (`null`), with an optional curb or stand height (`curb`; `null` removes it, absent keeps it).
 - [`equipment.setClass`](#equipmentsetclass): Gives placed parts a class, or clears it with `classId: null` (`set_element_class`): the `parts` named, and every part placed so far of a part `type`.
+- [`equipment.setDiscipline`](#equipmentsetdiscipline): Says which trade placed parts belong to (`set_part_discipline`), so a view of that trade prints them in full and others print them grey: a booster made as mechanical equipment, on its plumbing sheet.
 - [`equipment.changeLevel`](#equipmentchangelevel): Moves placed parts (equipment, fans, heat pumps, terminals, fixtures, devices) to another level in one edit (`set_part_level`).
 - [`equipment.controlZone`](#equipmentcontrolzone): Binds switches (single-pole, 3-way/4-way travelers), scene keypads, 0-10V dimmers, occupancy or daylight sensors to the lighting fixtures or controlled receptacles they govern under one lowercase switch-leg letter (`"a"`, `"b"`), control wiring protocol (`"line_voltage"`, `"0-10v"`, `"dali"`, `"low_voltage"`, `"wireless"`), and optional emergency lighting mode (`"none"`, `"unswitched"`, `"switched"` UL 924).
 
@@ -463,13 +465,13 @@ export default defineScript({
 
 ## equipment.place
 
-Set the primary material at placement with `values: { "material.id": "architecture.vitreous_china" }` alongside declared instance parameters. The material ID is text up to 160 characters. See `wc-closet-bend`. On a beam, supply `at`, level-relative `height` and `onBeam: { beam, station, followXY: true }` to follow a straight beam during a plan move. Station measures from the start for the elevation check. Omit followXY to leave the part in place. Moving the device never moves the beam. See beam-sensor. Set `discipline` to a registered ID to file this instance under a different trade, e.g. `civil` for a generic site bollard (example `bollard-reader`). Omit it to keep the category default. Pass `curb` with `onSlab` (the id of a slab or a roof) to stand the part on a curb or stand of that height: the base is seated at the top of the slab or roof plus the curb, the curb is drawn under the footprint and stored on the part. It states how high the part stands, not what holds it up. Pass definition from a custom part builder alongside its type ID. People come by name: put `people.casual-woman`, `people.office-man`, `people.casual-man`, `people.construction-woman`, `people.construction-man` or `people.vest-man` (or one of your organization's own list) in reads.partTypes and place it as a type; its file is fetched only then. See example people-by-name. On a wall face, the origin is the back of the part and local +Y faces the room. Centre a box at y equal to half its width to keep it outside the wall. Places one part (equipment, a fixture, a device) on a level; its connectors are route ends (`placed.connector("supply")`). Pass `onWall` (`{ wall, along?, side?, toward?, offset? }` or `"nearest"`) to mount wall-hosted devices flush on the wall finish face with local `+Y` into the room so annotative symbols stay outside the wall thickness and follow wall edits. Pass `onPart` (a placed part's id) to mount it on that part (a card reader on a bollard): `height` is then above that part's base, and it moves, turns and rises with it. Use `onPointComponent` for the same physical mount on a native point component. Include component in reads.kinds. `height` is the part's base above the level; for the built-in panelboards and switchboards at version 3 (`builtin:panelboard-125-208-1ph@3`, `builtin:panelboard-225-480@3`, `builtin:panelboard-225-mcb@3`, `builtin:panelboard-225-480-mcb@3`, `builtin:switchboard-800-480@3`) that is the bottom of the enclosure, so a 30 in. load center with its top at 6'-6" takes `height: units.in(48)`. Version 1 of those types drew the enclosure 300 mm above `height` and had no NEC 110.26(E) dedicated space; it stays readable for models that placed it, and placing it reports which version is current. Version 2 uses the enclosure bottom and keeps its earlier overhead-only check ending at a suspended ceiling. Version 3 checks dedicated space in the equipment footprint (floor to 6 ft above the enclosure or to the lower structural ceiling, including the space above removable tiles), so checks.clashes types ['dedicated_space'] flags a duct or pipe in it. Their working space (NEC 110.26(A)) is in front of the door: the part's +Y side, which the clearance data names face "left" (part frame: x along the part, y to its left). `onSlab` (a slab or roof id) makes it the part's host. On a roof the part is seated on the roof's top even with no curb, unless you pass `height`; on a shed, gable, hip or zoned roof that is the height of the slope at the part's origin, and a part off the roof's edge or over an opening with no roof under it is refused. Raising or thickening the host later does not move the part: checks.clashes types ['placement'] says how far off it is, and `equipment.setHost` seats it again. Over an opening in a slab its footprint decides: a curb or base whose edge bears on the slab round the opening (an exhaust fan over a shaft, a roof hatch) stands on the slab, and checks.clashes types ['placement'] passes it (an info note when the opening runs out past the footprint); one with none of the slab under its footprint is a floating-equipment warning that it is over an opening in its host slab, told apart from a host that is gone (see the fan-over-shaft-opening example). `values` names the type's instance parameters: a name it lacks is refused before any edit, saying what the type takes and how to declare it (an air terminal drawn with `parts.part` gets `airflow` and `room` from `part.terminalParams()`). Wall caps and intake hoods (`builtin:wall-cap-4@1`, `builtin:intake-hood-6@1`) mount on the outside face of a wall with `onWall: { wall, along, side }`. A part on a wall face is held up by that wall, on either face: checks.clashes types ['placement'] never reads it as outside the building, and touching that face is no clash. So is a part placed free (with `at` and `rotationDeg`, no `onWall`) whose body touches the outside face of a wall within tolerance_in: an eave bracket row, a pergola's ledger, a sunshade, or the edge of a roof: a fascia, rake trim, a gutter (example `facade-bracket-placement`). A part that belongs outdoors and touches neither, such as a site light or a downspout past the eave, needs a boolean type parameter `site` set to true with `PartBuilder.param`: then it is neither outside the building nor floating. A part made for a ceiling (a diffuser, a troffer) that touches a facade or a roof's edge from outside is still outside the building. For a sill pan or frame anchor, set the boolean type parameter `opening_accessory` to true with `PartBuilder.param` (example `window-trim-on-wall-face`). The part must fit the rough opening in its host wall. Other parts still clash with a window or door, even when wall-mounted.
+Set the primary material at placement with `values: { "material.id": "architecture.vitreous_china" }` alongside declared instance parameters. The material ID is text up to 160 characters. See `wc-closet-bend`. On a beam, supply `at`, level-relative `height` and `onBeam: { beam, station, followXY: true }` to follow a straight beam during a plan move. Station measures from the start for the elevation check. Omit followXY to leave the part in place. Moving the device never moves the beam. See beam-sensor. Set `discipline` to a registered ID to file this instance under a different trade, e.g. `civil` for a generic site bollard (example `bollard-reader`). Omit it to keep the category default. `general` names no trade: a part whose type came from an IFC file is then drawn in ink on the plans of the trades its IFC class belongs to, and on a view set to `general`; any other part filed under `general` is halftone on every trade's plan. Pass `curb` with `onSlab` (the id of a slab or a roof) to stand the part on a curb or stand of that height: the base is seated at the top of the slab or roof plus the curb, the curb is drawn under the footprint and stored on the part. It states how high the part stands, not what holds it up. Pass definition from a custom part builder alongside its type ID. People come by name: put `people.casual-woman`, `people.office-man`, `people.casual-man`, `people.construction-woman`, `people.construction-man` or `people.vest-man` (or one of your organization's own list) in reads.partTypes and place it as a type; its file is fetched only then. See example people-by-name. On a wall face, the origin is the back of the part and local +Y faces the room. Centre a box at y equal to half its width to keep it outside the wall. Places one part (equipment, a fixture, a device) on a level; its connectors are route ends (`placed.connector("supply")`). Pass `onWall` (`{ wall, along?, side?, toward?, offset? }` or `"nearest"`) to mount wall-hosted devices flush on the wall finish face with local `+Y` into the room so annotative symbols stay outside the wall thickness and follow wall edits. Pass `onPart` (a placed part's id) to mount it on that part (a card reader on a bollard): `height` is then above that part's base, and it moves, turns and rises with it. Use `onPointComponent` for the same physical mount on a native point component. Include component in reads.kinds. `height` is the part's base above the level; for the built-in panelboards and switchboards at version 3 (`builtin:panelboard-125-208-1ph@3`, `builtin:panelboard-225-480@3`, `builtin:panelboard-225-mcb@3`, `builtin:panelboard-225-480-mcb@3`, `builtin:switchboard-800-480@3`) that is the bottom of the enclosure, so a 30 in. load center with its top at 6'-6" takes `height: units.in(48)`. Version 1 of those types drew the enclosure 300 mm above `height` and had no NEC 110.26(E) dedicated space; it stays readable for models that placed it, and placing it reports which version is current. Version 2 uses the enclosure bottom and keeps its earlier overhead-only check ending at a suspended ceiling. Version 3 checks dedicated space in the equipment footprint (floor to 6 ft above the enclosure or to the lower structural ceiling, including the space above removable tiles), so checks.clashes types ['dedicated_space'] flags a duct or pipe in it. Their working space (NEC 110.26(A)) is in front of the door: the part's +Y side, which the clearance data names face "left" (part frame: x along the part, y to its left). `onSlab` (a slab or roof id) makes it the part's host. On a roof the part is seated on the roof's top even with no curb, unless you pass `height`; on a shed, gable, hip or zoned roof that is the height of the slope at the part's origin, and a part off the roof's edge or over an opening with no roof under it is refused. Raising or thickening the host later does not move the part: checks.clashes types ['placement'] says how far off it is, and `equipment.setHost` seats it again. Over an opening in a slab its footprint decides: a curb or base whose edge bears on the slab round the opening (an exhaust fan over a shaft, a roof hatch) stands on the slab, and checks.clashes types ['placement'] passes it (an info note when the opening runs out past the footprint); one with none of the slab under its footprint is a floating-equipment warning that it is over an opening in its host slab, told apart from a host that is gone (see the fan-over-shaft-opening example). `values` names the type's instance parameters: a name it lacks is refused before any edit, saying what the type takes and how to declare it (an air terminal drawn with `parts.part` gets `airflow` and `room` from `part.terminalParams()`). Wall caps and intake hoods (`builtin:wall-cap-4@1`, `builtin:intake-hood-6@1`) mount on the outside face of a wall with `onWall: { wall, along, side }`. A part on a wall face is held up by that wall, on either face: checks.clashes types ['placement'] never reads it as outside the building, and touching that face is no clash. So is a part placed free (with `at` and `rotationDeg`, no `onWall`) whose body touches the outside face of a wall within tolerance_in: an eave bracket row, a pergola's ledger, a sunshade, or the edge of a roof: a fascia, rake trim, a gutter (example `facade-bracket-placement`). A part that belongs outdoors and touches neither, such as a site light or a downspout past the eave, needs a boolean type parameter `site` set to true with `PartBuilder.param`: then it is neither outside the building nor floating. A part made for a ceiling (a diffuser, a troffer) that touches a facade or a roof's edge from outside is still outside the building. For a sill pan or frame anchor, set the boolean type parameter `opening_accessory` to true with `PartBuilder.param` (example `window-trim-on-wall-face`). The part must fit the rough opening in its host wall. Other parts still clash with a window or door, even when wall-mounted.
 
 ```ts
-place(ctx: ScriptContext, spec: { level: string; type: string; definition?: PartTypeDefinition; at?: PlanPoint; height?: Measure; rotationDeg?: number; mount?: Exclude<SubsystemMount, "as_drawn">; mark?: string; values?: Record<string, string | number | boolean>; onSlab?: string; curb?: Measure; onWall?: WallMountSpec | "nearest"; onPart?: string; onPointComponent?: string; onBeam?: BeamMountSpec; discipline?: string; zone?: string; id?: string }): PlacedPart
+place(ctx: ScriptContext, spec: { level: string; type: string; definition?: PartTypeDefinition; at?: PlanPoint; height?: Measure; rotationDeg?: number; mount?: Exclude<SubsystemMount, "as_drawn">; mark?: string; values?: Record<string, string | number | boolean>; onSlab?: string; curb?: Measure; onWall?: WallMountSpec | "nearest"; onLinkedWall?: LinkedWallPlaceSpec | "nearest"; onPart?: string; onPointComponent?: string; onBeam?: BeamMountSpec; discipline?: string; zone?: string; id?: string }): PlacedPart
 ```
 
-Topics: material.id, primary material, fixture material, part discipline, equipment discipline, place by trade, generic part, inline definition, pull station, place equipment, rooftop unit, rtu, water heater, panel, fixture, device, wall mount, wall face, window trim, window surround, sill pan, facade trim, wall host, onWall, onSlab, curb, stand, equipment stand, water heater stand, raised equipment, slab host, roof curb, stand on a roof, over an opening, receptacle, switch, connect equipment, library part, built-in part, panel mounting height, panelboard height, bottom of enclosure, dedicated space, NEC 110.26, values, has no parameter, wall cap, sidewall register, onPointComponent, onPart, onBeam, followXY, beam mount, beam mounted sensor, follow beam, move a beam with a device, mount on a part, part host, bollard, card reader, person, people, people by name, character, npc, human, figure
+Topics: material.id, primary material, fixture material, part discipline, equipment discipline, place by trade, generic part, inline definition, pull station, place equipment, rooftop unit, rtu, water heater, panel, fixture, device, wall mount, wall face, window trim, window surround, sill pan, facade trim, wall host, onWall, onLinkedWall, linked wall, snap to linked wall, onSlab, curb, stand, equipment stand, water heater stand, raised equipment, slab host, roof curb, stand on a roof, over an opening, receptacle, switch, connect equipment, library part, built-in part, panel mounting height, panelboard height, bottom of enclosure, dedicated space, NEC 110.26, values, has no parameter, wall cap, sidewall register, onPointComponent, onPart, onBeam, followXY, beam mount, beam mounted sensor, follow beam, move a beam with a device, mount on a part, part host, bollard, card reader, person, people, people by name, character, npc, human, figure
 
 <details><summary>Example script</summary>
 
@@ -482,6 +484,76 @@ export default defineScript({
   run(ctx) {
     const rtu = equipment.place(ctx, { level: "L1", type: "acme.rtu.10t", at: { x: units.ft(20), y: units.ft(10) }, mark: "RTU-1" });
     routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(20), units.in(12)), system: { id: "sa-1", kind: "supply_air" }, from: rtu.connector("supply"), points: [{ x: units.ft(20), y: units.ft(0) }] });
+  },
+});
+```
+
+</details>
+
+## equipment.castIn
+
+Says which one element parts are cast into: a reinforcing cage in its pier, an embedded plate in its wall. Clash checks leave out the overlap with that element only, and only while the part stands inside its solid. A part that comes out by more than the clash tolerance is a `cast-in-host` error that says how far, one wholly outside says so, and clashes with anything else stay. **A sleeve**, a part hollow right through, is the other way round: it has to come out at both faces of the wall or slab it is cast into, and `cast-in-host` says when it stops short, hangs past the edge or isn't in it. A pipe, duct or damper wholly in its bore, insulation included, then meets no wall, and a pipe or duct is listed as a `penetration` to seal. One beside the sleeve, too big for it or hitting anything else is still a clash. A sleeve in an opening already cut for it needs none of this. See example cast-in-sleeve. Nothing moves: a cage doesn't follow its pier. A part with service connectors is refused. Null takes the statement off. Reinforcing set by the Concrete add-on (`rc.rebar_set`) already names its host. See example cast-in-cage.
+
+```ts
+castIn(ctx: ScriptContext, partIds: string | readonly string[], host: string | null): void
+```
+
+Topics: cast in, castIn, set_cast_in, embedded, embedded reinforcement, rebar cage, rebar clash, reinforcing in concrete, cage in pier, embed plate, cast-in-host, intended overlap, sleeve, cast-in sleeve, wall sleeve, floor sleeve, sleeve clash, pipe through a sleeve, damper in a sleeve
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A reinforcing cage cast into its pier.
+ *
+ * The bars overlap the concrete by design, and a clash check can't know that
+ * until the cage names its pier: `equipment.castIn`. Then the check leaves out
+ * that one overlap, as far as the cage stays inside. Here the first cage fits
+ * its pier. The second is 9 in. too long and is still reported, with how far
+ * it comes out. A sleeve through the first pier still hits its cage.
+ *
+ * Run it: `npm run example -- cast-in-cage`.
+ */
+import { building, checks, defineScript, equipment, parts, routes, units } from "@permitzip/bim-script";
+
+const { ft, in: inch } = units;
+/** Far from anything else in the model. */
+const at = (xFt: number, yFt: number) => ({ x: ft(3600 + xFt), y: ft(1600 + yFt) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  notes: { publicNote: "Name the pier a reinforcing cage is cast into, and see what the clash check still reports." },
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    const pier = parts.part("Concrete pier", { type: "24 x 24 x 48", category: "generic" });
+    pier.box({ length: inch(24), width: inch(24), height: inch(48) });
+    const pierType = pier.build();
+    const cageOf = (barLengthIn: number) => {
+      const cage = parts.part("Column cage", { type: `18 x 18 x ${barLengthIn}`, category: "generic" });
+      for (const x of [-8.5, 8.5]) for (const y of [-8.5, 8.5]) cage.cylinder({ diameter: inch(1), length: inch(barLengthIn) }, { x: inch(x), y: inch(y) });
+      return cage.build();
+    };
+
+    const place = (n: number, barLengthIn: number) => {
+      const pierId = equipment.place(ctx, { level, type: ctx.id("pier"), definition: pierType, at: at(n * 8, 0), mark: `P-${n + 1}` }).id;
+      const cageId = equipment.place(ctx, { level, type: ctx.id(`cage-${barLengthIn}`), definition: cageOf(barLengthIn), at: at(n * 8, 0), height: inch(3), mark: `CAGE-${n + 1}` }).id;
+      return { pierId, cageId };
+    };
+    const fits = place(0, 42);
+    const long = place(1, 54);
+    routes.along(ctx, { id: "cast-in-pipe", level, domain: "pipe", size: routes.pipe(inch(2), "copper"), height: inch(24), system: { id: "cast-in-water", kind: "domestic_cold_water", name: "Cold water (cast-in demo)" }, points: [at(-4, 8.5 / 12), at(4, 8.5 / 12)] });
+
+    const ids = [fits.pierId, fits.cageId, long.pierId, long.cageId];
+    const check = () => checks.clashReport(ctx, { ids, involving: true, types: ["hard"], detail: "full" }).findings?.map((f) => f.message);
+    ctx.report("Before", check());
+    equipment.castIn(ctx, fits.cageId, fits.pierId);
+    equipment.castIn(ctx, long.cageId, long.pierId);
+    ctx.report("After the cages name their piers", check());
+    ctx.label("Two piers with their cages cast in");
   },
 });
 ```
@@ -653,7 +725,7 @@ export default defineScript({
 
 ## equipment.setClass
 
-Gives placed parts a class, or clears it with `classId: null` (`set_element_class`): the `parts` named, and every part placed so far of a part `type`. Include "part" and "part_type" in reads.kinds to class every part of a type. Use it to say a part is building structure: a frame column, rafter, base or cap plate, brace rod, purlin or girt drawn as a part (a supplier's frame brought in as `generic` part types) takes `"struct.framing_part"`. One answer everywhere: it draws under Structure, lists under that class, and `checks.clashes` reads it as an obstacle like a column or beam, so a duct or a unit through it is still `clash-hard` (held to the structure clearance), while the part standing in a wall or bolted to the next frame piece is not a clash. It is one where it runs out through a roof or an exterior wall (example shell-crossings). A `generic` part nobody classed checks as before. Roof trim or an accessory drawn as a part (a rake, flashing, eave closure, gutter, downspout, skylight or hatch) takes `"arch.roof_part"`: a plan cut below it leaves it out, as it does the roof; schedules, clash checks and IFC read it as the generic part it was. The class is each part's own: class parts placed later again. Frame piece against frame piece is not checked for parts (`struct.member_clash` reads beams and columns, which have an axis and ends). Returns the ids it classed. Steel cast in concrete and drawn as a part (a tie, hairpin, rod, embedded plate or wire mesh) takes `"struct.cast_in_part"`: it draws under Structure, and a section shows it inside the concrete it cuts.
+Gives placed parts a class, or clears it with `classId: null` (`set_element_class`): the `parts` named, and every part placed so far of a part `type`. Include "part" and "part_type" in reads.kinds to class every part of a type. Use it to say a part is building structure: a frame column, rafter, base or cap plate, brace rod, purlin or girt drawn as a part (a supplier's frame brought in as `generic` part types) takes `"struct.framing_part"`. One answer everywhere: it draws under Structure, lists under that class, and `checks.clashes` reads it as an obstacle like a column or beam, so a duct or a unit through it is still `clash-hard` (held to the structure clearance), while the part standing in a wall or bolted to the next frame piece is not a clash. It is one where it runs out through a roof or an exterior wall (example shell-crossings). A `generic` part nobody classed checks as a service, except one an IFC import brought in as a slab or a member (a rafter, mullion or stringer) with the file's class kept: that is building fabric and needs no class here (example ifc-member-clash). Roof trim or an accessory drawn as a part (a rake, flashing, eave closure, gutter, downspout, skylight or hatch) takes `"arch.roof_part"`: a plan cut below it leaves it out, as it does the roof; schedules, clash checks and IFC read it as the generic part it was. The class is each part's own: class parts placed later again. Frame piece against frame piece is not checked for parts (`struct.member_clash` reads beams and columns, which have an axis and ends). Returns the ids it classed. Steel cast in concrete and drawn as a part (a tie, hairpin, rod, embedded plate or wire mesh) takes `"struct.cast_in_part"`: it draws under Structure, and a section shows it inside the concrete it cuts.
 
 ```ts
 setClass(ctx: ScriptContext, spec: { parts?: string | PlacedPart | readonly (string | PlacedPart)[]; type?: string; classId: string | null }): readonly string[]
@@ -801,6 +873,71 @@ export default defineScript({
       clear: [...frame, high, low].map(name).filter((m) => !asStructure.some((c) => c.between.includes(m))).sort(),
     });
     ctx.label(`Frame of ${frame.length} parts classed as structure: ${asGeneric.length} hard clashes before, ${asStructure.length} after`);
+  },
+});
+```
+
+</details>
+
+## equipment.setDiscipline
+
+Says which trade placed parts belong to (`set_part_discipline`), so a view of that trade prints them in full and others print them grey: a booster made as mechanical equipment, on its plumbing sheet. Each part keeps its id, place, values and connections, and its type and every other part of that category stay as they are. `null` goes back to the category's own discipline. Refused: a discipline the model doesn't know, one that what the part connects to rules out, or no change. To change one view and leave the part alone, use `documents.setView(ctx, view, { categoryOverrides: { "mep.pipe_accessory": { halftone: false } } })`.
+
+```ts
+setDiscipline(ctx: ScriptContext, spec: { parts: string | PlacedPart | readonly (string | PlacedPart)[]; discipline: string | null }): readonly string[]
+```
+
+Topics: discipline, trade, halftone, grey, gray, reference tone, wrong discipline, classification, booster pump, plumbing plan, set_part_discipline
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- water-service-and-return
+ * A 4 in. cold water service through a backflow preventer, and a hot water return with its balancing valve,
+ * drawn first as part of the supply and then put on a system of its own. The plan prints CW, HW and HWR.
+ */
+import { building, defineScript, documents, drafting, equipment, plumbing, routes, units } from "@permitzip/bim-script";
+
+const { ft, mm } = units;
+const inch = units.in;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { sheet: { type: "text", label: "Number of the new sheet", default: "P-947", maxLength: 20 } },
+  run(ctx, params) {
+    ctx.note({ publicNote: "Draw a 4 in. water service with an RPZ, a hot water main and its return, and print them on a sheet." });
+    const level = building.level(ctx, { name: "Water service study", elevation: ft(420), buildingStory: false });
+    const p = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+    // The 4 in. assembly goes on a 4 in. pipe. A 2 in. one is refused there, never put in at another size.
+    const cold = { id: "study-cw", kind: "domestic_cold_water", name: "Cold water (study)" } as const;
+    const service = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(inch(4), "copper"), system: cold, height: ft(3), points: [p(0, 0), p(40, 0)] });
+    const rpz = plumbing.placeAccessory(ctx, { segment: service.segment(1), kind: "rpz", at: ft(12), mark: "BFP-S1" });
+
+    // A booster made as mechanical equipment is grey on a plumbing plan until it is told which trade it belongs to.
+    const booster = equipment.place(ctx, { level, type: "builtin:plumbing-booster-pump@1", at: p(32, 14), mark: "BP-S1", discipline: "mechanical" });
+    equipment.setDiscipline(ctx, { parts: booster, discipline: "plumbing" });
+
+    const hot = { id: "study-hw", kind: "domestic_hot_water", name: "Hot water (study)" } as const;
+    const main = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(inch(1.5), "copper"), system: hot, height: ft(9), points: [p(0, 4), p(40, 4)] });
+    // Drawn on the supply's own system, this would print HW from end to end.
+    const back = routes.branch(ctx, { trunk: main.segment(1), level, domain: "pipe", size: routes.pipe(inch(0.75), "copper"), system: hot, height: ft(9), points: [p(26, 4), p(26, 9), p(0, 9)] });
+    const own = routes.setBranchSystem(ctx, { takeoff: back, system: { id: "study-hwr", kind: "domestic_hot_water_return", name: "Hot water return (study)" } });
+    const valve = plumbing.placeAccessory(ctx, { segment: back.segment(2), kind: "balancing_valve", at: ft(20) });
+
+    const plan = documents.planView(ctx, { level, name: "Water service study", scale: 48, discipline: "plumbing" });
+    documents.setCrop(ctx, plan, { from: p(-4, -6), to: p(44, 20) });
+    // The first CW code moves 6 mm along its pipe, on this plan only. documents.resetRunLabel puts it back.
+    documents.moveRunLabel(ctx, { view: plan, run: service.segment(1), code: mm(6), which: 1 });
+    drafting.note(ctx, { view: plan, at: p(1, 17), text: "RPZ: SET THE RELIEF OPENING OVER A DRAIN", width: mm(70) });
+    const sheet = documents.sheet(ctx, { number: params.sheet, name: "WATER SERVICE STUDY" });
+    documents.place(ctx, sheet, plan, { x: mm(220), y: mm(170) });
+
+    ctx.report("Water service", { rpz: rpz.partTypeId, valve: valve.family, returnPieces: own.elementIds.length, plan });
+    ctx.label("4 in. water service and hot water return");
   },
 });
 ```

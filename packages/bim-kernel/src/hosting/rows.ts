@@ -76,7 +76,13 @@ export function openingWallFit(opening: OpeningSource, elements: Elements, optio
 }): { readonly sillMm: number; readonly problem: string | null } {
   const sillMm = effectiveSillMm(opening, elements);
   const authored = opening.values?.[OPENING_SILL_KEY];
-  const { what, heightMm, hostName, hostHeightMm, units, rejectNonLengthSill } = options;
+  const { what, heightMm, hostName, units, rejectNonLengthSill } = options;
+  const pastTop = openingRunsPastTop(opening);
+  // One that may run past the top still has to start in the wall, or it cuts nothing.
+  if (pastTop && options.hostHeightMm !== null && sillMm > options.hostHeightMm - 0.5) {
+    return { sillMm, problem: `The ${what}'s bottom would be ${lengthText(sillMm, units)} up, at or above the top of ${hostName} (${lengthText(options.hostHeightMm, units)}), so it would cut no wall. Lower the sill` };
+  }
+  const hostHeightMm = pastTop ? null : options.hostHeightMm;
   const problem = rejectNonLengthSill && authored !== undefined && typeof authored !== "number"
     ? `The ${what}'s sill height is a length in mm`
     : openingSillProblem(what, typeof authored === "number" ? authored : sillMm, heightMm, hostName, hostHeightMm, units);
@@ -116,6 +122,57 @@ function cutMm(v: unknown): number {
 
 export function roundOpening(el: OpeningSource, elements: Elements): boolean {
   return el.openingType === "opening" && elementTypeValue(elements, el as BimElement, OPENING_SHAPE_KEY) === "round";
+}
+
+/**
+ * True on a plain opening that is meant to run past the top of its wall: a sleeve centred on the wall's top, a beam
+ * pocket open at the head. Its size and place stay as asked, and only the wall that is there is cut. Without it, an
+ * opening whose head stands above the wall is refused as before. Its own value only: a type can't ask for this.
+ */
+export const OPENING_PAST_TOP_KEY = "opening.past_top";
+
+/**
+ * A name shared by plain openings in one wall that are meant to run into each other (a sleeve that breaks into a
+ * louver opening). Each keeps its own record, size and mark; where they overlap the wall is cut once. Two openings
+ * that don't share a name still can't overlap, and a door or window never can.
+ */
+export const OPENING_COMBINE_KEY = "opening.combine";
+
+type PlainSource = { readonly openingType: string; readonly values?: Readonly<Record<string, unknown>> };
+
+/** Whether an opening may run past its wall's top (`OPENING_PAST_TOP_KEY`). */
+export function openingRunsPastTop(el: PlainSource): boolean {
+  return el.openingType === "opening" && el.values?.[OPENING_PAST_TOP_KEY] === true;
+}
+
+function combineNameOf(el: PlainSource): string | null {
+  const name = el.openingType === "opening" ? el.values?.[OPENING_COMBINE_KEY] : undefined;
+  return typeof name === "string" && name.trim() !== "" ? name.trim() : null;
+}
+
+/** Whether two openings in one wall were both told they may overlap each other (`OPENING_COMBINE_KEY`). */
+export function openingsCombine(a: PlainSource, b: PlainSource): boolean {
+  const name = combineNameOf(a);
+  return name !== null && name === combineNameOf(b);
+}
+
+/** Why these values can't be an opening's, or null. Only a plain opening runs past the wall's top or into another. */
+export function openingArrangementProblem(what: string, openingType: string, values: Readonly<Record<string, unknown>>): string | null {
+  const past = values[OPENING_PAST_TOP_KEY], name = values[OPENING_COMBINE_KEY];
+  if (past !== undefined && past !== null && typeof past !== "boolean") return `${OPENING_PAST_TOP_KEY} is true or false: whether the ${what} may run past the top of its wall`;
+  if (name !== undefined && name !== null && (typeof name !== "string" || name.trim() === "")) return `${OPENING_COMBINE_KEY} is a name, the same on each opening the ${what} may run into`;
+  if (openingType === "opening" || (past !== true && typeof name !== "string")) return null;
+  return `A ${what} has to stand whole in its wall. Only a plain opening may ${past === true ? "run past the wall's top" : "run into another"}`;
+}
+
+/** Whether `inner` cuts nothing that `outer` doesn't. Both are an opening's own outline, which is convex. */
+export function profileCovers(outer: readonly Vec2[], inner: readonly Vec2[]): boolean {
+  const twice = outer.reduce((sum, p, i) => { const q = outer[(i + 1) % outer.length] ?? p; return sum + p.x * q.y - q.x * p.y; }, 0);
+  const turn = Math.sign(twice);
+  return turn !== 0 && inner.length > 0 && inner.every((p) => outer.every((a, i) => {
+    const b = outer[(i + 1) % outer.length] ?? a;
+    return turn * ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) >= -0.1 * Math.hypot(b.x - a.x, b.y - a.y);
+  }));
 }
 
 /** Inscribed bore in host stations and heights above the host base, in mm. */

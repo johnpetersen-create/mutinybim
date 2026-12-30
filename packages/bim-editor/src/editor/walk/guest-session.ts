@@ -34,6 +34,8 @@ export interface GuestState {
 }
 
 export interface GuestLine {
+  /** A release has no line back to the meeting or the live model. */
+  readonly frozen?: { readonly model: ModelState; readonly startViewId: string | null }
   readonly url: string
   /** The line's fixed name and this guest's session, offered as WebSocket protocols so neither is ever in an address. */
   readonly protocols: readonly string[]
@@ -83,13 +85,7 @@ export class GuestSession {
         this.change({ me, online: true, problem: null })
         this.shapes?.again()
       },
-      onModel: (model, startViewId) => {
-        const start = startViewId === null ? undefined : model.elements[startViewId]
-        const view = start?.kind === 'view' ? start : null
-        this.change({ model, view, views: this.sameViews(elementsOfKind(model.elements, 'view')), arrived: 1, problem: null })
-        this.draw()
-        this.shapes?.building(model)
-      },
+      onModel: (model, startViewId) => this.receiveModel(model, startViewId),
       onPresence: (id, presence, guest) => {
         if (presence) this.walkers.add(id)
         else this.walkers.delete(id)
@@ -102,7 +98,18 @@ export class GuestSession {
       onOut: (why) => this.finish(why),
     })
     void this.start()
-    this.connect()
+    if (line.frozen) this.receiveModel(line.frozen.model, line.frozen.startViewId)
+    else this.connect()
+  }
+
+  get frozen(): boolean { return !!this.line.frozen }
+
+  private receiveModel(model: ModelState, startViewId: string | null) {
+    const start = startViewId === null ? undefined : model.elements[startViewId]
+    const view = start?.kind === 'view' ? start : null
+    this.change({ model, view, views: this.sameViews(elementsOfKind(model.elements, 'view')), arrived: 1, problem: null })
+    this.draw()
+    this.shapes?.building(model)
   }
 
   readonly subscribe = (listen: () => void): (() => void) => {
@@ -119,6 +126,7 @@ export class GuestSession {
       if (this.over) return
       this.module = module
       const viewer = new module.ModelViewer3D(this.container, {
+        guest: true,
         workerUrl: '/api/building-model/fragments-worker',
         // Only the pictures a character's own file brings. The project's stay in the project.
         pictures: async ({ fileId }) => {

@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { scriptDefaultExport } from "@permitzip/bim-library";
 import { lintScript, scriptPreflight } from "@permitzip/bim-script";
 import { scriptAsPlainCode } from "../src/child";
 
@@ -30,6 +31,29 @@ describe("default export in a script", () => {
       expect(scriptAsPlainCode(source)).toBe("const { defineScript } = __kit;" + between + "__exports.default = " + definition);
     },
   );
+
+  it.each(["; ", "", "\n"])("ignores export text in a regexp after an if condition with separator %j", (separator) => {
+    const helper = "function helper(s){if (s && s.trim()) /[}export default ]/.test(s);return 1}";
+    const before = helper + separator;
+    const source = kit + before + "export default " + definition;
+    const exportAt = kit.length + before.length;
+    expect(scriptDefaultExport(source)).toEqual({ exportAt, defaultAt: exportAt + 7, definesScript: true });
+    expect(lintScript(source)).toEqual([]);
+    expect(scriptAsPlainCode(source)).toBe("const { defineScript } = __kit;" + before + "__exports.default = " + definition);
+  });
+
+  it("does not find a default when the only export is inside a conditional regexp", () => {
+    const source = kit + 'function f(s){ if (s) /[}export default ]/.test(s) }';
+    expect(scriptDefaultExport(source)).toBeNull();
+    expect(scriptAsPlainCode(source)).not.toContain("__exports.default");
+  });
+
+  it("keeps division after a call visible before a compact helper export", () => {
+    const helper = 'function f(){return Math.abs(12) / 2}';
+    const source = kit + helper + "export default " + definition;
+    expect(lintScript(source)).toEqual([]);
+    expect(scriptAsPlainCode(source)).toBe("const { defineScript } = __kit;" + helper + "__exports.default = " + definition);
+  });
 
   it("checks the manifest after a helper ends on the same line", () => {
     const source = kit + 'function f(){}export default defineScript({kind:"route",reads:{},parameters:{n:{type:"number"}},run(){}})';

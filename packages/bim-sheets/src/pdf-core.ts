@@ -198,6 +198,9 @@ export async function copySheetPdfPage(bytes: Uint8Array, page: number): Promise
 
 export async function renderSheetPdfWith(drawn: SheetScene, meta: Omit<PdfMetadata, "snapshotSha256"> & { readonly snapshotSha256?: string }, details: DetailSource | null, noteFonts: NoteFontSource | null = null, images: SheetImageSource | null = null, print: PdfPrintOptions = {}): Promise<RenderedPdf> {
   const scene = printedScene(drawn);
+  if (scene.missingPlanParts?.length) {
+    throw new Error("Cannot print: plan parts are missing. Load the geometry engine and rebuild the sheet before printing.");
+  }
   const styleRefusal = graphicStylePrintRefusal(scene.graphicStyleUse);
   if (styleRefusal) throw new GraphicStylePrintError(styleRefusal);
   const referenceRefusal = annotationReferencePrintRefusal(scene.annotationRefProblems);

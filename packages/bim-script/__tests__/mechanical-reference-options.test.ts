@@ -5,7 +5,7 @@
  */
 // SPDX-License-Identifier: Apache-2.0
 import { DUCT_MATERIALS, routeFittingSlots } from "@permitzip/bim-kernel";
-import { kitTypes } from "../src/reference";
+import { kitTypes, searchReference } from "../src/reference";
 
 const taught = (name: string) => kitTypes().topic(name, Infinity)?.declaration ?? "";
 /** The members of the first union `where` finds, as they are written. */
@@ -23,4 +23,8 @@ it("teaches the humidity option psychrometrics reads", () => {
   expect(air).toContain("readonly dryBulb: Measure | number;");
   expect(air).toContain("readonly relativeHumidityPct?: number;");
   expect(air).not.toMatch(/relativeHumidity\b/);
+});
+
+it.each(["glass wall solar gain", "canopy shading"])("finds the design day calculation for %s", (query) => {
+  expect(searchReference(query, 3).map(hit => hit.name)).toContain("mechanical.designDayLoads");
 });

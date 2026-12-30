@@ -140,6 +140,14 @@ function placedAlong(el: BimElement, field: string): number | undefined {
 export function authoredFieldValue(el: BimElement, field: string): AuthoredValue | undefined {
   if (el.kind === "opening" && (field === "width" || field === "height")) return el[field];
   if (el.kind === "wall" && field.startsWith("cuts.")) return canonicalJson(storedCuts(el).find((cut) => cut.id === field.slice("cuts.".length)) ?? null);
+  // Match the exact authored entry, including a clear. A value's key can itself
+  // contain dots, and its record-level fallback is not a write to that key.
+  if (field === "provenance.basis" || field.startsWith("valueBasis.")) {
+    const record = field === "provenance.basis";
+    const entries = storedField(el, record ? "provenance" : "valueBasis");
+    const key = record ? "basis" : field.slice("valueBasis.".length);
+    return canonicalJson(entries && typeof entries === "object" && Object.hasOwn(entries, key) ? storedField(entries, key) ?? null : null);
+  }
   if (field.startsWith("values.")) return valuesField(storedValues(el), field, "values.");
   if (el.kind === "part_type" && field.startsWith("typeValues.")) return valuesField(el.definition.typeValues, field, "typeValues.");
   switch (field) {
@@ -164,6 +172,8 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
       return el.kind === "part" ? canonicalJson(el.host ?? null) + canonicalJson(el.curbMm ?? null) : undefined;
     case "supportedRunId":
       return el.kind === "part" ? canonicalJson(el.supportedRunId ?? null) : undefined;
+    case "castInId":
+      return el.kind === "part" ? canonicalJson(el.castInId ?? null) : undefined;
     case "clearances":
       return el.kind === "part" ? canonicalJson(el.clearances ?? null) : el.kind === "part_type" ? canonicalJson(el.definition.clearances ?? null) : undefined;
     case "size":
@@ -171,6 +181,7 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
     case "profile":
       return "profile" in el ? el.profile : undefined;
     case "position":
+      if (el.kind === "slab") return el.outline[0];
       return el.kind === "part" ? el.position : asAuthored(authoredShapeField(el, "position"));
     case "start":
       return el.kind === "wall" ? el.start : undefined;
@@ -183,6 +194,7 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
     case "positionId":
       return el.kind === "part" ? (el.positionId ?? "") : undefined;
     case "offsetMm":
+      if (el.kind === "slab") return el.placement?.kind === "area" ? el.placement.offsetMm : 0;
       return el.kind === "part" ? el.offsetMm : undefined;
     case "rotationDeg":
       return el.kind === "part" ? el.rotationDeg : undefined;
@@ -198,6 +210,8 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
       return el.kind === "part" ? canonicalJson(el.intakes ?? null) : undefined;
     case "straightSlider":
       return el.kind === "part" ? canonicalJson(el.straightSlider ?? null) : undefined;
+    case "savedOperations":
+      return el.kind === "part" ? canonicalJson(el.savedOperations ?? null) : undefined;
     case "connectorDispositions":
       return el.kind === "part" ? canonicalJson(el.connectorDispositions ?? null) : undefined;
     case "elevationMm":
