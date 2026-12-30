@@ -26,7 +26,7 @@ export function linkedStairSource(version: "stair-1" | "stair-2"): LinkedSurface
   return {
     linkId: LINK, modelId: LINK, versionId: version, versionIds: version === "stair-1" ? ["stair-1"] : ["stair-1", "stair-2"], label: "stair.ifc", discipline: "architecture",
     elements: [
-      { globalId: "3000000000000000000008", name: "Landing", ifcClass: "IFCSLAB", kind: "slab", box: [-75000, 62800, 1779, -72400, version === "stair-1" ? 64050 : 63400, 1829] },
+      { globalId: "3000000000000000000008", name: "Landing", ifcClass: "IFCSLAB", kind: "slab", predefinedType: "LANDING", box: [-75000, 62800, 1779, -72400, version === "stair-1" ? 64050 : 63400, 1829] },
       ...FLIGHTS,
     ],
   };
