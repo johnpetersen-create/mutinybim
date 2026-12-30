@@ -344,8 +344,8 @@ const WHERE: ReadonlySet<string> = new Set(["start", "end", "position", "outline
 /** What a person assigns an object to. No mark of an import holds them, so only comparing them shows an edit. */
 const ASSIGNED: readonly string[] = ["groupId", "phaseCreated", "phaseDemolished", "constructionStageId"];
 
-/** The records an import makes for its objects to use: they carry no mark of it, so an edit to one can't be told. */
-const UNMARKED: ReadonlySet<string> = new Set(["service_catalog", "part_type", "ifc_set", MESH_FILE_KIND]);
+/** What an import makes for its objects to use or be in: it carries no mark of it, so only the import's record tells an edit to one. */
+const UNMARKED: ReadonlySet<string> = new Set(["service_catalog", "part_type", "mep_system", "ifc_set", MESH_FILE_KIND]);
 const unmarked = (el: BimElement): boolean => UNMARKED.has(el.kind);
 
 /** Whether `was` says everything `now` does, and maybe more. */
@@ -868,7 +868,9 @@ function ontoBase(input: IfcBaseExportInput, drawnAs: string, then?: ImportThen,
       if (JOINED.has(made.kind) && changed.every((k) => ["start", "end", "outline", "placement"].includes(k))) stretched += 1;
       const plainRecord = globalIdsOf(was).length === 0;
       const users = !plainRecord ? [] : own.filter((el) => el.id !== made.id && JSON.stringify(el).includes(`"${made.id}"`)).slice(0, 5).map((el) => words(fieldsOf(el)));
-      (plainRecord && unmarked(made) ? unsure : refused).push({ object: words(was), why: `${plainRecord && unmarked(made) ? "differs in" : "changed"}: ${whatChanged(now, was, changed)}${users.length > 0 ? `; used by ${users.join(", ")}` : ""}` });
+      // A system can have a GlobalId of its own, and is only what its objects are in.
+      const untold = unmarked(made) && (plainRecord || made.kind === "mep_system");
+      (untold ? unsure : refused).push({ object: words(was), why: `${untold ? "differs in" : "changed"}: ${whatChanged(now, was, changed)}${users.length > 0 ? `; used by ${users.join(", ")}` : ""}` });
       continue;
     }
     byId.set(made.id, move);
