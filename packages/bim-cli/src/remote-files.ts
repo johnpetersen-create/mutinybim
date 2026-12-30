@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import { basename } from "node:path";
 import { payloadDigest } from "@permitzip/bim-kernel";
-import { FileRequestError, ifcPatch, modelFiles } from "@permitzip/bim-script/model-files";
+import { FileRequestError, ifcPatch, modelFiles, uploadAudience, type UploadAudience } from "@permitzip/bim-script/model-files";
 import type { MutinyIo, Out, Parsed } from "./cli";
 import { failure } from "./login";
 
 const options = {
-  "ifc-list": [], "ifc-link": ["reference", "label", "discipline"], "ifc-update": ["patch"], "ifc-unlink": [],
-  list: ["page"], put: [], get: ["out"], link: ["level", "unit", "scale", "page", "apply"],
-  reload: ["underlay", "expected", "unit", "page", "apply"],
+  "ifc-list": [], "ifc-link": ["reference", "label", "discipline", "confirm-shared"], "ifc-update": ["patch"], "ifc-unlink": [],
+  list: ["page"], put: ["audience"], get: ["out"], audience: ["to", "confirm-shared"],
+  link: ["level", "unit", "scale", "page", "apply", "confirm-shared"],
+  reload: ["underlay", "expected", "unit", "page", "apply", "confirm-shared"],
 } as const;
 
 function readPatch(text: string) {
@@ -24,7 +25,7 @@ function readPatch(text: string) {
 export async function remoteFiles(origin: string, target: string, token: string, p: Parsed, io: MutinyIo, print: Out) {
   const [action, value] = p.positional;
   if (!action || !Object.hasOwn(options, action) || p.positional.length !== (action === "list" || action === "ifc-list" ? 1 : 2))
-    return failure("usage", "Use files list, put <path>, get <id>, link <id> or reload <id>.");
+    return failure("usage", "Use files list, put <path>, get <id>, audience <id>, link <id> or reload <id>.");
   const allowed = ["model", "server", "json", ...options[action as keyof typeof options]];
   for (const key of [...p.named.keys(), ...p.on]) {
     if (!allowed.includes(key)) return failure("usage", `Unsupported files option --${key}.`);
@@ -44,7 +45,16 @@ export async function remoteFiles(origin: string, target: string, token: string,
     if (action === "ifc-link") {
       const item = await files.metadata(value);
       if (item.category !== "ifc") return failure("usage", "Select an IFC file.");
-      print(await files.linkIfc({ fileId: value, referenceId: get("reference"), label: get("label") ?? item.name, discipline: get("discipline") }));
+      if (item.audience === "editors" && !p.on.has("confirm-shared")) {
+        return failure("usage", "This IFC file is restricted to owner and editors only. Linking it into the shared model makes its geometry visible to all model readers. Re-run with --confirm-shared to confirm.");
+      }
+      print(await files.linkIfc({
+        fileId: value,
+        referenceId: get("reference"),
+        label: get("label") ?? item.name,
+        discipline: get("discipline"),
+        ...(p.on.has("confirm-shared") ? { confirmSharedModel: true } : {}),
+      }));
       return 0;
     }
     if (action === "ifc-update") {
@@ -60,8 +70,24 @@ export async function remoteFiles(origin: string, target: string, token: string,
       return 0;
     }
     if (action === "put") {
+      const rawAudience = get("audience");
+      let audience: UploadAudience | undefined;
+      if (rawAudience !== undefined) {
+        const parsed = uploadAudience.safeParse(rawAudience);
+        if (!parsed.success) return failure("usage", "Choose --audience all or --audience editors.");
+        audience = parsed.data;
+      }
       const blob = io.readBlob ? await io.readBlob(value) : new Blob([Uint8Array.from(await io.readFile(value))]);
-      print(await files.upload(basename(value), blob));
+      print(await files.upload(basename(value), blob, undefined, audience ? { audience } : undefined));
+      return 0;
+    }
+    if (action === "audience") {
+      const parsed = uploadAudience.safeParse(get("to"));
+      if (!parsed.success) return failure("usage", "Give --to all or --to editors.");
+      if (parsed.data === "all" && !p.on.has("confirm-shared")) {
+        return failure("usage", "Making a restricted file visible to all model readers lets view-only collaborators download it, and copies already downloaded cannot be recalled. Re-run with --confirm-shared to confirm.");
+      }
+      print(await files.setAudience(value, parsed.data, { confirm: p.on.has("confirm-shared") }));
       return 0;
     }
     const item = await files.metadata(value);
@@ -71,6 +97,9 @@ export async function remoteFiles(origin: string, target: string, token: string,
     if (download && (!out || !io.writeNewFile)) return noOutput();
     if (!download && (item.category !== "drawing" || item.sizeBytes > 150 * 1024 ** 2))
       return failure("usage", "Select a drawing up to 150 MiB.");
+    if (!download && item.audience === "editors" && !p.on.has("confirm-shared")) {
+      return failure("usage", "This file is restricted to owner and editors only. Linking its geometry into the shared model can reveal its content to all model readers. Re-run with --confirm-shared to confirm.");
+    }
     const response = await files.download(value);
     if (Number(response.headers.get("content-length")) !== item.sizeBytes) {
       await response.body?.cancel();

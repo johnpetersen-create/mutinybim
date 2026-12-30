@@ -338,6 +338,54 @@ describe("building.door, building.flipDoor, and building.window script ergonomic
     expect(out.kind).toBe("edits");
   });
 
+  it.each([
+    ["SLIDING_TO_RIGHT", "SLIDING_TO_LEFT"],
+    ["FOLDING_TO_LEFT", "FOLDING_TO_RIGHT"],
+    ["DOUBLE_DOOR_FOLDING", null],
+  ] as const)("flips the inherited %s operation only when it has a hand", async (operation, opposite) => {
+    const script = defineScript({
+      kind: "layout", reads: { levels: true, kinds: ["wall", "opening", "element_type"] }, parameters: {},
+      run(ctx) {
+        const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+        const wall = building.wall(ctx, {
+          level, from: { x: units.mm(0), y: units.mm(0) }, to: { x: units.mm(9000), y: units.mm(0) },
+          thickness: units.mm(200), height: units.mm(3000),
+        });
+        const typeId = "typed-door";
+        const size = { widthMm: 1000, heightMm: 2100 };
+        const key = "architecture.door_operation";
+        ctx.edit({ type: "create_element_type", typeId, name: "Door", forKinds: ["opening"], size, values: { [key]: operation } });
+        const door = building.door(ctx, { wall, along: units.mm(1500), typeId });
+        const flip = () => building.flipDoor(ctx, door, "hinge");
+        if (opposite) {
+          flip();
+          expect(ctx.model.get(door)).toMatchObject({ values: { [key]: opposite } });
+        } else {
+          expect(flip).toThrow(/symmetric/);
+        }
+        // An instance override wins, without changing the shared type.
+        const override = building.door(ctx, { wall, along: units.mm(4000), typeId, operation: "single_right" });
+        building.flipDoor(ctx, override, "hinge");
+        expect(ctx.model.get(override)).toMatchObject({ values: { [key]: "SINGLE_SWING_LEFT" } });
+        expect(ctx.model.get(typeId)).toMatchObject({ values: { [key]: operation } });
+
+        ctx.edit({ type: "create_element_type", typeId: "swing", name: "Glazed", forKinds: ["opening"], size,
+          values: { "architecture.glazed_leaf": true, "architecture.door_handing": "RHR", "architecture.door_swing": "OUTWARD" } });
+        const glazed = building.door(ctx, { wall, along: units.mm(6500), typeId: "swing", side: -1 });
+        building.flipDoor(ctx, glazed, "both");
+        expect(ctx.model.get(glazed)).toMatchObject({ values: {
+          [key]: "SINGLE_SWING_LEFT", "host.side": 1, "architecture.door_swing": "INWARD", "architecture.door_handing": "LH",
+        } });
+      },
+    });
+    const empty: ModelState = { modelId: "typed", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const out = await runScript(script, {
+      slice: sliceModel(empty, script.manifest.reads, [], [ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, ELEMENT_TYPES_FEATURE]),
+      values: {}, scriptHash: "sha256:typed",
+    });
+    expect(out.kind).toBe("edits");
+  });
+
   it("writes canonical door operation, swing, hinge, handing, fireRating, flipDoor, and window partitioning", async () => {
     const script = defineScript({
       kind: "layout",

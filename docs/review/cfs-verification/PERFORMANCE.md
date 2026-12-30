@@ -1,7 +1,7 @@
 # Cold-formed steel: how long framing takes
 
-A baseline to compare later work with, measured on `main` at 432d2811a plus
-the script below, which changes no program code.
+First the baseline, measured on `main` at 432d2811a plus the script below, which
+changes no program code. Then [what keeping results between reads changed](#what-is-kept-between-reads).
 
 ## How it was measured
 
@@ -47,7 +47,7 @@ How often each calculation runs in the first read of about 1,000 members:
 | `strongAxisBending` | 408 | 1,358 |
 | `effectiveArea`, `axialCompression`, `globalColumnStress` | 170 each | not recorded |
 
-## What it shows
+## What the baseline shows
 
 - Everything grows in line with the member count or more slowly. Nothing measured is
   quadratic up to 10,000 members.
@@ -91,25 +91,180 @@ The last row was measured after the comparison was made to keep its answers for 
 One bent section's properties take about 0.25 ms. They are worked out for a calculation, a
 script or a printed Cw or shear center, never for each member.
 
+## What is kept between reads
+
+Measured on 2026-12-30: the section engine's branch as it stood, and the same after results were
+kept between reads (CFS-PERF-01 to -09 in [the decisions](../../structural-decisions/steel-verification.md#speed-and-what-is-kept-between-reads)).
+Another machine day than the first table, and a slower one, so each pair below was measured on the
+same day with the same script. Middle sample in ms: five samples up to 10,000 members, three
+where bays differ, two at 25,000.
+
+**No equation or result changed.** The 1,109 saved wall, floor, roof and calculation results are the
+same to the last digit.
+
+The script gained roofs (`--kind=roof`), bays that each have their own loads (`--varied`), reads in
+two unit systems, an undo, and counts of what was kept.
+
+| Walls | 1,020, before | after | 5,010, before | after | 10,020, before | after |
+| --- | --- | --- | --- | --- | --- | --- |
+| First read | 37.4 | 31.8 | 153 | 122 | 253 | 217 |
+| Same read again | 0.0 | 0.1 | 0.3 | 0.4 | 0.7 | 0.8 |
+| Four reads in two unit systems | 35.1 | 3.4 | 113 | 15.6 | 209 | 27.7 |
+| After an unrelated edit | 7.4 | 1.7 | 26.4 | 5.9 | 55.1 | 13.2 |
+| After an edit to one bay | 9.2 | 2.3 | 26.9 | 8.9 | 56.1 | 14.0 |
+| After its undo | 7.4 | 2.0 | 25.9 | 5.2 | 51.4 | 9.3 |
+| Schedules | 16.0 | 6.3 | 61.2 | 23.4 | 115 | 45.1 |
+| Heap after, peak memory (MB) | 346, 520 | 342, 541 | 374, 619 | 356, 540 | 410, 750 | 373, 597 |
+
+| Floors | 1,008, before | after | 5,019, before | after | 10,017, before | after |
+| --- | --- | --- | --- | --- | --- | --- |
+| First read | 462 | 193 | 2,018 | 766 | 4,117 | 1,432 |
+| Same read again | 0.2 | 0.2 | 0.8 | 0.7 | 1.4 | 1.5 |
+| Four reads in two unit systems | 145 | 4.5 | 651 | 16.3 | 1,272 | 32.4 |
+| After an unrelated edit | 33.1 | 3.8 | 152 | 7.0 | 313 | 11.6 |
+| After an edit to one bay | 41.6 | 5.6 | 163 | 9.7 | 322 | 14.8 |
+| After its undo | 41.2 | 4.8 | 163 | 9.0 | 317 | 13.1 |
+| Schedules | 43.8 | 9.0 | 202 | 35.8 | 404 | 58.7 |
+| Heap after, peak memory (MB) | 366, 603 | 348, 537 | 469, 898 | 377, 611 | 596, 1,305 | 412, 685 |
+
+| Roofs | 1,008, before | after | 5,040, before | after | 10,038, before | after |
+| --- | --- | --- | --- | --- | --- | --- |
+| First read | 595 | 193 | 2,467 | 756 | 4,494 | 1,354 |
+| Same read again | 0.1 | 0.1 | 0.3 | 0.4 | 0.7 | 0.7 |
+| Four reads in two unit systems | 124 | 2.2 | 496 | 7.2 | 914 | 14.6 |
+| After an unrelated edit | 30.6 | 2.4 | 113 | 7.6 | 231 | 13.4 |
+| After an edit to one bay | 57.6 | 8.1 | 164 | 13.8 | 263 | 17.2 |
+| After its undo | 47.9 | 7.6 | 134 | 11.6 | 242 | 17.9 |
+| Schedules | 36.6 | 5.9 | 163 | 22.1 | 297 | 44.8 |
+| Heap after, peak memory (MB) | 365, 618 | 348, 535 | 462, 884 | 376, 610 | 581, 1,264 | 408, 698 |
+
+"Four reads in two unit systems" reads the whole model metric, imperial, metric, imperial, as sheets
+and drawings do in turn. A bay is one framed wall, floor or roof: 20 to 42 members.
+
+### First reads, in a process of their own
+
+The samples above share a process, so a later one can use what an earlier one worked out. Here each
+is the first in its process, for 10,000 members, before and after in turn. **These are the first
+reads to go by.**
+
+| | Before | After | Middle |
+| --- | --- | --- | --- |
+| Walls | 347, 351, 353 | 280, 285, 300 | -19% |
+| Walls, loads differ in every bay | 341, 337, 351 | 287, 295, 289 | -15% |
+| Floors | 4,422, 4,411, 4,252 | 1,956, 1,906, 1,906 | -57% |
+| Floors, loads differ in every bay | 4,515, 4,596, 4,579 | 3,956, 4,126, 4,042 | -12% |
+| Roofs | 4,851, 4,951, 4,866 | 1,854, 2,005, 1,950 | -60% |
+| Roofs, loads differ in every bay | 4,480, 4,677, 4,554 | 3,060, 3,293, 3,369 | -28% |
+
+Where every bay has its own loads, floors gain only 12%: a beam's check is reused only when every
+input is the same. Real buildings lie between the two rows, and none was measured.
+
+### Again on `main`
+
+The tables here were made just before the work moved to `main` at f41940501, which has corrections
+from review the branch lacked. 10,000 members there, bays alike, two processes each:
+
+| | Before | After |
+| --- | --- | --- |
+| Walls, first read | 344, 349 | 286, 297 |
+| Floors, first read | 4,508, 4,492 | 1,847, 2,086 |
+| Roofs, first read | 4,789, 4,896 | 1,849, 2,051 |
+| Walls, unrelated edit | 66, 72 | 20, 23 |
+| Floors, unrelated edit | 341, 350 | 17, 19 |
+| Roofs, unrelated edit | 241, 315 | 21, 22 |
+
+### Bays that differ, and 25,000 members
+
+10,000 members, every bay with its own loads or, for walls, its own height too:
+
+| | Walls 10,020, before | after | Floors 10,017, before | after | Roofs 10,038, before | after |
+| --- | --- | --- | --- | --- | --- | --- |
+| First read | 280 | 224 | 4,459 | 3,507 | 4,426 | 3,043 |
+| Same read again | 0.7 | 0.8 | 1.3 | 1.5 | 0.9 | 0.9 |
+| Four reads in two unit systems | 217 | 31.5 | 1,308 | 35.1 | 891 | 15.5 |
+| After an unrelated edit | 67.0 | 16.0 | 325 | 10.6 | 234 | 12.6 |
+| After an edit to one bay | 57.7 | 14.0 | 367 | 19.2 | 262 | 28.2 |
+| After its undo | 52.2 | 10.9 | 344 | 16.6 | 244 | 17.8 |
+| Schedules | 123 | 48.2 | 447 | 61.8 | 312 | 48.1 |
+| Heap after, peak memory (MB) | 410, 753 | 373, 583 | 597, 1,295 | 418, 730 | 581, 1,261 | 414, 713 |
+
+25,000 members, bays alike:
+
+| | Walls 25,020, before | after | Floors 25,011, before | after | Roofs 25,032, before | after |
+| --- | --- | --- | --- | --- | --- | --- |
+| First read | 662 | 528 | 10,653 | 3,751 | 11,509 | 3,665 |
+| Same read again | 1.8 | 2.0 | 3.5 | 3.7 | 1.7 | 1.9 |
+| Four reads in two unit systems | 551 | 76.4 | 3,381 | 93.0 | 2,392 | 36.8 |
+| After an unrelated edit | 146 | 33.6 | 791 | 32.6 | 591 | 34.8 |
+| After an edit to one bay | 145 | 28.0 | 824 | 36.6 | 630 | 38.7 |
+| After its undo | 134 | 22.3 | 795 | 28.6 | 607 | 27.8 |
+| Schedules | 310 | 105 | 1,046 | 146 | 737 | 108 |
+| Heap after, peak memory (MB) | 515, 1,131 | 424, 722 | 979, 2,424 | 515, 938 | 937, 2,365 | 503, 939 |
+
+By the Direct Strength Method, about 1,000 members:
+
+| | Walls 1,020, before | after | Floors 1,008, before | after | Roofs 1,008, before | after |
+| --- | --- | --- | --- | --- | --- | --- |
+| First read | 81.8 | 33.9 | 424 | 192 | 470 | 190 |
+| Same read again | 0.1 | 0.1 | 0.2 | 0.2 | 0.1 | 0.1 |
+| Four reads in two unit systems | 59.8 | 4.1 | 151 | 6.4 | 115 | 2.1 |
+| After an unrelated edit | 12.9 | 1.8 | 34.9 | 2.0 | 25.4 | 2.3 |
+| After an edit to one bay | 13.0 | 2.7 | 42.2 | 5.5 | 42.1 | 8.1 |
+| After its undo | 17.4 | 3.2 | 41.7 | 4.9 | 41.5 | 7.7 |
+| Schedules | 25.7 | 5.9 | 44.0 | 8.4 | 33.7 | 5.7 |
+| Heap after, peak memory (MB) | 346, 529 | 342, 513 | 366, 610 | 348, 538 | 365, 613 | 348, 536 |
+
+### What is worked out
+
+In about 1,000 members, bays alike, one bay read beforehand:
+
+| | Walls, before | after | Floors, before | after | Roofs, before | after |
+| --- | --- | --- | --- | --- | --- | --- |
+| Beams solved, first read | - | - | 4,272 | 578 | 4,944 | 493 |
+| Whole beam checks, first read | - | - | 576 | 138 | 528 | 150 |
+| Effective sections in bending, first read | 544 | 1 | 2,318 | 47 | 2,351 | 36 |
+| Sets laid out after an unrelated edit | 34 | 0 | 48 | 0 | 24 | 0 |
+| Sets laid out after an edit to one bay | 34 | 1 | 48 | 1 | 24 | 1 |
+| Sets designed after an edit to one bay | 1 | 1 | 1 | 1 | 1 | 1 |
+| Sets laid out by four reads in two unit systems | 136 | 0 | 192 | 0 | 96 | 0 |
+
+How often an answer was already there, over the whole run:
+
+| | Walls | Floors | Roofs |
+| --- | --- | --- | --- |
+| Section answers, bays alike | 99.6% | 97.6% | 99.3% |
+| Section answers, bays that differ | 96.5% | 92.4% | 98.0% |
+| Beam answers, bays alike | - | 90.7% | 94.6% |
+| Beam answers, bays that differ | - | 74.7% | 89.6% |
+
+A set in these runs has nothing to say in words. One with findings that name a length is laid out
+again the first time it is read in other units, and never designed again.
+
+### What got slower
+
+- Reading an unchanged model again takes up to 0.2 ms more at 25,000 members.
+- Peak memory for 1,020 wall members rose from 520 to 541 MB, near the spread between runs. It fell in
+  every other case.
+- The benchmark's solids for 25,000 roof members went from 44 to 46 ms to 103 to 110 ms, in every run. The drawing
+  code didn't change. The old engine takes 102 to 109 ms too when it draws straight after a first
+  read. In the benchmark's order it had just laid out every member again. The likely cause is where
+  the members sit in memory. That wasn't proved.
+
 ## What it doesn't show
 
 - The bays are copies, with no shared walls, joins or neighbours. A real
   building has more variety, so less would be reused than here.
 - It is one process: no server, browser, saved-file or sheet-rendering time.
 - About 330 MB of the heap is the program itself, before any framing.
-- A schedule may lay a set out twice, because views and sheets ask for it in
-  different units. This was read in the code and not timed on its own.
 - Five samples on a shared machine give a middle value, not a limit to test
   against. No budget is set here.
 
 ## For later work
 
-Keep these results and lower the counts. The candidates, largest first:
+The three candidates listed here before are done. What a first read still costs is each
+different beam: its load placings, its solves and its checks.
 
-1. Keep section and buckling results by section, steel, hole and length, so
-   `cfsGross` runs once for a section rather than for each member.
-2. Lay out only the sets an edit can reach.
-3. Share one layout between readers that ask in different units.
-
-Each has to give the same numbers as now, and drop a result when any input to it
-changes: dimensions, steel, hole, bracing, code edition or method.
+- Solving a beam's load cases together would save much of it, but moves the last digits
+  (CFS-PERF-04).
+- An unrelated edit still asks every set whether anything it reads changed: about 0.02 to 0.06 ms
+  a set.

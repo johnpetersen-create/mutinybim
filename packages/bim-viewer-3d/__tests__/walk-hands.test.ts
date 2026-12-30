@@ -1019,3 +1019,31 @@ test.each([["y", 1], ["y", -1], ["z", 1], ["z", -1]] as const)("a hand goes roun
     last.copy(turned);
   });
 });
+
+test("hiding hands hides only the hand mesh and stays hidden across shader warm-up until re-enabled", async () => {
+  const { camera, hands, mesh } = rig();
+  expect(hands.isShown()).toBe(true);
+  expect(mesh.visible).toBe(true);
+  hands.setShown(false);
+  expect(hands.isShown()).toBe(false);
+  expect(mesh.visible).toBe(false);
+
+  let finish = () => {};
+  const renderer = {
+    getRenderTarget: () => null,
+    setRenderTarget: () => {},
+    compileAsync: () => new Promise<void>((resolve) => { finish = resolve; }),
+  } as unknown as THREE.WebGLRenderer;
+  const done = jest.fn();
+  hands.warm(renderer, camera, false, done);
+  expect(mesh.visible).toBe(false);
+  finish();
+  await Promise.resolve();
+  expect(done).toHaveBeenCalledTimes(1);
+  // Warm-up completion must not override the user's hidden preference.
+  expect(mesh.visible).toBe(false);
+
+  hands.setShown(true);
+  expect(hands.isShown()).toBe(true);
+  expect(mesh.visible).toBe(true);
+});

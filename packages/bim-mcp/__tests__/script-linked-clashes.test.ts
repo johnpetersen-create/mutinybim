@@ -18,7 +18,8 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import type { LinkedSurfaceElement, LinkedSurfaceSource } from "@permitzip/bim-kernel";
+import { linkedCopyDeltas, linkedSurfaceCopyStampOf, type LinkedSurfaceElement, type LinkedSurfaceSource } from "@permitzip/bim-kernel";
+import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { CORE_TOOL_BUDGET, LOCAL_SCHEMAS, createBimToolServer } from "@permitzip/bim-mcp";
 import {
   LOCAL_RUNS_WHERE,
@@ -171,8 +172,30 @@ describe("MCP script-first linked-IFC clash detection", () => {
       const bounded = boundLinkedSources(pair);
       expect(bounded.map((s) => s.modelId)).toEqual(pair.map((s) => s.modelId));
       expect(bounded.find((s) => s.modelId === "frame")?.elements).toEqual([beam]);
+      expect(bounded.find((s) => s.modelId === "frame")?.partlyRead).toBeUndefined();
+      expect(bounded.find((s) => s.modelId === "shell")?.partlyRead).toBe(true);
       expect(bounded.find((s) => s.modelId === "shell")?.elements).toHaveLength(19_999);
     }
+  });
+
+  it("does not report a copied wall as deleted when only the script element cap left it out", () => {
+    const wall = SYNTHETIC_HOST_LINKED[0]!.elements[0]!;
+    const elements = Array.from({ length: 20_001 }, (_, i) => ({ ...wall, globalId: `wall-${i}` }));
+    const shell = { modelId: "shell", label: "Shell", elements };
+    const m = twoLevels();
+    m.ok({
+      type: "create_element", elementId: "copy", kind: "wall", levelId: "L1",
+      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 2500, y: 0 } },
+    });
+    m.ok({
+      type: "set_element_linked_copy",
+      stamps: [{ elementId: "copy", stamp: linkedSurfaceCopyStampOf(shell, elements[20_000]!) }],
+    });
+    const limited = boundLinkedSources([shell]);
+    expect(linkedCopyDeltas(m.head.elements, limited)).toMatchObject({ deleted: 0, notLoaded: 1, rows: [] });
+    expect(linkedCopyDeltas(m.head.elements, [shell])).toMatchObject({ current: 1, notLoaded: 0 });
+    const complete = boundLinkedSources([{ ...shell, elements: elements.slice(0, 20_000) }]);
+    expect(linkedCopyDeltas(m.head.elements, complete)).toMatchObject({ deleted: 1, notLoaded: 0 });
   });
 
   it("reports partial in-script coverage separately from the full host clash report", async () => {

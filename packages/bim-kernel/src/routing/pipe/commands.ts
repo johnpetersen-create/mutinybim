@@ -61,6 +61,8 @@ export interface PitchOptions {
   readonly inPerFt: number;
   /** Which node keeps its height. */
   readonly fixed: "first" | "last";
+  /** Only plan bends between two fixed side ports. No rise or drop was drawn. */
+  readonly planOnly?: boolean;
   /** The other end: a fixed connector (its height must be met, a vertical leg beside it can absorb the difference), a branch on a stack that slides to meet it, or free. */
   readonly other: "rigid" | "slide" | "free";
   readonly tol: number;
@@ -92,7 +94,9 @@ export function pitchNodes(nodes: readonly RunPoint[], o: PitchOptions): { nodes
     const original = nodes[i - step];
     if (!previous || !point || !original) continue;
     const start = round3(original);
-    const dz = isPitchedOrLevel({ start, end: point }) ? k * Math.hypot(point.x - previous.x, point.y - previous.y) : point.z - start.z;
+    // A short last leg may initially carry the entire height difference.
+    // That provisional slope does not represent an intentional offset.
+    const dz = o.planOnly || isPitchedOrLevel({ start, end: point }) ? k * Math.hypot(point.x - previous.x, point.y - previous.y) : point.z - start.z;
     out[i] = round3(p3(point.x, point.y, previous.z + dz));
   }
   if (o.other !== "rigid") return { nodes: out };
@@ -113,8 +117,12 @@ export function pitchNodes(nodes: readonly RunPoint[], o: PitchOptions): { nodes
       out[otherIdx] = end;
       return { nodes: out };
     }
-    if (n === 2) return { refusal: `The fixed ends do not provide the requested fall of ${inPerFtLabel(o.inPerFt, o.units)} in the flow direction. Change a connection height or the grade` };
+    if (n === 2 || o.planOnly) return { refusal: `The fixed ends do not provide the requested fall of ${inPerFtLabel(o.inPerFt, o.units)} in the flow direction. Change a connection height or the grade` };
   }
+  const missed = () => ({
+    refusal: `Sloped at ${inPerFtLabel(o.inPerFt, o.units)}, the drain would reach its other end ${lengthText(Math.abs(miss), o.units)} ${miss > 0 ? "below" : "above"} the connection there. Leave that end open, add a rise or drop next to it, or connect into a stack, where the branch finds its own height`,
+  });
+  if (o.planOnly) return missed();
   // The vertical leg nearest the fixed connector takes up the difference: it and everything past it move by the miss.
   const absorbedAt = (minMm: number): RunPoint[] | null => {
     for (let i = otherIdx; i !== anchorIdx; i += towardAnchor) {
@@ -144,9 +152,7 @@ export function pitchNodes(nodes: readonly RunPoint[], o: PitchOptions): { nodes
   // A short vertical leg: the size's own shortest piece still has to fit, and its elbows' take-outs are checked once they are chosen.
   const short = absorbedAt(shortest);
   if (short) return { nodes: short };
-  return {
-    refusal: `Sloped at ${inPerFtLabel(o.inPerFt, o.units)}, the drain would reach its other end ${lengthText(Math.abs(miss), o.units)} ${miss > 0 ? "below" : "above"} the connection there. Leave that end open, add a rise or drop next to it, or connect into a stack, where the branch finds its own height`,
-  };
+  return missed();
 }
 
 /**

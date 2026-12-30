@@ -142,11 +142,13 @@ export function showcaseAavTrapArmRuns(): readonly Command[] {
     // Straight up from the riser's open top into the valve: no height, no points; a 2" x 1½" reducer at the top (what `routes.along` sends).
     { type: "route_run", idPrefix: AAV_TOP_VENT, levelId: "L1", domain: "pipe", size: pvc(1.5), system: topVent, points: [], from: { kind: "run_end", elementId: `${AAV_LAV_RISER}-s2`, port: "end" }, to: { kind: "part", partId: AAV_TOP_VALVE, connectorId: "vent_in" } },
     // On the opposite side of the shared stack, the branch falls 10 mm in 480 mm.
-    // Its riser turns at 2 ft into an 18 in trap arm. The valve sits 6 in above the turn.
+    // Its riser turns at 2 ft into an 18 in trap arm. The valve sits 10 in above the turn.
     { type: "route_run", idPrefix: AAV_ELBOW_RISER, levelId: "L1", domain: "pipe", size: pvc(2), elevationMm: -6 * IN, slopeInPerFt: armSlopeInPerFt, flow: "against_points", system: sanitary, from: { kind: "run_branch", segmentId: AAV_STACK + "-s2" }, points: [pt(stackX, Y), { ...lav2, elevationMm: armEndHeight }, pt(lav2.x - armLength, lav2.y)] },
-    { type: "place_part", partId: AAV_ELBOW_VALVE, typeId: valve15.id, partType: valve15.definition, levelId: "L1", position: lav2, offsetMm: teeHeight + 6 * IN, rotationDeg: 0, mark: "AAV-3" },
+    { type: "place_part", partId: AAV_ELBOW_VALVE, typeId: valve15.id, partType: valve15.definition, levelId: "L1", position: lav2, offsetMm: teeHeight + 10 * IN, rotationDeg: 0, mark: "AAV-3" },
     // What `routes.branch({ trunk: <riser>, face: "top", to })` sends: the top elbow becomes the sanitary tee, the riser running on just past the arm's branch, then the vent rises straight into the valve.
     { type: "elbow_to_tee", fittingId: `${AAV_ELBOW_RISER}-f2`, through: "a", idPrefix: `${AAV_ELBOW_VENT}-t`, runOn: "shortest" },
+    // Keep the same vent length and leave at least an inch between the tee and reducer hubs.
+    { type: "drag_run", elementId: AAV_ELBOW_RISER + "-s2", grip: "end", delta: { x: 0, y: 0, z: 4 * IN } },
     { type: "route_run", idPrefix: AAV_ELBOW_VENT, levelId: "L1", domain: "pipe", size: pvc(1.5), system: topVent, points: [], from: { kind: "run_end", elementId: `${AAV_ELBOW_RISER}-s2`, port: "end" }, to: { kind: "part", partId: AAV_ELBOW_VALVE, connectorId: "vent_in" } },
     // A wall lavatory 15" east of the stack, its waste facing the stack. The 1¼" trap arm leaves the stack's side with no
     // height (what `routes.branch` sends without `height`): it takes the waste's, and the sanitary tee slides down the stack by the fall.
@@ -206,7 +208,7 @@ export function showcaseAavTrapArmSheet(model: ModelState, otherVentSystems: rea
         { runs: [{ text: "SHOWCASE: AIR ADMITTANCE VALVE ON A TRAP ARM (VIEWS AT RIGHT)", bold: true }] },
         { runs: [{ text: "Island sink KS-AAV has no vent port. Valve AAV-1 is joined to its 2\" sanitary trap arm: a 2\" vent riser branches off the top of the arm (routes.branch on the vent system) and ends on the valve's vent inlet. The takeoff is a vent fitting hosted on the sanitary pipe." }] },
         { runs: [{ text: "AAV-1 vents 2 DFU. AAV-2 sits 4\" above a 2\" lavatory riser. One routes.along call joins the valve through a 2\" x 1-1/2\" reducer without a height or points. The aav-trap-arm example shows all three connections." }] },
-        { runs: [{ text: 'AAV-3 sits 6" above the tee on the second lavatory riser. The routes.branch call replaces the elbow with a sanitary tee and continues the vent straight up to the valve.' }] },
+        { runs: [{ text: 'AAV-3 sits 10" above the tee on the second lavatory riser. The 2" riser continues past the tee hub before reducing to a 1-1/2" vent to the valve.' }] },
         { runs: [{ text: 'LAV-AAV\'s 1-1/4" trap arm leaves the side of the 3" stack with no height given: it takes the waste\'s height and falls 1/4" per ft to the sanitary tee (routes.branch; example riser-trap-arm).' }] },
         { runs: [{ text: "All three drains join a 3\" stack vented through the roof (IPC 918.7). Check valve listing, access and location (918.1, 918.5, 918.8)." }] },
       ],

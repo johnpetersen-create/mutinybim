@@ -4,7 +4,7 @@ import { building, defineScript, documents, units } from "@permitzip/bim-script"
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["opening", "view", "wall", "element_type"] },
+  reads: { levels: true, kinds: ["opening", "view", "wall", "element_type", "organization"] },
   parameters: { showcase: { type: "boolean", label: "Read the Showcase Door Schedule", default: false } },
   run(ctx, { showcase }) {
     let schedule = "Door Schedule";

@@ -83,3 +83,17 @@ describe.each([["dropped before", DROPPED], ["refused already", REFUSED_BEFORE]]
     await expect(stopped).rejects.toThrow(`"${typo}" (did you mean "${meant}"?)`);
   });
 });
+
+it.each([
+  [{ roofPitchDeg: 0.5, liftType: "follow_roof" }, "roofPitchDeg"],
+  [{ backroom: units.mm(-1) }, "Backroom must be positive"],
+  [{ liftType: "vertical_lift", operator: "trolley" }, "vertical lift"],
+  [{ liftType: "high_lift", highLift: ft(10) }, "High lift must leave"],
+  [{ typeId: level }, "overhead door type"],
+  [{ hoodDepth: inch(18) }, "hoodDepth applies only to rolling"],
+  [{ kind: "rolling", liftType: "standard" }, "liftType applies only to sectional"],
+] as const)("refuses an overhead door option that cannot be represented (%j)", async (option, message) => {
+  await expect(run(building.overheadDoor, {
+    wall: "wall", along: ft(8), width: ft(10), height: ft(10), ...Object.assign({ kind: "sectional" }, option),
+  })).rejects.toThrow(message);
+});

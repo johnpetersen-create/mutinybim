@@ -105,9 +105,24 @@ export function describeSiteContext(name: string, start: () => Promise<SiteConte
       it("answers with simulated data marked preview only and contacts nobody", async () => {
         const bundle = await ask();
         expect(bundle).toMatchObject({ previewOnly: true, provider: "local-synthetic" });
-        expect(bundle.demGrid?.elevationsM).toHaveLength(169);
+        // SITE.radiusM = 300 -> 21x21 adaptive grid (441 samples) at 30 m target spacing
+        expect(bundle.demGrid?.cols).toBe(21);
+        expect(bundle.demGrid?.rows).toBe(21);
+        expect(bundle.demGrid?.elevationsM).toHaveLength(441);
         expect(bundle.buildingsGeoJson).toBeDefined();
         expect(bundle.imagery).toBeDefined();
+        expect(calls).toEqual([]);
+      });
+
+      it("scales offline terrain grid density with requested site radius", async () => {
+        for (const [radiusM, dim] of [[100, 13], [500, 35], [2_000, 61]] as const) {
+          const response = await send(JSON.stringify({ ...SITE, radiusM, layers: ["terrain"] }));
+          expect(response.status).toBe(200);
+          const bundle = await response.json() as SiteContextProviderBundle;
+          expect(bundle.demGrid?.cols).toBe(dim);
+          expect(bundle.demGrid?.rows).toBe(dim);
+          expect(bundle.demGrid?.elevationsM).toHaveLength(dim ** 2);
+        }
         expect(calls).toEqual([]);
       });
 
@@ -234,6 +249,36 @@ export function describeSiteContext(name: string, start: () => Promise<SiteConte
           expect(bundle.demGrid).toBeUndefined();
         } finally {
           jest.useRealTimers();
+        }
+      });
+    });
+
+    describe("live with BIM_DEM_SOURCE=copernicus-glo30", () => {
+      const savedDem = process.env.BIM_DEM_SOURCE;
+      beforeAll(async () => {
+        process.env.BIM_DEM_SOURCE = "copernicus-glo30";
+        await open("live");
+      });
+      afterAll(async () => {
+        await close();
+        if (savedDem === undefined) delete process.env.BIM_DEM_SOURCE;
+        else process.env.BIM_DEM_SOURCE = savedDem;
+      });
+
+      it("routes terrain requests to Copernicus GLO-30 with adaptive grid sizing by radius", async () => {
+        upstream = async () => new Response(null, { status: 503 });
+        for (const [radiusM, dimension] of [[100, 9], [500, 35], [2_000, 61], [10_000, 61]] as const) {
+          calls.length = 0;
+          const response = await send(JSON.stringify({ ...SITE, radiusM, layers: ["terrain"] }));
+          expect(response.status).toBe(200);
+          const bundle = await response.json() as SiteContextProviderBundle;
+          expect(bundle).toMatchObject({
+            provider: "copernicus-glo30",
+            previewOnly: true,
+            demCoverage: { dimension, requested: dimension ** 2, status: "unavailable" },
+          });
+          expect(calls.length).toBeGreaterThan(0);
+          expect(calls.every((u) => new URL(u).hostname === "copernicus-dem-30m.s3.amazonaws.com")).toBe(true);
         }
       });
     });

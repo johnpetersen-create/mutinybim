@@ -1,6 +1,6 @@
 /**
  * Before coring a floor: what is in it, and in the ceiling space under it. An
- * 8 in. Level 2 floor slab, a 1 in. cold water riser standing in a 4 in. sleeve
+ * 8 in. Level 2 floor slab, a capped 1 in. cold water riser standing in a 4 in. sleeve
  * hole through it, a 6 in. supply duct hung 3 in. under it, and a light on panel
  * circuit LP-1-5 in the Level 1 ceiling below.
  *
@@ -37,7 +37,7 @@ export default defineScript({
 
     routes.along(ctx, {
       level: l1, domain: "pipe", size: routes.pipe(inch(1), "copper"), height: under(24), insulation: null,
-      system: { id: "services-in-floor-dcw", kind: "domestic_cold_water", name: "Domestic cold water" },
+      system: { id: "services-in-floor-dcw", kind: "domestic_cold_water", name: "Domestic cold water" }, capEnd: true,
       points: [p(4, 4), { ...p(4, 4), height: units.mm(storeyMm + 4 * 304.8) }],
     });
     // Its centreline 14 in. under the floor's top: 8 in. of slab, 3 in. clear, 3 in. to its centre.
@@ -56,6 +56,12 @@ export default defineScript({
     // Through the slab and 6 in. under it, where the bit breaks out.
     const core = checks.servicesIn(ctx, { floor, openingAt: p(10, 10.25), behind: inch(6), margin: inch(0) });
     const riser = checks.servicesIn(ctx, { floor, openingAt: p(4, 4) });
+    // The riser stops 4 ft above Level 2. Probe just past its end, where only the cap reaches.
+    const topMm = (named("Level 2")?.elevationMm ?? storeyMm) + 4 * 304.8;
+    const cap = checks.servicesIn(ctx, { box: {
+      min: { ...p(3.99, 3.99), z: units.mm(topMm + 2) },
+      max: { ...p(4.01, 4.01), z: units.mm(topMm + 4) },
+    }, margin: inch(0) });
     const round = { from: p(8, 8.5), to: p(12, 12.5) };
     const inFloor = checks.servicesIn(ctx, { floor, face: "top", region: round, behind: inch(6) });
     const overCeiling = checks.servicesIn(ctx, { ceiling, region: round });
@@ -68,6 +74,7 @@ export default defineScript({
     });
     ctx.report("This core would cut", core.items.map(row));
     ctx.report("In the riser's opening", riser.items.map(row));
+    ctx.report("Just above the riser end", cap.items.map(row));
     ctx.report("In the floor round the core, or 6 in. under it, from the top", inFloor.items.map(row));
     ctx.report("Over the ceiling under the core, from its underside", overCeiling.items.map(row));
     ctx.report("Note", core.note);

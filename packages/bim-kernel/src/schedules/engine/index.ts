@@ -13,6 +13,7 @@ import type { TypeEditDraft, ScheduleCellEdit, CellEditPlan } from "./edit";
 import type { RowSet, ScheduleProblem } from "./types";
 
 export type * from "./types";
+export { storedScheduleQuantityField } from "./fields";
 export { scheduleRowsOf } from "../rows";
 export { cellAt as scheduleCellAt } from "./column-values";
 export { gridColumnDisplay } from "./cell-text";

@@ -46,6 +46,7 @@ import {
   type CaseworkRuns,
   layerPackageTakeoff,
   type LayerPackageTakeoff,
+  type FinishAssemblyTakeoff,
   layerTakeoff,
   isMaterialLayerFunction,
   type LayerTakeoff,
@@ -93,6 +94,10 @@ import {
   type WallPaintOptions,
   type WallPaintReview,
   type WallPaintTakeoff,
+  costSourceFromTable,
+  measureDefs,
+  type CostRateTableImport,
+  type CostRateTableSpec,
 } from "@permitzip/bim-kernel";
 import { activePackSet, modelPackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { BID_PACKAGES_SHEET_ID, bidPackagesSheetOptions, GATE_COMPARISON_SHEET_ID, gateComparisonInputFromOptions, gateComparisonSheetOptions, QUANTITY_CHANGE_SHEET_ID, quantityChangeInputFromOptions, quantityChangeOf, quantityChangeSheetOptions } from "@permitzip/bim-kernel/calc-sheets";
@@ -105,6 +110,7 @@ import { readCatalogMatch, type CatalogComponentReport, type CatalogMatchSpec } 
 import { onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf, workingSlice } from "./working";
 import type { ScriptVersionDelta, ScriptVersionElementCounts } from "./slice";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { finishAssembly as finishAssemblyRead, type FinishAssemblySpec } from "./kit-finish-assembly";
 
 export type { RoofEdge, RoofEdgeKind, RoofEdgeSet, RoofEdgeTakeoff, RoofEdgeUnclassifiedReason, RoofNotMeasuredReason } from "@permitzip/bim-pack-architecture";
 export type {
@@ -251,6 +257,7 @@ export type {
   WallPaintTakeoff,
 } from "@permitzip/bim-kernel";
 export type { MoneyAmount } from "@permitzip/bim-units";
+export type { CostRateTableTarget, CostRateTableColumns, CostRateTableImport, CostRateTableRejection, CostRateTableReport, CostRateTableSpec } from "@permitzip/bim-kernel";
 export type {
   ProFormaAreaRow,
   ProFormaColumn,
@@ -309,6 +316,11 @@ export interface BidPackagesBlock {
   readonly options: Readonly<Record<string, string>>;
 }
 
+const RATE_TABLE_OPTIONS = knownOptionKeys<CostRateTableSpec>({
+  id: true, party: true, basis: true, basisLevel: true, currency: true, effectiveDate: true, visibility: true,
+  columns: true, target: true, unitSpellings: true, delimiter: true, digest: true,
+});
+const RATE_TABLE_COLUMNS = knownOptionKeys<CostRateTableSpec["columns"]>({ code: true, measure: true, per: true, rate: true, description: true, currency: true });
 const QUANTITY_CHANGE_OPTIONS =knownOptionKeys<QuantityChangeSpec>({ added: true });
 const QUANTITY_CHANGE_BLOCK_OPTIONS = knownOptionKeys<QuantityChangeBlockSpec>({ added: true, from: true, to: true });
 
@@ -772,6 +784,14 @@ export const cost = {
     });
   },
   /**
+   * Finish recipes on the walls, floors and ceilings you name. Each line says what drives it, what a package covers and
+   * the waste, with a source and a revision. Installed quantity, waste and packages come back apart, and one component
+   * used by several recipes is rounded up once. What can't be measured is listed. No prices. Needs the complete model.
+   */
+  finishAssembly(ctx: ScriptContext, spec: FinishAssemblySpec): FinishAssemblyTakeoff {
+    return finishAssemblyRead(ctx, spec);
+  },
+  /**
    * The insulation the model's duct and pipe runs carry: length and the area of both faces, by system, kind, thickness
    * and size, with your waste if you give one. Bare runs are listed, and insulated fittings are counted but not
    * measured. Reads only, no prices. Needs the complete model.
@@ -801,6 +821,27 @@ export const cost = {
         throw new ScriptRunError(`cost.caseworkRuns: ${error instanceof Error ? error.message : String(error)}`);
       }
     });
+  },
+  /**
+   * A private price list from a pasted table of unit rates (#2305): CSV or tab-separated text with a header row, and
+   * a map from the table's column names to code, measure, per, rate and optional description and currency. Every
+   * unit is checked against the measure it prices (bim-units codes, or the caller's own `unitSpellings`); a blank or
+   * non-numeric rate, an unknown or wrong-kind unit, another currency, or one code and measure with two different
+   * rates is listed in `report.rejected` by row and left out. Rates are read to whole minor units (half away from
+   * zero; `report.rounded` counts them) and the table is pinned by `report.digest` (sha384). Nothing is stored in
+   * the model: price with `cost.price(ctx, source.id, reader, { sources: [source] })`.
+   */
+  sourceFromTable(ctx: ScriptContext, text: string, spec: CostRateTableSpec): CostRateTableImport {
+    if (spec === null || typeof spec !== "object") throw new ScriptRunError("cost.sourceFromTable(ctx, text, spec) expects a spec object with id, party, basis, currency, effectiveDate, visibility, columns and target.");
+    assertKnownOptions(spec, RATE_TABLE_OPTIONS, "cost.sourceFromTable");
+    if (spec.columns && typeof spec.columns === "object") assertKnownOptions(spec.columns, RATE_TABLE_COLUMNS, "cost.sourceFromTable columns");
+    try {
+      return onWorking(ctx, "cost.sourceFromTable", (model) =>
+        withPackSet(modelPackSet(model.modelId), () => costSourceFromTable(text, structuredClone(spec), measureDefs(activePackSet()))),
+      );
+    } catch (err) {
+      throw new ScriptRunError(`cost.sourceFromTable: ${err instanceof Error ? err.message : String(err)}`);
+    }
   },
   /** Price the working model's QTO in-memory with one party's private `CostSourceDef`. */
   price(ctx: ScriptContext, sourceId: string, reader: ReaderParty, options?: PriceTakeoffOptions): PricedTakeoff {

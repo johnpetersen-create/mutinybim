@@ -1336,6 +1336,51 @@ describe("bim-script rendering kit", () => {
       expect(summary.dem.pointCount).toBe(64);
     });
 
+    it("stitches multi-tile DEM arrays in rendering.importSiteDemGrid with deduplicated seam posts and full provenance", async () => {
+      const origin = { latitudeDeg: 43, longitudeDeg: -80, elevationMm: 0 };
+      const midLon = -80;
+      const westTile = {
+        cols: 5,
+        rows: 5,
+        boundsWgs84: { south: 42.999, west: -80.002, north: 43.001, east: midLon },
+        elevationsM: Array(25).fill(120),
+        demSource: { kind: "live" as const, provider: "Copernicus GLO-30", resolutionM: 30, spacingM: 40, surface: "DSM" as const, notice: "Tile notice" },
+      };
+      const eastTile = {
+        cols: 5,
+        rows: 5,
+        boundsWgs84: { south: 42.999, west: midLon, north: 43.001, east: -79.998 },
+        elevationsM: Array(25).fill(120),
+        demSource: { kind: "live" as const, provider: "Copernicus GLO-30", resolutionM: 30, spacingM: 40, surface: "DSM" as const, notice: "Tile notice" },
+      };
+      const base = emptyModel("tiled-dem-script");
+      const script = defineScript({
+        kind: "layout",
+        reads: {},
+        parameters: {},
+        run(ctx) {
+          const res = rendering.importSiteDemGrid(ctx, [westTile, eastTile], { origin, id: "dem-mosaic" });
+          ctx.report("mosaic", res);
+        },
+      });
+      const out = await runScript(script, {
+        slice: sliceModel(base, script.manifest.reads, [], [...FEATURES, ...Object.values(PROTOCOL_FEATURES)]),
+        values: {},
+        scriptHash: "sha256:tiled-dem",
+      });
+      if (out.kind !== "edits") throw new Error("Expected edits");
+      // 2 adjacent 5x5 tiles share 5 seam vertices -> 50 - 5 = 45 unique points
+      expect(out.report?.find((r) => r.label === "mosaic")?.value).toEqual({ surfaceId: "dem-mosaic", pointCount: 45 });
+      const cmd = out.batches.flatMap((b) => b.commands)[0];
+      expect(cmd).toMatchObject({
+        type: "civil.build_grading_surface",
+        id: "dem-mosaic",
+        role: "existing",
+        sourceNotice: "Tile notice",
+      });
+      expect((cmd as { name: string }).name).toContain("Live DEM (2 tiles)");
+    });
+
     it("anchors a State Plane aerial with its credit and switches it on under a site plan", async () => {
       const base = emptyModel("site-aerial-projected");
       const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";

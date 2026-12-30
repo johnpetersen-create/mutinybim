@@ -401,8 +401,13 @@ export function buildLoadCalculationReport(model: ModelState, options: LoadRepor
     ...evaluatedIds.map((id) => id as ElementId),
     ...served.flatMap((s) => [s.unit.id, s.unit.typeId, ...s.zones.map((z) => z.id)]),
   ]);
+  // Count only selected, non-plenum leaf rooms. A zone can leave some of
+  // those rooms out of the totals, even on a building-wide report.
+  const scopeName = asked ? "Selected rooms" : scope.label;
+  const coverage = `${rooms.length} of ${inScope.length} rooms`;
+  const buildingScope = !asked && (options.scope?.kind ?? "model") === "model";
   return {
-    scopeLabel: scope.label,
+    scopeLabel: rooms.length === inScope.length ? scopeName : buildingScope ? coverage : `${scopeName} (${coverage})`,
     basis: {
       site: site.location?.label ?? "Site location not set",
       climateZone: basis.climateZone,

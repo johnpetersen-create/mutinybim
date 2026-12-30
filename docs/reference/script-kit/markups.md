@@ -328,13 +328,15 @@ export default defineScript({
 
 ## markups.renderSheet
 
-Queues a sheet PNG image with human review markups drawn in vivid colour over crisp monochrome linework, each with its note printed beside it in black, optionally auto-cropped around specific markup ids or a status. Focusing on resolved or all markups includes resolved notes in the crop and image unless includeResolvedMarkups is false.
+Queues a sheet PNG image with human review markups drawn in vivid colour over crisp monochrome linework, each with its note printed beside it in black, optionally auto-cropped around specific markup ids or a status. Focusing on resolved or all markups includes resolved notes in the crop and image unless includeResolvedMarkups is false. Previews are transient by default; pass `save: true` (with optional `fileName`) to also save the marked-up PNG to the model or copy's Files page.
 
 ```ts
 renderSheet(ctx: ScriptContext, sheetRef: string, opts?: RenderSheetMarkupOptions): ScriptRenderRequest
 ```
 
-Topics: markups, redlines, render sheet, sheet image, png, vision, inspect markups
+Topics: markups, redlines, render sheet, sheet image, png, save png, save marked-up sheet, save to files, vision, inspect markups
+
+Search phrases: save marked-up sheet PNG to Files, keep sheet redline image in Files
 
 <details><summary>Example script</summary>
 
@@ -347,7 +349,7 @@ export default defineScript({
   run(ctx) {
     const sh = documents.sheet(ctx, { number: "M-101", name: "Mechanical Plan" });
     markups.add(ctx, sh, { points: [{ x: 150, y: 140 }, { x: 300, y: 140 }] });
-    markups.renderSheet(ctx, "M-101", { focusStatus: "open" });
+    markups.renderSheet(ctx, "M-101", { focusStatus: "open", save: true });
   },
 });
 ```
@@ -845,15 +847,15 @@ export default defineScript({
 
 ## markups.renderView
 
-Queues a 2D model-view PNG image with its review markups overlaid in vivid colour (optionally cropped to focused markups) so bim_run_script returns the picture directly.
+Queues a 2D model-view PNG image with its review markups overlaid in vivid colour (optionally cropped to focused markups) so bim_run_script returns the picture directly. Previews are transient by default; pass `save: true` (with optional `fileName`) to also save the marked-up view PNG to the model or copy's Files page.
 
 ```ts
 renderView(ctx: ScriptContext, viewRef: string, opts?: RenderViewMarkupOptions): ScriptRenderRequest
 ```
 
-Topics: markups, view markups, render view markups, screenshot view markups, visual review, redline
+Topics: markups, view markups, render view markups, save png, save view png, save to files, screenshot view markups, visual review, redline
 
-Search phrases: render floor plan with markups, show model view markups, image of marked view
+Search phrases: render floor plan with markups, show model view markups, image of marked view, save marked-up view PNG to Files
 
 <details><summary>Example script</summary>
 
@@ -868,7 +870,7 @@ export default defineScript({
     const plan = ctx.id("plan");
     ctx.edit({ type: "create_view", viewId: plan, name: "Level 1 Plan", viewType: "floor_plan", props: { level: "Level 1", scale: 48 } });
     const id = markups.addOnView(ctx, plan, { points: [{ x: units.ft(4), y: units.ft(4) }, { x: units.ft(10), y: units.ft(4) }], note: "Check valve access" });
-    markups.renderView(ctx, plan, { focusMarkupIds: [id] });
+    markups.renderView(ctx, plan, { focusMarkupIds: [id], save: true });
   },
 });
 ```

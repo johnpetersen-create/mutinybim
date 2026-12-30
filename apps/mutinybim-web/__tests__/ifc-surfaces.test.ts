@@ -572,7 +572,7 @@ test("a stale or partial branch registration never opens IFC source bytes to cut
   await expect(hostedPlans(async () => [], { find, open: async () => null }, () => null)("m-1~copy", cut, allow)).rejects.toThrow("from its Main model");
   expect(find).not.toHaveBeenCalled();
   await expect(plans("m-1", cut, allow, pins)).rejects.toThrow("Missing IFC.");
-  expect(find).toHaveBeenCalledWith("m-1", "private");
+  expect(find).toHaveBeenCalledWith("m-1", "private", "edit");
 });
 
 test("a missing or over-budget instance part withholds the whole occurrence mesh", () => {

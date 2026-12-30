@@ -93,6 +93,7 @@ import { showcaseInstallSheet } from "./showcase-install-sheet";
 import { showcasePcfLineworkSheet } from "./showcase-pcf-linework";
 import { activityMapShowcaseCommands } from "./activity-map-showcase";
 import { showcaseBudgetReview } from "./showcase-budget-review";
+import { showcaseRateTableSheet } from "./showcase-rate-table";
 import { showcaseContractMilestonesSheet } from "./showcase-contract-milestones";
 import { showcaseEstimateArithmeticSheet } from "./showcase-estimate-arithmetic";
 import { sourceIntakeShowcaseCommands } from "./source-intake-showcase";
@@ -104,7 +105,7 @@ import { showcaseBucketCuts, showcaseBucketCutSheet, showcaseBucketGround } from
 import { showcasePool } from "./showcase-pool";
 import { showcaseRoad } from "./showcase-road";
 import { showcaseRoadGrading } from "./showcase-road-grading";
-import { showcaseRoadJunction } from "./showcase-road-junction";
+import { showcaseRoadJunction, showcaseRoadTrees } from "./showcase-road-junction";
 import { showcaseSiteYield } from "./showcase-site-yield";
 import { showcaseZoningEnvelope } from "./showcase-zoning-envelope";
 import { showcaseCadastralParcel } from "./showcase-cadastral-parcel";
@@ -380,6 +381,7 @@ import { showcaseLandscape, showcaseLandscapeSheet } from "./showcase-landscape"
 import { showcaseCatalogMatch } from "./showcase-catalog-match";
 import { showcaseLayerPackages } from "./showcase-layer-packages";
 import { showcaseHostReview, showcaseHostReviewSheet } from "./showcase-host-review";
+import { showcaseFinishAssembly } from "./showcase-finish-assembly";
 import { RUN_INSULATION_SYSTEM, showcaseRunInsulationRuns, showcaseRunInsulationSheet } from "./showcase-run-insulation";
 import { showcaseEgressRoutes } from "./showcase-egress-routes";
 import { showcaseRoomLayout } from "./showcase-room-layout";
@@ -402,6 +404,7 @@ import { showcaseIfcHoles, showcaseIfcHolesSheet } from "./showcase-ifc-holes";
 import { showcaseIfcRecordEvidenceSheet } from "./showcase-ifc-record-evidence";
 import { showcaseIfcWorkScheduleSheet } from "./showcase-ifc-work-schedule";
 import { showcaseRecordEvidenceDecision, showcaseRecordEvidenceSheet } from "./showcase-record-evidence";
+import { showcaseValueBasisCommands, showcaseValueBasisSheet } from "./showcase-value-basis";
 import { showcaseIfcExportCoverageSheet } from "./showcase-ifc-export-coverage";
 import { showcaseQuantityAllowanceSheet } from "./showcase-quantity-allowance";
 import { showcaseLinkedRoomDataSheet } from "./showcase-linked-rooms";
@@ -427,6 +430,7 @@ import { showcaseMetricsPackageSheet } from "./showcase-metrics-package";
 import { showcaseBcfImportSheet } from "./showcase-bcf-import";
 import { showcaseRecordSet } from "./showcase-record-set";
 import { showcaseBulkPhaseReview } from "./showcase-bulk-phase-review";
+import { BULK_FIELD_REVIEW_SEED, showcaseBulkFieldReview } from "./showcase-bulk-field-review";
 import { showcaseFocusedLayout } from "./showcase-focused-layout";
 import { showcaseLinkedStairsSheet } from "./showcase-linked-stairs";
 import { IFC_FITTINGS_DRAIN_SYSTEM_ID, IFC_FITTINGS_SYSTEM_ID, showcaseIfcFittings, showcaseIfcFittingsSheet } from "./showcase-ifc-fittings";
@@ -520,6 +524,7 @@ import { showcasePlanSymbolSlab, showcasePlanSymbols } from "./showcase-plan-sym
 import { showcaseOwnSectionMembers, showcaseOwnSectionSheet } from "./showcase-own-sections";
 import { showcaseColumnResection, showcaseColumnResectionMembers, showcaseColumnResectionSheet } from "./showcase-column-resection";
 import { POST_ON_BEAM_GROUP, showcasePostOnBeam } from "./showcase-post-on-beam";
+import { showcaseStructuralPartClashes } from "./showcase-structural-part-clashes";
 import { EXCLUDE_ANCHORAGE, showcaseAnchorage, showcaseAnchorageSheet } from "./showcase-anchorage";
 import { showcaseStructuralAnnotationMembers, showcaseStructuralAnnotationSheet } from "./showcase-structural-annotation";
 import { EXCLUDE_PAD_STUDIES, showcasePadFootingDesign, showcasePadFootingMembers, showcasePadFootingSheet } from "./showcase-pad-footing";
@@ -536,6 +541,8 @@ import { RISER_TAKEOFF_SYSTEM, showcaseDuctRiserTakeoffRuns, showcaseDuctRiserTa
 import { showcaseTurnedPlan } from "./showcase-turned-plan";
 import { RISER_CAP_SYSTEM, showcaseDuctRiserCap, showcaseDuctRiserCapRuns, showcaseDuctRiserCapSheet } from "./showcase-duct-riser-cap";
 import { OPEN_ENDS_SYSTEM, showcaseDeleteOpenEnds, showcaseDeleteOpenEndsRuns, showcaseDeleteOpenEndsSheet } from "./showcase-delete-open-ends";
+import { KEEP_STACKS_AFTER, keepStacksDelete, showcaseKeepStacksRuns, showcaseKeepStacksSheet } from "./showcase-keep-stacks";
+import { showcaseKeepTagsRuns, showcaseKeepTagsSheet } from "./showcase-keep-tags";
 import { PIPE_GRADE_SYSTEM, showcasePipeGradeRuns, showcasePipeGradeSheet } from "./showcase-pipe-grade";
 import { RUN_END_MEASURE_SYSTEM, showcaseRunEndMeasureRuns, showcaseRunEndMeasureSheet } from "./showcase-run-end-measure";
 import { showcaseDrainageAnglesRuns, showcaseDrainageAnglesSheet, DRAINAGE_ANGLES_SYSTEM } from "./showcase-drainage-angles";
@@ -546,6 +553,7 @@ import { showcaseKeynoteConsistencySheet } from "./showcase-keynote-consistency"
 import { FLAT_REDUCER_SYSTEM, showcaseFlatReducerRuns, showcaseFlatReducerSheet, showcaseFlatReducerSwaps } from "./showcase-flat-reducers";
 import { FITTING_FINISH_DUCT_SYSTEM, showcaseFittingFinishRuns, showcaseFittingFinishSheet } from "./showcase-fitting-finish";
 import { SHORT_LEG_OA_SYSTEM, SHORT_LEG_SA_SYSTEM, showcaseShortLegRuns, showcaseShortLegSheet } from "./showcase-short-leg-elbows";
+import { ROUTE_PROPOSALS, showcaseRouteProposals, showcaseRouteProposalsSheet } from "./showcase-route-proposals";
 import { showcaseConduitRoutes, showcaseConduitRoutesSheet } from "./showcase-conduit-routes";
 import { showcaseDwellingVentilationSheet } from "./showcase-dwelling-ventilation";
 import { DRYER_EXHAUST_GROUP, DRYER_EXHAUST_PART_IDS, DRYER_EXHAUST_SYSTEM, showcaseDryerExhaust, showcaseDryerExhaustSheet } from "./showcase-dryer-exhaust";
@@ -1799,6 +1807,8 @@ function buildShowcase(modelId: string): ModelState {
     { type: "set_element_phases", ids: ["group-review-eligible"], phaseCreated: "phase-existing", phaseDemolished: "phase-new" },
     { type: "set_element_phases", ids: ["group-review-locked", "group-review-already"], phaseCreated: "phase-esc-1", phaseDemolished: "phase-new" },
     { type: "lock_group", groupId: "bulk-review-held", locked: true },
+    // G-476 (#2340): the third wall is already rated STC 50, so the field review leaves it out. Seeded here, before any study reads the walls.
+    ...BULK_FIELD_REVIEW_SEED,
     // Isolated fixture for the Wall gap review plan (demolished before New Construction so 3D campus stays clean).
     wall("wall-gap-south", "L1", 0, 17000, 6000, 17000, 150, H1, "type-wall-interior"),
     wall("wall-gap-east", "L1", 6000, 17000, 6000, 20750, 150, H1, "type-wall-interior"),
@@ -3051,8 +3061,9 @@ function buildShowcase(modelId: string): ModelState {
       points: [
         { x: Math.round(13.5 * FT) + 102, y: Math.round(20.6 * FT), elevationMm: Math.round(6.0 * FT) },
         { x: Math.round(13.5 * FT) + 102, y: Math.round(20.6 * FT), elevationMm: 700 },
-        { x: Math.round(15.8 * FT), y: Math.round(20.6 * FT), elevationMm: 700 },
-        { x: Math.round(15.8 * FT), y: Math.round(15.0 * FT) + 120, elevationMm: 700 },
+        // Leave the adjacent riser tee its full hub and an inch of clearance.
+        { x: Math.round(15.9 * FT), y: Math.round(20.6 * FT), elevationMm: 700 },
+        { x: Math.round(15.9 * FT), y: Math.round(15.0 * FT) + 120, elevationMm: 700 },
         { x: Math.round(17.8 * FT), y: Math.round(15.0 * FT) + 120, elevationMm: 700 },
         { x: Math.round(17.8 * FT), y: Math.round(15.0 * FT) + 120, elevationMm: 916 },
       ],
@@ -3990,7 +4001,7 @@ function buildShowcase(modelId: string): ModelState {
     DWV_RULES_SYSTEM, DWV_MATERIAL_SYSTEM, ...AAV_SYSTEMS, MOVED_STACK_SYSTEM, DOUBLE_FITTINGS_SYSTEM, CLOSET_BEND_SYSTEM, CLOSET_BEND_VENT_SYSTEM,
     VENT_DEAD_LEG_SYSTEM, VENT_DEAD_LEG_DRAIN_SYSTEM, VENT_OPEN_ENDS_SYSTEM, VENT_OPEN_ENDS_DRAIN_SYSTEM, VENT_HEADER_SLOPE_SYSTEM, VENT_HEADER_SLOPE_DRAIN_SYSTEM,
     VENT_HEADER_SYSTEM, VENT_HEADER_DRAIN_SYSTEM, DOOR_CLEARANCE_SYSTEM, ...CLEANOUT_SYSTEMS, IFC_PIPE_CHOICES_SANITARY_SYSTEM, IFC_FITTINGS_DRAIN_SYSTEM_ID, IFC_PITCHED_REDUCER_SYSTEM_ID, HOUSE_IDS.plumbing.drain,
-    MEDITERRANEAN_DRAIN_SYSTEM, PIPE_GRADE_SYSTEM, DRAINAGE_ANGLES_SYSTEM, PIPE_GROUND_SYSTEM, ...SERVICE_NETWORKS_DRAINS, RUN_PARTS_STORM_SYSTEM,
+    MEDITERRANEAN_DRAIN_SYSTEM, PIPE_GRADE_SYSTEM, DRAINAGE_ANGLES_SYSTEM, ROUTE_PROPOSALS.systemId, PIPE_GROUND_SYSTEM, ...SERVICE_NETWORKS_DRAINS, RUN_PARTS_STORM_SYSTEM,
   ];
   // Fire-alarm connectivity on Level 1: a control panel, two smoke detectors, a pull station and a horn/strobe,
   // an SLC for the initiating devices and an NAC for the notification appliance. Free-standing in the open
@@ -9197,6 +9208,9 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, [
     ...activityMapShowcaseCommands(m),
     ...showcaseBudgetReview(m),
+    // G-953: an invented table of unit rates pasted as text, imported with every unit checked and every rejected row
+    // listed, then used to price the campus codes. Codes and rows only, no amounts; nothing is stored in the model.
+    ...showcaseRateTableSheet(m),
     ...showcaseContractMilestonesSheet(),
     soffitTakeoffStudy(),
     // On both campus plans the lawn wall displaces the automatic utility marks
@@ -9702,6 +9716,7 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseLayerPackages());
   // A-1150: ways out of the main building, named stop by stop.
   m = runCmds(m, showcaseEgressRoutes());
+  m = runCmds(m, showcaseFinishAssembly(m));
   // A-1152: which catalog record each of those materials is.
   m = runCmds(m, showcaseCatalogMatch());
   // A-1154: does the design studio's furniture fit?
@@ -9814,6 +9829,9 @@ function buildShowcase(modelId: string): ModelState {
   // E-207: a conduit taken round a column by the shortest route the script kit suggests.
   m = runCmds(m, showcaseConduitRoutes());
   m = runCmds(m, showcaseConduitRoutesSheet(m));
+  // P-149 (#225): one drain past a column, drawn the first way routes.reviewProposals ranks of three.
+  m = runCmds(m, showcaseRouteProposals());
+  m = runCmds(m, showcaseRouteProposalsSheet(m));
   // E-205: a 208/230 V air handler on a 120/208 V single-phase unit panel (dual-rated voltage).
   m = runCmds(m, showcaseDualRatedUnit());
   // S-501: a precast parking bay from the Structural pack's precast catalogue (#1209).
@@ -9867,6 +9885,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseTypicalDetailSheet(m));
   // S-508 (#1513): a post standing on a beam, named in a warning, beside posts on posts and on footings.
   m = runCmds(m, showcasePostOnBeam());
+  // S-544 (#386): a tendon through a tie rod, found by the structural part check, beside a cage in the pier it names.
+  m = runCmds(m, showcaseStructuralPartClashes());
   // S-535: rafters on a stud wall's double plates, carried through them by the stud under each end.
   m = runCmds(m, showcaseRafterPlates());
   // S-509: the compact structural annotation (beam keys, reference TOS, moment ends, column and footing annotations).
@@ -10012,6 +10032,13 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseDeleteOpenEndsRuns());
   m = runCmds(m, showcaseDeleteOpenEnds(m));
   m = runCmds(m, showcaseDeleteOpenEndsSheet(m));
+  // P-150 (#377): a collector taken out with its three stacks kept, beside one left as drawn.
+  m = runCmds(m, showcaseKeepStacksRuns());
+  m = runCmds(m, [keepStacksDelete(m, KEEP_STACKS_AFTER)]);
+  m = runCmds(m, showcaseKeepStacksSheet(m));
+  // P-155 (#378): a collector replaced with its tag kept, beside one left as drawn.
+  m = runCmds(m, showcaseKeepTagsRuns());
+  m = runCmds(m, showcaseKeepTagsSheet(m));
   // P-117 (#2326): the inverts at both ends of a sanitary branch before and after a grade with its sewer end held.
   m = runCmds(m, showcasePipeGradeRuns());
   m = runCmds(m, showcasePipeGradeSheet(m));
@@ -10129,6 +10156,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseRoadGrading());
   // C-129: a side street joined to a through street.
   m = runCmds(m, showcaseRoadJunction());
+  // C-135: street trees placed by station, none where the junction opens the verge (#221).
+  m = runCmds(m, showcaseRoadTrees(m));
   // M-214: roof exhaust fans curb-mounted over shaft openings in their host cap slabs; a host with an opening is not a host that is gone.
   m = runCmds(m, showcaseFanOverShaft());
   m = runCmds(m, showcaseFanOverShaftSheet());
@@ -10203,7 +10232,7 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseDesignValueSheet());
   // S-701 (#2318): ASCE 7-22 equivalent lateral force base shear, a live block whose site and table values carry their sources.
   m = runCmds(m, showcaseSeismicBaseShearSheet());
-  // M-330: two synthetic utility years against the model's analytical estimate, month by month, as live blocks.
+  // M-330: live annual energy performance and two synthetic utility years against the model's analytical estimate, month by month, as live blocks.
   m = runCmds(m, showcaseMeasuredEnergySheet());
   // G-978: design options against the base they start from, a live block that works each option on the model as it stands.
   m = runCmds(m, showcaseOptionVsBaseSheet());
@@ -10224,9 +10253,11 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "STAIR 1   /   LOW BODY", bold: true }] },
         { runs: [{ text: "Open the saved 3D Walkthrough [Low body] view. Follow Scout, a robot, to both checkpoints with W. The body rolls at 1.5 m/s, can't jump, climb or fly, and stops before the first riser. The walk starts from behind, so you see the body that has to fit, in work clothes unless you chose an avatar. Press 2 for its eyes and Escape to leave." }] },
         { runs: [{ text: "WALK TOGETHER", bold: true }] },
-        { runs: [{ text: "On the same branch, everyone in Walk sees each other. Start a few steps apart. Walk together below the speed slider turns this off. Esc ends sharing." }] },
+        { runs: [{ text: "The corner map shows your floor and facing arrow. Initials mark others sharing the walk on this branch. Arrows by initials mean upstairs or downstairs. Walk together toggles sharing outside meetings. Esc exits." }] },
         { runs: [{ text: "GUESTS", bold: true }] },
         { runs: [{ text: "In the hosted editor, choose Meet, then Invite guests, and send the link. Guests type a name and need no account. They walk, open doors, drive, play and talk with everyone else." }] },
+        { runs: [{ text: "TRY A TAP", bold: true }] },
+        { runs: [{ text: "Run the walk-water script in an empty model. In Walk, face the tap and press E. Watch the stream narrow and splash. Press E again or wait 20 seconds for it to stop." }] },
         { runs: [{ text: "WALK PROFILE", bold: true }] },
         { runs: [{ text: "The lowest ray passes just above the allowed step. Higher rays sample the body up to just below eye level. A thin ledge can fit between rays." }] },
         { runs: [{ text: "Use rendering.walkthroughPreset in BIMScript to set the eye height, probe bands, maximum step, speeds, gravity, abilities, startBehind and wear for another room. This is a navigation preview only." }] },
@@ -10968,6 +10999,10 @@ function buildShowcase(modelId: string): ModelState {
       reading: "direct", locator: { kind: "pdf_page", page: 2, region: { left: 0.12, top: 0.18, right: 0.76, bottom: 0.30 } } },
   }));
   m = runCmds(m, showcaseRecordEvidenceSheet(m));
+  // Sheet G-112 (#2315): where each value two results use came from (a measured wall thickness, a height scaled off
+  // an old section, a placeholder stair with a measured width), read as building.valueBasisResult reads them.
+  m = runCmds(m, showcaseValueBasisCommands());
+  m = runCmds(m, showcaseValueBasisSheet(m));
   // Sheet G-932 (#2155): which IFC classes an export gives their own property and quantity sets, as a read-only script
   // reads it with ifc.exportReport(ctx) before any file is written.
   m = runCmds(m, showcaseIfcExportCoverageSheet());
@@ -11222,6 +11257,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseWetSheet(m, "fp609"));
   // G-469 (#2340): Built in and Demolished in reviewed on a mixed selection (the Group assignment review walls and Level 1), nothing applied.
   m = runCmds(m, showcaseBulkPhaseReview(m));
+  // G-476 (#2340): one instance field (acoustic rating) reviewed on the same walls and Level 1, nothing applied.
+  m = runCmds(m, showcaseBulkFieldReview(m));
   // G-985 (#2294): an as-built record set of A-101 and A-106, checked live against how they print. Late, so the record is of the finished sheets.
   m = runCmds(m, showcaseRecordSet(m));
   // G-011: Parcel B-1's one-page site summary (zoning fit, yield, cost, carbon). Last, so it reads the finished campus.

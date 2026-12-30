@@ -15,6 +15,7 @@ import {
   compareScenarios,
   type ScenarioComparisonRow,
 } from '@permitzip/bim-pack-thermal'
+import { EnergyReport, EnergyReportDialog } from './EnergyReport'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
@@ -316,6 +317,7 @@ export function ScenarioComparePanel({
 
   return (
     <section className="flex flex-col gap-2.5" aria-label="Live Scenario Comparison" data-testid="scenario-compare-panel">
+      <EnergyReport model={model} comparison={report} />
       {/* Preset toggles */}
       <Card size="sm">
         <CardHeader className="pb-1">
@@ -696,4 +698,16 @@ export function ScenarioComparePanel({
       </Card>
     </section>
   )
+}
+
+
+/** The title bar offers the same presets as the Scenarios panel, without edit controls. */
+export function ModelEnergyReport({ model, projectName, onClose }: {
+  model: ModelState; projectName: string; onClose: () => void
+}) {
+  const comparison = useMemo(() => compareScenarios(model, []), [model])
+  const presets = useMemo(() => SCENARIO_PRESETS.map(({ id, label }) => ({
+    id, label, evaluate: () => compareScenarios(model, [buildPresetScenarioOverlay(id, model)]),
+  })), [model])
+  return <EnergyReportDialog model={model} comparison={comparison} presets={presets} projectName={projectName} onClose={onClose} />
 }

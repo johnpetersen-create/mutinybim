@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { canonicalJson, sheetViewports, type ModelState, type Sheet, type SheetRevision, type ViewElement } from "@permitzip/bim-kernel";
 import {
+  EMPTY_SHEET_SELECTION,
   compareWithPrint,
   describePrintComparison,
   issueDrawingSet,
@@ -143,7 +144,7 @@ export async function printDrawingSet(ctx: DrawingSetContext, open: OpenSession,
     const model = s.model();
     const { sheets, missing } = resolveSetSheets(model, input.sheets);
     if (missing.length > 0) return `No sheet ${missing.map((m) => `"${m}"`).join(", ")} in this model. List views and sheets first.`;
-    if (sheets.length === 0) return "This model has no sheets to print yet.";
+    if (sheets.length === 0) return input.sheets === undefined ? "This model has no sheets to print yet." : EMPTY_SHEET_SELECTION;
     if (ctx.signal?.aborted) return SET_PRINT_STOPPED;
     const { opts, missing: backgroundsMissing } = await drawOptions(ctx, model, sheets);
     s.requireOpen();
@@ -216,7 +217,7 @@ export async function checkDrawingSetIssue(ctx: DrawingSetContext, open: ReadSes
     const model = await s.model();
     const { sheets, missing } = resolveSetSheets(model, input.sheets);
     if (missing.length > 0) return { status: "refused", message: `No sheet ${missing.map((m) => `"${m}"`).join(", ")}. List views and sheets first.` };
-    if (sheets.length === 0) return { status: "refused", message: "This model has no sheets to issue yet." };
+    if (sheets.length === 0) return { status: "refused", message: input.sheets === undefined ? "This model has no sheets to issue yet." : EMPTY_SHEET_SELECTION };
     const held = issueHoldsForSheets(model, sheets.map((sh) => sh.id));
     if (held.message) return { status: "refused", message: held.message };
     const comparison = await printCheck(ctx, model, sheets, s, "check");
@@ -259,7 +260,7 @@ export async function issueDrawingSetFor(ctx: DrawingSetContext, open: OpenSessi
     let model = s.model();
     const { sheets, missing } = resolveSetSheets(model, input.sheets);
     if (missing.length > 0) return { status: "refused", message: `No sheet ${missing.map((m) => `"${m}"`).join(", ")}. List views and sheets first.` };
-    if (sheets.length === 0) return { status: "refused", message: "This model has no sheets to issue." };
+    if (sheets.length === 0) return { status: "refused", message: input.sheets === undefined ? "This model has no sheets to issue." : EMPTY_SHEET_SELECTION };
     const held = issueHoldsForSheets(model, sheets.map((sh) => sh.id));
     if (held.message) return { status: "refused", message: held.message };
     const store = ctx.blockSnapshots;
@@ -379,8 +380,10 @@ export async function issueDrawingSetFor(ctx: DrawingSetContext, open: OpenSessi
       issuedAt = saved.data.capturedAt;
     }
     // V10: each sheet's own PDF (the files Verify recognises), then their fingerprints, before the issue is listed.
-    if (ctx.verify && sheetCodes) {
+    if (ctx.files.keepIssuedSheets || (ctx.verify && sheetCodes)) {
       for (const f of files.sheetFiles) await ctx.files.put(`${issueDir}/sheets/${f.name}`, f.bytes, "application/pdf");
+    }
+    if (ctx.verify && sheetCodes) {
       await ctx.verify.record({
         projectId: ctx.projectId,
         modelId: ctx.modelId,

@@ -23,11 +23,36 @@ test('H puts the walk keys away and brings them back, and the choice is kept', (
   window.removeEventListener('keydown', shortcut)
 })
 
+test('a failed save still hides the keys until the next successful choice', () => {
+  render(<WalkControls onPoint={point} flying={false} />)
+  const save = jest.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+    throw new DOMException('Full', 'QuotaExceededError')
+  })
+  try {
+    fireEvent.keyDown(document.body, { code: 'KeyH' })
+    expect(screen.queryByText('Crouch')).toBeNull()
+    fireEvent.click(screen.getByTestId('walk-controls-toggle'))
+    expect(screen.getByText('Crouch')).toBeInTheDocument()
+    expect(localStorage.getItem('mutiny.walk.controls-hidden')).toBe('0')
+  } finally {
+    save.mockRestore()
+  }
+})
+
 test('an H typed into a field, or with a modifier, is left alone', () => {
   render(<><input aria-label="Name" /><WalkControls onPoint={point} flying /></>)
   act(() => { fireEvent.keyDown(screen.getByLabelText('Name'), { code: 'KeyH' }) })
   fireEvent.keyDown(document.body, { code: 'KeyH', metaKey: true })
   expect(screen.getByRole('status')).toHaveTextContent('Flying')
+})
+
+test('letters inside a custom search field neither hide the controls nor point', () => {
+  render(<><div role="searchbox"><span>Search</span></div><WalkControls onPoint={point} flying /></>)
+  const field = screen.getByText('Search')
+  fireEvent.keyDown(field, { code: 'KeyH' })
+  fireEvent.keyDown(field, { code: 'KeyP' })
+  expect(screen.getByRole('status')).toBeInTheDocument()
+  expect(point).not.toHaveBeenCalled()
 })
 
 test('P points at what is in view, with the keys shown or hidden, and never places a part', () => {

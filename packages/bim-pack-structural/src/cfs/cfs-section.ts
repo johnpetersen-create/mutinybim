@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { frozenShape, keptBySection } from "./cfs-kept";
+
 /**
  * Cold-formed steel sections: read a designation and work out its dimensions
  * and gross properties. Lengths are inches and areas square inches here; the
@@ -76,6 +78,22 @@ export type CfsParse = { ok: true; shape: CfsShape } | { ok: false; reason: stri
 
 /** Read a designation. A form it does not know is refused, never guessed. */
 export function parseCfsDesignation(text: string, entered: CfsEnteredDimensions = {}): CfsParse {
+  // Text is quoted, so that no designation reads as another one with sizes after it.
+  const sizes: [string, unknown][] = Object.entries(entered);
+  const key = [text, ...sizes.flat()].map((x) => (typeof x === "string" ? JSON.stringify(x) : String(x))).join();
+  const had = parses.get(key);
+  if (had) return had;
+  const read = parseSection(text, entered);
+  if (read.ok) frozenShape(read.shape);
+  if (parses.size >= 1000) parses.clear();
+  parses.set(key, Object.freeze(read));
+  return read;
+}
+
+/** One designation with the same sizes entered is one section, the same object each time: what is worked out for it is kept by it (`cfs-kept.ts`). */
+const parses = new Map<string, CfsParse>();
+
+function parseSection(text: string, entered: CfsEnteredDimensions): CfsParse {
   const designation = text.trim().toUpperCase();
   // A web under 1 in keeps its leading zero (075U050-54). A four-digit web never has one.
   const m = /^(0\d{2}|[1-9]\d{2,3})([STUFL])(\d{3})-(\d{2,3})$/.exec(designation);
@@ -208,7 +226,9 @@ export function studTrackMisfit(stud: CfsShape, track: CfsShape): string | null 
  * a line at mid-thickness. The shear centre and warping constant take square
  * corners, as the trade's published tables do.
  */
-export function cfsGross(s: CfsShape): CfsGross {
+export const cfsGross = (s: CfsShape): CfsGross => keptGross(s, undefined);
+const keptGross = keptBySection((s): CfsGross => grossOf(s));
+function grossOf(s: CfsShape): CfsGross {
   if (s.kind !== "stud" && s.kind !== "track" && s.kind !== "channel") {
     throw new RangeError(`${s.designation}: properties are worked out for C-shapes and tracks only.`);
   }

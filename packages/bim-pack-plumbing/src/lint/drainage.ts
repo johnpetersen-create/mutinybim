@@ -1,8 +1,8 @@
 import { ipcTables } from "@permitzip/bim-calc";
-import { lengthText, questionsOnElements, unitSystemOf, type BimElement } from "@permitzip/bim-kernel";
+import { lengthText, loadIndexOf, questionsOnElements, unitSystemOf, type BimElement } from "@permitzip/bim-kernel";
 import { dfuAtSewerConnection, floorsAgainstSewer, gravityDrainCapacity, sewagePumpCheck, smallestGravityDrain, type GravityCapacityTable } from "../drainage/gravity";
 import { indirectWasteSolidJoints } from "../drainage/indirect";
-import { drainageRoleOf, sewerConnectionOf } from "../drainage/read";
+import { drainageLoadsByFloor, drainageParts, drainageProtectionOf, drainageRoleOf, sewerConnectionOf } from "../drainage/read";
 import { drainOverDrainageUnits } from "../drainage/walk";
 import { outfallWalkFindingsAt, type OutfallWalkFindingCode } from "../drainage/outfall";
 import { clip, feet, type RuleContext, type RuleDef } from "@permitzip/bim-lint";
@@ -101,17 +101,30 @@ export const drainageRules: readonly RuleDef[] = [
     scope: "element",
     kinds: ["part"],
     reads: ["load_point"],
+    // A pump's valve protects its loads even when the sewer is outside the edit radius.
+    // The pump does not specify its discharge connection, so check each possible sewer.
+    readersOf({ model: elements }, changed) {
+      if (!changed.some(id => drainageRoleOf(elements, elements[id]) === "sewage_pump" && loadIndexOf(elements).servedBy(id).length > 0)) return [];
+      return drainageParts(elements).sewerConnections.flatMap(id => elements[id] ?? []);
+    },
     run: (ctx, el) => {
       if (!isRole(ctx, el, "sewer_connection")) return;
       const conn = sewerConnectionOf(ctx.model.elements, el.id);
       if (!conn || conn.rimMm === null) return;
       for (const f of floorsAgainstSewer(ctx.model.elements, conn)) {
         if (f.needValve.length === 0) continue;
+        const dependencies = new Set(f.needValve);
+        for (const id of f.needValve) {
+          const load = ctx.model.elements[id];
+          if (load?.kind !== "load_point") continue;
+          const { pumped, sourceId } = drainageProtectionOf(ctx.model.elements, load);
+          if (pumped && sourceId) dependencies.add(sourceId);
+        }
         ctx.emit({
           rule: "sewer-floor-needs-backwater",
           severity: "warning",
           elementIds: [el.id, f.levelId],
-          dependencyIds: f.needValve,
+          dependencyIds: [...dependencies],
           at: atPart(ctx, el, f.levelName),
           message: clip(`${f.levelName} (floor ${len(ctx, f.floorMm)}) is below the manhole cover at ${conn.label} (${len(ctx, conn.rimMm)}): ${loads(f.needValve.length)} need a backwater valve (IPC 715.1)`),
           fix: { tool: "bim_edit_load_point", hint: "name a backwater valve, or a sewage pump that has one, as their source (served_by)" },
@@ -154,6 +167,15 @@ export const drainageRules: readonly RuleDef[] = [
     title: "More fixture units reach the sewer than the building drain carries at its size and slope",
     scope: "element",
     kinds: ["part"],
+    reads: ["load_point"],
+    // A second sewer switches the first from whole-building demand to named loads.
+    readersOf({ model: elements }, changed, otherElements) {
+      const connectionChanged = changed.some(id => {
+        const here = sewerConnectionOf(elements, id) !== null;
+        return otherElements ? here !== (sewerConnectionOf(otherElements, id) !== null) : here;
+      });
+      return connectionChanged ? drainageParts(elements).sewerConnections.flatMap(id => elements[id] ?? []) : [];
+    },
     run: (ctx, el) => {
       if (!isRole(ctx, el, "sewer_connection")) return;
       const els = ctx.model.elements;
@@ -168,10 +190,13 @@ export const drainageRules: readonly RuleDef[] = [
       const dfu = Math.round(at.dfu * 100) / 100;
       const carries = cap.maxDfu === null ? "that size isn't permitted at that slope" : `that size carries ${cap.maxDfu} at that slope`;
       const bigger = smallestGravityDrain(BUILDING_DRAIN, at.dfu, slope, 3);
+      // A single connection counts even unplaced rows. With several, only its named loads count.
+      const byFloor = at.basis === "whole_building" ? drainageLoadsByFloor(els) : null;
       ctx.emit({
         rule: "building-drain-over-capacity",
         severity: "error",
         elementIds: [el.id],
+        dependencyIds: byFloor ? byFloor.floors.flatMap(f => f.loadIds).concat(byFloor.unplaced) : loadIndexOf(els).servedBy(conn.id),
         at: atPart(ctx, el),
         message: clip(`${dfu} DFU (${at.basis === "whole_building" ? "whole building" : `loads naming ${conn.label}`}) on a ${size}" drain at ${slopeText(slope)}/ft; ${carries} (IPC Table 710.1(1))`),
         fix: { tool: "bim_set_parameters", hint: clip(`set building_drain_size_in on ${conn.label}${bigger ? ` (${bigger.nominalIn}" carries ${bigger.maxDfu})` : ""} or a steeper slope, then resize the drawn drain`, 120) },
@@ -186,17 +211,20 @@ export const drainageRules: readonly RuleDef[] = [
     title: "A sewer invert or rim taken as assumed or to be field verified, with no question asking for it",
     scope: "element",
     kinds: ["part"],
+    // A question can move to another sewer or be deleted without either part changing.
+    reads: ["question"],
     run: (ctx, el) => {
-      if (!isRole(ctx, el, "sewer_connection")) return;
       const els = ctx.model.elements;
       const conn = sewerConnectionOf(els, el.id);
       if (!conn || conn.confidence === "verified" || (conn.invertMm === null && conn.rimMm === null)) return;
-      if (questionsOnElements(els, [conn.id]).some((q) => q.status !== "withdrawn")) return;
+      const questions = questionsOnElements(els, [conn.id]);
+      if (questions.some((q) => q.status !== "withdrawn")) return;
       const what = conn.invertMm !== null && conn.rimMm !== null ? "invert and rim are" : conn.invertMm !== null ? "invert is" : "rim is";
       ctx.emit({
         rule: "sewer-elevation-unverified",
         severity: "info",
         elementIds: [el.id],
+        ...(questions.length > 0 ? { dependencyIds: questions.map(q => q.id) } : {}),
         at: atPart(ctx, el),
         message: clip(`${conn.label}'s ${what} ${conn.confidence === "field_verify" ? "to be verified in the field" : "assumed"}, and no question asks the contractor to verify ${what.endsWith("are") ? "them" : "it"}`),
         fix: { tool: "bim_set_parameters", hint: "add a question on it in the Questions panel, or set elevation_confidence to verified once measured" },
@@ -211,6 +239,7 @@ export const drainageRules: readonly RuleDef[] = [
     title: "A sewage pump that can't be checked: no inflow in gpm, head or rating typed",
     scope: "element",
     kinds: ["part"],
+    reads: ["load_point"],
     run: (ctx, el) => {
       if (!isRole(ctx, el, "sewage_pump")) return;
       const c = sewagePumpCheck(ctx.model.elements, el.id);
@@ -226,6 +255,7 @@ export const drainageRules: readonly RuleDef[] = [
         rule: "sewage-pump-inflow-unknown",
         severity: "warning",
         elementIds: [el.id],
+        ...(c.verdict.kind === "inflow_unknown" && c.loads > 0 ? { dependencyIds: loadIndexOf(ctx.model.elements).servedBy(el.id) } : {}),
         at: atPart(ctx, el),
         message: clip(message),
         fix: { tool: "bim_set_parameters", hint: "set pump_inflow_gpm, pump_head_ft, pump_rated_gpm and pump_rated_head_ft" },

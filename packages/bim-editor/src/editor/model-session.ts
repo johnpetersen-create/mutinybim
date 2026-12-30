@@ -253,7 +253,7 @@ export interface CatalogEntry {
 
 export type DeletePlan =
   | { readonly kind: 'clear' }
-  | { readonly kind: 'dependents'; readonly dependents: readonly { readonly id: string; readonly label: string }[]; readonly connections: number; readonly message: string; /** Kept, but stop naming it (a zone it serves or that holds it), or left naming what is gone (its control points). */ readonly unlinked?: readonly { readonly id: string; readonly label: string }[]; /** True when deleting all of these takes records in `unlinked` too. */ readonly canTakeAll?: boolean }
+  | { readonly kind: 'dependents'; readonly dependents: readonly { readonly id: string; readonly label: string }[]; readonly connections: number; readonly message: string; /** Kept, but stop naming it (a zone it serves or that holds it), or left naming what is gone (its control points). */ readonly unlinked?: readonly { readonly id: string; readonly label: string }[]; /** True when deleting all of these takes records in `unlinked` too. */ readonly canTakeAll?: boolean; /** Runs with others joined to them: take these out with the takeoffs on them, and keep every branch and stack. */ readonly keepConnected?: { readonly ids: readonly string[]; readonly takeoffs: number; readonly runs: number; readonly opens: number; readonly tags: number } }
   | { readonly kind: 'refused'; readonly message: string }
 
 interface UndoEntry {
@@ -5962,7 +5962,14 @@ export class ModelSession {
       return n + (el ? kernel.linksOf(el).filter(([, link]) => !ids.includes(link.elementId)).length : 0)
     }, 0)
     const connections = runLinks + ids.reduce((n, id) => n + view.connections.filter((c) => c.a.elementId === id || c.b.elementId === id).length, 0)
-    return { kind: 'dependents', dependents: cut.ok ? [] : dependents, connections, message: res.error.message, ...(cut.ok && dependents.length > 0 ? { unlinked: dependents } : {}), ...(canTakeAll ? { canTakeAll } : {}) }
+    // Runs that others branch from: the takeoffs go with them, the branches can stay.
+    const runs = ids.every((id) => { const kind = view.elements[id]?.kind; return kind === 'run_segment' || kind === 'run_fitting' })
+    const hosted = !cut.ok && runs ? kernel.collectRunElements(view.elements, { ids: ids.map(kernel.asElementId), includeSubBranches: false }).elementIds : []
+    const kept = hosted.length > ids.length ? kernel.previewRunDelete(view, { type: 'delete_elements', ids: [...hosted], policy: 'disconnect' }, ids) : null
+    const keepConnected = kept && kept.refused === null && kept.kept.length > 0
+      ? { ids: [...hosted], takeoffs: kept.alsoRemoved.length, runs: kept.kept.reduce((n, k) => n + k.runIds.length, 0), opens: kept.opens.length, tags: kept.tags.length }
+      : null
+    return { kind: 'dependents', dependents: cut.ok ? [] : dependents, ...(keepConnected ? { keepConnected } : {}), connections, message: res.error.message, ...(cut.ok && dependents.length > 0 ? { unlinked: dependents } : {}), ...(canTakeAll ? { canTakeAll } : {}) }
   }
 
   deleteElements(ids: readonly string[], policy: 'refuse' | 'disconnect' | 'cascade'): string | null {

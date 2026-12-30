@@ -65,6 +65,54 @@ export interface DemElevationGrid {
   readonly nodataValue?: number;
 }
 
+/** Maximum georeferenced site context fetch radius in metres (25 km). */
+export const MAX_SITE_CONTEXT_RADIUS_M = 25_000;
+
+/** Maximum odd grid dimension per axis supported by the native TIN path (61 × 61 = 3,721 posts). */
+export const MAX_DEM_GRID_DIMENSION = 61;
+
+/** Hard cap on total deduplicated elevation posts for native TIN ingestion (64 × 64 = 4,096). */
+export const MAX_DEM_TOTAL_POINTS = 4096;
+
+/** Options controlling adaptive DEM grid dimension calculation. */
+export interface DemGridDimensionOptions {
+  /** Minimum samples per axis (odd integer >= 3, default 7). */
+  readonly minDimension?: number;
+  /** Maximum samples per axis (odd integer <= 61, default 61). */
+  readonly maxDimension?: number;
+}
+
+/**
+ * Compute an odd, origin-centred DEM grid dimension (samples per axis) sized
+ * to a site's extent (`2 * radiusM`) and source posting resolution, bounded by
+ * `[minDimension, maxDimension]` and the native 61 × 61 TIN cap.
+ */
+export function computeDemGridDimension(
+  radiusM: number,
+  resolutionM: number,
+  opts?: DemGridDimensionOptions,
+): number {
+  if (!Number.isFinite(resolutionM) || resolutionM <= 0) {
+    throw new Error("DEM resolutionM must be a positive finite number.");
+  }
+  const minRaw = opts?.minDimension ?? 7;
+  const maxRaw = opts?.maxDimension ?? MAX_DEM_GRID_DIMENSION;
+  if (
+    !Number.isInteger(minRaw) ||
+    minRaw < 3 ||
+    minRaw % 2 === 0 ||
+    !Number.isInteger(maxRaw) ||
+    maxRaw < minRaw ||
+    maxRaw % 2 === 0
+  ) {
+    throw new Error("DEM grid dimension bounds must be odd integers with 3 <= minDimension <= maxDimension.");
+  }
+  const radius = Math.max(10, Math.min(MAX_SITE_CONTEXT_RADIUS_M, Number.isFinite(radiusM) ? radiusM : 120));
+  const maxDim = Math.min(MAX_DEM_GRID_DIMENSION, maxRaw);
+  const minDim = Math.min(minRaw, maxDim);
+  return Math.min(maxDim, Math.max(minDim, 2 * Math.ceil(radius / resolutionM) + 1));
+}
+
 /** Preserve live provenance on the native surface through editor, kit and pack imports. */
 export function demSurfaceProperties(grid: DemElevationGrid, name?: string): { name: string; sourceNotice?: string } {
   const source = grid.demSource;
@@ -77,6 +125,56 @@ export function demSurfaceProperties(grid: DemElevationGrid, name?: string): { n
     : `Synthetic DEM · ${provider} ${source.resolutionM} m · ${spacing}${name ? " · " + name : ""}`;
   // The name is a short display string. Keep the provider's entire credit separately.
   return { name: label.slice(0, 120 - warning.length) + warning, ...(source.notice ? { sourceNotice: source.notice } : {}) };
+}
+
+function demMosaicKind(tiles: readonly DemElevationGrid[]) {
+  const kind = tiles[0]?.demSource?.kind;
+  for (const tile of tiles) {
+    if (!!tile.demSource !== (kind !== undefined)) {
+      throw new Error("Tiled DEM import cannot mix tagged and untagged elevation grids.");
+    }
+    if (tile.demSource?.kind !== kind) {
+      throw new Error("Tiled DEM import cannot mix live and synthetic elevation grids.");
+    }
+  }
+  return kind;
+}
+
+/** Preserve live provenance and full deduplicated credits across a tiled DEM mosaic. */
+export function demTilesSurfaceProperties(
+  tiles: readonly DemElevationGrid[],
+  name?: string,
+): { name: string; sourceNotice?: string } {
+  if (tiles.length === 1 && tiles[0]) return demSurfaceProperties(tiles[0], name);
+  const kind = demMosaicKind(tiles);
+  const sources = tiles.flatMap((t) => (t.demSource ? [t.demSource] : []));
+  if (sources.length === 0) return { name: name ?? "Existing Ground (DEM)" };
+  const isLive = kind === "live";
+  const providers = [...new Set(sources.map((s) => s.provider.trim()).filter(Boolean))];
+  const provider = providers.join(" + ").slice(0, 42);
+  let minRes = Infinity;
+  let minSpacing = Infinity;
+  let maxSpacing = 0;
+  for (const source of sources) {
+    minRes = Math.min(minRes, source.resolutionM);
+    minSpacing = Math.min(minSpacing, source.spacingM);
+    maxSpacing = Math.max(maxSpacing, source.spacingM);
+  }
+  const spacing = Math.abs(maxSpacing - minSpacing) < 0.05
+    ? `${minSpacing.toFixed(1)} m spacing`
+    : `${minSpacing.toFixed(1)}–${maxSpacing.toFixed(1)} m spacing`;
+  const surfaces = [...new Set(sources.flatMap((s) => (s.surface ? [s.surface] : [])))];
+  const surfaceTag = surfaces.length === 1 ? ` ${surfaces[0]}` : "";
+  const warning = isLive ? " · approximate, not survey" : "";
+  const label = isLive
+    ? `Live DEM (${tiles.length} tiles) · ${provider} ≈${minRes} m${surfaceTag} · ${spacing}`
+    : `Synthetic DEM (${tiles.length} tiles) · ${provider} ${minRes} m · ${spacing}${name ? " · " + name : ""}`;
+  const notices = [...new Set(sources.flatMap((s) => (s.notice?.trim() ? [s.notice.trim()] : [])))];
+  const sourceNotice = notices.length > 0 ? notices.join(" | ") : undefined;
+  return {
+    name: label.slice(0, 120 - warning.length) + warning,
+    ...(sourceNotice ? { sourceNotice } : {}),
+  };
 }
 
 /** Local model-space elevation sample point ready for TIN surface builders. */
@@ -378,6 +476,20 @@ export interface IngestDemGridOptions {
   readonly maxGridDim?: number;
   /** Optional ID prefix for generated sample points (default `"dem"`). */
   readonly idPrefix?: string;
+}
+
+/** Options controlling multi-tile DEM mosaic ingestion into local TIN input points. */
+export interface IngestDemTilesOptions extends IngestDemGridOptions {
+  /** Hard cap on combined deduplicated points across all tiles (default and max 4096). */
+  readonly maxTotalPoints?: number;
+}
+
+/** Result of stitching one or more georeferenced DEM tiles into local TIN points. */
+export interface IngestDemTilesResult {
+  readonly points: readonly LocalDemSamplePoint[];
+  readonly boundsMm: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number };
+  readonly tileCount: number;
+  readonly deduplicatedCount: number;
 }
 
 function roundMm(value: number): number {
@@ -1016,11 +1128,134 @@ export function ingestDemGridToLocalPoints(
   };
 }
 
+// Civil triangulates the convex hull. A gap (including a missing corner)
+// would create ground where the source has no data. Check each longitude
+// strip, allowing only floating point noise at coincident WGS84 edges.
+function requireDemCoverage(tiles: readonly DemElevationGrid[]): void {
+  const boxes = tiles.map(t => t.boundsWgs84).sort((a, b) => a.south - b.south);
+  const edges = new Set<number>();
+  let north = -Infinity;
+  let south = Infinity;
+  for (const box of boxes) {
+    edges.add(box.west);
+    edges.add(box.east);
+    north = Math.max(north, box.north);
+    south = Math.min(south, box.south);
+  }
+  const tolerance = 1e-10;
+  let west: number | undefined;
+  for (const east of [...edges].sort((a, b) => a - b)) {
+    if (west !== undefined && east - west > tolerance) {
+      let through = south;
+      for (const box of boxes) {
+        if (box.south > through + tolerance) break;
+        if (box.west <= west && box.east >= east) through = Math.max(through, box.north);
+        if (through >= north) break;
+      }
+      if (through < north - tolerance) {
+        throw new Error("A tagged DEM mosaic must cover its rectangular extent without gaps.");
+      }
+    }
+    west = east;
+  }
+}
+
+/**
+ * Stitch one or more adjacent or overlapping WGS84 DEM tiles into deduplicated
+ * local model-space `(xMm, yMm, elevationMm)` points ready for TIN building.
+ *
+ * - Rejects mixed tagged/untagged tile sets and rejects any incomplete tagged
+ *   tile before returning geometry.
+ * - Orders overlapping tiles by finest `spacingM` first so higher-resolution
+ *   site tiles win over coarser surrounding context tiles.
+ * - Deduplicates shared seam vertices on a 1 mm local grid so adjacent tiles
+ *   share edge posts cleanly without duplicate vertices.
+ * - Enforces a bounded total-point budget (`maxTotalPoints`, default/max 4096).
+ */
+export function ingestDemTilesToLocalPoints(
+  tiles: readonly DemElevationGrid[],
+  origin: SiteGeoOrigin,
+  opts?: IngestDemTilesOptions,
+): IngestDemTilesResult {
+  if (tiles.length === 0) {
+    return {
+      points: [],
+      boundsMm: { minX: 0, minY: 0, maxX: 0, maxY: 0 },
+      tileCount: 0,
+      deduplicatedCount: 0,
+    };
+  }
+
+  const sourceKind = demMosaicKind(tiles);
+  const requestedCap = opts?.maxTotalPoints ?? MAX_DEM_TOTAL_POINTS;
+  if (!Number.isInteger(requestedCap) || requestedCap < 3 || requestedCap > MAX_DEM_TOTAL_POINTS) {
+    throw new Error(`maxTotalPoints must be an integer between 3 and ${MAX_DEM_TOTAL_POINTS}.`);
+  }
+  const maxTotalPoints = requestedCap;
+  const idPrefix = opts?.idPrefix ?? "dem";
+
+  // Sort finer-spacing tiles first so overlapping multi-resolution tiles keep
+  // the higher-resolution elevation at coincident posts.
+  const ordered = tiles
+    .map((tile, index) => ({
+      tile,
+      index,
+      spacing: tile.demSource?.spacingM ?? Number.POSITIVE_INFINITY,
+    }))
+    .sort((a, b) => a.spacing - b.spacing || a.index - b.index);
+
+  const seen = new Set<string>();
+  const points: LocalDemSamplePoint[] = [];
+  let deduplicatedCount = 0;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const { tile, index } of ordered) {
+    const tilePrefix = tiles.length === 1 ? idPrefix : `${idPrefix}-t${index}`;
+    const sampled = ingestDemGridToLocalPoints(tile, origin, {
+      ...(opts?.maxGridDim !== undefined ? { maxGridDim: opts.maxGridDim } : {}),
+      idPrefix: tilePrefix,
+    });
+    for (const pt of sampled.points) {
+      const key = `${Math.round(pt.xMm)},${Math.round(pt.yMm)}`;
+      if (seen.has(key)) {
+        deduplicatedCount++;
+        continue;
+      }
+      if (points.length === maxTotalPoints) {
+        throw new Error(
+          `Tiled DEM exceeds the ${maxTotalPoints}-point native TIN limit. Reduce tile count or grid dimensions.`,
+        );
+      }
+      seen.add(key);
+      if (pt.xMm < minX) minX = pt.xMm;
+      if (pt.yMm < minY) minY = pt.yMm;
+      if (pt.xMm > maxX) maxX = pt.xMm;
+      if (pt.yMm > maxY) maxY = pt.yMm;
+      points.push(pt);
+    }
+  }
+
+  if (sourceKind && tiles.length > 1) requireDemCoverage(tiles);
+
+  return {
+    points,
+    boundsMm: points.length > 0
+      ? { minX: roundMm(minX), minY: roundMm(minY), maxX: roundMm(maxX), maxY: roundMm(maxY) }
+      : { minX: 0, minY: 0, maxX: 0, maxY: 0 },
+    tileCount: tiles.length,
+    deduplicatedCount,
+  };
+}
+
 /**
  * Deterministic offline/local site-context bundle generator for localhost
  * demos, unit tests, and air-gapped environments. Produces realistic
  * surrounding urban-block GeoJSON footprints around a clear project parcel,
- * a gently sloped DEM grid, and a crisp raster/SVG aerial context map data URI.
+ * a gently sloped DEM grid sized to the requested extent, and a crisp
+ * raster/SVG aerial context map data URI.
  */
 export function generateSyntheticSiteContextBundle(
   origin: SiteGeoOrigin,
@@ -1034,7 +1269,7 @@ export function generateSyntheticSiteContextBundle(
   const includeBuildings = opts?.includeBuildings ?? true;
   const includeTerrain = opts?.includeTerrain ?? true;
   const includeImagery = opts?.includeImagery ?? true;
-  const safeRadius = Math.max(40, Math.min(1000, Number.isFinite(radiusM) ? radiusM : 120));
+  const safeRadius = Math.max(40, Math.min(MAX_SITE_CONTEXT_RADIUS_M, Number.isFinite(radiusM) ? radiusM : 120));
   const boundsWgs84 = siteBoundingBoxWgs84(origin, safeRadius);
   const siteElevM = (origin.elevationMm ?? 0) / 1000;
 
@@ -1088,8 +1323,12 @@ export function generateSyntheticSiteContextBundle(
 
   let demGrid: DemElevationGrid | undefined;
   if (includeTerrain) {
-    const cols = 13;
-    const rows = 13;
+    const dim = computeDemGridDimension(safeRadius, 30, {
+      minDimension: 13,
+      maxDimension: MAX_DEM_GRID_DIMENSION,
+    });
+    const cols = dim;
+    const rows = dim;
     const elevationsM: number[] = [];
     for (let r = 0; r < rows; r++) {
       const ny = 1 - (2 * r) / (rows - 1); // +1 north -> -1 south

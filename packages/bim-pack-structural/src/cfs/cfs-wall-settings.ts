@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { elementsOfKind, hostedOpenings, type BimElement } from "@permitzip/bim-kernel";
+import { elementsOfKind, hostedOpenings, readingKinds, type BimElement } from "@permitzip/bim-kernel";
 import type { PackParameterSet } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { cfsDrawnStrapSchema, cfsWallSystemsSchema, drawnStraps, type CfsDrawnStrap, type CfsWallSystems } from "./cfs-wall-systems";
@@ -303,7 +303,8 @@ interface CfsFramed { readonly setIds: readonly string[]; readonly depthMm: numb
 const index = new WeakMap<object, ReadonlyMap<string, CfsFramed>>();
 
 /** Every wall with a steel framing set: its sets in id order, and how deep the framing is over its tracks. */
-export function cfsWallFramingIndex(elements: Readonly<Record<string, BimElement>>): ReadonlyMap<string, CfsFramed> {
+export function cfsWallFramingIndex(view: Readonly<Record<string, BimElement>>): ReadonlyMap<string, CfsFramed> {
+  const elements = readingKinds(view, ["component"]);
   const hit = index.get(elements);
   if (hit) return hit;
   const sets = new Map<string, BimElement[]>();

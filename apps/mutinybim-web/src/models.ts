@@ -29,6 +29,7 @@ import { FILE_FORMAT, isModelFile, isModelState, readModelFile, type ModelFile }
 import { fileStamp, ModelRecords, sameStamp, summarize, type ModelSummary, type SummaryOfFile } from "./model-summary";
 import { inMiB, ModelsBusy, OPEN_MODEL_LIMITS, type OpenModelLimits } from "./open-models";
 import { adoptStarterTemplate } from "./starter-template";
+import { findSavedVersion, readSavedVersionSummary, type SavedVersionSummary } from "./saved-version-summary";
 import { SummaryReader } from "./summary-reader";
 import { canonicalJson, DEFAULT_SETTINGS, executeCommand, parseBranchModelId, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
 import { lineageChain, lineageModelId, lineageRole, mergeTarget, type Lineage } from "@permitzip/bim-kernel/lineages";
@@ -795,6 +796,15 @@ export class ModelStore {
   /** Main's saved versions, for checking a person's private review marker names one of them. */
   async savedVersions(modelId: string): Promise<readonly SavedVersion[]> {
     return (await this.host(modelId)).registry.versions(modelId);
+  }
+
+  /** #2390: one saved version of Main, rebuilt and summarized within the page's limits. Null: Main has no such saved version. */
+  async savedVersionSummary(modelId: string, versionId: string, revision: number): Promise<SavedVersionSummary | null> {
+    const host = await this.host(modelId);
+    const version = findSavedVersion(await host.registry.versions(modelId), modelId, versionId, revision);
+    if (!version) return null;
+    const head = await host.main.sequencer.head();
+    return { version, summary: await readSavedVersionSummary(head, version, (from) => host.main.sequencer.changesSince(from)) };
   }
 
   /** Main, its branches and saved versions for one model, opened if it isn't already. */

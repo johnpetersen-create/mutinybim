@@ -91,6 +91,7 @@ describe("the Mechanical add-on", () => {
     expect(count(CLEARANCE_PURPOSE_POINT)).toBe(1);
     const reads = MECHANICAL_PACK.contributions.filter((c) => c.pointId === PACK_READ_POINT.id).flatMap((c) => c.items);
     expect(reads.map((row) => (typeof row === "object" && row !== null && "id" in row ? row.id : null))).toEqual([
+      "mechanical.room-mesh",
       "run_performance",
       "mechanical.duct_size",
       "mechanical.thermal_design_day_basis",
@@ -103,6 +104,7 @@ describe("the Mechanical add-on", () => {
       "mechanical.sequence_starter",
       "mechanical.energy_code",
       "mechanical.duct_blanks",
+      "mechanical.diffuser-jets",
       "mechanical.rtu_controls", "mechanical.rtu_simulation", "mechanical.rtu_drawings",
     ]);
   });

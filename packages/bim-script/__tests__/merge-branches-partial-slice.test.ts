@@ -175,3 +175,24 @@ test("a merge preview needs the whole working target and does not read undeclare
   await run(true, true);
   await run(true, false);
 });
+
+test.each([true, "writes"] as const)("withholds the linked clash comparison when a nonempty source was only partly read (%s)", async (compareClashes) => {
+  const script = defineScript({
+    kind: "layout", reads: { all: true, linked: true }, parameters: {},
+    run(ctx) {
+      const preview = checks.mergeBranches(ctx, { base, theirs, compareClashes });
+      expect(preview.clean).toBe(true);
+      expect(preview.clashComparison?.native).toBeDefined();
+      expect(preview.clashComparison?.linked).toBeNull();
+      expect(preview.clashComparisonWarning).toMatch(/incomplete/i);
+      ctx.report("Preview", preview.clean);
+    },
+  });
+  const slice = sliceModel(base, script.manifest.reads, [], [], {}, {
+    linkedSources: [{ modelId: "shell", label: "Shell", partlyRead: true, elements: [
+      { globalId: "distant", name: "Column", ifcClass: "IfcColumn", kind: "column", box: [9000, 0, 0, 9500, 500, 3000] },
+    ] }],
+  });
+  const result = await runScript(script, { slice, values: {}, scriptHash: "partly-read-merge" });
+  expect(result).toMatchObject({ kind: "edits", batches: [] });
+});

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { SEQUENCE_PART_IDS } from "./showcase-sequence";
-import { PA_PER_IN_WC, systemPressure } from "@permitzip/bim-pack-mechanical";
+import { ductPerformance, PA_PER_IN_WC, systemPressure } from "@permitzip/bim-pack-mechanical";
 import { builtinPartType, insertPartOnRun, type Command, type ModelState, type PartTypeDefinition, type RunSegment } from "@permitzip/bim-kernel";
 
 const pt = (x: number, y: number) => ({ x, y });
@@ -221,6 +221,10 @@ export function showcaseDuctPressureSheet(model: ModelState): readonly Command[]
   const otherSystems = Object.values(model.elements)
     .filter((el) => el.kind === "mep_system" && el.domain === "duct" && el.id !== DUCT_PRESSURE_SYSTEM)
     .map((el) => el.id);
+  const leg = model.elements["m404-future-s1"];
+  const system = model.elements[FUTURE_DUCT_SYSTEM];
+  if (leg?.kind !== "run_segment" || system?.kind !== "mep_system") throw new Error("M-404: missing future duct");
+  const speed = (diameter: number) => Math.round(ductPerformance(leg.flow, { shape: "round", diameter }, leg.insulation, system.design)?.velocityFpm ?? NaN);
   const future = systemPressure(model, FUTURE_DUCT_SYSTEM);
   if (!future?.criticalEndId) throw new Error("M-404: missing path to the future diffuser");
   const report = systemPressure(model, DUCT_PRESSURE_SYSTEM);
@@ -257,9 +261,9 @@ export function showcaseDuctPressureSheet(model: ModelState): readonly Command[]
         { runs: [{ text: "SHOWCASE: FAN STATIC PRESSURE WITH PARTS AND TERMINALS COUNTED", bold: true }] },
         { runs: [{ text: `SF-1 needs ${report.requiredEspInWc.toFixed(2)} in. w.g. of external static pressure to reach ${report.criticalPath[report.criticalPath.length - 1]?.label ?? "the critical end"}: ${inWc(report.totalPa - partsPa)} in duct friction and routed fittings, and ${inWc(partsPa)} in the parts on the path.` }] },
         ...partSteps.map((s) => ({ runs: [{ text: `${s.label}: ${inWc(s.lossPa)} in. w.g.` }] })),
-        { runs: [{ text: `SA-1 carries ${attenuator.inWc} in. w.g. at ${attenuator.atCfm} CFM on its type (PartBuilder.airPressureDrop). VD-1 (${damper.inWc} at ${damper.atCfm} CFM) and S-101 (${diffuser.inWc} at its design airflow) carry theirs on the placed part (mechanical.setPressureDrop). A drop rated at another airflow is scaled by the square of the flow ratio.` }] },
+        { runs: [{ text: `SA-1 carries ${attenuator.inWc} in. w.g. at ${attenuator.atCfm} CFM on its type (PartBuilder.airPressureDrop). VD-1 (${damper.inWc} at ${damper.atCfm} CFM) and S-101 (${diffuser.inWc} at its design airflow) carry theirs on the placed part (mechanical.setPressureDrop). A rated drop scales with the square of the flow ratio. Try S-101 at 750 CFM with airflow-change-impact and compare SF-1 pressure.` }] },
         ...report.warnings.filter((w) => w.includes("no pressure drop")).map((w) => ({ runs: [{ text: `Reported with the total: ${w}` }] })),
-        { runs: [{ text: `Future S-3 on the separate 40 ft run carries 400 CFM. The 10 in. duct loses ${future.totalPa.toFixed(1)} Pa up to the load point, before a diffuser is selected.` }] },
+        { runs: [{ text: `Future S-3 on the separate 40 ft run carries 400 CFM. The 10 in. duct loses ${future.totalPa.toFixed(1)} Pa up to the load point, before a diffuser is selected. At this flow, 10 in. gives ${speed(10 * IN)} fpm and 8 in. gives ${speed(8 * IN)} fpm. See compare-duct-size.` }] },
         { runs: [{ text: "These drops are examples. Use the manufacturer's data or the engineer's own values. Disconnect SF-1 in a copy to estimate the path loss from its open duct end. Without a unit, this estimate cannot establish fan ESP. See open-duct-pressure." }] },
       ],
     },

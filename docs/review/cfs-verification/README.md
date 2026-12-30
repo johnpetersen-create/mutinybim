@@ -30,8 +30,8 @@ To run it again, from this folder: `python3 independent.py > results.json`,
 then `npx jest packages/bim-pack-structural/__tests__/cfs-verification`. The
 other scripts say at the top how to run them and which versions were used.
 
-[PERFORMANCE.md](PERFORMANCE.md) records how long framing takes at 1,000, 5,000
-and 10,000 members.
+[PERFORMANCE.md](PERFORMANCE.md) records how long framing takes at 1,000 to
+25,000 members, before and after results were kept between reads.
 
 Beside it:
 

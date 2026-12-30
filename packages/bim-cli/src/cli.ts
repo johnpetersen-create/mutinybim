@@ -61,11 +61,13 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   auth login --model <id> --links              also allow immediate IFC link changes
   files ifc-list | ifc-link <file> [--reference <id>] | ifc-update <id> --patch <json> | ifc-unlink <id>
   auth login --model <id> --files              allow Main file access and proposed edits
-  files list --model <id> [--page <n>]         list uploaded sources and media
-  files put <path> --model <id>                upload to shared model files
+  files list --model <id> [--page <n>]         list uploaded sources, briefs and media
+  files put <path> --model <id> [--audience all|editors]
+                                               upload a source file or plain-text brief
+  files audience <file-id> --model <id> --to <all|editors> [--confirm-shared]
   files get <file-id> --model <id> --out <new path>
-  files link <file-id> --model <id> --level <name> [--unit mm | --scale 1:100] [--page 1] [--apply]
-  files reload <file-id> --model <id> --underlay <id> --expected <digest> [--unit mm] [--apply]
+  files link <file-id> --model <id> --level <name> [--unit mm | --scale 1:100] [--page 1] [--confirm-shared] [--apply]
+  files reload <file-id> --model <id> --underlay <id> --expected <digest> [--unit mm] [--confirm-shared] [--apply]
   auth login [--model <id> [--branch <id> | --member]]  browser sign-in, read only by default
   auth login --native --member --server <origin>  standalone account, use --native on each command
   auth token --model <id> [--branch <id>]       authorize a short-lived token for a pipe

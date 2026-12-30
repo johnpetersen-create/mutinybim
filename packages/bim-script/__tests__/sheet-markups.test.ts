@@ -424,3 +424,47 @@ export default defineScript({
     expect(hits.some((e) => e.name.startsWith("markups."))).toBe(true);
   });
 });
+
+describe("bulk marked sheet PNG opt-in", () => {
+  const render = async (save?: boolean) => {
+    const script = defineScript({
+      kind: "layout", reads: { kinds: ["sheet", "drawing_item"] }, parameters: {},
+      run(ctx) {
+        markups.renderAllMarkedSheets(ctx, { mode: "both", ...(save === undefined ? {} : { save }) });
+      },
+    });
+    return runScript(script, { slice: sliceModel(makeModel(), script.manifest.reads, [], FEATURES), values: {}, scriptHash: "save-marked" });
+  };
+
+  it("refuses a text flag instead of persisting both previews", async () => {
+    // An untyped option must never opt a reader into saved files.
+    await expect(render("false" as never)).rejects.toThrow("save must be true or false");
+  });
+
+  it("keeps both previews transient unless saving is explicit", async () => {
+    for (const save of [undefined, false, true]) {
+      const output = await render(save);
+      if (output.kind !== "edits") throw new Error("Expected rendered sheets");
+      expect(output.renders).toHaveLength(2);
+      expect(output.exports ?? []).toHaveLength(save ? 2 : 0);
+      if (save) {
+        expect(output.exports?.[0]).toMatchObject({ target: "png", scope: { kind: "sheet", sheetId: "sheet-m101" } });
+        expect(output.exports?.[0]?.image?.regionMm).toBeUndefined();
+        expect(output.exports?.[1]?.image?.regionMm).toBeDefined();
+        expect(output.exports?.[1]?.image?.regionMm).toEqual(output.renders?.[1]?.regionMm);
+      }
+    }
+  });
+});
+
+it("keeps saving rendered files discoverable alongside PDF underlays", () => {
+  for (const [query, name] of [
+    ["save sheet PNG to Files", "documents.renderSheet"],
+    ["save view PNG to Files", "documents.renderView"],
+    ["save a plan view PDF to Files", "documents.exportModel"],
+  ] as const) {
+    expect(searchReference(query, 3).map(hit => hit.name)).toContain(name);
+  }
+  const files = searchReference("Files page", 8).map(hit => hit.name);
+  expect(files).toEqual(expect.arrayContaining(["documents.renderSheet", "documents.renderView", "documents.exportModel"]));
+});

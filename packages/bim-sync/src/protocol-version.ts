@@ -1,4 +1,4 @@
-import { INSTALL_STATUS_FEATURE, MAX_PROTOCOL_FEATURES, PROJECT_PUBLICATION_FEATURE, PARTS_DATUM_FRAMES_FEATURE, PARTS_SAVED_SLIDER_FEATURE } from "@permitzip/bim-kernel";
+import { INSTALL_STATUS_FEATURE, MAX_PROTOCOL_FEATURES, PROJECT_PUBLICATION_FEATURE, PARTS_DATUM_FRAMES_FEATURE, PARTS_SAVED_SLIDER_FEATURE, PARTS_SAVED_OPERATIONS_FEATURE } from "@permitzip/bim-kernel";
 import { DISCIPLINES_REGISTRY_FEATURE, ORGANIZATION_SETUP_FEATURE, ELEMENT_TYPES_FEATURE, ELEMENTS_CORE_FEATURE, LINKS_DESIGN_FEATURE, PARTITION_DISCIPLINES_FEATURE, PARTS_LINE_HOST_FEATURE, PARTS_BEAM_FOLLOW_XY_FEATURE, PARTS_PART_HOST_FEATURE, PARTS_POINT_COMPONENT_HOST_FEATURE, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_EXTENDED_CONNECTORS_FEATURE, PARTS_EXTENDED_GEOMETRY_FEATURE, PARTS_IFC_MEASURED_GEOMETRY_FEATURE, PARTS_PACK_VALUES_FEATURE, PARTS_UNIT_CODES_FEATURE, PARTS_LINKED_WALL_FACE_FEATURE, PARTS_WALL_FACE_HOST_FEATURE, SPACES_BUILTIN_USE_FEATURE, SPACES_OCCUPANTS_BASIS_FEATURE, SPACES_PARAMETER_RATES_FEATURE, PARTS_CONNECTOR_VALUES_FEATURE, SERVICES_REGISTRY_FEATURE, gatedRecordFeatures } from "@permitzip/bim-kernel";
 import { PACKS_PINS_FEATURE } from "@permitzip/bim-kernel/packs";
 import { QUESTION_ANSWERS_FEATURE, QUESTION_CUSTODY_FEATURE, QUESTION_DOCUMENT_REFS_FEATURE, QUESTION_FORWARD_PERSON_FEATURE, QUESTION_THREADS_FEATURE, SUBMITTAL_DIVERGENCE_FEATURE, SUBMITTAL_RECORDS_FEATURE, VALIDITY_RELIANCE_FEATURE } from "@permitzip/bim-kernel";
@@ -12,7 +12,7 @@ import { ANALYSIS_RESULTS_FEATURE, BLOCKS_CALC_FEATURE, DIAGRAM_FAULT_CURRENT_FE
 import { PACKS_OUTSIDE_PINS_FEATURE } from "@permitzip/bim-kernel/packs";
 import { PARTS_FORMULA_INVERSE_TRIG_FEATURE, PARTS_HUNG_HOSTING_FEATURE, PARTS_SUPPORT_SOLIDS_FEATURE } from "@permitzip/bim-kernel";
 import { FITTING_FINISH_FEATURE, DIAGRAM_OPEN_KINDS_FEATURE, LIBRARY_ADDON_ROWS_FEATURE, ROUTING_DRAG_GRADE_FEATURE, ROUTING_INSERT_PART_FEATURE, ROUTING_TAP_OFFSET_FEATURE } from "@permitzip/bim-kernel";
-import { ANNOTATION_LINKED_ANCHORS_FEATURE, DOCUMENTS_SHEET_SETS_FEATURE, ELEMENTS_LINKED_COPY_FEATURE, GEOMETRY_PART_MECHANISM_1_FEATURE, GEOMETRY_PART_SKIN_1_FEATURE,
+import { ANNOTATION_LINKED_ANCHORS_FEATURE, DOCUMENTS_SHEET_SETS_FEATURE, ELEMENTS_LINKED_COPY_FEATURE, PARTS_LINKED_COPY_FEATURE, GEOMETRY_PART_MECHANISM_1_FEATURE, GEOMETRY_PART_SKIN_1_FEATURE,
   GEOMETRY_PART_SKIN_2_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE, MATERIALS_EMISSION_FEATURE, MATERIALS_PAINT_2_FEATURE, MATERIALS_PAINT_FEATURE, PARTS_BEHAVIORS_FEATURE, PARTS_CLASS_SOLIDS_FEATURE, PARTS_INTERACTIONS_2_FEATURE, PARTS_INTERACTIONS_3_FEATURE, PARTS_INTERACTIONS_FEATURE, PARTS_INTERACTION_GRIPS_FEATURE, PARTS_MATERIALS_FEATURE, PARTS_POSITION_VALUES_FEATURE, PARTS_SCHEMATIC_FEATURE, PARTS_SECTIONS_FEATURE, PROJECT_PARAMETERS_FEATURE, ROUTING_CONNECT_INTO_FEATURE, ROUTING_CONNECT_INTO_POINTS_FEATURE, ROUTING_PLUS_EVERY_RUN_FEATURE, ROUTING_TEE_RUN_ON_FEATURE, SCHEDULES_EDIT_STEPS_FEATURE, SLABS_EDGE_THICKENING_FEATURE, WALLS_CUTS_FEATURE, WALLS_END_ATTACHMENT_FEATURE, WALLS_SURFACE_BINDING_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE } from "@permitzip/bim-kernel";
 import { ALIGNMENT_GUIDES_FEATURE, DOCUMENTS_PRINT_CAPITALS_FEATURE, DOCUMENTS_PRINT_CAPITALS_OPT_OUT_FEATURE, DOCUMENTS_PRINT_BLACK_ONLY_FEATURE, LEVELS_BUILDING_STORY_FEATURE, LEVELS_STARTER_FEATURE } from "@permitzip/bim-kernel";
 import { BEAMS_DEPTH_SQUARE_FEATURE, ELEMENTS_CREATE_FEATURE, ELEMENTS_CREATE_LONG_VALUES_FEATURE, ELEMENTS_CREATE_POLYLINE_FEATURE, GRIDS_ARC_FEATURE, PIPES_OPEN_SPECS_FEATURE, ROUTING_PROFILE_FEATURE, ROUTING_PIPE_HEADINGS_FEATURE, ROUTING_TAP_FACES_FEATURE, SPACES_BOUNDED_FEATURE, SPACES_NESTED_FEATURE, SPACES_SEPARATORS_FEATURE } from "@permitzip/bim-kernel";
@@ -178,7 +178,7 @@ export const PROTOCOL_FEATURES = {
   analysisResults: ANALYSIS_RESULTS_FEATURE,
   /** `gate` and `stage_plan` records (also gated record steps). */
   gatesRecords: GATES_RECORDS_FEATURE,
-  /** `provenance.basis` / `valueBasis` on records (reserved; no writer yet). */
+  /** `provenance.basis` / `valueBasis` on records, written by `set_element_basis`. */
   valuesBasis: VALUES_BASIS_FEATURE,
   /** Round 11 W11, served: per-copy rights (who may edit, propose, review); advertised by a hub that serves it. */
   lineagesGrants: LINEAGES_GRANTS_FEATURE,
@@ -348,6 +348,8 @@ export const PROTOCOL_FEATURES = {
   annotationDimensionFixedUnits: DIMENSION_FIXED_UNITS_FEATURE,
   /** Batch 16-D: an element copied from a linked model carries where it came from (`set_element_linked_copy`) and is kept in step on review. Advertised by both peers. */
   elementsLinkedCopy: ELEMENTS_LINKED_COPY_FEATURE,
+  /** Linked-copy provenance on parts (and other classified elements) with transform/type snapshots for revision delta tracking. Advertised by both peers. */
+  partsLinkedCopy: PARTS_LINKED_COPY_FEATURE,
   /** Round 16 s5a: `ensure_starter_level`, an empty model's Level 1 (`Level.starter`). An older server refuses it in words; the client then asks nothing. Advertised by both peers. */
   levelsStarter: LEVELS_STARTER_FEATURE,
   /** Dec 2026 (#1251): `update_level`'s `buildingStory` (a level marked a building story or a datum over its name). An older peer would drop the field, so writers refuse first. Advertised by both peers. */
@@ -370,6 +372,8 @@ export const PROTOCOL_FEATURES = {
   /** A part's solid may be marked `support` (a hanger wire or rod its clearance zones aren't measured from). An older peer would drop the mark, so writers refuse first. Advertised by both peers. */
   partsSupportSolids: PARTS_SUPPORT_SOLIDS_FEATURE,
   partsSavedSlider: PARTS_SAVED_SLIDER_FEATURE,
+  /** Ordered 3D straight-line move sequences saved on placed parts (`PartInstance.savedOperations`). */
+  partsSavedOperations: PARTS_SAVED_OPERATIONS_FEATURE,
   /** A part mounted on another part (`PartHost` kind `part`): it follows the part it is on. Advertised by both peers. */
   partsPartHost: PARTS_PART_HOST_FEATURE,
   partsPointComponentHost: PARTS_POINT_COMPONENT_HOST_FEATURE,
@@ -560,6 +564,7 @@ export const CLIENT_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.spacesBuiltinUse,
   PROTOCOL_FEATURES.spacesOccupantsBasis,
   PROTOCOL_FEATURES.partsPackValues,
+  PROTOCOL_FEATURES.valuesBasis,
   PROTOCOL_FEATURES.partsUnitCodes,
   PROTOCOL_FEATURES.partsLineHost,
   PROTOCOL_FEATURES.partsBeamFollowXY,
@@ -738,6 +743,8 @@ export const CLIENT_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.dimensionText,
   PROTOCOL_FEATURES.noteAboutElements,
   PROTOCOL_FEATURES.documentsViewMarkups,
+  PROTOCOL_FEATURES.partsLinkedCopy,
+  PROTOCOL_FEATURES.partsSavedOperations,
 ];
 
 /** Features a model server of this release stores and forwards. */
@@ -754,6 +761,7 @@ export const SERVER_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.spacesBuiltinUse,
   PROTOCOL_FEATURES.spacesOccupantsBasis,
   PROTOCOL_FEATURES.partsPackValues,
+  PROTOCOL_FEATURES.valuesBasis,
   PROTOCOL_FEATURES.partsUnitCodes,
   PROTOCOL_FEATURES.partsLineHost,
   PROTOCOL_FEATURES.partsBeamFollowXY,
@@ -931,6 +939,8 @@ export const SERVER_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.dimensionText,
   PROTOCOL_FEATURES.noteAboutElements,
   PROTOCOL_FEATURES.documentsViewMarkups,
+  PROTOCOL_FEATURES.partsLinkedCopy,
+  PROTOCOL_FEATURES.partsSavedOperations,
 ];
 
 /** A feature an earlier release's model server advertised and this release no longer does. */

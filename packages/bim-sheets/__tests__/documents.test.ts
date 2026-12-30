@@ -100,6 +100,16 @@ describe("issued drawings are pinned and immutable", () => {
   });
 });
 
+it("selects the entire set only when the sheet list is omitted", () => {
+  let model: ModelState = { modelId: "sets", revision: 0 as ModelState["revision"], settings: DEFAULT_SETTINGS, elements: {}, connections: [] };
+  for (const number of ["P-101", "M-101"]) {
+    model = apply(model, { type: "create_sheet", sheetId: number, number, name: "Plan" });
+  }
+  expect(resolveSetSheets(model, undefined).sheets.map(s => s.number)).toEqual(["P-101", "M-101"]);
+  expect(resolveSetSheets(model, ["P-101"]).sheets.map(s => s.number)).toEqual(["P-101"]);
+  expect(resolveSetSheets(model, [])).toEqual({ sheets: [], missing: [] });
+});
+
 it("resolves exact and pasted sheet IDs before numbers and withholds ambiguous legacy numbers", () => {
   let model: ModelState = { modelId: "legacy", revision: 0 as ModelState["revision"], settings: DEFAULT_SETTINGS, elements: {}, connections: [] };
   for (const [sheetId, number] of [["first", "A-101"], ["A-101", "M-201"], [" A-101 ", "M-202"]] as const) {

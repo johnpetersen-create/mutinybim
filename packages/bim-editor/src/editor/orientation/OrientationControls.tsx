@@ -30,7 +30,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/tooltip'
 import { PROJECTION_SHORTCUT } from '../building-model-ribbon'
 import { OrientationBall } from './OrientationBall'
 import type { AvatarViewer } from './WalkAvatarPicker'
-import { SLIDER_ADJUST_KEYS, WalkTools } from '../walk/WalkTools'
+import { SLIDER_ADJUST_KEYS, WalkTools, type WalkHandsViewer } from '../walk/WalkTools'
 import type { WalkSession } from '../walk/WalkTogetherButton'
 
 const RAD_TO_DEG = 180 / Math.PI
@@ -38,7 +38,8 @@ interface Props {
   readonly walkSession?: WalkSession | null
   readonly viewer: Pick<ModelViewer3D, 'orientation' | 'onCameraChange' | 'orientTo' | 'orbitBy' | 'frame' | 'camera3dState' | 'setFovDeg' | 'walking' | 'setWalk' | 'onWalkChange' | 'walkSpeed' | 'setWalkSpeed' | 'onWalkSpeedChange'> &
     Partial<Pick<ModelViewer3D, 'gameWalking' | 'setGameWalk' | 'onGameWalkChange'>> &
-    AvatarViewer
+    AvatarViewer &
+    WalkHandsViewer
   /** Space to leave on the right (the properties panel), px. */
   readonly rightInset: number
   readonly canCreateViews: boolean

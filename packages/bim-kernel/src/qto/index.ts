@@ -3,6 +3,7 @@ export * from "./measure";
 export * from "./repeating-assembly";
 export * from "./layer-takeoff";
 export * from "./layer-packages";
+export * from "./finish-assembly";
 export * from "./catalog-match";
 export * from "./tile-layout";
 export * from "./room-trim";
@@ -39,6 +40,7 @@ export type { DerivedTotalProvenance, ExistingLine, NoRateLine, PricedBreakdownT
 export { costReportDigest, pricedTakeoffToCostReport, readCostReport, readPinnedCostReport, reconcileCostReports } from "../cost/reconciliation";
 export type { CostComparisonStatus, CostLineComparison, CostReconciliation, CostReport, CostReportLine, CostReportScope, CostRollup, PinnedCostReport, PricedTakeoffLineMapping, PricedTakeoffReportInput } from "../cost/reconciliation";
 export * from "../cost/report-check";
+export * from "../cost/rate-table";
 export * from "../cost/delta-report";
 export * from "../cost/integrity";
 export * from "../cost/bid-packages";

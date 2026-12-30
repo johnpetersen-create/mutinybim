@@ -15,7 +15,7 @@
  * - Supabase RPC adapter and SQLite-to-Supabase migration preserve issued_sheet_shares cleanly.
  */
 import path from "node:path";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { memoryObjectStore } from "@permitzip/bim-object-store/memory";
 import type { ObjectStore } from "@permitzip/bim-object-store";
 import { confirmAddress, shareByInvitation } from "../__fixtures__/invitation";
@@ -42,7 +42,8 @@ import { openDb } from "../src/db";
 import { openSupabaseStore } from "../src/db-supabase";
 import { createModelFileStore } from "../src/model-file-store";
 import { migrateSqliteToSupabase } from "../src/migrate-sqlite";
-import { modelFileId } from "../src/model-files";
+import { MAX_INTEGRITY_BUFFER_BYTES, resolveIssuedArtifactBinding } from "../src/issued-sheet-shares";
+import { modelFileId, type ModelFile } from "../src/model-files";
 
 useModelFilesHost();
 
@@ -511,6 +512,27 @@ test("multi-sheet issued set can share one individual sheet PDF without exposing
     ],
   });
 
+  const endpoint = `/api/models/${modelId}/issued-sheet-shares`;
+  const request = { fileId: issued.fileId, recipientEmail };
+  expect((await postJson(endpoint, request, owner)).status).toBe(400);
+  expect((await postJson(endpoint, { ...request, sheetNumber: "A-101", wholeSet: true }, owner)).status).toBe(400);
+  const all = await postJson(endpoint, { ...request, wholeSet: true }, owner);
+  expect(all.status).toBe(201);
+  const entire = await all.json() as { downloadUrl: string };
+  expect(Buffer.from(await (await get(new URL(entire.downloadUrl).pathname, recipient)).arrayBuffer())).toEqual(fullSetBytes);
+
+  const filesPage = await (await get(`/models/${modelId}/files`, owner)).text();
+  expect(filesPage).toContain('name="sheet_number"');
+  expect(filesPage).toContain('name="whole_set"');
+  const form = { file_id: issued.fileId, recipient_email: recipientEmail, expires_days: "7" };
+  const action = `/models/${modelId}/issued-sheet-shares`;
+  expect((await post(action, form, owner)).status).toBe(400);
+  const selected = await post(action, { ...form, sheet_number: "M-501" }, owner);
+  expect(selected.status).toBe(200);
+  const link = /value="[^"]*(\/shared-sheets\/[A-Za-z0-9_-]+)"/.exec(await selected.text())?.[1];
+  expect(link).toBeDefined();
+  expect(Buffer.from(await (await get(`${link}/download`, recipient)).arrayBuffer())).toEqual(sheetM501Bytes);
+
   // Unknown sheet number is rejected.
   expect((await postJson(`/api/models/${modelId}/issued-sheet-shares`, {
     fileId: issued.fileId,
@@ -545,6 +567,60 @@ test("multi-sheet issued set can share one individual sheet PDF without exposing
   const refused = await get(new URL(data.downloadUrl).pathname, recipient);
   expect(refused.status).toBe(409);
   expect(await refused.text()).not.toContain("%PDF-");
+});
+
+test("a sheet number must identify exactly one drawing in the verified issue manifest", async () => {
+  const running = await start();
+  const email = "owner@firm-a.example";
+  const owner = await signUp(email, "Owner");
+  confirmAddress(dataDir, email);
+  const modelId = await makeModel(owner, "Campus");
+  const issueId = "84444444-2222-4333-8444-555555555501";
+  const issued = await storeVerifiedIssue(running, userId(email), modelId, {
+    issueId, name: "DD", revision: 1, stamp: "2026-12-01T10:00:00.000Z",
+    bytes: pdf("DD set"), sheets: [{ number: "A", title: "A" }, { number: "B", title: "B" }],
+    perSheetPdfs: [{ number: "A", fileName: "A.pdf", bytes: pdf("A") }],
+  });
+  const manifest = path.join(dataDir, "assistant-files", path.dirname(issued.storageKey), "manifest.json");
+  const known = JSON.parse(await readFile(manifest, "utf8")) as { sheetFiles: object[] };
+  const request = { fileId: issued.fileId, recipientEmail: "reader@firm-b.example", sheetNumber: "A" };
+  for (const changed of [
+    {}, { ...known, issueId: "other" }, { ...known, capturedAt: "2025-12-01T10:00:00Z" },
+    { ...known, sheets: [{ number: "A" }, { number: "A" }] },
+    { ...known, sheetFiles: [...known.sheetFiles, ...known.sheetFiles] },
+    { ...known, sheetFiles: [{ ...known.sheetFiles[0], file: path.basename(issued.storageKey), sha256: issued.sha256 }] },
+  ]) {
+    await writeFile(manifest, JSON.stringify(changed));
+    expect((await postJson(`/api/models/${modelId}/issued-sheet-shares`, request, owner)).status).toBe(409);
+  }
+  expect(await running.db.issuedSheetShares.ofModel(modelId)).toEqual([]);
+});
+
+test("a large issued PDF must still match the grant before the first byte is sent", async () => {
+  const running = await start();
+  const email = "owner@firm-a.example", recipientEmail = "reader@firm-b.example";
+  const owner = await signUp(email, "Owner"), reader = await signUp(recipientEmail, "Reader");
+  confirmAddress(dataDir, email);
+  confirmAddress(dataDir, recipientEmail);
+  const modelId = await makeModel(owner, "Campus");
+  const bytes = Buffer.alloc(MAX_INTEGRITY_BUFFER_BYTES + 1);
+  pdf("A-101").copy(bytes);
+  const issued = await storeVerifiedIssue(running, userId(email), modelId, {
+    issueId: "94444444-2222-4333-8444-555555555501", name: "DD", revision: 1, stamp: "2026-12-01T10:00:00.000Z",
+    bytes, sheets: [{ number: "A-101", title: "Plan" }],
+  });
+  const grant = await postJson(`/api/models/${modelId}/issued-sheet-shares`, { fileId: issued.fileId, recipientEmail }, owner);
+  expect(grant.status).toBe(201);
+  const { downloadUrl } = await grant.json() as { downloadUrl: string };
+  const download = () => get(new URL(downloadUrl).pathname, reader);
+  const good = await download();
+  expect(good.status).toBe(200);
+  expect(sha(new Uint8Array(await good.arrayBuffer()))).toBe(issued.sha256);
+  bytes[bytes.length - 1] = 1;
+  await writeFile(path.join(dataDir, "assistant-files", issued.storageKey), bytes);
+  const rejected = await download();
+  expect(rejected.status).toBe(409);
+  expect(await rejected.text()).not.toContain("%PDF-");
 });
 
 test("authorization boundaries: owners and editors manage grants; view-only, unrelated, revoked, and non-issued files are refused", async () => {
@@ -617,6 +693,15 @@ test("authorization boundaries: owners and editors manage grants; view-only, unr
   const editorListed = await get(`/api/models/${modelId}/issued-sheet-shares`, editor);
   expect(editorListed.status).toBe(200);
   expect(((await editorListed.json()) as { grants: Array<{ id: string }> }).grants.map((g) => g.id)).toEqual([grant.id]);
+
+  write("UPDATE users SET email_confirmed_at = NULL WHERE email = ?", editorEmail);
+  const api = `/api/models/${modelId}/issued-sheet-shares`;
+  expect((await get(api, editor)).status).toBe(403);
+  expect((await postJson(`${api}/${grant.id}/revoke`, {}, editor)).status).toBe(403);
+  expect((await post(`/models/${modelId}/issued-sheet-shares/${grant.id}/revoke`, {}, editor)).status).toBe(403);
+  expect(await (await get(`/models/${modelId}/files`, editor)).text()).not.toContain(recipientEmail);
+  confirmAddress(dataDir, editorEmail);
+  expect((await get(new URL(downloadUrl).pathname, recipient)).status).toBe(200);
 
   // View-only user's Files page does NOT expose recipient-specific grants or creation forms.
   const viewerFilesHtml = await (await get(`/models/${modelId}/files`, viewer)).text();
@@ -795,4 +880,64 @@ test("Supabase RPC adapter and SQLite-to-Supabase migration preserve issued_shee
       recipient_email: "sub@firm-b.example",
     }),
   ]);
+});
+
+describe("one sheet per link", () => {
+  const capturedAt = "2026-12-01T10:00:00.000Z";
+  const file: ModelFile = {
+    id: "file", model_id: "model", created_by: null, created_by_name: null, kind: "issued_set",
+    name: "Set", content_type: "application/pdf", size_bytes: 100, sha256: "a".repeat(64),
+    revision: 4, created_at: capturedAt, storage_key: "owner/sets/project/issues/issued/set.pdf",
+  };
+  const manifest = {
+    kind: "drawing_set", issueId: "issued", modelId: "model", modelRevision: 4,
+    pdfFile: "set.pdf", pdfSha256: file.sha256, capturedAt,
+    sheets: [{ number: "A", views: ["Plan"] }, { number: "B", views: ["Section"] }],
+    sheetFiles: [{ number: "A", file: "sheets/A.pdf", sha256: "b".repeat(64) }],
+  };
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value));
+
+  test("requires a number instead of sharing the whole issue", () => {
+    expect(resolveIssuedArtifactBinding(file, encode(manifest))).toMatchObject({ ok: false, status: 400 });
+  });
+
+  test.each([null, encode({}), encode({ ...manifest, issueId: "other" })])("requires a matching issue manifest, case %#", (bytes) => {
+    expect(resolveIssuedArtifactBinding(file, bytes, "A")).toMatchObject({ ok: false, status: 409 });
+  });
+
+  test("rejects ambiguous sheet numbers", () => {
+    const sheets = [{ number: "A" }, { number: "A" }];
+    expect(resolveIssuedArtifactBinding(file, encode({ ...manifest, sheets }), "A")).toMatchObject({ ok: false, status: 409 });
+  });
+
+  test("keeps only the selected sheet's source revisions and view names", () => {
+    const references = [
+      { id: "shared", revision: 4, views: ["Plan", "Section"] },
+      { id: "other", revision: 2, views: ["Section"] },
+    ];
+    expect(resolveIssuedArtifactBinding(file, encode({ ...manifest, references }), "A")).toMatchObject({
+      ok: true, binding: { linkedSourceRevisions: [{ id: "shared", revision: 4, views: ["Plan"] }] },
+    });
+  });
+
+  test("withholds a linked sheet without captured source identity", () => {
+    const references = [{ id: "unversioned", views: ["Plan"] }];
+    expect(resolveIssuedArtifactBinding(file, encode({ ...manifest, references }), "A")).toMatchObject({ ok: false, status: 409 });
+  });
+
+  test("retains every captured source for an explicitly shared whole set", () => {
+    const references = [
+      { id: "shared", revision: 4, views: ["Plan", "Section"] },
+      { id: "walls", revision: 2, views: ["Section"] },
+    ];
+    expect(resolveIssuedArtifactBinding(file, encode({ ...manifest, references }), null, true)).toMatchObject({
+      ok: true, binding: { storageKey: file.storage_key, linkedSourceRevisions: references },
+    });
+  });
+
+  test("withholds ambiguous source membership when two views share a name", () => {
+    const references = [{ id: "shared", revision: 4, views: ["Plan"] }];
+    const sheets = [{ number: "A", views: ["Plan"] }, { number: "B", views: ["Plan"] }];
+    expect(resolveIssuedArtifactBinding(file, encode({ ...manifest, references, sheets }), "A")).toMatchObject({ ok: false, status: 409 });
+  });
 });

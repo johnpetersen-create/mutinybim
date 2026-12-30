@@ -21,6 +21,7 @@ import {
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onCompleteWorking, onWorking, sliceOf } from "./working";
 import { layPool, reportPool, type PoolReport, type PoolReportSpec, type PoolSpec } from "./kit-pools";
+import { pointsBesideRoad, type RoadPoints, type RoadPointsSpec } from "./kit-road-points";
 import { compareRoadWithGround, drawAlignment, gradeRoadSurface, layRoad, reportRoad, type AlignmentSpec, type GradeRoadSpec, type RoadGroundReport, type RoadGroundSpec, type RoadReport, type RoadReportSpec, type RoadSpec, joinRoads, type JunctionSpec, type RoadJunctionReport, type RoadNetwork } from "./kit-roads";
 import { markSafetyZone, safetyZoneSeries, safetyZones, type MarkSafetyZoneSpec, type SafetyZoneSeries, type SafetyZoneSeriesSpec, type SafetyZoneSet, type SafetyZonesSpec } from "./kit-site-zones";
 
@@ -1922,6 +1923,14 @@ export const civil = {
   /** A road's lengths, areas, volumes and cross-section heights, and what is missing or can't be drawn. Edits nothing. */
   roadReport(ctx: ScriptContext, spec: RoadReportSpec): RoadReport {
     return reportRoad(ctx, spec);
+  },
+
+  /**
+   * Plan points beside a road at stations and offsets, for signs, lights, trees and sight triangles: where each is, the
+   * way the road runs, and the strip and height there. A strip a junction has opened says so. Edits nothing.
+   */
+  roadPoints(ctx: ScriptContext, spec: RoadPointsSpec): RoadPoints {
+    return pointsBesideRoad(ctx, spec);
   },
 
   /** A road's cut and fill against a grading surface, at each station and in all, with its side slopes if you give them. Edits nothing. */

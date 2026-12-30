@@ -35,9 +35,19 @@ export const WALK_SPEED_WHEEL_LOG_STEP = 0.1;
  * never comes up, and nothing may keep walking. Returns the unsubscribe.
  */
 export function releaseWalkOnBlur(walk: WalkMotion, target: Window): () => void {
-  const release = () => walk.releaseAll();
+  return onWalkFocusLost(target, () => walk.releaseAll());
+}
+
+/** A hidden tab can miss key and pointer releases even without a window blur. */
+export function onWalkFocusLost(target: Window, release: () => void): () => void {
+  const page = target.document;
+  const changed = () => { if (page.hidden) release(); };
   target.addEventListener("blur", release);
-  return () => target.removeEventListener("blur", release);
+  page?.addEventListener("visibilitychange", changed);
+  return () => {
+    target.removeEventListener("blur", release);
+    page?.removeEventListener("visibilitychange", changed);
+  };
 }
 
 /** How fast a held arrow key turns and tilts the view, radians a second. */

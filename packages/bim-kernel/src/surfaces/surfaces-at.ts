@@ -130,7 +130,7 @@ export interface LinkedSurfaceSource {
   /**
    * What identifies this content of the linked model (the file's content id
    * or the reference's revision). Given, the surface grid is kept per
-   * (model, revision), so a source re-read for every ask (a fresh object with
+   * (model, placement, revision), so a source re-read for every ask (a fresh object with
    * the same content) is gridded once; absent, per source object.
    */
   readonly revision?: string;
@@ -215,9 +215,10 @@ const MAX_REVISIONS = 16;
 function linkedFaceGrid(source: LinkedSurfaceSource): OutlineGrid<LinkedFace> {
   const hit = facesBySource.get(source);
   if (hit) return hit;
+  // Placements of the same file revision can have different world coordinates.
   // The label is in every answer's source, so a renamed reference is a different grid.
   // Partial reads of the same revision can contain different equal-size subsets.
-  const revisionKey = source.revision === undefined || source.partlyRead ? null : `${source.modelId}\u0000${source.revision}\u0000${source.label}\u0000${source.elements.length}`;
+  const revisionKey = source.revision === undefined || source.partlyRead ? null : `${source.modelId}\u0000${source.linkId ?? ""}\u0000${source.revision}\u0000${source.label}\u0000${source.elements.length}`;
   if (revisionKey !== null) {
     const known = facesByRevision.get(revisionKey);
     if (known) {

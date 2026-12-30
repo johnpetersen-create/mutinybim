@@ -14,6 +14,7 @@ export * from "./reference-measurement";
 export * from "./space-use";
 export * from "./space-index";
 export * from "./walk-start";
+export * from "./walk-map";
 export * from "./space-density";
 export * from "./occupancy-basis";
 export * from "./occupancy";

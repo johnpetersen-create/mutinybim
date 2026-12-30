@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, FileDropzone, Input, Progress, Separator } from "@permitzip/bim-ui";
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, FileDropzone, Input, Progress, Separator } from "@permitzip/bim-ui";
 import { formatBytes } from "./model-files";
 import { acceptUploads, categories, mediaType, type Upload, type Usage } from "./uploads";
 
@@ -64,14 +64,38 @@ export function UploadCard({ items, usage, model, writable, page }: {
   return <Card>
     <CardHeader>
       <CardTitle>Model files</CardTitle>
-      <CardDescription>Everyone with access to this model can download these files. Uploading a drawing or IFC keeps the original file without changing the model.</CardDescription>
+      <CardDescription>
+        {writable
+          ? "Choose who can access each file before uploading. Uploading a drawing, IFC, or plain-text brief keeps the original file as a reference without changing the model. Plain-text briefs (.txt) are download-only and are never executed as instructions."
+          : "Source files shared with everyone who can open this model. Plain-text briefs (.txt) are download-only references."}
+      </CardDescription>
     </CardHeader>
-    <CardContent>
-      {writable && <div data-upload-model={model} className="grid gap-2">
+    <CardContent className="grid gap-4">
+      {writable && <div data-upload-model={model} className="grid gap-3">
+        <fieldset data-upload-audience="" className="grid gap-2 rounded-md border border-(--mutiny-border) p-3 text-sm">
+          <legend className="px-1 font-medium">Who can access this upload</legend>
+          <label className="flex items-start gap-2 cursor-pointer">
+            <input type="radio" name="upload-audience" value="all" defaultChecked className="mt-1" />
+            <span>
+              <strong className="font-medium">All model readers</strong>
+              <span className="block text-xs text-(--mutiny-muted)">Everyone who can open this model, including view-only collaborators, can list and download this file.</span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2 cursor-pointer">
+            <input type="radio" name="upload-audience" value="editors" className="mt-1" />
+            <span>
+              <strong className="font-medium">Owner and editors only</strong>
+              <span className="block text-xs text-(--mutiny-muted)">Only the model owner and editors can list, inspect metadata, or download this file. View-only collaborators cannot see it.</span>
+            </span>
+          </label>
+        </fieldset>
+        <p data-testid="upload-audience-disclosure" className="text-xs text-(--mutiny-muted)">
+          Linking geometry from a restricted drawing or IFC, or copying text from a brief into the shared model, can reveal its content to all model readers. Restricting a file only affects future access and cannot recall copies already downloaded.
+        </p>
         <FileDropzone aria-label="Upload a model file" accept={acceptUploads}
-          hint="IFC, DWG, DXF, PDF, WebM, MP4, OGG, MP3, GLB, PNG, JPEG, EXR or WebP" />
+          hint="IFC, DWG, DXF, PDF, TXT briefs, WebM, MP4, OGG, MP3, GLB, PNG, JPEG, EXR or WebP" />
         <div className="flex items-center justify-between gap-2">
-          <span role="status" className="min-w-0 break-words text-xs text-(--mutiny-muted)">{usage.destination || amount(usage.quota - usage.used - usage.reserved) + " available"} · 512 MiB per file · 150 MiB for IFC</span>
+          <span role="status" className="min-w-0 break-words text-xs text-(--mutiny-muted)">{usage.destination || amount(usage.quota - usage.used - usage.reserved) + " available"} · 512 MiB per file · 150 MiB for IFC · 1 MiB for TXT briefs</span>
           <div hidden data-cancel=""><Button size="sm" variant="outline">Cancel</Button></div>
         </div>
         <div hidden data-progress=""><Progress aria-label="Upload progress" value={0} /></div>
@@ -86,13 +110,45 @@ export function UploadCard({ items, usage, model, writable, page }: {
           <h3 className="font-semibold">{label}</h3>
           {group.map(item => {
             const href = base + "/" + item.id;
-            const type = mediaType(item.name);
-            return <div key={item.id} className="grid gap-2 border-t border-(--mutiny-border) pt-2">
+            const type = item.category === "brief" ? undefined : mediaType(item.name);
+            const restricted = item.audience === "editors";
+            return <div key={item.id} data-upload-item={item.id} className="grid gap-2 border-t border-(--mutiny-border) pt-2">
               <div className="flex flex-wrap items-center gap-3">
                 <span className="min-w-0 flex-1 truncate" title={item.name}>{item.name}</span>
+                <Badge variant={restricted ? "secondary" : "outline"} data-upload-audience-badge={item.audience}>
+                  {restricted ? "Owner and editors only" : "All model readers"}
+                </Badge>
                 <span className="text-xs text-(--mutiny-muted)">{amount(item.size_bytes)}</span>
                 <Button asChild size="sm" variant="outline"><a download href={href + "?download"}>Download</a></Button>
               </div>
+              {writable && <details data-audience-change={item.id} data-audience-model={model} className="text-xs text-(--mutiny-muted)">
+                <summary className="cursor-pointer font-medium">
+                  {restricted ? "Share with all model readers" : "Restrict to owner and editors"}
+                </summary>
+                <div className="mt-2 grid gap-2 rounded-md border border-(--mutiny-border) p-3">
+                  {restricted ? <>
+                    <p>Making this restricted file visible to all model readers lets view-only collaborators list and download it. Once downloaded, copies cannot be recalled.</p>
+                    <label className="flex items-start gap-2 cursor-pointer text-(--mutiny-fg)">
+                      <input type="checkbox" data-audience-confirm="" className="mt-0.5" />
+                      <span>I understand this will make “{item.name}” visible to all model readers.</span>
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button type="button" size="sm" variant="outline" disabled data-audience-submit="" data-target-audience="all">
+                        Make visible to all readers
+                      </Button>
+                      <span role="status" data-audience-status=""></span>
+                    </div>
+                  </> : <>
+                    <p>Restricting this file hides it from view-only collaborators for future reads, but cannot recall copies already downloaded.</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button type="button" size="sm" variant="outline" data-audience-submit="" data-target-audience="editors">
+                        Restrict to owner and editors
+                      </Button>
+                      <span role="status" data-audience-status=""></span>
+                    </div>
+                  </>}
+                </div>
+              </details>}
               {type && <details><summary className="cursor-pointer">Preview</summary>
                 {type.startsWith("audio") ? <audio controls preload="none" src={href} className="w-full" /> :
                   <video controls preload="none" src={href} className="max-h-96 w-full" />}

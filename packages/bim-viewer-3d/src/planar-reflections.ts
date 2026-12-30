@@ -562,6 +562,18 @@ function clipNearTo(camera: THREE.PerspectiveCamera, plane: THREE.Plane, clip: T
   const { elements } = camera.projectionMatrix;
   const [a = 1, , , , , b = 1, , , c = 0, d = 0, e = 0, , , , f = 0] = elements;
   clip.set(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant);
+  if (camera.reversedDepth) {
+    // Reversed-Z [0, 1] oblique near plane: near -> +1, far -> 0.
+    const reach = clip.dot(new THREE.Vector4((Math.sign(clip.x) + c) / a, (Math.sign(clip.y) + d) / b, -1, e / f));
+    if (Math.abs(reach) < 1e-9) return;
+    clip.multiplyScalar(1 / reach);
+    elements[2] = -clip.x;
+    elements[6] = -clip.y;
+    elements[10] = -1 - clip.z;
+    elements[14] = -clip.w;
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    return;
+  }
   const reach = clip.dot(new THREE.Vector4((Math.sign(clip.x) + c) / a, (Math.sign(clip.y) + d) / b, -1, (1 + e) / f));
   if (Math.abs(reach) < 1e-9) return;
   clip.multiplyScalar(2 / reach);
@@ -746,6 +758,7 @@ export class PlanarReflectionController {
         this.virtualCamera.near = camera.near;
         this.virtualCamera.far = camera.far;
         this.virtualCamera.zoom = camera.zoom;
+        Reflect.set(this.virtualCamera, "_reversedDepth", camera.reversedDepth);
         this.virtualCamera.position.copy(mirrored.position);
         this.virtualCamera.up.copy(mirrored.up);
         this.virtualCamera.lookAt(mirrored.lookAt);

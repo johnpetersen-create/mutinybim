@@ -59,6 +59,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.alignment`](#civilalignment): Draw a stationed road centreline on a level: corner points in order, a radius where a corner is rounded by a tangent curve, and heights by station.
 - [`civil.road`](#civilroad): Lay a road along a centreline from strips listed outward on each side: lane, shoulder, parking, cycle_lane, median, gutter, curb, sidewalk or verge.
 - [`civil.roadReport`](#civilroadreport): A road's strips from far left to far right, each with its length along its own middle, plan area and volume (null with no depth), and the height of every edge at the stations you ask for. problems lists strips that aren't drawn, gaps, overlaps, a profile that stops short, and materials or depths nobody gave.
+- [`civil.roadPoints`](#civilroadpoints): Where to put a sign, a light or a tree beside a road, or the end of a sight triangle.
 - [`civil.pool`](#civilpool): Lay out a pool: a rectangle or a freeform outline with rounded corners, water depths along a line (level, sloped and deep stretches), steps, benches and ledges standing off its straight sides, an interior finish, a coping and a deck.
 - [`civil.poolReport`](#civilpoolreport): A pool's water area and volume, perimeter, least and greatest depth, elevations, floor slopes, inside faces (floor on the slope, walls to the underside of the coping, tops and faces of steps, each once), each part's area, volume and material, and the height of every step down. problems lists parts someone deleted and materials nobody gave.
 - [`civil.roadGround`](#civilroadground): A road against a grading surface: at each station the road's finished height, the ground, the cut and fill areas and how far each side slope runs, and the cut and fill volumes in all.
@@ -1938,6 +1939,81 @@ export default defineScript({
     documents.place(ctx, sheet, section, { x: mm(100), y: mm(160) });
     // Live: moving the centreline or changing a strip redraws the table.
     documents.placeCalcBlock(ctx, sheet, "civil.road_quantities", { x: mm(182), y: mm(20) }, { subjectId: alignment, title: "MILL LANE QUANTITIES", options: { road, station: 20_000 } });
+  },
+});
+```
+
+</details>
+
+## civil.roadPoints
+
+Where to put a sign, a light or a tree beside a road, or the end of a sight triangle. Give stations with offsets from the centreline (+ left of travel), or an offset and a spacing. Each point gives its plan x and y in mm, the way the road runs there in degrees, and the strip under it with its surface height. status: on_strip, in_junction (a junction has opened that strip, so there's nothing to stand on), off_strips or off_road. Places nothing and assumes no spacing or road standard. Things already placed don't follow a changed centreline: read the points again. Up to 1,000 points.
+
+```ts
+roadPoints(ctx: ScriptContext, spec: RoadPointsSpec): RoadPoints
+```
+
+Topics: road, station and offset, street trees, sign placement, streetlight spacing, roadside, verge, alignment, sight triangle, C-135
+
+Search phrases: place trees along a road, point at a station and offset, street lights every 100 feet
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- road-points
+ * Plants trees along a street's verge by station, leaves out the ones a junction has no verge for, then checks the
+ * corner's clear-vision triangle and takes out the trees that stand in it.
+ *
+ * The strips, spacing, triangle and height band are made up. Use the ones your street authority gives.
+ */
+import { building, civil, defineScript, units, type RoadStripSpec } from "@permitzip/bim-script";
+
+const ft = units.ft, inch = units.in;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Plant sample street trees at set stations along a road, clear of its junction." });
+    const level = building.level(ctx, { name: "Street trees", elevation: ft(0) });
+    const elm = civil.alignment(ctx, { name: "Elm Street", level, points: [{ x: ft(0), y: ft(0) }, { x: ft(300), y: ft(0) }] });
+    const oak = civil.alignment(ctx, { name: "Oak Lane", level, points: [{ x: ft(150), y: ft(-120) }, { x: ft(150), y: ft(0) }] });
+    const strips: RoadStripSpec[] = [
+      { use: "lane", width: ft(12), depth: inch(8), material: "civil.asphalt_paving" },
+      { use: "curb", width: inch(6), step: inch(6), depth: inch(18), material: "civil.concrete_sidewalk" },
+      { use: "verge", width: ft(4), depth: inch(6), material: "civil.turf_lawn" },
+    ];
+    const through = civil.road(ctx, { alignment: elm, name: "Elm Street", both: strips });
+    const side = civil.road(ctx, { alignment: oak, name: "Oak Lane", both: strips });
+    civil.junction(ctx, { name: "Elm at Oak", through, side, radius: { left: ft(15), right: ft(15) } });
+
+    // The right-hand verge, where Oak Lane comes in. Offsets are + left of travel.
+    const spots = civil.roadPoints(ctx, { road: through, along: { offset: ft(-14.5), every: ft(30), from: ft(30), to: ft(270) } }).points;
+    const plant = (id: string, x: number, y: number) => {
+      civil.plant(ctx, { id, species: "royal_palm", level, at: { x: units.mm(x), y: units.mm(y) } });
+      ctx.edit({ type: "set_element_class", elementIds: [id], classId: "civil.plant" });
+      ctx.edit({ type: "set_element_values", elementIds: [id], values: { "civil.plant_height_ft": 25, "civil.plant_spread_ft": 10 } });
+    };
+    const planted = spots.filter((p) => p.status === "on_strip" && p.use === "verge");
+    for (const p of planted) if (p.x !== null && p.y !== null) plant(`tree-${Math.round(p.stationMm / 304.8)}`, p.x, p.y);
+    ctx.report("Trees", { planted: planted.map((p) => p.station), leftOut: spots.filter((p) => !planted.includes(p)).map((p) => ({ station: p.station, why: p.status })) });
+
+    // The triangle runs back along each street's lane edge from where the two edges cross.
+    const [near] = civil.roadPoints(ctx, { road: through, at: [{ station: ft(76), offset: ft(-12) }] }).points;
+    const [up] = civil.roadPoints(ctx, { road: side, at: [{ station: ft(78), offset: ft(12) }] }).points;
+    if (!near || !up || near.x === null || near.y === null || up.x === null || up.y === null) throw new Error("Both ends of the triangle must be on their roads.");
+    const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    const look = () => civil.clearVision(ctx, {
+      corner: at(up.x ?? 0, near.y ?? 0), ends: [at(near.x ?? 0, near.y ?? 0), at(up.x ?? 0, up.y ?? 0)],
+      band: { bottom: inch(30), top: ft(8) }, above: { elevation: ft(0) }, basis: "Sample triangle and band for this example, not a rule",
+    }).findings.map((f) => ({ id: f.id, status: f.status }));
+    const before = look();
+    for (const { id } of before) ctx.edit({ type: "delete_elements", ids: [id], policy: "disconnect" });
+    ctx.report("Clear vision", { before, after: look() });
+    ctx.label("Plant street trees by station");
   },
 });
 ```

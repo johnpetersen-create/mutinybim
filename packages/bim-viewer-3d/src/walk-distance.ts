@@ -89,7 +89,11 @@ export class WalkDistance {
   draw(scene: THREE.Scene, camera: THREE.PerspectiveCamera, model: ModelState, entries: readonly Entry[], height: number, render: () => void): void {
     const { boxes, hidden, changed, indices, sight, sphere } = this;
     camera.updateWorldMatrix(true, false);
-    sight.setFromProjectionMatrix(this.clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    sight.setFromProjectionMatrix(
+      this.clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+      camera.coordinateSystem,
+      camera.reversedDepth,
+    );
     const wrap = this.wrap;
     boxes.count = wrap.count = 0;
     const samples = Math.abs(camera.projectionMatrix.elements[5]) * height / 2;

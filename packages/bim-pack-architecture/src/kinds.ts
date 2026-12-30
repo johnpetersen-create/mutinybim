@@ -947,9 +947,14 @@ export interface RoofFacet {
   readonly aboveMm?: number;
 }
 
+/** The underside at the low edge, relative to the roof level. */
+export function lowEdgeOffsetMm(roof: RoofRecord, face: RoofFacet): number {
+  return roof.baseOffsetMm + (face.aboveMm ?? 0);
+}
+
 /**
  * The faces a roof's body is drawn as, before any void: one for a flat or shed roof, two for a gable, four for a
- * hip, or one per slope zone. Each face's underside is `baseOffsetMm` above the level at `low` and rises `rise` per unit run from there.
+ * hip, or one per slope zone. Each face rises `rise` per unit run from its own low edge.
  */
 export function roofFacets(r: RoofRecord): readonly RoofFacet[] {
   if (r.zones) return r.zones.map(zone => ({ outline: zone.outline, ...zonePlane(zone), ...(zone.aboveMm ? { aboveMm: zone.aboveMm } : {}) }));

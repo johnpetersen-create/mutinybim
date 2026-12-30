@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { containsPoint, roomiestPoint, walkStart, type BimElement, type Vec2 } from "../src";
+import { containsPoint, roomiestPoint, walkMapAt, walkStart, type BimElement, type Vec2 } from "../src";
 
 const rect = (x: number, y: number, w: number, h: number): Vec2[] => [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }];
 /** An L whose centroid falls outside it. */
@@ -96,5 +96,45 @@ describe("where a walk starts", () => {
     expect(walkStart(model(...levels, slab("pad", rect(0, 0, 9000, 6000))))).toMatchObject({ elementId: "pad" });
     expect(walkStart(model(...levels))).toBeNull();
     expect(walkStart(model())).toBeNull();
+  });
+});
+
+describe("the map under a walker", () => {
+  it("fits the entire storey, switches at the landing, and refreshes after an edit", () => {
+    const ground = rect(-6000, 2000, 12000, 9000);
+    const elements = model(...levels, slab("base", ground), space("hall", "l1", thinL), space("loft", "l2", rect(0, 0, 3000, 4000)));
+    const plan = walkMapAt(elements, 0);
+    expect(plan).toMatchObject({ name: "L1", floors: [ground], rooms: [thinL], bounds: { minX: -6000, maxX: 20000, minY: 0, maxY: 20000 } });
+    expect(walkMapAt(elements, 3500)).toBe(plan);
+    expect(walkMapAt(elements, 3999)).toMatchObject({ name: "L2", elevationMm: 4000, floors: [] });
+    const updated = model(...levels, slab("base", ground));
+    expect(walkMapAt(updated, 0)?.bounds.maxX).toBe(6000);
+    expect(walkMapAt(model(...levels), 0)).toBeNull();
+  });
+
+  it("keeps an empty landing distinct from the storeys above and below it", () => {
+    const elements = model(...levels, space("below", "b1", thinL), space("loft", "l2", rect(0, 0, 3000, 4000)));
+    expect(walkMapAt(elements, -3000)?.name).toBe("B1");
+    expect(walkMapAt(elements, -101)?.name).toBe("B1");
+    expect(walkMapAt(elements, -100)).toBeNull();
+    expect(walkMapAt(elements, 0)).toBeNull();
+    expect(walkMapAt(elements, 3899)).toBeNull();
+    expect(walkMapAt(elements, 3900)?.name).toBe("L2");
+  });
+
+  it("never borrows the first map from above the walker", () => {
+    const elements = model(...levels, space("loft", "l2", thinL));
+    expect(walkMapAt(elements, 4000)?.name).toBe("L2");
+    expect(walkMapAt(elements, 0)).toBeNull();
+    expect(walkMapAt(elements, -8000)).toBeNull();
+  });
+
+  it("leaves doorways open even on a diagonal wall and keeps windows solid", () => {
+    const wall = { kind: "wall", id: "w", start: { x: 0, y: 0 }, end: { x: 3000, y: 4000 } };
+    const door = { kind: "opening", id: "d", openingType: "door", hostId: "w", offset: 2500, width: 1000 };
+    const window = { ...door, openingType: "window", id: "window", offset: 1000 };
+    expect(walkMapAt(model(wall, door, window), 0)?.walls).toEqual([
+      [wall.start, { x: 1200, y: 1600 }], [{ x: 1800, y: 2400 }, wall.end],
+    ]);
   });
 });

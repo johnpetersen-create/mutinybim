@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { elementsOfKind, type BimElement } from "@permitzip/bim-kernel";
+import { elementsOfKind, readingKinds, type BimElement } from "@permitzip/bim-kernel";
 import { cfsLoadCaseSchema, cfsPlacedLoadSchema } from "./cfs-deck-loads";
 import type { PackParameterSet } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
@@ -346,7 +346,8 @@ export function cfsDeckGuestRecord(s: CfsDeckSettings, layout: unknown, shapes: 
 
 const index = new WeakMap<object, ReadonlyMap<string, readonly string[]>>();
 /** Every floor and roof with a steel framing set, joined roofs too: its sets in id order. The first frames it. */
-export function cfsDeckIndex(elements: Readonly<Record<string, BimElement>>): ReadonlyMap<string, readonly string[]> {
+export function cfsDeckIndex(view: Readonly<Record<string, BimElement>>): ReadonlyMap<string, readonly string[]> {
+  const elements = readingKinds(view, ["component"]);
   const hit = index.get(elements);
   if (hit) return hit;
   const out = new Map<string, string[]>();

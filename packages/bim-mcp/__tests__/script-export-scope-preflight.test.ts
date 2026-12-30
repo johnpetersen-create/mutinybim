@@ -187,7 +187,12 @@ describe("file requests a format can't write", () => {
     const model = (await models.head("demo"))!;
     expect(await exportScopeIssue(model, [{ target: "acme.scan", scope: { kind: "level", levelId: "L1" }, label: "Scan" }])).toBeNull();
     expect(await exportScopeIssue(model, [{ target: "pdf", scope: { kind: "sheet", sheetId: "s1" }, label: "M-101" }])).toBeNull();
+    expect(await exportScopeIssue(model, [{ target: "pdf", scope: { kind: "view", viewId: "v1" }, label: "Plan" }])).toBeNull();
+    expect(await exportScopeIssue(model, [{ target: "png", scope: { kind: "sheet", sheetId: "s1" }, label: "M-101" }])).toBeNull();
+    expect(await exportScopeIssue(model, [{ target: "png", scope: { kind: "view", viewId: "v1" }, label: "Plan" }])).toBeNull();
     expect(await exportScopeIssue(model, [{ target: "pdf", scope: { kind: "level", levelId: "L1" }, label: "Plan" }]))
-      .toBe('File request "Plan" can\'t be written: PDF requires a sheet scope, not one level.');
+      .toBe('File request "Plan" can\'t be written: PDF requires a sheet or view scope, not one level.');
+    expect(await exportScopeIssue(model, [{ target: "png", scope: { kind: "model" }, label: "Whole" }]))
+      .toBe('File request "Whole" can\'t be written: PNG requires a sheet or view scope, not the whole model.');
   });
 });

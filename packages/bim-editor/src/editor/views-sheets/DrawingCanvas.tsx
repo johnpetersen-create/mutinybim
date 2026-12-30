@@ -1,7 +1,7 @@
 'use client'
 
 import { AlignmentGuides } from './AlignmentGuides'
-import { sheetAlignmentGuides, snapSheetDelta, viewportFrameSize } from '@permitzip/bim-kernel'
+import { sheetAlignmentGuides, snapSheetDelta, textBlockCorners, viewportFrameSize } from '@permitzip/bim-kernel'
 import { DrawingScaleSelect } from './DrawingScaleSelect'
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -658,7 +658,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
   }, [items, model, annotatedView, toPaperPoint, drawFrame])
   /** Paper-mm hit-test box for any drawn item, including expanded structured table blocks and live legends (`scene.itemBounds`). */
   const itemHitBox = useCallback(
-    (item: DrawingItem): { x: number; y: number; w: number; h: number } | null => {
+    (item: DrawingItem, minSize = 1): { x: number; y: number; w: number; h: number } | null => {
       if (item.shape === 'field_block') {
         const sceneBox = drawn.scene?.itemBounds?.[item.id]
         if (sceneBox) return sceneBox
@@ -668,7 +668,7 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
         return pt ? { x: pt.x, y: pt.y, w: 152.4, h: 30 } : null
       }
       if (item.dim) return dimensionBoxes.get(item.id) ?? null
-      return item.tag ? annotationBox(model, annotatedView, item, toPaperPoint) : detailBox(item, toPaperPoint, unitSystemOf(model))
+      return item.tag ? annotationBox(model, annotatedView, item, toPaperPoint) : detailBox(item, toPaperPoint, unitSystemOf(model), minSize)
     },
     [drawn.scene, blocks, model, annotatedView, toPaperPoint, dimensionBoxes],
   )
@@ -1966,7 +1966,8 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
         if (grid && !e.altKey) {
           const firstId = drag.ids[0]
           const item = firstId === undefined ? undefined : model.elements[firstId]
-          const box = item?.kind === 'drawing_item' && item.shape !== 'markup' ? itemHitBox(item) : null
+          // A thin line's enlarged pointer target must never become a snap edge.
+          const box = item?.kind === 'drawing_item' && item.shape !== 'markup' ? itemHitBox(item, 0) : null
           if (box) {
             const snapped = snapTravel({ min: box, max: { x: box.x + box.w, y: box.y + box.h } }, drag.from, snappedTo)
             if (!orthoOn || trackBaseDeg === 0) snappedTo = {
@@ -1976,6 +1977,12 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
           }
         }
         setDrag({ ...drag, started: true, to: snappedTo })
+        break
+      }
+      case 'note-move': {
+        const block = grid && !e.altKey && dragStarted(drag.from, at, pxPerMm) ? blocks.get(drag.id) : null
+        const box = block && polygonBounds(textBlockCorners(block))
+        setDrag({ ...drag, to: box ? snapTravel(box, drag.from, at) : at })
         break
       }
       case 'note-size':
@@ -1993,8 +2000,6 @@ export function DrawingCanvas({ target, drawingAliases, onTagAll, model, shapes,
       case 'marquee':
         setDrag({ ...drag, b: at })
         break
-      default:
-        setDrag({ ...drag, to: at })
     }
   }
 
@@ -4393,10 +4398,10 @@ function straighten(a: Vec2, b: Vec2): Vec2 {
 }
 
 /** Selection box for detailing items (arcs, splines, components, batts) and plain linework. */
-function detailBox(item: DrawingItem, toPaper: (p: Vec2) => Vec2, units: UnitSystem): { x: number; y: number; w: number; h: number } | null {
+function detailBox(item: DrawingItem, toPaper: (p: Vec2) => Vec2, units: UnitSystem, minSize = 1): { x: number; y: number; w: number; h: number } | null {
   const b = item.shape === 'text' ? null : detailItemBounds(item, toPaper, units)
   if (!b) return itemBox(item, toPaper)
-  return { x: b.min.x, y: b.min.y, w: Math.max(1, b.max.x - b.min.x), h: Math.max(1, b.max.y - b.min.y) }
+  return { x: b.min.x, y: b.min.y, w: Math.max(minSize, b.max.x - b.min.x), h: Math.max(minSize, b.max.y - b.min.y) }
 }
 
 function itemBox(item: DrawingItem, toPaper: (p: Vec2) => Vec2): { x: number; y: number; w: number; h: number } | null {

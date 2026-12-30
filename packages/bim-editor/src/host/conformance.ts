@@ -4,6 +4,7 @@ const SAMPLE_DESTINATIONS: readonly EditorDestination[] = [
   { kind: 'price_books' },
   { kind: 'connect_source_model', modelRef: 'conformance-model' },
   { kind: 'model_home', modelRef: 'conformance-model' },
+  { kind: 'saved_version_share', modelRef: 'conformance-model', versionId: 'conformance-version', revision: 1 },
 ]
 
 /**

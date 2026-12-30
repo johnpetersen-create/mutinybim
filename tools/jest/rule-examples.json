@@ -1,4 +1,7 @@
 {
+  "packages/bim-script/__tests__/linked-ifc-fixture-converter-834.test.ts": [
+    "linked-copy-delta"
+  ],
   "packages/bim-pack-plumbing/__tests__/water-straight-drop.test.ts": [
     "water-straight-drop"
   ],
@@ -537,5 +540,8 @@
   ],
   "packages/bim-pack-architecture/__tests__/opening-rating-rule.test.ts": [
     "architecture.opening_rating_below_wall"
+  ],
+  "packages/bim-lint/__tests__/saved-operations.test.ts": [
+    "saved-operation-blocked"
   ]
 }

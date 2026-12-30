@@ -12,6 +12,7 @@ export * from "./live-display";
 export * from "./projection";
 export * from "./navigation";
 export * from "./walk";
+export type { WalkMapFrame } from "./walk-map";
 export * from "./walk-keys";
 export * from "./crop-box";
 export * from "./level-planes";

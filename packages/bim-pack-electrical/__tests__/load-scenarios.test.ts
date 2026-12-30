@@ -13,7 +13,8 @@ import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import type { ModelState } from "@permitzip/bim-kernel";
 import { referenceBuilding } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
-type Row = { name: string; connectedVa: number | null; knownConnectedVa: number; coincidence: number; inrushVa: number | null; simultaneousVa: number | null; simultaneousA: number | null; unresolved: string[]; circuits: { linkId: string }[] };
+type PhaseTotal = { phase: "A" | "B" | "C"; connectedVa: number; simultaneousVa: number; simultaneousA: number };
+type Row = { name: string; connectedVa: number | null; knownConnectedVa: number; coincidence: number; inrushVa: number | null; simultaneousVa: number | null; simultaneousA: number | null; perPhase: PhaseTotal[] | null; unresolved: string[]; circuits: { linkId: string }[] };
 type Scenarios = { purpose: string; panelId: string; rows: Row[]; largest: string | null; largestCandidates: string[]; notes: string[]; reviewedModel: { id: string; revision: number } };
 type Answer = { refused?: string; connectedVa?: number; nodeId?: string; scenarios?: Scenarios };
 
@@ -30,13 +31,30 @@ describe("electrical.loads: declared simultaneous-load scenarios", () => {
     const answer = loads(b.head, { panel: "H1", scenarios: [SUMMER, KITCHEN] }, WHOLE);
     const [summer, kitchen] = answer.scenarios!.rows;
     // (24,000 + 15,000 + 800 + 800) x 0.9 + 6,000 = 42,540 VA; / 831.38 = 51.2 A.
-    expect(summer).toMatchObject({ connectedVa: 40_600, coincidence: 0.9, inrushVa: 6000, simultaneousVa: 42_540, simultaneousA: 51.2, unresolved: [] });
+    // Per-phase (277 V L-N, excluding unassigned 6,000 VA inrush): A/B = 13,800 x 0.9 = 12,420 VA (44.8 A), C = 13,000 x 0.9 = 11,700 VA (42.2 A).
+    expect(summer).toMatchObject({
+      connectedVa: 40_600, coincidence: 0.9, inrushVa: 6000, simultaneousVa: 42_540, simultaneousA: 51.2, unresolved: [],
+      perPhase: [
+        { phase: "A", connectedVa: 13_800, simultaneousVa: 12_420, simultaneousA: 44.8 },
+        { phase: "B", connectedVa: 13_800, simultaneousVa: 12_420, simultaneousA: 44.8 },
+        { phase: "C", connectedVa: 13_000, simultaneousVa: 11_700, simultaneousA: 42.2 },
+      ],
+    });
     expect(summer?.circuits.map((c) => c.linkId)).toEqual(["c-rtu1", "c-rtu2", "c-lt1", "c-lt2"]);
     // (9,000 + 800 + 800 + 900) x 1 = 11,500 VA, no starting load declared; / 831.38 = 13.8 A.
-    expect(kitchen).toMatchObject({ connectedVa: 11_500, inrushVa: null, simultaneousVa: 11_500, simultaneousA: 13.8, unresolved: [] });
+    // Per-phase (277 V L-N): A = 3,800 VA (13.7 A), B = 3,800 VA (13.7 A), C = 3,900 VA (14.1 A).
+    expect(kitchen).toMatchObject({
+      connectedVa: 11_500, inrushVa: null, simultaneousVa: 11_500, simultaneousA: 13.8, unresolved: [],
+      perPhase: [
+        { phase: "A", connectedVa: 3_800, simultaneousVa: 3_800, simultaneousA: 13.7 },
+        { phase: "B", connectedVa: 3_800, simultaneousVa: 3_800, simultaneousA: 13.7 },
+        { phase: "C", connectedVa: 3_900, simultaneousVa: 3_900, simultaneousA: 14.1 },
+      ],
+    });
     expect(answer.scenarios).toMatchObject({ purpose: "declared_assumptions", panelId: "h1", largest: "Summer peak", largestCandidates: ["Summer peak"] });
     expect(answer.scenarios!.notes.join(" ")).toMatch(/not a code demand calculation/);
     expect(answer.scenarios!.notes.join(" ")).toMatch(/equivalent line current, not a phase current or a rating/);
+    expect(answer.scenarios!.notes.join(" ")).toMatch(/Per-phase totals.*exclude any declared starting load \(inrush_va\)/);
     expect(JSON.stringify(answer.scenarios)).not.toMatch(/ratingA|feederType|breaker size/i);
     // The ordinary report is still there, unchanged.
     expect(answer.nodeId).toBe("h1");
@@ -51,17 +69,17 @@ describe("electrical.loads: declared simultaneous-load scenarios", () => {
 
   it("leaves a scenario unresolved for a missing, repeated or unloaded circuit, and names no largest", () => {
     const missing = loads(b.head, { panel: "H1", scenarios: [{ ...SUMMER, circuits: ["H1-1,3,5", "H1-99"] }, KITCHEN] });
-    expect(missing.scenarios!.rows[0]).toMatchObject({ connectedVa: null, simultaneousVa: null, simultaneousA: null, knownConnectedVa: 24_000, unresolved: [expect.stringContaining("H1-99")] });
+    expect(missing.scenarios!.rows[0]).toMatchObject({ connectedVa: null, simultaneousVa: null, simultaneousA: null, perPhase: null, knownConnectedVa: 24_000, unresolved: [expect.stringContaining("H1-99")] });
     expect(missing.scenarios).toMatchObject({ largest: null, largestCandidates: [] });
 
     const twice = loads(b.head, { panel: "H1", scenarios: [{ ...SUMMER, circuits: ["c-rtu1", "H1-1,3,5"] }] }).scenarios!.rows[0];
-    expect(twice).toMatchObject({ simultaneousVa: null, unresolved: [expect.stringMatching(/listed twice/)] });
+    expect(twice).toMatchObject({ simultaneousVa: null, perPhase: null, unresolved: [expect.stringMatching(/listed twice/)] });
 
     const unknown = referenceBuilding();
     unknown.place("rtu9", "mech3", { voltage: 460 }, "RTU-9");
     unknown.ok({ type: "create_service_link", linkId: "c-rtu9", sourceId: "h1", positions: [25, 27, 29], members: [{ elementId: "rtu9" }] });
     const row = loads(unknown.head, { panel: "H1", scenarios: [{ ...SUMMER, circuits: [...SUMMER.circuits, "c-rtu9"] }] }).scenarios!.rows[0];
-    expect(row).toMatchObject({ simultaneousVa: null, unresolved: expect.arrayContaining([expect.stringMatching(/no load to count/)]) });
+    expect(row).toMatchObject({ simultaneousVa: null, perPhase: null, unresolved: expect.arrayContaining([expect.stringMatching(/no load to count/)]) });
   });
 
   it("refuses a circuit name two circuits share, rather than picking one", () => {
@@ -141,6 +159,36 @@ describe("electrical.loads: declared simultaneous-load scenarios", () => {
     }
   });
 
+  it("computes single-phase 277/480 V (A/B) per-phase totals with unbalanced circuits and excludes unassigned inrush_va", () => {
+    const sp = referenceBuilding();
+    sp.place("sp1", "panel480single", { panel_name: "SP-1" }, "SP-1");
+    sp.place("sp-a", "mech1", { voltage: 277, load_va: 1385 }, "SP-A");
+    sp.place("sp-b", "mech1", { voltage: 277, load_va: 554 }, "SP-B");
+    sp.place("sp-ab", "equip2", { voltage: 480, load_va: 2770 }, "SP-AB");
+    sp.ok({ type: "create_service_link", linkId: "c-sp-a", sourceId: "sp1", positions: [1], members: [{ elementId: "sp-a" }] });
+    sp.ok({ type: "create_service_link", linkId: "c-sp-b", sourceId: "sp1", positions: [3], members: [{ elementId: "sp-b" }] });
+    sp.ok({ type: "create_service_link", linkId: "c-sp-ab", sourceId: "sp1", positions: [5, 7], members: [{ elementId: "sp-ab" }] });
+
+    // Connected: A = 1,385 + 1,385 = 2,770 VA, B = 554 + 1,385 = 1,939 VA (total 4,709 VA).
+    // At coincidence 0.5 + 400 VA inrush: total = 2,754.5 VA (2,754.5 / 480 = 5.7 A eq. line).
+    // Per-phase (277 V L-N, excluding unassigned 400 VA inrush): A = 1,385 VA (5.0 A), B = 969.5 VA (3.5 A).
+    const row = loads(sp.head, {
+      panel: "SP-1",
+      scenarios: [{ name: "Half load + start", circuits: ["c-sp-a", "c-sp-b", "c-sp-ab"], coincidence: 0.5, inrush_va: 400, basis: "Hand check on 277/480 V 1-phase panel" }],
+    }, WHOLE).scenarios!.rows[0]!;
+    expect(row).toMatchObject({
+      connectedVa: 4709,
+      simultaneousVa: 2754.5,
+      simultaneousA: 5.7,
+      inrushVa: 400,
+      unresolved: [],
+      perPhase: [
+        { phase: "A", connectedVa: 2770, simultaneousVa: 1385, simultaneousA: 5 },
+        { phase: "B", connectedVa: 1939, simultaneousVa: 969.5, simultaneousA: 3.5 },
+      ],
+    });
+  });
+
   it("follows the model: a changed load changes the total", () => {
     const edited = referenceBuilding();
     const before = loads(edited.head, { panel: "H1", scenarios: [KITCHEN] }).scenarios!.rows[0]!.simultaneousVa;
@@ -177,6 +225,13 @@ describe("electrical.load_scenarios sheet block", () => {
       ["largest", { from: "typed", value: 42_540 }],
     ]);
     expect(spec.result.key).toBe("largest");
+    const phaseSection = spec.sections?.find((s) => s.title.includes("Per-phase"));
+    expect(phaseSection).toBeDefined();
+    expect(phaseSection?.headers).toEqual(["Scenario", "Phase A", "Phase B", "Phase C", "Unassigned starting VA"]);
+    expect(phaseSection?.rows).toEqual([
+      ["Summer peak", "12,420 VA (44.8 A)", "12,420 VA (44.8 A)", "11,700 VA (42.2 A)", "6,000"],
+      ["Kitchen service", "3,800 VA (13.7 A)", "3,800 VA (13.7 A)", "3,900 VA (14.1 A)", "none declared"],
+    ]);
     expect(LOAD_SCENARIO_SHEET).toMatchObject({ readsWholeModel: true, subjectKinds: ["part"] });
     expect(loadScenarioSheetSpec(b.head, { options })).toMatchObject({ refused: expect.stringMatching(/for a panel/) });
   });
@@ -187,6 +242,8 @@ describe("electrical.load_scenarios sheet block", () => {
     if ("refused" in spec) throw new Error(spec.refused);
     expect(spec.result.key).toBe("unresolved");
     expect(spec.sections?.[0]?.rows[0]).toContain("UNRESOLVED");
-    expect(JSON.stringify(spec.sections?.[2])).toContain("H1-99");
+    const phaseSection = spec.sections?.find((s) => s.title.includes("Per-phase"));
+    expect(phaseSection?.rows[0]).toEqual(["Summer peak", "UNRESOLVED", "UNRESOLVED", "UNRESOLVED", "6,000"]);
+    expect(JSON.stringify(spec.sections?.find((s) => s.title.includes("Why")))).toContain("H1-99");
   });
 });

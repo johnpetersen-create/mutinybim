@@ -12,6 +12,7 @@
  */
 
 import { availableStrength, type CfsMethod } from "./cfs-check";
+import { keptBySection } from "./cfs-kept";
 import { cfsFlats, cfsGross, type CfsGross, type CfsShape } from "./cfs-section";
 
 export const CFS_E = 29500;
@@ -106,7 +107,9 @@ export interface EffectiveBending { ixIn4: number; sCompressionIn3: number; sTen
  * The effective section bent about the strong axis with its extreme compression
  * fiber at a stress. The neutral axis is found by repeating until it holds.
  */
-export function effectiveBending(s: CfsShape, stress: number, hole?: CfsHole): EffectiveBending {
+export const effectiveBending = (s: CfsShape, stress: number, hole?: CfsHole): EffectiveBending => keptBending(s, hole, stress);
+const keptBending = keptBySection((s, hole, stress: number): EffectiveBending => bendingAt(s, stress, hole));
+function bendingAt(s: CfsShape, stress: number, hole?: CfsHole): EffectiveBending {
   const f = cfsFlats(s);
   const t = s.thicknessIn;
   const D = s.depthIn;
@@ -184,7 +187,9 @@ export interface DistortionalStress { fcrdKsi: number; halfWaveIn: number }
 export function distortionalStress(
   s: CfsShape, action: "compression" | "bending",
   { braceIn, kPhi = 0, hole }: { braceIn?: number; kPhi?: number; hole?: CfsHole } = {},
-): DistortionalStress {
+): DistortionalStress { return keptDistortional(s, hole, action, braceIn, kPhi); }
+const keptDistortional = keptBySection((s, hole, action: "compression" | "bending", braceIn: number | undefined, kPhi: number): DistortionalStress => distortionalAt(s, action, braceIn, kPhi, hole));
+function distortionalAt(s: CfsShape, action: "compression" | "bending", braceIn: number | undefined, kPhi: number, hole: CfsHole | undefined): DistortionalStress {
   const t = s.thicknessIn;
   const ho = s.depthIn;
   const f = flangeAlone(s);
@@ -623,16 +628,19 @@ export function screwTension(
 }
 
 /** Deflection stiffness at a service moment: the stress and section are solved together. */
-export function serviceInertia(s: CfsShape, momentKipIn: number, hole?: CfsHole): number {
+export const serviceInertia = (s: CfsShape, momentKipIn: number, hole?: CfsHole): number => keptInertia(s, hole, momentKipIn);
+const keptInertia = keptBySection((s, hole, momentKipIn: number): number => inertiaAt(s, momentKipIn, hole));
+/** The stresses on the way belong to this one moment, so they are not kept. */
+function inertiaAt(s: CfsShape, momentKipIn: number, hole?: CfsHole): number {
   const g = cfsGross(s);
   if (momentKipIn <= 0) return g.ixIn4;
   let stress = momentKipIn / g.sxIn3;
-  let section = effectiveBending(s, stress, hole);
+  let section = bendingAt(s, stress, hole);
   for (let i = 0; i < 40; i++) {
     const next = momentKipIn / section.sCompressionIn3;
     if (Math.abs(next - stress) < 1e-7) break;
     stress = next;
-    section = effectiveBending(s, stress, hole);
+    section = bendingAt(s, stress, hole);
   }
   return Math.min(section.ixIn4, g.ixIn4);
 }

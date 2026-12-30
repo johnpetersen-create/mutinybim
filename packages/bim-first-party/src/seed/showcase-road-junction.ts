@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { commandSchema, type Command } from "@permitzip/bim-kernel";
-import { ROAD_JUNCTION_SHEET_ID } from "@permitzip/bim-pack-civil";
+import { commandSchema, measuredRuns, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { LANDSCAPE_PART_TYPE_ID, ROAD_JUNCTION_SHEET_ID, landscapePartType, roadPoints, type RoadPoint } from "@permitzip/bim-pack-civil";
 
 /** C-135: a side street joined to a through street, with the junction's own quantities. The widths, falls and radii are made up for the drawing. */
 const FT = 304.8;
@@ -44,5 +44,33 @@ export function showcaseRoadJunction(): readonly Command[] {
       ],
     },
     { type: "add_field_block", itemId: "calc-c135-junction", sheetId: ROAD_JUNCTION_SHOWCASE.sheet, at: { x: 182, y: 20 }, textSize: 1.8, block: { template: "Road junction", subjectId: ROAD_JUNCTION_SHOWCASE.junction, title: "ORCHARD AT MILL (LIVE)", calc: { template: ROAD_JUNCTION_SHEET_ID } } },
+  ];
+}
+
+/** Down the middle of Orchard Street's right-hand verge: 12 ft of lane, the curb, and half of 4 ft. */
+const VERGE_FT = -14.5;
+
+/** Every 30 ft along the verge Mill Street comes in through, as `civil.roadPoints` reads it. */
+export function orchardTreeSpots(model: ModelState): readonly RoadPoint[] {
+  const read = roadPoints(model, { roadId: ROAD_JUNCTION_SHOWCASE.through, along: { offsetMm: ft(VERGE_FT), everyMm: ft(30), fromMm: ft(30), toMm: ft(210) } });
+  if ("refused" in read) throw new Error(`Showcase: ${read.refused}`);
+  return read.points;
+}
+
+/** C-135: a tree at each of those points that still has a verge. */
+export function showcaseRoadTrees(model: ModelState): readonly Command[] {
+  const spots = orchardTreeSpots(model).filter((p) => p.status === "on_strip" && p.use === "verge");
+  return [
+    ...spots.map((p, i): Command => ({
+      type: "place_part", partId: `c135-tree-${i + 1}`, typeId: LANDSCAPE_PART_TYPE_ID.sabalPalm, ...(i === 0 && !model.elements[LANDSCAPE_PART_TYPE_ID.sabalPalm] ? { partType: landscapePartType("sabalPalm") } : {}),
+      levelId: "L1", position: { x: Math.round(p.x ?? 0), y: Math.round(p.y ?? 0) }, offsetMm: Math.round(p.elevationMm ?? 0), rotationDeg: 0, mark: "",
+    })),
+    {
+      type: "create_text_note", itemId: "note-c135-trees", ownerId: ROAD_JUNCTION_SHOWCASE.sheet, at: { x: 182, y: 172 }, width: 150, textSize: 2.2,
+      paragraphs: [
+        { runs: [{ text: "TREES BY STATION", bold: true }] },
+        { runs: [...measuredRuns`One tree every ${ft(30)} along the verge.`, { text: " Where the junction opens the verge there is nothing to plant in, so none is placed. The spacing is made up. Run the example road-points, or call civil.roadPoints(ctx, spec)." }] },
+      ],
+    } as Command,
   ];
 }
