@@ -13,10 +13,13 @@ import { promisify } from "node:util";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { LINKED_SERVICES_SHOWCASE_SOURCE, showcaseLinkedTradeRows } from "@permitzip/bim-first-party/seed";
 import { importIfc } from "@permitzip/bim-ifc";
-import { DEFAULT_SETTINGS, asRevision, linkedObjectDisciplines, shownDisciplinesOf, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, linkedObjectDisciplines, listDisciplines, shownDisciplinesOf, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { fragmentReader } from "@permitzip/bim-mcp/linked-ifc";
 import { defineScript, modelSliceSchema, runScript, sliceModel, type ScriptContext } from "@permitzip/bim-script";
 import { hostModel } from "../../../packages/bim-ifc/__tests__/i9-fixtures";
+import { SETTLED } from "../../../packages/bim-mcp/src/linked-ifc/owner-facts";
+import { MAX_ANSWER_BYTES, answerText } from "../../../packages/bim-mcp/src/linked-ifc/answer";
+import { predefinedTypes } from "../../../packages/bim-ifc/src/schema-ifc4x3";
 import { READ, join as joinPorts, material, segment, start } from "../../../packages/bim-ifc/__tests__/revit-mep-fixtures";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
@@ -60,7 +63,7 @@ test("the reader tells an object's type, subtype and system, and the Showcase's 
   expect(byName(showcaseLinkedTradeRows(source))).toEqual(byName(showcaseLinkedTradeRows()));
   expect(Object.fromEntries(showcaseLinkedTradeRows(source).map((row) => [row.name, row.disciplines]))).toEqual({
     "Core wall": "Architecture", "Floor": "Architecture, Structure", "Column C1": "Structure", "Unnamed object": "Every discipline",
-    "Pipe in a cold water system": "Plumbing", "Pipe in no system": "Mechanical, Plumbing", "Heating pipe": "Mechanical",
+    "Pipe in a cold water system": "Plumbing", "Pipe in no system": "Fire protection, Mechanical, Plumbing", "Heating pipe": "Mechanical",
     "Fan EF-1": "Mechanical", "Light L1": "Electrical", "Sprinkler head": "Fire protection",
   });
 }, 60_000);
@@ -74,6 +77,8 @@ test("a script reads whose work each object is and keeps one discipline's", asyn
   expect(await names("plumbing")).toEqual(["Unnamed object", "Pipe in a cold water system", "Pipe in no system"]);
   expect(await names("electrical")).toEqual(["Unnamed object", "Light L1"]);
   expect(await names("civil")).toEqual(["Unnamed object"]);
+  // The file says "fire protection" of the head, which may be either part of it. The loose pipe may be a sprinkler's.
+  for (const part of ["fire_protection", "fire_alarm", "fire_sprinkler"]) expect([part, await names(part)]).toEqual([part, ["Unnamed object", "Pipe in no system", "Sprinkler head"]]);
   await expect(asked(source, (ctx) => ctx.model.linkedElements({ discipline: "plumbers" }))).rejects.toThrow(/plumbers.*plumbing/);
 });
 
@@ -81,7 +86,7 @@ test("an index made before the reader told these facts still opens and answers f
   const before: LinkedSurfaceSource = { ...LINKED_SERVICES_SHOWCASE_SOURCE, elements: LINKED_SERVICES_SHOWCASE_SOURCE.elements.map(({ typeClass: _type, predefinedType: _subtype, systems: _systems, revitSystems: _revit, ...el }) => el) };
   const read = Object.fromEntries((await asked(before, (ctx) => ctx.model.linkedElements())).map((el) => [el.name, [...el.disciplines].sort()]));
   expect(read).toMatchObject({
-    "Fan EF-1": ["mechanical"], "Pipe in a cold water system": ["mechanical", "plumbing"], "Unnamed object": ["all"],
+    "Fan EF-1": ["mechanical"], "Pipe in a cold water system": ["fire_protection", "mechanical", "plumbing"], "Unnamed object": ["all"],
     "Light L1": ["electrical", "fire_protection", "mechanical", "plumbing"], "Sprinkler head": ["electrical", "fire_protection", "mechanical", "plumbing"],
   });
 });
@@ -118,7 +123,7 @@ test("a run only its neighbours settle has one trade imported, and keeps both li
   t.pset("Mechanical", [a.id], { "System Classification": "Sanitary", "System Name": "Sanitary 1" });
   const text = t.text();
   expect(await bothWays(text, "Pipe A")).toEqual({ imported: ["plumbing"], linked: ["plumbing"] });
-  expect(await bothWays(text, "Pipe B")).toEqual({ imported: ["plumbing"], linked: ["mechanical", "plumbing"] });
+  expect(await bothWays(text, "Pipe B")).toEqual({ imported: ["plumbing"], linked: ["fire_protection", "mechanical", "plumbing"] });
 }, 120_000);
 
 test("an object in several systems, or in one the file only names, says so to a script", async () => {
@@ -139,15 +144,63 @@ test("an object in several systems, or in one the file only names, says so to a 
   t.pset("PSet_Revit_Mechanical", [pipes["Disagreeing"]!], { "System Classification": "Hydronic Supply" });
   const source = await linked(t.text());
   const read = Object.fromEntries((await asked(source, (ctx) => ctx.model.linkedElements())).map((el) => [el.name, { disciplines: [...el.disciplines].sort(), systems: el.systems }]));
-  const both = ["mechanical", "plumbing"];
+  const both = ["mechanical", "plumbing"], any = ["fire_protection", ...both];
   expect(read).toEqual({
     "Two systems": { disciplines: both, systems: [{ name: "CW-1", predefinedType: "DOMESTICCOLDWATER" }, { name: "H-1", predefinedType: "HEATING" }] },
     "Own name": { disciplines: ["plumbing"], systems: [{ name: "Domestic Cold Water 2" }] },
     "Unknown name": { disciplines: ["mechanical"], systems: [{ name: "X-7", objectType: "Hydronic Supply" }] },
     "Revit list": { disciplines: both, systems: [{ objectType: "Hydronic Supply" }, { objectType: "Domestic Cold Water" }] },
-    // Not known which: still both disciplines', and no system to say otherwise.
-    "Half known": { disciplines: both, systems: undefined },
-    "Named only": { disciplines: both, systems: undefined },
-    "Disagreeing": { disciplines: both, systems: undefined },
+    // Not known which: still every discipline a pipe may be, and no system to say otherwise.
+    "Half known": { disciplines: any, systems: undefined },
+    "Named only": { disciplines: any, systems: undefined },
+    "Disagreeing": { disciplines: any, systems: undefined },
   });
 }, 60_000);
+
+test("a very long system name, or a very long list, still opens in a script and never settles whose a pipe is", async () => {
+  const t = start(), long = "Domestic Cold Water ".repeat(30).trim(), kinds = Array.from({ length: 20 }, (_, i) => `Special ${i}`);
+  const named = ["Long name", "Long word", "Long type", "Long list", "Seventeen systems", "Sixteen systems", "Long Revit name", "Long Revit list", "On its type"];
+  const pipes = Object.fromEntries(named.map((name, i) => [name, segment(t, "IFCPIPESEGMENT", name, [0, i * 1000, 3000], [3000, i * 1000, 3000], { r: 24.13 }).id]));
+  const id = (name: string): number => pipes[name] ?? 0;
+  assign(t, id("Long name"), `'${long}',$,$,$,.DOMESTICCOLDWATER.`);
+  assign(t, id("Long word"), `'CW-1',$,'${long}',$,.USERDEFINED.`);
+  assign(t, id("Long type"), "'CW-1',$,$,$,.DOMESTICCOLDWATER.");
+  for (let i = 0; i < 17; i++) assign(t, id("Seventeen systems"), `'CW-${i}',$,$,$,.DOMESTICCOLDWATER.`);
+  for (let i = 0; i < 16; i++) assign(t, id("Sixteen systems"), `'CW-${i}',$,$,$,.DOMESTICCOLDWATER.`);
+  t.pset("Mechanical", [id("Long list")], { "System Classification": ["Sanitary", ...kinds].join(",") });
+  t.pset("Mechanical", [id("Long Revit name")], { "System Classification": "Sanitary", "System Name": long });
+  t.pset("Mechanical", [id("Long Revit list")], { "System Classification": ["Sanitary", ...kinds, ...kinds.map((kind) => `${kind} again`)].join(",") });
+  // Revit's words only on the type, in a set of the type's own.
+  const word = t.add("IFCPROPERTYSINGLEVALUE", "'System Classification',$,IFCLABEL('Sanitary'),$"), set = t.add("IFCPROPERTYSET", `${t.guid()},$,'Type_Mechanical',$,(#${word})`);
+  const type = t.add("IFCPIPESEGMENTTYPE", `${t.guid()},$,'Pipe Types',$,$,(#${set}),$,$,$,.NOTDEFINED.`);
+  t.add("IFCRELDEFINESBYTYPE", `${t.guid()},$,$,$,(#${id("On its type")}),#${type}`);
+  const source = await linked(t.text());
+  const read = Object.fromEntries((await asked(source, (ctx) => ctx.model.linkedElements())).map((el) => [el.name, [...el.disciplines].sort()]));
+  const any = ["fire_protection", "mechanical", "plumbing"];
+  expect(read).toEqual({
+    "Long name": any, "Long word": any, "Long type": ["plumbing"], "Long list": any, "Seventeen systems": any, "Sixteen systems": ["plumbing"],
+    "Long Revit name": any, "Long Revit list": any, "On its type": ["plumbing"],
+  });
+}, 60_000);
+
+test("the classes the reader asks nothing more of are the building's or the site's whatever their subtype", () => {
+  const classes = [...new Set(listDisciplines().flatMap((row) => (row.importedClasses ?? []).map((rule) => rule.entity)))].filter((entity) => SETTLED.test(entity.toUpperCase()));
+  expect(classes.length).toBeGreaterThan(12);
+  const building = new Set(["architecture", "structure", "civil"]);
+  expect(classes.filter((entity) => {
+    const own = linkedObjectDisciplines({ ifcClass: entity });
+    return own.some((id) => !building.has(id)) || [...predefinedTypes(entity)].some((predefinedType) => linkedObjectDisciplines({ ifcClass: entity, predefinedType }).join() !== own.join());
+  })).toEqual([]);
+});
+
+test("facts that would push a file past the reader's limit are dropped, and the file is still read", () => {
+  // Nearly every object in a system of its own name, as a badly exported file has it.
+  const elements = Array.from({ length: 50_000 }, (_, i) => ({ globalId: String(i).padStart(22, "0"), ifcClass: "IFCPIPESEGMENT", box: [0, 0, 0, 1000, 1000, 1000], owner: i }));
+  const owners = elements.map((_, i) => ({ systems: [{ name: `${"Domestic Cold Water ".repeat(9)}${i}` }] }));
+  const bare = elements.map(({ owner: _owner, ...el }) => el);
+  const text = answerText({ elements, owners, skipped: 0 });
+  expect(Buffer.byteLength(text)).toBeLessThanOrEqual(MAX_ANSWER_BYTES);
+  expect(JSON.parse(text)).toEqual({ elements: bare, skipped: 0 });
+  const few = { elements: elements.slice(0, 5), owners: owners.slice(0, 5), skipped: 0 };
+  expect(JSON.parse(answerText(few))).toEqual(few);
+});

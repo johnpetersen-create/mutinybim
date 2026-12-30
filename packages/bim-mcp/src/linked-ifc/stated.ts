@@ -31,7 +31,7 @@ export interface StatedItem {
   readonly ifcClass: string;
 }
 
-const NAME_MAX = 200;
+export const NAME_MAX = 200;
 const CHUNK = 1000;
 /** Elements whose property sets and relations are opened; the rest keep their name only. Matches the script slice's element cap. */
 export const STATED_DETAIL_LIMIT = 20_000;

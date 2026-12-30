@@ -17,7 +17,7 @@ import type { LinkedSurfaceElement } from "../surfaces/surfaces-at";
 import type { BimElement, ModelState } from "../types";
 import { ifcClassOf, importedDisciplinesOf } from "./imported-disciplines";
 import { importSourceOf } from "./source-of";
-import { settledSystemsOf, systemKindDisciplines } from "./system-disciplines";
+import { systemKindDisciplines, systemsOfLinked } from "./system-disciplines";
 
 const EVERY: readonly string[] = Object.freeze(["all"]);
 const UNPLACED = "general";
@@ -45,7 +45,8 @@ function nativeIfc(elements: ModelState["elements"], el: BimElement): { readonly
  * The disciplines an element belongs to, `["all"]` for every one:
  *
  * 1. a run or fitting in a known system: that system's;
- * 2. an imported object: what its IFC class, subtype and system say;
+ * 2. an imported object: what its IFC class and subtype say, and any a class
+ *    given to it here adds;
  * 3. one drawn here: its stored discipline, and any its class adds;
  * 4. one stored under no discipline: every one.
  */
@@ -59,8 +60,12 @@ export function shownDisciplinesOf(elements: ModelState["elements"], el: BimElem
     const own = named ?? nativeIfc(elements, el);
     const stated = "provenance" in el ? el.provenance?.ifcSubtype : undefined;
     const subtype = own?.subtype ?? (stated && own && stated.entity.toUpperCase() === own.entity.toUpperCase() ? stated.predefinedType : null);
-    if (own && importedClassDisciplines(own.entity, subtype).length > 0) return ifcObjectDisciplines({ entity: own.entity, subtype });
-    return stored === UNPLACED ? EVERY : [stored];
+    const placed = own !== null && importedClassDisciplines(own.entity, subtype).length > 0;
+    const listed = placed ? ifcObjectDisciplines({ entity: own.entity, subtype }) : stored === UNPLACED ? EVERY : [stored];
+    const given = "classId" in el && typeof el.classId === "string" ? nativeIfc(elements, el) : null;
+    // A class a person gave it since adds whose that is, and takes nothing away.
+    const adds = given && given.entity !== own?.entity && !listed.includes("all") ? importedClassDisciplines(given.entity, given.subtype) : [];
+    return [...new Set([...listed, ...adds])];
   }
   if (stored === UNPLACED) return importedDisciplinesOf(elements, el) ?? EVERY; // A guest's copy brings the answer.
   const own = el.kind === "riser_segment" ? null : nativeIfc(elements, el); // A riser's class says only that something flows in it.
@@ -74,5 +79,6 @@ export function shownDisciplinesOf(elements: ModelState["elements"], el: BimElem
  * answers from the object's class alone.
  */
 export function linkedObjectDisciplines(el: Pick<LinkedSurfaceElement, "ifcClass" | "typeClass" | "predefinedType" | "systems" | "revitSystems">): readonly string[] {
-  return ifcObjectDisciplines({ entity: el.ifcClass, typeEntity: el.typeClass ?? null, subtype: el.predefinedType ?? null, systems: settledSystemsOf(el)?.disciplines ?? [] });
+  const { disciplines, settledBy } = systemsOfLinked(el);
+  return ifcObjectDisciplines({ entity: el.ifcClass, typeEntity: el.typeClass ?? null, subtype: el.predefinedType ?? null, systems: disciplines, systemsKnown: settledBy !== null });
 }

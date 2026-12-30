@@ -18,11 +18,11 @@ import {
   elementLevel,
   elementsOfKind,
   recordsOfKinds,
-  disciplineCovers,
   isRegisteredDiscipline,
   linkedObjectDisciplines,
   listDisciplines,
-  settledSystemsOf,
+  mayBeDisciplines,
+  systemsOfLinked,
   extractLinkedOpenings,
   extractLinkedSpaces,
   extractLinkedWalls,
@@ -1310,7 +1310,7 @@ export interface LinkedSpacesFilter {
 
 export interface LinkedElementsFilter {
   readonly ifcClass?: string;
-  /** Only objects that belong to this discipline, or to one under it (`fire_protection` takes in `fire_alarm`). An object the file doesn't tell of belongs to every one. */
+  /** Only objects that may be this discipline's. One that is part of another (`fire_alarm`) also takes in what the file says only the other of, and the other way round. An object the file doesn't tell of belongs to every one. */
   readonly discipline?: string;
   readonly kind?: string;
   readonly levelId?: string;
@@ -1503,8 +1503,8 @@ export function sliceReader(slice: ModelSlice, current: () => ModelState, packs?
         const disciplines = linkedObjectDisciplines(el);
         const work = {
           disciplines,
-          wanted: wanted === undefined || disciplines.some((own) => own === "all" || disciplineCovers(wanted, own)),
-          systems: settledSystemsOf(el)?.systems,
+          wanted: wanted === undefined || mayBeDisciplines(wanted, disciplines),
+          systems: systemsOfLinked(el).settledBy ?? undefined,
         };
         worked.set(said, work);
         return work;

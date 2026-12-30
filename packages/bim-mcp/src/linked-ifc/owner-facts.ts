@@ -2,7 +2,7 @@
 import type { ItemData, ItemsDataConfig } from "@thatopen/fragments";
 import type { LinkedSystem } from "@permitzip/bim-kernel";
 import type { RevitWord } from "./revit-systems";
-import { attribute, classOf, idOf, inChunks, predefinedTypeOf, related, textOf, type ReadItems, type StatedItem } from "./stated";
+import { NAME_MAX, attribute, classOf, idOf, inChunks, predefinedTypeOf, related, textOf, type ReadItems, type StatedItem } from "./stated";
 
 /**
  * What a linked file says of whose work an object is, besides its class: its
@@ -23,14 +23,24 @@ export interface OwnerIndex {
   readonly of: ReadonlyMap<number, number>;
 }
 
-/** Classes one discipline draws, or two, whatever else the file says of them. */
-const SETTLED = /^IFC(?:WALL|CURTAINWALL|DOOR|WINDOW|SLAB|ROOF|STAIR|RAMP|RAILING|SPACE(?!HEATER)|OPENING|BEAM|COLUMN|FOOTING|FURNI|SITE|GEOGRAPHIC)/;
+/** Classes that belong to the same disciplines whatever their subtype, so nothing more is read of them. */
+export const SETTLED = /^IFC(?:WALL|CURTAINWALL|DOOR|WINDOW|ROOF|STAIR|RAMP|RAILING|SPACE(?!HEATER)|OPENING|BEAM|COLUMN|FOOTING|FURNI|SITE|GEOGRAPHIC)/;
 /** Groups that are systems, as the importer has them. */
 const SYSTEM = /^IFC(?:SYSTEM|DISTRIBUTIONSYSTEM|DISTRIBUTIONCIRCUIT|BUILDINGSYSTEM)$/;
 const REVIT_SET = /^(?:PSet_Revit_)?(?:Type_)?Mechanical$/i, REVIT_WORD = /^System (?:Name|Classification|Type)$/;
 const TYPE = /(?:TYPE|STYLE)$/;
-/** What a script's copy of the index takes (`linkedSurfaceElementSchema`). An object in more is told by its class alone, not by some of them. */
-const MAX_SYSTEMS = 16;
+/** What a script's copy of the index takes (`linkedSurfaceElementSchema`). */
+const MAX_SYSTEMS = 16, MAX_SUBTYPE = 120;
+/** A system the file says nothing of. It stands for the ones left out, or for the rest of a name that was cut, so what is kept never passes for all of it. */
+const NOT_TOLD: LinkedSystem = {};
+
+/** A list a script's copy takes. `cut` says that something is missing from it already. */
+export const boundedSystems = (systems: readonly LinkedSystem[], cut: boolean): readonly LinkedSystem[] =>
+  cut || systems.length > MAX_SYSTEMS ? [...systems.slice(0, MAX_SYSTEMS - 1), NOT_TOLD] : systems;
+const isLong = (item: ItemData, key: string): boolean => {
+  const value: unknown = attribute(item, key)?.value;
+  return typeof value === "string" && value.trim().length > NAME_MAX;
+};
 
 const NONE = { attributes: false, relations: false } as const;
 const LEAF = { attributes: true, relations: false } as const;
@@ -46,7 +56,7 @@ const SET_WORDS: Partial<ItemsDataConfig> = { attributes: ["Name", "NominalValue
 /** A subtype that says something. */
 const subtypeOf = (item: ItemData | undefined): string | undefined => {
   const value = predefinedTypeOf(item);
-  return value === "USERDEFINED" ? undefined : value;
+  return value === "USERDEFINED" || (value?.length ?? 0) > MAX_SUBTYPE ? undefined : value;
 };
 
 function systemOf(group: ItemData): LinkedSystem {
@@ -65,13 +75,14 @@ function foundOf(item: ItemData | undefined, ifcClass: string): Found {
   const groups = related(item, "HasAssignments").filter((group) => SYSTEM.test(classOf(group)));
   // Said once each, in one order, so that objects of the same systems share their facts.
   const systems = [...new Map(groups.map((group) => systemOf(group)).map((system) => [JSON.stringify(system), system]))].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, system]) => system);
+  const cut = groups.some((group) => isLong(group, "Name") || isLong(group, "ObjectType"));
   return {
     facts: {
       ...(typeClass && typeClass.replace(TYPE, "") !== ifcClass ? { typeClass } : {}),
       ...(predefinedType ? { predefinedType } : {}),
-      ...(systems.length > 0 && systems.length <= MAX_SYSTEMS ? { systems } : {}),
+      ...(systems.length > 0 ? { systems: boundedSystems(systems, cut) } : {}),
     },
-    typed: systems.length > 0 && systems.every((system) => system.predefinedType !== undefined), type: type && idOf(type), sets: revitSets(defined),
+    typed: !cut && systems.length > 0 && systems.length <= MAX_SYSTEMS && systems.every((system) => system.predefinedType !== undefined), type: type && idOf(type), sets: revitSets(defined),
   };
 }
 
@@ -84,7 +95,7 @@ function revitWords(read: ReadItems, sets: Iterable<number>): ReadonlyMap<number
       if (id === undefined || !name) return;
       words.set(id, related(set, "HasProperties").flatMap((property) => {
         const word = textOf(property, "Name"), value: unknown = attribute(property, "NominalValue")?.value;
-        return word && REVIT_WORD.test(word) && typeof value === "string" && value.trim() ? [{ set: name, name: word, value: value.trim() }] : [];
+        return word && REVIT_WORD.test(word) && typeof value === "string" && value.trim() ? [{ set: name, name: word, value: value.trim().slice(0, NAME_MAX), ...(value.trim().length > NAME_MAX ? { cut: true as const } : {}) }] : [];
       }));
     });
   });

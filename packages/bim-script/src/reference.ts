@@ -7664,7 +7664,7 @@ export interface LinkedModelElement {
   /** What the linked file states, when the host read it: a room's number, the type's name, IsExternal, ThermalTransmittance in W/(m²·K), solar heat gain 0 to 1, the wall an opening sits in, a room's occupancy. */
   readonly number?: string;
   readonly typeName?: string;
-  /** The disciplines it belongs to, by its class, its type's class, its subtype and its systems; ["all"] when the file doesn't tell. */
+  /** The disciplines it belongs to, by its class, its type's class, its subtype and its systems; ["all"] when the file doesn't tell. Equipment keeps its class's and gains its systems'. */
   readonly disciplines: readonly string[];
   /** Its type's class ("IFCPUMPTYPE"), when it isn't only its own class again. */
   readonly typeClass?: string;

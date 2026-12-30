@@ -58,6 +58,12 @@ export interface ImportedClass {
   readonly only?: readonly string[];
   /** Every object of the class but these subtypes, which others settle. */
   readonly except?: readonly string[];
+  /**
+   * Only an object of a file in no system, or in one nobody here knows: for
+   * pieces whose class is shared and whose system files often name badly.
+   * Says nothing of how a view fades it.
+   */
+  readonly unknownSystem?: true;
 }
 
 export interface DisciplineDef {
@@ -147,6 +153,9 @@ const CIVIL_CLASSES: readonly ImportedClass[] = [
   ...importedClassesNamed("IfcReinforcedSoil", "IfcBorehole", "IfcGeomodel", "IfcGeoslice", "IfcGeotechnicalAssembly", "IfcGeotechnicalElement", "IfcGeotechnicalStratum"),
   ...importedClassesNamed("IfcRail", "IfcNavigationElement", "IfcMooringDevice", "IfcAlignment", "IfcLinearElement", "IfcSignal"),
   ...SITE_OR_BUILDING,
+  { entity: "IfcSlab", only: ["PAVING", "SIDEWALK"] },
+  // One rail subtype is left out: its name has a trade's word (`trade-terms.test.ts`). It stays the building's.
+  { entity: "IfcDiscreteAccessory", only: ["RAILBRACE", "RAILPAD", "RAIL_LUBRICATION", "SLIDINGCHAIR", "POINTMACHINEMOUNTINGDEVICE", "POINT_MACHINE_LOCKING_DEVICE"] },
   { entity: "IfcDistributionChamberElement", except: ["SUMP"] },
   // The systems of a file that are its work.
   { entity: IFC_SYSTEM, only: ["SEWAGE", "STORMWATER"] },

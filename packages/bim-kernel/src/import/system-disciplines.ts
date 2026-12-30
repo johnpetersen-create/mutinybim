@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Whose work a system is, from its kind in the model or from what a linked file calls it. */
-import { disciplineCovers, importedClassDisciplines, isRegisteredDiscipline } from "../disciplines/registry";
+import { importedClassDisciplines, isRegisteredDiscipline } from "../disciplines/registry";
 import { IFC_SYSTEM } from "../disciplines/types";
+import { activePackSet } from "../packs/scope";
 import { activeServiceRegistry, serviceById } from "../services/registry";
 import type { LinkedSurfaceElement, LinkedSystem } from "../surfaces/surfaces-at";
 
@@ -20,18 +21,55 @@ export function systemKindDisciplines(kind: string): readonly string[] {
 }
 
 const wordsOf = (text: string): readonly string[] => text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+/** A number or a single letter tells systems of one kind apart. It says nothing of the kind. */
+const MARK = /^(?:\d+|[a-z])$/;
 
-/** The disciplines of the services whose whole label a system's words hold ("Unit B Domestic Cold Water"), or whose IFC object type it has. */
-function namedIn({ name = "", objectType = "" }: LinkedSystem): readonly string[] {
-  const words = new Set(wordsOf(`${name} ${objectType}`)), kind = objectType.trim().toLowerCase();
-  const rows = activeServiceRegistry().rows.filter((row) => row.asSystem && ((kind !== "" && row.ifc.objectType?.toLowerCase() === kind) || wordsOf(row.label).every((word) => words.has(word))));
-  return [...new Set(rows.flatMap((row) => systemKindDisciplines(row.id)))];
+interface Label { readonly label: readonly string[]; readonly exact: string | undefined; readonly disciplines: readonly string[] }
+
+/** The services in force that say whose a system is, by the words of their labels. */
+const labels = (): readonly Label[] => activePackSet().memo("kernel.service#system-labels", () => activeServiceRegistry().rows.flatMap((row) => {
+  const disciplines = row.asSystem ? systemKindDisciplines(row.id) : [];
+  return disciplines.length > 0 ? [{ label: wordsOf(row.label), exact: row.ifc.objectType?.toLowerCase(), disciplines }] : [];
+}));
+
+/** The words of a text that none of these labels has. */
+const leftOver = (words: readonly string[], found: readonly Label[]) => words.filter((word) => !MARK.test(word) && !found.some(({ label }) => label.includes(word)));
+
+/** What a system's words say of whose it is. */
+interface Said {
+  /** The disciplines of every service that fits. */
+  readonly disciplines: readonly string[];
+  /** True when they settle it, false when they name several systems and one isn't known, null when they don't tell. */
+  readonly whole: boolean | null;
 }
 
 /**
- * The disciplines of one system of a file: by its words, and by its
- * `IfcDistributionSystem` predefined type. Where both say, what they agree on;
- * where they don't agree, both. None for a system no service here fits.
+ * What one text says. Every service whose whole label is in it counts. The text is settled when each of its parts is
+ * ("Main A / Main B" names two systems), and a part is when it has a label of several words, whatever else it says, or
+ * labels of one word and nothing else: with other words beside it, one word may be about something else.
+ */
+function saidBy(text: string): Said {
+  const rows = labels();
+  const fits = (words: readonly string[]) => rows.filter(({ label }) => label.every((word) => words.includes(word)));
+  const settled = (words: readonly string[]) => {
+    const found = fits(words);
+    return found.some(({ label }) => label.length > 1) || (found.length > 0 && leftOver(words, found).length === 0);
+  };
+  const all = wordsOf(text), named = fits(all), exact = rows.filter((row) => row.exact === text.trim().toLowerCase());
+  const parts = text.split(/[/,&+]/).map(wordsOf).filter((words) => words.some((word) => !MARK.test(word)));
+  // A label may hold a comma of its own.
+  const oneLabel = named.some((row) => leftOver(all, [row]).length === 0);
+  return {
+    disciplines: [...new Set([...named, ...exact].flatMap((row) => row.disciplines))],
+    whole: parts.length === 0 ? null : exact.length > 0 || oneLabel || parts.every(settled) ? true : parts.length > 1 ? false : null,
+  };
+}
+
+/**
+ * The disciplines of one system of a file, by its name, its author's word for
+ * its kind and its `IfcDistributionSystem` predefined type, all of them always.
+ * `known` when one of the three settles it and none lists a part nobody here
+ * knows. A system that isn't known may be anyone's besides those it names.
  *
  * Not the importer's match (`systemFor`), which must settle on one kind to make
  * a system of: it takes the best fit, and a label found inside a longer word
@@ -39,22 +77,33 @@ function namedIn({ name = "", objectType = "" }: LinkedSystem): readonly string[
  * and every fit is kept. The services are the active add-ons', so call it in
  * the model's own scope.
  */
-export function statedSystemDisciplines(system: LinkedSystem): readonly string[] {
-  const named = namedIn(system), typed = system.predefinedType ? importedClassDisciplines(IFC_SYSTEM, system.predefinedType) : [];
-  const agreed = named.filter((own) => typed.some((id) => disciplineCovers(id, own)));
-  return agreed.length > 0 ? agreed : [...new Set([...named, ...typed])];
+export function statedSystemDisciplines({ name = "", objectType = "", predefinedType }: LinkedSystem): { readonly disciplines: readonly string[]; readonly known: boolean } {
+  const typed = predefinedType ? importedClassDisciplines(IFC_SYSTEM, predefinedType) : [], said = [saidBy(name), saidBy(objectType)];
+  return {
+    disciplines: [...new Set([...typed, ...said.flatMap((one) => one.disciplines)])],
+    known: said.every(({ whole }) => whole !== false) && (typed.length > 0 || said.some(({ whole }) => whole === true)),
+  };
+}
+
+/** What a linked object's systems say of whose it is. */
+export interface SystemsOfObject {
+  /** The disciplines of every system known here. */
+  readonly disciplines: readonly string[];
+  /** The systems that settle it: the file's own, else what Revit's properties name. Null when it has none, or one that isn't known. */
+  readonly settledBy: readonly LinkedSystem[] | null;
 }
 
 /**
- * The systems that settle whose a linked object is, and whose that makes it:
- * the file's own system objects, else what Revit's properties name. Null when
- * any one of them isn't known: the object may be that one's, so it stays with
- * every discipline its class allows and is never left out.
+ * The file's own system objects come first: where each is known, they are the
+ * answer. Otherwise Revit's properties may settle it, and the disciplines of
+ * every system either of them names are kept.
  */
-export function settledSystemsOf(el: Pick<LinkedSurfaceElement, "systems" | "revitSystems">): { readonly systems: readonly LinkedSystem[]; readonly disciplines: readonly string[] } | null {
-  for (const systems of [el.systems ?? [], el.revitSystems ?? []]) {
-    const each = systems.map(statedSystemDisciplines);
-    if (each.length > 0 && each.every((found) => found.length > 0)) return { systems, disciplines: [...new Set(each.flat())] };
+export function systemsOfLinked({ systems = [], revitSystems = [] }: Pick<LinkedSurfaceElement, "systems" | "revitSystems">): SystemsOfObject {
+  const disciplines = new Set<string>();
+  for (const list of [systems, revitSystems]) {
+    const each = list.map(statedSystemDisciplines);
+    for (const id of each.flatMap((one) => one.disciplines)) disciplines.add(id);
+    if (each.length > 0 && each.every((one) => one.known)) return { disciplines: [...disciplines], settledBy: list };
   }
-  return null;
+  return { disciplines: [...disciplines], settledBy: null };
 }

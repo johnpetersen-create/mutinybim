@@ -21,6 +21,11 @@ const FIRE_PROTECTION_CLASSES: readonly ImportedClass[] = [
   { entity: "IfcLiquidTerminal", except: ["LOADINGARM"] },
   { entity: "IfcSensor", only: ["FIRESENSOR", "HEATSENSOR", "SMOKESENSOR"] },
   { entity: "IfcUnitaryControlElement", only: ["ALARMPANEL", "GASDETECTIONPANEL"] },
+  // A sprinkler pipe or a fire pump, when the file doesn't name its system or names one nobody here knows.
+  ...["IfcPipeFitting", "IfcTank", "IfcFlowMovingDevice", "IfcFlowStorageDevice"].map((entity): ImportedClass => ({ entity, unknownSystem: true })),
+  { entity: "IfcPipeSegment", except: ["CULVERT", "GUTTER"], unknownSystem: true },
+  { entity: "IfcValve", except: ["DRAWOFFCOCK", "FAUCET", "FLUSHING", "GASCOCK", "GASTAP"], unknownSystem: true },
+  { entity: "IfcPump", except: ["SUMPPUMP"], unknownSystem: true },
   // The systems of a file that are its work.
   { entity: IFC_SYSTEM, only: ["FIREPROTECTION", "SIGNAL"] },
   // The classes older files use for any service: the object's type or system says whose (`ifcObjectDisciplines`).

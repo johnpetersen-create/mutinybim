@@ -10,13 +10,13 @@
  * (`disciplineDraws`), where a class nobody names keeps its stored discipline.
  */
 import type { PackSet } from "../packs/set";
-import { disciplineCovers, importedClassDisciplines } from "./registry";
+import { disciplineCovers, importedClassDisciplines, unknownSystemDisciplines } from "./registry";
 
 /** Every discipline, in a list of disciplines (`disciplineListCovers`). */
 const EVERY: readonly string[] = Object.freeze(["all"]);
 const isEvery = (disciplines: readonly string[]): boolean => disciplines.length === 0 || disciplines.includes("all");
 
-/** The classes that are a piece of a run, and so wholly its system's. */
+/** The classes that are a piece of a run. */
 const IN_LINE = /(?:segment|fitting|valve)$/i;
 
 export interface IfcObjectFacts {
@@ -26,8 +26,10 @@ export interface IfcObjectFacts {
   readonly subtype?: string | null;
   /** Its type's class (`IfcLampType`). An older file says `IfcFlowTerminal` of the object and only here what it is. */
   readonly typeEntity?: string | null;
-  /** The disciplines of the systems it is in. */
+  /** The disciplines of every system it is in that is known here. */
   readonly systems?: readonly string[];
+  /** Whether those are all its systems. False when one isn't known, and for an object in none. */
+  readonly systemsKnown?: boolean;
 }
 
 /** A type's class as the class of the objects it types (`IfcFanType` → `IfcFan`, `IfcDoorStyle` → `IfcDoor`). */
@@ -35,28 +37,33 @@ const classTyped = (typeEntity: string): string => typeEntity.replace(/(?:type|s
 
 /**
  * The disciplines an object of an IFC file belongs to; `["all"]` when the file
- * doesn't tell. In order:
+ * doesn't tell. Its class names some: its own, or its type's where that says
+ * more (a light on a plain terminal), with its subtype. Its systems name others.
  *
- * 1. Its class, or its type's where that says more (a light on a plain terminal).
- * 2. Its subtype, where it adds a discipline or leaves one.
- * 3. Its systems, where the class is several disciplines'. A piece of the run
- *    itself is every one of its systems' (a valve in a fire main), whether or
- *    not its class lists them. Equipment is those of its own disciplines that
- *    the systems name. When they name none, it is its own and theirs: being
- *    wired says that a boiler has power, not that it is nobody else's.
- * 4. Else every discipline its class is listed under.
+ * - It belongs to both. A system never takes a discipline away from equipment:
+ *   the one its class names may still be who looks after it.
+ * - Only a piece of a run that several disciplines draw is its systems' alone,
+ *   and only when every one of them is known.
+ * - With a system that isn't known, or none, it also belongs to those whose own
+ *   pieces often come that way (`ImportedClass.unknownSystem`).
  */
-export function ifcObjectDisciplines({ entity, subtype = null, typeEntity, systems = [] }: IfcObjectFacts, set?: PackSet): readonly string[] {
-  const read = (name: string, sub: string | null) => importedClassDisciplines(name, sub, set);
+export function ifcObjectDisciplines({ entity, subtype = null, typeEntity, systems = [], systemsKnown = false }: IfcObjectFacts, set?: PackSet): readonly string[] {
+  const read = (name: string) => importedClassDisciplines(name, null, set);
   const typed = typeEntity ? classTyped(typeEntity) : null;
-  const byType = typed === null ? [] : read(typed, null), byClass = read(entity, null);
+  const byType = typed === null ? [] : read(typed), byClass = read(entity);
   // A type that says as much as the object is believed: its subtypes are the ones that fit (a pump's on a moving device).
   const name = typed !== null && !isEvery(byType) && (isEvery(byClass) || byType.length <= byClass.length) ? typed : entity;
-  const listed = read(name, null), own = read(name, subtype);
+  const own = importedClassDisciplines(name, subtype, set);
   if (isEvery(own)) return EVERY;
-  if (own.length === 1 || own.some((id) => !listed.includes(id)) || systems.length === 0) return own;
-  const same = (one: string, other: string) => disciplineCovers(one, other, set) || disciplineCovers(other, one, set);
-  const named = own.filter((id) => systems.some((system) => same(id, system)));
-  if (IN_LINE.test(name)) return [...new Set([...named, ...systems.filter((system) => !named.some((id) => same(id, system)))])];
-  return named.length > 0 ? named : [...new Set([...own, ...systems])];
+  if (systemsKnown && systems.length > 0) return IN_LINE.test(name) && own.length > 1 ? systems : [...new Set([...own, ...systems])];
+  return [...new Set([...own, ...systems, ...unknownSystemDisciplines(name, subtype, set)])];
+}
+
+/**
+ * Whether an object of an IFC file may be a discipline's, by the disciplines it
+ * belongs to. A file seldom says which part of a discipline an object is, so one
+ * of the whole may be any part's, and one of a part is the whole's too.
+ */
+export function mayBeDisciplines(wanted: string, disciplines: readonly string[], set?: PackSet): boolean {
+  return disciplines.some((own) => own === "all" || disciplineCovers(wanted, own, set) || disciplineCovers(own, wanted, set));
 }

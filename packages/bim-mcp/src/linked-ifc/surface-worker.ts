@@ -11,6 +11,7 @@ import { OccurrenceFaces } from "./faces";
 import { z } from "zod";
 import { Elevations, type Probe } from "./elevations";
 import { fitStraightBody, MAX_STRAIGHT_VERTICES } from "./straight-body";
+import { answerText } from "./answer";
 import { readOwners, type OwnerFacts } from "./owner-facts";
 import { readPartClasses, readSlabs, readStated, type ReadItems, type StatedFacts } from "./stated";
 
@@ -134,7 +135,7 @@ try {
   // A listed surface with no geometry never enters getItemsWithGeometry.
   // Without its extent no column can positively exclude an intersection.
   if (unmeasured > 0) samples?.incomplete();
-  process.stdout.write(JSON.stringify({ elements, ...(owners.length ? { owners } : {}), columns: samples?.columns, skipped: ids.length - elements.length }));
+  process.stdout.write(answerText({ elements, owners, columns: samples?.columns, skipped: ids.length - elements.length }));
 } finally {
   model.dispose();
 }

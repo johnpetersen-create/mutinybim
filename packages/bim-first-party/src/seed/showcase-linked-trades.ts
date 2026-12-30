@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { disciplineLabel, linkedObjectDisciplines, settledSystemsOf, type Command, type LinkedSurfaceSource } from "@permitzip/bim-kernel";
+import { disciplineLabel, linkedObjectDisciplines, systemsOfLinked, type Command, type LinkedSurfaceSource } from "@permitzip/bim-kernel";
 
 /**
  * G-949: whose work each object of a linked IFC is, as `ctx.model.linkedElements()` tells a script. The file is
@@ -17,7 +17,7 @@ export const LINKED_SERVICES_SHOWCASE_SOURCE: LinkedSurfaceSource = {
   discipline: "mep",
   elements: [
     { globalId: "0OwnersWall00000000008", name: "Core wall", ifcClass: "IFCWALL", kind: "wall", storey: "Level 1", box: [0, 3900, 0, 6000, 4100, 3000] },
-    { globalId: "0OwnersFloor0000000009", name: "Floor", ifcClass: "IFCSLAB", kind: "slab", storey: "Level 1", box: [0, -100, -200, 6000, 4100, 0] },
+    { globalId: "0OwnersFloor0000000009", name: "Floor", ifcClass: "IFCSLAB", kind: "slab", predefinedType: "FLOOR", storey: "Level 1", box: [0, -100, -200, 6000, 4100, 0] },
     { globalId: "0OwnersColumn000000010", name: "Column C1", ifcClass: "IFCCOLUMN", kind: "column", box: [150, 150, 0, 450, 450, 3000] },
     { globalId: "0OwnersObject000000011", name: "Unnamed object", ifcClass: "IFCBUILDINGELEMENTPROXY", kind: "other", box: [5250, 250, 0, 5750, 750, 500] },
     { globalId: "0OwnersCold00000000012", name: "Pipe in a cold water system", ifcClass: "IFCPIPESEGMENT", kind: "other", predefinedType: "RIGIDSEGMENT", systems: [{ name: "CW-1", predefinedType: "DOMESTICCOLDWATER" }], box: [975, 0, 2500, 1025, 2000, 2550] },
@@ -47,7 +47,7 @@ export function showcaseLinkedTradeRows(source: LinkedSurfaceSource = LINKED_SER
       ifcClass: el.ifcClass,
       typeClass: el.typeClass ?? "",
       subtype: el.predefinedType ?? "",
-      systems: (settledSystemsOf(el)?.systems ?? []).map((system) => system.predefinedType ?? system.objectType ?? system.name ?? "").join(", "),
+      systems: (systemsOfLinked(el).settledBy ?? []).map((system) => system.predefinedType ?? system.objectType ?? system.name ?? "").join(", "),
       disciplines: disciplines.includes("all") ? "Every discipline" : disciplines.map((id) => disciplineLabel(id)).sort().join(", "),
     };
   });
@@ -82,7 +82,7 @@ export function showcaseLinkedTradesSheet(): Command[] {
       type: "create_text_note", itemId: "note-g949-linked-trades", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "WHOSE WORK EACH OBJECT OF A LINKED IFC (SERVICES.IFC) IS, READ FROM THE FILE.", bold: true }] },
-        { runs: [{ text: "A script reads this with ctx.model.linkedElements(): disciplines on each object, and linkedElements({ discipline: \"plumbing\" }) for one discipline's objects. It goes by the object's IFC class, its type's class, its subtype and the systems it is in. A pipe in a cold water system is plumbing; a pipe in no system may be plumbing or mechanical. The heating pipe's system is only in the properties Revit writes." }] },
+        { runs: [{ text: "A script reads this with ctx.model.linkedElements(): disciplines on each object, and linkedElements({ discipline: \"plumbing\" }) for one discipline's objects. It goes by the object's IFC class, its type's class, its subtype and the systems it is in. A pipe in a cold water system is plumbing; a pipe in no system may be plumbing, mechanical or fire protection. The heating pipe's system is only in the properties Revit writes." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g949-linked-trades", sheetId: SHEET, viewId: VIEW, center: { x: 175, y: 130 }, title: "none" },

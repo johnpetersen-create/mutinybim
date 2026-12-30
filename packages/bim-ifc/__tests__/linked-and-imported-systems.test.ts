@@ -85,15 +85,15 @@ describe.each<[Domain]>([["pipe"], ["duct"]])("a %s in a system of a file", (dom
   });
 });
 
-it("a pipe in a system of a kind no service here has keeps both its trades when linked", () => {
+it("a pipe in a system of a kind no service here has keeps every trade it may be when linked", () => {
   const row = bothWays("pipe").find(({ stated }) => stated === NO_SERVICE);
   expect(row).toMatchObject({ kind: "hydronic_supply", imported: ["mechanical"] });
-  expect([...(row?.linked ?? [])].sort()).toEqual(["mechanical", "plumbing"]);
+  expect([...(row?.linked ?? [])].sort()).toEqual(["fire_protection", "mechanical", "plumbing"]);
 });
 
-it.each(PART_OF_A_WORD)("a pipe in \"%s\", which the importer takes for a vent, keeps both its trades when linked", (name) => {
+it.each(PART_OF_A_WORD)("a pipe in \"%s\", which the importer takes for a vent, keeps every trade it may be when linked", (name) => {
   const row = bothWays("pipe").find(({ stated }) => stated.name === name);
   expect(row).toMatchObject({ kind: "vent", imported: ["plumbing"] });
-  expect(statedSystemDisciplines({ name })).toEqual([]);
-  expect([...(row?.linked ?? [])].sort()).toEqual(["mechanical", "plumbing"]);
+  expect(statedSystemDisciplines({ name })).toEqual({ disciplines: [], known: false });
+  expect([...(row?.linked ?? [])].sort()).toEqual(["fire_protection", "mechanical", "plumbing"]);
 });

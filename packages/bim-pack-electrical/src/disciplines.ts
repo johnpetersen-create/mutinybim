@@ -13,6 +13,7 @@ const ELECTRICAL_CLASSES: readonly ImportedClass[] = [
   { entity: "IfcFlowInstrument", except: ["PRESSUREGAUGE", "THERMOMETER"] },
   { entity: "IfcSolarDevice", except: ["SOLARCOLLECTOR"] },
   { entity: "IfcUnitaryControlElement", except: ["GASDETECTIONPANEL", "HUMIDISTAT", "THERMOSTAT"] },
+  { entity: "IfcDiscreteAccessory", only: ["CABLEARRANGER"] },
   // The systems of a file that are its work.
   { entity: IFC_SYSTEM, only: ["AUDIOVISUAL", "COMMUNICATION", "CONTROL", "DATA", "EARTHING", "ELECTRICAL", "ELECTROACOUSTIC", "LIGHTING", "LIGHTNINGPROTECTION", "POWERGENERATION", "SECURITY", "SIGNAL", "TELEPHONE", "TV"] },
   // The classes older files use for any service: the object's type or system says whose (`ifcObjectDisciplines`).

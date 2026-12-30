@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { disciplineDraws, ifcObjectDisciplines, importedClassDisciplines, linkedObjectDisciplines, listDisciplines, playCopy, shownDisciplinesOf, statedSystemDisciplines, type BimElement, type IfcObjectFacts, type LinkedSystem, type ModelState } from "@permitzip/bim-kernel";
+import { disciplineDraws, ifcObjectDisciplines, importedClassDisciplines, linkedObjectDisciplines, listDisciplines, mayBeDisciplines, playCopy, shownDisciplinesOf, statedSystemDisciplines, type BimElement, type IfcObjectFacts, type LinkedSystem, type ModelState } from "@permitzip/bim-kernel";
 import { ELECTRICAL_MANIFEST, FIRE_PROTECTION_MANIFEST, MECHANICAL_MANIFEST, PLUMBING_GAS_MANIFEST, PackSet, contribute, definePack, withPackSet, type PackManifest } from "@permitzip/bim-kernel/packs";
 import { sliceModel, sliceReader } from "@permitzip/bim-script";
 import { SERVICE_POINT, serviceById } from "../../bim-kernel/src/services/registry";
@@ -30,7 +30,7 @@ const POWER_METERS = each("AMMETER FREQUENCYMETER PHASEANGLEMETER POWERFACTORMET
 const PLAIN: readonly (readonly [string, readonly string[]])[] = [
   ["Wall CurtainWall Door Window Roof Stair StairFlight Ramp RampFlight Railing Space", [A]],
   ["Furniture FurnishingElement SystemFurnitureElement ShadingDevice Chimney TransportElement", [A]],
-  ["Slab BuildingElementPart DiscreteAccessory", [A, S]],
+  ["BuildingElementPart", [A, S]],
   ["Beam Column Footing Pile CaissonFoundation DeepFoundation Bearing VibrationDamper", [S]],
   ["ReinforcingBar ReinforcingMesh ReinforcingElement Tendon TendonAnchor Fastener", [S]],
   ["VibrationIsolator", [S, M]],
@@ -55,6 +55,11 @@ const PLAIN: readonly (readonly [string, readonly string[]])[] = [
 
 /** Classes a subtype can settle. `""`: no subtype, or one not listed. */
 const BY_SUBTYPE: Readonly<Record<string, Row>> = {
+  Slab: { "": [A, S], ...each("PAVING SIDEWALK", [A, S, C]) },
+  DiscreteAccessory: {
+    "": [A, S], CABLEARRANGER: [A, S, E],
+    ...each("RAILBRACE RAILPAD RAIL_LUBRICATION SLIDINGCHAIR POINTMACHINEMOUNTINGDEVICE POINT_MACHINE_LOCKING_DEVICE", [A, S, C]),
+  },
   Covering: { "": [A], ...WRAPS },
   Member: { "": [A, S], MULLION: [A], ...FRAMES },
   Plate: { "": [A, S], CURTAIN_PANEL: [A], ...STEEL },
@@ -144,19 +149,19 @@ describe("an object of a linked file", () => {
     ["a type that says less", { entity: "IfcFan", typeEntity: "IfcBuildingElementProxyType" }, [M]],
     ["a door's style", { entity: "IfcBuildingElementProxy", typeEntity: "IfcDoorStyle" }, [A]],
     ["a type's subtype", { entity: "IfcFlowMovingDevice", typeEntity: "IfcPumpType", subtype: "SUMPPUMP" }, [P]],
-    ["a pipe in no known system", { entity: "IfcPipeSegment" }, [M, P]],
-    ["a pipe in one", { entity: "IfcPipeSegment", systems: [M] }, [M]],
-    ["a pipe in two", { entity: "IfcPipeSegment", systems: [M, P] }, [M, P]],
-    ["an older file's pipe in a system", { entity: "IfcFlowSegment", typeEntity: "IfcPipeSegmentType", systems: [P] }, [P]],
-    ["a pipe in a system its class isn't listed under", { entity: "IfcPipeSegment", systems: [F] }, [F]],
-    ["a pipe in two, one its class isn't listed under", { entity: "IfcPipeSegment", systems: [P, C] }, [P, C]],
-    ["equipment that is also on a power system", { entity: "IfcBoiler", systems: [E, M] }, [M]],
-    ["equipment whose only stated system is its power", { entity: "IfcBoiler", systems: [E] }, [M, P, E]],
-    ["a system under a discipline's child", { entity: "IfcFlowTerminal", systems: ["fire_sprinkler"] }, [F]],
-    ["a subtype outranks a system", { entity: "IfcValve", subtype: "FAUCET", systems: [M] }, [P]],
-    ["a subtype that adds a discipline keeps it", { entity: "IfcElectricAppliance", subtype: "DISHWASHER", systems: [P] }, [E, P]],
-    ["a system settles what a subtype leaves", { entity: "IfcFlowInstrument", subtype: "PRESSUREGAUGE", systems: [M] }, [M]],
-    ["a system never moves a class only one draws", { entity: "IfcFan", systems: [E] }, [M]],
+    ["a pipe in no system, which may be a sprinkler's", { entity: "IfcPipeSegment" }, [M, P, F]],
+    ["a pipe in one", { entity: "IfcPipeSegment", systems: [M], systemsKnown: true }, [M]],
+    ["a pipe in two", { entity: "IfcPipeSegment", systems: [M, P], systemsKnown: true }, [M, P]],
+    ["a pipe in one that is known and one that isn't", { entity: "IfcPipeSegment", systems: [C] }, [M, P, F, C]],
+    ["an older file's pipe in a system", { entity: "IfcFlowSegment", typeEntity: "IfcPipeSegmentType", systems: [P], systemsKnown: true }, [P]],
+    ["a pipe in a system its class isn't listed under", { entity: "IfcPipeSegment", systems: [F], systemsKnown: true }, [F]],
+    ["a gutter, never a sprinkler's", { entity: "IfcPipeSegment", subtype: "GUTTER" }, [P]],
+    ["a duct, which only one draws, in another's system", { entity: "IfcDuctSegment", systems: [P], systemsKnown: true }, [M, P]],
+    ["a faucet in another's system", { entity: "IfcValve", subtype: "FAUCET", systems: [M], systemsKnown: true }, [M, P]],
+    ["a pump in a cold water system", { entity: "IfcPump", systems: [P], systemsKnown: true }, [M, P]],
+    ["a pump in no system", { entity: "IfcPump" }, [M, P, F]],
+    ["equipment that is also on a power system", { entity: "IfcBoiler", systems: [E, M], systemsKnown: true }, [M, P, E]],
+    ["a fan on a power system", { entity: "IfcFan", systems: [E], systemsKnown: true }, [M, E]],
   ])("%s", (_name, facts, expected) => {
     expect(seen(facts)).toEqual(sorted(expected));
   });
@@ -169,8 +174,8 @@ describe("an object of a linked file", () => {
     ["by a service's own IFC object type", { objectType: "HydronicReturn" }, [M]],
     ["by a word written without its comma", { objectType: "Fire Protection Wet" }, [F]],
     ["that one wires and another looks after", { objectType: "Fire Alarm" }, [E, "fire_alarm"]],
-    ["by a name that settles what its type leaves", { name: "Sanitary 1", predefinedType: "DRAINAGE" }, [P]],
-    ["by a name and a type that don't agree, so by both", { name: "Vent hood exhaust", predefinedType: "EXHAUST" }, [M, P]],
+    ["by a name and a type, so by both", { name: "Sanitary 1", predefinedType: "DRAINAGE" }, [M, P]],
+    ["by a name and a type that don't agree", { name: "Vent hood exhaust", predefinedType: "EXHAUST" }, [M, P]],
     // Hot water, pinned: a change to the services' names or kinds shows up here.
     ["domestic hot water supply", { objectType: "Domestic Hot Water" }, [P]],
     ["domestic hot water return", { name: "Domestic Hot Water Return 1" }, [P]],
@@ -186,12 +191,13 @@ describe("an object of a linked file", () => {
     ["with only a number", { name: "S-1" }, []],
     ["the file says nothing of", {}, []],
   ])("in a system told %s", (_name, stated, expected) => {
-    expect(sorted(statedSystemDisciplines(stated))).toEqual(sorted(expected));
+    expect(statedSystemDisciplines(stated)).toMatchObject({ known: expected.length > 0 });
+    expect(sorted(statedSystemDisciplines(stated).disciplines)).toEqual(sorted(expected));
   });
 
   it("never takes part of a word for a service, so a name nobody knows leaves every trade", () => {
-    expect(statedSystemDisciplines({ name: "Ventilation 1" })).toEqual([]);
-    expect(sorted(linkedObjectDisciplines({ ifcClass: "IFCPIPESEGMENT", systems: [{ name: "Ventilation 1" }] }))).toEqual(sorted([M, P]));
+    expect(statedSystemDisciplines({ name: "Ventilation 1" })).toEqual({ disciplines: [], known: false });
+    expect(sorted(linkedObjectDisciplines({ ifcClass: "IFCPIPESEGMENT", systems: [{ name: "Ventilation 1" }] }))).toEqual(sorted([M, P, F]));
     expect(sorted(linkedObjectDisciplines({ ifcClass: "IFCFLOWSEGMENT", systems: [{ name: "Ventilation 1" }] }))).toEqual(sorted([E, F, M, P]));
   });
 
@@ -201,10 +207,10 @@ describe("an object of a linked file", () => {
     const of = (...systems: LinkedSystem[]) => sorted(linkedObjectDisciplines({ ...pipe, systems }));
     expect(of(cold)).toEqual([P]);
     expect(of(cold, heating)).toEqual(sorted([M, P]));
-    expect(of(cold, unknown)).toEqual(sorted([M, P]));
-    expect(of(unknown)).toEqual(sorted([M, P]));
+    expect(of(cold, unknown)).toEqual(sorted([M, P, F]));
+    expect(of(unknown)).toEqual(sorted([M, P, F]));
     // Wired by one trade, another's work: both keep it.
-    expect(sorted(linkedObjectDisciplines({ ifcClass: "IFCALARM", systems: [{ objectType: "Fire Alarm" }] }))).toEqual(sorted([E, F]));
+    expect(sorted(linkedObjectDisciplines({ ifcClass: "IFCALARM", systems: [{ objectType: "Fire Alarm" }] }))).toEqual(sorted([E, F, "fire_alarm"]));
     // An index made before these were read.
     expect(sorted(linkedObjectDisciplines({ ifcClass: pipe.ifcClass }))).toEqual(sorted([E, F, M, P]));
   });
@@ -215,26 +221,26 @@ describe("an object of a linked file", () => {
     const melt = { ...row, id: "melttest.snow_melt", label: "Snow melt", discipline: C, adapter: undefined, asLoad: false, sourceRoles: [] };
     const pack = definePack({ id: "melttest", name: "Snow melt", version: "1.0.0", kernel: "^1.0.0" }, [contribute(SERVICE_POINT, [melt])]);
     const pipe = { ifcClass: "IFCPIPESEGMENT", systems: [{ name: "Snow Melt 1" }] };
-    expect(sorted(linkedObjectDisciplines(pipe))).toEqual(sorted([M, P]));
+    expect(sorted(linkedObjectDisciplines(pipe))).toEqual(sorted([M, P, F]));
     expect(withPackSet(PackSet.create([pack]), () => linkedObjectDisciplines(pipe))).toEqual([C]);
     // The script reads it in the model's own add-ons, not the process's.
     const model: ModelState = { ...hostModel(), elements: {} };
     const slice = { ...sliceModel(model, { linked: true }), linkedSources: [{ modelId: "l", label: "L", discipline: "mep" as const, elements: [{ globalId: "g", name: "Pipe", kind: "other", box: [0, 0, 0, 1, 1, 1] as const, ...pipe }] }] };
     const read = (packs?: PackSet) => sliceReader(slice, () => model, packs).linkedElements()[0];
     expect(read(PackSet.create([pack]))).toMatchObject({ disciplines: [C], systems: pipe.systems });
-    expect(sorted(read()?.disciplines ?? [])).toEqual(sorted([M, P]));
+    expect(sorted(read()?.disciplines ?? [])).toEqual(sorted([M, P, F]));
     // Not known which: no system is given, so it isn't mistaken for a pipe of both.
     expect(read()).not.toHaveProperty("systems");
   });
 
   it.each<[string, PackManifest, string, readonly string[], readonly string[]]>([
     ["Electrical", ELECTRICAL_MANIFEST, "IfcLightFixture", [E], ["all"]],
-    ["Plumbing", PLUMBING_GAS_MANIFEST, "IfcPipeSegment", [M, P], [M]],
+    ["Plumbing", PLUMBING_GAS_MANIFEST, "IfcPipeSegment", [M, P, F], [M, F]],
     ["Mechanical", MECHANICAL_MANIFEST, "IfcFan", [M], ["all"]],
     ["Fire protection", FIRE_PROTECTION_MANIFEST, "IfcFireSuppressionTerminal", [F], ["all"]],
   ])("with no rows from %s, is whoever's is left, or everyone's", (_name, manifest, entity, on, off) => {
     expect(seen({ entity })).toEqual(sorted(on));
-    expect(withPackSet(PackSet.create([definePack(manifest, [])]), () => seen({ entity }))).toEqual(off);
+    expect(withPackSet(PackSet.create([definePack(manifest, [])]), () => seen({ entity }))).toEqual(sorted(off));
     expect(seen({ entity })).toEqual(sorted(on));
   });
 });
@@ -252,6 +258,77 @@ const shown = (el: object, ...rest: readonly object[]) => sorted(shownDiscipline
 const system = (systemKind: string) => ({ id: "s", kind: "mep_system", name: "S", systemKind, domain: "pipe" });
 const run = (kind: "run_segment" | "run_fitting", domain: string, stored: string, more: object = {}) => ({ id: "r", kind, domain, systemId: "s", levelId: "L1", partition: partition(stored), ...more });
 
+/**
+ * The whole rule at once: what the file says, and whose the object is in the end. A system's own answer is not enough to
+ * look at: one that fits nothing still has to leave the pipe with whoever it may be.
+ */
+describe("whose an object is, by its class and the systems its file names", () => {
+  const pipe = "IFCPIPESEGMENT", boiler = "IFCBOILER";
+  const FA = "fire_alarm";
+  it.each<[string, string, readonly LinkedSystem[], readonly string[]]>([
+    ...["Fire Protection Pre-Action", "Fire Protection Other", "FP-1", "Sprinkler Main", "Standpipe"].flatMap((name) => [
+      [name, pipe, [{ name }], [M, P, F]], [name, "IFCPIPEFITTING", [{ objectType: name }], [M, P, F]], [name, "IFCVALVE", [{ name }], [M, P, F]],
+      [name, "IFCPUMP", [{ name }], [M, P, F]], [name, "IFCTANK", [{ name }], [M, P, F]],
+    ] as [string, string, readonly LinkedSystem[], readonly string[]][]),
+    ["a name and an IFC type, both", pipe, [{ name: "Storm drainage", predefinedType: "STORMWATER" }], [P, C]],
+    ["a name and an IFC type, both", pipe, [{ name: "Sanitary sewer", predefinedType: "SEWAGE" }], [P, C]],
+    ["a name and an IFC type, both", "IFCCABLESEGMENT", [{ name: "Fire Alarm", predefinedType: "ELECTRICAL" }], [E, FA]],
+    ["a boiler's vent", pipe, [{ name: "Boiler Vent" }], [M, P, F]],
+    ["a chilled water vent", pipe, [{ name: "Chilled Water Vent" }], [M, P, F]],
+    ["a vent with a number", pipe, [{ name: "Vent 1" }], [P]],
+    ["a vent with a letter", pipe, [{ name: "Vent-B" }], [P]],
+    ["two short words of one trade", pipe, [{ name: "Sanitary Vent 2" }], [P]],
+    ["two systems in one name", pipe, [{ name: "Domestic Cold Water / Fire Protection Main" }], [M, P, F]],
+    ["two systems in one name, whatever its type", pipe, [{ name: "Domestic Cold Water & Fire Main", predefinedType: "DOMESTICCOLDWATER" }], [M, P, F]],
+    ["two known systems in one name", pipe, [{ name: "Domestic Cold Water + Hydronic Supply" }], [M, P]],
+    ["two of one trade in one name", pipe, [{ name: "Sanitary, Vent" }], [P]],
+    ["a label with a comma", pipe, [{ name: "Fire protection, wet 2" }], [F]],
+    ["marks, not parts", pipe, [{ name: "S-1, S-2", predefinedType: "WASTEWATER" }], [P]],
+    ["a system Revit calls Other", pipe, [{ name: "Other 1", objectType: "Other" }], [M, P, F]],
+    ["one nobody knows beside one they do", pipe, [{ predefinedType: "SEWAGE" }, { name: "X-1" }], [M, P, F, C]],
+    ["power for a boiler", boiler, [{ name: "Power 1" }], [M, P, E]],
+    ["power and heating for a boiler", boiler, [{ name: "Power 1" }, { objectType: "Hydronic Supply" }], [M, P, E]],
+    ["cold water for a pump", "IFCPUMP", [{ name: "Domestic Cold Water" }], [M, P]],
+    ["power for a fan", "IFCFAN", [{ predefinedType: "ELECTRICAL" }], [M, E]],
+    ["a duct in a vent", "IFCDUCTSEGMENT", [{ name: "Vent 1" }], [M, P]],
+  ])("%s: %s in %j", (_what, ifcClass, systems, expected) => {
+    expect(sorted(linkedObjectDisciplines({ ifcClass, systems }))).toEqual(sorted(expected));
+    // The same words from Revit's properties.
+    expect(sorted(linkedObjectDisciplines({ ifcClass, revitSystems: systems }))).toEqual(sorted(expected));
+  });
+
+  it("Revit's words settle a system the file only names, and what the file names is kept", () => {
+    const revitSystems = [{ objectType: "Hydronic Supply" }];
+    expect(linkedObjectDisciplines({ ifcClass: pipe, systems: [{ name: "X-7" }], revitSystems })).toEqual([M]);
+    expect(sorted(linkedObjectDisciplines({ ifcClass: pipe, systems: [{ name: "Boiler Vent" }], revitSystems }))).toEqual(sorted([M, P]));
+  });
+
+  it("for every class, with any system or two, always holds each known system's trades, and its own unless it is a piece of a run", () => {
+    const systems: LinkedSystem[] = [...predefinedTypes("IfcDistributionSystem")].map((predefinedType) => ({ predefinedType }));
+    systems.push({ name: "X-7" }, { name: "Boiler Vent" }, { name: "Domestic Cold Water / Fire Main" }, { objectType: "Fire Alarm" }, {});
+    const pairs = systems.flatMap((one, i) => [[one], ...systems.slice(i + 1).map((other) => [one, other])]);
+    const named = new Map(systems.map((one) => [one, statedSystemDisciplines(one)]));
+    const wrong: unknown[] = [];
+    for (const entity of Object.keys(TABLE).filter((name) => name !== "IfcDistributionSystem")) {
+      const own = importedClassDisciplines(entity, null), piece = /(?:Segment|Fitting|Valve)$/.test(entity);
+      for (const pair of pairs) {
+        const all = linkedObjectDisciplines({ ifcClass: entity, systems: pair }), each = pair.map((one) => named.get(one));
+        const must = [...each.flatMap((one) => one?.disciplines ?? []), ...(piece && each.every((one) => one?.known) ? [] : own)];
+        if (must.some((id) => !all.includes(id))) wrong.push([entity, pair, all]);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it("asked for part of a discipline, is what the file only says the whole of, and the other way round", () => {
+    const asked = (ifcClass: string, more: object = {}) => ["fire_alarm", F, P].filter((id) => mayBeDisciplines(id, linkedObjectDisciplines({ ifcClass, ...more })));
+    expect(asked("IFCSENSOR", { predefinedType: "SMOKESENSOR" })).toEqual(["fire_alarm", F]);
+    expect(asked("IFCCABLESEGMENT", { systems: [{ objectType: "Fire Alarm" }] })).toEqual(["fire_alarm", F]);
+    expect(asked("IFCSANITARYTERMINAL")).toEqual([P]);
+    expect(asked("IFCBUILDINGELEMENTPROXY")).toEqual(["fire_alarm", F, P]);
+  });
+});
+
 describe("an object in the model", () => {
   it("with a class nobody names is everyone's to show, and its stored discipline's to draw", () => {
     const [elements, el] = imported("IfcGizmo", "general");
@@ -268,7 +345,7 @@ describe("an object in the model", () => {
   });
 
   it("filed under one discipline by an import shows under those its class is listed for, and fades as it did", () => {
-    for (const [entity, stored, own] of [["IfcFireSuppressionTerminal", C, [F]], ["IfcBoiler", P, [M, P]], ["IfcGizmo", P, [P]]] as const) {
+    for (const [entity, stored, own] of [["IfcFireSuppressionTerminal", C, [F]], ["IfcBoiler", P, [M, P]], ["IfcTank", P, [M, P, F]], ["IfcGizmo", P, [P]]] as const) {
       const [elements, el] = imported(entity, stored);
       expect([entity, sorted(shownDisciplinesOf(elements, el))]).toEqual([entity, sorted(own)]);
       expect([entity, [A, S, P, M, E, C, F].filter((d) => disciplineDraws(d, elements, el))]).toEqual([entity, [stored]]);
@@ -281,13 +358,22 @@ describe("an object in the model", () => {
     expect(shown(pipe, system("other"))).toEqual([P]);
   });
 
+  it("given a class by hand since adds that class's disciplines", () => {
+    const [elements, el] = imported("IfcFan", P);
+    const given = (classId: string) => sorted(shownDisciplinesOf(elements, { ...el, classId } as unknown as BimElement));
+    expect(given("struct.column")).toEqual(sorted([M, S]));
+    expect(given("nobody.knows")).toEqual([M]);
+    const [others, unknown] = imported("IfcGizmo", P);
+    expect(sorted(shownDisciplinesOf(others, { ...unknown, classId: "struct.column" } as unknown as BimElement))).toEqual(sorted([P, S]));
+  });
+
   it("in a system is that system's, whatever its class is stored under", () => {
     for (const kind of ["run_segment", "run_fitting"] as const) {
       for (const from of [{}, { provenance: FROM_IFC }]) {
         expect([kind, shown(run(kind, "pipe", P, from), system("hydronic_supply"))]).toEqual([kind, [M]]);
         expect([kind, shown(run(kind, "pipe", P, from), system("fire_protection_wet"))]).toEqual([kind, [F]]);
-        // In a system of no known kind, or one that isn't here, a pipe may be either's.
-        for (const rest of [[system("other")], []]) expect([kind, shown(run(kind, "pipe", P, from), ...rest)]).toEqual([kind, sorted([M, P])]);
+        // In a system of no known kind, or one that isn't here, a pipe may be either's; a file's may be a sprinkler's too.
+        for (const rest of [[system("other")], []]) expect([kind, shown(run(kind, "pipe", P, from), ...rest)]).toEqual([kind, sorted("provenance" in from ? [M, P, F] : [M, P])]);
         expect([kind, shown(run(kind, "duct", M, from), system("other"))]).toEqual([kind, [M]]);
       }
     }
