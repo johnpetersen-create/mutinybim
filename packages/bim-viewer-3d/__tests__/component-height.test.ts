@@ -56,3 +56,28 @@ describe("furniture and casework heights in 3D", () => {
     expect(solid?.size[2]).toBeCloseTo(0.9, 6);
   });
 });
+
+test("a finish follows its saved top area and leaves the shaft open", () => {
+  const m = twoLevels("finish-area");
+  m.ok({ type: "create_element", elementId: "panel", levelId: "L2", kind: "component", category: "floor_finish",
+    placement: { kind: "point", position: { x: 1000, y: 1000 }, rotationDeg: 90 }, size: { widthMm: 900, depthMm: 600 } });
+  const ring = (pairs: readonly (readonly [number, number])[]) => pairs.map(([x, y]) => ({ x, y }));
+  m.ok({ type: "set_element_placement", elementId: "panel", placement: {
+    kind: "area", levelId: "L2", offsetMm: 18, vertical: "top",
+    outline: ring([[0, 0], [4000, 0], [4000, 3000], [1000, 3000], [1000, 1000], [0, 1000]]),
+    holes: [ring([[2000, 1000], [2000, 2000], [3000, 2000], [3000, 1000]])],
+  } });
+  const el = of(m.head, "panel");
+  expect(span(m.head, el)).toEqual([4008, 4018]);
+  const [s] = elementSolids(el, DEFAULT_ELEVATIONS, m.head);
+  if (!s?.mesh) throw new Error("Missing finish mesh");
+  const { positions, indices } = s.mesh;
+  let area = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i]! * 3, b = indices[i + 1]! * 3, c = indices[i + 2]! * 3;
+    if (positions[a + 1]! <= 0 || positions[b + 1]! <= 0 || positions[c + 1]! <= 0) continue;
+    area += Math.abs((positions[b]! - positions[a]!) * (positions[c + 2]! - positions[a + 2]!)
+      - (positions[c]! - positions[a]!) * (positions[b + 2]! - positions[a + 2]!)) / 2;
+  }
+  expect(area).toBeCloseTo(9, 6);
+});

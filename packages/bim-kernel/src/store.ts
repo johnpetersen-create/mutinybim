@@ -298,6 +298,27 @@ export function elementsFromRows(rows: readonly BimElement[]): Readonly<Elements
 }
 
 /**
+ * A plain record of `record`'s keys, in order, holding what `each` makes of
+ * every element (undefined leaves the key out). The record and its index are
+ * new, so its owner can write to it and see nothing of `record`'s other
+ * revisions. Indexed while it is built: `each` may answer frozen elements,
+ * which the first read would otherwise ask, one by one, to share their kind.
+ */
+export function ownRecordOf(record: Readonly<Elements>, each: (id: string, el: BimElement) => BimElement | undefined): Elements {
+  const builder = new StoreBuilder();
+  const own: Elements = {};
+  for (const [id, el] of elementEntries(record)) {
+    const made = each(id, el);
+    if (made === undefined) continue;
+    builder.add(id, made);
+    if (id === "__proto__") Object.defineProperty(own, id, { value: made, writable: true, enumerable: true, configurable: true });
+    else own[id] = made;
+  }
+  storeOfPlain.set(own, builder.build());
+  return own;
+}
+
+/**
  * Slots for a revision's new keys, in key order: the slot an id already has in
  * the table (a sibling revision appended it, or it is a hole) when that comes
  * after every live slot so far, else one appended at the table's end (`fresh`,

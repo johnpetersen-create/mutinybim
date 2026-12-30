@@ -177,6 +177,22 @@ describe("printed sheets and sets, apart", () => {
   const left = (h: Awaited<ReturnType<typeof host>>) => ({ files: [...h.files.files.keys()], filed: [...h.files.filed.keys()], recorded: h.recorded, blocks: h.blocks.rows, sheetPdfs: h.sheetPdfs });
   const NOTHING = { files: [], filed: [], recorded: [], blocks: [], sheetPdfs: [] };
 
+  it("refuses an empty sheet selection before printing, checking or adding a revision", async () => {
+    const h = await host(savedDrawingsHere);
+    try {
+      const { revision } = await h.head();
+      const refusal = { refused: expect.stringContaining("No sheets selected") };
+      expect(await h.call("bim_print_set_pdf", { sheets: [] })).toEqual(refusal);
+      expect(await h.call("bim_set_issue_status", { sheets: [] })).toEqual(refusal);
+      expect(await h.call("bim_issue_set", {
+        name: "Permit", sheets: [], expected_revision: revision, add_revision: ROW, accept_changes_since_print: true,
+      })).toEqual(refusal);
+      expect((await h.head()).revision).toBe(revision);
+      expect(h.reserved).toEqual([]);
+      expect(left(h)).toEqual(NOTHING);
+    } finally { await h.close(); }
+  });
+
   it("draws apart unless the host says otherwise", () => {
     expect(localViewToolsHost(dir).drawings).toBe(savedDrawingsApart);
     expect(localDrawingSetToolsHost(dir).drawings).toBe(savedDrawingsApart);

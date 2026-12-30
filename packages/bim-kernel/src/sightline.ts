@@ -6,8 +6,9 @@ import { lengthText, type UnitSystem } from "./display-units";
 import { kindRowOf } from "./kinds/rows";
 import { resolveElementMaterial } from "./materials";
 import { displayResolver, organizationOf } from "./organization/model";
+import { phaseStandingOf } from "./organization/standing";
 import { materialVisibleTransmittance, spatialOcclusionOf } from "./spatial-occlusion";
-import { bodyPlanBoxes, firstMeeting, lineBodyOf, NO_BODY_KINDS, planeZ, type LineBody } from "./through/body-line";
+import { bodyPlanBoxes, firstMeeting, lineBodyOf, NO_BODY_KINDS, planeZ, surfaceTopAt, type LineBody } from "./through/body-line";
 import { asElementId, type BimElement, type ModelState, type Vec2 } from "./types";
 import { boxFromAabb, elementsAabb, type Aabb3, type Point3 } from "./view3d";
 import { derivedId } from "./derived-id";
@@ -318,7 +319,7 @@ function topAt(occ: Occluder | undefined, p: Point3): number | null {
     const z = planeZ(pr.top, p.x, p.y);
     if (Math.abs(z - p.z) <= near && (best === null || Math.abs(z - p.z) < Math.abs(best - p.z))) best = z;
   }
-  return best;
+  return best ?? surfaceTopAt(occ, p, near);
 }
 
 /** An element in words: its mark, else its name, else its kind ("Wall", "Slab", "Part"). */
@@ -355,13 +356,14 @@ export function sightlineVisibility(model: ModelState, query: SightlineQuery): S
   const eye = query.eye;
   const phaseId = organizationOf(model).activePhaseId;
   const display = displayResolver(model, { phaseId, phaseFilterId: COMPLETE });
+  const standing = phaseStandingOf(model, { phaseId, phaseFilterId: COMPLETE });
   const groundMm = query.groundMm ?? eye.z - SIGHTLINE_EYE_HEIGHT_MM;
   const n = Math.max(1, Math.min(SIGHTLINE_SAMPLES_MAX, Math.round(query.samplesPerSide ?? SIGHTLINE_SAMPLES_DEFAULT)));
   const boxes: Array<{ id: string; box: Aabb3 }> = [];
   const unmeasured: string[] = [];
   for (const id of query.targets) {
     const el = model.elements[id];
-    const box = el && display(el).visible ? elementsAabb(model, [id], { solidOnly: true }) : null;
+    const box = el && display(el).visible ? elementsAabb(model, [id], { solidOnly: true, standing }) : null;
     if (box) boxes.push({ id, box });
     else unmeasured.push(id);
   }

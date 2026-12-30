@@ -2,7 +2,7 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { builtinPartType, resolveFitting, runFacePlacement, resolveConnectors, DEFAULT_SETTINGS, executeCommand, partConnector, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { extractExportScene } from "@permitzip/bim-kernel/formats";
-import { runScript, sliceModel } from "@permitzip/bim-script";
+import { defineScript, routes, runScript, sliceModel, type SpiralSeamSpec } from "@permitzip/bim-script";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import fixture from "../examples/duct-registers";
 
@@ -50,6 +50,7 @@ test("one run per terminal, neck seated at the skin, full CFM through its tap", 
     expect(port.position.y).toBeCloseTo(host.start.y + half * 25.4);
     expect(port.direction.y).toBeCloseTo(-1);
     expect(host.flow).toBe(80);
+    expect(host.values?.["kernel.spiral_pitch_mm"]).toBe(i === 2 ? 120 : undefined);
   }
 });
 
@@ -121,4 +122,25 @@ test("a rectangular side opening must fit the round duct diameter on attachment 
   const mounted = place(400);
   expect(mounted.elements.tap).toBeDefined();
   expect(() => edit(mounted, { type: "resize_run", segmentId: host.id, profile: { shape: "round", diameter: 375 } })).toThrow(/taller than the run diameter/);
+});
+
+test("only an explicit null clears the spiral on a working duct", async () => {
+  const model = await built();
+  const { host, tap } = at(model, "DR-3");
+  const apply = (input: unknown) => {
+    const script = defineScript({
+      kind: "route", reads: { all: true }, parameters: {},
+      run(ctx) { routes.setSpiralSeam(ctx, host.id, input as SpiralSeamSpec | null); },
+    });
+    return runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:spiral" });
+  };
+  for (const bad of [false, 0, ""]) await expect(apply(bad)).rejects.toThrow(/routes.setSpiralSeam/);
+  const result = await apply(null);
+  if (result.kind !== "edits") throw new Error("Expected a reset");
+  const smooth = result.batches.flatMap(batch => batch.commands).reduce(edit, model);
+  const after = at(smooth, "DR-3");
+  expect(after.host.values?.["kernel.spiral_pitch_mm"]).toBeUndefined();
+  expect(after.host.flow).toBe(80);
+  expect(after.tap.id).toBe(tap.id);
+  expect(host.values?.["kernel.spiral_pitch_mm"]).toBe(120);
 });

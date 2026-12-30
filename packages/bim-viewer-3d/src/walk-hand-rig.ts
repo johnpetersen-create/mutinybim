@@ -150,6 +150,8 @@ export class HandMesh {
   readonly hands = [new HandBones(-1), new HandBones(1)] as const;
   private readonly skeleton: RestingSkeleton;
   private shape: HandShape | null = null;
+  private warming = false;
+  private shown = true;
   private look = gloveLook();
   private drawnParts: readonly HandPart[] | null = null;
 
@@ -204,8 +206,24 @@ export class HandMesh {
     geometry.setAttribute("glove", new THREE.BufferAttribute(glove, 2));
     geometry.setIndex(new THREE.BufferAttribute(index, 1));
     this.wear(this.look);
-    this.mesh.visible = true;
+    this.syncVisible();
     return true;
+  }
+
+  /** Whether the first-person hand mesh is allowed to draw. */
+  isShown(): boolean {
+    return this.shown;
+  }
+
+  /** Show or hide only the first-person hand mesh, respecting lazy shape build and shader warm-up. */
+  setShown(shown: boolean): void {
+    if (this.shown === shown) return;
+    this.shown = shown;
+    this.syncVisible();
+  }
+
+  private syncVisible(): void {
+    this.mesh.visible = this.shape !== null && !this.warming && this.shown;
   }
 
   /** The bones as the hand was drawn: fingers fanned, the arm straight back. */
@@ -226,9 +244,11 @@ export class HandMesh {
   /** Build the shader for the lights `scene` has now, out of the way, and show the hands when it is done. */
   warm(renderer: THREE.WebGLRenderer, camera: THREE.Camera, scene: THREE.Scene, offscreen: boolean, done: () => void): void {
     const target = renderer.getRenderTarget(), buffer = offscreen ? new THREE.WebGLRenderTarget(1, 1) : null;
-    this.mesh.visible = false;
+    this.warming = true;
+    this.syncVisible();
     const show = () => {
-      this.mesh.visible = true;
+      this.warming = false;
+      this.syncVisible();
       done();
     };
     const failed = (error: unknown) => {
@@ -353,9 +373,15 @@ class GloveMaterial extends THREE.MeshStandardMaterial {
       .replace("#include <common>", `#include <common>\n${GLOVE_PARS}\nattribute vec4 finish;\nattribute vec2 glove;\nuniform vec2 inFront;`)
       .replace("#include <project_vertex>", `#include <project_vertex>
 	// Into the nearest twentieth of the depth there is, so a post beside a walker doesn't slice a resting hand.
+#ifdef USE_REVERSED_DEPTH_BUFFER
+	gl_Position.z = mix( gl_Position.z, 0.05 * gl_Position.z + 0.95 * gl_Position.w, finish.w < 0.0 ? inFront.x : inFront.y );
+	// An arm that comes nearer than the view can see is still whole.
+	gl_Position.z = min( gl_Position.z, 0.999 * gl_Position.w );
+#else
 	gl_Position.z = mix( gl_Position.z, 0.05 * gl_Position.z - 0.95 * gl_Position.w, finish.w < 0.0 ? inFront.x : inFront.y );
 	// An arm that comes nearer than the view can see is still whole.
-	gl_Position.z = max( gl_Position.z, - 0.999 * gl_Position.w );`)
+	gl_Position.z = max( gl_Position.z, - 0.999 * gl_Position.w );
+#endif`)
       .replace("#include <begin_vertex>", `#include <begin_vertex>
 	vec3 drawnSide = vec3( finish.w, 1.0, 1.0 );
 	vDrawn = position * drawnSide;

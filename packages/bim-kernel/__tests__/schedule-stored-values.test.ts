@@ -107,6 +107,25 @@ describe("schedule columns for values elements store that nothing declares", () 
     expect(session.planEdit({ rowKey: "b1", columnId: "demo.crew_size", value: "11" })).toMatchObject({ ok: false, reason: expect.stringContaining("different kinds of value") });
   });
 
+  it("keeps CAD opening provenance readable by path without offering it as an editable field", () => {
+    const m = three();
+    const values = {
+      "opening.cad_underlay": "linked-drawing",
+      "opening.cad_layer": "A-OPENING",
+      "opening.cad_line": "2400,0 3500,0",
+    };
+    m.ok({ type: "set_element_values", elementIds: ["b1"], values });
+    const offered = storedScheduleFields(m.head)(["struct.beam"]).map(f => f.path);
+    expect(offered).toContain("demo.source");
+    for (const [path, value] of Object.entries(values)) {
+      expect(offered).not.toContain(path);
+      const session = open(m.head, schedule([path]));
+      expect(session.rows().values.get(path)?.values[0]).toBe(value);
+      expect(session.rows().columns[0]?.writer).toBeNull();
+      expect(session.planEdit({ rowKey: "b1", columnId: path, value: null })).toMatchObject({ ok: false });
+    }
+  });
+
   it("shows what the product keeps under its own names when asked, but neither offers nor edits it", () => {
     const m = three();
     m.ok({ type: "set_element_values", elementIds: ["b1"], values: { "struct.shop_note": "x", "opening.cut_above_mm": 12, plain: "y" } });

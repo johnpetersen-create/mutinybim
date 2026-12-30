@@ -63,6 +63,7 @@ import { CLASS_PLAN_GRAPHICS_POINT, PART_BEHAVIOR_POINT, classPlanGraphicsRowPro
 import { SECTION_PARAMETER_POINT, sectionParameterRowProblems } from "@permitzip/bim-kernel";
 import { LIBRARY_ROWS_POINT, libraryRowProblems } from "@permitzip/bim-kernel";
 import { CLASS_SOLIDS_POINT, classSolidsRowProblems } from "@permitzip/bim-kernel";
+import { CLASS_CLEARANCES_POINT, classClearancesRowProblems } from "@permitzip/bim-kernel";
 import { ELEMENT_COMPLETION_POINT, STARTER_ELEMENT_TYPE_POINT, elementCompletionRowProblems, starterElementTypeRowProblems } from "@permitzip/bim-kernel";
 import { LINKED_PLAN_DISPLAY_POINT, linkedPlanDisplayRowProblems } from "@permitzip/bim-kernel";
 import { LINKED_REFERENCE_POINT, linkedReferenceRowProblems } from "@permitzip/bim-kernel";
@@ -442,6 +443,8 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
   known(LIBRARY_ROWS_POINT, (items) => libraryRowProblems(items), null),
   // Contract 1.13.0 (round 15): bodies by class.
   known(CLASS_SOLIDS_POINT, (items) => classSolidsRowProblems(items), null),
+  // Contract 1.47.0: clearance zones by class.
+  known(CLASS_CLEARANCES_POINT, (items) => classClearancesRowProblems(items), null),
   // Round 16 (batch 16-A): how linked models' IFC categories show in plans.
   known(LINKED_PLAN_DISPLAY_POINT, (items) => linkedPlanDisplayRowProblems(items), null),
   // Architecture follow-ups: starter element types (no "No type" in a new model).

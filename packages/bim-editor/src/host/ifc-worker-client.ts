@@ -1,3 +1,4 @@
+import type { EditorIfcExportScope } from '@permitzip/bim-editor-host'
 import { z } from 'zod'
 import { ifcExportSkippedSchema } from '../contracts/building-model/ifc-export-contract'
 import { runFileWorker, type FileSnapshot } from './browser-file-worker'
@@ -7,6 +8,7 @@ export interface IfcFileJob extends FileSnapshot {
   readonly project: { readonly id: string; readonly name: string; readonly number?: string }
   readonly startedAt: string
   readonly fileName: string
+  readonly scope?: EditorIfcExportScope
 }
 
 const result = z.union([

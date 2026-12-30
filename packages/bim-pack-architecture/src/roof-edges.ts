@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { isConvexRing, planHostHoles, polygonBounds, recordsOfKinds, signedPolygonArea, type BimElement, type Vec2 } from "@permitzip/bim-kernel";
+import { isConvexRing, planHostHoles, polygonBounds, recordsOfKinds, signedPolygonArea, tiltedZ, type BimElement, type Vec2 } from "@permitzip/bim-kernel";
 import { asRoof, outsideRings, ROOF_KIND, roofFacets, type RoofFacet, type RoofRecord } from "./kinds";
 
 /**
@@ -94,7 +94,7 @@ interface FaceEdge {
   readonly u: Vec2;
 }
 
-const heightAt = (f: RoofFacet, p: Vec2): number => f.rise.x * (p.x - f.low.x) + f.rise.y * (p.y - f.low.y);
+const heightAt = (f: RoofFacet, p: Vec2): number => tiltedZ(f.aboveMm ?? 0, { at: f.low, rise: f.rise }, p);
 const dot = (a: Vec2, b: Vec2): number => a.x * b.x + a.y * b.y;
 const pointAt = (e: FaceEdge, s: number): Vec2 => ({ x: e.a.x + e.u.x * s, y: e.a.y + e.u.y * s });
 

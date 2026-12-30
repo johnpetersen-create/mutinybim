@@ -148,7 +148,7 @@ it("on the Showcase, writes a shell for each smooth elbow and G-939's bare-trunk
     }
   }
   // Every smooth radius elbow gets its tube; the conical taps include liners whose rims fit exactly.
-  expect(new Set(shells)).toEqual(new Set(["radius_elbow:duct.elbow.radius", "conical_tap:duct.tap.conical"]));
+  expect(new Set(shells)).toEqual(new Set(["radius_elbow:duct.elbow.radius", "radius_elbow:duct.elbow.round_smooth", "conical_tap:duct.tap.conical"]));
   expect(shells.filter((s) => s.startsWith("conical_tap"))).toHaveLength(5);
   // From the trunk centreline, deduct its 12 inch half-width and the cone and collar depth.
   const branch = lookup("g939-bare-t-s1").cover;

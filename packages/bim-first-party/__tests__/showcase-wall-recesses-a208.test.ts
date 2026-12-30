@@ -39,10 +39,19 @@ describe("Showcase A-208: recesses in a wall", () => {
     expect(volume(dragged)).toBeCloseTo(WALL_RECESS_VOLUMES_CF.dragged, 1);
   });
 
+  it("keeps a door hosted where a recess from end to end takes it in whole (#287)", () => {
+    const { through, throughDoor } = WALL_RECESS_IDS;
+    const door = model.elements[throughDoor];
+    expect(door).toMatchObject({ kind: "opening", openingType: "door", hostId: through, width: 3 * FT, height: 7 * FT });
+    expect(wallCutsOf(model.elements, wallOf(through)).recesses).toMatchObject([{ id: "end-to-end", a: 0, b: 20 * FT }]);
+    expect(recessProblems(model.elements, wallOf(through))).toEqual([]);
+    expect((measureElement(model.elements, wallOf(through))?.values["qto.volume"] ?? NaN) / 0.3048 ** 3).toBeCloseTo(WALL_RECESS_VOLUMES_CF.through, 1);
+  });
+
   it("stays out of the building's door and quantity schedules and prints with no overlaps", () => {
     expect(isShowcaseStudyGroup(WALL_RECESS_GROUP)).toBe(true);
     const svg = sceneToSvg(buildSheetSceneFor(model, WALL_RECESS_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
-    for (const text of ["RECESSES IN A WALL", "WR-1", "WR-2"]) expect(svg).toContain(text);
+    for (const text of ["RECESSES IN A WALL", "WR-1", "WR-2", "WR-3"]) expect(svg).toContain(text);
     expect(sheetProof(model, WALL_RECESS_SHEET, { projectName: "Showcase" }).counts).toMatchObject({ unit_leak: 0, collision: 0, viewport_overlap: 0, viewport_overhang: 0 });
   });
 });

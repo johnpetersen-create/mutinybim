@@ -2,6 +2,7 @@
 import type { BimElement } from "@permitzip/bim-kernel";
 import {
   CFS_WALL_CATEGORY, CFS_WALL_CLASS, cfsConnectorSchema, cfsWallCutList, checkCfsConnector, type CfsConnectorInput, type CfsConnectorResult, cfsMemberSchema, cfsScrewSchema, cfsSelectSchema, cfsTakeoff, cfsWallFramingIndex, cfsWallOf, cfsWallValues, checkCfsMember, checkCfsScrews, isCfsWall, otherWallMaterial, readCfsWallSettings, selectCfsSection,
+  cfsProductSchema, cfsSectionProperties, cfsSectionSchema, comparePublished, type CfsPublishedRow, type CfsSectionInput, type CfsSectionResult,
   CFS_ROLL_FORMERS, sectionFor, type CfsProduct, cfsFasteners, cfsGenericSections, cfsPrescriptiveSchema, cfsPunchouts, cfsStrapWallSchema, cfsWallOptions, checkCfsPrescriptive, checkCfsStrapWall, rollFormerRecord,
   cfsBuiltUpColumnSchema, cfsHeaderSchema, cfsShearWallSchema, cfsSpansSchema, cfsTrackSchema, cfsUpliftSchema, checkBuiltUpColumn, checkCfsHeader, checkCfsShearWall, checkCfsSpans, checkCfsTrack, checkCfsUplift,
   type CfsBuiltUpColumn, type CfsBuiltUpColumnInput, type CfsHeader, type CfsHeaderInput, type CfsPanel, type CfsShearWallInput, type CfsShearWallResult, type CfsSpansInput, type CfsSpansResult, type CfsTrackInput, type CfsTrackResult, type CfsUplift, type CfsUpliftInput,
@@ -14,7 +15,7 @@ import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 
 /**
  * structural.steelWall / steelWallOf / steelWalls / steelWallOptions /
- * acceptSteelWall / steelMember / steelSections / steelScrews / steelStrapWall /
+ * acceptSteelWall / steelSection / steelProductCheck / steelMember / steelSections / steelScrews / steelStrapWall /
  * steelSpans / steelBuiltUpColumn / steelHeader / steelTrack / steelUplift / steelConnector /
  * steelShearWall / steelPrescriptive / steelProfiles / steelRollFormers / steelPunchouts:
  * cold-formed steel framing.
@@ -23,6 +24,8 @@ import { assertKnownOptions, knownOptionKeys } from "./option-keys";
  * engineer states. Its members and checks are worked out on every read. Nothing
  * chooses a section or records an acceptance except the script that says so.
  */
+
+type CfsProductInput = NonNullable<CfsWallSettingsInput["products"]>[number];
 
 export interface SteelWallSpec extends CfsWallSettingsInput {
   /** Change this set; leave out to create one. */
@@ -173,6 +176,18 @@ export const steelFraming = {
     });
     if ("refused" in encoded) return fail(call, encoded.refused);
     ctx.edit({ type: "set_element_values", elementIds: [el.id], values: encoded.values });
+  },
+
+  /** Gross properties of one bent section, with true bends, and its outline for drawing. As calc struct.cfs_section. */
+  steelSection(input: CfsSectionInput): CfsSectionResult {
+    const call = "structural.steelSection";
+    const r = cfsSectionProperties(parsed(call, cfsSectionSchema.safeParse(input)));
+    return "refused" in r ? fail(call, r.refused) : r;
+  },
+
+  /** What a product's maker prints for it beside what its stated sizes give. Empty where the record states no printed property. */
+  steelProductCheck(product: CfsProductInput): readonly CfsPublishedRow[] {
+    return comparePublished(parsed("structural.steelProductCheck", cfsProductSchema.safeParse(product)));
   },
 
   /** Check one lipped C-section to AISI S100-16, as calc struct.cfs_member does. */

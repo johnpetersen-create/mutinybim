@@ -12,6 +12,8 @@ import {
   unionPlanRegion,
   componentBaseMm,
   componentHeightMm,
+  flatFinishSkin,
+  areaConvexPieces,
   rectCorners,
   keepsOwnHeight,
   drawnWidth,
@@ -892,7 +894,7 @@ interface IdentityPass {
   readonly records: readonly BimElement[];
   readonly competingIds: ReadonlySet<string>;
 }
-interface SelectionPass { readonly mode: "selection"; readonly records: readonly BimElement[]; readonly plan: IdentityPlan | undefined }
+interface SelectionPass { readonly mode: "selection"; readonly records: readonly BimElement[]; readonly plan: IdentityPlan | undefined; readonly strictShapes?: boolean }
 
 /** The first successfully written occurrence owns the unqualified type key. Imported IDs can also
  * compete with another record's compressed UUID. Include its other claims too, since losing one
@@ -1024,8 +1026,8 @@ export class IfcSelectionShapeError extends Error {
  * classes, placement, insulation, types, systems and fitting geometry, so a chosen product is written as it is in a
  * full export. The format point checks the list before it calls this.
  */
-export function exportIfcSelection(opts: IfcExportOptions, records: readonly BimElement[]): IfcExportResult {
-  return withModelInForce(opts.model.modelId, () => writeIfc(opts, IFC_SCHEMA, { mode: "selection", records, plan: selectionPlan(opts, records) }));
+export function exportIfcSelection(opts: IfcExportOptions, records: readonly BimElement[], options?: { readonly strictShapes?: boolean }): IfcExportResult {
+  return withModelInForce(opts.model.modelId, () => writeIfc(opts, IFC_SCHEMA, { mode: "selection", records, plan: selectionPlan(opts, records), ...(options?.strictShapes === false ? { strictShapes: false } : {}) }));
 }
 
 /** Export a bounded IFC4 architecture profile, refusing unsupported native data. */
@@ -1074,6 +1076,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
 function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SCHEMA>(opts: IfcExportOptions, schema: Schema, pass?: SelectionPass | IdentityPass, output?: "report"): IfcExportResult<Schema> | IdentityPlan | Pick<IfcExportResult<Schema>, "report"> {
   const { model } = opts;
   const records = pass?.mode === "selection" ? pass.records : undefined;
+  const strictShapes = pass?.mode === "selection" && pass.strictShapes !== false;
   const plan = pass?.mode === "selection" ? pass.plan : undefined;
   const projectName = opts.project.name || "Project";
   const buildingName = [opts.project.number, opts.project.name].filter((s): s is string => !!s && s.trim() !== "").join(" ") || "Building";
@@ -1534,7 +1537,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     // Shafts and other holes in an area-placed room stay open, so the body matches its net area.
     const holes = roomFloorPlacement(room)?.holes;
     const body = Array.isArray(room.outline) && room.outline.length >= 3 ? geo.prism(room.outline, own.floorOffsetMm, height.mm, Array.isArray(holes) ? holes : []) : null;
-    if (records && !body) throw new IfcSelectionShapeError(room.id);
+    if (strictShapes && !body) throw new IfcSelectionShapeError(room.id);
     const ref = g.add("IFCSPACE", [str(guid), $, str255(room.number), $, $, placement, body ?? $, str255(room.name), en("ELEMENT"), en(pt), $]);
     spaceRefs.set(room.id, { ref, guid, levelId });
     counts.spaces++;
@@ -1699,7 +1702,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
 
   const writeElement = (el: BimElement, cls: ResolvedIfcClass, name: string | null, tag: string | null, placement: StepRef | null, body: StepRef | null, extra: Readonly<Record<string, number | StepValue>> = {}): Product => {
     // A part whose solids are shared out among pieces of its own has no body: the pieces carry it, as in a full export.
-    if (records && !body && !sharedSolids.has(el.id)) throw new IfcSelectionShapeError(el.id);
+    if (strictShapes && !body && !sharedSolids.has(el.id)) throw new IfcSelectionShapeError(el.id);
     const guid = guids.record(el);
     const tail = ownAttributes(cls.entity).map((a): StepValue => {
       if (a === "PredefinedType") return cls.predefinedType ? en(cls.predefinedType) : $;
@@ -2383,12 +2386,13 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const linear = lpAlign && lpSpec ? evaluateAlignmentFrame(lpAlign.spec, lpSpec.distanceAlongMm, {
         lateralOffsetMm: lpSpec.offsetLateralMm, verticalOffsetMm: lpSpec.offsetVerticalMm,
       }) : null;
+      const skin = el.kind === "component" ? flatFinishSkin(el, 0) : null;
       const placement = lpAlign && lpSpec && linear
         ? writeLinearPlacement(g, lpAlign.frameRef, lpAlign.directrixRef, lpSpec,
             geo.axis({ ...linear.origin, z: linear.origin.z - lpAlign.floorMm }, linear.up, linear.tangent))
         : secAlign
           ? geo.placement(secAlign.frameRef, geo.axis({ x: 0, y: 0, z: 0 }))
-          : solidFace || line || alignSpec
+          : solidFace || line || alignSpec || skin
             ? geo.placement(frame, geo.axis({ x: 0, y: 0, z: 0 }))
             : p
               ? geo.placement(frame, geo.turned({ x: p.x, y: p.y, z: p.z + offsetZ }, rotation))
@@ -2507,6 +2511,18 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         if (parts) {
           body = geo.classPrisms(parts, { ...p, z: p.z + offsetZ + floorMm }, rotation);
           if (!body) approximate(el.id, "no_body", `${el.id}: its class has no complete set of upright prisms to export. The file keeps the component without a body.`);
+        } else if (skin) {
+          // The finish has a stated top but no physical thickness. Emit the
+          // open surface in storey coordinates, without the sample's turn.
+          const vertices: number[] = [];
+          const triangles: number[] = [];
+          for (const ring of areaConvexPieces(skin.outline, skin.holes)) {
+            const start = vertices.length / 3;
+            for (const q of ring) vertices.push(q.x, q.y, skin.z1);
+            for (let i = 2; i < ring.length; i++) triangles.push(start, start + i - 1, start + i);
+          }
+          if (triangles.length) body = geo.mesh(vertices, triangles, false);
+          if (!body) approximate(el.id, "no_body", el.id + ": its finish area has no usable surface.");
         } else if (el.category === "floor_finish" && el.placement?.kind === "point") {
           // Without a class solid, only the sample footprint is known. Its
           // placement carries the turn and elevation. Keep the face open.

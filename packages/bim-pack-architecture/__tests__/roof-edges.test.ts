@@ -79,6 +79,25 @@ describe("roof edges", () => {
     expect(count(pair(zone(0, 5000, 0, 0), zone(5000, 10_000, 0, 0)))).toEqual({ flat_edge: 6 });
   });
 
+  it("measures a ridge where two slopes starting at different heights meet", () => {
+    // 4 m at 1:2 rises 2 m. The other 6 m rises 1.5 m from a 500 mm higher start.
+    const west = { outline: rect(0, 0, 4000, 6000), directionDeg: 0, rise: 0.5 };
+    const east = { outline: rect(4000, 0, 10_000, 6000), directionDeg: 180, rise: 0.25, aboveMm: 500 };
+    for (const zones of [[west, east], [east, west]]) {
+      const set = one({ zones, holes: [rect(3500, 1000, 4500, 2000)] });
+      expect(set.totalsMm.ridge).toBeCloseTo(5000, 6);
+      expect(set.stepPlanMm).toBe(0);
+    }
+  });
+
+  it("reports a real step between two parallel faces at different heights", () => {
+    const flat = { outline: rect(0, 0, 5000, 6000), directionDeg: 0, rise: 0 };
+    const upper = { ...flat, outline: rect(5000, 0, 10_000, 6000), aboveMm: 300, step: true };
+    const set = one({ zones: [flat, upper] });
+    expect(set.stepPlanMm).toBeCloseTo(6000, 6);
+    expect(set.edges.find(e => e.reason === "step")?.lengthMm).toBeNull();
+  });
+
   it("gives a step the same length whichever face comes first, in plan only", () => {
     // One zone rises along their shared line, the other is flat, and they part along it: 6,708 mm up one face, 6,000 on the other.
     const flat = { outline: rect(0, 0, 5000, 6000), directionDeg: 90, rise: 0 };

@@ -16,7 +16,9 @@ Only run scripts you trust. Local scripts run with your user permissions.
 ## Remote models
 
 Use `npx mutiny` for the installed command or the checkout command above. Login opens
-your browser and saves a read-only grant in your OS keychain. Limit it with
+your browser and saves a read-only grant in your OS keychain (falling back to a
+restricted `0600` credential file in your user config directory when no OS keychain
+is available, never inside model files or repositories). Limit it with
 `--model` or select another host with `--server` or `MUTINYBIM_SERVER`.
 Use a model ID or a link from the same host. The CLI saves one hosted login
 per server. Run `mutiny auth status` to check its scope and `mutiny auth logout`

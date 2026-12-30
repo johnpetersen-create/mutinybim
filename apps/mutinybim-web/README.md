@@ -544,6 +544,13 @@ inviter's access leaves those shares in place. Only the link's digest is stored.
 - Only the owner sees all pending invitations and can cancel or replace
   any of them. Other senders can replace their own invitations. Their
   invitations leave existing personal roles unchanged.
+- Owners can see **Who can open this model** on the Share page. The card
+  lists the owner, personal shares and the role and date of each organization
+  grant. It omits organization names and members. It counts stored files and
+  shows the most recent invitation outcome for up to 20 addresses the owner
+  invited. Removed shares and role changes have no history in the records.
+  To try it, share a demo model with another account, then open **Share** as
+  the owner.
 - Shares made before invitations keep working. Changing a share's role needs
   no invitation.
 
@@ -856,6 +863,34 @@ copies and persists through **Update file** on the same link. Check alignment
 again if the replacement has a different origin. To revert, preview the old
 values against the current link revision and request approval again.
 
+To link an IFC file that is already on the model's **Files** page without
+re-uploading it, use the built-in `host.ifc-link` script on Main. Get examples
+with `bim_script_reference({topic:"ifc-link"})`:
+
+```js
+const target = {
+  model_id, branch: "main", script: { key: "host.ifc-link", version: "1" },
+};
+await bim_check_output(target);
+const { files } = await bim_run_script(target);
+const chosen = files.find(f => !f.linked && f.linkable);
+const preview = await bim_run_script({
+  ...target,
+  values: { fileId: chosen.fileId, label: chosen.name, discipline: "architecture" },
+});
+await bim_apply_output(preview.apply_with.args);
+```
+
+Viewers can list IFC files and see which are already linked; linking requires
+edit access and human approval every time. Scripts pass only a `fileId` from
+the list and never read file bytes. Linking converts the IFC file for viewing
+through the same service as **Link a model** and `mutiny files ifc-link` (one
+conversion at a time, up to 10 minutes). Long conversions return
+`status: "pending"` (`waiting_for: "converting"`) so the assistant can poll
+with the exact same `apply_with.args` or list files again; concurrent
+conversions and invalid IFC files return clear refusals. Adding a new version
+to an existing link and unlinking stay in **Linked models** and the CLI.
+
 For personal storage, configure the linked-host encryption key. Under
 **Settings → Storage → Bring your own bucket**, connect a private AWS S3,
 Cloudflare R2 or Supabase S3 bucket. Grant read, write and delete within
@@ -892,14 +927,24 @@ To try direct signed uploads on a **fresh, disposable** installation:
    rollback. There is no automatic import. Removing the option hides uploaded
    files and returns to the disk catalog. Keep the database and bucket together.
 
-A model owner or editor spends their own quota. Readers can download only
-while they have access to the model. Private copies have separate file lists.
+A model owner or editor spends their own quota. Each uploaded file has an
+audience: `all` (default, visible to all model readers including view-only
+collaborators) or `editors` (visible only to the model owner and editors).
+Readers can download only while they have access to the model and the file's
+audience allows their current role. Plain-text briefs (`.txt`, up to 1 MiB,
+validated as UTF-8 text without binary bytes) are stored as download-only
+references (`Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`),
+kept out of CAD and IFC pickers, and never executed as instructions. Linking
+geometry from a restricted drawing or IFC, or copying text into the shared
+model, can reveal restricted content and requires deliberate confirmation.
+Restricting a file prevents future viewer reads but cannot recall copies
+already downloaded. Private copies have separate file lists.
 The account is created on the first reservation. Each account starts with
-10 GiB. Uploaded IFC files are limited to 150 MiB and other model files to
-512 MiB. Personal library blobs use the same balance, once per uploader and
-hash, with their existing format and size checks. Native models, versions,
-branches, issued sheets and generated exports are outside this allowance.
-These limits do not change the disk-only library policy.
+10 GiB. Uploaded IFC files are limited to 150 MiB, plain-text briefs to 1 MiB,
+and other model files to 512 MiB. Personal library blobs use the same balance,
+once per uploader and hash, with their existing format and size checks. Native
+models, versions, branches, issued sheets and generated exports are outside
+this allowance. These limits do not change the disk-only library policy.
 
 The exact shapes of imported objects ([mesh files](#imported-3d-shapes)) are
 kept with these uploads. They go where the model's owner stores model files:
@@ -910,23 +955,28 @@ owner from then on. If that puts them over their quota, they can't store
 anything more there until there is room. Files in the earlier owner's bucket
 stay there, and are readable only while that person's credentials work.
 
-The browser posts `{name, size}` to `/api/models/<model>/uploads`, PUTs a Blob
-to the returned URL with the returned headers and posts to
+The browser posts `{name, size, audience?}` to `/api/models/<model>/uploads`,
+PUTs a Blob to the returned URL with the returned headers and posts to
 `/api/models/<model>/uploads/<id>/commit`. The signed URL is private and
-expires in 15 minutes. The host rechecks length and access before publishing.
-A cancelled PUT can finish, so cancellation prevents publication immediately
-and the reservation expires after 30 minutes. A periodic worker releases
-expired reservations and deletes stale model objects after a grace period.
-Deleting a model removes its upload rows and releases their charges. Library
-objects are shared by hash and have separate retention.
+expires in 15 minutes. The host rechecks length, plain-text UTF-8 validity (for
+`.txt` briefs), and edit access before publishing. An editor can change a
+committed file's audience via `POST /api/models/<model>/uploads/<id>/audience`
+with `{audience: "editors"}` or `{audience: "all", confirm: true}`. A cancelled
+PUT can finish, so cancellation prevents publication immediately and the
+reservation expires after 30 minutes. A periodic worker releases expired
+reservations and deletes stale model objects after a grace period. Deleting a
+model removes its upload rows and releases their charges. Library objects are
+shared by hash and have separate retention.
 
-GET the collection with `?page=0` for the first 100 entries and a `more`
-flag. The stable URL for playback is `/api/models/<model>/uploads/<id>`.
-Use `?download` for an attachment. An IFC upload preserves the source file.
-Conversion and linking are separate operations. The CAD dialog can read
-drawings up to 150 MiB from the most recent page through its vector parser.
-Saving a render to model files is opt-in. Sharing it grants all current model
-readers access.
+GET the collection with `?page=0` for the first 100 entries visible to the
+caller's current role (filtered before pagination) and a `more` flag. The stable
+URL for playback is `/api/models/<model>/uploads/<id>`. Use `?download` for an
+attachment; plain-text briefs (`.txt`) are always served as `text/plain;
+charset=utf-8` attachments with `X-Content-Type-Options: nosniff`. An IFC upload
+preserves the source file. Conversion and linking are separate operations. The
+CAD dialog can read drawings up to 150 MiB from the most recent page through its
+vector parser. Saving a render to model files is opt-in. Sharing it grants all
+current model readers access.
 
 Run the database checks against a disposable database with the migrations
 applied, from the repository root:
@@ -1105,8 +1155,9 @@ go, once its file holds every change, and read again when next asked for. Above
 has used for 90 seconds go at once, the one used longest ago first. When a large
 model is waiting for room, or the heap is 90 % full, the 90 seconds don't count.
 Files over 8 MB are read one
-after another. A large one that doesn't fit waits up to 20 seconds, and then the
-page or assistant hears that the server is full. No file is taken to need more
+after another. A large one that doesn't fit waits about 20 seconds, up to 28 while
+memory is still being collected, and then the page or assistant hears that the
+server is full. That memory is collected in steps beside other work. No file is taken to need more
 than half the heap before it is read, so a very large one can still open; if it
 turns out not to fit, reading stops with the same message. The log says when a model is
 let go, when memory fills up and when a model is refused, with sizes and counts
@@ -1536,6 +1587,30 @@ build twice changes nothing. Updating three Fly apps at the same moment is
 not something this repository can do, so a short difference during a release
 is expected.
 
+## Answers cut off by a restart
+
+An assistant's tool call can still be waiting when the app stops for a release
+or its session is closed. The app answers it in words instead of letting the
+connection end empty:
+
+- Calls about to end get two seconds to answer for themselves.
+- The rest are told the server restarted, what to do for that tool, and a
+  reference. Retry a read or a preview. Check the branch first if a script
+  proposed, merged or commented. For an ordinary model edit, sending the same
+  `bim_apply_output` arguments checks available history first and may try
+  to save again. Check the model before retrying after a delay or a change
+  of sign-in or branch. Check requested files or analyses separately, since
+  the model history cannot confirm those. A call the app hadn't started is
+  told so and won't start later.
+- `fly logs --app mutinybim-web --no-tail | grep "ended before its answer"` shows
+  the reference, the reason and the tool names, never arguments or model data.
+
+A process that is killed, runs out of memory or loses its network can't answer
+anything. The script machine's client says which it saw: no connection, an
+empty reply, one cut off partway, or one without the machine's signature.
+A dropped connection before the first response header can still follow a
+complete request. In that case the client says the outcome is unknown.
+
 ## Embedded storage backends
 
 An embedded host can also supply `records: (config) => WebStore` independently
@@ -1707,19 +1782,20 @@ prints Showcase M-101. For another sheet, set its number explicitly in the scrip
 
 ```ts
 documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } });
+documents.exportModel(ctx, { format: "pdf", scope: { view: "Floor Plan - Level 1" } });
+documents.renderSheet(ctx, "M-101", { includeMarkups: true, save: true, fileName: "M-101-review.png" });
+documents.renderView(ctx, "Floor Plan - Level 1", { save: true, fileName: "level-1-plan.png" });
 ```
 
-This writes one review PDF per request in **Files → Sheet PDFs**. Download it
-while signed in to the model. No revision or issue mark is added. For a script
-that edits the model, the export follows the approved save.
+This writes one review file per request in **Files → Sheet PDFs**, **Files → View PDFs**, or **Files → Drawing PNGs** (previews without `save: true` remain transient and create no Files entry). Download it while signed in to the model. No revision or issue mark is added. For a script that edits the model, the export follows the approved save.
 
-For a saved sheet on an open proposal, run `branch-ifc-revisions` on Main
+For a saved sheet or view on an open proposal, run `branch-ifc-revisions` on Main
 first. With edit access to the proposal, use the complete revision array as
 `reads.linkedRevisions` on the branch. The proposal may be made from Main or
 from another open proposal. A read-only script can call
-`documents.renderSheet` or export a sheet PDF. The web assistant reads the
-saved proposal views, cuts Main's current IFC and keeps the PDF with the
-proposal. A pinned script may edit the model instead. Export the sheet in a
+`documents.renderSheet`, `documents.renderView`, or export a sheet/view PDF or PNG. The web assistant reads the
+saved proposal views, cuts Main's current IFC and keeps the exported file with the
+proposal. A pinned script may edit the model instead. Export the sheet or view in a
 separate script after the edit is saved. Other exports also require a
 separate script. Refresh the revisions if a file or placement changes: the
 refusal names the current ones.
@@ -1728,8 +1804,9 @@ Plan and reflected ceiling plan viewports use the same authorized IFC cuts as
 the web plan renderer. A missing or ambiguous storey must be resolved before
 printing. Check the returned linked plan count and print notes. Section and 3D
 viewports print native geometry only. Keep the original sheet and linked
-sources for coordination. The legacy single-sheet pack tool stores a local
-file and does not use this route.
+sources for coordination. Hosted legacy single-sheet/view PDF prints and kept PNGs
+(`bim_print_sheet_pdf`, `bim_print_view_pdf`, `bim_render_sheet_image` / `bim_render_view_image`
+with `keep_copy: true`) reuse this same hosted export storage (disk or S3) and Files access checks.
 
 ## Guests
 
@@ -1792,6 +1869,8 @@ checks do not certify that a PDF is safe or that its contents are correct.
 Use **My models → Share → Manage releases** as the confirmed owner. Save a private copy of Main, open the preview and check the walk and the entire PDF before publishing. The server accepts only a printed, issued or exported PDF from this model and revision. Check title blocks, addresses and signatures. The guest projection includes all shared game views. A view crop is not a confidentiality boundary. Never publish a building that must remain confidential.
 
 Use `rendering.showcaseSnapshot(ctx)` with `reads: { all: true }` to inspect the private guest projection and missing assets in a script. The example `showcase-snapshot` reports counts. The host rebuilds from the saved revision and accepts no scene bytes from a script. Choose a starting room with `rendering.walkthroughPreset(ctx, { id: "guest-start", roomId })`.
+
+For the connected assistant workflow, use [showcase-release](../../docs/CONNECT-AN-AGENT.md#publish-a-read-only-walkthrough-from-hosted-main). The owner can inspect status and approve saving, publishing or withdrawing one release at a time through the hosted script API.
 
 An unlisted public link works for anyone who has it. Copy the iframe into an HTTPS page. The Mutiny gallery and the organization portfolio are separate opt-ins. Company credit requires a current owner or manager of a shared organization. A portfolio site can fetch `/api/showcases?organization=<organization UUID>` without credentials and optionally pass a project slug in `slug`. The general gallery uses `/api/showcases`. Both return at most 24 releases, newest first. Build links from the app origin and `/showcase/<id>`. Check authority by organization ID, never by name. Withdrawal retires the URL, including its PDF and shape routes. It cannot recall downloaded copies.
 

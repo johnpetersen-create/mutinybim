@@ -42,6 +42,8 @@ export interface BodyRecord {
   readonly plumb: boolean;
   /** A level name when the element's height is assumed: compared only with bodies of the same name (or with known heights). */
   readonly layer: string | null;
+  /** Plain-words basis when a class body provider substituted an assumed dimension (e.g. default depth). */
+  readonly assumed?: string;
   pieces(): readonly Convex[];
   /** A slab part kept as a mesh file: its solid spans on a vertical line, from its own triangles (`ElementShape.line`). */
   line?(): MeshLineReader | null;
@@ -147,6 +149,7 @@ class Body implements BodyRecord {
     readonly layer: string | null,
     readonly trianglesMm?: readonly number[],
     readonly straight?: LinkedStraightBody,
+    readonly assumed?: string,
   ) {}
 
   pieces(): readonly Convex[] {
@@ -263,6 +266,7 @@ export class IndexState {
   private linkedModels: readonly LinkedModelIndex[] = [];
   private readonly pieceCache = new Map<number, readonly Convex[]>();
   private readonly lineCache = new Map<number, MeshLineReader | null>();
+  private readonly assumedOf = new Map<number, string>();
   // Surfaces: ours as records; linked ones as (model, element) per slot, read on demand.
   private readonly surfaces: Array<Surface | undefined> = [];
   private surfaceLinkedModelOf = new Int32Array(1024).fill(-1);
@@ -354,6 +358,7 @@ export class IndexState {
       this.layerNames[this.layerOf[slot] ?? 0] ?? null,
       linkedEl?.trianglesMm,
       linkedEl?.straight,
+      m < 0 ? this.assumedOf.get(slot) : undefined,
     );
   }
 
@@ -628,6 +633,16 @@ export class IndexState {
       for (const id of ids) {
         const el = data[id];
         if (!el) continue;
+        // A centered branch stores its port on the axis. The host alone can
+        // change the fitting's hub and the cutback of its connected run.
+        if (el.kind === "run_segment") {
+          for (const branch of el.branches) {
+            const fitting = data[branch];
+            if (fitting?.kind !== "run_fitting" || fitting.host?.segmentId !== id || !usesFittingRings(fitting)) continue;
+            (out ??= new Set(ids)).add(branch);
+            for (const leg of joinedRunIds(fitting)) if (data[leg]?.kind === "run_segment") out.add(leg);
+          }
+        }
         if (el.kind === "run_fitting" && usesFittingRings(el)) {
           for (const leg of joinedRunIds(el)) {
             if (data[leg]?.kind === "run_segment") (out ??= new Set(ids)).add(leg);
@@ -864,7 +879,7 @@ export class IndexState {
    * The box of a part that is the same here and in `next`: it is read from the part, its type and its level, and none
    * of them is in `changedIds`. Its role also depends on the classes in force, so that is read again.
    */
-  private unchangedPart(next: Elements, el: BimElement, changedIds: ReadonlySet<string>): Pick<ElementShape, "role" | "layer" | "box"> | undefined {
+  private unchangedPart(next: Elements, el: BimElement, changedIds: ReadonlySet<string>): Pick<ElementShape, "role" | "layer" | "assumed" | "box"> | undefined {
     if (el.kind !== "part" || changedIds.has(el.id) || changedIds.has(el.typeId) || changedIds.has(el.levelId)) return undefined;
     const slot = this.slotOf.get(el.id);
     const box = slot === undefined ? undefined : this.grid.box(slot);
@@ -919,6 +934,8 @@ export class IndexState {
     this.elementKindOf[slot] = this.kindCode(el.kind);
     this.pieceCache.delete(slot);
     this.lineCache.delete(slot);
+    if (shape.assumed) this.assumedOf.set(slot, shape.assumed);
+    else this.assumedOf.delete(slot);
     this.grid.insert(slot, shape.box);
   }
 
@@ -1070,6 +1087,7 @@ export class IndexState {
     this.elementKindOf[slot] = 0;
     this.pieceCache.delete(slot);
     this.lineCache.delete(slot);
+    this.assumedOf.delete(slot);
     this.free.push(slot);
   }
 

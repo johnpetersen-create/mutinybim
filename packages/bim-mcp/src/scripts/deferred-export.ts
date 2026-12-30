@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { BRANCH_SEPARATOR, DEFAULT_SETTINGS, metricSetDigest, parseBranchModelId, type ModelState } from "@permitzip/bim-kernel";
+import { BRANCH_SEPARATOR, DEFAULT_SETTINGS, metricSetDigest, parseBranchModelId, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { RENDER_QUALITY_TIER, flythroughFrameCount, type PresentationRenderJob, type ScriptExportRequest } from "@permitzip/bim-script";
 import type { ModelAccess, ModelArgs, PinnedSheetAccess, ScriptExportedFile, ScriptToolHost } from "../host";
 import { defaultExportProjectId, exportScriptRequests } from "./export-files";
@@ -44,6 +44,13 @@ export function scriptExportManifest(
         ...(r.target === "bcf" ? (r.findings ? { findings: { count: r.findings.length, rules: [...new Set(r.findings.map((f) => f.rule))].sort().slice(0, 12) } } : { questions: r.questions ?? "all" }) : {}),
         // A metrics package names its set and how many metrics; the values are computed from the saved revision.
         ...(r.metrics === undefined ? {} : { metrics: { set: r.metrics.id, count: r.metrics.metrics.length, set_digest: metricSetDigest(r.metrics) } }),
+        ...(r.image === undefined ? {} : {
+          ...(r.image.dpi === undefined ? {} : { dpi: r.image.dpi }),
+          ...(r.image.maxPx === undefined ? {} : { max_px: r.image.maxPx }),
+          ...(r.image.longEdgePx === undefined ? {} : { long_edge_px: r.image.longEdgePx }),
+          ...(r.image.includeMarkups === undefined ? {} : { include_markups: r.image.includeMarkups }),
+          ...(r.image.monochromeSheet === undefined ? {} : { monochrome_sheet: r.image.monochromeSheet }),
+        }),
       },
       ...(r.render ? { render: renderSettings(r.render) } : {}),
     })),
@@ -81,7 +88,11 @@ export function describeScriptExports(requests: readonly ScriptExportRequest[]):
       : `${r.scope.ids.length} named element(s)`;
     const settings = [r.schema === "IFC4" && "bounded IFC4 profile", r.include4d && "construction schedule with planned dates and element assignments", r.zip && "ZIP with embedded pictures and PDF pages, including content outside visual crops", r.version, r.mode, r.detail, r.unit, r.upAxis && `${r.upAxis}-up`, r.centerAtOrigin !== undefined && (r.centerAtOrigin ? "centred" : "not centred"), r.points && `${r.points.length} points`, r.columns?.replace("_", ", "), r.zones && `${r.zones.length} zones`,
       r.target === "bcf" && (r.findings ? `${r.findings.length} finding${r.findings.length === 1 ? "" : "s"}` : r.questions ? `questions ${r.questions.slice(0, 8).join(", ")}${r.questions.length > 8 ? ` and ${r.questions.length - 8} more` : ""}` : "every question"),
-      r.metrics && `metric set ${r.metrics.id}, ${r.metrics.metrics.length} metrics`].filter(Boolean);
+      r.metrics && `metric set ${r.metrics.id}, ${r.metrics.metrics.length} metrics`,
+      r.image?.includeMarkups && "with markups",
+      r.image?.monochromeSheet && "monochrome",
+      r.image?.dpi && `${r.image.dpi} dpi`,
+      r.image?.longEdgePx && `${r.image.longEdgePx} px long edge`].filter(Boolean);
     return `Export ${JSON.stringify(r.label)} as ${r.target} (${[scope, ...settings].join(", ")})${r.fileName ? ` to ${JSON.stringify(r.fileName)}` : ""}.`;
   });
 }
@@ -177,7 +188,7 @@ export async function writeScriptExports(
   model: ModelState,
   requests: readonly ScriptExportRequest[],
   approvedWrite: boolean,
-  { pinnedSheet, signal: callerSignal }: { readonly pinnedSheet?: PinnedSheetAccess; readonly signal?: AbortSignal } = {},
+  { pinnedSheet, linkedSources, signal: callerSignal }: { readonly pinnedSheet?: PinnedSheetAccess; readonly linkedSources?: readonly LinkedSurfaceSource[]; readonly signal?: AbortSignal } = {},
 ): Promise<readonly ScriptExportedFile[]> {
   // Approval commits the export independently of the caller's connection.
   const signal = approvedWrite ? undefined : callerSignal;
@@ -186,8 +197,8 @@ export async function writeScriptExports(
   const issue = helpers.exportDestinationIssue?.(target);
   if (issue) throw new Error(issue);
   return helpers.exportFiles
-    ? helpers.exportFiles(extra, target, model, requests, { approvedWrite, ...(pinnedSheet ? { pinnedSheet } : {}), ...(signal ? { signal } : {}) })
-    : exportScriptRequests(model, requests, signal ? { signal } : {});
+    ? helpers.exportFiles(extra, target, model, requests, { approvedWrite, ...(pinnedSheet ? { pinnedSheet } : {}), ...(linkedSources?.length ? { linkedSources } : {}), ...(signal ? { signal } : {}) })
+    : exportScriptRequests(model, requests, { ...(linkedSources?.length ? { linked3d: linkedSources } : {}), ...(signal ? { signal } : {}) });
 }
 
 /** An optional effect of the existing apply. Never export a rebase, a predicted revision, or the newer head. */

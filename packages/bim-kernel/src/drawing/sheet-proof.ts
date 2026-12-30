@@ -11,7 +11,8 @@
  *   a viewport title, north arrow, schedule text or words in a sheet table.
  *   Their boxes cross by at least 1 mm both ways, or one is at least half
  *   covered. A sheet note also collides when the centerline of a printed
- *   line crosses at least 1 mm of a shaded 3D face. `tight`: two text boxes
+ *   line crosses at least 1 mm of a shaded 3D face. A solid horizontal
+ *   sheet line crossing at least 1 mm of a schedule word also collides. `tight`: two text boxes
  *   cross by 0.3 to 1 mm, touching rather than illegible. Text boxes are
  *   estimated from the kernel's glyph widths, not measured from a font, so a
  *   near miss can read as a hit and the other way round. A dimension whose
@@ -74,7 +75,7 @@ import { clipSegmentToPolygon, pointInPolygon } from "./polygon-clip";
 import { OutlineGrid } from "../outline-grid";
 import { modelFills, proofViewports, ProofViewports, tableCellLinesAt, viewportTextAt, withoutHiddenLines, type ProofViewport } from "./proof-viewports";
 import { sheetPaintOrder, type Primitive, type SheetScene } from "./sheet";
-import { estimatedTextBox } from "./printed-text";
+import { estimatedTextBox, printedTextWidthMm } from "./printed-text";
 import { draftingItemShown } from "../view-categories";
 import { calloutHead, HEAD_RADIUS_MM } from "../annotation/callouts";
 export { estimatedTextBox } from "./printed-text";
@@ -400,6 +401,8 @@ function proofInScope(model: ModelState, sheetId: string, opts: SheetProofOption
   // A frame already reported by Print Proof needs no second warning for its contents.
   const pastBorder = new Set(overhangs.filter(o => !o.at).map(o => o.viewportId));
   const hasSheetNotes = sheetItems.some(item => item.lines?.length);
+  const crossed = new Set<PrintedText>();
+  const checkRule = scheduleRules(index.itemsByOwner.get(sheet.id) ?? [], sheetItems, tol, findings, crossed);
 
   // A cached sheet has no per-viewport boundaries or original text blocks.
   function drawForProof(viewport: Viewport, rawView: ViewElement): ProofViewport {
@@ -433,12 +436,14 @@ function proofInScope(model: ModelState, sheetId: string, opts: SheetProofOption
     }
 
     if (view.viewType === "schedule") {
-      // Lint needs only printed ink, and only where a sheet note could cover it.
-      if (opts.labelsOnly && !hasSheetNotes) continue;
+      // Lint needs schedule ink only where a sheet note or rule could cover it.
+      if (opts.labelsOnly && !hasSheetNotes && !checkRule) continue;
+      const reported = new Set<string>();
       const rows = opts.labelsOnly ? [] : scheduleProof(model, view, frame, texts, findings);
       texts.forEach((t, i) => {
         const rowIds = rows[i];
         const cell = { ...printed(t, null, "view", view.id, vp), ...(rowIds ? { rowIds } : {}) };
+        checkRule?.(view, reported, t, cell);
         if (hasSheetNotes && t.text.trim()) sheetInk.push(cell);
         if (!opts.labelsOnly) allTexts.push(cell);
       });
@@ -525,6 +530,7 @@ function proofInScope(model: ModelState, sheetId: string, opts: SheetProofOption
   }
 
   const crowded = overlaps(labels, sheetInk, noteLines, tol, findings);
+  for (const cell of crossed) crowded.add(cell);
   if (shaded.length) {
     const hits = notesOnFaces(sheetItems, shaded, tol, findings);
     for (const label of labels) if (label.ownerKind === "note" && label.owner && hits.has(label.owner)) crowded.add(label);
@@ -744,6 +750,50 @@ function coveredDimensions(model: ModelState, scene: SheetScene, findings: Sheet
       n.covered = true;
     }
   }
+}
+
+/** Sheet lines print over viewports at their stored paper coordinates. Index just solid horizontal
+ * drawing items so a schedule's own grid, a leader or a hatch can never become a rule here. */
+function scheduleRules(items: readonly DrawingItem[], printedItems: readonly PrintedSheetItem[], tol: number, findings: SheetProofFinding[], crossed: Set<PrintedText>) {
+  const rules = new OutlineGrid<{ outline: readonly Vec2[]; id: string; y: number; left: number; right: number }>(12, (poly, at) => pointInPolygon(at, poly));
+  let any = false;
+  for (const item of items) {
+    if (item.shape !== "line" || (item.lineStyle?.pattern ?? "solid") !== "solid" || item.lineStyle?.colour?.toLowerCase() === "#ffffff") continue;
+    const [a, b] = item.points;
+    if (!a || !b || a.y !== b.y || a.x === b.x) continue;
+    rules.add({ outline: [a, b], id: item.id, y: a.y, left: Math.min(a.x, b.x), right: Math.max(a.x, b.x) });
+    any = true;
+  }
+  if (!any) return;
+  const masks = items.filter(item => item.shape === "region" && item.fill?.masking).map(item => item.points);
+  for (const item of printedItems) if (item.text?.mask) masks.push(noteLabel(item.text, null, -1, item).poly);
+
+  return (view: ViewElement, reported: Set<string>, t: TextPrim, cell: PrintedText) => {
+    if (t.rotate || !cell.text.trim()) return;
+    const { minX, maxX, minY, maxY } = cell.box;
+    for (const rule of rules.candidates(cell.poly)) {
+      if (rule.y <= minY + tol || rule.y >= maxY - tol || rule.right <= minX || rule.left >= maxX) continue;
+      // Keep whitespace between words usable. Locate the finding on the crossing itself.
+      let x = minX;
+      for (const part of cell.text.match(/\S+|\s+/g) ?? []) {
+        const left = Math.max(rule.left, x);
+        x += printedTextWidthMm(part, t.size, t.bold);
+        const right = Math.min(rule.right, x);
+        if (!part.trim() || right - left <= tol || right - left < COLLISION_DEPTH_MM) continue;
+        const at = { x: (left + right) / 2, y: rule.y };
+        if (masks.some(poly => pointInPolygon(at, poly))) continue;
+        // Count each struck label for lint, while giving one repair per line and schedule.
+        crossed.add(cell);
+        if (reported.has(rule.id)) break;
+        findings.push({
+          kind: "collision", ids: [rule.id, view.id], at: round(at),
+          message: `A horizontal sheet line crosses "${cell.text}" in schedule "${view.name}". Move or shorten the line to clear the text.`,
+        });
+        reported.add(rule.id);
+        break;
+      }
+    }
+  };
 }
 
 /** Test the middle of each printed line against the actual clipped faces, including on a rotated note.

@@ -49,9 +49,9 @@ const TEST_TERMINAL: PartTypeDefinition = {
 };
 
 describe("Floor plan vs RCP hidden-line depth ordering (looking down vs looking up)", () => {
-  test("overhead run occludes lower ceiling terminal in floor_plan, while ceiling terminal occludes overhead run in ceiling_plan", () => {
-    let m: ModelState = { modelId: "m-depth", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
-    m = runAll(m, [
+  function crossing(visualStyle: "hidden_line" | "shaded_edges" = "hidden_line"): ModelState {
+    const m: ModelState = { modelId: "m-depth", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    return runAll(m, [
       { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
       { type: "save_part_types", types: [{ typeId: "pt-term", definition: TEST_TERMINAL }] },
       // Ceiling terminal at 9'-6" (2896 mm, top 3046 mm) right at (3000, 3000)
@@ -76,7 +76,7 @@ describe("Floor plan vs RCP hidden-line depth ordering (looking down vs looking 
         name: "L1 Floor Plan",
         viewType: "floor_plan",
         crop: { min: { x: 0, y: 0 }, max: { x: 6000, y: 6000 } },
-        props: { level: "Level 1", scale: 48, visualStyle: "hidden_line" },
+        props: { level: "Level 1", scale: 48, visualStyle },
       },
       {
         type: "create_view",
@@ -84,10 +84,28 @@ describe("Floor plan vs RCP hidden-line depth ordering (looking down vs looking 
         name: "L1 RCP",
         viewType: "ceiling_plan",
         crop: { min: { x: 0, y: 0 }, max: { x: 6000, y: 6000 } },
-        props: { level: "Level 1", scale: 48, visualStyle: "hidden_line" },
+        props: { level: "Level 1", scale: 48, visualStyle },
       },
     ]);
+  }
 
+  test.each(["v-floor", "v-rcp"])("%s retains the duct solid for shaded fills only", (viewId) => {
+    // Count actual solids kept by owner, independent of GC timing and machine size.
+    function keepsDuct(model: ModelState): boolean {
+      const set = jest.spyOn(Map.prototype, "set");
+      try {
+        buildViewScene(model, viewId);
+        return set.mock.calls.some(([id, body]) => id === "sa-over-s1" && body?.owner === id && Array.isArray(body.pieces));
+      } finally {
+        set.mockRestore();
+      }
+    }
+    expect(keepsDuct(crossing("shaded_edges"))).toBe(true);
+    expect(keepsDuct(crossing())).toBe(false);
+  });
+
+  test("overhead run occludes lower ceiling terminal in floor_plan, while ceiling terminal occludes overhead run in ceiling_plan", () => {
+    const m = crossing();
     const floorScene = buildViewScene(m, "v-floor");
     const rcpScene = buildViewScene(m, "v-rcp");
     expect(floorScene).not.toBeNull();

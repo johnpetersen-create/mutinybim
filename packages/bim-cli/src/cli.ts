@@ -61,11 +61,13 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   auth login --model <id> --links              also allow immediate IFC link changes
   files ifc-list | ifc-link <file> [--reference <id>] | ifc-update <id> --patch <json> | ifc-unlink <id>
   auth login --model <id> --files              allow Main file access and proposed edits
-  files list --model <id> [--page <n>]         list uploaded sources and media
-  files put <path> --model <id>                upload to shared model files
+  files list --model <id> [--page <n>]         list uploaded sources, briefs and media
+  files put <path> --model <id> [--audience all|editors]
+                                               upload a source file or plain-text brief
+  files audience <file-id> --model <id> --to <all|editors> [--confirm-shared]
   files get <file-id> --model <id> --out <new path>
-  files link <file-id> --model <id> --level <name> [--unit mm | --scale 1:100] [--page 1] [--apply]
-  files reload <file-id> --model <id> --underlay <id> --expected <digest> [--unit mm] [--apply]
+  files link <file-id> --model <id> --level <name> [--unit mm | --scale 1:100] [--page 1] [--confirm-shared] [--apply]
+  files reload <file-id> --model <id> --underlay <id> --expected <digest> [--unit mm] [--confirm-shared] [--apply]
   auth login [--model <id> [--branch <id> | --member]]  browser sign-in, read only by default
   auth login --native --member --server <origin>  standalone account, use --native on each command
   auth token --model <id> [--branch <id>]       authorize a short-lived token for a pipe
@@ -558,7 +560,7 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
   if (!target) throw new UsageError("Give --out <file.ifc>.");
   const { exportIfc, exportIfc4Architecture, Ifc4ArchitectureRefusal, IFC4_ARCHITECTURE_SCHEMA, IFC_SCHEMA } = await import("@permitzip/bim-ifc");
   const schema = p.named.get("schema")?.toUpperCase() ?? IFC_SCHEMA;
-  if (schema !== IFC_SCHEMA && schema !== IFC4_ARCHITECTURE_SCHEMA) throw new UsageError("--schema takes IFC4X3_ADD2 or IFC4 (bounded architecture, services, equipment and site).");
+  if (schema !== IFC_SCHEMA && schema !== IFC4_ARCHITECTURE_SCHEMA) throw new UsageError("--schema takes IFC4X3_ADD2 or IFC4 (bounded architecture, services, equipment, tray, busway and site).");
   const model = remote ?? await readModel(io, file);
   if (!remote && file && (resolve(file) === resolve(target) || await io.sameFile?.(file, target))) {
     throw new Refusal("The IFC output would replace the input model. Choose another filename.");

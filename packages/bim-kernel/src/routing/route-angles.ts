@@ -691,6 +691,13 @@ export function snapRouteWaypoint(input: SnapRouteWaypointInput): SnapRouteWaypo
   const candidates = headings.map((h) => normalizeDeg(h + (relative ? inDeg : frameDeg)));
   let pool = candidates;
   if (inDeg !== null) {
+    // An off-grid leg (45° on a 30° grid) turns to headings the grid alone doesn't hold.
+    if (!relative && mode === "snap" && !legal.allowsAnyAngle) {
+      for (const turn of legal.turnAnglesDeg) for (const signed of [turn, -turn]) {
+        const h = normalizeDeg(inDeg + signed);
+        if (!candidates.some((c) => angularDiffDeg(c, h) < 0.05)) candidates.push(h);
+      }
+    }
     const valid = candidates.filter((h) => isLegalTurnAngle(legal, angularDiffDeg(inDeg, h)));
     if (valid.length > 0) {
       pool = valid;

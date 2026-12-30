@@ -25,6 +25,7 @@ export { LAYER_PACKAGES_SHEET, LAYER_PACKAGES_SHEET_ID, layerPackagesSheetSpec }
 export { OPTION_VS_BASE_SHEET, OPTION_VS_BASE_SHEET_ID, OPTION_VS_BASE_KEYS, optionVsBaseSheetOptions, optionVsBaseSheetSpec, type OptionVsBaseOption } from "./option-vs-base-sheet";
 export { RATING_SWAP_SHEET, RATING_SWAP_SHEET_ID, ratingSwapSheetSpec } from "./rating-swap-sheet";
 export { OPENING_RATING_RULE, openingRatingRule, openingRatingShortfalls } from "./opening-rating-rule";
+export { DOOR_HANDOVER_NOT_CHECKED, DOOR_HANDOVER_SHEET, DOOR_HANDOVER_SHEET_ID, doorHandoverReview, doorHandoverSheetSpec, type DoorHandoverRead, type DoorHandoverWall } from "./door-handover";
 export { TILE_LAYOUT_SHEET, TILE_LAYOUT_SHEET_ID, tileLayoutSheetSpec } from "./tile-layout-sheet";
 export * from "./countertop";
 export * from "./countertop-sheet";
@@ -84,6 +85,7 @@ export { SLOPE_ZONE_KEY_PREFIX, MAX_SLOPE_ZONES, type RoofSlopeZone } from "./ro
 export { CREATION_ONLY_VALUES, creationOnlyValueRefusal } from "./creation-only";
 export { egressRoutes, type EgressDoor, type EgressDoorOpens, type EgressLeg, type EgressReport, type EgressRoute, type EgressRouteOptions, type EgressRouteSpec, type EgressStatus } from "./egress-routes";
 export { EGRESS_ROUTE_SHEET, EGRESS_ROUTE_SHEET_ID, egressRouteSheetSpec, parseEgressRoutes } from "./egress-routes-sheet";
+export { type FirestopComparison, type FirestopLimit, type FirestopListing, type FirestopMatch } from "./firestop-listing";
 export { ratedCrossings, type RatedCrossing, type RatedCrossingHost, type RatedCrossingOptions, type RatedCrossingReport, type RatedCrossingStatus, type RatedCrossingWay } from "./rated-crossings";
 export { RATED_CROSSING_SHEET, RATED_CROSSING_SHEET_ID, ratedCrossingSheetSpec } from "./rated-crossings-sheet";
 export { RATED_OPENINGS_SHEET, RATED_OPENINGS_SHEET_ID, ratedOpeningsSheetSpec } from "./rated-openings-sheet";
@@ -93,7 +95,7 @@ export { roomFinishSchedule, type RoomCeilingFinish, type RoomFinish, type RoomF
 export { compartmentReport, type Compartment, type CompartmentBeyond, type CompartmentIssue, type CompartmentOpening, type CompartmentOptions, type CompartmentProblemKind, type CompartmentRating, type CompartmentReport, type CompartmentSide } from "./compartments";
 export { COMPARTMENT_SHEET, COMPARTMENT_SHEET_ID, compartmentSheetSpec } from "./compartments-sheet";
 export { assemblyFireEvidenceReport, assemblyFireInputProblem, ASSEMBLY_FIRE_MAX_EVIDENCE, ASSEMBLY_FIRE_MAX_PARTICIPANTS, ASSEMBLY_FIRE_MAX_ROWS, ASSEMBLY_FIRE_ROLES, type AssemblyFireEvidenceInput, type AssemblyFireEvidenceItem, type AssemblyFireEvidenceReport, type AssemblyFireEvidenceRow, type AssemblyFireParticipant, type AssemblyRole, type FirePerformance, type RecordedFirePerformance } from "./assembly-fire-evidence";
-export { ARCHITECTURE_RATINGS, FIRE_RESISTANCE_RATING, SMOKE_BARRIER_RATING, ACOUSTIC_RATING, stcClass, FIRE_RESISTANCE_KEY, DOOR_FIRE_RATING_KEY, ratingHours } from "./ratings";
+export { ARCHITECTURE_RATINGS, FIRE_RESISTANCE_RATING, SMOKE_BARRIER_RATING, ACOUSTIC_RATING, stcClass, scheduleFireRatingText, FIRE_RESISTANCE_KEY, DOOR_FIRE_RATING_KEY, ratingHours } from "./ratings";
 // Plain data for host screens (tab ids, labels, slots); a host imports `ADDON_UI` under its own name.
 export { ARCHITECTURE_FIELD_PROVIDER } from "./fields";
 export { ARCHITECTURE_IFC_RELATIONS, OPENING_IFC_RELATIONS, ROOF_IFC_RELATIONS, STAIR_IFC_RELATIONS } from "./ifc";

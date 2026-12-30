@@ -3,7 +3,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { asElementId, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
 import { readTracerPlayback, tracerPassagesCommand, tracerSliceCommand, type TracerSliceInput } from '@permitzip/bim-pack-thermal'
-import { TracerPlaybackPanel } from '../src/editor/ventilation/TracerPlaybackPanel'
+import { playbackForView } from '../src/editor/ventilation/thermal-rail'
+import { TracerPlaybackRail, TracerPlaybackPanel } from '../src/editor/ventilation/TracerPlaybackPanel'
 
 const view = { id: 'plan', name: 'Upper plane', kind: 'view', viewType: 'floor_plan', props: { level: 'Upper' } } as unknown as ViewElement
 const model = { modelId: 'demo', settings: {}, elements: {
@@ -169,4 +170,40 @@ it('isolates solved duct sections on the original clock and refuses stale or dup
   ] }))
   click('Passages')
   expect(viewer.setScalarField).toHaveBeenLastCalledWith(expect.objectContaining({ roundCells: [] }))
+})
+
+it('opens exactly the requested 3D run paused, resets on a repeat and clears rather than substituting another run', () => {
+  const volume = { runId: 'A', nx: 2, ny: 2, nz: 2, x0Mm: 500, y0Mm: 500, z0Mm: 3900,
+    dxMm: 1000, dyMm: 500, dzMm: 200, sourceCell: 2, outletCells: [7], mask: 'IAAAIF',
+    frames: ['AG', 'AAgAwAAAIAYA4A', 'ABYAAD'] }
+  const props = tracerSliceCommand(model, 'plan', { ...spec, playback: { ...spec.playback!, volume } }).props
+  const first = { ...plan, props: { ...plan.props, ...props } } as ViewElement
+  const second = { ...first, id: asElementId('second'), name: 'Second case' }
+  const live: ModelState = { ...saved, elements: { ...saved.elements, plan: first, second } }
+  const viewer = { setScalarField: jest.fn(), frameScalarField: jest.fn() }
+  const close = jest.fn()
+  const rail = (m: ModelState, nonce = 1) => <TracerPlaybackRail model={m} error={null} onClose={close}
+    scalarViewer={viewer} viewRequest={{ viewId: 'second', nonce }} levelId={null} levelName={null}
+    onSelectSpace={jest.fn()} onOpenSpaces={jest.fn()} canEdit={false} />
+  expect(playbackForView(plan as ViewElement)).toBeNull()
+  expect(playbackForView(second)?.railId).toBe('tracer-3d')
+  const { rerender } = render(rail(live))
+  expect(screen.getByText('Second case')).toBeTruthy()
+  expect(screen.queryByText(first.name)).toBeNull()
+  expect(viewer.setScalarField).toHaveBeenCalledWith(expect.objectContaining({ nx: 2 }))
+  fireEvent.click(screen.getByRole('button', { name: 'Play' }))
+  expect(screen.getByRole('button', { name: 'Pause' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: /Jump to first visible/ }))
+  expect(screen.getByText('120 s elapsed')).toBeTruthy()
+  rerender(rail(live, 2))
+  expect(screen.getByText('0 s elapsed')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Play' })).toBeTruthy()
+  rerender(rail({ ...live, elements: { ...live.elements, fan: { ...live.elements.fan, mark: 'changed' } } } as ModelState))
+  expect(screen.getByRole('status').textContent).toMatch(/OUT OF DATE/)
+  expect(viewer.setScalarField).toHaveBeenLastCalledWith(null)
+  rerender(rail({ ...live, elements: { ...saved.elements, plan: first } }))
+  expect(screen.getByRole('status').textContent).toMatch(/no longer available/)
+  expect(screen.queryByLabelText('Tracer frame')).toBeNull()
+  fireEvent.click(screen.getByText('Close'))
+  expect(close).toHaveBeenCalled()
 })

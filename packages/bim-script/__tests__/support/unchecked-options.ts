@@ -71,7 +71,7 @@ export const UNCHECKED_OPTIONS: Readonly<Record<string, string>> = {
     addSurfaceDecal attachLibraryAsset cameraPath importSiteBuildingsGeoJson importSiteDemGrid setMaterialPlanarReflection setSiteContext
     setSiteImageryGeoBounds solarPosition stillSpec visualAssets`,
   routes: `
-    branch connectInto continueToSide deleteRun drop ductBank fittingSlots fittingTypes reachableFrom reviewSelection setSystemGraphics`,
+    branch connectInto continueToSide drop ductBank fittingSlots fittingTypes reachableFrom reviewSelection setSystemGraphics`,
   schedule: `
     addStage analyzeGantt editStage shiftStage stages`,
   sequence: `

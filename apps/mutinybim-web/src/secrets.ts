@@ -78,6 +78,14 @@ export function digestSha512(value: string): string {
 }
 
 /**
+ * Algorithm-agile CNSA 2.0 SHA-512 digest for opaque assistant/CLI OAuth
+ * codes, access tokens, refresh tokens, and client secrets.
+ */
+export function assistantTokenDigest(token: string): string {
+  return `s512:${digestSha512(token)}`;
+}
+
+/**
  * Binds an OAuth `state` parameter to the initiating browser's HttpOnly nonce
  * cookie using SHA-512 so a callback URL cannot be replayed in another browser.
  */

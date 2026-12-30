@@ -1,5 +1,6 @@
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { partMountState, isReadonlyArray, elementsOfKind, type Command, type ConduitType, type ModelState, type ParamValue, type PartTypeDefinition, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
+import { SUPPLY_STANDARD_NAME, supplyStandardOf, type SupplyStandard } from "@permitzip/bim-pack-electrical";
+import { partMountState, isReadonlyArray, elementsOfKind, type Command, type ConduitType, type InputRef, type ModelState, type ParamValue, type PartTypeDefinition, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { refuseExtraUnit } from "./length-option";
 import { measureIn, type Measure, type MoneyAmount } from "@permitzip/bim-units";
 import { DEMAND_FACT_NAME, type RunResult } from "@permitzip/bim-calc";
@@ -16,23 +17,33 @@ export type { PlacedConduitBox, PlaceConduitBoxSpec } from "./kit-run-parts";
 import { powerScenario } from "./kit-power-scenario";
 import { comparePowerVariants } from "./kit-power-variants";
 import { loadBasis } from "./kit-load-basis";
+import { utilityBoundary } from "./kit-utility-boundary";
 import { documents } from "./kit-documents";
+
+export type ElectricalSupplyStandard = SupplyStandard;
 
 export type { DeclaredPowerTransfer, DeclaredPowerVariant, PowerVariantComparisonSpec, PowerVariantComparison } from "./kit-power-variants";
 export type { PowerScenarioDevice, PowerScenarioConnection, PowerScenarioSpec, PowerScenarioReport } from "./kit-power-scenario";
 export type { LoadBasisSpec, LoadBasisConsumerInput, LoadBasisFacts, LoadBasisReport, LoadBasisRow } from "./kit-load-basis";
+export type { UtilityAmountInput, UtilityBoundarySpec, UtilityBoundaryReport, UtilityEndpoint } from "./kit-utility-boundary";
 
 /**
  * `electrical`: photometric & emergency egress lighting helpers for scripts.
  *
- * Keeps `@permitzip/bim-script` strictly free of direct pack imports by issuing
+ * Uses the working model for reads and issues
  * ordinary kernel edits (`save_catalog_entry`, `set_element_values`,
- * `set_view_properties`) and invoking the Electrical pack's registered
+ * `set_view_properties`) and invokes the Electrical pack's registered
  * `CALC_POINT` calculations (`electrical.photometrics_normal`,
  * `electrical.photometrics_egress`) on the script's live working model.
  */
 
-export type LuminaireEmergencyMode = "none" | "battery_pack" | "generator_circuit" | "inverter";
+/** Segment-wide declarations. Omit a field to keep it, pass null to clear it. */
+export interface RacewayInstallation {
+  readonly grade?: "above" | "below" | null;
+  readonly pvcSchedule?: "40" | "80" | null;
+}
+
+export type LuminaireEmergencyMode = "none" | "battery_pack" | "generator_circuit" | "inverter" | "self_powered";
 export type LuminaireEmergencyRole = "luminaire" | "emergency_heads" | "exit_sign";
 export type PhotometricOverlayMode = "off" | "normal" | "egress" | "site";
 
@@ -454,6 +465,14 @@ export interface LoadScenarioSpec {
 }
 
 /** One scenario's totals: null totals and the reasons when it is unresolved. */
+export interface LoadScenarioPhaseTotalResult {
+  readonly phase: "A" | "B" | "C";
+  readonly connectedVa: number;
+  readonly simultaneousVa: number;
+  /** Equivalent amps from the VA allocated to this phase, excluding unassigned starting load. Not a conductor current or rating. */
+  readonly simultaneousA: number;
+}
+
 export interface LoadScenarioRowResult {
   readonly name: string;
   readonly basis: string;
@@ -465,6 +484,8 @@ export interface LoadScenarioRowResult {
   readonly simultaneousVa: number | null;
   /** Equivalent line current at the panel's voltage: not a phase current or a rating. */
   readonly simultaneousA: number | null;
+  /** Per-phase totals from each named circuit's panel phase assignments at coincidence (excludes unassigned inrushVa); null when unresolved. */
+  readonly perPhase: readonly LoadScenarioPhaseTotalResult[] | null;
   readonly unresolved: readonly string[];
 }
 
@@ -486,8 +507,22 @@ export interface PlaceLoadScenariosOptions {
   readonly textSize?: Measure;
 }
 
+export interface RecordLoadScenarioDraftOptions {
+  /** Who is drafting this declared scenario assumption. */
+  readonly decidedBy: string;
+  /** Optional explicit determination id; generated deterministically via `ctx.id("det")` when omitted. */
+  readonly determinationId?: string;
+  /** Optional anonymized rationale safe to share across teams/exports. */
+  readonly publicNote?: string;
+  /** Optional org/team-scoped internal note (excluded from public exports/snapshots). */
+  readonly privateNote?: string;
+  /** Confidence level of the declared assumption (default `"low"`). */
+  readonly confidence?: "high" | "medium" | "low";
+}
+
 const SCENARIO_KEYS = knownOptionKeys<LoadScenarioSpec>({ name: true, circuits: true, coincidence: true, inrushVa: true, basis: true });
 const PLACE_SCENARIO_KEYS = knownOptionKeys<PlaceLoadScenariosOptions>({ id: true, title: true, textSize: true });
+const RECORD_SCENARIO_DRAFT_KEYS = knownOptionKeys<RecordLoadScenarioDraftOptions>({ decidedBy: true, determinationId: true, publicNote: true, privateNote: true, confidence: true });
 const BLOCK_TEXT_MAX = 400;
 
 function scenarioInput(spec: readonly LoadScenarioSpec[]): readonly Record<string, unknown>[] {
@@ -559,6 +594,54 @@ export interface RacewayCostComparison {
   }[];
 }
 
+/** Additional phase-size wires on a single assigned conduit span. */
+export interface ExtraConductor {
+  readonly segmentId: string;
+  readonly role: "traveler" | "switched_hot" | "spare";
+  readonly count: number;
+  /** Number carrying current simultaneously, in addition to the base circuit. */
+  readonly currentCarrying: number;
+}
+
+export type ConduitAdjustment = {
+  readonly cite: { readonly text: string };
+  readonly assumptions: string;
+  readonly review: string;
+} & ({
+  readonly status: "screen";
+  readonly currentCarrying: number;
+  readonly factor: number;
+} | {
+  readonly status: "neutral_review";
+  readonly reason: string;
+  readonly currentCarrying: null;
+  readonly factor: null;
+  readonly unresolvedNeutralLinkIds: readonly string[];
+  readonly minimumCount: { readonly currentCarrying: number; readonly factor: number };
+  readonly maximumCount: { readonly currentCarrying: number; readonly factor: number };
+});
+
+/** Common conditions for every assigned set. Use the lowest applicable terminal rating. */
+export type ConduitThermal = { readonly ambientC: number; readonly terminalC: 60 | 75 };
+
+export type ConduitAmpacity = ConduitThermal & {
+  readonly scope: string;
+  readonly currentCarrying: number;
+  readonly links: readonly ({
+    readonly linkId: string; readonly status: "unverified"; readonly reason: string;
+  } | {
+    readonly linkId: string; readonly status: "meets_trip" | "review_trip";
+    readonly breakerA: number; readonly material: "copper" | "aluminum";
+    readonly paths: readonly {
+      readonly role: "phase" | "neutral"; readonly size: string; readonly insulation: string;
+      readonly baseA: number; readonly ambientFactor: number; readonly adjustmentFactor: number;
+      readonly correctedA: number; readonly terminalLimitA: number; readonly allowableA: number;
+      readonly deficitA: number; readonly protected: boolean; readonly reason: string;
+      readonly citations: readonly string[];
+    }[];
+  })[];
+};
+
 export type ConduitReview = {
   readonly segmentId: string;
   readonly linkIds: readonly string[];
@@ -566,33 +649,36 @@ export type ConduitReview = {
 } & ({
   readonly status: "unverified";
   readonly reason: string;
+  /** Conditional evidence for short EMT only. Eligibility remains unverified. */
+  readonly ordinaryScreen?: {
+    readonly exceptionApplied: false;
+    readonly comparison: "within_ordinary_limit" | "above_ordinary_limit";
+    readonly conductors: number;
+    readonly inventory: readonly {
+      readonly role: string; readonly size: string; readonly insulation: string; readonly count: number;
+    }[];
+    readonly phaseOnlyLinkIds: readonly string[];
+    readonly extraConductors: readonly (ExtraConductor & { readonly linkId: string })[];
+    readonly areaIn2: number;
+    readonly allowedIn2: number;
+    readonly fillPercent: number;
+    readonly usedPct: number;
+    readonly adjustment: ConduitAdjustment;
+  };
   readonly adjustment: { readonly status: "unverified"; readonly reason: string };
 } | {
   readonly status: "within_limit" | "over_limit";
-  readonly conduitType: "emt" | "fmc";
+  /** Only when thermal conditions are supplied and the carrying count is resolved. */
+  readonly ampacity?: ConduitAmpacity;
+  readonly conduitType: "emt" | "fmc" | "pvc40" | "pvc80";
   /** Links using a complete feeder type set with explicit neutralCount: 0. */
   readonly phaseOnlyLinkIds: readonly string[];
   readonly conductors: number;
+  readonly extraConductors: readonly (ExtraConductor & { readonly linkId: string })[];
   readonly areaIn2: number;
   readonly allowedIn2: number;
   readonly usedPct: number;
-  readonly adjustment: {
-    readonly cite: { readonly text: string };
-    readonly assumptions: string;
-    readonly review: string;
-  } & ({
-    readonly status: "screen";
-    readonly currentCarrying: number;
-    readonly factor: number;
-  } | {
-    readonly status: "neutral_review";
-    readonly reason: string;
-    readonly currentCarrying: null;
-    readonly factor: null;
-    readonly unresolvedNeutralLinkIds: readonly string[];
-    readonly minimumCount: { readonly currentCarrying: number; readonly factor: number };
-    readonly maximumCount: { readonly currentCarrying: number; readonly factor: number };
-  });
+  readonly adjustment: ConduitAdjustment;
 });
 
 /** Project copper wire sizes in AWG by breaker rating in amps, and branch voltage drop target in percent. */
@@ -663,9 +749,12 @@ function checkCostRows<T extends object>(rows: readonly T[], keys: ReadonlySet<s
   }
 }
 
+const THERMAL_KEYS = knownOptionKeys<ConduitThermal>({ ambientC: true, terminalC: true });
+const EXTRA_CONDUCTOR_KEYS = knownOptionKeys<ExtraConductor>({ segmentId: true, role: true, count: true, currentCarrying: true });
 const BRANCH_WIRE_SETTINGS_KEYS = knownOptionKeys<BranchWireSettings>({ copper: true, dropPct: true });
 const BRANCH_COPPER_KEYS = knownOptionKeys<BranchWireSettings["copper"]>({ 15: true, 20: true, 30: true });
 const BRANCH_WIRE_DECISION_KEYS = knownOptionKeys<BranchWireDecision>({ decidedBy: true, decidedAt: true, reasoning: true });
+const INSTALLATION_KEYS = knownOptionKeys<RacewayInstallation>({ grade: true, pvcSchedule: true });
 const BRANCH_WIRE_OPTIONS = knownOptionKeys<Parameters<typeof electrical.setBranchWire>[1]>({ linkId: true, phaseSize: true, necEdition: true });
 
 export const electrical = {
@@ -674,6 +763,27 @@ export const electrical = {
     assertKnownOptions(spec, spec.kind === "sweep" ? SWEEP_OPTIONS : BODY_OPTIONS, "electrical.racewayProduct");
     return ctx.read<PartTypeDefinition>("electrical.raceway_product", spec);
   },
+  /** Declare field conditions once for every feeder assigned to this segment. */
+  setRacewayInstallation(ctx: ScriptContext, segmentId: string, spec: RacewayInstallation): void {
+    assertKnownOptions(spec, INSTALLATION_KEYS, "electrical.setRacewayInstallation");
+    const run = ctx.model.get(segmentId);
+    if (run.kind !== "run_segment" || run.domain !== "conduit" || run.size.shape !== "conduit" ||
+        run.size.conduitType === "ser" || run.size.conduitType === "seu") {
+      throw new ScriptRunError(`Choose a conduit raceway segment instead of ${segmentId}.`);
+    }
+    const { grade, pvcSchedule } = spec;
+    if (grade === undefined && pvcSchedule === undefined) throw new ScriptRunError("Give a grade or PVC schedule, or null to clear it.");
+    if (grade != null && grade !== "above" && grade !== "below") throw new ScriptRunError('Use grade "above" or "below".');
+    if (pvcSchedule != null) {
+      if (run.size.conduitType !== "pvc") throw new ScriptRunError(`Only PVC conduit takes a PVC schedule. Check ${segmentId}.`);
+      if (pvcSchedule !== "40" && pvcSchedule !== "80") throw new ScriptRunError('Use PVC schedule "40" or "80".');
+    }
+    editElementValues(ctx, [segmentId], {
+      ...(grade !== undefined ? { "electrical.raceway_grade": grade } : {}),
+      ...(pvcSchedule !== undefined ? { "electrical.pvc_schedule": pvcSchedule } : {}),
+    });
+  },
+
   /** Read the project's starting wire sizes before circuiting. */
   branchWireSettings(ctx: ScriptContext): BranchWireSettings {
     return ctx.read<BranchWireSettings>("electrical.branch_wire_settings");
@@ -728,9 +838,17 @@ export const electrical = {
     return ctx.read<RacewayCostComparison>("electrical.raceway_cost", spec);
   },
 
+  /** Replace all extra phase-size wires on this link. Pass [] to remove them. */
+  setExtraConductors(ctx: ScriptContext, linkId: string, rows: readonly ExtraConductor[]): void {
+    for (const row of rows) assertKnownOptions(row, EXTRA_CONDUCTOR_KEYS, "electrical.setExtraConductors");
+    const { command } = ctx.read<{ command: Command }>("electrical.extra_conductors", { linkId, rows });
+    ctx.edit(command);
+  },
+
   /** Read the modeled span and its assigned circuit inventory together. */
-  conduitReview(ctx: ScriptContext, segmentId: string): ConduitReview {
-    return ctx.read<ConduitReview>("electrical.conduit_fill", { segmentId });
+  conduitReview(ctx: ScriptContext, segmentId: string, thermal?: ConduitThermal): ConduitReview {
+    if (thermal !== undefined) assertKnownOptions(thermal, THERMAL_KEYS, "electrical.conduitReview");
+    return ctx.read<ConduitReview>("electrical.conduit_fill", { segmentId, thermal });
   },
 
   /** Screen one metal wireway or sheet metal auxiliary gutter section from a declared inventory. */
@@ -782,6 +900,7 @@ export const electrical = {
   reviewEquipmentSupply,
   comparePowerVariants,
   loadBasis,
+  utilityBoundary,
   /** Review the selected saved fixture distributions and aiming, without exporting any IES text. */
   luminaireSourceEvidence<T = unknown>(ctx: ScriptContext, spec: LuminaireSourceEvidenceSpec): T | { readonly refused: string } {
     const slice = sliceOf(ctx);
@@ -923,6 +1042,96 @@ export const electrical = {
       options,
       ...(opts.id !== undefined ? { id: opts.id } : {}),
       ...(opts.textSize !== undefined ? { textSize: opts.textSize } : {}),
+    });
+  },
+  /**
+   * Saves one resolved declared simultaneous-load scenario on a panel as a
+   * `status: "draft"` decision record (`ctx.decisions.record`, key
+   * `"electrical.load_scenario"`) anchored to the panel, with its circuits,
+   * coincidence, optional starting load, per-phase circuit totals and basis
+   * recorded as inputs so the assumption travels with the model. Refuses
+   * unresolved scenarios and partial reads (checked through
+   * `electrical.loadScenarios`). Returns the determination id.
+   */
+  recordLoadScenarioDraft(
+    ctx: ScriptContext,
+    panel: string | PlacedPart,
+    scenario: LoadScenarioSpec,
+    opts: RecordLoadScenarioDraftOptions,
+  ): string {
+    if (typeof opts !== "object" || opts === null) {
+      throw new ScriptRunError("electrical.recordLoadScenarioDraft: pass { decidedBy } naming who drafted this scenario.");
+    }
+    assertKnownOptions(opts, RECORD_SCENARIO_DRAFT_KEYS, "electrical.recordLoadScenarioDraft");
+    const decidedBy = typeof opts.decidedBy === "string" ? opts.decidedBy.trim() : "";
+    if (!decidedBy) {
+      throw new ScriptRunError("electrical.recordLoadScenarioDraft: give a non-empty decidedBy naming who drafted this scenario.");
+    }
+    if (opts.confidence !== undefined && opts.confidence !== "high" && opts.confidence !== "medium" && opts.confidence !== "low") {
+      throw new ScriptRunError(`electrical.recordLoadScenarioDraft: confidence must be "high", "medium", or "low".`);
+    }
+    if (opts.determinationId !== undefined && (typeof opts.determinationId !== "string" || !opts.determinationId.trim())) {
+      throw new ScriptRunError("electrical.recordLoadScenarioDraft: determinationId must be a non-empty string when given.");
+    }
+    const checked = electrical.loadScenarios(ctx, panel, [scenario]);
+    const row = checked.rows[0];
+    if (!row || row.simultaneousVa === null || row.connectedVa === null || row.simultaneousA === null || row.perPhase === null) {
+      const reasons = row?.unresolved.join(" ") || "Scenario did not resolve.";
+      throw new ScriptRunError(`Cannot record a draft decision for unresolved scenario "${row?.name ?? scenario.name}": ${reasons}`);
+    }
+    // A scenario allows 500 characters, a graph input only 400. Split at a
+    // code point boundary. The reasoning always keeps the original text.
+    const basis = row.basis.length <= 400 ? row.basis : Array.from(row.basis).slice(0, 200).join("");
+    const inputs: InputRef[] = [
+      { key: "scenario.name", value: row.name },
+      { key: "scenario.basis", value: basis },
+      ...(basis.length < row.basis.length ? [{ key: "scenario.basis_continued", value: row.basis.slice(basis.length) }] : []),
+      { key: "scenario.coincidence", value: row.coincidence },
+      ...(row.inrushVa !== null ? [{ key: "scenario.inrush_va", value: row.inrushVa, unit: "VA" }] : []),
+      { key: "scenario.connected_va", value: row.connectedVa, unit: "VA" },
+      { key: "scenario.equivalent_line_a", value: row.simultaneousA, unit: "A" },
+      ...row.perPhase.flatMap((p): InputRef[] => [
+        { key: `scenario.phase_${p.phase.toLowerCase()}_va`, value: p.simultaneousVa, unit: "VA" },
+        { key: `scenario.phase_${p.phase.toLowerCase()}_a`, value: p.simultaneousA, unit: "A" },
+      ]),
+      ...row.circuits.map((c): InputRef => ({
+        key: "service_link.connected_va",
+        elementId: c.linkId,
+        value: c.connectedVa,
+        unit: "VA",
+      })),
+    ];
+    // Keep one reference per circuit. The graph limits a single decision
+    // to 50 inputs, independently of the scenario read limit.
+    if (inputs.length > 50) {
+      throw new ScriptRunError(`This draft needs ${inputs.length} inputs. A decision accepts at most 50. Read the scenario without recording it or choose fewer circuits.`);
+    }
+    const title = `${checked.panel} load scenario (draft): ${row.name}`;
+    const names = row.circuits.map((c) => c.name).join(", ");
+    const circuitText = names.length <= 500 ? names : `${row.circuits.length} listed in the inputs`;
+    const phaseText = row.perPhase.map((p) => `${p.phase} ${p.simultaneousVa} VA (${p.simultaneousA} A)`).join(", ");
+    const startingText = row.inrushVa !== null ? ` + ${row.inrushVa} VA unassigned starting load` : "";
+    const reasoning =
+      `Draft declared load scenario "${row.name}" on ${checked.panel} (${checked.system}): ` +
+      `circuits ${circuitText} (${row.connectedVa} VA connected) x ${row.coincidence} coincidence${startingText} = ` +
+      `${row.simultaneousVa} VA (${row.simultaneousA} A equivalent line current). ` +
+      `Per-phase circuit totals (excluding unassigned starting load): ${phaseText}. ` +
+      `Basis: ${row.basis}. ` +
+      `Declared assumptions only, not a code demand calculation; no rating is chosen and no on-site source is subtracted.`;
+    return ctx.decisions.record({
+      ...(opts.determinationId !== undefined ? { determinationId: opts.determinationId.trim() } : {}),
+      subject: { kind: "element", id: checked.panelId },
+      key: "electrical.load_scenario",
+      value: row.simultaneousVa,
+      unit: "VA",
+      title: title.length <= 160 ? title : row.name,
+      inputs,
+      reasoning,
+      publicNote: opts.publicNote ?? `Draft declared load scenario "${row.name}" on ${checked.panel}: ${row.simultaneousVa} VA (${row.simultaneousA} A eq. line). Declared assumptions only, not a code demand calculation.`,
+      ...(opts.privateNote !== undefined ? { privateNote: opts.privateNote } : {}),
+      decidedBy,
+      confidence: opts.confidence ?? "low",
+      status: "draft",
     });
   },
   /** Apparent power on the first device connector, as shown in Properties and schedules. */
@@ -1272,5 +1481,34 @@ export const electrical = {
       },
     });
     return { equipmentId: partId, disconnectRequired: required };
+  },
+
+  /**
+   * Returns the project's electrical supply voltage standard (`"north_american"` default,
+   * or `"iec_400_230"` for 400Y/230 V three-phase four-wire networks).
+   */
+  supplyStandard(ctx: ScriptContext): ElectricalSupplyStandard {
+    return onWorking(ctx, "electrical.supplyStandard", (m) => supplyStandardOf(m.elements));
+  },
+
+  /**
+   * Sets the project's electrical supply voltage standard (`"north_american"` or `"iec_400_230"`).
+   * Under `"iec_400_230"`, 400/230 V (including 380/220 and 415/240 V nameplates) are the standard
+   * supply voltages: 230 V single-pole loads sit on one phase and neutral, 400 V three-pole loads
+   * sit on three phases, and service layout / planned panels offer `400Y/230`.
+   */
+  setSupplyStandard(ctx: ScriptContext, standard: ElectricalSupplyStandard): ElectricalSupplyStandard {
+    if (standard !== "north_american" && standard !== "iec_400_230") {
+      throw new ScriptRunError(`electrical.setSupplyStandard: unknown supply standard "${String(standard)}". Pass "north_american" or "iec_400_230".`);
+    }
+    ctx.edit({
+      type: "save_catalog_entry",
+      entry: {
+        type: "electrical_supply_standard",
+        name: SUPPLY_STANDARD_NAME,
+        standard,
+      },
+    });
+    return standard;
   },
 };

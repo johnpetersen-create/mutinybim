@@ -3,6 +3,9 @@
 Read [CONTRIBUTING.md](CONTRIBUTING.md) first: sign-off, setup, tests, the
 bedrock rule and the boundary rules apply to agents exactly as to people.
 
+Cross-discipline proposals and existing work are indexed in
+[the collaboration register](docs/COLLABORATION.md).
+
 ## What to run
 
 **Run `npm run check:changed` before you commit finished work, however small.**

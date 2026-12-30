@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ModelState } from "@permitzip/bim-kernel";
 import type { CalcSheetBuildRequest, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
+import { distributionOf, hotConductors, PHASE_NAMES } from "./connections/systems";
 import { LOAD_SCENARIO_LIMITS, loadScenarioSchema, loadScenarios, type LoadScenario } from "./load-scenarios";
 
 /**
@@ -80,6 +81,10 @@ export function loadScenarioSheetSpec(model: ModelState, request: CalcSheetBuild
   if ("refused" in scenarios) return scenarios;
   const answer = loadScenarios(model, request.subjectId, scenarios);
   if ("refused" in answer) return answer;
+  const panelPart = model.elements[request.subjectId];
+  const panelInfo = panelPart?.kind === "part" ? distributionOf(model.elements, panelPart) : null;
+  const phaseLabels = answer.rows.find((r) => r.perPhase !== null)?.perPhase?.map((p) => p.phase)
+    ?? PHASE_NAMES.slice(0, panelInfo ? hotConductors(panelInfo.system) : 3);
   const resolved = answer.rows.filter((r) => r.simultaneousVa !== null);
   const unresolved = answer.rows.length - resolved.length;
   const peak = answer.largestCandidates.length > 0 ? (resolved.find((r) => r.name === answer.largestCandidates[0])?.simultaneousVa ?? null) : null;
@@ -108,6 +113,19 @@ export function loadScenarioSheetSpec(model: ModelState, request: CalcSheetBuild
           r.inrushVa === null ? "none declared" : va(r.inrushVa),
           r.simultaneousVa === null ? "UNRESOLVED" : va(r.simultaneousVa),
           r.simultaneousA === null ? "-" : r.simultaneousA.toFixed(1),
+        ]),
+      },
+      {
+        title: "Per-phase circuit totals (excludes unassigned starting VA)",
+        headers: ["Scenario", ...phaseLabels.map((p) => `Phase ${p}`), "Unassigned starting VA"],
+        rows: answer.rows.map((r) => [
+          printable(r.name),
+          ...phaseLabels.map((phase) => {
+            if (r.perPhase === null) return "UNRESOLVED";
+            const cell = r.perPhase.find((p) => p.phase === phase);
+            return cell ? `${va(cell.simultaneousVa)} VA (${cell.simultaneousA.toFixed(1)} A)` : "-";
+          }),
+          r.inrushVa === null ? "none declared" : va(r.inrushVa),
         ]),
       },
       { title: "Basis", headers: ["Scenario", "Where the assumptions come from"], rows: answer.rows.map((r) => [printable(r.name), printable(r.basis)]) },

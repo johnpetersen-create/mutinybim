@@ -1,4 +1,7 @@
 {
+  "packages/bim-script/__tests__/linked-ifc-fixture-converter-834.test.ts": [
+    "linked-copy-delta"
+  ],
   "packages/bim-pack-plumbing/__tests__/water-straight-drop.test.ts": [
     "water-straight-drop"
   ],
@@ -146,6 +149,9 @@
     "load-unserved",
     "load-voltage-mismatch"
   ],
+  "packages/bim-lint/__tests__/note-about-elements-2732.test.ts": [
+    "note-about-missing-element"
+  ],
   "packages/bim-lint/__tests__/off-linked-drawing.test.ts": [
     "off-linked-drawing"
   ],
@@ -213,6 +219,9 @@
   "packages/bim-lint/__tests__/wall-floor-junctions.test.ts": [
     "wall-floor-junction-clearance",
     "wall-top-slab-clearance"
+  ],
+  "packages/bim-lint/__tests__/wall-head-sleeve-286.test.ts": [
+    "envelope-opening-past-top"
   ],
   "packages/bim-lint/__tests__/wall-junctions.test.ts": [
     "wall-junction-base-target",
@@ -531,5 +540,8 @@
   ],
   "packages/bim-pack-architecture/__tests__/opening-rating-rule.test.ts": [
     "architecture.opening_rating_below_wall"
+  ],
+  "packages/bim-lint/__tests__/saved-operations.test.ts": [
+    "saved-operation-blocked"
   ]
 }

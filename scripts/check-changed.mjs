@@ -180,6 +180,7 @@ function main() {
   if (unknown.length) notRun.push(`Nothing here fully checks ${unknown.join(", ")}.`);
 
   if (other.some(file => file.startsWith("benchmarks/"))) notRun.push("The Station 9 mutation tests, which need Python: python3 benchmarks/station-9/test-mutations.py");
+  if (other.some(file => file.startsWith("clients/python/"))) notRun.push("The Python client tests, which need Python: python3 -m unittest discover -s clients/python/tests");
 
   console.log(`Checking ${plural(checked.length, "changed file")}.`);
   // Each reads the whole repo and takes seconds. Together they take about a minute.

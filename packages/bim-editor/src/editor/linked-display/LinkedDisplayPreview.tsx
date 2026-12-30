@@ -22,6 +22,7 @@ interface Look {
 const LOOK: Record<ReferenceDisplayPreset | 'custom', Look> = {
   normal: { opacity: 1, grey: false, beneath: false },
   halftone: { opacity: 1, grey: true, beneath: false },
+  background_halftone: { opacity: 0.85, grey: true, beneath: true },
   transparent: { opacity: 0.45, grey: true, beneath: false },
   underlay: { opacity: 0.35, grey: true, beneath: true },
   hidden: { opacity: 0, grey: true, beneath: false },

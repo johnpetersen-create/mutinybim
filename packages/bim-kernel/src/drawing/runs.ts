@@ -204,6 +204,7 @@ export interface UnresolvedPartMark {
 }
 
 export interface DrawPartSymbolOptions {
+  readonly missingPlanParts?: string[];
   /** Leave out the body seen from above, whose own edges are tested for what hides them. */
   readonly noHiddenLines?: boolean;
   /** A matching plan already resolved for this draw pass when choosing paint order. */
@@ -1881,7 +1882,9 @@ export function drawPartSymbol(
   const resolved = opts.resolvedPlan === undefined ? resolvePartPlan(model, part, planSymbol, detail, viewScale, symScale) : opts.resolvedPlan;
   if (!resolved) return;
   const w = (q: Vec2) => partToWorld(part, q);
-  if (!opts.noHiddenLines && (resolved.planDisplay === "model" || resolved.planDisplay === "both")) drawPartModelPlan(model, part, line, detail, viewScale);
+  if (resolved.planDisplay === "model" || resolved.planDisplay === "both") {
+    drawPartModelPlan(model, part, line, detail, viewScale, resolved.planDisplay === "model" ? opts.missingPlanParts : undefined, opts.noHiddenLines);
+  }
   const symbols = resolved.symbols;
   const fill = opts.fill;
   // What the symbol takes up on the page: its mark goes beside that.

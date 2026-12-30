@@ -70,7 +70,7 @@ export function createCopyExportStore(store: ObjectStore, origin: string, author
     if (!SAFE_DOWNLOAD_NAME.test(fileName)) throw new Error("The generated download name cannot be stored.");
     const file: SavedCopyFile = {
       id: fileId, model_id: scope.base, created_by: input.personId, created_by_name: null,
-      kind: modelExportKind(input.target),
+      kind: modelExportKind(input.target, input.scopeKind),
       name: label, content_type: input.mime, size_bytes: input.bytes.byteLength, sha256: digest, revision,
       created_at: input.createdAt ?? new Date().toISOString(), storage_key: storageKey, download_name: fileName,
     };

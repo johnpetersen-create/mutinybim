@@ -16,6 +16,7 @@ import {
   uprightSectionMesh,
   componentBaseMm,
   componentHeightMm,
+  flatFinishSkin,
   rectangularBeamPrism,
   rolledBeamMesh,
   columnVerticalSpan,
@@ -598,7 +599,7 @@ export function runSolids(el: RunSegment | RunFitting, levelElevationMm: number,
   const base = { elementId: el.id, version: el.version };
   const group = surfaceGroupOfRun(el);
   if (model && el.kind === "run_fitting" && isFaceConnection(model.elements, el)) return [];
-  if (model && el.kind === "run_segment" && el.branches.length) {
+  if (model && el.kind === "run_segment") {
     const cut = faceOpeningMesh(model.elements, el, { splitCreases: true });
     if (cut) {
       const solid = meshSolid(el, cut, el.start, levelElevationMm, group);
@@ -638,6 +639,13 @@ export function runSolids(el: RunSegment | RunFitting, levelElevationMm: number,
         const solid = meshSolid(el, fittingMesh({ family: null, tubes, plates: [], faces: {}, takeoffs: {} }), el.start, levelElevationMm, group);
         return solid ? [solid] : [];
       }
+    }
+    // The cylinder shortcut would turn a flat oval round when its lock or last register is removed.
+    if (el.size.shape === "oval") {
+      const { start, end } = segmentRings(model?.elements ?? {}, el);
+      const mesh = fittingMesh({ family: null, tubes: [{ rings: [start, end], faceted: false }], plates: [], faces: {}, takeoffs: {} });
+      const solid = meshSolid(el, mesh, el.start, levelElevationMm, group);
+      return solid ? [solid] : [];
     }
     const width = drawnWidth(el.size);
     const round = el.size.shape !== "rect";
@@ -1111,6 +1119,11 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       ];
     }
     case "component": {
+      const skin = flatFinishSkin(el, floor);
+      if (skin) {
+        const solid = prismsSolid(el.id, el.version, "furnishing", [skin]);
+        return solid ? [solid] : [];
+      }
       const height = componentHeightMm(el);
       if (height === null) return [];
       const z = el.category === "ceiling" ? rules.ceilingAboveFloorMm : el.category === "floor_finish" ? 0 : componentBaseMm(el) + height / 2;

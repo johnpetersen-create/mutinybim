@@ -3,6 +3,9 @@
 This is the public plan. It is ordered, not dated beyond rough weeks, and it
 will change as contributors join. Open an issue to propose or claim work.
 
+See [cross-discipline collaboration](docs/COLLABORATION.md) for proposed
+workflows that connect existing capabilities. Live coordination is in GitHub issues.
+
 ## Now
 
 In this repository today:

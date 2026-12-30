@@ -35,9 +35,9 @@ export function showcaseLoadScenariosSheet(): readonly Command[] {
       paragraphs: [
         { runs: [{ text: "SHOWCASE: DECLARED LOAD SCENARIOS ON PANEL LP-1", bold: true }] },
         { runs: [{ text: "What if these circuits run together? Each scenario names LP-1 circuits, the share of their connected load that runs at once (coincidence) and any extra starting load, with where those assumptions come from." }] },
-        { runs: [{ text: "The block totals each scenario from the saved circuits every time this sheet is drawn: connected VA x coincidence + starting VA, and the equivalent line current at 208 V. The larger is named. A missing circuit, or one with nothing to count, prints UNRESOLVED with the reason instead of a total." }] },
+        { runs: [{ text: "The block totals each scenario from the saved circuits every time this sheet is drawn: connected VA x coincidence + starting VA, the equivalent line current at 208 V, and per-phase circuit totals (excluding unassigned starting VA). The larger is named. A missing circuit, or one with nothing to count, prints UNRESOLVED with the reason instead of a total." }] },
         { runs: [{ text: "READ IT IN A SCRIPT", bold: true }] },
-        { runs: [{ text: "electrical.loadScenarios(ctx, \"LP-1\", scenarios) gives the same rows; electrical.placeLoadScenarios puts them on a sheet. The panel-load-scenarios example runs both." }] },
+        { runs: [{ text: "electrical.loadScenarios(ctx, \"LP-1\", scenarios) gives the same rows and per-phase totals; electrical.placeLoadScenarios puts them on a sheet; electrical.recordLoadScenarioDraft saves a scenario as a draft decision. The panel-load-scenarios example runs all three." }] },
         { runs: [{ text: "Totals of declared assumptions, not a code demand calculation. The amps are an equivalent line current, not a phase current or a rating. No rating is chosen and no on-site source is subtracted." }] },
       ],
     },

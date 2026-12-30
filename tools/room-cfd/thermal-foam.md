@@ -1,0 +1,13 @@
+# Thermal OpenFOAM worker
+
+Run `node --import tsx --test tools/room-cfd/thermal-foam.test.mjs` from the repository root with Foundation 14 sourced. Without that environment only the parser tests run. The caller owns human approval, total budget, cancellation and isolation. Run inside a disposable worker with no project-write privileges.
+
+This internal adapter uses the Foundation 14 fluid module and Boussinesq equation of state for laminar dry air in a closed box. The constants represent air near 300 K. The energy equation uses 1,005 J/(kg K) as the incompressible sensible capacity. Gravity acts along negative Z. The synthetic cavity uses slip side planes. Room walls have no slip. A null temperature insulates a patch. A fixed temperature already accounts for radiation absorbed at the wall. Pass only convective internal gains to the uniform volumetric heat source.
+
+The blockMesh input comes from the existing rectangular box mesher. The worker makes all six patches walls and balances gravity at startup. Every candidate rewrites the thermal boundaries of the last accepted time and starts the solver from there. Only accepting the current trial advances the restart cursor. Always dispose in a finally block.
+
+Foundation 14 wallHeatFlux computes the sum of area times flux density for each patch. Its Q is positive into the fluid. The integrator checks Q against the mean and patch area and uses the implicit Euler end-of-step rule. It drops the initial sample and fails on missing, duplicate or off-clock data. The storage diagnostic uses reference density times volume times sensible capacity times the change in mean temperature. It is a Boussinesq sensible-energy check, with no claim of moisture, mechanical work or compressible energy closure.
+
+The reference is G. de Vahl Davis, [Natural convection of air in a square cavity](https://doi.org/10.1002/fld.1650030305), 1983. At Ra = 1,000, Pr = 0.71 the mean hot wall Nusselt number is 1.118. The check uses two meshes and two substeps, compares the final 2 s after 12 s of settling, and requires both walls to balance. Passing this small laminar problem cannot qualify turbulent room flow, a diffuser or HVAC performance.
+
+For wall sensitivity set layers to 4 or 6. Each side has a graded band up to 0.12 m thick. Core spacing comes from the room grid. Each axis gains twice the layer count. The worker applies the 50,000-cell cap to the refined mesh and uses the local cell volumes for the mean and the cell elevations for hydrostatic initialization. The pressure reference is in the core, away from the smallest cells. A uniform grid can give similar room temperatures but very different wall fluxes. Compare the transfers as well as mean temperatures before release.

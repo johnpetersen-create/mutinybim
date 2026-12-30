@@ -142,7 +142,9 @@ function presetLighting(id: LightPresetId, exposureStops: number, overcast = fal
 /** The light an atmosphere asks for: the site's sun at a clock time, else a named preset (default noon). */
 export function renderLighting(model: ModelState, atmosphere: ViewAtmosphere | undefined): { readonly lighting: TraceLighting; readonly words: string } {
   const stops = atmosphere?.exposureOffset ?? 0;
-  const exposureWords = stops ? `, exposure ${stops > 0 ? "+" : ""}${stops} stops` : "";
+  const emitterDimmer = atmosphere?.emitterDimmer ?? 1;
+  const exposureWords = (stops ? `, exposure ${stops > 0 ? "+" : ""}${stops} stops` : "") +
+    (emitterDimmer === 1 ? "" : `, emitter brightness ${Number((emitterDimmer * 100).toFixed(2))}%`);
   const { preset: id, overcastHdri: overcast, useSolarTime, localTimeHours: hours, dayOfYear } = resolveViewLighting(atmosphere);
   if (useSolarTime) {
     const sun = solarPositionForSite(siteOf(model), { localTimeHours: hours, dayOfYear });
@@ -154,7 +156,7 @@ export function renderLighting(model: ModelState, atmosphere: ViewAtmosphere | u
       const night = presetLighting("night", stops);
       const az = (sun.azimuthModelDeg * Math.PI) / 180;
       const el = (Math.max(18, Math.min(55, 18 - alt)) * Math.PI) / 180;
-      return { lighting: { ...night, sunDirection: [Math.sin(az) * Math.cos(el), Math.cos(az) * Math.cos(el), Math.sin(el)] }, words };
+      return { lighting: { ...night, emitterDimmer, sunDirection: [Math.sin(az) * Math.cos(el), Math.cos(az) * Math.cos(el), Math.sin(el)] }, words };
     }
     const noon = RENDER_LIGHT_PRESETS.noon;
     const late = RENDER_LIGHT_PRESETS.afternoon;
@@ -176,12 +178,13 @@ export function renderLighting(model: ModelState, atmosphere: ViewAtmosphere | u
         skyHorizon: blendSky("skyHorizon"),
         ground: blendSky("ground"),
         exposure: noon.exposure * Math.pow(2, stops),
+        emitterDimmer,
       },
       words,
     };
   }
   const named = overcast ? "overcast" : atmosphere?.lightingPreset === "dusk" ? "dusk" : id.replace(/_/g, " ");
-  return { lighting: presetLighting(id, stops, overcast), words: `${named} light preset${exposureWords}` };
+  return { lighting: { ...presetLighting(id, stops, overcast), emitterDimmer }, words: `${named} light preset${exposureWords}` };
 }
 
 /** The saved 3D view a render frames, or a refusal in words. */
@@ -401,7 +404,7 @@ export async function renderPresentation(model: ModelState, request: ScriptExpor
   const maxTriangles = Math.min(options.maxTriangles ?? PRESENTATION_RENDER_LIMITS.maxTriangles, PRESENTATION_RENDER_LIMITS.maxTriangles);
   // Modeled parts are traced from their solids: every host (this machine, the hosted app, a render machine) loads the engine here first.
   const engineWords = await solidEngineFor(model, options.solidEngine);
-  const { mesh, bounds, warnings, skippedNoGeometry, glowingTriangles } = traceMeshOf(model, view, threads > 1, maxTriangles);
+  const { mesh, bounds, warnings, skippedNoGeometry, glowingTriangles: emitters } = traceMeshOf(model, view, threads > 1, maxTriangles);
   if (!bounds || mesh.indices.length === 0) {
     if (view) throw new RenderJobError(`3D view "${view.name}" has no visible geometry. Check its visibility settings. Nothing was rendered.`);
     throw new RenderJobError("The saved model has nothing to render: no element has 3D geometry. Nothing was rendered.");
@@ -436,6 +439,7 @@ export async function renderPresentation(model: ModelState, request: ScriptExpor
     const lastWords = laterWords.at(-1);
     lightWords = lastWords === undefined ? firstWords : `${firstWords} to ${lastWords}`;
   }
+  const glowingTriangles = frames.some(frame => frame.lighting.emitterDimmer !== 0) ? emitters : 0;
   if (glowingTriangles > 0) lightWords += `, with ${glowingTriangles.toLocaleString("en-US")} glowing triangle${glowingTriangles === 1 ? "" : "s"} lighting the scene`;
   const triangles = Math.floor(mesh.indices.length / 3);
   const description = `${RENDER_QUALITY_TIER}: ${job.samples} samples, ${job.bounces} bounces, ${lightWords}`;

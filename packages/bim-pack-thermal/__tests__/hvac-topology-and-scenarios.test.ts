@@ -640,6 +640,26 @@ describe("@permitzip/bim-pack-thermal Track A2: real EnergyPlus 26.1.0 HVAC topo
     expect(compile({ ...unit, values: { space_id: zone.spaceId } }, room.levelId).summary.equipment).toEqual([]);
   });
 
+  it("keeps a fire area out of the air handler's served rooms", () => {
+    const base = freshShowcase("hvac-zone-purpose");
+    const { zones, levelId } = zoneInputsFromShowcase(base, 2);
+    const [local, remote] = [zones[0]!, zones[1]!];
+    const model = withAddedElements(withoutExistingHvac(base), [
+      makePartType("pt-air", { familyName: "Air handler", typeName: "Synthetic", category: "mechanical_equipment", typeValues: { heating_type: "electric_resistance" } }),
+      makePart("eq-air", "pt-air", levelId, "AHU-1", { x: 0, y: 0 }, { space_id: local.spaceId }),
+      makeZone("z-air", "Air", [local.spaceId], "eq-air"),
+    ]);
+    const extra = makeZone("z-extra", "Remote", [remote.spaceId], "eq-air");
+    const compile = (purpose: "fire_area" | "ventilation") =>
+      compileHvacTopologyToEpJson(withAddedElements(model, [{ ...extra, purpose }]), zones).summary;
+    const fire = compile("fire_area");
+    expect(fire.equipment[0]?.zoneNames).toEqual([local.zoneName]);
+    expect(fire.idealLoadsFallbackZones).toContain(remote.zoneName);
+    const ventilation = compile("ventilation");
+    expect(ventilation.equipment[0]?.zoneNames).toEqual(expect.arrayContaining([local.zoneName, remote.zoneName]));
+    expect(ventilation.idealLoadsFallbackZones).toEqual([]);
+  });
+
   it("retains service evidence across level filters and discloses independently autosized zone units", () => {
     const base = freshShowcase("hvac-scoped-service");
     const { zones, levelId } = zoneInputsFromShowcase(base, 2);

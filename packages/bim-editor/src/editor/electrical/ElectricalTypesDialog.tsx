@@ -308,9 +308,9 @@ function FeederTypesTab({ model, canEdit, editBlocked, submit, engine, edition, 
     if (refused) return setSizing(refused)
     if (!edition || !info || !report) return
     const per = vaPerAmp(info.supply)
-    const s = proposeFeederType(edition, PERMITZIP_DESIGN_CRITERIA, { system: info.supply, continuousA: report.demand.continuousVa / per, noncontinuousA: Math.max(0, report.demand.demandVa - report.demand.continuousVa) / per, ...(numOrNull(lengthFt) ? { lengthFt: numOrNull(lengthFt) as number } : {}) })
+    const s = proposeFeederType(edition, PERMITZIP_DESIGN_CRITERIA, { system: info.supply, report, continuousA: report.demand.continuousVa / per, noncontinuousA: Math.max(0, report.demand.demandVa - report.demand.continuousVa) / per, ...(numOrNull(lengthFt) ? { lengthFt: numOrNull(lengthFt) as number } : {}) })
     if (!s.entry) return setSizing(s.refusal)
-    setSizing(`For ${info.name}: ${feederTypeText(s.entry)}. ${s.entry.description}.`)
+    setSizing(`For ${info.name}: ${feederTypeText(s.entry)}. ${s.entry.description}.${s.phaseNote ? ` ${s.phaseNote}` : ''}`)
     setForm(formFromFeeder(s.entry))
     setEditing(null)
   }

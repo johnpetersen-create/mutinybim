@@ -139,6 +139,36 @@ describe("trap-arm-length (IPC Table 909.1)", () => {
     return b;
   };
 
+  it.each([575, 600, 645])("checks a %d mm tail to the actual weir and reads the trap size past a reducer", (drop) => {
+    const b = new VentBuilding();
+    trunk(b);
+    dryVentedLav(b, "lav-1", 5 * FT);
+    const x = 10 * FT;
+    onTrunk(b, "basin", "pt-lav-small", LAV_NO_VENT, x, 4, { offsetMm: trunkZ(x) + IN + drop });
+    const turn = Object.values(b.head.elements).find(e => e.kind === "run_fitting" && e.fittingType === "elbow" && e.id.startsWith("basin-d-"));
+    if (!turn) throw new Error("Missing basin turn");
+    b.ok({ type: "swap_fitting", fittingId: turn.id, family: "dwv.fixture_p_trap" });
+    const arm = analyzeVentLayout(b.head).fixtures.find(f => f.fixtureId === "basin");
+    expect(arm?.trapIn).toBe(1.5);
+    expect(arm?.trapArmMm).toBe(Math.round(Math.hypot(4 * FT, IN) - 2.65 * 48.26));
+    expect(arm?.fallMm).toBe(23);
+    const hits = of(checkVentLayout(b.head), "fixture-drain-vertical-before-vent").filter(f => f.elementIds.includes("basin"));
+    expect(hits).toHaveLength(drop > 575 ? 1 : 0);
+    if (drop > 575) expect(hits[0]?.message).toMatch(/weir.*1002.1/);
+  });
+
+  it("uses the explicit outlet weir when the tailpiece ends in a fixture trap", () => {
+    const b = scene(6.4);
+    const elbow = Object.values(b.head.elements).find(e => e.kind === "run_fitting" && e.fittingType === "elbow" && e.id.startsWith("tub-1-d-"));
+    if (!elbow) throw new Error("Missing tub elbow");
+    b.ok({ type: "swap_fitting", fittingId: elbow.id, family: "dwv.fixture_p_trap" });
+    const tub = analyzeVentLayout(b.head).fixtures.find(f => f.fixtureId === "tub-1");
+    // The weir lies about 128 mm beyond the virtual corner on 1½ inch PVC.
+    expect(tub?.trapArmMm).toBe(Math.round(6.4 * FT - 128));
+    expect(tub?.fallMm).toBe(38);
+    expect(of(checkVentLayout(b.head), "trap-arm-length")).toEqual([]);
+  });
+
   it("a 1-1/2 in. tub trap 6.4 ft from the wet vent is reported; the walk measured 6.4 ft", () => {
     const b = scene(6.4);
     const found = of(checkVentLayout(b.head), "trap-arm-length");

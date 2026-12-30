@@ -30,6 +30,43 @@ export function sizingCriteriaFor(kind: SystemKind, design: SystemDesign | undef
   return { ...base, ...own, typical };
 }
 
+/**
+ * Where a sizing input came from: this request, the system's own design, another system of the same kind (a size asked
+ * for with no system), or a general value nobody chose for this project.
+ */
+export type SizingSource = "given" | "system" | "same_kind_system" | "typical";
+
+/** What a duct size rests on, and what it leaves out (#226). */
+export interface DuctSizingBasis {
+  readonly method: "equal_friction_with_velocity_limit";
+  readonly criteria: Readonly<Record<keyof DuctSizingCriteria, SizingSource>>;
+  readonly airflow: "given" | "carried";
+  /** Duct material and air: `typical` is galvanized duct with air at 20 °C and sea level. */
+  readonly material: SizingSource;
+  readonly temperature: SizingSource;
+  readonly altitude: SizingSource;
+  /** Said with every size, so it isn't read as more than it is. */
+  readonly notCovered: readonly string[];
+}
+
+/** Lines, not codes: a script prints them as they are. */
+const NOT_COVERED: readonly string[] = [
+  "This isn't ACCA Manual D: the friction rate isn't worked out from the fan's available static pressure and the effective length.",
+  "Fittings, terminals, filters and coils aren't in the size. Run mech.duct_system_pressure for the critical path.",
+  "The airflow is taken as given. It isn't checked against a heating or cooling load.",
+];
+
+export function ductSizingBasis(given: DuctSizingCriteria, design: SystemDesign | undefined, designFrom: "system" | "same_kind_system", airflow: DuctSizingBasis["airflow"]): DuctSizingBasis {
+  const of = (k: keyof DuctSizingCriteria): SizingSource => (given[k] !== undefined ? "given" : design?.sizing?.[k] !== undefined ? designFrom : "typical");
+  const own = (v: unknown): SizingSource => (v !== undefined ? designFrom : "typical");
+  return {
+    method: "equal_friction_with_velocity_limit",
+    criteria: { frictionInPer100Ft: of("frictionInPer100Ft"), maxVelocityFpm: of("maxVelocityFpm"), maxAspectRatio: of("maxAspectRatio") },
+    airflow, material: own(design?.material), temperature: own(design?.temperatureC), altitude: own(design?.altitudeM),
+    notCovered: NOT_COVERED,
+  };
+}
+
 /** Round sizes: 4"-20" by the inch, 22"-60" by two. Rectangular sides: 4"-96" by two. */
 const ROUND_IN: readonly number[] = [...Array.from({ length: 17 }, (_, i) => 4 + i), ...Array.from({ length: 20 }, (_, i) => 22 + 2 * i)];
 const RECT_IN: readonly number[] = Array.from({ length: 47 }, (_, i) => 4 + 2 * i);

@@ -15,7 +15,7 @@ export default defineScript({
     ctx.edit({ type: "create_service_link", linkId, sourceId: panel.id, positions: [1], members: [{ elementId: outlet.id, connector: "power" }], electrical: { ratingA: 20 } });
     // A design choice for the example. Check the actual voltage drop separately.
     const result = electrical.setBranchWire(ctx, { linkId, phaseSize: "10", necEdition: "2020" });
-    ctx.report("20 A branch with #10 copper and #10 equipment ground", result);
+    ctx.report("20 A branch with #10 copper phase, neutral and equipment ground", result);
     ctx.label("Upsize branch wire and equipment ground for voltage drop");
   },
 });

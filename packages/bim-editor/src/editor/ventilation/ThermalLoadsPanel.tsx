@@ -694,6 +694,7 @@ function computeSpaceDesignDayLoads(
     roomHeatingW: envHeatW,
     outdoorAirM3PerS: oaM3PerS,
     airDensityKgPerM3: 1 / indoorCooling.specificVolumeM3PerKg,
+    heatingAirDensityKgPerM3: 1 / indoorHeating.specificVolumeM3PerKg,
     roomCoolingTempC: indoorCooling.dryBulbC,
     roomHeatingTempC: indoorHeating.dryBulbC,
   })

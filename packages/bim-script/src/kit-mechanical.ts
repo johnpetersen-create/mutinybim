@@ -1,3 +1,4 @@
+import { serviceRoutes, type ServiceRoutesSpec, type ServiceRouteCandidate, type ServiceRouteSuggestions } from "./kit-service-routes";
 import { resolveStationMm, runPiece, type RunPieceRef } from "./run-piece";
 import { moistAirInputKJPerKg } from "./moist-air-input";
 import { DAMPER_LABELS, roundDamperType, type DamperKind } from "@permitzip/bim-library";
@@ -78,7 +79,7 @@ import { energyCodeValues, type EnergyCodeData, type HvacRatings } from "./kit-p
 import { levelOf } from "./levels";
 import { resolveSheetElement } from "./sheet-reference";
 import { airLinkMembers, isAirSource } from "./link-members";
-import { onCompleteWorking, onWorking, requireWholeRuns, sliceOf, withWorkingEdits } from "./working";
+import { onCompleteWorking, onWorking, requireWholeRuns, sliceOf, withWorkingEdits, withWorkingPreview } from "./working";
 import { dryerExhaustLength, type DryerExhaustSpec } from "./kit-dryer-exhaust";
 import { runFlowReadIssue, ScriptReadError, sliceHoldsAll } from "./slice";
 import { dwellingVentilation, type DwellingVentilationSpec } from "./kit-dwelling-ventilation";
@@ -231,6 +232,28 @@ const SYSTEM_DESIGN_OPTIONS = knownOptionKeys<MechanicalSystemDesignSpec>({
 /** How many ducts a `sizeDucts` report line names before it counts the rest. */
 const MAX_DUCTS_NAMED = 10;
 
+export interface DuctSizeCheck {
+  readonly size: RunSize;
+  readonly airway: RunSize;
+  readonly areaFt2: number;
+  readonly velocityFpm: number;
+  readonly frictionInPer100Ft: number;
+  /** Limit minus actual. A negative margin exceeds the limit. */
+  readonly margin: { readonly velocityFpm: number; readonly frictionInPer100Ft: number; readonly aspectRatio: number | null };
+  readonly withinCriteria: boolean;
+}
+
+export interface DuctSizeComparison {
+  readonly segmentId: string;
+  readonly systemId: string;
+  readonly cfm: number;
+  readonly criteria: DuctSizeProposal["criteria"];
+  readonly basis: Omit<DuctSizingBasis, "material"> & { readonly material: DuctSizingSource | "segment"; readonly notCovered: readonly string[] };
+  readonly method: string;
+  readonly drawn: DuctSizeCheck;
+  readonly alternative: DuctSizeCheck;
+}
+
 export interface SizeDuctsSpec {
   /** Duct system id or name (sizes all segments carrying airflow in that system). */
   readonly system?: string;
@@ -259,6 +282,20 @@ export interface SizeDuctsSpec {
   readonly idPrefix?: string;
 }
 
+/** Where a sizing input came from: this call, the system's own design, another system of the same kind (a lookup by `systemKind`), or a general value nobody chose for this project. */
+export type DuctSizingSource = "given" | "system" | "same_kind_system" | "typical";
+
+/** What a duct size rests on. */
+export interface DuctSizingBasis {
+  readonly method: "equal_friction_with_velocity_limit";
+  readonly criteria: { readonly frictionInPer100Ft: DuctSizingSource; readonly maxVelocityFpm: DuctSizingSource; readonly maxAspectRatio: DuctSizingSource };
+  readonly airflow: "given" | "carried";
+  /** `typical`: galvanized duct, and air at 20 °C and sea level. */
+  readonly material: DuctSizingSource;
+  readonly temperature: DuctSizingSource;
+  readonly altitude: DuctSizingSource;
+}
+
 export interface DuctSizeProposal {
   readonly segmentId: string | null;
   readonly cfm: number;
@@ -275,6 +312,9 @@ export interface DuctSizeProposal {
   readonly heightHeld: boolean | null;
   /** Why the depth was not held, when it was not. */
   readonly note?: string;
+  /** The criteria the size meets. */
+  readonly criteria: { readonly frictionInPer100Ft: number; readonly maxVelocityFpm: number; readonly maxAspectRatio: number };
+  readonly basis: DuctSizingBasis;
 }
 
 export interface SizeDuctsResult {
@@ -282,6 +322,8 @@ export interface SizeDuctsResult {
   readonly applied: boolean;
   readonly appliedCount: number;
   readonly segments: readonly DuctSizeProposal[];
+  /** What these sizes leave out, in words to pass on. */
+  readonly notCovered: readonly string[];
   /** Segments not sized or not resized, and why. With `apply: true` the run's report also lists them. */
   readonly skipped: readonly { readonly segmentId: string; readonly reason: string }[];
 }
@@ -337,6 +379,33 @@ export interface AirPressureStep {
   readonly cumulativeInWc: number;
 }
 
+export interface DuctRouteComparisonSpec {
+  readonly search: ServiceRoutesSpec;
+  /** Design case, including runs without a connected terminal. */
+  readonly cfm: number;
+  readonly equivalentLengthPerBend: Measure;
+  readonly costs: { readonly perFt: number; readonly perBend: number; readonly perHole: number };
+  readonly rankBy: "cost" | "pressure";
+}
+
+const DUCT_ROUTE_OPTIONS = knownOptionKeys<DuctRouteComparisonSpec>({
+  search: true, cfm: true, equivalentLengthPerBend: true, costs: true, rankBy: true,
+});
+const DUCT_RATE_OPTIONS = knownOptionKeys<DuctRouteComparisonSpec["costs"]>({ perFt: true, perBend: true, perHole: true });
+
+export interface DuctRouteComparison {
+  readonly search: ServiceRouteSuggestions;
+  readonly frictionInPer100Ft: number;
+  readonly options: readonly {
+    readonly route: ServiceRouteCandidate;
+    readonly lengthFt: number;
+    readonly equivalentFt: number;
+    readonly estimatedCost: number;
+    readonly estimatedLossInWc: number;
+  }[];
+  readonly limits: string;
+}
+
 export interface SetPressureDropSpec {
   /** Placed parts (ids or `equipment.place` results): dampers, attenuators, filters, coils, diffusers, grilles, registers, louvers. */
   readonly parts: string | PlacedPart | readonly (string | PlacedPart)[];
@@ -375,6 +444,40 @@ function airPressureSteps(report: Record<string, unknown> | null): AirPressureSt
     steps.push({ elementId: s.elementId, label: typeof s.label === "string" ? s.label : s.elementId, kind: kind === "part" ? "part" : kind === "fitting" ? "fitting" : "duct", lossInWc: inWc(s.lossPa), cumulativeInWc: inWc(s.cumulativePa) });
   }
   return steps;
+}
+
+function ductPressure(ctx: ScriptContext, sysId: string, members?: Set<string>): NonNullable<AirBalanceResult["pressure"]> {
+  const espRes = ctx.calc({
+    calc: "mech.duct_system_pressure",
+    inputs: { system_id: sysId },
+  });
+  if (espRes.ok) {
+    const ev = (k: string) => espRes.run.values.find((v) => v.key === k)?.value ?? null;
+    const report = asRecord(espRes.run.detail);
+    // The pressure walk covers only one connected run, even when several use the same system id.
+    if (members && Array.isArray(report?.memberIds)) {
+      for (const id of report.memberIds as readonly unknown[]) if (typeof id === "string") members.add(id);
+    }
+    return {
+      systemId: sysId,
+      requiredEspInWc: typeof ev("required_esp_in_wc") === "number" ? (ev("required_esp_in_wc") as number) : null,
+      totalPa: typeof ev("total_pa") === "number" ? (ev("total_pa") as number) : null,
+      criticalEnd: typeof ev("critical_end") === "string" ? (ev("critical_end") as string) : null,
+      criticalPath: airPressureSteps(report),
+      partsWithoutDrop: partsWithoutDrop(report),
+      issues: espRes.run.issues.map((i) => ({ severity: i.severity, message: i.message })),
+    };
+  } else {
+    return {
+      systemId: sysId,
+      requiredEspInWc: null,
+      totalPa: null,
+      criticalEnd: null,
+      criticalPath: [],
+      partsWithoutDrop: [],
+      issues: [{ severity: "error", message: espRes.reason }],
+    };
+  }
 }
 
 function partsWithoutDrop(report: Record<string, unknown> | null): { readonly elementId: string; readonly label: string }[] {
@@ -477,6 +580,23 @@ export interface ConnectDiffusersResult {
   readonly idPrefix: string;
   readonly connectedCount: number;
   readonly terminals: readonly { readonly elementId: string; readonly port: string; readonly cfm?: number }[];
+}
+
+export interface AirflowChangeSpec extends SetTerminalAirflowSpec {
+  readonly system: string;
+}
+
+const AIRFLOW_CHANGE_OPTIONS = knownOptionKeys<AirflowChangeSpec>({ system: true, terminals: true });
+const AIRFLOW_TERMINAL_OPTIONS = knownOptionKeys<AirflowChangeSpec["terminals"][number]>({ id: true, cfm: true, port: true });
+
+export interface AirflowChangeImpact {
+  readonly systemId: string;
+  readonly terminals: SetTerminalAirflowResult["terminals"];
+  readonly changed: readonly { readonly segmentId: string; readonly beforeCfm: number; readonly afterCfm: number }[];
+  readonly sizing: SizeDuctsResult | null;
+  readonly before: NonNullable<AirBalanceResult["pressure"]>;
+  readonly after: NonNullable<AirBalanceResult["pressure"]>;
+  readonly limits: readonly string[];
 }
 
 export interface SetTerminalAirflowSpec {
@@ -1568,6 +1688,16 @@ export const mechanical = {
     return { systemId };
   },
 
+  /** Evaluate the exact requested size, even if it misses every limit. Never stage a resize. */
+  compareDuctSize(ctx: ScriptContext, segment: string, alternative: RunSize): DuctSizeComparison {
+    const helper = "mechanical.compareDuctSize";
+    if (!segment || !alternative) throw new ScriptRunError(helper + " needs a segment id and a round or rectangular duct size.");
+    requireWholeRuns(ctx, helper, [segment]);
+    const report = ctx.read<DuctSizeComparison>("mechanical.duct_size", { element_id: segment, compare_size: alternative });
+    if (!report.alternative) throw new ScriptRunError("Update the mechanical add-on to compare duct sizes.");
+    return report;
+  },
+
   /**
    * Sizes one or more duct segments (or a standalone CFM lookup) using the Mechanical
    * pack's `mechanical.duct_size` criteria read. When `apply: true`, resizes changed
@@ -1586,6 +1716,17 @@ export const mechanical = {
     const holdHeightMm = spec.holdHeight !== undefined ? lengthMm(spec.holdHeight, "Duct holdHeight") : undefined;
     // A script can pass null from a read. Only an actual override can skip the flow check.
     const explicitCfm = spec.cfm ?? undefined;
+    // Said once for the whole result rather than on every duct.
+    const sourcesOf = (ans: Record<string, unknown>) => {
+      const { notCovered: left, ...sources } = ans.basis as DuctSizingBasis & { readonly notCovered: readonly string[] };
+      return { left, sources };
+    };
+    // The read is always given the CFM, so say here whether that came from the caller or from the duct.
+    const basisOf = (ans: Record<string, unknown>) => ({
+      criteria: ans.criteria as DuctSizeProposal["criteria"],
+      basis: { ...sourcesOf(ans).sources, airflow: explicitCfm === undefined ? "carried" as const : "given" as const },
+    });
+    let notCovered: readonly string[] = [];
 
     const target = onWorking(ctx, "mechanical.sizeDucts", (m) => {
       const sys = spec.system ? resolveDuctSystem(m, spec.system) : null;
@@ -1639,8 +1780,10 @@ export const mechanical = {
             velocityFpm: typeof pick?.velocityFpm === "number" ? pick.velocityFpm : null,
             frictionInPer100Ft: typeof pick?.frictionInPer100Ft === "number" ? pick.frictionInPer100Ft : null,
             ...holdOf(ans),
+            ...basisOf(ans),
           },
         ],
+        notCovered: sourcesOf(ans).left,
         skipped: [],
       };
     }
@@ -1660,6 +1803,8 @@ export const mechanical = {
       holdHeight: number | null;
       heightHeld: boolean | null;
       note?: string;
+      criteria: DuctSizeProposal["criteria"];
+      basis: DuctSizingBasis;
     }> = [];
     const skipped: Array<{ readonly segmentId: string; readonly reason: string }> = [];
     const prefix = spec.idPrefix ?? ctx.id("dsize");
@@ -1696,6 +1841,7 @@ export const mechanical = {
         skipped.push({ segmentId: segId, reason: "No duct size returned." });
         continue;
       }
+      notCovered = sourcesOf(ans).left;
       const changed = !sameRunSize(segInfo.size, suggested);
       proposals.push({
         segmentId: segId,
@@ -1708,6 +1854,7 @@ export const mechanical = {
         velocityFpm: typeof pick?.velocityFpm === "number" ? pick.velocityFpm : null,
         frictionInPer100Ft: typeof pick?.frictionInPer100Ft === "number" ? pick.frictionInPer100Ft : null,
         ...holdOf(ans),
+        ...basisOf(ans),
       });
     }
 
@@ -1841,6 +1988,7 @@ export const mechanical = {
       applied: appliedCount > 0,
       appliedCount,
       segments: proposals,
+      notCovered,
       skipped,
     };
   },
@@ -1899,33 +2047,7 @@ export const mechanical = {
     const { system } = spec;
     if (system) {
       const sysId = onWorking(ctx, "mechanical.airBalance:system", (m) => resolveDuctSystem(m, system).id);
-      const espRes = ctx.calc({
-        calc: "mech.duct_system_pressure",
-        inputs: { system_id: sysId },
-      });
-      if (espRes.ok) {
-        const ev = (k: string) => espRes.run.values.find((v) => v.key === k)?.value ?? null;
-        const report = asRecord(espRes.run.detail);
-        pressure = {
-          systemId: sysId,
-          requiredEspInWc: typeof ev("required_esp_in_wc") === "number" ? (ev("required_esp_in_wc") as number) : null,
-          totalPa: typeof ev("total_pa") === "number" ? (ev("total_pa") as number) : null,
-          criticalEnd: typeof ev("critical_end") === "string" ? (ev("critical_end") as string) : null,
-          criticalPath: airPressureSteps(report),
-          partsWithoutDrop: partsWithoutDrop(report),
-          issues: espRes.run.issues.map((i) => ({ severity: i.severity, message: i.message })),
-        };
-      } else {
-        pressure = {
-          systemId: sysId,
-          requiredEspInWc: null,
-          totalPa: null,
-          criticalEnd: null,
-          criticalPath: [],
-          partsWithoutDrop: [],
-          issues: [{ severity: "error", message: espRes.reason }],
-        };
-      }
+      pressure = ductPressure(ctx, sysId);
     }
 
     const issues = pressRes.run.issues.map((i) => ({ severity: i.severity, message: i.message }));
@@ -2189,6 +2311,50 @@ export const mechanical = {
       return { idPrefix, connectedCount: joined.length, terminals };
     };
     return planned.some(({ edit }) => edit) ? withWorkingEdits(ctx, helper, connect) : connect();
+  },
+
+  /** One trial of a terminal batch. Keep the surrounding script's edits and undo state intact. */
+  previewAirflowChange(ctx: ScriptContext, spec: AirflowChangeSpec): AirflowChangeImpact {
+    const helper = "mechanical.previewAirflowChange";
+    assertKnownOptions(spec, AIRFLOW_CHANGE_OPTIONS, helper);
+    if (!spec?.system || !spec.terminals?.length || spec.terminals.length > 32) {
+      throw new ScriptRunError(helper + " needs a system and 1 to 32 terminals.");
+    }
+    spec.terminals.forEach((t, i) => assertKnownOptions(t, AIRFLOW_TERMINAL_OPTIONS, helper + ".terminals[" + i + "]"));
+    return onCompleteWorking(ctx, helper, (original) => {
+      const systemId = resolveDuctSystem(original, spec.system).id;
+      return withWorkingPreview(ctx, helper, () => {
+        const members = new Set<string>();
+        const before = ductPressure(ctx, systemId, members);
+        const { terminals } = mechanical.setTerminalAirflow(ctx, { terminals: spec.terminals });
+        const changed = onWorking(ctx, helper, (trial) => {
+          for (const t of terminals) {
+            const trunk = t.upstream && trial.elements[t.upstream.segmentId];
+            if (trunk?.kind !== "run_segment" || trunk.systemId !== systemId) {
+              throw new ScriptRunError(helper + ": " + t.id + " must be connected to a routed duct on " + systemId + ".");
+            }
+            if (!members.has(trunk.id)) {
+              throw new ScriptRunError(helper + ": " + t.id + " is outside the connected run covered by the pressure report on " + systemId + ".");
+            }
+          }
+          const rows: AirflowChangeImpact["changed"][number][] = [];
+          for (const seg of elementsOfKind(trial.elements, "run_segment")) {
+            const old = original.elements[seg.id];
+            if (seg.domain !== "duct" || old?.kind !== "run_segment" || old.flow === seg.flow) continue;
+            if (seg.systemId !== systemId) throw new ScriptRunError(helper + ": airflow also changed on " + seg.systemId + ". Check the system connections.");
+            if (!members.has(seg.id)) throw new ScriptRunError(helper + ": " + seg.id + " is outside the connected run covered by the pressure report.");
+            if (rows.length >= 80) throw new ScriptRunError(helper + ": more than 80 ducts changed. Try a smaller batch.");
+            rows.push({ segmentId: seg.id, beforeCfm: old.flow, afterCfm: seg.flow });
+          }
+          return rows;
+        });
+        const sizing = changed.length ? mechanical.sizeDucts(ctx, { segments: changed.map((row) => row.segmentId) }) : null;
+        return { systemId, terminals, changed, sizing, before, after: ductPressure(ctx, systemId), limits: [
+          "Both pressure reports use the drawn sizes. Sizing is advice only. Review missing part drops and any skipped ducts.",
+          "Terminal airflow is a design input. Check room loads, ventilation and fan capacity separately.",
+        ] };
+      });
+    });
   },
 
   /** Change design airflow in place. Read run flows only after the entire batch has been applied. */
@@ -3069,6 +3235,44 @@ export const mechanical = {
       issues: res.run.issues.map((i) => ({ severity: i.severity, message: i.message })),
       raw: res,
     };
+  },
+
+  /** Compare only routes that passed the existing geometry checks. Preserve their identities for review. */
+  compareDuctRoutes(ctx: ScriptContext, spec: DuctRouteComparisonSpec): DuctRouteComparison {
+    const helper = "mechanical.compareDuctRoutes";
+    if (spec) assertKnownOptions(spec, DUCT_ROUTE_OPTIONS, helper);
+    if (!spec?.search?.run || !Number.isFinite(spec.cfm) || spec.cfm <= 0) throw new ScriptRunError(helper + " needs a duct run and positive design CFM.");
+    if (spec.rankBy !== "cost" && spec.rankBy !== "pressure") throw new ScriptRunError(helper + ": rank by cost or pressure.");
+    const costs = spec.costs;
+    if (costs) assertKnownOptions(costs, DUCT_RATE_OPTIONS, helper + ".costs");
+    if (!costs || [costs.perFt, costs.perBend, costs.perHole].some((v) => !Number.isFinite(v) || v < 0)) {
+      throw new ScriptRunError(helper + ": supply non-negative costs per foot, bend and hole in one currency.");
+    }
+    const bendFt = spec.equivalentLengthPerBend?.kind === "length" ? measureIn(spec.equivalentLengthPerBend, "ft") : NaN;
+    if (!Number.isFinite(bendFt) || bendFt < 0) throw new ScriptRunError(helper + ": state a non-negative equivalent length per bend.");
+    const { frictionInPer100Ft } = onCompleteWorking(ctx, helper, (model) => {
+      const run = model.elements[spec.search.run];
+      if (run?.kind !== "run_segment" || run.domain !== "duct") throw new ScriptRunError(helper + ": select a duct segment.");
+      const system = model.elements[run.systemId];
+      if (system?.kind !== "mep_system") throw new ScriptRunError(helper + ": missing duct system.");
+      return ctx.read<{ frictionInPer100Ft: number }>("run_performance", {
+        flow: spec.cfm, size: run.size, insulation: run.insulation, design: system.design,
+      });
+    });
+    if (!Number.isFinite(frictionInPer100Ft) || frictionInPer100Ft < 0) throw new ScriptRunError(helper + ": check the airflow and duct friction.");
+    const search = serviceRoutes.suggestServiceRoutes(ctx, spec.search);
+    const options = search.suggestions.map((route) => {
+      const lengthFt = measureIn(route.length, "ft");
+      const equivalentFt = lengthFt + route.bends * bendFt;
+      const estimatedCost = lengthFt * costs.perFt + route.bends * costs.perBend + route.holes * costs.perHole;
+      const estimatedLossInWc = equivalentFt * frictionInPer100Ft / 100;
+      if (!Number.isFinite(estimatedCost) || !Number.isFinite(estimatedLossInWc)) throw new ScriptRunError(helper + ": check the airflow, lengths and rates.");
+      return { route, lengthFt, equivalentFt, estimatedCost, estimatedLossInWc };
+    });
+    const metric = spec.rankBy === "cost" ? "estimatedCost" : "estimatedLossInWc";
+    options.sort((a, b) => a[metric] - b[metric] || a.route.bends - b.route.bends || a.lengthFt - b.lengthFt);
+    return { search, frictionInPer100Ft, options,
+      limits: "Screening estimate for one run. Rate times equivalent length includes the stated bend allowance. Verify actual fittings, full fan pressure and costs before choosing. Search limits still apply." };
   },
 
   /**

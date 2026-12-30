@@ -1,10 +1,12 @@
 import type { ReadEntity, StepToken } from "../read";
 import { boundsIn, type Frame, type GeometryReader, type ShapeReading } from "./geometry";
 
-/** Direct, unambiguous IfcStyledItem → IfcSurfaceStyle → shading. Unknown styles give no evidence. */
+/** Unambiguous IfcStyledItem → IfcSurfaceStyle → shading. Unknown styles give no evidence. */
 function transparency(geo: GeometryReader, item: ReadEntity | null | undefined): number | null {
   const single = (t: StepToken | undefined) => t?.kind === "list" && t.items.length === 1 ? geo.entity(t.items[0]) : null;
-  const surface = single(item?.args[1]);
+  const style = single(item?.args[1]);
+  // IFC4 still allows a presentation style assignment around the surface style.
+  const surface = style?.type === "IFCPRESENTATIONSTYLEASSIGNMENT" ? single(style.args[0]) : style;
   if (surface?.type !== "IFCSURFACESTYLE" || surface.args[1]?.kind !== "enum" || surface.args[1].value !== "BOTH") return null;
   const shade = single(surface.args[2]);
   if (shade?.type !== "IFCSURFACESTYLESHADING" && shade?.type !== "IFCSURFACESTYLERENDERING") return null;

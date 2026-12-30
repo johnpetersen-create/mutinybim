@@ -279,6 +279,7 @@ function summarizeGroupProps(props: ViewProps, group: ViewTemplateLockKey, units
       if (props.hideDeviceMarks) parts.push('Hide device marks')
       if (props.partMarkFilter) parts.push('Some parts marked')
       if (props.typeMarkFallback === false) parts.push('Blank marks stay blank')
+      if (props.hideUnplacedMarks) parts.push('Hide unplaced marks')
       if (props.showClearanceOutlines === false) parts.push('No clearance outlines')
       else if (props.showClearanceLabels === false) parts.push('No clearance labels')
       return parts.length > 0 ? parts.join(' · ') : 'Default'

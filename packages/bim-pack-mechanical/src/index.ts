@@ -24,6 +24,7 @@ export { MECHANICAL_LINKED_REFERENCE } from "./linked-reference";
 export * from "./kinds";
 export * from "./air-terminal-flow";
 export * from "./airflow/room-shell";
+export * from "./airflow/terminal-face";
 export * from "./legacy-commands";
 export * from "./measure";
 export * from "./agent-tools";

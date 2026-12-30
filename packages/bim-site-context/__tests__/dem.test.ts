@@ -3,7 +3,7 @@
 import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { SiteContextProviderBundle } from "@permitzip/bim-kernel";
-import { createSiteContextHandler, fetchSiteDem } from "../src/index";
+import { createSiteContextHandler, fetchSiteDem, resolveDemSource } from "../src/index";
 
 const origin = { latitudeDeg: 43, longitudeDeg: -80 };
 type Location = { latitude: number; longitude: number };
@@ -134,10 +134,17 @@ it("includes the entire response body and all batches in one six-second deadline
 
 it("does not contact any service for offline or unselected terrain", async () => {
   const fetchImpl = jest.fn(async () => Response.json({ elements: [] }));
-  expect((await request(fetchImpl, ["terrain"], false)).demGrid?.cols).toBe(13);
+  // request() uses radiusM = 25000 -> adaptive offline grid reaches 61x61
+  expect((await request(fetchImpl, ["terrain"], false)).demGrid?.cols).toBe(61);
   expect(fetchImpl).not.toHaveBeenCalled();
   expect((await request(fetchImpl, ["buildings"])).demCoverage).toBeUndefined();
   expect(fetchImpl).toHaveBeenCalledTimes(1);
+});
+
+it("resolves Open-Elevation by default and Copernicus GLO-30 when configured", () => {
+  expect(resolveDemSource(undefined)).toMatchObject({ id: "open-elevation", maxDimension: 7 });
+  expect(resolveDemSource("open-elevation")).toMatchObject({ id: "open-elevation", maxDimension: 7 });
+  expect(resolveDemSource("copernicus-glo30")).toMatchObject({ id: "copernicus-glo30", maxDimension: 61, resolutionM: 30 });
 });
 
 it("keeps the valid first batch on a later quota refusal and never publishes a grid", async () => {
@@ -148,7 +155,7 @@ it("keeps the valid first batch on a later quota refusal and never publishes a g
   expect(bundle.previewOnly).toBe(true);
 });
 
-it.each([[50, 7], [120, 9], [300, 21], [900, 61], [25000, 61]])("uses the injected source at %i m", async (radius, dim) => {
+it.each([[50, 7], [100, 9], [120, 9], [300, 21], [500, 35], [900, 61], [2000, 61], [10000, 61], [25000, 61]])("uses the injected source at %i m", async (radius, dim) => {
   const fetchImpl = jest.fn();
   const bundle = await fetchSiteDem(fetchImpl, origin, radius, {
     id: "local", provider: "Local fixture", surface: "DTM", resolutionM: 30, maxDimension: 61,

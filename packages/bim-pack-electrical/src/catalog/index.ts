@@ -6,6 +6,7 @@ import { loadClassSchema } from "./load-classes";
 import { FEEDER_TYPE_ROW, feederTypeSchema, type FeederTypeEntry } from "./feeder-types";
 import { DEMAND_PROFILE_ROW, demandProfileEntrySchema, type DemandProfileEntry } from "./demand-profiles";
 import { DRAFTING_STANDARD_ROW, draftingStandardSchema, type DraftingStandardEntry } from "./drafting-standard";
+import { SUPPLY_STANDARD_ROW, supplyStandardSchema, type SupplyStandardEntry } from "./supply-standard";
 import { PHOTOMETRIC_PROFILE_CATALOG_ROW, photometricProfileEntrySchema, type PhotometricProfileEntry } from "../photometrics/parameters";
 
 export * from "./circuit-templates";
@@ -13,6 +14,7 @@ export * from "./connection-fields";
 export * from "./load-classes";
 export * from "./feeder-types";
 export * from "./drafting-standard";
+export * from "./supply-standard";
 export * from "./demand-profiles";
 
 /**
@@ -25,12 +27,13 @@ declare module "@permitzip/bim-kernel" {
     feeder_type: FeederTypeEntry;
     circuit_template: CircuitTemplateEntry;
     electrical_drafting: DraftingStandardEntry;
+    electrical_supply_standard: SupplyStandardEntry;
     photometric_profile: PhotometricProfileEntry;
     demand_profile: DemandProfileEntry;
   }
 }
 
-export const ELECTRICAL_CATALOG_ROWS: readonly CatalogEntryTypeRow[] = [FEEDER_TYPE_ROW, CIRCUIT_TEMPLATE_ROW, DRAFTING_STANDARD_ROW, PHOTOMETRIC_PROFILE_CATALOG_ROW, DEMAND_PROFILE_ROW];
+export const ELECTRICAL_CATALOG_ROWS: readonly CatalogEntryTypeRow[] = [FEEDER_TYPE_ROW, CIRCUIT_TEMPLATE_ROW, DRAFTING_STANDARD_ROW, SUPPLY_STANDARD_ROW, PHOTOMETRIC_PROFILE_CATALOG_ROW, DEMAND_PROFILE_ROW];
 
 /** Poles a connection type's load takes (Electrical's reading of the shared record). */
 export const CONNECTION_TYPE_POLES = [1, 2, 3] as const;
@@ -43,4 +46,4 @@ const electricalConnectionTypeSchema = connectionTypeObjectSchema.extend({
 });
 
 /** The records the Electrical types dialog and the electrical agent tool edit. */
-export const electricalCatalogEntrySchema = z.discriminatedUnion("type", [electricalConnectionTypeSchema, feederTypeSchema, circuitTemplateSchema, draftingStandardSchema, photometricProfileEntrySchema, demandProfileEntrySchema]);
+export const electricalCatalogEntrySchema = z.discriminatedUnion("type", [electricalConnectionTypeSchema, feederTypeSchema, circuitTemplateSchema, draftingStandardSchema, supplyStandardSchema, photometricProfileEntrySchema, demandProfileEntrySchema]);

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { elementsOfKind, hostedOpenings, type BimElement } from "@permitzip/bim-kernel";
+import { elementsOfKind, hostedOpenings, readingKinds, type BimElement } from "@permitzip/bim-kernel";
 import type { PackParameterSet } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { cfsDrawnStrapSchema, cfsWallSystemsSchema, drawnStraps, type CfsDrawnStrap, type CfsWallSystems } from "./cfs-wall-systems";
 import { jsonParameters, partKeys, readJson, readJsonValues, writeJson, type JsonField } from "../json-parts";
 import { cfsDimensionsSchema, cfsProductSchema, cfsRollFormerSchema, sectionFor, selectedProduct, twiceSelected, type CfsProduct, type CfsRollFormer } from "./cfs-catalog";
+import { cfsDirectStrengthSchema } from "./cfs-direct-strength";
 import { designationKey, parseCfsDesignation, studTrackMisfit, type CfsEnteredDimensions, type CfsParse } from "./cfs-section";
 
 /**
@@ -47,6 +48,8 @@ export type CfsStoredLayout = z.output<typeof layout>;
 
 const design = z.strictObject({
   method: z.enum(["ASD", "LRFD"]),
+  /** Studs, kings, jacks and headers by S100's Direct Strength Method. Left out: the Effective Width Method. */
+  directStrength: cfsDirectStrengthSchema.optional(),
   combination: words,
   loadSource: words,
   fyKsi: z.number().finite().min(25).max(80),
@@ -300,7 +303,8 @@ interface CfsFramed { readonly setIds: readonly string[]; readonly depthMm: numb
 const index = new WeakMap<object, ReadonlyMap<string, CfsFramed>>();
 
 /** Every wall with a steel framing set: its sets in id order, and how deep the framing is over its tracks. */
-export function cfsWallFramingIndex(elements: Readonly<Record<string, BimElement>>): ReadonlyMap<string, CfsFramed> {
+export function cfsWallFramingIndex(view: Readonly<Record<string, BimElement>>): ReadonlyMap<string, CfsFramed> {
+  const elements = readingKinds(view, ["component"]);
   const hit = index.get(elements);
   if (hit) return hit;
   const sets = new Map<string, BimElement[]>();

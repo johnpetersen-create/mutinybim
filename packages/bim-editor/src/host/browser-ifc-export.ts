@@ -1,4 +1,4 @@
-import type { EditorDataAnswer, EditorIfcExportPort } from '@permitzip/bim-editor-host'
+import type { EditorDataAnswer, EditorIfcExportPort, EditorIfcExportScope } from '@permitzip/bim-editor-host'
 import type { ModelState } from '@permitzip/bim-kernel'
 import type { IfcExportSummaryCounts, IfcExportView } from '../contracts/building-model/ifc-export-contract'
 import { jsonAnswer } from './local-data'
@@ -44,6 +44,16 @@ function fileStem(raw: string): string {
   return raw.normalize('NFKD').replace(/[^A-Za-z0-9._ -]/g, '').trim().replace(/\s+/g, '-').replace(/^[.-]+/, '').slice(0, 64) || 'building-model'
 }
 
+function scopeSuffixOf(model: ModelState, scope?: EditorIfcExportScope): string | null {
+  if (!scope || scope.kind === 'model') return null
+  if (scope.kind === 'level') {
+    const lv = model.elements[scope.levelId]
+    return lv?.kind === 'level' ? lv.name : scope.levelId
+  }
+  const v = model.elements[scope.viewId]
+  return v?.kind === 'view' ? v.name : scope.viewId
+}
+
 function countsOf(counts: Readonly<Record<string, number>>): IfcExportSummaryCounts {
   const n = (key: string) => counts[key] ?? 0
   return { storeys: n('storeys'), spaces: n('spaces'), zones: n('zones'), systems: n('systems'), circuits: n('circuits'), elements: n('elements'), planned: n('planned'), ports: n('ports') }
@@ -76,7 +86,7 @@ export function createBrowserIfcExport(options: BrowserIfcExportOptions = {}): E
       entry.url ??= URL.createObjectURL(entry.blob)
       return jsonAnswer({ url: entry.url, expiresInSeconds: 0 })
     },
-    async startFromModel({ projectId, modelId, model, project, isCurrent, signal }) {
+    async startFromModel({ projectId, modelId, model, project, isCurrent, signal, scope }) {
       if (!isModelState(model) || model.modelId !== modelId) return jsonAnswer({ error: "The saved model isn't open in this editor. Reload, then export again." }, 409)
       if (busy) return jsonAnswer({ error: 'An IFC export is already running.' }, 409)
       const invalid = () => signal?.aborted || (isCurrent && !isCurrent())
@@ -85,7 +95,8 @@ export function createBrowserIfcExport(options: BrowserIfcExportOptions = {}): E
       const startedAt = now().toISOString()
       const jobId = newJobId()
       const name = project?.name.trim() || modelId
-      const fileName = `${fileStem(project?.number ? `${project.number} ${name}` : name)}.ifc`
+      const scopeSuffix = scopeSuffixOf(model, scope)
+      const fileName = `${fileStem(project?.number ? `${project.number} ${name}` : name)}${scopeSuffix ? `-${fileStem(scopeSuffix)}` : ''}.ifc`
       const base = { jobId, modelId, revision: model.revision, startedAt, byName: options.byName ?? null, workspace: null }
       let entry: KeptExport
       busy = true
@@ -96,10 +107,10 @@ export function createBrowserIfcExport(options: BrowserIfcExportOptions = {}): E
             const { writeIfcInWorker } = await import('./ifc-worker-client')
             const { fileSnapshot } = await import('./browser-file-worker')
             if (invalid()) return null
-            return writeIfcInWorker(options.createWorker, { ...fileSnapshot(model), jobId, project: details, startedAt, fileName }, signal)
+            return writeIfcInWorker(options.createWorker, { ...fileSnapshot(model), jobId, project: details, startedAt, fileName, ...(scope ? { scope } : {}) }, signal)
           }
           const { writeIfc } = await import('./write-ifc')
-          return invalid() ? null : writeIfc(model, details, startedAt, fileName)
+          return invalid() ? null : writeIfc(model, details, startedAt, fileName, scope)
         }
         const result = await write()
         if (!result || invalid()) return outdated()

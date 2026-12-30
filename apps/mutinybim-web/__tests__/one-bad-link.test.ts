@@ -36,7 +36,7 @@ function plansOf(files: Files, workerMs?: number) {
   const read = hostedPlans(async () => refs, {
     find: async (model, id) => {
       const bytes = bytesFor(id);
-      return bytes ? { id, model_id: model, name: "linked.ifc", category: "ifc", size_bytes: bytes.byteLength, storage_backend_id: "memory", committed: true } : null;
+      return bytes ? { id, model_id: model, name: "linked.ifc", category: "ifc", size_bytes: bytes.byteLength, storage_backend_id: "memory", committed: true, audience: "all" } : null;
     },
     open: async (upload) => {
       const bytes = bytesFor(upload.id);

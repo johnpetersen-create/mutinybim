@@ -23,6 +23,7 @@ export const draftFields = z.object({
   file: z.string().max(200),
 });
 const metadata = draftFields.extend({
+  requestId: z.uuid().optional(),
   company: z.string().max(100), fileName: z.string(), fileHash: z.string(),
   omissions: z.number().int().nonnegative(),
 });
@@ -38,6 +39,10 @@ function read(value: unknown) {
 export type Release = ReturnType<typeof read>;
 export const canRepresent = (group: Organization) =>
   Boolean(group.grant) && (group.role === "owner" || group.role === "manager");
+
+export function showcaseEmbed(url: string): string {
+  return `<iframe src="${url}" title="3D walkthrough" width="100%" height="600" loading="lazy" allowfullscreen referrerpolicy="no-referrer"></iframe>`;
+}
 
 export function drawing(file: ModelFile, model: string, revision: number): boolean {
   return file.model_id === model && file.revision === revision && file.content_type === "application/pdf"
@@ -118,7 +123,7 @@ export class Showcases {
       const add = db.prepare("INSERT INTO shapes(release,digest,body) VALUES(?,?,?)");
       for (const [key, bytes] of walk.shapes) add.run(id, key, bytes);
       db.exec("COMMIT");
-      return true;
+      return { id, model, owner, details: JSON.stringify(data), ...data, link: null, listed: 0, portfolio: 0 };
     } catch (error) {
       db.exec("ROLLBACK");
       throw error;
@@ -127,14 +132,18 @@ export class Showcases {
 
   publish(item: Release, listed: boolean, portfolio: boolean) {
     if (portfolio && !item.organization) return false;
-    return this.db.prepare("UPDATE releases SET link=?,listed=?,portfolio=?,published=? WHERE id=? AND model=? AND owner=? AND link IS NULL")
-      .run(randomUUID(), Number(listed), Number(portfolio), Date.now(), item.id, item.model, item.owner).changes === 1;
+    const link = randomUUID();
+    const result = this.db.prepare("UPDATE releases SET link=?,listed=?,portfolio=?,published=? WHERE id=? AND model=? AND owner=? AND link IS NULL")
+      .run(link, Number(listed), Number(portfolio), Date.now(), item.id, item.model, item.owner);
+    return result.changes === 1 && { ...item, link, listed: Number(listed), portfolio: Number(portfolio) };
   }
   withdraw(item: Release) {
     // Retire the private form identity too. A delayed publish request must not
     // create a fresh link after the owner has withdrawn the first one.
-    return this.db.prepare("UPDATE releases SET id=?,link=NULL,listed=0,portfolio=0,published=NULL WHERE id=? AND link=?")
-      .run(randomUUID(), item.id, item.link).changes === 1;
+    const id = randomUUID();
+    const result = this.db.prepare("UPDATE releases SET id=?,link=NULL,listed=0,portfolio=0,published=NULL WHERE id=? AND link=?")
+      .run(id, item.id, item.link);
+    return result.changes === 1 && { ...item, id, link: null, listed: 0, portfolio: 0 };
   }
   discard(item: Release) {
     return this.db.prepare("DELETE FROM releases WHERE id=? AND link IS NULL").run(item.id).changes === 1;

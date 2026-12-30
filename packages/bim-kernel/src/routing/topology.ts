@@ -206,6 +206,16 @@ export interface BranchCollection {
   readonly freedParts: readonly FreedPartConnector[];
 }
 
+/** The takeoffs and accessories that sit on these segments: they go when the segment goes. */
+export function hostedFittingsOf(elements: Elements, ids: Iterable<ElementId>): ElementId[] {
+  const out = new Set<ElementId>();
+  for (const id of ids) {
+    const el = elements[id];
+    if (el?.kind === "run_segment") for (const hosted of el.branches) if (elements[hosted]) out.add(hosted);
+  }
+  return [...out];
+}
+
 export type BranchSeed =
   | ElementId
   | { readonly partId: ElementId; readonly connectorId: string };
@@ -215,7 +225,9 @@ export type BranchSeed =
  * and collect every segment and fitting belonging to it — including its hosted
  * trunk takeoff (`tap`/`tee`/`wye`) — without traversing onto the host trunk
  * itself. Optionally follows nested sub-branches hosted on segments in the
- * branch (`includeSubBranches`, default `true`).
+ * branch (`includeSubBranches`, default `true`). When it doesn't, the takeoffs
+ * and accessories on those segments are still collected, as they can't outlive
+ * them, and what is joined to them stays.
  */
 export function collectBranchElements(
   elements: Elements,
@@ -290,6 +302,10 @@ export function collectBranchElements(
         }
       }
     }
+  }
+
+  if (!includeSubBranches) {
+    for (const id of hostedFittingsOf(elements, segmentIds)) if (!visited.has(id)) { visited.add(id); fittingIds.push(id); }
   }
 
   // A trunk segment that was itself collected (nested sub-branch) is not a surviving trunk.
@@ -405,6 +421,8 @@ export function collectRunElements(
         }
       }
     }
+  } else {
+    for (const id of hostedFittingsOf(elements, [...removed])) removed.add(id);
   }
 
   // Also include any adjacent fittings that would become orphaned by deleting `removed`.

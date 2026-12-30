@@ -78,6 +78,27 @@ const KIT_PAGES: readonly { readonly ns: string; readonly file: string; readonly
 
 type Files = Map<string, string>;
 
+export type KitExampleItem = (typeof KIT_EXAMPLES)[number];
+
+/** Exact aggregate inventory counts computed from the live source tree (published on the docs site, never tracked in docs/reference/README.md). */
+export interface ReferenceInventoryCounts {
+  readonly examples: number;
+  readonly kitFunctions: number;
+  readonly recipes: number;
+  readonly commands: number;
+  readonly calcs: number;
+  readonly reads: number;
+  readonly checkRules: number;
+  readonly addOns: number;
+}
+
+export interface TrackedReferenceInput {
+  readonly entries: readonly KitEntry[];
+  readonly examples: readonly KitExampleItem[];
+  readonly readmeTemplate?: string;
+  readonly readmeCounts?: readonly ReadmeCount[];
+}
+
 /** Escape a value for one Markdown table cell. */
 function cell(text: string): string {
   return text.replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " ").trim();
@@ -100,9 +121,9 @@ function nsOf(e: KitEntry): string {
 }
 
 
-function kitPages(files: Files): void {
+export function renderKitPages(entriesSource: readonly KitEntry[], files: Files): void {
   for (const p of KIT_PAGES) {
-    const entries = KIT_ENTRIES.filter((e) => nsOf(e) === p.ns);
+    const entries = entriesSource.filter((e) => nsOf(e) === p.ns);
     if (entries.length === 0) continue;
     const toc = entries.map((e) => `- [\`${e.name}\`](#${slug(e.name)}): ${firstSentence(e.summary)}`);
     const body = entries.flatMap((e) => [
@@ -149,8 +170,12 @@ function kitPages(files: Files): void {
     files.set(`${REFERENCE_DIR}/script-kit/${p.file}.md`, page(p.title, `${p.about}\n\nEvery example below is a complete script that passes the kit's checks; the kit's tests run each one.`, [...toc, "", ...extra, ...body]));
   }
   const known = new Set(KIT_PAGES.map((p) => p.ns));
-  const stray = [...new Set(KIT_ENTRIES.map(nsOf))].filter((ns) => !known.has(ns));
+  const stray = [...new Set(entriesSource.map(nsOf))].filter((ns) => !known.has(ns));
   if (stray.length) throw new Error(`tools/docs: kit namespace(s) ${stray.join(", ")} have no page in KIT_PAGES; add one.`);
+}
+
+function kitPages(files: Files): void {
+  renderKitPages(KIT_ENTRIES, files);
 }
 
 function recipesPage(): string {
@@ -169,8 +194,8 @@ function recipesPage(): string {
   return page("Script recipes", "Worked tasks: which kit functions to call, in which order. Start from the closest one.", body);
 }
 
-function examplesPage(): string {
-  const body = KIT_EXAMPLES.flatMap((x) => [
+export function renderExamplesPage(examples: readonly KitExampleItem[]): string {
+  const body = examples.flatMap((x) => [
     `## ${x.title}`,
     "",
     x.builds,
@@ -183,6 +208,10 @@ function examplesPage(): string {
     "",
   ]);
   return page("Example scripts", "Copy and adapt a script to build, export or check a model.", body);
+}
+
+function examplesPage(): string {
+  return renderExamplesPage(KIT_EXAMPLES);
 }
 
 function commandsPage(): string {
@@ -414,8 +443,8 @@ function toolsPage(tools: readonly ListedTool[]): string {
  * same count lines here, and any two open ones would conflict on this file.
  * Each page lists its own items, one per line.
  */
-function indexPage(): string {
-  const kitLinks = KIT_PAGES.filter((p) => KIT_ENTRIES.some((e) => nsOf(e) === p.ns)).map((p) => `  - [${p.title}](script-kit/${p.file}.md): ${p.about}`);
+export function renderIndexPage(entries: readonly KitEntry[]): string {
+  const kitLinks = KIT_PAGES.filter((p) => entries.some((e) => nsOf(e) === p.ns)).map((p) => `  - [${p.title}](script-kit/${p.file}.md): ${p.about}`);
   return page(
     "MutinyBIM reference",
     "Generated from the code on every change, for people and for agents. For guides and the why behind the design, start at the [docs index](../README.md).",
@@ -440,8 +469,60 @@ function indexPage(): string {
   );
 }
 
+function indexPage(): string {
+  return renderIndexPage(KIT_ENTRIES);
+}
+
+/**
+ * The docs-site publication index: keeps the exact same per-topic links as the
+ * tracked `docs/reference/README.md`, and appends exact aggregate counts
+ * computed at publication time from the live source inventory.
+ */
+export function renderPublishedIndexPage(entries: readonly KitEntry[], counts: ReferenceInventoryCounts): string {
+  const fmt = (n: number): string => n.toLocaleString("en-US");
+  const base = renderIndexPage(entries).trimEnd();
+  return [
+    base,
+    "",
+    "## Reference inventory",
+    "",
+    "Exact counts computed from the code when this site was built.",
+    "",
+    "| Reference section | Items |",
+    "| --- | --- |",
+    `| [Example scripts](examples.md) | ${fmt(counts.examples)} |`,
+    `| Script kit functions | ${fmt(counts.kitFunctions)} |`,
+    `| [Recipes](recipes.md) | ${fmt(counts.recipes)} |`,
+    `| [Edit commands](commands.md) | ${fmt(counts.commands)} |`,
+    `| [Calcs](calcs.md) | ${fmt(counts.calcs)} |`,
+    `| [Pack reads](reads.md) | ${fmt(counts.reads)} |`,
+    `| [Check rules](check-rules.md) | ${fmt(counts.checkRules)} |`,
+    `| [Add-ons](add-ons.md) | ${fmt(counts.addOns)} |`,
+  ].join("\n") + "\n";
+}
+
+/** Exact aggregate counts read directly from the live source inventory. */
+export function liveReferenceInventory(): ReferenceInventoryCounts {
+  installFirstPartyAddOns();
+  return {
+    examples: KIT_EXAMPLES.length,
+    kitFunctions: KIT_ENTRIES.length,
+    recipes: allKitRecipes().length,
+    commands: scriptCommands().length,
+    calcs: builtinCalcRegistry().list().length,
+    reads: activePackSet().items(PACK_READ_POINT).length,
+    checkRules: shippedRules().rules.length,
+    addOns: FIRST_PARTY_ADDONS.length + OTHER_DOCUMENTED_ADDONS.length,
+  };
+}
+
+/** Publication-time reference index for `tools/docs-site/assemble.ts` (never committed to git). */
+export function publishedIndexPage(): string {
+  return renderPublishedIndexPage(KIT_ENTRIES, liveReferenceInventory());
+}
+
 /** llms.txt (llmstxt.org): a short map of the docs for an agent, links relative to the repository root. */
-function llmsTxt(): string {
+export function renderLlmsTxt(entries: readonly KitEntry[]): string {
   return [
     "# MutinyBIM",
     "",
@@ -459,7 +540,7 @@ function llmsTxt(): string {
     "",
     "## Reference",
     "",
-    ...KIT_PAGES.filter((p) => KIT_ENTRIES.some((e) => nsOf(e) === p.ns)).map((p) => `- [${p.title}](docs/reference/script-kit/${p.file}.md): ${p.about}`),
+    ...KIT_PAGES.filter((p) => entries.some((e) => nsOf(e) === p.ns)).map((p) => `- [${p.title}](docs/reference/script-kit/${p.file}.md): ${p.about}`),
     "- [Edit commands](docs/reference/commands.md): every command ctx.edit takes, with its fields",
     "- [Calcs](docs/reference/calcs.md): every calculation ctx.calc runs",
     "- [Pack reads](docs/reference/reads.md): every read ctx.read runs",
@@ -477,6 +558,23 @@ function llmsTxt(): string {
     "- [Contributing](CONTRIBUTING.md): sign-off, setup, tests and the bedrock rule",
     "",
   ].join("\n");
+}
+
+function llmsTxt(): string {
+  return renderLlmsTxt(KIT_ENTRIES);
+}
+
+/** Pure deterministic renderer for the tracked script reference files from an explicit inventory. */
+export function renderTrackedReference(input: TrackedReferenceInput): Files {
+  const files: Files = new Map();
+  files.set(`${REFERENCE_DIR}/README.md`, renderIndexPage(input.entries));
+  renderKitPages(input.entries, files);
+  files.set(`${REFERENCE_DIR}/examples.md`, renderExamplesPage(input.examples));
+  files.set("llms.txt", renderLlmsTxt(input.entries));
+  if (input.readmeTemplate !== undefined && input.readmeCounts !== undefined) {
+    files.set("README.md", withCounts(input.readmeTemplate, countsBlock(input.readmeCounts)));
+  }
+  return files;
 }
 
 /** Every generated file, by repository-relative path. */

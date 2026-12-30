@@ -99,6 +99,7 @@ Built in.
 | --- | --- | --- | --- | --- | --- |
 | `clearance-intrusion` | error | 4 | `default`, `coordination`, `issue`, `constructability` | none | Something inside a part's clearance or an opening's fixed keep-out zone |
 | `dedicated-space-intrusion` | error | 1 | `default`, `coordination`, `issue`, `constructability` | none | A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E)) |
+| `saved-operation-blocked` | warning | 1 | `default`, `coordination`, `issue`, `constructability` | none | A saved operation is blocked or could not be checked |
 | `duct-ceiling-clearance` | warning | 4 | `default`, `coordination`, `issue` | none | A ceiling, soffit or step is too close to a duct or its outer wrap |
 | `equipment-air-clearance-missing` | warning | 3 | `default`, `coordination`, `issue` | none | Standing equipment that takes in outdoor air or rejects heat, with no clearance declared where that air enters or leaves |
 | `equipment-service-space` | warning | 1 | `default`, `coordination`, `issue` | [`depth_in`](#equipment-service-space), [`height_in`](#equipment-service-space), [`width_in`](#equipment-service-space) | Mechanical equipment with no clear space to service it, or a closed ceiling through its service access |
@@ -111,18 +112,20 @@ Built in.
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
 | `planned-not-checked` | info | 1 | `default`, `coordination`, `issue` | none | A part that isn't placed yet, so nothing checks it for clashes |
-| `clash-hard` | error | 14 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
-| `clash-outline` | warning | 5 | `default`, `coordination`, `issue` | none | Something overlaps the outline box of a part whose real shape couldn't be measured |
-| `penetration` | info | 2 | `default`, `coordination`, `issue` | none | A run passes through a wall opening or a floor slab: it needs a sleeve and a seal |
+| `clash-hard` | error | 15 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
+| `clash-outline` | warning | 6 | `default`, `coordination`, `issue` | none | Something overlaps the outline box of a part whose real shape couldn't be measured |
+| `penetration` | info | 3 | `default`, `coordination`, `issue` | none | A run passes through a wall opening or a floor slab: it needs a sleeve and a seal |
 | `clash-self` | error | 3 | `default`, `coordination`, `issue` | none | A run crosses another run of the same system |
-| `clash-soft` | warning | 14 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
+| `clash-soft` | warning | 15 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
 | `duplicate-footprint` | warning | 2 | `default`, `coordination`, `issue` | none | Two slabs, matching straight walls on one line or same-category parts overlap more than 90% of the smaller footprint (generic parts must share a family) |
 | `off-linked-drawing` | warning | 1 | `default`, `coordination`, `issue` | none | A wall or column off the line a linked CAD or PDF drawing shows for it |
+| `linked-copy-delta` | warning | 1 | `default`, `coordination`, `issue` | none | Converted linked IFC element out of sync with linked model revision |
 | `envelope-non-convex-space` | warning | 1 | `default`, `coordination`, `issue` | none | A space footprint has non-convex (reflex) corners that require splitting or FullExterior solar distribution |
 | `envelope-unclosed-space` | warning | 1 | `default`, `coordination`, `issue` | none | A space has no closed boundary outline for thermal or building-envelope analysis |
 | `envelope-missing-space-height` | info | 1 | `default`, `coordination`, `issue` | none | A space has no ceiling or slab-to-slab height and no building story above it to infer vertical bounds |
 | `envelope-missing-thermal-data` | warning | 2 | `default`, `coordination`, `issue` | none | An exterior wall, ground/top slab, or exterior opening is missing typed thermal assembly data |
 | `envelope-opening-geometry` | error | 1 | `default`, `coordination`, `issue` | none | A hosted opening extends outside its host wall bounds or overlaps a sibling opening on the same wall |
+| `envelope-opening-past-top` | warning | 1 | `default`, `coordination`, `issue` | none | An intentional opening cuts through the top edge of a wall |
 | `envelope-missing-thermal-zone` | info | 1 | `default`, `coordination`, `issue` | none | A space is unassigned to any thermal zone or lacks a pinned SpaceUseRef inside a thermal zone |
 | `wall-junction-target` | warning | 2 | `default`, `coordination`, `issue` | none | A wall's explicitly bound top target is missing |
 | `wall-junction-coverage` | warning | 1 | `default`, `coordination`, `issue`, `constructability` | none | A wall's bound roof stops short of the wall in plan |
@@ -133,7 +136,7 @@ Built in.
 | `wall-top-structure-gap` | warning | 1 | `default`, `coordination`, `issue`, `constructability` | [`min_gap_in`](#wall-top-structure-gap), [`max_gap_in`](#wall-top-structure-gap) | A wall top stops short of the slab or flat roof over it |
 | `wall-end-junction` | warning | 1 | `default`, `coordination`, `issue` | none | A wall end no longer joins its intended wall |
 | `wall-recess-fit` | warning | 1 | `default`, `coordination`, `issue` | none | A wall recess that isn't cut, is cut off, or is in the way of an opening, a wall or another recess |
-| `cast-in-host` | error | 1 | `default`, `coordination`, `issue` | none | A part cast into another element (reinforcing in its pier) stands out of it by more than the tolerance |
+| `cast-in-host` | error | 2 | `default`, `coordination`, `issue` | none | A part cast into another element stands out of it by more than the tolerance (reinforcing in its pier), or a sleeve cast in doesn't go right through |
 | `ceiling-through-roof` | error | 2 | `default`, `coordination`, `issue`, `constructability` | none | A ceiling comes out through a roof, or lies above it |
 | `ceiling-no-opening` | warning | 2 | `default`, `coordination`, `issue` | [`cover_up_to_in`](#ceiling-no-opening) | A part passes through a ceiling with no opening that fits it |
 | `ceiling-riser-opening` | info | 2 | `default`, `coordination`, `issue` | [`cover_up_to_in`](#ceiling-riser-opening) | A pipe or duct riser passes through a ceiling with no opening that fits it |
@@ -165,6 +168,7 @@ Built in.
 | `linked-detail-stale` | warning | 1 | `default`, `documents`, `issue` | none | A drafting or detail view whose linked elements or systems changed or were deleted |
 | `annotation-lost-anchor` | warning | 1 | `default`, `documents`, `issue` | none | A dimension that stopped following its element, a tag in a section or elevation that shows none of it, a note, tag or dimension on a 3D view whose element was deleted or is not drawn there, or a note standing outside its view's crop |
 | `annotation-leader-unresolved` | error | 1 | `default`, `documents`, `issue` | none | A note leader in a plan, section, elevation or detail whose element or drawing item was deleted, or that the view can't place |
+| `note-about-missing-element` | warning | 1 | `default`, `documents`, `issue` | none | A text note that names an element that was deleted |
 | `question-anchor-gone` | warning | 1 | `default`, `documents`, `issue` | none | A question or assumption pinned to elements that were deleted |
 | `typicals-over-contract` | warning | 1 | `default`, `documents`, `issue` | none | More typical types than the contract covers |
 
@@ -296,7 +300,7 @@ Built in.
 | `open-run-end` | info | 1 | `default`, `issue`, `constructability` | none | An open duct or pipe end that has no modeled terminal |
 | `orphaned-fitting` | warning | 1 | `default`, `issue` | none | A fitting left with no live run or a dead branch takeoff on a trunk |
 | `system-without-terminals` | warning | 1 | `default`, `issue` | none | A duct system with equipment but no terminals (its CFM and pressure aren't meaningful) |
-| `parallel-supply-flow` | warning | 1 | `default`, `issue` | none | Stored pipe flow counts from one source on a shared supply header |
+| `parallel-supply-flow` | warning | 2 | `default`, `issue` | none | Stored pipe flow counts from one source on a shared supply header |
 | `zero-flow-terminal` | warning | 2 | `default`, `issue` | none | An air terminal with no airflow |
 | `open-validation-issue` | warning | 1 | `default`, `issue` | none | An open validation issue near the edit (it can block later saves that touch it) |
 | `unit-sanity` | warning | 2 | `default`, `issue` | none | A value outside any plausible range for its kind (often a unit mix-up) |
@@ -304,8 +308,8 @@ Built in.
 | `load-unserved` | info | 1 | `default`, `issue` | none | A load typed before it is drawn that names no source (panel, meter, heater, unit) yet |
 | `load-status-mismatch` | warning | 1 | `default`, `issue` | none | A load whose drawing disagrees with its source, or whose source, space or fixture was deleted |
 | `equipment-requirements-drift` | warning | 1 | `default`, `issue` | [`numericRelativeTolerance`](#equipment-requirements-drift), [`numericAbsoluteTolerance`](#equipment-requirements-drift), [`loadParameterKeys`](#equipment-requirements-drift) | Equipment whose placement, connected services, load coverage, or parameters drifted from its requirements baseline |
-| `sewer-floor-needs-pump` | error | 1 | `default`, `issue` | none | A floor with drains below what can reach the sewer by gravity, with no sewage pump |
-| `sewer-floor-needs-backwater` | warning | 1 | `default`, `issue` | none | A floor with drains below the next upstream manhole cover, with no backwater valve |
+| `sewer-floor-needs-pump` | error | 2 | `default`, `issue` | none | A floor with drains below what can reach the sewer by gravity, with no sewage pump |
+| `sewer-floor-needs-backwater` | warning | 2 | `default`, `issue` | none | A floor with drains below the next upstream manhole cover, with no backwater valve |
 | `sewer-floor-through-backwater` | info | 1 | `default`, `issue` | none | A floor above the manhole cover that drains through a backwater valve |
 | `building-drain-over-capacity` | error | 1 | `default`, `issue` | none | More fixture units reach the sewer than the building drain carries at its size and slope |
 | `sewer-elevation-unverified` | info | 1 | `default`, `issue` | none | A sewer invert or rim taken as assumed or to be field verified, with no question asking for it |

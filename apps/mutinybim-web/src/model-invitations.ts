@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { answeredInvitationSchema, readRows, type AnsweredInvitation } from "./model-audience";
 
 /**
  * Invitations to a native hosted model (#26, #27). The inviter names an email
@@ -71,6 +72,10 @@ export interface Invitations {
   create(input: NewInvitation): Promise<boolean>;
   /** The owner's open invitations for a model, expired ones included, oldest first. */
   outgoing(modelId: string, ownerId: string): Promise<readonly Invitation[]>;
+  /** The owner's latest accepted, declined and cancelled invitations for a model, newest first. */
+  answered(modelId: string, ownerId: string, limit: number): Promise<readonly AnsweredInvitation[]>;
+  /** Every accepted invitation on a model whose account still exists, from any sender, newest first. */
+  accepted(modelId: string): Promise<readonly AnsweredInvitation[]>;
   /** The model owner may cancel any open invitation. */
   cancel(id: string, modelId: string, ownerId: string): Promise<boolean>;
   /** An open, unexpired invitation that its link names, while its inviter still has sufficient access. */
@@ -113,6 +118,9 @@ export function invitationAnswer(value: unknown): InvitationAnswer {
   return value === "accepted" || value === "declined" ? value : "unavailable";
 }
 
+/** The columns an answered invitation is read with. Never the link's digest. */
+export const ANSWERED_COLUMNS = "id,email,role,state,created_at,answered_at,answered_by";
+
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 // Use the same direct and organization grants as accessTo. Check them again
 // when reading and accepting invitations, including after a downgrade.
@@ -148,6 +156,16 @@ export function sqliteInvitations(db: DatabaseSync, write: <T>(f: () => T) => T)
       return db.prepare(`SELECT i.* FROM model_invitations i JOIN models m ON m.id = i.model_id
         WHERE i.model_id = ? AND m.owner_id = ? AND i.state = 'open' ORDER BY i.created_at, i.id`)
         .all(modelId, ownerId).map(invitationRow);
+    },
+    async answered(modelId, ownerId, limit) {
+      return readRows(answeredInvitationSchema, db.prepare(`SELECT ${ANSWERED_COLUMNS} FROM model_invitations
+        WHERE model_id = ? AND invited_by = ? AND state <> 'open' ORDER BY answered_at DESC, id DESC LIMIT ?`)
+        .all(modelId, ownerId, limit), "answered invitations");
+    },
+    async accepted(modelId) {
+      return readRows(answeredInvitationSchema, db.prepare(`SELECT ${ANSWERED_COLUMNS} FROM model_invitations
+        WHERE model_id = ? AND state = 'accepted' AND answered_by IS NOT NULL ORDER BY answered_at DESC, id DESC`)
+        .all(modelId), "accepted invitations");
     },
     async cancel(id, modelId, ownerId) {
       return db.prepare(`UPDATE model_invitations SET state = 'cancelled', answered_at = ?

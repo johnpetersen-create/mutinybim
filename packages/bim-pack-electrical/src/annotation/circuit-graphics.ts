@@ -38,7 +38,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { roundWireCorners } from "./wire-corners";
 import { crossesThrough, drawControlLine, wireHalfGap, type WireSegment } from "./wire-strokes";
-import { categoryLook } from "@permitzip/bim-kernel/categories";
+import { categoryLook, hiddenById } from "@permitzip/bim-kernel/categories";
 import { DEFAULT_TYP_LABEL_TEMPLATE, typLabelFrom, typLabelTemplateOf } from "../catalog/drafting-standard";
 import { distributionKindOf, distributionOf, distributionSupplyLink, electricalConnectorOf } from "../connections/systems";
 import { isLightingController, isLowVoltageControl, switchGroups } from "../controls/switch-groups";
@@ -1716,6 +1716,8 @@ export function deriveCircuitGraphics(model: ModelState, view: ViewElement, show
   const links = new Map<string, ServiceLink>();
   for (const part of shown.values()) {
     for (const id of Object.values(part.served ?? {})) {
+      // A plan can keep the devices and switch legs but hide their power circuit.
+      if (hiddenById(view.props, id)) continue;
       const link = model.elements[id];
       if (link?.kind !== "service_link") continue;
       if (link.role === "branch" || (link.role === "feeder" && link.trade === "electrical" && settings.hints[id])) links.set(id, link);

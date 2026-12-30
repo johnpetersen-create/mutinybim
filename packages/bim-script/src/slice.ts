@@ -1,4 +1,5 @@
 import { organizationLocksForWrite, organizationOf } from "@permitzip/bim-kernel";
+import { supplyStandardRecordId } from "@permitzip/bim-pack-electrical";
 import { isUntouchedModelFoundationType } from "@permitzip/bim-pack-structural";
 import { asStair, STAIR_KIND } from "@permitzip/bim-pack-architecture";
 import { scriptAddOnsSchema } from "./script-add-ons";
@@ -1044,7 +1045,9 @@ function sliceNow(
   }
   // The model's stored check rule settings (firm, project) come along by id, so `checks.clashes`,
   // `checks.rules` and `checks.configureRules` see the same rules whatever the script's reads name.
-  for (const settingsId of [LINT_SETTINGS_FIRM_ID, LINT_SETTINGS_PROJECT_ID]) {
+  // A narrow read of electrical equipment still needs the project's voltage standard.
+  for (const settingsId of [LINT_SETTINGS_FIRM_ID, LINT_SETTINGS_PROJECT_ID, supplyStandardRecordId()]) {
+    if (!settingsId) continue;
     const settingsEl = model.elements[settingsId];
     if (settingsEl?.kind === "service_catalog" && !elements[settingsEl.id]) elements[settingsEl.id] = settingsEl;
   }

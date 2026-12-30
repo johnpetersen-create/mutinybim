@@ -306,6 +306,11 @@ export class PhysicalSkyController {
     if (!this.sky) {
       const sky = new Sky();
       calibrateSkyRadiance(sky, 0.22);
+      // Keep the sky dome at camera.far in both standard-Z (+w) and reversed-Z (0.0).
+      sky.material.vertexShader = sky.material.vertexShader.replace(
+        "gl_Position.z = gl_Position.w;",
+        "#ifdef USE_REVERSED_DEPTH_BUFFER\n\t\t\tgl_Position.z = 0.0;\n\t\t\t#else\n\t\t\tgl_Position.z = gl_Position.w;\n\t\t\t#endif",
+      );
       sky.name = "realistic-physical-sky";
       sky.scale.setScalar(SKY_DOME_RADIUS);
       sky.frustumCulled = false;
@@ -634,6 +639,7 @@ export class RealisticPostProcessBackend implements RenderBackend {
   private pixelRatio = 1;
   private lastGtaoSamples = 0;
   private walking = false;
+  private reversedDepth = false;
   private failed = false;
   private disposed = false;
 
@@ -652,9 +658,21 @@ export class RealisticPostProcessBackend implements RenderBackend {
     const { resolution, corners, glow } = frame.detail ?? FULL_DETAIL;
     const pr = bufferRatio((frame.pixelRatio || 1) * resolution, w, h, frame.walking);
 
+    const reversedDepth = frame.renderer.state?.buffers?.depth?.getReversed?.() === true;
+    if (this.composer && reversedDepth !== this.reversedDepth) {
+      this.disposeComposer();
+    }
+
     if (!this.composer) {
       try {
-        const depthTexture = new THREE.DepthTexture(Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)));
+        // In site-scale reversed-Z mode, use a 32-bit float depth texture (DEPTH_COMPONENT32F)
+        // for full IEEE-754 precision at kilometre distances while keeping standard 24-bit depth
+        // byte-identical for ordinary building models.
+        const depthTexture = new THREE.DepthTexture(
+          Math.max(1, Math.floor(w * pr)),
+          Math.max(1, Math.floor(h * pr)),
+          reversedDepth ? THREE.FloatType : undefined,
+        );
         const target = new THREE.WebGLRenderTarget(
           Math.max(1, Math.floor(w * pr)),
           Math.max(1, Math.floor(h * pr)),
@@ -730,6 +748,7 @@ export class RealisticPostProcessBackend implements RenderBackend {
         this.width = w;
         this.height = h;
         this.pixelRatio = pr;
+        this.reversedDepth = reversedDepth;
       } catch {
         this.disposeComposer();
         this.failed = true;

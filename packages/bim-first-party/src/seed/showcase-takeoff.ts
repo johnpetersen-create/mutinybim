@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { RUN_PARTS_GROUP } from "./showcase-run-parts";
+import { STRUCTURAL_PART_CLASH_GROUP } from "./showcase-structural-part-clashes";
+import { EMERGENCY_SOURCE_PORTS } from "./showcase-emergency-source-ports";
 import { METAL_DECK_GROUP } from "./showcase-metal-deck";
 import { scheduleExclusions, takeoffScheduleDefinition } from "@permitzip/bim-kernel";
+import { ROUTE_PROPOSALS } from "./showcase-route-proposals";
 import { CONDUIT_ROUTES_GROUP } from "./showcase-conduit-routes";
 import { PONDING_GROUP } from "./showcase-ponding";
+import { DRAINAGE_ANGLES_GROUP } from "./showcase-drainage-angles";
 import { PIPE_PLAN_HEADINGS_GROUP } from "./showcase-pipe-plan-headings";
 import { CSV_FILL_GROUP } from "./showcase-csv-fill";
 import { DEFAULT_CROP_GROUP } from "./showcase-default-crops";
@@ -151,6 +155,7 @@ export const EXCLUDE_FRAMING_STUDIES = {
     SHOWCASE_STEEL_GROUP,
     EXCLUDE_SECONDARY_GIRDER.value,
     CONDUIT_ROUTES_GROUP,
+    ROUTE_PROPOSALS.groupId,
   ],
 } as const;
 
@@ -160,6 +165,7 @@ export const SHOWCASE_STUDY_GROUPS = [
   WALL_DEVICE_TRIAL_GROUP,
   PONDING_GROUP,
   PIPE_PLAN_HEADINGS_GROUP,
+  DRAINAGE_ANGLES_GROUP,
   CSV_FILL_GROUP,
   DEFAULT_CROP_GROUP,
   FURNITURE_PLANS_GROUP,
@@ -169,9 +175,11 @@ export const SHOWCASE_STUDY_GROUPS = [
   CEILING_CROSSINGS_GROUP,
   WALL_RECESS_GROUP,
   EQUIPMENT_AIR_GROUP,
+  EMERGENCY_SOURCE_PORTS.groupId,
   HUNG_PANELS_GROUP,
   POWERED_ROOM_GROUP,
   SEAM_REVIEW_GROUP,
+  STRUCTURAL_PART_CLASH_GROUP,
   PLUG_CHECK_GROUP,
   ...EXCLUDE_PAD_STUDIES.map((filter) => filter.value),
   STEM_WALLS_GROUP,

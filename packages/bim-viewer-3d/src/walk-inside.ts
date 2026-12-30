@@ -3,6 +3,7 @@ import { LOOK_INSIDE_DEPTH_MM, LOOK_INSIDE_RADIUS_MM, lookInside, WALK_INSIDE_KE
 import type { WalkInside as InsideAim } from "@permitzip/bim-sync";
 import { kernelToScene, MM, sceneToPoint } from "./coords";
 import { isTyping } from "./walk-keys";
+import { onWalkFocusLost } from "./walk";
 import { CutSource, cutLines, windowFace, windowSide, type WindowHole } from "./window-cut";
 
 /** How far away a surface can be opened (m), and someone else's window drawn. */
@@ -89,6 +90,7 @@ interface Open {
  * drawing, seen through a real hole. With the key up it does nothing at all.
  */
 export class WalkInside {
+  private stopWatching?: () => void;
   readonly group = new THREE.Group();
   private held = false;
   private on = false;
@@ -128,8 +130,8 @@ export class WalkInside {
     this.host.scene.add(this.group);
     if (typeof window === "undefined") return;
     window.addEventListener("keydown", this.down);
-    window.addEventListener("keyup", this.up);
-    window.addEventListener("blur", this.lost);
+    window.addEventListener("keyup", this.up, { capture: true });
+    this.stopWatching = onWalkFocusLost(window, this.lost);
   }
 
   stop(): void {
@@ -143,8 +145,8 @@ export class WalkInside {
     this.group.removeFromParent();
     if (typeof window === "undefined") return;
     window.removeEventListener("keydown", this.down);
-    window.removeEventListener("keyup", this.up);
-    window.removeEventListener("blur", this.lost);
+    window.removeEventListener("keyup", this.up, { capture: true });
+    this.stopWatching?.();
   }
 
   dispose(): void {

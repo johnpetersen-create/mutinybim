@@ -6,7 +6,7 @@ import {
 import { convexBoundary } from "@permitzip/bim-lint";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { solidReadIssue } from "./insulation";
-import { asRoof, roofFacets } from "./kinds";
+import { asRoof, lowEdgeOffsetMm, roofFacets } from "./kinds";
 
 type Elements = ModelState["elements"];
 type PlanPoint = { readonly x: Measure; readonly y: Measure };
@@ -76,7 +76,7 @@ function selectedEdge(elements: Elements, spec: GutterCoverageSpec, holdsAll: (k
   const roof = el && asRoof(el);
   if (!roof || !el || !(roof.thicknessMm > 0) || roof.outline.length > 64 || !convexBoundary(roof.outline) ||
       ("form" in el && !roof.form) || ("baseOffsetMm" in el && !Number.isFinite(el.baseOffsetMm)) ||
-      roof.form === "flat" || !roof.slope || roof.slope.rise <= 0) {
+      (!roof.zones && (roof.form === "flat" || !roof.slope || roof.slope.rise <= 0))) {
     return "Choose a saved pitched roof with a convex outline of 3 to 64 corners.";
   }
   const problem = solidReadIssue(elements, el, holdsAll);
@@ -85,7 +85,7 @@ function selectedEdge(elements: Elements, spec: GutterCoverageSpec, holdsAll: (k
   if (level?.kind !== "level" || !Number.isFinite(level.elevationMm + roof.baseOffsetMm)) return "Read the roof level and its elevation.";
   const facets = roofFacets(roof);
   const face = Number.isInteger(spec.facetIndex) && facets[spec.facetIndex];
-  if (!face || (roof.form === "gable" && facets.length !== 2) || (roof.form === "hip" && facets.length !== 4)) {
+  if (!face || !(Math.hypot(face.rise.x, face.rise.y) > 0) || (roof.form === "gable" && facets.length !== 2) || (roof.form === "hip" && facets.length !== 4)) {
     return "Give a valid roof facetIndex, starting at zero.";
   }
   const a = point(spec.eave?.start), b = point(spec.eave?.end);
@@ -99,7 +99,7 @@ function selectedEdge(elements: Elements, spec: GutterCoverageSpec, holdsAll: (k
     return "Give both ends of one straight, low outside edge of the selected facet.";
   }
   const dir = unit(sub(b, a));
-  return { a, dir, outward: dot(perp(dir), uphill) > 0 ? -1 : 1, total, z: level.elevationMm + roof.baseOffsetMm };
+  return { a, dir, outward: dot(perp(dir), uphill) > 0 ? -1 : 1, total, z: level.elevationMm + lowEdgeOffsetMm(roof, face) };
 }
 
 type Point3 = readonly [number, number, number];

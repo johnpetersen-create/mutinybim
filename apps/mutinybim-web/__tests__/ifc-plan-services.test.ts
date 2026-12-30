@@ -22,7 +22,7 @@ function plansOf(files: Readonly<Record<string, { bytes: Uint8Array; discipline:
   return hostedPlans(async () => Object.entries(files).map(([id, f]) => link(id, f.bytes.byteLength, f.discipline)), {
     find: async (model, id) => {
       const bytes = stored.get(id);
-      return bytes ? { id, model_id: model, name: "linked.ifc", category: "ifc", size_bytes: bytes.byteLength, storage_backend_id: "memory", committed: true } : null;
+      return bytes ? { id, model_id: model, name: "linked.ifc", category: "ifc", size_bytes: bytes.byteLength, storage_backend_id: "memory", committed: true, audience: "all" } : null;
     },
     open: async (upload) => {
       const bytes = stored.get(upload.id);

@@ -88,4 +88,48 @@ describe("Showcase A-1165 room program check", () => {
     expect(scene.titleBlockFits?.some((fit) => fit.field === "sheet_title")).not.toBe(true);
     expect(sheetProof(switched, SHEET).findings).toEqual([]);
   });
+
+  it("checks 1-hop adjacency and pasted CSV brief on the Showcase Level 1 rooms", async () => {
+    const csv = [
+      "use,count,target_area",
+      "office_space,3,40 m2",
+      "toilet_public,2,12 m2",
+      "storage,1,30 m2",
+    ].join("\n");
+    const script = defineScript({
+      kind: "layout",
+      reads: { levels: true, kinds: ["space", "wall", "opening", "space_separator", "ceiling", "slab", "roof"] },
+      parameters: {},
+      run(ctx) {
+        ctx.report("via", building.spaceAdjacency(ctx, [{ a: "sp-103", b: "sp-105", relation: "required_via_one" }]));
+        ctx.report("csv", building.roomProgramComparison(ctx, { name: BRIEF.name, table: csv, actualSpaceIds: BRIEF.spaceIds }));
+      },
+    });
+    const output = await runScript(script, { slice: sliceModel(model, script.manifest.reads, []), values: {}, scriptHash: "a1165-ext" });
+    if (output.kind !== "edits") throw new Error(JSON.stringify(output));
+    expect(output.batches).toEqual([]);
+    const via = output.report?.find((r) => r.label === "via")?.value as SpaceAdjacencyReport;
+    const prog = output.report?.find((r) => r.label === "csv")?.value as RoomProgramComparison;
+    expect(via).toMatchObject({
+      status: "checked",
+      requiredNotMet: 0,
+      pairs: [{
+        a: "sp-103", b: "sp-105", relation: "required_via_one", connected: true, outcome: "met",
+        via: [{
+          spaceId: "sp-104",
+          firstHop: { from: "sp-103", to: "sp-104", access: [{ elementId: "d-104" }] },
+          secondHop: { from: "sp-104", to: "sp-105", access: [{ elementId: "d-106" }] },
+        }],
+      }],
+    });
+    expect(prog).toMatchObject({
+      status: "compared",
+      briefSource: { kind: "table", format: "csv" },
+      rows: [
+        { use: { useId: "office_space" }, requiredCount: 3, actualCount: 3, countDifference: 0 },
+        { use: { useId: "toilet_public" }, requiredCount: 2, actualCount: 1, countDifference: -1 },
+        { use: { useId: "storage" }, requiredCount: 1, actualCount: 1, countDifference: 0 },
+      ],
+    });
+  });
 });

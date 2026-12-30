@@ -125,6 +125,7 @@ export type QuickProps = Partial<
     | 'hideDeviceMarks'
     | 'partMarkFilter'
     | 'typeMarkFallback'
+    | 'hideUnplacedMarks'
     | 'embeddedBeyond'
     | 'hiddenDraftingCategories'
     | 'showHiddenLines'
@@ -836,6 +837,23 @@ export function AnnotationsFields({
               Leave blank marks blank
             </FieldLabel>
             <FieldDescription className="text-xs">A part with no mark of its own prints none, instead of its type mark.</FieldDescription>
+          </FieldContent>
+        </Field>
+      )}
+      {showDeviceMarks && (
+        <Field orientation="horizontal">
+          <Checkbox
+            id={`${idPrefix}-hide-unplaced-marks`}
+            checked={props.hideUnplacedMarks === true}
+            disabled={!canEdit}
+            data-testid={`${idPrefix}-hide-unplaced-marks`}
+            onCheckedChange={(v) => setQuick({ hideUnplacedMarks: v === true }, v === true ? 'hide unplaced section and elevation marks' : 'show unplaced section and elevation marks')}
+          />
+          <FieldContent>
+            <FieldLabel htmlFor={`${idPrefix}-hide-unplaced-marks`} className="font-normal">
+              Hide unplaced section &amp; elevation marks
+            </FieldLabel>
+            <FieldDescription className="text-xs">Hides section and elevation marks on this plan for views that are not placed on a sheet.</FieldDescription>
           </FieldContent>
         </Field>
       )}

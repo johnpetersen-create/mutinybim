@@ -120,6 +120,40 @@ test("a guest gets the same bodies without generated meshes or files they can't 
   expect(full.size).toBeGreaterThan(500);
 });
 
+test("a guest sees the folded duct without arbitrary display metadata", () => {
+  const duct = model.elements["m216-duct-2-s1"];
+  if (duct?.kind !== "run_segment") throw new Error("Missing M-216 oval segment");
+  const copied = (pitch: string | number) => {
+    const changed = { ...duct, values: { ...duct.values, "kernel.spiral_pitch_mm": pitch, "kernel.spiral_note": "private remark" } };
+    const guest = playCopy({ ...model, elements: { [duct.id]: changed } }).model.elements[duct.id];
+    if (guest?.kind !== "run_segment") throw new Error("Missing guest segment");
+    return guest.values;
+  };
+  expect(copied(112)?.["kernel.spiral_pitch_mm"]).toBe(112);
+  expect(copied(112)?.["kernel.spiral_note"]).toBeUndefined();
+  expect(copied("private remark")?.["kernel.spiral_pitch_mm"]).toBeUndefined();
+  expect(copied(-1)?.["kernel.spiral_rise_mm"]).toBeUndefined();
+});
+
+test("a guest sees a recessed door at its measured offset without exposing arbitrary values", () => {
+  const door = model.elements["a208-door-3"];
+  if (door?.kind !== "opening") throw new Error("Missing recessed door on A-208");
+  const key = "opening.fill_offset_mm";
+  const copied = (value: string | number) => {
+    const changed = { ...door, values: { ...door.values, [key]: value } };
+    // A-208 is outside the saved guest views. Show the actual door and its host
+    // in a standalone model so the test exercises the guest value filter.
+    const wall = model.elements["a208-wall-3"];
+    if (wall?.kind !== "wall") throw new Error("Missing A-208 host wall");
+    const guest = playCopy({ ...model, elements: { [wall.id]: wall, [door.id]: changed } }).model.elements[door.id];
+    if (guest?.kind !== "opening") throw new Error("Missing guest door");
+    return guest.values?.[key];
+  };
+  expect(copied(-25.4)).toBe(-25.4);
+  expect(copied(0)).toBe(0);
+  expect(copied("private remark")).toBeUndefined();
+});
+
 test("a guest gets framing geometry only for the set, wall and openings it belongs to", () => {
   const frame = model.elements["s607-f-north"];
   const wall = model.elements["s607-w-north"];

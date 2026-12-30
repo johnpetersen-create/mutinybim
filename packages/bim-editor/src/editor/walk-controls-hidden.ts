@@ -3,19 +3,21 @@ import { useSyncExternalStore } from 'react'
 const HIDDEN_KEY = 'mutiny.walk.controls-hidden'
 const listeners = new Set<() => void>()
 /** Private browsing: the choice lasts while this page is open. */
-let unsaved = false
+let unsaved: boolean | undefined
 
 function hidden(): boolean {
+  if (unsaved !== undefined) return unsaved
   try {
     return localStorage.getItem(HIDDEN_KEY) === '1'
   } catch {
-    return unsaved
+    return false
   }
 }
 
 export function setWalkControlsHidden(next: boolean): void {
   try {
     localStorage.setItem(HIDDEN_KEY, next ? '1' : '0')
+    unsaved = undefined
   } catch {
     unsaved = next
   }

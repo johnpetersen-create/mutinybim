@@ -2,13 +2,14 @@
 
 import { useEffect, useState } from 'react'
 import { Save } from 'lucide-react'
-import { DRAFTING_STANDARD_NAME, TYP_LABEL_PRESETS, typLabelFrom, typLabelTemplateOf, typLabelTemplateProblem, type DraftingStandardEntry } from '@permitzip/bim-pack-electrical'
+import { DRAFTING_STANDARD_NAME, SUPPLY_STANDARDS, SUPPLY_STANDARD_LABELS, SUPPLY_STANDARD_NAME, TYP_LABEL_PRESETS, supplyStandardOf, typLabelFrom, typLabelTemplateOf, typLabelTemplateProblem, type DraftingStandardEntry, type SupplyStandard, type SupplyStandardEntry } from '@permitzip/bim-pack-electrical'
 import { catalogEntryOf, type ModelState } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription } from '../../ui/alert'
 import { Button } from '../../ui/button'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '../../ui/field'
 import { Input } from '../../ui/input'
 import { RadioGroup, RadioGroupItem } from '../../ui/radio-group'
+import { Separator } from '../../ui/separator'
 import type { SubmitCommand } from '../views-sheets/types'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { loadFirmTypLabelFrom, type FirmTypLabel } from './firm-typ-label'
@@ -32,6 +33,9 @@ const keyOf = (c: Choice) => (c.kind === 'preset' ? `preset:${c.presetId}` : c.k
 
 /** Electrical › Electrical types › Drafting: how a typical's repeated home run is labelled on this project's plans. */
 export function DraftingStandardTab({ model, canEdit, editBlocked, submit }: Props) {
+  const savedSupply = supplyStandardOf(model.elements)
+  const [supply, setSupply] = useState<SupplyStandard>(savedSupply)
+  const [supplyError, setSupplyError] = useState<string | null>(null)
   const stored = catalogEntryOf(model.elements, 'electrical_drafting', DRAFTING_STANDARD_NAME) ?? null
   const [choice, setChoice] = useState<Choice>(() => choiceOf(stored))
   const [custom, setCustom] = useState(stored?.source.kind === 'project' ? stored.typLabelTemplate : '{circuit} ({count}) TYP.')
@@ -57,6 +61,11 @@ export function DraftingStandardTab({ model, canEdit, editBlocked, submit }: Pro
   const problem = choice.kind === 'firm' && !firmTemplate ? 'The firm has no typical-label standard to use.' : typLabelTemplateProblem(template)
   const inUse = typLabelTemplateOf(model)
 
+  const saveSupply = () => {
+    const entry: SupplyStandardEntry = { type: 'electrical_supply_standard', name: SUPPLY_STANDARD_NAME, standard: supply }
+    setSupplyError(submit({ type: 'save_catalog_entry', entry }, `supply standard "${supply === 'iec_400_230' ? '400/230 V' : 'North American'}"`))
+  }
+
   const save = () => {
     if (problem) return setError(problem)
     const source: DraftingStandardEntry['source'] =
@@ -67,6 +76,44 @@ export function DraftingStandardTab({ model, canEdit, editBlocked, submit }: Pro
 
   return (
     <FieldGroup className="pt-3" data-testid="electrical-drafting-tab">
+      <Field data-testid="electrical-supply-standard">
+        <FieldLabel>Supply voltage standard</FieldLabel>
+        <FieldDescription>
+          Sets which nominal supply voltages this project recognizes for panels, circuits, disconnects, and service layout. Now in use: {SUPPLY_STANDARD_LABELS[savedSupply]}.
+        </FieldDescription>
+        <RadioGroup
+          value={supply}
+          onValueChange={(v) => (v === 'north_american' || v === 'iec_400_230') && setSupply(v)}
+          disabled={!canEdit}
+        >
+          {SUPPLY_STANDARDS.map((std) => (
+            <Field orientation="horizontal" key={std}>
+              <RadioGroupItem value={std} id={`supply-${std}`} data-testid={`supply-standard-${std}`} />
+              <FieldLabel htmlFor={`supply-${std}`} className="font-normal">
+                {SUPPLY_STANDARD_LABELS[std]}
+              </FieldLabel>
+            </Field>
+          ))}
+        </RadioGroup>
+        {supplyError && (
+          <Alert variant="destructive">
+            <AlertDescription>{supplyError}</AlertDescription>
+          </Alert>
+        )}
+        <div>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={saveSupply}
+            disabled={!canEdit || supply === savedSupply}
+            title={!canEdit ? (editBlocked ?? undefined) : undefined}
+            data-testid="supply-standard-save"
+          >
+            <Save /> Apply supply standard
+          </Button>
+        </div>
+      </Field>
+      <Separator />
       <Field>
         <FieldLabel>Label for a typical’s repeated home run</FieldLabel>
         <FieldDescription>

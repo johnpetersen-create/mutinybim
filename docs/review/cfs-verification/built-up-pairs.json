@@ -1,0 +1,1912 @@
+{
+ "pairs": {
+  "350S162-33": {
+   "dimensions": {
+    "webIn": 3.5,
+    "flangeIn": 1.625,
+    "lipIn": 0.5,
+    "thicknessIn": 0.0346,
+    "radiusIn": 0.07645
+   },
+   "shearCenterBehindWebIn": {
+    "round": 0.79427313,
+    "square": 0.79587411
+   },
+   "cutwp": {
+    "round": {
+     "area": 0.51551944,
+     "ix": 1.0164501,
+     "iy": 0.34968992,
+     "xo": 0.0,
+     "yo": 0.0,
+     "j": 0.00020571975,
+     "cw": 1.1432708
+    },
+    "square": {
+     "area": 0.52672272,
+     "ix": 1.050696,
+     "iy": 0.36444755,
+     "xo": 0.0,
+     "yo": 0.0,
+     "j": 0.00021019046,
+     "cw": 1.1903029
+    }
+   },
+   "solid": {
+    "area": 0.51548109,
+    "ix": 1.0163677,
+    "iy": 0.34977508,
+    "xo": -8.7526799e-10,
+    "yo": -7.5920759e-10,
+    "j": 0.00021104611,
+    "cw": 1.1438113
+   },
+   "toeToToe": {
+    "area": 0.51544649,
+    "ix": 1.0163677,
+    "iy": 0.79697148
+   },
+   "twist": [
+    {
+     "lengthIn": 96,
+     "stripsKsi": 27.787624,
+     "stripsOtherSideKsi": 29.454437,
+     "minusHalfKsi": 28.142228,
+     "plusHalfKsi": 29.434161
+    },
+    {
+     "lengthIn": 144,
+     "stripsKsi": 13.3905,
+     "stripsOtherSideKsi": 14.154487,
+     "minusHalfKsi": 13.4529,
+     "plusHalfKsi": 14.027093
+    },
+    {
+     "lengthIn": 192,
+     "stripsKsi": 8.2965341,
+     "stripsOtherSideKsi": 8.7384057,
+     "minusHalfKsi": 8.3116356,
+     "plusHalfKsi": 8.6346189
+    }
+   ],
+   "columns": [
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 8.6932951,
+     "governs": "strong",
+     "bendingKsi": 33,
+     "withTheOldArm": {
+      "nominalKip": 8.6932951,
+      "bendingKsi": 33
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 96,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 7.5456817,
+     "governs": "weak",
+     "bendingKsi": 31.806433,
+     "withTheOldArm": {
+      "nominalKip": 7.5456817,
+      "bendingKsi": 31.917066
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 8.6932951,
+     "governs": "strong",
+     "bendingKsi": 31.72623,
+     "withTheOldArm": {
+      "nominalKip": 8.6932951,
+      "bendingKsi": 31.833857
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 32,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 8.6932951,
+     "governs": "strong",
+     "bendingKsi": 33,
+     "withTheOldArm": {
+      "nominalKip": 8.6932951,
+      "bendingKsi": 33
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 144,
+     "spacingIn": 12,
+     "nominalKip": 5.5938908,
+     "governs": "twist",
+     "bendingKsi": 29.515837,
+     "withTheOldArm": {
+      "nominalKip": 5.7958764,
+      "bendingKsi": 29.661212
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 9.9759378,
+     "governs": "strong",
+     "bendingKsi": 49.754485,
+     "withTheOldArm": {
+      "nominalKip": 9.9759378,
+      "bendingKsi": 49.886534
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 96,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 8.0313081,
+     "governs": "weak",
+     "bendingKsi": 44.397995,
+     "withTheOldArm": {
+      "nominalKip": 8.0313081,
+      "bendingKsi": 44.651973
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 9.9759378,
+     "governs": "strong",
+     "bendingKsi": 44.213873,
+     "withTheOldArm": {
+      "nominalKip": 9.9759378,
+      "bendingKsi": 44.460952
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 32,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 9.9759378,
+     "governs": "strong",
+     "bendingKsi": 47.534769,
+     "withTheOldArm": {
+      "nominalKip": 9.9759378,
+      "bendingKsi": 47.709502
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 144,
+     "spacingIn": 12,
+     "nominalKip": 5.5938908,
+     "governs": "twist",
+     "bendingKsi": 39.13951,
+     "withTheOldArm": {
+      "nominalKip": 5.7958764,
+      "bendingKsi": 39.473244
+     }
+    }
+   ]
+  },
+  "362S162-43": {
+   "dimensions": {
+    "webIn": 3.625,
+    "flangeIn": 1.625,
+    "lipIn": 0.5,
+    "thicknessIn": 0.0451,
+    "radiusIn": 0.0712
+   },
+   "shearCenterBehindWebIn": {
+    "round": 0.78009054,
+    "square": 0.78191475
+   },
+   "cutwp": {
+    "round": {
+     "area": 0.6794498,
+     "ix": 1.4193039,
+     "iy": 0.44966437,
+     "xo": 0.0,
+     "yo": 0.0,
+     "j": 0.00046066923,
+     "cw": 1.5337747
+    },
+    "square": {
+     "area": 0.69405292,
+     "ix": 1.4669139,
+     "iy": 0.46877651,
+     "xo": 0.0,
+     "yo": 0.0,
+     "j": 0.00047057019,
+     "cw": 1.5976839
+    }
+   },
+   "solid": {
+    "area": 0.67939981,
+    "ix": 1.4192901,
+    "iy": 0.44988095,
+    "xo": 5.5684819e-09,
+    "yo": -1.6070089e-08,
+    "j": 0.00047060679,
+    "cw": 1.5344535
+   },
+   "toeToToe": {
+    "area": 0.67935471,
+    "ix": 1.4192901,
+    "iy": 1.057931
+   },
+   "twist": [
+    {
+     "lengthIn": 96,
+     "stripsKsi": 28.387848,
+     "stripsOtherSideKsi": 30.554821,
+     "minusHalfKsi": 28.713744,
+     "plusHalfKsi": 30.401845
+    },
+    {
+     "lengthIn": 144,
+     "stripsKsi": 14.253547,
+     "stripsOtherSideKsi": 15.254395,
+     "minusHalfKsi": 14.308877,
+     "plusHalfKsi": 15.059144
+    },
+    {
+     "lengthIn": 192,
+     "stripsKsi": 9.2572694,
+     "stripsOtherSideKsi": 9.8433313,
+     "minusHalfKsi": 9.267174,
+     "plusHalfKsi": 9.6891991
+    }
+   ],
+   "columns": [
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 12.45933,
+     "governs": "strong",
+     "bendingKsi": 33,
+     "withTheOldArm": {
+      "nominalKip": 12.45933,
+      "bendingKsi": 33
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 96,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 10.418582,
+     "governs": "weak",
+     "bendingKsi": 31.705705,
+     "withTheOldArm": {
+      "nominalKip": 10.418582,
+      "bendingKsi": 31.85298
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 12.4579,
+     "governs": "twist",
+     "bendingKsi": 31.69606,
+     "withTheOldArm": {
+      "nominalKip": 12.45933,
+      "bendingKsi": 31.833542
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 32,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 12.4579,
+     "governs": "twist",
+     "bendingKsi": 33,
+     "withTheOldArm": {
+      "nominalKip": 12.45933,
+      "bendingKsi": 33
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 144,
+     "spacingIn": 12,
+     "nominalKip": 8.2580661,
+     "governs": "twist",
+     "bendingKsi": 29.617447,
+     "withTheOldArm": {
+      "nominalKip": 8.6026053,
+      "bendingKsi": 29.792496
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 14.457284,
+     "governs": "strong",
+     "bendingKsi": 49.635345,
+     "withTheOldArm": {
+      "nominalKip": 14.457284,
+      "bendingKsi": 49.811097
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 96,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 11.008645,
+     "governs": "weak",
+     "bendingKsi": 44.166754,
+     "withTheOldArm": {
+      "nominalKip": 11.008645,
+      "bendingKsi": 44.504851
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 14.454768,
+     "governs": "twist",
+     "bendingKsi": 44.144612,
+     "withTheOldArm": {
+      "nominalKip": 14.457284,
+      "bendingKsi": 44.460229
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 32,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 14.454768,
+     "governs": "twist",
+     "bendingKsi": 47.487818,
+     "withTheOldArm": {
+      "nominalKip": 14.457284,
+      "bendingKsi": 47.710965
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 144,
+     "spacingIn": 12,
+     "nominalKip": 8.2580661,
+     "governs": "twist",
+     "bendingKsi": 39.372774,
+     "withTheOldArm": {
+      "nominalKip": 8.6253966,
+      "bendingKsi": 39.774632
+     }
+    }
+   ]
+  },
+  "362S162-68": {
+   "dimensions": {
+    "webIn": 3.625,
+    "flangeIn": 1.625,
+    "lipIn": 0.5,
+    "thicknessIn": 0.0713,
+    "radiusIn": 0.10695
+   },
+   "shearCenterBehindWebIn": {
+    "round": 0.76072242,
+    "square": 0.76494776
+   },
+   "cutwp": {
+    "round": {
+     "area": 1.0471893,
+     "ix": 2.1368372,
+     "iy": 0.67118538,
+     "xo": 0.0,
+     "yo": 0.0,
+     "j": 0.0017745286,
+     "cw": 2.1498312
+    },
+    "square": {
+     "area": 1.0823055,
+     "ix": 2.2506793,
+     "iy": 0.71683798,
+     "xo": 0.0,
+     "yo": 0.0,
+     "j": 0.0018340352,
+     "cw": 2.3019009
+    }
+   },
+   "solid": {
+    "area": 1.047032,
+    "ix": 2.1372375,
+    "iy": 0.67196127,
+    "xo": -6.0760644e-09,
+    "yo": 4.7286249e-08,
+    "j": 0.0017987841,
+    "cw": 2.1500587
+   },
+   "toeToToe": {
+    "area": 1.0469607,
+    "ix": 2.1372374,
+    "iy": 1.6174577
+   },
+   "twist": [
+    {
+     "lengthIn": 96,
+     "stripsKsi": 31.067387,
+     "stripsOtherSideKsi": 34.540844,
+     "minusHalfKsi": 31.332522,
+     "plusHalfKsi": 33.94039
+    },
+    {
+     "lengthIn": 144,
+     "stripsKsi": 17.859557,
+     "stripsOtherSideKsi": 19.528507,
+     "minusHalfKsi": 17.892112,
+     "plusHalfKsi": 19.051165
+    },
+    {
+     "lengthIn": 192,
+     "stripsKsi": 13.200287,
+     "stripsOtherSideKsi": 14.223708,
+     "minusHalfKsi": 13.187969,
+     "plusHalfKsi": 13.839936
+    }
+   ],
+   "columns": [
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 21.344755,
+     "governs": "strong",
+     "bendingKsi": 33,
+     "withTheOldArm": {
+      "nominalKip": 21.344755,
+      "bendingKsi": 33
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 96,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 17.143421,
+     "governs": "weak",
+     "bendingKsi": 31.656009,
+     "withTheOldArm": {
+      "nominalKip": 17.143421,
+      "bendingKsi": 31.88296
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 21.344755,
+     "governs": "strong",
+     "bendingKsi": 31.904754,
+     "withTheOldArm": {
+      "nominalKip": 21.344755,
+      "bendingKsi": 32.086756
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 32,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 21.344755,
+     "governs": "strong",
+     "bendingKsi": 33,
+     "withTheOldArm": {
+      "nominalKip": 21.344755,
+      "bendingKsi": 33
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 144,
+     "spacingIn": 12,
+     "nominalKip": 16.279439,
+     "governs": "twist",
+     "bendingKsi": 30.342984,
+     "withTheOldArm": {
+      "nominalKip": 17.028341,
+      "bendingKsi": 30.53477
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 25.094771,
+     "governs": "strong",
+     "bendingKsi": 49.572051,
+     "withTheOldArm": {
+      "nominalKip": 25.094771,
+      "bendingKsi": 49.843066
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 96,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 18.093829,
+     "governs": "weak",
+     "bendingKsi": 44.052668,
+     "withTheOldArm": {
+      "nominalKip": 18.093829,
+      "bendingKsi": 44.573676
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 25.094771,
+     "governs": "strong",
+     "bendingKsi": 44.623707,
+     "withTheOldArm": {
+      "nominalKip": 25.094771,
+      "bendingKsi": 45.041528
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 32,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 25.094771,
+     "governs": "strong",
+     "bendingKsi": 47.819489,
+     "withTheOldArm": {
+      "nominalKip": 25.094771,
+      "bendingKsi": 48.115165
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 144,
+     "spacingIn": 12,
+     "nominalKip": 16.851103,
+     "governs": "twist",
+     "bendingKsi": 41.038378,
+     "withTheOldArm": {
+      "nominalKip": 17.921681,
+      "bendingKsi": 41.478657
+     }
+    }
+   ]
+  },
+  "550S162-54": {
+   "dimensions": {
+    "webIn": 5.5,
+    "flangeIn": 1.625,
+    "lipIn": 0.5,
+    "thicknessIn": 0.0566,
+    "radiusIn": 0.0849
+   },
+   "shearCenterBehindWebIn": {
+    "round": 0.67877122,
+    "square": 0.68367164
+   },
+   "cutwp": {
+    "round": {
+     "area": 1.0559426,
+     "ix": 4.6475502,
+     "iy": 0.551091,
+     "xo": 0.0,
+     "yo": 0.0,
+     "j": 0.0011275918,
+     "cw": 4.0620578
+    },
+    "square": {
+     "area": 1.0780715,
+     "ix": 4.8137667,
+     "iy": 0.57995778,
+     "xo": 0.0,
+     "yo": 0.0,
+     "j": 0.0011512223,
+     "cw": 4.2770771
+    }
+   },
+   "solid": {
+    "area": 1.0558551,
+    "ix": 4.6473028,
+    "iy": 0.55156177,
+    "xo": -4.3984685e-09,
+    "yo": 2.0400867e-08,
+    "j": 0.0011436027,
+    "cw": 4.0626932
+   },
+   "toeToToe": {
+    "area": 1.0557985,
+    "ix": 4.6473027,
+    "iy": 1.8502963
+   },
+   "twist": [
+    {
+     "lengthIn": 96,
+     "stripsKsi": 26.744913,
+     "stripsOtherSideKsi": 29.13121,
+     "minusHalfKsi": 27.139933,
+     "plusHalfKsi": 29.310025
+    },
+    {
+     "lengthIn": 144,
+     "stripsKsi": 13.350655,
+     "stripsOtherSideKsi": 14.438291,
+     "minusHalfKsi": 13.423699,
+     "plusHalfKsi": 14.388184
+    },
+    {
+     "lengthIn": 192,
+     "stripsKsi": 8.6058311,
+     "stripsOtherSideKsi": 9.2305465,
+     "minusHalfKsi": 8.6230171,
+     "plusHalfKsi": 9.1655401
+    }
+   ],
+   "columns": [
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 21.290802,
+     "governs": "weak",
+     "bendingKsi": 33,
+     "withTheOldArm": {
+      "nominalKip": 21.290802,
+      "bendingKsi": 33
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 96,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 12.709118,
+     "governs": "weak",
+     "bendingKsi": 30.760056,
+     "withTheOldArm": {
+      "nominalKip": 12.709118,
+      "bendingKsi": 30.992294
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 17.142998,
+     "governs": "twist",
+     "bendingKsi": 30.756224,
+     "withTheOldArm": {
+      "nominalKip": 17.653207,
+      "bendingKsi": 30.974193
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 32,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 17.142998,
+     "governs": "twist",
+     "bendingKsi": 32.512682,
+     "withTheOldArm": {
+      "nominalKip": 17.653207,
+      "bendingKsi": 32.665876
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 144,
+     "spacingIn": 12,
+     "nominalKip": 11.287676,
+     "governs": "twist",
+     "bendingKsi": 28.249421,
+     "withTheOldArm": {
+      "nominalKip": 11.935702,
+      "bendingKsi": 28.530747
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 27.229698,
+     "governs": "weak",
+     "bendingKsi": 48.537076,
+     "withTheOldArm": {
+      "nominalKip": 27.229698,
+      "bendingKsi": 48.81303
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 96,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 12.802672,
+     "governs": "weak",
+     "bendingKsi": 41.995843,
+     "withTheOldArm": {
+      "nominalKip": 12.802672,
+      "bendingKsi": 42.528988
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 19.576277,
+     "governs": "twist",
+     "bendingKsi": 41.987045,
+     "withTheOldArm": {
+      "nominalKip": 20.468338,
+      "bendingKsi": 42.487434
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 32,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 19.576277,
+     "governs": "twist",
+     "bendingKsi": 46.019319,
+     "withTheOldArm": {
+      "nominalKip": 20.468338,
+      "bendingKsi": 46.371003
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 144,
+     "spacingIn": 12,
+     "nominalKip": 11.287676,
+     "governs": "twist",
+     "bendingKsi": 36.232218,
+     "withTheOldArm": {
+      "nominalKip": 11.936047,
+      "bendingKsi": 36.878054
+     }
+    }
+   ]
+  },
+  "600S162-54": {
+   "dimensions": {
+    "webIn": 6.0,
+    "flangeIn": 1.625,
+    "lipIn": 0.5,
+    "thicknessIn": 0.0566,
+    "radiusIn": 0.0849
+   },
+   "shearCenterBehindWebIn": {
+    "round": 0.65807753,
+    "square": 0.66341311
+   },
+   "cutwp": {
+    "round": {
+     "area": 1.1125426,
+     "ix": 5.7196266,
+     "iy": 0.55113633,
+     "xo": 0.0,
+     "yo": 0.0,
+     "j": 0.0011880323,
+     "cw": 4.8066636
+    },
+    "square": {
+     "area": 1.1346715,
+     "ix": 5.9175523,
+     "iy": 0.58000311,
+     "xo": 0.0,
+     "yo": 0.0,
+     "j": 0.0012116628,
+     "cw": 5.0613405
+    }
+   },
+   "solid": {
+    "area": 1.1124551,
+    "ix": 5.7192416,
+    "iy": 0.55162312,
+    "xo": -3.6816863e-09,
+    "yo": -7.3850303e-08,
+    "j": 0.0012040537,
+    "cw": 4.8072988
+   },
+   "toeToToe": {
+    "area": 1.1123985,
+    "ix": 5.7192415,
+    "iy": 1.9946615
+   },
+   "twist": [
+    {
+     "lengthIn": 96,
+     "stripsKsi": 25.943336,
+     "stripsOtherSideKsi": 28.250444,
+     "minusHalfKsi": 26.360764,
+     "plusHalfKsi": 28.507336
+    },
+    {
+     "lengthIn": 144,
+     "stripsKsi": 12.826838,
+     "stripsOtherSideKsi": 13.875658,
+     "minusHalfKsi": 12.905128,
+     "plusHalfKsi": 13.85916
+    },
+    {
+     "lengthIn": 192,
+     "stripsKsi": 8.1759038,
+     "stripsOtherSideKsi": 8.7764072,
+     "minusHalfKsi": 8.1956556,
+     "plusHalfKsi": 8.7322985
+    }
+   ],
+   "columns": [
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 21.227694,
+     "governs": "weak",
+     "bendingKsi": 33,
+     "withTheOldArm": {
+      "nominalKip": 21.227694,
+      "bendingKsi": 33
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 96,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 12.38716,
+     "governs": "weak",
+     "bendingKsi": 30.538265,
+     "withTheOldArm": {
+      "nominalKip": 12.38716,
+      "bendingKsi": 30.781681
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 17.090208,
+     "governs": "twist",
+     "bendingKsi": 30.517315,
+     "withTheOldArm": {
+      "nominalKip": 17.617826,
+      "bendingKsi": 30.747964
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 32,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 17.090208,
+     "governs": "twist",
+     "bendingKsi": 32.349608,
+     "withTheOldArm": {
+      "nominalKip": 17.617826,
+      "bendingKsi": 32.511531
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 144,
+     "spacingIn": 12,
+     "nominalKip": 11.083017,
+     "governs": "twist",
+     "bendingKsi": 27.864897,
+     "withTheOldArm": {
+      "nominalKip": 11.729588,
+      "bendingKsi": 28.167001
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 26.971502,
+     "governs": "weak",
+     "bendingKsi": 48.279347,
+     "withTheOldArm": {
+      "nominalKip": 26.971502,
+      "bendingKsi": 48.568353
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 96,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 12.415151,
+     "governs": "weak",
+     "bendingKsi": 41.486682,
+     "withTheOldArm": {
+      "nominalKip": 12.415151,
+      "bendingKsi": 42.045487
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 19.380977,
+     "governs": "twist",
+     "bendingKsi": 41.438586,
+     "withTheOldArm": {
+      "nominalKip": 20.298118,
+      "bendingKsi": 41.968083
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 32,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 19.380977,
+     "governs": "twist",
+     "bendingKsi": 45.644952,
+     "withTheOldArm": {
+      "nominalKip": 20.298118,
+      "bendingKsi": 46.016677
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 144,
+     "spacingIn": 12,
+     "nominalKip": 11.083017,
+     "governs": "twist",
+     "bendingKsi": 35.349473,
+     "withTheOldArm": {
+      "nominalKip": 11.729588,
+      "bendingKsi": 36.043007
+     }
+    }
+   ]
+  },
+  "800S162-54": {
+   "dimensions": {
+    "webIn": 8.0,
+    "flangeIn": 1.625,
+    "lipIn": 0.5,
+    "thicknessIn": 0.0566,
+    "radiusIn": 0.0849
+   },
+   "shearCenterBehindWebIn": {
+    "round": 0.58740245,
+    "square": 0.59400562
+   },
+   "cutwp": {
+    "round": {
+     "area": 1.3389426,
+     "ix": 11.46936,
+     "iy": 0.55131765,
+     "xo": 0.0,
+     "yo": 0.0,
+     "j": 0.0014297943,
+     "cw": 8.4134169
+    },
+    "square": {
+     "area": 1.3610715,
+     "ix": 11.821784,
+     "iy": 0.58018443,
+     "xo": 0.0,
+     "yo": 0.0,
+     "j": 0.0014534248,
+     "cw": 8.860352
+    }
+   },
+   "solid": {
+    "area": 1.3388551,
+    "ix": 11.468245,
+    "iy": 0.55186853,
+    "xo": 5.4946542e-10,
+    "yo": -3.2393906e-08,
+    "j": 0.0014457935,
+    "cw": 8.414064
+   },
+   "toeToToe": {
+    "area": 1.3387985,
+    "ix": 11.468245,
+    "iy": 2.5721222
+   },
+   "twist": [
+    {
+     "lengthIn": 96,
+     "stripsKsi": 22.95146,
+     "stripsOtherSideKsi": 24.993793,
+     "minusHalfKsi": 23.459849,
+     "plusHalfKsi": 25.464177
+    },
+    {
+     "lengthIn": 144,
+     "stripsKsi": 11.077652,
+     "stripsOtherSideKsi": 12.001822,
+     "minusHalfKsi": 11.173234,
+     "plusHalfKsi": 12.064047
+    },
+    {
+     "lengthIn": 192,
+     "stripsKsi": 6.8458185,
+     "stripsOtherSideKsi": 7.3714681,
+     "minusHalfKsi": 6.8729194,
+     "plusHalfKsi": 7.3740013
+    }
+   ],
+   "columns": [
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 20.807746,
+     "governs": "weak",
+     "bendingKsi": 33,
+     "withTheOldArm": {
+      "nominalKip": 20.807746,
+      "bendingKsi": 33
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 96,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 11.085253,
+     "governs": "weak",
+     "bendingKsi": 29.695471,
+     "withTheOldArm": {
+      "nominalKip": 11.085253,
+      "bendingKsi": 29.979965
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 16.654745,
+     "governs": "twist",
+     "bendingKsi": 29.622966,
+     "withTheOldArm": {
+      "nominalKip": 17.242965,
+      "bendingKsi": 29.899203
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 32,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 16.654745,
+     "governs": "twist",
+     "bendingKsi": 31.737719,
+     "withTheOldArm": {
+      "nominalKip": 17.242965,
+      "bendingKsi": 31.931021
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 144,
+     "spacingIn": 12,
+     "nominalKip": 10.279392,
+     "governs": "twist",
+     "bendingKsi": 26.447998,
+     "withTheOldArm": {
+      "nominalKip": 10.901861,
+      "bendingKsi": 26.824278
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 25.80859,
+     "governs": "weak",
+     "bendingKsi": 47.297642,
+     "withTheOldArm": {
+      "nominalKip": 25.80859,
+      "bendingKsi": 47.634648
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 96,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 11.085253,
+     "governs": "weak",
+     "bendingKsi": 39.551891,
+     "withTheOldArm": {
+      "nominalKip": 11.085253,
+      "bendingKsi": 40.205001
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 18.369616,
+     "governs": "twist",
+     "bendingKsi": 39.385444,
+     "withTheOldArm": {
+      "nominalKip": 19.366584,
+      "bendingKsi": 40.019596
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 32,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 18.369616,
+     "governs": "twist",
+     "bendingKsi": 44.24025,
+     "withTheOldArm": {
+      "nominalKip": 19.366584,
+      "bendingKsi": 44.684008
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 144,
+     "spacingIn": 12,
+     "nominalKip": 10.279392,
+     "governs": "twist",
+     "bendingKsi": 32.09672,
+     "withTheOldArm": {
+      "nominalKip": 10.901861,
+      "bendingKsi": 32.96054
+     }
+    }
+   ]
+  },
+  "800S162-97": {
+   "dimensions": {
+    "webIn": 8.0,
+    "flangeIn": 1.625,
+    "lipIn": 0.5,
+    "thicknessIn": 0.1017,
+    "radiusIn": 0.15255
+   },
+   "shearCenterBehindWebIn": {
+    "round": 0.55470653,
+    "square": 0.56840731
+   },
+   "cutwp": {
+    "round": {
+     "area": 2.3374622,
+     "ix": 19.420252,
+     "iy": 0.89362644,
+     "xo": 0.0,
+     "yo": 0.0,
+     "j": 0.0080587048,
+     "cw": 12.354437
+    },
+    "square": {
+     "area": 2.4089069,
+     "ix": 20.553757,
+     "iy": 0.98582234,
+     "xo": 0.0,
+     "yo": 0.0,
+     "j": 0.0083050196,
+     "cw": 13.733017
+    }
+   },
+   "solid": {
+    "area": 2.3370987,
+    "ix": 19.419614,
+    "iy": 0.89651175,
+    "xo": 6.2784e-09,
+    "yo": -1.2767674e-07,
+    "j": 0.008094069,
+    "cw": 12.356929
+   },
+   "toeToToe": {
+    "area": 2.336997,
+    "ix": 19.419614,
+    "iy": 4.4231386
+   },
+   "twist": [
+    {
+     "lengthIn": 96,
+     "stripsKsi": 23.332064,
+     "stripsOtherSideKsi": 26.801437,
+     "minusHalfKsi": 23.705596,
+     "plusHalfKsi": 27.1132
+    },
+    {
+     "lengthIn": 144,
+     "stripsKsi": 12.964361,
+     "stripsOtherSideKsi": 14.553234,
+     "minusHalfKsi": 13.025769,
+     "plusHalfKsi": 14.54026
+    },
+    {
+     "lengthIn": 192,
+     "stripsKsi": 9.279357,
+     "stripsOtherSideKsi": 10.19606,
+     "minusHalfKsi": 9.2878298,
+     "plusHalfKsi": 10.139731
+    }
+   ],
+   "columns": [
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 46.280551,
+     "governs": "weak",
+     "bendingKsi": 32.872719,
+     "withTheOldArm": {
+      "nominalKip": 46.280551,
+      "bendingKsi": 33
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 96,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 23.590038,
+     "governs": "weak",
+     "bendingKsi": 29.321456,
+     "withTheOldArm": {
+      "nominalKip": 23.590038,
+      "bendingKsi": 29.843015
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 38.551694,
+     "governs": "twist",
+     "bendingKsi": 29.599474,
+     "withTheOldArm": {
+      "nominalKip": 40.603511,
+      "bendingKsi": 30.040876
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 32,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 38.551694,
+     "governs": "twist",
+     "bendingKsi": 31.714239,
+     "withTheOldArm": {
+      "nominalKip": 40.603511,
+      "bendingKsi": 32.023557
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 144,
+     "spacingIn": 12,
+     "nominalKip": 26.705896,
+     "governs": "twist",
+     "bendingKsi": 27.072678,
+     "withTheOldArm": {
+      "nominalKip": 29.033313,
+      "bendingKsi": 27.571781
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 56.500327,
+     "governs": "weak",
+     "bendingKsi": 46.845851,
+     "withTheOldArm": {
+      "nominalKip": 56.500327,
+      "bendingKsi": 47.464299
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 96,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 23.590038,
+     "governs": "weak",
+     "bendingKsi": 38.693271,
+     "withTheOldArm": {
+      "nominalKip": 23.590038,
+      "bendingKsi": 39.890608
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 42.866991,
+     "governs": "twist",
+     "bendingKsi": 39.331514,
+     "withTheOldArm": {
+      "nominalKip": 46.358709,
+      "bendingKsi": 40.344833
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 32,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 42.866991,
+     "governs": "twist",
+     "bendingKsi": 44.186345,
+     "withTheOldArm": {
+      "nominalKip": 46.358709,
+      "bendingKsi": 44.896442
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 144,
+     "spacingIn": 12,
+     "nominalKip": 26.705896,
+     "governs": "twist",
+     "bendingKsi": 33.530789,
+     "withTheOldArm": {
+      "nominalKip": 29.101819,
+      "bendingKsi": 34.676571
+     }
+    }
+   ]
+  },
+  "1000S162-68": {
+   "dimensions": {
+    "webIn": 10.0,
+    "flangeIn": 1.625,
+    "lipIn": 0.5,
+    "thicknessIn": 0.0713,
+    "radiusIn": 0.10695
+   },
+   "shearCenterBehindWebIn": {
+    "round": 0.5209809,
+    "square": 0.53056433
+   },
+   "cutwp": {
+    "round": {
+     "area": 1.9562643,
+     "ix": 24.64563,
+     "iy": 0.67234075,
+     "xo": 0.0,
+     "yo": 0.0,
+     "j": 0.0033150138,
+     "cw": 15.41016
+    },
+    "square": {
+     "area": 1.9913805,
+     "ix": 25.519437,
+     "iy": 0.71799335,
+     "xo": 0.0,
+     "yo": 0.0,
+     "j": 0.0033745203,
+     "cw": 16.492951
+    }
+   },
+   "solid": {
+    "area": 1.956107,
+    "ix": 24.642837,
+    "iy": 0.67352498,
+    "xo": 2.1435677e-09,
+    "yo": 2.1129298e-08,
+    "j": 0.0033392056,
+    "cw": 15.412013
+   },
+   "toeToToe": {
+    "area": 1.9560357,
+    "ix": 24.642837,
+    "iy": 3.9152269
+   },
+   "twist": [
+    {
+     "lengthIn": 96,
+     "stripsKsi": 20.182823,
+     "stripsOtherSideKsi": 22.440722,
+     "minusHalfKsi": 20.71408,
+     "plusHalfKsi": 22.99878
+    },
+    {
+     "lengthIn": 144,
+     "stripsKsi": 9.9301529,
+     "stripsOtherSideKsi": 10.955678,
+     "minusHalfKsi": 10.028144,
+     "plusHalfKsi": 11.043566
+    },
+    {
+     "lengthIn": 192,
+     "stripsKsi": 6.2606497,
+     "stripsOtherSideKsi": 6.8443794,
+     "minusHalfKsi": 6.2880662,
+     "plusHalfKsi": 6.859241
+    }
+   ],
+   "columns": [
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 27.873689,
+     "governs": "weak",
+     "bendingKsi": 32.575642,
+     "withTheOldArm": {
+      "nominalKip": 27.873689,
+      "bendingKsi": 32.788022
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 96,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 13.798265,
+     "governs": "weak",
+     "bendingKsi": 28.729301,
+     "withTheOldArm": {
+      "nominalKip": 13.798265,
+      "bendingKsi": 29.141358
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 22.306417,
+     "governs": "twist",
+     "bendingKsi": 28.695657,
+     "withTheOldArm": {
+      "nominalKip": 23.379638,
+      "bendingKsi": 29.089927
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 32,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 22.306417,
+     "governs": "twist",
+     "bendingKsi": 31.09787,
+     "withTheOldArm": {
+      "nominalKip": 23.379638,
+      "bendingKsi": 31.373319
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 144,
+     "spacingIn": 12,
+     "nominalKip": 13.671144,
+     "governs": "twist",
+     "bendingKsi": 25.187348,
+     "withTheOldArm": {
+      "nominalKip": 14.682714,
+      "bendingKsi": 25.713737
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 33.546917,
+     "governs": "weak",
+     "bendingKsi": 46.163855,
+     "withTheOldArm": {
+      "nominalKip": 33.546917,
+      "bendingKsi": 46.651412
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 96,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 13.798265,
+     "governs": "weak",
+     "bendingKsi": 37.333871,
+     "withTheOldArm": {
+      "nominalKip": 13.798265,
+      "bendingKsi": 38.279824
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 23.859541,
+     "governs": "twist",
+     "bendingKsi": 37.256636,
+     "withTheOldArm": {
+      "nominalKip": 25.654152,
+      "bendingKsi": 38.161754
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 32,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 23.859541,
+     "governs": "twist",
+     "bendingKsi": 42.771359,
+     "withTheOldArm": {
+      "nominalKip": 25.654152,
+      "bendingKsi": 43.403702
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 144,
+     "spacingIn": 12,
+     "nominalKip": 13.671144,
+     "governs": "twist",
+     "bendingKsi": 29.202667,
+     "withTheOldArm": {
+      "nominalKip": 14.682714,
+      "bendingKsi": 30.41109
+     }
+    }
+   ]
+  },
+  "1200S162-97": {
+   "dimensions": {
+    "webIn": 12.0,
+    "flangeIn": 1.625,
+    "lipIn": 0.5,
+    "thicknessIn": 0.1017,
+    "radiusIn": 0.15255
+   },
+   "shearCenterBehindWebIn": {
+    "round": 0.45477013,
+    "square": 0.46988867
+   },
+   "cutwp": {
+    "round": {
+     "area": 3.1510622,
+     "ix": 53.916152,
+     "iy": 0.89573018,
+     "xo": 0.0,
+     "yo": 0.0,
+     "j": 0.010863697,
+     "cw": 27.538231
+    },
+    "square": {
+     "area": 3.2225069,
+     "ix": 56.473859,
+     "iy": 0.98792608,
+     "xo": 0.0,
+     "yo": 0.0,
+     "j": 0.011110011,
+     "cw": 30.578172
+    }
+   },
+   "solid": {
+    "area": 3.1506987,
+    "ix": 53.909438,
+    "iy": 0.89935902,
+    "xo": -2.676958e-09,
+    "yo": -6.9408037e-08,
+    "j": 0.010899227,
+    "cw": 27.556899
+   },
+   "toeToToe": {
+    "area": 3.150597,
+    "ix": 53.909438,
+    "iy": 6.4412013
+   },
+   "twist": [
+    {
+     "lengthIn": 96,
+     "stripsKsi": 17.661742,
+     "stripsOtherSideKsi": 20.428524,
+     "minusHalfKsi": 18.120442,
+     "plusHalfKsi": 20.99495
+    },
+    {
+     "lengthIn": 144,
+     "stripsKsi": 9.2163029,
+     "stripsOtherSideKsi": 10.483285,
+     "minusHalfKsi": 9.297578,
+     "plusHalfKsi": 10.575137
+    },
+    {
+     "lengthIn": 192,
+     "stripsKsi": 6.1890903,
+     "stripsOtherSideKsi": 6.9131961,
+     "minusHalfKsi": 6.2095755,
+     "plusHalfKsi": 6.9282023
+    }
+   ],
+   "columns": [
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 44.922164,
+     "governs": "weak",
+     "bendingKsi": 31.951558,
+     "withTheOldArm": {
+      "nominalKip": 44.922164,
+      "bendingKsi": 32.299559
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 96,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 20.754295,
+     "governs": "weak",
+     "bendingKsi": 27.515892,
+     "withTheOldArm": {
+      "nominalKip": 20.754295,
+      "bendingKsi": 28.191268
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 36.2669,
+     "governs": "twist",
+     "bendingKsi": 27.649492,
+     "withTheOldArm": {
+      "nominalKip": 38.851716,
+      "bendingKsi": 28.263674
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 32,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 36.2669,
+     "governs": "twist",
+     "bendingKsi": 30.369514,
+     "withTheOldArm": {
+      "nominalKip": 38.851716,
+      "bendingKsi": 30.798428
+     }
+    },
+    {
+     "fyKsi": 33,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 144,
+     "spacingIn": 12,
+     "nominalKip": 22.774054,
+     "governs": "twist",
+     "bendingKsi": 24.01417,
+     "withTheOldArm": {
+      "nominalKip": 24.998673,
+      "bendingKsi": 24.777815
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 52.189557,
+     "governs": "weak",
+     "bendingKsi": 44.731157,
+     "withTheOldArm": {
+      "nominalKip": 52.189557,
+      "bendingKsi": 45.530055
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 96,
+     "ltIn": 48,
+     "spacingIn": 12,
+     "nominalKip": 20.754295,
+     "governs": "weak",
+     "bendingKsi": 34.548267,
+     "withTheOldArm": {
+      "nominalKip": 20.754295,
+      "bendingKsi": 36.098718
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 37.708222,
+     "governs": "twist",
+     "bendingKsi": 34.854971,
+     "withTheOldArm": {
+      "nominalKip": 41.857833,
+      "bendingKsi": 36.264938
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 32,
+     "ltIn": 96,
+     "spacingIn": 12,
+     "nominalKip": 37.708222,
+     "governs": "twist",
+     "bendingKsi": 41.099282,
+     "withTheOldArm": {
+      "nominalKip": 41.857833,
+      "bendingKsi": 42.083933
+     }
+    },
+    {
+     "fyKsi": 50,
+     "heightIn": 144,
+     "lyIn": 48,
+     "ltIn": 144,
+     "spacingIn": 12,
+     "nominalKip": 22.774054,
+     "governs": "twist",
+     "bendingKsi": 26.564805,
+     "withTheOldArm": {
+      "nominalKip": 24.998673,
+      "bendingKsi": 28.262507
+     }
+    }
+   ]
+  }
+ }
+}

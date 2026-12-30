@@ -81,7 +81,26 @@ interface OpeningOverlap {
   readonly areaMm2: number;
 }
 
-/** The openings whose hole runs into one of the wall's recesses by more than rounding, and by how much of its face. */
+/**
+ * Whether a recess takes an opening's hole in whole: past both its jambs and its head, and down to its foot. The wall
+ * behind the recess then goes all round the opening and holds it, so the two aren't in each other's way. One that
+ * crosses a jamb, a head or a sill leaves the opening half in thick wall and half in thin, and is.
+ */
+function takesInWhole(recess: CutRecess, hole: readonly { readonly x: number; readonly y: number }[]): boolean {
+  return hole.every((p) => p.x >= recess.a - TOUCHING_MM && p.x <= recess.b + TOUCHING_MM && p.y >= recess.lo - TOUCHING_MM && p.y <= recess.hi + TOUCHING_MM);
+}
+
+/** The doors, windows and openings that stand whole inside one recess (`takesInWhole`), in id order. */
+export function openingsInRecess(elements: Elements, wall: Wall, recess: CutRecess): readonly Opening[] {
+  return hostVoidsOf(elements, wall.id).flatMap((hole) => {
+    const el = elements[hole.elementId];
+    if (el?.kind !== "opening") return [];
+    const footMm = wallBaseAtMm(wall, el.offset);
+    return takesInWhole(recess, hole.profile.map((p) => ({ x: p.x, y: p.y + footMm - recess.footMm }))) ? [el] : [];
+  });
+}
+
+/** The openings whose hole runs into one of the wall's recesses by more than rounding, and by how much of its face. One a recess takes in whole isn't in its way. */
 function openingOverlaps(elements: Elements, wall: Wall, { recesses }: WallCutsRead): ReadonlyMap<string, OpeningOverlap> {
   const out = new Map<string, OpeningOverlap>();
   if (recesses.length === 0) return out;
@@ -90,7 +109,9 @@ function openingOverlaps(elements: Elements, wall: Wall, { recesses }: WallCutsR
     // Both are measured up from the wall's foot, each at its own place along it.
     const footMm = wallBaseAtMm(wall, el?.kind === "opening" ? el.offset : 0);
     for (const recess of recesses) {
-      const shared = clipPolygonToConvex(hole.profile.map((p) => ({ x: p.x, y: p.y + footMm - recess.footMm })), recessProfile(recess));
+      const profile = hole.profile.map((p) => ({ x: p.x, y: p.y + footMm - recess.footMm }));
+      if (takesInWhole(recess, profile)) continue;
+      const shared = clipPolygonToConvex(profile, recessProfile(recess));
       const size = (axis: "x" | "y"): number => Math.max(...shared.map((p) => p[axis])) - Math.min(...shared.map((p) => p[axis]));
       if (shared.length < 3) continue;
       const [x, y] = [size("x"), size("y")];
@@ -245,7 +266,8 @@ function wallsReached(before: Elements, after: Elements, changedIds: readonly st
  * `changedIds` takes the removed ones too. Costs one read per changed record when no wall has a cut.
  */
 export function recessNotes(before: ModelState, after: ModelState, changedIds: readonly string[]): readonly string[] {
-  const notes: string[] = [];
+  // What was lost comes first, so a long list never pushes it out behind better news.
+  const lost: string[] = [], overlapping: string[] = [], back: string[] = [];
   for (const wall of wallsReached(before.elements, after.elements, changedIds).values()) {
     const old = before.elements[wall.id];
     const now = wallCutsOf(after.elements, wall);
@@ -255,19 +277,19 @@ export function recessNotes(before: ModelState, after: ModelState, changedIds: r
     const name = lineNameOf(wall);
     for (const u of now.unfit) {
       if (u.id === null || uncutBefore.has(u.id)) continue;
-      notes.push(`Recess ${u.id} in ${name} ${cutBefore.has(u.id) ? "is no longer" : "isn't"} cut, because ${WHY[u.reason]}; it is kept, and comes back if it fits again`);
+      lost.push(`Recess ${u.id} in ${name} ${cutBefore.has(u.id) ? "is no longer" : "isn't"} cut, because ${WHY[u.reason]}; it is kept, and comes back if it fits again`);
     }
     for (const r of now.recesses) {
       const prior = cutBefore.get(r.id);
       const partly = cutOff(wall, r);
-      if (uncutBefore.has(r.id)) notes.push(`Recess ${r.id} in ${name} is cut again${partly ? ", but only part of it, because it runs past the edge of the wall" : ""}`);
-      else if (partly && !(prior && old?.kind === "wall" && cutOff(old, prior))) notes.push(`Recess ${r.id} in ${name} ${prior ? "now runs" : "runs"} past the edge of the wall, so only part of it is cut`);
+      if (uncutBefore.has(r.id)) (partly ? lost : back).push(`Recess ${r.id} in ${name} is cut again${partly ? ", but only part of it, because it runs past the edge of the wall" : ""}`);
+      else if (partly && !(prior && old?.kind === "wall" && cutOff(old, prior))) lost.push(`Recess ${r.id} in ${name} ${prior ? "now runs" : "runs"} past the edge of the wall, so only part of it is cut`);
     }
     const pairs = overlappingRecesses(wall, now);
     if (pairs.size) {
       const prior = old?.kind === "wall" ? overlappingRecesses(old, was) : null;
       for (const [key, { ids: [first, second] }] of pairs) {
-        if (!prior?.has(key)) notes.push(`Recess ${first} in ${name} now overlaps recess ${second} on the same face`);
+        if (!prior?.has(key)) overlapping.push(`Recess ${first} in ${name} now overlaps recess ${second} on the same face`);
       }
     }
     const overlaps = openingOverlaps(after.elements, wall, now);
@@ -275,9 +297,10 @@ export function recessNotes(before: ModelState, after: ModelState, changedIds: r
     const earlier = old?.kind === "wall" ? openingOverlaps(before.elements, old, was) : null;
     for (const [key, { recess, openingId }] of overlaps) {
       const o = after.elements[openingId];
-      if (!earlier?.has(key)) notes.push(`Recess ${recess.id} in ${name} now overlaps ${o?.kind === "opening" ? openingNameOf(o) : openingId}`);
+      if (!earlier?.has(key)) overlapping.push(`Recess ${recess.id} in ${name} now overlaps ${o?.kind === "opening" ? openingNameOf(o) : openingId}`);
     }
   }
+  const notes = [...lost, ...overlapping, ...back];
   const more = notes.length - NAMED_MAX;
   return more > 0 ? [...notes.slice(0, NAMED_MAX), `${more} more ${more === 1 ? "change" : "changes"} to recesses; run the model checks to see which don't fit`] : notes;
 }

@@ -612,16 +612,29 @@ describe("extractRoomShell", () => {
 
       const openRes = extractRoomShell(directModel([l1, l2, openClg, sp]), sp.id);
       expect(openRes.usable).toBe(false);
+      expect(openRes.shell?.verticalBounds.solidCeilingIds).toBeUndefined();
       expect(openRes.issues).toContainEqual(
         expect.objectContaining({ code: "open_to_structure_ceiling", severity: "error", elementIds: [sp.id, openClg.id] }),
       );
 
-      expect(extractRoomShell(directModel([l1, l2, cloudClg, sp]), sp.id).issues).toContainEqual(
+      const cloudRes = extractRoomShell(directModel([l1, l2, cloudClg, sp]), sp.id);
+      expect(cloudRes.shell?.verticalBounds.solidCeilingIds).toBeUndefined();
+      expect(cloudRes.issues).toContainEqual(
         expect.objectContaining({ code: "partial_ceiling_coverage", severity: "warning", elementIds: [sp.id, cloudClg.id] }),
       );
-      expect(extractRoomShell(directModel([l1, l2, holedClg, sp]), sp.id).issues).toContainEqual(
+
+      const holedRes = extractRoomShell(directModel([l1, l2, holedClg, sp]), sp.id);
+      expect(holedRes.shell?.verticalBounds.solidCeilingIds).toEqual([holedClg.id]);
+      expect(holedRes.issues).toContainEqual(
         expect.objectContaining({ code: "partial_ceiling_coverage", severity: "warning", elementIds: [sp.id, holedClg.id] }),
       );
+
+      const flatClg = makeCeiling("clg-flat", l1.id, outline, 2700);
+      const soffitClg = makeCeiling("clg-soffit", l1.id, rect(0, 0, 2000, 2000), 2500, { form: "soffit" });
+      const spExplicit = makeOutlineSpace("sp-exp", "102", "Room", l1.id, outline, { ceilingHeightMm: 2700 });
+      const soffitRes = extractRoomShell(directModel([l1, l2, flatClg, soffitClg, spExplicit]), spExplicit.id);
+      expect(soffitRes.usable).toBe(true);
+      expect(soffitRes.shell?.verticalBounds.solidCeilingIds).toEqual([flatClg.id]);
     });
 
     it("supports sloped ceilings without false plenum errors and catches flattened overrides", () => {

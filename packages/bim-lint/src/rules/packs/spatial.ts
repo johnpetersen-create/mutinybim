@@ -1,5 +1,6 @@
-import { ADDON_HOSTED_ELEMENT_KINDS, DEDICATED_SPACE_RULE, forEachRingEdge, clearanceDepth, clearanceFaceElevation, clearancePurpose, derivedZonesOfHost, derivedZoneTop, disciplineOfCategory, elementsOfKind, hostName, hostState, hostWord, isAnalyticalStandIn, lengthText, partBaseMm, partClearances, partSweep, unitSystemOf, type BimElement, type Discipline, type PartInstance, type PlacedClearance, type PartPosition, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { ADDON_HOSTED_ELEMENT_KINDS, DEDICATED_SPACE_RULE, forEachRingEdge, clearanceDepth, clearanceFaceElevation, clearancePurpose, derivedZonesOfHost, derivedZoneTop, disciplineOfCategory, elementsOfKind, hostName, hostState, hostWord, isAnalyticalStandIn, lengthText, partBaseMm, partClearances, partSweep, savedOperationReferencedIds, unitSystemOf, type BimElement, type Discipline, type PartInstance, type PlacedClearance, type PartPosition, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { sweepHasReach, sweptEnclosure } from "../../clearance-reach";
+import { DEFAULT_SAVED_OPERATION_TOLERANCE_MM, SAVED_OPERATION_RULE, evaluateSavedOperation, savedOperationFindingPoint, savedOperationMessage } from "../../saved-operations";
 import { linkedTopAt, openingKeepOutZones, partIsSlab, type Opening } from "@permitzip/bim-kernel";
 import { measurePair, prismConvex, type Aabb, type Convex } from "../../geometry/convex";
 import { linkedClearanceMiss } from "../../geometry/linked-faces";
@@ -7,7 +8,7 @@ import type { BodyRecord } from "../../index-state";
 import { depthText, enoughDepthMm } from "../../measure-bodies";
 import { storedDuct } from "../../stored-mechanical";
 import { convexHull2, sweepWitnessPieces } from "../../shapes";
-import type { LinkedElement, LinkedKind } from "../../types";
+import type { LinkedElement, LinkedKind, LinkedRef } from "../../types";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
 
@@ -253,14 +254,16 @@ function checkOpeningZones(ctx: RuleContext, opening: Opening): void {
       const obstacle = obstacleName(ctx, body);
       const depth = depthText(hit, unitSystemOf(ctx.model));
       const owner = ctx.name(opening.id);
+      const severity = zone.purpose && clearancePurpose(zone.purpose)?.severity === "error" ? "error" : "warning";
+      const note = zone.cite ? ` (${zone.cite})` : "";
       ctx.emit({
-        rule: "clearance-intrusion", severity: "warning", subject: zone.id,
+        rule: "clearance-intrusion", severity, subject: zone.id,
         elementIds: body.elementId ? [opening.id, body.elementId] : [opening.id],
         ...(body.linked ? { linked: [body.linked] } : {}),
         at: { level: ctx.levelNameOf(opening), x_ft: feet((a.x + c.x) / 2), y_ft: feet((a.y + c.y) / 2), z_ft: feet(zone.bottomMm) },
         message: clip(body.linked
           ? linkedOverlapMessage(owner, zone.name, depth, obstacle)
-          : `${obstacle} is ${depth} into ${owner}'s ${zone.name.toLowerCase()}.`),
+          : `${obstacle} is ${depth} into ${owner}'s ${zone.name.toLowerCase()}.${note}`),
       });
     }
   }
@@ -399,6 +402,94 @@ export const clearanceRules: readonly RuleDef[] = [
             fix: { tool: "bim_move_elements", hint: clip(`move ${other} out of the ${space}, or move ${owner}`, 120) },
           });
         }
+      }
+    },
+  },
+  {
+    id: SAVED_OPERATION_RULE,
+    version: 1,
+    pack: "clearance",
+    constructability: "no service clearance",
+    severity: "warning",
+    title: "A saved operation is blocked or could not be checked",
+    scope: "element",
+    kinds: ["part"],
+    available: (ctx) => {
+      if (ctx.scopedEdit) return null;
+      for (const el of elementsOfKind(ctx.model.elements, "part")) {
+        if (el.savedOperations && el.savedOperations.length > 0) return null;
+      }
+      return "No part in this model has saved operations yet";
+    },
+    dependencyIds: (_model, subject) => {
+      if (subject.kind !== "part" || !subject.savedOperations?.length) return [];
+      const ids = new Set<string>();
+      for (const op of subject.savedOperations) {
+        for (const id of savedOperationReferencedIds(op)) ids.add(id);
+      }
+      return [...ids];
+    },
+    readersOf: (index, changedIds) => {
+      const changed = new Set(changedIds);
+      const out: BimElement[] = [];
+      for (const part of elementsOfKind(index.model, "part")) {
+        if (!part.savedOperations?.length) continue;
+        if (part.savedOperations.some((op) => savedOperationReferencedIds(op).some((id) => changed.has(id)))) {
+          out.push(part);
+        }
+      }
+      return out;
+    },
+    run: (ctx, el) => {
+      if (el.kind !== "part" || !el.savedOperations?.length) return;
+      const queryCtx = {
+        model: ctx.model,
+        bodiesNear: (box: Aabb) => ctx.bodiesNear(box),
+        body: (id: string) => ctx.body(id),
+        coexists: (a: string, b: string) => ctx.coexists(a, b),
+        elevationOfLevel: (name: string) => ctx.elevationOfLevel(name),
+        name: (id: string) => ctx.name(id),
+        includeLinked: ctx.config.include_linked,
+        toleranceMm: DEFAULT_SAVED_OPERATION_TOLERANCE_MM,
+        unreadBodies: ctx.unreadBodies,
+        partial: ctx.partial,
+        mayBeUnread: ctx.mayBeUnread,
+      };
+      for (const op of el.savedOperations) {
+        const result = evaluateSavedOperation(queryCtx, el, op);
+        if (result.status === "clear") continue;
+        const point = savedOperationFindingPoint(ctx.model, el, result);
+        const blockerIds = new Set<string>([el.id]);
+        const linked: LinkedRef[] = [];
+        const linkedSeen = new Set<string>();
+        const activeBlockers = result.blockedStepIndex !== null
+          ? (result.steps[result.blockedStepIndex]?.blockers ?? result.blockers)
+          : result.blockers;
+        for (const b of activeBlockers) {
+          if (b.elementId) blockerIds.add(b.elementId);
+          if (b.linked && !linkedSeen.has(b.linked.globalId)) {
+            linkedSeen.add(b.linked.globalId);
+            linked.push(b.linked);
+          }
+        }
+        ctx.emit({
+          rule: SAVED_OPERATION_RULE,
+          severity: "warning",
+          elementIds: [...blockerIds],
+          subject: `saved-op:${op.id}`,
+          ...(linked.length > 0 ? { linked } : {}),
+          at: {
+            level: ctx.levelNameOf(el),
+            x_ft: feet(point.x),
+            y_ft: feet(point.y),
+            z_ft: feet(point.z),
+            hasPoint: true,
+          },
+          message: clip(savedOperationMessage(result)),
+          ...(result.status === "blocked" && activeBlockers[0]
+            ? { fix: { tool: "bim_move_elements", hint: clip(`Move ${activeBlockers[0].name} outside step ${result.blockedStepNumber ?? 1} of ${op.name}`, 120) } }
+            : {}),
+        });
       }
     },
   },

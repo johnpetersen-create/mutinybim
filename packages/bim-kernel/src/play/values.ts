@@ -2,11 +2,11 @@ import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import { USE_SETTING_PREFIX } from "../use/settings";
 import type { BimElement, ModelState, ParamValue } from "../types";
-import { OPENING_CUT_KEYS, OPENING_SHAPE_KEY, OPENING_SILL_KEY } from "../hosting/rows";
+import { OPENING_COMBINE_KEY, OPENING_CUT_KEYS, OPENING_PAST_TOP_KEY, OPENING_SHAPE_KEY, OPENING_SILL_KEY } from "../hosting/rows";
 import { PLAY_VALUES_POINT, type PlayValuesRow } from "./face";
 
 /** What the kernel's own kinds read: what a part or a run is made of, and how an opening is cut. */
-const KERNEL_VALUES: ReadonlySet<string> = new Set(["host.side", OPENING_SILL_KEY, OPENING_SHAPE_KEY, ...Object.values(OPENING_CUT_KEYS), "material", "material_id", "pipeMaterial"]);
+const KERNEL_VALUES: ReadonlySet<string> = new Set(["host.side", OPENING_SILL_KEY, OPENING_SHAPE_KEY, OPENING_PAST_TOP_KEY, OPENING_COMBINE_KEY, ...Object.values(OPENING_CUT_KEYS), "material", "material_id", "pipeMaterial"]);
 
 interface AddOnReads {
   readonly keys: ReadonlyMap<string, PlayValuesRow>;

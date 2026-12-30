@@ -129,7 +129,7 @@ export function showcaseServiceCoordinationSheet(): readonly Command[] {
       paragraphs: [{ runs: [{ text: "HOW TO READ THIS", bold: true }] }, ...[
         "1. W1 IS THROUGH PERMITTED HOLES. W2 CUTS THE JOISTS' BOTTOM EDGE.",
         "2. W3 HAS W2'S ENDS AND TAKES A WAY SUGGESTED BY SCRIPT: UP, THROUGH THE MIDDLE, AND BACK DOWN.",
-        "3. NO MEMBER IS CUT OR MOVED HERE. S-643 WORKS OUT ONE JOIST'S STRENGTH AT ITS PIPES.",
+        "3. COMPARE SUPPLY DUCT DETOURS WITH duct-route-options. NO MEMBER IS CUT OR MOVED HERE. S-643 WORKS OUT ONE JOIST'S STRENGTH AT ITS PIPES.",
         "SYNTHETIC. NOT FOR CONSTRUCTION.",
       ].map((text) => ({ runs: [{ text }] }))],
     } as Command,

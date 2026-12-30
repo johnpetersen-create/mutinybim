@@ -1,4 +1,4 @@
-# MutinyBIM pack contract, version 1.46.0
+# MutinyBIM pack contract, version 1.47.0
 
 **Internal, versioned, enforced. Not a public promise** until MutinyBIM is
 open-sourced (product decision, Oct 29 2026). Pack authors import `@permitzip/bim-pack`

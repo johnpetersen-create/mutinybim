@@ -224,9 +224,13 @@ it("restores every real Showcase tray and busway path with its native cutback fa
       }
     }
   }
+  // G-960 adds two straight pieces and one bend per service to the original campus.
+  expect(records.filter((r) => r.id.startsWith("g960-")).map((r) => r.id).sort()).toEqual([
+    "g960-busway-f1", "g960-busway-s1", "g960-busway-s2", "g960-tray-f1", "g960-tray-s1", "g960-tray-s2",
+  ]);
   expect(totals).toEqual({
-    "electrical.data_tray/run_segment": 12, "electrical.data_tray/run_fitting": 3,
-    "electrical.busway_path/run_segment": 58, "electrical.busway_path/run_fitting": 41,
+    "electrical.data_tray/run_segment": 14, "electrical.data_tray/run_fitting": 4,
+    "electrical.busway_path/run_segment": 60, "electrical.busway_path/run_fitting": 42,
   });
   // Each join between two profile pieces is one port connection, counted once from each side.
   const linkedEnds = records.reduce((n, row) => n + (row.kind === "run_segment" ? Object.values(row.links).filter(Boolean).length
@@ -237,7 +241,11 @@ it("restores every real Showcase tray and busway path with its native cutback fa
     writeFileSync(path.join(process.env.IFC_PROFILE_PROOF_DIR, "showcase-landed-profiles.ifc"), reexport.text);
   }
   expect(entityCounts(readStep(reexport.text))).toMatchObject({
-    IFCCABLECARRIERSEGMENT: 12, IFCCABLECARRIERFITTING: 3, IFCCABLESEGMENT: 58, IFCCABLEFITTING: 41, IFCRELCONNECTSPORTS: linkedEnds / 2,
+    IFCCABLECARRIERSEGMENT: totals["electrical.data_tray/run_segment"],
+    IFCCABLECARRIERFITTING: totals["electrical.data_tray/run_fitting"],
+    IFCCABLESEGMENT: totals["electrical.busway_path/run_segment"],
+    IFCCABLEFITTING: totals["electrical.busway_path/run_fitting"],
+    IFCRELCONNECTSPORTS: linkedEnds / 2,
   });
 }, 90_000);
 

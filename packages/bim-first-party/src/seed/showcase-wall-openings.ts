@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { levelElevationOf, OPENING_SHAPE_KEY, OPENING_SILL_KEY, type Command, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { levelElevationOf, OPENING_COMBINE_KEY, OPENING_PAST_TOP_KEY, OPENING_SHAPE_KEY, OPENING_SILL_KEY, type Command, type ModelState, type PartTypeDefinition } from "@permitzip/bim-kernel";
 
 const pt = (x: number, y: number) => ({ x, y });
 const FT = 304.8;
@@ -23,6 +23,13 @@ export const WALL_OPENINGS_PLENUM = "m211-plenum";
 /** Duct id prefixes. */
 export const WALL_OPENINGS_OA_DUCT = "m211-oa";
 export const WALL_OPENINGS_EA_DUCT = "m211-ea";
+/** #286: an 8 ft wall with a pipe sleeved at its head, and a sleeve that breaks into a louver opening. */
+export const WALL_HEAD_WALL = "m211-head-wall";
+export const WALL_HEAD_SLEEVE = "m211-head-sleeve";
+export const WALL_HEAD_JOINED = ["m211-joined-louver", "m211-joined-sleeve"] as const;
+export const WALL_HEAD_PIPE = "m211-head-pipe";
+export const WALL_HEAD_SYSTEM = "sys-m211-head-water";
+export const WALL_HEAD_ELEVATION = "view-m211-wall-head";
 /** The ducts' centreline above Level 1, as in a typical apartment unit's outside-air intake. */
 export const WALL_OPENINGS_CENTRE_MM = Math.round(10.85 * FT);
 
@@ -83,11 +90,33 @@ export function showcaseWallOpeningRuns(): readonly Command[] {
       elevationMm: WALL_OPENINGS_CENTRE_MM, insulation: null,
       points: [at(ROUND_ALONG, -6 * FT), at(ROUND_ALONG, 2 * IN)],
     },
+    ...wallHead(at),
     // Passes the wall to the louver outside.
     {
       type: "route_run", idPrefix: WALL_OPENINGS_EA_DUCT, levelId: "L1", domain: "duct", size: { shape: "rect", width: 12 * IN, height: 8 * IN }, system: EA,
       elevationMm: WALL_OPENINGS_CENTRE_MM, insulation: null,
       points: [at(LOUVER_ALONG, -6 * FT), at(LOUVER_ALONG, 1 * FT)],
+    },
+  ];
+}
+
+/** A 12 ft x 8 ft x 8 in. interior wall, 30 ft south of the exterior one. */
+function wallHead(at: (along: number, y: number) => { x: number; y: number }): readonly Command[] {
+  const y = -30 * FT, high = 8 * FT;
+  const hole = (elementId: string, mark: string, s: number, widthIn: number, heightIn: number, sill: number, values: Record<string, string | boolean>): Command => ({
+    type: "create_hosted", elementId, kind: "opening", openingType: "opening", mark, hostId: WALL_HEAD_WALL, s, side: 1,
+    size: { widthMm: widthIn * IN, heightMm: heightIn * IN }, values: { [OPENING_SILL_KEY]: sill, ...values },
+  });
+  const [louver, sleeve] = WALL_HEAD_JOINED;
+  return [
+    { type: "create_element", elementId: WALL_HEAD_WALL, kind: "wall", levelId: "L1", values: { mark: "WH-1", "material.id": "architecture.cmu_concrete", "architecture.is_external": false }, placement: { kind: "line", start: at(0, y), end: at(12 * FT, y) }, size: { thicknessMm: 8 * IN, heightMm: high } },
+    hole(WALL_HEAD_SLEEVE, "SL-1", 3 * FT, 6, 6, high - 3 * IN, { [OPENING_SHAPE_KEY]: "round", [OPENING_PAST_TOP_KEY]: true }),
+    hole(louver, "L-3", 8 * FT, 16, 12, 5 * FT, { [OPENING_COMBINE_KEY]: "L-3" }),
+    // Centred on the louver opening's upper right corner.
+    hole(sleeve, "SL-2", 8 * FT + 8 * IN, 6, 6, 6 * FT - 3 * IN, { [OPENING_SHAPE_KEY]: "round", [OPENING_COMBINE_KEY]: "L-3" }),
+    {
+      type: "route_run", idPrefix: WALL_HEAD_PIPE, levelId: "L1", domain: "pipe", size: { shape: "pipe", nominalMm: 4 * IN, material: "copper" },
+      system: { id: WALL_HEAD_SYSTEM, kind: "domestic_cold_water", name: "Cold Water (M-211 demo)" }, elevationMm: high, insulation: null, points: [at(3 * FT, y - 2 * FT), at(3 * FT, y + 2 * FT)],
     },
   ];
 }
@@ -124,9 +153,21 @@ export function showcaseWallOpeningSheet(model: ModelState): readonly Command[] 
       crop: { min: pt(X0, Y0 - 7 * FT), max: pt(X0 + 19 * FT, Y0 + 2 * FT) },
       props: { level: "Level 1", discipline: "mechanical", scale: 24, showLineCodes: false, groupDisplay: { [groupId]: "show" } },
     },
+    {
+      type: "create_view",
+      viewId: WALL_HEAD_ELEVATION,
+      name: "Holes at a wall's head",
+      viewType: "elevation",
+      crop: { min: pt(0, l1 + 4 * FT), max: pt(14 * FT, l1 + 9 * FT) },
+      props: {
+        scale: 24, discipline: "mechanical", groupDisplay: { [groupId]: "show" },
+        section: { start: pt(X0 - 1 * FT, Y0 - 31 * FT), end: pt(X0 + 13 * FT, Y0 - 31 * FT), depthMm: Math.round(3 * FT), direction: 1 },
+      },
+    },
     { type: "create_sheet", sheetId: WALL_OPENINGS_SHEET, number: "M-211", name: "DUCTS THROUGH WALL OPENINGS", discipline: "mechanical", group: "Mechanical", sortOrder: 413 },
     { type: "place_viewport", viewportId: "vp-m211-wall-openings-elev", sheetId: WALL_OPENINGS_SHEET, viewId: WALL_OPENINGS_ELEVATION, center: { x: 330, y: 270 }, scale: 12 },
     { type: "place_viewport", viewportId: "vp-m211-wall-openings", sheetId: WALL_OPENINGS_SHEET, viewId: WALL_OPENINGS_PLAN, center: { x: 330, y: 470 }, scale: 24 },
+    { type: "place_viewport", viewportId: "vp-m211-wall-head", sheetId: WALL_OPENINGS_SHEET, viewId: WALL_HEAD_ELEVATION, center: { x: 680, y: 440 }, scale: 24 },
     {
       type: "create_text_note",
       itemId: "note-m211-wall-openings",
@@ -137,6 +178,7 @@ export function showcaseWallOpeningSheet(model: ModelState): readonly Command[] 
         { runs: [{ text: "SHOWCASE: DUCTS THROUGH WALL OPENINGS (ELEVATION AND PLAN BELOW)", bold: true }] },
         { runs: [{ text: "A 10\" layered exterior wall. Left: a 6\" round outside-air duct ends inside the wall at a 7\" round opening OA-1, where its wall cap goes. Right: a 12\"x8\" exhaust duct passes through a 13\"x9\" louver opening L-1. Far right: a packaged unit's 15\"x11\" wall plenum PTAC-1 seated in a 16\"x12\" louver opening L-2. All are centred 10'-10 1/4\" above the floor." }] },
         { runs: [{ text: "Each duct stays inside its opening, so the coordination check lists it as a penetration to sleeve and seal, not a hard clash; the plenum in its opening meets no wall at all. A duct that stands outside its opening is still a hard clash, and the message says whether the opening is too small or off-centre. The duct-through-wall-opening script shows both." }] },
+        { runs: [{ text: "Lower right: SL-1 is a 6\" sleeve centred on the top of an 8 ft wall (pastTop), so only its lower half is cut; the check keeps a warning that the wall's top edge is cut there. SL-2 breaks into the corner of L-3 because both say the same combine name; each keeps its own size and mark. Without those two options both are refused. The wall-head-sleeve script shows that." }] },
       ],
     },
   ];

@@ -2,10 +2,10 @@
 import { z } from "zod";
 import type { ModelState } from "@permitzip/bim-kernel";
 import type { PackReadScope } from "@permitzip/bim-kernel/packs";
-import { ElectricalLoadEngine, vaPerAmp } from "./connections/engine";
+import { ElectricalLoadEngine, phaseAmps, vaPerAmp } from "./connections/engine";
 import { distributionEquipment } from "./connections/panel";
 import { CONNECTED_LOAD_ONLY } from "./connections/rules";
-import { distributionOf } from "./connections/systems";
+import { distributionOf, hotConductors, PHASE_NAMES } from "./connections/systems";
 
 /**
  * Declared simultaneous-load scenarios on one panel (#2323): each scenario
@@ -44,6 +44,16 @@ export const loadScenariosSchema = z
 
 export type LoadScenario = z.infer<typeof loadScenarioSchema>;
 
+export interface LoadScenarioPhaseTotal {
+  readonly phase: "A" | "B" | "C";
+  /** Connected VA on this phase across the scenario's named circuits. */
+  readonly connectedVa: number;
+  /** Coincident circuit VA on this phase (connectedVa x coincidence); excludes any unassigned starting load (inrushVa). */
+  readonly simultaneousVa: number;
+  /** Equivalent amps from the VA allocated to this phase, excluding unassigned starting load. Not a conductor current or rating. */
+  readonly simultaneousA: number;
+}
+
 export interface LoadScenarioRow {
   readonly name: string;
   readonly basis: string;
@@ -60,6 +70,8 @@ export interface LoadScenarioRow {
   readonly simultaneousVa: number | null;
   /** The equivalent line current at the panel's voltage; null when unresolved. */
   readonly simultaneousA: number | null;
+  /** Per-phase totals from each named circuit's panel phase assignments at coincidence (excludes unassigned inrushVa); null when unresolved. */
+  readonly perPhase: readonly LoadScenarioPhaseTotal[] | null;
   /** Why the row has no total, one line each; empty when it has one. */
   readonly unresolved: readonly string[];
 }
@@ -79,7 +91,8 @@ export interface LoadScenarioAnswer {
 
 export const LOAD_SCENARIO_NOTES: readonly string[] = [
   "Totals of declared assumptions, not a code demand calculation: review them before relying on them.",
-  "The amp figure is an equivalent line current, not a phase current or a rating.",
+  "The scenario total is an equivalent line current, not a phase current or a rating. Phase amps are equivalents from allocated VA, not conductor currents.",
+  "Per-phase totals reflect each named circuit's panel phase assignments at the scenario's coincidence and exclude any declared starting load (inrush_va), which is not assigned to a phase.",
   "No service, feeder or breaker rating is chosen, and on-site sources are not subtracted from any total.",
 ];
 
@@ -122,10 +135,12 @@ export function loadScenarios(model: ModelState, panelId: string, scenarios: rea
   const report = new ElectricalLoadEngine(CONNECTED_LOAD_ONLY).report(model, panelId);
   if (!report) return { refused: `${info.name} has no load report.` };
   const per = vaPerAmp(info.system);
+  const hots = hotConductors(info.system);
   const rows = scenarios.map((s): LoadScenarioRow => {
     const circuits: { linkId: string; name: string; connectedVa: number }[] = [];
     const unresolved: string[] = [];
     let known = 0;
+    const phaseConnected: [number, number, number] = [0, 0, 0];
     for (const raw of s.circuits) {
       const key = raw.trim();
       const direct = report.links.find((l) => l.linkId === key);
@@ -153,18 +168,36 @@ export function loadScenarios(model: ModelState, panelId: string, scenarios: rea
       if (Number.isFinite(link.inventory.va) && link.inventory.va >= 0) {
         // The panel total must not depend on how loads are divided among circuits.
         known += link.inventory.va;
+        for (let p = 0; p < hots; p += 1) phaseConnected[p] = (phaseConnected[p] ?? 0) + (link.inventory.perPhase[p] ?? 0);
         circuits.push({ linkId: link.linkId, name: link.name, connectedVa: round1(link.inventory.va) });
       }
     }
     const inrushVa = s.inrush_va ?? null;
     const exact = known * s.coincidence + (inrushVa ?? 0);
     if (!Number.isFinite(exact) || !Number.isFinite(per) || per <= 0) unresolved.push(`${report.name} needs a valid voltage and a finite load to total.`);
+    const rawPerPhase: LoadScenarioPhaseTotal[] = [];
+    for (let p = 0; p < hots; p += 1) {
+      const conn = phaseConnected[p] ?? 0;
+      const simVa = conn * s.coincidence;
+      const simA = phaseAmps(simVa, info.system);
+      if (!Number.isFinite(conn) || !Number.isFinite(simVa) || !Number.isFinite(simA)) {
+        unresolved.push(`${report.name} needs a valid voltage and a finite per-phase load to total.`);
+      } else {
+        rawPerPhase.push({
+          phase: PHASE_NAMES[p] ?? "A",
+          connectedVa: round1(conn),
+          simultaneousVa: round1(simVa),
+          simultaneousA: round1(simA),
+        });
+      }
+    }
     const ok = unresolved.length === 0;
     return {
       name: s.name, basis: s.basis, circuits,
       knownConnectedVa: round1(known), connectedVa: ok ? round1(known) : null,
       coincidence: s.coincidence, inrushVa,
       simultaneousVa: ok ? round1(exact) : null, simultaneousA: ok ? round1(exact / per) : null,
+      perPhase: ok ? rawPerPhase : null,
       unresolved,
     };
   });

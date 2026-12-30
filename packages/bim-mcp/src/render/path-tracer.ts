@@ -87,6 +87,8 @@ export interface TraceLighting {
   readonly ground: readonly [number, number, number];
   /** Linear exposure multiplier applied before tone mapping. */
   readonly exposure: number;
+  /** Per-frame multiplier for luminous surfaces only. Shared geometry keeps its authored radiance. */
+  readonly emitterDimmer?: number;
 }
 
 export interface TraceSettings {
@@ -695,7 +697,10 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
   const g = scene.triGeom;
   const sky = new Float64Array(3);
   const invPi = 1 / Math.PI;
-  const emission = scene.mesh.emission;
+  // A common multiplier cancels out of every selection probability, including
+  // the reverse PDF on a bounce. Scale only the two radiance contributions.
+  const dimmer = lighting.emitterDimmer ?? 1;
+  const emission = dimmer === 0 ? undefined : scene.mesh.emission;
   const lights = scene.lights;
   const pick = { index: 0, cache: new Float64Array(lights?.bounds ? lights.bounds.length / 3 : 0) };
   let rowsDone = 0;
@@ -812,7 +817,8 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
                 const lightPdf = cosL > 1e-6 ? scale * (luminance(er, eg, eb) / lights.power) * hitT * hitT / cosL : 0;
                 mis = (bouncePdf * bouncePdf) / (bouncePdf * bouncePdf + lightPdf * lightPdf);
               }
-              lr += tr * er * mis; lg += tg * eg * mis; lb += tb * eb * mis;
+              const weight = mis * dimmer;
+              lr += tr * er * weight; lg += tg * eg * weight; lb += tb * eb * weight;
             }
           }
           const px0 = hx + gx * eps, py0 = hy + gy * eps, pz0 = hz + gz * eps;
@@ -892,7 +898,7 @@ export function traceFrame(scene: TraceScene, camera: TraceCamera, lighting: Tra
                   // The bounce ray may find this light too unless the path ends here.
                   const bsdfPdf = depth < bounces ? cos * invPi : 0;
                   const mis = (lightPdf * lightPdf) / (lightPdf * lightPdf + bsdfPdf * bsdfPdf);
-                  const k = (cos * invPi * mis) / lightPdf;
+                  const k = (cos * invPi * mis) / lightPdf * dimmer;
                   lr += tr * ar * er * k;
                   lg += tg * ag * eg * k;
                   lb += tb * ab * eb * k;

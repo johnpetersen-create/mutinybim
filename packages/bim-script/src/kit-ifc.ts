@@ -6,6 +6,29 @@ import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onCompleteWorking, onWorking, sliceOf } from "./working";
 import { IFC_IMPORT_KIND, ifcImportSummaries, type IfcImportStorey, type IfcImportSummary } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import {
+  convertLinkedPartsImpl,
+  linkedCopyDeltasImpl,
+  syncLinkedPartsImpl,
+  type ConvertLinkedPartsResult,
+  type ConvertLinkedPartsSpec,
+  type LinkedCopyDeltasOptions,
+  type LinkedCopyDeltasRead,
+  type SyncLinkedPartsResult,
+  type SyncLinkedPartsSpec,
+} from "./linked-parts";
+
+export type {
+  ConvertLinkedPartsResult,
+  ConvertLinkedPartsSpec,
+  ConvertedLinkedPart,
+  LinkedCopyDeltaEntry,
+  LinkedCopyDeltasOptions,
+  LinkedCopyDeltasRead,
+  LinkedPartRule,
+  SyncLinkedPartsResult,
+  SyncLinkedPartsSpec,
+} from "./linked-parts";
 
 export interface IfcProfileRunRead {
   readonly runId: string;
@@ -496,6 +519,34 @@ export const ifc = {
     if (el.kind !== "room") throw new ScriptRunError(`ifc.roomBody reads a room; ${roomId} is a ${el.kind}.`);
     const body = roomBody(el);
     return { roomId, floorOffsetMm: body.floorOffsetMm, heightMm: body.heightMm };
+  },
+
+  /**
+   * 1-for-1 linked IFC -> native part converter: reads elements from linked IFC models, places matching native parts
+   * at the exact linked coordinates and rotation (or snapped perpendicular to the nearest linked IFC wall face when
+   * `hostOnLinkedWall` is enabled), and records linked provenance (`linkId`, `globalId`, revision, snapshot) so
+   * revision deltas are tracked automatically. Idempotent by default (`onExisting: "skip"`).
+   */
+  convertLinkedParts(ctx: ScriptContext, spec: ConvertLinkedPartsSpec): ConvertLinkedPartsResult {
+    return convertLinkedPartsImpl(ctx, spec);
+  },
+
+  /**
+   * Compares converted/copied native elements carrying linked IFC provenance against the currently loaded linked IFC
+   * revision, flagging every element whose source moved, rotated, changed IFC class/type, changed geometry, or was
+   * deleted. Reads the model and linked sources only.
+   */
+  linkedCopyDeltas(ctx: ScriptContext, options: LinkedCopyDeltasOptions = {}): LinkedCopyDeltasRead {
+    return linkedCopyDeltasImpl(ctx, options);
+  },
+
+  /**
+   * Updates converted native parts to match a newer linked IFC revision (moving, rotating, re-hosting on moved linked
+   * walls, and refreshing provenance stamps) or acknowledges changes while keeping native placements (`action: "keep"`).
+   * Deleted linked sources are reported without deleting native parts unless `deleteRemoved: true`.
+   */
+  syncLinkedParts(ctx: ScriptContext, spec: SyncLinkedPartsSpec = {}): SyncLinkedPartsResult {
+    return syncLinkedPartsImpl(ctx, spec);
   },
 
   /**

@@ -29,8 +29,9 @@ import { FILE_FORMAT, isModelFile, isModelState, readModelFile, type ModelFile }
 import { fileStamp, ModelRecords, sameStamp, summarize, type ModelSummary, type SummaryOfFile } from "./model-summary";
 import { inMiB, ModelsBusy, OPEN_MODEL_LIMITS, type OpenModelLimits } from "./open-models";
 import { adoptStarterTemplate } from "./starter-template";
+import { findSavedVersion, readSavedVersionSummary, type SavedVersionSummary } from "./saved-version-summary";
 import { SummaryReader } from "./summary-reader";
-import { canonicalJson, DEFAULT_SETTINGS, executeCommand, parseBranchModelId, timedWork, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
+import { canonicalJson, DEFAULT_SETTINGS, executeCommand, parseBranchModelId, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
 import { lineageChain, lineageModelId, lineageRole, mergeTarget, type Lineage } from "@permitzip/bim-kernel/lineages";
 import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
 import { copyOfShowcase, prepareShowcaseCopies, SHOWCASE_OUTLINE, starterOutlineOf, type StarterOutline } from "@permitzip/bim-first-party/seed";
@@ -407,6 +408,7 @@ export class ModelStore {
 
   /** Waits until this much more fits on the heap. Refuses the file rather than let the whole server run out. */
   private async roomToRead(bytes: number, fileBytes: number, askedAt: number): Promise<void> {
+    let lastOne = false;
     for (;;) {
       const { used, limit } = this.limits.heap();
       const short = used + bytes - limit * this.limits.fullShare;
@@ -414,16 +416,21 @@ export class ModelStore {
       const now = performance.now();
       // Any unused model can go for it, even one used moments ago. What each gives back is a guess, so every pass asks again.
       void this.releaseOldest(short, now);
-      const collect = now - this.collectedAt >= this.limits.collectEveryMs;
-      if (this.stopping || (!collect && now - askedAt >= this.limits.waitMs)) {
+      const late = now - askedAt >= this.limits.waitMs;
+      const collect = !lastOne && now - this.collectedAt >= this.limits.collectEveryMs;
+      const collecting = now - this.collectedAt < this.limits.collectMs;
+      if (this.stopping || (late && !collect && !collecting)) {
         console.warn("[mutinybim-web] a model wasn't opened: the server's memory is full of models in use", { fileMiB: inMiB(fileBytes), heapUsedMiB: inMiB(used), heapLimitMiB: inMiB(limit), open: this.open.size });
         throw new ModelsBusy();
       }
-      if (collect) this.collectedAt = now;
+      if (collect) {
+        this.collectedAt = now;
+        lastOne = late;
+      }
       // Models being let go need a moment for it.
       await new Promise((resolve) => setTimeout(resolve, this.limits.recheckMs));
       // They still count until they are collected, which V8 leaves for late.
-      if (collect) timedWork("collect memory before opening a model", undefined, this.limits.collect);
+      if (collect) this.limits.collect();
     }
   }
 
@@ -789,6 +796,15 @@ export class ModelStore {
   /** Main's saved versions, for checking a person's private review marker names one of them. */
   async savedVersions(modelId: string): Promise<readonly SavedVersion[]> {
     return (await this.host(modelId)).registry.versions(modelId);
+  }
+
+  /** #2390: one saved version of Main, rebuilt and summarized within the page's limits. Null: Main has no such saved version. */
+  async savedVersionSummary(modelId: string, versionId: string, revision: number): Promise<SavedVersionSummary | null> {
+    const host = await this.host(modelId);
+    const version = findSavedVersion(await host.registry.versions(modelId), modelId, versionId, revision);
+    if (!version) return null;
+    const head = await host.main.sequencer.head();
+    return { version, summary: await readSavedVersionSummary(head, version, (from) => host.main.sequencer.changesSince(from)) };
   }
 
   /** Main, its branches and saved versions for one model, opened if it isn't already. */
