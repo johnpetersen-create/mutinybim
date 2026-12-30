@@ -166,6 +166,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`record_reference_measurement`](#record_reference_measurement) | kernel |
 | [`redraw_spaces_in_region`](#redraw_spaces_in_region) | kernel |
 | [`remove_link_members`](#remove_link_members) | kernel |
+| [`remove_saved_operation`](#remove_saved_operation) | kernel |
 | [`remove_viewport`](#remove_viewport) | kernel |
 | [`rename_view`](#rename_view) | kernel |
 | [`reorder_construction_stages`](#reorder_construction_stages) | kernel |
@@ -199,6 +200,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`set_classification`](#set_classification) | kernel |
 | [`set_construction_stage`](#set_construction_stage) | kernel |
 | [`set_element_anchor`](#set_element_anchor) | kernel |
+| [`set_element_basis`](#set_element_basis) | kernel |
 | [`set_element_class`](#set_element_class) | kernel |
 | [`set_element_linked_copy`](#set_element_linked_copy) | kernel |
 | [`set_element_locks`](#set_element_locks) | kernel |
@@ -238,6 +240,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`set_run_insulation`](#set_run_insulation) | add-on |
 | [`set_run_level`](#set_run_level) | kernel |
 | [`set_run_support`](#set_run_support) | kernel |
+| [`set_saved_operation`](#set_saved_operation) | kernel |
 | [`set_sheet_properties`](#set_sheet_properties) | kernel |
 | [`set_site_crs`](#set_site_crs) | kernel |
 | [`set_site_location`](#set_site_location) | kernel |
@@ -1646,6 +1649,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - linkId: string
 - elementIds: string[]
 
+## remove_saved_operation
+
+- partId: string
+- operationId: string (Id of the saved operation to remove from this part.)
+
 ## remove_viewport
 
 - viewportId: string
@@ -1868,6 +1876,12 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - anchor: { kind: "free" } | { kind: "element"; id: string; dx?: number; dy?: number } | { kind: "centroid"; ids: string[]; dx?: number; dy?: number } | { kind: "grid_intersection"; gridIds: unknown[]; dx?: number; dy?: number } | { kind: "grid_offset"; gridId: string; alongMm: number; offsetMm: number; dx?: number; dy?: number } | null
 - holdPosition?: boolean
 
+## set_element_basis
+
+- elementId: string
+- key?: string
+- basis: { maturity: string; source?: { kind: string; ref?: string }; confidence?: "high"|"medium"|"low"; at?: string } | null
+
 ## set_element_class
 
 - elementIds: string[]
@@ -1875,7 +1889,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## set_element_linked_copy
 
-- stamps: { elementId: string; stamp: { linkId: string; globalId: string; version: string; fingerprint: string } | null }[]
+- stamps: { elementId: string; stamp: { linkId: string; globalId: string; version: string; fingerprint: string; snapshot?: {…} } | null }[]
 
 ## set_element_locks
 
@@ -2111,6 +2125,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - partId: string
 - segmentId: string | null
+
+## set_saved_operation
+
+- partId: string
+- operation: { id: string; name: string; payload?: { lengthMm: number; widthMm: number; heightMm: number; startOffsetMm?: unknown[] }; steps: { label?: string; deltaMm: unknown[]; frame?: "local"|"world"; removedElementIds?: string[] }[]; destination?: { kind: "element"; elementId: string } | { kind: "point"; pointMm: unknown[]; toleranceMm?: number } } (Ordered 3D move sequence saved on this part.)
 
 ## set_sheet_properties
 

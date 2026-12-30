@@ -4,7 +4,7 @@ import { asElementId, canonicalJson, portInfoIn, type PartConnector } from "@per
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { twoLevels, type Log } from "../../bim-kernel/__tests__/a13a-fixtures";
-import { defineScript, plumbing, runScript, sliceModel, units, type EaveDrainSpec, type ScriptContext } from "../src";
+import { checks, defineScript, plumbing, runScript, sliceModel, units, type EaveDrainSpec, type ScriptContext } from "../src";
 
 installFirstPartyAddOns();
 const { mm } = units;
@@ -110,6 +110,39 @@ it("checks which gable facet owns the selected edge and offsets the gutter outwa
   m.ok(output.batches[0]!);
   expect(m.head.elements["south-gutter"]).toMatchObject({
     position: { x: 2000, y: 3090 }, values: { facet_index: 1, edge_index: 2, outlet_station: 4000 },
+  });
+});
+
+it("hangs the gutter from the selected zone and checks its rim at that height", async () => {
+  const m = twoLevels();
+  // Both planes meet at 600 mm. The southern one starts 300 mm higher.
+  m.ok({
+    type: "create_element", kind: "architecture.roof", elementId: "shed", levelId: "L2",
+    placement: { kind: "area", outline: [{ x: 0, y: 0 }, { x: 6000, y: 0 }, { x: 6000, y: 3000 }, { x: 0, y: 3000 }] },
+    size: { thicknessMm: 150 },
+    values: {
+      "architecture.base_offset_mm": 800,
+      "architecture.slope_zone_1": JSON.stringify({ outline: [[0, 0], [6000, 0], [6000, 1500], [0, 1500]], rise: 0.2, directionDeg: 90, aboveMm: 300 }),
+      "architecture.slope_zone_2": JSON.stringify({ outline: [[0, 1500], [6000, 1500], [6000, 3000], [0, 3000]], rise: 0.4, directionDeg: 270 }),
+    },
+  });
+  const output = await preview(m, ctx => {
+    plumbing.drainEave(ctx, { ...spec, termination: { kind: "open", drop: mm(1000) } });
+  });
+  if (output.kind !== "edits") throw new Error("Missing gutter preview");
+  m.ok(output.batches[0]!);
+  // 800 base + 300 zone + 150 roof - 120 gutter depth.
+  expect(m.head.elements["south-gutter"]).toMatchObject({ offsetMm: 1130 });
+  expect(portInfoIn(m.head.elements, { elementId: asElementId("south-s1"), port: "end" }, "L2")?.position.z).toBe(130);
+  await preview(m, ctx => {
+    const saved = { roofId: spec.roof, facetIndex: 0, eave: { start: point(0, 0), end: point(6000, 0) }, gutterIds: ["south-gutter"] };
+    const rim = { outward: mm(90), above: mm(150) };
+    const coverage = checks.gutterCoverage(ctx, { ...saved, rim });
+    ctx.report("Gutter", coverage);
+    expect(coverage).toMatchObject({ status: "pass", coveredLength: mm(6000) });
+    expect(checks.gutterCoverage(ctx, { ...saved, rim: { ...rim, above: mm(450) } })).toMatchObject({
+      status: "warning", ignoredGutterIds: ["south-gutter"],
+    });
   });
 });
 

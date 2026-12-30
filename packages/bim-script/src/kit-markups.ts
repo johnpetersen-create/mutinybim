@@ -33,7 +33,7 @@ import {
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { renderSize } from "./kit-documents";
-import { MAX_MARKUP_CROP_IDS, MAX_SCRIPT_RENDERS, type ScriptRenderRequest } from "./output";
+import { MAX_MARKUP_CROP_IDS, MAX_SCRIPT_RENDERS, pngExportOptionsOf, type ScriptExportRequest, type ScriptRenderRequest } from "./output";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { resolveSheetElement } from "./sheet-reference";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
@@ -330,6 +330,10 @@ export interface RenderViewMarkupOptions {
   readonly dpi?: number;
   readonly maxPx?: number;
   readonly longEdgePx?: number;
+  /** Save the rendered PNG to the model or copy's Files page and return an authenticated download link (default false: transient preview only). */
+  readonly save?: boolean;
+  /** Optional file name when `save: true`. */
+  readonly fileName?: string;
 }
 
 const VIEWS_WITH_MARKUPS_OPTIONS = knownOptionKeys<{ readonly status?: MarkupStatus | "all" }>({ status: true });
@@ -363,6 +367,8 @@ const RENDER_VIEW_MARKUP_OPTIONS = knownOptionKeys<RenderViewMarkupOptions>({
   dpi: true,
   maxPx: true,
   longEdgePx: true,
+  save: true,
+  fileName: true,
 });
 
 export interface RenderSheetMarkupOptions {
@@ -392,6 +398,10 @@ export interface RenderSheetMarkupOptions {
   readonly maxPx?: number;
   /** Pixels wanted on the longest side, instead of `dpi` (up to 400 dpi). */
   readonly longEdgePx?: number;
+  /** Save the rendered PNG to the model or copy's Files page and return an authenticated download link (default false: transient preview only). */
+  readonly save?: boolean;
+  /** Optional file name when `save: true`. */
+  readonly fileName?: string;
 }
 
 /** The size asked for, or this kit's own dpi and ceiling where a target long edge isn't given. */
@@ -412,6 +422,8 @@ export interface RenderAllMarkedSheetsOptions {
   readonly maxPx?: number;
   /** Pixels wanted on each picture's longest side, instead of `dpi` (up to 400 dpi). */
   readonly longEdgePx?: number;
+  /** Save each rendered PNG to the model or copy's Files page (default false: transient previews only). */
+  readonly save?: boolean;
 }
 
 export interface AddSheetMarkupSpec {
@@ -782,8 +794,11 @@ export const markups = {
     });
   },
 
-  /** Queues a sheet PNG image (with markups overlaid in vivid colour) so `bim_run_script` returns the picture directly to the agent. */
+  /** Queues a sheet PNG image (with markups overlaid in vivid colour) so `bim_run_script` returns the picture directly to the agent. Set `save: true` to also persist the PNG to the model's Files page (default false). */
   renderSheet(ctx: ScriptContext, sheetRef: string, opts: RenderSheetMarkupOptions = {}): ScriptRenderRequest {
+    if (opts.fileName !== undefined && opts.save !== true) {
+      throw new ScriptRunError("markups.renderSheet: fileName requires save: true.");
+    }
     let crop: ((model: ModelState) => ScriptRenderRequest["regionMm"]) | undefined;
     const req = onWorking(ctx, "markups.renderSheet", (model): ScriptRenderRequest => {
       const sheet = resolveSheet(ctx, model, sheetRef);
@@ -840,7 +855,14 @@ export const markups = {
         ...markupSize(opts, regionMm ? 220 : 150),
       };
     });
-    queueWorkingRender(ctx, req, crop);
+    const savedExport: ScriptExportRequest | undefined = opts.save === true ? {
+      target: "png",
+      scope: { kind: "sheet", sheetId: req.targetId },
+      label: req.label,
+      ...(opts.fileName?.trim() ? { fileName: opts.fileName.trim() } : {}),
+      image: pngExportOptionsOf(req),
+    } : undefined;
+    queueWorkingRender(ctx, req, crop, savedExport);
     return req;
   },
 
@@ -849,6 +871,8 @@ export const markups = {
     ctx: ScriptContext,
     opts: RenderAllMarkedSheetsOptions = {},
   ): { readonly sheets: readonly MarkedSheetSummary[]; readonly queuedRenders: readonly ScriptRenderRequest[] } {
+    const { save } = opts;
+    if (save !== undefined && typeof save !== "boolean") throw new ScriptRunError("markups.renderAllMarkedSheets: save must be true or false.");
     const status = opts.status ?? "open";
     const remaining = MAX_SCRIPT_RENDERS - queuedRenderCount(ctx);
     const requested = opts.maxImages ?? remaining;
@@ -870,6 +894,7 @@ export const markups = {
           markups.renderSheet(ctx, sheet.sheetId, {
             includeResolvedMarkups,
             monochromeSheet: opts.monochromeSheet ?? true,
+            ...(save === true ? { save: true } : {}),
             ...markupSize(opts, 150),
           }),
         );
@@ -882,6 +907,7 @@ export const markups = {
             focusStatus: status,
             padMm: opts.padMm ?? 45,
             monochromeSheet: opts.monochromeSheet ?? true,
+            ...(save === true ? { save: true } : {}),
             ...markupSize(opts, 220),
           }),
         );
@@ -1265,9 +1291,12 @@ export const markups = {
     return itemId;
   },
 
-  /** Queues a 2D model-view PNG image (with its review markups overlaid in vivid colour) so `bim_run_script` returns the picture directly to the agent. */
+  /** Queues a 2D model-view PNG image (with its review markups overlaid in vivid colour) so `bim_run_script` returns the picture directly to the agent. Set `save: true` to also persist the PNG to the model's Files page (default false). */
   renderView(ctx: ScriptContext, viewRef: string, opts: RenderViewMarkupOptions = {}): ScriptRenderRequest {
     assertKnownOptions(opts, RENDER_VIEW_MARKUP_OPTIONS, "markups.renderView");
+    if (opts.fileName !== undefined && opts.save !== true) {
+      throw new ScriptRunError("markups.renderView: fileName requires save: true.");
+    }
     const req = onWorking(ctx, "markups.renderView", (model): ScriptRenderRequest => {
       const view = resolveMarkupView(model, viewRef);
       const includeResolved = opts.includeResolvedMarkups ??
@@ -1303,7 +1332,14 @@ export const markups = {
         ...markupSize(opts, modelRegionMm ? 220 : 150),
       };
     });
-    queueWorkingRender(ctx, req);
+    const savedExport: ScriptExportRequest | undefined = opts.save === true ? {
+      target: "png",
+      scope: { kind: "view", viewId: req.targetId },
+      label: req.label,
+      ...(opts.fileName?.trim() ? { fileName: opts.fileName.trim() } : {}),
+      image: pngExportOptionsOf(req),
+    } : undefined;
+    queueWorkingRender(ctx, req, undefined, savedExport);
     return req;
   },
 

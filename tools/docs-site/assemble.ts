@@ -11,7 +11,7 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, relative } from "node:path";
 import { mutinyDarkTheme, mutinyDefaultTheme, themeToCssVars } from "@permitzip/bim-ui";
-import { docFiles, REPO_ROOT, siteOnlyFiles } from "../docs/generate";
+import { docFiles, publishedIndexPage, REFERENCE_DIR, REPO_ROOT, siteOnlyFiles } from "../docs/generate";
 
 const SITE = join(REPO_ROOT, "tools/docs-site");
 const CONTENT = join(SITE, "content");
@@ -112,13 +112,16 @@ function themeCss(): string {
 
 async function main(): Promise<void> {
   const generated = await docFiles();
+  const published = new Map(generated);
+  published.set(`${REFERENCE_DIR}/README.md`, publishedIndexPage());
   const readRepoFile = (path: string) => generated.get(path) ?? readFileSync(join(REPO_ROOT, path), "utf8");
-  const pages = sitePaths(generated);
+  const readSitePage = (path: string) => published.get(path) ?? readRepoFile(path);
+  const pages = sitePaths(published);
 
   rmSync(CONTENT, { recursive: true, force: true });
   const titles = new Map<string, string>();
   for (const [repoPath, sitePath] of pages) {
-    const text = readRepoFile(repoPath);
+    const text = readSitePage(repoPath);
     titles.set(sitePath, firstHeading(text, sitePath));
     const full = join(CONTENT, sitePath);
     mkdirSync(dirname(full), { recursive: true });

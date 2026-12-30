@@ -105,12 +105,13 @@ export interface ResolvedReferenceDisplay {
 }
 
 /** The one-click choices in the panels; "custom" is anything else (per-category overrides, a hand-set percentage). */
-export const REFERENCE_DISPLAY_PRESETS = ["normal", "halftone", "transparent", "underlay", "hidden"] as const;
+export const REFERENCE_DISPLAY_PRESETS = ["normal", "halftone", "background_halftone", "transparent", "underlay", "hidden"] as const;
 export type ReferenceDisplayPreset = (typeof REFERENCE_DISPLAY_PRESETS)[number];
 
 export const REFERENCE_PRESET_LABEL: Record<ReferenceDisplayPreset | "custom", string> = {
   normal: "Normal",
   halftone: "Halftone",
+  background_halftone: "Background halftone",
   transparent: "See-through",
   underlay: "Underlay",
   hidden: "Hidden",
@@ -120,13 +121,15 @@ export const REFERENCE_PRESET_LABEL: Record<ReferenceDisplayPreset | "custom", s
 /** The transparency the "See-through" preset sets. */
 export const SEE_THROUGH_TRANSPARENCY_PCT = 60;
 
-/** What the view stores for a preset. Halftone leaves transparency to the default, so architecture is also slightly see-through in 3D. */
+/** What the view stores for a preset. Halftone leaves transparency to the default, so architecture is also slightly see-through in 3D; background_halftone adds muted thin cut/beyond line weights matching native background presentation. */
 export function referencePresetDisplay(preset: ReferenceDisplayPreset): ReferenceDisplay {
   switch (preset) {
     case "normal":
       return { visible: true, halftone: false, transparencyPct: 0 };
     case "halftone":
       return { visible: true, halftone: true };
+    case "background_halftone":
+      return { visible: true, halftone: true, cutPen: "thin", beyondPen: "thin" };
     case "transparent":
       return { visible: true, halftone: true, transparencyPct: SEE_THROUGH_TRANSPARENCY_PCT };
     case "underlay":
@@ -136,12 +139,14 @@ export function referencePresetDisplay(preset: ReferenceDisplayPreset): Referenc
   }
 }
 
-/** A preset's display carrying the pens and the hidden elements the previous display set (both are independent of the presets). */
+/** A preset's display carrying the pens and the hidden elements the previous display set (both are independent of the presets, except background_halftone's own thin pens). */
 export function withPens(next: ReferenceDisplay, previous: ReferenceDisplay | undefined): ReferenceDisplay {
+  const fromBackgroundHalftone = previous !== undefined && referenceDisplayPreset(previous) === "background_halftone";
+  const keepPreviousPens = previous !== undefined && !fromBackgroundHalftone;
   return {
     ...next,
-    ...(previous?.cutPen ? { cutPen: previous.cutPen } : {}),
-    ...(previous?.beyondPen ? { beyondPen: previous.beyondPen } : {}),
+    ...(next.cutPen ? { cutPen: next.cutPen } : keepPreviousPens && previous?.cutPen ? { cutPen: previous.cutPen } : {}),
+    ...(next.beyondPen ? { beyondPen: next.beyondPen } : keepPreviousPens && previous?.beyondPen ? { beyondPen: previous.beyondPen } : {}),
     ...(previous?.hiddenElements?.length ? { hiddenElements: previous.hiddenElements } : {}),
   };
 }
@@ -205,7 +210,9 @@ export function referenceDisplayPreset(display: ReferenceDisplay | undefined, su
   if (!display.visible) return "hidden";
   if (display.underlay) return display.halftone && display.transparencyPct === undefined ? "underlay" : "custom";
   if (!display.halftone) return (display.transparencyPct ?? 0) === 0 ? "normal" : "custom";
-  if (display.transparencyPct === undefined) return "halftone";
+  if (display.transparencyPct === undefined) {
+    return display.cutPen === "thin" && display.beyondPen === "thin" ? "background_halftone" : "halftone";
+  }
   return display.transparencyPct === SEE_THROUGH_TRANSPARENCY_PCT ? "transparent" : "custom";
 }
 

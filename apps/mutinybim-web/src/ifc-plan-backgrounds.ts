@@ -122,7 +122,7 @@ export function hostedPlans(list: (model: string) => Promise<readonly IfcReferen
           continue;
         }
         if (!await allowed()) throw new Error("Plan unavailable.");
-        const upload = await uploads.find(model, v.fileId);
+        const upload = await uploads.find(model, v.fileId, "edit");
         if (!upload?.committed || upload.category !== "ifc" || upload.model_id !== model || upload.id !== v.fileId || upload.size_bytes !== v.bytes)
           throw new Error("Missing IFC.");
         const folder = await mkdtemp(join(tmpdir(), "mutiny-plan-"));

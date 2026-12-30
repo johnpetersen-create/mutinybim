@@ -4,6 +4,7 @@ import {
   isLiveElement,
   leafSpaceIndex,
   livePartType,
+  paramValue,
   resolveConnectors,
   spaceOf,
   spacesOfZone,
@@ -190,7 +191,7 @@ export function systemZonesOf(input: SystemZonesInput): SystemZones {
       return why === "" ? { cfm: mine.reduce((a, o) => a + (o.cfm ?? 0), 0), why: null } : { cfm: null, why };
     }
     for (const z of zonesOfSpace(elements, space.id)) {
-      if (z.servedBy !== source.id || spacesOfZone(elements, z.id).length !== 1) continue;
+      if (z.servedBy !== source.id || !servedAirZone(z) || spacesOfZone(elements, z.id).length !== 1) continue;
       const stated = input.statedCfm(z.id);
       if (stated !== null && stated > 0) return { cfm: stated, why: null };
     }
@@ -217,7 +218,7 @@ export function systemZonesOf(input: SystemZonesInput): SystemZones {
   const othersIn = (space: Space): readonly BimElement[] => {
     const others = new Map<ElementId, BimElement>();
     for (const z of zonesOfSpace(elements, space.id)) {
-      const other = z.servedBy && z.servedBy !== unitId && (z.purpose === "thermal" || z.purpose === "ventilation") ? elements[z.servedBy] : undefined;
+      const other = servedAirZone(z) && z.servedBy !== unitId ? elements[z.servedBy] : undefined;
       if (other) others.set(other.id, other);
     }
     for (const at of new Set([space.id, ...leaves(space.id)])) {
@@ -391,7 +392,7 @@ export function systemZonesOf(input: SystemZonesInput): SystemZones {
   for (const { spaceId } of own.outlets) {
     if (spaceId === null || inZones.has(spaceId)) continue;
     const space = elements[spaceId];
-    const zone = zonesOfSpace(elements, spaceId).find((z) => z.servedBy && (z.purpose === "thermal" || z.purpose === "ventilation"));
+    const zone = zonesOfSpace(elements, spaceId).find(servedAirZone);
     if (space?.kind === "space" && zone) extra.set(spaceId, { space, zone });
   }
   for (const { space, zone } of extra.values()) {
@@ -399,6 +400,56 @@ export function systemZonesOf(input: SystemZonesInput): SystemZones {
     out.push({ id: space.id, name: labelOf(space), modelZone: zone, rooms: [roomOf(space)], supplyCfm: cfm });
   }
   return { zones: out, notes: [...new Set(notes)], lumped: lumped.length > 0 ? lumped.join(" ") : null, countedWhole, heatingCountedWhole, similarApart };
+}
+
+export function servedAirZone(zone: Zone): zone is Zone & { readonly servedBy: ElementId; readonly purpose: "thermal" | "ventilation" } {
+  return !!zone.servedBy && (zone.purpose === "thermal" || zone.purpose === "ventilation");
+}
+
+/** Equipment may also serve overlapping zones such as a fire area. Only its air zones contribute to ventilation. */
+export function servedAirZonesOf(elements: Elements, unitId: ElementId): Zone[] {
+  return zonesServedBy(elements, unitId).filter(servedAirZone);
+}
+
+function readPartText(def: PartTypeDefinition | null, part: PartInstance, name: string): string | null {
+  if (def) {
+    try {
+      const v = paramValue(def, part.values, name);
+      if (typeof v === "string" && v.trim() !== "") return v.trim();
+    } catch {
+      // fall through to instance values
+    }
+  }
+  const raw = part.values[name];
+  return typeof raw === "string" && raw.trim() !== "" ? raw.trim() : null;
+}
+
+export function isSupplyAirTerminal(def: PartTypeDefinition | null, part: PartInstance): boolean {
+  if (def) {
+    if (def.category !== "air_terminal") return false;
+    try {
+      const ducts = resolveConnectors(def, part.values).filter((c) => c.domain === "duct");
+      if (ducts.length > 0) return ducts.some((c) => c.systemKind === "supply_air");
+    } catch {
+      // fall through to connector definitions
+    }
+    const rawDucts = def.connectors.filter((c) => c.domain === "duct");
+    if (rawDucts.length > 0) return rawDucts.some((c) => c.systemKind === "supply_air");
+    return true;
+  }
+  // Minimal model without a PartTypeElement: recognise explicit supply_cfm/airflow when not exhaust/return.
+  if (part.values.exhaust_cfm !== undefined || part.values.return_cfm !== undefined) return false;
+  return part.values.supply_cfm !== undefined || part.values.airflow !== undefined;
+}
+
+/** Fallback zone names or IDs, read the same way for the airflow and the table's dependencies. */
+export function terminalZoneNames(def: PartTypeDefinition | null, part: PartInstance): readonly string[] {
+  const names: string[] = [];
+  for (const key of ["zone", "serves_zone", "serves"]) {
+    const named = readPartText(def, part, key);
+    if (named) names.push(named.toLowerCase());
+  }
+  return names;
 }
 
 /** Everything a unit's comparison reads in the model: its zones and rooms, the diffusers there, and the ducts and other units that supply them. */
@@ -412,40 +463,60 @@ export function systemZoneReads(elements: Elements, unitId: ElementId): readonly
     const space = elements[id];
     if (space?.kind === "space" && space.bounds.kind === "rooms") for (const r of space.bounds.roomIds) out.add(r);
   };
+  const names = new Set<string>();
   for (const zone of zonesServedBy(elements, unitId)) {
-    out.add(zone.id);
+    out.add(zone.id); // A change of purpose can bring this zone into the calculation.
+    if (!servedAirZone(zone)) continue;
+    names.add(zone.name.trim().toLowerCase()).add(zone.id.toLowerCase());
     for (const s of spacesOfZone(elements, zone.id)) for (const id of [s.id, ...leaves(s.id)]) addRoom(id);
   }
   for (const o of own.outlets) if (o.spaceId !== null) addRoom(o.spaceId);
+  // The same source can reach multiple rooms and named terminals. Read its path once.
+  const watched = new Set<ElementId>([unitId]);
+  const watchSource = (id: ElementId): void => {
+    if (watched.has(id)) return;
+    watched.add(id);
+    for (const read of supplyOutletsOf(elements, id).reads) out.add(read);
+  };
   for (const id of rooms) {
     out.add(id);
     for (const zone of zonesOfSpace(elements, id)) {
       out.add(zone.id);
-      const unit = zone.servedBy ? elements[zone.servedBy] : undefined;
+      const unit = servedAirZone(zone) ? elements[zone.servedBy] : undefined;
       if (unit) out.add(unit.id);
       if (unit?.kind === "part") out.add(unit.typeId);
     }
-    for (const source of sourcesInRoom(elements, id) ?? []) for (const read of supplyOutletsOf(elements, source.id).reads) out.add(read);
+    for (const source of sourcesInRoom(elements, id) ?? []) watchSource(source.id);
   }
   for (const part of elementsOfKind(elements, "part")) {
     const type = elements[part.typeId];
     // Track an absent type too. Restoring it alone can add a source or diffuser to the room index.
-    if (!type) {
-      // Until then, the minimal-model fallback reads airflow directly from the instance.
+    const def = type?.kind === "part_type" ? type.definition : null;
+    if (!def) {
       out.add(part.id).add(part.typeId);
-      continue;
+      // The minimal-model fallback still reads the terminal's label and location.
+      if (!isSupplyAirTerminal(null, part)) continue;
     }
-    if (type.kind !== "part_type") continue;
     // A duct-only source disappears from the room index until its type is restored.
     // Watch the type once, even when no zone names the unit.
-    const def = type.definition;
-    if (def.category === "mechanical_equipment" && !isLiveElement(type) && !out.has(part.typeId)
+    if (def?.category === "mechanical_equipment" && !isLiveElement(type) && !out.has(part.typeId)
       && def.connectors.some(c => c.domain === "duct" && c.systemKind === "supply_air" && c.flowDirection === "out")) {
       out.add(part.typeId);
     }
-    if (def.category !== "air_terminal") continue;
+    if (def && def.category !== "air_terminal") continue;
     const at = spaceOf(elements, part.id);
     if (at && rooms.has(at.id)) out.add(part.id).add(part.typeId);
+    else if (terminalZoneNames(def, part).some(name => names.has(name)) && isSupplyAirTerminal(def, part)) {
+      out.add(part.id).add(part.typeId);
+      // An existing supply link can exclude the diffuser without a shared room.
+      for (const sourceId of feedersOf(elements, part.id) ?? []) watchSource(sourceId);
+      // Moving the diffuser into a served room or changing that room's zoning changes the fallback.
+      if (at) {
+        out.add(at.id);
+        if (at.bounds.kind === "rooms") for (const room of at.bounds.roomIds) out.add(room);
+        for (const zone of zonesOfSpace(elements, at.id)) out.add(zone.id);
+      }
+    }
   }
   return [...out];
 }

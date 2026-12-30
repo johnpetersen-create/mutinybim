@@ -94,7 +94,7 @@ describe("an apply that ended before anyone was told it was pending", () => {
     expect(saved).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["rebase_from_main", "propose_merge", "pull_comment", "create", "merge_into", "close", "checkout"])("runs the branch action %s again each time it is sent", async (action) => {
+  it.each(["rebase_from_main", "propose_merge", "approve_merge", "pull_comment", "create", "merge_into", "close", "checkout"])("runs the branch action %s again each time it is sent", async (action) => {
     const ledger = createApplyLedger();
     let version = 0;
     const work = jest.fn(async () => branchAction(action, ++version));

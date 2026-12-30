@@ -12,7 +12,7 @@ export const ROAD_JOINT_MAX_DEG = 5;
 const CHORD_TOLERANCE_MM = 5;
 const MAX_CHORD_RAD = (5 * Math.PI) / 180;
 const MAX_STATIONS = 20_000;
-const ROAD_TOLERANCE_MM = 1e-6;
+export const ROAD_TOLERANCE_MM = 1e-6;
 
 /** Where one strip lies across the road. Rises are above the centreline's own height at the same station. */
 export interface StripSection {

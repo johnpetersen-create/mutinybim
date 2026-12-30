@@ -11,7 +11,7 @@ const DIVIDERS = "architecture.glazing_dividers";
 beforeAll(() => installFirstPartyAddOns());
 
 /** #977. Same IFC4 single swing and wall for every case, including the opaque control. */
-function source(transparency: number, variant?: "covered" | "sidelight" | "detached" | "override" | "duplicate" | "unrelated") {
+function source(transparency: number, variant?: "covered" | "sidelight" | "detached" | "override" | "duplicate" | "unrelated", assignment?: "single" | "multiple") {
   const t = IfcText.start();
   const level = "Level 1", at = [1900, 0, 0] as const;
   t.storey(level, 0);
@@ -30,7 +30,9 @@ function source(transparency: number, variant?: "covered" | "sidelight" | "detac
     const colour = t.add("IFCCOLOURRGB", `$,${rgb}`);
     const shade = t.add("IFCSURFACESTYLESHADING", `#${colour},${alpha.toFixed(2)}`);
     const surface = t.add("IFCSURFACESTYLE", `$,.BOTH.,(#${shade})`);
-    for (const id of items) t.add("IFCSTYLEDITEM", `#${id},(#${surface}),$`);
+    const other = assignment === "multiple" ? t.add("IFCSURFACESTYLE", `$,.BOTH.,(#${shade})`) : undefined;
+    const ref = assignment ? t.add("IFCPRESENTATIONSTYLEASSIGNMENT", other ? `(#${surface},#${other})` : `(#${surface})`) : surface;
+    for (const id of items) t.add("IFCSTYLEDITEM", `#${id},(#${ref}),$`);
   };
   style(frame, "0.12,0.12,0.12", 0);
   style([variant === "unrelated" ? solid(880, 16, 1970) : pane], "0.55,0.80,0.92", transparency);
@@ -83,6 +85,20 @@ function doorBody(file: StepFile, operation: string) {
     return [num(profile, 3), num(profile, 4), num(solid, 3), num(shade, 1)] as const;
   });
 }
+
+it("keeps a single assigned surface style through conversion and re-export", () => {
+  const { model, door, parts } = convert(source(0.72, undefined, "single"));
+  expect(door.values?.[KEY]).toBe(true);
+  expect(parts.filter(p => p.look === "glazing")).toHaveLength(1);
+  const { file } = exported(model);
+  expect(doorBody(file, "SINGLE_SWING_LEFT").filter(([, , , alpha]) => alpha === 0.72)).toHaveLength(1);
+});
+
+it("does not infer glass from an opaque or ambiguous assignment or override an explicit value", () => {
+  expect(convert(source(0, undefined, "single")).door.values?.[KEY]).toBeUndefined();
+  expect(convert(source(0.72, undefined, "multiple")).door.values?.[KEY]).toBeUndefined();
+  expect(convert(source(0.72, "override", "single")).door.values?.[KEY]).toBe(false);
+});
 
 it.each([0, 90])("keeps a styled pane separate from its opaque frame through IFC export and re-import at %i°", (rotation) => {
   const { model, door, parts } = convert(source(0.72), rotation);

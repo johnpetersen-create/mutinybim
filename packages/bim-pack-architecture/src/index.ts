@@ -85,6 +85,7 @@ export { SLOPE_ZONE_KEY_PREFIX, MAX_SLOPE_ZONES, type RoofSlopeZone } from "./ro
 export { CREATION_ONLY_VALUES, creationOnlyValueRefusal } from "./creation-only";
 export { egressRoutes, type EgressDoor, type EgressDoorOpens, type EgressLeg, type EgressReport, type EgressRoute, type EgressRouteOptions, type EgressRouteSpec, type EgressStatus } from "./egress-routes";
 export { EGRESS_ROUTE_SHEET, EGRESS_ROUTE_SHEET_ID, egressRouteSheetSpec, parseEgressRoutes } from "./egress-routes-sheet";
+export { type FirestopComparison, type FirestopLimit, type FirestopListing, type FirestopMatch } from "./firestop-listing";
 export { ratedCrossings, type RatedCrossing, type RatedCrossingHost, type RatedCrossingOptions, type RatedCrossingReport, type RatedCrossingStatus, type RatedCrossingWay } from "./rated-crossings";
 export { RATED_CROSSING_SHEET, RATED_CROSSING_SHEET_ID, ratedCrossingSheetSpec } from "./rated-crossings-sheet";
 export { RATED_OPENINGS_SHEET, RATED_OPENINGS_SHEET_ID, ratedOpeningsSheetSpec } from "./rated-openings-sheet";

@@ -53,6 +53,12 @@ export class WalkLine {
 
   /** The line dropped, or goes to another model now. */
   dropped(): void {
+    // A share publishes to the line it was opened on. Retire it before
+    // a new meeting can subscribe, even if the old controls are still up.
+    const previous = this.sharing
+    this.sharing = null
+    previous?.counts.clear()
+    previous?.stop()
     this.heardMeeting({ type: 'meeting_status', people: 0 })
   }
 

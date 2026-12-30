@@ -39,7 +39,7 @@ import { createDemoModel, createPlacedDemoModel } from "@permitzip/bim-pack-mech
 import { captureSnapshot, issueFromSnapshot, renderSheetPdf } from "@permitzip/bim-sheets";
 import { eachInTurn, InMemoryBranchHost, kernelScheduleEvaluator, presenceSender, requireInstalledAddOns, type SyncHub } from "@permitzip/bim-sync";
 import { readRequestBody } from "./request-body";
-import { LocalMerges, proposeLocalBranch } from "./local-merges";
+import { LocalMerges, handleLocalBranchMergeRequest, proposeLocalBranch } from "./local-merges";
 import { seedShowcaseCopies } from "./showcase-copies";
 import { seedShowcaseMergedParent } from "./showcase-merged-parent";
 import { seedShowcaseHistory } from "./showcase-history";
@@ -407,6 +407,18 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
       return answer(200, localMerges.handle(JSON.parse(bytes.toString("utf8"))));
     } catch (err) {
       return answer(400, { error: err instanceof Error ? err.message.slice(0, 350) : "Could not review this merge." });
+    }
+  }
+  if (localMerges && url.pathname === "/api/local/branch-merges" && req.method === "POST") {
+    const answer = (status: number, data: unknown) => send(res, status, "application/json", JSON.stringify(data));
+    if (req.headers["content-type"]?.split(";")[0]?.trim() !== "application/json") return answer(415, { error: "Use JSON for local branch merges." });
+    const bytes = await readRequestBody(req, 1024 * 1024);
+    if (bytes === "too large") return answer(413, { error: "The merge request is too large." });
+    if (bytes === "invalid") return answer(400, { error: "Could not read the merge request." });
+    try {
+      return answer(200, await handleLocalBranchMergeRequest(models, localMerges, JSON.parse(bytes.toString("utf8"))));
+    } catch (err) {
+      return answer(400, { error: err instanceof Error ? err.message.slice(0, 350) : "Could not process this branch merge." });
     }
   }
   if (firmParts && ["/api/bim/library/part-types", "/api/bim/library/pictures"].includes(url.pathname)) return serveFirmParts(req, res, url, firmParts);

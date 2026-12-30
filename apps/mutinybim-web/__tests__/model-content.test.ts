@@ -245,9 +245,9 @@ describe("hosted uploads", () => {
     expect(await keepMeshFile(content, "editor", "m1", digest, stone.bytes)).toBe("kept");
     expect(await usage("owner")).toMatchObject({ used: stone.bytes.length, reserved: 0 });
     expect(await usage("editor")).toMatchObject({ used: 0 });
-    expect(await list("m1")).toEqual([]);
-    expect(await find("m1", state.rows[0]!.id)).toBeNull();
+    expect(await list("m1", "owner")).toEqual([]);
     expect(await find("m1", state.rows[0]!.id, "owner")).toBeNull();
+    expect(await find("m1", state.rows[0]!.id, "owner", "owner")).toBeNull();
   });
 
   test("two people placed at once with room for one use no storage, and both fit once there is room", async () => {
@@ -386,8 +386,8 @@ describe("hosted uploads", () => {
       expect(await contentReady()).toBe(false);
       expect(await keepMeshFile(content, "owner", "m1", digest, stone.bytes)).toBe("off");
       expect(await content.read("m1", digest)).toBeNull();
-      expect((await list("m1")).map((item) => item.name)).toEqual(["plan.pdf"]);
-      expect(await find("m1", "00000000-0000-4000-8000-000000000009")).toMatchObject({ name: "plan.pdf" });
+      expect((await list("m1", "owner")).map((item) => item.name)).toEqual(["plan.pdf"]);
+      expect(await find("m1", "00000000-0000-4000-8000-000000000009", "owner")).toMatchObject({ name: "plan.pdf" });
       expect(log.mock.calls).toEqual([[expect.stringContaining("20261227000000_model_mesh_files.sql")]]);
     } finally { log.mockRestore(); }
     state.migrated = true;

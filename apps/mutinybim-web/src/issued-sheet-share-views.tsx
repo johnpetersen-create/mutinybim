@@ -53,7 +53,7 @@ export function IssuedSheetSharesSection({ model, files, grants, flash, createdL
       <CardHeader>
         <CardTitle>Recipient-specific issued sheet links</CardTitle>
         <CardDescription>
-          Share one immutable issued sheet PDF with an external consultant or contractor without granting access to the model, its history, or other files. Forwarding the link to another account fails; revoking or expiry stops new downloads immediately.
+          Share one issued sheet or the entire issued set with a confirmed account. The link grants no access to the model, its history or other files. Revoking the link or letting it expire stops new downloads.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
@@ -83,7 +83,7 @@ export function IssuedSheetSharesSection({ model, files, grants, flash, createdL
         {shareable.length > 0 ? (
           <form method="post" action={`/models/${model.id}/issued-sheet-shares`} className="grid gap-3 sm:grid-cols-4" data-testid="issued-sheet-share-form">
             <Field className="sm:col-span-2">
-              <Label htmlFor="f-issued-file-id">Issued sheet</Label>
+              <Label htmlFor="f-issued-file-id">Issued PDF</Label>
               <NativeSelect id="f-issued-file-id" name="file_id" required>
                 {shareable.map((f) => (
                   <option key={f.id} value={f.id}>
@@ -117,6 +117,17 @@ export function IssuedSheetSharesSection({ model, files, grants, flash, createdL
                 required
               />
               <FieldHint>1 to {MAX_ISSUED_SHEET_SHARE_DAYS} days.</FieldHint>
+            </Field>
+            <Field className="sm:col-span-2">
+              <Label htmlFor="f-issued-sheet-number">Sheet number</Label>
+              <Input id="f-issued-sheet-number" name="sheet_number" placeholder="A-101" maxLength={60} />
+              <FieldHint>For a set, enter one sheet number. Leave blank for a single-sheet PDF.</FieldHint>
+            </Field>
+            <Field className="sm:col-span-2">
+              <Label htmlFor="f-issued-whole-set">
+                <input id="f-issued-whole-set" type="checkbox" name="whole_set" value="yes" /> Share the entire issued set
+              </Label>
+              <FieldHint>The recipient can download every sheet in this PDF. Leave the sheet number blank.</FieldHint>
             </Field>
             <div className="sm:col-span-4">
               <Button type="submit" size="sm">Create recipient link</Button>

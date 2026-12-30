@@ -3,6 +3,7 @@ import { z } from "zod";
 import { CheckList, type CfsCheck } from "./cfs-check";
 import { directBending, directInertia } from "./cfs-direct-strength";
 import { cfsHoleSchema, cfsMemberSchema, shapeOf } from "./cfs-member";
+import { keptByInputs } from "./cfs-kept";
 import { cfsFlats, type CfsShape } from "./cfs-section";
 import { CFS_E, serviceInertia, strongAxisBending, webCrippling, webShear, type CfsMaterial } from "./cfs-strength";
 import { addBeams, most, solveBeams, type BeamPoint, type BeamResult } from "./plane-frame";
@@ -123,14 +124,18 @@ export function placeLoads(breaks: readonly number[], supports: readonly number[
 }
 
 /** The most and least each support carries over every placing, kips. The worst placing for a support is every span that adds to it. */
-export function placeReactions(breaks: readonly number[], supports: readonly number[], l: CfsPlacedLoad, count: number): { readonly most: number; readonly least: number }[] {
+export const placeReactions = keptByInputs(reactionsOf);
+function reactionsOf(breaks: readonly number[], supports: readonly number[], l: CfsPlacedLoad, count: number): readonly { readonly most: number; readonly least: number }[] {
   const r = separately(breaks, supports, l, 1, count, 0);
   if (!r) return [];
   const of = (n: number, side: 1 | -1): number => r.spans.reduce((sum, x) => sum + side * Math.max(0, side * (x.reactions[n] ?? 0)), r.always.reactions[n] ?? 0);
   return supports.map((_, n) => ({ most: of(n, 1), least: of(n, -1) }));
 }
 
-export function checkCfsBeam(i: CfsSpansParsed, framed: CfsFramedBeam = {}): CfsSpansResult | { refused: string } {
+/** Every input of the check is in `i` and `framed`: its section, steel, holes, braces, loads, method and design method. */
+export const checkCfsBeam = (i: CfsSpansParsed, framed: CfsFramedBeam = {}): CfsSpansResult | { refused: string } => keptBeam(i, framed);
+const keptBeam = keptByInputs(beamOf);
+function beamOf(i: CfsSpansParsed, framed: CfsFramedBeam): CfsSpansResult | { refused: string } {
   const parsed = shapeOf(i);
   if (!parsed.ok) return { refused: parsed.reason };
   const { shape } = parsed;

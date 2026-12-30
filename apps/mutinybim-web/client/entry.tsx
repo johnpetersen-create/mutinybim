@@ -38,6 +38,7 @@ import { hostedPullRequests, hostedResponsibilities } from './merges'
 import { hostedGuestLink } from './guest-links'
 import { Reviews, type ActiveCopy, type ReviewComparisonSession } from './Reviews'
 import { hostedReviewPreferences } from './review-preferences'
+import { hostedHrefFor } from './saved-version-links'
 
 import { onReviewRoute, useCurrentReview } from './useCurrentReview'
 import { Decision, ReviewChoices, ReviewProgress, type BranchReview } from './Decision'
@@ -51,6 +52,7 @@ interface PageData {
   readonly quoteLabel: string | null
   readonly ifc: boolean
   readonly uploads: boolean
+  readonly canShareSavedVersions: boolean
   readonly accountReviewMarkers: boolean
   readonly reviewsEnabled?: boolean
   /** owner, edit or view (view: the model server refuses edits). */
@@ -83,6 +85,7 @@ function readPageData(): PageData {
     quoteLabel: typeof p.quoteLabel === 'string' ? p.quoteLabel : null,
     ifc: p.ifc === true,
     uploads: p.uploads === true,
+    canShareSavedVersions: p.canShareSavedVersions === true,
     accountReviewMarkers: p.accountReviewMarkers === true,
     reviewsEnabled: p.reviewsEnabled === true,
     access,
@@ -158,6 +161,7 @@ const host = {
     ...(!data.mergeReviews ? {} : { pullRequests: hostedPullRequests(data.modelId, data.userId) }),
   },
   shell: createLocalShellHost({ connectAgentHref: '/connect' }),
+  links: data.canShareSavedVersions ? { hrefFor: hostedHrefFor(localHost.links.hrefFor, data.modelId, data.access) } : localHost.links,
   preferences: data.accountReviewMarkers ? hostedReviewPreferences(localHost.preferences, {
     providerId: localHost.identity.provider?.id ?? 'host', userId: data.userId, modelId: data.modelId,
   }) : localHost.preferences,

@@ -3,6 +3,7 @@ import { fork, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { fileCredentialStore, type CredentialStore } from "./credential-store";
 
 export const hosted = "https://app.mutinybim.com";
 
@@ -161,7 +162,38 @@ async function osKeychain(account: string, operation: "get" | "delete" | "set", 
   return closed[0] === 0 ? result : undefined;
 }
 
-export async function credential(origin: string, action: string, scope: string, show: (url: string) => void, keychain = osKeychain) {
+function defaultKeychain(action: string): CredentialStore {
+  const fallback = fileCredentialStore();
+  if (process.env.MUTINYBIM_CREDENTIALS_STORE === "file") return fallback;
+  // This request may use only the file if the first OS lookup was unavailable.
+  // After a successful lookup we must confirm both stores were cleared.
+  let osUnavailable = false;
+  return async (account, operation, value) => {
+    if (operation === "get") {
+      const fromOs = await osKeychain(account, "get");
+      osUnavailable = fromOs === undefined;
+      if (typeof fromOs === "string") return fromOs;
+      const fromFile = await fallback(account, "get");
+      if (typeof fromFile === "string") return fromFile;
+      if (fromOs === null && action !== "logout") return null;
+      // Logout must distinguish a missing file (null) from an unreadable one (undefined).
+      return fromFile;
+    }
+    if (operation === "set") {
+      const savedOs = await osKeychain(account, "set", value);
+      if (savedOs !== undefined) {
+        await fallback(account, "delete").catch(() => undefined);
+        return savedOs;
+      }
+      return fallback(account, "set", value);
+    }
+    const removedOs = osUnavailable ? null : await osKeychain(account, "delete");
+    const removedFile = await fallback(account, "delete");
+    return removedOs !== undefined && removedFile !== undefined ? null : undefined;
+  };
+}
+
+export async function credential(origin: string, action: string, scope: string, show: (url: string) => void, keychain: CredentialStore = defaultKeychain(action)) {
   const token = process.env.MUTINYBIM_TOKEN;
   if (token !== undefined) {
     if (scope === "native:member") return failure("login", "Standalone sessions require a personal login. Unset MUTINYBIM_TOKEN.");
@@ -188,7 +220,9 @@ export async function credential(origin: string, action: string, scope: string, 
     : "mutiny auth login";
   const serverHint = origin === serverOrigin(process.env.MUTINYBIM_SERVER ?? hosted) ? "" : " Keep the same --server value.";
   const value = await keychain(account, "get");
-  if (value === undefined) return failure("keychain", "Unlock your OS keychain and try again.");
+  if (value === undefined) return failure("keychain", action === "logout"
+    ? "Could not read the saved login. Check the credential store and try again."
+    : "Unlock your OS keychain and try again.");
   let saved: Credentials | null = null;
   if (value !== null) {
     try { saved = savedLogin.parse(JSON.parse(value)); }

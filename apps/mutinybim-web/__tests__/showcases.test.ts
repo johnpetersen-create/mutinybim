@@ -8,7 +8,9 @@ import os from "node:os";
 import path from "node:path";
 import { createApp, type App } from "../src/app";
 import type { WebConfig } from "../src/config";
-import { canRepresent } from "../src/showcases";
+import { canRepresent, Showcases } from "../src/showcases";
+import { showcaseActions } from "../src/showcase-actions";
+import type { ShowcaseRequest } from "@permitzip/bim-script";
 
 let dataDir = "";
 let app: App;
@@ -164,4 +166,89 @@ test("portfolio publication requires a live grant and never opts into the genera
   expect(await orgs.change(owner.id, { action: "share", model, team, grant: null, previous: "view" })).toBe(true);
   expect(await (await fetch(catalog)).text()).toBe("[]");
   expect((await fetch(base + "/showcase/" + link + "/walk")).status).toBe(404);
+}, 60_000);
+
+test("the script host and browser share one release, recheck authority, and reject stale decisions", async () => {
+  const account = await signUp("Publisher");
+  await app.db.confirmEmail(account.id, "publisher@example.test");
+  const owner = await app.db.userById(account.id);
+  const editor = await app.db.userById((await signUp("Editor")).id);
+  if (!owner || !editor) throw new Error("Expected two accounts");
+  const created = await form("/models", { name: "Test workshop", start: "blank" }, account.cookie);
+  const model = created.headers.get("location")?.match(/\/m\/([a-z0-9-]+)/)?.[1];
+  if (!model) throw new Error("Expected a model");
+  const revision = (await app.models.head(model)).revision;
+  const team = randomUUID();
+  const orgs = app.db.organizations;
+  expect(await orgs.change(owner.id, { action: "create", name: "Workshop", team })).toBe(true);
+  expect(await orgs.change(owner.id, { action: "share", model, team, grant: "view", previous: null })).toBe(true);
+  const releases = new Showcases(path.join(dataDir, "showcases.sqlite"), app.db);
+  try {
+    const { run } = showcaseActions({
+      origin: base, db: app.db, models: app.models, releases,
+      revisionOf: (id, requested) => app.models.revisionOf(id, requested),
+      fileStore: { describe: async () => new Map() }, meshFiles: async () => null, allowSave: () => true,
+    });
+    const live = async () => {};
+    const revoked = async () => { throw new Error("Grant revoked"); };
+    const act = (request: ShowcaseRequest, apply = false, check: () => Promise<void> = live) =>
+      run(owner, model, revision, request, apply, check);
+    const save = { action: "save", requestId: randomUUID(), title: "Workbench", organization: team } as const;
+    await expect(run(editor, model, revision, { action: "status" }, false, live)).rejects.toMatchObject({ status: 404 });
+    expect(await app.db.share({ modelId: model, userId: editor.id, invitedBy: owner.id, role: "edit" })).toBe(true);
+    await expect(run(editor, model, revision, save, true, live)).rejects.toMatchObject({ status: 403 });
+    await expect(run(owner, model, revision + 1, save, true, live)).rejects.toMatchObject({ status: 409 });
+    await expect(act(save)).resolves.toMatchObject({ title: save.title, revision, company: "Workshop" });
+    await expect(act(save, true, revoked)).rejects.toThrow("Grant revoked");
+    await expect(act({ action: "status" })).resolves.toMatchObject({
+      releases: [], organizations: [{ id: team, name: "Workshop" }], files: [],
+    });
+    const [draft, retry] = await Promise.all([act(save, true), act(save, true)]);
+    expect(draft).toEqual(retry);
+    expect(releases.mine(model, owner.id)).toHaveLength(1);
+    await expect(act(save, true, revoked)).rejects.toThrow("Grant revoked");
+    await expect(act({ ...save, title: "Changed" }, true)).rejects.toMatchObject({ status: 409 });
+    const id = draft.id;
+    if (typeof id !== "string") throw new Error("No private release");
+    const page = () => fetch(base + "/models/" + model + "/releases", { headers: { cookie: account.cookie } }).then(r => r.text());
+    expect(await page()).toContain("/showcase-preview/" + id);
+    const publish = { action: "publish", id, consent: true, listed: true, portfolio: true } as const;
+    await expect(act(publish)).resolves.toMatchObject({ id, link: null, listed: true, portfolio: true });
+    await expect(act(publish, true, revoked)).rejects.toThrow("Grant revoked");
+    expect(await releases.catalog(team, "")).toEqual([]);
+    expect(await orgs.change(owner.id, { action: "share", model, team, grant: null, previous: "view" })).toBe(true);
+    await expect(act(publish, true)).rejects.toMatchObject({ status: 409 });
+    expect(await orgs.change(owner.id, { action: "share", model, team, grant: "view", previous: null })).toBe(true);
+    const result = await act(publish, true);
+    const link = result.link;
+    if (typeof link !== "string") throw new Error("No public release");
+    const url = base + "/showcase/" + link;
+    await expect(act({ action: "status" })).resolves.toMatchObject({ releases: [{ id, link, available: true, requestId: save.requestId }] });
+    expect(result.url).toBe(url);
+    expect(result.embed).toContain(`<iframe src="${url}"`);
+    expect(await page()).toContain(url);
+    expect(await act(publish, true)).toEqual(result);
+    await expect(act({ ...publish, listed: false }, true)).rejects.toMatchObject({ status: 409 });
+    for (const feed of ["/api/showcases", "/api/showcases?organization=" + team]) {
+      expect(await (await fetch(base + feed)).text()).toContain(link);
+    }
+    const withdraw = { action: "withdraw", id, link } as const;
+    await expect(act(withdraw)).resolves.toMatchObject({ link, url });
+    await expect(act(withdraw, true, revoked)).rejects.toThrow("Grant revoked");
+    expect((await fetch(url + "/walk")).status).toBe(200);
+    expect(await orgs.change(owner.id, { action: "share", model, team, grant: null, previous: "view" })).toBe(true);
+    await expect(act({ action: "status" })).resolves.toMatchObject({ releases: [{ id, link, available: false }] });
+    const retired = await act(withdraw, true);
+    expect(retired).toMatchObject({ link: null, listed: false, portfolio: false });
+    expect(retired.id).not.toBe(id);
+    await expect(act(publish, true)).rejects.toMatchObject({ status: 409 });
+    await expect(act(withdraw, true)).rejects.toMatchObject({ status: 409 });
+    expect(await orgs.change(owner.id, { action: "share", model, team, grant: "view", previous: null })).toBe(true);
+    expect((await fetch(url + "/walk")).status).toBe(404);
+    expect(await releases.catalog(team, "")).toEqual([]);
+    expect((await act(save, true)).id).toBe(retired.id);
+    expect(releases.mine(model, owner.id)).toHaveLength(1);
+  } finally {
+    releases.close();
+  }
 }, 60_000);

@@ -2,8 +2,9 @@
 import { wallBodyProfile, type BimElement, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
 import type { CodeRecordRead } from "../code-record";
 import { inputDigest } from "../json-parts";
-import { framingSetsByWall, otherWallMaterial } from "../wall-material";
-import { framingMemberId, joinsOf, openingsOf } from "../wood-framing/wall-framing-from-model";
+import { Asked, KeptFraming, sameAnswer } from "./cfs-kept";
+import { otherWallMaterial } from "../wall-material";
+import { framingMemberId, framingSetsOfWall, joinsOf, openingsOf } from "../wood-framing/wall-framing-from-model";
 import { isComplete, type FramingFinding } from "../wood-framing/wall-framing-members";
 import { canRoll, selectedProduct, twiceSelected, type CfsRolling } from "./cfs-catalog";
 import { productConflicts } from "./cfs-product-check";
@@ -56,45 +57,45 @@ export interface CfsWallRead {
 }
 
 const NOT_SHARED = "this copy shares the drawing only. Its loads, products and checks, if any, stay with the owner";
-const memo = new WeakMap<BimElement, { elements: Elements; units: UnitSystem | undefined; read: CfsWallRead }>();
+type Laid = ReturnType<typeof frameCfsWall>;
+const kept = new KeptFraming<CfsWallRead, Laid>();
 
 export function cfsWallOf(elements: Elements, el: BimElement, units?: UnitSystem): CfsWallRead | null {
   if (!isCfsWall(el)) return null;
-  const hit = memo.get(el);
-  if (hit && hit.elements === elements && hit.units === units) return hit.read;
-  const read = compute(elements, el, units);
-  memo.set(el, { elements, units, read });
-  return read;
+  return kept.read(elements, el, units, (ask, laid) => compute(ask, el, units, laid));
 }
 
 /** The same set with other settings, worked out and not stored: to compare options. */
 export function cfsWallTrial(elements: Elements, el: BimElement, settings: CfsWallSettingsInput, units?: UnitSystem): CfsWallRead | { readonly refused: string } {
   const trial = trialCfsWallSettings(settings);
-  return "refused" in trial ? trial : compute(elements, el, units, { settings: trial, problems: [] });
+  return "refused" in trial ? trial : compute(new Asked(elements), el, units, undefined, { settings: trial, problems: [] }).read;
 }
 
-const designs = new WeakMap<BimElement, { readonly digest: string; readonly codeReason: string | null; readonly seismicReason: string | null; readonly designed: ReturnType<typeof designCfsWall> }>();
-function compute(elements: Elements, el: BimElement, units: UnitSystem | undefined, trial?: ReturnType<typeof readCfsWallSettings>): CfsWallRead {
+/** The design is most of the work. It is kept with all it was worked out from besides the set itself: an edit that lays the wall again and changes none of that keeps it. */
+const designs = new WeakMap<BimElement, { readonly from: unknown; readonly designed: ReturnType<typeof designCfsWall> }>();
+/** Reads the model only by asking, so that all of what it depends on is kept with it. */
+function compute(ask: Asked, el: BimElement, units: UnitSystem | undefined, had?: Laid, trial?: ReturnType<typeof readCfsWallSettings>): { readonly read: CfsWallRead; readonly laid?: Laid } {
   const { settings, problems } = trial ?? readCfsWallSettings(el);
-  const { code, seismicReason, editions, records, unavailable } = cfsCodes(elements, !!settings.systems?.panels.some((p) => p.basis === "seismic"));
+  const { code, seismicReason, editions, records, unavailable } = ask.of((m) => cfsCodes(m, !!settings.systems?.panels.some((p) => p.basis === "seismic")));
   const findings: FramingFinding[] = problems.map((p, i) => ({ code: "bad-setting", severity: "error", subject: String(i), message: `A stored steel framing setting can't be read: ${p}.` }));
   const base = {
     id: el.id, wallId: settings.wallId, settings, code, editions, members: [], design: [], items: [], panels: [], coverage: [], unresolved: ["the wall is not framed"], engineering: "none" as const, choice: "none" as const, despite: null, digest: "", rolling: [], passages: [], bracedMm: 0, studMm: 0, baseMm: 0,
     toPlan: (u: number, v: number): Vec2 => ({ x: u, y: v }), dependsOn: [...(settings.wallId ? [settings.wallId] : []), ...records],
   };
-  const fail = (why: string, message: string, more: readonly string[] = []): CfsWallRead => {
+  const fail = (why: string, message: string, more: readonly string[] = []): { readonly read: CfsWallRead } => {
     const all: FramingFinding[] = [...findings, { code: why, severity: "error", message }];
-    return { ...base, findings: all, complete: false, dependsOn: [...base.dependsOn, ...more] };
+    return { read: { ...base, findings: all, complete: false, dependsOn: [...base.dependsOn, ...more] } };
   };
-  if (!settings.wallId) return fail("no-wall", "This steel framing names no wall.");
-  const wall = elements[settings.wallId];
+  const { wallId } = settings;
+  if (!wallId) return fail("no-wall", "This steel framing names no wall.");
+  const wall = ask.of((m) => m[wallId]);
   if (wall?.kind !== "wall") return fail("wall-missing", `Wall ${settings.wallId} is not in the model. Delete this steel framing or point it at a wall.`);
   if (!settings.layout) return fail("no-layout", "State the steel framing's stud, track, spacing and bearing classification.");
   const twice = twiceSelected(settings.products);
   if (twice.length) return fail("product-twice", `Not framed: two selected products stand for ${twice.join(", ")}. Select one.`);
-  const conflict = otherWallMaterial(elements, wall.id, "steel");
+  const conflict = ask.of((m) => otherWallMaterial(m, wall.id, "steel"));
   if (conflict) return fail(`framed-in-${conflict.material}`, `Not framed: ${conflict.words}.`, conflict.setIds);
-  const first = cfsWallFramingIndex(elements).get(wall.id)?.setIds[0];
+  const first = ask.of((m) => cfsWallFramingIndex(m).get(wall.id)?.setIds[0]);
   if (first && first !== el.id) return fail("duplicate-set", `Wall ${wall.id} is already framed by ${first}. This set frames nothing: delete it.`, [first]);
   const dx = wall.end.x - wall.start.x;
   const dy = wall.end.y - wall.start.y;
@@ -106,27 +107,30 @@ function compute(elements: Elements, el: BimElement, units: UnitSystem | undefin
   const heightMm = p0 ? p0.topMm - p0.baseMm : wall.height;
   const baseMm = p0?.baseMm ?? 0;
 
-  const openings = openingsOf(elements, wall as Parameters<typeof openingsOf>[1]);
+  const openings = ask.of((m) => openingsOf(m, wall as Parameters<typeof openingsOf>[1]));
   const known = new Set(openings.map((o) => o.id));
   const named = [...Object.keys(settings.layout.openings), ...Object.keys(settings.design?.headerPlf ?? {}), ...Object.keys(settings.design?.headerServicePlf ?? {})];
   for (const id of new Set(named)) {
     if (id !== "*" && !known.has(id)) findings.push({ code: "orphan-override", severity: "warning", openingId: id, message: `The steel framing names opening ${id}, which is no longer in wall ${wall.id}.` });
   }
-  const joins = joinsOf(elements, wall as Parameters<typeof joinsOf>[1]);
+  const joins = ask.of((m) => joinsOf(m, wall as Parameters<typeof joinsOf>[1]));
   // The tracks are wider than the studs, so the wall runs through or stops by half its neighbour over the tracks.
-  const result = frameCfsWall({ lengthMm: length, heightMm, thicknessMm: wall.thickness, openings, start: joins.start, end: joins.end, tees: joins.tees, layout: settings.layout, section: (d) => drawnSection(settings, d), ...(units ? { unitSystem: units } : {}) });
-  findings.push(...result.findings);
+  const { layout } = settings;
+  const lay = () => frameCfsWall({ lengthMm: length, heightMm, thicknessMm: wall.thickness, openings, start: joins.start, end: joins.end, tees: joins.tees, layout, section: (d) => drawnSection(settings, d), ...(units ? { unitSystem: units } : {}) });
+  // Laid already for the other units: only its words, if it has any, are made again.
+  const result = had ?? lay();
+  findings.push(...(had?.findings.length ? lay().findings : result.findings));
   const cos = dx / length;
   const sin = dy / length;
   const members = result.members.map((m) => ({ ...m, id: framingMemberId(el.id, m.key) }));
 
   // Everything the members, their loads and what they stand between are worked out from, and the editions.
   const digest = inputDigest([settings.layout, { ...settings.design, acceptedFor: undefined, acceptedDespite: undefined }, settings.products, settings.fasteners, length, heightMm, baseMm, wall.thickness, openings, joins.start, joins.end, joins.tees, code.ok ? code.record.edition : code.state, ...(settings.systems ? [settings.systems] : []), ...(seismicReason ? ["no S400"] : []), ...editionMarks(editions), ...unavailable]);
-  // The design is most of the work. With the set and all of that unchanged it is the same design, whatever else in the model was edited.
   const codeReason = code.ok ? null : code.reason;
-  const had = trial ? undefined : designs.get(el);
-  const designed = had && had.digest === digest && had.codeReason === codeReason && had.seismicReason === seismicReason ? had.designed : designCfsWall(settings, result.members, openings, result.rowsMm, codeReason, seismicReason, { lengthMm: length, heightMm, editions });
-  if (!trial) designs.set(el, { digest, codeReason, seismicReason, designed });
+  const from = [result.members, openings, result.rowsMm, codeReason, seismicReason, length, heightMm, editions];
+  const before = trial ? undefined : designs.get(el);
+  const designed = before && sameAnswer(before.from, from) ? before.designed : designCfsWall(settings, result.members, openings, result.rowsMm, codeReason, seismicReason, { lengthMm: length, heightMm, editions });
+  if (!trial) designs.set(el, { from, designed });
   const design = designed.rows;
   for (const key of designed.orphans) findings.push({ code: "orphan-member", severity: "warning", subject: key, message: `The steel design names member ${key}, which this wall no longer has.` });
   const accepted = settings.design?.acceptedFor;
@@ -167,12 +171,13 @@ function compute(elements: Elements, el: BimElement, units: UnitSystem | undefin
     if (r.rolling.answer === "cannot") findings.push({ code: "cannot-roll", severity: "warning", subject: r.designation, message: `${maker} can't make ${r.designation}: ${r.rolling.reasons.join(", ")}.` });
     else if (r.rolling.answer === "unverified") findings.push({ code: "rolling-unverified", severity: "info", subject: r.designation, message: `Whether ${maker} makes ${r.designation} is not verified.` });
   }
-  const neighbours = joins.met.flatMap((id) => [id, ...(framingSetsByWall(elements).get(id) ?? []).map((s) => s.id), ...(cfsWallFramingIndex(elements).get(id)?.setIds ?? [])]);
-  return {
+  const neighbours = ask.of((m) => joins.met.flatMap((id) => [id, ...framingSetsOfWall(m, id).map((s) => s.id), ...(cfsWallFramingIndex(m).get(id)?.setIds ?? [])]));
+  const read: CfsWallRead = {
     ...base, members, findings, complete: framed, design, items: designed.items, panels: designed.panels, coverage: designed.coverage, engineering: designed.engineering === "complete" && unresolved.length ? "open" : designed.engineering, unresolved, choice, despite, digest, rolling, passages: result.passages, bracedMm: result.bracedMm, studMm: result.studMm, baseMm,
     dependsOn: [...new Set([...base.dependsOn, ...openings.map((o) => o.id), ...neighbours])].filter((id) => id !== el.id),
     toPlan: (u, v) => ({ x: wall.start.x + cos * u - sin * v, y: wall.start.y + sin * u + cos * v }),
   };
+  return { read, laid: result };
 }
 
 export interface CfsStrapSolid { readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number; readonly tilt0: { readonly at: Vec2; readonly rise: Vec2 }; readonly tilt1: { readonly at: Vec2; readonly rise: Vec2 } }

@@ -38,8 +38,8 @@ export async function savedEarlier(session: AgentSession, saveKey: string, baseR
 const CONFIRM_MS = 15_500;
 const LOOKS_MS = [0, 500, 1_000, 2_000, 4_000, 7_500] as const;
 
-const CONFIRM_NEXT = "With the same sign-in, project, model and branch, call bim_apply_output again with exactly the same apply_with.args. It checks available history first and may try to save again. If access or the branch changed, or after a long delay, check the model before retrying.";
-const INSPECT_NEXT = "Check the model and any requested files or analyses before retrying. Model history alone cannot confirm this whole operation. Do not send a replacement change.";
+export const CONFIRM_NEXT = "With the same sign-in, project, model and branch, call bim_apply_output again with exactly the same apply_with.args. It checks available history first and may try to save again. If access or the branch changed, or after a long delay, check the model before retrying.";
+export const INSPECT_NEXT = "Check the model and any requested files or analyses before retrying. Model history alone cannot confirm this whole operation. Do not send a replacement change.";
 
 const answerBody = z.record(z.string(), z.unknown());
 

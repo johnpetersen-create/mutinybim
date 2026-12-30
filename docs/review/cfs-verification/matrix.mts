@@ -244,6 +244,21 @@ un("S400-20 strap wall: strap end, gusset, eccentric moment", "cfs-strap-wall.ts
     }
   }
 }
+// What is kept between reads against the same thing worked out with nothing kept, CFS-PERF-02
+{
+  const D = u(await import(R + "packages/bim-pack-structural/src/cfs/cfs-direct-strength.ts"));
+  const m = { fyKsi: 50, fuKsi: 65 }, hole = { depthIn: 1.5, lengthIn: 4, spacingIn: 24, endClearIn: 12 }, L = { lxIn: 120, lyIn: 48, ltIn: 48 };
+  for (const name of ["600S162-54", "1000S200-97"]) for (const h of [undefined, hole]) {
+    const values = (s: any): [string, string, number][] => [
+      ["effective Ix at Fy, in4", "effectiveBending", st.effectiveBending(s, 50, h).ixIn4], ["distortional stress, bending, ksi", "distortionalStress", st.distortionalStress(s, "bending", { braceIn: 48, hole: h }).fcrdKsi],
+      ["service stiffness, in4", "serviceInertia", st.serviceInertia(s, 20, h)], ["Mn, Effective Width, kip-in", "strongAxisBending", V(st.strongAxisBending(s, m, L, { hole: h }))], ["Pn, Effective Width, kip", "axialCompression", V(st.axialCompression(s, m, L, { hole: h }))],
+      ["Mn, Direct Strength, kip-in", "directBending", V(D.directBending(s, m, L, { hole: h, direct: {} }))], ["Pn, Direct Strength, kip", "directCompression", V(D.directCompression(s, m, L, { hole: h, direct: {} }))],
+    ];
+    const s = shape(name), apart = values({ ...s });
+    values(s);
+    values(s).forEach(([what, f, got], i) => add({ c: `Kept between reads: ${name}${h ? " with holes" : ""}, ${what}`, f: `${f.startsWith("direct") ? "cfs-direct-strength.ts" : "cfs-strength.ts"} ${f}`, e: S100, i: "Fy 50 ksi, Lx 120 in, Ly and Lt 48 in", r: "This program with nothing kept", t: "Same program", w: apart[i]![2], g: got, tol: "0", why: "Keeping a result may not change it", ls: "none (reuse)", d: Object.is(got, apart[i]![2]) ? "PASS" : "OPEN DIFFERENCE", lim: "Shows reuse only, not that the value is right" }));
+  }
+}
 un("Two C-sections lips to lips as a column", "cfs-built-up.ts", `${S100} I1.2`, "UNSUPPORTED", "The calculation takes back to back only");
 un("Strength of a Z, hat, angle, strip or any other path", "cfs-thin-wall.ts", "S100 Chapters E to H", "UNSUPPORTED", "Properties only, CFS-SEC-03");
 un("A maker's printed properties against its sizes, on a real table", "cfs-product-check.ts", "none", "OPEN DIFFERENCE", "Tried on invented tables only: a real one can't be kept here. CFS-SEC-07");

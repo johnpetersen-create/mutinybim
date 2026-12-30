@@ -2057,7 +2057,9 @@ function drawPlan(
     const solid = elementSolid(model, el, reached.get(el.id) ?? floor, "display", graphicsCtx.standing, detailFor(model, view, el, display));
     if (!solid) continue;
     const cutAway = solid.role === BUILDING_ROLE;
-    solids.set(el.id, solid);
+    // Only surface ink looks the full solid up again. Let hidden-line plans
+    // release each mesh as soon as its projected faces and height are known.
+    if (inks) solids.set(el.id, solid);
     const projectedFaces = projectSolidFaces(inks ? solidInFinishes(solid) : solid, cutAway ? cutProjector : projector);
     if (projectedFaces.length === 0) {
       // Wholly beyond the cut: it hides nothing. Its own linework keeps its own height, so services above it still hide it.
@@ -2068,11 +2070,12 @@ function drawPlan(
     let nearest = -Infinity;
     for (const f of projectedFaces) {
       if (!inks?.seeThrough(f)) index.add(f);
-      faces.push(f);
+      // The index keeps every occluder. Only fills and run masks need a second list.
+      if (inks || maskedRunOwners.has(f.owner)) faces.push(f);
       for (const q of f.poly) nearest = Math.max(nearest, q.near);
     }
     top.set(el.id, nearest);
-    tones.set(el.id, shownAs(el).halftone ? "halftone" : toneFor(model, view, el));
+    if (inks) tones.set(el.id, shownAs(el).halftone ? "halftone" : toneFor(model, view, el));
   }
   if (inks) fillFaces(p, facesInSight(faces, inks.seeThrough), inks.ink, (o) => tones.get(o) ?? "ink");
   if (!drawsEdges(style)) {
@@ -2100,9 +2103,8 @@ function drawPlan(
   // In hidden-line floor plans, opaque white interior masks for double-line overhead runs & fittings
   // paint inline over walls, cut poché, room labels, grids, and lower furniture before the run's own ink outlines draw on top.
   if (hidesEdges(style) && !fillsFaces(style) && !ceiling && maskedRunOwners.size > 0) {
-    const runFaces = faces.filter((f) => maskedRunOwners.has(f.owner));
     const masks: ModelBox[] = [];
-    for (const f of runFaces) {
+    for (const f of faces) {
       const poly = f.poly.map((q) => ({ x: q.u, y: q.v }));
       for (const piece of clipFillToPainter(p, poly)) {
         const points = piece.map((q) => p.toPaper(q));

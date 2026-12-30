@@ -573,6 +573,23 @@ test("a download's name, a size and a kind read plainly", () => {
   ]);
   expect(downloadName("Sample Site", { name: "site-export.xml", revision: 9, content_type: "application/xml" })).toBe("Sample-Site-site-export-rev9.xml");
   expect([isBearerExport("export_landxml", "application/xml"), isBearerExport("export_radiance", "application/zip")]).toEqual([false, false]);
+  // Individual view PDFs and saved drawing PNGs have their own kinds/groups and require signed-in access.
+  expect([
+    modelExportKind("pdf", "sheet"),
+    modelExportKind("pdf", "view"),
+    modelExportKind("view_pdf"),
+    modelExportKind("png", "sheet"),
+    modelExportKind("png", "view"),
+    modelExportKind("sheet_png"),
+    modelExportKind("view_png"),
+  ]).toEqual(["export_pdf", "export_view_pdf", "export_view_pdf", "export_png", "export_png", "export_png", "export_png"]);
+  expect([fileKindLabel("export_view_pdf"), fileKindLabel("export_png")]).toEqual(["View PDF", "Drawing PNG"]);
+  expect(fileKindHint({ kind: "export_view_pdf", revision: 4 })).toBe("Review print of a single view at Rev 4. It has not been issued.");
+  expect(fileKindHint({ kind: "export_png", revision: 4 })).toBe("Saved sheet or view PNG image from the model at Rev 4.");
+  expect(fileGroups([of("a", "export_png"), of("b", "export_view_pdf"), of("c", "export_pdf")]).map((g) => g.title)).toEqual([
+    "Sheet PDFs", "View PDFs", "Drawing PNGs",
+  ]);
+  expect([isBearerExport("export_view_pdf", "application/pdf"), isBearerExport("export_png", "image/png")]).toEqual([false, false]);
 });
 
 test("the base model file store refuses private-copy exports and drawing PDFs before writing bytes", async () => {

@@ -595,7 +595,27 @@ describe("importIfc: run fittings and the joins through them (#59, #66)", () => 
   it("keeps the 45° lateral and the square branch distinct on the same resized, pitched drain", async () => {
     const model = (await build(dwvFittingRules, { slide_hosted: true })).head;
     const { plan, fittings, twin, twinRef } = roundTrip(model);
-    const branches = fittings.filter((f) => f.host);
+    const branches = fittings.filter((f) => f.host && f.fittingType !== "accessory");
+    // The three horizontal turns each have a cleanout. An inline cleanout is
+    // hosted like a branch, but has no opening of its own (#258, item 9).
+    const cleanouts = fittings.filter((f) => f.fittingType === "accessory");
+    expect(cleanouts.map((f) => f.host?.s).sort()).toEqual([500, 760, 760]);
+    expect(new Set(cleanouts.map((f) => f.host?.segmentId)).size).toBe(3);
+    for (const f of cleanouts) {
+      const got = twin(f.id);
+      const host = f.host && twin(f.host.segmentId);
+      if (!f.host || host?.kind !== "run_segment" || got?.kind !== "run_fitting" || !got.host) {
+        throw new Error(`${f.label} did not come back on its pipe`);
+      }
+      expect(f.family).toBe("dwv.cleanout_wye");
+      expect(got).toMatchObject({ fittingType: "accessory", family: f.family, ports: [] });
+      expect(got.params).toEqual(f.params);
+      expect(got.host.segmentId).toBe(host.id);
+      expect(got.host.side).toBe(f.host.side);
+      expect(host.branches).toContain(got.id);
+      expect(Math.abs(got.host.s - f.host.s)).toBeLessThan(0.01);
+      expect(near(got.position, f.position)).toBeLessThan(0.1);
+    }
     expect(model.elements["demo-dwv-riser-s1"]).toMatchObject({ links: { end: { elementId: "demo-dwv-vtr-s1", port: "start" } } });
     expect(model.elements["demo-dwv-vtr-s1"]).toMatchObject({ links: { start: { elementId: "demo-dwv-riser-s1", port: "end" } } });
     const stack = twin("demo-dwv-riser-s1");

@@ -1,9 +1,9 @@
 import type { AuthorRef, Command, LinkedSurfaceSource, ModelState, Registry, ScanCloud } from "@permitzip/bim-kernel";
 import type { PartTypeItem, ScriptItem } from "@permitzip/bim-library";
-import type { IssuedAgainRow, ScriptPullComment, ScriptPullRequest, LinkedPointSample, DiscoveryRequest, ScriptAnalysisRequest, ScriptExportRequest, ScriptRenderRequest, ScriptRunRequest, ScriptRunResult } from "@permitzip/bim-script";
+import type { ShowcaseRequest, IssuedAgainRow, ScriptPullComment, ScriptPullRequest, LinkedPointSample, DiscoveryRequest, ScriptAnalysisRequest, ScriptExportRequest, ScriptRenderRequest, ScriptRunRequest, ScriptRunResult } from "@permitzip/bim-script";
 import type { OfferedPartTypes } from "@permitzip/bim-script/offered-figures";
 import type { AgentEditResult, AgentSession } from "@permitzip/bim-sync";
-import type { ApprovalGate } from "./approvals";
+import type { ApprovalGate, ApprovalIo } from "./approvals";
 import type { BranchActions, BranchProposalPlan } from "./branches";
 import type { ApplyLedger } from "./scripts/apply-ledger";
 import type { ScriptPreviewStore } from "./scripts/previews";
@@ -115,6 +115,7 @@ export type ScriptFileExporter = (
   context?: {
     readonly approvedWrite: boolean;
     readonly pinnedSheet?: PinnedSheetAccess;
+    readonly linkedSources?: readonly LinkedSurfaceSource[];
     /** Aborts when the caller stops waiting for a run's files. Never given for an approved export, which carries on. */
     readonly signal?: AbortSignal;
   },
@@ -272,6 +273,10 @@ export type ScriptAnalysisRunner = (args: {
 
 /** What the script tools need from a host. */
 export interface ScriptToolHost {
+  /** Hosted release authority. Read or preview unless applying an exact kept request.
+   * The host checks ownership, company rights and the owner's decision at commit.
+   * Reject by throwing a message safe for the caller. */
+  readonly showcase?: (extra: unknown, modelId: string, revision: number, request: ShowcaseRequest, apply: boolean, io: ApprovalIo) => Promise<Record<string, unknown>>;
   /** Authorized Files comparison for the selected hosted model, when available. */
   issuedAgain?(modelId: string): Promise<IssuedAgainRow[]>;
   readonly withModel: ModelAccess["withModel"];

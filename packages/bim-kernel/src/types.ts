@@ -1,4 +1,5 @@
 import type { StraightSliderAttachment } from "./straight-slider";
+import type { SavedOperation } from "./saved-operations";
 import type { DrawingItem, SheetProps, ViewProps, ViewTemplateElement, ViewType, Viewport } from "./documents";
 import { readStoredPackPins, storedPackPin } from "./packs/pin";
 
@@ -198,12 +199,32 @@ export interface MaterialLayerSet {
  * them only `classId` and `provenance` apply. Written only to peers
  * advertising `elements:core`.
  */
+/** Snapshot of a linked source element's placement and classification when copied or synced, for revision delta tracking. */
+export interface LinkedCopySnapshot {
+  /** Plan center in model mm. */
+  readonly center: Vec2;
+  /** Source box base elevation (minZ) in model mm. */
+  readonly baseMm: number;
+  /** Source box top elevation (maxZ) in model mm. */
+  readonly topMm: number;
+  /** Plan orientation angle in degrees (-180..180) derived from the source footprint. */
+  readonly rotationDeg: number;
+  /** Source IFC occurrence class, upper case (e.g. "IFCWALL", "IFCBUILDINGELEMENTPROXY"). */
+  readonly ifcClass: string;
+  /** Source IFC type name when stated by the linked file. */
+  readonly typeName?: string;
+  /** Source element name when stated. */
+  readonly name?: string;
+}
+
 /** Where a copy came from: the linked model (stable across its versions), the element's IFC GlobalId, the version copied and a fingerprint of the source's shape then. */
 export interface LinkedCopyStamp {
   readonly linkId: string;
   readonly globalId: string;
   readonly version: string;
   readonly fingerprint: string;
+  /** Source placement and classification snapshot when recorded, for move/rotation/type delta checks. */
+  readonly snapshot?: LinkedCopySnapshot;
 }
 
 /**
@@ -736,6 +757,8 @@ export interface PartInstance extends ModelElementBase, ClassifiedCore {
   readonly kind: "part";
   /** Optional child-owned named slider relation, separate from its actual parked geometry. */
   readonly straightSlider?: StraightSliderAttachment;
+  /** Optional ordered 3D straight-line move sequences stored on this part. */
+  readonly savedOperations?: readonly SavedOperation[];
   readonly typeId: ElementId;
   readonly levelId: ElementId;
   /** Insertion point in plan. Authored. */

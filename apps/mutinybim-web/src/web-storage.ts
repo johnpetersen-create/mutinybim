@@ -13,6 +13,8 @@ import { valueOrThrow } from "@permitzip/bim-object-store/result";
 import { eachInTurn, type SyncHub } from "@permitzip/bim-sync";
 import type { WebConfig } from "./config";
 import type { ifcReferences } from "./ifc-references";
+export type WebIfcReferences = Omit<ReturnType<typeof ifcReferences>, "conversionStatus" | "changeOutcome"> &
+  Partial<Pick<ReturnType<typeof ifcReferences>, "conversionStatus" | "changeOutcome">>;
 import { storedContent, type ModelContent } from "./model-content";
 import { figureBringer, storedFigures, withOurPeople } from "./offered-figures";
 import type { WebUploads } from "./uploads";
@@ -44,6 +46,8 @@ export interface WebModels extends Pick<ModelStore,
   revisionOf?: ModelStore["revisionOf"];
   /** Main's saved versions. Absent: a person can't keep a private review marker on this host. */
   savedVersions?: ModelStore["savedVersions"];
+  /** #2390: a read-only summary of one saved version. Absent: this host can't show saved versions to people it is shared with. */
+  savedVersionSummary?: ModelStore["savedVersionSummary"];
   hubFor(baseModelId: string, requested: string | null): Promise<WebModelHub | null>;
   /** Set when a model is kept in one file and that file has grown large. Absent: this host keeps models another way. */
   largeFile?: ModelStore["largeFile"];
@@ -71,7 +75,7 @@ export interface WebStorage<Models extends WebModels = WebModels> {
   readonly uploads?: WebUploads;
   /** Files a model's own records name, such as imported 3D shapes. Absent: only the sample's are there. */
   readonly content?: ModelContent;
-  readonly ifc?: ReturnType<typeof ifcReferences>;
+  readonly ifc?: WebIfcReferences;
   /** One small picture of each model. Absent: models have none. */
   readonly pictures?: Pick<ModelPictures, "read" | "remove">;
   /** People and other figures scripts may place by name. The storage brings their files into a model itself. */
@@ -93,7 +97,7 @@ export type WebStorageFactory<Models extends WebModels = WebModels> = (context: 
 
 /** The existing personal/self-hosted storage layout and durability behavior. */
 export function createLocalWebStorage({ config, db }: WebStorageContext, bucket?: ObjectStore,
-  hosted?: { uploads: WebUploads & { content?: ModelContent }; ifc?: ReturnType<typeof ifcReferences>; library?: ObjectStore | { blobs: LibraryBlobStore }; catalog?: LibraryCatalog },
+  hosted?: { uploads: WebUploads & { content?: ModelContent }; ifc?: WebIfcReferences; library?: ObjectStore | { blobs: LibraryBlobStore }; catalog?: LibraryCatalog },
   checks = hostedChecks(), drawPicture?: DrawModelPicture, offered?: OfferedFigures): WebStorage<ModelStore> & { readonly creator: Required<WebModelCreator> } {
   const touches = new Set<Promise<void>>();
   const models: ModelStore = new ModelStore(path.join(config.dataDir, "models"), (modelId) => {

@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { randomUUID } from "node:crypto";
+import { mkdtemp, open, rm, type FileHandle } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { StoredObject } from "@permitzip/bim-object-store";
 import type { ObjectStoreError } from "@permitzip/bim-object-store/errors";
@@ -89,12 +93,13 @@ async function readStreamAll(stream: ReadableStream<Uint8Array>): Promise<Uint8A
   return merged;
 }
 
-async function digestAndSize(stream: ReadableStream<Uint8Array>): Promise<{ readonly sizeBytes: number; readonly sha256: string }> {
+async function digestAndSize(stream: ReadableStream<Uint8Array>, copy?: FileHandle): Promise<{ readonly sizeBytes: number; readonly sha256: string }> {
   const { createHash } = await import("node:crypto");
   const hash = createHash("sha256");
   let sizeBytes = 0;
   const reader = stream.getReader();
   for (let next = await reader.read(); !next.done; next = await reader.read()) {
+    if (copy) await copy.writeFile(next.value);
     hash.update(next.value);
     sizeBytes += next.value.byteLength;
   }
@@ -116,6 +121,7 @@ export async function mintIssuedSheetShare(
     readonly expiresAt?: string | undefined;
     readonly expiresInDays?: number | undefined;
     readonly sheetNumber?: string | undefined;
+    readonly wholeSet?: boolean | undefined;
   },
 ): Promise<MintResult> {
   const access = await deps.db.accessTo(user.id, modelId);
@@ -155,7 +161,7 @@ export async function mintIssuedSheetShare(
       manifestBytes = await readStreamAll(manifestObj.body);
     }
   }
-  const resolved = resolveIssuedArtifactBinding(file, manifestBytes, input.sheetNumber);
+  const resolved = resolveIssuedArtifactBinding(file, manifestBytes, input.sheetNumber, input.wholeSet);
   if (!resolved.ok) return resolved;
   const { binding } = resolved;
 
@@ -309,7 +315,7 @@ export async function handleIssuedSheetRecipient(
 
   // Verify the bound file record still exists on the same model and revision.
   const boundFile = await deps.db.files.byId(share.file_id);
-  if (!boundFile || boundFile.model_id !== share.model_id || boundFile.revision !== share.model_revision
+  if (!boundFile || !isShareableIssuedFile(boundFile) || boundFile.model_id !== share.model_id || boundFile.revision !== share.model_revision
     || (boundFile.storage_key === share.storage_key && boundFile.sha256 !== share.sha256)) {
     if (!isApi && !isDownload) {
       deps.sendHtml(res, 404, sharedSheetPage(deps.config, user, { state: "unavailable" }), SHARE_PAGE_HEADERS);
@@ -402,19 +408,32 @@ export async function handleIssuedSheetRecipient(
     return true;
   }
 
-  // Large PDF fallback: recheck right before streaming.
-  let live: Awaited<ReturnType<typeof verifyLiveGrant>> = "forbidden";
+  // Keep a private copy of this exact stream. Reopening the object after
+  // hashing would let a later version replace the verified bytes.
+  const dir = await mkdtemp(join(tmpdir(), "issued-sheet-"));
   try {
-    live = await verifyLiveGrant();
+    const copy = await open(join(dir, "issued.pdf"), "wx+", 0o600);
+    try {
+      const verified = await digestAndSize(stored.body, copy);
+      if (verified.sizeBytes !== share.size_bytes || verified.sha256 !== share.sha256) {
+        sendShareJson(res, 409, { error: "The stored PDF no longer matches the issued sheet SHA-256 digest." });
+        return true;
+      }
+      const live = await verifyLiveGrant();
+      if (live !== "ok") {
+        const code = live === "unauthenticated" ? 401 : live === "forbidden" ? 403 : 410;
+        sendShareJson(res, code, { error: live === "revoked" ? "This issued sheet link has been revoked." : live === "expired" ? "This issued sheet link has expired." : "Access to this issued sheet is no longer permitted." });
+        return true;
+      }
+      // SAFETY: the Node and DOM declarations describe the same web stream.
+      const body = Readable.toWeb(copy.createReadStream({ start: 0, autoClose: false })) as ReadableStream<Uint8Array>;
+      await deps.sendStored(res, { ...stored, body }, downloadHeaders, 200);
+    } finally {
+      await copy.close();
+    }
   } finally {
-    if (live !== "ok") await stored.body.cancel().catch(() => undefined);
+    await rm(dir, { recursive: true, force: true });
   }
-  if (live !== "ok") {
-    const code = live === "unauthenticated" ? 401 : live === "forbidden" ? 403 : 410;
-    sendShareJson(res, code, { error: live === "revoked" ? "This issued sheet link has been revoked." : live === "expired" ? "This issued sheet link has expired." : "Access to this issued sheet is no longer permitted." });
-    return true;
-  }
-  await deps.sendStored(res, stored, downloadHeaders, 200);
   return true;
 }
 
@@ -437,6 +456,10 @@ export async function handleIssuedSheetShareApi(
   const revokeRoute = collection ? null : pathname.match(/^\/api\/models\/([a-z0-9-]+)\/issued-sheet-shares\/([0-9a-f-]{36})(?:\/(revoke))?$/);
   if (!collection && !revokeRoute) return false;
 
+  if (!user.email_confirmed_at) {
+    sendShareJson(res, 403, { error: "Confirm your email address before managing issued sheet links." });
+    return true;
+  }
   const modelId = collection?.[1] ?? revokeRoute?.[1] ?? "";
   const access = await deps.db.accessTo(user.id, modelId);
   if (!access || (access.access !== "owner" && access.access !== "edit")) {
@@ -559,6 +582,7 @@ export async function parseIssuedSheetFormPost(
     recipientEmail,
     ...(rawExpiresAt ? { expiresAt: rawExpiresAt } : { expiresInDays }),
     ...(sheetNumber ? { sheetNumber } : {}),
+    wholeSet: form.get("whole_set") === "yes",
   });
   if (!result.ok) {
     return { status: result.status, recipientEmail, flash: { kind: "error", text: result.error } };

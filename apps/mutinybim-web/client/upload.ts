@@ -25,7 +25,13 @@ const cancelled = z.looseObject({ cancelled: z.literal(true) });
 
 /** Shared by the Files page, sheet pictures and render exports. Never pass the
  * storage URL into model data, telemetry or user-visible errors. */
-export async function uploadFile(model: string, file: File, signal: AbortSignal, progress?: (percent: number) => void): Promise<string> {
+export async function uploadFile(
+  model: string,
+  file: File,
+  signal: AbortSignal,
+  progress?: (percent: number) => void,
+  audience?: "all" | "editors",
+): Promise<string> {
   const base = "/api/models/" + encodeURIComponent(model) + "/uploads";
   function post(path: string, body?: unknown) {
     return fetch(base + path, {
@@ -33,7 +39,11 @@ export async function uploadFile(model: string, file: File, signal: AbortSignal,
     });
   }
   signal.throwIfAborted();
-  const { id, url, headers } = await readAnswer(post("", { name: file.name, size: file.size }), uploadTarget(model), "start the upload");
+  const { id, url, headers } = await readAnswer(
+    post("", { name: file.name, size: file.size, ...(audience ? { audience } : {}) }),
+    uploadTarget(model),
+    "start the upload",
+  );
   try {
     signal.throwIfAborted();
     await new Promise<void>((resolve, reject) => {

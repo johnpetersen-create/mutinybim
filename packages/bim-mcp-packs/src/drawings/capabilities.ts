@@ -3,7 +3,7 @@ import type { SavedDrawings } from "@permitzip/bim-mcp";
 import type { FiledInProject } from "@permitzip/bim-editor-contracts/bim/filed-in-project";
 import type { LinkedModelStoreys } from "@permitzip/bim-editor-contracts/building-model/linked-levels-contract";
 import type { Extra } from "../runtime";
-import type { FirmClassesSource, SheetImagesFor, StoreSheetPdf } from "../views/capabilities";
+import type { FirmClassesSource, SheetImagesFor, StoredDrawingMeta, StoreSheetPdf } from "../views/capabilities";
 import type { ResolveSheetTitle } from "../views/sheet-title";
 import type { BlockSnapshotStore } from "./block-snapshots";
 
@@ -52,6 +52,8 @@ export type { FiledInProject };
 
 /** Where a model's printed and issued sets live: write-once files, plus the issued PDF shown in the project's files. */
 export interface DrawingSetFiles {
+  /** Preserve individual page PDFs for a host that shares issued sheets, even without Verify codes. */
+  readonly keepIssuedSheets?: boolean;
   /** Write once; `existed` when the same path was already stored (a retry). */
   put(path: string, bytes: Uint8Array, contentType: string): Promise<StoredFile>;
   /** Files directly under a folder, newest first (at most `limit`). */
@@ -72,6 +74,7 @@ export type StoreProjectFile = (
   path: string,
   bytes: Uint8Array,
   contentType: string,
+  meta?: StoredDrawingMeta,
 ) => Promise<{ readonly existed: boolean; readonly downloadUrl: string; readonly expiresInSeconds: number }>;
 
 // ---------------------------------------------------------------------------

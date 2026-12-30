@@ -22,6 +22,7 @@ import { LinkedDisplayBeforeAfter, LinkedDisplayPreview } from './LinkedDisplayP
 const PRESET_HINT: Record<ReferenceDisplayPreset | 'custom', string> = {
   normal: 'Full colour and linework, as the architect drew it.',
   halftone: 'Lighter grey linework; slightly see-through in 3D.',
+  background_halftone: 'Halftone with muted thin wall cut and beyond line weights, matching native architectural backgrounds.',
   transparent: 'Grey and well see-through in 3D, so your work shows behind it.',
   underlay: 'Faint, and your work draws over it: lighter than halftone on paper, mostly see-through in 3D.',
   hidden: 'Not drawn, printed or pickable in this view. The link stays; pick another look to bring it back.',

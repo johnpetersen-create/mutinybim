@@ -143,3 +143,28 @@ it("draws many plants of a kind at once, also when a 3D file can take their plac
   // One for the crowns and one for the stems of each square of the site, and not 1200. Four squares can meet here.
   expect(bodies().length).toBeLessThanOrEqual(8);
 });
+
+it("extends both camera projections for a remote planting and restores them on return", () => {
+  const { view } = viewer("shaded_edges");
+  const perspective = new THREE.PerspectiveCamera();
+  const orthoView = new THREE.OrthographicCamera();
+  Object.assign(view, { perspective, orthoView });
+  const nearby = planted(evergreenTree, [{ x: 0, y: 0 }]).model;
+  const remote = planted(evergreenTree, [{ x: 0, y: 0 }, { x: 8_000_000, y: 0 }]).model;
+  view.setAuthored(nearby);
+  const normal = [perspective, orthoView].map((camera) => camera.projectionMatrix.clone());
+  view.setAuthored(remote);
+  expect(view.getDepthProfile()).toMatchObject({ mode: "site-scale", reversedDepth: false });
+  expect(perspective.far).toBeGreaterThanOrEqual(20_000);
+  expect([orthoView.near, orthoView.far]).toEqual([-perspective.far, perspective.far]);
+  for (const camera of [perspective, orthoView]) {
+    const point = new THREE.Vector3(8_000, 0, 0);
+    camera.lookAt(point);
+    camera.updateMatrixWorld();
+    point.project(camera);
+    expect(Math.abs(point.z)).toBeLessThan(1);
+  }
+  view.setAuthored(nearby);
+  expect(view.getDepthProfile().mode).toBe("standard");
+  expect([perspective.projectionMatrix, orthoView.projectionMatrix]).toEqual(normal);
+});

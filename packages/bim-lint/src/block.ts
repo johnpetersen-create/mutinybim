@@ -174,7 +174,7 @@ function lintModelEdit(engine: LintEngine, input: LintEditInput, t0: number): Li
   const overBudget = () => deferred(`Over the ${budget} ms lint budget. Run checks.clashes(ctx, { ruleset: "${config.ruleset}" }) with reads: { all: true }. Add ids for a local check.`);
   let beforeFindings: Finding[];
   try {
-    beforeFindings = engine.run(scope, { ...options, deadline, previous: null, editedByAgent: false });
+    beforeFindings = engine.run({ ...scope, nextElements: after.elements }, { ...options, deadline, previous: null, editedByAgent: false });
   } catch (err) {
     engine.advance(after, changedIds);
     // not skipped: the block says the check was deferred and why

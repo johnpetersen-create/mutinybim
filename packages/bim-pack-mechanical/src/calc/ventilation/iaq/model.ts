@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { asElementId, spacesOfZone, zonesServedBy, type BimElement } from "@permitzip/bim-kernel";
+import { asElementId, spacesOfZone, type BimElement } from "@permitzip/bim-kernel";
 import { convert, to } from "@permitzip/bim-units";
 import { pressurizationOf } from "../../../balance/pressurization";
 import { registeredVentilationReader, VENTILATION_NOT_LOADED } from "../kernel-seam";
 import { evaluateMultiZoneSystemFromModel, modelZonesOf } from "../multi-zone";
+import { servedAirZonesOf } from "../system-zones";
 import type { IaqDesign } from "./design";
 import type { IaqIssue, IaqSystem } from "./evaluate";
 
@@ -28,7 +29,7 @@ export function iaqSystemOf(elements: Elements | null, design: IaqDesign): { rea
   issues.push(...rate.issues);
   if (rate.votCfm === null) return none(rate.systemLabel, rate.unitOutdoorAirCfm, `the 403.3 outdoor air of ${rate.systemLabel}, which can't be calculated from the model yet`);
 
-  const drawn = modelZonesOf(rate.zones, zonesServedBy(elements, asElementId(unitId)));
+  const drawn = modelZonesOf(rate.zones, servedAirZonesOf(elements, asElementId(unitId)));
   const served = new Set<string>(drawn.map((z) => z.zone.id));
   const exhaust = new Map<string, number>();
   for (const c of pressurizationOf(elements).contributors) {

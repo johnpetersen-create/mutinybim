@@ -36,6 +36,14 @@ export const RECORDED_HIDDEN_SERVICES: readonly HiddenServiceRow[] = [
     "circuit": ""
   },
   {
+    "id": "vent-lav102-f2",
+    "kind": "pipe",
+    "what": "Vent",
+    "size": "1½\" PVC",
+    "depthMm": 32.7,
+    "circuit": ""
+  },
+  {
     "id": "vent-l1-east-s2",
     "kind": "pipe",
     "what": "Vent",

@@ -1036,7 +1036,7 @@ function hardOrSelf(ctx: RuleContext, el: BimElement, rule: "clash-hard" | "clas
         "Check the host face, saved part geometry and wall recess in section before changing the mounting", "bim_run_script");
       continue;
     }
-    const hint = p.other.kind === "roof" ? `if it is meant to pass, cut a roof opening there (building.roofOpening); else move it ${by}` : wall?.kind === "wall" && el.kind === "run_segment" ? `if it is meant to pass, add a wall opening there (building.wallOpening); else move it ${by}` : `move or reroute ${a} by ${by}`;
+    const hint = p.other.kind === "roof" ? `if it is meant to pass, cut a roof opening there (building.roofOpening or building.penetration); else move it ${by}` : wall?.kind === "wall" && el.kind === "run_segment" ? `if it is meant to pass, add a wall opening there (building.wallOpening or building.penetration); else move it ${by}` : `move or reroute ${a} by ${by}`;
     emitPair(ctx, rule, "error", el, p, message, hint, moveTool(el));
   }
 }
@@ -1181,7 +1181,7 @@ interface WallCrossing {
   support(x: number, y: number): number;
 }
 
-function wallCrossing(model: ModelState, run: Extract<BimElement, { kind: "run_segment" }>, wall: Extract<BimElement, { kind: "wall" }>): WallCrossing | null {
+export function wallCrossing(model: ModelState, run: Extract<BimElement, { kind: "run_segment" }>, wall: Extract<BimElement, { kind: "wall" }>): WallCrossing | null {
   const lx = wall.end.x - wall.start.x;
   const ly = wall.end.y - wall.start.y;
   const len = Math.hypot(lx, ly);
@@ -1387,15 +1387,22 @@ export const coordinationRules: readonly RuleDef[] = [
       const body = ctx.body(el.id);
       if (!body || (!body.plumb && el.kind !== "run_fitting")) return;
       for (const other of ctx.obstaclesNear(body.box)) {
-        if (!other.elementId || ctx.model.elements[other.elementId]?.kind !== "slab" || isAnalyticalStandIn(ctx.model.elements[other.elementId])) continue;
+        const floorEl = other.elementId ? ctx.model.elements[other.elementId] : undefined;
+        if (!other.elementId || floorEl?.kind !== "slab" || isAnalyticalStandIn(floorEl)) continue;
         if (body.layer !== null && other.layer !== null && body.layer !== other.layer) continue;
         if (!ctx.coexists(el.id, other.elementId)) continue;
         // A bend that turns up through the floor is the riser's own passage: said once, by the riser when it is in the floor too.
         if (el.kind === "run_fitting" && (!turnsThroughSlab(ctx, el, other) || riserListsFloor(ctx, el, other))) continue;
         if (pairsOf(ctx, el).some((pair) => pair.clipsHole && pair.other.key === other.key)) continue;
         if ((ctx.measured(body.key, other.key, 1) ?? measureNeighbor(ctx, body, other, 1)).kind !== "overlap") continue;
-        const p: PairResult = { other, measure: { kind: "gap", gapMm: 0 }, clearanceMm: 0, isStructure: true };
-        emitPair(ctx, "penetration", "info", el, p, `${a} passes through floor ${otherName(ctx, other)}`, `sleeve and seal ${a} where it passes ${otherName(ctx, other)}, or model a shaft`, "bim_run_script");
+        const sleeve = el.kind === "run_segment" ? castInSleeve(ctx, el, body, other, floorEl) : undefined;
+        const p: PairResult = { other, measure: { kind: "gap", gapMm: 0 }, clearanceMm: 0, isStructure: true, ...(sleeve !== undefined ? { sleeve } : {}) };
+        if (sleeve !== undefined) {
+          const sleeveName = ctx.name(sleeve);
+          emitPair(ctx, "penetration", "info", el, p, `${a} passes through floor ${otherName(ctx, other)} at ${sleeveName}`, `seal ${a} in ${sleeveName}`, "bim_run_script");
+        } else {
+          emitPair(ctx, "penetration", "info", el, p, `${a} passes through floor ${otherName(ctx, other)}`, `cut a floor opening (building.penetration or building.floorOpening), cast a sleeve, or model a shaft`, "bim_run_script");
+        }
       }
     },
   },

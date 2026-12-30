@@ -1,6 +1,7 @@
 import { isReadonlyArray } from "../is-readonly-array";
 import { sameCanonicalJson } from "../canonical";
 import { PARTS_SAVED_SLIDER_FEATURE, savedSliderProblem, sliderOwners, storedSliderParentRef } from "../straight-slider";
+import { PARTS_SAVED_OPERATIONS_FEATURE } from "../saved-operations";
 import { refuse, registerEditHook } from "../command-core";
 import { stepAllowed, writerReads, type SchemaStep } from "../schema-version/registry";
 import { legacyLinkShape, type ServiceLink } from "../connections/types";
@@ -545,6 +546,9 @@ function checkTouched(base: Readonly<Record<string, BimElement>>, working: Recor
       const prior = base[id];
       if (!sameCanonicalJson(next.straightSlider,prior?.kind === "part" ? prior.straightSlider : undefined) && !peerReads(PARTS_SAVED_SLIDER_FEATURE)) {
         refuse("invalid_value",`${recordName(next)}'s named slider can't be changed by this older model version.`,[next.id]);
+      }
+      if (!sameCanonicalJson(next.savedOperations, prior?.kind === "part" ? prior.savedOperations : undefined) && !peerReads(PARTS_SAVED_OPERATIONS_FEATURE)) {
+        refuse("invalid_value", `${recordName(next)}'s saved operations can't be changed by this older model version.`, [next.id]);
       }
     }
     if (next.kind === "part" && next.connectorDispositions !== undefined) {

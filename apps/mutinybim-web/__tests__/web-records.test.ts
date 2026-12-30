@@ -7,6 +7,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { WebSocket } from "ws";
 import { createApp, type App, type VerifiedWebSession } from "../src/app";
+import { assistantTokenDigest, digest } from "../src/secrets";
 import { openDb } from "../src/db";
 import type { WebConfig } from "../src/config";
 import { createLocalWebStorage } from "../src/web-storage";
@@ -102,7 +103,10 @@ test("a failed session lookup closes a joined socket and stops queued messages",
   } finally { socket.terminate(); }
 });
 
-test.each(["summaryOf", "head"] as const)("verified native session context stays with each HTTP operation and socket message via %s", async (method) => {
+test.each([
+  ["summaryOf", "current"], ["head", "current"],
+  ["summaryOf", "legacy"], ["head", "legacy"],
+] as const)("verified native session context stays with each HTTP operation and socket message via %s (%s)", async (method, format) => {
   const scope = new AsyncLocalStorage<VerifiedWebSession | null>();
   const observed: { read: "summaryOf" | "head"; model: string; user: string | null }[] = [];
   const sockets: WebSocket[] = [];
@@ -180,15 +184,18 @@ test.each(["summaryOf", "head"] as const)("verified native session context stays
   expect(observed.every(({ model, user }) => users.some((record) => record.model === model && record.id === user))).toBe(true);
   // A cookie must never lend native-human authority to another person's bearer.
   const token = "synthetic-assistant-access-token";
+  const current = assistantTokenDigest(token);
+  const accessHash = format === "current" ? current : digest(token);
   await app.db.saveAssistantClient({ clientId: "mixed-credentials", clientName: "Mixed fixture", redirectUris: ["https://example.test/callback"], kind: "registered" });
   await app.db.createAssistantGrant({ id: randomUUID(), userId: users[1]!.id, clientId: "mixed-credentials", clientName: "Mixed fixture",
-    resource: settings.origin + "/mcp", scope: "models", accessHash: createHash("sha256").update(token).digest("hex"),
+    resource: settings.origin + "/mcp", scope: "models", accessHash,
     accessExpiresAt: new Date(Date.now() + 60000), refreshHash: "synthetic-refresh-digest", refreshExpiresAt: new Date(Date.now() + 60000) });
   const lookup = app.db.assistantGrantByAccess.bind(app.db);
   const verifiedAssistant = jest.spyOn(app.db, "assistantGrantByAccess").mockImplementation(async (hash) => {
     expect(scope.getStore()).toBeNull();
     const found = await lookup(hash);
-    expect(found?.user.id).toBe(users[1]!.id);
+    if (format === "legacy" && hash === current) expect(found).toBeNull();
+    else expect(found?.user.id).toBe(users[1]!.id);
     return found;
   });
   const nativeReads = jest.spyOn(app.db, "session");
@@ -198,7 +205,7 @@ test.each(["summaryOf", "head"] as const)("verified native session context stays
   expect(mixed.status).toBe(400); // The token was accepted, but {} is not a session initializer.
   expect(nativeReads).not.toHaveBeenCalled();
   expect(nativeReviews).not.toHaveBeenCalled();
-  expect(verifiedAssistant).toHaveBeenCalledTimes(1);
+  expect(verifiedAssistant.mock.calls).toEqual(format === "current" ? [[current]] : [[current], [accessHash]]);
   const first = users[0]!;
   const socket = new WebSocket(base.replace("http", "ws") + "/sync", { headers: { cookie: first.cookie } });
   sockets.push(socket);

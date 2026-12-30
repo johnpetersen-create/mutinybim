@@ -173,6 +173,37 @@ describe("a drop through a framed roof opening", () => {
 });
 
 describe("the warm index follows a riser's turn", () => {
+  it("turns a rectangular cap with its drop when the upstream elbow moves", () => {
+    const m = new Model();
+    m.ok({
+      type: "route_run", idPrefix: "ell", levelId: "lvl-1", domain: "duct", system: SUPPLY, size: RECT, elevationMm: TOP,
+      points: [{ x: -10 * FT, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0, elevationMm: FOOT }], capEnd: true,
+    });
+    m.ok({
+      type: "route_run", idPrefix: "ret", levelId: "lvl-1", domain: "duct", system: RETURN, size: { shape: "round", diameter: 6 * IN },
+      elevationMm: 7 * FT, points: [{ x: IN * 12, y: 0 }, { x: IN * 12, y: 0, elevationMm: FT }],
+    });
+    const cap = segment(m.head, "ell-s2").links.end?.elementId;
+    const leg = segment(m.head, "ell-s1");
+    const elbow = m.head.elements["ell-f1"];
+    if (!cap || elbow?.kind !== "run_fitting") throw new Error("Missing the cap or elbow.");
+    const engine = engineFor(m.head);
+    const check = () => engine.check({ config: config({ ruleset: "coordination" }) }).filter(f => f.rule.startsWith("clash-"));
+    expect(check()).toEqual([]);
+    const before = m.head;
+    m.put(
+      { ...leg, start: { x: 0, y: -10 * FT, z: leg.start.z } },
+      { ...elbow, ports: elbow.ports.map(port => port.id === "a" ? { ...port, direction: { x: 0, y: -1, z: 0 } } : port) },
+    );
+    const changed = ["ell-s1", "ell-f1"];
+    const scope = engine.withTypedInstances(changed, before, m.head);
+    engine.advance(m.head, changed);
+    const fresh = clashes(m.head);
+    expect(fresh).toContainEqual(expect.objectContaining({ elementIds: expect.arrayContaining([cap, "ret-s1"]) }));
+    expect(check()).toEqual(fresh);
+    expect(scope).toContain(cap);
+  });
+
   it("re-reads a riser when the elbow into it changes, though the riser's own record does not", () => {
     const m = new Model();
     legThenDrop(m, { x: -10 * FT, y: 0 });

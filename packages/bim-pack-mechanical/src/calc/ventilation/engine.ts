@@ -1,5 +1,5 @@
 import { convert, qty, type Quantity } from "@permitzip/bim-units";
-import { elementsOfKind, pinnedUse, spaceBasis, spaceLabel, spaceMeasure, spacesOfZone, zonesServedBy, type BimElement, type ElementId, type Space } from "@permitzip/bim-kernel";
+import { elementsOfKind, pinnedUse, spaceBasis, spaceLabel, spaceMeasure, spacesOfZone, type BimElement, type ElementId, type Space } from "@permitzip/bim-kernel";
 import { contribute, type ErasedContribution } from "@permitzip/bim-kernel/packs";
 import {
   OUTDOOR_AIR_READER_POINT,
@@ -19,6 +19,7 @@ import {
 import { storedEz, type StoredEz } from "../../fields/ventilation-inputs";
 import { evaluateMultiZoneSystemFromModel, type MultiZoneVentilationResult } from "./multi-zone";
 import { useRowCite, ventilateUnderStandard, type SpaceVentilationOverrides, type VentilationUseRow, type VentilationUseSource } from "./space";
+import { servedAirZone, servedAirZonesOf } from "./system-zones";
 import { DEFAULT_EZ, resolveGoverningStandard, standardCite, VENTILATION_PACK_VERSION, VENTILATION_STANDARDS } from "./standards";
 
 /**
@@ -181,7 +182,7 @@ export class VentilationEngine implements VentilationReader {
   /** The unit's outdoor air against its whole system's need, from the multi-zone calculation. One run per unit and model state. */
   private servingUnit(elements: Elements, zoneId: ElementId): ServingUnit | null {
     const zone = elements[zoneId];
-    const unit = zone?.kind === "zone" && zone.servedBy ? elements[zone.servedBy] : undefined;
+    const unit = zone?.kind === "zone" && servedAirZone(zone) ? elements[zone.servedBy] : undefined;
     if (!unit) return null;
     let units = this.servingUnits.get(elements);
     if (!units) this.servingUnits.set(elements, (units = new Map<ElementId, ServingUnit>()));
@@ -193,7 +194,7 @@ export class VentilationEngine implements VentilationReader {
     const system = evaluateMultiZoneSystemFromModel(elements, unit.id, { engine: reader, standard });
     const flow = (cfm: number | null | undefined): Quantity<"flow_air"> | null => (cfm === null || cfm === undefined ? null : qty("flow_air", cfm, "cfm"));
     const check = system.unitCheck;
-    const zoneCount = zonesServedBy(elements, unit.id).length;
+    const zoneCount = servedAirZonesOf(elements, unit.id).length;
     const found: ServingUnit = {
       unit: {
         id: unit.id,
@@ -269,7 +270,7 @@ function zoneStandard(id: VentilationStandardId, spaces: readonly SpaceCore[]): 
   return { standard: id, label: VENTILATION_STANDARDS[id].label, voz: missing.length > 0 || spaces.length === 0 ? null : (voz as Quantity<"flow_air">), exhaust: anyExhaust ? (exhaust as Quantity<"flow_air">) : null, missing };
 }
 
-const NO_UNIT = "No serving unit: assign the zone to equipment in the Spaces panel to compare its outdoor air.";
+const NO_UNIT = "Assign a thermal or ventilation zone to equipment in the Spaces panel to compare its outdoor air.";
 
 /** How the unit's need was worked out, and why it wasn't compared when it wasn't. Its numbers print beside it, in the model's units. */
 function systemNote(system: MultiZoneVentilationResult, zoneCount: number, s: (typeof VENTILATION_STANDARDS)[VentilationStandardId]): string {

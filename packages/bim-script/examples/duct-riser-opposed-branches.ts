@@ -4,7 +4,10 @@
  * south at the same ceiling height (#1247).
  *
  * The branch spacing (Model settings › min tap spacing, 1'-11 5/8" by
- * default) applies between takeoffs on the same face of a duct. Takeoffs on
+ * default) applies between takeoffs on the same face of a duct. For taps
+ * square to that face and lined up along the duct, check the actual rims too.
+ * Two 28-inch openings would overlap at 25-inch centres even though the
+ * centres meet the default spacing. Takeoffs on
  * opposite faces never touch, so they may share a station; takeoffs on
  * neighbouring faces may too, as long as their bodies clear the corner.
  *

@@ -109,6 +109,23 @@ describe("the people in a room's loads", () => {
   });
 });
 
+it("sizes heating at the room heating setpoint independently of cooling", () => {
+  const rooms = model({ use: OFFICE, values: { "mechanical.heating_setpoint_c": 20 } });
+  const run = (indoorCoolingTempC: number, indoorHeatingTempC?: number) => evaluateAnalyticalDesignDaySpaces({
+    model: rooms, indoorCoolingTempC, ...(indoorHeatingTempC !== undefined ? { indoorHeatingTempC } : {}),
+  }).spaces[0]!.airflowBasis;
+  const room = run(24);
+  const summer = run(28);
+  const winter = run(24, 22);
+  expect(room.roomHeatingW).toBeGreaterThan(0);
+  // At 20 °C, 50% RH and sea level the dry-air density is about 1.19020 kg/m³.
+  expect(room.heatingM3PerS).toBeCloseTo(room.roomHeatingW / (1.19020 * 1006 * 18.9), 6);
+  expect(summer.heatingM3PerS).toBe(room.heatingM3PerS);
+  expect(run(24, 20)).toEqual(room);
+  expect(winter.heatingM3PerS).toBeGreaterThan(room.heatingM3PerS);
+  expect(winter.coolingM3PerS).toBe(room.coolingM3PerS);
+});
+
 it("uses each room's cooling setpoint for the air density that converts its loads to supply airflow", () => {
   const rooms = model({ use: OFFICE, values: { "mechanical.cooling_setpoint_c": 26 } }, { use: OFFICE });
   const run = (indoorCoolingTempC?: number) => evaluateAnalyticalDesignDaySpaces({

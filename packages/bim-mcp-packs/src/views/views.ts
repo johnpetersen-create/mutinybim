@@ -852,6 +852,7 @@ export function registerBimViewTools(server: McpServer, caller: ResolveBimCaller
           if (!sheetId) return null;
           const sheet = model.elements[sheetId];
           const number = sheet?.kind === "sheet" ? sheet.number : args.sheet;
+          const title = sheet?.kind === "sheet" ? sheet.title : "";
           const graphics = await drawingCategoriesFor(extra, sheet?.kind === "sheet" ? sheetViewports(model, sheet).map((v) => v.view) : [], firmClasses);
           if (extra.signal.aborted) throw new RenderJobError(SHEET_PRINT_STOPPED);
           s.requireOpen();
@@ -861,7 +862,7 @@ export function registerBimViewTools(server: McpServer, caller: ResolveBimCaller
             sheet: { projectName: titleBlock.projectName, projectNumber: titleBlock.projectNumber, firmName: titleBlock.firmName },
           }, { categories: graphics.categories, images: sessionImages(sheetImages(extra, args.project_id), s, extra.signal), signal: extra.signal });
           s.requireOpen();
-          return { number, revision: model.revision, bytes: pdf.bytes, notes: pdf.notes, graphicsNote: graphics.note };
+          return { modelId: model.modelId, number, title, revision: model.revision, bytes: pdf.bytes, notes: pdf.notes, graphicsNote: graphics.note };
         });
         if (!printed) return failure(`No sheet "${args.sheet}". List views and sheets first.`);
         // Cancelled as the drawing finished.
@@ -869,7 +870,13 @@ export function registerBimViewTools(server: McpServer, caller: ResolveBimCaller
         const sha256 = createHash("sha256").update(printed.bytes).digest("hex");
         const safe = printed.number.replace(/[^\w.-]/g, "_");
         const path = `projects/${args.project_id}/building-model/sheets/${safe}-rev${printed.revision}-${sha256.slice(0, 12)}.pdf`;
-        const stored = await storeSheetPdf(extra, args.project_id, path, printed.bytes);
+        const stored = await storeSheetPdf(extra, args.project_id, path, printed.bytes, {
+          modelId: printed.modelId,
+          revision: printed.revision,
+          label: printed.title ? `Sheet ${printed.number} (${printed.title})` : `Sheet ${printed.number}`,
+          fileName: `${safe}.pdf`,
+          target: "pdf",
+        });
         return text({
           status: "printed",
           message: `Printed sheet ${printed.number} from saved Rev ${printed.revision}. The link works for ${Math.round(stored.expiresInSeconds / 60)} minutes.`,

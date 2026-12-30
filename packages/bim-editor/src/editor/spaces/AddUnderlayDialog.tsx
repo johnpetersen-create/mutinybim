@@ -50,6 +50,7 @@ type HostChoice = `level:${string}` | `ref:${string}` | `view:${string}`
 
 interface ParsedLocalCad {
   readonly storedId?: string
+  readonly restricted?: boolean
   readonly fileName: string
   readonly format: 'dwg' | 'dxf' | 'pdf'
   readonly sourceFileDigest: string
@@ -89,6 +90,7 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
 
   // Local CAD / Vector PDF tab state
   const [localParsed, setLocalParsed] = useState<ParsedLocalCad | null>(null)
+  const [confirmRestricted, setConfirmRestricted] = useState(false)
   const [localBusy, setLocalBusy] = useState(false)
   const [reload, setReload] = useState<{ id: ElementId; digest: string } | null>(null)
   const links = useMemo(() => model && localParsed?.storedId
@@ -189,9 +191,10 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
     }
   }, [underlays, projectId, picked])
 
-  const [drawings, setDrawings] = useState<readonly { id: string; name: string }[]>([])
+  const [drawings, setDrawings] = useState<readonly { id: string; name: string; audience?: 'all' | 'editors' }[]>([])
   useEffect(() => {
     setDrawings([])
+    setConfirmRestricted(false)
     if (!open || !drawingFiles) return
     const abort = new AbortController()
     void drawingFiles.list(projectId, abort.signal).then(rows => {
@@ -200,14 +203,16 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
     return () => abort.abort()
   }, [drawingFiles, open, projectId])
 
-  const handleLocalFile = async (file: File | { id: string; name: string } | undefined) => {
+  const handleLocalFile = async (file: File | { id: string; name: string; audience?: 'all' | 'editors' } | undefined) => {
     if (!file) return
     setError(null)
+    setConfirmRestricted(false)
     const ticket = ++reading.current
     setReload(null)
     setLocalBusy(true)
     try {
       const storedId = 'id' in file ? file.id : undefined
+      const restricted = 'id' in file && file.audience === 'editors'
       const source = 'id' in file ? await drawingFiles?.read(projectId, file.id) : file
       if (ticket !== reading.current) return
       if (!source) throw new Error('The drawing is no longer available.')
@@ -223,6 +228,7 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
         setLocalParsed({
           fileName: file.name,
           storedId,
+          restricted,
           format: parsed.format,
           sourceFileDigest,
           vectors: parsed.vectors,
@@ -241,6 +247,7 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
         setLocalParsed({
           fileName: file.name,
           storedId,
+          restricted,
           format: 'pdf',
           sourceFileDigest,
           page: parsed.page,
@@ -398,7 +405,7 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
                 <NativeSelect id="cad-model-file" aria-label="Open a model drawing" disabled={localBusy}
                 value={localParsed?.storedId ?? ''} onChange={e => void handleLocalFile(drawings.find(f => f.id === e.target.value))}>
                 <option value="" disabled>Choose a drawing from model files</option>
-                {drawings.map(f => <option value={f.id} key={f.id}>{f.name}</option>)}
+                {drawings.map(f => <option value={f.id} key={f.id}>{f.audience === 'editors' ? `${f.name} (Owner & editors only)` : f.name}</option>)}
                 </NativeSelect>
               </>}
               <div className="flex items-center justify-between gap-2">
@@ -440,6 +447,19 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
                   <span>· {localParsed.vectors.texts.length} {localParsed.vectors.texts.length === 1 ? 'label' : 'labels'}</span>
                 )}
               </div>
+            )}
+
+            {localParsed?.restricted && (
+              <Alert data-testid="cad-restricted-disclosure">
+                <AlertTitle>Restricted source file</AlertTitle>
+                <AlertDescription className="grid gap-2">
+                  <p>This source file is restricted to owner and editors only. Linking its geometry or text into the shared model makes the linked content visible to all model readers, and restricting the file cannot recall copies already downloaded.</p>
+                  <label className="flex items-start gap-2 cursor-pointer text-xs text-foreground">
+                    <input type="checkbox" checked={confirmRestricted} onChange={e => setConfirmRestricted(e.target.checked)} data-testid="cad-confirm-restricted" className="mt-0.5" />
+                    <span>I understand linking this file will reveal its geometry in the shared model.</span>
+                  </label>
+                </AlertDescription>
+              </Alert>
             )}
 
             {localParsed && localParsed.warnings.length > 0 && (
@@ -637,7 +657,7 @@ export function AddUnderlayDialog({ open, onOpenChange, projectId, model, levelI
             Cancel
           </Button>
           {tab === 'local' ? (
-            <Button onClick={placeLocalCad} disabled={!localParsed || localBusy} data-testid="add-underlay-link-cad">
+            <Button onClick={placeLocalCad} disabled={!localParsed || localBusy || (localParsed.restricted === true && !confirmRestricted)} data-testid="add-underlay-link-cad">
               {reload ? 'Reload drawing' : 'Link into model'}
             </Button>
           ) : (

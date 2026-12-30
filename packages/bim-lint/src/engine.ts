@@ -78,6 +78,8 @@ export interface LintScope {
   readonly changed: readonly string[];
   /** Known kinds of the changed elements across both sides of a committed edit. Used only to schedule readers. */
   readonly changedKinds?: ReadonlySet<string>;
+  /** For scheduling readers on the before pass, where a newly added target does not exist yet. */
+  readonly nextElements?: ModelState["elements"];
   /** Native obstacle boxes at both ends of an edit, individually and without scope-radius padding. */
   readonly obstacleEditBoxes?: readonly Aabb[];
   /** Run every system and document rule on everything (a full check). */
@@ -531,7 +533,7 @@ export class LintEngine {
         if (r.reads?.some(k => changedKinds === null || changedKinds.has(k))) {
           targets = r.kinds ? recordsOfKinds(model.elements, r.kinds) : elementValues(model.elements);
         } else if (r.readersOf) {
-          targets = r.readersOf(state, scope.changed);
+          targets = r.readersOf(state, scope.changed, scope.nextElements ?? opts.previous?.elements);
         } else continue;
         for (const el of targets) {
           if (ran.has(el.id) || !rulesHere(el.id, el.kind).includes(r)) continue;
@@ -863,6 +865,8 @@ export class LintEngine {
       config: opts.config,
       readIssue: opts.readIssue,
       mayBeUnread: opts.partial ? (id) => !opts.readOrEdited?.(id) : undefined,
+      partial: opts.partial,
+      unreadBodies: state.unread,
       linked: this.linkedFor(opts.config),
       ...this.linkedReadFor(opts),
       previous: opts.previous ?? null,

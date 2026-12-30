@@ -8,7 +8,7 @@
  * change reprints them and undo restores the identical print.
  */
 import { ELECTRICAL_SCRIPT_READS } from "@permitzip/bim-pack-electrical";
-import { buildSheetSceneFor, planCommit, sceneToSvg, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, planCommit, sceneToSvg, sheetProof, withUpgradePolicy, type Changeset, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 import { LOAD_SCENARIOS, LOAD_SCENARIOS_BLOCK, LOAD_SCENARIOS_PANEL, LOAD_SCENARIOS_SHEET } from "../src/seed/showcase-load-scenarios";
 
@@ -17,7 +17,7 @@ beforeAll(() => {
   model = createShowcaseDemoModel("showcase-load-scenarios");
 }, 300_000);
 
-type Row = { name: string; simultaneousVa: number | null; simultaneousA: number | null; unresolved: string[] };
+type Row = { name: string; simultaneousVa: number | null; simultaneousA: number | null; perPhase: { phase: string; simultaneousVa: number; simultaneousA: number }[] | null; unresolved: string[] };
 const scenarios = (m: ModelState) =>
   (ELECTRICAL_SCRIPT_READS.find((r) => r.id === "electrical.loads")!.run(m, { panel: "LP-1", scenarios: LOAD_SCENARIOS }) as { scenarios: { rows: Row[]; largest: string | null } }).scenarios;
 const scene = (m: ModelState) => buildSheetSceneFor(m, LOAD_SCENARIOS_SHEET, { projectName: "Showcase" });
@@ -52,7 +52,14 @@ describe("Showcase E-170: declared panel load scenarios", () => {
     const w = words(model).join(" ");
     for (const r of s.rows) expect(w).toContain(va(r.simultaneousVa!));
     expect(w).toContain("Receptacles with EF-1 starting");
+    expect(w).toContain("PER-PHASE CIRCUIT TOTALS");
+    for (const r of s.rows) {
+      expect(r.perPhase?.length).toBeGreaterThan(0);
+      for (const p of r.perPhase ?? []) expect(w).toContain(`${va(p.simultaneousVa)} VA (${p.simultaneousA.toFixed(1)} A)`);
+    }
     expect(w).not.toContain("UNRESOLVED");
+    const proof = sheetProof(model, LOAD_SCENARIOS_SHEET, { projectName: "Showcase" });
+    expect(proof.findings.filter((f) => ["title_block_overflow", "viewport_overhang", "viewport_overlap"].includes(f.kind))).toEqual([]);
   });
 
   it("draws from the model each time: an edit changes the print and undo restores it exactly", () => {

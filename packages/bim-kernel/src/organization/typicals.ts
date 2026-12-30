@@ -117,7 +117,7 @@ export function typicalCopiesOf(model: Pick<ModelState, "elements" | "connection
     if (!spec) continue;
     for (const copy of spec.copies) {
       // A virtual typical copy cannot retain the original physical guide relationship.
-      const { straightSlider: _slider, ...copyPart } = part;
+      const { straightSlider: _slider, savedOperations: _ops, ...copyPart } = part;
       out.push({ ...copyPart, position: copyPoint(spec, copy, part.position), rotationDeg: copy.mirror ? copyRotationDeg(copy, part.rotationDeg) : part.rotationDeg + copy.rotationDeg, mark: copyText(spec, copy, part.mark) });
     }
   }

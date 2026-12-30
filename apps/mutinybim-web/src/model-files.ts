@@ -26,12 +26,14 @@ export const SQLITE_MODEL_FILES_SCHEMA = `
 `;
 
 /** The kinds written today. The column is an open string, so later kinds (single sheets and views) need no schema change. */
-export type ModelFileKind = "printed_set" | "issued_set" | "issued_sheet" | "export_3d" | "export_ifc" | "export_render" | "export_pdf" | "export_landxml" | "export_radiance";
+export type ModelFileKind = "printed_set" | "issued_set" | "issued_sheet" | "export_3d" | "export_ifc" | "export_render" | "export_pdf" | "export_view_pdf" | "export_png" | "export_landxml" | "export_radiance";
 
-export function modelExportKind(target: string): ModelFileKind {
+export function modelExportKind(target: string, scopeKind?: string): ModelFileKind {
   // A script's presentation renders (rendering.renderStill / renderFlythrough): a PNG still or a ZIP of PNG frames.
   if (target === "still" || target === "flythrough") return "export_render";
+  if (target === "view_pdf" || (target === "pdf" && scopeKind === "view")) return "export_view_pdf";
   if (target === "pdf") return "export_pdf";
+  if (target === "png" || target === "sheet_png" || target === "view_png") return "export_png";
   if (target === "landxml" || target.endsWith(".landxml")) return "export_landxml";
   if (target === "radiance" || target.endsWith(".radiance")) return "export_radiance";
   return target === "ifc" || target.endsWith(".ifc") ? "export_ifc" : "export_3d";
@@ -160,6 +162,8 @@ const KIND_LABELS: Readonly<Record<string, string>> = {
   export_ifc: "IFC export",
   export_render: "Render",
   export_pdf: "Sheet PDF",
+  export_view_pdf: "View PDF",
+  export_png: "Drawing PNG",
   export_landxml: "LandXML export",
   export_radiance: "Radiance scene",
 };
@@ -177,6 +181,8 @@ export function fileKindHint(file: Pick<ModelFile, "kind" | "revision">): string
   if (file.kind === "printed_set") return `Printed set: a check print of the saved model${at}, for review. It has not been issued.`;
   if (file.kind === "export_3d") return `3D export: GLB, OBJ, or STL mesh exported from the model${at} for SketchUp, Blender, Rhino, or CAD.`;
   if (file.kind === "export_pdf") return `Review print of a single sheet${at}. It has not been issued.`;
+  if (file.kind === "export_view_pdf") return `Review print of a single view${at}. It has not been issued.`;
+  if (file.kind === "export_png") return `Saved sheet or view PNG image from the model${at}.`;
   if (file.kind === "export_ifc") return `IFC export: IFC 4.3 coordination file exported from the model${at}.`;
   if (file.kind === "export_render") return `Render: a path-traced still (PNG) or flythrough frames (ZIP of PNG) made from the saved model${at}.`;
   if (file.kind === "export_landxml") return `LandXML export: LandXML 1.2 surfaces, alignments, and pipe networks exported from the model${at}.`;
@@ -290,6 +296,8 @@ const GROUPS: readonly { readonly kind: string; readonly title: string; readonly
   { kind: "printed_set", title: "Printed sets", about: "Check prints of the saved model, for review. They are not issued." },
   { kind: "export_3d", title: "3D exports", about: "High-detail GLB, OBJ, and STL exports ready for SketchUp, Blender, Rhino, and CAD." },
   { kind: "export_pdf", title: "Sheet PDFs", about: "Single sheets printed for review." },
+  { kind: "export_view_pdf", title: "View PDFs", about: "Single views printed for review." },
+  { kind: "export_png", title: "Drawing PNGs", about: "Saved sheet and view PNG images for review." },
   { kind: "export_ifc", title: "IFC exports", about: "IFC 4.3 coordination exports for BIM software." },
   { kind: "export_landxml", title: "LandXML exports", about: "LandXML 1.2 site surfaces, alignments, and pipe networks for Civil 3D and civil CAD." },
   { kind: "export_radiance", title: "Radiance scenes", about: "LBNL Radiance scene ZIP archives (.rad, ies/*.ies, sensors.pts) ready for oconv and rtrace." },

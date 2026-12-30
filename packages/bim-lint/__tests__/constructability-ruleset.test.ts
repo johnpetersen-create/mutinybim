@@ -24,6 +24,7 @@ const BUILT_IN = {
   "slab-opening-invalid": "opening conflict",
   "clearance-intrusion": "no service clearance",
   "dedicated-space-intrusion": "no service clearance",
+  "saved-operation-blocked": "no service clearance",
   "floating-equipment": "unsupported",
   "no-host": "unsupported",
   "open-run-end": "open end",

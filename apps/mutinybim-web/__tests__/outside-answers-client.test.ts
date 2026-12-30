@@ -20,9 +20,15 @@ it("doesn't tell the AI about a model whose summary it couldn't read", async () 
   await expect(fetchSummary("m", undefined, page({ revision: 3 }))).rejects.toThrow("The model summary could not be read");
 });
 
-it("lists drawings from every page, and stops on a page it can't read", async () => {
-  answers({ more: true, files: [file("a"), file("b", "model")] }, { more: false, files: [file("c"), file("d", "drawing", 200 * 1024 ** 2)] });
-  await expect(listDrawingFiles("/uploads", new AbortController().signal)).resolves.toMatchObject([{ id: "a" }, { id: "c" }]);
+it("lists drawings from every page, excludes plain-text briefs, preserves audience, and stops on a page it can't read", async () => {
+  answers(
+    { more: true, files: [file("a"), file("b", "model"), { id: "brief1", name: "brief.txt", category: "brief", sizeBytes: 1400, audience: "editors" }] },
+    { more: false, files: [{ ...file("c"), audience: "editors" }, file("d", "drawing", 200 * 1024 ** 2)] },
+  );
+  await expect(listDrawingFiles("/uploads", new AbortController().signal)).resolves.toEqual([
+    { id: "a", name: "a.pdf" },
+    { id: "c", name: "c.pdf", audience: "editors" },
+  ]);
   // Without `more` the old loop ended here and the list looked complete.
   answers({ files: [file("a")] });
   await expect(listDrawingFiles("/uploads", new AbortController().signal)).rejects.toThrow("Unable to list model drawings");

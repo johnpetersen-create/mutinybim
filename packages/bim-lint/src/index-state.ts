@@ -633,6 +633,16 @@ export class IndexState {
       for (const id of ids) {
         const el = data[id];
         if (!el) continue;
+        // A centered branch stores its port on the axis. The host alone can
+        // change the fitting's hub and the cutback of its connected run.
+        if (el.kind === "run_segment") {
+          for (const branch of el.branches) {
+            const fitting = data[branch];
+            if (fitting?.kind !== "run_fitting" || fitting.host?.segmentId !== id || !usesFittingRings(fitting)) continue;
+            (out ??= new Set(ids)).add(branch);
+            for (const leg of joinedRunIds(fitting)) if (data[leg]?.kind === "run_segment") out.add(leg);
+          }
+        }
         if (el.kind === "run_fitting" && usesFittingRings(el)) {
           for (const leg of joinedRunIds(el)) {
             if (data[leg]?.kind === "run_segment") (out ??= new Set(ids)).add(leg);

@@ -9,7 +9,7 @@
 import { asElementId, builtinPartType, DEFAULT_SETTINGS, pipeDims, planCommit, withUpgradePolicy, type Command, type ModelState, type PartTypeDefinition, type RunSize } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { measure, measureIn } from "@permitzip/bim-units";
-import { hotWaterLoopSpec, reviewHotWaterLoop, type HotWaterLoopReview } from "../src";
+import { hotWaterLoopSpec, pipeSystemReportOf, reviewHotWaterLoop, type HotWaterLoopReview } from "../src";
 
 beforeAll(() => installFirstPartyAddOns());
 
@@ -133,12 +133,43 @@ describe("plumbing.review_hot_water_loop", () => {
     return h;
   }
 
+  const inline = (name: string) => type(name, [
+    ["in", BACK.kind, [-150, 0, 0], [-1, 0, 0], "in"],
+    ["out", BACK.kind, [150, 0, 0], [1, 0, 0], "out"],
+  ]);
+
+  it.each(["Check valve", "Strainer"])("keeps a two-port %s out of the circulating pump count", (name) => {
+    const check = name === "Check valve";
+    const h = withDevice({
+      ...inline(name),
+      category: "pipe_accessory",
+      typeParams: [{ name: "check_valve", label: "Check valve", kind: "boolean" }],
+      typeValues: { check_valve: check },
+    });
+    expect(review(h)).toMatchObject({ loop: "complete", pumps: [], checkValves: check ? ["RP-1"] : [] });
+    expect(found(h)).toEqual(check ? ["no_pump"] : ["no_pump", "no_check_valve"]);
+    const block = hotWaterLoopSpec(h.head, { subjectId: asElementId("WH-1"), options: {} });
+    if ("refused" in block) throw Error(block.refused);
+    expect(block.sections?.[0]?.rows).toContainEqual(["Circulating pump", "none"]);
+    expect(pipeSystemReportOf(h.head.elements, BACK.id)).toMatchObject({ kind: "water", dhwr: { pump: null } });
+  });
+
+  it("recognizes a return pump by its rated duty even with an uninformative name", () => {
+    const h = withDevice({
+      ...inline("Device"),
+      typeParams: [{ name: "rated_gpm", label: "Flow", kind: "number", unit: "none" }, { name: "rated_head_ft", label: "Head", kind: "number", unit: "none" }],
+      typeValues: { rated_gpm: 2, rated_head_ft: 20 },
+    });
+    expect(review(h).pumps).toEqual(["RP-1"]);
+  });
+
   it.each(["prv", "closed_system", "check_valve"])("requires an explicit check on the inline device (%s)", (flag) => {
     const pump = builtinPartType("builtin:plumbing-recirc-pump@1")!.definition;
     const h = withDevice({ ...pump,
       typeParams: [...pump.typeParams, { name: flag, label: flag, kind: "boolean" }],
       typeValues: { ...pump.typeValues, [flag]: true },
     });
+    expect(review(h).pumps).toEqual(["RP-1"]);
     expect(review(h).checkValves).toEqual(flag === "check_valve" ? ["RP-1"] : []);
     expect(found(h).includes("no_check_valve")).toBe(flag !== "check_valve");
   });
