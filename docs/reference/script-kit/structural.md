@@ -84,10 +84,12 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`structural.steelStrapWall`](#structuralsteelstrapwall): Check one story of a steel stud wall braced by flat diagonal tension straps: strap yielding, the strap's ends, chord studs, hold-down, track anchorage and drift. basis seismic follows AISI S400-15 E3, with everything but the strap holding the strap's expected strength; other follows S240 B5.3.
 - [`structural.steelSpans`](#structuralsteelspans): Check a lipped C-section joist, girt or stud over up to six spans, with overhangs, to AISI S100-16. patternPlf is placed on every combination of spans.
 - [`structural.steelBuiltUpColumn`](#structuralsteelbuiltupcolumn): Check two studs back to back as a column to AISI S100-16 I1.2. acts says whether the fasteners and tied ends make them one section; if not, they count as two side by side, and why says what was missing.
-- [`structural.steelHeader`](#structuralsteelheader): Check a box or back-to-back header to AISI S240 B3.3, the same rules in 2015 and 2020: bending, shear, webs under bearings and loads, the fasteners that join the pair, and deflection. detail names where the assembly is drawn as the standard shows it.
+- [`structural.steelHeader`](#structuralsteelheader): Check a box or back-to-back header to AISI S240 B3.3, the same rules in 2015 and 2020: bending, shear, webs under bearings and loads, the fasteners that join the pair, and deflection. concentrated.clearIn is how far the nearest such load is from a jack: under 1.5 webs the two press on the same web.
 - [`structural.steelTrack`](#structuralsteeltrack): Check a track in bending to AISI S100-16: use between_studs for a load that lands between two studs, between_anchors for a bottom track pulled up between its anchors, across_opening for a head or sill track.
 - [`structural.steelUplift`](#structuralsteeluplift): Follow net uplift down one stud: its screws, tear-out, the stud, the bottom track bending to its anchors, and the anchor or hold-down.
 - [`structural.steelConnector`](#structuralsteelconnector): Check one clip, hanger, strap, bridging connector, hold-down or anchor on cold-formed steel.
+- [`structural.steelBracing`](#structuralsteelbracing): What a brace of a lipped C-section has to hold at each flange, by AISI S100-16 C2: from a load off the shear center, loads at places, load across the member and compression, with the stiffness compression asks for. rule far_flange is a joist or rafter that deck holds on its other flange (S240 B2.6 and B4.5), and wall is S240 B3.4.1.
+- [`structural.steelBearing`](#structuralsteelbearing): Check a lipped C-section's web at one bearing. oppositeIn, the clear distance to the nearest load across from it, and endIn decide which of S100 G5's four cases it is. stiffener is a piece of stud or track fastened to the web (S100 F5.1 where it is thick enough, F5.2 where loads press on both flanges), and clipAngle a joist's end at its rim track (S240 B2.5.1).
 - [`structural.steelShearWall`](#structuralsteelshearwall): Check one story of a sheathed steel stud shear wall, Type I or Type II, to AISI S400 E1, E2 or E6 (basis seismic) or S240 B5.2 (basis other), 2015 or 2020. nominalPlf is typed in from the standard's table with the document, table, row and that row's limits; none is supplied here.
 - [`structural.steelPrescriptive`](#structuralsteelprescriptive): Say whether a building is inside the limits AISI S230-19 sets for prescriptive steel framing (stories, heights, wind, snow, seismic category, loads, roof slope, and the further limits for high seismic and high wind areas), and whether the thicknesses and spans the engineer read from its tables are met. scope adds floors and roof to the walls. picks names the lightest section long enough for each span, and missing lists what is still to state.
 - [`structural.steelProfiles`](#structuralsteelprofiles): The common cold-formed studs, tracks, channels and furring in the trade's designations, with dimensions, where each dimension comes from, gross area and inertia, and weight.
@@ -7207,7 +7209,7 @@ export default defineScript({
 
 ## structural.steelWall
 
-Frame a straight wall in cold-formed steel. layout states the stud and track (600S162-54, 600T125-54), spacingMm, bearing (bearing or non_bearing: never assumed), and optionally layoutFrom, slipGapMm (a non-bearing top slip track), header (a C-section, used in pairs), jacks, kings, coating, punchouts, bridging (channel through the punchouts, or strap on both faces, at maxSpacingMm or by rule: height) and openings by id. design states the method, material, axial load on each stud, transverse psf and header plf, each with its source; without it nothing is checked. directStrength: {} in design checks studs, kings, jacks and headers by the Direct Strength Method. seat states the gap between stud and track; bracing states what the bridging and its anchors are good for, and drawn bridging without it braces nothing; members gives one member its own loads; separately names where connections, anchorage, track, uplift and the lateral system are worked out. products (selected: true makes the wall drawn, checked and weighed as that product) and rollFormer record makers' own data, verified or unverified. fasteners states screws and sheets to count. The members come from the wall and its openings on every read. A wall framed in wood is refused, and a wood wall may meet a steel one. Calling it again for a framed wall rewrites that set. Read wall, opening, component and determination.
+Frame a straight wall in cold-formed steel. layout states the stud and track (600S162-54, 600T125-54), spacingMm, bearing (bearing or non_bearing: never assumed), and optionally layoutFrom, slipGapMm (a non-bearing top slip track), header (a C-section, used in pairs), jacks, kings, coating, punchouts, bridging (channel through the punchouts, or strap on both faces, at maxSpacingMm or by rule: height) and openings by id. design states the method, material, axial load on each stud, transverse psf and header plf, each with its source; without it nothing is checked. directStrength: {} in design checks studs, kings, jacks and headers by the Direct Strength Method. seat states the gap between stud and track; bracing states what the bridging and its anchors are good for, and drawn bridging without it braces nothing; members gives one member its own loads; separately names where connections, anchorage, track, uplift and the lateral system are worked out. products (selected: true makes the wall drawn, checked and weighed as that product) and rollFormer record makers' own data, verified or unverified. fasteners states screws and sheets to count. The members come from the wall and its openings on every read. A wall framed in wood is refused, and a wood wall may meet a steel one. Calling it again for a framed wall rewrites that set. Read wall, opening, component and determination. The block struct.cfs_wall_schedule prints the wall's schedule and checks, or with the option part: "headers" its assembled headers alone, with how each splits its load and what its web holds by ASD and LRFD.
 
 ```ts
 steelWall(ctx: ScriptContext, spec: SteelWallSpec): string
@@ -7295,7 +7297,7 @@ export default defineScript({
 
     // 2. The walls. Punchouts and bridging as the engineer states them; bearing is stated, never assumed.
     const layout = {
-      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
+      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
       punchouts: structural.steelPunchouts("standard", "600S162-54"), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN },
     };
     const design = (transversePsf: number) => ({
@@ -7496,7 +7498,7 @@ export default defineScript({
 
     // 2. The walls. Punchouts and bridging as the engineer states them; bearing is stated, never assumed.
     const layout = {
-      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
+      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
       punchouts: structural.steelPunchouts("standard", "600S162-54"), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN },
     };
     const design = (transversePsf: number) => ({
@@ -7697,7 +7699,7 @@ export default defineScript({
 
     // 2. The walls. Punchouts and bridging as the engineer states them; bearing is stated, never assumed.
     const layout = {
-      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
+      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
       punchouts: structural.steelPunchouts("standard", "600S162-54"), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN },
     };
     const design = (transversePsf: number) => ({
@@ -7810,7 +7812,7 @@ export default defineScript({
 
 ## structural.acceptSteelWall
 
-Record that a steel wall's sizes are accepted for its loads, products and geometry as they are now. A later change to any of them makes the acceptance stale. Refused while the framing is incomplete, a member is over or not fully checked, or connections, anchorage, track, uplift or the lateral system have no stated answer in design.separately. despite gives the engineer's reason to accept it anyway: the reason is kept and printed with what was open.
+Record that a steel wall's sizes are accepted for its loads, products and geometry as they are now. A later change to any of them makes the acceptance stale (finding choice-stale). An acceptance from before 2026-12-30 is stale too where a cripple stands within 1.5 webs of a jack, since that header's strength was corrected (finding choice-corrected): check the headers and accept the wall again. Refused while the framing is incomplete, a member is over or not fully checked, or connections, anchorage, track, uplift or the lateral system have no stated answer in design.separately. despite gives the engineer's reason to accept it anyway: the reason is kept and printed with what was open.
 
 ```ts
 acceptSteelWall(ctx: ScriptContext, id: string, options?: { readonly despite?: string }): void
@@ -7898,7 +7900,7 @@ export default defineScript({
 
     // 2. The walls. Punchouts and bridging as the engineer states them; bearing is stated, never assumed.
     const layout = {
-      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
+      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
       punchouts: structural.steelPunchouts("standard", "600S162-54"), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN },
     };
     const design = (transversePsf: number) => ({
@@ -8099,7 +8101,7 @@ export default defineScript({
 
     // 2. The walls. Punchouts and bridging as the engineer states them; bearing is stated, never assumed.
     const layout = {
-      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
+      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
       punchouts: structural.steelPunchouts("standard", "600S162-54"), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN },
     };
     const design = (transversePsf: number) => ({
@@ -8300,7 +8302,7 @@ export default defineScript({
 
     // 2. The walls. Punchouts and bridging as the engineer states them; bearing is stated, never assumed.
     const layout = {
-      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
+      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
       punchouts: structural.steelPunchouts("standard", "600S162-54"), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN },
     };
     const design = (transversePsf: number) => ({
@@ -8501,7 +8503,7 @@ export default defineScript({
 
     // 2. The walls. Punchouts and bridging as the engineer states them; bearing is stated, never assumed.
     const layout = {
-      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
+      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
       punchouts: structural.steelPunchouts("standard", "600S162-54"), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN },
     };
     const design = (transversePsf: number) => ({
@@ -8702,7 +8704,7 @@ export default defineScript({
 
     // 2. The walls. Punchouts and bridging as the engineer states them; bearing is stated, never assumed.
     const layout = {
-      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
+      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
       punchouts: structural.steelPunchouts("standard", "600S162-54"), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN },
     };
     const design = (transversePsf: number) => ({
@@ -8903,7 +8905,7 @@ export default defineScript({
 
     // 2. The walls. Punchouts and bridging as the engineer states them; bearing is stated, never assumed.
     const layout = {
-      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
+      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
       punchouts: structural.steelPunchouts("standard", "600S162-54"), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN },
     };
     const design = (transversePsf: number) => ({
@@ -11300,7 +11302,7 @@ export default defineScript({
 
     // 2. The walls. Punchouts and bridging as the engineer states them; bearing is stated, never assumed.
     const layout = {
-      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
+      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
       punchouts: structural.steelPunchouts("standard", "600S162-54"), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN },
     };
     const design = (transversePsf: number) => ({
@@ -11501,7 +11503,7 @@ export default defineScript({
 
     // 2. The walls. Punchouts and bridging as the engineer states them; bearing is stated, never assumed.
     const layout = {
-      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
+      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
       punchouts: structural.steelPunchouts("standard", "600S162-54"), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN },
     };
     const design = (transversePsf: number) => ({
@@ -11614,7 +11616,7 @@ export default defineScript({
 
 ## structural.steelSpans
 
-Check a lipped C-section joist, girt or stud over up to six spans, with overhangs, to AISI S100-16. patternPlf is placed on every combination of spans. Gives moments both ways, shear, the web at every support with the moment there, uplift at a support, deflection and each reaction. directStrength: {} uses the Direct Strength Method. The same check as calc struct.cfs_spans.
+Check a lipped C-section joist, girt or stud over up to six spans, with overhangs, to AISI S100-16. patternPlf is placed on every combination of spans. Gives moments both ways, shear, the web at every support with the moment there, uplift at a support, deflection and each reaction. Say how long each load at a place bears on the flange (bearingIn), or that it comes in through a connection to the web, and the web is checked under it, and as pressed from both sides where a support is within 1.5 webs. directStrength: {} uses the Direct Strength Method. The same check as calc struct.cfs_spans.
 
 ```ts
 steelSpans(input: SteelSpansInput): SteelSpansResult
@@ -11699,7 +11701,7 @@ export default defineScript({
     const chord = { gravityLb: 800, leastGravityLb: 300, lyIn: 48, ltIn: 48, bracingSource: "SAMPLE: bridging at 48 in", end: { kind: "connector" as const, source: "SAMPLE: hold-down on each chord" } };
     const spec = (joistsFromIn: number, upliftLb: number) => ({
       wallId: wall, products,
-      layout: { stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, punchouts: structural.steelPunchouts("standard", "600S162-54", products), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN } },
+      layout: { stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, punchouts: structural.steelPunchouts("standard", "600S162-54", products), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN } },
       design: {
         method: "ASD" as const, combination: "SAMPLE: D + L, and D + 0.6W taken together", loadSource: SAMPLE, fyKsi: 50, fuKsi: 65, trackFuKsi: 65, trackFyKsi: 50, materialSource: "SAMPLE: ASTM A1003 ST50H",
         studAxialLb: 600, transversePsf: 18, servicePsf: 12, spanOver: 240, headerPlf: { "*": 450 }, headerServicePlf: { "*": 360 }, seat: { gapIn: 0.125, source: SAMPLE },
@@ -11761,6 +11763,9 @@ export default defineScript({
     const pair = { ...steel, designation: "600S162-54", heightFt: 9, lyIn: 54, ltIn: 54, bracingSource: SAMPLE, axialLb: 9000, ends: { kind: "seated" as const, gapIn: 0.0625, source: SAMPLE } };
     const together = structural.steelBuiltUpColumn({ ...pair, fasteners: { spacingIn: 12, availableLb: 900, source: "SAMPLE, from no maker" } });
     const apart = structural.steelBuiltUpColumn({ ...pair, fasteners: { spacingIn: 48, availableLb: 900, source: "SAMPLE, from no maker" } });
+    // Back to back, with a load 4 in clear of a jack: open until someone says what shows each web takes half of it.
+    const backToBack = { ...steel, designation: "800S162-54", assembly: "back_to_back" as const, detail: "SAMPLE: detail 6/S-900", spanFt: 5, uniformPlf: 200, bearingIn: 1.625, concentrated: { loadLb: 270, lengthIn: 1.625, clearIn: 4 }, fasteners: { spacingIn: 3, gaugeIn: 5, tensionLb: 3000, source: SAMPLE }, service: { uniformPlf: 150, spanOver: 360, source: SAMPLE } };
+    const pairedHeaders = [structural.steelHeader(backToBack), structural.steelHeader({ ...backToBack, webShare: { each: "half", flanges: "fastened", source: "SAMPLE: detail 6/S-900" } })].map((r) => { const end = r.checks.find((c) => c.key === "end"); return end?.capacity ? `end holds ${Math.round(end.capacity)} lb` : `end ${end?.status ?? "missing"}`; });
     const header = structural.steelHeader({ ...steel, designation: "1000S162-54", assembly: "box", detail: "SAMPLE: detail 4/S-900", spanFt: 6.25, uniformPlf: 450, bearingIn: 3, concentrated: { loadLb: 600, lengthIn: 1.625 }, topTrack: { thicknessIn: 0.0566, flangeIn: 1.25, flanges: "down_over_header" }, service: { uniformPlf: 600, spanOver: 360, source: SAMPLE } });
     const track = structural.steelTrack({ ...steel, designation: "600T150-54", use: "between_studs", spanIn: 16, spans: 3, points: [{ atIn: 5, loadLb: 250 }] });
     const uplift = structural.steelUplift({
@@ -11803,7 +11808,7 @@ export default defineScript({
     const loaded = { ...stud, axialLb: 800, uniformPlf: 16 };
     const both = (combined?: { source: string }) => structural.steelMember({ ...loaded, twist: { offsetIn: 0.8, source: SAMPLE, ...(combined ? { combined } : {}) } }).checks.find((c) => c.key === "twist");
     ctx.report("4. On their own", {
-      joist: say(joist), columnTiedAt12: `${together.acts}, ${say(together)}`, columnTiedAt48: `${apart.acts}: ${apart.why[0] ?? ""}`, header: say(header), track: say(track), uplift: say(uplift),
+      joist: say(joist), columnTiedAt12: `${together.acts}, ${say(together)}`, columnTiedAt48: `${apart.acts}: ${apart.why[0] ?? ""}`, header: say(header), pairedHeaders, track: say(track), uplift: say(uplift),
       clip: say(clip(68)), clipOnThinSteel: say(clip(33)),
       typeTwoWall: `opening factor ${perforated.openingFactor.toFixed(3)}, ${say(perforated)}`, seismicWall: quakes.map((r) => `S400-${r.edition.slice(2)}: chords and hold-downs hold ${Math.round(r.designShearLb)} lb${r.expected ? `, ${r.expected.factor.toFixed(3)} times nominal` : ""}, ${say(r)}`), studEndInTrack: [seated("2015"), seated("2020"), paired("back_to_back"), paired("back_to_back_jamb")].map((c) => `${c?.clause}: ${Math.round(c?.capacity ?? 0)} lb`), loadedEndBesideOpening: (["ASD", "LRFD"] as const).map((m) => { const c = jambEnd(m); return `${m}, ${c?.clause}: ${Math.round(c?.capacity ?? 0)} lb`; }),
       studBothWays: say(bothWays), studOffCenter: say(offCenter), compressedAndTwisted: { asked: both()?.how, chosen: both({ source: SAMPLE })?.how },
@@ -11911,7 +11916,7 @@ export default defineScript({
     const chord = { gravityLb: 800, leastGravityLb: 300, lyIn: 48, ltIn: 48, bracingSource: "SAMPLE: bridging at 48 in", end: { kind: "connector" as const, source: "SAMPLE: hold-down on each chord" } };
     const spec = (joistsFromIn: number, upliftLb: number) => ({
       wallId: wall, products,
-      layout: { stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, punchouts: structural.steelPunchouts("standard", "600S162-54", products), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN } },
+      layout: { stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, punchouts: structural.steelPunchouts("standard", "600S162-54", products), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN } },
       design: {
         method: "ASD" as const, combination: "SAMPLE: D + L, and D + 0.6W taken together", loadSource: SAMPLE, fyKsi: 50, fuKsi: 65, trackFuKsi: 65, trackFyKsi: 50, materialSource: "SAMPLE: ASTM A1003 ST50H",
         studAxialLb: 600, transversePsf: 18, servicePsf: 12, spanOver: 240, headerPlf: { "*": 450 }, headerServicePlf: { "*": 360 }, seat: { gapIn: 0.125, source: SAMPLE },
@@ -11973,6 +11978,9 @@ export default defineScript({
     const pair = { ...steel, designation: "600S162-54", heightFt: 9, lyIn: 54, ltIn: 54, bracingSource: SAMPLE, axialLb: 9000, ends: { kind: "seated" as const, gapIn: 0.0625, source: SAMPLE } };
     const together = structural.steelBuiltUpColumn({ ...pair, fasteners: { spacingIn: 12, availableLb: 900, source: "SAMPLE, from no maker" } });
     const apart = structural.steelBuiltUpColumn({ ...pair, fasteners: { spacingIn: 48, availableLb: 900, source: "SAMPLE, from no maker" } });
+    // Back to back, with a load 4 in clear of a jack: open until someone says what shows each web takes half of it.
+    const backToBack = { ...steel, designation: "800S162-54", assembly: "back_to_back" as const, detail: "SAMPLE: detail 6/S-900", spanFt: 5, uniformPlf: 200, bearingIn: 1.625, concentrated: { loadLb: 270, lengthIn: 1.625, clearIn: 4 }, fasteners: { spacingIn: 3, gaugeIn: 5, tensionLb: 3000, source: SAMPLE }, service: { uniformPlf: 150, spanOver: 360, source: SAMPLE } };
+    const pairedHeaders = [structural.steelHeader(backToBack), structural.steelHeader({ ...backToBack, webShare: { each: "half", flanges: "fastened", source: "SAMPLE: detail 6/S-900" } })].map((r) => { const end = r.checks.find((c) => c.key === "end"); return end?.capacity ? `end holds ${Math.round(end.capacity)} lb` : `end ${end?.status ?? "missing"}`; });
     const header = structural.steelHeader({ ...steel, designation: "1000S162-54", assembly: "box", detail: "SAMPLE: detail 4/S-900", spanFt: 6.25, uniformPlf: 450, bearingIn: 3, concentrated: { loadLb: 600, lengthIn: 1.625 }, topTrack: { thicknessIn: 0.0566, flangeIn: 1.25, flanges: "down_over_header" }, service: { uniformPlf: 600, spanOver: 360, source: SAMPLE } });
     const track = structural.steelTrack({ ...steel, designation: "600T150-54", use: "between_studs", spanIn: 16, spans: 3, points: [{ atIn: 5, loadLb: 250 }] });
     const uplift = structural.steelUplift({
@@ -12015,7 +12023,7 @@ export default defineScript({
     const loaded = { ...stud, axialLb: 800, uniformPlf: 16 };
     const both = (combined?: { source: string }) => structural.steelMember({ ...loaded, twist: { offsetIn: 0.8, source: SAMPLE, ...(combined ? { combined } : {}) } }).checks.find((c) => c.key === "twist");
     ctx.report("4. On their own", {
-      joist: say(joist), columnTiedAt12: `${together.acts}, ${say(together)}`, columnTiedAt48: `${apart.acts}: ${apart.why[0] ?? ""}`, header: say(header), track: say(track), uplift: say(uplift),
+      joist: say(joist), columnTiedAt12: `${together.acts}, ${say(together)}`, columnTiedAt48: `${apart.acts}: ${apart.why[0] ?? ""}`, header: say(header), pairedHeaders, track: say(track), uplift: say(uplift),
       clip: say(clip(68)), clipOnThinSteel: say(clip(33)),
       typeTwoWall: `opening factor ${perforated.openingFactor.toFixed(3)}, ${say(perforated)}`, seismicWall: quakes.map((r) => `S400-${r.edition.slice(2)}: chords and hold-downs hold ${Math.round(r.designShearLb)} lb${r.expected ? `, ${r.expected.factor.toFixed(3)} times nominal` : ""}, ${say(r)}`), studEndInTrack: [seated("2015"), seated("2020"), paired("back_to_back"), paired("back_to_back_jamb")].map((c) => `${c?.clause}: ${Math.round(c?.capacity ?? 0)} lb`), loadedEndBesideOpening: (["ASD", "LRFD"] as const).map((m) => { const c = jambEnd(m); return `${m}, ${c?.clause}: ${Math.round(c?.capacity ?? 0)} lb`; }),
       studBothWays: say(bothWays), studOffCenter: say(offCenter), compressedAndTwisted: { asked: both()?.how, chosen: both({ source: SAMPLE })?.how },
@@ -12038,7 +12046,7 @@ export default defineScript({
 
 ## structural.steelHeader
 
-Check a box or back-to-back header to AISI S240 B3.3, the same rules in 2015 and 2020: bending, shear, webs under bearings and loads, the fasteners that join the pair, and deflection. detail names where the assembly is drawn as the standard shows it. The same check as calc struct.cfs_header.
+Check a box or back-to-back header to AISI S240 B3.3, the same rules in 2015 and 2020: bending, shear, webs under bearings and loads, the fasteners that join the pair, and deflection. concentrated.clearIn is how far the nearest such load is from a jack: under 1.5 webs the two press on the same web. A back-to-back header there is checked as two single webs, and only where webShare says what shows each web takes half; without it the check stays open. detail names where the assembly is drawn as the standard shows it. The same check as calc struct.cfs_header.
 
 ```ts
 steelHeader(input: SteelHeaderInput): SteelHeaderResult
@@ -12123,7 +12131,7 @@ export default defineScript({
     const chord = { gravityLb: 800, leastGravityLb: 300, lyIn: 48, ltIn: 48, bracingSource: "SAMPLE: bridging at 48 in", end: { kind: "connector" as const, source: "SAMPLE: hold-down on each chord" } };
     const spec = (joistsFromIn: number, upliftLb: number) => ({
       wallId: wall, products,
-      layout: { stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, punchouts: structural.steelPunchouts("standard", "600S162-54", products), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN } },
+      layout: { stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, punchouts: structural.steelPunchouts("standard", "600S162-54", products), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN } },
       design: {
         method: "ASD" as const, combination: "SAMPLE: D + L, and D + 0.6W taken together", loadSource: SAMPLE, fyKsi: 50, fuKsi: 65, trackFuKsi: 65, trackFyKsi: 50, materialSource: "SAMPLE: ASTM A1003 ST50H",
         studAxialLb: 600, transversePsf: 18, servicePsf: 12, spanOver: 240, headerPlf: { "*": 450 }, headerServicePlf: { "*": 360 }, seat: { gapIn: 0.125, source: SAMPLE },
@@ -12185,6 +12193,9 @@ export default defineScript({
     const pair = { ...steel, designation: "600S162-54", heightFt: 9, lyIn: 54, ltIn: 54, bracingSource: SAMPLE, axialLb: 9000, ends: { kind: "seated" as const, gapIn: 0.0625, source: SAMPLE } };
     const together = structural.steelBuiltUpColumn({ ...pair, fasteners: { spacingIn: 12, availableLb: 900, source: "SAMPLE, from no maker" } });
     const apart = structural.steelBuiltUpColumn({ ...pair, fasteners: { spacingIn: 48, availableLb: 900, source: "SAMPLE, from no maker" } });
+    // Back to back, with a load 4 in clear of a jack: open until someone says what shows each web takes half of it.
+    const backToBack = { ...steel, designation: "800S162-54", assembly: "back_to_back" as const, detail: "SAMPLE: detail 6/S-900", spanFt: 5, uniformPlf: 200, bearingIn: 1.625, concentrated: { loadLb: 270, lengthIn: 1.625, clearIn: 4 }, fasteners: { spacingIn: 3, gaugeIn: 5, tensionLb: 3000, source: SAMPLE }, service: { uniformPlf: 150, spanOver: 360, source: SAMPLE } };
+    const pairedHeaders = [structural.steelHeader(backToBack), structural.steelHeader({ ...backToBack, webShare: { each: "half", flanges: "fastened", source: "SAMPLE: detail 6/S-900" } })].map((r) => { const end = r.checks.find((c) => c.key === "end"); return end?.capacity ? `end holds ${Math.round(end.capacity)} lb` : `end ${end?.status ?? "missing"}`; });
     const header = structural.steelHeader({ ...steel, designation: "1000S162-54", assembly: "box", detail: "SAMPLE: detail 4/S-900", spanFt: 6.25, uniformPlf: 450, bearingIn: 3, concentrated: { loadLb: 600, lengthIn: 1.625 }, topTrack: { thicknessIn: 0.0566, flangeIn: 1.25, flanges: "down_over_header" }, service: { uniformPlf: 600, spanOver: 360, source: SAMPLE } });
     const track = structural.steelTrack({ ...steel, designation: "600T150-54", use: "between_studs", spanIn: 16, spans: 3, points: [{ atIn: 5, loadLb: 250 }] });
     const uplift = structural.steelUplift({
@@ -12227,7 +12238,7 @@ export default defineScript({
     const loaded = { ...stud, axialLb: 800, uniformPlf: 16 };
     const both = (combined?: { source: string }) => structural.steelMember({ ...loaded, twist: { offsetIn: 0.8, source: SAMPLE, ...(combined ? { combined } : {}) } }).checks.find((c) => c.key === "twist");
     ctx.report("4. On their own", {
-      joist: say(joist), columnTiedAt12: `${together.acts}, ${say(together)}`, columnTiedAt48: `${apart.acts}: ${apart.why[0] ?? ""}`, header: say(header), track: say(track), uplift: say(uplift),
+      joist: say(joist), columnTiedAt12: `${together.acts}, ${say(together)}`, columnTiedAt48: `${apart.acts}: ${apart.why[0] ?? ""}`, header: say(header), pairedHeaders, track: say(track), uplift: say(uplift),
       clip: say(clip(68)), clipOnThinSteel: say(clip(33)),
       typeTwoWall: `opening factor ${perforated.openingFactor.toFixed(3)}, ${say(perforated)}`, seismicWall: quakes.map((r) => `S400-${r.edition.slice(2)}: chords and hold-downs hold ${Math.round(r.designShearLb)} lb${r.expected ? `, ${r.expected.factor.toFixed(3)} times nominal` : ""}, ${say(r)}`), studEndInTrack: [seated("2015"), seated("2020"), paired("back_to_back"), paired("back_to_back_jamb")].map((c) => `${c?.clause}: ${Math.round(c?.capacity ?? 0)} lb`), loadedEndBesideOpening: (["ASD", "LRFD"] as const).map((m) => { const c = jambEnd(m); return `${m}, ${c?.clause}: ${Math.round(c?.capacity ?? 0)} lb`; }),
       studBothWays: say(bothWays), studOffCenter: say(offCenter), compressedAndTwisted: { asked: both()?.how, chosen: both({ source: SAMPLE })?.how },
@@ -12335,7 +12346,7 @@ export default defineScript({
     const chord = { gravityLb: 800, leastGravityLb: 300, lyIn: 48, ltIn: 48, bracingSource: "SAMPLE: bridging at 48 in", end: { kind: "connector" as const, source: "SAMPLE: hold-down on each chord" } };
     const spec = (joistsFromIn: number, upliftLb: number) => ({
       wallId: wall, products,
-      layout: { stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, punchouts: structural.steelPunchouts("standard", "600S162-54", products), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN } },
+      layout: { stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, punchouts: structural.steelPunchouts("standard", "600S162-54", products), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN } },
       design: {
         method: "ASD" as const, combination: "SAMPLE: D + L, and D + 0.6W taken together", loadSource: SAMPLE, fyKsi: 50, fuKsi: 65, trackFuKsi: 65, trackFyKsi: 50, materialSource: "SAMPLE: ASTM A1003 ST50H",
         studAxialLb: 600, transversePsf: 18, servicePsf: 12, spanOver: 240, headerPlf: { "*": 450 }, headerServicePlf: { "*": 360 }, seat: { gapIn: 0.125, source: SAMPLE },
@@ -12397,6 +12408,9 @@ export default defineScript({
     const pair = { ...steel, designation: "600S162-54", heightFt: 9, lyIn: 54, ltIn: 54, bracingSource: SAMPLE, axialLb: 9000, ends: { kind: "seated" as const, gapIn: 0.0625, source: SAMPLE } };
     const together = structural.steelBuiltUpColumn({ ...pair, fasteners: { spacingIn: 12, availableLb: 900, source: "SAMPLE, from no maker" } });
     const apart = structural.steelBuiltUpColumn({ ...pair, fasteners: { spacingIn: 48, availableLb: 900, source: "SAMPLE, from no maker" } });
+    // Back to back, with a load 4 in clear of a jack: open until someone says what shows each web takes half of it.
+    const backToBack = { ...steel, designation: "800S162-54", assembly: "back_to_back" as const, detail: "SAMPLE: detail 6/S-900", spanFt: 5, uniformPlf: 200, bearingIn: 1.625, concentrated: { loadLb: 270, lengthIn: 1.625, clearIn: 4 }, fasteners: { spacingIn: 3, gaugeIn: 5, tensionLb: 3000, source: SAMPLE }, service: { uniformPlf: 150, spanOver: 360, source: SAMPLE } };
+    const pairedHeaders = [structural.steelHeader(backToBack), structural.steelHeader({ ...backToBack, webShare: { each: "half", flanges: "fastened", source: "SAMPLE: detail 6/S-900" } })].map((r) => { const end = r.checks.find((c) => c.key === "end"); return end?.capacity ? `end holds ${Math.round(end.capacity)} lb` : `end ${end?.status ?? "missing"}`; });
     const header = structural.steelHeader({ ...steel, designation: "1000S162-54", assembly: "box", detail: "SAMPLE: detail 4/S-900", spanFt: 6.25, uniformPlf: 450, bearingIn: 3, concentrated: { loadLb: 600, lengthIn: 1.625 }, topTrack: { thicknessIn: 0.0566, flangeIn: 1.25, flanges: "down_over_header" }, service: { uniformPlf: 600, spanOver: 360, source: SAMPLE } });
     const track = structural.steelTrack({ ...steel, designation: "600T150-54", use: "between_studs", spanIn: 16, spans: 3, points: [{ atIn: 5, loadLb: 250 }] });
     const uplift = structural.steelUplift({
@@ -12439,7 +12453,7 @@ export default defineScript({
     const loaded = { ...stud, axialLb: 800, uniformPlf: 16 };
     const both = (combined?: { source: string }) => structural.steelMember({ ...loaded, twist: { offsetIn: 0.8, source: SAMPLE, ...(combined ? { combined } : {}) } }).checks.find((c) => c.key === "twist");
     ctx.report("4. On their own", {
-      joist: say(joist), columnTiedAt12: `${together.acts}, ${say(together)}`, columnTiedAt48: `${apart.acts}: ${apart.why[0] ?? ""}`, header: say(header), track: say(track), uplift: say(uplift),
+      joist: say(joist), columnTiedAt12: `${together.acts}, ${say(together)}`, columnTiedAt48: `${apart.acts}: ${apart.why[0] ?? ""}`, header: say(header), pairedHeaders, track: say(track), uplift: say(uplift),
       clip: say(clip(68)), clipOnThinSteel: say(clip(33)),
       typeTwoWall: `opening factor ${perforated.openingFactor.toFixed(3)}, ${say(perforated)}`, seismicWall: quakes.map((r) => `S400-${r.edition.slice(2)}: chords and hold-downs hold ${Math.round(r.designShearLb)} lb${r.expected ? `, ${r.expected.factor.toFixed(3)} times nominal` : ""}, ${say(r)}`), studEndInTrack: [seated("2015"), seated("2020"), paired("back_to_back"), paired("back_to_back_jamb")].map((c) => `${c?.clause}: ${Math.round(c?.capacity ?? 0)} lb`), loadedEndBesideOpening: (["ASD", "LRFD"] as const).map((m) => { const c = jambEnd(m); return `${m}, ${c?.clause}: ${Math.round(c?.capacity ?? 0)} lb`; }),
       studBothWays: say(bothWays), studOffCenter: say(offCenter), compressedAndTwisted: { asked: both()?.how, chosen: both({ source: SAMPLE })?.how },
@@ -12547,7 +12561,7 @@ export default defineScript({
     const chord = { gravityLb: 800, leastGravityLb: 300, lyIn: 48, ltIn: 48, bracingSource: "SAMPLE: bridging at 48 in", end: { kind: "connector" as const, source: "SAMPLE: hold-down on each chord" } };
     const spec = (joistsFromIn: number, upliftLb: number) => ({
       wallId: wall, products,
-      layout: { stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, punchouts: structural.steelPunchouts("standard", "600S162-54", products), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN } },
+      layout: { stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, punchouts: structural.steelPunchouts("standard", "600S162-54", products), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN } },
       design: {
         method: "ASD" as const, combination: "SAMPLE: D + L, and D + 0.6W taken together", loadSource: SAMPLE, fyKsi: 50, fuKsi: 65, trackFuKsi: 65, trackFyKsi: 50, materialSource: "SAMPLE: ASTM A1003 ST50H",
         studAxialLb: 600, transversePsf: 18, servicePsf: 12, spanOver: 240, headerPlf: { "*": 450 }, headerServicePlf: { "*": 360 }, seat: { gapIn: 0.125, source: SAMPLE },
@@ -12609,6 +12623,9 @@ export default defineScript({
     const pair = { ...steel, designation: "600S162-54", heightFt: 9, lyIn: 54, ltIn: 54, bracingSource: SAMPLE, axialLb: 9000, ends: { kind: "seated" as const, gapIn: 0.0625, source: SAMPLE } };
     const together = structural.steelBuiltUpColumn({ ...pair, fasteners: { spacingIn: 12, availableLb: 900, source: "SAMPLE, from no maker" } });
     const apart = structural.steelBuiltUpColumn({ ...pair, fasteners: { spacingIn: 48, availableLb: 900, source: "SAMPLE, from no maker" } });
+    // Back to back, with a load 4 in clear of a jack: open until someone says what shows each web takes half of it.
+    const backToBack = { ...steel, designation: "800S162-54", assembly: "back_to_back" as const, detail: "SAMPLE: detail 6/S-900", spanFt: 5, uniformPlf: 200, bearingIn: 1.625, concentrated: { loadLb: 270, lengthIn: 1.625, clearIn: 4 }, fasteners: { spacingIn: 3, gaugeIn: 5, tensionLb: 3000, source: SAMPLE }, service: { uniformPlf: 150, spanOver: 360, source: SAMPLE } };
+    const pairedHeaders = [structural.steelHeader(backToBack), structural.steelHeader({ ...backToBack, webShare: { each: "half", flanges: "fastened", source: "SAMPLE: detail 6/S-900" } })].map((r) => { const end = r.checks.find((c) => c.key === "end"); return end?.capacity ? `end holds ${Math.round(end.capacity)} lb` : `end ${end?.status ?? "missing"}`; });
     const header = structural.steelHeader({ ...steel, designation: "1000S162-54", assembly: "box", detail: "SAMPLE: detail 4/S-900", spanFt: 6.25, uniformPlf: 450, bearingIn: 3, concentrated: { loadLb: 600, lengthIn: 1.625 }, topTrack: { thicknessIn: 0.0566, flangeIn: 1.25, flanges: "down_over_header" }, service: { uniformPlf: 600, spanOver: 360, source: SAMPLE } });
     const track = structural.steelTrack({ ...steel, designation: "600T150-54", use: "between_studs", spanIn: 16, spans: 3, points: [{ atIn: 5, loadLb: 250 }] });
     const uplift = structural.steelUplift({
@@ -12651,7 +12668,7 @@ export default defineScript({
     const loaded = { ...stud, axialLb: 800, uniformPlf: 16 };
     const both = (combined?: { source: string }) => structural.steelMember({ ...loaded, twist: { offsetIn: 0.8, source: SAMPLE, ...(combined ? { combined } : {}) } }).checks.find((c) => c.key === "twist");
     ctx.report("4. On their own", {
-      joist: say(joist), columnTiedAt12: `${together.acts}, ${say(together)}`, columnTiedAt48: `${apart.acts}: ${apart.why[0] ?? ""}`, header: say(header), track: say(track), uplift: say(uplift),
+      joist: say(joist), columnTiedAt12: `${together.acts}, ${say(together)}`, columnTiedAt48: `${apart.acts}: ${apart.why[0] ?? ""}`, header: say(header), pairedHeaders, track: say(track), uplift: say(uplift),
       clip: say(clip(68)), clipOnThinSteel: say(clip(33)),
       typeTwoWall: `opening factor ${perforated.openingFactor.toFixed(3)}, ${say(perforated)}`, seismicWall: quakes.map((r) => `S400-${r.edition.slice(2)}: chords and hold-downs hold ${Math.round(r.designShearLb)} lb${r.expected ? `, ${r.expected.factor.toFixed(3)} times nominal` : ""}, ${say(r)}`), studEndInTrack: [seated("2015"), seated("2020"), paired("back_to_back"), paired("back_to_back_jamb")].map((c) => `${c?.clause}: ${Math.round(c?.capacity ?? 0)} lb`), loadedEndBesideOpening: (["ASD", "LRFD"] as const).map((m) => { const c = jambEnd(m); return `${m}, ${c?.clause}: ${Math.round(c?.capacity ?? 0)} lb`; }),
       studBothWays: say(bothWays), studOffCenter: say(offCenter), compressedAndTwisted: { asked: both()?.how, chosen: both({ source: SAMPLE })?.how },
@@ -12759,7 +12776,7 @@ export default defineScript({
     const chord = { gravityLb: 800, leastGravityLb: 300, lyIn: 48, ltIn: 48, bracingSource: "SAMPLE: bridging at 48 in", end: { kind: "connector" as const, source: "SAMPLE: hold-down on each chord" } };
     const spec = (joistsFromIn: number, upliftLb: number) => ({
       wallId: wall, products,
-      layout: { stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, punchouts: structural.steelPunchouts("standard", "600S162-54", products), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN } },
+      layout: { stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, punchouts: structural.steelPunchouts("standard", "600S162-54", products), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN } },
       design: {
         method: "ASD" as const, combination: "SAMPLE: D + L, and D + 0.6W taken together", loadSource: SAMPLE, fyKsi: 50, fuKsi: 65, trackFuKsi: 65, trackFyKsi: 50, materialSource: "SAMPLE: ASTM A1003 ST50H",
         studAxialLb: 600, transversePsf: 18, servicePsf: 12, spanOver: 240, headerPlf: { "*": 450 }, headerServicePlf: { "*": 360 }, seat: { gapIn: 0.125, source: SAMPLE },
@@ -12821,6 +12838,9 @@ export default defineScript({
     const pair = { ...steel, designation: "600S162-54", heightFt: 9, lyIn: 54, ltIn: 54, bracingSource: SAMPLE, axialLb: 9000, ends: { kind: "seated" as const, gapIn: 0.0625, source: SAMPLE } };
     const together = structural.steelBuiltUpColumn({ ...pair, fasteners: { spacingIn: 12, availableLb: 900, source: "SAMPLE, from no maker" } });
     const apart = structural.steelBuiltUpColumn({ ...pair, fasteners: { spacingIn: 48, availableLb: 900, source: "SAMPLE, from no maker" } });
+    // Back to back, with a load 4 in clear of a jack: open until someone says what shows each web takes half of it.
+    const backToBack = { ...steel, designation: "800S162-54", assembly: "back_to_back" as const, detail: "SAMPLE: detail 6/S-900", spanFt: 5, uniformPlf: 200, bearingIn: 1.625, concentrated: { loadLb: 270, lengthIn: 1.625, clearIn: 4 }, fasteners: { spacingIn: 3, gaugeIn: 5, tensionLb: 3000, source: SAMPLE }, service: { uniformPlf: 150, spanOver: 360, source: SAMPLE } };
+    const pairedHeaders = [structural.steelHeader(backToBack), structural.steelHeader({ ...backToBack, webShare: { each: "half", flanges: "fastened", source: "SAMPLE: detail 6/S-900" } })].map((r) => { const end = r.checks.find((c) => c.key === "end"); return end?.capacity ? `end holds ${Math.round(end.capacity)} lb` : `end ${end?.status ?? "missing"}`; });
     const header = structural.steelHeader({ ...steel, designation: "1000S162-54", assembly: "box", detail: "SAMPLE: detail 4/S-900", spanFt: 6.25, uniformPlf: 450, bearingIn: 3, concentrated: { loadLb: 600, lengthIn: 1.625 }, topTrack: { thicknessIn: 0.0566, flangeIn: 1.25, flanges: "down_over_header" }, service: { uniformPlf: 600, spanOver: 360, source: SAMPLE } });
     const track = structural.steelTrack({ ...steel, designation: "600T150-54", use: "between_studs", spanIn: 16, spans: 3, points: [{ atIn: 5, loadLb: 250 }] });
     const uplift = structural.steelUplift({
@@ -12863,7 +12883,7 @@ export default defineScript({
     const loaded = { ...stud, axialLb: 800, uniformPlf: 16 };
     const both = (combined?: { source: string }) => structural.steelMember({ ...loaded, twist: { offsetIn: 0.8, source: SAMPLE, ...(combined ? { combined } : {}) } }).checks.find((c) => c.key === "twist");
     ctx.report("4. On their own", {
-      joist: say(joist), columnTiedAt12: `${together.acts}, ${say(together)}`, columnTiedAt48: `${apart.acts}: ${apart.why[0] ?? ""}`, header: say(header), track: say(track), uplift: say(uplift),
+      joist: say(joist), columnTiedAt12: `${together.acts}, ${say(together)}`, columnTiedAt48: `${apart.acts}: ${apart.why[0] ?? ""}`, header: say(header), pairedHeaders, track: say(track), uplift: say(uplift),
       clip: say(clip(68)), clipOnThinSteel: say(clip(33)),
       typeTwoWall: `opening factor ${perforated.openingFactor.toFixed(3)}, ${say(perforated)}`, seismicWall: quakes.map((r) => `S400-${r.edition.slice(2)}: chords and hold-downs hold ${Math.round(r.designShearLb)} lb${r.expected ? `, ${r.expected.factor.toFixed(3)} times nominal` : ""}, ${say(r)}`), studEndInTrack: [seated("2015"), seated("2020"), paired("back_to_back"), paired("back_to_back_jamb")].map((c) => `${c?.clause}: ${Math.round(c?.capacity ?? 0)} lb`), loadedEndBesideOpening: (["ASD", "LRFD"] as const).map((m) => { const c = jambEnd(m); return `${m}, ${c?.clause}: ${Math.round(c?.capacity ?? 0)} lb`; }),
       studBothWays: say(bothWays), studOffCenter: say(offCenter), compressedAndTwisted: { asked: both()?.how, chosen: both({ source: SAMPLE })?.how },
@@ -12878,6 +12898,200 @@ export default defineScript({
     const first = structural.steelPrescriptive(house);
     ctx.report("5. Prescriptive", { verdict: first.verdict, joist: first.picks[0]?.lightest, missing: first.missing, withFourStories: structural.steelPrescriptive({ ...house, stories: 4 }).verdict });
     ctx.label(`Steel wall and its systems: ${read.engineering}. SAMPLE values, not for construction.`);
+  },
+});
+```
+
+</details>
+
+## structural.steelBracing
+
+What a brace of a lipped C-section has to hold at each flange, by AISI S100-16 C2: from a load off the shear center, loads at places, load across the member and compression, with the stiffness compression asks for. rule far_flange is a joist or rafter that deck holds on its other flange (S240 B2.6 and B4.5), and wall is S240 B3.4.1. Each is compared with the piece's own strength, its connection, its stiffness and where a line of braces is anchored. What you leave out stays open: a piece that is only drawn braces nothing. The same check as calc struct.cfs_bracing.
+
+```ts
+steelBracing(input: SteelBracingInput): SteelBracingResult
+```
+
+Topics: structural, cold-formed steel, light gauge, steel stud, metal stud, CFS, AISI S100, AISI S240, bracing, bridging, blocking, torsion, twist, unbraced length, anchorage, stiffness
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A steel floor girder and the things that decide whether it works besides its
+ * own bending: the braces, the webs where loads land, and the joints.
+ *
+ * 1. The girder over two spans with joists sitting on it (structural.steelSpans).
+ *    Each joist says how long it bears, so the web under it is checked. One
+ *    lands close to a support, where the two press on the same web.
+ * 2. That bearing alone, bare and with a piece of stud fastened to the web
+ *    (structural.steelBearing), then a joist's end with a clip angle to its rim.
+ * 3. The blocking that braces the girder (structural.steelBracing): the force at
+ *    each brace, its connection and its anchorage. Then the same blocking only
+ *    drawn, which stays open.
+ * 4. A flat strap screwed to the girder with screws close together
+ *    (structural.steelScrews), told apart as screw, sheet and strap.
+ * 5. A hold-down to concrete by its document's limits, with the result of the
+ *    anchorage calculation behind it (structural.steelConnector).
+ *
+ * Every load and every stated strength is a SAMPLE number.
+ *
+ * Run it: `npm run example -- steel-bracing-and-bearing`.
+ */
+import { defineScript, structural } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  notes: { publicNote: "Check a steel girder's braces, bearings and joints from stated SAMPLE loads. It places nothing." },
+  run(ctx) {
+    const said = { fyKsi: 50, fuKsi: 65, materialSource: "SAMPLE: ASTM A1003 Grade 50", method: "ASD" as const, combination: "D + L", loadSource: "SAMPLE: floor take-down" };
+    const girder = { ...said, designation: "1200S250-97" };
+    const short = (r: { checks: readonly { label: string; status: string; ratio: number | null }[] }) => r.checks.map((c) => `${c.label}: ${c.ratio === null ? c.status : c.ratio.toFixed(2)}`);
+
+    // 1. Joists 16 in apart, their 1-5/8 in flanges on the girder's.
+    const joists = Array.from({ length: 14 }, (_, i) => ({ atFt: 1 + (i * 16) / 12, loadLb: 260, bearingIn: 1.625 }));
+    const span = structural.steelSpans({
+      ...girder, spansFt: [10, 9], bearingIn: [3.5, 5.5, 3.5], steadyPlf: 8, points: joists,
+      braces: { topIn: 48, bottomIn: 48, source: "SAMPLE: blocking at 4 ft, detail 7/S-900" }, service: { steadyPlf: 8, points: joists.map(({ atFt }) => ({ atFt, loadLb: 180 })), spanOver: 360, source: "SAMPLE" },
+    });
+    ctx.report("1. Girder", { passes: span.passes, complete: span.complete, worst: span.worst, checks: short(span).slice(0, 12) });
+
+    // 2. The middle support, with a joist straight over it.
+    const middle = { ...girder, loadLb: span.reactions[1]?.mostLb ?? 0, bearingIn: 5.5, endIn: 100, oppositeIn: 0 };
+    const stiffener = { designation: "362S162-54", fyKsi: 50, lengthIn: 11.75, fasteners: 4, firstFastenerIn: 1.5, fullBearing: true, source: "SAMPLE: detail 8/S-900" };
+    const [bare, stiff] = [structural.steelBearing(middle), structural.steelBearing({ ...middle, stiffener })];
+    const rim = structural.steelBearing({
+      ...said, designation: "1000S162-54", loadLb: 1500, bearingIn: 1.5, endIn: 0, oppositeIn: 0,
+      clipAngle: { legIn: 1.5, thicknessIn: 0.0566, fyKsi: 33, lengthIn: 9.75, screwNo: 8, screwsPerLeg: 3, rim: { designation: "1000T125-54", fyKsi: 50, source: "SAMPLE" }, source: "SAMPLE: detail 9/S-900" },
+    });
+    ctx.report("2. Bearings", { case: bare.at, bare: short(bare), stiffened: short(stiff), joistAtRim: short(rim) });
+
+    // 3. A line of blocking between two girders, anchored to the wall beside them.
+    const bracing = {
+      designation: girder.designation, method: said.method, combination: said.combination, loadSource: said.loadSource, rule: "both_flanges" as const, lengthFt: 10, bracesFt: [4, 8],
+      uniformPlf: 8, points: joists.filter((p) => p.atFt < 10).map(({ atFt, loadLb }) => ({ atFt, loadLb })),
+    };
+    const built = { kind: "1000S162-54 blocking, clipped at both ends", strengthLb: 1200, connectionLb: 800, membersPerAnchor: 2, anchorLb: 900, holds: true, source: "SAMPLE: detail 7/S-900" };
+    const held = structural.steelBracing({ ...bracing, brace: built });
+    const drawn = structural.steelBracing({ ...bracing, brace: { kind: "blocking, drawn only", source: "SAMPLE: plan S-201" } });
+    ctx.report("3. Bracing", { atEachFlangeLb: Math.round(held.forceLb), gatheredLb: Math.round(held.gatheredLb ?? 0), passes: held.passes, checks: short(held), drawnOnly: { complete: drawn.complete, open: drawn.checks.filter((c) => c.status === "not_checked").map((c) => c.label) } });
+
+    // 4. Six screws two by two, closer than three diameters.
+    const joint = structural.steelScrews({
+      head: { thicknessIn: 0.0451, fyKsi: 50, fuKsi: 65 }, far: { thicknessIn: 0.1017, fyKsi: 50, fuKsi: 65 }, screw: { size: "No. 10", diameterIn: 0.19, nominalShearLb: 1400, source: "SAMPLE, from no maker" },
+      count: 6, shearLb: 1100, spacingIn: 0.5, edgeIn: 0.6, endIn: 0.75, spacingRule: "framing", strap: { of: "head", widthIn: 2, across: 2 }, loadSource: said.loadSource, method: said.method,
+    });
+    ctx.report("4. Strap and screws", { passes: joint.passes, checks: short({ checks: joint.joint }) });
+
+    // 5. The product covers its own steel and screws, and the anchorage calculation covers the concrete.
+    const holdDown = structural.steelConnector({
+      method: said.method, combination: "0.6D + 0.6W", loadSource: said.loadSource, demand: { upLb: 2100 },
+      product: { kind: "hold_down", name: "SAMPLE hold-down, from no maker", document: "SAMPLE: project calculation H-2", evidence: "calculated", method: said.method, strengths: { upLb: 3000 }, limits: { substrate: "concrete", memberMils: 54, supportPsi: 2500, embedmentIn: 6, edgeIn: 2.5 } },
+      installed: { substrate: "concrete", memberMils: 97, supportPsi: 3000, embedmentIn: 7, edgeIn: 2.75, source: "SAMPLE: detail 10/S-900" },
+      substrateCheck: { calc: "struct.anchorage", ratio: 0.72, source: "SAMPLE: calculation A-4" },
+    });
+    ctx.report("5. Hold-down", { passes: holdDown.passes, checks: short(holdDown), stillToSettle: holdDown.external });
+    ctx.label(`Steel girder: ${span.passes && stiff.passes && held.passes ? "its members, bearings and braces pass" : "see the report"}. SAMPLE values, not for construction.`);
+  },
+});
+```
+
+</details>
+
+## structural.steelBearing
+
+Check a lipped C-section's web at one bearing. oppositeIn, the clear distance to the nearest load across from it, and endIn decide which of S100 G5's four cases it is. stiffener is a piece of stud or track fastened to the web (S100 F5.1 where it is thick enough, F5.2 where loads press on both flanges), and clipAngle a joist's end at its rim track (S240 B2.5.1). A stiffener no rule covers is said to be so and not counted. The same check as calc struct.cfs_bearing.
+
+```ts
+steelBearing(input: SteelBearingInput): SteelBearingResult
+```
+
+Topics: structural, cold-formed steel, light gauge, steel stud, metal stud, CFS, AISI S100, AISI S240, web crippling, bearing, bearing stiffener, web stiffener, clip angle, rim track, joist
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A steel floor girder and the things that decide whether it works besides its
+ * own bending: the braces, the webs where loads land, and the joints.
+ *
+ * 1. The girder over two spans with joists sitting on it (structural.steelSpans).
+ *    Each joist says how long it bears, so the web under it is checked. One
+ *    lands close to a support, where the two press on the same web.
+ * 2. That bearing alone, bare and with a piece of stud fastened to the web
+ *    (structural.steelBearing), then a joist's end with a clip angle to its rim.
+ * 3. The blocking that braces the girder (structural.steelBracing): the force at
+ *    each brace, its connection and its anchorage. Then the same blocking only
+ *    drawn, which stays open.
+ * 4. A flat strap screwed to the girder with screws close together
+ *    (structural.steelScrews), told apart as screw, sheet and strap.
+ * 5. A hold-down to concrete by its document's limits, with the result of the
+ *    anchorage calculation behind it (structural.steelConnector).
+ *
+ * Every load and every stated strength is a SAMPLE number.
+ *
+ * Run it: `npm run example -- steel-bracing-and-bearing`.
+ */
+import { defineScript, structural } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  notes: { publicNote: "Check a steel girder's braces, bearings and joints from stated SAMPLE loads. It places nothing." },
+  run(ctx) {
+    const said = { fyKsi: 50, fuKsi: 65, materialSource: "SAMPLE: ASTM A1003 Grade 50", method: "ASD" as const, combination: "D + L", loadSource: "SAMPLE: floor take-down" };
+    const girder = { ...said, designation: "1200S250-97" };
+    const short = (r: { checks: readonly { label: string; status: string; ratio: number | null }[] }) => r.checks.map((c) => `${c.label}: ${c.ratio === null ? c.status : c.ratio.toFixed(2)}`);
+
+    // 1. Joists 16 in apart, their 1-5/8 in flanges on the girder's.
+    const joists = Array.from({ length: 14 }, (_, i) => ({ atFt: 1 + (i * 16) / 12, loadLb: 260, bearingIn: 1.625 }));
+    const span = structural.steelSpans({
+      ...girder, spansFt: [10, 9], bearingIn: [3.5, 5.5, 3.5], steadyPlf: 8, points: joists,
+      braces: { topIn: 48, bottomIn: 48, source: "SAMPLE: blocking at 4 ft, detail 7/S-900" }, service: { steadyPlf: 8, points: joists.map(({ atFt }) => ({ atFt, loadLb: 180 })), spanOver: 360, source: "SAMPLE" },
+    });
+    ctx.report("1. Girder", { passes: span.passes, complete: span.complete, worst: span.worst, checks: short(span).slice(0, 12) });
+
+    // 2. The middle support, with a joist straight over it.
+    const middle = { ...girder, loadLb: span.reactions[1]?.mostLb ?? 0, bearingIn: 5.5, endIn: 100, oppositeIn: 0 };
+    const stiffener = { designation: "362S162-54", fyKsi: 50, lengthIn: 11.75, fasteners: 4, firstFastenerIn: 1.5, fullBearing: true, source: "SAMPLE: detail 8/S-900" };
+    const [bare, stiff] = [structural.steelBearing(middle), structural.steelBearing({ ...middle, stiffener })];
+    const rim = structural.steelBearing({
+      ...said, designation: "1000S162-54", loadLb: 1500, bearingIn: 1.5, endIn: 0, oppositeIn: 0,
+      clipAngle: { legIn: 1.5, thicknessIn: 0.0566, fyKsi: 33, lengthIn: 9.75, screwNo: 8, screwsPerLeg: 3, rim: { designation: "1000T125-54", fyKsi: 50, source: "SAMPLE" }, source: "SAMPLE: detail 9/S-900" },
+    });
+    ctx.report("2. Bearings", { case: bare.at, bare: short(bare), stiffened: short(stiff), joistAtRim: short(rim) });
+
+    // 3. A line of blocking between two girders, anchored to the wall beside them.
+    const bracing = {
+      designation: girder.designation, method: said.method, combination: said.combination, loadSource: said.loadSource, rule: "both_flanges" as const, lengthFt: 10, bracesFt: [4, 8],
+      uniformPlf: 8, points: joists.filter((p) => p.atFt < 10).map(({ atFt, loadLb }) => ({ atFt, loadLb })),
+    };
+    const built = { kind: "1000S162-54 blocking, clipped at both ends", strengthLb: 1200, connectionLb: 800, membersPerAnchor: 2, anchorLb: 900, holds: true, source: "SAMPLE: detail 7/S-900" };
+    const held = structural.steelBracing({ ...bracing, brace: built });
+    const drawn = structural.steelBracing({ ...bracing, brace: { kind: "blocking, drawn only", source: "SAMPLE: plan S-201" } });
+    ctx.report("3. Bracing", { atEachFlangeLb: Math.round(held.forceLb), gatheredLb: Math.round(held.gatheredLb ?? 0), passes: held.passes, checks: short(held), drawnOnly: { complete: drawn.complete, open: drawn.checks.filter((c) => c.status === "not_checked").map((c) => c.label) } });
+
+    // 4. Six screws two by two, closer than three diameters.
+    const joint = structural.steelScrews({
+      head: { thicknessIn: 0.0451, fyKsi: 50, fuKsi: 65 }, far: { thicknessIn: 0.1017, fyKsi: 50, fuKsi: 65 }, screw: { size: "No. 10", diameterIn: 0.19, nominalShearLb: 1400, source: "SAMPLE, from no maker" },
+      count: 6, shearLb: 1100, spacingIn: 0.5, edgeIn: 0.6, endIn: 0.75, spacingRule: "framing", strap: { of: "head", widthIn: 2, across: 2 }, loadSource: said.loadSource, method: said.method,
+    });
+    ctx.report("4. Strap and screws", { passes: joint.passes, checks: short({ checks: joint.joint }) });
+
+    // 5. The product covers its own steel and screws, and the anchorage calculation covers the concrete.
+    const holdDown = structural.steelConnector({
+      method: said.method, combination: "0.6D + 0.6W", loadSource: said.loadSource, demand: { upLb: 2100 },
+      product: { kind: "hold_down", name: "SAMPLE hold-down, from no maker", document: "SAMPLE: project calculation H-2", evidence: "calculated", method: said.method, strengths: { upLb: 3000 }, limits: { substrate: "concrete", memberMils: 54, supportPsi: 2500, embedmentIn: 6, edgeIn: 2.5 } },
+      installed: { substrate: "concrete", memberMils: 97, supportPsi: 3000, embedmentIn: 7, edgeIn: 2.75, source: "SAMPLE: detail 10/S-900" },
+      substrateCheck: { calc: "struct.anchorage", ratio: 0.72, source: "SAMPLE: calculation A-4" },
+    });
+    ctx.report("5. Hold-down", { passes: holdDown.passes, checks: short(holdDown), stillToSettle: holdDown.external });
+    ctx.label(`Steel girder: ${span.passes && stiff.passes && held.passes ? "its members, bearings and braces pass" : "see the report"}. SAMPLE values, not for construction.`);
   },
 });
 ```
@@ -12971,7 +13185,7 @@ export default defineScript({
     const chord = { gravityLb: 800, leastGravityLb: 300, lyIn: 48, ltIn: 48, bracingSource: "SAMPLE: bridging at 48 in", end: { kind: "connector" as const, source: "SAMPLE: hold-down on each chord" } };
     const spec = (joistsFromIn: number, upliftLb: number) => ({
       wallId: wall, products,
-      layout: { stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, punchouts: structural.steelPunchouts("standard", "600S162-54", products), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN } },
+      layout: { stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, punchouts: structural.steelPunchouts("standard", "600S162-54", products), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN } },
       design: {
         method: "ASD" as const, combination: "SAMPLE: D + L, and D + 0.6W taken together", loadSource: SAMPLE, fyKsi: 50, fuKsi: 65, trackFuKsi: 65, trackFyKsi: 50, materialSource: "SAMPLE: ASTM A1003 ST50H",
         studAxialLb: 600, transversePsf: 18, servicePsf: 12, spanOver: 240, headerPlf: { "*": 450 }, headerServicePlf: { "*": 360 }, seat: { gapIn: 0.125, source: SAMPLE },
@@ -13033,6 +13247,9 @@ export default defineScript({
     const pair = { ...steel, designation: "600S162-54", heightFt: 9, lyIn: 54, ltIn: 54, bracingSource: SAMPLE, axialLb: 9000, ends: { kind: "seated" as const, gapIn: 0.0625, source: SAMPLE } };
     const together = structural.steelBuiltUpColumn({ ...pair, fasteners: { spacingIn: 12, availableLb: 900, source: "SAMPLE, from no maker" } });
     const apart = structural.steelBuiltUpColumn({ ...pair, fasteners: { spacingIn: 48, availableLb: 900, source: "SAMPLE, from no maker" } });
+    // Back to back, with a load 4 in clear of a jack: open until someone says what shows each web takes half of it.
+    const backToBack = { ...steel, designation: "800S162-54", assembly: "back_to_back" as const, detail: "SAMPLE: detail 6/S-900", spanFt: 5, uniformPlf: 200, bearingIn: 1.625, concentrated: { loadLb: 270, lengthIn: 1.625, clearIn: 4 }, fasteners: { spacingIn: 3, gaugeIn: 5, tensionLb: 3000, source: SAMPLE }, service: { uniformPlf: 150, spanOver: 360, source: SAMPLE } };
+    const pairedHeaders = [structural.steelHeader(backToBack), structural.steelHeader({ ...backToBack, webShare: { each: "half", flanges: "fastened", source: "SAMPLE: detail 6/S-900" } })].map((r) => { const end = r.checks.find((c) => c.key === "end"); return end?.capacity ? `end holds ${Math.round(end.capacity)} lb` : `end ${end?.status ?? "missing"}`; });
     const header = structural.steelHeader({ ...steel, designation: "1000S162-54", assembly: "box", detail: "SAMPLE: detail 4/S-900", spanFt: 6.25, uniformPlf: 450, bearingIn: 3, concentrated: { loadLb: 600, lengthIn: 1.625 }, topTrack: { thicknessIn: 0.0566, flangeIn: 1.25, flanges: "down_over_header" }, service: { uniformPlf: 600, spanOver: 360, source: SAMPLE } });
     const track = structural.steelTrack({ ...steel, designation: "600T150-54", use: "between_studs", spanIn: 16, spans: 3, points: [{ atIn: 5, loadLb: 250 }] });
     const uplift = structural.steelUplift({
@@ -13075,7 +13292,7 @@ export default defineScript({
     const loaded = { ...stud, axialLb: 800, uniformPlf: 16 };
     const both = (combined?: { source: string }) => structural.steelMember({ ...loaded, twist: { offsetIn: 0.8, source: SAMPLE, ...(combined ? { combined } : {}) } }).checks.find((c) => c.key === "twist");
     ctx.report("4. On their own", {
-      joist: say(joist), columnTiedAt12: `${together.acts}, ${say(together)}`, columnTiedAt48: `${apart.acts}: ${apart.why[0] ?? ""}`, header: say(header), track: say(track), uplift: say(uplift),
+      joist: say(joist), columnTiedAt12: `${together.acts}, ${say(together)}`, columnTiedAt48: `${apart.acts}: ${apart.why[0] ?? ""}`, header: say(header), pairedHeaders, track: say(track), uplift: say(uplift),
       clip: say(clip(68)), clipOnThinSteel: say(clip(33)),
       typeTwoWall: `opening factor ${perforated.openingFactor.toFixed(3)}, ${say(perforated)}`, seismicWall: quakes.map((r) => `S400-${r.edition.slice(2)}: chords and hold-downs hold ${Math.round(r.designShearLb)} lb${r.expected ? `, ${r.expected.factor.toFixed(3)} times nominal` : ""}, ${say(r)}`), studEndInTrack: [seated("2015"), seated("2020"), paired("back_to_back"), paired("back_to_back_jamb")].map((c) => `${c?.clause}: ${Math.round(c?.capacity ?? 0)} lb`), loadedEndBesideOpening: (["ASD", "LRFD"] as const).map((m) => { const c = jambEnd(m); return `${m}, ${c?.clause}: ${Math.round(c?.capacity ?? 0)} lb`; }),
       studBothWays: say(bothWays), studOffCenter: say(offCenter), compressedAndTwisted: { asked: both()?.how, chosen: both({ source: SAMPLE })?.how },
@@ -13186,7 +13403,7 @@ export default defineScript({
 
     // 2. The walls. Punchouts and bridging as the engineer states them; bearing is stated, never assumed.
     const layout = {
-      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
+      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
       punchouts: structural.steelPunchouts("standard", "600S162-54"), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN },
     };
     const design = (transversePsf: number) => ({
@@ -13387,7 +13604,7 @@ export default defineScript({
 
     // 2. The walls. Punchouts and bridging as the engineer states them; bearing is stated, never assumed.
     const layout = {
-      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
+      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
       punchouts: structural.steelPunchouts("standard", "600S162-54"), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN },
     };
     const design = (transversePsf: number) => ({
@@ -13588,7 +13805,7 @@ export default defineScript({
 
     // 2. The walls. Punchouts and bridging as the engineer states them; bearing is stated, never assumed.
     const layout = {
-      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
+      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
       punchouts: structural.steelPunchouts("standard", "600S162-54"), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN },
     };
     const design = (transversePsf: number) => ({
@@ -13789,7 +14006,7 @@ export default defineScript({
 
     // 2. The walls. Punchouts and bridging as the engineer states them; bearing is stated, never assumed.
     const layout = {
-      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-54", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
+      stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing" as const, header: "800S162-68", jacks: 1, kings: 1, coating: "G60 (SAMPLE)",
       punchouts: structural.steelPunchouts("standard", "600S162-54"), bridging: { kind: "channel" as const, designation: "150U050-54", maxSpacingMm: 48 * IN },
     };
     const design = (transversePsf: number) => ({

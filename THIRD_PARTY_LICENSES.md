@@ -320,6 +320,7 @@ Everything the shipped code (the packages' `src/` and `bin/`, and the model serv
 | rope-sequence | 1.3.4 | MIT | https://github.com/marijnh/rope-sequence |
 | router | 2.3.0 | MIT | https://github.com/pillarjs/router |
 | safer-buffer | 2.1.2 | MIT | https://github.com/ChALkeR/safer-buffer |
+| saxes | 6.0.0 | ISC | https://github.com/lddubeau/saxes |
 | scheduler | 0.28.0 | MIT | https://github.com/react/react |
 | send | 1.2.1 | MIT | https://github.com/pillarjs/send |
 | serve-static | 2.2.1 | MIT | https://github.com/expressjs/serve-static |
@@ -359,6 +360,7 @@ Everything the shipped code (the packages' `src/` and `bin/`, and the model serv
 | wrappy | 1.0.2 | ISC | https://github.com/npm/wrappy |
 | ws | 8.23.1 | MIT | https://github.com/websockets/ws |
 | xml-naming | 0.3.1 | MIT | https://github.com/NaturalIntelligence/xml-naming |
+| xmlchars | 2.2.0 | MIT | https://github.com/lddubeau/xmlchars |
 | xxhash-wasm | 1.1.0 | MIT | https://github.com/jungomi/xxhash-wasm |
 | zod | 4.6.7 | MIT | https://github.com/colinhacks/zod |
 | zod-to-json-schema | 3.25.2 | ISC | https://github.com/StefanTerdell/zod-to-json-schema |
@@ -862,7 +864,6 @@ Used to test, lint and typecheck; not needed to run MutinyBIM.
 | resolve-cwd | 3.0.0 | MIT | https://github.com/sindresorhus/resolve-cwd |
 | resolve-from | 5.0.0 | MIT | https://github.com/sindresorhus/resolve-from |
 | rrweb-cssom | 0.8.0 | MIT | https://github.com/rrweb-io/CSSOM |
-| saxes | 6.0.0 | ISC | https://github.com/lddubeau/saxes |
 | semver | 6.3.2 | ISC | https://github.com/npm/node-semver |
 | semver | 6.3.2 | ISC | https://github.com/npm/node-semver |
 | semver | 6.3.2 | ISC | https://github.com/npm/node-semver |
@@ -916,7 +917,6 @@ Used to test, lint and typecheck; not needed to run MutinyBIM.
 | wrap-ansi | 7.0.0 | MIT | https://github.com/chalk/wrap-ansi |
 | write-file-atomic | 5.0.1 | ISC | https://github.com/npm/write-file-atomic |
 | xml-name-validator | 5.0.0 | Apache-2.0 | https://github.com/jsdom/xml-name-validator |
-| xmlchars | 2.2.0 | MIT | https://github.com/lddubeau/xmlchars |
 | y18n | 5.0.8 | ISC | https://github.com/yargs/y18n |
 | yallist | 3.1.1 | ISC | https://github.com/isaacs/yallist |
 | yargs | 17.7.3 | MIT | https://github.com/yargs/yargs |

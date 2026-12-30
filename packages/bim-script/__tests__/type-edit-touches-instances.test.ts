@@ -321,7 +321,7 @@ describe("a part type edit touches its placed parts", () => {
     expect(reach).toMatchObject({ added: TYPE_INSTANCE_REACH_LIMIT, omitted: 2 });
     expect(reach.ids.slice(1, 3)).toEqual(["open", "zz-0"]);
     const report = evaluateClashReport(big, { scope: "touched", types: ["hard"], detail: "summary" }, [TYPE_ID]);
-    expect(report.warning).toContain(`reaches ${TYPE_INSTANCE_REACH_LIMIT + 2} placed elements`);
+    expect(report.warning).toContain(`This edit reaches ${TYPE_INSTANCE_REACH_LIMIT + 2} placed elements`);
     expect(report.warning).toContain("other 2");
     expect(report.total).toBe(0);
     expect(evaluateOpenEnds(big, { scope: "touched" }, [TYPE_ID]).summary).toContain("other 2");
@@ -423,4 +423,51 @@ describe("preview clash comparison", () => {
     expect(evaluateClashReport(after, { ...options, includeLinked: false }, changedIds, before, linked).changes)
       .toMatchObject({ introduced: 0, retained: 0, resolved: 0 });
   });
+});
+
+it("a project material that decides whether a wall's recesses are cut touches that wall, and no other", () => {
+  const finish = (pattern: string): Command => ({ type: "save_catalog_entry", entry: { type: "material", id: "project.finish", name: "Finish", category: "finish", color: "#cccccc", pattern } }) as unknown as Command;
+  const wall = (id: string, y: number): Command => ({ type: "create_element", kind: "wall", elementId: id, levelId: "L1", size: { thicknessMm: 200, heightMm: 3000 }, values: { "material.id": "project.finish" }, placement: { kind: "line", start: { x: 0, y }, end: { x: 6000, y } } }) as Command;
+  const built = apply(model(), [finish("concrete"), wall("recessed", 8000), wall("whole", 11_000), {
+    type: "route_run", idPrefix: "d", levelId: "L1", domain: "duct", size: { shape: "rect", width: 50, height: 50 }, elevationMm: 1000,
+    system: { id: "sa", kind: "supply_air", name: "Supply Air" }, points: [{ x: 2200, y: 8050 }, { x: 2800, y: 8050 }],
+  } as Command]).model;
+  // The recess is put in directly.
+  const cuts = [{ id: "r", kind: "recess", face: "left", fromMm: 2000, toMm: 3000, bottomMm: 500, topMm: 2000, depthMm: 120 }];
+  const before = { ...built, elements: { ...built.elements, recessed: { ...built.elements["recessed"], cuts } } } as unknown as ModelState;
+  const glazed = apply(before, [finish("glass")]);
+  const [record] = glazed.changedIds;
+  expect(withTypeInstances(glazed.model.elements, glazed.changedIds)).toEqual({ ids: [record, "recessed"], added: 1, omitted: 0 });
+  expect(evaluateClashReport(before, HARD, ["recessed"]).total).toBe(0);
+  expect(evaluateClashReport(glazed.model, HARD, glazed.changedIds, before)).toMatchObject({ total: 1, by_rule: { "clash-hard": 1 } });
+  const landed = verifyLanded({ before, after: glazed.model, preview: { base: before, after: glazed.model, changedIds: glazed.changedIds } });
+  expect(landed.findings.introduced.map((f) => f.rule)).toContain("clash-hard");
+});
+
+it("a load policy edit does not enumerate walls or reach any placed instances", () => {
+  const edit = apply(model(), [{ type: "save_catalog_entry", entry: { type: "load_policy", name: "Project", policy: "actual_only" } }]);
+  expect(edit.changedIds).toHaveLength(1);
+  let scans = 0;
+  const elements = new Proxy({ ...edit.model.elements }, {
+    ownKeys(target) { scans++; return Reflect.ownKeys(target); },
+  });
+  expect(withTypeInstances(elements, edit.changedIds)).toEqual({ ids: edit.changedIds, added: 0, omitted: 0 });
+  expect(scans).toBe(0);
+});
+
+it("a layer set that decides where a wall's studs are touches that wall, and so does a layer's material", () => {
+  const save = (entry: object): Command => ({ type: "save_catalog_entry", entry }) as unknown as Command;
+  const stud = (category: string) => save({ type: "material", id: "project.stud", name: "Stud", category, color: "#cccccc" });
+  const layers = (core: object) => save({ type: "material_layer_set", id: "project.w", name: "W", layers: [{ materialId: "project.stud", thicknessMm: 121, function: "structure", ...core }] });
+  const wall = (id: string, y: number, values: object): Command => ({ type: "create_element", kind: "wall", elementId: id, levelId: "L1", size: { thicknessMm: 121, heightMm: 3000 }, values, placement: { kind: "line", start: { x: 0, y }, end: { x: 6000, y } } }) as Command;
+  const before = apply(model(), [stud("framing"), layers({}), wall("studs", 8000, { "material.layer_set": "project.w" }), wall("plain", 11_000, {}), {
+    type: "route_run", idPrefix: "d", levelId: "L1", domain: "duct", size: { shape: "rect", width: 50, height: 50 }, elevationMm: 1000,
+    system: { id: "sa", kind: "supply_air", name: "Supply Air" }, points: [{ x: 2200, y: 8000 }, { x: 2800, y: 8000 }],
+  } as Command]).model;
+  expect(evaluateClashReport(before, HARD, ["studs"]).total).toBe(0);
+  for (const command of [layers({ studSpace: false }), stud("masonry")]) {
+    const edit = apply(before, [command]);
+    expect(withTypeInstances(edit.model.elements, edit.changedIds)).toEqual({ ids: [...edit.changedIds, "studs"], added: 1, omitted: 0 });
+    expect(evaluateClashReport(edit.model, HARD, edit.changedIds, before)).toMatchObject({ total: 1, by_rule: { "clash-hard": 1 } });
+  }
 });

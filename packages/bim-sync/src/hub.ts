@@ -21,6 +21,7 @@ import {
   readPartCategory,
   mergedPartTypeDefinitionSchema,
   type MergeConflict,
+  HISTORY_UNDO_IMPORT_FEATURE,
   PIPES_ADDON_PRODUCTS_FEATURE,
   serverOnlyCommandRefusal,
   sliceChangeset,
@@ -435,6 +436,7 @@ export class SyncHub {
     const served = [
       ...(options.readSaveReceipt ? [PROTOCOL_FEATURES.saveReceipts] : []),
       HISTORY_UNDO_READS_FEATURE,
+      HISTORY_UNDO_IMPORT_FEATURE,
       MEETINGS_FEATURE,
       ASKS_FEATURE,
       ...(options.branches ? [BRANCHES_SESSIONS_FEATURE, HISTORY_REVISION_READS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE, BRANCHES_DISCARD_CHANGES_FEATURE] : []),

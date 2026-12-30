@@ -9,6 +9,11 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_PACK_VALUES_FEATURE, withUpgradePolicy, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { building, defineScript, runScript, sliceModel, structural, units, type ScriptContext, type SteelWallInfo, type SteelWallSpec } from "@permitzip/bim-script";
+import { cfsWallOf, parseCfsDesignation } from "../src";
+import { cfsHeaderSchema, checkCfsHeader } from "../src/cfs/cfs-built-up";
+import { cripplingCase, pressesAcross, webCrippling, type CfsStrength } from "../src/cfs/cfs-strength";
+import { cfsWallSheet } from "../src/cfs/cfs-wall-views";
+import * as wallSystems from "../src/cfs/cfs-wall-systems";
 
 installFirstPartyAddOns();
 const FEATURES: string[] = [ELEMENTS_CREATE_FEATURE, ELEMENTS_CORE_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_PACK_VALUES_FEATURE, "graph:determinations"];
@@ -50,7 +55,7 @@ const spec = (wallId: string, systems?: Systems, design: object = {}, layout: ob
   wallId, ...(systems ? { systems } : {}),
   layout: { stud: "600S162-54", track: "600T125-54", spacingMm: 16 * IN, bearing: "bearing", header: "800S162-54", jacks: 1, kings: 1, punchouts: { widthIn: 1.5, lengthIn: 4, spacingIn: 24, firstIn: 24, endClearIn: 10 }, bridging: { kind: "channel", designation: "150U050-54", maxSpacingMm: 48 * IN }, ...layout },
   design: {
-    method: "ASD", combination: S, loadSource: S, fyKsi: 50, fuKsi: 65, trackFuKsi: 65, trackFyKsi: 50, materialSource: S, studAxialLb: 600, transversePsf: 18, servicePsf: 12, spanOver: 240, headerPlf: { "*": 450 }, headerServicePlf: { "*": 360 },
+    method: "ASD", combination: S, loadSource: S, fyKsi: 50, fuKsi: 65, trackFuKsi: 65, trackFyKsi: 50, materialSource: S, studAxialLb: 600, transversePsf: 18, servicePsf: 12, spanOver: 240, headerPlf: { "*": 400 }, headerServicePlf: { "*": 360 },
     seat: { gapIn: 0.125, source: S }, bracing: { perStudLb: 200, anchorLb: 1500, stiffnessLbPerIn: 2000, anchored: ["*"], source: S }, separately: { connections: S }, ...design,
   },
 });
@@ -88,6 +93,171 @@ it("closes every item it works out, and only those", async () => {
   expect(info.unresolved).toEqual([]);
   expect(info.engineering).toBe("complete");
   expect(new Set(items((await frame()).info) && Object.values(items((await frame()).info)))).toEqual(new Set(["stated", "open"]));
+});
+
+it("takes the cripple beside a jack as pressing the header's end from above", async () => {
+  // Cripples stand 16 in apart over a 48 in window, so one is within 1.5 webs of a jack.
+  const end = (i: SteelWallInfo) => row(i, "Header at").checks.find((c) => c.key === "end")!;
+  const near = end((await frame(full)).info);
+  expect(near.how).toMatch(/the load across from it is -?\d+\.\d in clear, under 1\.5 webs/);
+  const s = parseCfsDesignation("800S162-54", {});
+  if (!s.ok) throw new Error(s.reason);
+  const strength = webCrippling(s.shape, { fyKsi: 50, fuKsi: 65 }, 1.625, "end-two-flange");
+  expect(near.capacity).toBeCloseTo(strength.ok ? (2 * 1000 * strength.nominal) / 1.75 : 0, 0);
+});
+
+describe("a header's web between a jack and a cripple (S100 G5, CFS-P4-02)", () => {
+  const parsed = parseCfsDesignation("800S162-54", {});
+  if (!parsed.ok) throw new Error(parsed.reason);
+  const s = parsed.shape, steel = { fyKsi: 50, fuKsi: 65 };
+  const h = s.depthIn - 2 * (s.radiusIn + s.thicknessIn), limit = 1.5 * h;
+  // One line of studs, at 168 in, falls over a 30 in window. Moving the window right by `d` brings its left jack nearer that cripple.
+  const CLEAR = 15 - 1.625 / 2;
+  const moved = async (clearIn: number) => {
+    const d = CLEAR - clearIn;
+    let set = { wall: "", window: "" };
+    const model = await run(empty(), (ctx) => {
+      for (const [key, instrument, edition] of [["aisi_s100", "AISI S100", "2016"], ["aisi_s240", "AISI S240", "2015"]] as const) ctx.edit({
+        type: "record_determination", determinationId: `det-${key}`, subject: { kind: "model" }, key: `code_of_record.structural.${key}`, title: instrument, value: `${instrument}-${edition}`,
+        inputs: [{ key: "instrument", value: instrument }, { key: "edition", value: edition }, { key: "source_reference", value: "Synthetic test record" }], reasoning: "Synthetic.", decidedBy: "Test", decidedAt: "2026-12-26T00:00:00Z", edition, confidence: "high",
+      });
+      const level = building.level(ctx, { name: "L1", elevation: ft(0) });
+      const wall = building.wall(ctx, { level, from: { x: ft(0), y: ft(0) }, to: { x: inch(336), y: ft(0) }, thickness: inch(6.125), height: inch(109) });
+      set = { wall, window: building.wallOpening(ctx, { wall, along: inch(168 + d), sill: inch(36), width: inch(30), height: inch(44), mark: "N1" }) };
+    });
+    return { model, wall: set.wall };
+  };
+  const put = async (at: { model: ModelState; wall: string }, systems: Systems, design: object = {}) => {
+    let id = "";
+    const model = await run(at.model, (ctx) => { id = structural.steelWall(ctx, spec(at.wall, systems, design, { spacingMm: 24 * IN })); });
+    return { model, id, info: await read(model, id) };
+  };
+  const { panels: _p, landing: _l, ...frameOnly } = full;
+  const paired: Systems = { ...frameOnly, header: { assembly: "back_to_back", detail: S, fasteners: { spacingIn: 3, gaugeIn: 5, tensionLb: 3000, source: S }, ends: { availableLb: 1600, source: S } } } as Systems;
+  const webShare = { each: "half", flanges: "fastened", source: S } as const;
+  const shared = { ...paired, header: { ...paired.header!, webShare } } as Systems;
+  const nominal = (x: CfsStrength) => { if (!x.ok) throw new Error(x.reason); return x.nominal; };
+
+  it("is pressed from both sides under 1.5 flat webs clear, and not at 1.5", () => {
+    expect([pressesAcross(s, limit - 1e-9), pressesAcross(s, limit), pressesAcross(s, limit + 1e-9), pressesAcross(s, undefined)]).toEqual([true, false, false, false]);
+    expect([cripplingCase(s, { endIn: 0, oppositeIn: limit - 1e-9 }), cripplingCase(s, { endIn: 0, oppositeIn: limit })]).toEqual(["end-two-flange", "end-one-flange"]);
+    // The whole depth is not the web: 12 in clear of an 8 in header is already apart.
+    expect(limit).toBeLessThan(1.5 * s.depthIn - 0.4);
+  });
+
+  // Factors by hand: [ASD divides by, LRFD multiplies by], Table G5-2 for a single web and Table G5-1 for a pair with load on one flange.
+  it.each([
+    ["box", frameOnly, false, [1.75, 0.85]],
+    ["back to back", shared, true, [2, 0.75]],
+  ] as const)("changes a %s header's strength at that distance in a wall, by ASD and by LRFD", async (_name, systems, pair, far) => {
+    for (const [clearIn, at] of [[limit - 0.05, "end-two-flange"], [limit + 0.05, "end-one-flange"], [CLEAR, "end-one-flange"]] as const) {
+      const where = await moved(clearIn);
+      // Pressed from both sides, a pair is two single webs (CFS-P4-03).
+      const builtUp = pair && at === "end-one-flange", [omega, phi] = at === "end-one-flange" ? far : [1.75, 0.85];
+      const want = 2 * 1000 * nominal(webCrippling(s, steel, 1.625, at, { builtUp }));
+      for (const [method, factor] of [["ASD", 1 / omega], ["LRFD", phi]] as const) {
+        const end = row((await put(where, systems as Systems, { method })).info, "Header at").checks.find((c) => c.key === "end")!;
+        expect([clearIn, method, end.capacity! / (want * factor)]).toEqual([clearIn, method, expect.closeTo(1, 9)]);
+        expect(end.how.includes("the load across from it")).toBe(at === "end-two-flange");
+      }
+    }
+  });
+
+  it("leaves a back-to-back header pressed from both sides open until someone says each web takes half", async () => {
+    const [near, far] = [await moved(limit - 0.05), await moved(limit + 0.05)];
+    for (const method of ["ASD", "LRFD"] as const) {
+      const quiet = (await put(near, paired, { method })).info, r = row(quiet, "Header at");
+      expect(r.status).toBe("not_checked");
+      expect(r.checks.filter((c) => c.status === "not_checked").map((c) => [c.key, c.capacity])).toEqual([["end", null], ["concentrated", null], ["bending_crippling", null]]);
+      expect(r.checks.find((c) => c.key === "end")!.how).toMatch(/no strength for two webs back to back.*webShare/);
+      expect([items(quiet).header_ends, quiet.engineering]).toEqual(["open", "open"]);
+      const said = row((await put(near, shared, { method })).info, "Header at");
+      expect(said.checks.every((c) => c.status === "ok" || c.status === "over")).toBe(true);
+      expect(said.checks.find((c) => c.key === "end")!.how).toMatch(/two single webs by Table G5-2.*Synthetic.*No test of the pair/);
+      // Farther off nothing has to be said.
+      expect(row((await put(far, paired, { method })).info, "Header at").checks.find((c) => c.key === "end")!.capacity).toBeGreaterThan(3000);
+    }
+  });
+
+  it("works the pair's own numbers out by ASD and by LRFD, and never the loose flanges' row", () => {
+    const at = (o: object) => { const r = checkCfsHeader(cfsHeaderSchema.parse({ designation: "800S162-54", ...steel, materialSource: S, combination: S, loadSource: S, assembly: "back_to_back", detail: S, spanFt: 5, uniformPlf: 300, bearingIn: 1.625, concentrated: { loadLb: 400, lengthIn: 1.625, clearIn: 4 }, webShare, ...o })); if ("refused" in r) throw new Error(r.refused); return (key: string) => r.checks.find((c) => c.key === key)!; };
+    // By hand: 7.5 x 0.0566^2 x 50 x 0.9020 x 1.6430 x 0.4394 = 0.7825 kip a web.
+    const [asd, lrfd] = [at({ method: "ASD" }), at({ method: "LRFD" })];
+    for (const key of ["end", "concentrated"]) {
+      expect(asd(key).capacity! / (2 * 782.52 / 1.75)).toBeCloseTo(1, 4);
+      expect(lrfd(key).capacity! / (2 * 782.52 * 0.85)).toBeCloseTo(1, 4);
+      expect([Math.round(asd(key).capacity!), Math.round(lrfd(key).capacity!)]).toEqual([894, 1330]);
+    }
+    // Bending with it is by the single web's rule, H3(a), each method with its own limit.
+    const M = (300 * 5 * 5) / 8, x = 1.625 + 4 + 1.625 / 2, there = (300 / 12) * x * (60 - x) / 2 / 12;
+    expect(there).toBeLessThan(M);
+    for (const [c, factor, most] of [[asd, 1.67, 1.33 / 1.7], [lrfd, 1 / 0.9, 1.33 * 0.9]] as const) {
+      const Mn = c("bending").capacity! * factor;
+      const own = (0.91 * 400) / (2 * 782.52) + there / Mn;
+      const b = c("bending_crippling");
+      if (b.clause === "H3(a)") { expect(b.demand).toBeCloseTo(own, 4); expect(b.capacity).toBeCloseTo(most, 9); }
+      else expect(own / most).toBeLessThanOrEqual(b.ratio! + 1e-9);
+    }
+    const heavy = at({ method: "ASD", uniformPlf: 20, concentrated: { loadLb: 800, lengthIn: 1.625, clearIn: 4 } })("bending_crippling");
+    expect([heavy.clause, heavy.capacity]).toEqual(["H3(a)", 1.33 / 1.7]);
+    // A failure elsewhere is still said where the share isn't.
+    expect(at({ method: "ASD", webShare: undefined, uniformPlf: 1500, concentrated: { loadLb: 6000, lengthIn: 1.625, clearIn: 4 } })("bending_crippling").status).toBe("over");
+    // Loose flanges are not this case, and can't be stated as if they were.
+    expect(cfsHeaderSchema.shape.webShare.safeParse({ ...webShare, flanges: "loose" }).success).toBe(false);
+  });
+
+  it("does the same for a header whose halves are checked one by one", async () => {
+    const { header: _h, ...apart } = frameOnly;
+    for (const [clearIn, at] of [[limit - 0.05, "end-two-flange"], [limit + 0.05, "end-one-flange"]] as const) {
+      const where = await moved(clearIn);
+      for (const [method, factor] of [["ASD", 1 / 1.75], ["LRFD", 0.85]] as const) {
+        const end = row((await put(where, apart as Systems, { method })).info, "Header at").checks.find((c) => c.key === "end")!;
+        const one = 1000 * nominal(webCrippling(s, steel, 1.625, at)) * factor;
+        expect([1, 2]).toContain(Math.round((end.capacity! / one) * 1e6) / 1e6);
+      }
+    }
+  });
+
+  it("counts only a loaded header, with its cripples above and its jacks below", async () => {
+    const near = await moved(limit - 0.05);
+    const pressed = async (design: object) => {
+      const { model, id } = await put(near, frameOnly, design);
+      const r = cfsWallOf(model.elements, model.elements[id]!)!;
+      const window = r.members.find((m) => m.role === "header")!, own = r.members.filter((m) => m.openingId === window.openingId);
+      const [z0, z1] = [Math.min(...window.boxes.map((b) => b.z0)), Math.max(...window.boxes.map((b) => b.z1))];
+      for (const m of own.filter((x) => x.key.includes("-cripple-t"))) expect(Math.min(...m.boxes.map((b) => b.z0))).toBeGreaterThanOrEqual(z1);
+      for (const m of own.filter((x) => x.role === "jack_stud")) expect(Math.max(...m.boxes.map((b) => b.z1))).toBeLessThanOrEqual(z0);
+      return wallSystems.headersPressedAcross(r.settings, r.members, [{ id: window.openingId!, mark: "N1", widthMm: 30 * IN } as never]);
+    };
+    expect(await pressed({})).toEqual(["N1"]);
+    // Uplift alone pulls the header off its jacks: nothing presses across it.
+    expect(await pressed({ headerPlf: { "*": 0 }, headerServicePlf: {} })).toEqual([]);
+  });
+
+  it("puts an acceptance from before the correction out of date, only where a header reads lower, until it is accepted again", async () => {
+    const accept = (m: ModelState, id: string) => run(m, (ctx) => { structural.acceptSteelWall(ctx, id, { despite: "Synthetic: settled on another sheet" }); });
+    const codes = (i: SteelWallInfo) => i.findings.map((f) => f.code).filter((c) => c.startsWith("choice-"));
+    for (const [clearIn, choice, said] of [[limit - 0.05, "stale", ["choice-corrected"]], [limit + 0.05, "current", []]] as const) {
+      const { model, id } = await put(await moved(clearIn), frameOnly);
+      // What the program recorded before: the same inputs, without a word about the headers.
+      const spy = jest.spyOn(wallSystems, "headersPressedAcross").mockReturnValue([]);
+      const before = await accept(JSON.parse(JSON.stringify(model)) as ModelState, id);
+      spy.mockRestore();
+      // Read afresh, as after an update: nothing is kept from the reading above.
+      const opened = JSON.parse(JSON.stringify(before)) as ModelState;
+      const info = await read(opened, id);
+      expect([info.choice, codes(info)]).toEqual([choice, said]);
+      const again = await read(await accept(opened, id), id);
+      expect([again.choice, codes(again)]).toEqual(["current", []]);
+      // Another change is said as before.
+      const heavier = await run(opened, (ctx) => { structural.steelWall(ctx, spec(info.wallId!, frameOnly, { transversePsf: 25 }, { spacingMm: 24 * IN })); });
+      expect(codes(await read(heavier, id))).toEqual(["choice-stale"]);
+      if (choice === "stale") expect(info.findings.find((f) => f.code === "choice-corrected")!.message.slice(0, 160)).toMatch(/headers at N1 again and accept wall .* again/);
+      const sheet = cfsWallSheet(opened, { subjectId: id } as never);
+      if ("refused" in sheet) throw new Error(sheet.refused);
+      expect(JSON.stringify(sheet.sections).includes("ACCEPTED BEFORE A HEADER STRENGTH WAS CORRECTED")).toBe(choice === "stale");
+    }
+  });
 });
 
 it("leaves an item open when any check behind it is not made or fails", async () => {

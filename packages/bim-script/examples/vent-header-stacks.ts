@@ -17,10 +17,14 @@
  * relief vent) and the DFU and developed length it read. It only proposes
  * here (`apply` is off), and it never offers a size below 906.1 / 906.2.
  *
+ * A vent schedule reads the same classification live through `stack.vented_dfu`
+ * and the `vents_stacks` relationship (to list, count or sum the drainage stacks
+ * each stack vent, vent header or VTR serves).
+ *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- vent-header-stacks`.
  */
-import { defineScript, units, routes, building, plumbing } from "@permitzip/bim-script";
+import { defineScript, units, routes, building, plumbing, documents } from "@permitzip/bim-script";
 
 const ft = units.ft;
 const inch = units.in;
@@ -37,7 +41,7 @@ function piecesOf(ctx: { readonly model: { find(id: string): { readonly kind: st
 export default defineScript({
   kind: "route",
   notes: { publicNote: "Size three stack vents and the vent header that joins them (VPC 906.1, 904.5)." },
-  reads: { levels: true, calc: ["plumbing.size_system"] },
+  reads: { all: true, calc: ["plumbing.size_system"] },
   parameters: {},
   run(ctx) {
     // Reuse the project's floors; only a fresh model needs example ones.
@@ -84,9 +88,11 @@ export default defineScript({
         const piece = piecesOf(ctx, s.riser).find((id) => {
           const seg = ctx.model.find(id);
           if (seg?.kind !== "run_segment") return false;
-          const lo = Math.min(seg.start.z as number, seg.end.z as number);
-          const hi = Math.max(seg.start.z as number, seg.end.z as number);
-          return lo < heightMm && heightMm < hi && Math.abs((seg.start.x as number) - (seg.end.x as number)) < 1;
+          const start = seg.start as { x: number; z: number };
+          const end = seg.end as { x: number; z: number };
+          const lo = Math.min(start.z, end.z);
+          const hi = Math.max(start.z, end.z);
+          return lo < heightMm && heightMm < hi && Math.abs(start.x - end.x) < 1;
         });
         if (!piece) throw new Error(`No piece of stack ${s.name} at ${Math.round(heightMm / MM_PER_FT)} ft.`);
         const branch = routes.branch(ctx, { level: ground, domain: "pipe", size: pipe(3), system: sanitary, trunk: piece, height: units.mm(heightMm), slope: { rise: inch(0.25), per: ft(1) }, points: [{ x: ft(s.x), y: ft(s.y) }, { x: ft(s.x + 6), y: ft(s.y) }] });
@@ -117,10 +123,31 @@ export default defineScript({
     if (!sized.ok) throw new Error(sized.reason ?? "Vent sizing failed.");
     const header = sized.proposals.filter((p) => p.ventKind === "vent_header");
     const stackVents = sized.proposals.filter((p) => p.ventKind === "stack_vent");
+
+    // Schedule the vent stacks and 904.5 vent header using stack.vented_dfu and the vents_stacks relationship.
+    const ventSchedule = documents.schedule(ctx, {
+      name: "Vent stacks & header",
+      classes: ["mep.pipe"],
+      columns: [
+        { id: "served_stacks", kind: "aggregate", fn: "list", relationship: "vents_stacks", path: "stack.number", heading: "SERVES STACKS" },
+        { id: "stack_count", kind: "aggregate", fn: "count", relationship: "vents_stacks", heading: "STACKS" },
+        { id: "vented_dfu", kind: "field", path: "stack.vented_dfu", heading: "VENTED DFU" },
+      ],
+      filters: [
+        { path: "system", op: "equals", value: vent.name },
+        { path: "stack.vented_dfu", op: "present" },
+      ],
+      sort: [{ path: "stack.vented_dfu", direction: "desc" }],
+      itemize: false,
+      showAutoCount: false,
+    });
+    const scheduled = documents.scheduleRows(ctx, ventSchedule, { units: "display" });
+
     ctx.report("Vent header joining three stacks", {
       dfuVented: sized.totalLoad ?? null,
       errors: sized.issues.filter((i) => i.severity === "error").map((i) => i.message),
       vents: sized.proposals.map((p) => ({ pipe: p.segmentId, kind: p.ventKind, dfu: p.dfu, developedFt: p.developedLengthFt, stacks: p.stacks, drawn: p.currentLabel, needed: p.proposedLabel, change: p.change, governs: p.governs })),
+      schedule: scheduled.rows.map((r) => r.display),
     });
     ctx.label(`Vent header: ${stackVents.length} stack vent pipes and ${header.length} header pipe(s); header sized on ${header[0]?.dfu ?? "?"} DFU from ${header[0]?.stacks?.length ?? 0} stacks.`);
   },

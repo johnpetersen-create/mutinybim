@@ -84,6 +84,7 @@ branches.current :: current(ctx: ScriptContext): (SliceBranchInfo & { readonly r
 branches.discardChanges :: discardChanges(ctx: ScriptContext, spec: { readonly ids: readonly string[]; readonly reason?: string }): void
 branches.list :: list(ctx: ScriptContext): readonly SliceBranchInfo[]
 branches.mergeInto :: mergeInto(ctx: ScriptContext, spec: BranchMergeIntoSpec): void
+branches.modelAccess :: modelAccess(ctx: ScriptContext, request: ModelAccessRequest, modelId?: string): ModelAccessCall
 branches.orderedVariants :: orderedVariants(ctx: ScriptContext): SliceVariantReview
 branches.ownRevisions :: ownRevisions(ctx: ScriptContext): readonly { readonly revision: number; readonly command: string; readonly label?: string; readonly committedAt: string; readonly elements: number; readonly undone: boolean }[]
 branches.proposeMerge :: proposeMerge(ctx: ScriptContext, spec?: BranchProposeMergeSpec): void
@@ -416,6 +417,7 @@ civil.landscapeCompliance :: landscapeCompliance(ctx: ScriptContext, options?: C
 civil.layoutStorm :: layoutStorm(ctx: ScriptContext, spec: CivilStormLayoutSpec): void
 civil.markSafetyZone :: markSafetyZone(ctx: ScriptContext, spec: { ids: readonly string[]; kind: "restricted" | "hazard" | "muster" | "level_boundary"; from?: string; to?: string; stage?: string; replace?: boolean }): readonly string[]
 civil.massingFit :: massingFit(ctx: ScriptContext, parcelId: string, spec: MassingFitSpec): MassingFit
+civil.mulch :: mulch(ctx: ScriptContext, spec: CivilMulchSpec): CivilMulch
 civil.placeFeatureLineExchange :: placeFeatureLineExchange(ctx: ScriptContext, sheet: string, at: { x: Measure; y: Measure }, options?: { featureLineIds?: readonly string[]; id?: string; title?: string; textSize?: Measure }): string
 civil.placeInletChart :: placeInletChart(ctx: ScriptContext, sheet: string, box: CivilInletChartBoxSpec, options?: CivilInletChartOptions): string
 civil.placeMassingComparison :: placeMassingComparison(ctx: ScriptContext, sheet: string, at: { x: Measure; y: Measure }, parcelId: string, spec: Omit<CompareMassingSpec, "proForma">, options?: { id?: string; title?: string; textSize?: Measure }): string
@@ -425,6 +427,7 @@ civil.placeYieldStudy :: placeYieldStudy(ctx: ScriptContext, sheet: string, at: 
 civil.plant :: plant(ctx: ScriptContext, spec: CivilPlantSpec): PlacedPart
 civil.plantList :: plantList(ctx: ScriptContext, spec?: CivilPlantListSpec): CivilPlantList
 civil.plantSpread :: plantSpread(ctx: ScriptContext, spec?: CivilPlantSpreadSpec): CivilPlantSpreadReview
+civil.plantingAlong :: plantingAlong(ctx: ScriptContext, spec: CivilPlantingAlongSpec): CivilPlantingAlong
 civil.plantingLayout :: plantingLayout(ctx: ScriptContext, spec: CivilPlantingLayoutSpec): CivilPlantingLayout
 civil.pool :: pool(ctx: ScriptContext, spec: PoolSpec): string
 civil.poolReport :: poolReport(ctx: ScriptContext, spec: PoolReportSpec): PoolReport
@@ -932,6 +935,7 @@ games.save :: save(ctx: ScriptContext, spec: GameSpec): string
 games.serviceCall :: serviceCall(ctx: ScriptContext, spec: ServiceCallSpec): Promise<ServiceCall>
 games.simulate :: simulate(ctx: ScriptContext, view: string, options?: { readonly maxSeconds?: number; readonly gentle?: boolean; readonly people?: Readonly<Record<string, readonly GameActivity[]>> }): WalkGameSimulation
 games.trips :: trips(ctx: ScriptContext, spec: GameTripsSpec): GameTripsAnswer
+ifc.checkIds :: checkIds(ctx: ScriptContext, ids: string, options?: IfcCheckIdsOptions): IfcIdsCheckRead
 ifc.convertLinkedParts :: convertLinkedParts(ctx: ScriptContext, spec: ConvertLinkedPartsSpec): ConvertLinkedPartsResult
 ifc.exportReport :: exportReport(ctx: ScriptContext): IfcExportReportRead
 ifc.fittingInsulation :: fittingInsulation(ctx: ScriptContext, fittingId?: string): readonly IfcFittingInsulationRead[]
@@ -1109,6 +1113,7 @@ rendering.removeMaterial :: removeMaterial(ctx: ScriptContext, id: string): void
 rendering.removeSurfaceDecal :: removeSurfaceDecal(ctx: ScriptContext, decalId: string): boolean
 rendering.renderFlythrough :: renderFlythrough(ctx: ScriptContext, spec: RenderFlythroughSpec): RenderJobInfo
 rendering.renderStill :: renderStill(ctx: ScriptContext, spec?: RenderStillSpec): RenderJobInfo
+rendering.reviewAssetIntake :: reviewAssetIntake(ctx: ScriptContext, spec: AssetIntakeSpec): AssetIntakeReview
 rendering.saveFlythrough :: saveFlythrough(ctx: ScriptContext, spec: FlythroughSpecInput): string
 rendering.setFaceMaterials :: setFaceMaterials(ctx: ScriptContext, elementIds: string | readonly string[], faces: RenderingFaceMaterialsSpec): void
 rendering.setLayerSet :: setLayerSet(ctx: ScriptContext, elementIds: string | readonly string[], layerSetId: string | null): void
@@ -1327,6 +1332,8 @@ structural.setStudPacks :: setStudPacks(ctx: ScriptContext, framing: string, pac
 structural.sheetSet :: sheetSet(ctx: ScriptContext, spec?: StructuralSheetSetSpec): StructuralSheetSetResult
 structural.simpleBeamFromCriteria :: simpleBeamFromCriteria(ctx: ScriptContext, input: { readonly beamId: string; readonly criterion: StructuralLoadCriterionKey; readonly tributaryWidth: Measure; readonly supportCondition: "simply_supported"; readonly elasticModulus?: Measure; readonly momentOfInertia?: Measure }): StructuralSimpleBeamFromCriteriaResult
 structural.simpleBeamReactionBounds :: simpleBeamReactionBounds(input: SimpleBeamReactionBoundsInput): SimpleBeamReactionBoundsResult
+structural.steelBearing :: steelBearing(input: SteelBearingInput): SteelBearingResult
+structural.steelBracing :: steelBracing(input: SteelBracingInput): SteelBracingResult
 structural.steelBuiltUpColumn :: steelBuiltUpColumn(input: SteelBuiltUpColumnInput): SteelBuiltUpColumnResult
 structural.steelConnector :: steelConnector(input: SteelConnectorInput): SteelConnectorResult
 structural.steelFloor :: steelFloor(ctx: ScriptContext, spec: SteelFloorSpec): string
@@ -1397,6 +1404,7 @@ structural.woodTakeoff :: woodTakeoff(ctx: ScriptContext, options: WoodHouseOpti
 thermal.allocateSeatingGains :: allocateSeatingGains(spec: AllocateSeatingGainsSpec): AllocateSeatingGainsResult
 thermal.applyScenario :: applyScenario(ctx: ScriptContext, overlay: ScenarioOverlay): ApplyScenarioResult
 thermal.checkCfdMeshes :: checkCfdMeshes(spec: CheckCfdMeshesSpec): CheckCfdMeshesResult
+thermal.compareEnergySystems :: compareEnergySystems(ctx: ScriptContext, options?: CompareEnergySystemScenariosOptions): EnergySystemScenarioComparison
 thermal.compareMeasured :: compareMeasured(ctx: ScriptContext, spec: CompareMeasuredSpec): MeasuredEnergyComparison
 thermal.compareScenarios :: compareScenarios(ctx: ScriptContext, scenarios: readonly ScenarioOverlay[], opts?: CompareScenariosOptions): ScenarioComparisonReport
 thermal.compileEpJson :: compileEpJson(ctx: ScriptContext, spec?: CompileEpJsonSpec): CompileEpJsonResult
@@ -1413,10 +1421,13 @@ thermal.listWeatherStations :: listWeatherStations(): readonly WeatherStationDes
 thermal.mapRoomBoundaries :: mapRoomBoundaries(spec: MapRoomBoundariesSpec): MapRoomBoundariesResult
 thermal.motorHeatBalance :: motorHeatBalance(spec: MotorHeatBalanceSpec): MotorHeatBalanceResult
 thermal.occupiedAirSpeed :: occupiedAirSpeed(ctx: ScriptContext, spec: OccupiedAirSpeedSpec): OccupiedAirSpeedResult
+thermal.optimizePvBattery :: optimizePvBattery(ctx: ScriptContext, options?: OptimizePvBatteryOptions): PvBatteryOptimizationResult
 thermal.placeStagedRunChart :: placeStagedRunChart(ctx: ScriptContext, sheet: string, box: { x: Measure; y: Measure; width: Measure; height: Measure }, spec: StagedRunChartSpec): string
 thermal.placeVentilationChart :: placeVentilationChart(ctx: ScriptContext, sheet: string, box: { x: Measure; y: Measure; width: Measure; height: Measure }, spec: VentilationChartSpec): string
 thermal.planRoomExchange :: planRoomExchange(ctx: ScriptContext, spec: RoomExchangeSpec): RoomExchangePlan
 thermal.planSensorCoverage :: planSensorCoverage(spec: PlanSensorCoverageSpec): PlanSensorCoverageResult
+thermal.pvBatteryHeatPump :: pvBatteryHeatPump(ctx: ScriptContext, options?: PvBatteryHeatPumpOptions): PvBatteryHeatPumpResult
+thermal.pvGenerationBenchmark :: pvGenerationBenchmark(spec: PvBenchmarkSpec): PvBatteryHeatPumpResult
 thermal.rankReturnSites :: rankReturnSites(spec: RankReturnSitesSpec): RankReturnSitesResult
 thermal.rankSupplyLayouts :: rankSupplyLayouts(spec: RankSupplyLayoutsSpec): RankSupplyLayoutsResult
 thermal.rankThermostats :: rankThermostats(spec: RankThermostatsSpec): RankThermostatsResult

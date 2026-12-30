@@ -294,9 +294,15 @@
       "asd": 0.478345806219214,
       "lrfd": 0.7115393867510809
      },
+     "built-up end-two-flange@1.5": {
+      "refused": "R/t ratio of 3.1779661016949152 exceeds maximum value of 3 for TABLE G5-1."
+     },
      "interior-two-flange@1.5": {
       "asd": 1.584001669416658,
       "lrfd": 2.3562024832572788
+     },
+     "built-up interior-two-flange@1.5": {
+      "refused": "R/t ratio of 3.1779661016949152 exceeds maximum value of 3 for TABLE G5-1."
      },
      "loose end-one-flange@1.5": {
       "asd": 0.6525973346360375,
@@ -322,9 +328,15 @@
       "asd": 0.5734706356023105,
       "lrfd": 0.8530375704584368
      },
+     "built-up end-two-flange@3.5": {
+      "refused": "R/t ratio of 3.1779661016949152 exceeds maximum value of 3 for TABLE G5-1."
+     },
      "interior-two-flange@3.5": {
       "asd": 1.8241804110741762,
       "lrfd": 2.713468361472837
+     },
+     "built-up interior-two-flange@3.5": {
+      "refused": "R/t ratio of 3.1779661016949152 exceeds maximum value of 3 for TABLE G5-1."
      },
      "loose end-one-flange@3.5": {
       "asd": 0.8723415624127313,
@@ -380,9 +392,17 @@
       "asd": 0.255556094322332,
       "lrfd": 0.38013969030446887
      },
+     "built-up end-two-flange@1.5": {
+      "asd": 0.4403319615748705,
+      "lrfd": 0.6604979423623057
+     },
      "interior-two-flange@1.5": {
       "asd": 0.7166476036264454,
       "lrfd": 1.0660133103943374
+     },
+     "built-up interior-two-flange@1.5": {
+      "asd": 0.9502646685431053,
+      "lrfd": 1.425397002814658
      },
      "loose end-one-flange@1.5": {
       "asd": 0.29839112562239223,
@@ -406,9 +426,15 @@
       "asd": 0.31069452846283957,
       "lrfd": 0.4621581110884739
      },
+     "built-up end-two-flange@3.5": {
+      "refused": "N/h ratio of 1.0317179577879967 exceeds maximum value of 1 for TABLE G5-1."
+     },
      "interior-two-flange@3.5": {
       "asd": 0.8360015219341379,
       "lrfd": 1.24355226387703
+     },
+     "built-up interior-two-flange@3.5": {
+      "refused": "N/h ratio of 1.0317179577879967 exceeds maximum value of 1 for TABLE G5-1."
      },
      "loose end-one-flange@3.5": {
       "asd": 0.4036516679025633,
@@ -464,9 +490,17 @@
       "asd": 0.5184910046129777,
       "lrfd": 0.7712553693618044
      },
+     "built-up end-two-flange@1.5": {
+      "asd": 0.9325315002972735,
+      "lrfd": 1.3987972504459103
+     },
      "interior-two-flange@1.5": {
       "asd": 1.5613766506492326,
       "lrfd": 2.3225477678407334
+     },
+     "built-up interior-two-flange@1.5": {
+      "asd": 2.016816309618591,
+      "lrfd": 3.025224464427887
      },
      "loose end-one-flange@1.5": {
       "asd": 0.642366793298114,
@@ -492,9 +526,17 @@
       "asd": 0.6229364387153931,
       "lrfd": 0.9266179525891471
      },
+     "built-up end-two-flange@3.5": {
+      "asd": 1.0760305399351076,
+      "lrfd": 1.6140458099026613
+     },
      "interior-two-flange@3.5": {
       "asd": 1.801643118655598,
       "lrfd": 2.679944139000202
+     },
+     "built-up interior-two-flange@3.5": {
+      "asd": 2.3271663658514683,
+      "lrfd": 3.4907495487772024
      },
      "loose end-one-flange@3.5": {
       "asd": 0.8602859298847553,
@@ -550,9 +592,17 @@
       "asd": 0.8728837121307322,
       "lrfd": 1.2984145217944643
      },
+     "built-up end-two-flange@1.5": {
+      "asd": 1.5433089101409618,
+      "lrfd": 2.314963365211443
+     },
      "interior-two-flange@1.5": {
       "asd": 2.5235317618282767,
       "lrfd": 3.7537534957195615
+     },
+     "built-up interior-two-flange@1.5": {
+      "asd": 3.33776454710619,
+      "lrfd": 5.006646820659285
      },
      "loose end-one-flange@1.5": {
       "asd": 0.9752606375068208,
@@ -578,9 +628,17 @@
       "asd": 1.0363531876303205,
       "lrfd": 1.5415753666001015
      },
+     "built-up end-two-flange@3.5": {
+      "asd": 1.761852779762262,
+      "lrfd": 2.642779169643393
+     },
      "interior-two-flange@3.5": {
       "asd": 2.8808823821210323,
       "lrfd": 4.285312543405035
+     },
+     "built-up interior-two-flange@3.5": {
+      "asd": 3.81041650629351,
+      "lrfd": 5.7156247594402645
      },
      "loose end-one-flange@3.5": {
       "asd": 1.292266486235446,
@@ -636,9 +694,17 @@
       "asd": 0.44028955584217633,
       "lrfd": 0.6549307143152373
      },
+     "built-up end-two-flange@1.5": {
+      "asd": 0.8310828272545926,
+      "lrfd": 1.2466242408818888
+     },
      "interior-two-flange@1.5": {
       "asd": 1.4470312066053335,
       "lrfd": 2.152458919825434
+     },
+     "built-up interior-two-flange@1.5": {
+      "asd": 1.797409953569043,
+      "lrfd": 2.6961149303535645
      },
      "loose end-one-flange@1.5": {
       "asd": 0.6162159185516213,
@@ -664,9 +730,17 @@
       "asd": 0.5289819986841147,
       "lrfd": 0.7868607230426206
      },
+     "built-up end-two-flange@3.5": {
+      "asd": 0.958970826247133,
+      "lrfd": 1.4384562393706997
+     },
      "interior-two-flange@3.5": {
       "asd": 1.6697020637373956,
       "lrfd": 2.483681819809376
+     },
+     "built-up interior-two-flange@3.5": {
+      "asd": 2.073997502719307,
+      "lrfd": 3.1109962540789606
      },
      "loose end-one-flange@3.5": {
       "asd": 0.8252635254994378,
@@ -722,9 +796,17 @@
       "asd": 1.5662369625576655,
       "lrfd": 2.3297774818045274
      },
+     "built-up end-two-flange@1.5": {
+      "asd": 2.86031655536551,
+      "lrfd": 4.290474833048265
+     },
      "interior-two-flange@1.5": {
       "asd": 4.749397411983918,
       "lrfd": 7.064728650326077
+     },
+     "built-up interior-two-flange@1.5": {
+      "asd": 6.186099963051399,
+      "lrfd": 9.2791499445771
      },
      "loose end-one-flange@1.5": {
       "asd": 1.7520991785085474,
@@ -750,9 +832,17 @@
       "asd": 1.8268879247932281,
       "lrfd": 2.7174957881299266
      },
+     "built-up end-two-flange@3.5": {
+      "asd": 3.214948426366109,
+      "lrfd": 4.822422639549163
+     },
      "interior-two-flange@3.5": {
       "asd": 5.338244016104638,
       "lrfd": 7.940637973955648
+     },
+     "built-up interior-two-flange@3.5": {
+      "asd": 6.953073884164587,
+      "lrfd": 10.42961082624688
      },
      "loose end-one-flange@3.5": {
       "asd": 2.2820878547484704,

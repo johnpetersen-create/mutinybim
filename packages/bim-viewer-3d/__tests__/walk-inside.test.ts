@@ -124,7 +124,7 @@ it("does nothing with the key up, opens while it is held, and gives everything b
   expect(step()).toBe(true);
   expect([drawn.visible, done.standing]).toEqual([false, ["w"]]);
   expect(inside.said()).toMatchObject({ x: 0, y: 1.5, z: 0, dz: -1 });
-  expect(heard.at(-1)).toMatchObject({ by: null, window: { opened: [{ elementId: "w" }] } });
+  expect(heard.at(-1)).toMatchObject({ by: null, window: { opened: [{ elementId: "w" }], radiusMm: 600 } });
   // Held still, it is worked out once.
   for (let i = 0; i < 100; i++) expect(step()).toBe(false);
   const { asked } = done;
@@ -174,7 +174,7 @@ it("cuts where someone else looks, says whose it is, and shuts it when they do",
   step();
   expect(step()).toBe(true);
   expect(drawn.visible).toBe(false);
-  expect(inside.view()).toMatchObject({ by: "Avery" });
+  expect(inside.view()).toMatchObject({ by: "Avery", window: { radiusMm: 600 } });
   // Theirs, not something this walker holds up.
   expect(inside.said()).toBeUndefined();
   inside.hear("a", avery, null);

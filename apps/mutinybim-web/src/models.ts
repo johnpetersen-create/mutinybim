@@ -31,7 +31,8 @@ import { inMiB, ModelsBusy, OPEN_MODEL_LIMITS, type OpenModelLimits } from "./op
 import { adoptStarterTemplate } from "./starter-template";
 import { findSavedVersion, readSavedVersionSummary, type SavedVersionSummary } from "./saved-version-summary";
 import { SummaryReader } from "./summary-reader";
-import { canonicalJson, DEFAULT_SETTINGS, executeCommand, parseBranchModelId, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
+import { canonicalJson, DEFAULT_SETTINGS, executeCommand, ForkHistoryError, forkState, parseBranchModelId, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
+import type { PortableExportBranchTarget, PortableExportTargets, PortableRevisionReadOutcome } from "./portable-package";
 import { lineageChain, lineageModelId, lineageRole, mergeTarget, type Lineage } from "@permitzip/bim-kernel/lineages";
 import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
 import { copyOfShowcase, prepareShowcaseCopies, SHOWCASE_OUTLINE, starterOutlineOf, type StarterOutline } from "@permitzip/bim-first-party/seed";
@@ -828,6 +829,77 @@ export class ModelStore {
   /** Main, its branches and saved versions for one model, opened if it isn't already. */
   async host(modelId: string): Promise<InMemoryBranchHost> {
     return (await this.served(modelId)).host;
+  }
+
+  /**
+   * Selectable saved targets for portable native export (#1000): Main's saved head,
+   * Main's saved versions, and every branch the calling owner is admitted to read.
+   */
+  async exportTargets(baseModelId: string, personId: string): Promise<PortableExportTargets> {
+    const host = await this.host(baseModelId);
+    const [mainHead, savedVersions, refs] = await Promise.all([
+      host.main.sequencer.head(),
+      host.registry.versions(baseModelId),
+      host.registry.list(baseModelId),
+    ]);
+    const branches: PortableExportBranchTarget[] = [];
+    for (const ref of refs) {
+      const admitted = await this.copyAdmission(baseModelId, ref.modelId, personId, true);
+      if (!admitted) continue;
+      const served = await host.open(ref.modelId);
+      if (!served) continue;
+      const head = await served.sequencer.head();
+      branches.push({
+        branchId: ref.branchId,
+        modelId: ref.modelId,
+        name: ref.name,
+        state: ref.state,
+        headRevision: head.revision,
+        baseRevision: ref.baseRevision,
+        parentBranchId: ref.parentBranchId ?? null,
+      });
+    }
+    return { mainRevision: mainHead.revision, savedVersions, branches };
+  }
+
+  /**
+   * Reads an exact saved Main or branch revision for portable native export (#1000).
+   * Rebuilds earlier revisions via `forkState` without mutating the source model.
+   */
+  async readRevision(baseModelId: string, branchId: string | null, revision: number | null, personId: string): Promise<PortableRevisionReadOutcome> {
+    const host = await this.host(baseModelId);
+    if (branchId === null) {
+      const head = await host.main.sequencer.head();
+      const wanted = revision ?? head.revision;
+      if (!Number.isSafeInteger(wanted) || wanted < 0 || wanted > head.revision) return "revision_unavailable";
+      if (wanted === head.revision) return { scope: "main", revision: head.revision, model: head };
+      try {
+        const changes = await host.main.store.changesSince(wanted);
+        const past = forkState(head, wanted, changes);
+        return past.revision === wanted ? { scope: "main", revision: past.revision, model: past } : "history_unavailable";
+      } catch (err) {
+        if (err instanceof ForkHistoryError) return "history_unavailable";
+        throw err;
+      }
+    }
+    const ref = (await host.registry.list(baseModelId)).find((row) => row.branchId === branchId);
+    if (!ref) return "not_found";
+    const admitted = await this.copyAdmission(baseModelId, ref.modelId, personId, true);
+    if (!admitted) return "not_found";
+    const served = await host.open(ref.modelId);
+    if (!served) return "not_found";
+    const head = await served.sequencer.head();
+    const wanted = revision ?? head.revision;
+    if (!Number.isSafeInteger(wanted) || wanted < ref.baseRevision || wanted > head.revision) return "revision_unavailable";
+    if (wanted === head.revision) return { scope: "branch", branchName: ref.name, revision: head.revision, model: head };
+    try {
+      const changes = await served.store.changesSince(wanted);
+      const past = forkState(head, wanted, changes);
+      return past.revision === wanted ? { scope: "branch", branchName: ref.name, revision: past.revision, model: past } : "history_unavailable";
+    } catch (err) {
+      if (err instanceof ForkHistoryError) return "history_unavailable";
+      throw err;
+    }
   }
 
   /**

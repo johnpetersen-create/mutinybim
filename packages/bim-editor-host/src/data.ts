@@ -583,6 +583,8 @@ export interface EditorDataHost {
   readonly ifcImport?: EditorIfcImportPort
   readonly levels?: EditorLevelsPort
   readonly titleBlocks?: EditorTitleBlocksPort
+  /** Explicitly browse or publish a private library independently of model access. */
+  readonly organizationLibrary?: (input: object) => Promise<EditorDataAnswer>
   readonly drawingSets?: EditorDrawingSetsPort
   /** Save an explicitly selected render to the current model's shared files. */
   readonly saveRender?: (file: File, signal: AbortSignal) => Promise<void>

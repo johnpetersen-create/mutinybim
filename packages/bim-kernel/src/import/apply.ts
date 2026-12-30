@@ -26,6 +26,9 @@ import { COLUMNS_HEAD_CUT_FEATURE, WALLS_CUTS_FEATURE } from "../contract-featur
 /** Peers (model servers) that apply an IFC import on a new branch. A client never sends `import_elements`. */
 export const BRANCHES_IMPORT_FEATURE = "branches:import";
 
+/** The peer undoes a whole import as one revision (`undo` with `wholeImport`). */
+export const HISTORY_UNDO_IMPORT_FEATURE = "history:undo_import";
+
 /** What a client hears if it sends `import_elements` itself. */
 export const IMPORT_SERVER_ONLY_REFUSAL = "A linked model opens as a branch only through Propose changes to this model (Building Model › Linked models). Nothing changed.";
 

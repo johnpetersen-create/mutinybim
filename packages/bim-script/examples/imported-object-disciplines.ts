@@ -14,7 +14,9 @@
  * The script draws the four on a plan for each of three disciplines and reads
  * `documents.planVisibility`: `discipline` is what is stored and never changes,
  * `drawnFor` lists whose plans draw the object in ink, `tone` is how this plan
- * prints it. On an empty model the objects aren't there, so it says so and stops.
+ * prints it. Each plan marks only its own discipline's parts (`partMarkFilter`):
+ * the roof plate has its mark on the architect's and the engineer's plans, and
+ * the three nobody identified have none. On an empty model the objects aren't there, so it says so and stops.
  */
 import { defineScript, documents } from "@permitzip/bim-script";
 
@@ -31,7 +33,7 @@ export default defineScript({
       return;
     }
     const reports = ["architecture", "structure", "plumbing"].map((discipline) => {
-      const plan = documents.planView(ctx, { level: "Level 1", name: `Imported objects - ${discipline}`, discipline, scale: 100 });
+      const plan = documents.planView(ctx, { level: "Level 1", name: `Imported objects - ${discipline}`, discipline, scale: 100, partMarkFilter: { disciplines: [discipline] } });
       return { discipline, elements: documents.planVisibility(ctx, plan).elements };
     });
     for (const { id } of objects) {

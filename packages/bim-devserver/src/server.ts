@@ -155,6 +155,7 @@ let meshFiles: import("./mesh-files").LocalMeshFiles | null = null;
 const ownFigures = process.env.MUTINYBIM_FIGURES_DIR ? figureFolder(process.env.MUTINYBIM_FIGURES_DIR) : null;
 const figures = await figuresFrom(ownFigures, withPeople(ownFigures ?? undefined));
 const models = await InMemoryBranchHost.start(startingModel, { schedules: kernelScheduleEvaluator() }, localMerges, {
+  ...(localMerges ? { reopenReview: localMerges.reopenReview } : {}),
   ...(modelSetupGate ? { modelSetupGate } : {}),
   // Somebody placed by name brings a file, kept with this computer's other mesh files.
   bringFiles: eachInTurn((modelId, digests) => figures.bring(digests, async (files) => {

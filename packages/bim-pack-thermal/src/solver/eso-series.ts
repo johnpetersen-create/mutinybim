@@ -50,7 +50,7 @@ export function runSeries(run: RunSeries): EsoSeries | { readonly problem: strin
 }
 
 /** Read an ESO file's timestep series, or say why the file can't be used. */
-export function readEsoSeries(text: string): EsoSeries | { readonly problem: string } {
+export function readEsoSeries(text: string, frequency: "TimeStep" | "Hourly" = "TimeStep"): EsoSeries | { readonly problem: string } {
   const lines = text.split(/\r?\n/);
   const dictionaryEnd = lines.indexOf(DICTIONARY_END);
   if (dictionaryEnd < 0) return { problem: "The EnergyPlus output file has no data dictionary." };
@@ -58,9 +58,9 @@ export function readEsoSeries(text: string): EsoSeries | { readonly problem: str
   const codes = new Map<number, { readonly values: number[]; bad: boolean }>();
   const byName = new Map<string, number>();
   for (let i = 0; i < dictionaryEnd; i++) {
-    // "<code>,1,<object>,<variable> [<unit>] !TimeStep"
-    const m = /^(\d+),1,([^,]*),(.*?) \[[^\]]*\] *!TimeStep\b/i.exec(lines[i] ?? "");
-    if (!m || Number(m[1]) < FIRST_VARIABLE_CODE) continue;
+    // Meters omit the object key. Keep report frequencies distinct in mixed dictionaries.
+    const m = /^(\d+),1,(?:([^,]*),)?(.*?) \[[^\]]*\] *!(TimeStep|Hourly)\b/i.exec(lines[i] ?? "");
+    if (!m || m[4]?.toLowerCase() !== frequency.toLowerCase() || Number(m[1]) < FIRST_VARIABLE_CODE) continue;
     codes.set(Number(m[1]), { values: [], bad: false });
     byName.set(seriesKey(m[2] ?? "", m[3] ?? ""), Number(m[1]));
   }
@@ -87,7 +87,11 @@ export function readEsoSeries(text: string): EsoSeries | { readonly problem: str
       const at = esoTimestepLabel(stamp);
       const hours = (Number(stamp[7]) - Number(stamp[6])) / 60;
       if (!at || !environment || !(hours > 0)) return { problem: "EnergyPlus reported an invalid timestep or unnamed design day." };
-      timesteps.push({ environment, at, hours });
+      if (frequency === "Hourly" && Number(stamp[7]) !== 60) {
+        open = false;
+        continue;
+      }
+      timesteps.push({ environment, at, hours: frequency === "Hourly" ? 1 : hours });
       open = true;
     } else if (code >= FIRST_VARIABLE_CODE) {
       const series = codes.get(code);

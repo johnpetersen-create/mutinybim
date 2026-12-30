@@ -367,7 +367,7 @@ export const DOCUMENTS_SHEET_SETS_FEATURE = "documents:sheet_sets";
 
 /** Which parts a plan marks on its own (`ViewProps.partMarkFilter`). A list left out doesn't filter; given both, a part must be on each. */
 export interface PartMarkFilter {
-  /** Disciplines marked. A parent takes in its children (Fire protection its fire alarm), as the view's own discipline does. */
+  /** Disciplines marked. A parent takes in its children (Fire protection its fire alarm), as the view's own discipline does. An imported object filed under no discipline (`general`) counts under its IFC class's disciplines too, until it is given one: then only that one counts. One its file never identified counts only under `general`. */
   readonly disciplines?: readonly Discipline[];
   /** Categories marked: a view category (`equipment`, `air_terminal`) or an object class by its id. */
   readonly categories?: readonly string[];

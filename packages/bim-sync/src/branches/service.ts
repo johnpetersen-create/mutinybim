@@ -54,7 +54,8 @@ export interface BranchCaller {
 export type ReopenReview = (id: string, restore: (beforeSave?: () => void) => Promise<BranchRef>) => Promise<BranchRef>;
 
 export interface BranchServiceOptions {
-  readonly reopenReview?: ReopenReview;
+  /** Null disables reopening when a merge provider cannot retire old proposals. */
+  readonly reopenReview?: ReopenReview | null;
   /** The model this hub serves: Main's id, or a branch's `<base>~<branch>` id. */
   readonly modelId: string;
   readonly registry: BranchRegistry;
@@ -135,7 +136,7 @@ export class BranchService {
 
   /** Only Main can reopen proposals. Hosts that discard fork history must not advertise it. */
   servesReopen(): boolean {
-    return !this.branch && this.opts.registry.reopen !== undefined;
+    return !this.branch && this.opts.registry.reopen !== undefined && this.opts.reopenReview !== null;
   }
 
   /** This service answers `coverage_check` (its host gave it the model's head). */

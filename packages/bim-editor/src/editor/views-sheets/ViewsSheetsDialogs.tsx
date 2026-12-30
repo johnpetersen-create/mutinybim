@@ -1,5 +1,6 @@
 'use client'
 
+import { OrganizationLibrary } from './OrganizationLibrary'
 import { DrawingScaleSelect } from './DrawingScaleSelect'
 import { useEffect, useState } from 'react'
 import { DEFAULT_UNIT_SYSTEM, type UnitSystem, TITLE_BLOCK_TYPES, disciplineLabel, floorPlanName, formatParameterValue, listDisciplines, sheetPaperSize, standardProjectParameter, type ProjectParameterDef, type Sheet, type TitleBlockRow, type TitleBlockType, type TitleBlockUse, type ViewElement } from '@permitzip/bim-kernel'
@@ -306,6 +307,7 @@ export function SheetDialog({
   const choices = sheetDisciplineChoices(discipline === SHEET_DISCIPLINE_NONE ? [] : [discipline])
   const mostUsed = titleBlocksInUse[0]
   const [titleBlock, setTitleBlock] = useState<TitleBlockType>(sheet ? (sheet.props?.titleBlock ?? 'arch_d_mutinybim') : (mostUsed?.titleBlock ?? 'arch_d_mutinybim'))
+  const organizationLibrary = useEditorHost().data.organizationLibrary
   const library = useLibraryTitleBlocks()
   const [showGuides, setShowGuides] = useState(sheet?.props?.showAlignmentGuides ?? false)
   const keptRow = sheet?.props?.titleBlockRow ?? null
@@ -498,6 +500,10 @@ export function SheetDialog({
               <FieldDescription>Snap to rows and columns on this sheet. Hiding guides leaves placements unchanged.</FieldDescription>
               {library.note ? <FieldDescription>{library.note}</FieldDescription> : <FieldDescription>Firm title blocks and the default: Settings › MutinyBIM library › Title blocks.</FieldDescription>}
             </Field>
+            {organizationLibrary && <OrganizationLibrary port={organizationLibrary} current={row} onUse={selected => {
+              setGraphic(selected)
+              setPicked(SHEET_GRAPHIC)
+            }} />}
             <FieldDescription>
               A blank field prints the project&apos;s information, filled in once for every sheet
               {onProjectInfo ? (

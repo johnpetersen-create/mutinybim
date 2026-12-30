@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { FramingOpeningInput } from "../wood-framing/wall-framing-members";
 import { sectionFor, selectedProduct } from "./cfs-catalog";
+import { braceStiffness, uniformBraceForce, WALL_BRACE_SHARE } from "./cfs-bracing";
 import { productSource } from "./cfs-product-check";
 import { checkCfsMember, type CfsCheck, type CfsEnd, type CfsMemberParsed, type CfsMemberResult } from "./cfs-member";
 import { framingEdition, underEdition, type CfsEditions } from "./cfs-edition";
 import { cfsGross } from "./cfs-section";
 import type { CfsWallMember, CfsWallRole } from "./cfs-wall-members";
 import type { CfsWallDesign, CfsWallSettings } from "./cfs-wall-settings";
-import { designCfsSystems, type CfsPanel } from "./cfs-wall-systems";
+import { clearOfJacks, designCfsSystems, type CfsAssembledHeader, type CfsPanel } from "./cfs-wall-systems";
 
 /**
  * What of a steel wall is checked, and what isn't. Every member the wall frames
@@ -63,6 +64,8 @@ export interface CfsWallDesignRead {
   readonly engineering: "none" | "open" | "over" | "complete";
   readonly orphans: readonly string[];
   readonly panels: readonly CfsPanel[];
+  /** The headers checked as assembled. */
+  readonly assembled: readonly CfsAssembledHeader[];
 }
 
 const ITEMS: Readonly<Record<CfsSeparateItem, readonly [label: string, open: string, roles: readonly CfsWallRole[]]>> = {
@@ -147,7 +150,7 @@ export function designCfsWall(
   const items: CfsOpenItem[] = members.length ? applies.map((item) => listed(item, keysOf(ITEMS[item][2]))) : [];
   if (!d || !l || !members.length) {
     const coverage = members.map((m): CfsCoverage => { const i = items.find((x) => x.members.includes(m.key)); return { key: m.key, role: m.role, by: "item", where: i?.label ?? "no loads are stated" }; });
-    return { rows: [], items, coverage, engineering: "none", orphans: [], panels: [] };
+    return { rows: [], items, coverage, engineering: "none", orphans: [], panels: [], assembled: [] };
   }
 
   const s240 = framingEdition(size.editions);
@@ -171,9 +174,9 @@ export function designCfsWall(
   const p = l.punchouts;
   const hole = p ? { depthIn: p.widthIn, lengthIn: p.lengthIn, spacingIn: p.spacingIn, endClearIn: Math.min(p.firstIn - p.lengthIn / 2, p.endClearIn) } : undefined;
   const holeIn = (m: CfsWallMember) => (hole && m.punchoutsMm?.length ? { hole } : {});
-  const seated = (place: "interior" | "opening_lips"): CfsEnd | undefined =>
-    track.ok ? { kind: "track", thicknessIn: track.shape.thicknessIn, fuKsi: trackProduct?.fuKsi ?? d.trackFuKsi, place, ...(s240 === "2020" ? { flangeIn: track.shape.flangeIn } : {}), ...(d.seat ? { seat: d.seat } : {}) } : undefined;
   const trackFy = trackProduct?.fyKsi ?? d.trackFyKsi;
+  const seated = (place: "interior" | "opening_lips"): CfsEnd | undefined =>
+    track.ok ? { kind: "track", thicknessIn: track.shape.thicknessIn, fuKsi: trackProduct?.fuKsi ?? d.trackFuKsi, place, flangeIn: track.shape.flangeIn, ...(trackFy === undefined ? {} : { fyKsi: trackFy }), ...(d.seat ? { seat: d.seat } : {}) } : undefined;
   const slip: CfsEnd | undefined = track.ok && l.slipGapMm > 0 && trackFy !== undefined
     ? { kind: "slip_track", thicknessIn: track.shape.thicknessIn, fyKsi: trackFy, legIn: track.shape.flangeIn, gapIn: l.slipGapMm / IN, studSpacingIn: l.spacingMm / IN } : undefined;
   /** Both ends of an upright. A slip track at the top is never taken for a fastened one: with no yield strength for it, `slipOpen` leaves the row open. */
@@ -221,12 +224,12 @@ export function designCfsWall(
         const axial = Math.max(0, load?.axialLb ?? x.axialLb);
         const plf = load?.uniformPlf ?? x.plf;
         // S100 C2.3, the stiffness that makes a point a brace.
-        const stiffness = ((2 * (4 - 2 / n)) / lbIn) * (d.method === "ASD" ? 2 * axial : axial / 0.75);
+        const stiffness = braceStiffness(axial, n, lbIn, d.method);
         active.forEach((piece, i) => {
           const reachFt = ((heights[i + 1] ?? x.m.z1) - (heights[i - 1] ?? x.m.z0)) / 2 / FT;
           // S240-15 B3.4.1: 2% of the axial load. S100 C2.2.1: 1.5 m/d of the transverse load, at each flange.
           const entry = demand.get(piece) ?? { forces: [] as number[], stiffness: 0 };
-          entry.forces.push(0.02 * axial + 1.5 * (g.mIn / stud.shape.depthIn) * plf * reachFt);
+          entry.forces.push(WALL_BRACE_SHARE * axial + uniformBraceForce(g.mIn, stud.shape.depthIn, plf, reachFt));
           entry.stiffness = Math.max(entry.stiffness, stiffness);
           demand.set(piece, entry);
         });
@@ -306,7 +309,7 @@ export function designCfsWall(
     const [over, under] = [cripples.filter((m) => m.key.includes("-cripple-t")), cripples.filter((m) => m.key.includes("-cripple-b"))];
     if (!systems.headers.has(o.id)) row(`Header at ${name}`, header.designation, mine("header").map((m) => m.key), header.lengthMm, plf === undefined ? none : {
       ...common, count: 2, lengthFt: spanFt, lyIn: header.lengthMm / IN, ltIn: header.lengthMm / IN, bracingSource: "none counted: each half on its own over the whole length", uniformPlf: plf,
-      end: { kind: "bearing", lengthIn: (header.lengthMm - o.widthMm) / 2 / IN }, ...(over.length && plf > 0 && stud.ok ? { concentrated: { loadLb: (plf * l.spacingMm) / FT, lengthIn: stud.shape.flangeIn } } : {}),
+      end: { kind: "bearing", lengthIn: (header.lengthMm - o.widthMm) / 2 / IN }, ...(over.length && plf > 0 && stud.ok ? { concentrated: { loadLb: (plf * l.spacingMm) / FT, lengthIn: stud.shape.flangeIn, clearIn: clearOfJacks(header, mine("cripple").filter((m) => m.key.includes("-cripple-t")), o.widthMm) } } : {}),
       ...(served !== undefined && d.spanOver ? { service: { uniformPlf: served, spanOver: d.spanOver, source: d.loadSource } } : {}),
     });
     const all = mine("jack_stud");
@@ -340,5 +343,5 @@ export function designCfsWall(
   if (missed.length) rows.push({ target: "Members with no check", designation: "-", members: missed.map((c) => c.key), result: null, checks: [], status: "not_checked", why: missed.map((c) => c.key).slice(0, 6).join(", "), unbracedMm: null });
   const engineering = rows.some((r) => r.status === "over") ? "over" : !rows.length || rows.some((r) => r.status !== "ok") || items.some((i) => i.status === "open") ? "open" : "complete";
   const orphans = [...Object.keys(d.members), ...(bracing?.anchored ?? []).filter((k) => k !== "*")].filter((k) => !known.has(k));
-  return { rows, items, coverage, engineering, orphans, panels: systems.panels };
+  return { rows, items, coverage, engineering, orphans, panels: systems.panels, assembled: systems.assembled };
 }

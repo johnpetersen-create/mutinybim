@@ -1,6 +1,6 @@
-import { assignedMaterialId, faceHoldsUp, forEachRingEdge, inspectPlanRings, planHostHoles, pointInOutline, portInfo, surfaceFaceRow, type PortRef, lineLikeOf, linkedCopyLine, wallRecessOf, pipeRow, tradeSizeEnvelope, wallBodyProfile, wallSpan, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, openingWrapOf, partFootprint, partIsSlab, partToWorld, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, SEATED_TOLERANCE_MM, type BimElement, type ElementId, type ModelState, type UnitSystem, type Vec2, type Wall } from "@permitzip/bim-kernel";
-import { castInHost, inBoreOf, isCastInPair, pastHost, seatOf } from "../../cast-in";
-import { facetDepthMm, growAabb, pointsInBand, sharedCentre, type Aabb, type Convex, type ConvexCorners, type P3, type PairMeasure } from "../../geometry/convex";
+import { assignedMaterialId, faceHoldsUp, forEachRingEdge, inspectPlanRings, planHostHoles, pointInOutline, portInfo, surfaceFaceRow, type PortRef, lineLikeOf, linkedCopyLine, wallRecessOf, pipeRow, tradeSizeEnvelope, wallBodyProfile, wallSpan, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, openingWrapOf, partFootprint, partIsSlab, partToWorld, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, SEATED_TOLERANCE_MM, type BimElement, type ElementId, type ModelState, type UnitSystem, type Vec2, type Wall, RECESS_MIN_WALL_MM, wallCutsOf } from "@permitzip/bim-kernel";
+import { castInHost, inBoreOf, isCastInPair, pastHost, pastSeat, seatOf } from "../../cast-in";
+import { facetDepthMm, growAabb, measurePair, pointsInBand, sharedCentre, type Aabb, type Convex, type ConvexCorners, type P3, type PairMeasure } from "../../geometry/convex";
 import { linkedFaceCrossing } from "../../geometry/linked-faces";
 import { extrusionFootprint, footprintArea, sharedFootprintArea, type Footprint } from "../../geometry/footprint-overlap";
 import { slabOpeningPieces, standsInOpening } from "../../geometry/slab-overlap";
@@ -8,10 +8,11 @@ import { middleBase, voidBase, voidBox } from "../../geometry/wall-cuts";
 import { heldToStructure, isMemberPart } from "../../body-pairs";
 import { boxGap, depthText, enoughDepthMm, leastNeighborGapMm, measureNeighborPair, moveOutText } from "../../measure-bodies";
 import { nearPlumb, type BodyRecord } from "../../index-state";
-import { clashSize, boreEntries, componentMissingClassBody, convexHull2, isHollowBody, isHollowPart, measuredFinding, measuredOnOutline, partMaterialPieces, levelElevation, roofOpeningPieces, wallHeightsAt } from "../../shapes";
+import { clashSize, boreEntries, componentMissingClassBody, convexHull2, isHollowBody, isHollowPart, measuredFinding, measuredOnOutline, partMaterialPieces, levelElevation, roofOpeningPieces, wallHeightsAt, elementShape } from "../../shapes";
 import { storedDuct } from "../../stored-mechanical";
 import { linkedMountOf, type LinkedMount } from "../../linked-mount";
 import { FIT_SLACK_MM, fitInStudSpace, squareToWall, studExitWords, studOverrunWords, type StudExit, withinWallHeights, type StudOverrun } from "../../stud-space";
+import { pairAsItIs, RECESS_REASON } from "../../wall-as-it-is";
 import { clip, feet } from "../format";
 import { emitNotChecked } from "../not-checked";
 import type { RuleContext, RuleDef } from "../registry";
@@ -444,6 +445,17 @@ function fitInPocket(ctx: RuleContext, pieces: readonly Convex[], wall: Extract<
     const base = voidBase(wall, middleBase(wall, box), len, v.profile);
     if (x1 > cut.x0 && x0 < cut.x1 && z1 > base + cut.y0 && z0 < base + cut.y1) return null;
   }
+  // A pocket over a recess already in this face isn't the pocket's own space: the wall as it stands decides. One in the
+  // other face has to leave wall between the two.
+  if (wall.cuts) {
+    const floor = box.min.z - wallSpan(wall).base;
+    for (const r of wallCutsOf(model.elements, wall).recesses) {
+      if (x1 <= r.a || x0 >= r.b || z1 <= floor + r.footMm + r.lo || z0 >= floor + r.footMm + r.hi) continue;
+      // All of the pocket is open already.
+      if (r.side === side && r.depthMm >= recess.depthMm && x0 >= r.a && x1 <= r.b && z0 >= floor + r.footMm + r.lo && z1 <= floor + r.footMm + r.hi) continue;
+      if (r.side === side || recess.depthMm + r.depthMm > wall.thickness - RECESS_MIN_WALL_MM) return null;
+    }
+  }
   // Only qualify the advice on a linked hit. Matching projected bounds
   // cannot establish shared identity or prove that the link has a cut,
   // and one box can't show where a sloped or stepped wall ends.
@@ -673,17 +685,28 @@ function threadsShell(model: ModelState, run: BimElement | undefined, pieces: re
 /**
  * The sleeve cast into this wall or slab that a body stands in where it passes
  * it, if there is one. The sleeve has to go right through the host, and all of
- * the body there has to be in its bore.
+ * the body there has to be in its bore. In a wall with recesses, what is past
+ * the sleeve has to be clear of the wall too, or in another sleeve.
  */
 function castInSleeve(ctx: RuleContext, el: BimElement, body: BodyRecord, hostBody: BodyRecord, host: BimElement): ElementId | undefined {
   if (host.kind !== "wall" && host.kind !== "slab") return undefined;
+  const tol = ctx.config.tolerance_in * MM_PER_IN;
+  // Past its sleeve, a run can go into a wall again where a recess ends.
+  const recessed = host.kind === "wall" && wallCutsOf(ctx.model.elements, host).recesses.length > 0;
+  let first: ElementId | undefined;
+  let left = body.pieces();
   for (const near of ctx.obstaclesNear(body.box)) {
     const sleeve = near.elementId ? ctx.model.elements[near.elementId] : undefined;
     if (!sleeve || near.key === body.key || castInHost(sleeve) !== host.id) continue;
     // A sleeve can clear only the phases it actually protects.
     if (!phaseCoversOverlap(organizationOf(ctx.model), sleeve, el, host)) continue;
-    const seat = seatOf(near.pieces(), hostBody.pieces(), ctx.config.tolerance_in * MM_PER_IN);
-    if (seat && !("fault" in seat) && inBoreOf(body.pieces(), near.pieces(), seat)) return sleeve.id;
+    const seat = seatOf(near.pieces(), hostBody.pieces(), tol);
+    if (!seat || "fault" in seat || !inBoreOf(body.pieces(), near.pieces(), seat)) continue;
+    if (!recessed) return sleeve.id;
+    first ??= sleeve.id;
+    left = pastSeat(left, seat);
+    const rest = measurePair(left, hostBody.pieces(), 0);
+    if (rest.kind !== "overlap" || !exceedsTolerance(rest.depthMm, tol, hostBody.box)) return first;
   }
   return undefined;
 }
@@ -852,6 +875,15 @@ function* pairSteps(ctx: RuleContext, el: BimElement): Steps<PairResult[]> {
     });
   }
   return out;
+}
+
+/** How `el` really stands to a wall with recesses, where that isn't what the check measured. */
+function realToRecessed(ctx: RuleContext, el: BimElement, p: PairResult): PairMeasure | null | undefined {
+  const wall = p.other.elementId ? ctx.model.elements[p.other.elementId] : undefined;
+  if (wall?.kind !== "wall" || !wall.cuts) return undefined;
+  const asItIs = elementShape(ctx.model.elements, wall, (name) => ctx.elevationOfLevel(name))?.asItIs;
+  const body = ctx.body(el.id);
+  return asItIs && body ? pairAsItIs(ctx.model.elements, body, { elementId: wall.id, box: p.other.box, pieces: () => p.other.pieces(), asItIs }, p.measure) : undefined;
 }
 
 function otherName(ctx: RuleContext, b: BodyRecord): string {
@@ -1438,6 +1470,17 @@ export const coordinationRules: readonly RuleDef[] = [
         const a = ctx.name(el.id);
         const b = otherName(ctx, p.other);
         const clearance = lengthText(p.clearanceMm, units);
+        const real = realToRecessed(ctx, el, p);
+        if (real) {
+          // The check's own figure still decides. The words give the real one, and the room the check asks for.
+          const short = p.clearanceMm - (p.measure.kind === "gap" ? p.leastMm ?? p.measure.gapMm : -p.measure.depthMm);
+          const how = real.kind === "overlap" ? `overlaps ${b} by ${fineLengthText(real.depthMm, units)}`
+            : real.gapMm === 0 ? `touches ${b}`
+              : real.gapMm < p.clearanceMm ? `is ${fineLengthText(real.gapMm, units)} from ${b}`
+                : `may be too close to ${b}: ${fineLengthText(Math.max(0, p.clearanceMm - short), units)} to ${fineLengthText(real.gapMm, units)}`;
+          emitPair(ctx, "clash-soft", "warning", el, p, `${a} ${how} (clearance ${clearance}; ${RECESS_REASON})`, `give ${a} ${lengthText(short, units, { round: "up" })} more room`, moveTool(el));
+          continue;
+        }
         if (p.measure.kind === "gap" && p.leastMm !== undefined) {
           // Clear on the sampled corners only: the real gap is somewhere between the two figures, and may be inside the clearance.
           const gap = p.measure.gapMm, least = p.leastMm;

@@ -8,6 +8,10 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`thermal.encodeTracerRuns`](#thermalencodetracerruns): Encode one air mask or one frame of concentration bands for thermal.setTracerVolume.
 - [`thermal.energyPerformance`](#thermalenergyperformance): Client energy performance report for the whole building.
+- [`thermal.pvBatteryHeatPump`](#thermalpvbatteryheatpump): Integrated hourly rooftop PV, heat pump, and battery storage energy simulation on one shared timeline.
+- [`thermal.compareEnergySystems`](#thermalcompareenergysystems): Compare rooftop PV, heat pump, and battery storage scenarios side by side on one shared hourly timeline (default: Baseline, Rooftop PV Only, Rooftop PV + Heat Pump, Rooftop PV + Heat Pump + Battery, or custom scenarios).
+- [`thermal.optimizePvBattery`](#thermaloptimizepvbattery): Deterministic sizing and dispatch optimization sweep for rooftop PV kW, battery capacity kWh, dispatch strategies (self_consumption, tou_arbitrage, peak_shaving), and heat pump coupling.
+- [`thermal.pvGenerationBenchmark`](#thermalpvgenerationbenchmark): Pure deterministic PV generation, heat pump COP coupling, battery dispatch, and hourly energy-balance benchmark with no model required.
 - [`thermal.compareMeasured`](#thermalcomparemeasured): Measured energy against predicted, month by month and per fuel, read-only. `predicted` is a named run's monthly results per fuel with its weather file and year (`"typical"` for a typical-year file), or `"model_estimate"` for the model's analytical annual estimate (reads the whole model).
 - [`thermal.compileEpJson`](#thermalcompileepjson): For a direct DX heat-pump DOAS use hvacMode auto and hvacOptions.doasControls keyed by part id.
 - [`thermal.planRoomExchange`](#thermalplanroomexchange): Prepare a read-only EnergyPlus and OpenFOAM two-way coupling request.
@@ -156,6 +160,410 @@ export default defineScript({
     const report = thermal.energyPerformance(ctx);
     ctx.report("Energy performance", report);
     ctx.label(Math.round(report.totalSiteKwh) + " kWh per year");
+  },
+});
+```
+
+</details>
+
+## thermal.pvBatteryHeatPump
+
+Integrated hourly rooftop PV, heat pump, and battery storage energy simulation on one shared timeline. Automatically extracts exterior roof surfaces (area, tilt, true azimuth) and casts 3D model shading rays, combines site weather/EPW irradiance (Hay-Davies POA transposition, NOCT cell temperature, inverter clipping), couples hourly thermal loads through an outdoor-temperature-dependent heat pump COP curve with backup heating, dispatches battery storage (self_consumption, tou_arbitrage, or peak_shaving), verifies exact hourly energy conservation, and computes configurable flat/TOU tariff bills and lifetime NPV costs. Reuses optional EnergyPlus hourly ESO/CSV outputs via options.energyPlus. Keeps country-specific subsidies out of core physics (use optional generic economics.costAdjustments). Use reads: { all: true }. Place the live summary block on a sheet with documents.placeCalcBlock and template mech.pv_battery_heat_pump.
+
+```ts
+pvBatteryHeatPump(ctx: ScriptContext, options?: PvBatteryHeatPumpOptions): PvBatteryHeatPumpResult
+```
+
+Topics: rooftop pv, solar pv, photovoltaic, battery storage, battery dispatch, heat pump, self-consumption, self-sufficiency, grid import export, time of use tariff, tou arbitrage, peak shaving, pv simulation, lifetime cost npv, energy balance
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Run with npm run example -- pv-battery-heat-pump. Existing spaces need no edits.
+import { building, defineScript, thermal, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: {
+    publicNote:
+      "Simulate integrated rooftop PV, heat pump, and battery storage scenarios and run a sizing optimization sweep.",
+  },
+  run(ctx) {
+    if (!ctx.model.ofKind("space").length) {
+      const level =
+        ctx.model.levels()[0]?.id ??
+        building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+      building.space(ctx, {
+        level,
+        number: "101",
+        name: "Sample office",
+        outline: [
+          [0, 0],
+          [40, 0],
+          [40, 25],
+          [0, 25],
+        ].map(([x = 0, y = 0]) => ({ x: units.ft(x), y: units.ft(y) })),
+      });
+    }
+
+    const tariff = {
+      currency: "USD",
+      importRate: {
+        offPeak: 0.12,
+        midPeak: 0.20,
+        peak: 0.34,
+        peakHours: [16, 17, 18, 19, 20],
+        midPeakHours: [12, 13, 14, 15, 21],
+        weekendOffPeak: true,
+      },
+      exportRate: 0.06,
+      fixedMonthlyCharge: 18,
+      monthlyDemandChargePerKw: 8,
+    };
+
+    const comparison = thermal.compareEnergySystems(ctx, {
+      tariff,
+      battery: { capacityKwh: 20, strategy: "tou_arbitrage" },
+      heatPump: { enabled: true, ratedHeatingCop: 3.6, ratedCoolingCop: 4.0 },
+    });
+
+    const opt = thermal.optimizePvBattery(ctx, {
+      tariff,
+      batterySizesKwh: [0, 15, 30],
+      strategies: ["self_consumption", "tou_arbitrage"],
+      objective: "min_lifetime_cost",
+    });
+
+    ctx.report("PV + Heat Pump + Battery Scenarios", {
+      weather: comparison.weatherLabel,
+      climateZone: comparison.climateZone,
+      rankedByLifetimeCost: comparison.rankedByLifetimeCost,
+      scenarios: comparison.scenarios.map((s) => ({
+        id: s.id,
+        pvDcKw: s.pvDcKw,
+        batteryKwh: s.batteryCapacityKwh,
+        pvGenerationKwh: s.pvGenerationKwh,
+        gridImportKwh: s.gridImportKwh,
+        gridExportKwh: s.gridExportKwh,
+        selfConsumptionPct: s.selfConsumptionPct,
+        selfSufficiencyPct: s.selfSufficiencyPct,
+        year1NetEnergyCost: s.year1NetEnergyCost,
+        totalLifetimeCostNpv: s.totalLifetimeCostNpv,
+        simplePaybackYears: s.simplePaybackYears,
+        energyBalanced: s.energyBalanced,
+      })),
+    });
+
+    ctx.report("Recommended Sizing", opt.recommended);
+    ctx.label(
+      `Best PV/Storage: ${opt.recommended.pvDcKw.toFixed(1)} kW PV + ${opt.recommended.batteryCapacityKwh} kWh (${opt.recommended.selfSufficiencyPct.toFixed(0)}% self-sufficient)`,
+    );
+  },
+});
+```
+
+</details>
+
+## thermal.compareEnergySystems
+
+Compare rooftop PV, heat pump, and battery storage scenarios side by side on one shared hourly timeline (default: Baseline, Rooftop PV Only, Rooftop PV + Heat Pump, Rooftop PV + Heat Pump + Battery, or custom scenarios). Reuses roof geometry, 3D shading, weather, and analytical or EnergyPlus loads once across all scenarios. Returns self-consumption, self-sufficiency, grid imports/exports, peak grid demand, Year 1 tariff bill, 25-year lifetime NPV cost, payback, and rankings. Use reads: { all: true }.
+
+```ts
+compareEnergySystems(ctx: ScriptContext, options?: CompareEnergySystemScenariosOptions): EnergySystemScenarioComparison
+```
+
+Topics: compare pv battery heat pump, solar storage scenarios, pv vs battery comparison, heat pump electrification, grid import export comparison, self-consumption comparison, lifetime cost comparison, solar payback
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Run with npm run example -- pv-battery-heat-pump. Existing spaces need no edits.
+import { building, defineScript, thermal, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: {
+    publicNote:
+      "Simulate integrated rooftop PV, heat pump, and battery storage scenarios and run a sizing optimization sweep.",
+  },
+  run(ctx) {
+    if (!ctx.model.ofKind("space").length) {
+      const level =
+        ctx.model.levels()[0]?.id ??
+        building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+      building.space(ctx, {
+        level,
+        number: "101",
+        name: "Sample office",
+        outline: [
+          [0, 0],
+          [40, 0],
+          [40, 25],
+          [0, 25],
+        ].map(([x = 0, y = 0]) => ({ x: units.ft(x), y: units.ft(y) })),
+      });
+    }
+
+    const tariff = {
+      currency: "USD",
+      importRate: {
+        offPeak: 0.12,
+        midPeak: 0.20,
+        peak: 0.34,
+        peakHours: [16, 17, 18, 19, 20],
+        midPeakHours: [12, 13, 14, 15, 21],
+        weekendOffPeak: true,
+      },
+      exportRate: 0.06,
+      fixedMonthlyCharge: 18,
+      monthlyDemandChargePerKw: 8,
+    };
+
+    const comparison = thermal.compareEnergySystems(ctx, {
+      tariff,
+      battery: { capacityKwh: 20, strategy: "tou_arbitrage" },
+      heatPump: { enabled: true, ratedHeatingCop: 3.6, ratedCoolingCop: 4.0 },
+    });
+
+    const opt = thermal.optimizePvBattery(ctx, {
+      tariff,
+      batterySizesKwh: [0, 15, 30],
+      strategies: ["self_consumption", "tou_arbitrage"],
+      objective: "min_lifetime_cost",
+    });
+
+    ctx.report("PV + Heat Pump + Battery Scenarios", {
+      weather: comparison.weatherLabel,
+      climateZone: comparison.climateZone,
+      rankedByLifetimeCost: comparison.rankedByLifetimeCost,
+      scenarios: comparison.scenarios.map((s) => ({
+        id: s.id,
+        pvDcKw: s.pvDcKw,
+        batteryKwh: s.batteryCapacityKwh,
+        pvGenerationKwh: s.pvGenerationKwh,
+        gridImportKwh: s.gridImportKwh,
+        gridExportKwh: s.gridExportKwh,
+        selfConsumptionPct: s.selfConsumptionPct,
+        selfSufficiencyPct: s.selfSufficiencyPct,
+        year1NetEnergyCost: s.year1NetEnergyCost,
+        totalLifetimeCostNpv: s.totalLifetimeCostNpv,
+        simplePaybackYears: s.simplePaybackYears,
+        energyBalanced: s.energyBalanced,
+      })),
+    });
+
+    ctx.report("Recommended Sizing", opt.recommended);
+    ctx.label(
+      `Best PV/Storage: ${opt.recommended.pvDcKw.toFixed(1)} kW PV + ${opt.recommended.batteryCapacityKwh} kWh (${opt.recommended.selfSufficiencyPct.toFixed(0)}% self-sufficient)`,
+    );
+  },
+});
+```
+
+</details>
+
+## thermal.optimizePvBattery
+
+Deterministic sizing and dispatch optimization sweep for rooftop PV kW, battery capacity kWh, dispatch strategies (self_consumption, tou_arbitrage, peak_shaving), and heat pump coupling. Optimizes for min_lifetime_cost, max_npv_savings, max_self_sufficiency, or min_grid_import with optional maxNetCapex and maxSimplePaybackYears constraints. Reuses model roof geometry, 3D shading, weather, and hourly loads once across all candidates. Use reads: { all: true }.
+
+```ts
+optimizePvBattery(ctx: ScriptContext, options?: OptimizePvBatteryOptions): PvBatteryOptimizationResult
+```
+
+Topics: optimize pv battery, solar sizing optimization, battery sizing sweep, pv battery optimization, optimal solar storage, tou tariff optimization, peak shaving sizing
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Run with npm run example -- pv-battery-heat-pump. Existing spaces need no edits.
+import { building, defineScript, thermal, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: {
+    publicNote:
+      "Simulate integrated rooftop PV, heat pump, and battery storage scenarios and run a sizing optimization sweep.",
+  },
+  run(ctx) {
+    if (!ctx.model.ofKind("space").length) {
+      const level =
+        ctx.model.levels()[0]?.id ??
+        building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+      building.space(ctx, {
+        level,
+        number: "101",
+        name: "Sample office",
+        outline: [
+          [0, 0],
+          [40, 0],
+          [40, 25],
+          [0, 25],
+        ].map(([x = 0, y = 0]) => ({ x: units.ft(x), y: units.ft(y) })),
+      });
+    }
+
+    const tariff = {
+      currency: "USD",
+      importRate: {
+        offPeak: 0.12,
+        midPeak: 0.20,
+        peak: 0.34,
+        peakHours: [16, 17, 18, 19, 20],
+        midPeakHours: [12, 13, 14, 15, 21],
+        weekendOffPeak: true,
+      },
+      exportRate: 0.06,
+      fixedMonthlyCharge: 18,
+      monthlyDemandChargePerKw: 8,
+    };
+
+    const comparison = thermal.compareEnergySystems(ctx, {
+      tariff,
+      battery: { capacityKwh: 20, strategy: "tou_arbitrage" },
+      heatPump: { enabled: true, ratedHeatingCop: 3.6, ratedCoolingCop: 4.0 },
+    });
+
+    const opt = thermal.optimizePvBattery(ctx, {
+      tariff,
+      batterySizesKwh: [0, 15, 30],
+      strategies: ["self_consumption", "tou_arbitrage"],
+      objective: "min_lifetime_cost",
+    });
+
+    ctx.report("PV + Heat Pump + Battery Scenarios", {
+      weather: comparison.weatherLabel,
+      climateZone: comparison.climateZone,
+      rankedByLifetimeCost: comparison.rankedByLifetimeCost,
+      scenarios: comparison.scenarios.map((s) => ({
+        id: s.id,
+        pvDcKw: s.pvDcKw,
+        batteryKwh: s.batteryCapacityKwh,
+        pvGenerationKwh: s.pvGenerationKwh,
+        gridImportKwh: s.gridImportKwh,
+        gridExportKwh: s.gridExportKwh,
+        selfConsumptionPct: s.selfConsumptionPct,
+        selfSufficiencyPct: s.selfSufficiencyPct,
+        year1NetEnergyCost: s.year1NetEnergyCost,
+        totalLifetimeCostNpv: s.totalLifetimeCostNpv,
+        simplePaybackYears: s.simplePaybackYears,
+        energyBalanced: s.energyBalanced,
+      })),
+    });
+
+    ctx.report("Recommended Sizing", opt.recommended);
+    ctx.label(
+      `Best PV/Storage: ${opt.recommended.pvDcKw.toFixed(1)} kW PV + ${opt.recommended.batteryCapacityKwh} kWh (${opt.recommended.selfSufficiencyPct.toFixed(0)}% self-sufficient)`,
+    );
+  },
+});
+```
+
+</details>
+
+## thermal.pvGenerationBenchmark
+
+Pure deterministic PV generation, heat pump COP coupling, battery dispatch, and hourly energy-balance benchmark with no model required. Supply explicit hourly weather (GHI/DNI/DHI, dry-bulb, wind), tilted PV array specs, and hourly electric/thermal loads to verify POA irradiance transposition, cell temperature derating, inverter clipping, storage dispatch, and exact hourly energy conservation.
+
+```ts
+pvGenerationBenchmark(spec: PvBenchmarkSpec): PvBatteryHeatPumpResult
+```
+
+Topics: pv benchmark, solar generation benchmark, energy balance benchmark, poa irradiance, inverter clipping, battery dispatch benchmark, heat pump cop benchmark
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Run with npm run example -- pv-battery-heat-pump. Existing spaces need no edits.
+import { building, defineScript, thermal, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: {
+    publicNote:
+      "Simulate integrated rooftop PV, heat pump, and battery storage scenarios and run a sizing optimization sweep.",
+  },
+  run(ctx) {
+    if (!ctx.model.ofKind("space").length) {
+      const level =
+        ctx.model.levels()[0]?.id ??
+        building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+      building.space(ctx, {
+        level,
+        number: "101",
+        name: "Sample office",
+        outline: [
+          [0, 0],
+          [40, 0],
+          [40, 25],
+          [0, 25],
+        ].map(([x = 0, y = 0]) => ({ x: units.ft(x), y: units.ft(y) })),
+      });
+    }
+
+    const tariff = {
+      currency: "USD",
+      importRate: {
+        offPeak: 0.12,
+        midPeak: 0.20,
+        peak: 0.34,
+        peakHours: [16, 17, 18, 19, 20],
+        midPeakHours: [12, 13, 14, 15, 21],
+        weekendOffPeak: true,
+      },
+      exportRate: 0.06,
+      fixedMonthlyCharge: 18,
+      monthlyDemandChargePerKw: 8,
+    };
+
+    const comparison = thermal.compareEnergySystems(ctx, {
+      tariff,
+      battery: { capacityKwh: 20, strategy: "tou_arbitrage" },
+      heatPump: { enabled: true, ratedHeatingCop: 3.6, ratedCoolingCop: 4.0 },
+    });
+
+    const opt = thermal.optimizePvBattery(ctx, {
+      tariff,
+      batterySizesKwh: [0, 15, 30],
+      strategies: ["self_consumption", "tou_arbitrage"],
+      objective: "min_lifetime_cost",
+    });
+
+    ctx.report("PV + Heat Pump + Battery Scenarios", {
+      weather: comparison.weatherLabel,
+      climateZone: comparison.climateZone,
+      rankedByLifetimeCost: comparison.rankedByLifetimeCost,
+      scenarios: comparison.scenarios.map((s) => ({
+        id: s.id,
+        pvDcKw: s.pvDcKw,
+        batteryKwh: s.batteryCapacityKwh,
+        pvGenerationKwh: s.pvGenerationKwh,
+        gridImportKwh: s.gridImportKwh,
+        gridExportKwh: s.gridExportKwh,
+        selfConsumptionPct: s.selfConsumptionPct,
+        selfSufficiencyPct: s.selfSufficiencyPct,
+        year1NetEnergyCost: s.year1NetEnergyCost,
+        totalLifetimeCostNpv: s.totalLifetimeCostNpv,
+        simplePaybackYears: s.simplePaybackYears,
+        energyBalanced: s.energyBalanced,
+      })),
+    });
+
+    ctx.report("Recommended Sizing", opt.recommended);
+    ctx.label(
+      `Best PV/Storage: ${opt.recommended.pvDcKw.toFixed(1)} kW PV + ${opt.recommended.batteryCapacityKwh} kWh (${opt.recommended.selfSufficiencyPct.toFixed(0)}% self-sufficient)`,
+    );
   },
 });
 ```

@@ -69,6 +69,53 @@ describe("a sleeve cast into a wall", () => {
     expect(found(m)).toEqual(["clash-hard p-s1 w", "clash-hard sl w"]);
   }));
 
+  it("only has to go through the wall left behind a recess", at(() => {
+    const through = (recessed: boolean) => {
+      const m = room();
+      if (recessed) m.ok({ type: "set_wall_cut", wallId: "w", cutId: "r", cut: { kind: "recess", face: "left", fromMm: X - FT, toMm: X + FT, bottomMm: UP - FT, topMm: UP + FT, depthMm: 4 * IN } } as Command);
+      // 6 in. long: an inch out of the south face, and an inch past the middle of the wall.
+      sleeve(m, { y: -2 * IN, length: 6 * IN });
+      pipe(m, "p", across());
+      m.ok(castIn("w"));
+      return found(m);
+    };
+    expect(through(true)).toEqual(["penetration p-s1 w"]);
+    expect(through(false)).toEqual(expect.arrayContaining(["cast-in-host sl w", "clash-hard p-s1 w"]));
+  }));
+
+  it("lets a riser off only where it is sleeved, not where it goes back into the wall under a recess", at(() => {
+    // A recess 4 in. deep from 2 ft to 8 ft up, a riser standing in it, and a sleeve in the wall above.
+    const riser = (footFt: number, sleeves: readonly (readonly [id: string, middle: number])[]) => {
+      const m = room();
+      m.ok({ type: "set_wall_cut", wallId: "w", cutId: "r", cut: { kind: "recess", face: "left", fromMm: X - FT, toMm: X + FT, bottomMm: 2 * FT, topMm: 8 * FT, depthMm: 4 * IN } } as Command);
+      for (const [id, middle] of sleeves) place(m, id, tube(3 * IN, 2.5 * IN, 26 * IN), { x: X, y: 2 * IN }, middle);
+      pipe(m, "p", [[X, 2 * IN, footFt * FT], [X, 2 * IN, 11 * FT]], 1);
+      if (sleeves.length) m.ok(castIn("w", sleeves.map(([id]) => id)));
+      return found(m);
+    };
+    const [above, below] = [["sl", 9 * FT], ["sl-2", FT]] as const;
+    expect(riser(3, [])).toEqual(["clash-hard p-s1 w"]);
+    expect(riser(3, [above])).toEqual(["penetration p-s1 w"]);
+    expect(riser(0.5, [above])).toContain("clash-hard p-s1 w");
+    expect(riser(-0.5, [above, below])).toEqual(["penetration p-s1 w"]);
+    expect(riser(-0.5, [below, above])).toEqual(["penetration p-s1 w"]);
+  }));
+
+  it("lets a run along the wall off only as far as its sleeve, past a second recess", at(() => {
+    const along = (endFt: number) => {
+      const m = room();
+      for (const [cutId, from] of [["a", 2], ["b", 6]] as const)
+        m.ok({ type: "set_wall_cut", wallId: "w", cutId, cut: { kind: "recess", face: "left", fromMm: from * FT, toMm: (from + 3) * FT, bottomMm: UP - FT, topMm: UP + FT, depthMm: 4 * IN } } as Command);
+      // Through the foot of wall between the two recesses.
+      place(m, "sl", tube(3 * IN, 2.5 * IN, 14 * IN), { x: 5.5 * FT, y: 2 * IN }, UP, { mount: "on_side", rotationDeg: 0 });
+      pipe(m, "p", [[3 * FT, 2 * IN, UP], [endFt * FT, 2 * IN, UP]], 1);
+      m.ok(castIn("w"));
+      return found(m);
+    };
+    expect(along(8)).toEqual(["penetration p-s1 w"]);
+    expect(along(12)).toContain("clash-hard p-s1 w");
+  }));
+
   it("re-checks the pipe when only the sleeve's host is edited", at(() => {
     const m = room();
     sleeve(m);

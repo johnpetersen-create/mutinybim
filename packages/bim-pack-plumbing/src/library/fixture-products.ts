@@ -128,7 +128,7 @@ function rim(body: Body, y: number, w: number, d: number, z: Dim, thickness: num
   }
 }
 
-function closet(base: LibraryEntry, model: "K-3999" | "K-4325" | "K-4350") {
+function closet(base: LibraryEntry, model: "K-3999" | "K-4325" | "K-4350", version: 1 | 2 = 1) {
   const tank = model === "K-3999";
   const hung = model === "K-4325";
   const w = tank ? 460 : hung ? 419 : 368;
@@ -139,7 +139,10 @@ function closet(base: LibraryEntry, model: "K-3999" | "K-4325" | "K-4350") {
   const cy = back - d + 244;
   const body = productBody();
   const { box, oval, cylinder } = body;
-  const wasteY = back - (tank ? 305 : 254);
+  // K-3999, p. 3: the 305 mm rough-in starts at the finished wall, 19 mm behind the lid.
+  // Keep the original connector locations for models pinned to version 1.
+  const wallY = tank && version === 2 ? back + 19 : back;
+  const wasteY = wallY - (tank ? 305 : 254);
   const bowlW = Math.min(381, w);
   if (hung) {
     box(china, 0, -46, 207, w, 92, 320);
@@ -164,22 +167,22 @@ function closet(base: LibraryEntry, model: "K-3999" | "K-4325" | "K-4350") {
     box(china, 0, back - 109, 776, w, 218, 36);
     cylinder(chrome, -168, back - 210, 713, 18, 13, "y");
     box(chrome, -145, back - 219, 713, 65, 15, 11);
-    cylinder(chrome, -114, back - 35, 127, 9, 70, "y");
-    cylinder(chrome, -114, back - 70, 275, 6, 296);
+    cylinder(chrome, -114, wallY - 35, 127, 9, 70, "y");
+    cylinder(chrome, -114, wallY - 70, 275, 6, 296);
   } else {
     cylinder(brass, 0, back - (hung ? 41 : 51), lip - 7, 30, 14);
     cylinder(dark, 0, back - (hung ? 41 : 51), lip - 1, 19, 2);
   }
   return option(base, body, {
-    manufacturer: "Kohler", model, sheet: kohler(model), material: china,
-    reference: tank ? "Highline, p. 3. 305 mm rough-in, 419 mm rim. Supply stop at 127 mm AFF. Assumes 3 in field flange outlet. Trap venting by installer." :
+    manufacturer: "Kohler", model, version, sheet: kohler(model), material: china,
+    reference: tank ? "Highline, p. 3. " + (version === 2 ? "19 mm behind tank to finished wall. " : "") + "305 mm rough-in, 419 mm rim. Supply stop at 127 mm AFF. Assumes 3 in field flange outlet. Trap venting by installer." :
       hung ? "Kingston, p. 3. 229 mm hanger spacing and rear discharge at 127 mm AFF for the illustrated installation. Assumes 4 in field carrier outlet. Separate flush valve." :
       "Wellcomme, p. 3. 254 mm rough-in with a 660 mm bowl. Assumes 3 in field flange outlet. Separate flush valve.",
     dimensions: [w, d, h], access: ["right", 760],
     values: tank ? { cw_connection_size: 9.525 } : hung ? { cw_connection_size: 38.1, connection_size: 101.6 } : { cw_size: 38.1, flush_gpf: 1.6 },
     connectors: [
       pipe(hung || tank ? "w" : "waste", hung ? "Carrier waste" : "Closet flange", sanitary, hung ? [0, 0, 127] : [0, wasteY, 0], hung ? rear : down, hung || tank ? size : p("waste_size"), nh),
-      pipe("cw", tank ? "Supply stop" : "Top spud", inlet, tank ? [-114, back, 127] : [0, back - (hung ? 41 : 51), lip], tank ? rear : up, p(hung || tank ? "cw_connection_size" : "cw_size"), tank ? npt : "plumbing_gas.spud"),
+      pipe("cw", tank ? "Supply stop" : "Top spud", inlet, tank ? [-114, wallY, 127] : [0, back - (hung ? 41 : 51), lip], tank ? rear : up, p(hung || tank ? "cw_connection_size" : "cw_size"), tank ? npt : "plumbing_gas.spud"),
     ],
     symbol: [{ kind: "rect", center: [0, back - 105], size: [tank ? w : 285, 210] }, planOval(cy, bowlW, 488), planOval(cy, bowlW - 76, 412)],
   });
@@ -724,9 +727,13 @@ function roofDrain(base: LibraryEntry, overflow: boolean) {
   });
 }
 
-/** Keep the original floor drain readable for models that pinned it. */
+/** Keep earlier fixtures readable for models that pinned it. */
 export function earlierFixtureProducts(bases: readonly LibraryEntry[]): LibraryEntry[] {
-  return bases.filter(entry => entry.id === "builtin:plumbing-floor-drain@1").map(base => floorDrain(base, 1));
+  return bases.flatMap(base => {
+    if (base.id === "builtin:plumbing-floor-drain@1") return [floorDrain(base, 1)];
+    if (base.id === "builtin:plumbing-wc-flush-tank@1") return [closet(base, "K-3999", 1)];
+    return [];
+  });
 }
 
 /** Independent catalog options. Already-placed project types keep their own geometry. */
@@ -738,7 +745,7 @@ export function fixtureProducts(bases: readonly LibraryEntry[]): LibraryEntry[] 
     return base;
   }
   return [
-    closet(fixture("wc-flush-tank"), "K-3999"), closet(fixture("wc-flushometer"), "K-4325"), urinal(fixture("urinal")),
+    closet(fixture("wc-flush-tank"), "K-3999", 2), closet(fixture("wc-flushometer"), "K-4325"), urinal(fixture("urinal")),
     lavatory(fixture("lavatory"), false), handSink(fixture("hand-sink")),
     sink(fixture("sink-1"), 1), dropInSink(fixture("sink-1")), sink(fixture("sink-2"), 2), sink(fixture("sink-3"), 3), mop(fixture("mop-sink")),
     floorDrain(fixture("floor-drain"), 2), floorSink(fixture("floor-sink")), trench(fixture("trench-drain")), hoseBibb(fixture("hose-bibb")),

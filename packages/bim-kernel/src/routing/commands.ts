@@ -52,6 +52,7 @@ import { shortestStraightMm } from "./pipe/geometry";
 import { FITTING_SLOTS, ROUTING_PIPE_HEADINGS_FEATURE, ROUTING_PROFILE_FEATURE, RUN_DOMAINS, runSizeSchema, type FittingSlot, type MepSystem, type PortRef, type RunDomain, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize } from "./types";
 import { runInsulationSchema, insulationIssue, type RunInsulation } from "./run-insulation";
 import { branchStation, straightVerticalJoin } from "./route-alignment";
+import { branchSizeAdvice, turnSizeAdvice } from "./pipe/branch-size-advice";
 import { allowsTurnAtStart, heightIfLeftOut, withRouteHeight } from "./route-height";
 import { systemKindLabel } from "./system-label";
 import { refitTouched } from "./fitting-follow";
@@ -977,7 +978,12 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   const turnOn = allowsTurnAtStart(b.model, cmd) && start?.ref && dot3(firstLeg, start.outward) < straightDot ? start.ref : null;
   let turnAtStartDeg: number | null = null;
   if (turnOn && start) {
-    if (start.size) refuse("profile_incompatible", `An elbow right at ${start.label} has to be its size; route straight out first to change size`, [turnOn.elementId]);
+    if (start.size) {
+      // A pitched horizontal drain has a downstream end just as a stack does.
+      const previous = b.working[turnOn.elementId];
+      const falls = gravity && previous?.kind === "run_segment" && (resolveSegmentFlowSign(b.working, previous) === 1 ? "end" : "start") === turnOn.port;
+      refuse("profile_incompatible", turnSizeAdvice(start.label, start.size, cmd.size, gravity, falls), [turnOn.elementId]);
+    }
     if (hasSides(cmd.size) && (Math.abs(start.outward.z) > 1e-6 || Math.abs(firstLeg.z) > 1e-6)) {
       refuse("unsupported_geometry", `A ${sizeLabel(cmd.size)} run turns up or down from ${start.label} only after a straight piece; turn it sideways here, or route straight out and rise`, [turnOn.elementId]);
     }
@@ -1022,7 +1028,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
         const narrowed = cmd.domain === "duct" ? narrowedBranch(cmd.size, wide, fitFace, rules.branchMayEqualTrunk) : null;
         if (!narrowed || !fits(narrowed)) {
           const reason = branchFitMessage(cmd.size, wide, fitFace, rules.branchMayEqualTrunk, "the", branch.t);
-          refuse("profile_incompatible", `${reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : `A ${sizeLabel(cmd.size)} branch won't fit the ${sizeLabel(wide)} trunk`}; make the branch smaller`, [host.id]);
+          refuse("profile_incompatible", `${reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : `A ${sizeLabel(cmd.size)} branch won't fit the ${sizeLabel(wide)} trunk`}; ${branchSizeAdvice(cmd.size, wide, gravity, "make the branch smaller")}`, [host.id]);
         }
         tapSize = narrowed;
         const choice = chooseFitting(fitSystem, rules.branch, cmd.domain, [narrowed], undefined, wide);

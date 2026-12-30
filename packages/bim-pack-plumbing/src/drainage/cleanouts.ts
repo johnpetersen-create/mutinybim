@@ -1,3 +1,4 @@
+import { isIpc2021Basis } from "@permitzip/bim-calc";
 import {
   add3,
   DEFAULT_UNIT_SYSTEM,
@@ -34,7 +35,7 @@ import { isPackRefusal } from "@permitzip/bim-kernel/packs";
 import { sewerConnectionOf } from "./read";
 import { CLEANOUT_PROPOSAL_WORDS } from "../ui";
 import { projectPlumbingSettings } from "../routing/pipe/plumbing-catalog";
-import { cleanoutEditionDefaults, resolvePlumbingCodeRulesFromEntry, type CleanoutSpacingBand, type ResolvedPlumbingCodeRules } from "../routing/pipe/plumbing-settings";
+import { cleanoutEditionDefaults, DEFAULT_PLUMBING_CODE_RULES, resolvePlumbingCodeRulesFromEntry, type CleanoutSpacingBand, type ResolvedPlumbingCodeRules } from "../routing/pipe/plumbing-settings";
 
 /**
  * Cleanouts proposed on a selected drain (round 14 P14). The drain is walked
@@ -70,15 +71,12 @@ const CLEANOUT_OVERLAP_CLEARANCE_MM = 600;
 const CLEAR_MM = 150;
 
 /**
- * Default per-size horizontal drain cleanout spacing (IPC 708.1 / UPC 707.4):
- * 50 ft for horizontal drains <= 3", 100 ft for >= 4". Overridable per-call
+ * Default horizontal drain cleanout spacing (IPC/VPC 2021 708.1.1):
+ * 100 ft for all sizes. Overridable per-call
  * (`options.spacingFt` or `options.spacingBySize`) or via project
  * `plumbing_settings` (`cleanoutSpacingFt` / `cleanoutSpacingBySize`).
  */
-export const DEFAULT_CLEANOUT_SPACING_BY_SIZE: readonly CleanoutSpacingBand[] = [
-  { maxNominalIn: 3, spacingFt: 50 },
-  { maxNominalIn: 1000, spacingFt: DEFAULT_SPACING_FT },
-];
+export const DEFAULT_CLEANOUT_SPACING_BY_SIZE: readonly CleanoutSpacingBand[] = DEFAULT_PLUMBING_CODE_RULES.cleanouts.spacingBySize;
 
 export interface CleanoutSpacingOptions {
   /** Flat override (ft) for all drain sizes. */
@@ -408,7 +406,7 @@ interface RequirementOptions {
  * two never disagree.
  *
  *  - Spacing: developed length past the band for the drain's size since the last cleanout (708.1.1).
- *  - Change of direction: cumulative horizontal turn past `maxDirectionChangeDeg`; the cleanout at one change serves the
+ *  - Change of direction: a horizontal turn past `maxDirectionChangeDeg`; the cleanout at one change serves the
  *    changes in the `directionChangeRunFt` (40 ft) after it (708.1.4).
  *  - Building drain junction: where the drain meets the sewer connection (708.1.3). A water closet never serves it.
  *  - Base of stack and upper terminal: only where the code edition asks (see `cleanoutEditionDefaults`).
@@ -419,6 +417,9 @@ export function cleanoutRequirements(elements: Elements, lines: readonly (readon
   const { rules, units } = opts;
   const cr = rules.cleanouts;
   const code = rules.codeBasis;
+  // The explicit project setting has always meant a cumulative limit. Preserve it even when set to 45°.
+  const ipc2021 = isIpc2021Basis(code);
+  const cumulative = !ipc2021 || projectPlumbingSettings(elements).codeRules?.cleanouts?.maxDirectionChangeDeg !== undefined;
   const spacingOptions: CleanoutSpacingOptions = opts.spacing ?? { spacingBySize: cr.spacingBySize };
   const nearMm = Math.max(CLEANOUT_OVERLAP_CLEARANCE_MM, cr.existingClearanceFt * FT);
   const stackNearMm = Math.max(nearMm, 5 * FT);
@@ -487,7 +488,7 @@ export function cleanoutRequirements(elements: Elements, lines: readonly (readon
       if (i > 0 && p.via?.kind === "run_fitting" && p.via.fittingType === "elbow") {
         const bend = p.via;
         const deg = bend.angleDeg ?? 90;
-        turnDeg += deg;
+        turnDeg = cumulative ? turnDeg + deg : deg;
         if (turnDeg > cr.maxDirectionChangeDeg + 1e-6) {
           const bendWorld = worldPtOf(elements, bend.levelId, bend.position);
           const fromAccess = withinRun(access, sizeIn);
@@ -505,7 +506,7 @@ export function cleanoutRequirements(elements: Elements, lines: readonly (readon
             fromHeadMm: (lengths[i - 1] ?? 0) - CLEAR_MM,
             alt: { piece: p, fromHeadMm: CLEAR_MM },
             servedBy,
-            message: `Horizontal drain change of direction (${Math.round(turnDeg)}° cumulative > ${cr.maxDirectionChangeDeg}° limit) at ${runLabel(elements, seg)} has no cleanout (${code} / IPC 708.1.4)`,
+            message: `Horizontal drain change of direction (${Math.round(turnDeg)}°${cumulative ? " cumulative" : ""} > ${cr.maxDirectionChangeDeg}° limit) at ${runLabel(elements, seg)} has no cleanout (${code} / ${cumulative ? "project cumulative turn limit" : "IPC 708.1.4"})`,
             words: `a ${Math.round(deg)}° change of direction`,
           });
           // The cleanout at this change (found or proposed) serves the changes in the run after it.
@@ -544,7 +545,7 @@ export function cleanoutRequirements(elements: Elements, lines: readonly (readon
           line,
           fromHeadMm: along,
           servedBy: near(world, nearMm),
-          message: `Horizontal drain ${runLabel(elements, seg)} runs ${lengthText(runToTailMm, units)} without a cleanout (max ${lengthText(spacingMm, units)} for ${Math.round(sizeIn * 100) / 100}" drain; ${code} / IPC 708.1.1)`,
+          message: `Horizontal drain ${runLabel(elements, seg)} runs ${lengthText(runToTailMm, units)} without a cleanout (max ${lengthText(spacingMm, units)} for ${Math.round(sizeIn * 100) / 100}" drain; ${code} / ${ipc2021 && spacingMm === 100 * FT ? "IPC 708.1.1" : "project spacing limit"})`,
           words: `${lengthText(spacingMm, units)} along the drain since the last cleanout`,
         });
         lastAt = along;

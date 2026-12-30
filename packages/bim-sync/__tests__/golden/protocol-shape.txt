@@ -70,6 +70,7 @@ gridsArc = grids:arc
 historyCoverageRead = history:coverage_read
 historyQuantityDelta = history:quantity_delta
 historyRevisionReads = history:revision_reads
+historyUndoImport = history:undo_import
 historyUndoReads = history:undo_reads
 kindsAddonOwned = kinds:addon_owned
 kindsAddonShapes = kinds:addon_shapes

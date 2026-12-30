@@ -1,4 +1,5 @@
 import type { ScriptContext } from "./context";
+import { z } from "zod";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import type { ScriptBranchMergeIntoResolution, ScriptBranchRebaseResolution } from "./output";
 import { isReadonlyArray, branchApprovalsOf, type CompareToBaseOption, hasMergeResolutionValue, mergeIncludeIdsSchema, mergeIntoResolutionsInputSchema, MAX_MERGE_RESOLUTIONS, undoneRevisions, type BranchApprovals } from "@permitzip/bim-kernel";
@@ -27,6 +28,36 @@ import { ScriptBuildError, onWorkingIfAny, recordBranchAction, workingSlice } fr
  */
 
 export { ScriptBuildError };
+
+const accessGrant = z.enum(["none", "view", "edit"]);
+export const modelAccessScriptRef = { key: "host.model-access", version: "1" } as const;
+export const modelAccessIdSchema = z.string().regex(/^[a-z0-9-]{1,120}$/);
+/** Values for host.model-access. Ownership and current membership are checked by the host. */
+export const modelAccessRequestSchema = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("status") }),
+  z.strictObject({
+    action: z.literal("create"),
+    requestId: z.uuid(),
+    name: z.string().trim().min(1).max(120),
+    start: z.enum(["blank", "sample"]),
+    organization: z.uuid().optional(),
+    grant: z.enum(["view", "edit"]).optional(),
+  }).refine(r => (r.organization === undefined) === (r.grant === undefined),
+    "Supply both organization and grant, or leave both out to create a private model."),
+  z.strictObject({
+    action: z.literal("share"),
+    organization: z.uuid(),
+    previous: accessGrant,
+    grant: accessGrant,
+  }),
+]);
+
+export type ModelAccessRequest = z.infer<typeof modelAccessRequestSchema>;
+export interface ModelAccessCall {
+  readonly model_id: string;
+  readonly script: typeof modelAccessScriptRef;
+  readonly values: ModelAccessRequest;
+}
 
 /** One of your own saved revisions on this branch, from the history `reads.undo` read (newest first). */
 export interface OwnRevision {
@@ -293,6 +324,23 @@ function validateMergeIntoResolutions(raw: BranchMergeIntoSpec["resolutions"]) {
 }
 
 export const branches = {
+  /** Prepare the arguments for a separate hosted bim_run_script call. No account data enters the sandbox. */
+  modelAccess(_ctx: ScriptContext, request: ModelAccessRequest, modelId = "new"): ModelAccessCall {
+    const result = modelAccessRequestSchema.safeParse(request);
+    if (!result.success) {
+      const issue = result.error.issues[0];
+      throw new ScriptBuildError(`branches.modelAccess: invalid ${issue?.path.join(".") || "request"}. ${issue?.message}`);
+    }
+    const values = result.data;
+    if (values.action === "create" && modelId !== "new") {
+      throw new ScriptBuildError('Use model id "new" to create a model.');
+    }
+    if (!modelAccessIdSchema.safeParse(modelId).success || (values.action === "share" && modelId === "new")) {
+      throw new ScriptBuildError('Supply the Main model id from bim_model_summary({ model_id: "list" }).');
+    }
+    return { model_id: modelId, script: { ...modelAccessScriptRef }, values };
+  },
+
   /** Returns the current hosted branch metadata for this script run (with its open merge `proposal` and that proposal's automated `checks`), or `null` when on Main. */
   current(ctx: ScriptContext): (SliceBranchInfo & { readonly revision: number }) | null {
     const slice = workingSlice(ctx, "branches.current");

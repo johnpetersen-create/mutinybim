@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { BimElement } from "@permitzip/bim-kernel";
 import {
-  CFS_WALL_CATEGORY, CFS_WALL_CLASS, cfsConnectorSchema, cfsWallCutList, checkCfsConnector, type CfsConnectorInput, type CfsConnectorResult, cfsMemberSchema, cfsScrewSchema, cfsSelectSchema, cfsTakeoff, cfsWallFramingIndex, cfsWallOf, cfsWallValues, checkCfsMember, checkCfsScrews, isCfsWall, otherWallMaterial, readCfsWallSettings, selectCfsSection,
+  CFS_WALL_CATEGORY, CFS_WALL_CLASS, cfsBearingSchema, cfsBracingSchema, checkCfsBearing, checkCfsBracing, type CfsBearingInput, type CfsBearingResult, type CfsBracingInput, type CfsBracingResult, cfsConnectorSchema, cfsWallCutList, checkCfsConnector, type CfsConnectorInput, type CfsConnectorResult, cfsMemberSchema, cfsScrewSchema, cfsSelectSchema, cfsTakeoff, cfsWallFramingIndex, cfsWallOf, cfsWallValues, checkCfsMember, checkCfsScrews, isCfsWall, otherWallMaterial, readCfsWallSettings, selectCfsSection,
   cfsProductSchema, cfsSectionProperties, cfsSectionSchema, comparePublished, type CfsPublishedRow, type CfsSectionInput, type CfsSectionResult,
   CFS_ROLL_FORMERS, sectionFor, type CfsProduct, cfsFasteners, cfsGenericSections, cfsPrescriptiveSchema, cfsPunchouts, cfsStrapWallSchema, cfsWallOptions, checkCfsPrescriptive, checkCfsStrapWall, rollFormerRecord,
   cfsBuiltUpColumnSchema, cfsHeaderSchema, cfsShearWallSchema, cfsSpansSchema, cfsTrackSchema, cfsUpliftSchema, checkBuiltUpColumn, checkCfsHeader, checkCfsShearWall, checkCfsSpans, checkCfsTrack, checkCfsUplift,
@@ -16,7 +16,7 @@ import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 /**
  * structural.steelWall / steelWallOf / steelWalls / steelWallOptions /
  * acceptSteelWall / steelSection / steelProductCheck / steelMember / steelSections / steelScrews / steelStrapWall /
- * steelSpans / steelBuiltUpColumn / steelHeader / steelTrack / steelUplift / steelConnector /
+ * steelSpans / steelBuiltUpColumn / steelHeader / steelTrack / steelUplift / steelConnector / steelBracing / steelBearing /
  * steelShearWall / steelPrescriptive / steelProfiles / steelRollFormers / steelPunchouts:
  * cold-formed steel framing.
  *
@@ -258,6 +258,20 @@ export const steelFraming = {
   steelConnector(input: CfsConnectorInput): CfsConnectorResult {
     const call = "structural.steelConnector";
     const r = checkCfsConnector(parsed(call, cfsConnectorSchema.safeParse(input)));
+    return "refused" in r ? fail(call, r.refused) : r;
+  },
+
+  /** What each brace along a member has to hold, against what it is built to hold, as calc struct.cfs_bracing does. */
+  steelBracing(input: CfsBracingInput): CfsBracingResult {
+    const call = "structural.steelBracing";
+    const r = checkCfsBracing(parsed(call, cfsBracingSchema.safeParse(input)));
+    return "refused" in r ? fail(call, r.refused) : r;
+  },
+
+  /** A member's web at one bearing, bare or with a stiffener, as calc struct.cfs_bearing does. */
+  steelBearing(input: CfsBearingInput): CfsBearingResult {
+    const call = "structural.steelBearing";
+    const r = checkCfsBearing(parsed(call, cfsBearingSchema.safeParse(input)));
     return "refused" in r ? fail(call, r.refused) : r;
   },
 

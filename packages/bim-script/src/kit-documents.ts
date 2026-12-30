@@ -1475,7 +1475,7 @@ export interface TitleBlockFontFace {
   readonly capHeight: number;
 }
 
-const TITLE_BLOCK_FONT_FACES: readonly TitleBlockFontFace[] = [
+export const TITLE_BLOCK_FONT_FACES: readonly TitleBlockFontFace[] = [
   { family: "Liberation Sans", weight: 400, file: "/mutinybim/fonts/LiberationSans-Regular.ttf", capHeight: 0.716 },
   { family: "Liberation Sans", weight: 700, file: "/mutinybim/fonts/LiberationSans-Bold.ttf", capHeight: 0.716 },
   { family: "Jost", weight: 500, file: "/mutinybim/firm/permitzip/fonts/Jost-Medium.ttf", capHeight: 0.7 },

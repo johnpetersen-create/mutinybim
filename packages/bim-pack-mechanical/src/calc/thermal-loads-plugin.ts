@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import { defineCalc, type CalcIssue, type CalcOutput, type CalcStep, type CalcValue } from "@permitzip/bim-calc";
-import { asElementId, leafSpaceIndex, siteOf, spacesOfZone, zonesServedBy, type ElementId, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, leafSpaceIndex, openingFaceElevations, siteOf, spacesOfZone, zonesServedBy, type ElementId, type ModelState } from "@permitzip/bim-kernel";
 import { convert } from "@permitzip/bim-units";
 import {
   DEFAULT_COOLING_SUPPLY_DELTA_T_C,
@@ -21,6 +21,8 @@ function round2(v: number): number {
   return Object.is(r, -0) ? 0 : r;
 }
 
+export const SEPARATED_WINDOW_WARNING = "The quick estimate counts windows entirely outside the room face. EnergyPlus omits them from that face. Check the sill and room heights and which room contains the glass.";
+
 export interface DesignDaySpaceLoadRow {
   readonly spaceId: ElementId;
   readonly number: string;
@@ -28,6 +30,8 @@ export interface DesignDaySpaceLoadRow {
   readonly floorAreaFt2: number;
   readonly isConvex: boolean;
   readonly underReturnPlenum: boolean;
+  /** Exterior windows wholly above or below this room's wall face. */
+  readonly separatedWindowIds?: readonly ElementId[];
   readonly coolingSensibleBtuh: number;
   readonly coolingLatentBtuh: number;
   readonly coolingTotalBtuh: number;
@@ -205,6 +209,14 @@ export function runDesignDayLoads(model: ModelState, args: z.output<typeof input
   const rows: DesignDaySpaceLoadRow[] = evaluated.spaces.map((spRes) => {
     const spaceEl = model.elements[spRes.spaceId];
     const spBounds = boundariesBySpace.get(spRes.spaceId);
+    // Work from the resolved faces: the kernel may already have assigned a high window upstairs.
+    const separated = new Set<ElementId>();
+    for (const face of spBounds?.surfaces ?? []) {
+      if (face.category !== "exterior_wall" || face.adjacency.kind !== "outside") continue;
+      for (const sub of face.subSurfaces) {
+        if (sub.openingType === "window" && !sub.withinHostBounds && openingFaceElevations(face, sub).separated) separated.add(sub.elementId);
+      }
+    }
     const number = spaceEl?.kind === "space" ? spaceEl.number : "";
     const name = spaceEl?.kind === "space" ? spaceEl.name : spRes.spaceId;
     return {
@@ -213,6 +225,7 @@ export function runDesignDayLoads(model: ModelState, args: z.output<typeof input
       name,
       floorAreaFt2: round2(convert(spBounds?.floorAreaM2 ?? 0, "m2", "ft2")),
       isConvex: spBounds?.isConvex ?? true,
+      ...(separated.size ? { separatedWindowIds: [...separated] } : {}),
       underReturnPlenum: spBounds?.surfaces.some((s) => s.category === "ceiling" && s.adjacency.kind === "surface" && boundariesBySpace.get(s.adjacency.adjacentSpaceId)?.spaceRole === "plenum") ?? false,
       coolingSensibleBtuh: toBtuh(spRes.coolingSensibleW),
       coolingLatentBtuh: toBtuh(spRes.coolingLatentW),
@@ -372,6 +385,12 @@ export function runDesignDayLoads(model: ModelState, args: z.output<typeof input
   }
   if (nonConvexSpaceIds.length > 0) {
     issues.push({ severity: "warning", message: `${nonConvexSpaceIds.length} non-convex space(s) (${nonConvexSpaceIds.join(", ")}) — check solar interior distribution before full EnergyPlus run.`, cite: [] });
+  }
+  for (const row of rows) {
+    if (row.separatedWindowIds) {
+      const where = [row.number, row.name].filter(Boolean).join(" ") || row.spaceId;
+      issues.push({ severity: "warning", message: `${where} (${row.separatedWindowIds.join(", ")}): ${SEPARATED_WINDOW_WARNING}`, cite: [] });
+    }
   }
   for (const message of unfilledOpeningWarnings(model, evaluated.boundaries.spaces.filter((s) => evaluated.spaces.some((r) => r.spaceId === s.spaceId)))) {
     issues.push({ severity: "warning", message, cite: [] });

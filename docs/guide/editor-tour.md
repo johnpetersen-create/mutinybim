@@ -161,11 +161,23 @@ you’re in when the floor has room outlines.
   shows the direction of someone outside the map. An up or down arrow
   beside their initials means they’re on another floor.
 
-Press **H** to hide or restore the Walk controls and map.
+Press **H** to hide or restore the Walk controls. The map stays visible and keeps your zoom level.
 
-<img alt="Walk in Showcase with the current room highlighted and the heading arrow on the round map at lower right" src="images/walk-map.png" width="720">
+<img alt="Walk with the control panel hidden and the zoomed map still visible at lower right" src="images/walk-map-hidden-controls.png" width="720">
 
 [See the map below the meeting panel in a narrow window](images/walk-map-narrow.png)
+
+## Looking inside a wall, floor or ceiling
+
+In **Walk**, aim at the surface and hold **3**. A round opening 1.2 m
+across follows your aim. Release **3** to close it. Other people on the
+walk can see the opening. It leaves the saved model unchanged.
+
+To try it, open **See inside** in Showcase and face the framed
+partition shown on G-461. Only modeled objects appear. Check conditions
+on site before cutting.
+
+<img alt="Framing, pipe and conduit visible through the round opening in the Showcase partition" src="images/walk-cutaway.png" width="720">
 
 ## Opening doors in Walk
 

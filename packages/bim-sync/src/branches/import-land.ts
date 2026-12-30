@@ -58,7 +58,8 @@ import { landFloorPlans, withFloorPlans } from "./import-floor-plans";
  * between chunks closes the half-made branch, and Main never changes. One more
  * revision adds the import's own record (`ifc_import`), and a last one the
  * floor plans, when they are asked for; failing at either doesn't fail the
- * import.
+ * import. All of them share one session, so the person can undo the whole
+ * import in one step (`undo` with `wholeImport`).
  */
 
 export interface ImportLandDeps {
@@ -216,6 +217,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
   const needing: ImportSetAside[] = [];
   let landed = 0;
   let revisions = 0;
+  let firstRevision: number | undefined;
   let landedRevision: number | undefined;
   input.onProgress?.({ landed, total: plan.records.length, branch });
   for (const [i, chunk] of chunks.entries()) {
@@ -235,13 +237,18 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
           baseRevision: head.revision,
           actor: input.actor,
           clientSessionId: session,
-          command: { type: "import_elements", sourceId: input.source.id.slice(0, 200), label: `Import ${input.source.label}`.slice(0, 160), chunk: i + 1, of: chunks.length },
+          command: {
+            type: "import_elements", sourceId: input.source.id.slice(0, 200), label: `Import ${input.source.label}`.slice(0, 160), chunk: i + 1, of: chunks.length,
+            // An earlier planned chunk may have been set aside in full.
+            ...(firstRevision === undefined ? { startsImport: true as const } : {}),
+          },
         },
         { writerReads: thisServerReads, importLanding: { records: pending } },
       );
       if (outcome.status === "committed") {
         landed += pending.length;
         revisions += 1;
+        firstRevision ??= outcome.revision;
         landedRevision = outcome.revision;
         break;
       }
@@ -289,6 +296,7 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
     revisions += plans.revisions;
     landedRevision = plans.landedRevision;
   }
+  if (!deps.preview && firstRevision !== undefined) told = { ...told, firstSave: { modelId: branch.modelId, revision: firstRevision } };
   // A stop can arrive while the final submission or the field check is in flight.
   if (await input.isCancelled?.()) {
     await closeQuietly(deps, branch.modelId);

@@ -752,7 +752,8 @@ describe('Propose changes in the local demo', () => {
       const made = proposeStartedSchema.parse((await start(s, referenceId, { agreementVersion, name: 'Shell' })).body);
       const done = await finished(s, referenceId, made.runId);
       expect(done.status).toBe('done');
-      const { objectEvidence, ...report } = done.report!;
+      const { objectEvidence, firstSave, ...report } = done.report!;
+      expect(firstSave?.revision).toBeGreaterThan(0);
       expect(objectEvidence?.rows.length).toBeGreaterThan(0);
       expect(previewed.report).toEqual(report);
       expect(count.reads).toBe(1);

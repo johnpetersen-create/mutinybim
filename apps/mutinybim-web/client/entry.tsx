@@ -160,6 +160,11 @@ const host = {
   ...localHost,
   data: {
     ...localHost.data,
+    organizationLibrary: (input: object) => fetch('/api/organization-library', {
+      method: 'POST', cache: 'no-store',
+      headers: { 'content-type': 'application/json', 'x-library-user': data.userId },
+      body: JSON.stringify(input),
+    }),
     references: { ...(localHost.data.references ?? noLinkedModels), meshFile: modelMeshFiles(data.modelId), walkPeople },
     meetingRelay: meetingRelay(data.modelId),
     ...(data.access === 'owner' ? { guestLink: hostedGuestLink(data.modelId) } : {}),

@@ -11,6 +11,7 @@ import { activePackSet, modelInForce, withDefaultModelStatePacks, withModelInFor
 import type { PackSet } from "../packs/set";
 import { registerRevisionCarry } from "../revision-carry";
 import { disciplineCovers, disciplineListCovers } from "../disciplines/registry";
+import { drawnDisciplinesOf } from "../import/imported-disciplines";
 import { memberCategoryOf } from "../annotation/members";
 import { linkedAnchorModelsOf, withLinkedReferenceModels } from "../reference-geometry/linked-anchors";
 import { siteImageryCorners, siteOf } from "../site";
@@ -1206,12 +1207,16 @@ function partMarksShown(view: ViewElement): boolean {
   return generatedTagsShown(view) && categoryLook(view, "part_marks").visible;
 }
 
-/** Which parts the view marks on its own (`partMarkFilter`): the discipline test is the one that greys background trades. */
+/**
+ * Which parts the view marks on its own (`partMarkFilter`). An imported object stored under "general" also counts under the
+ * disciplines that draw its IFC class in ink; once it is given a discipline, only that one counts. One its file never
+ * identified is in ink on every plan but is no one discipline's, so only "general" (or "all") marks it, as a legend doesn't list it.
+ */
 function partMarkedIn(model: ModelState, view: ViewElement): (part: PartInstance) => boolean {
   const { disciplines, categories } = view.props?.partMarkFilter ?? {};
   if (!disciplines && !categories) return () => true;
   return (part) =>
-    (!disciplines || disciplineListCovers(disciplines, partitionOf(part).discipline)) &&
+    (!disciplines || drawnDisciplinesOf(model.elements, part).some((own) => disciplineListCovers(disciplines, own))) &&
     (!categories || elementCategoryChain(model.elements, part).some((id) => categories.includes(id)));
 }
 

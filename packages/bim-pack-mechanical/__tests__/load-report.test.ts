@@ -9,7 +9,7 @@ import {
   type BlockTableModel, type Command, type ModelState, type PartConnector, type PartTypeDefinition,
 } from "@permitzip/bim-kernel";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
-import { buildCoolingCapacityTables, coolingStageAirflowParam, COOLING_TABLE_SOURCE_PARAM } from "@permitzip/bim-pack-thermal";
+import { buildCoolingCapacityTables, compileModelToEpJson, coolingStageAirflowParam, COOLING_TABLE_SOURCE_PARAM } from "@permitzip/bim-pack-thermal";
 import { convert } from "@permitzip/bim-units";
 import { renderLoadAssumptionsTable } from "../src/blocks/envelope-assumptions-tables";
 import { renderLoadReportTable } from "../src/blocks/load-report-table";
@@ -95,6 +95,36 @@ const save = (model: ModelState, id: string, coolingBtuh: number, heatingBtuh: n
     }],
   }]);
 const topics = (r: LoadCalculationReport, topic: string) => r.toConfirm.filter((i) => i.topic === topic);
+
+it("flags a window fully beyond its room face in quick loads and on the assumptions sheet", () => {
+  const levelId = asElementId("L1");
+  const outline = [{ x: 0, y: 0 }, { x: 8000, y: 0 }, { x: 8000, y: 8000 }, { x: 0, y: 8000 }];
+  const withWindow = (sill: number) => apply(building(), [
+    { type: "create_elements", idPrefix: "wall", levelId, kind: "wall", points: outline, closed: true, size: { thicknessMm: 150, heightMm: 6000 } },
+    { type: "create_hosted", elementId: asElementId("high"), kind: "opening", openingType: "window", hostId: asElementId("wall-1"),
+      s: 2000, side: 1, size: { widthMm: 1000, heightMm: 500 }, values: { "opening.sill_mm": sill } },
+  ]);
+  const model = withWindow(3200);
+  // The physical wall is 6 m high but room 101 stops at 3 m. The quick estimate still counts this 0.5 m² window.
+  expect(compileModelToEpJson(model).openingFits).toContainEqual(expect.objectContaining({ elementId: "high", exportedAreaM2: 0 }));
+  const calc = runDesignDayLoads(model, {});
+  expect(calc.detail?.spaces.find((r) => r.number === "101")?.heatingComponents.glazingBtuh).toBeGreaterThan(0);
+  const warnings = (m: ModelState, ids?: string[]) => runDesignDayLoads(m, { space_ids: ids }).issues.filter((i) => i.message.includes("outside the room face"));
+  expect(warnings(model)).toEqual([expect.objectContaining({ severity: "warning", message: expect.stringMatching(/101.*high/) })]);
+  const item = topics(report(model), "geometry").find((i) => i.message.includes("outside the room face"));
+  expect(item?.where).toEqual(["101 Room 1 (high)"]);
+  expect(renderLoadReportTable(model, { section: "assumptions" }).text).toContain("101 Room 1 (high)");
+  expect(warnings(model, ["sp-2"])).toEqual([]);
+  expect(topics(report(model, { spaceIds: ["sp-2"] }), "geometry")).toEqual([]);
+  for (const sill of [1200, 2800]) expect(warnings(withWindow(sill))).toEqual([]);
+  const upper = asElementId("L2");
+  const stacked = apply(model, [
+    { type: "create_level", levelId: upper, name: "Level 2", elevationMm: 3000 },
+    { type: "create_space", spaces: [{ spaceId: asElementId("above"), levelId: upper, number: "201", name: "Upper", ceilingHeightMm: 3000, outline }] },
+  ]);
+  expect(compileModelToEpJson(stacked).openingFits).toEqual([]);
+  expect(warnings(stacked, ["sp-1", "above"])).toEqual([]);
+});
 
 it("adds the rooms up, and splits the same total into its parts", () => {
   const model = building();

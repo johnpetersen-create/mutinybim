@@ -34,6 +34,7 @@ import {
 } from "./db";
 import type { Fetch } from "./oauth";
 import { withinLimit } from "./answer-limit";
+import { hostedLibrary } from "./organization-library-store";
 import { hostedOrganizations } from "./organizations";
 import { ANSWERED_COLUMNS, invitationAnswer, invitationCard, invitationRow, normalizeInviteEmail } from "./model-invitations";
 import { answeredInvitationSchema, readRows, teamGrantSchema } from "./model-audience";
@@ -162,6 +163,7 @@ export function openSupabaseStore(options: SupabaseStoreOptions): WebStore {
 
   return {
     organizations: hostedOrganizations(rpc),
+    organizationLibrary: hostedLibrary(rpc),
     transfers: {
       async forRecipient(id, person) {
         const row = await selectOne("model_transfers", { select: "*", id: eq(id), recipient_id: eq(person) });

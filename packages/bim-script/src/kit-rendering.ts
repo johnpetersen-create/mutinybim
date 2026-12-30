@@ -129,6 +129,7 @@ import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { firstIssue, glazingMaterialValue, materialFields, MATERIAL_SPEC_OPTIONS, mm, type MaterialSpec } from "./kit-material-spec";
 import { wornTypeId } from "./kit-parts";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { reviewAssetIntake, type AssetIntakeReview, type AssetIntakeSpec } from "./kit-asset-intake";
 import {
   RENDER_QUALITY_NOTE,
   RENDER_QUALITY_TIER,
@@ -3026,6 +3027,8 @@ export interface RenderingNamespace {
   visualAssets(ctx: ScriptContext, filter?: VisualAssetFilter): readonly RenderingVisualAssetSummary[];
   visualAsset(ctx: ScriptContext, id: string): RenderingVisualAssetDetail | null;
   attachLibraryAsset(ctx: ScriptContext, partTypeId: string, assetId: string, opts?: AttachLibraryAssetOptions): void;
+  /** Products and their pictures, looked over before anything goes into the model. Changes nothing. */
+  reviewAssetIntake(ctx: ScriptContext, spec: AssetIntakeSpec): AssetIntakeReview;
   solarPosition(ctx: ScriptContext, spec: SolarPositionSpec): SolarPosition;
   setSiteContext(ctx: ScriptContext, spec: SiteContextSpec): SiteVisualContext;
   setViewAtmosphere(ctx: ScriptContext, viewId: string, atmosphere: ViewAtmosphere | null): void;
@@ -3111,6 +3114,9 @@ export const rendering: RenderingNamespace = Object.assign((ctx: ScriptContext) 
   },
   attachLibraryAsset(ctx: ScriptContext, partTypeId: string, assetId: string, opts?: AttachLibraryAssetOptions): void {
     createRenderingKit(ctx).attachLibraryAsset(partTypeId, assetId, opts);
+  },
+  reviewAssetIntake(ctx: ScriptContext, spec: AssetIntakeSpec): AssetIntakeReview {
+    return reviewAssetIntake(ctx, spec);
   },
   solarPosition(ctx: ScriptContext, spec: SolarPositionSpec): SolarPosition {
     return createRenderingKit(ctx).solarPosition(spec);

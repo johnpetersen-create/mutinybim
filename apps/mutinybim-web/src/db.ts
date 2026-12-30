@@ -17,6 +17,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { LIBRARY_SCHEMA, sqliteLibrary, type OrganizationLibrary } from "./organization-library-store";
 import { ORGANIZATION_SCHEMA, sqliteOrganizations, type Organizations, type Audience } from "./organizations";
 import { occupiedSlots, sqliteTransfers, SQLITE_TRANSFER_SCHEMA, type Transfers } from "./model-transfers";
 import { sqliteInvitations, SQLITE_INVITATION_SCHEMA, type Invitations } from "./model-invitations";
@@ -444,6 +445,7 @@ export interface WebStore {
   readonly transfers: Transfers;
   readonly invitations: Invitations;
   readonly organizations: Organizations;
+  readonly organizationLibrary: OrganizationLibrary;
   readonly files: ModelFiles;
   readonly issuedSheetShares: IssuedSheetShares;
   close(): Promise<void>;
@@ -882,6 +884,7 @@ export function openDb(file: string): WebStore {
     // Needs the models and users tables only, so it doesn't take an upgrade number.
     db.exec(SQLITE_INVITATION_SCHEMA);
     db.exec(ORGANIZATION_SCHEMA);
+    db.exec(LIBRARY_SCHEMA);
     if (!db.prepare("SELECT 1 FROM pragma_table_info('model_creations') WHERE name = 'organization_id'").get()) {
       db.exec("ALTER TABLE model_creations ADD COLUMN organization_id TEXT");
       db.exec("ALTER TABLE model_creations ADD COLUMN organization_role TEXT CHECK (organization_role IN ('view','edit'))");
@@ -916,6 +919,7 @@ export function openDb(file: string): WebStore {
   return {
     transfers: sqliteTransfers(db, writeTransaction),
     organizations: sqliteOrganizations(db, writeTransaction),
+    organizationLibrary: sqliteLibrary(db, writeTransaction),
     invitations: sqliteInvitations(db, writeTransaction),
     files: sqliteModelFiles(db, writeTransaction),
     issuedSheetShares: sqliteIssuedSheetShares(db, writeTransaction),

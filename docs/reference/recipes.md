@@ -171,6 +171,19 @@ Sanitary or storm piping that falls along its run, pumped discharge lifted to an
 
 Uses: `routes.along`, `routes.connectInto`, `routes.pipe`
 
+## Join unequal drains
+
+Task: pipe routing
+
+A drain can grow on its way down, never shrink (IPC 704.2). A 1½ in. drain joins a 3 in. one as it is. A 3 in. drain joins a 1½ in. pipe only after that pipe is made 3 in. from the join down.
+
+1. Work out which way it falls first: the end that feeds the other is upstream.
+2. Smaller into larger: routes.along with `to: { kind: "run_branch", segmentId }` into the side of the larger pipe, or go straight on down from the end of a drop at the larger size; the router places the reducer and then the bend. Leave the height it asks for.
+3. Larger into smaller: routes.resize the smaller pipe from just above the join down (`from`), then route into the resized piece the same way. Resize every piece below it too, or the next reducer is refused.
+4. The refusal "can't get smaller in the direction of flow" is the rule, not a routing limit. Vents and pressure pipe don't have it.
+
+Uses: `routes.resize`, `routes.along`
+
 ## Grade a vent header back to its stack
 
 Task: pipe routing
@@ -644,6 +657,19 @@ Each stack's DFU once per row and total; floors are stories only.
 4. Why: every piece of a stack carries the stack's DFU, so a combined row and the total fold it once per stack (5 pieces of a 21 DFU stack read 21, not 105); a datum level ("U.S. 4TH FLOOR BEAM", "L1 Ceiling") is never a floor; a total on stack.size is refused.
 
 Uses: `documents.schedule`, `documents.scheduleRows`, `building.isBuildingStory`, `building.setBuildingStory`
+
+## Vent stack, vent header & VTR schedule
+
+Task: schedule values
+
+Schedule or tag stack.vented_dfu and the drainage stacks a vent stack, VPC 904.5 vent header, or VTR serves.
+
+1. documents.schedule(ctx, { classes: ["mep.pipe"], columns: ["pipe.size", { id: "served", kind: "aggregate", fn: "list", relationship: "vents_stacks", path: "stack.number", heading: "SERVES STACKS" }, { id: "vented_dfu", kind: "field", path: "stack.vented_dfu", heading: "VENTED DFU" }], filters: [{ path: "stack.vented_dfu", op: "present" }], itemize: false, showAutoCount: false }).
+2. For VTR terminals, use classes: ["mep.pipe_accessory"] with mark, stack.vented_dfu, and list(vents_stacks, {stack.number}) (or expand: vents_stacks to show child rows for each served drainage stack).
+3. Tags on a vent stack, header or VTR read {stack.vented_dfu} and {vents_stacks.stack.number} / {vents_stacks.stack.tag}.
+4. Why: stack.vented_dfu reads the served drainage stack's base DFU for a stack vent or vent stack, and the deduplicated sum over all connected drainage stacks for a VPC 904.5 vent header or VTR; disconnected vents and non-vent stacks return empty.
+
+Uses: `documents.schedule`, `documents.scheduleFields`, `documents.scheduleRows`, `plumbing.sizeSystem`
 
 ## Read a schedule's numbers
 

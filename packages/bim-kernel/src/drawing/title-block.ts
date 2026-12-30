@@ -862,6 +862,7 @@ function drawLogo(prims: Primitive[], logo: TitleBlockLogo, at: Vec2, fonts: Rec
 }
 
 export interface TitleBlockPreviewSample extends Partial<TitleBlockInputs> {
+  readonly discipline?: string;
   readonly sheetNumber?: string;
   readonly sheetTitle?: string;
   readonly fields?: Readonly<Record<string, string>>;
@@ -894,6 +895,7 @@ export function buildTitleBlockPreviewScene(def: TitleBlockDefinition, sample: T
     title: sample.sheetTitle ?? "GENERAL PLAN",
     viewIds: [],
     props: {
+      ...(sample.discipline ? { discipline: sample.discipline } : {}),
       titleBlockRow: { id: "preview:title_block", revision: 1, name: def.paperName, definition: def },
       fields,
       revisions: [...revisions],

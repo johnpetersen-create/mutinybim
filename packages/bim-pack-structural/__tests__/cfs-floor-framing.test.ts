@@ -322,6 +322,12 @@ describe("loads and checks", () => {
     const layout: SteelFloorSpec["layout"] = { joist: "1000S162-54", rim: "1000T200-54", spacingMm: 406.4, directionDeg: 0, supports: ["wW-1", "wE-1"], headerPlies: 2, trimmerPlies: 2 };
     const heavier = read(await edit(m, (ctx) => void structural.steelFloor(ctx, { floor: "FL2", layout, design: { ...design, patternPsf: 50 } })), "SF");
     expect(heavier.choice).toBe("stale");
+    // So does what the braces are said to hold, and a stiffener. The same design said again changes nothing.
+    const again = async (more: object) => read(await edit(m, (ctx) => void structural.steelFloor(ctx, { floor: "FL2", layout, design: { ...design, ...more } as never })), "SF").choice;
+    const holds = { strengthLb: 900, connectionLb: 500, membersPerAnchor: 10, anchorLb: 1500, source: "Synthetic" };
+    const stiffener = { designation: "350S162-97", fyKsi: 50, lengthIn: 9.75, fasteners: 4, firstFastenerIn: 1.5, fullBearing: true, source: "Synthetic" };
+    const joist = r.members.find((x) => x.role === "joist")!.beam;
+    expect([await again({}), await again({ bracing: { ...design.bracing, holds } }), await again({ stiffeners: { [joist]: stiffener } })]).toEqual(["current", "stale", "stale"]);
     // A wall moved in changes the spans, and so the acceptance.
     const moved = read(await edit(m, (ctx) => ctx.edit({ type: "set_element_thickness", elementIds: ["FL2"], thicknessMm: 19 } as never)), "SF");
     expect(moved.choice).toBe("stale");

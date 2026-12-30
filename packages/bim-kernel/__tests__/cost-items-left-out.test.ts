@@ -7,6 +7,7 @@
  * type priced the model but not a change order, which read $0.
  */
 import { asElementId, compareCostSources, deltaDigest, MEASURE_RULE_POINT, priceQuantityDeltas, priceTakeoff, quantityDeltasBetween, type BimElement, type CostRate, type CostSourceDef, type MeasureRuleDef, type ModelState } from "../src";
+import { carryTakeoff } from "../src/qto/takeoff";
 import { contribute, definePack, PackSet, withPackSet } from "../src/packs";
 import { modelOf, typeRecord, wallRecord } from "./q7-fixtures";
 
@@ -84,6 +85,109 @@ describe("an element with no quantity", () => {
     } finally {
       logged.mockRestore();
     }
+  });
+});
+
+describe("an element without the measurement its rate uses", () => {
+  /** No height, so it has a length and a count but no face area. */
+  const flat = (id: string, extra: Record<string, unknown> = {}, y = 5000) => wall(id, { height: 0, ...extra }, y);
+  const byArea = (code: string, extra: Partial<CostRate> = {}): CostRate => ({ ...byLength(code, extra), measure: "qto.area_net", per: "m2" });
+
+  it("is named beside others of its code that are priced", () => {
+    const p = price(modelOf([wall("w", coded("W1")), flat("f1", coded("W1")), flat("f2", coded("W1"), 9000)]), [byArea("W1")]);
+    expect(p.total).toEqual(usd(300_000));
+    expect(p.lines.map((l) => l.quantityFrom.elementCount)).toEqual([1]);
+    expect(p.coverage).toEqual({ status: "partial", pricedCount: 1, unpricedCount: 1 });
+    expect(p.unpriced).toMatchObject([{ system: SYSTEM, code: "W1", elementCount: 2, elementIds: ["f1", "f2"], reason: "The book's W1 rate is by area net; these 2 elements have no area net" }]);
+  });
+
+  it("is not named when another of the code's rates counts it, or when nothing is missing", () => {
+    const both = [wall("w", coded("W1")), flat("f", coded("W1"))];
+    expect(price(modelOf(both), [byLength("W1")]).coverage.status).toBe("complete");
+    expect(price(modelOf(both), [byLength("W1"), byArea("W1")]).unpriced).toEqual([]);
+    expect(price(modelOf([wall("w", coded("W1")), wall("x", coded("W1"), 5000)]), [byArea("W1")]).coverage.status).toBe("complete");
+  });
+
+  it.each(["code", "class"] as const)("uses the %s rate for the wall's own type to explain the gap", (kind) => {
+    const common = { classId: "arch.wall", ...(kind === "code" ? coded("W1") : {}) };
+    const a = { ...common, typeId: asElementId("ta") };
+    const m = modelOf([
+      typeRecord("ta", "Type A"),
+      typeRecord("tb", "Type B"),
+      wall("w", a),
+      flat("f", a),
+      wall("b", { ...common, typeId: asElementId("tb") }, 9000),
+    ]);
+    const rates: CostRate[] = kind === "code"
+      ? [byArea("W1", { typeId: "ta" }), byLength("W1", { typeId: "tb" })]
+      : [
+        { ...base, classId: "arch.wall", typeId: "ta", measure: "qto.area_net", per: "m2" },
+        { ...base, classId: "arch.wall", typeId: "tb", measure: "qto.length", per: "m" },
+      ];
+    for (const ordered of [rates, [...rates].reverse()]) {
+      const p = price(m, ordered);
+      // 30 m² of type A and 10 m of type B, each at $100 per unit.
+      expect(p.total).toEqual(usd(400_000));
+      expect(p.coverage).toEqual({ status: "partial", pricedCount: 2, unpricedCount: 1 });
+      expect(p.unpriced.map((line) => line.elementIds)).toEqual([["f"]]);
+      expect(p.unpriced[0]?.reason).toContain("rate is by area net; this element has no area net");
+    }
+  });
+
+  it("is named once, by class, when it has no code", () => {
+    const p = price(modelOf([wall("w"), flat("f"), wall("c", coded("W1"), 9000)]), [byArea("W1"), { ...base, classId: "arch.wall", measure: "qto.area_net", per: "m2" }]);
+    expect(p.total).toEqual(usd(600_000));
+    expect(p.unpriced).toMatchObject([{ system: "class", code: "arch.wall", elementCount: 1, elementIds: ["f"] }]);
+  });
+
+  it("follows the code that prices it when it is coded in two systems", () => {
+    const S2 = "firm:other";
+    const two = { classification: [{ system: SYSTEM, code: "W1" }, { system: S2, code: "X1" }] };
+    const x = (measure: CostRate): CostRate => ({ ...measure, classification: { system: S2, code: "X1" } });
+    const m = modelOf([wall("w", coded("W1")), wall("o", { classification: [{ system: S2, code: "X1" }] }, 3000), flat("f", two)]);
+    // Its length prices it in the second system, so the first doesn't miss it.
+    expect(price(m, [byArea("W1"), x(byLength("X1"))]).unpriced).toEqual([]);
+    // Neither system has the measurement: one gap, not two.
+    expect(price(m, [byArea("W1"), x(byArea("X1"))]).unpriced.map((u) => u.elementIds)).toEqual([["f"]]);
+    // Coded in a rated system, it belongs to that code even where a native rate covers its other code's group.
+    const native = price(m, [byArea("W1"), x(byArea("X1")), { ...base, classId: "arch.wall", measure: "qto.area_net", per: "m2" }]);
+    expect(native.unpriced.map((u) => u.elementIds)).toEqual([["f"]]);
+  });
+
+  it("is named, and no longer named, as edits take its height away and give it back", () => {
+    let m = modelOf([wall("w", coded("W1")), wall("x", coded("W1"), 5000), flat("f", coded("W1"), 9000)]);
+    const named = () => price(m, [byArea("W1")]).unpriced.map((u) => u.elementIds);
+    const set = (el: BimElement) => {
+      const elements = { ...m.elements, [el.id]: el };
+      carryTakeoff(m.elements, elements, [el.id]);
+      m = { ...m, elements };
+    };
+    expect(named()).toEqual([["f"]]);
+    set(flat("x", coded("W1")));
+    expect(named()).toEqual([["f", "x"]]);
+    set(wall("f", coded("W1"), 9000));
+    expect(named()).toEqual([["x"]]);
+    set(wall("x", coded("W1"), 5000));
+    expect(named()).toEqual([]);
+  });
+
+  it("is named as demolition when it is taken out, and not at all when it stays", () => {
+    const phase = (el: BimElement, extra: Record<string, unknown>) => ({ ...el, phaseCreated: "phase-existing", ...extra }) as unknown as BimElement;
+    const gone = { phaseDemolished: "phase-new" };
+    const demo = byArea("W1", { work: "demolition" });
+    const p = price(modelOf([phase(wall("w", coded("W1")), gone), phase(flat("f", coded("W1")), gone), phase(flat("s", coded("W1"), 9000), {})]), [byArea("W1"), demo]);
+    expect(p.unpriced).toMatchObject([{ work: "demolition", elementIds: ["f"] }]);
+  });
+
+  it("makes a bid partial only where the bid can't price it, and leaves a change order partial", () => {
+    const before = modelOf([]);
+    const after = modelOf([wall("w", coded("W1")), flat("f", coded("W1"))]);
+    const c = compareCostSources(after, ["a", "b"], READER, { sources: [book([byArea("W1")], "a"), book([byLength("W1")], "b")] });
+    expect(c.sources.map((s) => s.partialScopeCodes)).toEqual([[`${SYSTEM}:W1`], []]);
+    const deltas = quantityDeltasBetween(before.elements, after.elements, ["w", "f"], { all: true, explain: true });
+    const priced = priceQuantityDeltas(deltas, PackSet.create([]), "book", READER, [book([byArea("W1")])]);
+    expect(priced.total).toEqual(usd(300_000));
+    expect(priced.coverage.status).toBe("partial");
   });
 });
 

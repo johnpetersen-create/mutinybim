@@ -331,6 +331,25 @@ describe("glowing surfaces", () => {
     }
   });
 
+  it("keeps low-sample floor lighting even when a matching panel is hidden downstairs", () => {
+    // Identical tiled panels straddle an opaque floor. Only the upper one contributes.
+    // With independent draws the visible share fluctuates, giving about 35% noise at 8 samples per pixel.
+    const tiles = [-2000, 2000].flatMap(z => Array.from({ length: 64 }, (_, i) => {
+      const x = (i % 8 - 4) * 100, y = (Math.floor(i / 8) - 4) * 100;
+      return [x, y, x + 100, y + 100, z, 1] as const;
+    }));
+    const scene = buildTraceScene({ ...quads([GROUND, ...tiles]), emission: Float32Array.of(0, 0, 0, 1, 1, 1) });
+    const camera: TraceCamera = { ...LOOK_DOWN, eye: [0, 0, 1000], projection: "orthographic", orthoHeightMm: 100 };
+    const ratio = 0.2 / Math.sqrt(1 + 0.2 ** 2);
+    const expected = 0.7 * (4 / Math.PI) * ratio * Math.atan(ratio);
+    for (const bounces of [0, 1]) {
+      const pixels = traceFrame(scene, camera, DARK, { ...SETTINGS, samples: 8, bounces });
+      const error = Math.sqrt(mean(pixels.map(value => (value / expected - 1) ** 2)));
+      expect(error).toBeLessThan(0.15);
+      expect(mean(pixels) / expected).toBeCloseTo(1, 1);
+    }
+  });
+
   it("draw at their own radiance when the camera sees them", () => {
     const scene = buildTraceScene(closedRoom({ glow: [2, 1, 0.5] }));
     const up: TraceCamera = { eye: [0, 0.001, 1500], target: [0, 0, 3000], fovDeg: 10, projection: "perspective", orthoHeightMm: 1 };

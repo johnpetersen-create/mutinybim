@@ -6,3 +6,4 @@ export * from "./commands";
 export * from "./grease";
 export * from "./stack-fields";
 export * from "./stack-base";
+export * from "./vent-stacks";

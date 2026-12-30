@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { canonicalJson, type Actor } from "@permitzip/bim-kernel";
-import { SyncClient, type ApprovalSnapshot, type InMemoryBranchHost, type MergeApprovalSource, type ProposalSnapshot } from "@permitzip/bim-sync";
+import { BranchRefusal, SyncClient, type ReopenReview, type ApprovalSnapshot, type InMemoryBranchHost, type MergeApprovalSource, type ProposalSnapshot } from "@permitzip/bim-sync";
 import { proposalView, toApprovalRecord, type MergeApprovalRowForView, type MergeProposalRowForView } from "../../bim-editor/src/contracts/bim/merge/model";
 import { decideSchema, landedSchema, proposeSchema, suggestedScopeFields } from "../../bim-editor/src/contracts/bim/responsibilities/requests";
 
@@ -51,6 +51,13 @@ export class LocalMerges implements MergeApprovalSource {
       id: p.id, baseModelId: this.baseModelId, branchId: p.branch_id, status: p.status, proposedBy: p.proposed_by,
     } };
   }
+
+  /** The local review book cannot archive proposals. Do not bring a review back by reopening its branch. */
+  readonly reopenReview: ReopenReview = (branchId, restore) => restore(() => {
+    for (const { proposal } of this.records.values()) {
+      if (proposal.branch_id === branchId) throw new BranchRefusal("This local branch already has a merge proposal. Leave it closed.");
+    }
+  });
 
   /** Returns the current open (non-merged) proposal for `branchId`, if any. */
   openProposalForBranch(branchId: string): MergeProposalRowForView | null {

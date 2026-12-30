@@ -3,6 +3,7 @@ import { lengthText, unitSystemOf, type ClassPlanGraphicsRow, type ClassSolidPar
 import type { CalcSheetBuildRequest, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
 import type { BlockDependencyDef, PlayValuesRow } from "@permitzip/bim-pack/runtime";
 import { printableCalcText as print } from "../calc-words";
+import { cfsHeaderSchema, checkCfsHeader } from "./cfs-built-up";
 import { selectedProduct } from "./cfs-catalog";
 import { productEvidence } from "./cfs-product-check";
 import { sheetClauses } from "./cfs-edition";
@@ -11,6 +12,7 @@ import { cfsFasteners } from "./cfs-fasteners";
 import { CFS_NOT_CHECKED } from "./cfs-calcs";
 import { cfsSolids, cfsStrapPieces, cfsStrapSolids, cfsWallOf, type CfsWallRead } from "./cfs-wall-from-model";
 import { cfsCutList, type CfsCutRow } from "./cfs-wall-members";
+import type { CfsAssembledHeader } from "./cfs-wall-systems";
 import { CFS_GUEST_KEYS, CFS_WALL_CLASS, cfsGuestValues, drawnSection, isCfsWall } from "./cfs-wall-settings";
 
 /**
@@ -96,18 +98,59 @@ export const cfsWallCutList = (read: CfsWallRead): readonly (Omit<CfsCutRow, "ro
 export const CFS_SHEET_ID = "struct.cfs_wall_schedule";
 const pretty = (role: string) => role.replace(/_/g, " ");
 
+/** The web of a header at its jacks. The strength is worked out by both methods. The load is the wall's own, for its own method. */
+function headerAtJacks({ target, input, pressed, checks }: CfsAssembledHeader, say: (mm: number) => string): string[] {
+  const own = checks.find((c) => c.key === "end");
+  const strength = (method: "ASD" | "LRFD"): string => {
+    const r = checkCfsHeader(cfsHeaderSchema.parse({ ...input, method }));
+    const held = "refused" in r ? null : r.checks.find((c) => c.key === "end")?.capacity ?? null;
+    return held === null ? "NOT CHECKED" : `${Math.round(held)} lb`;
+  };
+  const clear = input.concentrated?.clearIn;
+  return [
+    print(target.replace(/^Header at |, as assembled$/g, "")), input.assembly === "box" ? "box" : "back to back", clear === undefined ? "none" : clear <= 0 ? "over the jack" : `${say(clear * 25.4)}${pressed ? ", under 1.5 webs" : ""}`,
+    input.assembly === "box" || !pressed ? "not asked" : input.webShare ? `half to each web: ${print(input.webShare.source)}` : "NOT STATED",
+    own?.demand == null ? "-" : `${Math.round(own.demand)} lb (${input.method})`, strength("ASD"), strength("LRFD"),
+  ];
+}
+
+/** Only the wall's assembled headers: every check with its load and strength, and what is open. */
+function headersOnly(read: CfsWallRead, webs: CalcSheetSpec["sections"], accepted: string): CalcSheetSpec {
+  const rows = read.design.filter((r) => read.assembled.some((h) => h.target === r.target));
+  const open = rows.flatMap((r) => r.checks.filter((c) => c.status === "not_checked" || c.status === "unsupported"));
+  const why = [...new Set(open.map((c) => c.how))].map((how) => [print([...new Set(open.filter((c) => c.how === how).map((c) => c.label))].join("; ")), print(how)]);
+  const state = rows.some((r) => r.status === "over") ? "OVER STRENGTH" : rows.every((r) => r.status === "ok") ? "every header check passes" : "INCOMPLETE";
+  const amount = (v: number | null, unit: string) => (v === null ? "-" : unit === "1" ? v.toFixed(2) : `${v < 10 ? v.toFixed(2) : Math.round(v)} ${unit === "lbf" ? "lb" : unit === "lbf.ft" ? "lb-ft" : unit}`);
+  return {
+    template: CFS_SHEET_ID, title: `Headers of wall ${read.wallId ?? "?"}: ${state}`,
+    inputs: [{ key: "headers", label: "Headers checked as assembled", unit: "1", bind: { from: "typed", value: rows.length }, basis: `${state}; the wall's framing is ${accepted}` }],
+    lookups: [], steps: [], checks: [], citations: [{ section: sheetClauses(read.editions, "wall") }],
+    sections: [
+      ...(webs ?? []),
+      { title: "Header checks", headers: ["Check", "Load", "Strength", "Ratio", "Result"], rows: rows.flatMap((r) => r.checks.map((c) => [rows.length > 1 ? print(`${r.target}: ${c.label}`) : print(c.label), amount(c.demand, c.unit), amount(c.capacity, c.unit), c.ratio === null ? "-" : c.ratio.toFixed(2), c.status === "ok" ? "OK" : c.status === "over" ? "OVER" : "NOT CHECKED"])) },
+      { title: "Open items", headers: ["Item", "Why"], rows: why.length ? why : [["-", "none"]] },
+    ],
+    result: { key: "headers", label: "Headers checked as assembled (not a finding of compliance)" },
+  };
+}
+
 export function cfsWallSheet(model: ModelState, request: CalcSheetBuildRequest): CalcSheetSpec | { readonly refused: string } {
   const el = request.subjectId ? model.elements[request.subjectId] : undefined;
   const units = unitSystemOf(model);
   const read = el ? cfsWallOf(model.elements, el, units) : null;
   if (!el || !read) return { refused: "Pick a steel wall framing set for this block." };
+  const part = request.options?.part;
+  if (part !== undefined && part !== "headers") return { refused: "This block prints the whole schedule, or part: headers." };
+  if (part === "headers" && !read.assembled.length) return { refused: "This wall has no header checked as assembled. State systems.header." };
   const l = read.settings.layout;
   const d = read.settings.design;
   const say = (mm: number) => lengthText(mm, units);
   const state = !read.complete ? "INCOMPLETE" : read.engineering === "over" ? "OVER STRENGTH" : read.engineering === "complete" ? "every member and item settled" : "strength not fully checked";
-  const accepted = read.choice === "current" ? (read.unresolved.length ? `ACCEPTED WITH ${read.unresolved.length} OPEN: ${read.despite ?? "no reason given"}` : "accepted for these loads") : read.choice === "stale" ? "ACCEPTED FOR OTHER LOADS, GEOMETRY OR EDITIONS" : "not accepted";
+  const accepted = read.choice === "current" ? (read.unresolved.length ? `ACCEPTED WITH ${read.unresolved.length} OPEN: ${read.despite ?? "no reason given"}` : "accepted for these loads") : read.choice === "stale" ? read.findings.some((f) => f.code === "choice-corrected") ? "ACCEPTED BEFORE A HEADER STRENGTH WAS CORRECTED: CHECK IT AGAIN" : "ACCEPTED FOR OTHER LOADS, GEOMETRY OR EDITIONS" : "not accepted";
   const screws = cfsFasteners(read);
   const made = (designation: string) => { const x = selectedProduct(read.settings.products, designation); return x ? `${print(designation)}, ${print(x.maker)}${x.productId ? ` ${print(x.productId)}` : ""} (${print(productEvidence(x))})` : print(designation); };
+  const webs = read.assembled.length ? [{ title: "Header webs at the jacks (S100 G5)", headers: ["Header", "Built as", "Nearest load, clear", "Split of the load", "Load", "Holds, ASD", "Holds, LRFD"], rows: read.assembled.map((h) => headerAtJacks(h, say)) }] : [];
+  if (part === "headers") return headersOnly(read, webs, print(accepted));
   return {
     template: CFS_SHEET_ID,
     title: `Steel framing of wall ${read.wallId ?? "?"}: ${state}`,
@@ -128,6 +171,7 @@ export function cfsWallSheet(model: ModelState, request: CalcSheetBuildRequest):
         return [print(r.target), r.designation, worst?.ratio != null ? worst.label : "-", worst?.ratio != null ? worst.ratio.toFixed(2) : "-", r.status === "ok" ? "OK" : r.status === "over" ? "OVER" : "NOT CHECKED"];
       }) : [["-", "-", "-", "-", "NO LOADS STATED"]] },
       ...(read.panels.length ? [{ title: "Braced panels", headers: ["Panel", "From", "To", "Made of", "Shear", "Hold-down each end", "Result"], rows: read.panels.map((p) => [print(p.name), say(p.fromMm), say(p.toMm), print(p.made), `${Math.round(p.shearLb)} lb`, p.holdDownLb === null ? "-" : `${Math.round(p.holdDownLb)} lb`, p.status === "ok" ? "OK" : p.status === "over" ? "OVER" : "NOT CHECKED"]) }] : []),
+      ...webs,
       { title: "Items beyond the members", headers: ["Item", "Where it is settled"], rows: read.items.length ? read.items.map((i) => [print(i.label), i.status === "worked_out" ? `Worked out here: ${i.why}` : i.status === "stated" ? `Stated elsewhere: ${print(i.why)}` : "NOT SETTLED"]) : [["-", "-"]] },
       { title: "Cut list", headers: ["Section", "Use", "Length", "Pieces"], rows: cfsWallCutList(read).map((c) => [print(c.designation), pretty(c.role), say(c.lengthMm), String(c.count)]) },
       { title: "Takeoff (net)", headers: ["Section", "Pieces", "Total length", "Weight"], rows: cfsTakeoff(read).map((r) => [print(r.designation), String(r.pieces), say(r.lengthMm), r.weightLb === null ? "-" : `${Math.round(r.weightLb)} lb`]) },

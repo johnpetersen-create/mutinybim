@@ -116,51 +116,51 @@ const STANDARD_PLANT_TYPES = new Set(["civil-tree-deciduous", "civil-tree-evergr
 const SLACK_MM = 1;
 const HELPER = "civil.plantingLayout";
 
-function lengthMm(value: Measure, what: string): number {
-  if (value?.kind !== "length") throw new ScriptRunError(`${HELPER}: ${what} must be a length with a unit, such as units.ft(3).`);
-  refuseExtraUnit(value, `${HELPER}: ${what}`);
+export function lengthMm(value: Measure, what: string, helper = HELPER): number {
+  if (value?.kind !== "length") throw new ScriptRunError(`${helper}: ${what} must be a length with a unit, such as units.ft(3).`);
+  refuseExtraUnit(value, `${helper}: ${what}`);
   return measureIn(value, "mm");
 }
 
-interface Bed {
+export interface Bed {
   readonly levelId: string;
   readonly outline: readonly Vec2[];
   readonly holes: readonly (readonly Vec2[])[];
   readonly slab: boolean;
 }
 
-function bedOf(model: ModelState, id: string): Bed {
+export function bedOf(model: ModelState, id: string, helper = HELPER): Bed {
   const el = model.elements[id];
-  if (!el) throw new ScriptRunError(`${HELPER}: there is no element "${id}" to plant.`);
+  if (!el) throw new ScriptRunError(`${helper}: there is no element "${id}" to plant.`);
   if (el.kind === "zone" && String(el.purpose) !== BED_CLASS && el.classId !== BED_CLASS) {
-    throw new ScriptRunError(`${HELPER}: zone "${id}" isn't a landscape bed${el.purpose ? ` (its purpose is ${String(el.purpose)})` : ""}. Name a zone whose purpose is ${BED_CLASS}, or a slab.`);
+    throw new ScriptRunError(`${helper}: zone "${id}" isn't a landscape bed${el.purpose ? ` (its purpose is ${String(el.purpose)})` : ""}. Name a zone whose purpose is ${BED_CLASS}, or a slab.`);
   }
   if (el.kind === "zone" && el.bounds?.kind === "outline") return { levelId: el.bounds.levelId, outline: el.bounds.outline, holes: [], slab: false };
   if (el.kind === "slab") {
     const rings = planRings(el);
-    if (!rings) throw new ScriptRunError(`${HELPER}: the holes in "${id}" can't be read, so its planting area isn't known.`);
+    if (!rings) throw new ScriptRunError(`${helper}: the holes in "${id}" can't be read, so its planting area isn't known.`);
     const levels = Object.values(model.elements).filter((e) => e.kind === "level");
     const level = resolveLevelRef(levels, el.placement?.levelId ?? el.partition?.level ?? "");
-    if (!level.ok) throw new ScriptRunError(`${HELPER}: the level "${id}" is on isn't known. ${level.message}`);
+    if (!level.ok) throw new ScriptRunError(`${helper}: the level "${id}" is on isn't known. ${level.message}`);
     return { levelId: level.level.id, outline: rings.outline, holes: rings.holes, slab: true };
   }
-  throw new ScriptRunError(`${HELPER}: "${id}" is a ${el.kind.replace(/_/g, " ")}${el.kind === "zone" ? " with no outline of its own" : ""}. Name a landscape bed zone with an outline, or a slab.`);
+  throw new ScriptRunError(`${helper}: "${id}" is a ${el.kind.replace(/_/g, " ")}${el.kind === "zone" ? " with no outline of its own" : ""}. Name a landscape bed zone with an outline, or a slab.`);
 }
 
-interface Standing { readonly id: string; readonly at: Vec2; readonly typeId: string; readonly mark: string | undefined }
+export interface Standing { readonly id: string; readonly at: Vec2; readonly typeId: string; readonly mark: string | undefined }
 
 /** Every plant on the level, whoever placed it. */
-function plantsOn(model: ModelState, levelId: string, plantTypes: ReadonlySet<string>): readonly Standing[] {
+export function plantsOn(model: ModelState, levelId: string, plantTypes: ReadonlySet<string>): readonly Standing[] {
   const isPlant = (el: BimElement): boolean =>
     el.kind === "part" && el.levelId === levelId && (el.classId === PLANT_CLASS || plantTypes.has(el.typeId) || STANDARD_PLANT_TYPES.has(el.typeId));
   return Object.values(model.elements).flatMap((el) => (el.kind === "part" && isPlant(el) ? [{ id: el.id, at: el.position, typeId: el.typeId, mark: el.mark }] : []));
 }
 
-function scheduleValues(spec: Pick<CivilPlantingLayoutSpec, "schedule">, typeId: string): Record<string, string | number> {
+function scheduleValues(spec: Pick<CivilPlantingLayoutSpec, "schedule">, typeId: string, helper: string): Record<string, string | number> {
   const own = builtinPartType(typeId)?.definition.typeValues ?? {};
   const text = (key: string): string | undefined => (typeof own[key] === "string" ? own[key] : undefined);
   const category = spec.schedule?.category ?? (text("plant_category") === "shrub" ? "shrub" : undefined);
-  if (!category) throw new ScriptRunError(`${HELPER}: say what kind of plant it is with schedule.category, such as "ornamental_tree". The schedule has no entry for a ${text("plant_category") ?? "plant"} of its own.`);
+  if (!category) throw new ScriptRunError(`${helper}: say what kind of plant it is with schedule.category, such as "ornamental_tree". The schedule has no entry for a ${text("plant_category") ?? "plant"} of its own.`);
   const botanical = spec.schedule?.botanicalName ?? text("botanical_name");
   const common = spec.schedule?.commonName ?? text("common_name");
   return {
@@ -172,34 +172,37 @@ function scheduleValues(spec: Pick<CivilPlantingLayoutSpec, "schedule">, typeId:
   };
 }
 
-interface Kind extends CivilPlantingMixItem { readonly key: string; readonly typeId: string; readonly values: Record<string, string | number> }
+export interface PlantingKind extends CivilPlantingMixItem { readonly key: string; readonly typeId: string; readonly values: Record<string, string | number> }
 
 /** The plants to lay out: the one `plant`, or each of the `mix`. */
-function kindsOf(spec: CivilPlantingLayoutSpec, typeIdOf: (plant: CivilPlantingMixItem["plant"]) => string): readonly Kind[] {
-  if ((spec.plant === undefined) === (spec.mix === undefined)) throw new ScriptRunError(`${HELPER}: give plant for one plant, or mix for several.`);
-  if (spec.mix !== undefined && !Array.isArray(spec.mix)) throw new ScriptRunError(`${HELPER}: mix must be a list of plants.`);
-  if (spec.mix && spec.schedule) throw new ScriptRunError(`${HELPER}: in a mix, give each plant its own schedule.`);
-  if (!spec.mix && spec.groupSize !== undefined) throw new ScriptRunError(`${HELPER}: groupSize is for a mix.`);
+export function kindsOf(spec: Pick<CivilPlantingLayoutSpec, "plant" | "mix" | "schedule" | "groupSize">, typeIdOf: (plant: CivilPlantingMixItem["plant"]) => string, helper = HELPER): readonly PlantingKind[] {
+  if ((spec.plant === undefined) === (spec.mix === undefined)) throw new ScriptRunError(`${helper}: give plant for one plant, or mix for several.`);
+  if (spec.mix !== undefined && !Array.isArray(spec.mix)) throw new ScriptRunError(`${helper}: mix must be a list of plants.`);
+  if (spec.mix && spec.schedule) throw new ScriptRunError(`${helper}: in a mix, give each plant its own schedule.`);
+  if (!spec.mix && spec.groupSize !== undefined) throw new ScriptRunError(`${helper}: groupSize is for a mix.`);
   const items: readonly CivilPlantingMixItem[] = spec.mix ?? (spec.plant ? [{ plant: spec.plant, weight: 1, ...(spec.schedule ? { schedule: spec.schedule } : {}) }] : []);
   return items.map((item) => {
-    assertKnownOptions(item, MIX_OPTIONS, `${HELPER}.mix`);
-    assertKnownOptions(item.plant, PLANT_OPTIONS, `${HELPER}.plant`);
-    if (item.schedule) assertKnownOptions(item.schedule, SCHEDULE_OPTIONS, `${HELPER}.schedule`);
+    assertKnownOptions(item, MIX_OPTIONS, `${helper}.mix`);
+    assertKnownOptions(item.plant, PLANT_OPTIONS, `${helper}.plant`);
+    if (item.schedule) assertKnownOptions(item.schedule, SCHEDULE_OPTIONS, `${helper}.schedule`);
     const typeId = typeIdOf(item.plant);
-    if (item.plant.species === "clipped_hedge") throw new ScriptRunError(`${HELPER}: a clipped hedge is one continuous run, not spaced plants. Place it with civil.plant.`);
-    const values = scheduleValues(item, typeId);
+    if (item.plant.species === "clipped_hedge") throw new ScriptRunError(`${helper}: a clipped hedge is one continuous run, not spaced plants. Place it with civil.plant.`);
+    const values = scheduleValues(item, typeId, helper);
     for (const [key, value] of Object.entries(values)) {
       const problem = packParameterValueProblem(key, value);
-      if (problem) throw new ScriptRunError(`${HELPER}: ${problem}.`);
+      if (problem) throw new ScriptRunError(`${helper}: ${problem}.`);
     }
     return { ...item, key: item.plant.mark ?? item.plant.species, typeId, values };
   });
 }
 
+/** What sharing out needs to know of a place. */
+export type PlantingSpot = Pick<CivilPlantingPlace, "id" | "xMm" | "yMm" | "takenBy" | "plant"> & { readonly status: string };
+
 /** Names each free place's plant. A place this layout planted before keeps its plant, so a second run only fills gaps. */
-function shareOut(places: readonly CivilPlantingPlace[], kinds: readonly Kind[], standing: readonly Standing[], groupSize: number): readonly CivilPlantingPlace[] {
+export function shareOut<P extends PlantingSpot>(places: readonly P[], kinds: readonly PlantingKind[], standing: readonly Standing[], groupSize: number, helper = HELPER): readonly P[] {
   const plantAt = new Map(standing.map((p) => [p.id, p]));
-  const kept = (place: CivilPlantingPlace): string | undefined => {
+  const kept = (place: P): string | undefined => {
     const el = place.takenBy === place.id ? plantAt.get(place.id) : undefined;
     return el && kinds.find((k) => k.typeId === el.typeId && k.plant.mark === el.mark)?.key;
   };
@@ -208,7 +211,7 @@ function shareOut(places: readonly CivilPlantingPlace[], kinds: readonly Kind[],
     return place.status === "open" || keep !== undefined ? [{ id: place.id, at: { x: place.xMm, y: place.yMm }, ...(keep === undefined ? {} : { keep }) }] : [];
   });
   const mixed = mixPoints(mine, kinds, groupSize);
-  if (!mixed.ok) throw new ScriptRunError(`${HELPER}: ${mixed.problem}. Nothing was placed.`);
+  if (!mixed.ok) throw new ScriptRunError(`${helper}: ${mixed.problem}. Nothing was placed.`);
   const keyOf = new Map(mine.map((p, i) => [p.id, mixed.keys[i]]));
   return places.map((place) => {
     const plant = keyOf.get(place.id);
@@ -216,7 +219,26 @@ function shareOut(places: readonly CivilPlantingPlace[], kinds: readonly Kind[],
   });
 }
 
-const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+export const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+/** Places a plant on each spot and puts them all on the plant schedule. Nothing is left behind if one is refused. */
+export function plantAll<P extends PlantingSpot>(ctx: ScriptContext, helper: string, spots: readonly P[], kinds: readonly PlantingKind[], place: (spot: P, plant: Omit<CivilPlantSpec, "level">) => PlacedPart): readonly string[] {
+  return withWorkingEdits(ctx, helper, () => {
+    const byKey = new Map(kinds.map((k) => [k.key, k]));
+    const kindOf = (p: P): PlantingKind => {
+      const kind = kinds.length > 1 ? byKey.get(p.plant ?? "") : kinds[0];
+      if (!kind) throw new ScriptRunError(`${helper}: no plant was chosen for ${p.id}.`);
+      return kind;
+    };
+    const ids = spots.map((p) => place(p, { ...kindOf(p).plant, id: p.id, at: { x: measure("length", p.xMm, "mm"), y: measure("length", p.yMm, "mm") } }).id);
+    ctx.edit({ type: "set_element_class", elementIds: ids, classId: PLANT_CLASS });
+    for (const kind of kinds) {
+      const its = spots.flatMap((p, i) => (kindOf(p) === kind ? [ids[i] ?? p.id] : []));
+      if (its.length > 0) ctx.edit({ type: "set_element_values", elementIds: its, values: kind.values });
+    }
+    return ids;
+  });
+}
 
 export function plantingLayout(
   ctx: ScriptContext,
@@ -287,24 +309,5 @@ export function plantingLayout(
   }
   const open = layout.places.filter((p) => p.status === "open");
   if (open.length === 0) return layout;
-  const created = withWorkingEdits(ctx, HELPER, () => {
-    const byKey = new Map(kinds.map((k) => [k.key, k]));
-    const kindOf = (p: CivilPlantingPlace): Kind => {
-      const kind = spec.mix ? byKey.get(p.plant ?? "") : kinds[0];
-      if (!kind) throw new ScriptRunError(`${HELPER}: no plant was chosen for ${p.id}.`);
-      return kind;
-    };
-    const ids = open.map((p) => kit.plant({
-      ...kindOf(p).plant, level: bed.levelId, id: p.id,
-      at: { x: measure("length", p.xMm, "mm"), y: measure("length", p.yMm, "mm") },
-      ...(bed.slab ? { onSlab: spec.bed } : {}),
-    }, spec.height).id);
-    ctx.edit({ type: "set_element_class", elementIds: ids, classId: PLANT_CLASS });
-    for (const kind of kinds) {
-      const its = open.flatMap((p, i) => (kindOf(p) === kind ? [ids[i] ?? p.id] : []));
-      if (its.length > 0) ctx.edit({ type: "set_element_values", elementIds: its, values: kind.values });
-    }
-    return ids;
-  });
-  return { ...layout, created };
+  return { ...layout, created: plantAll(ctx, HELPER, open, kinds, (_place, plant) => kit.plant({ ...plant, level: bed.levelId, ...(bed.slab ? { onSlab: spec.bed } : {}) }, spec.height)) };
 }

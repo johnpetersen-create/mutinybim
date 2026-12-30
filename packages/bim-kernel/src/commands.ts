@@ -452,6 +452,8 @@ export const serverCommandSchemas = strictCommands([
   /** One chunk of a linked model's import on a new branch (import/apply.ts); the records come in `CommandContext.importLanding`. */
   z.object({
     type: z.literal("import_elements"),
+    /** Only the first committed chunk starts a whole-import undo. The later import record also has chunk 1. */
+    startsImport: z.literal(true).optional(),
     sourceId: z.string().min(1).max(200),
     label: z.string().trim().min(1).max(160),
     chunk: z.number().int().min(1),

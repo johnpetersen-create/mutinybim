@@ -5,7 +5,7 @@
  * between cleanouts, and add whatever's missing" on the plumbing-riser
  * example. `plumbing.proposeCleanouts(ctx, { system: "san-1", spacing: 50 ft })`
  * proposed one cleanout at the upper end of the Level 2 branch and none on
- * the 59 ft building drain, which the model check flags. After the proposer
+ * the 59 ft building drain under the requested 50 ft limit. After the proposer
  * applies its cleanouts, the check has nothing left to flag, and no cleanout
  * lands on a fixture's own short drain (its trap is the way in).
  */
@@ -67,9 +67,16 @@ describe("FR-15: plumbing.proposeCleanouts on a system proposes what the cleanou
   it("plumbing-riser: the 59 ft building drain gets its cleanout, the stack its base one, and the check is then clear", async () => {
     const empty: ModelState = { modelId: "fr15", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
     const { model: drawn } = await run(empty, plumbingRiserExample);
-    // The IPC 2021 (the default) asks for no cleanout at the base of a stack (#1303); the 59 ft drain still needs one.
+    // The IPC 2021 default has a 100 ft interval (708.1.1) and no stack-base requirement (#1303).
     expect(cleanoutChecks(drawn).some((m) => /Base of drainage stack/.test(m))).toBe(false);
-    expect(cleanoutChecks(drawn).some((m) => /runs 59'-[\d /"]+ without a cleanout/.test(m))).toBe(true);
+    expect(cleanoutChecks(drawn).some((m) => /runs 59'-[\d /"]+ without a cleanout/.test(m))).toBe(false);
+    // A per-call 50 ft interval still proposes a cleanout without changing the project profile.
+    const requested = await run(drawn, proposeOnSanitary);
+    expect(requested.output.report?.find((r) => r.label === "Cleanouts")?.value).toMatchObject({
+      spots: expect.arrayContaining([expect.objectContaining({ spot: "spacing" })]),
+      notes: [],
+    });
+    expect(cleanoutChecks(requested.model)).toEqual([]);
     // An IPC 2015 project (708.3.4) asks for the stack's base too.
     const saved = executeCommand(drawn, { type: "save_catalog_entry", entry: { type: "plumbing_settings", name: "Project", sizingMode: "check", codeRules: { codeBasis: "IPC 2015" } } });
     if (!saved.ok) throw new Error(saved.error.message);

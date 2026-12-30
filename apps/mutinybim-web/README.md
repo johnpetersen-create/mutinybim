@@ -21,6 +21,16 @@ npm run web          # http://127.0.0.1:3100
 Sign up with any email and password, make a model, open it. Make a second
 account in a private window and share the model with it to edit together.
 
+## Private organization libraries
+
+The sheet dialog offers [organization libraries](../../docs/guide/organization-library.md)
+to signed-in members. SQLite creates the tables on startup. For Supabase, apply
+`db/migrations/20261230160000_organization_library.sql` after the organization
+permissions migration and before deploying the web app. Only the server role
+can call the RPC. Include the database in private backups. Revisions hold the
+whole library item, including any inline pictures. Deleting an organization
+removes its library.
+
 ## What it does
 
 | Page | What a person does there |
@@ -1373,8 +1383,11 @@ the web process's own work, and holds it for up to 3 s on a branch that size.
   way to the machine: they don't start unless the machine has
   3 GB free (2 GB for them and 1 GB to spare), or 2 GB for a branch that changes
   at most 100 elements and 25 sheets (measured at 0.65 to 0.8 GB). They stop if
-  less than 1 GB is left, whatever took it. The answer is then "The server is
-  short of memory, so it couldn't check the branch."
+  less than 1 GB is left, whatever took it. Large checks give other jobs up
+  to five seconds to free 2 GB in the child budget before asking for the
+  usual 1 GB starting share. The share grows with the worker. The 1 GB kept
+  spare on the machine is separate. The answer when memory runs short is
+  "The server is short of memory, so it couldn't check the branch."
 - **Time.** 10 minutes for one run (`checkTimeoutMs`), not counting its wait
   for a turn. People who ask about the same branch head share one run. A PDF
   asked for behind a very long check can run out of time waiting, as it can
@@ -1864,6 +1877,12 @@ If another connection is waiting for approval, let that request finish and
 check Files before retrying. The host keeps the bytes in memory. Start again after a host restart.
 Use the browser's Files page for larger PDFs. File extension and header/trailer
 checks do not certify that a PDF is safe or that its contents are correct.
+
+## Hosted model creation and sharing
+
+The [model-access guide](../../docs/CONNECT-AN-AGENT.md#create-a-hosted-model-and-manage-company-access) covers creating a model from an empty account, checking company grants and removing a share. The hosted script uses the same creation receipts, quota and organization transactions as My models. It requires a confirmed account and personal approval of each change. The sealed script runner only prepares arguments.
+
+Apply the exact preview within 30 minutes on the same assistant grant. Previews are held in memory. After a host restart, recheck status and request a new preview. Reuse the original creation UUID and values to recover a saved model. Retrying creation never restores removed grants.
 
 ## Showcase releases
 

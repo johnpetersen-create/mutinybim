@@ -29,7 +29,7 @@ function subscribe(listen: () => void): () => void {
   return () => { listeners.delete(listen) }
 }
 
-/** Whether H has put the walk's controls away. Everything drawn over a walk follows it. */
+/** Whether H has put the walk controls away. The map stays visible throughout Walk. */
 export function useWalkControlsHidden(): boolean {
   return useSyncExternalStore(subscribe, hidden, () => false)
 }

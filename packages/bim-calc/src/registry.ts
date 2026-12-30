@@ -322,6 +322,17 @@ const BOOK: Readonly<Record<"plumbing" | "fuel_gas", { readonly model: string; r
 };
 
 /**
+ * Identify a configured IPC/VPC rules profile. A free-form project label is
+ * not an adoption. Use the same named-book and edition checks as Code Study.
+ * "Virginia VPC" is the original plumbing settings spelling of VPC.
+ */
+export function isIpc2021Basis(codeBasis: string): boolean {
+  const codeName = codeBasis.trim().replace(/\bVirginia\s+VPC\b/i, "VPC");
+  const project: ProjectCodeAdoption = { codeName, edition: "", status: "unconfirmed" };
+  return modelYearFromAdoption(project) === "2021" && namesModelBook("plumbing", project, "VA");
+}
+
+/**
  * Only a named model code or an adoption on file establishes a table family.
  * Check the typed instrument and any adopting title independently. A matching
  * publication year by itself cannot turn another standard into this one.

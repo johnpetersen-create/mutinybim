@@ -129,24 +129,28 @@ export function sheetAlignmentGuides(sheet: Pick<Sheet, "props">): AlignmentGrid
   };
 }
 
+/** Match an edge or set of anchors to one axis of the sheet guides.
+ * A null result means no match. An exact hit still counts, even when travel is unchanged. */
+export function snapSheetAxis(grid: AlignmentGrid, axis: "x" | "y", anchors: readonly number[], travel: number, reachMm: number): number | null {
+  const targets = axis === "x"
+    ? [...grid.clearColumns.flatMap(({ left, right }) => [left, right]), ...grid.columns, ...grid.columnCenters]
+    : [...grid.rows, ...grid.rowCenters, ...grid.headerRows];
+  let best = Infinity;
+  for (const target of targets) for (const anchor of anchors) {
+    const gap = target - anchor - travel;
+    if (Math.abs(gap) < Math.abs(best)) best = gap;
+  }
+  return Math.abs(best) <= reachMm ? travel + best : null;
+}
+
 /** Snap the closest edge or centre per axis. Return the adjusted travel, preserving size. */
 export function snapSheetDelta(grid: AlignmentGrid | null, box: Rect, delta: Vec2, reachMm: number): Vec2 {
   if (!grid) return delta;
-  function snap(axis: "x" | "y", targets: readonly number[]) {
-    const d = delta[axis];
+  const snap = (axis: "x" | "y") => {
     const anchors = [box.min[axis], box.max[axis], (box.min[axis] + box.max[axis]) / 2];
-    let best = Infinity;
-    for (const target of targets) for (const anchor of anchors) {
-      const gap = target - anchor - d;
-      if (Math.abs(gap) < Math.abs(best)) best = gap;
-    }
-    return Math.abs(best) <= reachMm ? d + best : d;
-  }
-  const margins = grid.clearColumns.flatMap(({ left, right }) => [left, right]);
-  return {
-    x: snap("x", [...margins, ...grid.columns, ...grid.columnCenters]),
-    y: snap("y", [...grid.rows, ...grid.rowCenters, ...grid.headerRows]),
+    return snapSheetAxis(grid, axis, anchors, delta[axis], reachMm) ?? delta[axis];
   };
+  return { x: snap("x"), y: snap("y") };
 }
 
 /** A viewport whose frame runs past its sheet's drawing area, in words an agent or a person can act on. */
