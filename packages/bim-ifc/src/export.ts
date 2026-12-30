@@ -55,6 +55,8 @@ import {
   type SafetyZoneWindowSpan,
   wallCutsOf,
   wallBodyProfile,
+  wallPointTopMm,
+  wallProfileHasCrossSlope,
   fittingBody,
   fittingInsulationShell,
   hollowTubeMesh,
@@ -148,7 +150,7 @@ import {
 import { activePackSet, withModelInForce } from "@permitzip/bim-kernel/packs";
 import { SYSTEM_SLOPE_BANDS } from "./system-slope-evidence";
 import { SYSTEM_PIPE_PLAN_HEADINGS } from "./system-heading-evidence";
-import { beamDepthIsSquare, beamDepthScale, beamDimensions, beamSectionFromTop, beamSizeComponents, catalogueSectionOf, elementTypeOf, elementTypeValue, hasSectionCatalogue, memberSectionHoleOutline, memberSectionOutline, sectionOutlineBox, sectionProperties } from "@permitzip/bim-kernel/elements";
+import { beamDepthIsSquare, beamDepthScale, beamDimensions, beamSectionFromTop, beamSizeComponents, catalogueSectionOf, elementTypeOf, elementTypeValue, hasBeamEndCuts, hasSectionCatalogue, memberSectionHoleOutline, memberSectionOutline, rectangularBeamPrism, sectionOutlineBox, sectionProperties } from "@permitzip/bim-kernel/elements";
 import { LEGACY_QUANTITY_KEYS, QUANTITY_BINDINGS, fromSI, isUnitCode, toSI, unitAllowed, type LegacyQuantityKey, type UnitCode } from "@permitzip/bim-units";
 import { exportRecordEvidenceIds, type ExportRecordEvidence, type ExportRecordEvidenceRow } from "@permitzip/bim-kernel/formats";
 import { GeometryWriter, linearPoint, type Section, type Vec3 } from "./geometry";
@@ -1218,6 +1220,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       g.dropFrom(from);
       geo.dropFrom(from);
       if (axisContext && axisContext.ref > from) axisContext = undefined;
+      if (footprintContext && footprintContext.ref > from) footprintContext = undefined;
       guids.undo();
       warnings.length = warned;
       Object.assign(counts, before);
@@ -1245,6 +1248,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   const bodyContext = g.add("IFCGEOMETRICREPRESENTATIONSUBCONTEXT", [str("Body"), str("Model"), { derived: true }, { derived: true }, { derived: true }, { derived: true }, context, $, en("MODEL_VIEW"), $]);
   const geo = new GeometryWriter(g, bodyContext, schema !== IFC4_ARCHITECTURE_SCHEMA);
   let axisContext: StepRef | undefined;
+  let footprintContext: StepRef | undefined;
   const siteRecord = els["site"];
   if (siteRecord?.kind === "site") {
     if (!northKnown) warn(`${siteRecord.id}: the site's true north is not a number, so the file is written with plan north as true north. Set true north again, then export again.`);
@@ -2013,11 +2017,21 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const placement = geo.placement(frame, geo.turned({ x: el.start.x, y: el.start.y, z: base }, (Math.atan2(dy, dx) * 180) / Math.PI));
       // Stations are above the level. The product placement already includes the first base offset.
       const profile = wallBodyProfile(el);
-      const body = profile && profile.some(p => p.baseMm !== base || p.topMm !== base + el.height)
-        ? geo.elevationPrism([
-          ...profile.map(p => ({ x: p.atMm, y: p.baseMm - base })),
-          ...profile.map(p => ({ x: p.atMm, y: p.topMm - base })).reverse(),
-        ], el.thickness)
+      const crossSloped = wallProfileHasCrossSlope(profile);
+      const body = profile && (crossSloped || profile.some(p => p.baseMm !== base || p.topMm !== base + el.height))
+        ? geo.elevationPrism(
+          [
+            ...profile.map(p => ({ x: p.atMm, y: p.baseMm - base })),
+            ...profile.map(p => ({ x: p.atMm, y: wallPointTopMm(p, "right") - base })).reverse(),
+          ],
+          el.thickness,
+          crossSloped
+            ? [
+              ...profile.map(p => ({ x: p.atMm, y: p.baseMm - base })),
+              ...profile.map(p => ({ x: p.atMm, y: wallPointTopMm(p, "left") - base })).reverse(),
+            ]
+            : undefined,
+        )
         : geo.strip(Math.hypot(dx, dy), el.thickness, el.height);
       product = writeElement(el, cls, el.wallType || null, null, placement, body);
       // The body is the whole wall. A recess is a change to the solid the export doesn't write yet.
@@ -2358,12 +2372,27 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         bag.set("MutinyBIM_Placement", { kind: "number", name: "RollDeg", value: p.rollDeg });
         bag.set("MutinyBIM_Placement", { kind: "text", name: "Lateral", value: p.lateral });
       }
+      const mitredBlock = !axisOnly && !ownBody && !meshBody && !roll && !classParts?.length && hasBeamEndCuts(el) && len > 0
+        ? rectangularBeamPrism(el, { elements: els, floorMm: 0 })
+        : null;
       const placement = isSloped || roll || meshBody || ownBody || axisOnly
         ? geo.placement(frame, geo.axis({ x: 0, y: 0, z: 0 }))
         : geo.placement(frame, geo.turned({ x: el.start.x, y: el.start.y, z: startOff + zShift - depth }, (Math.atan2(dy, dx) * 180) / Math.PI));
+      const mitredBody = mitredBlock
+        ? isSloped
+          ? geo.blocks([mitredBlock])
+          : geo.prism(
+              mitredBlock.outline.map((q) => ({
+                x: ((q.x - el.start.x) * dx + (q.y - el.start.y) * dy) / len,
+                y: (-(q.x - el.start.x) * dy + (q.y - el.start.y) * dx) / len,
+              })),
+              0,
+              depth,
+            )
+        : null;
       const body = axisOnly
         ? geo.polyline3d(context, [{ ...el.start, z: startOff }, { ...el.end, z: endOff }])
-        : ownBody ?? meshBody ?? (len > 0
+        : ownBody ?? meshBody ?? mitredBody ?? (len > 0
           ? isSloped || roll
             ? geo.plumbSweep(
                 { x: el.start.x, y: el.start.y, z: roll ? startOff : startOff + zShift - depth / 2 },
@@ -3405,9 +3434,14 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     let body: StepRef | null = null;
     if (bounds.kind === "outline") {
       levelId = storeys.has(bounds.levelId) ? bounds.levelId : null;
-      placement = geo.placement(frameOf(bounds.levelId), geo.axis({ x: 0, y: 0, z: 0 }));
       const bottom = bounds.bottom ?? 0;
+      // A footprint has no Z coordinates, so its placement carries the floor offset exactly once.
+      placement = geo.placement(frameOf(bounds.levelId), geo.axis({ x: 0, y: 0, z: bounds.top === undefined ? bottom : 0 }));
       if (bounds.top !== undefined) body = geo.prism(bounds.outline, bottom, bounds.top - bottom);
+      else {
+        footprintContext ??= g.add("IFCGEOMETRICREPRESENTATIONSUBCONTEXT", [str("FootPrint"), str("Model"), { derived: true }, { derived: true }, { derived: true }, { derived: true }, context, $, en("PLAN_VIEW"), $]);
+        body = geo.footprint(footprintContext, bounds.outline);
+      }
     } else if (bounds.kind === "derived") {
       const host = els[bounds.hostId];
       levelId = host ? levelOf(host) : null;

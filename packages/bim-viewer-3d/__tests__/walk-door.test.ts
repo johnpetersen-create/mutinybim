@@ -10,13 +10,13 @@ import { ColliderSpatialIndex, resolveHorizontalSlide } from "../src/game-walk";
 
 installFirstPartyAddOns();
 
-function fixture(operation: string, glazed = false, side: 1 | -1 = 1, sectional = false, fittings: readonly THREE.Mesh[] = [], putOn = false) {
+function fixture(operation: string, glazed = false, side: 1 | -1 = 1, sectional: boolean | "vertical" = false, fittings: readonly THREE.Mesh[] = [], putOn = false) {
   const m = twoLevels("walk-door");
   m.ok({ type: "create_element", elementId: "w", kind: "wall", levelId: "L1", size: { thicknessMm: 200, heightMm: 3000 },
     placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
   if (sectional) m.ok({ type: "create_element_type", typeId: "high-lift", name: "High lift", classId: "arch.sectional_door",
     forKinds: ["opening"], values: { "architecture.sectional_section_count": 6, "architecture.keep_out_headroom_mm": 900,
-      "architecture.keep_out_backroom_mm": 2400 } });
+      "architecture.keep_out_backroom_mm": 2400, ...(sectional === "vertical" ? { "architecture.sectional_lift_type": "vertical_lift" } : {}) } });
   m.ok({ type: "create_hosted", elementId: "d", kind: "opening", openingType: "door", mark: "101", hostId: "w", s: 3000, side,
     ...(sectional ? { typeId: "high-lift" } : {}), size: { widthMm: 1800, heightMm: 2100 }, values: { "architecture.door_operation": operation, "architecture.glazed_leaf": glazed } });
   if (sectional) m.ok({ type: "set_element_class", elementIds: ["d"], classId: "arch.sectional_door" });
@@ -27,7 +27,7 @@ function fixture(operation: string, glazed = false, side: 1 | -1 = 1, sectional 
   const metal = new THREE.MeshBasicMaterial();
   const glass = new THREE.MeshBasicMaterial();
   const collisions = new THREE.Group();
-  const walk = new WalkDoor(scene, { operation, sectional, sweeps, along: { x: 1, y: 0 } }, solids,
+  const walk = new WalkDoor(scene, { operation, sectional: !!sectional, ...(sectional === "vertical" ? { straightLiftMm: 2100 } : {}), sweeps, along: { x: 1, y: 0 } }, solids,
     s => s.group === "glazing" ? glass : metal, fittings.map((mesh) => ({ mesh, putOn, ride: null })), { root: collisions, id: "d" });
   const hit = (x: number, y = 1.4) => {
     scene.updateMatrixWorld(true);
@@ -139,6 +139,25 @@ it.each([
     expect((bottom() - start) * 1000).toBeCloseTo(rise, 2);
     walk.step(0);
     expect(bottom()).toBeCloseTo(start, 5);
+  } finally { walk.dispose(); }
+});
+
+it("slides every section straight up on the interior face and restores it", () => {
+  const { walk, hit } = fixture("ROLLINGUP", false, -1, "vertical");
+  try {
+    const sections = walk.group.children.filter(child => child instanceof THREE.Group);
+    expect(sections).toHaveLength(6);
+    const closed = sections.map(p => p.position.clone());
+    for (const fraction of [0.5, 1, 0]) {
+      walk.step(fraction);
+      for (const [i, p] of sections.entries()) {
+        const start = closed[i]!;
+        expect(p.position.y).toBeCloseTo(start.y + fraction * 2.1);
+        expect(p.position.z).toBeCloseTo(start.z);
+        expect(p.quaternion.angleTo(new THREE.Quaternion())).toBeCloseTo(0);
+      }
+    }
+    expect(hit(3, 0.4)).toBeDefined();
   } finally { walk.dispose(); }
 });
 

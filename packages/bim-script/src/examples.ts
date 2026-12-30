@@ -24,6 +24,9 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "open-web-steel-joists", title: "Open-web steel joists and joist girders",
+    builds: "Places a 40 ft open-web joist and a 30 ft joist girder. Schedules the specified total and live loads per foot and per panel point. The rectangular envelopes reserve space for coordination.",
+    topics: ["structural.steelJoist", "open web steel joist", "joist girder", "SJI", "bar joist", "joist loads", "OWSJ"] },
   { name: "timber-joint-bevel", title: "Define, verify, and bevel a post head under a sloped rafter",
     builds: "Builds an 80 × 120 mm timber post ending at Z = 1,000 mm under a 0.79-rise sloped rafter, explicitly defines a flush bearing joint, verifies the 47.4 mm overlap and 47.4 mm gap before cutting, previews the bevel geometry, applies the head bevel, and confirms zero gap/overlap in Coordination.",
     topics: ["timber joint", "post to rafter", "bevel post head", "flush bearing", "memberJoint", "verifyMemberJoint", "previewMemberJoint", "applyMemberJoint", "setColumnHeadCut", "sloped rafter", "gable framing", "notch"] },
@@ -649,6 +652,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "compressed-air-loop", title: "Dry compressed air pressure loss around a ring",
     builds: "Calculates split flows and outlet pressures for two simultaneous loads on the saved P-146 ring. In a blank model it builds the ring and three tees first. All shop inputs are synthetic.",
     topics: ["compressed air", "shop air", "pressure loss", "SCFM", "plumbing.compressedAirLoop", "P-146"] },
+  { name: "fixture-unit-sources", title: "Show where each fixture unit value comes from", builds: "Places three lavatories and a water closet, states a made-up project source for the lavatory's units, and prints a schedule and a report: stated, set on one fixture, and not stated.", topics: ["fixture units", "WSFU", "DFU", "source", "override", "fixture schedule", "plumbing.setFixtureUnits", "plumbing.fixtureUnitSources", "P-148"] },
   { name: "hot-water-loop-review", title: "Check a hot water return and the pipe to each tap", builds: "A sample water heater, two lavatories and a hot main. The first review measures the pipe from the heater to each tap. Then a return with a pump and a check valve is added, and the second review measures from the moving water. The result goes on a new sheet as a live block.", topics: ["recirculation", "hot water return", "dead leg", "circulating pump", "check valve", "hot water", "live block", "P-134"] },
   { name: "trap-arm-review", title: "Measure trap arms", builds: "Compare four sample sinks. One trap arm passes, one is too long, one has no drain and one falls too far in just 5 ft.", topics: ["trap arm", "trap arm length", "trap to vent", "IPC 909.1", "vent distance", "fixture drain"] },
   { name: "roof-drainage-review", title: "Check a roof's drains against the roof", builds: "A sample low-slope roof with a primary and an overflow drain. The first review finds no roof area on the drain and no overflow. It enters the area, adds an overflow drain on its own system, reviews the roof again and puts the result on a new sheet as a live block.", topics: ["roof drain", "overflow drain", "scupper", "tributary area", "storm", "rainfall", "secondary drainage", "live block", "P-131"] },
@@ -676,7 +680,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "showcase-snapshot", title: "Prepare a showcase release", fixture: "showcase",
     builds: "Reports the arrival view, geometry count and omissions for a private walk snapshot. Publishing remains a separate owner choice.",
     topics: ["public showcase", "release", "walkthrough", "embed", "portfolio", "snapshot"] },
-  { name: "walk-map", title: "Floor plan on the Walk minimap", fixture: "showcase", builds: "Reports the floor, bounds and number of outlines and wall runs at a chosen height in the building.", topics: ["walk map", "minimap", "floor plan", "walk together", "wayfinding", "meeting map"] },
+  { name: "walk-map", title: "Floor plan on the Walk minimap", fixture: "showcase", builds: "Reports two default Walk starts and headings, plus the floor, bounds and number of outlines and wall runs at a chosen height.", topics: ["walk map", "minimap", "floor plan", "walk together", "wayfinding", "meeting map"] },
   { name: "after-hours-walk", title: "Look of a place: time of day, dark, fog, lamps, flashlight", builds: "One room with four lamps and two walks: an afternoon, and after hours with nearly no daylight, fog, warm dim lamps that dip now and then, and a flashlight the walker switches with 1. Each setting is a number to change.", topics: ["walk", "mood", "look", "darkness", "fog", "time of day", "lamp color", "exposure", "flicker", "flashlight", "atmosphere", "night", "game", "lighting"] },
   { name: "check-articulated-yard", title: "Replay a changing-articulation yard vehicle beside two posts", fixture: "showcase", builds: "G-473 depicts the declared chassis rectangles and alternate posts. Independently checks a clear route and an interior rear-body strike even though both parked ends clear. Reports the actual checked prefix and contact, with separate steady turning requirement. Changes nothing.", topics: ["articulated loader", "unequal axle spans", "changing hinge", "yard vehicle", "turning circle", "checks.articulatedYard", "G-473"] },
   { name: "check-steer-slew", title: "Steer an articulated loader where it stands", builds: "Replays the four declarations drawn on G-474. An open yard and a post just past the bumper are clear. A post in the turn is hit. A block that touches the body's side is not proven. Checks declared outlines only and changes nothing.", topics: ["articulated steering", "hinge slew", "loader", "steer in place", "near miss", "checks.steerSlew", "G-474"] },
@@ -726,7 +730,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "storefront-panels", title: "Schedule a storefront's panes", builds: "A storefront with a door, its panes listed by size with the glass to order for a 12 mm bite, and the same list as a live block on a new sheet beside the elevation. It then moves a mullion and lists the panes again.", topics: ["storefront", "curtain wall", "glass schedule", "panel schedule", "pane", "glazing", "mullion", "glass bite", "live block", "A-1132"] },
   { name: "storefront-mullions", title: "Storefront mullion settings", builds: "A storefront with exact mullion positions, a 50 mm face width, two transoms and a single glazed door, and one with even bays of 1500 mm or less and no transom.", topics: ["storefront", "curtain wall", "mullion spacing", "mullion positions", "transom", "glazed door"] },
   { name: "window-glass", title: "Glass materials", builds: "Three windows and a glazed door: the usual glass, clear glass from the window type, a tinted glass saved in the model, and clear glass in the door. Each frame keeps its own finish.", topics: ["window", "glass material", "glazing", "clear glass", "tinted glass", "door", "materials"] },
-  { name: "sectional-door", title: "High-lift sectional door clearance", builds: "A synthetic 15 in high-lift door with six panels, fixed clearance zones and a 2860 mm duct that ends 70 mm inside each rail while entering headroom by 200 mm.", topics: ["sectional door", "overhead door", "clearance", "headroom", "duct", "coordination"] },
+  { name: "sectional-door", title: "High-lift sectional door clearance", builds: "A manual vertical-lift dock door with straight 3 in tracks and a 15 in high-lift door with six panels, fixed clearance zones and a 2860 mm duct that ends 70 mm inside each rail while entering headroom by 200 mm.", topics: ["sectional door", "manual dock door", "vertical lift", "overhead door", "clearance", "headroom", "duct", "coordination"] },
   { name: "the-garage", fixture: "showcase", title: "The Garage · moving door panels", builds: "Read Showcase A-109 and check six moving panels against the supply duct. Compare a hypothetical 300 mm rise. A height bound checks the entire ideal sweep, including the joins.", topics: ["Moves", "Garage", "sectional door", "OH-1", "duct", "A-109"] },
   {
     name: "cross-sheet-keynotes",
@@ -1368,6 +1372,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "service-penetrations", title: "Coordinate pipe and riser penetrations through walls and floor slabs", builds: "One room with a door and a Level 2 slab, three 1 in. copper pipes (through the wall, through the door, and a riser through the slab), a penetration schedule before and after cutting wall and floor openings with building.penetration, and clash checks showing the wall and floor clear while the door crossing remains a hard clash.", topics: ["service penetration", "penetration schedule", "pipe through wall", "riser through floor", "pipe through door", "building.penetration", "building.penetrations", "wall opening", "floor opening", "clash-hard", "coordination"] },
   { name: "wet-areas", title: "Find where a shower has no membrane", builds: "A sample shower with a tiled wall that has no membrane, a report before and after one is added, the joints, open edges and pipe to look at, and a live block on a new sheet.", topics: ["wet area", "waterproofing", "shower", "membrane", "tub surround", "bathroom", "live block", "A-1183"] },
   { name: "sun-hours", title: "Count the direct sun on a terrace before and after a wall goes up", builds: "A terrace with a bench. Direct sun is counted in June and December, then again with a 3 m wall to the south, and a live block on a new sheet lists the hours.", topics: ["sun hours", "shadow study", "shade", "solar access", "terrace", "live block", "A-1158"] },
+  { name: "sun-hours-context", title: "Count the sun a terrace loses to the ground, a tree and a neighbour", builds: "A terrace with a bench, a bank of ground, a tree with a stored size and a neighbouring block typed with its source. Winter sun is counted with each on its own and with all three, and a live block on a new sheet names what was counted.", topics: ["sun hours", "overshadowing", "neighbouring building shade", "tree shade", "hill shade", "live block", "A-1182"] },
   {
     name: "layer-takeoff",
     title: "Material quantities by layer",
@@ -1685,7 +1690,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "branch-approval-rule",
     title: "Branch approval rule",
-    builds: "Reports whether agent work on this model's branches asks a person at each step (step \"inspect\"), or, for the model's owner on Main, sets it (step \"set\"): \"none\" lets ordinary edits, branch-to-branch merges and rebases on a branch land without a per-step approval; \"each_step\" asks, as on Main. Main always asks.",
+    builds: "Reports whether agent work on this model's branches asks a person at each step (step \"inspect\"), or, for the model's owner on Main, sets it (step \"set\"): \"none\" lets edits, branch-to-branch merges, rebases and comments on the branch’s own pull requests land without a per-step approval; \"each_step\" asks, as on Main. Main always asks.",
     topics: ["branch", "branches", "approval", "approvals", "protected branch", "branch protection", "no approval on branch", "owner", "settings"],
   },
   {
@@ -1733,7 +1738,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "model-pull-requests",
     title: "Review a hosted model pull request",
-    builds: "List visible requests, inspect checks and discussion, list which elements and fields conflict with the target, or preview a comment, reply, finding or request for human review. The host records the assistant alongside the account holder after confirmation.",
+    builds: "List visible requests, inspect checks and discussion, list which elements and fields conflict with the target, or preview a comment, reply, finding or request for human review. Check lands_without_approval on the review’s own branch. The host records the assistant alongside the account holder.",
     topics: ["model PR", "pull requests", "review discussion", "merge conflicts", "conflicting fields", "comment", "thread", "request review", "finding"],
   },
   {
@@ -2986,6 +2991,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["structural calc", "seismic", "base shear", "equivalent lateral force", "elf", "asce 7", "cs", "period", "method 2", "lateral load", "calc block", "S-701"],
   },
   {
+    name: "geotech-bearing-settlement",
+    title: "Geotechnical bearing capacity, consolidation and immediate settlement",
+    builds: "Read-only: runs struct.geo_bearing_capacity_general (Vesic/Meyerhof with water table adjustment), struct.geo_consolidation_settlement (1D Terzaghi primary consolidation across layered OC/NC clay) and struct.geo_immediate_settlement (elastic half-space settlement) via ctx.calc on synthetic soil inputs carrying explicit sources, and shows null + 'Not checked' warnings when optional demand/allowable inputs are omitted.",
+    topics: ["geotechnical", "bearing capacity", "general bearing capacity", "vesic", "meyerhof", "hansen", "water table", "consolidation settlement", "primary consolidation", "layered clay", "terzaghi", "immediate settlement", "elastic settlement", "steinbrenner", "shallow foundation", "footing settlement", "soil", "ctx.calc"],
+  },
+  {
     name: "load-calculation-report",
     title: "Load calculation report on a sheet",
     fixture: "showcase",
@@ -3666,6 +3677,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Check contact and an air gap on the data hall roof. Test the east deck around the duct and gas openings.",
     fixture: "showcase",
     topics: ["insulation fit example", "roof insulation example", "insulation", "lining", "air gap", "penetration"],
+  },
+  {
+    name: "cad-revision-pair-check",
+    title: "Check two CAD and vector PDF revision pairs",
+    fixture: "showcase",
+    builds: "Cross-checks the four saved synthetic A-101 underlays and reports a new CAD partition missing from the reissued PDF.",
+    topics: ["CAD", "DXF", "DWG", "PDF", "revision compare", "underlay", "Showcase"],
   },
   {
     name: "wall-top-slab-clearance",

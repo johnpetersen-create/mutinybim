@@ -6,6 +6,7 @@ Read project-level Structural Load Criteria by stable model level ID through the
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`structural.steelJoist`](#structuralsteeljoist): Place one open-web steel joist or joist girder for coordination.
 - [`structural.metalDeckChecks`](#structuralmetaldeckchecks): Each metal deck (or those named) against the values entered on it: its self-weight, superimposed dead and live load against the allowable load, and its greatest span between supports against the maximum span.
 - [`structural.loadCriteria`](#structuralloadcriteria): Read the Structural pack's saved Project gravity criteria by stable model level ID.
 - [`structural.sheetSet`](#structuralsheetset): Lay out the structural drawing set in its reading order: general notes (S-001), a structure-only 3D view, plans (foundation S-100, next level S-110, up past the roof), frame elevations (S-201), foundation and concrete details (S-3xx), CMU then cold-formed steel (S-4xx), steel columns and base plates, connections, then framing sections from the lowest level up (S-5xx) and wood (S-601).
@@ -177,6 +178,54 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`structural.saveWoodDesign`](#structuralsavewooddesign): Save a header, stud, floor, roof, load path or sloped member design as a struct.wood_design_record beside the framing.
 - [`structural.applyHeaderDesign`](#structuralapplyheaderdesign): Write a saved header design's selected size into the framing as that opening's header override, keeping every other override and the header's member ids.
 - [`structural.woodDesigns`](#structuralwooddesigns): List the saved wood designs, for one framing set (its id or its wall's), one gravity transfer set or all, each with its status, selected size, governing check, whether the framing or the NDS Code of Record changed since it was saved (stale, with reasons), the NDS edition it ran under, and, for a header, whether the framing uses the selected size.
+
+## structural.steelJoist
+
+Place one open-web steel joist or joist girder for coordination. Returns a beam id. Give the top line and offsets as for building.beam, a mark, envelope width and depth. Total and live gravity loads are uniform line loads (plf) for a joist or forces per panel point (kip) for a girder. Schedule struct.steel_joist by struct.joist_total and struct.joist_live or struct.joist_girder by struct.panel_total and struct.panel_live. Clash checks use the full envelope. Takeoff gives length and count only. Loads are schedule data only. No section selection, webs, seats, connections or capacity checks.
+
+```ts
+steelJoist(ctx: ScriptContext, spec: SteelJoistSpec): string
+```
+
+Topics: open web steel joist, joist girder, SJI, bar joist, OWSJ, steel roof joist, joist loads, panel point load, coordination envelope, steel joists
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Two coordination envelopes. All loads and dimensions are synthetic. */
+import { building, defineScript, documents, structural, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["beam", "view", "element_type", "opening", "room"] },
+  run(ctx) {
+    const level = building.level(ctx, { name: "Example joist roof", elevation: units.ft(25) });
+    const at = (x: number, y: number) => ({ x: units.ft(850 + x), y: units.ft(710 + y) });
+    const girder = structural.steelJoist(ctx, {
+      level, role: "girder", mark: "JG-1", from: at(0, 0), to: at(30, 0),
+      width: units.in(12), depth: units.in(36),
+      totalLoad: units.of("force", 8, "kip"), liveLoad: units.of("force", 3, "kip"),
+    });
+    const joist = structural.steelJoist(ctx, {
+      level, role: "joist", mark: "J-1", from: at(15, 0), to: at(15, 40),
+      width: units.in(6), depth: units.in(24), startOffset: units.in(24),
+      totalLoad: units.of("line_load", 400, "plf"), liveLoad: units.of("line_load", 150, "plf"),
+    });
+    const name = "Example open-web steel joists";
+    documents.schedule(ctx, {
+      name, classes: ["struct.steel_joist", "struct.joist_girder"],
+      columns: ["mark", "depth", "qto.length", "struct.joist_total", "struct.joist_live", "struct.panel_total", "struct.panel_live"],
+      sort: ["mark"],
+    });
+    ctx.report("Specified gravity loads", { joist, girder, rows: documents.scheduleRows(ctx, name).rows.map(r => r.cells) });
+    ctx.note({ publicNote: "Show a joist and girder as clearance envelopes. Loads are stated for coordination only." });
+    ctx.label("Open-web steel joists and specified loads");
+  },
+});
+```
+
+</details>
 
 ## structural.metalDeckChecks
 

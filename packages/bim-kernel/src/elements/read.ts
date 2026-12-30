@@ -78,7 +78,7 @@ const SCHEMAS: Readonly<Record<ElementCoreKind, z.ZodType>> = {
   room: z.looseObject({ ...base, ...core, kind: z.literal("room"), number: z.string(), name: z.string(), outline: z.array(vec2), areaSqM: z.number(), heightMm: z.number().positive().optional() }),
   grid: z.looseObject({ ...base, ...core, kind: z.literal("grid"), label: z.string(), start: vec2, end: vec2 }),
   column: z.looseObject({ ...base, ...core, kind: z.literal("column"), material: z.string().min(1), position: vec2, size: vec2, sectionOutline: z.array(vec2).optional(), sectionHole: z.array(vec2).optional(), headCut: z.looseObject({ kind: z.string().min(1) }).optional() }),
-  beam: z.looseObject({ ...base, ...core, kind: z.literal("beam"), sectionName: z.string(), start: vec2, end: vec2, widthMm: z.number().positive().optional(), depthMm: z.number().positive().optional(), depthMeasured: z.string().optional(), sectionOutline: z.array(vec2).optional(), sectionHole: z.array(vec2).optional() }),
+  beam: z.looseObject({ ...base, ...core, kind: z.literal("beam"), sectionName: z.string(), start: vec2, end: vec2, widthMm: z.number().positive().optional(), depthMm: z.number().positive().optional(), depthMeasured: z.string().optional(), sectionOutline: z.array(vec2).optional(), sectionHole: z.array(vec2).optional(), startCutDeg: z.number().optional(), endCutDeg: z.number().optional() }),
   component: z.looseObject({ ...base, ...core, kind: z.literal("component"), category: z.string().min(1), typeName: z.string(), position: vec2, size: vec2, rotationDeg: z.number() }),
 };
 

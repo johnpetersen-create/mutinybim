@@ -173,6 +173,17 @@ export interface BranchApproveMergeSpec {
 const APPROVE_MERGE_OPTIONS = knownOptionKeys<BranchApproveMergeSpec>({ branch: true, proposalId: true, note: true });
 const REOPEN_OPTIONS = knownOptionKeys<BranchReopenSpec>({ target: true });
 
+export interface BranchReverseMergeSpec {
+  /** The merge revision on Main (`merge_branch_part`) to reverse. */
+  readonly revision: number;
+  /** Optional name for the proposed reversal branch (default: `Reverse merge r<revision> (<source>)`). */
+  readonly name?: string;
+  /** Optional reason/summary explaining why this merge is being reversed. */
+  readonly summary?: string;
+}
+
+const REVERSE_MERGE_OPTIONS = knownOptionKeys<BranchReverseMergeSpec>({ revision: true, name: true, summary: true });
+
 /** Said when `branches.approveMerge` names Main as the branch to merge. */
 export const MAIN_CANNOT_APPROVE_MERGE_SCRIPT_ERROR =
   "Main can't be merged into Main. Name the branch to merge (its id or exact name), or run this script on that branch.";
@@ -558,6 +569,33 @@ export const branches = {
       ...(branch !== undefined ? { branch } : {}),
       ...(proposalId !== undefined ? { proposalId } : {}),
       ...(note !== undefined ? { note } : {}),
+    });
+  },
+
+  /**
+   * Requests a reviewed reversal of a specific historical merge revision on Main (#1488).
+   * Preview (`bim_run_script`) computes the three-way reverse merge against Main's live head —
+   * showing which branch, revision, and elements would change, which later work stays untouched,
+   * and any conflicting later edits — without modifying Main or creating any branch.
+   * Applying (`bim_apply_output`) starts a new open reversal branch forked from Main's current
+   * head with the reversal commit; Main stays unchanged until that branch passes the same branch
+   * comparison, affected drawings, checks, access, and review approval rules as any other merge.
+   */
+  reverseMerge(ctx: ScriptContext, spec: BranchReverseMergeSpec): void {
+    if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+      throw new ScriptBuildError("branches.reverseMerge requires { revision, name?, summary? }.");
+    }
+    assertKnownOptions(spec, REVERSE_MERGE_OPTIONS, "branches.reverseMerge");
+    if (typeof spec.revision !== "number" || !Number.isInteger(spec.revision) || spec.revision < 1) {
+      throw new ScriptBuildError("branches.reverseMerge revision must be a positive integer merge revision on Main.");
+    }
+    const name = spec.name !== undefined ? validateBranchText(spec.name, "Reversal branch name", 80) : undefined;
+    const summary = spec.summary !== undefined ? validateBranchText(spec.summary, "Reversal summary", 400) : undefined;
+    recordBranchAction(ctx, "branches.reverseMerge", {
+      action: "reverse_merge",
+      revision: spec.revision,
+      ...(name !== undefined ? { name } : {}),
+      ...(summary !== undefined ? { summary } : {}),
     });
   },
 

@@ -5,7 +5,9 @@ import {
   compareEnergySystemScenarios,
   optimizePvBatterySystem,
   PV_BATTERY_HEAT_PUMP_SHEET,
+  prepareModelPvExtraction,
   pvGenerationBenchmark,
+  resolveHourlyWeatherForModel,
   simulatePvBatteryHeatPump,
   type HourlyWeatherPoint,
 } from "../src";
@@ -405,6 +407,75 @@ describe("PV, battery storage, and heat pump hourly simulation (#4250)", () => {
         clearRes.arrays[0]?.meanShadingTransmittance ?? 1,
       );
       expect(shadedRes.annual.pvGenerationKwh).toBeLessThan(clearRes.annual.pvGenerationKwh);
+    });
+
+    it("shares roof shade rays within one comparison without carrying ratings or shade into another", () => {
+      const model = buildTestBuildingModel({ southParapetHeightMm: 9000 });
+      const weather = resolveHourlyWeatherForModel(model, { weather: makeClearSummerDayWeather() });
+      const extract = prepareModelPvExtraction(model, weather);
+      const light = extract({ roofUtilizationFraction: 0.25 });
+      const noShade = extract({ useModelShading: false });
+      const full = extract({ roofUtilizationFraction: 0.75 });
+      expect(light.arrays.length).toBeGreaterThan(0);
+      for (const [i, a] of light.arrays.entries()) {
+        expect(a.shadingTable).toBeDefined();
+        expect(full.arrays[i]?.shadingTable).toBe(a.shadingTable);
+        expect(full.arrays[i]?.spec.ratedDcKw).toBeCloseTo(3 * a.spec.ratedDcKw, 2);
+        expect(noShade.arrays[i]?.shadingTable).toBeUndefined();
+      }
+      const other = prepareModelPvExtraction(model, weather)({});
+      expect(other.arrays[0]?.shadingTable).not.toBe(light.arrays[0]?.shadingTable);
+    });
+
+    it("custom comparisons size each roof at its own coverage with the shared module efficiency", () => {
+      const model = buildTestBuildingModel();
+      const { scenarios } = compareEnergySystemScenarios(model, {
+        weather: makeClearSummerDayWeather(),
+        energyPlus: { electricLoadKw: Array.from({ length: 24 }, () => 1) },
+        pv: { moduleEfficiency: 0.2, useModelShading: false },
+        scenarios: [
+          { id: "quarter", label: "25%", pv: { roofUtilizationFraction: 0.25 } },
+          { id: "three-quarters", label: "75%", pv: { roofUtilizationFraction: 0.75 } },
+          { id: "disabled", label: "No PV", pv: { enabled: false } },
+        ],
+      });
+      const area = scenarios[0]!.result.roofAreaM2;
+      expect(area).toBeGreaterThan(100);
+      expect(scenarios[0]!.pvDcKw).toBeCloseTo(area * 0.25 * 0.2, 2);
+      expect(scenarios[1]!.pvDcKw).toBeCloseTo(area * 0.75 * 0.2, 2);
+      expect(scenarios[2]!.pvDcKw).toBe(0);
+    });
+
+    it("custom comparisons inherit the rated heat pump COP unless overridden", () => {
+      const { scenarios } = compareEnergySystemScenarios(buildTestBuildingModel(), {
+        weather: makeClearSummerDayWeather(1, 7),
+        energyPlus: { heatingThermalKw: [7] },
+        pv: { useModelShading: false },
+        heatPump: { ratedHeatingCop: 5 },
+        scenarios: [
+          { id: "base", label: "Shared COP", pv: { enabled: false }, heatPump: { enabled: true } },
+          { id: "custom", label: "Custom COP", pv: { enabled: false }, heatPump: { ratedHeatingCop: 2 } },
+        ],
+      });
+      // At the rated 7°C, electricity over one hour is 7 kWh of useful heat divided by the COP.
+      expect(scenarios.map((row) => row.totalElectricDemandKwh)).toEqual([1.4, 3.5]);
+    });
+
+    it("custom comparisons preserve a zero export cap when changing storage capacity", () => {
+      const { scenarios } = compareEnergySystemScenarios(buildTestBuildingModel(), {
+        weather: makeClearSummerDayWeather(),
+        energyPlus: { electricLoadKw: Array.from({ length: 24 }, () => 0) },
+        pv: { useModelShading: false },
+        battery: { capacityKwh: 8, exportLimitKw: 0 },
+        scenarios: [
+          { id: "blocked", label: "No export", battery: { capacityKwh: 1 } },
+          { id: "allowed", label: "Limited export", battery: { capacityKwh: 1, exportLimitKw: 1 } },
+        ],
+      });
+      expect(scenarios[1]!.gridExportKwh).toBeGreaterThan(0);
+      expect(scenarios[0]!.gridExportKwh).toBe(0);
+      expect(scenarios[0]!.result.annual.curtailmentKwh).toBeGreaterThan(0);
+      expect(scenarios.every((s) => s.energyBalanced)).toBe(true);
     });
 
     it("compares scenarios, applies generic external cost adjustments, and runs sizing optimization", () => {

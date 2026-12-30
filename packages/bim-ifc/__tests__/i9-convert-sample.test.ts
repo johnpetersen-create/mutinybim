@@ -72,13 +72,14 @@ describe("i9-convert-sample", () => {
     const [column] = ofKind(r, "column");
     expect(column).toMatchObject({ position: { x: 3000, y: 2500 }, size: { x: 400, y: 400 } });
     // Source subtypes survive when the native class has no specific IFC mapping.
-    // The room and roof classes already declare INTERNAL and FLAT_ROOF.
+    // The room class already declares INTERNAL.
     const subtypes: Readonly<Record<string, ImportProvenance["ifcSubtype"]>> = {
       wall: { entity: "IfcWall", predefinedType: "STANDARD", classId: "arch.wall" },
       opening: { entity: "IfcDoor", predefinedType: "DOOR", classId: "arch.door" },
       slab: { entity: "IfcSlab", predefinedType: "FLOOR", classId: "arch.slab" },
       column: { entity: "IfcColumn", predefinedType: "COLUMN", classId: "struct.column" },
       beam: { entity: "IfcBeam", predefinedType: "BEAM", classId: "struct.beam" },
+      "architecture.roof": { entity: "IfcRoof", predefinedType: "FLAT_ROOF", classId: "arch.roof" },
       "architecture.stair": { entity: "IfcStair", predefinedType: "STRAIGHT_RUN_STAIR", classId: "arch.stair" },
     };
     // Every converted record remembers the GlobalId it came from and the linked model version.

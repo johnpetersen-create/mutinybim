@@ -135,13 +135,14 @@ describe("roofs and stairs in the exported file", () => {
   });
 
   it.each([
-    ["shed", { "architecture.slope_rise": 0.25 }],
-    ["gable", { "architecture.roof_form": "gable" }],
-    ["hip", { "architecture.roof_form": "hip" }],
-  ] as const)("a %s roof keeps its slope: each piece is its sloped face pushed straight up", (form, values) => {
+    ["shed", "SHED_ROOF", { "architecture.slope_rise": 0.25 }],
+    ["gable", "GABLE_ROOF", { "architecture.roof_form": "gable" }],
+    ["hip", "HIP_ROOF", { "architecture.roof_form": "hip" }],
+  ] as const)("a %s roof keeps its slope: each piece is its sloped face pushed straight up", (form, predefinedType, values) => {
     const model = building(values);
     const { text: ifc, warnings, file, entityOf } = exported(model);
     expect(warnings).toEqual([]);
+    expect(text(entityOf("r"), 8)).toBe(predefinedType);
     expect(representedRoofAssemblies(file).has(entityOf("r").id)).toBe(true);
     const written = writtenCorners(ifc, "IfcSlab");
     expect(written).toEqual(drawnCorners(model, "r"));

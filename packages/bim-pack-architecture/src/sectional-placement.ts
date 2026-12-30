@@ -8,7 +8,7 @@ type Hosted = Extract<Command, { type: "create_hosted" }>;
 export function sectionalDoorCommands(door: Hosted): readonly Command[] {
   if (!door.typeId || door.kind !== "opening" || door.openingType !== "door") throw new Error("Select a typed door opening.");
   if (Object.keys(door.values ?? {}).some(key => key.startsWith("architecture.sectional_"))) {
-    throw new Error("Set the sections, track, lift and operator with sections, trackRadiusIn, liftType, highLift and operator, not in values.");
+    throw new Error("Set the sections, track, lift and operator with sections, trackRadiusIn, liftType, highLift, trackSize and operator, not in values.");
   }
   return [
     { ...door, values: { ...door.values, "architecture.door_operation": "ROLLINGUP" } },

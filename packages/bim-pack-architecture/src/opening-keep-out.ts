@@ -1,3 +1,4 @@
+import { SECTIONAL_TRACK, verticalSectionalTrack } from "./opening-dimensions";
 import { elementTypeValue, openingBottomOffsetMm, hostLineOf, elementLevel, OPENING_KEEP_OUT_RULE, type DerivedZoneRuleDef, type DerivedZoneRegion, type ModelState, type Opening, type Vec2 } from "@permitzip/bim-kernel";
 
 /** Fixed keep-out dimensions used by classes that define space around an opening. Values are millimetres. */
@@ -30,11 +31,20 @@ function positiveValue(model: ModelState, opening: Opening, key: string): number
 /** Resolve a typed opening's fixed keep-out zones to world coordinates. */
 function regions(model: ModelState, opening: Opening): DerivedZoneRegion[] {
   if (opening.openingType !== "door") return [];
-  const headroom = positiveValue(model, opening, OPENING_KEEP_OUT_KEYS.headroom);
-  const backroom = positiveValue(model, opening, OPENING_KEEP_OUT_KEYS.backroom);
-  const left = positiveValue(model, opening, OPENING_KEEP_OUT_KEYS.sideroomLeft);
-  const right = positiveValue(model, opening, OPENING_KEEP_OUT_KEYS.sideroomRight);
-  const operatorDepth = positiveValue(model, opening, OPENING_KEEP_OUT_KEYS.operatorService);
+  const vertical = verticalSectionalTrack(opening, model.elements);
+  // Track dimensions can change on a type after placement. Protect the
+  // channel itself even when earlier clearances are smaller or missing.
+  const reserve = (key: string, minimum?: number) => {
+    const value = positiveValue(model, opening, key);
+    return minimum === undefined ? value : Math.max(value ?? 0, minimum);
+  };
+  const headroom = reserve(OPENING_KEEP_OUT_KEYS.headroom, vertical ? SECTIONAL_TRACK.verticalHeadroomMm(opening.height) : undefined);
+  const left = reserve(OPENING_KEEP_OUT_KEYS.sideroomLeft, vertical?.width);
+  const right = reserve(OPENING_KEEP_OUT_KEYS.sideroomRight, vertical?.width);
+  const backroom = Math.max(vertical?.depth ?? 0, positiveValue(model, opening, OPENING_KEEP_OUT_KEYS.backroom) ?? SIDEROOM_DEPTH_MM);
+  const sideDepth = Math.max(vertical?.depth ?? 0, SIDEROOM_DEPTH_MM);
+  const manual = opening.classId === "arch.sectional_door" && elementTypeValue(model.elements, opening, "architecture.sectional_operator") === "manual";
+  const operatorDepth = manual ? null : positiveValue(model, opening, OPENING_KEEP_OUT_KEYS.operatorService);
 
   const host = model.elements[opening.hostId];
   if (host?.kind !== "wall") return [];
@@ -85,9 +95,9 @@ function regions(model: ModelState, opening: Opening): DerivedZoneRegion[] {
   const zones: DerivedZoneRegion[] = [];
   const s0 = a - (left ?? 0);
   const s1 = b + (right ?? 0);
-  if (headroom !== null) zones.push(zone("headroom", "Headroom", s0, s1, wallDepth, wallDepth + (backroom ?? SIDEROOM_DEPTH_MM), topMm, topMm + headroom));
-  if (left !== null) zones.push(zone("sideroom-left", "Left sideroom", s0, a, wallDepth, wallDepth + SIDEROOM_DEPTH_MM, bottomMm, topMm));
-  if (right !== null) zones.push(zone("sideroom-right", "Right sideroom", b, s1, wallDepth, wallDepth + SIDEROOM_DEPTH_MM, bottomMm, topMm));
+  if (headroom !== null) zones.push(zone("headroom", "Headroom", s0, s1, wallDepth, wallDepth + backroom, topMm, topMm + headroom));
+  if (left !== null) zones.push(zone("sideroom-left", "Left sideroom", s0, a, wallDepth, wallDepth + sideDepth, bottomMm, topMm));
+  if (right !== null) zones.push(zone("sideroom-right", "Right sideroom", b, s1, wallDepth, wallDepth + sideDepth, bottomMm, topMm));
   if (operatorDepth !== null) {
     // Beyond the sideroom on the operator side, so the track zone and the service zone do not overlap.
     const serviceStart = operatorSide === "left" ? s0 - operatorDepth : s1;

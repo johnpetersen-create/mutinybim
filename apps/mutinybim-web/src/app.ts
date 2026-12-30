@@ -1619,10 +1619,12 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
           if (!planCuts.allow(actor.id)) throw new Refusal(429, "Wait before requesting another cut.");
           let input: unknown;
           try { input = JSON.parse(await readBody(req)); } catch { throw new Refusal(400, "Invalid view settings."); }
-          const result = await ifc.plans(model, input, async () => !!await grant())
+          const result = await ifc.plans(model, input, async () => !res.destroyed && !!await grant())
             .catch((error: unknown) => error instanceof PlanCutFailure ? error : null);
           if (!result || !await grant()) return json(res, 409, { error: "The linked plan is unavailable. Check access and reload the view." });
-          if (result instanceof PlanCutFailure) return json(res, 409, { error: result.message });
+          if (result instanceof PlanCutFailure) return json(res, 409, {
+            error: result.message, code: result.phase === "busy" ? "plan_busy" : undefined,
+          });
           return json(res, 200, result);
         }
         if (method !== "POST" || id) throw new Refusal(405, "Method not allowed.");

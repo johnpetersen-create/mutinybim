@@ -45,7 +45,8 @@ export const ARCHITECTURE_CLASSES: readonly PackClass[] = [
     ifc: { entity: "IfcCovering", predefinedType: "INSULATION", exportOnly: true },
     recognize: { elementKinds: ["architecture.rafter_insulation"] },
   },
-  { id: "arch.roof", label: "Roofs", discipline: "architecture", ifc: { entity: "IfcRoof", predefinedType: "FLAT_ROOF", typeEntity: "IfcRoofType" }, recognize: { elementKinds: ["architecture.roof"] } },
+  // Any IfcRoof: its predefined type says which form it is (written from the form on export), and the import rule takes the forms it draws.
+  { id: "arch.roof", label: "Roofs", discipline: "architecture", ifc: { entity: "IfcRoof", typeEntity: "IfcRoofType" }, recognize: { elementKinds: ["architecture.roof"] } },
   // Any IfcStair: its predefined type says which form it is (written from the form on export), and the import rule takes the forms it draws.
   { id: "arch.stair", label: "Stairs", discipline: "architecture", ifc: { entity: "IfcStair", typeEntity: "IfcStairType" }, recognize: { elementKinds: ["architecture.stair"] } },
   {

@@ -1,5 +1,6 @@
 import { elementClass } from "../categories/element";
 import { activeCategoryRegistry } from "../categories/registry";
+import { liveTypeMemberIds } from "../elements/types";
 import { isLiveElement, readonlyElementValues } from "../store";
 import type { BimElement } from "../types";
 import { divergencesIn, submittalsIn } from "./records";
@@ -177,7 +178,6 @@ export function submittalCoverage(elements: Elements, scope: SubmittalCoverageSc
   if (problem) throw new Error(problem);
 
   // One pass over the model: each type's live elements, and the category / class scope.
-  const byType = new Map<string, string[]>();
   const typeSet = new Set<string>();
   const elementSet = new Set<string>();
   const notInModel = new Set<string>();
@@ -188,16 +188,16 @@ export function submittalCoverage(elements: Elements, scope: SubmittalCoverageSc
   // Requirements and explicit elements need no placement list. A category or
   // class can introduce a type after some of its members have already passed.
   const discoverTypes = categories.size > 0 || classes.size > 0;
-  const placements = discoverTypes || typeSet.size > 0 ? readonlyElementValues(elements) : [];
+  const byType = discoverTypes ? new Map<string, string[]>() : liveTypeMemberIds(elements, typeSet);
+  const placements = discoverTypes ? readonlyElementValues(elements) : [];
   for (const el of placements) {
     if (!isLiveElement(el)) continue;
     const typeId = typeIdOf(el);
-    if (typeId && (discoverTypes || typeSet.has(typeId))) {
+    if (typeId) {
       const list = byType.get(typeId);
       if (list) list.push(el.id);
       else byType.set(typeId, [el.id]);
     }
-    if (!discoverTypes) continue;
     let wanted = categories.size > 0 && categories.has(categoryOf(elements, el) ?? "");
     if (!wanted && registry) {
       const cls = elementClass(elements, el, registry);

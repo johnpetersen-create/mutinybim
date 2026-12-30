@@ -30,6 +30,7 @@ export const fixtureConnectionTypes: readonly ConnectionTypeEntry[] = [
   ...Object.entries(sizeSeries).flatMap(([starter, [description, sizes]]) =>
     sizes.mm.map(mm => service(starter, serviceKey(starter, mm), description, { [starter === "VTR" ? "v" : "w"]: Math.round(mm / IN) + '"' }))),
   service("WC-FT", "WC-3999", "Water closet, Kohler Highline tank", { cw: '3/8"' }),
+  service("WC-FT-PRIV", "WC-3999-PRIV", "Water closet, Kohler Highline tank, private", { cw: '3/8"' }),
   service("WC-FV", "WC-4325", "Water closet, Kohler Kingston, spud and carrier", { cw: '1-1/2"', w: '4"' }),
   service("WC-FV", "WC-4350", "Water closet, Kohler Wellcomme, spud and flange", { cw: '1-1/2"' }),
   service("LAV", "LAV-38", "Lavatory with 3/8 in supply stops", { cw: '3/8"', hw: '3/8"' }),
@@ -89,7 +90,9 @@ function option(base: LibraryEntry, body: Body, data: Fixture): LibraryEntry {
   const [width, depth, height] = data.dimensions;
   const typeParams = base.definition.typeParams.filter(param => param.name !== "vent_size" || data.connectors?.some(c => c.systemKind === "vent"));
   const typeValues = { ...base.definition.typeValues };
-  const serviceType = serviceByModel[data.model];
+  const serviceType = base.id === "builtin:plumbing-wc-flush-tank-private@1" && data.model === "K-3999"
+    ? "WC-3999-PRIV"
+    : serviceByModel[data.model];
   if (serviceType) {
     if (!typeParams.some(param => param.name === "default_connection_type")) typeParams.push({ name: "default_connection_type", label: "Starter connection type", kind: "text" });
     typeValues.default_connection_type = serviceType;
@@ -745,7 +748,7 @@ export function fixtureProducts(bases: readonly LibraryEntry[]): LibraryEntry[] 
     return base;
   }
   return [
-    closet(fixture("wc-flush-tank"), "K-3999", 2), closet(fixture("wc-flushometer"), "K-4325"), urinal(fixture("urinal")),
+    closet(fixture("wc-flush-tank"), "K-3999", 2), closet(fixture("wc-flush-tank-private"), "K-3999"), closet(fixture("wc-flushometer"), "K-4325"), urinal(fixture("urinal")),
     lavatory(fixture("lavatory"), false), handSink(fixture("hand-sink")),
     sink(fixture("sink-1"), 1), dropInSink(fixture("sink-1")), sink(fixture("sink-2"), 2), sink(fixture("sink-3"), 3), mop(fixture("mop-sink")),
     floorDrain(fixture("floor-drain"), 2), floorSink(fixture("floor-sink")), trench(fixture("trench-drain")), hoseBibb(fixture("hose-bibb")),

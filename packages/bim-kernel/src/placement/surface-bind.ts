@@ -59,7 +59,8 @@ export function surfaceBindingKey(el: BimElement | undefined): string {
   const p = surfaceBoundPlacement(el);
   if (!p) return "";
   const k = (b: SurfaceBinding | undefined) => (b ? `${b.to}|${b.elementId ?? ""}|${b.face ?? ""}|${b.offsetMm ?? 0}` : "-");
-  return `${k(p.topSurface)}/${k(p.baseSurface)}/${p.topLevelId ?? ""}|${p.topOffsetMm ?? 0}`;
+  const base = p.baseSurface ? "" : `${p.startOffsetMm}|${p.endOffsetMm}`;
+  return `${k(p.topSurface)}/${k(p.baseSurface)}/${p.topLevelId ?? ""}|${p.topOffsetMm ?? 0}/${p.levelId}|${base}`;
 }
 
 /** What a binding is, in words, for a refusal ("the structure above"). */
@@ -195,7 +196,7 @@ export function resolveBoundBody(model: ModelState, el: BimElement): BoundBody |
       const hit = firstHit(p.baseSurface, s, z0);
       if (!hit) return `There is nothing for ${name} to stand on at ${where(s)}: ${surfaceBindingWords(p.baseSurface)} wasn't found there. Draw the ${p.baseSurface.to === "terrain" ? "terrain surface" : "floor"} first, or stand it on its level`;
       base = hit;
-    } else base = { z: z0 + p.startOffsetMm, source: "", id: null };
+    } else base = { z: z0 + lerp(p.startOffsetMm, p.endOffsetMm, s / length), source: "", id: null };
     let top: Hit;
     if (p.topSurface) {
       const hit = firstHit(p.topSurface, s, base.z);
@@ -336,7 +337,11 @@ function collinearDropped(points: readonly WallBodyPoint[]): WallBodyPoint[] {
 }
 
 const sameProfile = (a: readonly WallBodyPoint[] | undefined, b: readonly WallBodyPoint[] | null): boolean =>
-  (a === undefined || a.length === 0) && b === null ? true : a !== undefined && b !== null && a.length === b.length && a.every((p, i) => p.atMm === b[i]?.atMm && p.baseMm === b[i]?.baseMm && p.topMm === b[i]?.topMm);
+  (a === undefined || a.length === 0) && b === null
+    ? true
+    : a !== undefined && b !== null && a.length === b.length && a.every((p, i) =>
+      p.atMm === b[i]?.atMm && p.baseMm === b[i]?.baseMm && p.topMm === b[i]?.topMm &&
+      p.leftTopMm === b[i]?.leftTopMm && p.rightTopMm === b[i]?.rightTopMm);
 
 /** The element with a resolved body written (height, the base offsets when its base is bound, the profile), or null when nothing changes. */
 export function withBoundBody(el: BimElement, body: BoundBodyOk): BimElement | null {
@@ -350,4 +355,4 @@ export function withBoundBody(el: BimElement, body: BoundBodyOk): BimElement | n
   return { ...rest, placement, ...(body.profile ? { bodyProfile: body.profile } : {}) };
 }
 
-export { sampleWallProfileMm, wallBaseAtMm, wallBodyProfile, wallProfileAt, wallSpan } from "./wall-span";
+export { sampleWallProfileMm, wallBaseAtMm, wallBodyProfile, wallPointTopAtOffsetMm, wallPointTopMm, wallProfileAt, wallProfileHasCrossSlope, wallSpan, type WallProfileSample } from "./wall-span";

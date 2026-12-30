@@ -23,6 +23,7 @@ import { openBucket } from "../src/s3-object-store";
 import { openDb } from "../src/db";
 import { createUploads } from "../src/uploads";
 import { ifcReferences } from "../src/ifc-references";
+import { PlanCutFailure } from "../src/ifc-plan-backgrounds";
 import { managedFiles } from "../src/managed-files";
 import { modelPictures } from "../client/model-pictures";
 import { pictureBytes, readProjectPicture } from "@permitzip/bim-editor/host/project-picture";
@@ -77,7 +78,8 @@ test("a reader gets the exact active IFC upload and a stale panel cannot select 
   const config = { url: "https://example.test", secretKey: "test", fetchImpl };
   const db = webRest(config), managed = managedFiles(config);
   const uploads = createUploads(db, { id: "test", managed });
-  await start(undefined, { uploads, ifc: ifcReferences(db, uploads, managed) });
+  const ifc = ifcReferences(db, uploads, managed);
+  await start(undefined, { uploads, ifc });
   const owner = await signUp("owner@example.com", "Owner");
   const viewer = await signUp("reader@example.com", "Reader");
   const stranger = await signUp("other@example.com", "Other");
@@ -94,7 +96,13 @@ test("a reader gets the exact active IFC upload and a stale panel cannot select 
     body: JSON.stringify({ kind: "plan", level: "Level 1", cutHeightMm: 1200, ...extra }),
   });
   expect((await plan(stranger)).status).toBe(404);
-  expect((await plan(viewer, { fileId: otherFile })).status).toBe(409);
+  const invalid = await plan(viewer, { fileId: otherFile });
+  expect(invalid.status).toBe(409);
+  expect(await invalid.json()).not.toHaveProperty("code");
+  jest.spyOn(ifc, "plans").mockRejectedValueOnce(new PlanCutFailure("busy"));
+  const busy = await plan(viewer);
+  expect(busy.status).toBe(409);
+  expect(await busy.json()).toMatchObject({ code: "plan_busy", error: expect.stringContaining("renderer is busy") });
   expect((await (await plan(viewer, { excludeReferenceIds: [id] })).json()).backgrounds).toEqual([]);
   const cut = await plan(viewer);
   expect(cut.status).toBe(200);

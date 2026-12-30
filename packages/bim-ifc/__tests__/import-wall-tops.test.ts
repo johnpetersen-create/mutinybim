@@ -10,7 +10,7 @@
  * Fails on main: every such wall stayed linked as "its shape is cut by another shape" or "its shape is a mesh".
  */
 import type { Wall } from "@permitzip/bim-kernel";
-import { importIfc } from "../src";
+import { exportIfc, importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
 type P2 = readonly [number, number];
@@ -175,23 +175,117 @@ describe("a wall whose top isn't level along its length", () => {
   });
 });
 
-describe("a wall whose top a wall record can't say stays linked", () => {
-  const reason = "its top isn't the same across its thickness (sloped across it, or cut over part of it)";
-
-  it("a top that slopes across the wall's thickness", () => {
+describe("a wall whose top slopes across its thickness (Issue #938)", () => {
+  it("converts an eaves wall clipped by a half-space tilting across its thickness with exact per-face top heights", () => {
     const t = IfcText.start();
     t.storey("Level 1", 0);
-    clippedWall(t, "Eaves", 6000, 540, 2535, [{ at: [0, -270, 2535], n: pitch(-135, 540, true) }]);
+    // Exact BasicHouse eaves wall: 6000 x 540 x 2535 mm clipped by half-space through (0, -270, 2535) with normal (0, 0.2425, 0.9701).
+    clippedWall(t, "Eaves", 6000, 540, 2535, [{ at: [0, -270, 2535], n: [0, 0.2425, 0.9701] }]);
     const plan = importIfc(t.text(), opts);
-    expect(wallsOf(plan)).toEqual([]);
-    expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 0, linked: [{ reason, count: 1 }] });
+    expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 1, linked: [] });
+    const [wall] = wallsOf(plan);
+    expect(wall).toMatchObject({ height: 2535, thickness: 540 });
+    expect(wall?.bodyProfile).toEqual([
+      { atMm: 0, baseMm: 0, topMm: 2467.5, leftTopMm: 2400, rightTopMm: 2535 },
+      { atMm: 6000, baseMm: 0, topMm: 2467.5, leftTopMm: 2400, rightTopMm: 2535 },
+    ]);
   });
+
+  it("brings in hosted doors and windows in an eaves wall clipped by a bounded half-space", () => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    const wallId = clippedWall(t, "Eaves", 6000, 540, 2535, [{
+      at: [0, -270, 2535],
+      n: [0, 0.2425, 0.9701],
+      within: [[-100, -400], [6100, -400], [6100, 400], [-100, 400]],
+    }]);
+    t.door("Level 1", wallId, [0, 0], 1500, 900, 2100, "D1");
+    t.window("Level 1", wallId, [0, 0], 4000, 1200, 1200, 900, "W1");
+    const plan = importIfc(t.text(), opts);
+    expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 1, linked: [] });
+    expect(classOf(plan, "arch.door")).toMatchObject({ converted: 1, linked: [] });
+    expect(classOf(plan, "arch.window")).toMatchObject({ converted: 1, linked: [] });
+    const [wall] = wallsOf(plan);
+    expect(wall?.bodyProfile).toEqual([
+      { atMm: 0, baseMm: 0, topMm: 2467.5, leftTopMm: 2400, rightTopMm: 2535 },
+      { atMm: 6000, baseMm: 0, topMm: 2467.5, leftTopMm: 2400, rightTopMm: 2535 },
+    ]);
+  });
+
+  it("converts a wall whose top slopes both along its length and across its thickness (including a gable + cross-slope)", () => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    // Two planes meeting at x = 4000, rising along x at 0.25 and falling across +y at 0.25 (so right is 100 mm taller than left on a 400 mm wall).
+    const l = Math.hypot(0.25, 0.25, 1);
+    clippedWall(t, "GableEaves", 8000, 400, 5000, [
+      { at: [0, 0, 3000], n: [-0.25 / l, 0.25 / l, 1 / l] },
+      { at: [8000, 0, 3000], n: [0.25 / l, 0.25 / l, 1 / l] },
+    ]);
+    const plan = importIfc(t.text(), opts);
+    expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 1, linked: [] });
+    const [wall] = wallsOf(plan);
+    expect(wall).toMatchObject({ height: 4050, thickness: 400 });
+    expect(wall?.bodyProfile).toEqual([
+      { atMm: 0, baseMm: 0, topMm: 3000, leftTopMm: 2950, rightTopMm: 3050 },
+      { atMm: 4000, baseMm: 0, topMm: 4000, leftTopMm: 3950, rightTopMm: 4050 },
+      { atMm: 8000, baseMm: 0, topMm: 3000, leftTopMm: 2950, rightTopMm: 3050 },
+    ]);
+  });
+
+  it("converts a brep eaves wall and round-trips an eaves wall with hosted openings through IFC export and re-import", () => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    const wallId = clippedWall(t, "Eaves", 6000, 540, 2535, [{ at: [0, -270, 2535], n: [0, 0.2425, 0.9701] }]);
+    t.door("Level 1", wallId, [0, 0], 1500, 900, 2100, "D1");
+    t.window("Level 1", wallId, [0, 0], 4000, 1200, 1200, 900, "W1");
+    const first = importIfc(t.text(), opts);
+    expect(classOf(first, "arch.wall")).toMatchObject({ converted: 1, linked: [] });
+    const base = hostModel();
+    const elements = { ...base.elements };
+    for (const r of first.records) elements[r.id] = r;
+    const exported = exportIfc({
+      model: { ...base, elements },
+      project: { id: "rt-938", name: "Eaves Round Trip" },
+      timeStamp: "2026-01-01T00:00:00Z",
+    });
+    expect(exported.text).toContain("IFCFACETEDBREP");
+    // Constant Height is omitted from Qto_WallBaseQuantities when the top slopes across thickness.
+    expect(exported.text).not.toContain("IFCQUANTITYLENGTH('Height'");
+    const second = importIfc(exported.text, opts);
+    expect(classOf(second, "arch.wall")).toMatchObject({ converted: 1, linked: [] });
+    expect(classOf(second, "arch.door")).toMatchObject({ converted: 1, linked: [] });
+    expect(classOf(second, "arch.window")).toMatchObject({ converted: 1, linked: [] });
+    const [rtWall] = wallsOf(second);
+    expect(rtWall).toMatchObject({ height: 2535, thickness: 540 });
+    // World y = +270 face is 2400 mm and y = -270 face is 2535 mm, whichever direction the brep wall line runs.
+    const sameDir = (rtWall?.start.x ?? 0) < (rtWall?.end.x ?? 0);
+    const northTop = (p: NonNullable<Wall["bodyProfile"]>[number]) => (sameDir ? p.leftTopMm : p.rightTopMm);
+    const southTop = (p: NonNullable<Wall["bodyProfile"]>[number]) => (sameDir ? p.rightTopMm : p.leftTopMm);
+    expect(rtWall?.bodyProfile?.map((p) => [p.baseMm, p.topMm, northTop(p), southTop(p)])).toEqual([
+      [0, 2467.5, 2400, 2535],
+      [0, 2467.5, 2400, 2535],
+    ]);
+  });
+});
+
+describe("a wall whose top a wall record can't say stays linked", () => {
+  const reason = "its top isn't one straight line across its thickness (stepped, or cut over part of it)";
 
   it("a cut that takes the top off only part of its thickness", () => {
     const t = IfcText.start();
     t.storey("Level 1", 0);
     clippedWall(t, "Rebate", 6000, 200, 3000, [{ at: [0, 0, 2800], n: [0, 0, 1], within: [[0, 0], [6000, 0], [6000, 100], [0, 100]] }]);
     const plan = importIfc(t.text(), opts);
+    expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 0, linked: [{ reason, count: 1 }] });
+  });
+
+  it("a bevel that only clips part of the thickness (creased top) stays linked", () => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    // Flat at 2535 over y in [-270, 0], sloping down from 2535 at y = 0 to 2467.5 at y = +270: a crease along the middle.
+    clippedWall(t, "Creased", 6000, 540, 2535, [{ at: [0, 0, 2535], n: [0, 0.2425, 0.9701] }]);
+    const plan = importIfc(t.text(), opts);
+    expect(wallsOf(plan)).toEqual([]);
     expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 0, linked: [{ reason, count: 1 }] });
   });
 
@@ -253,7 +347,7 @@ describe("a brep wall written as layers side by side, its top cut to a roof", ()
     f.storey("Level 1", 0);
     layeredWall(f, "Knee wall", [slopedBox(-100, 0, 4000, 1000, 1200), slopedBox(0, 100, 4000, 1050, 1250)]);
     const plan = importIfc(f.text(), opts);
-    expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 0, linked: [{ reason: "its top isn't the same across its thickness (sloped across it, or cut over part of it)", count: 1 }] });
+    expect(classOf(plan, "arch.wall")).toMatchObject({ converted: 0, linked: [{ reason: "its top isn't one straight line across its thickness (stepped, or cut over part of it)", count: 1 }] });
   });
 });
 

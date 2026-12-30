@@ -10,11 +10,13 @@ type GeometryPrimitive = PartTypeDefinition["geometry"][number];
  * fixture uses the type, and the project's catalog holds the values the
  * engineer adopts.
  *
- * The starter values are typical public-use figures for illustration and are
- * labelled "verify for permit work": the code tables (IPC 604.3 / E103.3,
- * 709.1, IFGC appliance inputs) come from the code packs (bim-calc) and the
- * firm's adopted tables, not from here. Generic, made-up types; no product is
- * named.
+ * The starter values are typical public-use figures for illustration (with
+ * explicit private-use rows such as `WC-FT-PRIV` where Table 709.1 separates
+ * private vs. public use: 3 vs. 4 DFU for a 1.6 gpf flush-tank water closet)
+ * and are labelled "verify for permit work": the code tables (IPC 604.3 /
+ * E103.3, 709.1, IFGC appliance inputs) come from the code packs (bim-calc)
+ * and the firm's adopted tables, not from here. Generic, made-up types; no
+ * product is named.
  */
 
 const IN = 25.4;
@@ -26,7 +28,8 @@ const ct = (e: Omit<ConnectionTypeInput, "type" | "comments"> & { readonly comme
 
 /** Starter connection types, by designator. Added to a project's catalog the first time a load point or fixture names one. */
 export const PLUMBING_STARTER_CONNECTION_TYPES: readonly ConnectionTypeEntry[] = [
-  ct({ designator: "WC-FT", trade: "plumbing", description: "Water closet, flush tank", quantities: { wsfu_cold: 5, wsfu_total: 5, dfu: 4, sizes: { cw: '1/2"', w: '3"', v: '2"' } } }),
+  ct({ designator: "WC-FT", trade: "plumbing", description: "Water closet, flush tank, public", quantities: { wsfu_cold: 5, wsfu_total: 5, dfu: 4, sizes: { cw: '1/2"', w: '3"', v: '2"' } } }),
+  ct({ designator: "WC-FT-PRIV", trade: "plumbing", description: "Water closet, flush tank, private", quantities: { wsfu_cold: 2.2, wsfu_total: 2.2, dfu: 3, sizes: { cw: '1/2"', w: '3"', v: '2"' } } }),
   ct({ designator: "WC-FV", trade: "plumbing", description: "Water closet, flushometer valve", quantities: { wsfu_cold: 10, wsfu_total: 10, dfu: 4, min_inlet_pressure: 25, sizes: { cw: '1"', w: '3"', v: '2"' } } }),
   ct({ designator: "UR", trade: "plumbing", description: "Urinal, flushometer valve", quantities: { wsfu_cold: 5, wsfu_total: 5, dfu: 4, min_inlet_pressure: 15, sizes: { cw: '3/4"', w: '2"', v: '1-1/2"' } } }),
   ct({ designator: "LAV", trade: "plumbing", description: "Lavatory", quantities: { wsfu_cold: 1.5, wsfu_hot: 1.5, wsfu_total: 2, dfu: 1, gph_demand: 4, sizes: { cw: '1/2"', hw: '1/2"', w: '1-1/4"', v: '1-1/4"' } } }),
@@ -193,7 +196,8 @@ function fixture(spec: FixtureSpec, version: string): LibraryEntry {
     material_id: materialId,
     ...(custom?.extraValues ?? {}),
   };
-  const sizes = PLUMBING_STARTER_CONNECTION_TYPES.find((t) => t.designator === spec.starter)?.quantities?.sizes ?? {};
+  const starterEntry = PLUMBING_STARTER_CONNECTION_TYPES.find((t) => t.designator === spec.starter);
+  const sizes = starterEntry?.quantities?.sizes ?? {};
   const sized = new Set<Port>();
   for (const port of spec.ports) {
     const ps = PORT_SIZE[port];
@@ -218,7 +222,9 @@ function fixture(spec: FixtureSpec, version: string): LibraryEntry {
     typeName: spec.typeName,
     category: spec.category,
     ...(spec.typeName === "Wall hung" || spec.slug === "cleanout-wall" ? { hosting: "wall_face" as const } : {}),
-    description: `Starter part; its loads come from connection type ${spec.starter} (verify for permit work).`,
+    description: starterEntry
+      ? `Starter part; its loads come from connection type ${spec.starter} (${starterEntry.description}; verify for permit work).`
+      : `Starter part; its loads come from connection type ${spec.starter} (verify for permit work).`,
     typeParams,
     typeValues,
     instanceParams: [txt("room", "Room"), ...(custom?.extraInstanceParams ?? [])],
@@ -234,6 +240,7 @@ function fixture(spec: FixtureSpec, version: string): LibraryEntry {
 
 const FIXTURES: readonly FixtureSpec[] = [
   { slug: "wc-flush-tank", familyName: "Water closet, flush tank", typeName: "Floor mounted", category: "plumbing_fixture", starter: "WC-FT", ports: ["cw", "w", "v"], size: [20, 28, 30], pipeIn: 3 },
+  { slug: "wc-flush-tank-private", familyName: "Water closet, flush tank", typeName: "Floor mounted, private", category: "plumbing_fixture", starter: "WC-FT-PRIV", ports: ["cw", "w", "v"], size: [20, 28, 30], pipeIn: 3 },
   { slug: "wc-flushometer", familyName: "Water closet, flushometer", typeName: "Wall hung", category: "plumbing_fixture", starter: "WC-FV", ports: ["cw", "w", "v"], size: [15, 25, 15], pipeIn: 3 },
   { slug: "urinal", familyName: "Urinal, flushometer", typeName: "Wall hung", category: "plumbing_fixture", starter: "UR", ports: ["cw", "w", "v"], size: [14, 14, 26], pipeIn: 2 },
   { slug: "lavatory", familyName: "Lavatory", typeName: "Counter", category: "plumbing_fixture", starter: "LAV", ports: ["cw", "hw", "w", "v"], size: [20, 18, 8], pipeIn: 1.25 },

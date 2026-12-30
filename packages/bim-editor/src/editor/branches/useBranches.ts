@@ -11,6 +11,8 @@ export interface BranchChannel {
   branch(): BranchRef | null
   /** #1339: the server merges a branch into another branch (absent on an older client: treated as no). */
   mergeIntoAvailable?(): boolean
+  /** #1488: the server previews and starts reviewed reversal branches for Main merges. */
+  reverseMergeAvailable?(): boolean
 }
 
 export type BranchListState =
@@ -37,6 +39,7 @@ export async function ask<T extends BranchServerMessage['type']>(channel: Branch
 
 export type BranchRebaseReply = Extract<BranchServerMessage, { type: 'branch_rebase_result' }>
 export type BranchMergeIntoReply = Extract<BranchServerMessage, { type: 'branch_merge_into_result' }>
+export type BranchReverseMergeReply = Extract<BranchServerMessage, { type: 'branch_reverse_merge_result' }>
 /** What an apply expects to find: the previewed heads, and where each branch's numbers started (a rebase reuses numbers). */
 export type MergeIntoExpect = Pick<BranchMergeIntoReply, 'sourceHead' | 'targetHead' | 'sourceStart' | 'targetStart'>
 

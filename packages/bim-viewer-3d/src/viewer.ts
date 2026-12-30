@@ -6264,6 +6264,7 @@ export class ModelViewer3D {
     const v = new THREE.Vector3();
     const start = elements && walkStart(elements, {
       place,
+      radiusMm: this.walkBody()?.radiusMm,
       shown: (id) => this.solidsById.has(id) && !this.hiddenElements.has(id),
       ...(planes.length > 0 ? { drawnAt: ({ x, y }, floorMm) => keptByPlanes(planes, v.set(x * MM, floorMm * MM + CROP_FLOOR_M, -y * MM)) } : {}),
       ...(zoomedIn ? { near: { x: target.x / MM, y: -target.z / MM } } : {}),

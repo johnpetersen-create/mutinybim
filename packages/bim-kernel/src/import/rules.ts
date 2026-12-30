@@ -31,7 +31,7 @@ import { LEGACY_PART_GEOMETRY_LIMIT, PART_CATEGORIES, PART_CONNECTOR_LIMIT, conn
 import type { ImportRuleContext, ImportRuleDef } from "./rule-point";
 import { catalogueSectionOf } from "../elements/member-catalogue";
 import { classSolidsOf } from "../kinds/class-solids-point";
-import { rectangularBeamPrism, rolledBeamLoft } from "../elements/beam-prism";
+import { rectangularBeamPrism, rolledBeamLoft, roundBeamEndCutDeg } from "../elements/beam-prism";
 import { tiltedZ } from "../geometry";
 import type { ConvexLoft, KindSolidContext } from "../registry/kind-row-faces";
 import { MESH_SEVERAL_PIECES, checkMesh, meshFileBodyOf, meshFileOf, meshFilePartModel, type MeshFileInfo } from "../part-model/mesh-file";
@@ -60,7 +60,7 @@ import { LINKED_CURTAIN_WALL, LINKED_HOST, NO_HOST_IN_FILE, NO_WALL_HOLDS_IT, be
 import { beamOutline, columnOutline, matchesCatalogueOutline, withNamedSectionChecked } from "./member-outline";
 import { shortHash } from "./short-hash";
 import { capFace } from "./fitting-kinds";
-import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, seatCoordinate, seatPosition, runSweep, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
+import { holedPrism, type HoledPrism, lyingSweep, mitredBeamPrism, outlineArea, outlineCentre, rectangleAxis, roundPlan, seatCoordinate, seatPosition, runSweep, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
 import { LYING_FRAMING, prismFromEvidence } from "./prism-evidence";
 import { joinedBoxes, solidFromPiece } from "./piece-evidence";
 import { EXACT_SLAB_OPTION, SLAB_DRAWN_OFF_MM, SLAB_FAR_FROM_ORIGIN, slabDrawnOffMm, slabMeshProblem, slabNamesMaterial } from "./slab-shape";
@@ -68,7 +68,7 @@ import { unevenLayers } from "./uneven-layers";
 import { TURNED_APART, namedAsJoined, turnedFromEachOther, uprightWidthAxis } from "./run-lie";
 import { selfIntersects } from "../spaces/space-geometry";
 import { bodyHeightProblem, roomRings, statedHeightNotes } from "./room-import";
-import { cutBody, cutFoot, cutTop, footSpan, withoutTopCuts, type CutBody } from "./wall-top";
+import { cutBody, cutFoot, cutTop, footSpan, withoutTopCuts, type CutBody, type CutBodyStation } from "./wall-top";
 import { FOOT_CUTS, MESH_GEOMETRY, OUTLINE_WITH_HOLES, TOP_CUTS, UNCLASSED_OPTION, type ImportExtrusion, type ImportFeature, type ImportGroup, type ImportJoin, type ImportPoint, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
 
 /**
@@ -81,7 +81,7 @@ import { FOOT_CUTS, MESH_GEOMETRY, OUTLINE_WITH_HOLES, TOP_CUTS, UNCLASSED_OPTIO
 
 const fail = (reason: string): ImportRuleResult => ({ ok: false, reason });
 
-const nameOf = (p: ImportProduct): string => p.name?.trim() || p.tag?.trim() || p.sourceId;
+const nameOf = (p: ImportProduct): string => p.name?.trim() || p.tag?.trim() || p.partOf?.name?.trim() || p.sourceId;
 /** What a type with no name is called here. IFC wants a name on every type, and the exporter writes this one too. */
 const UNNAMED_TYPE = "Unnamed type";
 const typeNameOf = (p: ImportProduct, fallback: string): string => (p.typeName?.trim() || p.objectType?.trim() || fallback).slice(0, 200);
@@ -660,7 +660,7 @@ function alongLayers(axis: { readonly start: Vec2; readonly end: Vec2 }, along: 
  * A straight wall record from its line, thickness and bottom and top heights in the file; `stations`, its foot and
  * top along its line where either isn't level (absolute heights), kept as its body profile.
  */
-function straightWall(ctx: ImportRuleContext, p: ImportProduct, level: Level, from: Vec2, to: Vec2, thickness: number, bottom: number, top: number, stations?: readonly { readonly atMm: number; readonly base: number; readonly top: number }[]): Wall {
+function straightWall(ctx: ImportRuleContext, p: ImportProduct, level: Level, from: Vec2, to: Vec2, thickness: number, bottom: number, top: number, stations?: readonly CutBodyStation[]): Wall {
   const start = roundPlan(from);
   const end = roundPlan(to);
   // Where its bottom is when that isn't on its level, kept as a native wall keeps it: its line placement's two end
@@ -672,17 +672,30 @@ function straightWall(ctx: ImportRuleContext, p: ImportProduct, level: Level, fr
   };
   const startOffsetMm = offsetOf(stations?.[0]?.base ?? bottom);
   const endOffsetMm = offsetOf(stations?.[stations.length - 1]?.base ?? bottom);
+  const bodyProfile = stations?.map((s) => {
+    const atMm = Math.round(s.atMm) || 0;
+    const baseMm = Math.round(offsetOf(s.base)) || 0;
+    if (s.leftTop !== undefined && s.rightTop !== undefined) {
+      const leftTopMm = Math.round(s.leftTop - level.elevationMm) || 0;
+      const rightTopMm = Math.round(s.rightTop - level.elevationMm) || 0;
+      if (leftTopMm !== rightTopMm) {
+        return { atMm, baseMm, topMm: (leftTopMm + rightTopMm) / 2, leftTopMm, rightTopMm };
+      }
+      return { atMm, baseMm, topMm: leftTopMm };
+    }
+    return { atMm, baseMm, topMm: Math.round(s.top - level.elevationMm) || 0 };
+  });
   return {
     ...base(ctx, p, level),
     kind: "wall",
     start,
     end,
     thickness: round(thickness),
-    // With a body profile, its tallest stretch, as a bound wall's.
-    height: round(stations ? stations.reduce((m, s) => Math.max(m, s.top - s.base), 0) : top - bottom),
+    // With a body profile, its tallest stretch across either face, as a bound wall's.
+    height: round(stations ? stations.reduce((m, s) => Math.max(m, Math.max(s.top, s.leftTop ?? s.top, s.rightTop ?? s.top) - s.base), 0) : top - bottom),
     wallType: typeNameOf(p, "Imported wall"),
-    // Whole millimetres, as a bound wall's derived profile is kept.
-    ...(stations ? { bodyProfile: stations.map((s) => ({ atMm: Math.round(s.atMm) || 0, baseMm: Math.round(offsetOf(s.base)) || 0, topMm: Math.round(s.top - level.elevationMm) || 0 })) } : {}),
+    // Whole millimetres per face (and their exact midpoint when sloped across thickness), as a bound wall's derived profile is kept.
+    ...(bodyProfile ? { bodyProfile } : {}),
     ...(startOffsetMm !== 0 || endOffsetMm !== 0
       ? { placement: { kind: "line" as const, levelId: level.id, start, end, startOffsetMm, endOffsetMm, lateral: "center" as const, vertical: "bottom" as const } }
       : {}),
@@ -1246,8 +1259,52 @@ function convertLine(p: ImportProduct, ctx: ImportRuleContext, level: Level): Im
     if (p.catalogueProfile && !matchesCatalogueOutline(classed, own.outline)) return fail(CATALOGUE_MISMATCH);
     return landLevelBeam(p, ctx, level, own.depthMm, withNamedSectionChecked(classed));
   }
-  if (incompleteMemberSection(p) || (!sweep && p.geometry.extrusions.length === 1)) return fail("its section isn't a solid rectangle or circle");
-  if (!sweep) return fail("it isn't one straight piece with a constant section");
+  if (incompleteMemberSection(p)) return fail("its section isn't a solid rectangle or circle");
+  if (!sweep) {
+    const mitred = mitredBeamPrism(p.geometry, p.placement);
+    if (mitred && "reason" in mitred) return fail(mitred.reason);
+    if (mitred) {
+      const face = p.lineFace ?? "top";
+      const start = roundPlan(mitred.start);
+      const end = roundPlan(mitred.end);
+      const widthMm = round(mitred.widthMm);
+      const depthMm = round(mitred.depthMm);
+      const startCutDeg = roundBeamEndCutDeg(mitred.startCutDeg);
+      const endCutDeg = roundBeamEndCutDeg(mitred.endCutDeg);
+      const offset = steady(mitred.top - level.elevationMm - (face === "bottom" ? depthMm : face === "center" ? depthMm / 2 : 0));
+      const plain: Beam = {
+        ...memberBase(ctx, p, level),
+        kind: "beam",
+        sectionName: p.sectionName?.slice(0, 200) ?? typeNameOf(p, `${Math.round(widthMm)}×${Math.round(depthMm)}`),
+        start,
+        end,
+        widthMm,
+        depthMm,
+        ...(startCutDeg !== undefined ? { startCutDeg } : {}),
+        ...(endCutDeg !== undefined ? { endCutDeg } : {}),
+        placement: {
+          kind: "line",
+          levelId: level.id,
+          start,
+          end,
+          startOffsetMm: offset,
+          endOffsetMm: offset,
+          lateral: "center",
+          vertical: face,
+        },
+      };
+      const block = rectangularBeamPrism(plain, { elements: { [level.id]: level, [plain.id]: plain }, floorMm: level.elevationMm });
+      const matchesOutline = block !== null
+        && Math.abs(block.z0 - mitred.bottom) <= 0.5
+        && Math.abs(block.z1 - mitred.top) <= 0.5
+        && mitred.corners.every((f) => block.outline.some((q) => Math.hypot(f.x - q.x, f.y - q.y) <= 1))
+        && block.outline.every((q) => mitred.corners.some((f) => Math.hypot(f.x - q.x, f.y - q.y) <= 1));
+      if (!matchesOutline) return fail("its mitred ends, placed back along its line, wouldn't land where the file has them");
+      return landLevelBeam(p, ctx, level, depthMm, plain);
+    }
+    if (p.geometry.extrusions.length === 1) return fail("its section isn't a solid rectangle or circle");
+    return fail("it isn't one straight piece with a constant section");
+  }
   if (Math.abs(sweep.end.z - sweep.start.z) > 1) return fail("it slopes");
   if (!sweep.upright) return fail("its section is turned about its own length");
   // The sweep runs along the middle of the section. The beam's line is the face the file says (the top when it

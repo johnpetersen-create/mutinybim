@@ -321,6 +321,47 @@ export function extractModelPvArrays(
   weather: HourlyWeatherSeries,
   config: PvConfig = {},
 ): ExtractedPvArrays {
+  return prepareModelPvExtraction(model, weather)(config);
+}
+
+interface RoofShade {
+  readonly table: Float64Array;
+  readonly mean: number;
+}
+
+/** One immutable model and weather series per comparison. Only the roof faces
+ * and shade rays are shared. Each scenario resolves its own panels and ratings. */
+export function prepareModelPvExtraction(model: ModelState, weather: HourlyWeatherSeries) {
+  let roofs: readonly AnalyticalSurface[] | undefined;
+  let shade: SpatialOcclusionIndex | undefined;
+  let reach: ReturnType<typeof computeShadeReach> | undefined;
+  const bySurface = new Map<AnalyticalSurface, RoofShade>();
+  function exteriorRoofs() {
+    roofs ??= extractModelAnalyticalBoundaries(model).spaces.flatMap((space) =>
+      space.surfaces.filter((s) => s.category === "roof" && s.adjacency.kind === "outside" && s.netAreaM2 > 0.5));
+    return roofs;
+  }
+  function shadeOf(surface: AnalyticalSurface): RoofShade {
+    const existing = bySurface.get(surface);
+    if (existing) return existing;
+    shade ??= spatialOcclusionOf(model);
+    reach ??= computeShadeReach(shade);
+    const table = buildMonthlyHourlyShadingTable(samplePointsOnSurface(surface), surface.normal, shade, reach, weather);
+    const sum = table.reduce((total, value) => total + Math.min(1, value), 0);
+    const result = { table, mean: table.length ? sum / table.length : 1 };
+    bySurface.set(surface, result);
+    return result;
+  }
+  return (config: PvConfig): ExtractedPvArrays => extractPvArrays(model, weather, config, exteriorRoofs, shadeOf);
+}
+
+function extractPvArrays(
+  model: ModelState,
+  weather: HourlyWeatherSeries,
+  config: PvConfig,
+  getRoofs: () => readonly AnalyticalSurface[],
+  shadeOf: (surface: AnalyticalSurface) => RoofShade,
+): ExtractedPvArrays {
   const warnings: string[] = [];
   if (config.enabled === false) {
     return { roofAreaM2: 0, arrays: [], warnings };
@@ -338,19 +379,7 @@ export function extractModelPvArrays(
     return resolveExplicitPvArrays(config.arrays, config);
   }
 
-  // Extract exterior roof surfaces from analytical space boundaries
-  const boundaries = extractModelAnalyticalBoundaries(model);
-  const exteriorRoofs: AnalyticalSurface[] = [];
-  for (const space of boundaries.spaces) {
-    for (const surface of space.surfaces) {
-      if (surface.category === "roof" && surface.adjacency.kind === "outside" && surface.netAreaM2 > 0.5) {
-        exteriorRoofs.push(surface);
-      }
-    }
-  }
-
-  const shade = useModelShading ? spatialOcclusionOf(model) : null;
-  const reach = shade ? computeShadeReach(shade) : null;
+  const exteriorRoofs = getRoofs();
   const site = siteOf(model);
   const trueNorthDeg = weather.trueNorthDeg ?? site.trueNorthDeg ?? 0;
 
@@ -368,29 +397,7 @@ export function extractModelPvArrays(
       const packingFactor = utilization;
       const ratedDcKw = surf.netAreaM2 * packingFactor * moduleEfficiency;
 
-      let shadingTable: Float64Array | undefined;
-      let meanShading = 1;
-      let shadingSource: ResolvedPvArray["shadingSource"] = "unshaded";
-
-      if (shade && reach) {
-        const samples = samplePointsOnSurface(surf);
-        shadingTable = buildMonthlyHourlyShadingTable(samples, surf.normal, shade, reach, weather);
-        let litSum = 0;
-        let litCount = 0;
-        for (let i = 0; i < shadingTable.length; i += 1) {
-          const val = shadingTable[i] ?? 1;
-          if (val < 1) {
-            litSum += val;
-            litCount += 1;
-          } else {
-            litSum += 1;
-            litCount += 1;
-          }
-        }
-        meanShading = litCount > 0 ? litSum / litCount : 1;
-        shadingSource = "model_3d_raycast";
-      }
-
+      const shading = useModelShading ? shadeOf(surf) : undefined;
       const resolved = resolveArraySpec(
         {
           id: `roof-pv-${idx + 1}`,
@@ -412,10 +419,10 @@ export function extractModelPvArrays(
       built.push({
         spec: {
           ...resolved.spec,
-          meanShadingTransmittance: roundN(meanShading, 3),
-          shadingSource,
+          meanShadingTransmittance: roundN(shading?.mean ?? 1, 3),
+          shadingSource: shading ? "model_3d_raycast" : "unshaded",
         },
-        ...(shadingTable ? { shadingTable } : {}),
+        ...(shading ? { shadingTable: shading.table } : {}),
       });
     }
   } else {

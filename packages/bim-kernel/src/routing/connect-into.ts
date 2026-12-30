@@ -140,7 +140,7 @@ type Elements = Readonly<Record<string, BimElement>>;
 type Execute = (model: ModelState, command: Command) => ExecuteResult;
 
 type BatchStep = Extract<Command, { type: "batch_edits" }>["commands"][number];
-const isBatchStep = (c: Command): c is Command & BatchStep => c.type !== "batch_edits";
+const isBatchStep = (c: Command): c is BatchStep => c.type !== "batch_edits";
 
 /** One `batch_edits` of the steps (none of them is itself a batch). */
 function batchOf(steps: readonly Command[]): Command {

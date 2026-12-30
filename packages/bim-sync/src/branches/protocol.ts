@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { mergeResolutionInputSchema, mergeIncludeIdsSchema, mergeIntoResolutionsInputSchema, mergeResolutionsInputSchema } from "@permitzip/bim-kernel";
-import type { BimElement, BranchApprovals, BranchBase, BranchRef, Changeset, HistoryCommitSummary, MergeConflict, MergeResolutionOutcome, RecordNotDeleted, SavedVersion } from "@permitzip/bim-kernel";
+import type { BimElement, BranchApprovals, BranchBase, BranchRef, Changeset, HistoryCommitSummary, MergeConflict, MergeResolutionOutcome, MergeReversalKeptRevision, MergeReversalTarget, RecordNotDeleted, SavedVersion } from "@permitzip/bim-kernel";
 import { coverageCheckSchema, type CoverageResult } from "./coverage";
 import { STATE_AT_MAX_IDS, UNDO_HISTORY_MAX_CHANGESETS } from "./limits";
 
@@ -47,6 +47,8 @@ export const BRANCHES_STATE_BROADCAST_FEATURE = "branches:state_broadcast";
 export const BRANCHES_MERGE_INTO_FEATURE = "branches:merge_into";
 /** Older hosts may drop unknown options. Only send an include list to an advertising peer. */
 export const MERGE_SELECTION_FEATURE = "branches:merge_selection";
+/** #1488: the server previews and starts a reviewed reversal branch for a specific merge revision on Main (`branch_reverse_merge`). */
+export const BRANCHES_MERGE_REVERSAL_FEATURE = "branches:merge_reversal";
 
 /** The branch this session is on changed state; the page updates in place (no reconnect). */
 export interface BranchStateMessage {
@@ -100,6 +102,20 @@ export const branchClientMessageSchemas = [
     includeIds: mergeIncludeIdsSchema.optional(),
     closeSource: z.boolean().optional(),
     expect: z.object({ sourceHead: revision, targetHead: revision, sourceStart: z.string().min(1).max(200).optional(), targetStart: z.string().min(1).max(200).optional() }).strict().optional(),
+  }),
+  /**
+   * #1488: preview or start a reviewed reversal branch for a specific historical merge revision on Main.
+   * Never mutates Main directly: creates a new open branch forked from Main's current head so the reversal
+   * passes the same branch comparison, affected drawings, checks, access and review rules as any other merge.
+   */
+  z.strictObject({
+    type: z.literal("branch_reverse_merge"),
+    requestId,
+    revision: z.number().int().min(1),
+    preview: z.boolean().optional(),
+    name: z.string().trim().min(1).max(80).optional(),
+    summary: z.string().trim().min(1).max(400).optional(),
+    expectMainHead: z.number().int().min(1).optional(),
   }),
   z.object({ type: z.literal("version_list"), requestId }),
   z.object({ type: z.literal("version_save"), requestId, name: z.string().trim().min(1).max(80), revision: revision.optional() }),
@@ -203,6 +219,35 @@ export interface BranchMergeIntoResult {
   readonly message: string;
 }
 
+/** #1488: the answer to `branch_reverse_merge`. */
+export interface BranchReverseMergeResult {
+  readonly type: "branch_reverse_merge_result";
+  readonly requestId: string;
+  /** `preview`: read-only plan, nothing created. `created`: opened a new reversal branch forked from Main; Main stays unchanged until reviewed & merged. `conflict`: later edits conflict, nothing created. `already_reversed`: nothing left to reverse. */
+  readonly status: "preview" | "created" | "conflict" | "already_reversed";
+  readonly target: MergeReversalTarget;
+  /** Readable name of the original merged branch, when visible to this caller. */
+  readonly sourceBranchName?: string;
+  readonly mainHead: number;
+  /** Created reversal branch when `status === "created"`. */
+  readonly branch?: BranchRef;
+  /** Head revision on the created reversal branch when `status === "created"`. */
+  readonly branchHead?: number;
+  /** Elements restored that the reversed merge had deleted. */
+  readonly creates: readonly string[];
+  /** Elements reverted to their pre-merge values. */
+  readonly edits: readonly string[];
+  /** Elements removed that the reversed merge had added. */
+  readonly deletes: readonly string[];
+  readonly autoMergedIds: readonly string[];
+  readonly connectionCounts?: { readonly added: number; readonly removed: number };
+  readonly changedSettingsKeys?: readonly string[];
+  readonly conflicts: readonly MergeConflict[];
+  /** Later revisions on Main after the reversed merge that remain intact. */
+  readonly keptLaterRevisions: readonly MergeReversalKeptRevision[];
+  readonly message: string;
+}
+
 export type BranchServerMessage =
   | {
       readonly type: "branches";
@@ -234,6 +279,7 @@ export type BranchServerMessage =
       readonly message: string;
     }
   | BranchMergeIntoResult
+  | BranchReverseMergeResult
   | { readonly type: "versions"; readonly requestId: string; readonly head: number; readonly versions: readonly SavedVersion[] }
   | { readonly type: "version_saved"; readonly requestId: string; readonly version: SavedVersion }
   | { readonly type: "version_deleted"; readonly requestId: string; readonly versionId: string }
@@ -259,6 +305,7 @@ export const BRANCH_SERVER_TYPES: readonly BranchServerMessage["type"][] = [
   "branch_saved",
   "branch_rebase_result",
   "branch_merge_into_result",
+  "branch_reverse_merge_result",
   "versions",
   "version_saved",
   "version_deleted",

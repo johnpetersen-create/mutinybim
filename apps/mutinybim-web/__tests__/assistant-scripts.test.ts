@@ -3482,8 +3482,7 @@ test("a proposal and a proposal of a proposal read Main's linked IFC for edits, 
   } finally { await client.close(); }
 }, 180000);
 
-test.each([false, true])("model pull request scripts read a review and publish only an approved agent comment at that version (picture %s)", async withPicture => {
-  const image = { alt: "Upper floor detail", dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=" };
+async function reviewBranchFixture() {
   const email = "review-owner@example.test";
   const owner = await signUp(email, "Robin");
   const projectId = await makeModel(owner, "Workshop");
@@ -3513,6 +3512,12 @@ test.each([false, true])("model pull request scripts read a review and publish o
   const source = (body: string) => `import { defineScript, pullRequests } from "@permitzip/bim-script";
     export default defineScript({ kind: "layout", reads: { pullRequests: "${pull.id}" }, parameters: {}, run(ctx) { ${body} } });`;
   const run = (agent: Client, body: string) => call(agent, "bim_run_script", { ...target, script: { source: source(body) } });
+  return { owner, projectId, principal, made, pull, read, client, target, source, run };
+}
+
+test.each([false, true])("model pull request scripts read a review and publish only an approved agent comment at that version (picture %s)", async withPicture => {
+  const image = { alt: "Upper floor detail", dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=" };
+  const { owner, projectId, principal, made, pull, read, client, target, source, run } = await reviewBranchFixture();
   try {
     const list = await call(client, "bim_run_script", { ...target, script: { source: KIT_EXAMPLE_SOURCES["model-pull-requests"] } });
     expect(list).toMatchObject({ status: "reported", report: [{ value: [{ id: pull.id, version: pull.version }] }] });
@@ -3568,6 +3573,55 @@ test.each([false, true])("model pull request scripts read a review and publish o
     expect((await app!.models.head(projectId))?.revision).toBe(0);
     expect((await app!.models.headFor(projectId, made.branch.modelId))?.revision).toBe(0);
   } finally { await fresh.close(); }
+}, 120_000);
+
+test("model pull request scripts honor the branch rule for text and a screenshot, then stop when it is withdrawn", async () => {
+  const { owner, made, pull, read, client, target, source, run } = await reviewBranchFixture();
+  const manager = await connect(await signInAssistant(owner), () => "accept");
+  const setRule = async (mode: "none" | "each_step") => {
+    const rule = await call(manager, "bim_run_script", { ...target, branch: "main", script: { source: APPROVALS_SCRIPT(mode) } });
+    expect(await call(manager, "bim_apply_output", (rule.apply_with as { args: Body }).args)).toMatchObject({ status: "saved" });
+  };
+  const preview = (body: string) => call(client, "bim_run_script", { ...target, branch: made.branch.branchId, script: { source: source(body) } });
+  const apply = (p: Body) => call(client, "bim_apply_output", (p.apply_with as { args: Body }).args);
+  try {
+    const comment = 'pullRequests.comment(ctx, { body: "Check the upper floor tap." });';
+    expect(await preview(comment)).not.toHaveProperty("lands_without_approval");
+    await setRule("none");
+    const onMain = await run(client, comment);
+    expect(onMain).toMatchObject({ status: "previewed" });
+    expect(onMain).not.toHaveProperty("lands_without_approval");
+    const first = await preview(comment);
+    expect(first).toMatchObject({ status: "previewed", lands_without_approval: true, nothing_changed: true });
+    expect(await read()).toMatchObject({ version: pull.version, threads: [] });
+    expect(await apply(first)).toMatchObject({ status: "saved", approved_by: "branch_rule", version: pull.version + 1 });
+
+    // Exercise a real 3D capture through script parsing, the branch gate and persisted review.
+    const image = {
+      alt: "Water running from the tap in Walk",
+      dataUrl: "data:image/png;base64," + (await readFile(path.join(REPO_ROOT, "docs/review/walk-running-water/tap-light.png"))).toString("base64"),
+    };
+    const saved = await read();
+    const reply = { threadId: saved.threads[0]!.id, body: "Upper floor checked.", image };
+    const ready = await preview(`pullRequests.reply(ctx, ${JSON.stringify(reply)});`);
+    expect(ready).toMatchObject({ status: "previewed", lands_without_approval: true, nothing_changed: true });
+    expect(await read()).toMatchObject({ version: saved.version, threads: saved.threads });
+    expect(await apply(ready)).toMatchObject({ status: "saved", approved_by: "branch_rule", pull_id: pull.id, version: saved.version + 1 });
+    const after = await read();
+    expect(after).toMatchObject({ threads: [{ comments: [
+      { body: "Check the upper floor tap." },
+      { body: reply.body, agent: { name: "Test Assistant" }, image },
+    ] }] });
+    expect(await apply(ready)).not.toMatchObject({ status: "saved" });
+    const next = await preview(comment);
+    expect(next).toHaveProperty("lands_without_approval", true);
+    await setRule("each_step");
+    expect(await apply(next)).toMatchObject({ status: "not_approved" });
+    expect(await read()).toMatchObject({ version: after.version, threads: after.threads });
+  } finally {
+    await manager.close();
+    await client.close();
+  }
 }, 120_000);
 
 test("a script lists which elements and fields conflict on a model pull request, and reading changes nothing", async () => {

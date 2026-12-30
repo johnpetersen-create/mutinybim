@@ -137,7 +137,7 @@ export function isVerticalView(viewType: ViewType): boolean {
 }
 
 /** Categories a view can switch off. Linked models are switched per reference in `references`. */
-export const VIEW_CATEGORIES = ["duct", "duct_fitting", "pipe", "air_terminal", "equipment", "walls", "doors_windows", "rooms", "grids", "structure", "tags", "dimensions", "electrical_devices", "lighting_fixtures", "electrical_equipment", "insulation", "opening_tags", "run_labels", "part_marks", "space_labels", "explicit_tags"] as const;
+export const VIEW_CATEGORIES = ["duct", "duct_fitting", "pipe", "air_terminal", "equipment", "walls", "doors_windows", "rooms", "grids", "structure", "tags", "dimensions", "electrical_devices", "lighting_fixtures", "electrical_equipment", "insulation", "opening_tags", "run_labels", "part_marks", "space_labels", "explicit_tags", "load_point"] as const;
 export type ViewCategory = (typeof VIEW_CATEGORIES)[number];
 
 /**

@@ -5,7 +5,7 @@ import {
   type UnderlayVectorData,
   type UnderlayVectorSegment,
   type UnderlayVectorText,
-} from "@permitzip/bim-kernel";
+} from "@permitzip/bim-kernel/spaces";
 
 export interface ReadVectorPdfOptions {
   /** 1-based page number to extract (default 1). */

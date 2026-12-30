@@ -9,6 +9,7 @@
 import {
   DEFAULT_SETTINGS,
   DOCUMENTS_SHEET_SETS_FEATURE,
+  SHEET_MARKUPS_FEATURE,
   asRevision,
   commandSchema,
   executeCommand,
@@ -160,6 +161,55 @@ describe("BIMScript native sheet sets", () => {
     expect(model.elements["sh-a101"]?.kind === "sheet" && !model.elements["sh-a101"].deleted).toBe(true);
     expect(model.elements["sh-e101"]?.kind === "sheet" && !model.elements["sh-e101"].deleted).toBe(true);
     expect(model.elements["sh-m101"]?.kind === "sheet" && !model.elements["sh-m101"].deleted).toBe(true);
+  });
+
+  it("validates a sheet read by ID against live siblings without following overlapping sets", async () => {
+    const model = applySteps(emptyModel(), [
+      { type: "create_sheet", sheetId: "plan", name: "Plan", number: "X1" },
+      { type: "create_sheet", sheetId: "detail", name: "Details", number: "X2" },
+      // An omitted ID shadows the included sibling’s number.
+      { type: "create_sheet", sheetId: "X2", name: "Other", number: "X3" },
+      { type: "create_sheet_set", setId: "pair", name: "Pair", sheetIds: ["plan", "detail"] },
+      { type: "create_sheet_set", setId: "more", name: "More", sheetIds: ["detail", "X2"] },
+    ]);
+    const edit = defineScript({
+      kind: "layout", reads: { ids: ["plan"] }, parameters: {},
+      run(ctx) {
+        documents.setSheet(ctx, "plan", { name: "Revised plan" });
+        expect(documents.sheetSets(ctx)).toMatchObject([
+          { id: "pair", sheets: [{ number: "X1", title: "Revised plan" }, { number: "X2", title: "Details" }] },
+        ]);
+      },
+    });
+    const output = await run(edit, model);
+    expect(output).toMatchObject({ kind: "edits", steps: 1 });
+    const slice = sliceModel(model, { ids: "selection" }, ["plan"], FEATURES);
+    expect(Object.keys(slice.elements).sort()).toEqual(["detail", "pair", "plan"]);
+    expect(slice.sheetReads).toEqual(expect.arrayContaining(["x1", "detail"]));
+    expect(slice.sheetReads).not.toContain("x2");
+
+    const marked = withUpgradePolicy((feature) => feature === SHEET_MARKUPS_FEATURE, () =>
+      executeCommand(model, {
+        type: "add_sheet_markup", sheetId: "detail", itemId: "review",
+        points: [{ x: 280, y: 230 }, { x: 320, y: 270 }],
+        markup: { tool: "marker", color: "#dc2626", widthMm: 2.4, status: "open", note: "Coordinate detail" },
+      }));
+    if (!marked.ok) throw new Error(marked.error.message);
+    const reads = { ids: ["plan"] };
+    const live = [...FEATURES, SHEET_MARKUPS_FEATURE];
+    expect(sliceModel(marked.model, reads, [], live).elements.review?.kind).toBe("drawing_item");
+    expect(sliceModel(marked.model, { ids: ["X2"] }, [], live).elements.plan).toBeUndefined();
+
+    const allSets = sliceModel(model, { kinds: ["sheet_set"] }, [], FEATURES);
+    expect(allSets.sheetReads).toBe("all");
+    expect(Object.keys(allSets.elements).sort()).toEqual(["X2", "detail", "more", "pair", "plan"]);
+    const withoutPair = applySteps(model, [{ type: "delete_sheet_set", setId: "pair" }]);
+    const single = sliceModel(withoutPair, { ids: ["plan"] }, [], FEATURES);
+    expect(Object.keys(single.elements)).toEqual(["plan"]);
+
+    const missing = { ...model.elements };
+    delete missing.detail;
+    await expect(run(edit, { ...model, elements: missing })).rejects.toThrow(/lists sheet detail, which no longer exists/);
   });
 
   it("only matches a sheet set by name when no ID was supplied", async () => {

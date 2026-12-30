@@ -319,6 +319,13 @@ export interface ImportClassificationRef {
   readonly code: string;
 }
 
+/** Identity of an unambiguous non-spatial whole that aggregates a product via `IfcRelAggregates`. */
+export interface ImportWholeRef {
+  readonly sourceId: string;
+  readonly entity: string;
+  readonly name: string | null;
+}
+
 export interface ImportProduct {
   /** The file's stable id for it (an IFC GlobalId). */
   readonly sourceId: string;
@@ -357,6 +364,15 @@ export interface ImportProduct {
   readonly hostId: string | null;
   /** Non-spatial parent element that aggregates this product via IfcRelAggregates (e.g. an assembly or host structural element). */
   readonly aggregateParentId?: string;
+  /**
+   * Unambiguous non-spatial whole this product is aggregated into (`IfcRelAggregates`): its GlobalId, entity and
+   * trimmed name. Absent when the product has no non-spatial parent, conflicting parents, a cycle, or an ambiguous
+   * whole GlobalId. `drawnByWhole` names the nearest ancestor whole (often this whole itself) that already carries
+   * a body of its own, so the planner follows it instead of duplicating its geometry.
+   */
+  readonly partOf?: ImportWholeRef & {
+    readonly drawnByWhole?: ImportWholeRef;
+  };
   /**
    * The opening it fills, as the file draws it: its body's corners in world coordinates (mm). Set only when it fills
    * exactly one opening, the file places that opening, and the reader could read its body. A door or window can be

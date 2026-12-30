@@ -17,8 +17,8 @@ const TIME_STAMP = "2026-12-10T00:00:00Z";
  * across a sample of the last 340 merges to the Showcase, nor with any open pull request merged in.
  * Lower a limit in the change that lowers its count.
  *
- * Adding something new to the Showcase that can't export a shape yet, such as another site zone or
- * insulated flex duct? Use one the Showcase already has if you can. If you need a new one, raise that
+ * Adding something new to the Showcase that can't export a shape yet, such as an insulated
+ * flex duct? Use one the Showcase already has if you can. If you need a new one, raise that
  * entity's limit (or bodilessWarned) by the number you add, add their ids to KNOWN, and say so in the
  * pull request so a maintainer can agree. You don't have to fix the export. Never do this for something
  * that had a shape before, or for a limit of 0: those are export bugs.
@@ -32,18 +32,12 @@ const MAX_BASELINE = {
 
 /** Products with no body and no warning, by entity. An entity not listed may have none. */
 const MAX_BODILESS_SILENT_BY_ENTITY: Readonly<Record<string, number>> = {
-  IfcSpatialZone: 25,
+  IfcSpatialZone: 0,
 };
 
 /** The products counted when those limits were set. A failure leaves them out, to name the new ones; this limits nothing. */
 const KNOWN: Partial<Record<IfcScoreFindingKind, readonly string[]>> = {
   bodiless_warned: ["g939-wrapped-t-f1", "ra-curb-f1", "ra-curb-f2"],
-  bodiless_silent: [
-    "catchment-c1", "catchment-c2", "civil-parcel-1", "civil-setback-1", "easement-fire-west", "easement-pue-north",
-    "esc-lod-1", "esc-ps-1", "esc-stockpile-1", "esc-ts-1", "ls-buffer-north", "ls-island-east", "ls-island-south",
-    "open-space-campus-courtyard", "open-space-campus-north", "open-space-north", "open-space-nw-lawn", "open-space-south-lawn",
-    "parking-bay-dc-south", "parking-bay-east", "parking-bay-south", "pave-fire-lane-west", "region-fit-a", "region-fit-b", "sidewalk-front",
-  ],
 };
 
 /**

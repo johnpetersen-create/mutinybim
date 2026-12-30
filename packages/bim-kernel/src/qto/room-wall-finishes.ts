@@ -15,7 +15,7 @@ import type { HostVoid } from "../hosting/contract";
 import { MATERIAL_EXTERIOR_SIDE_KEY } from "../materials/contract";
 import { traceWallFaceMaterials, type FaceMaterialSource, type TracedFaceMaterial } from "../materials/registry";
 import { areaConvexPieces, convexIntersection } from "../placement/area-pieces";
-import { sampleWallProfileMm, wallProfileCoversBand, wallProfileStretch } from "../placement/wall-span";
+import { sampleWallProfileMm, wallPointTopMm, wallProfileCoversBand, wallProfileStretch } from "../placement/wall-span";
 import { boundaryFactsIn } from "../spaces/boundary-facts";
 import type { BoundaryRef, Space } from "../spaces/types";
 import type { BimElement, ElementId, ModelState, Vec2, Wall } from "../types";
@@ -194,9 +194,10 @@ interface Measured {
 }
 
 /** The wall's body between two stations, from `floorMm` (the room's floor) up to `ceilingMm`, with and without its openings. Heights above the room's level. */
-function measureFace(elements: Elements, wall: Wall, lo: number, hi: number, rise: number, ceilingMm: number | null, floorMm = 0): Measured | null {
+function measureFace(elements: Elements, wall: Wall, side: RoomWallFace["side"], lo: number, hi: number, rise: number, ceilingMm: number | null, floorMm = 0): Measured | null {
   const heights = wallProfileStretch(wall, lo, hi, 0);
-  const ring = [...heights.map((h) => ({ x: h.atMm, y: h.baseMm })), ...[...heights].reverse().map((h) => ({ x: h.atMm, y: h.topMm }))];
+  const faceSide = side === "end" ? "center" : side;
+  const ring = [...heights.map((h) => ({ x: h.atMm, y: h.baseMm })), ...[...heights].reverse().map((h) => ({ x: h.atMm, y: wallPointTopMm(h, faceSide) }))];
   const top = (ceilingMm ?? FAR_MM) - rise;
   const bottom = floorMm - rise;
   if (top <= bottom) return null;
@@ -226,8 +227,8 @@ function measureFace(elements: Elements, wall: Wall, lo: number, hi: number, ris
     grossM2, openings, unplaced,
     bottomMm: Math.min(...ys), topMm: Math.max(...ys),
     netM2: unplaced.length > 0 ? null : openings.length === 0 ? grossM2 : areaM2(seen(cuts.flatMap((c) => (c.ring ? [c.ring] : [])))),
-    coversBand: ceilingMm !== null && wallProfileCoversBand(heights, bottom, top),
-    cutByCeiling: ceilingMm !== null && heights.some((h) => h.topMm + rise > ceilingMm + SAME_HEIGHT_MM),
+    coversBand: ceilingMm !== null && wallProfileCoversBand(heights, bottom, top, side === "end" ? undefined : side),
+    cutByCeiling: ceilingMm !== null && heights.some((h) => wallPointTopMm(h, faceSide) + rise > ceilingMm + SAME_HEIGHT_MM),
   };
 }
 
@@ -294,7 +295,7 @@ export function wallFacePart(model: Pick<ModelState, "elements">, spaceId: strin
   if (!space || wall?.kind !== "wall") return null;
   const { side, body, lo, hi } = stretchOf(wall, face);
   const rise = elevationOf(elements, wall) - elevationOf(elements, space);
-  const m = measureFace(side === "end" ? {} : elements, body, lo, hi, rise, Math.min(toMm, face.topMm), Math.max(0, fromMm));
+  const m = measureFace(side === "end" ? {} : elements, body, side, lo, hi, rise, Math.min(toMm, face.topMm), Math.max(0, fromMm));
   return m && {
     bottomMm: m.bottomMm, topMm: m.topMm, grossM2: m.grossM2, netM2: m.netM2,
     cutByFace: !m.coversBand || toMm > face.topMm + SAME_HEIGHT_MM || fromMm < -SAME_HEIGHT_MM,
@@ -327,7 +328,7 @@ function measureRoom(model: Pick<ModelState, "elements">, space: Space, levelId:
     if (ceiling === "sloped_ceiling" || ceiling === "ceiling_varies") return skip(ceiling);
 
     const { side, body, lo, hi } = stretchOf(wall, edge);
-    const m = measureFace(side === "end" ? {} : elements, body, lo, hi, elevationOf(elements, wall) - roomElevation, ceiling === "none" ? null : ceiling.topMm);
+    const m = measureFace(side === "end" ? {} : elements, body, side, lo, hi, elevationOf(elements, wall) - roomElevation, ceiling === "none" ? null : ceiling.topMm);
     if (!m) return skip("outside_room_height");
     const capped = m.cutByCeiling && ceiling !== "none";
     faces.push({

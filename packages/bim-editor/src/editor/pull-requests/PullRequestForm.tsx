@@ -24,11 +24,13 @@ export function PullRequestForm({ desk, result, pull, save, busy, cancel, presel
   busy: boolean
   cancel: () => void
 }) {
-  const { branches = [], currentBranch = null, requestMergePreview, model, onOpenPullRequestBranch, connected } = desk
-  const [source, setSource] = useState(preselected ?? currentBranch?.branchId ?? '')
+  const { branches = [], currentBranch = null, requestMergePreview, model, onOpenPullRequestBranch, connected, draftPrefill } = desk
+  const initialSource = preselected ?? currentBranch?.branchId ?? ''
+  const matchingPrefill = !pull && draftPrefill && draftPrefill.branchId === initialSource ? draftPrefill : null
+  const [source, setSource] = useState(initialSource)
   const [target, setTarget] = useState('')
-  const [title, setTitle] = useState(pull?.title ?? '')
-  const [body, setBody] = useState(pull?.body ?? '')
+  const [title, setTitle] = useState(pull?.title ?? matchingPrefill?.title ?? '')
+  const [body, setBody] = useState(pull?.body ?? matchingPrefill?.body ?? '')
   const [draft, setDraft] = useState(false)
   const [reviewers, setReviewers] = useState(pull?.requestedReviewerIds?.filter(id => id !== pull.author.id) ?? [])
   const [attempt, setAttempt] = useState(0)

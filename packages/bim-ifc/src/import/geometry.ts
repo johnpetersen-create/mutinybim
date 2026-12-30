@@ -1603,6 +1603,16 @@ export class GeometryReader {
     if (typeof prism === "string") {
       const merged = mergeCoplanar(faces);
       if (merged.length < faces.length) prism = fit(merged);
+      // A beam whose ends are cut at an angle in plan is an upright prism (not extruded along its length).
+      // Read it exact before the tolerant tessellated member pass so corners are never approximated.
+      if (typeof prism === "string" && opts.meshPrismsAlong) {
+        const upright = GeometryReader.meshPrismOf(faces);
+        if (typeof upright !== "string") return upright;
+        if (merged.length < faces.length) {
+          const uprightMerged = GeometryReader.meshPrismOf(merged);
+          if (typeof uprightMerged !== "string") return uprightMerged;
+        }
+      }
       // A member, read by its size: within the tessellation's tolerance (`capPrismOf`).
       if (typeof prism === "string" && opts.memberSections) {
         if (opts.meshPrisms) prism = capPrismOf(merged, faces);

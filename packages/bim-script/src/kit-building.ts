@@ -1222,13 +1222,15 @@ function mullionValuesOf(spec: MullionSpec, units?: UnitSystem): Record<string, 
 export interface SectionalDoorSpec extends OpeningSpec {
   /** Optional new type record id when `typeId` is not an existing sectional-door type. */
   readonly newTypeId?: string;
-  /** 12 or 15 inch nominal track radius. */
-  readonly trackRadiusIn: 12 | 15;
-  readonly liftType: "standard" | "high_lift";
+  /** Required for standard and high lift. Straight vertical tracks have no bend. */
+  readonly trackRadiusIn?: 12 | 15;
+  /** Nominal channel width on vertical tracks, usually 2 or 3 inches. Defaults to 3 inches. */
+  readonly trackSize?: Measure;
+  readonly liftType: "standard" | "high_lift" | "vertical_lift";
   /** High-lift doors only: how far the vertical track continues above the head before it curves. */
   readonly highLift?: Measure;
   readonly sections?: number;
-  readonly operator?: "trolley" | "jackshaft";
+  readonly operator?: "trolley" | "jackshaft" | "manual";
   readonly operatorSide?: "left" | "right";
 }
 
@@ -1932,7 +1934,8 @@ const FLOOR_OPTIONS = knownOptionKeys<Parameters<typeof building.floor>[1]>({ le
 const ROOF_OPTIONS = knownOptionKeys<Parameters<typeof building.roof>[1]>({ level: true, points: true, holes: true, form: true, shape: true, slopeRise: true, slopeDirectionDeg: true, zones: true, typeId: true, classId: true, thickness: true, height: true, baseOffset: true, material: true, values: true, label: true, id: true });
 const RAILING_OPTIONS = knownOptionKeys<Parameters<typeof building.railing>[1]>({ level: true, from: true, to: true, points: true, closed: true, height: true, style: true, postSpacing: true, balusterSpacing: true, handrail: true, baseOffset: true, material: true, id: true });
 const COLUMN_OPTIONS = knownOptionKeys<Parameters<typeof building.column>[1]>({ level: true, at: true, width: true, depth: true, height: true, topLevel: true, topOffset: true, baseOffset: true, rotationDeg: true, typeId: true, classId: true, section: true, grade: true, mark: true, columnMaterial: true, material: true, outline: true, sectionHole: true, values: true, id: true });
-const BEAM_OPTIONS = knownOptionKeys<Parameters<typeof building.beam>[1]>({ level: true, from: true, to: true, width: true, depth: true, section: true, grade: true, elasticModulus: true, camber: true, mark: true, baseOffset: true, startOffset: true, endOffset: true, blockouts: true, typeId: true, classId: true, material: true, outline: true, sectionHole: true, label: true, values: true, id: true });
+const BEAM_OPTIONS = knownOptionKeys<Parameters<typeof building.beam>[1]>({ level: true, from: true, to: true, width: true, depth: true, section: true, grade: true, elasticModulus: true, camber: true, mark: true, baseOffset: true, startOffset: true, endOffset: true, startCutDeg: true, endCutDeg: true, blockouts: true, typeId: true, classId: true, material: true, outline: true, sectionHole: true, label: true, values: true, id: true });
+const BEAM_END_CUTS_OPTIONS = knownOptionKeys<Parameters<typeof building.setBeamEndCuts>[2]>({ startCutDeg: true, endCutDeg: true });
 const FOOTING_OPTIONS = knownOptionKeys<Parameters<typeof building.footing>[1]>({ level: true, at: true, width: true, depth: true, outline: true, thickness: true, rotationDeg: true, baseOffset: true, mark: true, label: true, typeId: true, classId: true, material: true, values: true, id: true });
 const PILE_OPTIONS = knownOptionKeys<Parameters<typeof building.pile>[1]>({ level: true, at: true, diameter: true, length: true, baseOffset: true, mark: true, label: true, typeId: true, material: true, values: true, id: true });
 const PEDESTAL_OPTIONS = knownOptionKeys<Parameters<typeof building.pedestal>[1]>({ level: true, at: true, width: true, depth: true, height: true, shape: true, rotationDeg: true, baseOffset: true, mark: true, label: true, typeId: true, material: true, values: true, id: true });
@@ -1980,7 +1983,7 @@ const DOOR_OPTIONS = knownOptionKeys<DoorSpec>({
   handing: true, fireRating: true, pocket: true, glazedLeaf: true, glazingDividers: true, bottomRail: true, stile: true, glazingMaterial: true,
 });
 const SECTIONAL_DOOR_OPTIONS = knownOptionKeys<SectionalDoorSpec>({
-  ...OPENING_KEYS, newTypeId: true, trackRadiusIn: true, liftType: true, highLift: true,
+  ...OPENING_KEYS, newTypeId: true, trackRadiusIn: true, trackSize: true, liftType: true, highLift: true,
   sections: true, operator: true, operatorSide: true,
 });
 const OVERHEAD_DOOR_OPTIONS = knownOptionKeys<OverheadDoorSpec>({
@@ -3770,6 +3773,10 @@ export const building = {
       readonly startOffset?: Measure;
       /** A sloped beam: its end's top above the level. Absent: level with the start. */
       readonly endOffset?: Measure;
+      /** Plan mitre angle at the start end, degrees from square ([-60, 60]; 0 or absent: square). For rectangular beams only. */
+      readonly startCutDeg?: number;
+      /** Plan mitre angle at the end, degrees from square ([-60, 60]; 0 or absent: square). For rectangular beams only. */
+      readonly endCutDeg?: number;
       /** A precast beam's blockouts (a double tee's flange cut round a column at a tee joint); see `building.setBeamBlockouts`. */
       readonly blockouts?: readonly BeamBlockout[];
       readonly typeId?: string;
@@ -3847,6 +3854,8 @@ export const building = {
       ...(sec ? { label: sec.id } : spec.label ? { label: spec.label } : {}),
       ...(startOffsetMm !== undefined ? { baseOffsetMm: startOffsetMm } : {}),
       ...(endOffsetMm !== undefined && endOffsetMm !== (startOffsetMm ?? 0) ? { endOffsetMm } : {}),
+      ...(spec.startCutDeg !== undefined ? { startCutDeg: spec.startCutDeg } : {}),
+      ...(spec.endCutDeg !== undefined ? { endCutDeg: spec.endCutDeg } : {}),
       ...(size && !spec.outline ? { size } : {}),
       ...(spec.outline ? { sectionOutline: spec.outline.map((q, i) => planMm(q, `Beam outline corner ${i + 1}`)) } : {}),
       ...(spec.sectionHole ? { sectionHole: spec.sectionHole.map((q, i) => planMm(q, `Beam void corner ${i + 1}`)) } : {}),
@@ -3854,6 +3863,21 @@ export const building = {
     };
     ctx.edit(command);
     return command.elementId;
+  },
+  /** Set or clear (`null` or `0`) plan mitre end-cut angles (`startCutDeg` / `endCutDeg`, degrees from square, [-60, 60]) on one or more rectangular beams. */
+  setBeamEndCuts(
+    ctx: ScriptContext,
+    beamIds: string | readonly string[],
+    spec: { readonly startCutDeg?: number | null; readonly endCutDeg?: number | null },
+  ): void {
+    assertKnownOptions(spec, BEAM_END_CUTS_OPTIONS, "setBeamEndCuts");
+    const ids: string[] = typeof beamIds === "string" ? [beamIds] : [...beamIds];
+    ctx.edit({
+      type: "set_beam_end_cuts",
+      elementIds: ids,
+      ...(spec.startCutDeg !== undefined ? { startCutDeg: spec.startCutDeg } : {}),
+      ...(spec.endCutDeg !== undefined ? { endCutDeg: spec.endCutDeg } : {}),
+    } as Command);
   },
   /**
    * A precast beam's blockouts, as `building.beam` and `building.setBeamBlockouts`
@@ -5101,21 +5125,28 @@ export const building = {
   sectionalDoor(ctx: ScriptContext, spec: SectionalDoorSpec): string {
     assertKnownOptions(spec, SECTIONAL_DOOR_OPTIONS, "sectional door");
     if (!spec.width || !spec.height) throw new Error("A sectional door needs an explicit width and height.");
-    if (spec.trackRadiusIn !== 12 && spec.trackRadiusIn !== 15) throw new Error("Track radius must be 12 or 15 inches.");
-    if (spec.liftType !== "standard" && spec.liftType !== "high_lift") throw new Error("Lift type must be standard or high_lift.");
-    if (spec.operator !== undefined && spec.operator !== "trolley" && spec.operator !== "jackshaft") throw new Error("Operator must be trolley or jackshaft.");
+    const vertical = spec.liftType === "vertical_lift";
+    if (!vertical && spec.liftType !== "standard" && spec.liftType !== "high_lift") throw new Error("Lift type must be standard, high_lift or vertical_lift.");
+    if (!vertical && spec.trackRadiusIn !== 12 && spec.trackRadiusIn !== 15) throw new Error("Track radius must be 12 or 15 inches.");
+    if (vertical && spec.trackRadiusIn !== undefined) throw new Error("Omit trackRadiusIn for straight vertical tracks.");
+    if (!vertical && spec.trackSize !== undefined) throw new Error("trackSize applies to vertical lift only.");
+    if (spec.operator !== undefined && spec.operator !== "trolley" && spec.operator !== "jackshaft" && spec.operator !== "manual") throw new Error("Operator must be trolley, jackshaft or manual.");
+    if (vertical && spec.operator === "trolley") throw new Error("Use manual or jackshaft for vertical lift. A trolley needs a horizontal return.");
+    if (spec.operator === "manual" && spec.operatorSide !== undefined) throw new Error("A manual door has no powered operator. Omit operatorSide.");
     if (spec.operatorSide !== undefined && spec.operatorSide !== "left" && spec.operatorSide !== "right") throw new Error("Operator side must be left or right.");
     if (spec.typeId && spec.newTypeId) throw new Error("Choose either typeId for an existing sectional door or newTypeId for a new type.");
     if (spec.liftType === "high_lift" && spec.highLift === undefined) throw new Error("A high-lift sectional door needs its highLift height.");
-    if (spec.liftType === "standard" && spec.highLift !== undefined) throw new Error("highLift applies to high-lift doors only.");
+    if (spec.liftType !== "high_lift" && spec.highLift !== undefined) throw new Error("highLift applies to high-lift doors only.");
     const widthMm = mm(spec.width, "Sectional door width");
     const heightMm = mm(spec.height, "Sectional door height");
     const highLiftMm = spec.highLift === undefined ? 0 : mm(spec.highLift, "High lift");
     if ((spec.liftType === "high_lift" && highLiftMm <= 0) || highLiftMm >= heightMm) throw new Error("High lift must be positive and less than the door height.");
-    const radiusMm = spec.trackRadiusIn * 25.4;
+    const radiusMm = (spec.trackRadiusIn ?? 0) * 25.4;
+    const trackSizeMm = spec.trackSize === undefined ? SECTIONAL_TRACK.verticalWidthMm : mm(spec.trackSize, "Track width");
+    if (!(trackSizeMm > 0)) throw new Error("Track width must be positive.");
     const sectionCount = spec.sections ?? Math.ceil(heightMm / 450);
     if (!Number.isInteger(sectionCount) || sectionCount < 1 || sectionCount > 32) throw new Error("Section count must be a whole number from 1 to 32.");
-    const operator = spec.operator ?? "trolley";
+    const operator = spec.operator ?? (vertical ? "jackshaft" : "trolley");
     const operatorSide = spec.operatorSide ?? "right";
     const typeId = spec.typeId ?? spec.newTypeId ?? ctx.id("sectional-door-type");
     const door = openingCommand(ctx, "door", { ...spec, typeId });
@@ -5124,14 +5155,16 @@ export const building = {
     // headroom = high lift + track radius + 2 in for the operator; backroom = door height less the high lift
     // + 18 in, or + 48 in with a trolley operator at the end of its rail; sideroom = 5 1/2 in per jamb;
     // a jackshaft operator also needs service room beside the jamb on its side, a trolley operator does not.
-    const headroomMm = Math.round(highLiftMm + radiusMm + 2 * 25.4);
+    // A vertical door stores the whole leaf above the opening. Its backroom is a shallow clearance only.
+    const headroomMm = vertical ? SECTIONAL_TRACK.verticalHeadroomMm(heightMm) : Math.round(highLiftMm + radiusMm + 2 * 25.4);
     const operatorDepthMm = Math.round(Math.max(600, heightMm - highLiftMm + (operator === "trolley" ? 48 : 18) * 25.4));
     // New high-lift tracks must also fit the turn and the entire open door.
-    const backroomMm = spec.liftType === "high_lift" ? Math.max(operatorDepthMm, Math.ceil(SECTIONAL_TRACK.minimumReturnMm(heightMm, radiusMm))) : operatorDepthMm;
-    const sideMm = Math.round(5.5 * 25.4);
+    const backroomMm = vertical ? SECTIONAL_TRACK.verticalBackroomMm
+      : spec.liftType === "high_lift" ? Math.max(operatorDepthMm, Math.ceil(SECTIONAL_TRACK.minimumReturnMm(heightMm, radiusMm))) : operatorDepthMm;
+    const sideMm = Math.max(Math.round(5.5 * 25.4), vertical ? trackSizeMm : 0);
     const operatorServiceMm = operator === "jackshaft" ? 450 : null;
     const typeValues = {
-      "architecture.sectional_track_radius_mm": radiusMm,
+      ...(vertical ? { "architecture.sectional_track_size_mm": trackSizeMm } : { "architecture.sectional_track_radius_mm": radiusMm }),
       "architecture.sectional_lift_type": spec.liftType,
       ...(spec.liftType === "high_lift" ? { "architecture.sectional_high_lift_mm": highLiftMm } : {}),
       "architecture.sectional_section_count": sectionCount,
@@ -5151,7 +5184,7 @@ export const building = {
       // Earlier types used the operator allowance alone. Reuse them unchanged.
       // The motion read separately verifies that the actual return is long enough.
       const compatibleValues = Object.entries(typeValues).every(([key, value]) => existing.values?.[key] === value
-        || (key === "architecture.keep_out_backroom_mm" && existing.values?.[key] === operatorDepthMm));
+        || (spec.liftType === "high_lift" && key === "architecture.keep_out_backroom_mm" && existing.values?.[key] === operatorDepthMm));
       if (!compatibleSize || !compatibleValues) {
         throw new Error(`${spec.typeId} does not match the requested sectional door dimensions, sections, track, lift, operator, and fixed clearances; use newTypeId to create a separate type.`);
       }

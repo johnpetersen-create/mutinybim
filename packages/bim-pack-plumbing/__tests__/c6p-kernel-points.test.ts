@@ -77,7 +77,7 @@ describe("generic pipe code reads Plumbing and gas through points", () => {
   });
 
   it("starter connection types: the first-party starters everywhere, a pack's in its set", () => {
-    expect(withPackSet(other, () => starterConnectionType("WC-FT")?.description)).toBe("Water closet, flush tank");
+    expect(withPackSet(other, () => starterConnectionType("WC-FT")?.description)).toBe("Water closet, flush tank, public");
     expect(withPackSet(zzSet, () => starterConnectionType("zz-1")?.designator)).toBe("ZZ-1");
     expect(withPackSet(other, () => starterConnectionType("ZZ-1"))).toBeNull();
   });

@@ -41,7 +41,7 @@ describe("plumbing schedule templates", () => {
   it("New schedule… lists the three from the Plumbing add-on, and names them while it is off", () => {
     const rows = libraryRowsOf().flatMap((g) => g.rows.filter((r) => r.section === "scheduleTemplates").map((r) => ({ addon: g.packId, key: r.item.key, name: r.item.name })));
     const plumbing = rows.filter((r) => r.addon === "plumbing_gas");
-    expect(plumbing.map((r) => r.name)).toEqual(["Plumbing fixture schedule", "Water heater schedule", "Pump schedule"]);
+    expect(plumbing.map((r) => r.name)).toEqual(["Plumbing fixture schedule", "Water heater schedule", "Pump schedule", "Fixture units and their sources"]);
     expect(ADDON_UI.scheduleTemplates).toEqual(PLUMBING_SCHEDULE_TEMPLATE_NAMES);
   });
 

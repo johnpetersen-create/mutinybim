@@ -79,6 +79,7 @@ export const VIEW_CATEGORY_LABELS: Readonly<Record<ViewCategory, string>> = {
   part_marks: "Equipment & device marks",
   space_labels: "Room & space labels",
   explicit_tags: "Placed tags",
+  load_point: "Load points",
 };
 
 export const BUILDING_VIEW_DISCIPLINE: ClassDiscipline = "architecture";
@@ -119,6 +120,7 @@ export const CLASS_VIEW_CATEGORY: Readonly<Record<ClassId, ViewCategory>> = {
   "mep.lighting_fixture": "lighting_fixtures",
   "mep.duct": "duct",
   "mep.pipe": "pipe",
+  "mep.load_point": "load_point",
   "arch.wall": "walls",
   "arch.door": "doors_windows",
   "arch.window": "doors_windows",
