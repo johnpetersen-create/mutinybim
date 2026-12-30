@@ -68,7 +68,7 @@ import { unevenLayers } from "./uneven-layers";
 import { TURNED_APART, namedAsJoined, turnedFromEachOther, uprightWidthAxis } from "./run-lie";
 import { selfIntersects } from "../spaces/space-geometry";
 import { bodyHeightProblem, roomRings, statedHeightNotes } from "./room-import";
-import { cutBody, cutFoot, cutTop, FOOT_NOT_SAME_ACROSS, footSpan, sharedFootCuts, withoutTopCuts, type CutBody } from "./wall-top";
+import { cutBody, cutFoot, cutTop, FOOT_NOT_SAME_ACROSS, footSpan, withoutTopCuts, type CutBody } from "./wall-top";
 import { FOOT_CUTS, MESH_GEOMETRY, OUTLINE_WITH_HOLES, SIDE_CUTS, TOP_CUTS, UNCLASSED_OPTION, type ImportExtrusion, type ImportFeature, type ImportGroup, type ImportJoin, type ImportPoint, type ImportTopCut, type ImportPort, type ImportProduct, type ImportRuleResult, type ImportSideCut } from "./types";
 
 /**
@@ -367,9 +367,8 @@ function straightWallFrom(p: ImportProduct, ctx: ImportRuleContext, level: Level
   if (typeof top === "string") return fail(top);
   const cutUp = footCuts ? cutFoot(axis, prism.bottom, prism.top, footCuts) : null;
   // A foot cut up under part of the wall's thickness may be recesses in its faces, in a wall whose foot is level.
-  // One solid per layer: a cut in some of them only stops at its layer's face, whatever outline it is drawn with.
-  const strips = footCuts && cutUp === FOOT_NOT_SAME_ACROSS ? sharedFootCuts(p.geometry.extrusions) : [];
-  if (!strips) return fail(FOOT_NOT_SAME_ACROSS);
+  // Only in a wall that is one solid: a cut in one layer's stops at that layer's face, wherever its outline runs.
+  const strips = footCuts && cutUp === FOOT_NOT_SAME_ACROSS && p.geometry.extrusions.length === 1 ? footCuts : [];
   const foot = strips.length > 0 ? null : cutUp;
   if (typeof foot === "string") return fail(foot);
   const length = Math.hypot(axis.end.x - axis.start.x, axis.end.y - axis.start.y);

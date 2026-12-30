@@ -532,11 +532,24 @@ describe("a flat cut in the foot of the wall's own shape, at one face", () => {
     expect([solid(3000, 80, 1000), solid(3000, 0, 1000), solid(3000, -80, 1000), solid(3000, 80, 2600)]).toEqual([0, 1, 0, 1]);
   });
 
+  it("over the whole face, from foot to top, keeps the wall linked, whatever its profile", () => {
+    const whole: Strip = { from: -10, to: L + 10, y0: 43, y1: 110, top: H + 10 };
+    const rectangle = (t: IfcText) => {
+      const plane = t.add("IFCPLANE", `#${t.axis3([0, 0, whole.top], [0, 0, -1])}`);
+      const ring = t.polygon([[whole.from, whole.y0], [whole.to, whole.y0], [whole.to, whole.y1], [whole.from, whole.y1]]) - 1;
+      const half = t.add("IFCPOLYGONALBOUNDEDHALFSPACE", `#${plane},.F.,#${t.axis3([0, 0, 0])},#${ring}`);
+      return t.body([t.add("IFCBOOLEANCLIPPINGRESULT", `.DIFFERENCE.,#${t.extrude(t.rect(L, T, [L / 2, 0]), H)},#${half}`)], "Body", "Clipping");
+    };
+    for (const body of [clipped([whole]), rectangle]) {
+      const { walls, linked } = imported(wallFile([], { body }));
+      expect([walls, linked]).toEqual([[], [expect.stringContaining("it takes off the wall's whole face")]]);
+    }
+  });
+
   /** The wall written as one solid per layer (15, 170 and 15 thick from its right face), each with its own cuts. */
-  const layered = (cuts: readonly (readonly Strip[])[], raised = 0) => (t: IfcText) => {
+  const layered = (cuts: readonly (readonly Strip[])[]) => (t: IfcText) => {
     const solids = ([[-100, -85], [-85, 85], [85, 100]] as const).map(([y0, y1], i) => {
-      const up = i === 0 ? raised : 0;
-      let solid = t.extrude(t.polygon([[0, y0], [L, y0], [L, y1], [0, y1]]), H - up, t.axis3([0, 0, up]));
+      let solid = t.extrude(t.polygon([[0, y0], [L, y0], [L, y1], [0, y1]]), H);
       for (const s of cuts[i] ?? []) {
         const plane = t.add("IFCPLANE", `#${t.axis3([s.from, 0, s.top], [0, 0, -1])}`);
         const ring = t.polygon([[s.from, s.y0], [s.to, s.y0], [s.to, s.y1], [s.from, s.y1]]);
@@ -554,20 +567,10 @@ describe("a flat cut in the foot of the wall's own shape, at one face", () => {
     ["the board at each face", [[LOW_RIGHT], [], [LOW_LEFT]]],
     ["the core, behind a whole board", [[], [{ ...LOW_LEFT, y0: 0 }], []]],
     ["the core and one board, by different outlines", [[], [LOW_LEFT], [{ ...LOW_LEFT, y0: 70 }]]],
-  ])("in one solid per layer, keeps the wall linked when only some layers are cut: %s", (_what, cuts) => {
+    ["every layer, by the same outline", [[{ ...LOW_LEFT, y0: -90 }], [{ ...LOW_LEFT, y0: -90 }], [{ ...LOW_LEFT, y0: -90 }]]],
+  ])("in one solid per layer, keeps the wall linked when its foot is cut under part of its thickness: %s", (_what, cuts) => {
     const { walls, linked } = imported(wallFile([], { body: layered(cuts) }));
     expect([walls, linked]).toEqual([[], [NOT_SAME]]);
-  });
-
-  it("in one solid per layer, is a recess when every layer has the same cut", () => {
-    // Its outline reaches into all three. One that stops short of a layer takes nothing from it, and isn't read there.
-    const cut: Strip = { ...LOW_LEFT, y0: -90 };
-    const { linked, wall, model } = imported(wallFile([], { body: layered([[cut], [cut], [cut]]) }));
-    expect(linked).toEqual([]);
-    expect(shapes(wall)).toEqual([{ face: "left", bottomMm: 0, topMm: 150, depthMm: 190 }]);
-    expect(volume(model, wall!) / 1e6).toBeCloseTo((L * T * H - L * 190 * 150) / 1e6, 0);
-    // Not when one of them also starts higher than the rest.
-    expect(imported(wallFile([], { body: layered([[cut], [cut], [cut]], 40) })).linked).toEqual([NOT_SAME]);
   });
 
   it.each([["foot cut", 0], ["niche", 0], ["niche", 0.2]] as const)("in a file in feet, a low %s across a door's jamb is seen at every level, the wall %d ft above it", (as, up) => {
