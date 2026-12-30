@@ -229,7 +229,7 @@ interface Admitted extends Turn {
   readonly deadline: number;
   readonly late: string;
   /** Asked once the job has its memory, just before its process starts. A throw refuses the job. */
-  readonly beforeStart?: () => void;
+  readonly beforeStart?: (reserved?: ChildProcess) => Promise<void>;
   /** Check the same size tier against the shared child budget, without charging the machine's spare memory. */
   readonly largeCheck?: boolean;
 }
@@ -247,6 +247,7 @@ const post = (child: ChildProcess, message: ViewRenderInput) => new Promise<void
 export class ViewRenderers implements SavedDrawings {
   private readonly limits: ViewRenderLimits;
   private readonly idle: Renderer[] = [];
+  private readonly retiring = new Map<ChildProcess, Promise<void>>();
   private readonly queue: Waiting[] = [];
   private running = 0;
   private printing = 0;
@@ -377,23 +378,26 @@ export class ViewRenderers implements SavedDrawings {
       const { memoryMb, spareMb, smallCheckIds, smallCheckSheets, smallCheckMb } = this.limits;
       const small = checks.changedIds.length <= smallCheckIds && changedSheets(model, checks.changedIds).length <= smallCheckSheets;
       const neededMb = (small ? smallCheckMb : memoryMb) + spareMb;
-      const refuseIfShort = () => {
+      const ensureRoom = async (reserved?: ChildProcess) => {
         if (!this.shortOf(neededMb, opts.available)) return;
+        // A picture can finish while we wait for a share. At either gate, wait only
+        // for idle workers and those already recycling, never for an active drawing.
+        if (reserved || this.idle.length || this.retiring.size) {
+          await this.within(turn, () => {
+            // The warm worker reserved for this check is no longer in idle.
+            // Keep the share for its replacement until the gate decides.
+            if (reserved) void this.retire(reserved);
+            for (const renderer of this.idle.splice(0)) this.end(renderer);
+            return Promise.all(this.retiring.values());
+          });
+          if (!this.shortOf(neededMb, opts.available)) return;
+        }
         this.memory.say("a branch's checks weren't started", { neededMb });
         throw new ShortOfMemoryError(SHORT_OF_MEMORY);
       };
-      // A warm renderer still counts against available memory. Only under
-      // pressure, retire this turn's idle workers and wait for actual exits
-      // before trying the same gate once. A renderer in use isn't in idle.
-      if (this.idle.length && this.shortOf(neededMb, opts.available)) {
-        await this.within(turn, () => Promise.all(this.idle.splice(0).map(renderer => {
-          this.end(renderer);
-          return new Promise<void>(resolve => afterExit(renderer.child, resolve));
-        })));
-      }
-      refuseIfShort();
+      await ensureRoom();
       // Its share can take a while to come, and by then the machine may have less.
-      const [answered] = await this.drawAll<unknown>(model, { checks }, 1, { ...turn, largeCheck: !small, beforeStart: refuseIfShort }, (answer) => "checks" in answer ? answer.checks : undefined).catch((err: unknown) => {
+      const [answered] = await this.drawAll<unknown>(model, { checks }, 1, { ...turn, largeCheck: !small, beforeStart: ensureRoom }, (answer) => "checks" in answer ? answer.checks : undefined).catch((err: unknown) => {
         throw err instanceof RenderJobError && err.message === SHORT_OF_MEMORY ? new ShortOfMemoryError(SHORT_OF_MEMORY) : err;
       });
       const read = mergeProposalChecksSchema.safeParse(answered);
@@ -635,7 +639,7 @@ export class ViewRenderers implements SavedDrawings {
   }
 
   /** A renderer with its share of the memory, warm or new. Null when it had to be given up: no room in time, or nobody waits any more. */
-  private async take({ printing, checks, background, deadline, signal, beforeStart, largeCheck }: Admitted): Promise<Renderer | null> {
+  private async take({ printing, checks, background, deadline, signal, beforeStart, largeCheck, words }: Admitted): Promise<Renderer | null> {
     const { pictureMb, printMb, smallCheckMb, memoryMb, heapMb } = this.limits;
     const warm = this.idle.pop();
     if (warm) {
@@ -655,21 +659,22 @@ export class ViewRenderers implements SavedDrawings {
     }
     let started: ChildProcess | undefined = warm?.share === share ? warm.child : undefined;
     try {
-      beforeStart?.();
+      if (beforeStart) await beforeStart(started);
       // One that ended while it waited must not be handed the job.
-      if (warm?.share === share) {
-        if (warm.child.connected) return warm;
-        warm.child.kill("SIGKILL");
-        await new Promise<void>((ended) => afterExit(warm.child, ended));
+      if (started && (!started.connected || started.killed)) {
+        await this.retire(started);
+        started = undefined;
       }
+      if (checks && signal?.aborted) throw new RenderJobError(words.stopped);
+      if (checks && share.stop.aborted) throw new RenderJobError(SHORT_OF_MEMORY);
+      if (started && warm) return warm;
       const child = started = this.start(heapMb);
       const renderer: Renderer = { child, jobs: 1, share, stderr: viewStderr(child.stderr, heapMb) };
       // One that ends while idle must not be handed the next job.
       child.on("exit", () => this.forget(renderer)).on("error", () => this.forget(renderer));
       return renderer;
     } catch (err) {
-      started?.kill("SIGKILL");
-      if (started) afterExit(started, () => share.release());
+      if (started) void this.retire(started).then(() => share.release());
       else share.release();
       if (isOutOfMemory(err)) return null;
       throw err;
@@ -698,8 +703,19 @@ export class ViewRenderers implements SavedDrawings {
     const at = this.idle.indexOf(renderer);
     if (at >= 0) this.idle.splice(at, 1);
     held(child, false);
+    void this.retire(child).then(() => share.release());
+  }
+
+  /** Keep a single exit event for every process, including ones already recycling. */
+  private retire(child: ChildProcess): Promise<void> {
+    if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+    const pending = this.retiring.get(child);
+    if (pending) return pending;
     child.kill("SIGKILL");
-    afterExit(child, () => share.release());
+    const gone = new Promise<void>(resolve => afterExit(child, resolve));
+    this.retiring.set(child, gone);
+    void gone.then(() => this.retiring.delete(child));
+    return gone;
   }
 }
 

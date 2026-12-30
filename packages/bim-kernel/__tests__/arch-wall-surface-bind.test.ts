@@ -205,6 +205,87 @@ describe("arch wall top and base bound to surfaces", () => {
     const body = resolveBoundBody(m.head as ModelState, wall(m, "w"));
     expect(body?.ok && body.sourceIds).toEqual(["f2"]);
   });
+
+  it("keeps a bound wall head when only the base slopes", () => {
+    const m = twoLevels("sloping-foot");
+    m.ok({ type: "create_element", elementId: "r", kind: "architecture.roof", levelId: "L2", placement: { kind: "area", outline: FLOOR } });
+    m.ok({ type: "create_element", elementId: "w", kind: "wall", levelId: "L1", placement: LINE, topSurface: { to: "roof", elementId: "r" } });
+    const p = wall(m, "w").placement;
+    if (p?.kind !== "line") throw new Error("Expected a line");
+    m.ok({ type: "set_element_placement", elementId: "w", placement: { ...p, startOffsetMm: 200, endOffsetMm: 800 } });
+    const w = wall(m, "w");
+    expect([0, 3000, 6000].map((s) => sampleWallProfileMm(w, s, w.height))).toEqual([
+      { baseMm: 200, topMm: 4000 },
+      { baseMm: 500, topMm: 4000 },
+      { baseMm: 800, topMm: 4000 },
+    ]);
+    expect(w.height).toBe(3800);
+    // Top offset combines with the sloped base without shifting the head upward.
+    m.ok({ type: "set_element_placement", elementId: "w", placement: { ...p, startOffsetMm: 200, endOffsetMm: 800, topSurface: { to: "roof", elementId: "r", offsetMm: -100 } } });
+    const inset = wall(m, "w");
+    expect([0, 3000, 6000].map((s) => sampleWallProfileMm(inset, s, inset.height))).toEqual([
+      { baseMm: 200, topMm: 3900 },
+      { baseMm: 500, topMm: 3900 },
+      { baseMm: 800, topMm: 3900 },
+    ]);
+    // Hosted window and solid geometry keep the head pinned at 3900 mm.
+    m.ok({ type: "create_hosted", elementId: "win", kind: "opening", openingType: "window", hostId: "w", s: 3000, side: 1, size: { widthMm: 900, heightMm: 1200 }, values: { "architecture.sill_height_mm": 900 } });
+    const solid = elementSolid(m.head, wall(m, "w"), 0);
+    const tops = (solid?.pieces ?? []).flatMap((piece) => piece.r1.map((q) => Math.round(q.z)));
+    expect(Math.max(...tops)).toBeLessThanOrEqual(3900);
+    // Refuses a sloped base whose higher end meets or passes the bound roof.
+    expect(m.refused({ type: "set_element_placement", elementId: "w", placement: { ...p, startOffsetMm: 200, endOffsetMm: 4000 } })).toMatch(/top would be at or under its base at its end/);
+    // Control 1: a flat 200 mm base with the roof tie stays flat at 4000 mm without a bodyProfile.
+    m.ok({ type: "set_element_placement", elementId: "w", placement: { ...p, startOffsetMm: 200, endOffsetMm: 200 } });
+    const flat = wall(m, "w");
+    expect(flat.bodyProfile).toBeUndefined();
+    expect(flat.height).toBe(3800);
+    expect([0, 3000, 6000].map((s) => sampleWallProfileMm(flat, s, flat.height))).toEqual([
+      { baseMm: 200, topMm: 4000 },
+      { baseMm: 200, topMm: 4000 },
+      { baseMm: 200, topMm: 4000 },
+    ]);
+    // Control 2: an unbound fixed-height wall slopes its top parallel with its base.
+    m.ok({ type: "create_element", elementId: "free", kind: "wall", levelId: "L1", placement: LINE, size: { heightMm: 3800 } });
+    const fp = wall(m, "free").placement;
+    if (fp?.kind !== "line") throw new Error("Expected a line");
+    m.ok({ type: "set_element_placement", elementId: "free", placement: { ...fp, startOffsetMm: 200, endOffsetMm: 800 } });
+    const free = wall(m, "free");
+    expect(free.bodyProfile).toBeUndefined();
+    expect([0, 3000, 6000].map((s) => sampleWallProfileMm(free, s, free.height))).toEqual([
+      { baseMm: 200, topMm: 4000 },
+      { baseMm: 500, topMm: 4300 },
+      { baseMm: 800, topMm: 4600 },
+    ]);
+  });
+
+  it("keeps a dormer cheek under a sloped roof and gable ridge pinned when its base slopes", () => {
+    const m = twoLevels("dormer-cheek");
+    m.ok({ type: "create_element", elementId: "r", kind: "architecture.roof", levelId: "L2", placement: { kind: "area", outline: FLOOR }, values: { "architecture.slope_rise": 0.25, "architecture.slope_direction_deg": 90 } });
+    const northSouth = { kind: "line", start: { x: 1000, y: 1000 }, end: { x: 1000, y: 7000 } } as const;
+    m.ok({ type: "create_element", elementId: "cheek", kind: "wall", levelId: "L1", placement: northSouth, topSurface: { to: "roof", elementId: "r" } });
+    const p = wall(m, "cheek").placement;
+    if (p?.kind !== "line") throw new Error("Expected a line");
+    m.ok({ type: "set_element_placement", elementId: "cheek", placement: { ...p, startOffsetMm: 200, endOffsetMm: 800 } });
+    const cheek = wall(m, "cheek");
+    expect(cheek.bodyProfile).toEqual([
+      { atMm: 0, baseMm: 200, topMm: 4250 },
+      { atMm: 6000, baseMm: 800, topMm: 5750 },
+    ]);
+    expect(cheek.height).toBe(4950);
+    // Gable ridge keeps the interpolated base at the peak station.
+    const gableOutline = [{ x: -1000, y: -500 }, { x: 8000, y: -500 }, { x: 8000, y: 1000 }, { x: -1000, y: 1000 }];
+    m.ok({ type: "create_element", elementId: "gr", kind: "architecture.roof", levelId: "L2", placement: { kind: "area", outline: gableOutline }, values: { "architecture.roof_form": "gable", "architecture.slope_rise": 0.5, "architecture.slope_direction_deg": 0 } });
+    m.ok({ type: "create_element", elementId: "gw", kind: "wall", levelId: "L1", placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } }, topSurface: { to: "roof", elementId: "gr" } });
+    const gp = wall(m, "gw").placement;
+    if (gp?.kind !== "line") throw new Error("Expected a line");
+    m.ok({ type: "set_element_placement", elementId: "gw", placement: { ...gp, startOffsetMm: 200, endOffsetMm: 800 } });
+    expect(wall(m, "gw").bodyProfile).toEqual([
+      { atMm: 0, baseMm: 200, topMm: 4500 },
+      { atMm: 3500, baseMm: 550, topMm: 6250 },
+      { atMm: 6000, baseMm: 800, topMm: 5000 },
+    ]);
+  });
 });
 
 it("samples both limits of a wall at the same station relative to its level", () => {

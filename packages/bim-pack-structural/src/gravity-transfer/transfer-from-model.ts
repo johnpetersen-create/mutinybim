@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { areaRingsProblem, beamTopZ, beamVerticalDepthMm, clipPolygonToConvex, elementsOfKind, lengthText, levelOf, memberSectionHoleOutline, memberSectionOutline, planHostHoles, pointInPolygon, quantityText, signedPolygonArea, wallBodyProfile, type BimElement, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
+import { areaRingsProblem, beamPlanOutline, hasBeamEndCuts, beamTopZ, beamVerticalDepthMm, clipPolygonToConvex, elementsOfKind, lengthText, levelOf, memberSectionHoleOutline, memberSectionOutline, planHostHoles, pointInPolygon, quantityText, signedPolygonArea, wallBodyProfile, type BimElement, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
 import { wallCornerReach } from "../wood-framing/wall-corner";
 import { frameSupportsOf, type FrameSupports } from "../frame";
 import { foundationPad, foundationsUnder } from "../load-path";
@@ -411,6 +411,7 @@ function wallIndex(elements: Elements) {
  * at each end (its level, offsets and vertical justification, as its body is drawn), or why it can't be read.
  */
 interface BeamSupport {
+  readonly mitre?: readonly Vec2[];
   readonly id: string; readonly a: Vec2; readonly b: Vec2; readonly half: number; readonly top0: number; readonly top1: number;
   readonly problem: string | null;
 }
@@ -429,7 +430,15 @@ function beamIndex(elements: Elements): Grid<BeamSupport> {
     const top = beamTopZ(b, floor, box?.depth ?? 0);
     const problem = !box ? `beam ${b.id} has no section size, so what bears on it can't be checked` : roll !== 0 ? `beam ${b.id} is rolled ${roll}°, so its top is not level across: what bears on it is not checked here` : null;
     const half = box && !problem ? box.width / 2 : UNREAD_BEAM_HALF_MM;
-    grid.add({ id: b.id, a: b.start, b: b.end, half, top0: top.start, top1: top.end, problem }, { x: Math.min(b.start.x, b.end.x) - half, y: Math.min(b.start.y, b.end.y) - half }, { x: Math.max(b.start.x, b.end.x) + half, y: Math.max(b.start.y, b.end.y) + half });
+    const mitre = box && !problem && hasBeamEndCuts(b) ? beamPlanOutline(b, elements, box.width) : null;
+    const row = { id: b.id, a: b.start, b: b.end, half, top0: top.start, top1: top.end, problem };
+    if (mitre) {
+      const xs = mitre.map(p => p.x), ys = mitre.map(p => p.y);
+      grid.add({ ...row, mitre }, { x: Math.min(...xs) - PLAN_SLACK_MM, y: Math.min(...ys) - PLAN_SLACK_MM },
+        { x: Math.max(...xs) + PLAN_SLACK_MM, y: Math.max(...ys) + PLAN_SLACK_MM });
+    } else {
+      grid.add(row, { x: Math.min(b.start.x, b.end.x) - half, y: Math.min(b.start.y, b.end.y) - half }, { x: Math.max(b.start.x, b.end.x) + half, y: Math.max(b.start.y, b.end.y) + half });
+    }
   }
   beamIndexes.set(elements, grid);
   return grid;
@@ -453,7 +462,7 @@ function terminalGeometry(elements: Elements, supports: FrameSupports, result: T
       const box = beamSectionBox(member);
       const top = beamTopZ(member, levelOf(elements, member)?.elevationMm ?? 0, box?.depth ?? 0);
       const roll = member.placement?.kind === "line" ? member.placement.rollDeg ?? 0 : 0;
-      return [id, member.kind, point(member.start), point(member.end), r1(top.start), r1(top.end), box && [r1(box.width), r1(beamVerticalDepthMm(member, box.depth))], angle(roll), section];
+      return [id, member.kind, point(member.start), point(member.end), r1(top.start), r1(top.end), box && [r1(box.width), r1(beamVerticalDepthMm(member, box.depth))], angle(roll), section, ...(hasBeamEndCuts(member) ? [member.startCutDeg ?? 0, member.endCutDeg ?? 0] : [])];
     }
     // A named foundation may itself be a pedestal. The pad index excludes those.
     const f = foundationPad(supports.footings, id) ?? supports.footings.find((candidate) => candidate.id === id);
@@ -990,10 +999,11 @@ function readTransfer(elements: Elements, el: BimElement, units: UnitSystem): Gr
     // along it) no higher than the base and at most the floor zone below it.
     for (const b of beamIndex(elements).at(at)) {
       const o = onSegment(b.a, b.b, at);
-      if (o.off > b.half + PLAN_SLACK_MM || o.s < -PLAN_SLACK_MM || o.s > o.length + PLAN_SLACK_MM) continue;
+      if (b.mitre ? !pointInPolygon(at, b.mitre, PLAN_SLACK_MM)
+        : o.off > b.half + PLAN_SLACK_MM || o.s < -PLAN_SLACK_MM || o.s > o.length + PLAN_SLACK_MM) continue;
       dependsOn.add(b.id);
       if (b.problem) return [{ target: { kind: "missing", why: b.problem }, share: 1, via: "bearing" }];
-      const topAt = o.length > 0 ? b.top0 + ((b.top1 - b.top0) * Math.min(Math.max(o.s, 0), o.length)) / o.length : b.top0;
+      const topAt = o.length > 0 ? b.top0 + ((b.top1 - b.top0) * (b.mitre ? o.s : Math.min(Math.max(o.s, 0), o.length))) / o.length : b.top0;
       if (z - topAt >= -PLAN_SLACK_MM && z - topAt <= FLOOR_ZONE_MM) return [{ target: { kind: "handoff", id: b.id }, share: 1, via: "bearing" }];
     }
     for (const c of supports.columns) {

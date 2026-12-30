@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { branchApprovalsOf, type BranchApprovals, canonicalJson, describedRecordWords, executeCommand, isLiveElement, recordsDescribing, withUpgradePolicy, type BranchBase, type CommandContext, type ModelState, type StoryRead } from "@permitzip/bim-kernel";
+import { branchApprovalsOf, type BranchApprovals, canonicalJson, describedRecordWords, executeCommand, isLiveElement, parseBranchModelId, recordsDescribing, withUpgradePolicy, type BranchBase, type CommandContext, type ModelState, type StoryRead } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { applyConsequences, landingOf, type ApplyConsequences, type ModelSlice, type ScriptOutput } from "@permitzip/bim-script";
-import { scriptApprovalTier, type ScriptApprovalTier, type ScriptChangeSummary } from "./tier";
+import { ADDITIVE_ROUTING_ELEMENT_KINDS, scriptApprovalTier, type ScriptApprovalPolicy, type ScriptApprovalTier, type ScriptChangeSummary } from "./tier";
 
 /**
  * What one checked script result would change, read the same way at preview
@@ -79,16 +79,22 @@ export const BRANCH_PROPOSAL_APPROVAL_REASON = "Saving a proposal requires appro
 
 /** #850: approving and landing a hosted branch merge into Main or its parent always asks a person. */
 export const BRANCH_APPROVE_MERGE_APPROVAL_REASON = "Approving and merging a hosted branch into Main (or its parent branch) changes the target line and requires explicit human approval every time.";
+/** #1488: starting a proposed reversal branch asks a person first; Main remains unchanged until the proposal passes review. */
+export const BRANCH_REVERSE_MERGE_APPROVAL_REASON = "Starting a proposed reversal branch from a historical merge requires approval. Main stays unchanged until the reversal proposal passes review.";
 
 export function branchActionChange(output: Extract<ScriptOutput, { kind: "branch_action" }>): ScriptChangeReport {
   const summary: ScriptChangeSummary = { creates: 0, edits: 0, deletes: 0, crossSystem: false, touchesSignoffs: false, insidePreviewedScope: true };
   const tier: ScriptApprovalTier =
     output.branchAction.action === "pull_comment"
-      ? { tier: "ask_every_time", reasons: ["Publishing a comment to a model pull request requires approval each time."] }
+      ? { tier: "ask_every_time", reasons: [output.branchAction.purpose === "request_review"
+        ? "Requesting a human review requires approval each time."
+        : "Posting a comment requires approval unless the review's own development branch allows unattended work when you apply."] }
       : output.branchAction.action === "propose_merge"
       ? { tier: "ask_every_time", reasons: [BRANCH_PROPOSAL_APPROVAL_REASON] }
       : output.branchAction.action === "approve_merge"
         ? { tier: "ask_every_time", reasons: [BRANCH_APPROVE_MERGE_APPROVAL_REASON] }
+      : output.branchAction.action === "reverse_merge"
+        ? { tier: "ask_every_time", reasons: [BRANCH_REVERSE_MERGE_APPROVAL_REASON] }
       : output.branchAction.action === "reopen"
         ? { tier: "ask_every_time", reasons: [BRANCH_REOPEN_APPROVAL_REASON] }
       : output.branchAction.action === "close"
@@ -111,7 +117,7 @@ export interface ScriptChangeRefusal {
 const PREVIEW_CONTEXT: CommandContext = { actorId: "script-runner", actor: { id: "script-runner", name: "Script", kind: "human" } };
 const ALTERNATE_CONTEXT: CommandContext = { actorId: "script-runner-check", actor: { id: "script-runner-check", name: "Script check", kind: "human" }, at: "2000-01-01T00:00:00.000Z" };
 
-export function editsChange(head: ModelState, output: Extract<ScriptOutput, { kind: "edits" }>, slice: ModelSlice, branchBase?: BranchBase, previewCtx: CommandContext = PREVIEW_CONTEXT): ScriptEditChangeReport | ScriptChangeRefusal {
+export function editsChange(head: ModelState, output: Extract<ScriptOutput, { kind: "edits" }>, slice: ModelSlice, branchBase?: BranchBase, previewCtx: CommandContext = PREVIEW_CONTEXT, policy?: ScriptApprovalPolicy): ScriptEditChangeReport | ScriptChangeRefusal {
   const features = new Set(slice.features);
   return withModelStatePacks(head, () => {
     let model = head;
@@ -132,29 +138,43 @@ export function editsChange(head: ModelState, output: Extract<ScriptOutput, { ki
       model = applied.model;
     }
     let creates = 0;
+    let additiveRunCreates = 0;
     let edits = 0;
     let deletes = 0;
     let outside = false;
     for (const id of changed) {
       const before = isLiveElement(head.elements[id]);
       const after = isLiveElement(model.elements[id]);
-      if (!before && after) creates++;
-      else if (before && !after) deletes++;
+      if (!before && after) {
+        creates++;
+        const created = model.elements[id];
+        if (created && ADDITIVE_ROUTING_ELEMENT_KINDS.has(created.kind)) additiveRunCreates++;
+      } else if (before && !after) deletes++;
       else if (before && after) edits++;
       if (head.elements[id] && !Object.hasOwn(slice.elements, id)) outside = true;
     }
     const nextRule = branchApprovalsOf(model.settings);
     const policyChanged = nextRule !== branchApprovalsOf(head.settings);
     const touchesSignoffs = policyChanged || output.batches.some((b) => b.commands.some((c) => isSignoffStep(c.type)));
-    const summary: ScriptChangeSummary = { creates, edits, deletes, crossSystem: false, touchesSignoffs, insidePreviewedScope: !outside };
+    const onBranch = parseBranchModelId(head.modelId) !== null;
+    const summary: ScriptChangeSummary = {
+      creates,
+      edits,
+      deletes,
+      crossSystem: false,
+      touchesSignoffs,
+      insidePreviewedScope: !outside,
+      ...(additiveRunCreates > 0 ? { additiveRunCreates } : {}),
+      ...(onBranch ? { onBranch: true } : {}),
+    };
     const alternate = () => {
-      const other = editsChange(head, output, slice, branchBase, ALTERNATE_CONTEXT);
+      const other = editsChange(head, output, slice, branchBase, ALTERNATE_CONTEXT, policy);
       return "after" in other ? other.after : undefined;
     };
     const consequences = applyConsequences({
       before: head, after: model, changedIds: changed, previewedElements: slice.elements, exports: output.exports ?? [],
       operations: output.batches.flatMap((b) => b.commands.map((c) => c.type)),
     });
-    return { summary, tier: scriptApprovalTier(summary), changedIds: [...changed], consequences, after: model, alternate, ...(unreadRecords.size > 0 ? { unreadRecords: [...unreadRecords] } : {}), ...(policyChanged ? { branchApprovalChange: nextRule } : {}), ...(resolvedStoreys.length ? { resolvedStoreys } : {}) };
+    return { summary, tier: scriptApprovalTier(summary, policy), changedIds: [...changed], consequences, after: model, alternate, ...(unreadRecords.size > 0 ? { unreadRecords: [...unreadRecords] } : {}), ...(policyChanged ? { branchApprovalChange: nextRule } : {}), ...(resolvedStoreys.length ? { resolvedStoreys } : {}) };
   });
 }

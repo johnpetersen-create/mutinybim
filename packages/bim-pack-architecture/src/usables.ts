@@ -1,5 +1,6 @@
 import type { UsableSourceRow } from "@permitzip/bim-pack/runtime";
 import { hostLineOf, isOpeningAccessory, levelOf, ridesOf } from "@permitzip/bim-kernel";
+import { verticalSectionalTrack } from "./opening-dimensions";
 import { DOOR_OPERATIONS } from "./parameters";
 import { doorLeafSweeps, resolveDoorOperation } from "./graphics";
 
@@ -76,6 +77,7 @@ export const ARCHITECTURE_USABLES: UsableSourceRow = {
       },
       mover: "door",
       how: {
+        ...(sectional && verticalSectionalTrack(door, elements) ? { straightLiftMm: door.height } : {}),
         operation, sectional, along, foot, widthMm: door.width, heightMm: door.height,
         sweeps: sweeps.map(({ hinge, toward, out, r }) => ({ hinge: { x: hinge.x, y: hinge.y }, toward: { x: toward.x, y: toward.y }, out: { x: out.x, y: out.y }, r })),
       },

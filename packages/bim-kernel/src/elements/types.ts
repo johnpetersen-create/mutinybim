@@ -1,5 +1,5 @@
 import { canonicalJson } from "../canonical";
-import { readonlyElementValues, elementsOfKind, recordSlots } from "../store";
+import { readonlyElementValues, elementsOfKind, isLiveElement, recordSlots } from "../store";
 import type { BimElement, ElementTypeElement, ParamValue, PartInstance } from "../types";
 import { hasElementTypeFields, isValuedElement } from "./feature";
 
@@ -65,25 +65,48 @@ export function elementValueSource(elements: Elements, el: BimElement, key: stri
   return { value: typeValue, from: typeValue === undefined ? null : "type", typeValue, overridesType: false };
 }
 
-// A schedule or takeoff can ask for every type in one revision. Share the
-// reverse lookup across those reads, but never retain a mutable draft.
-const byType = new WeakMap<Elements, Map<string, BimElement[]>>();
+// Share the reverse lookup across schedules, takeoffs and coverage reads.
+// Editing follows element type fields. Coverage also counts live parts and
+// add-on records that name the type, but never a soft-deleted placement.
+interface TypeMembers {
+  readonly editable: BimElement[];
+  readonly liveIds: string[];
+}
+const byType = new WeakMap<Elements, Map<string, TypeMembers>>();
+
+function typeMembers(elements: Elements): Map<string, TypeMembers> {
+  const cached = byType.get(elements);
+  if (cached) return cached;
+  const index = new Map<string, TypeMembers>();
+  const committed = recordSlots(elements);
+  for (const el of readonlyElementValues(elements)) {
+    const typeId = "typeId" in el ? el.typeId : undefined;
+    if (typeof typeId !== "string") continue;
+    let members = index.get(typeId);
+    if (!members) index.set(typeId, (members = { editable: [], liveIds: [] }));
+    if (hasElementTypeFields(el)) members.editable.push(el);
+    if (isLiveElement(el)) members.liveIds.push(el.id);
+  }
+  if (committed) byType.set(elements, index);
+  return index;
+}
 
 /** The elements that name a type (what editing it reaches), in model order. */
 export function instancesOfType(elements: Elements, typeId: string): BimElement[] {
-  let index = byType.get(elements);
-  if (!index) {
-    if (!recordSlots(elements)) return readonlyElementValues(elements).filter((el) => hasElementTypeFields(el) && el.typeId === typeId);
-    index = new Map();
-    for (const el of readonlyElementValues(elements)) {
-      if (!hasElementTypeFields(el) || el.typeId === undefined) continue;
-      const rows = index.get(el.typeId);
-      if (rows) rows.push(el);
-      else index.set(el.typeId, [el]);
-    }
-    byType.set(elements, index);
+  return typeMembers(elements).get(typeId)?.editable.slice() ?? [];
+}
+
+/** Live placements for the requested types, preserving model order and private results.
+ * Resolve a draft's entire request in one pass, without retaining it across edits. */
+export function liveTypeMemberIds(elements: Elements, ids: ReadonlySet<string>): Map<string, string[]> {
+  const result = new Map<string, string[]>();
+  if (!ids.size) return result;
+  const index = typeMembers(elements);
+  for (const id of ids) {
+    const members = index.get(id);
+    if (members) result.set(id, members.liveIds.slice());
   }
-  return index.get(typeId)?.slice() ?? [];
+  return result;
 }
 
 /** Existing parts reached through an edited or removed shared type. Scan the

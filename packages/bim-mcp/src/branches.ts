@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { partGeometryForChecks } from "@permitzip/bim-editor/contracts/bim/part-geometry";
 import { branchAcceptsEdits, branchCreator, branchModelId, openRebaseChild, MODEL_SETTINGS_MERGE_ID, parseBranchModelId, type BranchRef, type MergeConflict, type RecordNotDeleted } from "@permitzip/bim-kernel";
 import { MAIN_CANNOT_APPROVE_MERGE_SCRIPT_ERROR, MERGE_INTO_MAIN_SCRIPT_ERROR, mergeProposalChecksAsync, type MergeProposalChecks, type ScriptPullRequest, type ScriptBranchMergeIntoResolution, type ScriptBranchRebaseResolution, type SliceBranchInfo, type SliceBranchProposal } from "@permitzip/bim-script";
-import { FORK_MAIN_FROM_BRANCH, type AgentSession, type BranchMergeIntoResult } from "@permitzip/bim-sync";
+import { FORK_MAIN_FROM_BRANCH, type AgentSession, type BranchMergeIntoResult, type BranchReverseMergeResult } from "@permitzip/bim-sync";
 import { NO_AREA } from "./area";
 import type { Extra } from "./caller";
 import type { ModelAccess, ModelArgs, ToolResult } from "./host";
@@ -85,6 +85,12 @@ export type AgentBranchResult =
       readonly message: string;
     }
   | {
+      /** #1488: a reviewed merge reversal: `preview` (nothing created), `created` (reversal branch opened, Main unchanged), `conflict` or `already_reversed`. */
+      readonly status: "reverse_merge";
+      readonly result: BranchReverseMergeResult;
+      readonly message: string;
+    }
+  | {
       /** #850: approval-gated hosted branch merge execution landed on Main or the branch's parent. */
       readonly status: "merged";
       readonly branch: { readonly id: string; readonly name: string; readonly state: string };
@@ -133,6 +139,8 @@ export interface CallerBranchActions {
   }): Promise<AgentBranchResult>;
   /** #1339: merge a branch into another branch (never Main). Optional for custom hosts; the tool falls back to `mergeIntoBranchSession`. */
   mergeInto?(input: MergeIntoSessionInput): Promise<AgentBranchResult>;
+  /** #1488: preview or start a reviewed reversal branch for a specific historical merge revision on Main. Optional for custom hosts; falls back to `reverseMergeBranchSession`. */
+  reverseMerge?(input: ReverseMergeSessionInput): Promise<AgentBranchResult>;
   /**
    * Close a branch (by id, composite id or exact name): it keeps its history and becomes read-only.
    * Never a delete. Optional for custom hosts; the tool falls back to `closeBranchSession`.
@@ -894,6 +902,38 @@ export async function mergeIntoBranchSession(input: MergeIntoSessionInput): Prom
   return { status: "merge_into", result: reply, message: reply.message };
 }
 
+export interface ReverseMergeSessionInput {
+  readonly session: AgentSession;
+  readonly revision: number;
+  readonly preview?: boolean;
+  readonly name?: string;
+  readonly summary?: string;
+  readonly expectMainHead?: number;
+}
+
+export const REVERSE_MERGE_UNAVAILABLE_WORDS =
+  "Reversing a merge from history isn't available on this model server yet. Ask your administrator to update the server.";
+
+/** Preview or start a reviewed reversal branch for a Main merge revision (`branch_reverse_merge`, #1488). */
+export async function reverseMergeBranchSession(input: ReverseMergeSessionInput): Promise<AgentBranchResult> {
+  const { session } = input;
+  if (!session.branchesAvailable()) return { status: "refused", message: NO_BRANCHES_MESSAGE };
+  if (!session.reverseMergeAvailable()) return { status: "refused", message: REVERSE_MERGE_UNAVAILABLE_WORDS };
+  const reply = await session.request({
+    type: "branch_reverse_merge",
+    revision: input.revision,
+    ...(input.preview ? { preview: true } : {}),
+    ...(input.name ? { name: input.name } : {}),
+    ...(input.summary ? { summary: input.summary } : {}),
+    ...(input.expectMainHead !== undefined ? { expectMainHead: input.expectMainHead } : {}),
+  });
+  if (reply.type === "request_refused") return { status: "refused", message: reply.reason };
+  if (reply.type !== "branch_reverse_merge_result") {
+    return { status: "refused", message: `Unexpected model server reply (${reply.type}) while reversing merge Rev ${input.revision}.` };
+  }
+  return { status: "reverse_merge", result: reply, message: reply.message };
+}
+
 /** Only an exact id in this model can restore a closed branch. Names are reusable. */
 export function resolveReopenTarget(
   branches: readonly BranchRef[], target: string, baseModelId: string,
@@ -1045,6 +1085,7 @@ export function sessionBranchActions(
       },
 
       mergeInto: mergeIntoBranchSession,
+      reverseMerge: reverseMergeBranchSession,
 
       async close({ session, target, reason }) {
         const result = await closeBranchSession({ session, target, ...(reason !== undefined ? { reason } : {}) });

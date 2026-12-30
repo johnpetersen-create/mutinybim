@@ -14,7 +14,7 @@ import type { AddressInfo } from "node:net";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import type { ModelState } from "@permitzip/bim-kernel";
 import { mergeProposalChecks, type ProposalCheckInput } from "@permitzip/bim-lint";
-import { ShortOfMemoryError, VIEW_RENDER_LIMITS, ViewRenderers } from "@permitzip/bim-mcp";
+import { ChildMemory, ShortOfMemoryError, VIEW_RENDER_LIMITS, ViewRenderers } from "@permitzip/bim-mcp";
 import { starterModel } from "@permitzip/bim-mcp/local";
 import { loadSolidEngine } from "../src/render/solid-engine";
 
@@ -29,7 +29,7 @@ describe("with a stand-in for the process", () => {
   const children: ChildProcess[] = [];
 
   /** A process that does `then` once it holds the whole model. */
-  const pool = (then: string | ((index: number) => string), limits: ConstructorParameters<typeof ViewRenderers>[0] = {}, available: () => number | null = () => null) => {
+  const pool = (then: string | ((index: number) => string), limits: ConstructorParameters<typeof ViewRenderers>[0] = {}, available: () => number | null = () => null, memory?: ChildMemory) => {
     const made = new ViewRenderers({ checkTimeoutMs: 15_000, ...limits }, () => {
       const child = spawn(process.execPath, ["-e", `
         process.on("message", (m) => { if (m.draw) { ${typeof then === "string" ? then : then(children.length)} } });
@@ -37,7 +37,7 @@ describe("with a stand-in for the process", () => {
       `], { stdio: ["ignore", "ignore", "pipe", "ipc"], serialization: "advanced" });
       children.push(child);
       return child;
-    }, available);
+    }, available, memory);
     pools.push(made);
     return made;
   };
@@ -137,6 +137,61 @@ describe("with a stand-in for the process", () => {
       controller.abort();
       await stopped;
     }
+  });
+
+  it("waits for an already retiring worker before refusing the next queued check", async () => {
+    const { memoryMb, spareMb, smallCheckIds } = VIEW_RENDER_LIMITS;
+    const large = { changedIds: Array.from({ length: smallCheckIds + 1 }, (_, i) => `e${i}`) };
+    const needed = memoryMb + spareMb;
+    // Recycling removes the worker from idle immediately. Its memory is still in use until exit.
+    const checks = pool(done(small.revision), { maxJobs: 1 },
+      () => children[0]?.killed && !children[0].signalCode ? needed - 1 : needed);
+    const first = checks.proposalChecks(small, large);
+    const second = checks.proposalChecks(small, large);
+    await expect(Promise.all([first, second])).resolves.toMatchObject([{ complete: true }, { complete: true }]);
+    expect(children).toHaveLength(2);
+    expect(children[0]!.signalCode).toBe("SIGKILL");
+  });
+
+  it("reclaims a picture that became idle while a branch waited for its share", async () => {
+    const { smallCheckMb, spareMb } = VIEW_RENDER_LIMITS;
+    const needed = smallCheckMb + spareMb;
+    const memory = new ChildMemory(smallCheckMb + 512);
+    let pressure = false;
+    const checks = pool(index => index === 0 ? 'if (m.finish) process.send({ done: true });' : done(small.revision), {},
+      () => pressure && !children[0]?.signalCode ? needed - 1 : needed, memory);
+    const picture = checks.render(small, [{ kind: "view", targetId: "a", label: "a", maxPx: 100 }]);
+    await until(() => children.length === 1);
+    const branch = checks.proposalChecks(small, input);
+    await until(() => memory.stats().waiting === 1);
+    pressure = true;
+    children[0]!.send({ draw: true, finish: true });
+    await picture;
+    await expect(branch).resolves.toMatchObject({ complete: true });
+    expect(children[0]!.signalCode).toBe("SIGKILL");
+    expect(memory.stats()).toMatchObject({ processes: 1, waiting: 0 });
+  });
+
+  it("can replace its own reserved warm worker if memory drops during the wait", async () => {
+    const { smallCheckMb, spareMb } = VIEW_RENDER_LIMITS;
+    const needed = smallCheckMb + spareMb;
+    const memory = new ChildMemory(smallCheckMb + 512);
+    let pressure = false;
+    const checks = pool(done(small.revision), {},
+      () => pressure && !children[0]?.signalCode ? needed - 1 : needed, memory);
+    await checks.proposalChecks(small, input);
+    const other = await memory.take({ startMb: smallCheckMb, mostMb: smallCheckMb });
+    const branch = checks.proposalChecks(small, input);
+    await until(() => memory.stats().waiting === 1);
+    expect(checks.stats().idle).toBe(0);
+    pressure = true;
+    other.release();
+    await expect(branch).resolves.toMatchObject({ complete: true });
+    expect(children[0]!.signalCode).toBe("SIGKILL");
+    expect(children).toHaveLength(2);
+    expect(memory.stats()).toMatchObject({ processes: 1, waiting: 0 });
+    checks.close();
+    await until(() => memory.stats().processes === 0);
   });
 
   it("still refuses a check if the idle worker exited without freeing enough memory", async () => {

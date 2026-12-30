@@ -1,3 +1,4 @@
+import { isSteelJoist } from "./steel-joist";
 import { readFootingOutline } from "./footing-outline";
 import { beamVerticalDepthMm, beamSizeComponents, elementsOfKind, kindsWrittenSince, memberSectionOutline, paramValue } from "@permitzip/bim-kernel";
 import { elementPlacementOf, elementTypeValue } from "@permitzip/bim-pack/runtime";
@@ -446,6 +447,8 @@ function read(elements: Elements): Frame {
   const placementOf = placementReader(elements);
 
   for (const b of elementsOfKind(elements, "beam")) {
+    // A coordination envelope has neither an analytical section nor a verified support path.
+    if (isSteelJoist(b.classId)) continue;
     const at = placementOf(b);
     const p = at?.p;
     if (!at || p?.kind !== "line") {

@@ -14,6 +14,7 @@ import type { WalkRider } from "./walk-mover-point";
 export interface WalkDoorSpec {
   readonly operation: string;
   readonly sectional?: boolean;
+  readonly straightLiftMm?: number;
   readonly along: Vec2;
   readonly sweeps: readonly { readonly hinge: Vec2; readonly toward: Vec2; readonly out: Vec2; readonly r: number }[];
 }
@@ -218,11 +219,10 @@ export class WalkDoor {
     const panel = panels[0]?.bounds;
     const track = all.findLast(p => !p.closes)?.bounds;
     if (spec.sectional && panel && track) {
-      // SECTIONAL_DOOR_BODY emits its lining, if any, then the vertical and
-      // horizontal track on each side. They stay where they are: the sections
-      // follow the last one's elevation, on its side of the wall.
+      // On returning tracks the last fixed part gives the turn elevation.
+      // Straight tracks instead carry every section up by the same distance.
       const side = Math.sign(track.min.z + track.max.z - panel.min.z - panel.max.z);
-      this.roll(panels, axes, along, normal, side, (track.min.y + track.max.y) / 2);
+      this.roll(panels, axes, along, normal, side, (track.min.y + track.max.y) / 2, spec.straightLiftMm);
     } else if (moving.length && spec.operation === "ROLLINGUP") {
       this.roll(moving, axes, along, normal);
     } else {
@@ -308,7 +308,7 @@ export class WalkDoor {
 
   /** Group overlapping stiles, rails and glass into rigid sections. As each
    * top hinge reaches the header it follows the horizontal track. */
-  private roll(parts: Piece[], axes: THREE.Matrix4, along: THREE.Vector3, normal: THREE.Vector3, side = 1, trackY?: number): void {
+  private roll(parts: Piece[], axes: THREE.Matrix4, along: THREE.Vector3, normal: THREE.Vector3, side = 1, trackY?: number, straightLiftMm?: number): void {
     const box = extent(parts);
     const sections: Piece[][] = [];
     let top = -Infinity;
@@ -346,6 +346,12 @@ export class WalkDoor {
     if (!panels.some((p) => this.grips(p.pivot, axes, p.box, 0, p.on, 0))) {
       const held = panels.find((p) => p.box.max.y > box.min.y + LIFT_FROM_M) ?? panels.at(-1);
       if (held) this.plainHandles(held.pivot, axes, held.box, 0);
+    }
+    if (straightLiftMm !== undefined) {
+      this.motions.push(t => {
+        for (const { pivot, origin } of panels) pivot.position.y = origin.y + t * straightLiftMm * MM;
+      });
+      return;
     }
     const turn = trackY ?? top;
     this.motions.push(t => {

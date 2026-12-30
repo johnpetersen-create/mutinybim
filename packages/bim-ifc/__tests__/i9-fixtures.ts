@@ -136,6 +136,17 @@ export class IfcText {
     return door;
   }
 
+  /** A window filling an opening in `wallId`, centred `along` the wall from its start, `sill` mm above its base. */
+  window(storey: string, wallId: number, wallStart: readonly [number, number], along: number, width: number, height: number, sill: number, mark: string): number {
+    const openingShape = this.body([this.extrude(this.rect(width, 600), height)]);
+    const opening = this.add("IFCOPENINGELEMENT", `${this.guid()},$,'Opening',$,$,#${this.place(this.storeyPlacements.get(storey) ?? null, this.axis3([wallStart[0] + along, wallStart[1], sill]))},#${openingShape},$,.OPENING.`);
+    this.add("IFCRELVOIDSELEMENT", `${this.guid()},$,$,$,#${wallId},#${opening}`);
+    const winShape = this.body([this.extrude(this.rect(width, 80), height)]);
+    const win = this.product(storey, "IFCWINDOW", "Window", [wallStart[0] + along, wallStart[1], sill], winShape, `${f(height)},${f(width)},.WINDOW.,.SINGLE_PANEL.,$`, { tag: mark });
+    this.add("IFCRELFILLSELEMENT", `${this.guid()},$,$,$,#${opening},#${win}`);
+    return win;
+  }
+
   system(name: string, predefined: string): number {
     return this.add("IFCDISTRIBUTIONSYSTEM", `${this.guid()},$,'${name}',$,$,$,.${predefined}.`);
   }

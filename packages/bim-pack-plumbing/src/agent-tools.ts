@@ -11,6 +11,7 @@ import { reviewExpansionTank } from "./plumbing/expansion-tank-review";
 import { reviewApplianceVent } from "./vents/appliance-vent-review";
 import { reviewCombustionAir } from "./plumbing/combustion-air-review";
 import { compressedAirLoop } from "./plumbing/compressed-air-loop";
+import { fixtureUnitSources } from "./plumbing/fixture-unit-sources-read";
 import { reviewHotWaterLoop } from "./plumbing/hot-water-loop-review";
 import { reviewTrapArms } from "./checks/trap-arm-review";
 import { reviewRoofDrainage } from "./drainage/roof-review";
@@ -219,6 +220,7 @@ export const PLUMBING_PACK_READS: readonly PlumbingPackRead[] = [
   { id: "plumbing.compressed_air_loop", label: "Dry compressed air loop pressure and flow", run: compressedAirLoop },
   { id: "plumbing.review_hot_water_loop", label: "Review a water heater's return and the pipe to each outlet", run: reviewHotWaterLoop },
   { id: "plumbing.review_trap_arms", label: "Measure each fixture's trap arm against its limit", run: reviewTrapArms },
+  { id: "plumbing.fixture_unit_sources", label: "Where each fixture's supply and drainage fixture units come from", run: fixtureUnitSources },
   { id: "plumbing.review_roof_drainage", label: "Review a roof's drains and overflow", run: reviewRoofDrainage },
   { id: "bim_plumbing_catalog", label: "Pipe types, pipe systems' looks and sizing", run: (model, _input, scope) => ({ ...plumbingCatalog(model), ...stacksRead(model, scope) }) },
 ];

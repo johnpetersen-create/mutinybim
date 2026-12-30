@@ -17,6 +17,7 @@ import {
   componentBaseMm,
   componentHeightMm,
   flatFinishSkin,
+  hasBeamEndCuts,
   rectangularBeamPrism,
   rolledBeamMesh,
   columnSolidBlocks,
@@ -1086,12 +1087,17 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
         };
         return [{ ...solid, planFootprint: { halfLength: (planLen + span(dx, dy)) * MM / 2, halfWidth: span(-dy, dx) * MM / 2, yaw } }];
       }
-      if (p && Math.abs(p.endOffsetMm - p.startOffsetMm) > 1e-6) {
-        // Pitching a box would rotate the end faces and change the vertical depth.
+      if ((p && Math.abs(p.endOffsetMm - p.startOffsetMm) > 1e-6) || hasBeamEndCuts(el)) {
+        // Pitching a box would rotate the end faces and change the vertical depth; mitred ends are not a box.
         const block = rectangularBeamPrism(el, { elements: model?.elements ?? {}, floorMm: floor });
         const solid = block && prismsSolid(el.id, el.version, "structure", [block]);
-        // A mesh has no footprint in the plan pick. State the beam's, so it is found like a level beam's box.
-        return solid ? [{ ...solid, planFootprint: { halfLength: (planLen / 2) * MM, halfWidth: (width / 2) * MM, yaw } }] : [];
+        if (!solid || !block) return [];
+        // A mesh has no footprint in the plan pick. State the beam's, covering any mitred corners.
+        const u = { x: dx / planLen, y: dy / planLen };
+        const midX = (el.start.x + el.end.x) / 2;
+        const midY = (el.start.y + el.end.y) / 2;
+        const halfLength = Math.max(planLen / 2, ...block.outline.map((q) => Math.abs((q.x - midX) * u.x + (q.y - midY) * u.y)));
+        return [{ ...solid, planFootprint: { halfLength: halfLength * MM, halfWidth: (width / 2) * MM, yaw } }];
       }
       const hasExplicitSize = el.widthMm !== undefined || el.depthMm !== undefined;
       const h = p || hasExplicitSize ? depth : 600;

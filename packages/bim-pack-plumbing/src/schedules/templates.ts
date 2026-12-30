@@ -51,6 +51,26 @@ export const PLUMBING_FIXTURE_SCHEDULE = list(
   true,
 );
 
+/** Fixture units with where each value comes from: a stated source, the fixture's own value, a source given for another value, or "Not stated". No filter, so a fixture with no units shows as blank. */
+export const FIXTURE_UNIT_SOURCE_SCHEDULE = list(
+  "Fixture units and their sources",
+  ["mep.plumbing_fixture"],
+  [
+    field("mark", "MARK"),
+    field("family", "FIXTURE"),
+    field("load.wsfu_cold", "CW WSFU"),
+    field("load.basis.wsfu_cold", "CW SOURCE", { hideWhenEmpty: true }),
+    field("load.wsfu_hot", "HW WSFU"),
+    field("load.basis.wsfu_hot", "HW SOURCE", { hideWhenEmpty: true }),
+    field("load.wsfu_total", "TOTAL WSFU"),
+    field("load.basis.wsfu_total", "TOTAL SOURCE", { hideWhenEmpty: true }),
+    field("load.dfu", "DFU"),
+    field("load.basis.dfu", "DFU SOURCE", { hideWhenEmpty: true }),
+  ],
+  [],
+  false,
+);
+
 /** Water heaters: kind, gas input, hot water demand served and connections. */
 export const WATER_HEATER_SCHEDULE = list(
   "Water heater schedule",
@@ -93,6 +113,7 @@ export const PLUMBING_SCHEDULE_TEMPLATE_NAMES = [
   { key: "plumbing_fixture_schedule", name: PLUMBING_FIXTURE_SCHEDULE.name },
   { key: "water_heater_schedule", name: WATER_HEATER_SCHEDULE.name },
   { key: "pump_schedule", name: PUMP_SCHEDULE.name },
+  { key: "fixture_unit_source_schedule", name: FIXTURE_UNIT_SOURCE_SCHEDULE.name },
 ] as const;
 
 const template = (key: string, definition: ScheduleDefinitionV2, description: string): LibraryRow => ({
@@ -104,4 +125,5 @@ export const PLUMBING_SCHEDULE_TEMPLATES: readonly LibraryRow[] = [
   template("plumbing_fixture_schedule", PLUMBING_FIXTURE_SCHEDULE, "Every plumbing fixture with its mark, type, cold, hot and total water fixture units, drainage fixture units and connection sizes; totals at the foot."),
   template("water_heater_schedule", WATER_HEATER_SCHEDULE, "Every water heater with its kind, gas input and cold, hot and gas connections."),
   template("pump_schedule", PUMP_SCHEDULE, "Every pump on the piping with its flow and connection size."),
+  template("fixture_unit_source_schedule", FIXTURE_UNIT_SOURCE_SCHEDULE, "Every plumbing fixture with its water supply and drainage fixture units and where each value comes from."),
 ];

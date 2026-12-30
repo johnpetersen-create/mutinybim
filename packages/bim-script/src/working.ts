@@ -17,6 +17,8 @@ interface Working {
   readonly withEdits?: <T>(stage: () => T) => T;
   readonly comparing?: () => boolean;
   readonly uneditedInput?: () => ModelState | undefined;
+  /** The initial model snapshot before this script staged any edits. */
+  readonly baselineModel?: () => ModelState;
   readonly packs: PackSet | undefined;
   readonly touchedIds?: () => readonly string[];
   readonly features?: ReadonlySet<string>;
@@ -143,6 +145,21 @@ export function onCompleteWorking<T>(
     );
   }
   return runInWorkingScope(w, () => read(w.model(), w.touchedIds ? w.touchedIds() : []));
+}
+
+/** Like `onWorking`, also supplying the unedited initial model snapshot and the element IDs created/edited so far. */
+export function onBaselineAndWorking<T>(
+  ctx: ScriptContext,
+  helper: string,
+  read: (baseline: ModelState, working: ModelState, touchedIds: readonly string[]) => T,
+): T {
+  const w = WORKING.get(ctx);
+  if (!w) throw new KitContextError(helper);
+  return runInWorkingScope(w, () => {
+    const working = w.model();
+    const baseline = w.baselineModel ? w.baselineModel() : (w.uneditedInput?.() ?? working);
+    return read(baseline, working, w.touchedIds ? w.touchedIds() : []);
+  });
 }
 
 /** Like `onWorking`, also supplying the element IDs created/edited so far by the running script. */

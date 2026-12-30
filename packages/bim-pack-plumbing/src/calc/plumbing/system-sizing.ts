@@ -178,6 +178,11 @@ const TYPICAL_LOAD_CLOSET_DFU = 3;
 const SINGLE_DRAIN_FIXTURES = new Set(PLUMBING_STARTER_CONNECTION_TYPES
   .filter((entry) => (entry.quantities?.dfu ?? 0) > 0 && !WATER_CLOSET.test(entry.description))
   .map((entry) => entry.description.toLowerCase()));
+/** Table 604.5 does not split fixtures by private/public occupancy; fall back to the base fixture name when qualified. */
+function supplyMinRow(name: string) {
+  return findFixtureRow(TABLE_604_5, name) ?? findFixtureRow(TABLE_604_5, name.replace(/,\s*(?:private|public)\b/gi, ""));
+}
+
 /** Table 604.5's usual fixture supply minimum, for a fixture the table can't be read for by name. */
 const USUAL_FIXTURE_MIN_IN = 0.5;
 const SIZED_WATER: ReadonlySet<SystemKind> = new Set(["domestic_cold_water", "domestic_hot_water"]);
@@ -453,14 +458,14 @@ function sizeWater(model: ModelState, system: MepSystem, ipc: IpcEdition, settin
       // Table 604.5: the branch to a single fixture is no smaller than the fixture's minimum.
       const childKids = lw.walk.children.get(n) ?? [];
       const fixtureNames = childKids.map((k) => partNameOf(model, k)).filter((x): x is string => x !== null);
-      const named = fixtureNames.length === 1 && fixtureNames[0] ? findFixtureRow(TABLE_604_5, fixtureNames[0]) : null;
+      const named = fixtureNames.length === 1 && fixtureNames[0] ? supplyMinRow(fixtureNames[0]) : null;
       // A pipe ending at one fixture or load point is its fixture supply: Table 604.5 by name, else the table's usual 1/2 in.
       const endsAtFixture = childKids.length > 0 && childKids.every((k) => segOf(model, k) === null && (lw.walk.children.get(k) ?? []).length === 0);
       // So is every pipe that serves that one fixture alone, back to the main it tees off: 604.5 has the supply at the
       // table's size reach to within 30 in. of the fixture, so no piece between the main and the fixture is smaller.
       const only = sole.get(n);
       const soleName = only ? partNameOf(model, only) : null;
-      const soleRow = only ? ((soleName ? findFixtureRow(TABLE_604_5, soleName) : null) ?? { fixture: "fixture supply", minIn: USUAL_FIXTURE_MIN_IN }) : null;
+      const soleRow = only ? ((soleName ? supplyMinRow(soleName) : null) ?? { fixture: "fixture supply", minIn: USUAL_FIXTURE_MIN_IN }) : null;
       const minRow = named ?? soleRow ?? (endsAtFixture ? { fixture: "fixture supply", minIn: USUAL_FIXTURE_MIN_IN } : null);
       const sizes = [...spec.sizes].sort((a, b) => a.nominalIn - b.nominalIn);
       const fits = (s: (typeof sizes)[number]) => {

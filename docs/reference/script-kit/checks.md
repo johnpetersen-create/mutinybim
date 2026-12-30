@@ -68,6 +68,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`checks.orphanRuns`](#checksorphanruns): Segments and fittings that reach no equipment: by default no part joined to a run of `system`, directly (run_segment.links) or through a fitting port (run_fitting.ports[].link).
 - [`checks.groupedClashReport`](#checksgroupedclashreport): Read-only lint findings on the script's native working model, grouped by rule and level.
 - [`checks.findingLedger`](#checksfindingledger): The finding ledger for some elements, read-only (#2261): each finding about them (clashes checked near them, the model's own sources such as blocking open questions and requirements, and every decision on file that names them), where it stands on this copy (`open`, `accepted_known`, `waived`, `deferred_to_stage`, `override`, `earlier_version` for a decision on an older check version, `lapsed`), who decided, when and why, a `retracted` field when the latest decision took an earlier one back (the finding reads open again), and the questions and determinations it links to: an RFI its decision's reason cites by number or id (whole word), one linked by a typed link to `{ kind: "finding", id }`, and a determination linked to a cited question. `found` is true when a source reported it this run, false when its source was read and didn't, null when its source wasn't read. `sources` picks source ids (`"lint_rule"` is the clash check; an unknown id is refused); `open: true` keeps only those still needing someone.
+- [`checks.feasibility`](#checksfeasibility): Evaluate inherited edit locks and cross-trade checkpoint feasibility for the script's edits against its unedited input snapshot (#886).
 - [`checks.riskReport`](#checksriskreport): Where the design is weakest, read-only: every finding from the chosen sources (`"clashes"`, `"ruleset:documents"` or another lint rule set, `"questions:open"`) put once in the room or space it is in, else its level (`bucket: "level"` for levels only), with counts by source and by category (rule id or question type), floor area, density per 1,000 sf (or per 100 m² in metric) and the elements named.
 - [`checks.compareOptions`](#checkscompareoptions): Design options side by side, read-only: the model as it stands (`baseline`) and one to four `ScenarioOverlay` options on the metrics you name, all from one model revision (`basis.revision`, plus a sha384 per option).
 
@@ -3149,6 +3150,96 @@ export default defineScript({
     const duct = routes.along(ctx, { level, domain: "duct", size: routes.rect(units.in(12), units.in(8)), system: { id: "supply", kind: "supply_air" }, height: units.ft(9), points: [at(0, 10), at(20, 10)] }).segment(1);
     const ledger = checks.findingLedger(ctx, { elementIds: [duct, beam], sources: ["lint_rule"] });
     ctx.report("Finding ledger", ledger.entries.map((e) => ({ finding: e.findingId, standing: e.standingWords, decidedBy: e.decision?.decidedBy ?? null, rfis: e.links.questions.map((q) => q.label) })));
+  },
+});
+```
+
+</details>
+
+## checks.feasibility
+
+Evaluate inherited edit locks and cross-trade checkpoint feasibility for the script's edits against its unedited input snapshot (#886). Validates direct and indirect writes (shared part/element types, level shifts, system edits, host moves/deletes) against model locks and parent-to-child inherited lock policies, discovers spatial/network/clearance impacts (including NEC 110.26 panel working spaces), tracks baseline findings vs newly introduced violations and traceable person-authorized exceptions, and returns explicit `unknown` evidence (never `pass`) when linked models are missing/unread or the slice is incomplete. See the `cross-trade-feasibility` example.
+
+```ts
+feasibility(ctx: ScriptContext, spec: FeasibilitySpec): CrossTradeFeasibilityReport
+```
+
+Topics: feasibility, inherited edit locks, edit lock, indirect write, checkpoint policy, cross-trade, working space, panel clearance, baseline finding, authorized exception, missing link, unknown evidence, reroute register
+
+<details><summary>Example script</summary>
+
+```ts
+// Cross-trade checkpoint feasibility and inherited edit-lock check (#886).
+// Routes a supply duct near an electrical panelboard while inheriting a parent
+// structural edit lock, verifies that a duct clearing solids but entering the
+// panel's NEC 110.26 working space fails naming both element IDs, and shows
+// how missing links produce explicit unknown.
+import { building, checks, defineScript, equipment, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  reads: { all: true },
+  parameters: {
+    enterWorkingSpace: { type: "boolean", label: "Enter working space", default: true, description: "Route the duct through the panel's NEC 110.26 working space (triggers fail citing both IDs)" },
+    simulateMissingLink: { type: "boolean", label: "Simulate missing link", default: false, description: "Report an unread linked reference model (produces unknown rather than pass)" },
+  },
+  run(ctx, p) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { id: "L1", name: "Level 1", elevation: units.ft(0) });
+    const at = (xFt: number, yFt: number) => ({ x: units.ft(xFt), y: units.ft(yFt) });
+
+    // Place a 208V panelboard whose NEC 110.26 working space extends 36 in. in front of its door (+Y).
+    const panel = equipment.place(ctx, {
+      id: "lp-feasibility",
+      type: "builtin:panelboard-225-mcb@3",
+      level,
+      at: at(20, 20),
+      height: units.in(48),
+      mark: "LP-FEAS",
+    });
+
+    // Parent study locks existing structure; child scope inherits that lock and requires clearances + hard clashes.
+    const parentPolicy = {
+      scopeId: "building-coordination",
+      editLocks: {
+        scopeId: "building-coordination",
+        locks: [{ id: "lock-structure", selector: { categories: ["structure"] }, reason: "Existing building structure is fixed" }],
+      },
+      requiredChecks: ["clearance-intrusion", "clash-hard"],
+    };
+
+    // Route a supply duct either through the panel working space (y = 21.5 ft, z = 5 ft — clears panel solid!)
+    // or clear of the working space (y = 26 ft, z = 9 ft).
+    const ductY = p.enterWorkingSpace ? 21.5 : 26;
+    const ductZ = p.enterWorkingSpace ? 5 : 9;
+    const run = routes.along(ctx, {
+      level,
+      domain: "duct",
+      size: routes.rect(units.in(12), units.in(8)),
+      system: { id: "sys-feas-sa", name: "Feasibility Supply", kind: "supply_air" },
+      height: units.ft(ductZ),
+      points: [at(16, ductY), at(24, ductY)],
+      capEnd: true,
+    });
+
+    const report = checks.feasibility(ctx, {
+      policy: {
+        scopeId: "duct-reroute-trial",
+        parent: parentPolicy,
+      },
+      includeConnectivity: false,
+      ...(p.simulateMissingLink ? { missingLinks: ["Arch_Linked.ifc"] } : {}),
+    });
+
+    ctx.report("Feasibility checkpoint", {
+      verdict: report.verdict,
+      summary: report.summary,
+      panelId: panel.id,
+      ductId: run.segment(1),
+      inheritedFrom: report.inheritedFrom,
+      introduced: report.findings.introduced.map((f) => ({ rule: f.rule, elementIds: f.elementIds, message: f.message })),
+      unknowns: report.unknowns,
+    });
+    ctx.label(`Cross-trade feasibility: ${report.verdict}`);
   },
 });
 ```

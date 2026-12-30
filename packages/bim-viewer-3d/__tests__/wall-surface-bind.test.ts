@@ -49,4 +49,26 @@ describe("walls bound to a pitched roof in 3D", () => {
     expect(Math.min(...roofZs)).toBe(4000);
     expect(Math.max(...roofZs)).toBe(6000 + 250);
   });
+
+  it("keeps 3D mesh vertices at or below a bound roof or level head when the base slopes, while an unbound wall slopes parallel", () => {
+    const m = twoLevels("viewer-sloped-base-bound-head");
+    m.ok({ type: "create_element", elementId: "r", kind: "architecture.roof", levelId: "L2", placement: { kind: "area", outline: FOOTPRINT } });
+    m.ok({ type: "create_element", elementId: "w-roof", kind: "wall", levelId: "L1", placement: { kind: "line", start: { x: 1000, y: 1000 }, end: { x: 7000, y: 1000 } }, topSurface: { to: "roof", elementId: "r" } });
+    m.ok({ type: "create_element", elementId: "w-level", kind: "wall", levelId: "L1", placement: { kind: "line", start: { x: 1000, y: 3000 }, end: { x: 7000, y: 3000 } }, topLevelId: "L2" });
+    m.ok({ type: "create_element", elementId: "w-free", kind: "wall", levelId: "L1", placement: { kind: "line", start: { x: 1000, y: 5000 }, end: { x: 7000, y: 5000 } }, size: { heightMm: 3800 } });
+    for (const id of ["w-roof", "w-level", "w-free"]) {
+      const el = m.head.elements[id];
+      if (el?.kind !== "wall" || el.placement?.kind !== "line") throw new Error(`missing line wall ${id}`);
+      m.ok({ type: "set_element_placement", elementId: id, placement: { ...el.placement, startOffsetMm: 200, endOffsetMm: 800 } });
+    }
+    for (const id of ["w-roof", "w-level"]) {
+      const zs = elementSolids(m.head.elements[id]!, undefined, m.head).flatMap(heights);
+      expect(Math.min(...zs)).toBe(200);
+      expect(Math.max(...zs)).toBe(4000);
+      expect(zs).toContain(800);
+    }
+    const freeZs = elementSolids(m.head.elements["w-free"]!, undefined, m.head).flatMap(heights);
+    expect(Math.min(...freeZs)).toBe(200);
+    expect(Math.max(...freeZs)).toBe(4600);
+  });
 });

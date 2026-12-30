@@ -8,7 +8,7 @@ import {
   type Command, type ModelState, type PdfMarkupSpec, type Revision,
 } from '@permitzip/bim-kernel'
 import { ModelStore } from '../src/editor/model-store'
-import { PdfCutsheets } from '../src/editor/questions/PdfCutsheets'
+import { PdfCutsheets, PdfFileReview } from '../src/editor/questions/PdfCutsheets'
 import { checkCutsheet, cutsheetEdit, regionOf } from '../src/editor/questions/pdf-cutsheet'
 
 const mockDestroy = jest.fn()
@@ -29,7 +29,7 @@ function fixture(data = bytes) {
   return file
 }
 
-async function open(canEdit = true, read = jest.fn(async () => fixture())) {
+async function open(canEdit = true, read = jest.fn(async () => fixture()), fromFiles = false, allowed = true) {
   const store = new ModelStore()
   const id = asElementId('level')
   let model: ModelState = {
@@ -46,14 +46,16 @@ async function open(canEdit = true, read = jest.fn(async () => fixture())) {
   }
   const spec: PdfMarkupSpec = {
     note: 'Check clearance', elementIds: [id], style: 'rect',
-    evidence: { assetRef: 'fixture', digest: await contentDigestOf(bytes), reading: 'direct',
+    evidence: { assetRef: 'fixture', digest: await contentDigestOf(bytes, fromFiles ? 'sha384' : 'sha512'), reading: 'direct',
       locator: { kind: 'pdf_page', page: 2, region: { left: 0.1, top: 0.2, right: 0.4, bottom: 0.6 } } },
   }
   apply(cutsheetEdit(model, 'q1', spec))
-  const files = { list: async () => [{ id: 'fixture', name: 'Fixture.pdf' }], read, uploadPdf: jest.fn(async () => 'uploaded') }
+  const files = { list: jest.fn(async () => [{ id: 'fixture', name: 'Fixture.pdf' }]), read,
+    lookupPdf: jest.fn(async () => allowed ? { name: 'Fixture.pdf', audience: 'editors' as const } : null), uploadPdf: jest.fn(async () => 'uploaded') }
   const submit = jest.fn(apply)
-  const view = render(<PdfCutsheets ids={[id]} store={store} projectId="model" canEdit={canEdit} submit={submit} files={files} close={jest.fn()} />)
-  const link = await screen.findByRole('button', { name: /Fixture.pdf Page 2/ })
+  const props = { store, projectId: 'model', canEdit, submit, files, close: jest.fn() }
+  const view = render(fromFiles ? <PdfFileReview fileId="fixture" branchName="Review copy" {...props} /> : <PdfCutsheets ids={[id]} {...props} />)
+  const link = fromFiles ? await screen.findByRole('dialog') : await screen.findByRole('button', { name: /Fixture.pdf Page 2/ })
   return { ...view, submit, read, files, link, apply, spec, current: () => model }
 }
 
@@ -127,4 +129,57 @@ test('rejects empty or unrelated files and zero-area gestures', async () => {
   await expect(checkCutsheet(new Blob())).rejects.toThrow('32 MiB')
   await expect(checkCutsheet(fixture(new Uint8Array([1, 2])))).rejects.toThrow('PDF document')
   expect(regionOf({ x: 0, y: 0 }, { x: 0, y: 1 })).toBeNull()
+})
+
+test('Files opens without selection and edits the script pin without relinking or repinning it', async () => {
+  const { files, submit, current, spec } = await open(true, undefined, true)
+  await screen.findByLabelText('PDF markup regions')
+  expect(files.lookupPdf).toHaveBeenCalledWith('model', 'fixture', expect.any(AbortSignal))
+  expect(files.list).not.toHaveBeenCalled()
+  expect(screen.getByText(/Review copy · Files/)).toBeVisible()
+  expect(screen.getByText(/restricted to owner/)).toBeVisible()
+  fireEvent.change(screen.getByLabelText(/Marked pages/), { target: { value: '2' } })
+  fireEvent.click(await screen.findByRole('button', { name: /rect .* Check clearance/ }))
+  fireEvent.change(await screen.findByLabelText('Edit markup'), { target: { value: 'Check sill' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  expect(submit).toHaveBeenCalledTimes(1)
+  expect(pdfMarkupOf(current().elements.q1)).toMatchObject({ ...spec, note: 'Check sill' })
+  expect(files.read).toHaveBeenCalledTimes(1)
+})
+
+test('Files links new marks to a chosen level or an exact element id, never a fabricated subject', async () => {
+  const { submit, current } = await open(true, undefined, true)
+  await screen.findByLabelText('PDF markup regions')
+  for (const note of ['Level note', 'By id']) {
+    fireEvent.click(screen.getByRole('button', { name: 'Mark whole page' }))
+    fireEvent.change(screen.getByLabelText('New markup'), { target: { value: note } })
+    const save = screen.getByRole('button', { name: 'Link markup' })
+    expect(save).toBeDisabled()
+    if (note === 'By id') fireEvent.click(screen.getByRole('button', { name: 'Use element ID' }))
+    fireEvent.change(screen.getByLabelText(/Link to (level|element ID)/), { target: { value: 'level' } })
+    fireEvent.click(save)
+    expect(Object.values(current().elements).map(pdfMarkupOf).find(item => item?.note === note)).toMatchObject({
+      elementIds: ['level'], evidence: { assetRef: 'fixture', locator: { page: 1 } },
+    })
+  }
+  expect(submit).toHaveBeenCalledTimes(2)
+})
+
+test('Files hides marks on changed bytes and offers no edits to viewers', async () => {
+  const { submit } = await open(false, jest.fn(async () => fixture(new TextEncoder().encode('%PDF-1.7 changed'))), true)
+  await screen.findByLabelText('PDF markup regions')
+  expect(screen.queryByLabelText(/Marked pages/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  await screen.findByLabelText('PDF markup regions')
+  expect(screen.queryByText('Check clearance')).toBeNull()
+  expect(screen.queryByLabelText('New markup')).toBeNull()
+  expect(submit).not.toHaveBeenCalled()
+})
+
+test('a hidden upload exposes no title, mark or bytes from the file link', async () => {
+  const { read } = await open(false, undefined, true, false)
+  expect(await screen.findByRole('alert')).toHaveTextContent('unavailable')
+  expect(read).not.toHaveBeenCalled()
+  expect(screen.queryByText('Fixture.pdf')).toBeNull()
+  expect(screen.queryByText('Check clearance')).toBeNull()
 })

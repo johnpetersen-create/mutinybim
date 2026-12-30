@@ -645,6 +645,9 @@ export * from "./flythrough";
 export * from "./drawing/spec-sheet";
 // Configurable spatial containment and routing-zone policy rules.
 export * from "./policy/routing-zones";
+// Inherited edit-lock policy, indirect write validation, and checkpoint feasibility evaluation.
+export * from "./policy/edit-locks";
+export * from "./policy/feasibility";
 export * from "./discard-branch-changes";
 export * from "./words";
 // Linked point clouds: a bounded LAS sample, a plan cut, wall candidates and a deviation check (#2272).

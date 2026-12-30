@@ -9,7 +9,7 @@ import { landImport, planIfcImport, type Command, type ImportExtrusion, type Imp
  *   spans the remaining 25 mm to the plate's far face.
  * - A round takeoff out of its north side 60 mm above the centre line, and one up out of its top 150 mm south of
  *   it: each comes in as a tap set that far across the face it leaves through.
- * - A round duct with a round end cap on its east end.
+ * - A round duct with a round end cap on its east end, drawn rising 0.05 mm over its 5 m: it comes in level.
  * - Two upright 600 x 300 ducts, one 600 along x and one turned 30°: each keeps the turn the file draws.
  * - A 2 in. PVC drain falling exactly 1/4 in. per ft, the least its system takes, with every digit the file has: it
  *   comes in, its end heights put on the grid a drawn drain is stored on.
@@ -143,9 +143,9 @@ export function ifcFittingsSource(): ImportSource {
     // A 150 round branch up out of the top at x 5000, 150 south of the centre line.
     product(G.topTap, "IfcDuctFitting", "Takeoff", box([4925, -225, Z + 150], [5075, -75, Z + 200]), [port(p(G.topTap, 1), p(G.trunk, 4)), port(p(G.topTap, 2), p(G.topBranch, 1))]),
     product(G.topBranch, "IfcDuctSegment", "Branch 150 up", tube([5000, -150, Z + 200], { x: 0, y: 0, z: 1100 }, 75), [port(p(G.topBranch, 1), p(G.topTap, 2)), port(p(G.topBranch, 2), null)]),
-    // A 250 round duct 3 m south, its east end capped with a 20 mm disc.
-    product(G.round, "IfcDuctSegment", "Supply 250", tube([1000, -3000, Z], { x: 5000, y: 0, z: 0 }, 125), [port(p(G.round, 1), null), port(p(G.round, 2), p(G.roundCap, 1))]),
-    product(G.roundCap, "IfcDuctFitting", "Endcap", tube([6000, -3000, Z], { x: 20, y: 0, z: 0 }, 125), [port(p(G.roundCap, 1), p(G.round, 2))]),
+    // A 250 round duct 3 m south, its east end capped with a 20 mm disc and drawn 0.05 mm higher than its west end.
+    product(G.round, "IfcDuctSegment", "Supply 250", tube([1000, -3000, Z - 0.025], { x: 5000, y: 0, z: 0.05 }, 125), [port(p(G.round, 1), null), port(p(G.round, 2), p(G.roundCap, 1))]),
+    product(G.roundCap, "IfcDuctFitting", "Endcap", tube([6000, -3000, Z + 0.025], { x: 20, y: 0, z: 0 }, 125), [port(p(G.roundCap, 1), p(G.round, 2))]),
     // Two upright ducts north of the trunk: one with its 600 side along x, one turned 30°.
     product(G.upright, "IfcDuctSegment", "Riser 600x300", upright(5400, 1900, 0), []),
     product(G.uprightTurned, "IfcDuctSegment", "Riser 600x300 turned 30", upright(6700, 1900, 30), []),
@@ -193,14 +193,14 @@ export function showcaseIfcFittingsSheet(model: ModelState): Command[] {
       type: "create_text_note", itemId: "note-g937-ifc-fittings", ownerId: SHEET, at: { x: 19, y: 21 }, width: 290, textSize: 2.6,
       paragraphs: [
         { runs: [{ text: "DUCT FITTINGS FROM AN IFC FILE THAT LEAVES THEIR KIND UNSAID (mm)", bold: true }] },
-        { runs: [{ text: "End caps: a 25 mm plate on the 600x300 trunk's west end and a 20 mm disc on the 250 round duct's east end come in as caps, with the original duct lengths preserved." }] },
+        { runs: [{ text: "End caps: a 25 mm plate on the 600x300 trunk's west end and a 20 mm disc on the 250 round duct's east end come in as caps, with the original duct lengths preserved. The file draws the round duct 0.05 higher at its east end; it comes in level." }] },
         { runs: [{ text: "Takeoffs: the 150 branch out of the trunk's north side 60 above its centre line, and the one up out of its top 150 south of it, come in as taps set that far across the face. A takeoff that would stand past the face's edge, or a cap that isn't a thin plate the duct's own size, stays linked and says why." }] },
         { runs: [{ text: "Upright ducts: the two 600x300 risers north of the trunk, one with its 600 side east-west and one turned 30\u00b0, keep the turn the file draws." }] },
         { runs: [{ text: "Run ifc-fittings to list them with ifc.fittings(ctx, id), and a riser's turn with routes.section(ctx, id)." }] },
       ],
     },
     { type: "place_viewport", viewportId: "vp-g937-ifc-fittings-plan", sheetId: SHEET, viewId: PLAN, center: { x: 250, y: 164 }, scale: 50, title: "none" },
-    { type: "place_viewport", viewportId: "vp-g937-ifc-fittings-elev", sheetId: SHEET, viewId: ELEVATION, center: { x: 100, y: 74 }, scale: 50, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g937-ifc-fittings-elev", sheetId: SHEET, viewId: ELEVATION, center: { x: 100, y: 82 }, scale: 50, title: "none" },
     {
       type: "create_text_note", itemId: "note-g937-ifc-fittings-drain", ownerId: SHEET, at: { x: 19, y: 184 }, width: 118, textSize: 2.6,
       paragraphs: [

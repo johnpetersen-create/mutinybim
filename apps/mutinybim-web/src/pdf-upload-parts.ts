@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { randomUUID } from "node:crypto";
+import { pdfLimit } from "./pdf-file";
 import { uploadInput } from "./uploads";
 
 const chunkLimit = 2 * 1024 ** 2;
-export const pdfLimit = 32 * 1024 ** 2;
+export { pdfLimit };
 type Session = { readonly user: string; readonly grantId: string; readonly runId: string };
 type Transfer = Session & {
   model: string; name: string; data: Buffer; offset: number; expires: number; timer: NodeJS.Timeout;

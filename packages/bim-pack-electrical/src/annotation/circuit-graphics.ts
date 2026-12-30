@@ -1,4 +1,5 @@
 import { parseConductorSize, sizeLabel } from "@permitzip/bim-calc";
+import { isPlanSwitchLoad } from "../controls/plan-switch-load";
 import { electricalLinkDesign } from "../catalog/feeder-types";
 import { readBranchWireSettings, DEFAULT_BRANCH_WIRE_SETTINGS } from "../circuiting/wire-settings";
 import {
@@ -1576,7 +1577,7 @@ function switchLegs(model: ModelState, shown: ReadonlyMap<string, PartInstance>,
     if (!leg) continue;
     if (isLightingController(part, type)) {
       pushTo(controllersByLeg, leg, part);
-    } else if (type.definition.category === "lighting_fixture" || type.definition.category === "electrical_device") {
+    } else if (isPlanSwitchLoad(model.elements, part, type)) {
       pushTo(loadsByLeg, leg, part);
     }
   }

@@ -57,16 +57,29 @@ export {
   withLegacyToolNudge,
 } from "./scripts/coverage";
 export {
+  ADDITIVE_ROUTING_ELEMENT_KINDS,
   SCRIPT_APPLY_TOOL,
   SCRIPT_SAVE_PART_TYPE_TOOL,
   SCRIPT_TOOL_PACK_ID,
+  SESSION_APPROVAL_MAX_BRANCH_CREATES_CAP,
   SESSION_APPROVAL_MAX_CHANGES,
+  SESSION_APPROVAL_MAX_ROUTING_CHANGES,
   scriptApprovalTier,
   scriptCallAllowsSessionApproval,
   scriptRunAllowed,
+  type ScriptApprovalPolicy,
   type ScriptApprovalTier,
   type ScriptChangeSummary,
 } from "./scripts/tier";
+export {
+  GOVERNANCE_FULL_WITH,
+  TITLED_DECISIONS,
+  compactDecisionImpacts,
+  compactGovernance,
+  fullGovernance,
+  type CompactDecisionImpacts,
+  type FullGovernanceSummary,
+} from "./scripts/governance-summary";
 export {
   KEPT_PREVIEWS_MAX,
   KEPT_SCRIPT_ID,

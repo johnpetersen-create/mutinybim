@@ -195,6 +195,22 @@ doors, doors without a defined motion and linked IFC doors stay still.
   <img alt="A pair of open doors in Walk with the E shortcut at the bottom of the view" src="images/walk-doors-light.png" width="720">
 </picture>
 
+## Measuring and taking photos in Walk
+
+1. Aim the center dot at a model surface and press **5** or choose **Measure**.
+2. Move or turn to aim at the other surface. Press **5** again or choose **Set end**.
+3. Read **Length** for the straight line between the points, **Horizontal**
+   for the distance in plan, or **Height** for the difference in elevation.
+   For a floor and ceiling, use **Height** even when the points are offset.
+4. Press **4** or choose **Photo** to download a PNG. Press **5** to clear
+   the measurement.
+
+You can take a photo with or without a measurement. The photo includes
+an open cutaway and any completed measurement. It stays on your device.
+Verify critical dimensions on site.
+
+<img alt="A downloaded Walk photo with two marked points and three distances in project units" src="images/walk-photo.png" width="720">
+
 ## Levels
 
 Parts and runs sit on a level. A blank model starts with one.
@@ -501,7 +517,9 @@ These are the keys the tooltips name.
 | `B` | Box select |
 | `S` | Split a run |
 | `F` | Fit everything in view |
-| `5` | Orthographic on or off (3D) |
+| `5` | Orthographic on or off in 3D outside Walk |
+| `4` | Save a photo in Walk |
+| `5` | Mark a measurement point or clear the result in Walk |
 | `E` | Open or close a nearby door in first-person Walk |
 | `]` / `[` | Rise / drop 1 ft while routing |
 | `O` | Offset around, while routing |

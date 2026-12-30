@@ -33,12 +33,12 @@ interface Plane {
 }
 
 /** A roof at `z` on Level 1 with no shape of its own, made of these slabs. */
-function roofFile(planes: readonly Plane[], thickness = 40, z = 2400, cut?: "slab" | "roof"): string {
+function roofFile(planes: readonly Plane[], thickness = 40, z = 2400, cut?: "slab" | "roof", predefined = ".NOTDEFINED."): string {
   const t = IfcText.start();
   t.storey("Level 1", 0);
   const storeyPlace = t.storeyPlacements.get("Level 1") ?? null;
   const roofPlace = t.place(storeyPlace, t.axis3([0, 0, z]));
-  const roof = t.add("IFCROOF", `${t.guid()},$,'Roof',$,$,#${roofPlace},$,$,.NOTDEFINED.`);
+  const roof = t.add("IFCROOF", `${t.guid()},$,'Roof',$,$,#${roofPlace},$,$,${predefined}`);
   const storey = t.storeys.get("Level 1");
   if (storey) t.contained.set(storey, [roof]);
   const parts = planes.map((pl) => {
@@ -204,5 +204,203 @@ describe("#925 a sloped roof made of its slabs comes in as a roof", () => {
     expect(roofs).toEqual([]);
     expect(slabs).toHaveLength(1);
     expect(linked).toEqual(["Roofs: its parts are flat, and come in on their own as slabs"]);
+  });
+
+  it("standalone sloped IfcSlab .ROOF. (6000x4000 rising 1:4, extruded 200 mm straight up) comes in as a shed roof", () => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    const rise = 0.25;
+    const c = 1 / Math.hypot(1, rise);
+    const position = t.axis3([3000, 2000, 2400 + 2000 * rise], [0, -rise * c, c], [1, 0, 0]);
+    const body = t.body([t.extrude(t.rect(6000, 4000 / c), 200, position, [0, rise * c, c])]);
+    t.product("Level 1", "IFCSLAB", "Sloped roof slab", [0, 0, 0], body, ".ROOF.");
+    const { plan, host, roofs, slabs, linked } = run(t.text());
+    expect(linked).toEqual([]);
+    expect(slabs).toEqual([]);
+    expect(roofs).toHaveLength(1);
+    const roof = asRoof(roofs[0] as BimElement);
+    expect(roof).toMatchObject({ levelId: "L1", form: "shed", thicknessMm: 200, baseOffsetMm: 2400, slope: { directionDeg: 90, rise: 0.25 } });
+    expect(roofs[0]?.partition?.discipline).toBe("architecture");
+    expect(box(roofs[0] as BimElement)).toEqual([0, 6000, 0, 4000]);
+    if (!roof) throw new Error("no roof");
+    expect(roofFaceAt(roof, host.elements, { x: 3000, y: 0 })?.underside).toBeCloseTo(2400, 2);
+    expect(roofFaceAt(roof, host.elements, { x: 3000, y: 4000 })?.underside).toBeCloseTo(3400, 2);
+    expect(plan.report.classes.find((cls) => cls.classId === "arch.roof")).toMatchObject({ converted: 1, linked: [] });
+  });
+
+  it("standalone sloped IfcSlab .FLOOR. does not turn into a roof", () => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    const rise = 0.25;
+    const c = 1 / Math.hypot(1, rise);
+    const position = t.axis3([3000, 2000, 2000 * rise], [0, -rise * c, c], [1, 0, 0]);
+    const body = t.body([t.extrude(t.rect(6000, 4000 / c), 200, position, [0, rise * c, c])]);
+    t.product("Level 1", "IFCSLAB", "Sloped floor", [0, 0, 0], body, ".FLOOR.");
+    const { roofs } = run(t.text());
+    expect(roofs).toEqual([]);
+  });
+
+  it("standalone sloped IfcSlab .ROOF. with several solids (layers) or separate opening stays linked", () => {
+    const rise = 0.25;
+    const c = 1 / Math.hypot(1, rise);
+    const layer = (t: IfcText, z0: number, thick: number) =>
+      t.extrude(t.rect(6000, 4000 / c), thick, t.axis3([3000, 2000, z0 + 2000 * rise], [0, -rise * c, c], [1, 0, 0]), [0, rise * c, c]);
+    // Several stacked layers in one IfcSlab .ROOF.
+    const layered = IfcText.start();
+    layered.storey("Level 1", 0);
+    layered.product("Level 1", "IFCSLAB", "Layered roof slab", [0, 0, 0], layered.body([layer(layered, 2400, 150), layer(layered, 2550, 50)]), ".ROOF.");
+    const layeredRes = run(layered.text());
+    expect(layeredRes.roofs).toEqual([]);
+    expect(layeredRes.linked).toHaveLength(1);
+    // Separate opening cut through a standalone sloped IfcSlab .ROOF.
+    const cut = IfcText.start();
+    cut.storey("Level 1", 0);
+    const slabId = cut.product("Level 1", "IFCSLAB", "Cut roof slab", [0, 0, 0], cut.body([layer(cut, 2400, 200)]), ".ROOF.");
+    const at = cut.place(cut.storeyPlacements.get("Level 1") ?? null, cut.axis3([3000, 2000, 2000]));
+    const opening = cut.add("IFCOPENINGELEMENT", `${cut.guid()},$,'Skylight',$,$,#${at},#${cut.body([cut.extrude(cut.rect(800, 800), 2000)])},$,.OPENING.`);
+    cut.add("IFCRELVOIDSELEMENT", `${cut.guid()},$,$,$,#${slabId},#${opening}`);
+    const cutRes = run(cut.text());
+    expect(cutRes.roofs).toEqual([]);
+    expect(cutRes.linked).toHaveLength(1);
+  });
+
+  it("IfcRoof marked GABLE_ROOF and SHED_ROOF convert from aggregated parts and from own sloped body", () => {
+    const gable = run(roofFile([
+      { box: [0, 12_000, 0, 4000], up: 1, eaves: 0 },
+      { box: [0, 12_000, 4000, 8000], up: -1, eaves: 0 },
+    ], 40, 2400, undefined, ".GABLE_ROOF."));
+    expect(gable.linked).toEqual([]);
+    expect(gable.roofs).toHaveLength(1);
+    expect(asRoof(gable.roofs[0] as BimElement)).toMatchObject({ form: "gable", thicknessMm: 40, baseOffsetMm: 2400 });
+
+    const shed = run(roofFile([{ box: [0, 6000, 0, 4000], up: 1, eaves: 300 }], 200, 2400, undefined, ".SHED_ROOF."));
+    expect(shed.linked).toEqual([]);
+    expect(shed.roofs).toHaveLength(1);
+    expect(asRoof(shed.roofs[0] as BimElement)).toMatchObject({ form: "shed", thicknessMm: 200, baseOffsetMm: 2700 });
+
+    // An IfcRoof carrying its own sloped body with .SHED_ROOF.
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    const rise = 0.25;
+    const c = 1 / Math.hypot(1, rise);
+    const position = t.axis3([3000, 2000, 2400 + 2000 * rise], [0, -rise * c, c], [1, 0, 0]);
+    const body = t.body([t.extrude(t.rect(6000, 4000 / c), 200, position, [0, rise * c, c])]);
+    t.product("Level 1", "IFCROOF", "Own-body shed", [0, 0, 0], body, ".SHED_ROOF.");
+    const own = run(t.text());
+    expect(own.linked).toEqual([]);
+    expect(own.roofs).toHaveLength(1);
+    expect(asRoof(own.roofs[0] as BimElement)).toMatchObject({ form: "shed", thicknessMm: 200, baseOffsetMm: 2400, slope: { directionDeg: 90, rise: 0.25 } });
+  });
+
+  it.each([".NOTDEFINED.", ".HIP_ROOF."] as const)("four sloped IfcSlab .ROOF. parts forming a hip (%s) come in as one hip roof", (predefined) => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    const storeyPlace = t.storeyPlacements.get("Level 1") ?? null;
+    const roofPlace = t.place(storeyPlace, t.axis3([0, 0, 2400]));
+    const roof = t.add("IFCROOF", `${t.guid()},$,'Hip roof',$,$,#${roofPlace},$,$,${predefined}`);
+    const storey = t.storeys.get("Level 1");
+    if (storey) t.contained.set(storey, [roof]);
+    const rise = 0.5;
+    const c = 1 / Math.hypot(1, rise);
+    // 10000 x 8000 rectangle, ridge from (4000,4000) to (6000,4000) at +2000 mm above eaves (2400 -> 4400).
+    const face = (pts3: readonly (readonly [number, number, number])[], normal: readonly [number, number, number], xAxis: readonly [number, number, number]) => {
+      const origin = pts3[0]!;
+      const yAxis: readonly [number, number, number] = [
+        normal[1] * xAxis[2] - normal[2] * xAxis[1],
+        normal[2] * xAxis[0] - normal[0] * xAxis[2],
+        normal[0] * xAxis[1] - normal[1] * xAxis[0],
+      ];
+      const dot3 = (a: readonly [number, number, number], b: readonly [number, number, number]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      const pts2 = pts3.map((p): readonly [number, number] => {
+        const d: readonly [number, number, number] = [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]];
+        return [dot3(d, xAxis), dot3(d, yAxis)];
+      });
+      // Extrude straight up (0, 0, 1) expressed in the face's local frame (xAxis, yAxis, normal).
+      const along: readonly [number, number, number] = [xAxis[2], yAxis[2], normal[2]];
+      const body = t.body([t.extrude(t.polygon(pts2), 200, t.axis3(origin, normal, xAxis), along)]);
+      const place = t.place(roofPlace, t.axis3([0, 0, 0]));
+      return t.add("IFCSLAB", `${t.guid()},$,'Hip face',$,$,#${place},#${body},$,.ROOF.`);
+    };
+    const parts = [
+      face([[0, 0, 0], [10_000, 0, 0], [6000, 4000, 2000], [4000, 4000, 2000]], [0, -rise * c, c], [1, 0, 0]),
+      face([[10_000, 8000, 0], [0, 8000, 0], [4000, 4000, 2000], [6000, 4000, 2000]], [0, rise * c, c], [-1, 0, 0]),
+      face([[0, 8000, 0], [0, 0, 0], [4000, 4000, 2000]], [-rise * c, 0, c], [0, -1, 0]),
+      face([[10_000, 0, 0], [10_000, 8000, 0], [6000, 4000, 2000]], [rise * c, 0, c], [0, 1, 0]),
+    ];
+    t.add("IFCRELAGGREGATES", `${t.guid()},$,$,$,#${roof},(${parts.map((p) => `#${p}`).join(",")})`);
+    const { plan, host, roofs, slabs, linked } = run(t.text());
+    expect(linked).toEqual([]);
+    expect(slabs).toEqual([]);
+    expect(roofs).toHaveLength(1);
+    const r = asRoof(roofs[0] as BimElement);
+    expect(r).toMatchObject({ levelId: "L1", form: "hip", thicknessMm: 200, baseOffsetMm: 2400 });
+    expect(r?.slope?.rise).toBeCloseTo(rise, 6);
+    expect(box(roofs[0] as BimElement)).toEqual([0, 10_000, 0, 8000]);
+    if (!r) throw new Error("no hip roof");
+    expect(roofFaceAt(r, host.elements, { x: 5000, y: 0 })?.underside).toBeCloseTo(2400, 2);
+    expect(roofFaceAt(r, host.elements, { x: 5000, y: 4000 })?.underside).toBeCloseTo(4400, 2);
+    expect(plan.report.classes.reduce((s, cls) => s + cls.converted, 0)).toBe(5);
+  });
+
+  it("refuses an unsupported or mismatched IfcRoof predefined type with a clear reason", () => {
+    const dome = IfcText.start();
+    dome.storey("Level 1", 0);
+    dome.product("Level 1", "IFCROOF", "Dome", [0, 0, 2400], dome.body([dome.extrude(dome.rect(4000, 4000), 200)]), ".DOME_ROOF.");
+    const domeRes = run(dome.text());
+    expect(domeRes.roofs).toEqual([]);
+    expect(domeRes.linked).toEqual(["Roofs: the file calls it DOME_ROOF, and a roof here is flat, shed, gable or hip"]);
+
+    const wrong = run(roofFile([
+      { box: [0, 12_000, 0, 4000], up: 1, eaves: 0 },
+      { box: [0, 12_000, 4000, 8000], up: -1, eaves: 0 },
+    ], 40, 2400, undefined, ".SHED_ROOF."));
+    expect(wrong.roofs).toEqual([]);
+    expect(wrong.linked).toContain("Roofs: the file calls it SHED_ROOF, but its parts make a gable roof");
+  });
+
+  it("keeps an IfcRoof linked when a slab part is composed of several solids (layers)", () => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    const storeyPlace = t.storeyPlacements.get("Level 1") ?? null;
+    const roofPlace = t.place(storeyPlace, t.axis3([0, 0, 2400]));
+    const roof = t.add("IFCROOF", `${t.guid()},$,'Layered roof',$,$,#${roofPlace},$,$,.GABLE_ROOF.`);
+    const storey = t.storeys.get("Level 1");
+    if (storey) t.contained.set(storey, [roof]);
+    const c = 1 / Math.hypot(1, RISE);
+    const makeLayeredPart = (y0: number, y1: number, up: 1 | -1) => {
+      const mid = [6000, (y0 + y1) / 2, ((y1 - y0) / 2) * RISE] as const;
+      const normal = [0, -up * RISE * c, c] as const;
+      const along: readonly [number, number, number] = [0, up * RISE * c, c];
+      const l1 = t.extrude(t.rect(12_000, (y1 - y0) / c), 150, t.axis3(mid, normal, [1, 0, 0]), along);
+      const l2 = t.extrude(t.rect(12_000, (y1 - y0) / c), 50, t.axis3([mid[0], mid[1], mid[2] + 150], normal, [1, 0, 0]), along);
+      const place = t.place(roofPlace, t.axis3([0, 0, 0]));
+      return t.add("IFCSLAB", `${t.guid()},$,'Layered plane',$,$,#${place},#${t.body([l1, l2])},$,.ROOF.`);
+    };
+    const parts = [makeLayeredPart(0, 4000, 1), makeLayeredPart(4000, 8000, -1)];
+    t.add("IFCRELAGGREGATES", `${t.guid()},$,$,$,#${roof},(${parts.map((p) => `#${p}`).join(",")})`);
+    const { roofs, linked } = run(t.text());
+    expect(roofs).toEqual([]);
+    expect(linked).toContain("Roofs: a part it is made of is several solids (layers or pieces)");
+  });
+
+  it("reports honestly when a window (skylight) is hosted in an IfcRoof, not a wall", () => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    const storeyPlace = t.storeyPlacements.get("Level 1") ?? null;
+    const roofPlace = t.place(storeyPlace, t.axis3([0, 0, 2400]));
+    const roof = t.add("IFCROOF", `${t.guid()},$,'Flat roof',$,$,#${roofPlace},$,$,.NOTDEFINED.`);
+    const slabPlace = t.place(roofPlace, t.axis3([0, 0, 0]));
+    const slab = t.add("IFCSLAB", `${t.guid()},$,'Roof slab',$,$,#${slabPlace},#${t.body([t.extrude(t.rect(6000, 4000), 200)])},$,.ROOF.`);
+    t.add("IFCRELAGGREGATES", `${t.guid()},$,$,$,#${roof},(#${slab})`);
+    const openPlace = t.place(roofPlace, t.axis3([2000, 2000, 0]));
+    const opening = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Roof light opening',$,$,#${openPlace},#${t.body([t.extrude(t.rect(900, 900), 400)])},$,.OPENING.`);
+    t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${roof},#${opening}`);
+    const winPlace = t.place(openPlace, t.axis3([0, 0, 0]));
+    const win = t.add("IFCWINDOW", `${t.guid()},$,'Skylight',$,$,#${winPlace},#${t.body([t.extrude(t.rect(900, 900), 100)])},$,900.,900.,$,$,$`);
+    t.add("IFCRELFILLSELEMENT", `${t.guid()},$,$,$,#${opening},#${win}`);
+    const storey = t.storeys.get("Level 1");
+    if (storey) t.contained.set(storey, [roof, win]);
+    const { linked } = run(t.text());
+    expect(linked).toContain("Windows: the file puts it in a roof, not a wall");
   });
 });

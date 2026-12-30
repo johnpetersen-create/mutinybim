@@ -854,6 +854,153 @@ test("two teams, an overlapping member and an invited reviewer keep their exact 
   }
 }, 30_000);
 
+test("hosted upload folders filter reads and approve each shared Files change against current access and location", async () => {
+  await app?.close();
+  const plans = randomUUID(), restricted = randomUUID(), created = randomUUID();
+  const folders: { id: string; name: string; parent_id: string | null; audience: string }[] = [
+    { id: plans, parent_id: null, name: "Plans", audience: "all" },
+    { id: restricted, parent_id: null, name: "Internal", audience: "editors" },
+  ];
+  const files = Array.from({ length: 101 }, (_, index) => ({
+    id: randomUUID(), name: "Plan" + index + ".pdf", committed: true, size_bytes: 1024, category: "drawing",
+    storage_backend_id: "private-backend", folder_id: null as string | null, audience: "all",
+  }));
+  const file = files[0]!;
+  files.push({ ...file, id: randomUUID(), folder_id: restricted, name: "Confidential.pdf", audience: "editors" });
+  let model = "", ownerId = "";
+  const writes: string[] = [];
+  const fetchImpl: Fetch = async (input, init) => {
+    const { pathname, searchParams: query } = new URL(input);
+    if (pathname.endsWith("/storage_upload_folders")) return Response.json(folders);
+    if (pathname.endsWith("/storage_uploads")) {
+      const start = Number(query.get("offset"));
+      return Response.json(files.filter(f =>
+        (!query.has("id") || query.get("id") === "eq." + f.id) &&
+        (!query.has("audience") || query.get("audience") === "eq." + f.audience) &&
+        (!query.has("folder_id") || query.get("folder_id") === (f.folder_id ? "eq." + f.folder_id : "is.null")))
+        .slice(start, start + 101).map(f => ({ ...f, model_id: model })));
+    }
+    if (pathname.endsWith("/rpc/web_change_upload_folder")) {
+      const { p_user, p_model, p_change: c } = JSON.parse(String(init?.body)) as {
+        p_user: string; p_model: string; p_change: import("../src/upload-folders").FolderChange;
+      };
+      writes.push(c.action);
+      if (p_model !== model || p_user !== ownerId) return Response.json(null);
+      if (c.action === "create") {
+        folders.push({ id: created, parent_id: null, name: c.name, audience: c.audience });
+        return Response.json(created);
+      }
+      if (c.action === "file") {
+        if (file.id !== c.id || file.folder_id !== c.expectedParentId) return Response.json(null);
+        file.folder_id = c.parentId;
+      } else {
+        const folder = folders.find(row => row.id === c.id);
+        if (!folder) return Response.json(null);
+        if (c.action === "rename") folder.name = c.name;
+        if (c.action === "move") folder.parent_id = c.parentId;
+        if (c.action === "remove") folders.splice(folders.indexOf(folder), 1);
+      }
+      return Response.json(c.id);
+    }
+    return Response.json([]);
+  };
+  const backend = { url: "https://example.test", secretKey: "test", fetchImpl };
+  const uploads = createUploads(webRest(backend), { id: "test", managed: managedFiles(backend) });
+  app = createApp(config(Number(new URL(base).port)), {
+    editor: false, approvalWaitMs: 500, storage: context => ({ ...createLocalWebStorage(context), uploads }),
+  });
+  await app.listen();
+  const owner = await signUp("owner@example.test", "Owner"), viewer = await signUp("viewer@example.test", "Reader");
+  model = await makeModel(owner, "Files example");
+  ownerId = (await app.db.userByEmail("owner@example.test"))!.id;
+  const userId = (await app.db.userByEmail("viewer@example.test"))!.id;
+  const { access } = await signInAssistant(owner);
+  const prompts: string[] = [];
+  let accept = false, whileReviewing = () => {};
+  const client = await connect(access, "/mcp", message => {
+    prompts.push(message);
+    whileReviewing();
+    return accept ? "accept" : "decline";
+  });
+  const reader = await connect((await signInAssistant(viewer)).access, "/mcp", async () => {
+    await app?.db.unshare(model, userId, ownerId);
+    return "accept" as const;
+  });
+  const other = await connect((await signInAssistant(owner)).access);
+  try {
+    const call = async (name: string, args: Record<string, unknown>, who = client) =>
+      JSON.parse(textOf(await who.callTool({ name, arguments: args })));
+    const tools = await client.listTools();
+    expect(tools.nextCursor).toBeUndefined();
+    expect(tools.tools.map(t => t.name)).toEqual([...CORE_TOOLS, PACK_CONTROL_TOOL]);
+    expect(tools.tools.length).toBeLessThanOrEqual(CORE_TOOL_BUDGET);
+    expect(client.getInstructions()).toContain("upload-folders");
+    const { script } = await call("bim_script_reference", { topic: "upload-folders" });
+    expect(script).toEqual({ key: "host.upload-folders", version: "1" });
+    for (const search of ["file folders", "document folders", "list uploaded files", "move file to folder", "create a folder", "rename folder", "remove empty folder", "organize files"]) {
+      expect(await call("bim_script_reference", { search })).toMatchObject({ script, preview: { tool: "bim_run_script" } });
+    }
+    const target = { model_id: model, branch: "main", script };
+    const run = (values: object, who = client) => call("bim_run_script", { ...target, values }, who);
+    const apply = (args: Record<string, unknown>, who = client) => call("bim_apply_output", args, who);
+    expect(await call("bim_check_output", target)).toMatchObject({ ok: true });
+    expect(await run({}, reader)).toMatchObject({ status: "refused" });
+    expect(await run({})).toMatchObject({ canEdit: true, folders: [{ id: plans }, { id: restricted }] });
+    expect(await app.db.share({ modelId: model, userId, invitedBy: ownerId, role: "view" })).toBe(true);
+    const visible = await run({}, reader);
+    expect(visible).toMatchObject({ canEdit: false, nextPage: 1, folders: [{ id: plans }] });
+    expect(visible.files).toHaveLength(100);
+    expect(JSON.stringify(visible)).not.toMatch(/Internal|Confidential|backend/i);
+    expect(await run({ page: 1 }, reader)).toMatchObject({ nextPage: null, files: [{ name: "Plan100.pdf" }] });
+    expect(await run({ folderId: restricted }, reader)).toMatchObject({ status: "refused" });
+    const create = { action: "create", name: "Drawings", parentId: "root", audience: "all" };
+    expect(await run(create, reader)).toMatchObject({ status: "refused" });
+    expect(await call("bim_run_script", { ...target, branch: "other", values: create })).toMatchObject({ status: "refused" });
+    const preview = await run(create);
+    expect(preview).toMatchObject({ status: "preview", nothing_changed: true, apply_with: { args: { approval: "ask_every_time" } } });
+    const args = preview.apply_with.args;
+    expect(await apply(args, other)).toMatchObject({ status: "refused" });
+    expect(await apply({ ...args, values: { ...create, name: "Changed" } })).toMatchObject({ status: "refused" });
+    expect(prompts).toHaveLength(0);
+    expect(await apply(args)).toMatchObject({ status: "refused" });
+    expect(prompts[0]).toMatch(/Drawings.*all branches/s);
+    expect(writes).toEqual([]);
+    accept = true;
+    expect(await apply((await run(create)).apply_with.args)).toMatchObject({ status: "saved", id: created });
+    const move = { action: "file", id: file.id, parentId: created, expectedParentId: "root" };
+    expect(await run({ ...move, parentId: restricted })).toMatchObject({ status: "refused" });
+    expect(await run({ ...move, expectedParentId: plans })).toMatchObject({ status: "refused" });
+    expect(await run({ action: "rename", id: plans, expectedName: "Old", name: "Issued" })).toMatchObject({ status: "refused" });
+    const stale = await run(move);
+    whileReviewing = () => { file.folder_id = plans; };
+    expect(await apply(stale.apply_with.args)).toMatchObject({ status: "refused" });
+    expect(writes).toEqual(["create"]);
+    file.folder_id = null;
+    whileReviewing = () => {};
+    const fresh = await run(move);
+    const resumed = await connect(access, "/mcp", () => "accept");
+    try {
+      expect(await apply(fresh.apply_with.args, resumed)).toMatchObject({ status: "saved", id: file.id });
+      expect(await run({ folderId: created }, resumed)).toMatchObject({ files: [{ id: file.id, parentId: created }] });
+    } finally { await resumed.close(); }
+    expect(await apply(fresh.apply_with.args)).toMatchObject({ status: "refused" });
+    expect(await run({ action: "remove", id: created, expectedName: "Drawings" })).toMatchObject({ status: "refused" });
+    for (const change of [
+      { action: "rename", id: plans, expectedName: "Plans", name: "Issued" },
+      { action: "move", id: plans, expectedParentId: "root", parentId: created },
+      { action: "remove", id: plans, expectedName: "Issued" },
+    ]) {
+      expect(await apply((await run(change)).apply_with.args)).toMatchObject({ status: "saved", id: plans });
+    }
+    expect(await run({ folderId: "root" }, reader)).toMatchObject({ folders: [{ id: created }], nextPage: null });
+    expect(await app.db.share({ modelId: model, userId, invitedBy: ownerId, role: "edit" })).toBe(true);
+    const revoked = await run({ ...create, name: "Drafts" }, reader);
+    expect(await apply(revoked.apply_with.args, reader)).toMatchObject({ status: "refused" });
+    expect(await run({}, reader)).toMatchObject({ status: "refused" });
+    expect(writes).toEqual(["create", "file", "rename", "move", "remove"]);
+  } finally { await client.close(); await reader.close(); await other.close(); }
+}, 30_000);
+
 test("hosted PDF upload stores the checked bytes once, only after explicit approval for the named shared model", async () => {
   await app?.close();
   const original = await readFile(path.resolve("packages/bim-script/examples/fixtures/g19-synthetic-drawing.pdf"));

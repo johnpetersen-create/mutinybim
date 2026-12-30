@@ -607,6 +607,8 @@ export interface EditorDataHost {
   readonly drawingFiles?: {
     list(projectId: string, signal: AbortSignal): Promise<readonly { id: string; name: string; audience?: 'all' | 'editors' }[]>
     read(projectId: string, id: string, signal?: AbortSignal): Promise<Blob>
+    /** Resolve one authorized PDF from a Files link. Its id alone grants no access to the original. */
+    lookupPdf?(projectId: string, id: string, signal: AbortSignal): Promise<{ name: string; audience: 'all' | 'editors' } | null>
     /** Shared across the model's branches. Return only the committed asset id. */
     uploadPdf?(projectId: string, file: File, signal: AbortSignal): Promise<string>
   }

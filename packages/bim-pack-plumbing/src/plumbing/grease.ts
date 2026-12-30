@@ -75,6 +75,7 @@ const DESIGNATOR_CLASS: Readonly<Record<string, GreaseFixtureClass>> = {
   FD: "floor_drain",
   TD: "floor_drain",
   "WC-FT": "restroom",
+  "WC-FT-PRIV": "restroom",
   "WC-FV": "restroom",
   UR: "restroom",
   LAV: "restroom",

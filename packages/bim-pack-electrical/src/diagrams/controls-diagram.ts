@@ -23,6 +23,7 @@ import {
   roomText,
 } from "@permitzip/bim-kernel";
 import { distributionOf } from "../connections/systems";
+import { isPlanSwitchLoad } from "../controls/plan-switch-load";
 import { isLightingController } from "../controls/switch-groups";
 import { preferZoneProtocol, readControlEmergencyMode, readControlProtocol, switchedLegOf } from "../controls/values";
 
@@ -110,8 +111,9 @@ function collectControlZones(elements: Elements, hints: DiagramHints): {
     const type = partTypeOf(elements, el);
     if (!type) continue;
     const cat = type.definition.category;
-    if (cat !== "lighting_fixture" && cat !== "electrical_device") continue;
+    if (cat !== "lighting_fixture" && cat !== "electrical_device" && cat !== "mechanical_equipment") continue;
     const leg = switchedLegOf(el, type);
+    if (cat === "mechanical_equipment" && (!leg || !isPlanSwitchLoad(elements, el, type))) continue;
     if (leg) {
       reads.add(el.id);
       reads.add(el.typeId);

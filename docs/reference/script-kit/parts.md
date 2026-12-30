@@ -1177,15 +1177,15 @@ export default defineScript({
 
 ## parts.starterTypes
 
-Check the reference legend, schedule and plan before selecting a symbol. Search the starter library before authoring a custom type. Find plumbing fixtures by family (water closet) or model (Kohler K-3999). A family, type, category or id substring keeps its original results. Otherwise all words must match, in any order, including hosting and text type values. Try "wall switches", "lighting control" or "ceiling sensors". Place a matching native switch or dimmer by id with equipment.place and onWall. Keep its plan symbol and connector, then use equipment.controlZone for switching.
+Check the reference legend, schedule and plan before selecting a symbol. Search the starter library before authoring a custom type. Find plumbing fixtures by family (water closet: `builtin:plumbing-wc-flush-tank@1` / `WC-FT` public 4 DFU, `builtin:plumbing-wc-flush-tank-private@1` / `WC-FT-PRIV` private 3 DFU per IPC Table 709.1) or model (Kohler K-3999). A family, type, category or id substring keeps its original results. Otherwise all words must match, in any order, including hosting and text type values. Try "wall switches", "lighting control" or "ceiling sensors". Place a matching native switch or dimmer by id with equipment.place and onWall. Keep its plan symbol and connector, then use equipment.controlZone for switching.
 
 ```ts
 starterTypes(ctx: ScriptContext, words?: string): readonly StarterType[]
 ```
 
-Topics: starter library, part types, built-in parts, catalogue, panelboard, receptacle type
+Topics: starter library, part types, built-in parts, catalogue, panelboard, receptacle type, WC-FT, WC-FT-PRIV, private water closet, public water closet, flush tank water closet, IPC Table 709.1
 
-Search phrases: switch, switches, wall switch, wall switches, place wall switches, lighting control, lighting controls, native switches, single pole switch, fixture catalog, fixture catalogue, plumbing fixture, water closet, Kohler K-3999
+Search phrases: switch, switches, wall switch, wall switches, place wall switches, lighting control, lighting controls, native switches, single pole switch, fixture catalog, fixture catalogue, plumbing fixture, water closet, private water closet, public water closet, WC-FT-PRIV, Kohler K-3999
 
 <details><summary>Example script</summary>
 

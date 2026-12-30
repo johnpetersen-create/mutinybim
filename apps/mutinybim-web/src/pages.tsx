@@ -7,8 +7,8 @@
 import type { HostedApprovalCard, HostedApprovalDetail, HostedApprovalSubmission } from "./hosted-approvals";
 import type { ComponentProps, ReactNode } from "react";
 import { randomUUID } from "node:crypto";
-import { StorageCard, UploadCard } from "./upload-views";
-import type { Usage, Upload } from "./uploads";
+import { StorageCard, UploadCard, type UploadListing } from "./upload-views";
+import type { Usage } from "./uploads";
 import { cliGrant } from "./cli-grant";
 import { requestedPlanReview, returnedPlanReview } from "./approval-feedback";
 import { ApprovalPlanView, type ApprovalPlanMode } from "./approval-plan-view";
@@ -949,7 +949,7 @@ export function filesPage(
   files: readonly ModelFile[],
   details: ReadonlyMap<string, ModelFileDetail> = new Map(),
   copy?: { readonly id: string; readonly name: string },
-  uploads?: { items: Upload[]; usage: Usage; page: number },
+  uploads?: UploadListing,
   sheetShares?: Omit<FilesIssuedSheetSharesProps, "model" | "files">,
 ): string {
   const issuedAgain = copy ? new Map<string, never>() : laterIssues(files, details);

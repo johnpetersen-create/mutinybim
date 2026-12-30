@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { beamTopZ, catalogueSectionOf, clipConvexHalfPlane, convexIntersectionArea, levelOf, sectionOutlineBox, signedPolygonArea, type BimElement, type Vec2 } from "@permitzip/bim-kernel";
+import { beamTopZ, beamPlanOutline, catalogueSectionOf, clipConvexHalfPlane, convexIntersectionArea, levelOf, sectionOutlineBox, signedPolygonArea, type BimElement, type Vec2 } from "@permitzip/bim-kernel";
 import { beamSectionBox } from "./wood-floor/floor-framing-from-model";
 import type { FramingFinding } from "./wood-framing/wall-framing-members";
 import type { WoodTrussData } from "./wood-truss";
@@ -100,10 +100,12 @@ export function trussBeamSupport(elements: Elements, id: string): TrussSupport |
   const z = beamTopZ(el, levelOf(elements, el)?.elevationMm ?? 0, size.depth);
   const l = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y) || 1;
   const d = { x: (el.end.x - el.start.x) / l, y: (el.end.y - el.start.y) / l };
-  const n = { x: (-d.y * size.width) / 2, y: (d.x * size.width) / 2 };
+  const footprint = beamPlanOutline(el, elements, size.width);
+  if (!footprint) return { error: `beam ${id} has no usable bearing footprint` };
   return {
-    id, footprint: [{ x: el.start.x + n.x, y: el.start.y + n.y }, { x: el.end.x + n.x, y: el.end.y + n.y }, { x: el.end.x - n.x, y: el.end.y - n.y }, { x: el.start.x - n.x, y: el.start.y - n.y }],
-    topAt: (p) => z.start + (z.end - z.start) * Math.min(1, Math.max(0, ((p.x - el.start.x) * d.x + (p.y - el.start.y) * d.y) / l)),
+    id, footprint,
+    // The long corner of a mitre extends the top plane past the axis endpoint.
+    topAt: (p) => z.start + (z.end - z.start) * ((p.x - el.start.x) * d.x + (p.y - el.start.y) * d.y) / l,
   };
 }
 

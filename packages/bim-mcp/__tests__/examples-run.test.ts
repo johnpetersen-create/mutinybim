@@ -3012,6 +3012,14 @@ export default defineScript({
     }
   }, 120_000);
 
+  it("cad-revision-pair-check marks the CAD-only A-101 partition on native Showcase underlays", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["cad-revision-pair-check"] ?? "", { repoRoot: REPO_ROOT, start: "showcase" });
+    expect(result.steps).toBe(0);
+    expect(result.report).toEqual([{ label: "CAD and PDF revision pair", value: expect.objectContaining({
+      sheet: "A-101", revision: result.model.revision, scope: "stored_segments_only", agreed: 2, cadOnlyCount: 1, sheetOnlyCount: 0,
+    }) }]);
+  }, 120_000);
+
   it("pdf-gantt-anchors reads G-949's programme page by confirmed dates and applies nothing", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["pdf-gantt-anchors"] ?? "", { repoRoot: REPO_ROOT, start: "showcase" });
     expect(result.steps).toBe(0);
@@ -3308,6 +3316,34 @@ export default defineScript({
     const svg = sceneToSvg(buildSheetSceneFor(result.model, sheet!.id, { projectName: "Example" })).replace(/\u00a0/g, " ");
     expect(svg).toContain("403.696");
     expect(svg).toContain("SETS CS");
+  }, 120_000);
+
+  it("geotech-bearing-settlement runs read-only and returns hand-verified bearing capacity and settlement values", async () => {
+    const result = await run("geotech-bearing-settlement");
+    expect(result.steps).toBe(0);
+    expect(result.model.revision).toBe(0);
+    expect(result.report).toEqual([
+      {
+        label: "General bearing capacity (Vesic)",
+        value: { gamma_eff: "88.8 lb/ft3", q_ult: "14742.23 psf", q_allow: "4914.08 psf", q_net_allow: "4794.08 psf", utilization: "0.7122" },
+      },
+      {
+        label: "Primary consolidation settlement (1D Terzaghi)",
+        value: { layer_1_settlement: "2.269 in", layer_2_settlement: "1.566 in", total_settlement: "3.8351 in", utilization: "0.9588" },
+      },
+      {
+        label: "Immediate elastic settlement",
+        value: { is_factor: "1.5317", immediate_settlement: "1.0036 in", utilization: "0.8029" },
+      },
+      {
+        label: "Omitted q_applied_psf",
+        value: { utilization: "not checked", warnings: [expect.stringMatching(/^Not checked: Applied gross bearing pressure/)] },
+      },
+      {
+        label: "Reference cases",
+        value: { "struct.geo_bearing_capacity_general": 3, "struct.geo_consolidation_settlement": 3, "struct.geo_immediate_settlement": 3 },
+      },
+    ]);
   }, 120_000);
 
   it("inverse trig part formulas resolve both atan2 quadrants and known values on the model", async () => {

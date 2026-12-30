@@ -132,6 +132,10 @@ export type { ConstructabilityCategory, ConstructabilityFinding, Constructabilit
 
 import { checkOperations, listOperations, removeOperation, saveOperation, type CheckOperationsSpec, type SaveOperationSpec, type SavedOperationEntry, type SavedOperationSummary, type SavedOperationsReport } from "./kit-saved-operations";
 export type { CheckOperationsSpec, SaveOperationDestinationSpec, SaveOperationPayloadSpec, SaveOperationSpec, SaveOperationStepSpec, SavedOperationEntry, SavedOperationSummary, SavedOperationsReport } from "./kit-saved-operations";
+import { evaluateScriptFeasibility, type FeasibilitySpec } from "./kit-feasibility";
+export type { FeasibilitySpec } from "./kit-feasibility";
+import type { CrossTradeFeasibilityReport } from "@permitzip/bim-lint";
+export type { CrossTradeFeasibilityReport } from "@permitzip/bim-lint";
 
 export type { GutterCoverage, GutterCoverageSpec };
 export type { OpenSpaceBoundariesSpec, OpenSpaceBoundary, OpenSpaceBoundariesResult };
@@ -2501,5 +2505,16 @@ export const checks = {
    */
   checkOperations(ctx: ScriptContext, spec: CheckOperationsSpec = {}): SavedOperationsReport {
     return checkOperations(ctx, spec);
+  },
+  /**
+   * Evaluate inherited edit locks (direct and indirect writes to protected
+   * instances) and cross-trade checkpoint feasibility (clearances, solid
+   * clashes, open-end connectivity, baseline finding identity, authorized
+   * exceptions, and explicit `unknown` evidence for missing links or partial
+   * slices). Compares the script's current working model against its unedited
+   * input snapshot.
+   */
+  feasibility(ctx: ScriptContext, spec: FeasibilitySpec): CrossTradeFeasibilityReport {
+    return evaluateScriptFeasibility(ctx, spec);
   },
 };

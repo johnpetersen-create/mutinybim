@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
+import { canOpenPdf } from "../src/pdf-file";
 
 const MAX_DRAWING_BYTES = 150 * 1024 ** 2;
 
@@ -38,4 +39,20 @@ export async function listDrawingFiles(uploadsUrl: string, signal: AbortSignal):
     }
     if (!read.data.more) return [...drawings.values()];
   }
+}
+
+const pdfMetadata = z.object({
+  id: z.uuid(), name: z.string(), category: z.string(), sizeBytes: z.number().int(),
+  audience: z.enum(["all", "editors"]),
+});
+
+/** Check one upload with this viewer's current permissions without enumerating other model files. */
+export async function lookupPdf(filesBase: string, id: string, signal: AbortSignal) {
+  if (!z.uuid().safeParse(id).success) return null;
+  const reply = await fetch(filesBase + id + "?metadata", { signal, cache: "no-store" });
+  if (!reply.ok) return null;
+  const result = pdfMetadata.safeParse(await reply.json());
+  if (!result.success || result.data.id !== id) return null;
+  const { name, category, sizeBytes, audience } = result.data;
+  return canOpenPdf(category, name, sizeBytes) ? { name, audience } : null;
 }

@@ -9,8 +9,20 @@
  * Fails on main: every brep beam stayed linked as "its shape is a mesh", and a polyline rectangle as "it isn't one
  * straight piece with a constant section".
  */
-import type { Beam } from "@permitzip/bim-kernel";
-import { importIfc } from "../src";
+import {
+  BEAMS_END_CUTS_FEATURE,
+  DEFAULT_SETTINGS,
+  asRevision,
+  elementsAabb,
+  landImport,
+  measureElement,
+  rectangularBeamPrism,
+  withUpgradePolicy,
+  type Beam,
+  type ModelState,
+  type Vec2,
+} from "@permitzip/bim-kernel";
+import { exportIfc, importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
 type P3 = readonly [number, number, number];
@@ -47,9 +59,44 @@ function linkedReasons(plan: ReturnType<typeof importIfc>): string[] {
   return plan.report.classes.flatMap((c) => c.linked.flatMap((l) => Array<string>(l.count).fill(l.reason)));
 }
 
+/** The faces of an upright prism: plan polygon `plan` pushed from `z0` to `z1`. */
+function uprightPrismFaces(plan: readonly P2[], z0: number, z1: number): P3[][] {
+  const n = plan.length;
+  const bottom = [...plan].reverse().map(([x, y]): P3 => [x, y, z0]);
+  const top = plan.map(([x, y]): P3 => [x, y, z1]);
+  const sides = plan.map(([x, y], i): P3[] => {
+    const [nx, ny] = plan[(i + 1) % n] as P2;
+    return [[x, y, z0], [nx, ny, z0], [nx, ny, z1], [x, y, z1]];
+  });
+  return [bottom, top, ...sides];
+}
+
+/** Max corner-to-corner distance between two plan outlines, mm. */
+function outlineGapMm(a: readonly Vec2[], b: readonly P2[]): number {
+  const bs = b.map(([x, y]) => ({ x, y }));
+  const oneWay = (m: readonly Vec2[], n: readonly Vec2[]) =>
+    Math.max(...m.map((p) => Math.min(...n.map((q) => Math.hypot(p.x - q.x, p.y - q.y)))));
+  return Math.max(oneWay(a, bs), oneWay(bs, a));
+}
+
+const emptyReadback = (): ModelState => ({
+  modelId: "readback",
+  revision: asRevision(0),
+  elements: {},
+  connections: [],
+  settings: DEFAULT_SETTINGS,
+});
+
 /** The beams, by the fields that say where they are and what section they have. */
 function beams(plan: ReturnType<typeof importIfc>) {
-  return plan.records.filter((r): r is Beam => r.kind === "beam").map((b) => ({ sectionName: b.sectionName, start: b.start, end: b.end, placement: b.placement }));
+  return plan.records.filter((r): r is Beam => r.kind === "beam").map((b) => ({
+    sectionName: b.sectionName,
+    start: b.start,
+    end: b.end,
+    ...(b.startCutDeg !== undefined ? { startCutDeg: b.startCutDeg } : {}),
+    ...(b.endCutDeg !== undefined ? { endCutDeg: b.endCutDeg } : {}),
+    placement: b.placement,
+  }));
 }
 
 /** The same beam as the file would write it extruded: a 200 wide, 400 deep rectangle pushed along the product's x. */
@@ -95,11 +142,120 @@ describe("a beam drawn as a faceted brep", () => {
     expect(beams(plan)[0]).toMatchObject({ start: { x: 0, y: 0 }, end: { x: 500, y: 0 }, placement: { startOffsetMm: 2700 } });
   });
 
-  it("a tapered beam, an end cut at an angle, or a sloping beam stays linked with its reason", () => {
+  it("a beam with a 45° plan-mitred end converts with exact vertices, volume, and IFC round-trip (#924)", () => {
     const f = IfcText.start();
     f.storey("Level 1", 0);
-    // Tapered: 400 deep at one end, 300 at the other.
-    beamOf(f, "Tapered", [0, 0, 2600], brep(f, [
+    // One long side 4000 mm, the other 3800 mm, 200 mm wide × 400 mm deep, at y = 2000, z = 2400..2800.
+    const localPlan: P2[] = [[0, -100], [4000, -100], [3800, 100], [0, 100]];
+    const worldPlan: P2[] = localPlan.map(([x, y]) => [x, y + 2000]);
+    beamOf(f, "Cut", [0, 2000, 2600], brep(f, uprightPrismFaces(localPlan, -200, 200)));
+    const plan = importIfc(f.text(), opts);
+    expect(linkedReasons(plan)).toEqual([]);
+    const [cut] = plan.records.filter((r): r is Beam => r.kind === "beam");
+    expect(cut).toMatchObject({
+      start: { x: 0, y: 2000 },
+      end: { x: 3900, y: 2000 },
+      widthMm: 200,
+      depthMm: 400,
+      endCutDeg: 45,
+      placement: { startOffsetMm: 2800, endOffsetMm: 2800, vertical: "top" },
+    });
+    expect(cut?.startCutDeg).toBeUndefined();
+
+    // Land and verify exact solid vertices, QTO volume, mesh export, and IFC export → re-import round-trip.
+    const landed = withUpgradePolicy(() => true, () => landImport(hostModel(), plan.records));
+    expect(landed.dropped).toEqual([]);
+    const model = landed.model;
+    const beam = Object.values(model.elements).find((el): el is Beam => el.kind === "beam");
+    expect(beam).toBeDefined();
+    if (!beam) return;
+    const block = rectangularBeamPrism(beam, { elements: model.elements, floorMm: 0 });
+    expect(block).not.toBeNull();
+    expect(outlineGapMm(block!.outline, worldPlan)).toBeLessThan(0.1);
+    expect(block!.z0).toBeCloseTo(2400, 3);
+    expect(block!.z1).toBeCloseTo(2800, 3);
+
+    // Volume = centreline length (3.9 m) × 0.2 m × 0.4 m = 0.312 m³.
+    expect(measureElement(model.elements, beam)?.values["qto.volume"]).toBeCloseTo(0.312, 6);
+    const aabb = elementsAabb(model, [beam.id]);
+    expect(aabb).toMatchObject({ min: { x: 0, y: 1900, z: 2400 }, max: { x: 4000, y: 2100, z: 2800 } });
+
+    // IFC export → re-import round-trip keeps exact geometry and end cut angle.
+    const exported = exportIfc({ model, project: { id: "6c1f0a52-7d3e-4b89-9a60-1e2d3c4b5a69", name: "Mitred beam" }, timeStamp: "2026-12-30T00:00:00" });
+    const backPlan = importIfc(exported.text, { ...opts, model: emptyReadback() });
+    expect(linkedReasons(backPlan)).toEqual([]);
+    const [back] = backPlan.records.filter((r): r is Beam => r.kind === "beam");
+    expect(back).toMatchObject({
+      start: { x: 0, y: 2000 },
+      end: { x: 3900, y: 2000 },
+      widthMm: 200,
+      depthMm: 400,
+      endCutDeg: 45,
+      placement: { startOffsetMm: 2800, endOffsetMm: 2800, vertical: "top" },
+    });
+    expect(back?.startCutDeg).toBeUndefined();
+  });
+
+  it("converts short strip-footing corner pieces (500×250, 392 long) and double-mitred rotated upstand pieces (150×315) as beams (#924)", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    // 500 wide × 250 deep strip footing corner written as IfcBeam: shorter than it is wide (centreline 392 mm, one 45° end).
+    const footingLocal: P2[] = [[0, -250], [642, -250], [142, 250], [0, 250]];
+    beamOf(f, "IFC_strookfundering_500x250", [1000, 1000, -125], brep(f, uprightPrismFaces(footingLocal, -125, 125)));
+
+    // 150 wide × 315 deep upstand corner rotated in plan (3-4-5), with BOTH ends mitred at -45° and +45°.
+    // Outer side 0..724 (len 724), inner side 150..574 (len 424), centreline 75..649 (len 574).
+    const upstandLocal: P2[] = [[0, -75], [724, -75], [574, 75], [150, 75]];
+    beamOf(f, "IFC_betonopstort_150x315", [4000, 2000, 157.5], brep(f, uprightPrismFaces(upstandLocal, -157.5, 157.5)), [0.6, 0.8, 0]);
+
+    const plan = importIfc(f.text(), opts);
+    expect(linkedReasons(plan)).toEqual([]);
+    const imported = plan.records.filter((r): r is Beam => r.kind === "beam");
+    expect(imported).toHaveLength(2);
+
+    const footing = imported.find((b) => b.widthMm === 500);
+    const upstand = imported.find((b) => b.widthMm === 150);
+    expect(footing).toMatchObject({
+      kind: "beam",
+      start: { x: 1000, y: 1000 },
+      end: { x: 1392, y: 1000 },
+      widthMm: 500,
+      depthMm: 250,
+      endCutDeg: 45,
+      placement: { startOffsetMm: 0, endOffsetMm: 0, vertical: "top" },
+    });
+    expect(upstand).toMatchObject({
+      kind: "beam",
+      widthMm: 150,
+      depthMm: 315,
+      startCutDeg: -45,
+      endCutDeg: 45,
+      placement: { startOffsetMm: 315, endOffsetMm: 315, vertical: "top" },
+    });
+
+    // Verify exact world corners of the rotated double-mitred upstand.
+    const upstandWorld: P2[] = upstandLocal.map(([lx, ly]) => [4000 + 0.6 * lx - 0.8 * ly, 2000 + 0.8 * lx + 0.6 * ly]);
+    const landed = withUpgradePolicy(() => true, () => landImport(hostModel(), plan.records));
+    expect(landed.dropped).toEqual([]);
+    const landedUpstand = Object.values(landed.model.elements).find((el): el is Beam => el.kind === "beam" && el.widthMm === 150)!;
+    const block = rectangularBeamPrism(landedUpstand, { elements: landed.model.elements, floorMm: 0 })!;
+    expect(outlineGapMm(block.outline, upstandWorld)).toBeLessThan(0.2);
+
+    // IFC export → re-import round-trip preserves both pieces with zero linked fallbacks.
+    const exported = exportIfc({ model: landed.model, project: { id: "6c1f0a52-7d3e-4b89-9a60-1e2d3c4b5a69", name: "Corners" }, timeStamp: "2026-12-30T00:00:00" });
+    const backPlan = importIfc(exported.text, { ...opts, model: emptyReadback() });
+    expect(linkedReasons(backPlan)).toEqual([]);
+    const backBeams = backPlan.records.filter((r): r is Beam => r.kind === "beam");
+    expect(backBeams).toHaveLength(2);
+    expect(backBeams.find((b) => b.widthMm === 150)).toMatchObject({ startCutDeg: -45, endCutDeg: 45, depthMm: 315 });
+    expect(backBeams.find((b) => b.widthMm === 500)).toMatchObject({ endCutDeg: 45, depthMm: 250 });
+  });
+
+  it("refuses tapered, notched, overly sharp, sloping, open-mesh, and angled custom-section beams with honest reasons", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    // 1. Vertically tapered: 400 deep at one end, 300 at the other.
+    beamOf(f, "VertTapered", [0, 0, 2600], brep(f, [
       [[0, -100, -200], [0, -100, 200], [0, 100, 200], [0, 100, -200]],
       [[4000, -100, -200], [4000, 100, -200], [4000, 100, 100], [4000, -100, 100]],
       [[0, -100, -200], [4000, -100, -200], [4000, -100, 100], [0, -100, 200]],
@@ -107,21 +263,43 @@ describe("a beam drawn as a faceted brep", () => {
       [[0, -100, 200], [4000, -100, 100], [4000, 100, 100], [0, 100, 200]],
       [[0, -100, -200], [0, 100, -200], [4000, 100, -200], [4000, -100, -200]],
     ]));
-    // An end cut at an angle in plan: one long side 4000, the other 3800.
-    beamOf(f, "Cut", [0, 2000, 2600], brep(f, [
-      [[0, -100, -200], [0, -100, 200], [0, 100, 200], [0, 100, -200]],
-      [[4000, -100, -200], [3800, 100, -200], [3800, 100, 200], [4000, -100, 200]],
-      [[0, -100, -200], [4000, -100, -200], [4000, -100, 200], [0, -100, 200]],
-      [[0, 100, -200], [0, 100, 200], [3800, 100, 200], [3800, 100, -200]],
-      [[0, -100, 200], [4000, -100, 200], [3800, 100, 200], [0, 100, 200]],
-      [[0, -100, -200], [0, 100, -200], [3800, 100, -200], [4000, -100, -200]],
-    ]));
-    // Sloping: the box tilted up 3 in 4 along its length.
+    // 2. Plan-tapered upright prism: 200 wide at start, 300 wide at end.
+    beamOf(f, "PlanTapered", [0, 2000, 2600], brep(f, uprightPrismFaces([[0, -100], [4000, -150], [4000, 150], [0, 100]], -200, 200)));
+    // 3. Plan-notched upright prism (6-corner upstand with a full-height notch).
+    beamOf(f, "Notched", [0, 4000, 2600], brep(f, uprightPrismFaces([[0, -175], [3000, -175], [3000, 75], [2500, 75], [2500, 175], [0, 175]], -330, 330)));
+    // 4. End cut sharper than 30° to the beam's length (~70° from square: shift 275 on halfW 100).
+    beamOf(f, "TooSharp", [0, 6000, 2600], brep(f, uprightPrismFaces([[0, -100], [4275, -100], [3725, 100], [0, 100]], -200, 200)));
+    // 5. Sloping: the box tilted up 3 in 4 along its length.
     const tilt = ([x, y, z]: P3): P3 => [x * 0.8 - z * 0.6, y, x * 0.6 + z * 0.8];
-    beamOf(f, "Sloping", [0, 4000, 2600], brep(f, sweepFaces(box, 4000).map((face) => face.map(tilt))));
+    beamOf(f, "Sloping", [0, 8000, 2600], brep(f, sweepFaces(box, 4000).map((face) => face.map(tilt))));
+    // 6. Open mesh: mitred prism missing its top face.
+    const openFaces = uprightPrismFaces([[0, -100], [4000, -100], [3800, 100], [0, 100]], -200, 200).filter((_, i) => i !== 1);
+    beamOf(f, "OpenMesh", [0, 10000, 2600], brep(f, openFaces));
+
     const plan = importIfc(f.text(), opts);
     expect(beams(plan)).toEqual([]);
-    expect(linkedReasons(plan).sort()).toEqual(["it slopes", "its shape is a mesh", "its shape is a mesh"]);
+    expect(linkedReasons(plan).sort()).toEqual([
+      "an end is cut sharper than 30 degrees to its length",
+      "it isn't one straight piece with a constant section",
+      "it slopes",
+      "its footprint is tapered, not one straight piece of constant width",
+      "its shape is a mesh",
+      "its shape is a mesh",
+    ]);
+  });
+
+  it("refuses landing a mitred beam when a connected peer lacks beams:end_cuts", () => {
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    beamOf(f, "Cut", [0, 0, 2600], brep(f, uprightPrismFaces([[0, -100], [4000, -100], [3800, 100], [0, 100]], -200, 200)));
+    const plan = importIfc(f.text(), opts);
+    expect(plan.records.some((r) => r.kind === "beam")).toBe(true);
+    const landed = withUpgradePolicy(
+      (feature) => feature !== BEAMS_END_CUTS_FEATURE,
+      () => landImport(hostModel(), plan.records),
+    );
+    expect(landed.dropped).toHaveLength(1);
+    expect(landed.dropped[0]?.reason).toMatch(/beam plan end cuts/i);
   });
 });
 

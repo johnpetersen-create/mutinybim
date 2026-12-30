@@ -109,7 +109,7 @@ describe("a wall drawn as a faceted brep", () => {
     brepWall(f, "Recess", [0, 4000, 0], brep(f, box, new Map([[2, [[1000, -100, 2200], [1100, -100, 2200], [1100, -100, 2400], [1000, -100, 2400]]]])));
     const plan = importIfc(f.text(), opts);
     expect(plan.records.filter((r) => r.kind === "wall")).toEqual([]);
-    expect(linkedReasons(plan)).toEqual(["its top isn't the same across its thickness (sloped across it, or cut over part of it)", "its shape is a mesh"]);
+    expect(linkedReasons(plan)).toEqual(["its top isn't one straight line across its thickness (stepped, or cut over part of it)", "its shape is a mesh"]);
   });
 
   it("a box with thin slots cut into it converts as the box (ArchiCAD writes 3 mm slots into some walls)", () => {
@@ -182,7 +182,7 @@ describe("a wall drawn as a faceted brep", () => {
     expect(linkedReasons(plan).sort()).toEqual([
       ...Array<string>(2).fill("its shape is a mesh"),
       "its shape is an outline with holes",
-      "its top isn't the same across its thickness (sloped across it, or cut over part of it)",
+      "its top isn't one straight line across its thickness (stepped, or cut over part of it)",
     ]);
   });
 

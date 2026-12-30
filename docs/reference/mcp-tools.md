@@ -26,7 +26,7 @@ Input: `project_id`?, `model_id`?, `branch`?, `level`?, `zone`?, `script`?, `sel
 
 Preview on this thread's sealed machine (no network, 1 GB memory, 30 s, 2 MB output). No saved edits. Review changes, clashes and exports. Keep script_id and apply_with. Adjust inputs after a limit.
 
-Input: `project_id`?, `model_id`?, `branch`?, `level`?, `zone`?, `script`, `values`?, `selection`?, `selection_context`?, `clashes`?, `resume_render`?, `request`?
+Input: `project_id`?, `model_id`?, `branch`?, `level`?, `zone`?, `script`, `values`?, `selection`?, `selection_context`?, `clashes`?, `governance`?, `resume_render`?, `request`?
 
 ### bim_apply_output
 

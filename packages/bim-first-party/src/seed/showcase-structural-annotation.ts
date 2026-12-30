@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { measure } from "@permitzip/bim-units";
+import { steelJoistProperties } from "@permitzip/bim-pack-structural";
 import { quantityValues, type Command } from "@permitzip/bim-kernel";
 
 /**
@@ -67,6 +69,13 @@ export function showcaseStructuralAnnotationMembers(): readonly Command[] {
       values: { mark: b.mark, "struct.section": b.section, ...b.values },
     });
   });
+  // One short open-web joist between G-1 and G-2. The envelope clears both girders.
+  const joist = steelJoistProperties("joist", measure("line_load", 240, "plf"), measure("line_load", 100, "plf"));
+  out.push({
+    type: "create_element", elementId: "s509-j1", levelId: "L2", kind: "beam", classId: joist.classId,
+    placement: { kind: "line", start: at(22, 0), end: at(22, 10) }, baseOffsetMm: 10 * IN,
+    size: { widthMm: 5 * IN, depthMm: 10 * IN }, values: { mark: "J-509", ...joist.values },
+  });
   let n = 0;
   for (const y of ROWS_FT) {
     for (const x of [0, SPAN_FT]) {
@@ -92,7 +101,7 @@ export function showcaseStructuralAnnotationMembers(): readonly Command[] {
 
 /** The plan view, the reference TOS, the spot elevation and sheet S-509. Run after the members. */
 export function showcaseStructuralAnnotationSheet(): readonly Command[] {
-  const ids = [...Object.values(STRUCTURAL_ANNOTATION_BEAMS), ...STRUCTURAL_ANNOTATION_COLUMNS, ...STRUCTURAL_ANNOTATION_FOOTINGS];
+  const ids = ["s509-j1", ...Object.values(STRUCTURAL_ANNOTATION_BEAMS), ...STRUCTURAL_ANNOTATION_COLUMNS, ...STRUCTURAL_ANNOTATION_FOOTINGS];
   const show = { [STRUCTURAL_ANNOTATION_GROUP]: "show" as const };
   return [
     { type: "create_group", groupId: STRUCTURAL_ANNOTATION_GROUP, name: "S-509 Structural annotation", description: "A framing plan with the structural keys, shown only on S-509.", defaultVisibility: "hide" },
@@ -114,7 +123,24 @@ export function showcaseStructuralAnnotationSheet(): readonly Command[] {
       type: "create_view", viewId: STRUCTURAL_ANNOTATION_FOUNDATION_VIEW, name: "Structural keys foundation plan", viewType: "floor_plan",
       crop: { min: at(-9, -8), max: at(SPAN_FT + 12, 38) }, props: { level: "Level 1", scale: 96, discipline: "structure", groupDisplay: show },
     },
+    {
+      type: "create_view", viewId: "view-s509-joists", name: "Open-web steel joist envelopes", viewType: "schedule",
+      props: { discipline: "structure", scheduleV2: {
+        name: "OPEN-WEB STEEL JOIST ENVELOPES",
+        source: { kind: "classes", classes: ["struct.steel_joist"], includeSubclasses: true },
+        columns: [
+          { id: "mark", kind: "field", path: "mark", heading: "MARK" },
+          { id: "depth", kind: "field", path: "depth", heading: "DEPTH" },
+          { id: "total", kind: "field", path: "struct.joist_total", heading: "TOTAL", unit: "plf" },
+          { id: "live", kind: "field", path: "struct.joist_live", heading: "LIVE", unit: "plf" },
+        ],
+        filters: [{ path: "group_id", op: "equals", value: STRUCTURAL_ANNOTATION_GROUP }],
+        groups: [], sort: [], itemize: true, grandTotals: false, presentation: { kind: "list" },
+        display: { textSizeMm: 2.3, emptyText: "NONE" },
+      } },
+    },
     { type: "create_sheet", sheetId: STRUCTURAL_ANNOTATION_SHEET, number: "S-509", name: "STRUCTURAL KEYS", discipline: "structure", group: "Structural", sortOrder: 361.9 },
+    { type: "place_viewport", viewportId: "vp-s509-joists", sheetId: STRUCTURAL_ANNOTATION_SHEET, viewId: "view-s509-joists", center: { x: 250, y: 440 } },
     { type: "place_viewport", viewportId: "vp-s509-plan", sheetId: STRUCTURAL_ANNOTATION_SHEET, viewId: STRUCTURAL_ANNOTATION_PLAN_VIEW, center: { x: 250, y: 260 } },
     { type: "place_viewport", viewportId: "vp-s509-foundation", sheetId: STRUCTURAL_ANNOTATION_SHEET, viewId: STRUCTURAL_ANNOTATION_FOUNDATION_VIEW, center: { x: 560, y: 260 } },
     {

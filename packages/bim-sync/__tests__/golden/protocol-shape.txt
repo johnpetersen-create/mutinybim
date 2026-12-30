@@ -12,6 +12,7 @@ annotationTextStyles = annotation:text_styles
 annotationViewTitleStyle = annotation:view_title_style
 asks = presence:asks
 beamsDepthSquare = beams:depth_square
+beamsEndCuts = beams:end_cuts
 blocksCalc = blocks:calc
 branchesDiscardChanges = branches:discard_changes
 branchesImport = branches:import
@@ -261,6 +262,7 @@ annotation:tag_structural_styles
 annotation:text_styles
 annotation:view_title_style
 beams:depth_square
+beams:end_cuts
 blocks:calc
 columns:head_cut
 commands:exact-batch-copy-generation
@@ -482,6 +484,7 @@ annotation:tag_structural_styles
 annotation:text_styles
 annotation:view_title_style
 beams:depth_square
+beams:end_cuts
 blocks:calc
 branches:state_broadcast
 columns:head_cut

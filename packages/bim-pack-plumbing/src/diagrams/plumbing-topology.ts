@@ -1,4 +1,4 @@
-import { drawingCaps, loadPointLoad, runEndOf, heightText, resolveConnectors, runHeightMm, slopeText, loadOf, runNeighbours, linksOf, partNode, type RunGraphNode, segmentLength3, elementsOfKind, slopeInPerFt, pipeDims, nominalSizeText, systemRules, partLabelOf, drainSystemKinds, paramValue, resolveFitting } from "@permitzip/bim-kernel";
+import { declaredConnectionType, drawingCaps, loadPointLoad, runEndOf, heightText, resolveConnectors, runHeightMm, slopeText, loadOf, runNeighbours, linksOf, partNode, type RunGraphNode, segmentLength3, elementsOfKind, slopeInPerFt, pipeDims, nominalSizeText, systemRules, partLabelOf, drainSystemKinds, paramValue, resolveFitting } from "@permitzip/bim-kernel";
 import { isDeclaredVentThroughRoof } from "../checks/venting";
 import { gasNetwork, pressureLabel, type GasRegulator, type RegulatorRole } from "../routing/pipe/gas-zones";
 import { GAS_FUEL_LABEL, type GasFuel } from "../routing/pipe/gas-fuel";
@@ -171,7 +171,7 @@ function metaFromPart(elements: Elements, part: PartInstance, service: string, r
   const familyName = def?.familyName ?? "";
   const typeName = def?.typeName ?? "";
   const combined = `${familyName} ${typeName}`.trim();
-  const connType = def ? textParam(def, part.values, "default_connection_type") : "";
+  const connType = declaredConnectionType(part.values.connection_type, def && textParam(def, part.values, "default_connection_type"))?.trim() ?? "";
   const connUpper = connType.toUpperCase();
   const heaterKind = def ? textParam(def, part.values, "heater_kind") : "";
   const drainageRole = def ? textParam(def, part.values, "drainage_role") : "";
@@ -235,7 +235,7 @@ function metaFromPart(elements: Elements, part: PartInstance, service: string, r
     fixtureClass = "expansion_tank";
   } else if (deviceKind === "buffer_tank") {
     fixtureClass = "buffer_tank";
-  } else if (connUpper === "WC-FT" || connUpper === "WC-FV" || connUpper === "WC") {
+  } else if (connUpper === "WC-FT" || connUpper === "WC-FT-PRIV" || connUpper === "WC-FV" || connUpper === "WC") {
     fixtureClass = "water_closet";
   } else if (connUpper === "UR") {
     fixtureClass = "urinal";

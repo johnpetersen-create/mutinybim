@@ -4,10 +4,15 @@
 import { useEffect, useId, useRef, useState, type PointerEvent } from 'react'
 import { pdfjs } from 'react-pdf'
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
+import { NativeSelect } from '@permitzip/bim-ui'
 import type { PdfMarkup, PdfMarkupStyle } from '@permitzip/bim-kernel'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '../../ui/alert-dialog'
 import { Button } from '../../ui/button'
 import { Field, FieldLabel } from '../../ui/field'
+import { Input } from '../../ui/input'
+import { selectElementsOfKinds, shallowArrayEqual } from '../model-store'
+import { useModelSelector } from '../use-model-selector'
+import { selectionLabel } from './question-rows'
 import { Textarea } from '../../ui/textarea'
 import { newId } from '../views-sheets/types'
 import type { CutsheetProps } from './PdfCutsheetAction'
@@ -47,6 +52,7 @@ export function CutsheetPage({ pdf, page, assetRef, digest, marks, canEdit, subm
   const [ready, setReady] = useState(false)
   const [problem, setProblem] = useState('')
   const [zoom, setZoom] = useState(1)
+  const [subject, setSubject] = useState('')
   const [editing, setEditing] = useState<PdfMarkup>()
   const [note, setNote] = useState('')
   const [style, setStyle] = useState<PdfMarkupStyle>('highlight')
@@ -55,6 +61,7 @@ export function CutsheetPage({ pdf, page, assetRef, digest, marks, canEdit, subm
   const [preview, setPreview] = useState<Region | null>(null)
   const [error, setError] = useState('')
   const stale = editing && !marks.some(m => sameMarkup(m, editing))
+  const subjects = editing?.elementIds ?? (ids.length ? ids : subject.trim() ? [subject.trim()] : [])
   const editable = canEdit && ready && !stale
   const draft = preview ?? region
 
@@ -83,6 +90,7 @@ export function CutsheetPage({ pdf, page, assetRef, digest, marks, canEdit, subm
 
   function select(mark?: PdfMarkup) {
     setEditing(mark)
+    setSubject('')
     setNote(mark?.note ?? '')
     setStyle(mark?.style ?? 'highlight')
     setRegion(mark?.evidence.locator.region ?? null)
@@ -93,8 +101,8 @@ export function CutsheetPage({ pdf, page, assetRef, digest, marks, canEdit, subm
     if (!editable || !region || (remove && !editing)) return
     try {
       const command = cutsheetEdit(store.getSnapshot().model, editing?.id ?? newId('pdf-mark'), remove ? null : {
-        note, style, elementIds: editing?.elementIds ?? ids,
-        evidence: { assetRef, digest, reading: editing?.evidence.reading ?? 'direct', locator: { kind: 'pdf_page', page, region } },
+        note, style, elementIds: subjects,
+        evidence: { assetRef, digest: editing?.evidence.digest ?? digest, reading: editing?.evidence.reading ?? 'direct', locator: { kind: 'pdf_page', page, region } },
       }, editing)
       const refusal = command && submit(command, command.label)
       if (refusal) setError(refusal)
@@ -136,6 +144,9 @@ export function CutsheetPage({ pdf, page, assetRef, digest, marks, canEdit, subm
     </div>
     <aside className="flex max-h-[68dvh] flex-col gap-2 overflow-auto text-sm">
       {canEdit && ready && <>
+        {!ids.length && (editing
+          ? <p className="wrap-anywhere">Linked to {selectionLabel(store.getSnapshot().model, editing.elementIds) || 'unavailable elements'}</p>
+          : <MarkupSubject store={store} value={subject} onChange={setSubject} />)}
         <Field>
           <FieldLabel htmlFor="cutsheet-note">{editing ? 'Edit markup' : 'New markup'}</FieldLabel>
           <Textarea id="cutsheet-note" value={note} disabled={stale} onChange={event => setNote(event.target.value)} />
@@ -143,7 +154,7 @@ export function CutsheetPage({ pdf, page, assetRef, digest, marks, canEdit, subm
         <div className="flex flex-wrap gap-1">
           {(['highlight', 'rect', 'arrow'] as const).map(tool => <Button key={tool} size="sm" aria-pressed={tool === style}
             variant={tool === style ? 'secondary' : 'outline'} onClick={() => setStyle(tool)}>
-            {tool === 'highlight' ? 'Highlight' : tool === 'rect' ? 'Box' : 'Arrow ↘'}
+            {tool === 'highlight' ? 'Highlight' : tool === 'rect' ? 'Box' : 'Arrow'}
           </Button>)}
         </div>
         <Button variant="outline" size="sm" disabled={!editable}
@@ -152,7 +163,7 @@ export function CutsheetPage({ pdf, page, assetRef, digest, marks, canEdit, subm
         {stale && <p role="alert">This markup changed. Select it again to review the latest version.</p>}
         {error && <p role="alert" className="text-destructive">{error}</p>}
         <div className="flex flex-wrap gap-1">
-          <Button size="sm" disabled={!editable || !region || !note.trim()} onClick={() => save(false)}>{editing ? 'Save changes' : 'Link markup'}</Button>
+          <Button size="sm" disabled={!editable || !region || !note.trim() || !subjects.length} onClick={() => save(false)}>{editing ? 'Save changes' : 'Link markup'}</Button>
           <Button size="sm" variant="outline" onClick={() => select()}>Clear</Button>
           {editing && <AlertDialog>
             <AlertDialogTrigger asChild><Button variant="destructive" size="sm" disabled={!editable}>Delete</Button></AlertDialogTrigger>
@@ -178,4 +189,24 @@ export function CutsheetPage({ pdf, page, assetRef, digest, marks, canEdit, subm
       </Button>)}
     </aside>
   </div>
+}
+
+/** Let a file reviewer choose a floor, or supply the exact id of another subject without scanning the model. */
+function MarkupSubject({ store, value, onChange }: Pick<CutsheetProps, 'store'> & { value: string; onChange: (id: string) => void }) {
+  const [selectLevels] = useState(() => selectElementsOfKinds(new Set(['level'])))
+  const levels = useModelSelector(store, selectLevels, shallowArrayEqual)
+  const [byId, setById] = useState(false)
+  const exact = byId || !levels.length
+  return <Field>
+    <FieldLabel htmlFor="markup-subject">Link to {exact ? 'element ID' : 'level'}</FieldLabel>
+    {exact
+      ? <Input id="markup-subject" value={value} onChange={event => onChange(event.target.value)} />
+      : <NativeSelect id="markup-subject" value={value} onChange={event => onChange(event.target.value)}>
+        <option value="">Choose a level</option>
+        {levels.map(level => level.kind === 'level' && <option key={level.id} value={level.id}>{level.name}</option>)}
+      </NativeSelect>}
+    {levels.length > 0 && <Button variant="outline" size="sm" onClick={() => { onChange(''); setById(!byId) }}>
+      {byId ? 'Choose a level' : 'Use element ID'}
+    </Button>}
+  </Field>
 }

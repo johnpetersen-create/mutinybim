@@ -17,9 +17,12 @@ const link = (id: string, bytes: number, discipline: "architecture" | "mechanica
 });
 
 /** The hosted plan cutter, its real worker process included, over files held in memory. */
-function plansOf(files: Readonly<Record<string, { bytes: Uint8Array; discipline: "architecture" | "mechanical" }>>) {
+function plansOf(files: Readonly<Record<string, { bytes: Uint8Array; discipline: "architecture" | "mechanical" }>>, onList?: () => void) {
   const stored = new Map(Object.entries(files).map(([id, f]) => [`${id}-file`, f.bytes]));
-  return hostedPlans(async () => Object.entries(files).map(([id, f]) => link(id, f.bytes.byteLength, f.discipline)), {
+  return hostedPlans(async () => {
+    onList?.();
+    return Object.entries(files).map(([id, f]) => link(id, f.bytes.byteLength, f.discipline));
+  }, {
     find: async (model, id) => {
       const bytes = stored.get(id);
       return bytes ? { id, model_id: model, name: "linked.ifc", category: "ifc", size_bytes: bytes.byteLength, storage_backend_id: "memory", committed: true, audience: "all" } : null;
@@ -61,11 +64,26 @@ async function printedLines(model: ModelState, backgrounds: Record<string, reado
     .reduce((n, s) => n + (new TextDecoder().decode(decodePDFRawStream(s).decode()).match(/\sl\s/g) ?? []).length, 0);
 }
 
-test("a linked file with only services prints behind a plan, beside the architect's file", async () => {
+test("a sheet prints both linked files even while two other views are being cut", async () => {
   const architecture = await readFile(fileURLToPath(new URL("../../../scripts/bim/studio.ifc", import.meta.url)));
   const { model, view } = sheetModel();
-  const cut = plansOf({ architecture: { bytes: architecture, discipline: "architecture" }, services: services("extruded", "faceted") });
-  const drawn = await scriptPlans(model, [view], cut, allow);
+  // Both cuts list the links before opening their workers. The next list is
+  // the first worker rechecking registration, while both slots are still held.
+  // Queue the sheet then so a cold compiler or WASM startup cannot consume
+  // its wait budget. The separate queue tests cover expiry and overflow.
+  let enqueue!: () => void;
+  const finishing = new Promise<void>(resolve => { enqueue = resolve; });
+  let lists = 0;
+  const cut = plansOf({ architecture: { bytes: architecture, discipline: "architecture" }, services: services("extruded", "faceted") }, () => {
+    if (++lists === 3) enqueue();
+  });
+  const request = { kind: "plan", level: "Level 1", cutHeightMm: 1200, excludeReferenceIds: ["services"] };
+  const [floor, ceiling, drawn] = await Promise.all([
+    cut(model.modelId, request, allow),
+    cut(model.modelId, { ...request, lookingUp: true }, allow),
+    finishing.then(() => scriptPlans(model, [view], cut, allow)),
+  ]);
+  for (const answer of [floor, ceiling]) expect(answer.backgrounds.map(b => b.plan.id)).toEqual(["architecture"]);
   const plans = (drawn["v-plan"] ?? []).map((r) => r.plan);
   expect(plans.map((p) => p.id)).toEqual(["architecture", "services"]);
   expect(plans[1]?.bounds).toEqual({ min: { x: DUCT_MM.minX, y: DUCT_MM.minY }, max: { x: DUCT_MM.maxX, y: DUCT_MM.maxY } });

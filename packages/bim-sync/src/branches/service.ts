@@ -3,9 +3,14 @@ import {
   ForkHistoryError,
   HISTORY_MAIN_LINEAGE_ID,
   MERGE_INTO_MAIN_REFUSED,
+  MERGE_REVERSAL_ALREADY_REVERSED_REFUSAL,
   MergeSelectionError,
+  defaultReversalBranchName,
   mergeIntoConflictWords,
   mergeResolutionWords,
+  mergeReversalChangeCounts,
+  mergeReversalConflictWords,
+  mergeReversalHasWrites,
   carryingCutShortWords,
   notDeletedWords,
   asElementId,
@@ -25,13 +30,14 @@ import {
   type MergeResolution,
   type ModelState,
 } from "@permitzip/bim-kernel";
-import { commonAncestor, LineageError, lineageChain, lineageLookup, lineageModelId, mergeTarget } from "@permitzip/bim-kernel/lineages";
+import { commonAncestor, LineageError, lineageChain, lineageLookup, lineageModelId, mergeTarget, ROOT_LINEAGE_ID } from "@permitzip/bim-kernel/lineages";
 import { answerCoverage, COVERAGE_WORDS, CoverageRefusal } from "./coverage";
 import { BRANCH_EDIT_REQUIRED, type BranchClientMessage, type BranchServerMessage } from "./protocol";
 import { answerUndoHistory } from "./undo-history";
 import { idsChangedBetween, idsChangedMainVsBranch, type HistoryReader } from "./history";
 import { BranchRefusal, type BranchRegistry } from "./registry";
 import { computeBranchMergeInto, type BranchMergeIntoHost } from "./merge-into";
+import { computeMergeReversal, type BranchReverseMergeHost } from "./reverse-merge";
 import { carryingBranches, lineStartIn, startIn } from "./received";
 import { createChildLineage } from "../lineages/registry";
 import type { PrincipalLineage } from "../authorization";
@@ -78,6 +84,8 @@ export interface BranchServiceOptions {
   ) => Promise<Omit<Extract<BranchServerMessage, { type: "branch_rebase_result" }>, "type" | "requestId">>;
   /** #1339: branch-to-branch merges (`branch_merge_into`) and forks from a named branch. Absent: not served (an older host). */
   readonly mergeInto?: BranchMergeIntoHost;
+  /** #1488: reviewed merge reversal (`branch_reverse_merge`) proposing a reversal branch from Main history. Absent: not served. */
+  readonly reverseMerge?: BranchReverseMergeHost;
   /**
    * `rebase` moves a branch whose parent already merged onto the line the parent merged into
    * (re-parent on merge), so `onto: "main"` is served for a branch whose parent line merged into Main.
@@ -100,6 +108,10 @@ export const MERGE_INTO_SAME = "A branch can't be merged into itself. Pick a dif
 export const MERGE_FROM_MAIN = "Main isn't merged into a branch. Pull Main's changes with branches.rebase(ctx) on the branch instead.";
 export const REBASE_ONTO_MAIN_NESTED = "This branch was started from another branch, so it rebases onto that branch. Merge it into its parent (branches.mergeInto), or start a branch from Main for work that goes straight to Main.";
 export const FORK_MAIN_FROM_BRANCH = "Open Main to start a branch from Main; this session is on a branch started from another branch.";
+/** #1488 words. */
+export const MERGE_REVERSAL_UNAVAILABLE = "Reversing a merge from history isn't available on this model server yet. Ask your administrator to update the server.";
+export const MERGE_REVERSAL_STALE = (expected: number, actual: number) =>
+  `Main moved from Rev ${expected} to Rev ${actual} since this reversal was previewed. Preview the reversal again for fresh review.`;
 
 /**
  * Whether a `state_at` read names the copy this service serves (no model; "main" while on Main; this copy's own id). Only
@@ -132,6 +144,11 @@ export class BranchService {
   /** This service merges branches into branches and forks named branches (#1339): its host gave it `mergeInto` and copies record a parent. */
   servesMergeInto(): boolean {
     return this.opts.mergeInto !== undefined && isLineageStore(this.opts.registry);
+  }
+
+  /** This service previews and starts reviewed reversal branches for Main merges (#1488). */
+  servesMergeReversal(): boolean {
+    return this.opts.reverseMerge !== undefined;
   }
 
   /** Only Main can reopen proposals. Hosts that discard fork history must not advertise it. */
@@ -278,6 +295,8 @@ export class BranchService {
       }
       case "branch_merge_into":
         return this.mergeInto(msg, who);
+      case "branch_reverse_merge":
+        return this.reverseMerge(msg, who);
       case "version_list":
         return { type: "versions", requestId, head: await this.opts.history.headRevision(), versions: await registry.versions(this.opts.modelId) };
       case "version_save": {
@@ -674,6 +693,140 @@ export class BranchService {
       revision: landed.revision,
       ...(sourceClosed ? { sourceClosed } : {}),
       message: `Merged ${where} as Rev ${landed.revision} (${counts}).${closeResult}${resolved}`,
+    };
+  }
+
+  /** #1488: preview or create a proposed reversal branch for a specific historical merge revision on Main. */
+  private async reverseMerge(
+    msg: Extract<BranchClientMessage, { type: "branch_reverse_merge" }>,
+    who: BranchCaller,
+  ): Promise<Extract<BranchServerMessage, { type: "branch_reverse_merge_result" }>> {
+    const { requestId } = msg;
+    const host = this.opts.reverseMerge;
+    if (!host) throw new BranchRefusal(MERGE_REVERSAL_UNAVAILABLE);
+    const registry = this.opts.registry;
+    const lineageStore = isLineageStore(registry) ? registry : null;
+
+    if (who.lineage && lineageStore) {
+      const rows = await lineageStore.rows(this.baseModelId);
+      if (msg.preview) this.requireReadOn(rows, who.lineage, ROOT_LINEAGE_ID);
+      else this.requireEditOn(rows, who.lineage, ROOT_LINEAGE_ID);
+    }
+    if (!msg.preview && !who.canWrite) throw new BranchRefusal(BRANCH_EDIT_REQUIRED);
+
+    const visibleBranches = who.lineage && lineageStore
+      ? await this.readableBranches(lineageStore, who.lineage, this.servesMergeInto())
+      : await registry.list(this.baseModelId);
+    const readableSources = who.lineage && lineageStore ? new Set(visibleBranches.map((b) => b.branchId)) : undefined;
+
+    const mainLine = await host.mainLine();
+    const computed = await computeMergeReversal({
+      revision: msg.revision,
+      mainLine,
+      ...(readableSources ? { readableSources } : {}),
+    });
+    const { plan, mainHead, mainSettings } = computed;
+    if (msg.expectMainHead !== undefined && mainHead !== msg.expectMainHead) {
+      throw new BranchRefusal(MERGE_REVERSAL_STALE(msg.expectMainHead, mainHead));
+    }
+
+    const sourceBranchName = plan.target.sourceBranchId
+      ? visibleBranches.find((b) => b.branchId === plan.target.sourceBranchId)?.name
+      : undefined;
+    const connCounts =
+      plan.addConnections.length + plan.removeConnections.length > 0
+        ? { added: plan.addConnections.length, removed: plan.removeConnections.length }
+        : undefined;
+    const baseAnswer = {
+      type: "branch_reverse_merge_result" as const,
+      requestId,
+      target: plan.target,
+      ...(sourceBranchName ? { sourceBranchName } : {}),
+      mainHead,
+      creates: plan.creates,
+      edits: plan.edits,
+      deletes: plan.deletes,
+      autoMergedIds: plan.autoMergedIds,
+      ...(connCounts ? { connectionCounts: connCounts } : {}),
+      ...(plan.changedSettingsKeys.length > 0 ? { changedSettingsKeys: plan.changedSettingsKeys } : {}),
+      conflicts: plan.conflicts,
+      keptLaterRevisions: plan.keptLaterRevisions,
+    };
+
+    const keptCount = plan.keptLaterRevisions.length;
+    const keptWords = keptCount > 0
+      ? ` ${keptCount} later revision${keptCount === 1 ? "" : "s"} on Main stay untouched.`
+      : "";
+
+    if (plan.conflicts.length > 0) {
+      return {
+        ...baseAnswer,
+        status: "conflict",
+        message: `${mergeReversalConflictWords(plan.conflicts, plan.target.revision)} Main was not changed.`,
+      };
+    }
+
+    if (!mergeReversalHasWrites(plan)) {
+      return {
+        ...baseAnswer,
+        status: "already_reversed",
+        message: `${MERGE_REVERSAL_ALREADY_REVERSED_REFUSAL}${keptWords}`,
+      };
+    }
+
+    const counts = mergeReversalChangeCounts(plan);
+    const sourceLabel = sourceBranchName ? `"${sourceBranchName}"` : `Rev ${plan.target.revision}`;
+    if (msg.preview) {
+      return {
+        ...baseAnswer,
+        status: "preview",
+        message: `Reversing merge Rev ${plan.target.revision} (${sourceLabel}) against Main Rev ${mainHead} would propose: ${counts}.${keptWords} Main stays unchanged until the reversal branch is reviewed and approved.`,
+      };
+    }
+
+    const branchName = msg.name ?? defaultReversalBranchName(plan.target, sourceBranchName);
+    const summaryNote = msg.summary ? `: ${msg.summary}` : "";
+    const label = `Reverse merge r${plan.target.revision} (${sourceBranchName ?? plan.target.label})${summaryNote}`.slice(0, 160);
+    const actor = {
+      id: who.actorId,
+      name: who.actorId,
+      kind: who.actorId.startsWith("agent:") ? ("agent" as const) : ("human" as const),
+    };
+
+    const recheck = async (): Promise<string | null> => {
+      const caller = who.current ? who.current() : who;
+      if (!caller || (caller.actorId !== "*" && caller.actorId !== who.actorId) || !caller.canWrite) return BRANCH_EDIT_REQUIRED;
+      if (caller.lineage && lineageStore) {
+        try {
+          this.requireEditOn(await lineageStore.rows(this.baseModelId), caller.lineage, ROOT_LINEAGE_ID);
+        } catch (err) {
+          return err instanceof BranchRefusal ? err.message : LINEAGE_RIGHTS_WORDS.noEdit;
+        }
+      }
+      const liveHead = Number((await (await host.mainLine()).head()).revision);
+      if (liveHead !== mainHead) return MERGE_REVERSAL_STALE(mainHead, liveHead);
+      return null;
+    };
+
+    const created = await host.createReversalBranch({
+      name: branchName,
+      baseRevision: mainHead,
+      settings: mainSettings,
+      actor,
+      managerRequired: who.canManage === false,
+      plan,
+      label,
+      recheck,
+    });
+    if (!created.ok) throw new BranchRefusal(created.message);
+
+    const branch = await this.withParent(created.branch);
+    return {
+      ...baseAnswer,
+      status: "created",
+      branch,
+      branchHead: created.branchHead,
+      message: `Started proposed reversal branch "${branch.name}" at Rev ${created.branchHead} from Main Rev ${mainHead} (${counts}).${keptWords} Main stays unchanged until this proposal passes review and approval.`,
     };
   }
 

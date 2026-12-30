@@ -5,6 +5,7 @@ import { buildSheetSceneFor, sceneToSvg, sheetProof, withUpgradePolicy } from "@
 import { serverProtocol } from "@permitzip/bim-sync";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import example from "../examples/sun-hours";
+import contextExample from "../examples/sun-hours-context";
 import { building, defineScript, runScript, sliceModel, units, type ScriptDefinition, type ScriptOutput, type SunHoursSpec } from "../src";
 import { searchReference } from "../src/reference";
 
@@ -53,6 +54,29 @@ describe("building.sunHours", () => {
       placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 10000, y: 0 } }, size: { heightMm: 3000, thicknessMm: 100 } });
     const slice = sliceModel(log.head, script.manifest.reads, [], serverProtocol().features);
     await expect(runScript(script, { slice, values: {}, scriptHash: "sha256:sun-partial" })).rejects.toThrow(/everything that can cast shade/);
+  });
+
+  it("counts the ground, a tree and a neighbour one at a time, and says where each size came from", async () => {
+    const result = await run(contextExample);
+    const said = (result.report ?? []).map((r) => r.value as { hours: number; counted: string[] });
+    expect(said).toHaveLength(5);
+    const [open, ground, tree, neighbour, all] = said;
+    if (!open || !ground || !tree || !neighbour || !all) throw Error("Expected five counts");
+    expect(open.counted).toEqual([]);
+    for (const one of [ground, tree, neighbour]) {
+      expect(one.hours).toBeLessThan(open.hours);
+      expect(one.counted).toHaveLength(1);
+      expect(all.hours).toBeLessThanOrEqual(one.hours);
+    }
+    expect(neighbour.counted).toEqual(["West block: Sample size for this example"]);
+    expect(all.counted).toHaveLength(3);
+  });
+
+  it("refuses a neighbour with no source and an unknown option", async () => {
+    const p = { x: units.mm(0), y: units.mm(0) }, places = [{ name: "P", at: p, level: "L1", height: units.mm(0) }];
+    const block = { name: "Block", footprint: [p, { x: units.m(5), y: p.y }, { x: units.m(5), y: units.m(5) }], base: units.mm(0), height: units.m(5) };
+    await expect(run(counting({ date: "2027-06-21", places, context: { neighbors: [{ ...block, source: " " }] } }))).rejects.toThrow(/source/);
+    await expect(run(counting({ date: "2027-06-21", places, context: { clouds: true } }))).rejects.toThrow(/clouds/);
   });
 
   it("refuses in plain words", async () => {

@@ -4,10 +4,9 @@ import type { ImportExtrusion, ImportGeometry, ImportTopCut } from "./types";
 
 /**
  * A wall's top as the file cuts it (`ImportTopCut`): its height at stations along the wall's line, for the wall's
- * body profile, the same shape a wall bound to a sloped roof is given. A wall record keeps one top per station, so
- * the top must be the same all across the wall's thickness there; a top sloped across it, or a cut over part of it,
- * is refused in words. Between stations the top is straight (each cut is a plane); where it jumps (a cut bounded
- * part of the way along), two stations stand at the same place.
+ * body profile. At each station the top must be one straight line across the wall's thickness (level, or sloping
+ * cleanly from one face to the other); a step or cut over part of the thickness is refused in words. Between stations
+ * each stretch is one plane; where it jumps (a cut bounded part of the way along), two stations stand at the same place.
  */
 
 /** Heights this close are the same, mm. */
@@ -25,18 +24,26 @@ const SLIVER_MM = 2;
  */
 const ACROSS = [-0.4937, -0.1713, 0.1291, 0.4871];
 
-export const TOP_NOT_SAME_ACROSS = "its top isn't the same across its thickness (sloped across it, or cut over part of it)";
+export const TOP_NOT_SAME_ACROSS = "its top isn't one straight line across its thickness (stepped, or cut over part of it)";
 export const TOP_NOT_PLANES = "its top isn't made of flat faces";
 export const TOP_AT_FOOT = "a cut takes it down to its foot";
 export const FOOT_NOT_SAME_ACROSS = "its foot isn't the same across its thickness (sloped across it, or cut under part of it)";
 export const FOOT_NOT_PLANES = "its foot isn't made of flat faces";
 export const FOOT_AT_TOP = "a cut takes it up to its top";
 
+export interface CutTopStation {
+  readonly atMm: number;
+  readonly z: number;
+  /** Left (`+n`) and right (`-n`) face top heights when the top slopes across the thickness; absent when level across it. */
+  readonly leftZ?: number;
+  readonly rightZ?: number;
+}
+
 export interface CutTop {
   /** Its highest point, mm. */
   readonly top: number;
   /** The top at stations from the line's start (absolute heights, mm); null when it is flat at `top`. */
-  readonly stations: readonly { readonly atMm: number; readonly z: number }[] | null;
+  readonly stations: readonly CutTopStation[] | null;
 }
 
 function inside(p: Vec2, poly: readonly Vec2[]): boolean {
@@ -53,7 +60,7 @@ function inside(p: Vec2, poly: readonly Vec2[]): boolean {
 const planeAt = (c: ImportTopCut, x: number, y: number): number => c.point.z - (c.normal.x * (x - c.point.x) + c.normal.y * (y - c.point.y)) / c.normal.z;
 
 /** The top over `axis` of an extrusion from `bottom` to `top` that `cuts` cut, or why it can't be a wall's. */
-export function cutTop(axis: PlanAxis, bottom: number, top: number, cuts: readonly ImportTopCut[]): CutTop | string {
+export function cutTop(axis: PlanAxis, bottom: number, top: number, cuts: readonly ImportTopCut[], allowCrossSlope = true): CutTop | string {
   const length = Math.hypot(axis.end.x - axis.start.x, axis.end.y - axis.start.y);
   if (!(length > 0) || cuts.some((c) => !(c.normal.z > 0))) return TOP_NOT_PLANES;
   const u = { x: (axis.end.x - axis.start.x) / length, y: (axis.end.y - axis.start.y) / length };
@@ -95,11 +102,12 @@ export function cutTop(axis: PlanAxis, bottom: number, top: number, cuts: readon
   const stops = breaks.filter((s) => s >= 0 && s <= length).sort((a, b) => a - b).filter((s, i, all) => i === 0 || s - (all[i - 1] as number) > SAME_AT_MM);
   if ((stops[stops.length - 1] as number) < length) stops.push(length);
 
-  // Split the whole width at every cut boundary. Between two probe lines a thin strip can be the
-  // only part cut, or the only part left uncut by neighbouring cuts. Check the combined height in
-  // each such strip, including strips beside either face of the wall.
+  // Split the whole width at every cut boundary and every cross-section crease where two planes meet.
+  // Between two probe lines a thin strip can be the only part cut, or a plane can clip only one corner.
   const half = axis.thickness / 2;
-  const unseen = (s: number, low: number, high: number): boolean => {
+  const meanD = offsets.reduce((sum, d) => sum + d, 0) / offsets.length;
+  const varD = offsets.reduce((sum, d) => sum + (d - meanD) * (d - meanD), 0);
+  const unseen = (s: number, lineAt: (d: number) => number): boolean => {
     const ds = [-half, half];
     for (const { within } of cuts) {
       if (!within) continue;
@@ -110,27 +118,68 @@ export function cutTop(axis: PlanAxis, bottom: number, top: number, cuts: readon
         if (sp * sq < 0) ds.push(across(p) + ((across(q) - across(p)) * sp) / (sp - sq));
       }
     }
+    // Check where any two planes (including the uncut top) cross each other across the thickness at station `s`.
+    const c0 = at(s, 0);
+    const c1 = at(s, 1);
+    const crossLines = [
+      ...cuts.map((c) => {
+        const a = planeAt(c, c0.x, c0.y);
+        return { a, b: planeAt(c, c1.x, c1.y) - a };
+      }),
+      { a: top, b: 0 },
+    ];
+    for (let i = 0; i < crossLines.length; i++) {
+      for (let j = i + 1; j < crossLines.length; j++) {
+        const p = crossLines[i] as { a: number; b: number };
+        const q = crossLines[j] as { a: number; b: number };
+        if (Math.abs(p.b - q.b) <= 1e-9) continue;
+        const dInt = (q.a - p.a) / (p.b - q.b);
+        if (dInt > -half + SAME_MM / 2 && dInt < half - SAME_MM / 2) {
+          ds.push(dInt);
+          if (Math.abs(heightAt(at(s, dInt)) - lineAt(dInt)) > SAME_MM) return true;
+        }
+      }
+    }
     const boundaries = ds.filter((d) => d >= -half && d <= half).sort((a, b) => a - b);
     for (let i = 0; i + 1 < boundaries.length; i++) {
       const [d0, d1] = [boundaries[i] as number, boundaries[i + 1] as number];
-      if (d1 - d0 <= SAME_MM || offsets.some((d) => d > d0 && d < d1)) continue;
-      const z = heightAt(at(s, (d0 + d1) / 2));
-      low = Math.min(low, z);
-      high = Math.max(high, z);
-      if (high - low > SAME_MM) return true;
+      if (d1 - d0 <= SAME_MM) continue;
+      const mid = (d0 + d1) / 2;
+      if (Math.abs(heightAt(at(s, mid)) - lineAt(mid)) > SAME_MM) return true;
     }
     return false;
   };
 
-  // Between two breaks the top is one straight line, the same all across.
-  const probe = (s: number): number | string => {
+  interface Probe {
+    readonly leftZ: number;
+    readonly rightZ: number;
+  }
+
+  // Between two breaks the top across the thickness is one straight line (level, or linearly sloped from right to left).
+  const probe = (s: number): Probe | string => {
     const zs = offsets.map((d) => heightAt(at(s, d)));
-    const low = Math.min(...zs);
-    const high = Math.max(...zs);
-    if (high - low > SAME_MM || unseen(s, low, high)) return TOP_NOT_SAME_ACROSS;
-    return zs.reduce((sum, z) => sum + z, 0) / zs.length;
+    if (!allowCrossSlope) {
+      const low = Math.min(...zs);
+      const high = Math.max(...zs);
+      const avg = zs.reduce((sum, z) => sum + z, 0) / zs.length;
+      if (high - low > SAME_MM || unseen(s, () => avg)) return TOP_NOT_SAME_ACROSS;
+      return { leftZ: avg, rightZ: avg };
+    }
+    const meanZ = zs.reduce((sum, z) => sum + z, 0) / zs.length;
+    const slope = varD > 0 ? offsets.reduce((sum, d, i) => sum + (d - meanD) * ((zs[i] as number) - meanZ), 0) / varD : 0;
+    const zMid = meanZ - slope * meanD;
+    const lineAt = (d: number) => zMid + slope * d;
+    if (offsets.some((d, i) => Math.abs((zs[i] as number) - lineAt(d)) > SAME_MM) || unseen(s, lineAt)) return TOP_NOT_SAME_ACROSS;
+    const leftZ = lineAt(half);
+    const rightZ = lineAt(-half);
+    if (Math.abs(leftZ - rightZ) <= SAME_MM) {
+      const avg = (leftZ + rightZ) / 2;
+      return { leftZ: avg, rightZ: avg };
+    }
+    return { leftZ, rightZ };
   };
-  const stations: { atMm: number; z: number }[] = [];
+
+  const raw: { atMm: number; leftZ: number; rightZ: number }[] = [];
   for (let i = 0; i + 1 < stops.length; i++) {
     const a = stops[i] as number;
     const b = stops[i + 1] as number;
@@ -140,25 +189,41 @@ export function cutTop(axis: PlanAxis, bottom: number, top: number, cuts: readon
     if (typeof za === "string") return za;
     if (typeof zm === "string") return zm;
     if (typeof zb === "string") return zb;
-    if (Math.abs(zm - (za + zb) / 2) > SAME_MM) return TOP_NOT_PLANES;
-    const slope = (zb - za) / (b - a - 2 * eps);
+    if (
+      Math.abs(zm.leftZ - (za.leftZ + zb.leftZ) / 2) > SAME_MM ||
+      Math.abs(zm.rightZ - (za.rightZ + zb.rightZ) / 2) > SAME_MM ||
+      // A single flat plane over [a, b] keeps the same drop across the thickness at both ends.
+      Math.abs((za.leftZ - za.rightZ) - (zb.leftZ - zb.rightZ)) > SAME_MM
+    ) return TOP_NOT_PLANES;
+    const span = b - a - 2 * eps;
+    const slopeL = (zb.leftZ - za.leftZ) / span;
+    const slopeR = (zb.rightZ - za.rightZ) / span;
     // The stretch starts where the last one ended (past a sliver left out, the stretch is carried back over it), and
     // steps there when it doesn't meet it.
-    const last = stations[stations.length - 1];
+    const last = raw[raw.length - 1];
     const from = last?.atMm ?? 0;
-    const z = za - slope * (eps + a - from);
-    if (!last || Math.abs(last.z - z) > SAME_MM) stations.push({ atMm: from, z });
-    stations.push({ atMm: b, z: zb + slope * eps });
+    const startL = za.leftZ - slopeL * (eps + a - from);
+    const startR = za.rightZ - slopeR * (eps + a - from);
+    if (!last || Math.abs(last.leftZ - startL) > SAME_MM || Math.abs(last.rightZ - startR) > SAME_MM) {
+      raw.push({ atMm: from, leftZ: startL, rightZ: startR });
+    }
+    raw.push({ atMm: b, leftZ: zb.leftZ + slopeL * eps, rightZ: zb.rightZ + slopeR * eps });
   }
-  if (stations.length === 0) return TOP_NOT_PLANES;
-  const end = stations[stations.length - 1];
-  if (end && end.atMm < length - SAME_AT_MM) stations.push({ atMm: length, z: end.z });
-  if (stations.some((s) => s.z - bottom < 1)) return TOP_AT_FOOT;
+  if (raw.length === 0) return TOP_NOT_PLANES;
+  const end = raw[raw.length - 1];
+  if (end && end.atMm < length - SAME_AT_MM) raw.push({ atMm: length, leftZ: end.leftZ, rightZ: end.rightZ });
+  if (raw.some((s) => Math.min(s.leftZ, s.rightZ) - bottom < 1)) return TOP_AT_FOOT;
   // Drop the stations a straight run passes through.
-  const kept = straightRunsJoined(stations, (s) => [s.z]);
-  const highest = kept.reduce((m, s) => Math.max(m, s.z), -Infinity);
-  if (kept.every((s) => highest - s.z <= SAME_MM)) return { top: highest, stations: null };
-  return { top: highest, stations: kept };
+  const kept = straightRunsJoined(raw, (s) => [s.leftZ, s.rightZ]);
+  const highest = kept.reduce((m, s) => Math.max(m, s.leftZ, s.rightZ), -Infinity);
+  if (kept.every((s) => highest - s.leftZ <= SAME_MM && highest - s.rightZ <= SAME_MM)) return { top: highest, stations: null };
+  const stations: CutTopStation[] = kept.map((s) => {
+    const z = (s.leftZ + s.rightZ) / 2;
+    return Math.abs(s.leftZ - s.rightZ) > SAME_MM
+      ? { atMm: s.atMm, z, leftZ: s.leftZ, rightZ: s.rightZ }
+      : { atMm: s.atMm, z };
+  });
+  return { top: highest, stations };
 }
 
 /** A wall's foot as the file cuts it: its lowest point, and its foot at stations where that isn't level. */
@@ -172,16 +237,24 @@ export interface CutFoot {
 /** The foot over `axis` of an extrusion from `bottom` to `top` that `cuts` (`ImportExtrusion.footCuts`) cut: `cutTop` upside down. */
 export function cutFoot(axis: PlanAxis, bottom: number, top: number, cuts: readonly ImportTopCut[]): CutFoot | string {
   const flipped = cuts.map((c) => ({ ...c, point: { ...c.point, z: -c.point.z }, normal: { ...c.normal, z: -c.normal.z } }));
-  const read = cutTop(axis, -top, -bottom, flipped);
+  const read = cutTop(axis, -top, -bottom, flipped, false);
   if (typeof read === "string") return read === TOP_NOT_SAME_ACROSS ? FOOT_NOT_SAME_ACROSS : read === TOP_AT_FOOT ? FOOT_AT_TOP : FOOT_NOT_PLANES;
   return { bottom: -read.top, stations: read.stations?.map((s) => ({ atMm: s.atMm, z: -s.z })) ?? null };
+}
+
+export interface CutBodyStation {
+  readonly atMm: number;
+  readonly base: number;
+  readonly top: number;
+  readonly leftTop?: number;
+  readonly rightTop?: number;
 }
 
 /** A wall's body: its lowest foot, its highest top and, where either isn't level, both at stations (absolute heights, mm). */
 export interface CutBody {
   readonly bottom: number;
   readonly top: number;
-  readonly stations: readonly { readonly atMm: number; readonly base: number; readonly top: number }[] | null;
+  readonly stations: readonly CutBodyStation[] | null;
 }
 
 /** Foot extrema over a closed span, including both sides of any step. A sloping stretch
@@ -247,19 +320,35 @@ export function cutBody(length: number, bottom: number, top: number, cutT: CutTo
   const lowest = cutF?.bottom ?? bottom;
   if (highest - lowest < 1) return meets;
   if (!cutT?.stations && !cutF?.stations) return { bottom: lowest, top: highest, stations: null };
-  const tops: Stations = cutT?.stations ?? [{ atMm: 0, z: highest }];
+  const topStations = cutT?.stations ?? [{ atMm: 0, z: highest }];
+  const leftTops: Stations = topStations.map((s) => ({ atMm: s.atMm, z: s.leftZ ?? s.z }));
+  const rightTops: Stations = topStations.map((s) => ({ atMm: s.atMm, z: s.rightZ ?? s.z }));
   const feet: Stations = cutF?.stations ?? [{ atMm: 0, z: lowest }];
-  const at = [0, length, ...tops.map((s) => s.atMm), ...feet.map((s) => s.atMm)].sort((a, b) => a - b).filter((s, i, all) => i === 0 || s - (all[i - 1] as number) > SAME_AT_MM);
-  const stations: { atMm: number; base: number; top: number }[] = [];
+  const at = [0, length, ...topStations.map((s) => s.atMm), ...feet.map((s) => s.atMm)].sort((a, b) => a - b).filter((s, i, all) => i === 0 || s - (all[i - 1] as number) > SAME_AT_MM);
+  const raw: { atMm: number; base: number; leftTop: number; rightTop: number }[] = [];
   for (const s of at) {
-    const before = { atMm: s, base: stationAt(feet, s, false), top: stationAt(tops, s, false) };
-    const after = { atMm: s, base: stationAt(feet, s, true), top: stationAt(tops, s, true) };
-    if (s > 0) stations.push(before);
-    if (s === 0 || (s < length && (Math.abs(after.base - before.base) > SAME_MM || Math.abs(after.top - before.top) > SAME_MM))) stations.push(after);
+    const before = { atMm: s, base: stationAt(feet, s, false), leftTop: stationAt(leftTops, s, false), rightTop: stationAt(rightTops, s, false) };
+    const after = { atMm: s, base: stationAt(feet, s, true), leftTop: stationAt(leftTops, s, true), rightTop: stationAt(rightTops, s, true) };
+    if (s > 0) raw.push(before);
+    if (
+      s === 0 ||
+      (s < length && (
+        Math.abs(after.base - before.base) > SAME_MM ||
+        Math.abs(after.leftTop - before.leftTop) > SAME_MM ||
+        Math.abs(after.rightTop - before.rightTop) > SAME_MM
+      ))
+    ) raw.push(after);
   }
-  if (stations.some((s) => s.top - s.base < 1)) return meets;
-  // Drop the stations a straight run of both passes through.
-  return { bottom: lowest, top: highest, stations: straightRunsJoined(stations, (s) => [s.base, s.top]) };
+  if (raw.some((s) => Math.min(s.leftTop, s.rightTop) - s.base < 1)) return meets;
+  // Drop the stations a straight run of base and both face tops passes through.
+  const kept = straightRunsJoined(raw, (s) => [s.base, s.leftTop, s.rightTop]);
+  const stations: CutBodyStation[] = kept.map((s) => {
+    const mid = (s.leftTop + s.rightTop) / 2;
+    return Math.abs(s.leftTop - s.rightTop) > SAME_MM
+      ? { atMm: s.atMm, base: s.base, top: mid, leftTop: s.leftTop, rightTop: s.rightTop }
+      : { atMm: s.atMm, base: s.base, top: mid };
+  });
+  return { bottom: lowest, top: highest, stations };
 }
 
 /**
