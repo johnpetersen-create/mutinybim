@@ -1,14 +1,17 @@
+import { z } from "zod";
 import { trailingNumberSequence } from "../trailing-number";
 // SPDX-License-Identifier: Apache-2.0
 import { lengthText, roundedMark, type UnitSystem } from "../display-units";
-import { segmentAxisLengthMm } from "../routing/geometry";
-import { fittingBody } from "../routing/fittings/geometry";
+import { add3, round3, scale3, segmentAxis, segmentAxisLengthMm, withLink } from "../routing/geometry";
+import { fittingBody, straightPiece } from "../routing/fittings/geometry";
 import { fittingFamily, resolveFitting, type ResolvedFitting } from "../routing/fittings/library";
-import { hostedHalfLength } from "../routing/pipe/geometry";
+import { hostedHalfLength, shortestStraightMm } from "../routing/pipe/geometry";
 import { sizeLabel } from "../routing/rules";
-import type { MepSystem, RunFitting, RunSegment, RunSize } from "../routing/types";
+import { branchClearance } from "../routing/validate";
+import { FITTING_TYPES, type MepSystem, type RunFitting, type RunSegment, type RunSize } from "../routing/types";
 import { elementsOfKind, isLiveElement } from "../store";
-import type { BimElement } from "../types";
+import { PARAM_TEXT_DEFAULT_MAX } from "../text-limits";
+import { asElementId, DEFAULT_SETTINGS, type BimElement, type ElementId, type ModelSettings, type ParamValue } from "../types";
 
 /**
  * Prefab pipe spools (#2293, first slice): a spool is the pipe segments that
@@ -38,10 +41,41 @@ import type { BimElement } from "../types";
 
 /** The value on a run segment that names its spool. */
 export const SPOOL_VALUE_KEY = "fab.spool";
+/** The value key prefix on a system that stores its fabricator take-out table (chunked if over 400 chars). */
+export const SPOOL_TAKEOUT_TABLE_KEY = "fab.spool_takeouts";
 /** What a spool number may be: letters, digits and hyphens, up to 32, starting with a letter or digit. */
 export const SPOOL_NUMBER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/;
-export const SPOOL_CUT_RULES = ["takeout", "centre"] as const;
+export const SPOOL_CUT_RULES = ["takeout", "centre", "fabricator"] as const;
 export type SpoolCutRule = (typeof SPOOL_CUT_RULES)[number];
+
+/** One row of a fabricator's fitting take-out table, in model millimetres. */
+export interface SpoolTakeoutEntry {
+  /** Fitting family id or part type id. At least one of `family` or `fittingType` is required. */
+  readonly family?: string;
+  /** Fitting kind (`RunFitting["fittingType"]`, such as a bend, tee, wye, transition, cap, or inline accessory). */
+  readonly fittingType?: RunFitting["fittingType"];
+  /** Nominal pipe size (mm), matched within 0.5 mm. Omit to match any size. */
+  readonly nominalMm?: number;
+  /** Branch nominal pipe size (mm) for hosted branch fittings, matched within 0.5 mm. Omit to match any branch size. */
+  readonly branchNominalMm?: number;
+  /** Take-out at each port (mm), or branch outlet take-out for hosted fittings. Must be >= 0. */
+  readonly takeoutMm: number;
+  /** Hosted tee/wye/accessory: distance from centre to each run cut end (mm). Defaults to `takeoutMm`. */
+  readonly runHalfMm?: number;
+  /** Hosted tee/wye: branch outlet take-out (mm). Defaults to `takeoutMm`. */
+  readonly branchTakeoutMm?: number;
+  /** Per-port take-outs (mm) for asymmetric fittings, keyed by port id (e.g. `{ a: 120, b: 85 }`). */
+  readonly portTakeoutsMm?: Readonly<Record<string, number>>;
+}
+
+/** Explicit fabricator take-out override table for spool cut lengths. */
+export interface SpoolTakeoutTable {
+  /** Optional name printed in the cut-list heading (e.g. "Shop Standard A"). */
+  readonly name?: string;
+  /** Optional root/weld gap deducted at each fitting end (mm, >= 0; split half/half at plain butt joints). Default: 0. */
+  readonly weldGapMm?: number;
+  readonly entries: readonly SpoolTakeoutEntry[];
+}
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -68,6 +102,8 @@ export interface SpoolProblem {
 export interface SpoolPiece {
   /** 1-based across the spool, in cut-list order. */
   readonly mark: number;
+  /** Piece mark printed on the cut list and isometric (`P1`, `P2`, ...). */
+  readonly pieceMark: string;
   readonly segmentId: string;
   /** 1-based within its segment, along it from its start. */
   readonly piece: number;
@@ -77,9 +113,15 @@ export interface SpoolPiece {
   /** Take-out at each end of the piece (0 at an open end, and everywhere under the `centre` rule). */
   readonly takeoutStartMm: number;
   readonly takeoutEndMm: number;
+  /** Distance from the segment's start where this cut piece begins (mm). */
+  readonly startStationMm: number;
+  /** Distance from the segment's start where this cut piece ends (mm). */
+  readonly endStationMm: number;
 }
 
 export interface SpoolFitting {
+  /** Fitting mark printed in the fittings list and isometric (`F1`, `F2`, ...). */
+  readonly mark: string;
   readonly id: string;
   readonly fittingType: RunFitting["fittingType"];
   readonly label: string;
@@ -103,6 +145,8 @@ export interface SpoolJoint {
 export interface SpoolTakeoff {
   readonly number: string;
   readonly cutRule: SpoolCutRule;
+  /** Name of the fabricator take-out table used, when named. */
+  readonly takeoutTableName?: string;
   readonly systems: readonly { readonly id: string; readonly name: string }[];
   readonly segmentIds: readonly string[];
   readonly fittingIds: readonly string[];
@@ -114,8 +158,10 @@ export interface SpoolTakeoff {
 }
 
 export interface SpoolOptions {
-  /** Absent: `takeout`. */
+  /** Absent: `takeout`. `centre`: centre to centre. `fabricator`: only entries from `takeoutTable` (or stored on the system). */
   readonly cutRule?: SpoolCutRule;
+  /** Optional fabricator take-out override table (overrides matching fittings under `takeout`, required source under `fabricator`). */
+  readonly takeoutTable?: SpoolTakeoutTable;
   readonly units?: UnitSystem;
 }
 
@@ -232,6 +278,204 @@ export function spoolReads(elements: Elements, systemId: string): readonly strin
   return [...out].sort();
 }
 
+// ------------------------------------------------------------------ fabricator take-out table
+
+const NOMINAL_TOLERANCE_MM = 0.5;
+const MAX_TAKEOUT_CHUNKS = 20;
+
+function checkNonNegative(value: unknown, label: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new RangeError(`${label} must be a non-negative finite number (mm).`);
+  }
+  return value;
+}
+
+/** Validate a fabricator take-out table; throws `RangeError` on invalid entries or negative values. */
+export function validateSpoolTakeoutTable(table: SpoolTakeoutTable): void {
+  const entries: readonly SpoolTakeoutEntry[] = table?.entries;
+  if (!table || typeof table !== "object" || !Array.isArray(entries)) {
+    throw new RangeError("A fabricator take-out table needs an entries list.");
+  }
+  if (table.name !== undefined) {
+    if (typeof table.name !== "string" || table.name.trim() === "" || table.name.length > 80) {
+      throw new RangeError("A take-out table name must be 1 to 80 characters.");
+    }
+  }
+  if (table.weldGapMm !== undefined) checkNonNegative(table.weldGapMm, "weldGapMm");
+  table.entries.forEach((entry, i) => {
+    if (!entry || typeof entry !== "object") throw new RangeError(`Take-out entry ${i + 1} must be an object.`);
+    const hasFamily = typeof entry.family === "string" && entry.family.trim() !== "";
+    const hasType = typeof entry.fittingType === "string" && entry.fittingType.trim() !== "";
+    if (!hasFamily && !hasType) throw new RangeError(`Take-out entry ${i + 1} must name a family or a fittingType.`);
+    if (entry.nominalMm !== undefined) {
+      if (typeof entry.nominalMm !== "number" || !Number.isFinite(entry.nominalMm) || entry.nominalMm <= 0) {
+        throw new RangeError(`Take-out entry ${i + 1} nominalMm must be more than 0.`);
+      }
+    }
+    if (entry.branchNominalMm !== undefined) {
+      if (typeof entry.branchNominalMm !== "number" || !Number.isFinite(entry.branchNominalMm) || entry.branchNominalMm <= 0) {
+        throw new RangeError(`Take-out entry ${i + 1} branchNominalMm must be more than 0.`);
+      }
+    }
+    checkNonNegative(entry.takeoutMm, `Take-out entry ${i + 1} takeoutMm`);
+    if (entry.runHalfMm !== undefined) checkNonNegative(entry.runHalfMm, `Take-out entry ${i + 1} runHalfMm`);
+    if (entry.branchTakeoutMm !== undefined) checkNonNegative(entry.branchTakeoutMm, `Take-out entry ${i + 1} branchTakeoutMm`);
+    if (entry.portTakeoutsMm !== undefined) {
+      if (!entry.portTakeoutsMm || typeof entry.portTakeoutsMm !== "object") {
+        throw new RangeError(`Take-out entry ${i + 1} portTakeoutsMm must be an object.`);
+      }
+      for (const [port, val] of Object.entries(entry.portTakeoutsMm)) {
+        checkNonNegative(val, `Take-out entry ${i + 1} portTakeoutsMm.${port}`);
+      }
+    }
+  });
+}
+
+function takeoutChunkKey(index: number): string {
+  return index === 0 ? SPOOL_TAKEOUT_TABLE_KEY : `${SPOOL_TAKEOUT_TABLE_KEY}_${index}`;
+}
+
+/**
+ * Encode a fabricator take-out table (or `null` to clear) into `set_element_values` keys on a system.
+ * Chunks across `fab.spool_takeouts`, `fab.spool_takeouts_1`, ... when over 400 chars so every server accepts it.
+ */
+export function encodeSpoolTakeoutTableValues(
+  table: SpoolTakeoutTable | null,
+  existingValues?: Readonly<Record<string, ParamValue>>,
+): Record<string, ParamValue | null> {
+  const out: Record<string, ParamValue | null> = {};
+  const clearFrom = (start: number) => {
+    for (let i = start; i < MAX_TAKEOUT_CHUNKS; i++) {
+      const k = takeoutChunkKey(i);
+      if (i === 0 || (existingValues && k in existingValues)) out[k] = null;
+    }
+  };
+  if (table === null) {
+    clearFrom(0);
+    return out;
+  }
+  validateSpoolTakeoutTable(table);
+  const compact = JSON.stringify({
+    ...(table.name !== undefined ? { name: table.name.trim() } : {}),
+    ...(table.weldGapMm !== undefined && table.weldGapMm > 0 ? { weldGapMm: table.weldGapMm } : {}),
+    entries: table.entries.map((e) => ({
+      ...(e.family !== undefined ? { family: e.family.trim() } : {}),
+      ...(e.fittingType !== undefined ? { fittingType: e.fittingType } : {}),
+      ...(e.nominalMm !== undefined ? { nominalMm: Math.round(e.nominalMm * 1000) / 1000 } : {}),
+      ...(e.branchNominalMm !== undefined ? { branchNominalMm: Math.round(e.branchNominalMm * 1000) / 1000 } : {}),
+      takeoutMm: Math.round(e.takeoutMm * 1000) / 1000,
+      ...(e.runHalfMm !== undefined ? { runHalfMm: Math.round(e.runHalfMm * 1000) / 1000 } : {}),
+      ...(e.branchTakeoutMm !== undefined ? { branchTakeoutMm: Math.round(e.branchTakeoutMm * 1000) / 1000 } : {}),
+      ...(e.portTakeoutsMm !== undefined ? { portTakeoutsMm: e.portTakeoutsMm } : {}),
+    })),
+  });
+  const chunks: string[] = [];
+  for (let at = 0; at < compact.length; at += PARAM_TEXT_DEFAULT_MAX) {
+    chunks.push(compact.slice(at, at + PARAM_TEXT_DEFAULT_MAX));
+  }
+  if (chunks.length > MAX_TAKEOUT_CHUNKS) {
+    throw new RangeError(`The fabricator take-out table is too large to store on a system (${compact.length} chars; maximum ${MAX_TAKEOUT_CHUNKS * PARAM_TEXT_DEFAULT_MAX}).`);
+  }
+  chunks.forEach((chunk, i) => { out[takeoutChunkKey(i)] = chunk; });
+  clearFrom(chunks.length);
+  return out;
+}
+
+const takeoutEntrySchema = z.object({
+  family: z.string().min(1).max(120).optional(),
+  fittingType: z.enum(FITTING_TYPES).optional(),
+  nominalMm: z.number().finite().positive().optional(),
+  branchNominalMm: z.number().finite().positive().optional(),
+  takeoutMm: z.number().finite().min(0),
+  runHalfMm: z.number().finite().min(0).optional(),
+  branchTakeoutMm: z.number().finite().min(0).optional(),
+  portTakeoutsMm: z.record(z.string().min(1).max(40), z.number().finite().min(0)).optional(),
+}).strict();
+
+const takeoutTableSchema = z.object({
+  name: z.string().min(1).max(80).optional(),
+  weldGapMm: z.number().finite().min(0).optional(),
+  entries: z.array(takeoutEntrySchema),
+}).strict();
+
+/** Read a stored fabricator take-out table from a system's `values`, or null if absent or unreadable. */
+export function decodeSpoolTakeoutTableFromValues(values?: Readonly<Record<string, ParamValue>>): SpoolTakeoutTable | null {
+  if (!values) return null;
+  const first = values[SPOOL_TAKEOUT_TABLE_KEY];
+  if (typeof first !== "string" || first.trim() === "") return null;
+  let joined = first;
+  for (let i = 1; i < MAX_TAKEOUT_CHUNKS; i++) {
+    const part = values[takeoutChunkKey(i)];
+    if (typeof part !== "string") break;
+    joined += part;
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(joined);
+  } catch {
+    return null;
+  }
+  const parsed = takeoutTableSchema.safeParse(raw);
+  if (!parsed.success) return null;
+  try {
+    validateSpoolTakeoutTable(parsed.data);
+    return parsed.data;
+  } catch {
+    return null;
+  }
+}
+
+/** The fabricator take-out table stored on system `systemId`, or null. */
+export function systemSpoolTakeoutTable(elements: Elements, systemId: string): SpoolTakeoutTable | null {
+  const sys = systemOf(elements, systemId);
+  return sys ? decodeSpoolTakeoutTableFromValues(sys.values) : null;
+}
+
+function nominalOfSize(s: RunSize | undefined): number | null {
+  return s?.shape === "pipe" ? s.nominalMm : null;
+}
+
+function fittingNominals(elements: Elements, f: RunFitting): { readonly mainMm: number | null; readonly branchMm: number | null } {
+  if (f.host) {
+    const host = liveSegment(elements, f.host.segmentId);
+    const mainMm = nominalOfSize(host?.size);
+    const branchMm = nominalOfSize(f.ports[0]?.size);
+    return { mainMm, branchMm };
+  }
+  const sizes = f.ports.map((p) => nominalOfSize(p.size)).filter((n): n is number => n !== null);
+  if (sizes.length === 0) return { mainMm: null, branchMm: null };
+  const sorted = [...sizes].sort((a, b) => b - a);
+  return { mainMm: sorted[0] ?? null, branchMm: sorted.length > 1 && sorted[0] !== sorted[sorted.length - 1] ? (sorted[sorted.length - 1] ?? null) : null };
+}
+
+function matchesNominal(wanted: number | undefined, actual: number | null): boolean {
+  if (wanted === undefined) return true;
+  return actual !== null && Math.abs(wanted - actual) <= NOMINAL_TOLERANCE_MM;
+}
+
+/** Most specific matching row in `table` for fitting `f`, or null. */
+function matchTakeoutEntry(elements: Elements, table: SpoolTakeoutTable, f: RunFitting): SpoolTakeoutEntry | null {
+  const { mainMm, branchMm } = fittingNominals(elements, f);
+  let best: SpoolTakeoutEntry | null = null;
+  let bestScore = -1;
+  for (const entry of table.entries) {
+    if (entry.family !== undefined && entry.family.trim() !== (f.family ?? "")) continue;
+    if (entry.fittingType !== undefined && entry.fittingType !== f.fittingType) continue;
+    if (!matchesNominal(entry.nominalMm, mainMm)) continue;
+    if (!matchesNominal(entry.branchNominalMm, branchMm ?? mainMm)) continue;
+    const score =
+      (entry.family !== undefined ? 100 : 0) +
+      (entry.fittingType !== undefined ? 10 : 0) +
+      (entry.nominalMm !== undefined ? 4 : 0) +
+      (entry.branchNominalMm !== undefined ? 2 : 0);
+    if (score > bestScore) {
+      bestScore = score;
+      best = entry;
+    }
+  }
+  return best;
+}
+
 // ------------------------------------------------------------------ take-off
 
 function systemOf(elements: Elements, id: string): MepSystem | null {
@@ -279,6 +523,7 @@ function fittingSize(elements: Elements, f: RunFitting, units: UnitSystem | unde
 /** The take-off of one spool, read from the model now. A number no segment carries gives an empty take-off with a `not_found` problem. */
 export function spoolTakeoff(elements: Elements, number: string, options: SpoolOptions = {}): SpoolTakeoff {
   const cutRule = options.cutRule ?? "takeout";
+  if (options.takeoutTable !== undefined) validateSpoolTakeoutTable(options.takeoutTable);
   const { segments, fittings: members } = spoolMembers(elements, number);
   const fittings = members.filter((f) => !continuousBend(elements, f));
   const problems: SpoolProblem[] = [];
@@ -288,6 +533,14 @@ export function spoolTakeoff(elements: Elements, number: string, options: SpoolO
   }
   const systems = new Map<string, string>();
   for (const seg of segments) systems.set(seg.systemId, systemOf(elements, seg.systemId)?.name ?? seg.systemId);
+  let activeTable: SpoolTakeoutTable | null = options.takeoutTable ?? null;
+  if (!activeTable && cutRule === "fabricator") {
+    for (const sysId of systems.keys()) {
+      const stored = systemSpoolTakeoutTable(elements, sysId);
+      if (stored) { activeTable = stored; break; }
+    }
+  }
+  const weldGapMm = cutRule === "centre" ? 0 : (activeTable?.weldGapMm ?? 0);
 
   const missingTakeout = new Set<string>();
   const reportMissing = (f: RunFitting, why: string) => {
@@ -303,12 +556,33 @@ export function spoolTakeoff(elements: Elements, number: string, options: SpoolO
     }
   };
 
-  /** Take-out where `seg`'s end meets a fitting, under the take-out rule. */
+  /** Take-out where `seg`'s end meets a fitting (or butt-jointed segment), under the active cut rule. */
   const endTakeout = (seg: RunSegment, end: "start" | "end"): number => {
     if (cutRule === "centre") return 0;
     const link = seg.links[end];
     const other = link ? elements[link.elementId] : undefined;
-    if (!link || other?.kind !== "run_fitting" || !isLiveElement(other)) return 0;
+    if (!link || !other || !isLiveElement(other)) return 0;
+    if (other.kind === "run_segment") return weldGapMm / 2;
+    if (other.kind !== "run_fitting") return 0;
+    if (activeTable) {
+      const entry = matchTakeoutEntry(elements, activeTable, other);
+      if (entry) {
+        const portVal = entry.portTakeoutsMm?.[link.port];
+        const base = portVal !== undefined
+          ? portVal
+          : other.host !== undefined
+            ? (entry.branchTakeoutMm ?? entry.takeoutMm)
+            : entry.takeoutMm;
+        return base + weldGapMm;
+      }
+      if (cutRule === "fabricator") {
+        reportMissing(other, `no entry in the fabricator take-out table for ${other.family ?? other.fittingType} (${fittingSize(elements, other, options.units)})`);
+        return 0;
+      }
+    } else if (cutRule === "fabricator") {
+      reportMissing(other, "no fabricator take-out table was provided or stored on the system");
+      return 0;
+    }
     checkFamily(other);
     const fitting = resolved(elements, other);
     if (!fitting) {
@@ -320,7 +594,30 @@ export function spoolTakeoff(elements: Elements, number: string, options: SpoolO
       reportMissing(other, "its type gives none at this end");
       return 0;
     }
-    return t;
+    return t + weldGapMm;
+  };
+
+  /** Half-length along the host pipe for a hosted fitting (tee, wye, inline accessory). */
+  const hostedTakeoutHalf = (f: RunFitting): number => {
+    if (cutRule === "centre") return 0;
+    if (activeTable) {
+      const entry = matchTakeoutEntry(elements, activeTable, f);
+      if (entry) return (entry.runHalfMm ?? entry.takeoutMm) + weldGapMm;
+      if (cutRule === "fabricator") {
+        reportMissing(f, `no entry in the fabricator take-out table for ${f.family ?? f.fittingType} (${fittingSize(elements, f, options.units)})`);
+        return 0;
+      }
+    } else if (cutRule === "fabricator") {
+      reportMissing(f, "no fabricator take-out table was provided or stored on the system");
+      return 0;
+    }
+    checkFamily(f);
+    const rf = resolved(elements, f);
+    if (!rf) {
+      reportMissing(f, "no fitting type resolves for it");
+      return 0;
+    }
+    return rf.family.geometry === "pipe_fitting" ? hostedHalfLength(elements, f, rf) + weldGapMm : 0;
   };
 
   const pieces: SpoolPiece[] = [];
@@ -343,14 +640,7 @@ export function spoolTakeoff(elements: Elements, number: string, options: SpoolO
     for (const id of seg.branches) {
       const f = elements[id];
       if (f?.kind !== "run_fitting" || !isLiveElement(f) || !splitsHost(f) || f.host?.segmentId !== seg.id) continue;
-      checkFamily(f);
-      const rf = resolved(elements, f);
-      let half = 0;
-      if (cutRule === "takeout") {
-        if (!rf) reportMissing(f, "no fitting type resolves for it");
-        else if (rf.family.geometry === "pipe_fitting") half = hostedHalfLength(elements, f, rf);
-      }
-      cuts.push({ at: f.host.s, half, f });
+      cuts.push({ at: f.host.s, half: hostedTakeoutHalf(f), f });
     }
     cuts.sort((a, b) => a.at - b.at || a.f.id.localeCompare(b.f.id));
     const startT = endTakeout(seg, "start");
@@ -370,13 +660,13 @@ export function spoolTakeoff(elements: Elements, number: string, options: SpoolO
         problems.push({ code: "too_short", elementIds: [seg.id], message: `${seg.id} piece ${i + 1} is too short for its fittings (${displayLength(length, options.units ?? "imperial")} after take-outs).` });
       }
       pieces.push({
-        mark: 0, segmentId: seg.id, piece: i + 1, size: sizeLabel(seg.size, options.units), nominalMm: seg.size.shape === "pipe" ? seg.size.nominalMm : 0,
-        cutLengthMm: length, takeoutStartMm: b.tFrom, takeoutEndMm: b.tTo,
+        mark: 0, pieceMark: "", segmentId: seg.id, piece: i + 1, size: sizeLabel(seg.size, options.units), nominalMm: seg.size.shape === "pipe" ? seg.size.nominalMm : 0,
+        cutLengthMm: length, takeoutStartMm: b.tFrom, takeoutEndMm: b.tTo, startStationMm: b.from, endStationMm: b.to,
       });
     });
   }
   pieces.sort((a, b) => b.nominalMm - a.nominalMm || a.segmentId.localeCompare(b.segmentId) || a.piece - b.piece);
-  const marked = pieces.map((p, i) => ({ ...p, mark: i + 1 }));
+  const marked = pieces.map((p, i) => ({ ...p, mark: i + 1, pieceMark: `P${i + 1}` }));
 
   // Joints: each place two pieces are joined, counted once.
   const joints: SpoolJoint[] = [];
@@ -431,11 +721,12 @@ export function spoolTakeoff(elements: Elements, number: string, options: SpoolO
   return {
     number,
     cutRule,
+    ...(activeTable?.name ? { takeoutTableName: activeTable.name } : {}),
     systems: [...systems].map(([id, name]) => ({ id, name })).sort((a, b) => a.id.localeCompare(b.id)),
     segmentIds: segments.map((s) => s.id),
     fittingIds: fittings.map((f) => f.id),
     pieces: marked,
-    fittings: fittings.map((f) => ({ id: f.id, fittingType: f.fittingType, label: nameOf(f), family: f.family ?? null, size: fittingSize(elements, f, options.units), hostId: f.host?.segmentId ?? null })),
+    fittings: fittings.map((f, i) => ({ mark: `F${i + 1}`, id: f.id, fittingType: f.fittingType, label: nameOf(f), family: f.family ?? null, size: fittingSize(elements, f, options.units), hostId: f.host?.segmentId ?? null })),
     joints: { shop: count("shop"), field: count("field"), open: count("open"), list: joints },
     totalCutLengthMm: marked.reduce((sum, p) => sum + Math.max(0, p.cutLengthMm), 0),
     problems,
@@ -452,8 +743,32 @@ export interface ProposeSpoolsOptions {
   readonly maxLengthMm?: number;
   /** A branch off a tee starts its own spool (a field joint at the tee's outlet). Absent: true. */
   readonly splitAtBranches?: boolean;
+  /**
+   * When true and `maxLengthMm` is set, plan legal field-joint splits along any segment longer than `maxLengthMm`
+   * (clearing end fittings, hosted branches, and minimum straight lengths) and group the post-split pieces into spools.
+   * Writes nothing; apply `proposal.splits` when storing via `routes.makeSpools(ctx, proposal.spools, { splits: proposal.splits })`.
+   * Absent: false (over-long segments are reported as `longer_than_max` without splitting).
+   */
+  readonly splitLongSegments?: boolean;
+  /** Model settings governing minimum straight piece and branch clearance when `splitLongSegments` is true. */
+  readonly settings?: ModelSettings;
   /** The first spool number; later ones count up from its trailing digits. Absent: SP-101. */
   readonly startNumber?: string;
+}
+
+/** Planned field-joint split points along one over-long pipe segment. */
+export interface ProposedSplit {
+  readonly segmentId: string;
+  /** Split stations along the segment from its start (mm), strictly ascending. */
+  readonly atMm: readonly number[];
+  /** World coordinates (mm) of each field-joint split point along the segment. */
+  readonly points: readonly { readonly x: number; readonly y: number; readonly z: number }[];
+  /** Resulting straight piece lengths (mm), from the segment's start to its end. */
+  readonly pieceLengthsMm: readonly number[];
+  /** `split_run` idPrefix for each split (ascending), matching `resultingSegmentIds`. */
+  readonly idPrefixes: readonly string[];
+  /** Resulting segment ids from start to end once the splits are applied (`[segmentId, `${prefix1}-s1`, ...]`). */
+  readonly resultingSegmentIds: readonly string[];
 }
 
 export interface ProposedSpool {
@@ -466,9 +781,209 @@ export interface ProposedSpool {
 
 export interface SpoolProposal {
   readonly spools: readonly ProposedSpool[];
+  /** Planned field-joint splits for over-long segments (present when `splitLongSegments` is true). */
+  readonly splits?: readonly ProposedSplit[];
   /** Numbers passed over because a segment outside the proposal already carries them. */
   readonly skippedNumbers: readonly string[];
   readonly problems: readonly SpoolProblem[];
+}
+
+/** Convert planned splits into the ascending `split_run` commands that create their exact `resultingSegmentIds`. */
+export function spoolSplitCommands(splits: readonly ProposedSplit[]): readonly { readonly type: "split_run"; readonly idPrefix: string; readonly segmentId: string; readonly atMm: number }[] {
+  const cmds: { readonly type: "split_run"; readonly idPrefix: string; readonly segmentId: string; readonly atMm: number }[] = [];
+  for (const split of splits) {
+    let prev = 0;
+    let currentSeg = split.segmentId;
+    for (let i = 0; i < split.atMm.length; i++) {
+      const station = split.atMm[i];
+      const idPrefix = split.idPrefixes[i];
+      if (station === undefined || idPrefix === undefined) continue;
+      const relAt = Math.round((station - prev) * 1000) / 1000;
+      cmds.push({ type: "split_run", idPrefix, segmentId: currentSeg, atMm: relAt });
+      prev = station;
+      currentSeg = split.resultingSegmentIds[i + 1] ?? `${idPrefix}-s1`;
+    }
+  }
+  return cmds;
+}
+
+/** Subtract sorted forbidden intervals from `[lo, hi]` and return the point closest to `target`, or null. */
+function pickClearStation(lo: number, hi: number, target: number, forbidden: readonly (readonly [number, number])[]): number | null {
+  if (lo > hi + 1e-6) return null;
+  let allowed: Array<[number, number]> = [[lo, hi]];
+  for (const [fLo, fHi] of forbidden) {
+    const next: Array<[number, number]> = [];
+    for (const [a, b] of allowed) {
+      if (fHi <= a || fLo >= b) { next.push([a, b]); continue; }
+      if (fLo > a) next.push([a, fLo]);
+      if (fHi < b) next.push([fHi, b]);
+    }
+    allowed = next;
+    if (allowed.length === 0) return null;
+  }
+  let best: number | null = null;
+  let bestDist = Infinity;
+  for (const [a, b] of allowed) {
+    const clamped = Math.max(a, Math.min(b, target));
+    const rounded = Math.round(clamped * 1000) / 1000;
+    const candidate = rounded >= a - 1e-6 && rounded <= b + 1e-6 ? rounded : (a + b) / 2;
+    const dist = Math.abs(candidate - target);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = Math.round(candidate * 1000) / 1000;
+    }
+  }
+  return best;
+}
+
+/**
+ * Plan legal field-joint split stations along one over-long pipe segment so every resulting piece
+ * is at most `maxLengthMm`, at least the minimum straight piece, and clear of end fittings and hosted branches.
+ */
+export function planSegmentSplits(
+  elements: Elements,
+  seg: RunSegment,
+  maxLengthMm: number,
+  settings: ModelSettings = DEFAULT_SETTINGS,
+  units: UnitSystem = "imperial",
+  reservedIds: ReadonlySet<string> = new Set(),
+): { readonly split: ProposedSplit | null; readonly problem?: SpoolProblem } {
+  const total = segmentAxisLengthMm(seg);
+  if (!(total > maxLengthMm + 1e-6)) return { split: null };
+  const minStraight = shortestStraightMm(settings, seg.size);
+  const sp = straightPiece(elements, seg);
+  const startRoom = Math.max(minStraight, sp.cutStart + 1);
+  const endRoom = Math.max(minStraight, sp.cutEnd + 1);
+  const baseClear = branchClearance(seg.domain, settings).end;
+  const forbidden: Array<[number, number]> = [];
+  for (const id of seg.branches) {
+    const f = elements[id];
+    if (f?.kind !== "run_fitting" || !isLiveElement(f) || f.host?.segmentId !== seg.id) continue;
+    const rf = resolved(elements, f);
+    const half = rf?.family.geometry === "pipe_fitting" ? hostedHalfLength(elements, f, rf) : 0;
+    const margin = Math.max(baseClear + 1, half + 25);
+    forbidden.push([f.host.s - margin, f.host.s + margin]);
+  }
+  forbidden.sort((a, b) => a[0] - b[0]);
+
+  const minPieces = Math.max(2, Math.ceil(total / maxLengthMm));
+  const maxPieces = Math.min(Math.floor(total / Math.max(1, minStraight)), minPieces + 8);
+  let chosen: number[] | null = null;
+  for (let k = minPieces; k <= maxPieces; k++) {
+    const stations: number[] = [];
+    let prev = 0;
+    let ok = true;
+    for (let i = 1; i < k; i++) {
+      const remainingPieces = k - i;
+      const minStep = i === 1 ? startRoom : minStraight;
+      const minTail = (remainingPieces - 1) * minStraight + endRoom;
+      const lo = Math.max(prev + minStep, total - remainingPieces * maxLengthMm);
+      const hi = Math.min(prev + maxLengthMm, total - minTail);
+      const target = prev + (total - prev) / (remainingPieces + 1);
+      const picked = pickClearStation(lo, hi, target, forbidden);
+      if (picked === null) { ok = false; break; }
+      stations.push(picked);
+      prev = picked;
+    }
+    if (ok && total - prev >= endRoom - 1e-3 && total - prev <= maxLengthMm + 1e-3) {
+      chosen = stations;
+      break;
+    }
+  }
+  if (!chosen) {
+    return {
+      split: null,
+      problem: {
+        code: "longer_than_max",
+        elementIds: [seg.id],
+        message: `${seg.id} is ${displayLength(total, units)} on its own, more than the ${displayLength(maxLengthMm, units)} maximum, and no legal split point clears its ends and hosted branches. Raise the maximum or move the branches before splitting.`,
+      },
+    };
+  }
+  const u = segmentAxis(seg);
+  const points = chosen.map((s) => round3(add3(seg.start, scale3(u, s))));
+  const pieceLengthsMm: number[] = [];
+  let prev = 0;
+  for (const s of chosen) {
+    pieceLengthsMm.push(Math.round((s - prev) * 1000) / 1000);
+    prev = s;
+  }
+  pieceLengthsMm.push(Math.round((total - prev) * 1000) / 1000);
+
+  const idPrefixes: string[] = [];
+  const resultingSegmentIds: string[] = [seg.id];
+  const used = new Set<string>(reservedIds);
+  for (let i = 0; i < chosen.length; i++) {
+    let suffix = i + 1;
+    let prefix = `${seg.id}-sp${suffix}`;
+    while (elements[`${prefix}-s1`] || used.has(`${prefix}-s1`)) {
+      suffix++;
+      prefix = `${seg.id}-sp${suffix}`;
+    }
+    const tailId = `${prefix}-s1`;
+    used.add(tailId);
+    idPrefixes.push(prefix);
+    resultingSegmentIds.push(tailId);
+  }
+  return {
+    split: { segmentId: seg.id, atMm: chosen, points, pieceLengthsMm, idPrefixes, resultingSegmentIds },
+  };
+}
+
+/** Apply planned splits to a shallow copy of `elements` (in-memory only, matching `split_run` semantics). */
+function applyVirtualSplits(elements: Elements, splits: readonly ProposedSplit[]): Record<string, BimElement> {
+  const working: Record<string, BimElement> = { ...elements };
+  for (const split of splits) {
+    let prev = 0;
+    let currentId = split.segmentId;
+    for (let i = 0; i < split.atMm.length; i++) {
+      const seg = working[currentId];
+      if (seg?.kind !== "run_segment") break;
+      const station = split.atMm[i];
+      const P = split.points[i];
+      const nextId = split.resultingSegmentIds[i + 1];
+      if (station === undefined || P === undefined || nextId === undefined) break;
+      const relAt = Math.round((station - prev) * 1000) / 1000;
+      const tailId = asElementId(nextId);
+      const staying: ElementId[] = [];
+      const moving: RunFitting[] = [];
+      for (const id of seg.branches) {
+        const b = working[id];
+        if (b?.kind !== "run_fitting" || !b.host) continue;
+        if (b.host.s <= relAt) staying.push(b.id);
+        else moving.push(b);
+      }
+      const tail: RunSegment = {
+        ...seg,
+        id: tailId,
+        start: P,
+        links: { start: { elementId: seg.id, port: "end" }, ...(seg.links.end ? { end: seg.links.end } : {}) },
+        branches: moving.map((b) => b.id),
+      };
+      const head: RunSegment = {
+        ...seg,
+        end: P,
+        links: { ...seg.links, end: { elementId: tailId, port: "start" } },
+        branches: staying,
+      };
+      working[head.id] = head;
+      working[tail.id] = tail;
+      if (seg.links.end) {
+        const far = working[seg.links.end.elementId];
+        if (far) {
+          const relinked = withLink(far, seg.links.end.port, { elementId: tailId, port: "end" });
+          if (relinked) working[relinked.id] = relinked;
+        }
+      }
+      for (const b of moving) {
+        if (!b.host) continue;
+        working[b.id] = { ...b, host: { ...b.host, segmentId: tailId, s: Math.round((b.host.s - relAt) * 1000) / 1000 } };
+      }
+      prev = station;
+      currentId = tailId;
+    }
+  }
+  return working;
 }
 
 /** Why a spool number can't be used, or null. */
@@ -524,14 +1039,19 @@ function neighbours(elements: Elements, seg: RunSegment, pool: ReadonlyMap<strin
  * Divide pipe segments into spools for a person to review: walk each
  * connected run from an end, keep going through elbows and reducers, start a
  * new spool at a branch (when `splitAtBranches`) or before the centreline
- * length would pass `maxLengthMm`. Segments are never cut: one longer than
- * the maximum is its own spool and says so. Writes nothing.
+ * length would pass `maxLengthMm`. With `splitLongSegments: true`, over-long
+ * segments get legal field-joint split points in `splits` and are grouped into
+ * post-split spools; otherwise they stay whole with a `longer_than_max`
+ * problem. Writes nothing.
  */
 export function proposeSpools(elements: Elements, options: ProposeSpoolsOptions): SpoolProposal {
   const max = options.maxLengthMm;
   if (max !== undefined && (!Number.isFinite(max) || max <= 0)) throw new RangeError("The maximum spool length must be more than 0.");
   const next = spoolNumberSequence(options.startNumber ?? "SP-101");
   const splitAtBranches = options.splitAtBranches ?? true;
+  const splitLongSegments = options.splitLongSegments === true;
+  const settings = options.settings ?? DEFAULT_SETTINGS;
+  const units = options.units ?? "imperial";
   const problems: SpoolProblem[] = [];
   const pool = new Map<string, RunSegment>();
   for (const id of [...new Set(options.segmentIds)].sort()) {
@@ -545,12 +1065,41 @@ export function proposeSpools(elements: Elements, options: ProposeSpoolsOptions)
     if (!Number.isFinite(len) || len <= 0) { problems.push({ code: "no_length", elementIds: [id], message: `${id} has no length to read, so it isn't spooled.` }); continue; }
     pool.set(id, el);
   }
+
+  let workingElements: Elements = elements;
+  const plannedSplits: ProposedSplit[] = [];
+  const unsplitLongIds = new Set<string>();
+  if (splitLongSegments && max !== undefined) {
+    const reserved = new Set<string>();
+    for (const seg of [...pool.values()]) {
+      if (segmentAxisLengthMm(seg) <= max + 1e-6) continue;
+      const plan = planSegmentSplits(elements, seg, max, settings, units, reserved);
+      if (plan.split) {
+        plannedSplits.push(plan.split);
+        for (const id of plan.split.resultingSegmentIds) reserved.add(id);
+      } else if (plan.problem) {
+        problems.push(plan.problem);
+        unsplitLongIds.add(seg.id);
+      }
+    }
+    if (plannedSplits.length > 0) {
+      workingElements = applyVirtualSplits(elements, plannedSplits);
+      for (const split of plannedSplits) {
+        pool.delete(split.segmentId);
+        for (const id of split.resultingSegmentIds) {
+          const piece = workingElements[id];
+          if (piece?.kind === "run_segment") pool.set(id, piece);
+        }
+      }
+    }
+  }
+
   const lengthOf = (s: RunSegment) => segmentAxisLengthMm(s);
   const visited = new Set<string>();
   const groups: RunSegment[][] = [];
   const pending: RunSegment[] = [];
   const grow = (group: RunSegment[], state: { total: number }, seg: RunSegment) => {
-    for (const step of neighbours(elements, seg, pool)) {
+    for (const step of neighbours(workingElements, seg, pool)) {
       if (visited.has(step.seg.id)) continue;
       const len = lengthOf(step.seg);
       if ((step.branch && splitAtBranches) || (max !== undefined && state.total + len > max + 1e-6)) {
@@ -568,15 +1117,15 @@ export function proposeSpools(elements: Elements, options: ProposeSpoolsOptions)
     visited.add(seg.id);
     const group = [seg];
     const len = lengthOf(seg);
-    if (max !== undefined && len > max + 1e-6) {
-      problems.push({ code: "longer_than_max", elementIds: [seg.id], message: `${seg.id} is ${displayLength(len, options.units ?? "imperial")} on its own, more than the ${displayLength(max, options.units ?? "imperial")} maximum; it is a spool by itself. Split it first (routes.split) or raise the maximum.` });
+    if (max !== undefined && len > max + 1e-6 && !unsplitLongIds.has(seg.id)) {
+      problems.push({ code: "longer_than_max", elementIds: [seg.id], message: `${seg.id} is ${displayLength(len, units)} on its own, more than the ${displayLength(max, units)} maximum; it is a spool by itself. Split it first (routes.split), pass splitLongSegments: true, or raise the maximum.` });
     }
     groups.push(group);
     grow(group, { total: len }, seg);
   };
   // A root is a segment with an end joined to nothing in the pool: walk each run from one.
   const ordered = [...pool.values()];
-  const isRoot = (s: RunSegment) => neighbours(elements, s, pool).length <= 1;
+  const isRoot = (s: RunSegment) => neighbours(workingElements, s, pool).length <= 1;
   for (const seg of [...ordered.filter(isRoot), ...ordered]) {
     start(seg);
     while (pending.length > 0) {
@@ -603,10 +1152,15 @@ export function proposeSpools(elements: Elements, options: ProposeSpoolsOptions)
   const spools = numbered.map(({ number, group }) => ({
     number,
     segmentIds: group.map((s) => s.id).sort(),
-    fittingIds: fittingsAround(elements, group).filter((f) => fittingSpoolWith(elements, f, spoolOf) === number).map((f) => f.id),
+    fittingIds: fittingsAround(workingElements, group).filter((f) => fittingSpoolWith(workingElements, f, spoolOf) === number).map((f) => f.id),
     centrelineMm: group.reduce((sum, s) => sum + lengthOf(s), 0),
   }));
-  return { spools, skippedNumbers, problems };
+  return {
+    spools,
+    ...(splitLongSegments ? { splits: plannedSplits } : {}),
+    skippedNumbers,
+    problems,
+  };
 }
 
 /**
@@ -655,6 +1209,7 @@ function displayLength(mm: number, units: UnitSystem): string {
 const RULE_WORDS: Record<SpoolCutRule, string> = {
   takeout: "centre to centre, less each fitting's take-out",
   centre: "centre to centre, no take-out",
+  fabricator: "centre to centre, less fabricator take-out table",
 };
 
 /** A spool sheet's lines: the cut list, the fittings, the joints and anything to check. */
@@ -662,12 +1217,13 @@ export function spoolSheetLines(t: SpoolTakeoff, units: UnitSystem = "imperial")
   if (t.segmentIds.length === 0) return [`SPOOL ${t.number}: no pipe segment carries this number.`];
   const lines: string[] = [];
   lines.push(`SPOOL ${t.number} · ${t.systems.map((s) => s.name).join(", ")} · ${t.pieces.length} ${t.pieces.length === 1 ? "piece" : "pieces"}, ${displayLength(t.totalCutLengthMm, units)} of pipe`);
-  lines.push(`CUT LIST (${RULE_WORDS[t.cutRule]}):`);
+  const ruleText = t.takeoutTableName ? `${RULE_WORDS[t.cutRule]} (${t.takeoutTableName})` : RULE_WORDS[t.cutRule];
+  lines.push(`CUT LIST (${ruleText}):`);
   const split = new Set(t.pieces.filter((p) => p.piece > 1).map((p) => p.segmentId));
-  for (const p of t.pieces) lines.push(`  ${p.mark}. ${p.size} · cut ${displayLength(p.cutLengthMm, units)} · ${p.segmentId}${split.has(p.segmentId) ? ` piece ${p.piece}` : ""}`);
+  for (const p of t.pieces) lines.push(`  ${p.pieceMark}. ${p.size} · cut ${displayLength(p.cutLengthMm, units)} · ${p.segmentId}${split.has(p.segmentId) ? ` piece ${p.piece}` : ""}`);
   lines.push(`FITTINGS (${t.fittings.length}):`);
   if (t.fittings.length === 0) lines.push("  none");
-  for (const f of t.fittings) lines.push(`  ${f.label} · ${f.size} · ${f.id}${f.hostId ? ` on ${f.hostId}` : ""}`);
+  for (const f of t.fittings) lines.push(`  ${f.mark}. ${f.label} · ${f.size} · ${f.id}${f.hostId ? ` on ${f.hostId}` : ""}`);
   lines.push(`JOINTS: ${t.joints.shop} shop, ${t.joints.field} field, ${t.joints.open} open ${t.joints.open === 1 ? "end" : "ends"}`);
   for (const j of t.joints.list) {
     if (j.kind === "field") lines.push(`  field joint at ${j.at} to ${j.to}${j.toSpool ? ` (spool ${j.toSpool})` : ""}`);

@@ -71,14 +71,17 @@ interface Declared {
 const IDENT = /[A-Za-z_$][\w$]*/y;
 const NUMBER = /-?(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:[eE][+-]?\d+)?)/y;
 const UNIT_MAKERS = ["mm", "m", "in", "ft", "ftUS", "acFt"] as const;
+const MAX_EVAL_STRING_LEN = 200_000;
 
 /** Reads plain-value literals from a script's source; `code` is the source with comments and string bodies blanked at the same offsets. */
 class LiteralReader {
   private readonly source: string;
   private readonly code: string;
-  constructor(source: string, code: string) {
+  private readonly stringConsts: ReadonlyMap<string, string>;
+  constructor(source: string, code: string, stringConsts: ReadonlyMap<string, string> = new Map()) {
     this.source = source;
     this.code = code;
+    this.stringConsts = stringConsts;
   }
 
   ws(i: number): number {
@@ -107,8 +110,8 @@ class LiteralReader {
     return { value: interpolated ? UNKNOWN : out, end: j + 1 };
   }
 
-  /** Skips one expression: to the next `,` or closing bracket at this depth. */
-  skip(i: number): number {
+  /** Skips one expression: to the next `,`, `;` or closing bracket at this depth. */
+  skip(i: number, stopAtSemicolon = false): number {
     let depth = 0;
     for (; i < this.code.length; i++) {
       const c = this.code[i];
@@ -116,60 +119,132 @@ class LiteralReader {
       else if (c === ")" || c === "]" || c === "}") {
         if (depth === 0) return i;
         depth--;
-      } else if (c === "," && depth === 0) return i;
+      } else if ((c === "," || (stopAtSemicolon && c === ";")) && depth === 0) return i;
       else if ((c === '"' || c === "'" || c === "`") && this.source[i] === c) i = this.stringAt(i).end - 1;
     }
     return i;
   }
 
-  /** A value ends at `,` or a closing bracket; anything else after it (`+ 1`, `?.x`) makes it an expression the reader doesn't evaluate. */
-  private finish(value: Literal, i: number): { value: Literal; end: number } {
-    let j = this.ws(i);
-    const asConst = /^as\s+const\b/.exec(this.code.slice(j, j + 12));
-    if (asConst) j = this.ws(j + asConst[0].length);
-    const c = this.code[j];
-    if (c === "," || c === "}" || c === "]" || c === ")" || c === undefined) return { value, end: j };
-    return { value: UNKNOWN, end: this.skip(j) };
+  /** Evaluates postfix `.repeat(n)` on a string literal or `.join(sep)` on a string-literal array. */
+  private stringPostfix(value: Literal, i: number): { value: Literal; end: number } {
+    let cur = value;
+    let j = i;
+    while (true) {
+      const next = this.ws(j);
+      if (this.code[next] !== ".") break;
+      const propAt = this.ws(next + 1);
+      IDENT.lastIndex = propAt;
+      const method = IDENT.exec(this.code)?.[0];
+      if (!method) break;
+      const open = this.ws(propAt + method.length);
+      if (this.code[open] !== "(") break;
+      const argAt = this.ws(open + 1);
+      if (method === "join" && Array.isArray(cur) && cur.every((item): item is string => typeof item === "string")) {
+        let sep = ",";
+        let closeAt = argAt;
+        if (this.code[argAt] !== ")") {
+          const arg = this.primary(argAt);
+          if (typeof arg.value !== "string") break;
+          sep = arg.value;
+          closeAt = this.ws(arg.end);
+        }
+        if (this.code[closeAt] !== ")") break;
+        const joined = cur.join(sep);
+        if (joined.length > MAX_EVAL_STRING_LEN) return { value: UNKNOWN, end: closeAt + 1 };
+        cur = joined;
+        j = closeAt + 1;
+        continue;
+      }
+      if (method === "repeat" && typeof cur === "string") {
+        NUMBER.lastIndex = argAt;
+        const num = NUMBER.exec(this.code);
+        if (!num || num[0] === "-") break;
+        const count = Number(num[0].replace(/_/g, ""));
+        const closeAt = this.ws(argAt + num[0].length);
+        if (!Number.isInteger(count) || count < 0 || this.code[closeAt] !== ")") break;
+        if (cur.length === 0 || count === 0) cur = "";
+        else {
+          const bounded = Math.min(count, Math.ceil(1000 / cur.length));
+          cur = cur.length * count <= MAX_EVAL_STRING_LEN ? cur.repeat(count) : cur.repeat(bounded);
+        }
+        j = closeAt + 1;
+        continue;
+      }
+      break;
+    }
+    return { value: cur, end: j };
   }
 
-  value(i: number, keys?: Map<string, number>): { value: Literal; end: number } {
+  /** A primary value (literal, string const, array, object, `units.*`), plus string `.join`/`.repeat` postfix. */
+  private primary(i: number, keys?: Map<string, number>): { value: Literal; end: number } {
     i = this.ws(i);
     const c = this.code[i];
     if (c === "{") return this.object(i, keys);
-    if (c === "[") return this.array(i);
+    if (c === "[") {
+      const arr = this.arrayRaw(i);
+      return this.stringPostfix(arr.value, arr.end);
+    }
     if (c === '"' || c === "'" || c === "`") {
       const s = this.stringAt(i);
-      return this.finish(s.value, s.end);
+      return this.stringPostfix(s.value, s.end);
     }
     NUMBER.lastIndex = i;
     const num = NUMBER.exec(this.code);
     if (num && num[0] !== "-") {
       const n = Number(num[0].replace(/_/g, ""));
-      if (Number.isFinite(n)) return this.finish(n, i + num[0].length);
+      if (Number.isFinite(n)) return { value: n, end: i + num[0].length };
     }
     IDENT.lastIndex = i;
     const id = IDENT.exec(this.code);
     if (id) {
       const word = id[0];
-      let end = i + word.length;
-      if (word === "true" || word === "false") return this.finish(word === "true", end);
-      if (word === "null") return this.finish(null, end);
-      if (word === "undefined") return this.finish(undefined, end);
+      const end = i + word.length;
+      if (word === "true" || word === "false") return { value: word === "true", end };
+      if (word === "null") return { value: null, end };
+      if (word === "undefined") return { value: undefined, end };
       // units.ft(12): a measure, made by the kit's own `units`.
       const call = /^\s*\.\s*([A-Za-z_$][\w$]*)\s*\(\s*(-?[\d.eE_+-]+)\s*\)/.exec(this.code.slice(end, end + 80));
       const maker = UNIT_MAKERS.find((name) => name === call?.[1]);
       const given = call?.[2];
       if (word === "units" && call && given !== undefined && maker) {
         const n = Number(given.replace(/_/g, ""));
-        if (Number.isFinite(n)) return this.finish(units[maker](n), end + call[0].length);
+        if (Number.isFinite(n)) return { value: units[maker](n), end: end + call[0].length };
       }
-      end = this.skip(end);
+      const resolved = this.stringConsts.get(word);
+      if (resolved !== undefined) {
+        return this.stringPostfix(resolved, end);
+      }
       return { value: UNKNOWN, end };
     }
-    return { value: UNKNOWN, end: this.skip(i) };
+    return { value: UNKNOWN, end: i };
   }
 
-  private array(i: number): { value: Literal; end: number } {
+  /** A value ends at `,`, `;` (when allowed) or a closing bracket; anything else after it (`* 2`, `?.x`) makes it an expression the reader doesn't evaluate. */
+  private finish(value: Literal, i: number, allowSemicolon = false): { value: Literal; end: number } {
+    let cur = value;
+    let j = this.ws(i);
+    while (typeof cur === "string" && this.code[j] === "+" && this.code[j + 1] !== "+") {
+      const rhs = this.primary(j + 1);
+      if (typeof rhs.value !== "string" || cur.length + rhs.value.length > MAX_EVAL_STRING_LEN) {
+        return { value: UNKNOWN, end: this.skip(j, allowSemicolon) };
+      }
+      cur += rhs.value;
+      j = this.ws(rhs.end);
+    }
+    const asConst = /^as\s+const\b/.exec(this.code.slice(j, j + 12));
+    if (asConst) j = this.ws(j + asConst[0].length);
+    const c = this.code[j];
+    if (c === "," || c === "}" || c === "]" || c === ")" || (allowSemicolon && c === ";") || c === undefined) return { value: cur, end: j };
+    return { value: UNKNOWN, end: this.skip(j, allowSemicolon) };
+  }
+
+  value(i: number, keys?: Map<string, number>, allowSemicolon = false): { value: Literal; end: number } {
+    const first = this.primary(i, keys);
+    if (first.value === UNKNOWN) return { value: UNKNOWN, end: this.skip(first.end, allowSemicolon) };
+    return this.finish(first.value, first.end, allowSemicolon);
+  }
+
+  private arrayRaw(i: number): { value: Literal; end: number } {
     const out: Literal[] = [];
     let known = true;
     let j = this.ws(i + 1);
@@ -186,7 +261,7 @@ class LiteralReader {
       if (this.code[j] === ",") j = this.ws(j + 1);
       else if (this.code[j] !== "]") return { value: UNKNOWN, end: this.skip(j) };
     }
-    return this.finish(known ? out : UNKNOWN, j + 1);
+    return { value: known ? out : UNKNOWN, end: j + 1 };
   }
 
   private object(i: number, keys?: Map<string, number>): { value: Literal; end: number } {
@@ -233,8 +308,37 @@ class LiteralReader {
       if (this.code[j] === ",") j = this.ws(j + 1);
       else if (this.code[j] !== "}") return { value: UNKNOWN, end: this.skip(j) };
     }
-    return this.finish(known ? out : UNKNOWN, j + 1);
+    return { value: known ? out : UNKNOWN, end: j + 1 };
   }
+}
+
+/** Top-level `const NAME = <string literal / join / concat>` bindings before `export default defineScript`. */
+function topLevelStringConsts(source: string, code: string, limit: number): Map<string, string> {
+  const consts = new Map<string, string>();
+  let depth = 0;
+  for (let i = 0; i < limit; i++) {
+    const c = code[i];
+    if (c === "{" || c === "[" || c === "(") { depth++; continue; }
+    if (c === "}" || c === "]" || c === ")") { depth = Math.max(0, depth - 1); continue; }
+    if (depth !== 0) continue;
+    if (code.startsWith("const", i) && (i === 0 || !/[\w$]/.test(code[i - 1] ?? "")) && /\s/.test(code[i + 5] ?? "")) {
+      const reader = new LiteralReader(source, code, consts);
+      const nameAt = reader.ws(i + 5);
+      IDENT.lastIndex = nameAt;
+      const nameMatch = IDENT.exec(code);
+      if (!nameMatch) continue;
+      let eqAt = reader.ws(nameAt + nameMatch[0].length);
+      // Optional type annotation: `const TABLE: string = ...`
+      if (code[eqAt] === ":") {
+        while (eqAt < limit && code[eqAt] !== "=" && code[eqAt] !== ";" && code[eqAt] !== "\n") eqAt++;
+      }
+      if (code[eqAt] !== "=" || code[eqAt + 1] === "=") continue;
+      const val = reader.value(eqAt + 1, undefined, true);
+      if (typeof val.value === "string") consts.set(nameMatch[0], val.value);
+      i = Math.max(i, val.end - 1);
+    }
+  }
+  return consts;
 }
 
 function isObject(v: Literal): v is LiteralObject {
@@ -255,7 +359,8 @@ function declaredSpec(source: string, code: string): Declared | null {
   if (!binding?.definesScript) return null;
   const open = code.indexOf("(", binding.defaultAt);
   if (open < 0) return null;
-  const reader = new LiteralReader(source, code);
+  const stringConsts = topLevelStringConsts(source, code, binding.exportAt);
+  const reader = new LiteralReader(source, code, stringConsts);
   const specStart = reader.ws(open + 1);
   if (code[specStart] !== "{") return null;
   const at = new Map<string, number>();
@@ -272,7 +377,9 @@ function declaredSpec(source: string, code: string): Declared | null {
 
 /**
  * The manifest a run would check, from the plain values the source declares:
- * parameters written any other way are left out (the run checks them).
+ * parameters with unreadable fields still have their known fields checked (so
+ * e.g. maxLength > 400 isn't hidden by a computed default), while skipping
+ * default resolution for those parameters.
  */
 function manifestSpec(spec: LiteralObject): { kind: unknown; parameters: unknown; presets: unknown; reads: unknown; skipped: readonly string[] } | null {
   const params = spec.parameters;
@@ -285,8 +392,18 @@ function manifestSpec(spec: LiteralObject): { kind: unknown; parameters: unknown
   const parameters: Record<string, unknown> = {};
   const skipped: string[] = [];
   for (const [name, decl] of Object.entries(params ?? {})) {
-    if (known(decl)) parameters[name] = decl;
-    else skipped.push(name);
+    if (known(decl)) {
+      parameters[name] = decl;
+    } else if (isObject(decl) && known(decl.type) && known(decl.label) && (decl.choices === undefined || known(decl.choices)) && (decl.kind === undefined || known(decl.kind)) && (decl.unit === undefined || known(decl.unit))) {
+      // Keep every statically-known field (such as maxLength or default) so manifest limits are still checked;
+      // mark skipped so resolveValues does not falsely warn that an unreadable default is missing.
+      const partial: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(decl)) if (known(v)) partial[k] = v;
+      parameters[name] = partial;
+      skipped.push(name);
+    } else {
+      skipped.push(name);
+    }
   }
   return { kind, parameters, presets, reads, skipped };
 }
@@ -402,12 +519,15 @@ export function scriptPreflight(source: string, options: ScriptPreflightOptions 
       if (!checked.ok) {
         const first = checked.issues[0];
         findings.push({ line: issueLine(source, declared, first?.path ?? []), rule: "parameters", message: checked.message });
-      } else if (spec.skipped.length === 0) {
+      } else {
+        const skippedSet = new Set(spec.skipped);
+        const checkableParams = Object.fromEntries(Object.entries(checked.manifest.parameters).filter(([name]) => !skippedSet.has(name)));
+        const manifestForValues = skippedSet.size === 0 ? checked.manifest : { ...checked.manifest, parameters: checkableParams };
         try {
-          resolveValues(checked.manifest, {});
+          resolveValues(manifestForValues, {});
         } catch (err) {
           if (!(err instanceof ScriptDefinitionError)) throw err;
-          const name = Object.keys(checked.manifest.parameters).find((n) => err.message.includes(`(${n})`));
+          const name = Object.keys(manifestForValues.parameters).find((n) => err.message.includes(`(${n})`));
           const line = name !== undefined ? issueLine(source, declared, ["parameters", name]) : lineAt(source, declared.specStart);
           if (/needs a value: it has no default\.?$/.test(err.message)) {
             warnings.push({ line, rule: "parameters", message: `${err.message} Give it in bim_run_script's values, or give it a default.`, ...(name !== undefined ? { next: parameterValueNext(name) } : {}) });

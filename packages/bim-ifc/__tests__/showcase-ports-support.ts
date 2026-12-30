@@ -37,6 +37,7 @@ export const SHOWCASE_INLINE_ITEMS: readonly (readonly [string, string])[] = [
   ["p104-stack-c-co", "dwv.cleanout_wye"],
   ["p105-lav-stack-co", "dwv.cleanout_tee"],
   ["p105-wc-stack-co", "dwv.cleanout_tee"],
+  ["p105-pumped-stack-co", "dwv.cleanout_tee"],
   ["p107-wc-1a-waste-co", "dwv.cleanout_wye"],
   ["p107-wc-1b-waste-co", "dwv.cleanout_wye"],
   ["p109-a-co", "dwv.cleanout_wye"],

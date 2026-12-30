@@ -413,6 +413,8 @@ export interface PlumbingCodeRulesSpec {
     readonly trapArmMaxFallDiameters?: number;
     /** IPC 706.3 exception: least horizontal developed length (in.) from each back-to-back water closet to a double sanitary tee (0: no exception). */
     readonly backToBackWcMinIn?: number;
+    /** IPC 706.3: prohibit pumped-discharge fixtures, appliances or lifted runs on a short-pattern double sanitary tee (default true). */
+    readonly doubleSanitaryTeeProhibitPumped?: boolean;
     /** IPC 1002.1: the most vertical drop (in.) read as a fixture's tailpiece ahead of its trap. */
     readonly fixtureOutletToTrapMaxIn?: number;
     /** IPC 912.2.1: the most wet-vented fixture drains upstream of the dry-vented fixture drain connection. */
@@ -471,6 +473,7 @@ export interface PlumbingCodeRulesResolved {
     readonly trapToVentMaxFtByTrapIn: Readonly<Record<string, number>>;
     readonly trapArmMaxFallDiameters: number;
     readonly backToBackWcMinIn: number;
+    readonly doubleSanitaryTeeProhibitPumped: boolean;
     readonly fixtureOutletToTrapMaxIn: number;
     readonly wetVentMaxUpstreamFixtures: number;
     readonly dryVentMinRiseAboveFloodRimIn: number;
@@ -1254,6 +1257,7 @@ const DEFAULT_SCRIPT_CODE_RULES: PlumbingCodeRulesResolved = {
     trapToVentMaxFtByTrapIn: { "1.25": 5, "1.5": 6, "2": 8, "3": 12, "4": 16 },
     trapArmMaxFallDiameters: 1,
     backToBackWcMinIn: 18,
+    doubleSanitaryTeeProhibitPumped: true,
     fixtureOutletToTrapMaxIn: 24,
     wetVentMaxUpstreamFixtures: 1,
     dryVentMinRiseAboveFloodRimIn: 6,
@@ -1282,7 +1286,7 @@ const DEFAULT_SCRIPT_CODE_RULES: PlumbingCodeRulesResolved = {
 
 /** The venting limits that are one number or one yes/no each: read from and written to `codeRules.venting` by name. */
 const VENTING_NUMBER_KEYS = ["trapArmMaxFallDiameters", "backToBackWcMinIn", "fixtureOutletToTrapMaxIn", "wetVentMaxUpstreamFixtures", "dryVentMinRiseAboveFloodRimIn", "aavMinAboveDrainIn", "aavStackMinAboveFloodRimIn", "ventUpsizeOverFt"] as const;
-const VENTING_BOOLEAN_KEYS = ["aavRequireSameFloor", "aavRequireOpenAirVent"] as const;
+const VENTING_BOOLEAN_KEYS = ["doubleSanitaryTeeProhibitPumped", "aavRequireSameFloor", "aavRequireOpenAirVent"] as const;
 
 function readProjectPlumbingSettingsEntry(m: ModelState): Record<string, unknown> | null {
   const cat = elementsOfKind(m.elements, "service_catalog").find((c) => {
@@ -3146,6 +3150,32 @@ export const plumbing = {
     });
 
     return resolveCodeRulesFromSettings(entry);
+  },
+
+  /**
+   * Marks whether a placed fixture, appliance or pump discharges by pumping
+   * action (`plumbing_gas.pumped_discharge`, IPC 706.3). Passing `true` flags
+   * the part as pumped discharge so `routes.branch` picks a long-turn double
+   * fixture fitting by default and `common-vent` reports any short-pattern
+   * double sanitary tee receiving it. Passing `false` explicitly marks it as
+   * gravity discharge (overriding a pumped starter default such as `DW`);
+   * passing `null` clears the instance override back to the type/starter default.
+   */
+  setPumpedDischarge(
+    ctx: ScriptContext,
+    partRef: string | PlacedPart,
+    pumped: boolean | null = true,
+  ): { readonly partId: string; readonly pumpedDischarge: boolean | null } {
+    if (pumped !== null && typeof pumped !== "boolean") {
+      throw new ScriptRunError("plumbing.setPumpedDischarge: pumped must be true, false, or null.");
+    }
+    const partId = onWorking(ctx, "plumbing.setPumpedDischarge", (m) => resolvePart(m, partRef).id);
+    ctx.edit({
+      type: "set_element_values",
+      elementIds: [partId],
+      values: { "plumbing_gas.pumped_discharge": pumped },
+    });
+    return { partId, pumpedDischarge: pumped };
   },
 
   /**

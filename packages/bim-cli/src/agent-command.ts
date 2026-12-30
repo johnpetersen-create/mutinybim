@@ -11,18 +11,25 @@
  * - Approval: `--approve ask` (the default) asks you at the terminal before
  *   each edit lands; with no terminal nothing lands. `--approve checks` lands
  *   an edit only when MutinyBIM's own check of a rehearsal says "verified".
- * - Progress goes to stderr; the summary, with every LLM call's receipt, to
- *   stdout (`--json` for one JSON answer).
+ * - `--record <file>` appends each step incrementally as NDJSON (writing and
+ *   flushing each `apply-sent` entry before `bim_apply_output` is called, so
+ *   even a killed process leaves an open line in the record without secrets).
+ * - `mutiny agent show <file>` formats a complete or partial record for a person.
+ * - `mutiny agent replay <file>` replays recorded AI replies offline (no LLM
+ *   network call) against a target model server/model and reports diffs.
  */
 
+import { z } from "zod";
 import { endpointProblems } from "@permitzip/bim-ai";
 import type { AiClientOptions, AiEndpoint, AiPriceTable, AiRouterConfig, Receipt } from "@permitzip/bim-ai";
-import type { AgentResult } from "@permitzip/bim-agent";
+import type { AgentRecordEntry, AgentResult, AgentRunRecord, ParsedAgentRecord } from "@permitzip/bim-agent";
 import type { MutinyIo } from "./cli";
 import { readEndpointSettings } from "./agent-endpoint-schema";
 
 export const AGENT_USAGE =
-  'mutiny agent "<task>" --model-server ws://host:port/sync --model <model id> [--endpoint <ai-endpoint.json>] [--approve ask|checks] [--max-steps n] [--json]';
+  'mutiny agent "<task>" --model-server ws://host:port/sync --model <model id> [--endpoint <ai-endpoint.json>] [--approve ask|checks] [--max-steps n] [--record <file>] [--json]\n' +
+  '       mutiny agent show <file> [--json]\n' +
+  '       mutiny agent replay <file> --model-server ws://host:port/sync --model <model id> [--approve ask|checks|never] [--record <out>] [--json]';
 
 /** The command was not understood. */
 export class AgentUsageError extends Error {}
@@ -32,6 +39,15 @@ export class AgentRefusal extends Error {}
 const KEY_FLAGS = new Set(["key", "api-key", "apikey", "token", "secret", "password", "auth"]);
 const KEY_FIELD = /^((x-)?api[_-]?key|key|token|secret|password|authorization)$/i;
 const KEY_VALUE = /^(sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S{8,})/;
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+/** Loose envelope check for external record JSON lines before full record parsing (AGENTS.md: Data from outside). */
+const recordEnvelopeSchema = z.looseObject({
+  format: z.string().optional(),
+  type: z.string().optional(),
+});
 
 /** What an endpoint file holds: endpoints, and optionally routes by task class, budgets and prices. */
 export interface AgentEndpointFile {
@@ -176,21 +192,165 @@ export function agentSummary(result: AgentResult): string {
   ].join("\n");
 }
 
+function checkModelServerUrl(url: string): void {
+  const serverUrl = URL.canParse(url) ? new URL(url) : null;
+  if (!serverUrl || !["ws:", "wss:"].includes(serverUrl.protocol) || serverUrl.username || serverUrl.password || serverUrl.search || serverUrl.hash) {
+    throw new AgentUsageError("--model-server needs a sync address (ws://host:port/sync) without credentials, query parameters or fragments.");
+  }
+}
+
+async function readRecordFile(io: MutinyIo, filePath: string): Promise<ParsedAgentRecord> {
+  const bytes = await io.readFileIfExists(filePath);
+  if (!bytes) throw new AgentRefusal(`There is no record file ${filePath}.`);
+  const text = decoder.decode(bytes);
+  const firstLine = text.trim().split(/\r?\n/, 1)[0] ?? "";
+  let firstJson: unknown;
+  try {
+    firstJson = JSON.parse(firstLine);
+  } catch {
+    throw new AgentRefusal(`${filePath} is not a valid agent run record.`);
+  }
+  if (!recordEnvelopeSchema.safeParse(firstJson).success) {
+    throw new AgentRefusal(`${filePath} is not a valid agent run record.`);
+  }
+  const { parseAgentRecord } = await import("@permitzip/bim-agent");
+  const parsed = parseAgentRecord(text);
+  if (!parsed.ok) throw new AgentRefusal(`${filePath}: ${parsed.error}`);
+  return parsed.value;
+}
+
+interface IncrementalRecordWriter {
+  close(): Promise<void>;
+  writeStart(who: { readonly runId: string; readonly agentName: string; readonly task: string; readonly modelId: string }): Promise<void>;
+  onEntry(entry: AgentRecordEntry): Promise<void>;
+  writeFinish(record: AgentRunRecord): Promise<void>;
+}
+
+async function openRecordWriter(io: MutinyIo, recordPath: string): Promise<IncrementalRecordWriter> {
+  if (!io.openRecordFile) throw new AgentRefusal("This host cannot create a private run record.");
+  const createFile = io.openRecordFile.bind(io);
+  const { encodeRecordEntry, encodeRecordFinish, encodeRecordStart } = await import("@permitzip/bim-agent");
+  let file: Awaited<ReturnType<typeof createFile>> = null;
+  let writeChain: Promise<void> = Promise.resolve();
+  const appendLine = (line: string): Promise<void> => {
+    const output = file;
+    if (!output) throw new AgentRefusal("Open the record before writing entries.");
+    writeChain = writeChain.then(() => output.append(encoder.encode(line)));
+    return writeChain;
+  };
+  return {
+    async writeStart(who) {
+      file = await createFile(recordPath);
+      if (!file) {
+        throw new AgentRefusal(`Choose a new --record filename (${recordPath} already exists). Existing record files are never overwritten.`);
+      }
+      await appendLine(encodeRecordStart(who));
+    },
+    async close() {
+      try { await writeChain; } finally { await file?.close(); }
+    },
+    onEntry: (entry) => appendLine(encodeRecordEntry(entry)),
+    writeFinish: (record) => appendLine(encodeRecordFinish(record)),
+  };
+}
+
+async function runShowCommand(rest: readonly string[], io: MutinyIo): Promise<number> {
+  const { positional, named, json } = parse(rest);
+  for (const name of named.keys()) throw new AgentUsageError(`mutiny agent show has no --${name}.`);
+  const [filePath] = positional;
+  if (!filePath || positional.length !== 1) throw new AgentUsageError("mutiny agent show <file> [--json]");
+  const parsed = await readRecordFile(io, filePath);
+  const { formatAgentRecord } = await import("@permitzip/bim-agent");
+  io.stdout(json ? JSON.stringify(parsed, null, 2) : terminalText(formatAgentRecord(parsed)));
+  return 0;
+}
+
+async function runReplayCommand(rest: readonly string[], io: MutinyIo): Promise<number> {
+  const env = io.env ?? {};
+  const { positional, named, json } = parse(rest);
+  for (const name of named.keys()) {
+    if (!["model-server", "model", "approve", "record"].includes(name)) throw new AgentUsageError(`mutiny agent replay has no --${name}.`);
+  }
+  const [filePath] = positional;
+  const url = named.get("model-server");
+  const modelId = named.get("model");
+  if (!filePath || positional.length !== 1 || !url || !modelId) {
+    throw new AgentUsageError("mutiny agent replay <file> --model-server ws://host:port/sync --model <model id> [--approve ask|checks|never] [--record <out>] [--json]");
+  }
+  checkModelServerUrl(url);
+  const approve = named.get("approve") ?? "ask";
+  if (approve !== "ask" && approve !== "checks" && approve !== "never") {
+    throw new AgentUsageError(`--approve is ask, checks or never, not ${approve}. An agent never approves its own edits.`);
+  }
+  const parsed = await readRecordFile(io, filePath);
+  const hasReplies = parsed.record.entries.some((e) => e.type === "reply");
+  if (!hasReplies) {
+    throw new AgentRefusal(`${filePath} has no recorded AI replies to replay. Record a run with \`mutiny agent --record <file>\`.`);
+  }
+
+  const recordOut = named.get("record");
+  const writer = recordOut ? await openRecordWriter(io, recordOut) : null;
+
+  const { askPerson, checksGated, formatReplayReport, localRehearsal, replayAgentRecord, startLocalAgent } = await import("@permitzip/bim-agent");
+  const { remoteModelServer } = await import("@permitzip/bim-mcp/local");
+  const progress = (line: string) => io.stderr(terminalText(`[replay] ${line}`));
+  progress(`replaying ${parsed.record.runId} onto model ${modelId} on ${url.replace(/\/\/[^@/]*@/, "//")} (offline, no LLM network calls; approve: ${approve})`);
+
+  const agent = await startLocalAgent({
+    server: remoteModelServer(url, [modelId]),
+    repoRoot: io.repoRoot,
+    ...(env.USER || env.USERNAME ? { person: env.USER || env.USERNAME } : {}),
+    agentName: "mutiny agent replay",
+    approval: (host) => {
+      if (approve === "never") {
+        return { mode: "never", decide: async () => ({ approved: false, message: "Not applied: replay ran with --approve never. Nothing changed." }) };
+      }
+      const ask = io.ask?.bind(io);
+      const gate = approve === "checks" ? checksGated(localRehearsal(host)) : askPerson(ask ? (question) => ask(terminalText(question)) : undefined);
+      return {
+        mode: gate.mode,
+        async decide(review) {
+          const decision = io.agentSignal?.aborted ? undefined : await gate.decide(review);
+          return !decision || io.agentSignal?.aborted ? { approved: false, message: "Cancelled before approval." } : decision;
+        },
+      };
+    },
+  });
+
+  let report;
+  try {
+    if (writer) await writer.writeStart({ runId: agent.state.runId, agentName: agent.state.agentName, task: parsed.record.task, modelId });
+    report = await replayAgentRecord(parsed, {
+      modelId,
+      tools: agent.tools,
+      state: agent.state,
+      ...(io.agentSignal ? { signal: io.agentSignal } : {}),
+      ...(writer ? { record: { includeReplies: true, onEntry: (e) => writer.onEntry(e) } } : {}),
+      onEvent: (e) => progress(e.type === "text" ? `says: ${e.line.split("\n")[0]?.slice(0, 200)}` : e.line),
+    });
+    if (writer && report.result.record) await writer.writeFinish(report.result.record);
+  } finally {
+    try { await writer?.close(); } finally { await agent.close(); }
+  }
+  io.stdout(json ? JSON.stringify(report, null, 2) : terminalText(formatReplayReport(report)));
+  return report.match ? 0 : 1;
+}
+
 /** Runs `mutiny agent`; resolves with the exit code (0 the agent finished, 1 stopped or failed, 2 not understood). */
 export async function runAgentCommand(rest: readonly string[], io: MutinyIo): Promise<number> {
+  if (rest[0] === "show") return runShowCommand(rest.slice(1), io);
+  if (rest[0] === "replay") return runReplayCommand(rest.slice(1), io);
+
   const env = io.env ?? {};
   const { positional, named, json } = parse(rest);
   const task = positional.join(" ").trim();
   const url = named.get("model-server");
   const modelId = named.get("model");
   for (const name of named.keys()) {
-    if (!["model-server", "model", "endpoint", "approve", "max-steps"].includes(name)) throw new AgentUsageError(`mutiny agent has no --${name}.`);
+    if (!["model-server", "model", "endpoint", "approve", "max-steps", "record"].includes(name)) throw new AgentUsageError(`mutiny agent has no --${name}.`);
   }
   if (!task || !url || !modelId) throw new AgentUsageError(AGENT_USAGE);
-  const serverUrl = URL.canParse(url) ? new URL(url) : null;
-  if (!serverUrl || !["ws:", "wss:"].includes(serverUrl.protocol) || serverUrl.username || serverUrl.password || serverUrl.search || serverUrl.hash) {
-    throw new AgentUsageError("--model-server needs a sync address (ws://host:port/sync) without credentials, query parameters or fragments.");
-  }
+  checkModelServerUrl(url);
   const approve = named.get("approve") ?? "ask";
   if (approve !== "ask" && approve !== "checks") throw new AgentUsageError(`--approve is ask or checks, not ${approve}. An agent never approves its own edits.`);
   const maxStepsText = named.get("max-steps");
@@ -201,7 +361,7 @@ export async function runAgentCommand(rest: readonly string[], io: MutinyIo): Pr
   if (endpointPath) {
     const bytes = await io.readFileIfExists(endpointPath);
     if (!bytes) throw new AgentRefusal(`There is no endpoint file ${endpointPath}.`);
-    file = parseEndpointFile(new TextDecoder().decode(bytes), endpointPath);
+    file = parseEndpointFile(decoder.decode(bytes), endpointPath);
   } else {
     const fromEnv = endpointFromEnv(env);
     if (!fromEnv) {
@@ -209,6 +369,9 @@ export async function runAgentCommand(rest: readonly string[], io: MutinyIo): Pr
     }
     file = fromEnv;
   }
+
+  const recordPath = named.get("record");
+  const writer = recordPath ? await openRecordWriter(io, recordPath) : null;
 
   const { askPerson, checksGated, localRehearsal, runAgent, startLocalAgent, agentAiClient } = await import("@permitzip/bim-agent");
   const { remoteModelServer } = await import("@permitzip/bim-mcp/local");
@@ -218,7 +381,7 @@ export async function runAgentCommand(rest: readonly string[], io: MutinyIo): Pr
     streaming = false;
     io.stderr(terminalText(`[agent] ${line}`));
   };
-  progress(`model ${modelId} on ${url.replace(/\/\/[^@/]*@/, "//")}; AI ${file.endpoints.map((e) => e.id).join(", ")}; approve: ${approve}`);
+  progress(`model ${modelId} on ${url.replace(/\/\/[^@/]*@/, "//")}; AI ${file.endpoints.map((e) => e.id).join(", ")}; approve: ${approve}${recordPath ? `; recording to ${recordPath}` : ""}`);
   const agent = await startLocalAgent({
     server: remoteModelServer(url, [modelId]),
     repoRoot: io.repoRoot,
@@ -238,10 +401,12 @@ export async function runAgentCommand(rest: readonly string[], io: MutinyIo): Pr
   });
   let result: AgentResult;
   try {
+    if (writer) await writer.writeStart({ runId: agent.state.runId, agentName: agent.state.agentName, task, modelId });
     const ai = agentAiClient(aiOptionsFor(file, env), agent.state);
     result = await runAgent({
       task, modelId, ai, tools: agent.tools, state: agent.state,
       ...(maxSteps !== undefined ? { maxSteps } : {}),
+      ...(writer ? { record: { includeReplies: true, onEntry: (e) => writer.onEntry(e) } } : {}),
       ...(io.agentSignal ? { signal: io.agentSignal } : {}),
       ...(io.agentText ? { onText: (delta: string) => {
         io.agentText?.((streaming ? "" : "[agent] ") + terminalText(delta).replaceAll("\n", "\n[agent] "));
@@ -252,8 +417,9 @@ export async function runAgentCommand(rest: readonly string[], io: MutinyIo): Pr
         progress(e.type === "text" ? `says: ${e.line.split("\n")[0]?.slice(0, 200)}` : e.line);
       },
     });
+    if (writer && result.record) await writer.writeFinish(result.record);
   } finally {
-    await agent.close();
+    try { await writer?.close(); } finally { await agent.close(); }
   }
   io.stdout(json ? JSON.stringify(result, null, 2) : terminalText(agentSummary(result)));
   return result.status === "done" ? 0 : 1;

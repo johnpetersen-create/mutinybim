@@ -2,7 +2,7 @@ import { copyPlainData, type ModelState, type PartInstance } from "@permitzip/bi
 import { aabbOfPoints, type Convex } from "@permitzip/bim-lint";
 import { drivenMm, legsOf, meetingOf, type DriveSegment, type Leg, type PlanShape, type Span } from "./drive-path";
 import type { MoveLink } from "./linked-bounds";
-import { byCodePoint, moveKey, moveScene, type MoveAnswer } from "./moves";
+import { byCodePoint, moveKey, moveScene, readFor, type MoveAnswer } from "./moves";
 
 export type { DriveSegment } from "./drive-path";
 
@@ -203,7 +203,9 @@ function evaluateVehicle(model: ModelState, spec: VehicleMove, links: readonly M
       if (met.doubt && (!met.touch || met.doubt.mm < met.touch.mm)) unresolvedEvidence.push({ obstacleId, piece: met.doubt.piece, reason, earliestPossibleMm: met.doubt.mm });
     }
   };
-  for (const [id, body] of obstacleBodies) {
+  const highestMm = bad === null ? (floorMm ?? 0) + Math.max(...vehicle.pieces.map((p) => p.z[1])) : -Infinity;
+  for (const [id, stands] of obstacleBodies) {
+    const body = readFor(stands, highestMm);
     coverage.push({ id, grade: body.grade, reason: note(id, body.reason) });
     if (body.grade === "unknown") unresolvedEvidence.push({ obstacleId: id, piece: null, reason: body.reason, earliestPossibleMm: 0 });
     if (!legs.length) continue;

@@ -41,6 +41,11 @@ export const scriptPullConflictSchema = z.object({
 });
 export type ScriptPullConflict = z.infer<typeof scriptPullConflictSchema>;
 
+const checkCounts = z.object({ error: revision, warning: revision, info: revision });
+// Keep coverage limits. A failed check's note can contain a raw exception.
+const checkSummary = checkCounts.extend({ ran: z.boolean(), note: z.string().optional() })
+  .transform(({ note, ...summary }) => ({ ...summary, ...(summary.ran && note ? { note } : {}) }));
+
 export const scriptPullRequestSchema = z.object({
   id: z.string().uuid(), number: revision, version: revision, title: z.string(), body: z.string(),
   status: z.enum(["draft", "open", "closed", "merged"]), author: person,
@@ -59,11 +64,13 @@ export const scriptPullRequestSchema = z.object({
   conflicts: z.array(scriptPullConflictSchema).optional(), conflictsCount: revision.optional(),
   notDeleted: z.array(z.object({ elementId: z.string(), name: z.string() })).optional(), notDeletedCount: revision.optional(), checkCutShort: z.boolean().optional(),
   reviewers: z.array(person.extend({ state: z.enum(["pending", "approved", "changes_requested"]) })),
+  checksRunning: z.boolean().optional(),
   checks: z.object({
     scope: z.object({ model: z.literal("source"), baseRevision: revision, targetRevision: revision }).optional(),
     checked: revision.optional(), removed: revision.optional(),
     revision, complete: z.boolean(), total: revision, words: z.string(),
-    counts: z.object({ error: revision, warning: revision, info: revision }),
+    counts: checkCounts,
+    checks: z.object({ clash: checkSummary, validation: checkSummary, sheet: checkSummary }).optional(),
     top: z.array(z.object({
       check: z.string(), severity: z.string(), rule: z.string(), message: z.string(),
       elementIds: z.array(z.string()), sheet: z.string().optional(), level: z.string().optional(),

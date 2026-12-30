@@ -5,7 +5,7 @@
 // sealed runner for other people's scripts.
 import { randomUUID } from "node:crypto";
 import { constants, openAsBlob } from "node:fs";
-import { access, link, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, link, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -86,6 +86,24 @@ const io = {
     } finally {
       await rm(temp, { force: true });
     }
+  },
+  openRecordFile: async (file) => {
+    const dest = path.resolve(file);
+    await mkdir(path.dirname(dest), { recursive: true });
+    // An agent record contains the person's prompt, model reads and cleaned replies.
+    // Keep writing to the file we created even if the path is later replaced.
+    const handle = await open(dest, "wx", 0o600).catch(err => {
+      if (err?.code === "EEXIST") return null;
+      throw err;
+    });
+    if (!handle) return null;
+    return {
+      async append(bytes) {
+        await handle.writeFile(bytes);
+        await handle.sync();
+      },
+      close: () => handle.close(),
+    };
   },
   stdout: (text) => process.stdout.write(`${text}\n`),
   stderr: (text) => process.stderr.write(`${text}\n`),

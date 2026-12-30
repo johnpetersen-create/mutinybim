@@ -33,6 +33,7 @@ import { SERVICE_NETWORKS_WATER, SERVICE_NETWORKS_DRAINS } from "./showcase-serv
 import { IFC_FITTINGS_DRAIN_SYSTEM_ID } from "./showcase-ifc-fittings";
 import { IFC_PITCHED_REDUCER_SYSTEM_ID } from "./showcase-ifc-pitched-reducer";
 import { VENT_OPEN_ENDS_DRAIN_SYSTEM, VENT_OPEN_ENDS_SYSTEM } from "./showcase-vent-open-ends";
+import { DOUBLE_FITTINGS_SYSTEM, DOUBLE_FITTINGS_VENT_SYSTEM } from "./showcase-double-fittings";
 
 const IN = 25.4;
 const pt = (xIn: number, yIn: number): Vec2 => ({
@@ -759,7 +760,7 @@ export function appendShowcasePlumbingDetails(model: ModelState): ModelState {
             template: "Legend",
             title: "PLUMBING LEGEND",
             // P-001 valve study and the other isolated studies are outside the building's plumbing network.
-            table: { kind: "legend", discipline: "plumbing", excludeSystemIds: [...STUDY_WATER_SYSTEMS, ...SERVICE_COORDINATION_WATER, ...SERVICE_NETWORKS_WATER, ...SERVICE_NETWORKS_DRAINS, IFC_FITTINGS_DRAIN_SYSTEM_ID, IFC_PITCHED_REDUCER_SYSTEM_ID, PIPE_GRADE_SYSTEM, DRAINAGE_ANGLES_SYSTEM, UNEQUAL_DRAINS_SYSTEM, ROUTE_PROPOSALS.systemId, VENT_OPEN_ENDS_SYSTEM, VENT_OPEN_ENDS_DRAIN_SYSTEM, CLEANOUT_TRIM_SYSTEM, ...RUN_PARTS_WATER_SYSTEMS, RUN_PARTS_STORM_SYSTEM, WALL_HEAD_SYSTEM], excludeCategories: [...RUN_PARTS_FAMILIES] },
+            table: { kind: "legend", discipline: "plumbing", excludeSystemIds: [...STUDY_WATER_SYSTEMS, ...SERVICE_COORDINATION_WATER, ...SERVICE_NETWORKS_WATER, ...SERVICE_NETWORKS_DRAINS, IFC_FITTINGS_DRAIN_SYSTEM_ID, IFC_PITCHED_REDUCER_SYSTEM_ID, PIPE_GRADE_SYSTEM, DRAINAGE_ANGLES_SYSTEM, UNEQUAL_DRAINS_SYSTEM, ROUTE_PROPOSALS.systemId, VENT_OPEN_ENDS_SYSTEM, VENT_OPEN_ENDS_DRAIN_SYSTEM, CLEANOUT_TRIM_SYSTEM, DOUBLE_FITTINGS_SYSTEM, DOUBLE_FITTINGS_VENT_SYSTEM, ...RUN_PARTS_WATER_SYSTEMS, RUN_PARTS_STORM_SYSTEM, WALL_HEAD_SYSTEM], excludeCategories: [...RUN_PARTS_FAMILIES] },
           },
         },
       ]

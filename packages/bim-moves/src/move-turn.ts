@@ -1,7 +1,7 @@
 import { canonicalJson, mountPoint, partBaseMm, partToWorld, sha256HexOf, type ModelState, type PartInstance, type Vec3 } from "@permitzip/bim-kernel";
 import { aabbOfPoints, p3, type Convex, type P3 } from "@permitzip/bim-lint";
 import type { MoveLink } from "./linked-bounds";
-import { axisOf, byCodePoint, finite, motionSnapshot, moveScene, ROUNDING_OF_MOVES, startsAway, underfoot, UNRESOLVED_SUPPORT, WAY_NOT_CLEAR, within, type Body, type MoveAnswer, type MovePrefix, type OrderScene } from "./moves";
+import { axisOf, byCodePoint, finite, motionSnapshot, moveScene, readFor, ROUNDING_OF_MOVES, startsAway, underfoot, UNRESOLVED_SUPPORT, WAY_NOT_CLEAR, within, type Body, type MoveAnswer, type MovePrefix, type OrderScene } from "./moves";
 import type { RigidMove } from "./rigid-move";
 import { slideRoundoff } from "./slide-contact";
 import { sweepTurn, turnsAway } from "./turn-contact";
@@ -106,7 +106,7 @@ export function checkTurnMove(model: ModelState, request: TurnMove, links: reado
   const either = (...said: readonly (boolean | null)[]) => said.includes(true) ? true : said.includes(null) ? null : false;
   let rings: Ring[] | undefined;
   const isPassedOver = (obstacle: Body): boolean | null => {
-    if (!path || moving.grade === "unknown" || obstacle.grade !== "exact" && obstacle.grade !== "outer" || !obstacle.pieces.length) return false;
+    if (!path || moving.grade === "unknown" || obstacle.topNotStated || obstacle.grade !== "exact" && obstacle.grade !== "outer" || !obstacle.pieces.length) return false;
     const over = rings ??= moving.pieces.map(a => ringOf(a, path.pivot));
     const offMm = (moving.offMm ?? 0) + (obstacle.offMm ?? 0), heightOffMm = (moving.heightOffMm ?? 0) + (obstacle.heightOffMm ?? 0);
     const said = obstacle.pieces.flatMap(b => {
@@ -120,7 +120,8 @@ export function checkTurnMove(model: ModelState, request: TurnMove, links: reado
     });
     return said.includes(false) ? false : said.includes(null) ? null : true;
   };
-  for (const [id, obstacle] of obstacleBodies) {
+  for (const [id, stands] of obstacleBodies) {
+    const obstacle = path ? readFor(stands, path.pivot.z + radius) : stands;
     const named = standsOn?.has(id), under = named && upright !== false && either(isUnderfoot(obstacle), isPassedOver(obstacle)), excused = upright === true && under === true;
     coverage.push({ id, grade: obstacle.grade, reason: note(id, obstacle.reason) +
       (excused ? "; stood-on-and-excused" : named ? "; named-as-stood-on-but-not-excused" : "") });

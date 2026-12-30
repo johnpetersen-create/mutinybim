@@ -6,8 +6,8 @@
  * the shop sees the spool alone. Checked by what the saved view would draw.
  */
 import {
-  DEFAULT_SETTINGS, SPOOL_VALUE_KEY, executeCommand, spoolIsoCell, spoolIsoPicture, spoolIsoPictureOf, spoolIsoPictures, view3dShownElements, withUpgradePolicy,
-  type Command, type ModelState, type RunSize, type ViewElement,
+  DEFAULT_SETTINGS, SPOOL_VALUE_KEY, buildSheetSceneFor, dimensionValues, executeCommand, sceneToSvg, sheetDrawingArea, sheetProof, spoolIsoAnnotations, spoolIsoCell, spoolIsoPicture, spoolIsoPictureOf, spoolIsoPictures, spoolTakeoff, view3dShownElements, withUpgradePolicy,
+  type Command, type DrawingItem, type ModelState, type RunSize, type ViewElement,
 } from "../src";
 
 const FT = 304.8;
@@ -145,4 +145,41 @@ it("reads a nearby unrelated wall once per batch, not once per picture", () => {
   const many = spoolIsoPictures(m, Array.from({ length: 100 }, (_, i) => sheet(i)), CELL);
   expect(many.every((p) => p?.hiddenElementIds.includes("wall-1"))).toBe(true);
   expect(visits).toBeLessThanOrEqual(once);
+});
+
+describe("spoolIsoAnnotations (piece marks, fitting marks & cut-length dimensions)", () => {
+  it("annotates the locked isometric with matching piece marks, fitting marks, and exact cut-length dimensions, passing Print Proof", () => {
+    const sheetCell = spoolIsoCell(sheetDrawingArea({ props: { titleBlock: "ansi_b_mutinybim" } }));
+    const p = spoolIsoPicture(base, "SP-1", "M-601", sheetCell)!;
+    const takeoff = spoolTakeoff(base.elements, "SP-1");
+    const plan = spoolIsoAnnotations(base, "iso-sp1", p, takeoff);
+
+    expect(plan.pieces.map((x) => [x.pieceMark, x.dimensioned])).toEqual([["P1", true], ["P2", true]]);
+    expect(plan.fittings.map((x) => x.mark)).toEqual(["F1", "F2"]);
+
+    let m = commit(base, { type: "create_sheet", sheetId: "sheet-1", number: "M-601", name: "SPOOL SP-1", titleBlock: "ansi_b_mutinybim" });
+    m = commit(m, { type: "create_3d_view", viewId: "iso-sp1", name: p.name, cropBox: p.cropBox, lookFrom: "south_west", projection: "orthographic", showCropBox: false });
+    m = commit(m, { type: "set_view_properties", viewId: "iso-sp1", props: { detailLevel: "fine", scale: p.scale, hiddenElementIds: [...p.hiddenElementIds] } });
+    for (const cmd of plan.commands) m = commit(m, cmd);
+    m = commit(m, { type: "place_viewport", viewportId: "vp-1", sheetId: "sheet-1", viewId: "iso-sp1", center: p.center, scale: p.scale });
+
+    const view = m.elements["iso-sp1"] as ViewElement;
+    expect(view.props?.locked).toBe(true);
+
+    // Every piece's 3D dimension measures its exact cutLengthMm from spoolTakeoff.
+    for (const piece of plan.pieces) {
+      const dimItem = m.elements[piece.dimensionItemId!] as DrawingItem;
+      const measured = dimensionValues(m, view, dimItem);
+      expect(measured).toHaveLength(1);
+      expect(measured[0]).toBeCloseTo(piece.cutLengthMm, 1);
+    }
+
+    // Printed sheet SVG contains P1, P2, F1, F2 and passes Print Proof with zero collisions or overhangs.
+    const svg = sceneToSvg(buildSheetSceneFor(m, "sheet-1", { projectName: "Test" })).replace(/\u00a0/g, " ");
+    for (const mark of ["P1", "P2", "F1", "F2"]) expect(svg).toContain(mark);
+    const bad = sheetProof(m, "sheet-1", { projectName: "Test" }).findings.filter((f) =>
+      ["collision", "title_block_overflow", "viewport_overhang", "viewport_overlap", "note_overhang"].includes(f.kind),
+    );
+    expect(bad.map((f) => `${f.kind}: ${f.message}`)).toEqual([]);
+  });
 });

@@ -180,6 +180,80 @@ describe("a pipe or duct riser through a ceiling", () => {
   });
 });
 
+describe("equipment that goes above the ceiling", () => {
+  const equipment = { category: "mechanical_equipment" as const };
+  const above = { ...equipment, hosting: "ceiling_space" as const };
+  /** An 18 in. tall unit whose underside is `belowIn` under the 9 ft ceiling. */
+  const unit = (m: Room, id: string, xFt: number, belowIn: number, more: Partial<PartTypeDefinition>) => m.part(id, xFt, 10, CEILING_FT - belowIn / 12, block("Unit", 48, 18, 18, more));
+
+  it("honors an explicit above-ceiling mount even in a category that usually sits in the ceiling", () => {
+    const m = new Room();
+    unit(m, "controls", 10, 3, { ...above, category: "electrical_device" });
+    expect(m.found().map((f) => f.message)).toEqual([expect.stringContaining("goes above the ceiling")]);
+  });
+
+  it("is reported when it hangs 3 in. below, with how far to raise it", () => {
+    const m = new Room();
+    unit(m, "AH-1", 10, 3, above);
+    const [hit, ...rest] = m.found();
+    expect(rest).toEqual([]);
+    expect(hit).toMatchObject({ rule: RULE, severity: "warning", elementIds: ["AH-1", "clg"], at: { level: "Level 1", x_ft: 10, y_ft: 10, z_ft: 9 } });
+    expect(hit!.message).toBe("AH-1 goes above the ceiling, but hangs 0'-3\" below ceiling clg at 9'-0\"");
+    expect(hit!.fix?.hint).toMatch(/^raise it at least 0'-3 13\/16", or lower the ceiling there\./);
+  });
+
+  it("says to raise it, not to cut an opening, when it hangs a foot below", () => {
+    const m = new Room();
+    unit(m, "AH-1", 10, 12, above);
+    expect(m.found().map((f) => f.message)).toEqual(["AH-1 goes above the ceiling, but hangs 1'-0\" below ceiling clg at 9'-0\""]);
+  });
+
+  it("is clear above the ceiling, resting on it, within the tolerance, wholly below it, beside it or over an opening", () => {
+    const m = new Room();
+    unit(m, "over", 3, -12, above);
+    unit(m, "resting", 8, 0, above);
+    unit(m, "close", 13, 0.4, above);
+    unit(m, "under", 18, 30, above);
+    unit(m, "beside", 40, 3, above);
+    unit(m, "opening", 25, 3, above);
+    m.hole(box(22.5, 9, 27.5, 11));
+    expect(m.found()).toEqual([]);
+  });
+
+  it("leaves a shallow dip alone when the type is made for the ceiling or states no mounting", () => {
+    const m = new Room();
+    unit(m, "cassette", 5, 3, { ...equipment, hosting: "ceiling" });
+    unit(m, "unstated", 15, 3, equipment);
+    expect(m.found()).toEqual([]);
+    // Deeper than any trim, the one that states nothing is reported as before, by the opening it needs.
+    unit(m, "deep", 25, 9, equipment);
+    expect(m.found().map((f) => f.message)).toEqual(["deep passes through ceiling clg at 9'-0\" with no opening: it needs one at least 4'-0\" x 1'-6\""]);
+  });
+
+  it("measures the dip under a sloped ceiling where most of it shows", () => {
+    const m = new Room({ form: "sloped", slope: { directionDeg: 0, pitch: 0.1 }, reference: { x: 0, y: 0 } });
+    // The ceiling is at 10 ft over the unit's middle and 2.4 in. higher over its east end, where most of it shows.
+    m.part("AH-1", 10, 10, 9.9, block("Unit", 48, 18, 18, above));
+    expect(m.found()[0]?.message).toContain("hangs 0'-3 5/8\" below ceiling clg");
+  });
+
+  it("lets a unit resting on the ceiling drop a collar through its own opening, and reports the housing once that dips", () => {
+    // An 18 in. housing on the ceiling with a 12 in. collar reaching 7 in. down from it.
+    const withCollar = boxes("Unit with a collar", [[[0, 0, 16], [48, 18, 18]], [[0, 0, 3.5], [12, 12, 7]]], above);
+    const m = new Room();
+    m.hole(box(9.4, 9.4, 10.6, 10.6));
+    m.part("AH-1", 10, 10, CEILING_FT - 0.5, withCollar);
+    expect(m.found()).toEqual([]);
+    m.part("AH-2", 20, 10, CEILING_FT - 0.5, withCollar);
+    expect(m.found().map((f) => f.message)).toEqual(["AH-2 goes above the ceiling, but hangs 0'-6\" below ceiling clg at 9'-0\""]);
+    m.hole(box(9.4, 9.4, 10.6, 10.6), box(19.4, 9.4, 20.6, 10.6));
+    expect(m.found()).toEqual([]);
+    m.part("AH-3", 10, 15, CEILING_FT - 10 / 12, withCollar);
+    m.hole(box(9.4, 9.4, 10.6, 10.6), box(19.4, 9.4, 20.6, 10.6), box(9.4, 14.4, 10.6, 15.6));
+    expect(m.found().map((f) => f.message)).toEqual(["AH-3 goes above the ceiling, but hangs 0'-3\" below ceiling clg at 9'-0\""]);
+  });
+});
+
 describe("what a ceiling is built round or for", () => {
   it("leaves alone lights, diffusers and sensors, and what stops below or hangs above it", () => {
     const m = new Room();

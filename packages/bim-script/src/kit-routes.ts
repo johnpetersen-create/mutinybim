@@ -67,12 +67,13 @@ export type { PlacedHanger, PlaceHangerSpec, RunStation, SetRodLengthSpec } from
 import { runReachability, type ReachableFromOptions, type RunReachability } from "./kit-reachability";
 import { reviewRouteProposals, useRouteProposal, type RouteProposalResult, type RouteProposalReview, type RouteReviewSpec } from "./kit-route-proposals";
 import { suggestConduitRoutes, type ConduitRouteSuggestions, type ConduitRouteSuggestionSpec } from "./kit-conduit-routes";
+import { compareRoutePreview, type RouteCompareSpec, type RouteComparison } from "./kit-route-compare";
 import { onCompleteWorking, onUneditedInput, onWorking, sliceOf } from "./working";
 import { ScriptReadError } from "./slice";
 import { slopeCommand, slopeOrder } from "./slope-steps";
 import { partTypeRef } from "./part-type-ref";
 import { resolveSheetElement } from "./sheet-reference";
-import { clearSpools, makeSpools, proposeSpools, spoolNumbers, spoolTakeoff } from "./kit-spools";
+import { clearSpools, makeSpools, proposeSpools, setSpoolTakeouts, split, spoolNumbers, spoolTakeoff } from "./kit-spools";
 
 /**
  * `routes`: the kit's route helpers. Each one builds the kernel's own
@@ -691,10 +692,14 @@ export const routes = {
    * of materials by length (`schedule.billOfMaterials` with `runs`, `documents.runBillOfMaterialsSchedule`) reads it.
    */
   setSystemProduct,
-  /** Divide pipe segments into prefab spools for review (split at branches and before maxLength). Writes nothing. */
+  /** Divide pipe segments into prefab spools for review (split at branches, before maxLength, or plan splits along over-long segments). Writes nothing. */
   proposeSpools,
-  /** Store spool numbers on their segments; refuses to move a segment out of another spool. */
+  /** Store spool numbers on their segments (applying planned splits first when given); refuses to move a segment out of another spool. */
   makeSpools,
+  /** Split a straight duct or pipe segment into two joined pieces at a distance along it from its start. */
+  split,
+  /** Store (or clear with null) a fabricator take-out table on a system (`fab.spool_takeouts`). */
+  setSpoolTakeouts,
   /** Take spool numbers off every segment that carries them. */
   clearSpools,
   /** The spool numbers in the model, in natural order. */
@@ -1009,6 +1014,11 @@ export const routes = {
     return suggestConduitRoutes(ctx, spec, (route) => command(ctx, route));
   },
 
+  /** A few level tray or busway routes a person has in mind, each built on a copy and measured against the walls and parts named. Draws nothing: pass the chosen one's `route` to `routes.along`. */
+  comparePreview(ctx: ScriptContext, spec: RouteCompareSpec): RouteComparison {
+    return compareRoutePreview(ctx, spec, (route) => command(ctx, route));
+  },
+
   /**
    * The kernel places a tap, tee or wye where the branch leaves the trunk.
    * For a side branch on a level trunk, put the first point on the trunk in plan.
@@ -1027,7 +1037,8 @@ export const routes = {
    * fitting becomes its double (double sanitary tee, double wye, double
    * combination wye, cross), or the double named in `fittings` (e.g.
    * `{ drain_branch_hv: { family: "dwv.double_fixture_fitting" } }`; the add-on's
-   * default for two water closets). Pass `fittings`
+   * default for back-to-back water closets and pumped-discharge fixtures or
+   * lifted runs). Pass `fittings`
    * (e.g. `{ branch_rect: { family: "duct.tee.rect_vanes" } }`, `"duct.tee.bullhead"`,
    * `"duct.wye.pants"`, `"duct.tee.rect"`) to pick a specific SMACNA takeoff family.
    * A branch is on its trunk's system unless an add-on lets the branch's service

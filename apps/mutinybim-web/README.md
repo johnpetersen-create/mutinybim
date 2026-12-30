@@ -624,6 +624,7 @@ Each organization has its own settings. The owner always has full access.
 | Remove members | Yes | Yes | No |
 | Manage delegated model shares | Yes | No | No |
 | Publish showcases for the organization | No | Yes | No |
+| Manage covers for published company showcases | No | No | No |
 
 Only the owner appoints, demotes or removes admins. Owners and admins manage
 other role assignments and the organization library. With removal enabled,
@@ -1969,6 +1970,17 @@ pixels, without the source file or its metadata. Keep private details out of
 the picture. A private cover stays private. **Save public cover** changes
 the image at the existing link and in the selected galleries on their next
 load, without replacing the walk or drawings.
+
+The organization owner can enable **Manage covers for published company showcases**
+for a role in **Organizations → Roles and permissions**. A confirmed teammate
+with that role can open **My models → Share → Manage showcase covers**, even
+with view access. They can upload an image or generate one from the public
+walk. Only listings attributed to that organization in either gallery qualify.
+The model must remain shared with the organization. In the `showcase-release`
+script, delegated status returns the public link key as both `id` and `link`.
+Use it with the returned `coverVersion` and explicit consent to generate a cover.
+Private snapshots, unlisted links, saved renders and publishing controls stay
+with the model owner. Accepting an ownership transfer removes existing releases.
 
 Use **Generate automatic cover** for an older release without a picture.
 **Restore automatic cover** removes a custom image and attempts to render

@@ -13,7 +13,8 @@
   },
   "description": "MutinyBIM agent loop: an LLM (through @permitzip/bim-ai) writes kit scripts and the loop checks, previews and applies them through the existing core tools in process, with an approval the host owns (a person, or MutinyBIM's checks on a rehearsal), budgets and routing by task class, receipts, and an AgentRun record on every apply. Adds no MCP tool.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./provenance": "./src/provenance-view.ts"
   },
   "files": [
     "src",

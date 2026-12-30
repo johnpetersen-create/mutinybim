@@ -1,15 +1,16 @@
 import { z } from "zod";
 
-// Publishing is a role permission. Older, additive per-person grants may
-// never confer publishing just by matching a particular combination.
+// Publishing and managing public covers are separate role permissions.
+// Neither can be conferred by a combination of per-person grants.
 export const capabilities = {
   invite: "Invite people and cancel invitations",
   remove: "Remove members",
   share: "Manage delegated model shares",
   publish: "Publish showcases for the organization",
+  covers: "Manage covers for published company showcases",
 } as const;
 export const assignableRole = z.enum(["admin", "manager", "member"]);
-const tasks = z.array(z.enum(["invite", "remove", "share", "publish"])).refine(items => new Set(items).size === items.length);
+const tasks = z.array(z.enum(["invite", "remove", "share", "publish", "covers"])).refine(items => new Set(items).size === items.length);
 export const rolePolicy = z.strictObject({ admin: tasks, manager: tasks, member: tasks });
 export type RolePolicy = z.infer<typeof rolePolicy>;
 export const defaultPolicy: RolePolicy = {
@@ -33,6 +34,7 @@ export function can(actor: Authority, task: keyof typeof capabilities | "admin")
   if (!role) return false;
   if (role === "owner") return true;
   if (task === "admin") return role === "admin";
+  if (task === "covers") return actor.policy?.[role].includes(task) ?? false;
   if (task !== "publish" && actor.rights.includes(task)) return true;
   // A pre-existing manager with a separate admin grant keeps publishing
   // until the owner explicitly chooses a policy for the organization.
