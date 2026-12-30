@@ -5,14 +5,15 @@
  * import keeps its ends finer than that, so one that rises 0.02 mm over its whole length was refused as sloped. Up to
  * 0.1 mm of rise, both ends go to their middle height. A run the check takes already keeps its ends exactly, one that
  * rises more is still refused, and pipe is never touched. One note says how many, and the most an end moved. Where
- * setting a run level would break a joint at a takeoff, it is left as drawn, so what it joins is never lost with it.
+ * setting runs level would lose, open or move anything else that comes in, whether a joint at a takeoff, a bend, or a
+ * whole part of the import that landing gives up on, runs are left as drawn, so nothing is lost by it.
  *
  * Fails before the fix: the runs that rise 0.01 to 0.1 mm stay on the linked model.
  */
 import { DEFAULT_SETTINGS, asRevision, landImport, planIfcImport, validateModel, withUpgradePolicy, type BimElement, type ImportSource, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { exportIfc, readIfcSource } from "../src";
 import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
-import { ALL_AS_DRAWN, levelNearRun, levelWithoutLoss, type AsDrawn } from "../../bim-kernel/src/import/level-runs";
+import { ALL_AS_DRAWN, SET_LEVEL, levelNearRun, levelWithoutLoss, type AsDrawn } from "../../bim-kernel/src/import/level-runs";
 import { planInScope } from "../../bim-kernel/src/import/plan";
 import { hostModel } from "./i9-fixtures";
 import { levelRunNetwork, lostBetween, movedUntouched } from "./level-run-networks";
@@ -256,7 +257,67 @@ it("keeps a bend its duct would be levelled away from", () => {
   expect(at("North")?.links.start?.elementId).toBe(fittings(landed.model)[0]?.id);
   expect(at("North")?.start).toEqual({ x: 1000, y: 0, z: 3001.15 });
   expect(at("West")).toBeUndefined();
-  expect(notes(p)).toEqual([expect.stringMatching(/^1 run the file draws a hair off level was left as drawn, so that what it joins comes in/)]);
+  expect(notes(p)).toEqual([expect.stringMatching(/^1 run the file draws a hair off level was left as drawn, because setting such runs level would have lost/)]);
+});
+
+describe("a chain of takeoffs that landing refuses one after another", () => {
+  /** A trunk that rises 0.05, with `count` branches each off the side of the one before, too near its end; and 20 ducts of their own. */
+  function chain(count: number) {
+    const t = start();
+    const z = 3000.025;
+    const trunk = duct(t, "Trunk", [0, 0, 3000], [5000, 0, 3000.05]);
+    const members = [trunk.id];
+    const branches: readonly (readonly [P3, P3, number])[] = [
+      [[4800, 250, z], [4800, 2250, z], 75], [[4925, 520, z], [6925, 520, z], 55], [[5195, 625, z], [5195, 2625, z], 38], [[5283, 895, z], [7283, 895, z], 25],
+    ];
+    let host = trunk.id;
+    for (const [i, [a, b, r]] of branches.slice(0, count).entries()) {
+      const run = duct(t, `Branch ${i + 1}`, a, b, { r });
+      const back = i % 2 === 0;
+      const body = t.extrude(back ? t.rect(r * 2, 50) : t.rect(50, r * 2), r * 2, t.axis3([a[0] - (back ? 0 : 25), a[1] - (back ? 25 : 0), z - r]));
+      const id = t.product("Level 1", "IFCDUCTFITTING", `Takeoff ${i + 1}`, [0, 0, 0], t.body([body]), "$");
+      const port = (owner: number) => {
+        const own = t.add("IFCDISTRIBUTIONPORT", `${t.guid()},$,'Port',$,$,$,$,.SOURCEANDSINK.`);
+        t.add("IFCRELCONNECTSPORTTOELEMENT", `${t.guid()},$,$,$,#${own},#${owner}`);
+        return own;
+      };
+      join(t, port(host), port(id));
+      join(t, run.ports[0]!, port(id));
+      members.push(run.id, id);
+      host = run.id;
+    }
+    for (let i = 0; i < 20; i++) members.push(duct(t, `Alone ${i}`, [0, 9000 + i * 1000, 3000], [3000, 9000 + i * 1000, 3000]).id);
+    t.pset("Mechanical", members, SUPPLY);
+    const base = hostModel();
+    const model = { ...base, settings: { ...base.settings, connectorToleranceMm: 0.5 } };
+    const source = readIfcSource(t.text(), READ);
+    const landed = (records: readonly BimElement[]) => Object.values(land(records, model).model.elements).filter((e) => e.kind === "run_segment" || e.kind === "run_fitting").length;
+    const p = planIfcImport(source, { model, ...READ });
+    return { p, now: landed(p.records), drawn: landed(planInScope(source, { model, ...READ }, ALL_AS_DRAWN).records), level: landed(planInScope(source, { model, ...READ }, SET_LEVEL).records) };
+  }
+
+  it("leaves the trunk as drawn when setting it level needs more rounds than landing takes, which would lose everything", () => {
+    const { p, now, drawn, level } = chain(4);
+    // Set level whatever it costs, the whole import comes in empty.
+    expect({ now, drawn, level }).toEqual({ now: 24, drawn: 24, level: 0 });
+    expect(notes(p)).toEqual([expect.stringMatching(/^1 run the file draws a hair off level was left as drawn/)]);
+  });
+
+  it("sets the trunk level, and brings it in too, when landing's last round is enough", () => {
+    const { p, now, drawn, level } = chain(3);
+    expect({ now, drawn, level }).toEqual({ now: 24, drawn: 23, level: 24 });
+    expect(notes(p)).toEqual([expect.stringMatching(/^1 duct the file draws a hair off level was set level/)]);
+  });
+});
+
+it("sets a duct level at a join tolerance of 0, though a duct at an angle elsewhere works out a rounding away from itself", () => {
+  const t = start();
+  const members = [duct(t, "Alone", [0, 0, 3000], [3000, 0, 3000.05]).id];
+  // Lines whose own ends lie up to a few billionths of a millimetre off them, as computed.
+  for (let i = 1; i <= 8; i++) members.push(duct(t, `Angled ${i}`, [0, i * 9000, 3000], [2000.123 + i * 77.7, i * 9000 + 2000.123 + i * 77.7, 3000], SMALL).id);
+  const { p, at } = landWith(t, members, 0);
+  expect(at("Alone")?.start.z).toBe(at("Alone")?.end.z);
+  expect(notes(p)).toEqual([expect.stringMatching(/^1 duct the file draws a hair off level was set level/)]);
 });
 
 it("doesn't blame levelling for a joint that is broken as the file draws it", () => {
@@ -302,12 +363,24 @@ it("loses, opens and moves nothing that comes in with every run as drawn, in mad
   expect([3, 4]).toContain(most);
 }, 60_000);
 
-it("leaves a cable tray or busway as drawn: its import matches exact faces", () => {
-  const t = start();
-  const { id } = duct(t, "Duct", [0, 0, 3000], [4000, 0, 3000]);
-  t.pset("Mechanical", [id], SUPPLY);
-  const [run] = plan(t).records.filter((r): r is RunSegment => r.kind === "run_segment");
+it("leaves a cable tray as drawn: its import matches exact faces", () => {
+  const m = new Log(empty());
+  m.ok({ type: "create_level", levelId: "lvl", name: "Level", elevationMm: 0 });
+  m.ok({ type: "route_run", idPrefix: "t", levelId: "lvl", domain: "profile", size: { shape: "rect", width: 450, height: 100, openWallMm: 2 }, elevationMm: 2100, system: { id: "s", kind: "electrical.data_tray", name: "Tray" }, points: [{ x: 0, y: 0 }, { x: 2000, y: 0 }] });
+  const out = exportIfc({ model: m.head, project: { id: "synthetic-tray", name: "Synthetic" }, timeStamp: "2026-12-02T00:00:00" });
+  const source = readIfcSource(out.text, { sourceId: "rt", label: "Round trip", disciplines: ["electrical"] });
+  const [run] = Object.values(m.head.elements).filter((e): e is RunSegment => e.kind === "run_segment");
+  // The same rise sets a duct of its size level.
   const raised = { ...run!, end: { ...run!.end, z: run!.end.z + 0.05 } };
-  expect(levelNearRun(raised)).not.toBeNull();
-  expect(levelNearRun({ ...raised, domain: "profile" })).toBeNull();
+  expect([levelNearRun(raised), levelNearRun({ ...raised, domain: "duct" })]).toEqual([null, expect.anything()]);
+  // Its line comes from the ports on its two faces, so the far one is raised with the body.
+  const raise = (from: ImportSource, rise: number): ImportSource => ({
+    ...from, products: from.products.map((x) => ({ ...x, ports: x.ports.map((q) => (q.position && q.position.x > 1000 ? { ...q, position: { ...q.position, z: q.position.z + rise } } : q)) })),
+  });
+  const planTilted = (rise: number) => planIfcImport(raise(tilt(source, rise), rise), { model: empty(), referenceId: "ref", sourceKey: "rt" });
+  expect(segments(land(planTilted(0).records, empty()).model)).toHaveLength(1);
+  const p = planTilted(0.05);
+  expect(notes(p)).toEqual([]);
+  const [tray] = p.records.filter((r): r is RunSegment => r.kind === "run_segment");
+  expect(Math.abs(tray!.end.z - tray!.start.z)).toBeCloseTo(0.05, 5);
 });

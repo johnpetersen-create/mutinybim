@@ -3,7 +3,7 @@ import { domainWord } from "../routing/rules";
 import { dist3, dot3, scale3, segmentAxis, sub3 } from "../routing/geometry";
 import { routingIssues, routingNeighbours, type RunIssue } from "../routing/validate";
 import { draftElements } from "../store";
-import { settleDropped, spareHosts } from "./apply";
+import { IMPORT_RETRIES, importChunks, linksLostWith, settleDropped, spareHosts } from "./apply";
 import type { BimElement, ElementId, ModelState, RunPoint, RunSegment } from "../types";
 
 /**
@@ -29,6 +29,8 @@ export const NEAR_LEVEL_MM = 0.1;
 const NEAR_LEVEL_DEG = 1;
 /** The most an end may be kept off the point its fitting meets it at, mm: how near two points count as one there. */
 const MEET_MM = 1;
+/** Two places nearer than this are one, mm: an import keeps its ends to this, and working out a distance rounds. */
+const SAME_MM = 1e-6;
 
 /** Pipe may be pitched, and a profile is matched face to face by `route-profile.ts`. */
 const settles = (r: RunSegment): boolean => r.domain !== "pipe" && r.domain !== "profile" && !r.flex;
@@ -86,37 +88,79 @@ export function levelWithoutLoss<P extends Planned>(model: ModelState, plan: (as
   if (now.levelled.size === 0) return now;
   const drawn = plan(ALL_AS_DRAWN);
   const had = comesIn(drawn.records, model);
-  const most = Math.min(model.settings.connectorToleranceMm, MEET_MM);
+  const most = Math.max(Math.min(model.settings.connectorToleranceMm, MEET_MM), SAME_MM);
   const leave = new Set<ElementId>();
   for (const steps of [2, Infinity]) {
-    const lost = lostFrom(had, comesIn(now.records, model), most);
+    const comes = comesIn(now.records, model);
+    const lost = lostFrom(had.kept, comes.kept, most);
     if (lost.length === 0) return now;
-    const near = joinedWithin(lost, steps, [drawn.records, now.records]);
+    // What a chunk landing gives up on loses is lost to the records it went on refusing, not to its own runs.
+    const from = new Set<ElementId>();
+    for (const blamed of new Set(lost.map((id) => comes.gaveUp.get(id) ?? [id]))) for (const id of blamed) from.add(id);
+    const near = joinedWithin([...from], steps, [drawn.records, now.records]);
     const before = leave.size;
     for (const id of now.levelled.keys()) if (near.has(id)) leave.add(id);
     if (leave.size > before) now = plan(leave);
   }
-  return lostFrom(had, comesIn(now.records, model), most).length === 0 ? now : drawn;
+  return lostFrom(had.kept, comesIn(now.records, model).kept, most).length === 0 ? now : drawn;
 }
 
-/** The runs, fittings and parts of a plan that routing's own checks take, without the joins to those they refuse, as landing leaves them. */
-function comesIn(records: readonly BimElement[], model: ModelState): Map<ElementId, BimElement> {
-  let kept: readonly BimElement[] = records.filter(isRouted);
-  for (;;) {
-    const elements = draftElements(model.elements);
-    for (const r of records) if (!isRouted(r)) elements[r.id] = r;
-    for (const r of kept) elements[r.id] = r;
-    const refused = new Set<ElementId>();
-    for (const r of kept) {
-      const issues: RunIssue[] = [];
-      routingIssues(elements, r, model.settings, issues);
-      // Only the records an issue names are looked through for its hosts.
-      for (const issue of issues) for (const id of spareHosts(issue.elementIds.flatMap((id) => elements[id] ?? []), issue.elementIds)) refused.add(id);
+/** What of a plan comes in. */
+interface ComesIn {
+  /** The records that land, without the joins to those that don't. */
+  readonly kept: ReadonlyMap<ElementId, BimElement>;
+  /** Each record of a chunk landing gives up on, with all that was refused in that chunk. */
+  readonly gaveUp: ReadonlyMap<ElementId, readonly ElementId[]>;
+}
+
+/**
+ * What of a plan lands, as far as routing's own checks decide it: chunk by chunk, and in no more rounds than landing
+ * takes (`landImport`). A chunk still refused after those is set aside whole, with everything else in it.
+ */
+function comesIn(records: readonly BimElement[], model: ModelState): ComesIn {
+  const elements = draftElements(model.elements);
+  const landed = new Map<ElementId, BimElement>();
+  const gaveUp = new Map<ElementId, readonly ElementId[]>();
+  const gone = new Set<ElementId>();
+  for (const chunk of importChunks(records)) {
+    const refusedHere: ElementId[] = [];
+    let kept = without(chunk, gone);
+    for (let attempt = 0; kept.length > 0; attempt++) {
+      for (const r of kept) elements[r.id] = r;
+      const refused = refusedByRouting(elements, kept, model);
+      if (refused.size === 0) break;
+      for (const id of refused) refusedHere.push(id);
+      if (attempt === IMPORT_RETRIES) for (const r of kept) gaveUp.set(r.id, refusedHere);
+      const still = attempt === IMPORT_RETRIES ? [] : without(kept, refused);
+      const stay = new Set(still.map((r) => r.id));
+      for (const r of kept) if (!stay.has(r.id)) {
+        delete elements[r.id];
+        gone.add(r.id);
+      }
+      kept = still;
     }
-    const next = settleDropped(kept, refused).kept;
-    if (next.length === kept.length) return new Map(next.map((r) => [r.id, r]));
-    kept = next;
+    for (const r of kept) landed.set(r.id, r);
   }
+  return { kept: landed, gaveUp };
+}
+
+/** `records` once `refused` are set aside, with a served-from link fed from one and what can't land without them. */
+function without(records: readonly BimElement[], refused: ReadonlySet<ElementId>): readonly BimElement[] {
+  if (refused.size === 0) return records;
+  return settleDropped(records, new Set([...refused, ...linksLostWith(records, refused).map((l) => l.id)])).kept;
+}
+
+/** The runs, fittings and parts among `kept` that routing refuses in one round. */
+function refusedByRouting(elements: Record<ElementId, BimElement>, kept: readonly BimElement[], model: ModelState): Set<ElementId> {
+  const refused = new Set<ElementId>();
+  for (const r of kept) {
+    if (!isRouted(r)) continue;
+    const issues: RunIssue[] = [];
+    routingIssues(elements, r, model.settings, issues);
+    // Only the records an issue names are looked through for its hosts.
+    for (const issue of issues) for (const id of spareHosts(issue.elementIds.flatMap((id) => elements[id] ?? []), issue.elementIds)) refused.add(id);
+  }
+  return refused;
 }
 
 const isRouted = (r: BimElement): boolean => r.kind === "run_segment" || r.kind === "run_fitting" || r.kind === "part";
@@ -164,12 +208,12 @@ function joinedWithin(from: readonly ElementId[], steps: number, plans: readonly
   return seen;
 }
 
-/** The note on runs left off level so that nothing they join is lost, or null when there are none. */
+/** The note on runs left off level so that nothing is lost, or null when there are none. */
 export function keptDrawnNote(count: number): string | null {
   if (count === 0) return null;
-  const why = "so that what they join comes in as it would have. Check the joint gaps in the file";
+  const why = "because setting such runs level would have lost, opened or moved other parts of this import. Check these runs and their joints in the file";
   return count === 1
-    ? `1 run the file draws a hair off level was left as drawn, ${why.replace("they join", "it joins")}`
+    ? `1 run the file draws a hair off level was left as drawn, ${why}`
     : `${count} runs the file draws a hair off level were left as drawn, ${why}`;
 }
 
