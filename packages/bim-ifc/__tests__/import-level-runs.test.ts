@@ -1,18 +1,19 @@
 /**
  * @jest-environment node
  *
- * A duct or conduit the file draws a hair off level comes in level. Routing takes a run as level within 0.01 mm; an
+ * A duct the file draws a hair off level comes in level. Routing takes a run as level within 0.01 mm; an
  * import keeps its ends finer than that, so one that rises 0.02 mm over its whole length was refused as sloped. Up to
  * 0.1 mm of rise, both ends go to their middle height. A run the check takes already keeps its ends exactly, one that
- * rises more is still refused, and pipe is never touched. One note says how many, and the most an end moved. Where
+ * rises more is still refused, and pipe, conduit and cable tray are never touched. One note says how many, and the most an end moved. Where
  * setting runs level would lose, open or move anything else that comes in, whether a joint at a takeoff, a bend, or a
  * whole part of the import that landing gives up on, runs are left as drawn, so nothing is lost by it.
  *
  * Fails before the fix: the runs that rise 0.01 to 0.1 mm stay on the linked model.
  */
-import { DEFAULT_SETTINGS, asRevision, landImport, planIfcImport, validateModel, withUpgradePolicy, type BimElement, type ImportSource, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, FITTING_FAMILY_POINT, asRevision, landImport, planIfcImport, validateModel, withUpgradePolicy, type BimElement, type ImportSource, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { exportIfc, readIfcSource } from "../src";
 import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
+import { activePackSet } from "../../bim-kernel/src/packs/scope";
 import { ALL_AS_DRAWN, SET_LEVEL, levelNearRun, levelWithoutLoss, type AsDrawn } from "../../bim-kernel/src/import/level-runs";
 import { planInScope } from "../../bim-kernel/src/import/plan";
 import { hostModel } from "./i9-fixtures";
@@ -215,18 +216,63 @@ function tilt(source: ImportSource, rise: number): ImportSource {
   };
 }
 
-it.each([[0.05, true], [0.2, false]])("sets a conduit that rises %d mm level: %s, as its check refuses the same slopes", (rise, comesIn) => {
-  const m = new Log(empty());
-  m.ok({ type: "create_level", levelId: "lvl", name: "Level", elevationMm: 0 });
-  m.ok({ type: "route_run", idPrefix: "c", levelId: "lvl", domain: "conduit", size: { shape: "conduit", tradeSizeMm: 25.4, conduitType: "emt" }, elevationMm: 2100, system: { id: "s", kind: "power", name: "Power" }, points: [{ x: 0, y: 0 }, { x: 2000, y: 0 }] });
-  const out = exportIfc({ model: m.head, project: { id: "5e1f0c2a-7b44-4d0e-9a63-2c8b1d7e4f10", name: "Synthetic" }, timeStamp: "2026-12-02T00:00:00" });
-  const source = readIfcSource(out.text, { sourceId: "rt", label: "Round trip", disciplines: ["electrical"] });
-  const p = planIfcImport(tilt(source, rise), { model: empty(), referenceId: "ref", sourceKey: "rt" });
-  const landed = land(p.records, empty());
-  const runs = segments(landed.model);
-  expect(runs).toHaveLength(comesIn ? 1 : 0);
-  for (const r of runs) expect(r.start.z).toBe(r.end.z);
-  expect(notes(p)).toEqual(comesIn ? [expect.stringMatching(/^1 conduit the file draws/)] : []);
+const CONDUIT = { type: "route_run", levelId: "lvl", domain: "conduit", size: { shape: "conduit", tradeSizeMm: 25.4, conduitType: "emt" }, elevationMm: 2100, system: { id: "s", kind: "power", name: "Power" } } as const;
+
+/** A model drawn here, written to a file and read again. */
+function throughFile(model: ModelState): ImportSource {
+  const out = exportIfc({ model, project: { id: "5e1f0c2a-7b44-4d0e-9a63-2c8b1d7e4f10", name: "Synthetic" }, timeStamp: "2026-12-02T00:00:00" });
+  return readIfcSource(out.text, { sourceId: "rt", label: "Round trip", disciplines: ["electrical"] });
+}
+
+describe("conduit stays as the file draws it", () => {
+  function level(): Log {
+    const m = new Log(empty());
+    m.ok({ type: "create_level", levelId: "lvl", name: "Level", elevationMm: 0 });
+    return m;
+  }
+
+  it("refuses a conduit that rises 0.05 mm, as before", () => {
+    const m = level();
+    m.ok({ ...CONDUIT, idPrefix: "c", points: [{ x: 0, y: 0 }, { x: 2000, y: 0 }] });
+    const p = planIfcImport(tilt(throughFile(m.head), 0.05), { model: empty(), referenceId: "ref", sourceKey: "rt" });
+    const landed = land(p.records, empty());
+    expect(p.records.filter((r) => r.kind === "run_segment")).toHaveLength(1);
+    expect(segments(landed.model)).toEqual([]);
+    expect(landed.dropped.map((d) => d.reason)).toEqual([expect.stringMatching(/isn't level/)]);
+    expect(notes(p)).toEqual([]);
+  });
+
+  it("isn't joined into a path that turns too far by setting it level, which would lose the whole import", () => {
+    const m = level();
+    // Two paths of three 90° bends each, the second running straight on from the first.
+    m.ok({ ...CONDUIT, idPrefix: "a", points: [{ x: 0, y: 0 }, { x: -3000, y: 0 }, { x: -3000, y: 3000 }, { x: 4000, y: 3000 }, { x: 4000, y: 6000 }] });
+    m.ok({ ...CONDUIT, idPrefix: "b", points: [{ x: 4000, y: 6010 }, { x: 4000, y: 9000 }, { x: 8000, y: 9000 }, { x: 8000, y: 5000 }, { x: 12000, y: 5000 }] });
+    const runs = segments(m.head);
+    const last = runs.find((r) => r.end.x === 4000 && Math.abs(r.end.y - 6000) < 0.01)!;
+    const first = runs.find((r) => Math.abs(r.start.y - 6010) < 0.01)!;
+    // The first path's last run falls 0.09 and the second path lies 0.44 higher: 0.53 apart, 0.485 were the run level.
+    const up = <P extends { readonly z: number }>(at: P): P => ({ ...at, z: at.z + 0.44 });
+    const elements: Record<string, BimElement> = { ...m.head.elements };
+    for (const e of Object.values(m.head.elements)) {
+      if (!e.id.startsWith("b")) continue;
+      if (e.kind === "run_segment") elements[e.id] = { ...e, start: up(e.start), end: up(e.end) };
+      if (e.kind === "run_fitting") elements[e.id] = { ...e, position: up(e.position), ports: e.ports.map((q) => ({ ...q, position: up(q.position) })) };
+    }
+    elements[last.id] = { ...last, end: { ...last.end, z: last.end.z - 0.09 }, links: { ...last.links, end: { elementId: first.id, port: "start" } } };
+    elements[first.id] = { ...first, start: { ...up(first.start), y: 6000 }, end: up(first.end), links: { ...first.links, start: { elementId: last.id, port: "end" } } };
+    const p = planIfcImport(throughFile({ ...m.head, elements }), { model: empty(), referenceId: "ref", sourceKey: "rt" });
+    const landed = land(p.records, empty());
+    const isRun = (e: BimElement) => e.kind === "run_segment" || e.kind === "run_fitting";
+    expect([p.records.filter(isRun).length, Object.values(landed.model.elements).filter(isRun).length]).toEqual([14, 13]);
+    expect(notes(p)).toEqual([]);
+  });
+});
+
+it("meets no limit on a path's turns and no trap's rule: only other trades' fittings have them", () => {
+  const rows = activePackSet().items(FITTING_FAMILY_POINT);
+  const limited = rows.filter((row) => row.runTurnLimit || row.family.pipe?.form === "trap");
+  // Both rules are in force here.
+  expect(new Set(limited.map((row) => row.family.domain))).toEqual(new Set(["conduit", "pipe"]));
 });
 
 /** A file planned as `planIfcImport` does, with how often that took. */

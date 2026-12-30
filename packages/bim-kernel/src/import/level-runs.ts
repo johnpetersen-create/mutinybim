@@ -1,5 +1,6 @@
 import { fineLengthText, type UnitSystem } from "../display-units";
 import { domainWord } from "../routing/rules";
+import { AIR_RUN_DOMAIN } from "../routing/types";
 import { dist3, dot3, scale3, segmentAxis, sub3 } from "../routing/geometry";
 import { routingIssues, routingNeighbours, type RunIssue } from "../routing/validate";
 import { draftElements } from "../store";
@@ -13,8 +14,8 @@ import type { BimElement, ElementId, ModelState, RunPoint, RunSegment } from "..
  * them, and changed the slope of a short offset, so ends keep the file's precision and only these runs are set level.
  *
  * Set as each run is planned, before anything is joined to it: a branch, a bend or a drawn-on end is then worked out
- * from the level run. A run the level check takes keeps its ends exactly, and so does one that rises more. Pipe is
- * never touched: it may be pitched, and has checks of its own.
+ * from the level run. A run the level check takes keeps its ends exactly, and so does one that rises more. Only air runs
+ * are set level (`settles`).
  *
  * Moving a run by a few hundredths can still cost something it joins: a fitting whose runs then lie too far apart to
  * be read, or a joint that only just met. So a file with such a run is planned a second time with every run as drawn,
@@ -32,8 +33,12 @@ const MEET_MM = 1;
 /** Two places nearer than this are one, mm: an import keeps its ends to this, and working out a distance rounds. */
 const SAME_MM = 1e-6;
 
-/** Pipe may be pitched, and a profile is matched face to face by `route-profile.ts`. */
-const settles = (r: RunSegment): boolean => r.domain !== "pipe" && r.domain !== "profile" && !r.flex;
+/**
+ * Air runs only. Pipe may be pitched and has checks of its own, and a profile is matched face to face by
+ * `route-profile.ts`. A run whose turns are limited over a whole path stays as drawn too: a joint made by setting it
+ * level can take that path past its limit, which routing's checks don't look at and landing refuses for the whole import.
+ */
+const settles = (r: RunSegment): boolean => r.domain === AIR_RUN_DOMAIN && !r.flex;
 
 /** The run with both ends at their middle height, or null when it is level already or not meant to be. */
 export function levelNearRun(r: RunSegment): RunSegment | null {
@@ -222,7 +227,7 @@ export function levelledNote(runs: readonly RunSegment[], levelled: LevelledRuns
   const own = runs.filter((r) => levelled.has(r.id));
   const [first] = own;
   if (!first) return null;
-  const word = own.every((r) => r.domain === first.domain) ? domainWord(first.domain) : "run";
+  const word = domainWord(first.domain);
   const moved = own.reduce((most, r) => Math.max(most, levelled.get(r.id) ?? 0), 0);
   // Rounded up to what the length shows, so the note never says less than an end moved.
   const step = units === "imperial" ? 0.254 : 0.1;
