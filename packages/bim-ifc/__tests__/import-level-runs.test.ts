@@ -10,7 +10,7 @@
  *
  * Fails before the fix: the runs that rise 0.01 to 0.1 mm stay on the linked model.
  */
-import { DEFAULT_SETTINGS, FITTING_FAMILY_POINT, asRevision, landImport, planIfcImport, validateModel, withUpgradePolicy, type BimElement, type ImportSource, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, FITTING_FAMILY_POINT, asRevision, keptSetsCurrent, keptSetsOf, landImport, planIfcImport, validateModel, withUpgradePolicy, type BimElement, type ImportSource, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
 import { exportIfc, readIfcSource } from "../src";
 import { Log } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { activePackSet } from "../../bim-kernel/src/packs/scope";
@@ -102,6 +102,26 @@ describe("runs drawn a hair off level", () => {
     const over = ducts([[[0, 0, z], [3000, 0, z + 0.100001]]]);
     expect(over.runs).toHaveLength(0);
     expect(notes(over.p)).toEqual([]);
+  });
+
+  it.each([0, 0.08])("keeps source quantities as history only if levelling changed the duct, rise %s", (rise) => {
+    const t = start();
+    const { id } = duct(t, "A", [0, 0, 3000], [2500, 0, 3000 + rise]);
+    t.pset("Mechanical", [id], SUPPLY);
+    t.pset("Tracking", [id], { Reference: "Duct A" });
+    const length = t.add("IFCQUANTITYLENGTH", "'Length',$,$," + (rise ? String(Math.hypot(2500, rise)) : "2500.") + ",$");
+    const set = t.add("IFCELEMENTQUANTITY", `${t.guid()},$,'Qto_DuctSegmentBaseQuantities',$,$,(#${length})`);
+    t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${id}),#${set}`);
+    const { model } = land(plan(t).records);
+    const [run] = segments(model);
+    if (!run) throw new Error("Duct did not land");
+    expect(run.start.z).toBe(run.end.z);
+    expect(keptSetsOf(run, model.elements).map((s) => s.name)).toContain("Qto_DuctSegmentBaseQuantities");
+    expect(keptSetsCurrent(run, model.elements)).toBe(rise === 0);
+    const out = exportIfc({ model, project: { id: "test", name: "Duct" }, timeStamp: "2026-12-20T00:00:00" });
+    const back = readIfcSource(out.text, READ).products.find((item) => item.entity === "IfcDuctSegment");
+    expect(back?.runLength).toBe(2500);
+    expect(back?.properties.Tracking?.Reference).toBe("Duct A");
   });
 
   it("keeps the ends of a duct the level check takes already exactly as read, and says nothing", () => {

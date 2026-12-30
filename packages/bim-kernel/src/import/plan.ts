@@ -859,6 +859,7 @@ export function planInScope(given: ImportSource, opts: PlanImportOptions, asDraw
     if (flat && asDrawn.has(flat.id)) keptDrawn++;
     else if (flat && drawn?.kind === "run_segment") {
       made = { ...made, records: [...made.records.slice(0, -1), flat] };
+      changedBodies.add(flat.id);
       recordLevelled(levelled, flat.id, Math.max(Math.abs(flat.start.z - drawn.start.z), Math.abs(flat.end.z - drawn.end.z)));
     }
     const own = made.records[made.records.length - 1];
