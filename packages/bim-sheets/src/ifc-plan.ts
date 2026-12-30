@@ -72,6 +72,12 @@ export interface StoreyLevel {
   readonly attributeElevationMetres: number | null;
 }
 
+/**
+ * Whether the view leaves an object out for whose work it is (`showOnlyTest`), by its express id and class. Asked before
+ * the cut, so what stood behind it is drawn. A part is asked for itself: a stair's stringers can be another discipline's.
+ */
+export type LeavesOut = (expressId: number, category: string) => boolean;
+
 export interface PlanCutOptions {
   readonly id: string;
   readonly file: string;
@@ -101,6 +107,7 @@ export interface PlanCutOptions {
   readonly detail?: "coarse" | "medium" | "fine";
   /** IFC GlobalIds of elements the view hides one by one (`ReferenceDisplay.hiddenElements`): left out with their parts, before the cut merges linework. */
   readonly skipGlobalIds?: readonly string[];
+  readonly leavesOut?: LeavesOut;
 }
 
 export interface PlanCutStats {
@@ -859,6 +866,7 @@ export function cutIfcPlan(api: IfcApi, modelId: number, opts: PlanCutOptions): 
     elementsWithGeometry += 1;
     if (hiddenOnes?.has(mesh.expressID)) return;
     const category = typeName(api, modelId, mesh.expressID);
+    if (opts.leavesOut?.(mesh.expressID, category)) return;
     const rule = opts.display.rules[category];
     if (!rule) {
       otherCategory += 1;
@@ -1066,7 +1074,8 @@ export function cutIfcPlan(api: IfcApi, modelId: number, opts: PlanCutOptions): 
     level: { name: level.name, elevationMm: Math.round(levelZ * 10) / 10 },
     cutHeightMm: opts.cutAboveLevelMm,
     ...(Object.keys(wallCuts).length ? { wallCuts } : {}),
-    bounds: { min: { x: minX, y: minY }, max: { x: maxX, y: maxY } },
+    // A file with none of the chosen work left draws nothing, which is an answer.
+    bounds: opts.leavesOut && out.length === 0 ? { min: { x: 0, y: 0 }, max: { x: 0, y: 0 } } : { min: { x: minX, y: minY }, max: { x: maxX, y: maxY } },
     layers: out,
     labels: [],
   };
@@ -1170,6 +1179,7 @@ export interface SectionCutOptions {
   readonly minObjectMm?: number;
   /** IFC GlobalIds of elements the view hides one by one, left out with their parts. */
   readonly skipGlobalIds?: readonly string[];
+  readonly leavesOut?: LeavesOut;
 }
 
 export interface SectionCutResult {
@@ -1225,6 +1235,7 @@ export function cutIfcSection(api: IfcApi, modelId: number, opts: SectionCutOpti
     elementsWithGeometry += 1;
     if (hiddenOnes?.has(mesh.expressID)) return;
     const category = typeName(api, modelId, mesh.expressID);
+    if (opts.leavesOut?.(mesh.expressID, category)) return;
     if (!SECTION_CATEGORIES.has(category)) {
       skipped += 1;
       return;

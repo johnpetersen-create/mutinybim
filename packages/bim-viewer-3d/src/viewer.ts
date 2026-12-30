@@ -148,6 +148,7 @@ import { WalkTogether, type Walker, type WalkPose } from "./walk-together";
 import { WalkCompany, type FollowEnd } from "./walk-company";
 import { lookKeyOf, walkKeyOf } from "./walk-keys";
 import { NORMAL_REFERENCE_TONE, baseMaterials, overlayMaterial, referenceMayWinPick, sameReferenceTone, setReferencePlanFaces, toneMaterial, type ReferenceTone } from "./reference-tone";
+import type { ReferenceLeavesOut } from "./reference-tone-plan";
 import { NO_REPLACED, replacedGlobalIds, replacedItems, sameReplaced, type ReplacedBySource } from "./reference-replaced";
 import { NO_INSETS, planFit, type FrameInsets } from "./plan-fit";
 import { CropBoxOutline, cropBoxScenePlanes, faceDragOffsetMm, firstKeptHit, gripsOnScreen, keptByPlanes, type GripOnScreen } from "./crop-box";
@@ -182,12 +183,16 @@ const READ_FIRST_M = 8;
 /** A material Fragments makes reaches a mesh within a few frames of being made. */
 const REFERENCE_MATERIAL_WATCH_FRAMES = 30;
 
+type ReferenceListener = (id: string, model: FragmentsModel | null, converted: readonly number[]) => void;
+
 interface LoadedEntry {
   readonly model: FragmentsModel;
   readonly info: LoadedReference;
   readonly hiddenIds: number[];
-  /** Items of the IFC categories the open view hides. */
+  /** Items the open view hides: by IFC category, one by one, or by whose work they are. */
   toneHiddenIds: number[];
+  /** The items the open view's Show only leaves out, by the function that said so. A file doesn't change, so its answer stays. */
+  leftOut?: { readonly by: ReferenceLeavesOut; readonly ids: readonly number[] };
   readonly categoryIds: Map<string, number[]>;
   /** Undoes the importer's recentring (the file's own base point), so a new placement can be applied without reloading. */
   readonly toIfc: THREE.Matrix4;
@@ -1681,10 +1686,15 @@ export class ModelViewer3D {
     this.gameWalk?.invalidateColliders();
     info.loadMs = Math.round(performance.now() - t0);
     this.references.set(spec.id, entry);
+    this.tellReference(entry);
     // A new link can make a GlobalId ambiguous in the others, so every link is matched again.
     await this.queueReplaced();
     this.referencesBoxCache = null;
-    if (this.referenceTones.has(spec.id) || this.sessionHiddenReferences.has(spec.id)) await this.applyReferenceTone(spec.id, entry);
+    if (this.referenceTones.has(spec.id) || this.sessionHiddenReferences.has(spec.id)) {
+      // The file is loaded without waiting for it to be read once more.
+      const { later } = await this.beginReferenceTone(spec.id, entry);
+      later.catch((err: unknown) => this.toneFailed(spec.id, err));
+    }
     void this.refreshOrbitFallback();
     this.invalidateShadows();
     return info;
@@ -1699,6 +1709,7 @@ export class ModelViewer3D {
       this.selected = null;
     }
     this.references.delete(id);
+    for (const listener of this.referenceListeners ?? []) listener(id, null, []);
     void this.queueReplaced();
     this.setMarkers(id, []);
     this.referenceRoot.remove(ref.model.object);
@@ -1740,7 +1751,7 @@ export class ModelViewer3D {
     if (visible) {
       const entry = this.references.get(id);
       if (entry?.dirtyTone && this.referenceToneOf(id).visible) {
-        void this.applyReferenceTone(id, entry);
+        this.applyReferenceTone(id, entry).catch((err: unknown) => this.toneFailed(id, err));
       }
     }
   }
@@ -1787,12 +1798,44 @@ export class ModelViewer3D {
     return ids;
   }
 
+  private referenceListeners?: Set<ReferenceListener>;
+
+  /** Tells of every loaded link now and as they change: its file, and the items hidden for our own converted copies. Null once it is taken out. */
+  onReferencesChanged(listener: ReferenceListener): () => void {
+    (this.referenceListeners ??= new Set()).add(listener);
+    for (const { info, model, replacedIds = [] } of this.references.values()) listener(info.id, model, replacedIds);
+    return () => void this.referenceListeners?.delete(listener);
+  }
+
+  private tellReference({ info, model, replacedIds = [] }: LoadedEntry): void {
+    for (const listener of this.referenceListeners ?? []) listener(info.id, model, replacedIds);
+  }
+
+  /** Hears of a linked model's display that couldn't be applied when nobody was waiting for it. */
+  onReferenceToneFailed: ((id: string, err: unknown) => void) | null = null;
+
+  private toneFailed(id: string, err: unknown): void {
+    console.error("[viewer] applying a linked model's display failed", { id, err });
+    this.onReferenceToneFailed?.(id, err);
+  }
+
   private async applyReferenceTone(id: string, entry: LoadedEntry): Promise<void> {
+    await (await this.beginReferenceTone(id, entry)).later;
+  }
+
+  /**
+   * Applies all of a tone that is quick to find. `later` is the rest: what the
+   * view leaves out for whose work it is, which takes reading the file the
+   * first time. That is asked once more after a failure and then waits for the
+   * next change, with the rest of the tone kept.
+   */
+  private async beginReferenceTone(id: string, entry: LoadedEntry): Promise<{ readonly later: Promise<void> }> {
+    const done = { later: Promise.resolve() };
     const tone = this.referenceToneOf(id);
     this.showReference(id);
     if (!tone.visible) {
       entry.dirtyTone = true;
-      return;
+      return done;
     }
     entry.dirtyTone = false;
     const hidden: number[] = [];
@@ -1801,8 +1844,38 @@ export class ModelViewer3D {
     if (tone.hiddenGlobalIds.length > 0) {
       for (const localId of await entry.model.getLocalIdsByGuids([...tone.hiddenGlobalIds])) if (typeof localId === "number") hidden.push(localId);
     }
-    // The user may have restored the element or replaced the link during lookup.
-    if (this.references.get(id) !== entry || this.referenceToneOf(id) !== tone) return;
+    const { leavesOut } = tone;
+    if (!leavesOut) {
+      await this.hideByTone(id, entry, tone, hidden);
+      return done;
+    }
+    const known = () => (entry.leftOut?.by === leavesOut ? entry.leftOut.ids : null);
+    const reading = known() ? null : this.readLeftOut(entry, leavesOut);
+    // Objects of a file read before go at once, so none shows for a moment.
+    if (reading) await Promise.race([reading.catch(() => {}), new Promise((tick) => setTimeout(tick))]);
+    const soon = known();
+    await this.hideByTone(id, entry, tone, soon ? [...hidden, ...soon] : hidden);
+    if (soon || !reading) return done;
+    const later = reading.then(
+      (ids) => this.hideByTone(id, entry, tone, [...hidden, ...ids]),
+      (err: unknown) => {
+        if (this.disposed || this.references.get(id) !== entry || this.referenceToneOf(id) !== tone) return;
+        entry.dirtyTone = true;
+        throw err;
+      },
+    );
+    return { later };
+  }
+
+  private async readLeftOut(entry: LoadedEntry, by: ReferenceLeavesOut): Promise<readonly number[]> {
+    const ids = await by(entry.model).catch(() => by(entry.model));
+    entry.leftOut = { by, ids };
+    return ids;
+  }
+
+  /** Paints a tone and hides these items for it, unless the person has asked for another, or replaced the link, since. */
+  private async hideByTone(id: string, entry: LoadedEntry, tone: ReferenceTone, hidden: number[]): Promise<void> {
+    if (this.disposed || this.references.get(id) !== entry || this.referenceToneOf(id) !== tone) return;
     const hiddenChanged = hidden.length !== entry.toneHiddenIds.length || hidden.some((v, i) => v !== entry.toneHiddenIds[i]);
     entry.toneHiddenIds = hidden;
     await this.paintReference(id, entry);
@@ -1962,7 +2035,7 @@ export class ModelViewer3D {
 
   /** The isolated level, bookkeeping categories, the view's hidden linked categories and (in plan) roofs and slabs. */
   private async applyReferenceVisibility(entry: LoadedEntry, withPlanCategories = true): Promise<void> {
-    const { model, info, hiddenIds, toneHiddenIds } = entry;
+    const { model, info, hiddenIds } = entry;
     // A view on the model's "Level 1" shows the linked storey "LEVEL 1" (and the reverse).
     const level = this.shownLevel();
     const keep = level === null ? undefined : findLevelByName(info.levels, level);
@@ -1974,7 +2047,8 @@ export class ModelViewer3D {
       await model.setVisible([...keep.localIds], true);
     }
     if (hiddenIds.length > 0) await model.setVisible(hiddenIds, false);
-    if (toneHiddenIds.length > 0) await model.setVisible(toneHiddenIds, false);
+    // As they are by now: a later change may have asked for others while the lines above waited.
+    if (entry.toneHiddenIds.length > 0) await model.setVisible(entry.toneHiddenIds, false);
     if (entry.replacedIds?.length) await model.setVisible(entry.replacedIds, false);
     if (withPlanCategories && this.mode === "plan") await this.planCategoriesOf(entry, false);
     else await this.refreshReferencePick(entry);
@@ -2029,6 +2103,7 @@ export class ModelViewer3D {
         const before = entry.replacedIds ?? [];
         if (ids.length === before.length && ids.every((id, i) => id === before[i])) continue;
         entry.replacedIds = ids;
+        this.tellReference(entry);
         changed = true;
         await this.applyReferenceVisibility(entry);
       }
@@ -2331,7 +2406,12 @@ export class ModelViewer3D {
     return this.hiddenElements.size;
   }
 
+  /** With the model's own add-ons, as its drawings are made. */
   private resolveDisplay(view: ModelState, fades: Set<string>) {
+    return withModelPacks(view.modelId, () => this.displayInScope(view, fades));
+  }
+
+  private displayInScope(view: ModelState, fades: Set<string>) {
     const tones = new Map<string, "halftone" | "dashed">();
     const hidden = new Set<string>();
     const shown = templatedView(view, this.worn?.view ?? this.categoryView);

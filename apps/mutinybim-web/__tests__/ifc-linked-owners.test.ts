@@ -10,14 +10,21 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { SingleThreadedFragmentsModel } from "@thatopen/fragments";
+import * as WebIFC from "web-ifc";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { LINKED_SERVICES_SHOWCASE_SOURCE, showcaseLinkedTradeRows } from "@permitzip/bim-first-party/seed";
 import { importIfc } from "@permitzip/bim-ifc";
-import { DEFAULT_SETTINGS, asRevision, linkedObjectDisciplines, listDisciplines, shownDisciplinesOf, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, DISCIPLINE_POINT, asRevision, buildSheetSceneFor, executeCommand, linkedLeftOutByShowOnly, linkedObjectDisciplines, linkedPlanDisplay, listDisciplines, showOnlyRequest, showOnlyTest, shownDisciplinesOf, withUpgradePolicy, type Command, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
+import { PackSet, contribute } from "@permitzip/bim-kernel/packs";
 import { fragmentReader } from "@permitzip/bim-mcp/linked-ifc";
+import { stepOwners } from "@permitzip/bim-ifc/linked/step-owners";
 import { defineScript, modelSliceSchema, runScript, sliceModel, type ScriptContext } from "@permitzip/bim-script";
-import { hostModel } from "../../../packages/bim-ifc/__tests__/i9-fixtures";
-import { SETTLED } from "../../../packages/bim-mcp/src/linked-ifc/owner-facts";
+import { IDENTITY4, cutIfcPlan } from "@permitzip/bim-sheets/ifc-plan";
+import type { ReferenceLeavesOut } from "@permitzip/bim-viewer-3d/startup";
+import { linkedLeavesOut } from "../../../packages/bim-editor/src/editor/linked-display/linked-show-only";
+import { IfcText, hostModel } from "../../../packages/bim-ifc/__tests__/i9-fixtures";
+import { SETTLED } from "@permitzip/bim-ifc/linked/owner-facts";
 import { MAX_ANSWER_BYTES, answerText } from "../../../packages/bim-mcp/src/linked-ifc/answer";
 import { predefinedTypes } from "../../../packages/bim-ifc/src/schema-ifc4x3";
 import { READ, join as joinPorts, material, segment, start } from "../../../packages/bim-ifc/__tests__/revit-mep-fixtures";
@@ -35,6 +42,18 @@ beforeAll(async () => {
   ifc = await readFile(resolve(REPO_ROOT, "scripts/bim/services.ifc"), "utf8");
 });
 afterAll(() => rm(folder, { recursive: true, force: true }));
+
+/** The converted file as the 3D viewer holds it: its answers come later, from a worker. */
+async function shownLive(index: number) {
+  const model = new SingleThreadedFragmentsModel(`live-${index}`, new Uint8Array(await readFile(join(folder, `${index}.frag`))));
+  let reads = 0;
+  const live = {
+    getItemsOfCategories: async (names: RegExp[]) => model.getItemsOfCategories(names),
+    getItemsIdsWithGeometry: async () => { reads++; return [...model.getItemsWithGeometry()]; },
+    getItemsData: async (ids: Parameters<typeof model.getItemsData>[0], config: Parameters<typeof model.getItemsData>[1]) => model.getItemsData(ids, config),
+  } as unknown as Parameters<ReferenceLeavesOut>[0];
+  return { live, reads: () => reads, guid: (id: number) => model.getGuidsByLocalIds([id])[0] };
+}
 
 async function linked(text: string): Promise<LinkedSurfaceSource> {
   const base = join(folder, String(++made));
@@ -126,7 +145,8 @@ test("a run only its neighbours settle has one trade imported, and keeps both li
   expect(await bothWays(text, "Pipe B")).toEqual({ imported: ["plumbing"], linked: ["fire_protection", "mechanical", "plumbing"] });
 }, 120_000);
 
-test("an object in several systems, or in one the file only names, says so to a script", async () => {
+/** Pipes a file says different things of: its own systems, and Revit's words. */
+function manySystems(): string {
   const t = start();
   const pipes = Object.fromEntries(["Two systems", "Own name", "Unknown name", "Revit list", "Half known", "Named only", "Disagreeing", "Two names", "Wired"].map((name, i) => [name, segment(t, "IFCPIPESEGMENT", name, [0, i * 1000, 3000], [3000, i * 1000, 3000], { r: 24.13 }).id]));
   assign(t, pipes["Two systems"]!, "'CW-1',$,$,$,.DOMESTICCOLDWATER.");
@@ -148,7 +168,11 @@ test("an object in several systems, or in one the file only names, says so to a 
   // The file's own system only wires it, though its IFC type is known: Revit's words are still read.
   assign(t, pipes["Wired"]!, "'C-1',$,$,$,.CONTROL.");
   t.pset("Mechanical", [pipes["Wired"]!], { "System Classification": "Fire Protection Wet" });
-  const source = await linked(t.text());
+  return t.text();
+}
+
+test("an object in several systems, or in one the file only names, says so to a script", async () => {
+  const source = await linked(manySystems());
   const read = Object.fromEntries((await asked(source, (ctx) => ctx.model.linkedElements())).map((el) => [el.name, { disciplines: [...el.disciplines].sort(), systems: el.systems }]));
   const both = ["mechanical", "plumbing"], any = ["fire_protection", ...both];
   expect(read).toEqual({
@@ -165,7 +189,8 @@ test("an object in several systems, or in one the file only names, says so to a 
   });
 }, 60_000);
 
-test("a very long system name, or a very long list, still opens in a script and never settles whose a pipe is", async () => {
+/** Pipes with names and lists longer than a script takes. */
+function longNames(): string {
   const t = start(), long = "Domestic Cold Water ".repeat(30).trim(), kinds = Array.from({ length: 20 }, (_, i) => `Special ${i}`);
   const named = ["Long name", "Long word", "Long type", "Long list", "Seventeen systems", "Sixteen systems", "Long Revit name", "Long Revit list", "On its type"];
   const pipes = Object.fromEntries(named.map((name, i) => [name, segment(t, "IFCPIPESEGMENT", name, [0, i * 1000, 3000], [3000, i * 1000, 3000], { r: 24.13 }).id]));
@@ -182,7 +207,11 @@ test("a very long system name, or a very long list, still opens in a script and 
   const word = t.add("IFCPROPERTYSINGLEVALUE", "'System Classification',$,IFCLABEL('Sanitary'),$"), set = t.add("IFCPROPERTYSET", `${t.guid()},$,'Type_Mechanical',$,(#${word})`);
   const type = t.add("IFCPIPESEGMENTTYPE", `${t.guid()},$,'Pipe Types',$,$,(#${set}),$,$,$,.NOTDEFINED.`);
   t.add("IFCRELDEFINESBYTYPE", `${t.guid()},$,$,$,(#${id("On its type")}),#${type}`);
-  const source = await linked(t.text());
+  return t.text();
+}
+
+test("a very long system name, or a very long list, still opens in a script and never settles whose a pipe is", async () => {
+  const source = await linked(longNames());
   const read = Object.fromEntries((await asked(source, (ctx) => ctx.model.linkedElements())).map((el) => [el.name, [...el.disciplines].sort()]));
   const any = ["fire_protection", "mechanical", "plumbing"];
   expect(read).toEqual({
@@ -191,11 +220,14 @@ test("a very long system name, or a very long list, still opens in a script and 
   });
 }, 60_000);
 
+/** The services file with its wall made a door of the sprinkler system. */
+const fireDoor = () => ifc
+  .replace("#31=IFCWALL(", "#31=IFCDOOR(")
+  .replace("'Core wall',$,$,#18,#30,$,.STANDARD.", "'Fire door',$,$,#18,#30,$,3.,6.,.DOOR.,.NOTDEFINED.,$")
+  .replace("(#98),$,#103", "(#98,#31),$,#103");
+
 test("a fire door keeps its explicit system as well as its architectural class", async () => {
-  const source = await linked(ifc
-    .replace("#31=IFCWALL(", "#31=IFCDOOR(")
-    .replace("'Core wall',$,$,#18,#30,$,.STANDARD.", "'Fire door',$,$,#18,#30,$,3.,6.,.DOOR.,.NOTDEFINED.,$")
-    .replace("(#98),$,#103", "(#98,#31),$,#103"));
+  const source = await linked(fireDoor());
   const doors = await asked(source, (ctx) => ctx.model.linkedElements({ discipline: "fire_protection" }));
   const door = doors.find((element) => element.name === "Fire door");
   expect(door?.disciplines).toEqual(expect.arrayContaining(["architecture", "fire_protection"]));
@@ -223,3 +255,112 @@ test("facts that would push a file past the reader's limit are dropped, and the 
   const few = { elements: elements.slice(0, 5), owners: owners.slice(0, 5), skipped: 0 };
   expect(JSON.parse(answerText(few))).toEqual(few);
 });
+
+test("a cut of the file itself reads the same of each object as the linked index does", async () => {
+  // Revit's words on the pieces and on a type, beside the file's own systems.
+  for (const text of [ifc, fireDoor(), manySystems(), longNames()]) {
+    const source = await linked(text);
+    const api = new WebIFC.IfcAPI();
+    await api.Init();
+    const model = api.OpenModel(new TextEncoder().encode(text), {}), owner = stepOwners(api, model);
+    const cut = source.elements.map((el) => ({ name: el.name, ...owner(Number(api.GetExpressIdFromGuid(model, el.globalId)), el.ifcClass) }));
+    api.CloseModel(model);
+    const index = source.elements.map(({ name, ifcClass, typeClass, predefinedType, systems, revitSystems }) => ({ name, ifcClass, ...(typeClass ? { typeClass } : {}), ...(predefinedType ? { predefinedType } : {}), ...(systems ? { systems } : {}), ...(revitSystems ? { revitSystems } : {}) }));
+    expect(byName(cut)).toEqual(byName(index));
+    expect(index.some((el) => "revitSystems" in el)).toBe(true);
+  }
+}, 120_000);
+
+test("live 3D leaves out what the index, and so a print, would, and reads the file once", async () => {
+  for (const text of [ifc, fireDoor(), manySystems()]) {
+    const source = await linked(text), { live, reads, guid } = await shownLive(made);
+    for (const only of ["architecture", "structure", "plumbing", "mechanical", "electrical", "fire_protection", "fire_alarm"]) {
+      const printed = source.elements.filter((el) => linkedLeftOutByShowOnly({ showOnlyDisciplines: [only] }, el)).map((el) => el.globalId);
+      const left = (await linkedLeavesOut({ showOnlyDisciplines: [only] })(live)).map(guid);
+      expect([only, left.sort()]).toEqual([only, printed.sort()]);
+    }
+    expect(reads()).toBe(1);
+  }
+}, 120_000);
+
+test("live 3D reads a file by the model's own add-ons, and asks again after a read that failed", async () => {
+  const source = await linked(ifc), { live, guid } = await shownLive(made);
+  const wall = source.elements.find((el) => el.ifcClass === "IFCWALL")?.globalId;
+  const packs = PackSet.create([], { firm: [contribute(DISCIPLINE_POINT, [{ id: "firm:shell", label: "Shell", display: { colour: "#112233" }, importedClasses: [{ entity: "IfcWall" }] }])] });
+  const left = async (set?: PackSet) => (await linkedLeavesOut({ showOnlyDisciplines: ["firm:shell"] }, set)(live)).map(guid).includes(wall ?? "");
+  expect([await left(packs), await left()]).toEqual([false, true]);
+  let down = true;
+  const flaky = { ...live, getItemsIdsWithGeometry: async () => { if (down) throw new Error("the worker stopped"); return live.getItemsIdsWithGeometry(); } } as typeof live;
+  await expect(linkedLeavesOut({ showOnlyDisciplines: ["plumbing"] })(flaky)).rejects.toThrow("the worker stopped");
+  down = false;
+  expect((await linkedLeavesOut({ showOnlyDisciplines: ["plumbing"] })(flaky)).length).toBeGreaterThan(0);
+}, 60_000);
+
+/** One object of each class, none over another, and one ("Thing") the file says nothing of. */
+function oneOfEach(names: readonly string[]): string {
+  const t = IfcText.start("mm");
+  t.storey("Level 1", 0);
+  const has = (name: string) => names.includes(name);
+  const box = (x: number, y: number, h: number) => t.body([t.extrude(t.rect(x, y), h)]);
+  if (has("Wall")) t.wall("Level 1", "Wall", [0, 0], 6000, 200, 3000);
+  if (has("Column")) t.product("Level 1", "IFCCOLUMN", "Column", [1000, 2000, 0], box(300, 300, 3000), ".COLUMN.");
+  if (has("Duct")) t.product("Level 1", "IFCDUCTSEGMENT", "Duct", [3000, 2000, 0], box(400, 200, 3000), ".RIGIDSEGMENT.");
+  if (has("Pipe")) assign(t, t.product("Level 1", "IFCPIPESEGMENT", "Pipe", [5000, 2000, 0], box(100, 100, 3000), ".RIGIDSEGMENT."), "'Cold 1',$,$,$,.DOMESTICCOLDWATER.");
+  if (has("Thing")) t.product("Level 1", "IFCBUILDINGELEMENTPROXY", "Thing", [1000, 4000, 0], box(500, 500, 3000), ".NOTDEFINED.");
+  const door = (name: string, x: number) => t.product("Level 1", "IFCDOOR", name, [x, 4000, 0], box(900, 100, 2100), "2100.,900.,.DOOR.,.NOTDEFINED.,$");
+  if (has("Door")) door("Door", 3000);
+  if (has("Fire door")) assign(t, door("Fire door", 5000), "'Sprinklers 1',$,$,$,.FIREPROTECTION.");
+  return t.text();
+}
+
+test("one file: live 3D, the plan and the print show the same objects, and the one nobody can place in all three", async () => {
+  const ALL = ["Wall", "Column", "Duct", "Pipe", "Thing"], api = new WebIFC.IfcAPI();
+  await api.Init();
+  const sheets = (showOnlyDisciplines: readonly string[], showOnlyUnidentified: boolean) => ([
+    { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+    { type: "create_view", viewId: "plan", name: "Plan", viewType: "floor_plan", crop: { min: { x: -1000, y: -1000 }, max: { x: 7000, y: 5000 } }, props: { level: "Level 1", scale: 48, showOnlyDisciplines, showOnlyUnidentified } },
+    { type: "create_3d_view", viewId: "model", name: "Model", lookFrom: "south_west", cropBox: { center: { x: 3000, y: 2000, z: 1500 }, halfSize: { x: 5000, y: 4000, z: 2500 }, rotationDeg: 0 } },
+    { type: "set_view_properties", viewId: "model", props: { showOnlyDisciplines, showOnlyUnidentified } },
+    ...["plan", "model"].flatMap((viewId) => [
+      { type: "create_sheet", sheetId: `${viewId}-sheet`, number: viewId === "plan" ? "G-1" : "G-2", name: "Print" },
+      { type: "place_viewport", viewportId: `vp-${viewId}`, sheetId: `${viewId}-sheet`, viewId, center: { x: 300, y: 250 } },
+    ]),
+  ] as Command[]).reduce<ModelState>((m, command) => {
+    const result = withUpgradePolicy(() => true, () => executeCommand(m, command));
+    if (!result.ok) throw new Error(`${command.type}: ${result.error.message}`);
+    return result.model;
+  }, { modelId: "one-file", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+  /** What each of the three shows of a file under a choice; the prints are the ink of a sheet of the plan and one of the 3D view. */
+  const shown = async (names: readonly string[], only: readonly string[], unidentified = true) => {
+    const text = oneOfEach(names), source = await linked(text), { live, guid } = await shownLive(made);
+    const gone = only.length > 0 ? (await linkedLeavesOut({ showOnlyDisciplines: only, showOnlyUnidentified: unidentified })(live)).map(guid) : [];
+    const bytes = new TextEncoder().encode(text), file = api.OpenModel(bytes, { COORDINATE_TO_ORIGIN: false });
+    const request = showOnlyRequest({ showOnlyDisciplines: only, showOnlyUnidentified: unidentified }), leftOut = request && showOnlyTest(request), owner = stepOwners(api, file);
+    const { plan } = cutIfcPlan(api, file, { id: "services", file: "services.ifc", bytes, discipline: "architecture", ifcToHostMetres: IDENTITY4, storeyName: "Level 1", cutAboveLevelMm: 1200, display: linkedPlanDisplay(), ...(leftOut ? { leavesOut: (id: number, category: string) => leftOut(owner(id, category)) } : {}) });
+    api.CloseModel(file);
+    const model = sheets(only, unidentified);
+    const [planPrint, modelPrint] = ["plan-sheet", "model-sheet"].map((id) => buildSheetSceneFor(model, id, { projectName: "One file", backgrounds: { plan: [{ plan, pen: "thin", tone: "ink" }] }, linked3d: [source] }).primitives.map((p) => JSON.stringify(p)).sort());
+    return {
+      live: source.elements.filter((el) => !gone.includes(el.globalId)).map((el) => el.name ?? "").sort(),
+      plan: [...new Set(plan.layers.map((layer) => layer.category))].sort(),
+      planPrint, modelPrint,
+    };
+  };
+  const everything = await shown(ALL, []), plumbing = await shown(ALL, ["plumbing"]);
+  expect([everything.live, everything.plan.length]).toEqual([[...ALL].sort(), 5]);
+  expect([plumbing.live, plumbing.plan]).toEqual([["Pipe", "Thing"], ["IFCBUILDINGELEMENTPROXY", "IFCPIPESEGMENT"]]);
+  // Each print is that of a file holding only those two: the rest is gone, and both are in it.
+  const [both, pipeOnly, thingOnly] = [await shown(["Pipe", "Thing"], []), await shown(["Pipe"], []), await shown(["Thing"], [])];
+  for (const print of ["planPrint", "modelPrint"] as const) {
+    expect(plumbing[print]).toEqual(both[print]);
+    for (const other of [everything, pipeOnly, thingOnly]) expect(plumbing[print]).not.toEqual(other[print]);
+  }
+  // With the switch off that one goes from all three as well.
+  const strict = await shown(ALL, ["plumbing"], false);
+  expect([strict.live, strict.plan]).toEqual([["Pipe"], ["IFCPIPESEGMENT"]]);
+  for (const print of ["planPrint", "modelPrint"] as const) expect(strict[print]).toEqual(pipeOnly[print]);
+  // A door in a sprinkler system stays with fire protection; one in none goes.
+  const doors = await shown([...ALL, "Door", "Fire door"], ["fire_protection"], false), fireDoorOnly = await shown(["Fire door"], []);
+  expect([doors.live, doors.plan]).toEqual([["Fire door"], ["IFCDOOR"]]);
+  for (const print of ["planPrint", "modelPrint"] as const) expect(doors[print]).toEqual(fireDoorOnly[print]);
+}, 180_000);

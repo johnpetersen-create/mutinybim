@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import {
   DEFAULT_SETTINGS,
+  DISCIPLINE_POINT,
   buildLinkedReferenceIndex,
   drawPartSymbol,
   linkedSnapCandidates,
@@ -18,6 +19,7 @@ import {
   type Revision,
   type SheetReference,
 } from "@permitzip/bim-kernel";
+import { PackSet, bindModelPacks, contribute, unbindModelPacks } from "@permitzip/bim-kernel/packs";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { CLIENT_FEATURES, SERVER_FEATURES } from "@permitzip/bim-sync";
 import { clearLinkedReference, setLinkedReferenceModels } from "../src/editor/linked-reference/linked-reference-store";
@@ -105,10 +107,11 @@ describe("editor wall-face placement snapping and protocol feature advertisement
   });
 
   it("does not snap to a standard-case wall when the view hides Walls", () => {
-    const model = (categories?: Record<string, { visible: boolean }>) => runCmds([
+    const model = (categories?: Record<string, { visible: boolean }>, props = {}, more: readonly Command[] = []) => runCmds([
       { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
       { type: "create_view", viewId: "plan", name: "Power", viewType: "floor_plan", crop: { min: { x: -500, y: -500 }, max: { x: 6000, y: 4000 } },
-        props: { level: "Level 1", scale: 96, ...(categories ? { references: { arch: { visible: true, halftone: true, categories } } } : {}) } },
+        props: { level: "Level 1", scale: 96, ...(categories ? { references: { arch: { visible: true, halftone: true, categories } } } : {}), ...props } },
+      ...more,
     ]);
     const index = buildLinkedReferenceIndex([{ modelId: "arch", version: "arch-v2", label: "Architect", elements: [
       { globalId: "here", ifcClass: "IfcWallStandardCase", name: "Partition", box: [0, 0, 0, 5000, 140, 3000] },
@@ -122,6 +125,19 @@ describe("editor wall-face placement snapping and protocol feature advertisement
     expect(snapped(model())?.host.kind).toBe("linked_wall_face");
     expect(snapped(model({ IFCDOOR: { visible: false } }))?.host.kind).toBe("linked_wall_face");
     expect(snapped(model({ IFCWALL: { visible: false } }))).toBeNull();
+    // The same for a wall left out by Show only, which the view's template can set too.
+    expect(snapped(model(undefined, { showOnlyDisciplines: ["architecture"] }))?.host.kind).toBe("linked_wall_face");
+    expect(snapped(model(undefined, { showOnlyDisciplines: ["plumbing"] }))).toBeNull();
+    const templated = model(undefined, {}, [{ type: "create_view_template", viewTemplateId: "t", name: "Pipes", locks: ["discipline"], props: { showOnlyDisciplines: ["plumbing"] } }, { type: "set_view_properties", viewId: "plan", props: { viewTemplateId: "t" } }]);
+    expect(snapped(templated)).toBeNull();
+    // A discipline only the firm knows, asked for by a pointer outside the model's scope.
+    const shell = { id: "firm:shell", label: "Shell", display: { colour: "#112233" }, importedClasses: [{ entity: "IfcWall" }] };
+    const plain = model(), plan = plain.elements.plan;
+    if (plan?.kind !== "view") throw new Error("expected plan");
+    const firms: ModelState = { ...plain, elements: { ...plain.elements, [plan.id]: { ...plan, props: { ...plan.props, showOnlyDisciplines: [shell.id] } } } };
+    expect(snapped(firms)).toBeNull();
+    bindModelPacks(firms.modelId, PackSet.create([], { firm: [contribute(DISCIPLINE_POINT, [shell])] }));
+    try { expect(snapped(firms)?.host.kind).toBe("linked_wall_face"); } finally { unbindModelPacks(firms.modelId); }
   });
 
   it("identifies wall-mountable parts and snaps plan placement flush to the wall finish face with wall_face host", () => {

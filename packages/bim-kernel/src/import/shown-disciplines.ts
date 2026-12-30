@@ -9,9 +9,9 @@
  * keeps its stored discipline where its class says nothing.
  */
 import { activeCategoryRegistry } from "../categories/registry";
-import { elementClass } from "../categories/element";
+import { elementClass } from "../categories/element-class";
 import { ifcObjectDisciplines } from "../disciplines/ifc-object";
-import { importedClassDisciplines } from "../disciplines/registry";
+import { disciplineCovers, disciplineWriteFeature, importedClassDisciplines } from "../disciplines/registry";
 import { partitionOf } from "../partition";
 import type { LinkedSurfaceElement, LinkedSystem } from "../surfaces/surfaces-at";
 import type { BimElement, ModelState } from "../types";
@@ -20,7 +20,8 @@ import { importSourceOf } from "./source-of";
 import { systemKindDisciplines, systemsOfLinked } from "./system-disciplines";
 
 const EVERY: readonly string[] = Object.freeze(["all"]);
-const UNPLACED = "general";
+/** What a thing is stored under when nobody filed it. */
+export const UNPLACED = "general";
 
 /** The disciplines of the system a run or fitting is in; none when it has no system, or one of no known kind. */
 function systemsOf(elements: ModelState["elements"], el: BimElement): readonly string[] {
@@ -42,11 +43,22 @@ function nativeIfc(elements: ModelState["elements"], el: BimElement): { readonly
 }
 
 /**
+ * Whether an element came from an IFC file, itself or by its type. A file's
+ * classes and systems name no part of a discipline (fire protection, never
+ * fire alarm), so any part of it might be whose the element is.
+ */
+export function isFromIfc(elements: ModelState["elements"], el: BimElement): boolean {
+  const type = el.kind === "part" ? elements[el.typeId] : undefined;
+  return (type?.kind === "part_type" && ifcClassOf(type) !== null) || importSourceOf(el) !== null;
+}
+
+/**
  * The disciplines an element belongs to, `["all"]` for every one:
  *
  * 1. a run or fitting in a known system: that system's;
- * 2. an imported object: what its IFC class and subtype say, and any a class
- *    given to it here adds;
+ * 2. an imported object: what its IFC class and subtype say, any a class
+ *    given to it here adds, and a discipline of the firm's or an add-on's that
+ *    somebody filed it under, or any at all where the class says nothing;
  * 3. one drawn here: its stored discipline, and any its class adds;
  * 4. one stored under no discipline: every one.
  *
@@ -67,8 +79,16 @@ export function shownDisciplinesOf(elements: ModelState["elements"], el: BimElem
     const listed = placed ? ifcObjectDisciplines({ entity: own.entity, subtype }) : stored === UNPLACED ? EVERY : [stored];
     const given = "classId" in el && typeof el.classId === "string" ? nativeIfc(elements, el) : null;
     // A class a person gave it since adds whose that is, and takes nothing away.
-    const adds = given && given.entity !== own?.entity && !listed.includes("all") ? importedClassDisciplines(given.entity, given.subtype) : [];
-    return [...new Set([...listed, ...adds])];
+    const adds = given && given.entity !== own?.entity ? importedClassDisciplines(given.entity, given.subtype) : [];
+    if (listed.includes("all")) {
+      // An import files what it can't place under none, so a discipline on it is somebody's choice, as a class given to it is.
+      const chosen = [...new Set([...adds, ...(stored === UNPLACED ? [] : [stored])])];
+      return chosen.length > 0 ? chosen : EVERY;
+    }
+    const all = [...new Set([...listed, ...adds])];
+    // An import files under the disciplines every model has. Any other was somebody's choice, so it counts too.
+    if (disciplineWriteFeature(stored) !== "disciplines:registry") return all;
+    return [...all.filter((id) => !disciplineCovers(id, stored)), stored]; // A part of a discipline says more than the whole it is part of.
   }
   if (stored === UNPLACED) return importedDisciplinesOf(elements, el) ?? EVERY; // A guest's copy brings the answer.
   const own = el.kind === "riser_segment" ? null : nativeIfc(elements, el); // A riser's class says only that something flows in it.

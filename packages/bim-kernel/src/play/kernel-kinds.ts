@@ -13,6 +13,7 @@ import { forkLoadOf } from "../part-model/load";
 import { isStudSpaceLayer } from "../elements/material-layers";
 import { layerSetOfEntry, materialDefOfEntry, PROJECT_LAYER_SET_ENTRY_TYPE, PROJECT_MATERIAL_ENTRY_TYPE } from "../materials/project";
 import { classDisciplinesOf } from "../import/imported-disciplines";
+import { guestShowOnly, showOnlyOf } from "../import/show-only-setting";
 import { usablesOf } from "../use/usable";
 import { wallCutsOf } from "../hosting/wall-cuts";
 import type { KindPlayFace, PlayContext } from "./face";
@@ -101,6 +102,8 @@ function playView(view: KindOf<"view">, ctx: PlayContext): Partial<KindOf<"view"
   const game = walkGame && playGame(walkGame);
   if (game) props.walkGame = game;
   if (atmosphere) props.atmosphere = playSky(atmosphere);
+  // Each thing says whether this leaves it out, so a guest isn't told whose work is shown.
+  if (showOnlyOf(from)) props.showOnlyDisciplines = [guestShowOnly(view.id)];
   // What isn't of it is faded.
   if (discipline) props.discipline = playDiscipline(discipline);
   if (level !== undefined) {

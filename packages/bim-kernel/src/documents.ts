@@ -327,6 +327,8 @@ export const VIEW_TYPE_MARK_FALLBACK_FEATURE = "views:type_mark_fallback";
 export const VIEW_HIDE_UNPLACED_MARKS_FEATURE = "views:hide_unplaced_marks";
 /** Peers that store and draw what runs on past a section's cut inside the bodies it cuts (`ViewProps.embeddedBeyond`). */
 export const VIEW_EMBEDDED_BEYOND_FEATURE = "views:embedded_beyond";
+/** Peers that store a view's Show only and leave out the rest (`ViewProps.showOnlyDisciplines`). */
+export const VIEW_SHOW_ONLY_FEATURE = "views:show_only_disciplines";
 
 /** Peers that store and draw a run's own labels where a person moved them in one view (`ViewProps.runLabelMoves`). */
 export const VIEW_RUN_LABEL_MOVES_FEATURE = "views:run_label_moves";
@@ -379,7 +381,7 @@ export interface PartMarkFilter {
  * - `category_overrides`: `categoryOverrides`, `hiddenCategories`, `hiddenDraftingCategories`, `lineWeights`
  * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `stackedRunSpacingMm`, `stackedRunCallout`, `cutPattern`, `cutFill`, `embeddedBeyond`, `graphicStyleSetId`, `graphicsProfile`
  * - `visual_style`: `visualStyle`, `surfaceColors`, `showHiddenLines`, `hiddenLineCategories`, `atmosphere`, `siteImagery`
- * - `discipline`: `discipline`, `browserGroup`, `showReferenceDisciplines`
+ * - `discipline`: `discipline`, `browserGroup`, `showReferenceDisciplines`, `showOnlyDisciplines`, `showOnlyUnidentified`
  * - `annotations`: `hideDeviceMarks`, `partMarkFilter`, `typeMarkFallback`, `hideUnplacedMarks`, `showClearanceOutlines`, `showClearanceLabels`
  * - `pack_props`: any add-on `ViewGraphicsHints` records stored on the template
  */
@@ -400,7 +402,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
   category_overrides: ["categoryOverrides", "hiddenCategories", "hiddenDraftingCategories", "lineWeights"],
   detail_level: ["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern", "cutFill", "embeddedBeyond", "graphicStyleSetId", "graphicsProfile"],
   visual_style: ["visualStyle", "surfaceColors", "showHiddenLines", "hiddenLineCategories", "atmosphere", "siteImagery"],
-  discipline: ["discipline", "browserGroup", "showReferenceDisciplines"],
+  discipline: ["discipline", "browserGroup", "showReferenceDisciplines", "showOnlyDisciplines", "showOnlyUnidentified"],
   annotations: ["hideDeviceMarks", "partMarkFilter", "typeMarkFallback", "hideUnplacedMarks", "showClearanceOutlines", "showClearanceLabels", "gridHeads", "gridHeadOffsetsMm"],
   pack_props: [],
 };
@@ -487,6 +489,8 @@ const KERNEL_VIEW_KEYS = [
   "stackedRunSpacingMm",
   "stackedRunCallout",
   "showReferenceDisciplines",
+  "showOnlyDisciplines",
+  "showOnlyUnidentified",
   "gridHeadOffsetsMm",
   "runLabelMoves",
   "symbolScale",
@@ -806,6 +810,14 @@ export interface ViewProps extends ViewGraphicsHints {
    * A floor plan also shows a listed discipline's framing above its cut, which it otherwise leaves out (`planCutLeavesOut`).
    */
   readonly showReferenceDisciplines?: readonly string[];
+  /**
+   * Show only the objects of these disciplines, a parent covering its children, and leave out the rest (absent, or with `"all"`:
+   * everything). An object several disciplines share shows for any of them, and one nothing says whose it is shows for all of them (`showOnlyUnidentified`).
+   * Levels, grids and notes stay. A plan also shows a listed discipline's work that its own `discipline` would leave out.
+   */
+  readonly showOnlyDisciplines?: readonly string[];
+  /** Beside `showOnlyDisciplines`: whether an object nothing says whose it is shows too. Absent: true, so none goes missing unnoticed. Without a Show only it does nothing. */
+  readonly showOnlyUnidentified?: boolean;
   /** Plans: hide section and elevation reference marks whose views are not placed on any sheet. Absent: false (show all eligible marks). */
   readonly hideUnplacedMarks?: boolean;
   /** Per-plan paper offsets keyed by grid ID. Positive is right looking from start to end. */

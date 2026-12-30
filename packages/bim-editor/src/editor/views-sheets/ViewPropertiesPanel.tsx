@@ -55,6 +55,7 @@ import {
   type QuickProps,
 } from './ViewPropertyFields'
 import { heldByTemplate, templateHolds } from './template-lock'
+import { ShowOnlyField, ShowOnlyNotice, UnidentifiedField, useUnidentified } from './ShowOnlyField'
 import { TemplateLockNotice, ViewTemplateSection, type ManageTemplateRequest } from './ViewTemplateSection'
 import { LinkedModelDisplayFields } from '../linked-display/LinkedModelDisplayControls'
 import { makeLinkedDisplay } from '../linked-display/use-linked-display'
@@ -207,6 +208,8 @@ export function ViewPropertiesPanel({ model, view: saved, units = DEFAULT_UNIT_S
   )
   const props = resolvedTemplate.props
   const profileLock = view.viewType === 'detail' && elements && templateHolds(elements, rawView, 'graphicsProfile')
+  const showOnlyLock = elements ? templateHolds(elements, rawView, 'showOnlyDisciplines') : null
+  const unidentifiedLock = elements ? templateHolds(elements, rawView, 'showOnlyUnidentified') : null
   const { schedule: scheduleV1, scheduleV2 } = props
   const boundTemplate = resolvedTemplate.template
   const locked = resolvedTemplate.lockedGroups
@@ -259,6 +262,7 @@ export function ViewPropertiesPanel({ model, view: saved, units = DEFAULT_UNIT_S
     discipline: (id) => references.find((r) => r.id === id)?.discipline ?? 'architecture',
     save: (id, next, label) => set({ references: withReferenceDisplay(props.references, id, next) }, label),
   })
+  const unidentified = useUnidentified(model, props, references.filter((ref) => linkedDisplay.entry(ref.id).resolved.visible).map((ref) => ref.id))
   const visibleSections = useMemo<readonly { readonly id: string; readonly defaultCollapsed: boolean }[]>(() => {
     if (view.viewType === 'schedule' || view.viewType === 'chart') return []
     const sections: { readonly id: string; readonly defaultCollapsed: boolean }[] = [
@@ -332,6 +336,7 @@ export function ViewPropertiesPanel({ model, view: saved, units = DEFAULT_UNIT_S
         )}
       </div>
       <h3 className="min-w-0 break-words whitespace-normal text-[15px] leading-snug font-semibold">{view.name}</h3>
+      <ShowOnlyNotice model={model} view={view} props={props} templateName={showOnlyLock ? resolvedTemplate.template?.name ?? null : null} unidentified={unidentified} />
       {quick.updating && (
         <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground" role="status" aria-live="polite" data-testid="view-updating">
           <Spinner className="size-3 shrink-0" />
@@ -491,6 +496,27 @@ export function ViewPropertiesPanel({ model, view: saved, units = DEFAULT_UNIT_S
               <FieldDescription className="col-span-full text-xs">{lockHint('discipline') ?? 'Other disciplines print in halftone. Plans omit their runs, and beams, columns and trusses above the cut.'}</FieldDescription>
             )}
           </Field>
+        )}
+        {view.viewType !== 'detail' && (
+          <ShowOnlyField
+            id="vp-show-only"
+            model={model}
+            props={props}
+            disabled={!canEdit || Boolean(showOnlyLock)}
+            hint={showOnlyLock ?? disabledHint}
+            className={PROPERTY_ROW}
+            onChange={(showOnlyDisciplines) => set({ showOnlyDisciplines }, 'change what the view shows only')}
+          />
+        )}
+        {view.viewType !== 'detail' && (
+          <UnidentifiedField
+            id="vp-show-unidentified"
+            props={props}
+            count={unidentified}
+            disabled={!canEdit || Boolean(unidentifiedLock)}
+            hint={unidentifiedLock ?? disabledHint}
+            onChange={(showOnlyUnidentified) => set({ showOnlyUnidentified }, showOnlyUnidentified ? 'show objects with no clear discipline' : 'hide objects with no clear discipline')}
+          />
         )}
 
         {view.viewType === 'three_d' && (

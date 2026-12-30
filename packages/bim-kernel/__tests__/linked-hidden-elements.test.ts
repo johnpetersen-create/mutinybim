@@ -10,6 +10,7 @@
  */
 import {
   DEFAULT_SETTINGS,
+  MAX_LINKED_CONTEXT_ELEMENTS,
   MAX_REFERENCE_HIDDEN_ELEMENTS,
   VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE,
   asRevision,
@@ -123,4 +124,16 @@ describe("printed 3D context", () => {
     // A GlobalId hidden on another link hides nothing here.
     expect(owners({ other: { visible: true, halftone: true, hiddenElements: [OLD_RTU] } })).toHaveLength(2);
   });
+});
+
+it("a printed 3D view leaves out what its Show only does before it counts to the limit", () => {
+  const box = (i: number): LinkedSurfaceSource["elements"][number]["box"] => [i, 0, 0, i + 100, 100, 1000];
+  const walls = Array.from({ length: MAX_LINKED_CONTEXT_ELEMENTS }, (_, i) => ({ globalId: `wall-${i}`, name: "Wall", ifcClass: "IFCWALL", kind: "wall" as const, box: box(i % 5000) }));
+  const beam = { globalId: "beam", name: "Beam", ifcClass: "IFCBEAM", kind: "beam" as const, box: box(10) }, thing = { ...beam, globalId: "thing", ifcClass: "IFCGIZMO" };
+  const source: LinkedSurfaceSource = { modelId: "arch", linkId: "arch", label: "Arch", elements: [...walls, beam, thing] };
+  const bounds = { min: { x: -1000, y: -1000, z: -1000 }, max: { x: 9000, y: 9000, z: 9000 } };
+  const drawn = (showOnlyDisciplines?: readonly string[]) => linkedContextSolids([source], { props: showOnlyDisciplines ? { showOnlyDisciplines } : {} }, bounds).map((solid) => solid.owner);
+  expect(drawn(["structure"])).toEqual(["linked:arch:beam", "linked:arch:thing"]);
+  expect(drawn()).toHaveLength(MAX_LINKED_CONTEXT_ELEMENTS);
+  expect(drawn(["all"])).toEqual(drawn());
 });

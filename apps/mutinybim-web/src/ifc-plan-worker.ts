@@ -3,7 +3,8 @@
 import { readFile } from "node:fs/promises";
 import { IfcAPI } from "web-ifc";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { linkedPlanDisplay, matchLinkedStorey } from "@permitzip/bim-kernel";
+import { linkedPlanDisplay, matchLinkedStorey, showOnlyTest } from "@permitzip/bim-kernel";
+import { stepOwners } from "@permitzip/bim-ifc/linked/step-owners";
 import { cutIfcPlan, fromRowMajor, IDENTITY4, IfcFrameError, listStoreys } from "@permitzip/bim-sheets/ifc-plan";
 import { cutInput } from "./ifc-plan-input";
 
@@ -32,6 +33,7 @@ try {
     } }));
   } else {
     phase = "cut";
+    const leftOut = cut.showOnly && showOnlyTest(cut.showOnly), owner = leftOut && stepOwners(api, model);
     const { plan } = cutIfcPlan(api, model, {
       id, file: "linked.ifc", bytes, discipline, ifcToHostMetres,
       storeyName: match.storey.name, cutAboveLevelMm: cut.cutHeightMm,
@@ -40,6 +42,7 @@ try {
       lowestAboveLevelMm: cut.lowestAboveLevelMm, topAboveLevelMm: cut.topAboveLevelMm,
       display: linkedPlanDisplay(),
       ...(cut.hiddenElements?.[id]?.length ? { skipGlobalIds: cut.hiddenElements[id] } : {}),
+      ...(leftOut && owner ? { leavesOut: (expressId: number, category: string) => leftOut(owner(expressId, category)) } : {}),
     });
     process.stdout.write(JSON.stringify({ label, plan }));
   }

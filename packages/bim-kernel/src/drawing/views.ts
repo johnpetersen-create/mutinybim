@@ -724,12 +724,14 @@ export function notesOutsideCrop(model: ModelState, rawView: ViewElement): reado
   });
 }
 
-/** Placed parts that actually draw in a plan view (matching discipline, category/element visibility, view range, and organization filters). */
+/** Placed parts that actually draw in a plan view (matching discipline, category/element visibility, view range, and organization filters), by the model's own add-ons. */
 export function visiblePlanParts(model: ModelState, rawView: ViewElement): Map<string, PartInstance> {
-  const { elements, shows } = planVisibility(model, rawView);
-  const shown = new Map<string, PartInstance>();
-  for (const el of elements) if (el.kind === "part" && el.planned === undefined && shows(el)) shown.set(el.id, el);
-  return shown;
+  return withDefaultModelStatePacks(model, () => {
+    const { elements, shows } = planVisibility(model, rawView);
+    const shown = new Map<string, PartInstance>();
+    for (const el of elements) if (el.kind === "part" && el.planned === undefined && shows(el)) shown.set(el.id, el);
+    return shown;
+  });
 }
 
 /** A plan's elements, already listed by the caller: its own level's, and those reaching into it from other levels. */
@@ -4354,8 +4356,8 @@ function drawItemsInModelBody(p: Painter, items: readonly DrawingItem[], model: 
   const contacts = profile?.materials?.earth && items.some((i) => i.fill?.pattern === "earth") ? earthContacts(items.filter((i) => draftingItemShown(view, i)), p.toPaper) : undefined;
   const cuts = breakCuts(items.filter((i) => draftingItemShown(view, i)), p.toPaper);
   const aboveCut = hostsDrawn ? planCutLeavesOut(model, view) : null;
-  // A tag on an element hidden by id still takes the tone the view gives its category.
-  const shown = view.props?.hiddenElementIds?.length ? { ...view, props: { ...view.props, hiddenElementIds: [] } } : view;
+  // A tag on an element hidden by id, or left out by the view's Show only, still takes the tone the view gives its category.
+  const shown = view.props?.hiddenElementIds?.length || view.props?.showOnlyDisciplines ? { ...view, props: { ...view.props, hiddenElementIds: [], showOnlyDisciplines: undefined } } : view;
   // Scripted details only: items that name a graphic style draw through the same item painter with the style's pens,
   // fill and pattern laid under the item's own choices. A detail with none draws in authored order, as always.
   const plans = view.viewType === "detail" ? styledItemPlans(model, view, items) : null;

@@ -4,6 +4,7 @@ import { modelStatePackSet, withPackSet } from "../packs/scope";
 import { avatarOf } from "../part-model/avatar";
 import { parseContentDigest } from "../authorship/canonical";
 import { meshFileDigestsIn, meshFileId, meshFileNamed, visualFileNamed } from "../part-model/mesh-file";
+import { guestShowOnly, leftOutByShowOnly, showOnlyOf } from "../import/show-only";
 import { levelOf, ownLevelId } from "../fields/providers/level-room";
 import { spiralSeamOf, spiralSeamValues } from "../routing/fittings/spiral-seam";
 import { OPENING_FILL_OFFSET_KEY, openingFillOffsetMm } from "../model";
@@ -14,6 +15,7 @@ import { asElementId } from "../types";
 import { hostedIds } from "../qto/hosted";
 import { elementKeys, elementsOfKind, elementValues } from "../store";
 import type { BimElement, ModelSettings, ModelState, ParamValue, Partition } from "../types";
+import { storedField } from "../stored-record";
 import { answersMarker, Said } from "./answer-record";
 import { PlayAnswers } from "./answers";
 import { soundsLeft } from "./game";
@@ -158,6 +160,8 @@ function projected(el: BimElement, face: KindPlayFace, ctx: PlayContext, model: 
     const value: unknown = Reflect.get(el, key);
     if (value !== undefined) out[key] = value;
   }
+  const leftOut = ctx.leftOutOf(el, ctx.elements);
+  if (leftOut.length > 0) out.leftOutOf = leftOut;
   // What it is, said once: recognising it can read names that stay behind.
   const cls = elementClass(ctx.elements, el);
   if (cls) out.classId = cls;
@@ -218,8 +222,8 @@ const levelNames = (elements: ModelState["elements"]) => new Map(elementsOfKind(
 
 interface Maker {
   make(id: string): BimElement | null;
-  /** What the views' settings now show and the copy lacks, or the other way round. A few reads for each record. */
-  reshown(has: (id: string) => boolean): string[];
+  /** What the views' settings now show and the copy lacks, or the other way round, and what other views leave out now. A few reads for each record. */
+  reshown(had: (id: string) => BimElement | undefined): string[];
 }
 
 /** Makes one record of the copy at a time, noting what each one read on the way. */
@@ -243,7 +247,10 @@ function maker(model: ModelState, startViewId: string | null, { views, kept, hid
     const el = model.elements[asElementId(id)];
     return el !== undefined && shown.sent(el);
   };
-  const ctx = { startViewId, viewIds, viewWords, usesType, sent };
+  const narrowed = views.flatMap(({ view }) => (view && showOnlyOf(view.props) ? [view] : []));
+  const leftOutOf = (el: BimElement, elements: ModelState["elements"]) =>
+    narrowed.filter(({ props }) => leftOutByShowOnly(elements, props, el)).map(({ id }) => guestShowOnly(id));
+  const ctx = { startViewId, viewIds, viewWords, usesType, sent, leftOutOf };
   const make = (id: string): BimElement | null => {
     asked.clear();
     const stored = model.elements[asElementId(id)];
@@ -278,13 +285,16 @@ function maker(model: ModelState, startViewId: string | null, { views, kept, hid
     files.put(id, own);
     return own;
   };
-  const reshown = (has: (id: string) => boolean) => {
+  const reshown = (had: (id: string) => BimElement | undefined) => {
     const out: string[] = [];
     for (const el of elementValues(model.elements)) {
       if (!standsSomewhere(el.kind) || !faceOf(el.kind) || gone(el) || (el.kind === "part" && el.planned)) continue;
-      const { result: may, reads } = withElementReads(model.elements, (elements) => shown.mayShow(el, elements));
+      const own = had(el.id);
+      const said = own && storedField(own, "leftOutOf"), saidOf = Array.isArray(said) ? said.join() : "";
+      const { result: other, reads } = withElementReads(model.elements, (elements) =>
+        shown.mayShow(el, elements) !== (own !== undefined) || (own !== undefined && leftOutOf(el, elements).join() !== saidOf));
       readers.add(el.id, reads);
-      if (may !== has(el.id)) out.push(el.id);
+      if (other) out.push(el.id);
     }
     return out;
   };
@@ -442,7 +452,7 @@ export function updatePlayCopy(copy: PlayCopy, model: ModelState, changedIds: It
       for (const { view } of views) if (view) ids.add(view.id);
     }
   }
-  const other = reach === "shown" ? withPackSet(packs, () => reshown((id) => id in elements)) : reach;
+  const other = reach === "shown" ? withPackSet(packs, () => reshown((id) => elements[id])) : reach;
   if (other.length > SHOWN_AT_ONCE) return null;
   for (const id of other) ids.add(id);
   // Whether a door is there can follow from its wall, and the other way round.

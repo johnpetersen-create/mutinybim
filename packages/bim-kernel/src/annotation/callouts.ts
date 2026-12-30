@@ -4,7 +4,8 @@ import { categoryOverridesWritable } from "../categories/feature";
 import { BUILDING_VIEW_DISCIPLINE } from "../categories/registry";
 import { documentIndex, viewPlacement, type ViewCommand } from "../commands/views";
 import { disciplineListCovers } from "../disciplines/registry";
-import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, dualScaleLabel, resolveViewElement, scaleLabel, viewportHasTitle, viewportTitleShows, type CalloutSpec, type DrawingItem, type ViewProps, type Viewport, type ViewportTitle } from "../documents";
+import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, dualScaleLabel, resolveViewElement, resolveViewProps, scaleLabel, viewportHasTitle, viewportTitleShows, type CalloutSpec, type DrawingItem, type ViewProps, type Viewport, type ViewportTitle } from "../documents";
+import { hidesUnidentified, showOnlyOf } from "../import/show-only-setting";
 import { graphicsProfileOf } from "../drawing/graphics-profile";
 import { cleanPolygon, isAxisAlignedRectPolygon, polygonBounds } from "../drawing/polygon-clip";
 import { NORTH_ARROW_RADIUS_MM, drawNorthArrow, viewportNorthArrow } from "../drawing/north";
@@ -1150,6 +1151,8 @@ export function enlargedPlanCommands(model: Pick<ModelState, "elements">, input:
   const max = { x: Math.max(rawBox.min.x, rawBox.max.x), y: Math.max(rawBox.min.y, rawBox.max.y) };
   if (max.x - min.x < 25.4 || max.y - min.y < 25.4) return "The enlarged plan box needs a width and height of at least 1 in.";
   const parentProps = parent.props ?? {};
+  // A template may hold what the plan shows only, and the new plan gets none.
+  const shown = resolveViewProps(model.elements, parent).props, only = showOnlyOf(shown);
   const parentScale = parentProps.scale ?? 96;
   const scale = input.scale ?? (parentScale <= 48 ? 24 : 48);
   const headOffset = 8 * parentScale;
@@ -1173,6 +1176,7 @@ export function enlargedPlanCommands(model: Pick<ModelState, "elements">, input:
     ...(parentProps.categoryOverrides && Object.keys(parentProps.categoryOverrides).length > 0 && categoryOverridesWritable()
       ? { categoryOverrides: { ...parentProps.categoryOverrides } as CreateViewProps["categoryOverrides"] }
       : {}),
+    ...(only ? { showOnlyDisciplines: [...only], ...(hidesUnidentified(shown) ? { showOnlyUnidentified: false } : {}) } : {}),
     ...(parentProps.phaseId ? { phaseId: parentProps.phaseId } : {}),
     ...(parentProps.phaseFilterId ? { phaseFilterId: parentProps.phaseFilterId } : {}),
     ...(parentProps.groupDisplay ? { groupDisplay: { ...parentProps.groupDisplay } } : {}),

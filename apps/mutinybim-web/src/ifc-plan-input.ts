@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
-import { linkedGlobalIdSchema, MAX_REFERENCE_HIDDEN_ELEMENTS } from "@permitzip/bim-kernel";
+import { linkedGlobalIdSchema, MAX_REFERENCE_HIDDEN_ELEMENTS, showOnlyRequestSchema } from "@permitzip/bim-kernel";
 
 const mm = z.number().min(-1e8).max(1e8);
 const level = z.string().min(1).max(240);
@@ -14,6 +14,7 @@ export const planRequest = z.object({
   excludeReferenceIds: z.array(z.string().max(128)).max(64).optional(),
   hiddenElements: z.record(z.string().max(128), z.array(linkedGlobalIdSchema).max(MAX_REFERENCE_HIDDEN_ELEMENTS))
     .refine(r => Object.keys(r).length <= 64, "At most 64 linked models.").optional(),
+  showOnly: showOnlyRequestSchema.optional(),
 }).strict();
 export const cutInput = z.looseObject({
   id: z.string(), label: z.string(), discipline: z.string(),

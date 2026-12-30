@@ -1,5 +1,6 @@
+import { withDefaultModelStatePacks } from '@permitzip/bim-kernel/packs'
 import { linkedSnapNear } from './linked-reference/linked-reference-store'
-import { DEFAULT_CUT_HEIGHT_MM, extractLinkedWalls, linkedWallAtCut, resolveMovedWallFacePart, resolveReferenceDisplay, snapToLinkedWallFace,
+import { DEFAULT_CUT_HEIGHT_MM, extractLinkedWalls, linkedLeftOutByShowOnly, linkedWallAtCut, resolveMovedWallFacePart, resolveReferenceDisplay, resolveViewProps, snapToLinkedWallFace,
   type LinkedWallSegment, type ReferenceItem, type SheetReference, MODEL_FRAME, describedRecordWords, elementKindTable, elementsOfKind, fromWorkFrame, isWallFaceMountable, mountingPlaneUnder, snapsToWall, wallFaceSearch, paperToModelPoint, toWorkFrame, viewModelLevel, type BimElement, type Command, type Level, type ModelState, type PartCategory, type PartHost, type PartInstance, type PartTypeDefinition, type ReferenceSnapCandidates, type Vec2, type ViewOnPaper, type WorkFrame, lengthText, type UnitSystem } from '@permitzip/bim-kernel'
 import { DEFAULT_SNAP_GRID_MM, snapGridLabel, snapToIncrement } from './snap-grid'
 
@@ -184,10 +185,16 @@ export function nearestPlacementFace(model: ModelState, levelId: string, raw: Ve
 /** A blocked placement must not fall through to a free grid snap. */
 export function placementFaceAt(model: ModelState, levelId: string, raw: Vec2, linked?: ReferenceSnapCandidates | null,
   view?: ViewOnPaper, backgrounds?: readonly SheetReference[], heightMm?: number) {
+  return withDefaultModelStatePacks(model, () => faceInScope(model, levelId, raw, linked, view, backgrounds, heightMm))
+}
+
+function faceInScope(model: ModelState, levelId: string, raw: Vec2, linked?: ReferenceSnapCandidates | null,
+  view?: ViewOnPaper, backgrounds?: readonly SheetReference[], heightMm?: number) {
   const { face: native, blocked } = wallFaceSearch(model, levelId, raw, { maxDistanceMm: WALL_FACE_SNAP_MM, heightMm })
   const walls: LinkedWallSegment[] = []
+  const props = view && resolveViewProps(model.elements, view.view).props
   for (const item of linked?.items ?? []) {
-    if (!item.rule.snap) continue
+    if (!item.rule.snap || linkedLeftOutByShowOnly(props, item)) continue
     const display = resolveReferenceDisplay(view?.view.props?.references?.[item.ref.sourceId], 'drawing', 'architecture')
     if (!display.visible || display.categories[item.ifcClass]?.visible === false || display.hiddenElements.includes(item.ref.globalId)) continue
     const wall = indexedWall(item, backgrounds)

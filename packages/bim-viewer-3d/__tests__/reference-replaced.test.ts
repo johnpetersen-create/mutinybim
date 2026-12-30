@@ -132,6 +132,8 @@ function fakeModel(guids: Record<string, number>, categoryIds: Record<string, nu
 }
 
 interface ViewerInternals {
+  removeReference: ModelViewer3D["removeReference"];
+  onReferencesChanged: ModelViewer3D["onReferencesChanged"];
   setReplacedReferenceItems: ModelViewer3D["setReplacedReferenceItems"];
   planCategoriesOf(entry: unknown, visible: boolean): Promise<void>;
   convertedHasBody(el: { id: string }, view: ModelState, levels: ReadonlySet<string> | null, hostedIn: () => ReadonlyMap<string, readonly object[]>): boolean;
@@ -173,6 +175,20 @@ describe("the viewer hides the linked copy of a converted element", () => {
     arch.calls.length = 0;
     await viewer.setReplacedReferenceItems(new Map());
     expect(arch.calls).toEqual([["resetVisible"]]);
+  });
+
+  it("tells whoever follows the links which copies it hides, now and as that changes", async () => {
+    const arch = fakeModel({ A: 11, B: 12 }), { viewer } = viewerWith({ arch: { model: arch.model, versionIds: ["v"] } }), heard: unknown[] = [];
+    await viewer.setReplacedReferenceItems(bySource({ v: ["A"] }));
+    const stop = viewer.onReferencesChanged((id, model, converted) => heard.push([id, model === (arch.model as unknown), converted]));
+    await viewer.setReplacedReferenceItems(bySource({ v: ["A", "B"] }));
+    await viewer.setReplacedReferenceItems(new Map());
+    Object.assign(viewer, { setMarkers: () => {}, referenceRoot: new THREE.Group(), refreshOrbitFallback: async () => {}, fragments: { update: async () => {}, disposeModel: async () => {} } });
+    await viewer.removeReference("arch");
+    expect(heard).toEqual([["arch", true, [11]], ["arch", true, [11, 12]], ["arch", true, []], ["arch", false, []]]);
+    stop();
+    await viewer.setReplacedReferenceItems(bySource({ v: ["A"] }));
+    expect(heard).toHaveLength(4);
   });
 
   it("does nothing while the set is the same", async () => {

@@ -6,7 +6,7 @@
  * children, as in the same list's other uses (member labels, framing above the cut).
  */
 import {
-  buildViewScene, DEFAULT_SETTINGS, planReferenceViews, referencingSheet, sheetDependsOn,
+  buildViewScene, DEFAULT_SETTINGS, planReferenceViews, referencingSheet, sheetDependsOn, withUpgradePolicy,
   type ModelState, type Revision, type ViewElement,
 } from "../src";
 import { disciplineListCovers } from "../src/disciplines/registry";
@@ -135,6 +135,18 @@ describe("a plan's hideUnplacedMarks (#1294)", () => {
     // Deleting the sheet that held alarm hides alarm's mark again.
     const deletedSheet = run([...base, { type: "delete_sheet", sheetId: "s-arch" }]);
     expect(marks(deletedSheet)).toEqual([]);
+  });
+
+  it("and a mark's own plans count the same whatever disciplines' objects the plan shows only", () => {
+    const upgraded = (props: Props) => withUpgradePolicy(() => true, () => marks(run([
+      ...MARKED, cut("listed", "section", 16, {}, ["structure"]), plan({ discipline: "plumbing", ...props }),
+      { type: "create_sheet", sheetId: "s-arch", number: "A-301", name: "Sections" },
+      ...["alarm", "listed"].map((viewId): Raw => ({ type: "place_viewport", viewportId: `vp-${viewId}`, sheetId: "s-arch", viewId, center: { x: 300, y: 300 } })),
+    ])));
+    for (const showOnly of [{}, { showOnlyDisciplines: ["structure"] }, { showOnlyDisciplines: ["plumbing"], showOnlyUnidentified: false }]) {
+      expect(upgraded(showOnly)).toEqual(["alarm", "building", "framing"]);
+      expect(upgraded({ ...showOnly, hideUnplacedMarks: true })).toEqual(["alarm"]);
+    }
   });
 
   it("reads hideUnplacedMarks from a bound view template locking annotations", () => {

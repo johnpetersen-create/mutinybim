@@ -3165,6 +3165,8 @@ export type PlanVisibilityReason =
   | "drawn"
   | "another discipline's run, left out of this discipline's plan"
   | "its category is hidden in this view"
+  | "its discipline isn't one this view shows only"
+  | "it has no clear discipline, and this view hides those"
   | "outside the view range"
   | "above the cut plane"
   | "hidden by a group, phase or hidden-element setting";
@@ -3194,7 +3196,7 @@ export interface PlanVisibilityTag {
 }
 
 export interface PlanVisibilityFinding {
-  readonly code: "view_range_unset" | "view_has_no_level" | "discipline_unset" | "other_discipline_drawn" | "other_level_reaches_in" | "overhead_framing_left_out" | "overhead_parts_drawn" | "tags_on_hidden_elements";
+  readonly code: "view_range_unset" | "view_has_no_level" | "discipline_unset" | "other_discipline_drawn" | "other_level_reaches_in" | "overhead_framing_left_out" | "overhead_parts_drawn" | "tags_on_hidden_elements" | "show_only_left_out";
   readonly severity: "setting" | "info";
   readonly message: string;
   /** The view setting that changes it. */
@@ -8559,6 +8561,10 @@ export interface PlanViewSpec {
   stackedRunSpacingMm?: number;
   stackedRunCallout?: boolean;
   showReferenceDisciplines?: readonly string[];
+  /** Show only these disciplines' objects, the model's own and linked files', here and in print. */
+  showOnly?: readonly string[];
+  /** With showOnly: false also leaves out the objects no discipline is known for. Default true. */
+  showUnidentified?: boolean;
   symbolScale?: number;
   hide?: string[];
   /** A loadPointId from documents.planLabels hides its circle and name in this plan, preserving demand. Supply the whole hidden list. */
@@ -8611,6 +8617,10 @@ export interface ViewChanges {
   stackedRunSpacingMm?: number;
   stackedRunCallout?: boolean;
   showReferenceDisciplines?: readonly string[];
+  /** Show only these disciplines' objects, the model's own and linked files', here and in print; [] shows everything again. */
+  showOnly?: readonly string[];
+  /** With showOnly: false also leaves out the objects no discipline is known for; true shows them again. */
+  showUnidentified?: boolean;
   symbolScale?: number;
   hide?: string[];
   /** A loadPointId from documents.planLabels hides its circle and name in this plan, preserving demand. Supply the whole hidden list. */
@@ -8713,6 +8723,10 @@ export interface ViewTemplateSpec {
   lineWeights?: Readonly<Record<string, { readonly cut?: SystemLineWeight; readonly projection?: SystemLineWeight }>>;
   showLineCodes?: boolean; offsetStackedRuns?: boolean; stackedRunSpacingMm?: number; stackedRunCallout?: boolean;
   showReferenceDisciplines?: readonly string[]; symbolScale?: number;
+  /** Its views show only these disciplines' objects (["all"]: everything) while "discipline" is locked. */
+  showOnly?: readonly string[];
+  /** With showOnly: whether the objects no discipline is known for show too. */
+  showUnidentified?: boolean;
   hide?: string[]; showClearanceOutlines?: boolean; showClearanceLabels?: boolean; hideDeviceMarks?: boolean;
   /** Plans: print automatic marks only on these parts, by discipline, category or both (both must match). The other parts still draw, and placed tags stay. Default: every part. null marks every part again. */
   partMarkFilter?: { disciplines?: readonly string[]; categories?: readonly string[] } | null;
@@ -13151,7 +13165,7 @@ export interface ViewSettingsReport {
   readonly hideUnplacedMarks: boolean; readonly showInDisciplines: readonly string[] | null;
   readonly id: string; readonly name: string; readonly viewType: ViewKind;
   readonly viewTemplateId: string | null; readonly viewTemplateName: string | null; readonly lockedGroups: readonly ViewTemplateLockKey[];
-  readonly level: string | null; readonly discipline: string | null; readonly scale: number | null;
+  readonly level: string | null; readonly discipline: string | null; readonly showOnly: readonly string[] | null; readonly showUnidentified: boolean; readonly scale: number | null;
   readonly browserGroup: string | null; readonly sortOrder: number | null;
   readonly siteImagery: { readonly opacityPct: number; readonly halftone: boolean } | null;
   readonly viewRange: {

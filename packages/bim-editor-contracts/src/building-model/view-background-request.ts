@@ -1,4 +1,5 @@
-import { DEFAULT_CUT_HEIGHT_MM, anchorOnlyReference, findLevelByName, planBackgroundTopAboveLevelMm, resolveViewProps, sameFloor, type BimElement, type Level, type LinkedReferenceModel, type ReferencePlan, type SheetReference, type ViewElement } from "@permitzip/bim-kernel";
+import type { PackSet } from "@permitzip/bim-kernel/packs";
+import { DEFAULT_CUT_HEIGHT_MM, anchorOnlyReference, findLevelByName, planBackgroundTopAboveLevelMm, resolveViewProps, sameFloor, showOnlyRequest, type BimElement, type Level, type LinkedReferenceModel, type ReferencePlan, type SheetReference, type ShowOnlyRequest, type ViewElement } from "@permitzip/bim-kernel";
 
 /**
  * What to cut the linked models at for one drawing view, and how the cut is
@@ -16,6 +17,8 @@ export interface ViewBackgroundDetail {
   readonly excludeReferenceIds?: readonly string[];
   /** Per shown linked model (link id), the IFC GlobalIds the view hides one by one, sorted: the server leaves them out of the cut. */
   readonly hiddenElements?: Readonly<Record<string, readonly string[]>>;
+  /** The disciplines the view shows only, with what the model adds to the built-in ones. Absent: everything. */
+  readonly showOnly?: ShowOnlyRequest;
 }
 
 /** Optional model/project context for view-template-aware linked-model visibility in background cuts. */
@@ -26,6 +29,8 @@ export interface BackgroundCutContext {
   readonly projectReferenceIds?: readonly string[];
   /** Cache scope only. A link can keep its id when its placement or file changes. */
   readonly referenceRevision?: string;
+  /** The model's add-ons, for a reader outside their scope: whose work a linked object is follows from them. */
+  readonly packs?: PackSet;
 }
 
 export type ViewBackgroundCut =
@@ -105,8 +110,10 @@ export function backgroundCutFor(
       ? hiddenIds.filter((id) => projectRefSet.has(id))
       : hiddenIds
   ).sort();
+  const showOnly = showOnlyRequest(effectiveProps);
   return {
     ...cut,
+    ...(showOnly ? { showOnly } : {}),
     ...(linkedAnchors.length > 0 ? { linkedAnchors } : {}),
     ...(excludeReferenceIds.length > 0 ? { excludeReferenceIds } : {}),
     ...(Object.keys(hiddenElements).length > 0 ? { hiddenElements } : {}),

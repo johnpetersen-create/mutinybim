@@ -1,3 +1,4 @@
+import { withDefaultModelStatePacks } from "../packs/scope";
 import type { Rect } from "../crop";
 import { ceilingsOfSpace } from "../ceilings/ceiling-index";
 import { ceilingInSection } from "../drawing/section-cuts";
@@ -535,6 +536,11 @@ function indexSpaceRooms(roomToSpaces: Map<string, Set<string>>, el: BimElement 
 }
 
 export function buildViewPickIndex(model: ModelState, view: ViewElement, previous?: ViewPickIndex | null, changedHint?: readonly string[]): ViewPickIndex {
+  // With the model's own add-ons, as its drawing is made.
+  return withDefaultModelStatePacks(model, () => pickIndexInScope(model, view, previous, changedHint));
+}
+
+function pickIndexInScope(model: ModelState, view: ViewElement, previous?: ViewPickIndex | null, changedHint?: readonly string[]): ViewPickIndex {
   const drawnAs = resolveViewElement(model.elements, view);
   if (previous && previous.viewId === view.id && previous.view === view && drawsAlike(previous, model, drawnAs)) {
     if (previous.model.elements === model.elements) return { ...previous, model };

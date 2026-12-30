@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { ItemData, ItemsDataConfig } from "@thatopen/fragments";
 import type { LinkedSystem } from "@permitzip/bim-kernel";
 import type { RevitWord } from "./revit-systems";
-import { NAME_MAX, attribute, classOf, idOf, inChunks, predefinedTypeOf, related, textOf, type ReadItems, type StatedItem } from "./stated";
+import { attribute, classOf, CHUNK, idOf, NAME_MAX, predefinedTypeOf, related, textOf, type ItemData, type ItemsDataConfig, type ReadItems, type StatedItem } from "./items";
 
 /**
  * What a linked file says of whose work an object is, besides its class: its
@@ -90,47 +89,46 @@ function foundOf(item: ItemData | undefined, ifcClass: string): Found {
   };
 }
 
+/** One read of a file, for whoever has it to answer: at once here, later in a browser, where the file is in a worker. */
+interface Ask { readonly ids: number[]; readonly config: Partial<ItemsDataConfig> }
+type Reading<T> = Generator<Ask, T, readonly ItemData[]>;
+
+function* each(ids: readonly number[], config: Partial<ItemsDataConfig>, take: (id: number, item: ItemData | undefined) => void): Reading<void> {
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const chunk = ids.slice(i, i + CHUNK), rows = yield { ids: chunk, config };
+    chunk.forEach((id, at) => take(id, rows[at]));
+  }
+}
+
 /** Each set's words of a system, a set opened once however many objects share it. */
-function revitWords(read: ReadItems, sets: Iterable<number>): ReadonlyMap<number, readonly RevitWord[]> {
+function* revitWords(sets: Iterable<number>): Reading<ReadonlyMap<number, readonly RevitWord[]>> {
   const words = new Map<number, readonly RevitWord[]>();
-  inChunks([...new Set(sets)], (chunk) => {
-    read(chunk, SET_WORDS).forEach((set, i) => {
-      const id = chunk[i], name = textOf(set, "Name");
-      if (id === undefined || !name) return;
-      words.set(id, related(set, "HasProperties").flatMap((property) => {
-        const word = textOf(property, "Name"), value: unknown = attribute(property, "NominalValue")?.value;
-        return word && REVIT_WORD.test(word) && typeof value === "string" && value.trim() ? [{ set: name, name: word, value: value.trim().slice(0, NAME_MAX), ...(value.trim().length > NAME_MAX ? { cut: true as const } : {}) }] : [];
-      }));
-    });
+  yield* each([...new Set(sets)], SET_WORDS, (id, set) => {
+    const name = textOf(set, "Name");
+    if (!name) return;
+    words.set(id, related(set, "HasProperties").flatMap((property) => {
+      const word = textOf(property, "Name"), value: unknown = attribute(property, "NominalValue")?.value;
+      return word && REVIT_WORD.test(word) && typeof value === "string" && value.trim() ? [{ set: name, name: word, value: value.trim().slice(0, NAME_MAX), ...(value.trim().length > NAME_MAX ? { cut: true as const } : {}) }] : [];
+    }));
   });
   return words;
 }
 
-export function readOwners(read: ReadItems, items: readonly StatedItem[]): OwnerIndex {
+function* owners(items: readonly StatedItem[]): Reading<OwnerIndex> {
   const facts: OwnerFacts[] = [], places = new Map<string, number>(), of = new Map<number, number>();
   const unsettled = items.filter((item) => !SETTLED.test(item.ifcClass)), classes = new Map(unsettled.map((item) => [item.id, item.ifcClass]));
   const found = new Map<number, Found>();
-  inChunks(unsettled.map((item) => item.id), (chunk) => {
-    const rows = read(chunk, OWNER);
-    chunk.forEach((id, i) => found.set(id, foundOf(rows[i], classes.get(id) ?? "")));
-  });
-  inChunks(items.filter((item) => SETTLED.test(item.ifcClass)).map((item) => item.id), (chunk) => {
-    const rows = read(chunk, ASSIGNED);
-    chunk.forEach((id, i) => {
-      const row = rows[i];
-      if (!row || !related(row, "HasAssignments").length) return;
-      const match = foundOf(row, classOf(row));
-      if (match.facts.systems) found.set(id, match);
-    });
+  yield* each(unsettled.map((item) => item.id), OWNER, (id, item) => found.set(id, foundOf(item, classes.get(id) ?? "")));
+  yield* each(items.filter((item) => SETTLED.test(item.ifcClass)).map((item) => item.id), ASSIGNED, (id, item) => {
+    if (!item || related(item, "HasAssignments").length === 0) return;
+    const match = foundOf(item, classOf(item));
+    if (match.facts.systems) found.set(id, match);
   });
   // Always Revit's words too: whether the file's own systems say enough is the kernel's to judge.
   const all = [...found.values()];
   const typeSets = new Map<number, readonly number[]>();
-  inChunks([...new Set(all.flatMap((row) => row.type ?? []))], (chunk) => {
-    const rows = read(chunk, TYPE_SETS);
-    chunk.forEach((id, i) => typeSets.set(id, revitSets(related(rows[i], "HasPropertySets"))));
-  });
-  const words = revitWords(read, [...all.flatMap((row) => row.sets), ...[...typeSets.values()].flat()]);
+  yield* each([...new Set(all.flatMap((row) => row.type ?? []))], TYPE_SETS, (id, type) => typeSets.set(id, revitSets(related(type, "HasPropertySets"))));
+  const words = yield* revitWords([...all.flatMap((row) => row.sets), ...[...typeSets.values()].flat()]);
   for (const [id, row] of found) {
     const own = row.sets.flatMap((set) => words.get(set) ?? []);
     const type = row.type === undefined ? [] : (typeSets.get(row.type) ?? []).flatMap((set) => words.get(set) ?? []);
@@ -144,4 +142,19 @@ export function readOwners(read: ReadItems, items: readonly StatedItem[]): Owner
     of.set(id, place);
   }
   return { facts, of };
+}
+
+export function readOwners(read: ReadItems, items: readonly StatedItem[]): OwnerIndex {
+  const reading = owners(items);
+  let next = reading.next();
+  while (!next.done) next = reading.next(read(next.value.ids, next.value.config));
+  return next.value;
+}
+
+/** The same from a file that answers later. */
+export async function readOwnersLater(read: (...ask: Parameters<ReadItems>) => Promise<readonly ItemData[]>, items: readonly StatedItem[]): Promise<OwnerIndex> {
+  const reading = owners(items);
+  let next = reading.next();
+  while (!next.done) next = reading.next(await read(next.value.ids, next.value.config));
+  return next.value;
 }

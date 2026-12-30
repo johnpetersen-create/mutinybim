@@ -27,7 +27,7 @@ import { HISTORY_COVERAGE_READ_FEATURE } from "./branches/coverage";
 import { MERGE_FEATURE } from "./merge/messages";
 import { QUANTITY_DELTA_FEATURE } from "./delta/messages";
 import { REFERENCE_AREA_DEDUCTIONS_FEATURE, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_REGIONS_FEATURE, UNDERLAYS_CAD_3D_FEATURE, UNDERLAYS_VECTOR_RECORDS_FEATURE } from "@permitzip/bim-kernel";
-import { VIEW_FLYTHROUGH_FEATURE, VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE, VIEW_WALK_COURSE_FEATURE, VIEW_WALK_GAME_FEATURE, VIEW_WALKER_FEATURE, VIEW_WALK_BEHIND_FEATURE, VIEW_WALK_WEAR_FEATURE } from "@permitzip/bim-kernel";
+import { VIEW_FLYTHROUGH_FEATURE, VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE, VIEW_SHOW_ONLY_FEATURE, VIEW_WALK_COURSE_FEATURE, VIEW_WALK_GAME_FEATURE, VIEW_WALKER_FEATURE, VIEW_WALK_BEHIND_FEATURE, VIEW_WALK_WEAR_FEATURE } from "@permitzip/bim-kernel";
 import { SHEET_PDF_FEATURE, SHEET_INLINE_IMAGES_FEATURE, TITLE_BLOCK_BINDINGS_FEATURE, TITLE_BLOCK_BORDERS_FEATURE } from "@permitzip/bim-kernel";
 import { DIMENSION_FIXED_UNITS_FEATURE, DIMENSION_TEXT_FEATURE, PLACEMENT_ANCHORS_FEATURE, VIEW_LINK_CORNER_RADIUS_FEATURE, VIEW_LINK_LOAD_LINES_FEATURE, LEADER_ROUTING_FEATURE, NOTE_ABOUT_ELEMENTS_FEATURE, VIEW_LINK_SWEEP_FEATURE, NOTE_LEADER_REFS_FEATURE } from "@permitzip/bim-kernel";
 
@@ -458,6 +458,8 @@ export const PROTOCOL_FEATURES = {
   viewsEmbeddedBeyond: VIEW_EMBEDDED_BEYOND_FEATURE,
   /** Plans mark only the parts of the disciplines and categories they name (`ViewProps.partMarkFilter`). */
   viewsPartMarkFilter: VIEW_PART_MARK_FILTER_FEATURE,
+  /** Views show some disciplines' objects only (`ViewProps.showOnlyDisciplines`). An older peer's strict view schema refuses the key. */
+  viewsShowOnly: VIEW_SHOW_ONLY_FEATURE,
   /** Plans can leave a part with no mark of its own unmarked instead of printing its type mark (`ViewProps.typeMarkFallback`). */
   viewsTypeMarkFallback: VIEW_TYPE_MARK_FALLBACK_FEATURE,
   /** Plans can hide section and elevation marks of views not placed on any sheet (`ViewProps.hideUnplacedMarks`). */
@@ -695,6 +697,7 @@ export const CLIENT_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.viewsCutFill,
   PROTOCOL_FEATURES.viewsEmbeddedBeyond,
   PROTOCOL_FEATURES.viewsPartMarkFilter,
+  PROTOCOL_FEATURES.viewsShowOnly,
   PROTOCOL_FEATURES.viewsTypeMarkFallback,
   PROTOCOL_FEATURES.viewsHideUnplacedMarks,
   PROTOCOL_FEATURES.viewsRunLabelMoves,
@@ -898,6 +901,7 @@ export const SERVER_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.viewsCutFill,
   PROTOCOL_FEATURES.viewsEmbeddedBeyond,
   PROTOCOL_FEATURES.viewsPartMarkFilter,
+  PROTOCOL_FEATURES.viewsShowOnly,
   PROTOCOL_FEATURES.viewsTypeMarkFallback,
   PROTOCOL_FEATURES.viewsHideUnplacedMarks,
   PROTOCOL_FEATURES.viewsRunLabelMoves,

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+import { withDefaultModelStatePacks } from "../packs/scope";
 import { registerSheetLookup } from "./sheet-lookup";
 import { sheetsByNumber } from "./set-order";
-import { planRequestsRun } from "./view-visibility";
+import { viewRequests } from "./view-visibility";
 import { elementsDrawnInView } from "./element-in-crop";
 import { view3dShows } from "./views";
 import { resolveViewElement } from "../documents";
@@ -84,7 +85,7 @@ function linkedToView(view: ViewElement, el: BimElement): boolean {
 
 /**
  * Which of `els` a placed view shows, and why. A view that links an element (or its system) shows it. Otherwise a
- * plan, section, elevation or 3D view shows an element of its own discipline (or one its discipline covers, including explicitly screened runs) only
+ * plan, section, elevation or 3D view shows an element of its own discipline (or one its discipline covers, or one the view asks for itself, by a screened run or Show only) only
  * when it would draw it: on its levels and in its range, not hidden by a group, phase, category or one-by-one
  * setting, and inside its crop or cut. A saved camera clips the solid in three dimensions (`view3dShows`);
  * plans and sections use the same crop test as printed keynotes (`elementsDrawnInView`).
@@ -96,7 +97,7 @@ export function viewShows(model: ModelState, view: ViewElement, els: readonly Bi
   const asked = new Set<string>();
   for (const el of els) {
     if (linkedToView(view, el)) out.set(String(el.id), "linked_detail");
-    else if (disciplineMatches(view.props?.discipline, model.elements, el) || planRequestsRun(model.elements, view, el)) asked.add(String(el.id));
+    else if (disciplineMatches(view.props?.discipline, model.elements, el) || viewRequests(model.elements, view, el)) asked.add(String(el.id));
   }
   const reason = geometricReason(view);
   if (!reason || asked.size === 0) return out;
@@ -116,6 +117,10 @@ export function viewShows(model: ModelState, view: ViewElement, els: readonly Bi
  * is the sheet itself. Ordered by how directly the sheet shows it, then by the set order.
  */
 export function sheetsShowingElements(model: ModelState, elementIds: readonly string[]): readonly SheetElementMatch[] {
+  return withDefaultModelStatePacks(model, () => sheetsShowingInScope(model, elementIds));
+}
+
+function sheetsShowingInScope(model: ModelState, elementIds: readonly string[]): readonly SheetElementMatch[] {
   const uniqueIds = [...new Set(elementIds.filter(Boolean))];
   if (uniqueIds.length === 0) return [];
 

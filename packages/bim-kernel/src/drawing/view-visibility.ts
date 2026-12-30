@@ -3,6 +3,8 @@ import { DEFAULT_CUT_HEIGHT_MM, DEFAULT_RCP_CUT_HEIGHT_MM, resolveViewProps } fr
 import { modelLevels, viewFloorMm, viewLevelNames, viewModelLevel } from "../levels";
 import { levelOf } from "../fields/providers/level-room";
 import { disciplineDraws } from "../import/imported-disciplines";
+import { showOnlyNames, showOnlyOf } from "../import/show-only";
+import { withDefaultModelStatePacks } from "../packs/scope";
 import { DOCUMENT_ZONE, forEachPartitionMember, partitionMembers, partitionOf } from "../partition";
 import { displayContextOf, displayResolver, type DisplayContext, type DisplayResolver, type ElementDisplay } from "../organization/model";
 import { phaseStandingOf, type PhaseStanding } from "../organization/standing";
@@ -73,7 +75,8 @@ export function organizationStanding(model: ModelState, view: Pick<ViewElement, 
  * because the plan's own work connects to it. An element with no partition,
  * or of a discipline this model's set doesn't register, is never left out.
  * A view that sets the run's category to halftone (`categoryOverrides`) has
- * asked to see it, so it stays; that needs `elements`, to classify the run.
+ * asked to see it, so it stays, and so has one whose Show only names the
+ * run's discipline; both need `elements`, to classify the run.
  */
 export function leftOutOfDisciplineView(view: Pick<ViewElement, "props">, el: BimElement, elements?: ModelState["elements"]): boolean {
   if (el.kind !== "run_segment" && el.kind !== "run_fitting") return false;
@@ -82,7 +85,7 @@ export function leftOutOfDisciplineView(view: Pick<ViewElement, "props">, el: Bi
   if (!discipline || !own || disciplineCovers(discipline, own)) return false;
   const def = disciplineDef(own);
   if (def === null || def.underlay === true) return false;
-  return !elements || !screenedRun(elements, view, el);
+  return !elements || !asksForRun(elements, view, el);
 }
 
 function screenedRun(elements: ModelState["elements"], view: Pick<ViewElement, "props">, el: BimElement): boolean {
@@ -91,12 +94,17 @@ function screenedRun(elements: ModelState["elements"], view: Pick<ViewElement, "
   return look.visible && look.halftone === true;
 }
 
-/** A cross-discipline run opted into this plan. Its crop, phase and range still apply. */
-export function planRequestsRun(elements: ModelState["elements"], view: ViewElement, el: BimElement): boolean {
-  if (el.kind !== "run_segment" && el.kind !== "run_fitting") return false;
-  if (view.viewType !== "floor_plan" && view.viewType !== "ceiling_plan") return false;
+/** The view asks for this run whatever its own discipline is: by a halftone override, or by naming its discipline in Show only. */
+function asksForRun(elements: ModelState["elements"], view: Pick<ViewElement, "props">, el: BimElement): boolean {
+  return showOnlyNames(view.props, elements, el) || screenedRun(elements, view, el);
+}
+
+/** Another discipline's element this view asks for: by naming its discipline in Show only or, for a run in a plan, with a halftone. Its crop, phase and range still apply. */
+export function viewRequests(elements: ModelState["elements"], view: ViewElement, el: BimElement): boolean {
   const props = view.props?.viewTemplateId ? resolveViewProps(elements, view).props : view.props;
-  return screenedRun(elements, { props }, el);
+  if (showOnlyNames(props, elements, el)) return true;
+  if (el.kind !== "run_segment" && el.kind !== "run_fitting") return false;
+  return (view.viewType === "floor_plan" || view.viewType === "ceiling_plan") && screenedRun(elements, { props }, el);
 }
 
 /**
@@ -110,8 +118,12 @@ export function viewLevelElements(model: ModelState, view: Pick<ViewElement, "vi
   return levelElements(model, view);
 }
 
-/** Elements drawn in `view` (honouring view templates, discipline, category/system visibility, view range, reached elements from adjacent levels, and phase filters). */
+/** Elements drawn in `view` (honouring view templates, discipline, category/system visibility, view range, reached elements from adjacent levels, and phase filters), by the model's own add-ons. */
 export function visibleViewLevelElements(model: ModelState, rawView: Pick<ViewElement, "viewType" | "props">, onlyIds?: ReadonlySet<string>): BimElement[] {
+  return withDefaultModelStatePacks(model, () => visibleInScope(model, rawView, onlyIds));
+}
+
+function visibleInScope(model: ModelState, rawView: Pick<ViewElement, "viewType" | "props">, onlyIds?: ReadonlySet<string>): BimElement[] {
   const view = rawView.props?.viewTemplateId ? { ...rawView, props: resolveViewProps(model.elements, rawView).props } : rawView;
   const drawnAs = viewElementDisplay(model, displayContextOf(view), view);
   const isPlan = view.viewType === "floor_plan" || view.viewType === "ceiling_plan";
@@ -251,12 +263,12 @@ export function planCutHeightMm(view: Pick<ViewElement, "viewType" | "props">): 
   return view.props?.cutHeightMm ?? (view.viewType === "ceiling_plan" ? DEFAULT_RCP_CUT_HEIGHT_MM : DEFAULT_CUT_HEIGHT_MM);
 }
 
-/** The overhead framing classes a plan leaves out: not its own discipline's, nor any it asks for in `showReferenceDisciplines`. A plan with no discipline keeps them all. */
+/** The overhead framing classes a plan leaves out: not its own discipline's, nor any it asks for in `showReferenceDisciplines` or `showOnlyDisciplines`. A plan with no discipline keeps them all. */
 function framingLeftOut(props: NonNullable<ViewElement["props"]>): ReadonlySet<string> {
   const discipline = props.discipline;
   if (!discipline) return new Set();
-  const asked = props.showReferenceDisciplines ?? [];
-  const kept = (own: string) => disciplineCovers(own, discipline) || disciplineCovers(discipline, own) || disciplineListCovers(asked, own);
+  const only = showOnlyOf(props) ?? [], asked = [...(props.showReferenceDisciplines ?? []), ...only];
+  const kept = (own: string) => disciplineCovers(own, discipline) || disciplineCovers(discipline, own) || disciplineListCovers(asked, own) || only.some((part) => disciplineCovers(own, part));
   return new Set([...classesHiddenAboveCut().framing].filter(([, own]) => !kept(own)).map(([id]) => id));
 }
 

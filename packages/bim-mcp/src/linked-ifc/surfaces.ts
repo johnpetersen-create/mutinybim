@@ -17,7 +17,7 @@ import { ShortOfMemoryError } from "../render/words";
 import { MAX_ANSWER_BYTES } from "./answer";
 import { LINKED_READS_BUSY, ReadersBusy } from "./busy";
 import type { Column, Probe } from "./elevations";
-import { revitSystems } from "./revit-systems";
+import { withRevitSystems } from "@permitzip/bim-ifc/linked/revit-systems";
 
 type Index = { elements: LinkedSurfaceElement[]; skipped: number; columns?: Column[] };
 /** Reads one version. `signal` ends when the run's time is up, and the read must then give back what it holds. */
@@ -113,10 +113,7 @@ export function fragmentReader(files: FragmentFiles): Read {
           }).catch((err: unknown) => { throw err instanceof ShortOfMemoryError ? new ReadersBusy() : err; });
         // Keep the fragment worker independent of the full model runtime.
         const raw = workerAnswerSchema.parse(JSON.parse(stdout));
-        const owners = raw.owners?.map(({ revit, ...said }) => {
-          const named = revit ? revitSystems(revit.own, revit.type) : [];
-          return { ...said, ...(named.length > 0 ? { revitSystems: named } : {}) };
-        });
+        const owners = raw.owners?.map(withRevitSystems);
         return {
           skipped: raw.skipped, ...(raw.columns ? { columns: raw.columns } : {}),
           // A file that names an occurrence keeps that name. The class stands in only where it gives none.

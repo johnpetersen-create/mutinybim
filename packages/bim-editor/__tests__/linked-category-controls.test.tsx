@@ -10,7 +10,10 @@ import '@testing-library/jest-dom'
 import { useState } from 'react'
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { asElementId, linkedContextSolids, type Command, type LinkedSurfaceElement, type LinkedSurfaceSource, type ReferenceCategoryDisplay, type ReferenceDisplay, type ViewElement } from '@permitzip/bim-kernel'
+import { PackSet } from '@permitzip/bim-kernel/packs'
 import { MutinyThemeProvider } from '@permitzip/bim-ui'
+import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
+import type { ReferenceTone } from '../../bim-viewer-3d/src/reference-tone-plan'
 import { LinkedModelDisplayFields, LinkedModelDisplaySelect } from '../src/editor/linked-display/LinkedModelDisplayControls'
 import { linkedPickVisibility } from '../src/editor/linked-display/linked-pick-visibility'
 import { makeLinkedDisplay, useLinkedDisplay } from '../src/editor/linked-display/use-linked-display'
@@ -394,4 +397,50 @@ describe('right-click › Hide category', () => {
   it('is blocked when the category already hides the picked class', () => {
     expect(hideCategory('IfcWallStandardCase', { visible: true, halftone: true, categories: { IFCWALL: hidden } }).action.blocked).toMatch(/already hidden/)
   })
+})
+
+test('the canvas is told to leave out what the open view does, and nothing in the free model', () => {
+  const tones: ReferenceTone[] = []
+  const viewer = { setReferenceTone: async (_id: string, tone: ReferenceTone) => { tones.push(tone) } } as unknown as ModelViewer3D
+  const view = (...showOnlyDisciplines: string[]) => ({ id: asElementId('v'), kind: 'view', viewType: '3d', name: 'V', props: { showOnlyDisciplines } }) as unknown as ViewElement
+  const views: ViewElement[] = [], submit = () => null, notify = () => {}
+  const packs = PackSet.create([])
+  const { rerender } = renderHook(({ openView, set }: { openView: ViewElement | null; set: PackSet }) => useLinkedDisplay({
+    // A new list each time, as after any edit.
+    viewer, references: [{ id: LINK, discipline: 'mep' }], openView, views, packs: set, userId: 'u', userName: 'U', canEdit: true, blockedReason: '', submit, notify,
+  }), { initialProps: { openView: view('plumbing') as ViewElement | null, set: packs } })
+  const last = () => tones.at(-1)?.leavesOut
+  const plumbing = last()
+  expect(plumbing).toBeDefined()
+  // The same choice is the same question, so the canvas doesn't read or paint again.
+  rerender({ openView: view('plumbing'), set: packs })
+  expect(last()).toBe(plumbing)
+  const hiding = { ...view('plumbing'), props: { showOnlyDisciplines: ['plumbing'], showOnlyUnidentified: false } } as unknown as ViewElement
+  rerender({ openView: hiding, set: packs })
+  expect(last()).toBeDefined()
+  expect(last()).not.toBe(plumbing)
+  rerender({ openView: view('plumbing'), set: PackSet.create([]) })
+  expect(last()).not.toBe(plumbing)
+  rerender({ openView: view('all'), set: packs })
+  expect(last()).toBeUndefined()
+  rerender({ openView: view('structure'), set: packs })
+  expect(last()).toBeDefined()
+  rerender({ openView: null, set: packs })
+  expect(last()).toBeUndefined()
+})
+
+test('a display that fails after a file has loaded is said, and the files are followed only while the model is open', () => {
+  const said: string[] = [], follows: string[] = []
+  const viewer = { setReferenceTone: async () => {}, onReferenceToneFailed: null, onReferencesChanged: () => { follows.push('on'); return () => follows.push('off') } } as unknown as ModelViewer3D
+  const views: ViewElement[] = [], references = [{ id: LINK, discipline: 'mep' as const }]
+  const { rerender, unmount } = renderHook(({ modelId }: { modelId: string }) => useLinkedDisplay({
+    viewer, references, openView: null, views, modelId, userId: 'u', userName: 'U', canEdit: true, blockedReason: '', submit: () => null, notify: (message, kind) => said.push(`${kind}: ${message}`),
+  }), { initialProps: { modelId: 'a' } })
+  viewer.onReferenceToneFailed?.(LINK, new Error('the reader stopped'))
+  expect(said).toEqual(["error: The linked model's display couldn't be applied in the canvas. Its printed drawing still follows the setting."])
+  rerender({ modelId: 'a' })
+  expect(follows).toEqual(['on'])
+  rerender({ modelId: 'b' })
+  unmount()
+  expect(follows).toEqual(['on', 'off', 'on', 'off'])
 })

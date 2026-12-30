@@ -112,6 +112,8 @@ export interface ModelElementBase {
   readonly phaseCreated?: string;
   /** Phase it is demolished in. Absent: not demolished. */
   readonly phaseDemolished?: string;
+  /** Only in a guest's copy (play/): which of its views' Show only leaves this out (`guestShowOnly`). Read by nothing else (`leftOutByShowOnly`). */
+  readonly leftOutOf?: readonly string[];
 }
 
 /** The fields every connected-network record keeps (an add-on's typed kinds extend it). */

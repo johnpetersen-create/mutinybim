@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Whose work a system is, from its kind in the model or from what a linked file calls it. */
-import { importedClassDisciplines, isRegisteredDiscipline, wiringDisciplines } from "../disciplines/registry";
+import { disciplinesLookingFor, importedClassDisciplines, isRegisteredDiscipline, wiringDisciplines } from "../disciplines/registry";
 import { IFC_SYSTEM } from "../disciplines/types";
 import { activePackSet } from "../packs/scope";
 import { activeServiceRegistry, serviceById } from "../services/registry";
@@ -30,12 +30,12 @@ const SAYS_NOTHING = new Set(["", "other", "undefined", "notdefined", "userdefin
 /** What wires carry. */
 const WIRED = new Set<string>(["electric", "data", "signal"]);
 
-interface Label { readonly label: readonly string[]; readonly exact: string | undefined; readonly disciplines: readonly string[]; readonly wired: boolean }
+interface Label { readonly text: string; readonly label: readonly string[]; readonly exact: string | undefined; readonly disciplines: readonly string[]; readonly wired: boolean }
 
 /** The services in force that say whose a system is, by the words of their labels. */
 const labels = (): readonly Label[] => activePackSet().memo("kernel.service#system-labels", () => activeServiceRegistry().rows.flatMap((row) => {
-  const disciplines = row.asSystem ? systemKindDisciplines(row.id) : [];
-  return disciplines.length > 0 ? [{ label: wordsOf(row.label), exact: row.ifc.objectType?.toLowerCase(), disciplines, wired: WIRED.has(row.medium) }] : [];
+  const own = row.asSystem ? systemKindDisciplines(row.id) : [], disciplines = own.length > 0 ? [...own, ...disciplinesLookingFor(row.id)] : [];
+  return disciplines.length > 0 ? [{ text: row.label.toLowerCase(), label: wordsOf(row.label), exact: row.ifc.objectType?.toLowerCase(), disciplines, wired: WIRED.has(row.medium) }] : [];
 }));
 
 /** What one text, or one IFC type, says of whose a system is. */
@@ -48,13 +48,30 @@ interface Said {
   readonly wired: boolean;
 }
 
-/** Every service whose whole label is in the text counts. They settle it when no word is left that might say something else. */
+/** Between two names in one text ("Site Water / Fire Main"). */
+const BETWEEN = /[/\\;|&+]/;
+
+/** Which way a system flows. A part that says no more goes with the names beside it ("Chilled Water Supply/Return"). */
+const DIRECTION = new Set(["supply", "return"]);
+
+/** The names in one text, by their words. */
+function namesIn(text: string): readonly (readonly string[])[] {
+  const parts = text.split(BETWEEN).map(wordsOf), says = parts.map((part) => part.filter((word) => !MARK.test(word) && !PLACE.has(word)));
+  const ways = says.filter((part) => part.every((word) => DIRECTION.has(word))).flat();
+  return parts.map((part) => [...part, ...ways]);
+}
+
+/**
+ * Every service whose whole label is in the text counts. They settle it when no word is left that might say something else.
+ * A label put together from both sides of a separator counts too, but may be a chance, so it explains no word.
+ */
 function saidBy(text: string): Said {
   const phrase = text.trim().toLowerCase();
   if (!phrase) return { disciplines: [], settled: false, wired: true };
   const words = wordsOf(phrase), rows = labels(), exact = rows.filter((row) => row.exact === phrase);
   const found = [...exact, ...rows.filter(({ label }) => label.every((word) => words.includes(word)))];
-  const leftOver = words.some((word) => !MARK.test(word) && !PLACE.has(word) && !found.some(({ label }) => label.includes(word)));
+  const names = namesIn(text), whole = found.filter((row) => text.toLowerCase().includes(row.text) || names.some((name) => row.label.every((word) => name.includes(word))));
+  const leftOver = words.some((word) => !MARK.test(word) && !PLACE.has(word) && !whole.some(({ label }) => label.includes(word)));
   return { disciplines: [...new Set(found.flatMap((row) => row.disciplines))], settled: exact.length > 0 || (found.length > 0 && !leftOver), wired: found.every((row) => row.wired) };
 }
 

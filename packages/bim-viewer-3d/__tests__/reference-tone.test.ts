@@ -7,7 +7,7 @@
  */
 import * as THREE from "three";
 import { referencePresetDisplay, resolveReferenceDisplay, type ReferenceDisplay } from "@permitzip/bim-kernel";
-import { NORMAL_REFERENCE_TONE, PICK_HIGHLIGHT_ID, referenceMayWinPick, referenceTone, sameReferenceTone, setReferencePlanFaces, toneMaterial } from "../src/reference-tone";
+import { NORMAL_REFERENCE_TONE, PICK_HIGHLIGHT_ID, referenceMayWinPick, referenceTone, sameReferenceTone, setReferencePlanFaces, toneMaterial, type ReferenceTone } from "../src/reference-tone";
 import { ModelViewer3D } from "../src/viewer";
 import { ViewerPalette } from "../src/viewer-colors";
 
@@ -176,9 +176,11 @@ function fakeModel(categoryIds: Record<string, number[]> = {}) {
 }
 
 interface ViewerInternals {
+  onReferencesChanged: ModelViewer3D["onReferencesChanged"];
   setReferencePlacement: ModelViewer3D["setReferencePlacement"];
   setReferenceVisible: ModelViewer3D["setReferenceVisible"];
   referencePickRoot: THREE.Group;
+  readonly references: ReadonlyMap<string, { readonly hiddenIds: number[] }>;
   addReference: ModelViewer3D["addReference"];
   setReferenceTone: ModelViewer3D["setReferenceTone"];
   select: ModelViewer3D["select"];
@@ -235,7 +237,10 @@ describe("the viewer applies the tone to the linked model", () => {
       styleReferences: jest.fn(),
       invalidateShadows: jest.fn(),
     });
+    const heard: unknown[] = [];
+    viewer.onReferencesChanged((id, file, converted) => heard.push([id, file === (model as unknown), converted]));
     await viewer.addReference({ id: "arch", label: "New file", discipline: "architecture", bytes: new ArrayBuffer(8) });
+    expect(heard).toEqual([["arch", true, []]]);
     // A piece of the link that arrives later, with nobody touching the page, is drawn too.
     for (const arrived of listeners) {
       Object.assign(viewer, { redrawAsked: false });
@@ -249,6 +254,97 @@ describe("the viewer applies the tone to the linked model", () => {
       ["setVisible", [9], false],
       ["setVisible", [8], false],
     ]);
+  });
+
+  describe("with objects its view leaves out", () => {
+    const hides = (calls: readonly Call[]) => calls.filter(([name]) => name === "resetVisible" || name === "setVisible").map(([name, ids]) => (name === "resetVisible" ? "all back" : ids));
+    /** A file whose owners are read when the test says so. */
+    const reading = () => {
+      const asked: { answer: (ids: readonly number[]) => void; fail: () => void }[] = [];
+      const leavesOut = () => new Promise<readonly number[]>((answer, reject) => { asked.push({ answer, fail: () => reject(new Error("the reader stopped")) }); });
+      return { asked, leavesOut };
+    };
+    /** Waits for the thing itself, however long this machine takes. */
+    const until = async (so: () => boolean) => { while (!so()) await new Promise((done) => setTimeout(done)); };
+    const tone = (leavesOut: ReferenceTone["leavesOut"]): ReferenceTone => ({ ...NORMAL_REFERENCE_TONE, overrides: [{ category: "IFCROOF", visible: false, overlay: null }], ...(leavesOut ? { leavesOut } : {}) });
+
+    it("hides a category at once, and those when the file has been read", async () => {
+      const { model, calls } = fakeModel({ IFCROOF: [8] }), viewer = viewerWith({ arch: model }), { asked, leavesOut } = reading();
+      const applied = viewer.setReferenceTone("arch", tone(leavesOut));
+      await until(() => hides(calls).length > 1);
+      expect(hides(calls)).toEqual(["all back", [8]]);
+      asked[0]?.answer([3, 4]);
+      await applied;
+      expect(hides(calls)).toEqual(["all back", [8], "all back", [8, 3, 4]]);
+      // Known now, so a change of anything else shows none of them for a moment.
+      await viewer.setReferenceTone("arch", { ...tone(leavesOut), overrides: [] });
+      expect(hides(calls).slice(4)).toEqual(["all back", [3, 4]]);
+      expect(asked).toHaveLength(1);
+    });
+
+    it("asks once more after a failure, keeps the rest hidden, says so, and asks again only when asked to", async () => {
+      const { model, calls } = fakeModel({ IFCROOF: [8] }), viewer = viewerWith({ arch: model }), { asked, leavesOut } = reading();
+      const applied = viewer.setReferenceTone("arch", tone(leavesOut)), said = applied.then(() => "", (err: Error) => err.message);
+      await until(() => asked.length === 1 && hides(calls).length > 1);
+      asked[0]?.fail();
+      await until(() => asked.length === 2);
+      asked[1]?.fail();
+      expect(await said).toBe("the reader stopped");
+      expect([asked.length, hides(calls)]).toEqual([2, ["all back", [8]]]);
+      const again = viewer.setReferenceTone("arch", tone(leavesOut));
+      await until(() => asked.length === 3);
+      asked[2]?.answer([3]);
+      await again;
+      expect(hides(calls).at(-1)).toEqual([8, 3]);
+      await viewer.setReferenceTone("arch", tone(leavesOut));
+      expect(asked).toHaveLength(3);
+    });
+
+    it("forgets an answer the view no longer wants, a failure too", async () => {
+      const { model, calls } = fakeModel({ IFCROOF: [8] }), viewer = viewerWith({ arch: model }), { asked, leavesOut } = reading();
+      const first = viewer.setReferenceTone("arch", tone(leavesOut));
+      await until(() => asked.length === 1);
+      await viewer.setReferenceTone("arch", tone(undefined));
+      asked[0]?.fail();
+      await until(() => asked.length === 2);
+      asked[1]?.fail();
+      await expect(first).resolves.toBeUndefined();
+      expect(hides(calls).at(-1)).toEqual([8]);
+    });
+
+    it("says nothing of a read that fails once the model is closed", async () => {
+      const viewer = viewerWith({ arch: fakeModel().model }), { asked, leavesOut } = reading();
+      const applied = viewer.setReferenceTone("arch", tone(leavesOut));
+      await until(() => asked.length === 1);
+      Object.assign(viewer, { disposed: true });
+      asked[0]?.fail();
+      await until(() => asked.length === 2);
+      asked[1]?.fail();
+      await expect(applied).resolves.toBeUndefined();
+    });
+
+    it("hides only what the last of two overlapping changes asks for, whichever ends first", async () => {
+      const { model } = fakeModel({ IFCROOF: [8] }), gates: (() => void)[] = [], hidden = new Set<number>();
+      Object.assign(model, {
+        resetVisible: async () => hidden.clear(),
+        setVisible: async (ids: number[]) => {
+          for (const id of ids) hidden.add(id);
+          // The file's rooms: each change waits here until the test lets it go on.
+          if (ids.includes(9)) await new Promise<void>((go) => { gates.push(go); });
+        },
+      });
+      const viewer = viewerWith({ arch: model });
+      viewer.references.get("arch")?.hiddenIds.push(9);
+      const before = viewer.setReferenceTone("arch", tone(async () => [3, 4]));
+      await until(() => gates.length === 1);
+      const after = viewer.setReferenceTone("arch", tone(undefined));
+      await until(() => gates.length === 2);
+      gates[1]?.();
+      await after;
+      gates[0]?.();
+      await before;
+      expect([...hidden].sort()).toEqual([8, 9]);
+    });
   });
 
   it("halftone greys and fades the model's own materials; normal puts them back", async () => {
@@ -358,6 +454,19 @@ describe("the viewer applies the tone to the linked model", () => {
     await viewer.setReferenceTone("arch", tone);
     expect(calls).toContainEqual(["setVisible", [3], false]);
     expect(calls.some((c) => c[0] === "setVisible" && c[2] === false && (c[1] as number[] | undefined)?.includes(4))).toBe(false);
+  });
+
+  it("what a view's Show only leaves out is switched off with the rest it hides, and comes back", async () => {
+    const { model, calls } = fakeModel({ IFCDOOR: [3] });
+    const viewer = viewerWith({ arch: model });
+    const display = resolveReferenceDisplay({ visible: true, halftone: true, categories: { IFCDOOR: { visible: false } } }, "3d", "architecture");
+    const leavesOut = async () => [5, 6], tone = referenceTone(display, leavesOut);
+    expect([sameReferenceTone(tone, referenceTone(display, leavesOut)), sameReferenceTone(tone, referenceTone(display, async () => [5, 6])), sameReferenceTone(tone, referenceTone(display))]).toEqual([true, false, false]);
+    await viewer.setReferenceTone("arch", tone);
+    expect(calls).toContainEqual(["setVisible", [3, 5, 6], false]);
+    calls.length = 0;
+    await viewer.setReferenceTone("arch", referenceTone(display));
+    expect(calls).toContainEqual(["setVisible", [3], false]);
   });
 
   it("hidden hides the model object", async () => {

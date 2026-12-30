@@ -225,6 +225,7 @@ viewsMarkerLevel = views:marker_level
 viewsPartMarkFilter = views:part_mark_filter
 viewsRangeAndBrowser = views:range_and_browser
 viewsRunLabelMoves = views:run_label_moves
+viewsShowOnly = views:show_only_disciplines
 viewsSiteImagery = views:site_imagery
 viewsSurfaceColors = views:surface_colors
 viewsTemplates = views:templates
@@ -452,6 +453,7 @@ views:profile
 views:profile-band-elevation
 views:range_and_browser
 views:run_label_moves
+views:show_only_disciplines
 views:site_imagery
 views:surface_colors
 views:templates
@@ -678,6 +680,7 @@ views:profile
 views:profile-band-elevation
 views:range_and_browser
 views:run_label_moves
+views:show_only_disciplines
 views:site_imagery
 views:surface_colors
 views:templates

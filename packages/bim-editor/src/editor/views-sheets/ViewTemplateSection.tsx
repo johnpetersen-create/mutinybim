@@ -45,6 +45,7 @@ import {
   viewDisciplineChoices,
   type QuickProps,
 } from './ViewPropertyFields'
+import { ShowOnlyField, showOnlyLabel, UnidentifiedField } from './ShowOnlyField'
 import { VIEW_TYPE_LABEL, newId, type SubmitCommand } from './types'
 
 export const TEMPLATE_LOCK_LABELS: Readonly<Record<ViewTemplateLockKey, string>> = {
@@ -62,7 +63,7 @@ export const TEMPLATE_LOCK_HINTS: Readonly<Record<ViewTemplateLockKey, string>> 
   category_overrides: 'Category visibility, halftones, pens, and drafting categories.',
   detail_level: 'Detail level, scale, graphics profile, symbol size, line codes, stacked-run offsets, and cut pattern.',
   visual_style: 'Visual style, surface colors and hidden-line display.',
-  discipline: 'Discipline, browser group, and reference disciplines.',
+  discipline: 'Discipline, browser group, reference disciplines, and what the view shows only.',
   annotations: 'Clearance outlines, labels and repetitive device marks.',
   pack_props: 'Add-on graphics, overlays, and custom view properties.',
 }
@@ -85,6 +86,7 @@ const ARRAY_TEMPLATE_KEYS = [
   'hiddenDraftingCategories',
   'hiddenLineCategories',
   'showReferenceDisciplines',
+  'showOnlyDisciplines',
 ] as const
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -237,7 +239,7 @@ function buildTemplatePropsPatch(before: ViewProps, after: ViewProps): ViewProps
   return patch as ViewPropsPatch
 }
 
-function summarizeGroupProps(props: ViewProps, group: ViewTemplateLockKey, units: UnitSystem): string {
+function summarizeGroupProps(props: ViewProps, group: ViewTemplateLockKey, units: UnitSystem, model?: ModelState | null): string {
   switch (group) {
     case 'detail_level': {
       const parts: string[] = []
@@ -257,6 +259,8 @@ function summarizeGroupProps(props: ViewProps, group: ViewTemplateLockKey, units
     case 'discipline': {
       const parts: string[] = []
       parts.push(props.discipline ? disciplineLabel(props.discipline) : 'All in ink')
+      const only = showOnlyLabel(model, props)
+      if (only) parts.push(`Only ${only}`)
       if (props.browserGroup) parts.push(props.browserGroup)
       return parts.join(' · ')
     }
@@ -989,8 +993,10 @@ function ManageViewTemplatesDialog({
     }
     setError(null)
     const trimmedDesc = draftDescription.trim()
+    const seen = extractTemplatePropsFromView(resolvedProps, draftLocks)
     const propsPatch = includeCurrentViewProps
-      ? extractTemplatePropsFromView(resolvedProps, draftLocks)
+      // A view whose box nobody touched says nothing of it, and shows them. A template that hid them would keep doing so.
+      ? { ...seen, ...(seen.showOnlyDisciplines && seen.showOnlyUnidentified === undefined ? { showOnlyUnidentified: true } : {}) }
       : propsDirty
         ? buildTemplatePropsPatch((selected.props ?? {}) as ViewProps, draftProps)
         : undefined
@@ -1114,6 +1120,15 @@ function ManageViewTemplatesDialog({
                 </SelectContent>
               </Select>
             </Field>
+            <ShowOnlyField
+              id="vt-prop-show-only"
+              model={model}
+              props={draftProps}
+              disabled={!canEdit}
+              forTemplate
+              onChange={(showOnlyDisciplines) => patchDraft({ showOnlyDisciplines })}
+            />
+            <UnidentifiedField id="vt-prop-show-unidentified" props={draftProps} disabled={!canEdit} onChange={(showOnlyUnidentified) => patchDraft({ showOnlyUnidentified })} />
             <Field>
               <FieldLabel htmlFor="vt-prop-browser-group">Project Browser group</FieldLabel>
               <Input
@@ -1371,7 +1386,7 @@ function ManageViewTemplatesDialog({
                             </span>
                             <span className="flex shrink-0 items-center gap-1.5">
                               <span className="max-w-[11rem] truncate text-[11px] font-normal text-muted-foreground">
-                                {summarizeGroupProps(draftProps, key, units)}
+                                {summarizeGroupProps(draftProps, key, units, model)}
                               </span>
                               <Badge
                                 variant={isLocked ? 'secondary' : 'outline'}

@@ -960,7 +960,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   /** Views, sheets and what is placed on them: unchanged (same object) while an edit touches no document. */
   const documentsModel = useDocumentsModel(modelStore)
   const index = useDocumentIndex(modelStore)
-  useModelPacks(model)
+  const packs = useModelPacks(model)
   const requestedView = requested.kind === 'view' ? index?.views.find((v) => v.id === requested.id) ?? null : null
   const requestedSheet = requested.kind === 'sheet' ? index?.sheets.find((s) => s.id === requested.id) ?? null : null
   /** The open view or sheet was removed (by someone else, or deleted here): show the 3D model; undo brings it back open. */
@@ -1065,10 +1065,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const backgroundLevels = useMemo(() => (documentsModel ? modelLevels(documentsModel) : []), [documentsModel])
   const backgroundCutContext = useMemo(
     () => ({
-      elements: documentsModel?.elements, projectReferenceIds,
+      elements: documentsModel?.elements, projectReferenceIds, packs,
       referenceRevision: JSON.stringify(currentReferences.map(r => [r.id, r.url, r.ifcPlacement, r.discipline])),
     }),
-    [documentsModel?.elements, projectReferenceIds, currentReferences],
+    [documentsModel?.elements, projectReferenceIds, currentReferences, packs],
   )
   const { backgrounds, states: backgroundStates } = useViewBackgroundsFrom(
     host.data.viewBackgrounds,
@@ -1883,6 +1883,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     openView: openView ?? null,
     views: index?.views ?? [],
     elements: model?.elements,
+    modelId: model?.modelId,
+    packs,
     userId,
     userName,
     canEdit,

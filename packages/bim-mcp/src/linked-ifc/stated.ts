@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { ItemAttribute, ItemData, ItemsDataConfig } from "@thatopen/fragments";
+import type { ItemsDataConfig } from "@thatopen/fragments";
+import { NAME_MAX, attribute, classOf, idOf, inChunks, predefinedTypeOf, related, textOf, type ItemAttribute, type ReadItems, type StatedItem } from "@permitzip/bim-ifc/linked/items";
+
+export type { ReadItems };
 
 /**
  * What a linked file states about an occurrence, read from the same immutable
@@ -23,16 +26,6 @@ export interface StatedFacts {
   occupants?: number;
 }
 
-/** Fragments' synchronous getItemsData. */
-export type ReadItems = (ids: number[], config: Partial<ItemsDataConfig>) => ItemData[];
-
-export interface StatedItem {
-  readonly id: number;
-  readonly ifcClass: string;
-}
-
-export const NAME_MAX = 200;
-const CHUNK = 1000;
 /** Elements whose property sets and relations are opened; the rest keep their name only. Matches the script slice's element cap. */
 export const STATED_DETAIL_LIMIT = 20_000;
 
@@ -63,37 +56,6 @@ const TYPE_SETS = query(["Name"], "HasPropertySets");
 const SET_VALUES = query(["Name", "NominalValue"], "HasProperties");
 const VOIDED = query(["Name"], "VoidsElements");
 const UNITS = query(["UnitType", "Name", "Prefix"], "Units");
-
-export function attribute(item: ItemData | undefined, key: string): ItemAttribute | undefined {
-  const value = item?.[key];
-  return value && !Array.isArray(value) ? value : undefined;
-}
-
-export function textOf(item: ItemData | undefined, key: string): string | undefined {
-  const value: unknown = attribute(item, key)?.value;
-  if (typeof value !== "string") return undefined;
-  const trimmed = value.trim();
-  return trimmed ? trimmed.slice(0, NAME_MAX) : undefined;
-}
-
-export function related(item: ItemData | undefined, key: string): ItemData[] {
-  const value = item?.[key];
-  return Array.isArray(value) ? value : [];
-}
-
-export function idOf(item: ItemData): number | undefined {
-  const value: unknown = attribute(item, "_localId")?.value;
-  return typeof value === "number" && Number.isInteger(value) ? value : undefined;
-}
-
-export const classOf = (item: ItemData): string => {
-  const value: unknown = attribute(item, "_category")?.value;
-  return typeof value === "string" ? value.toUpperCase() : "";
-};
-
-export function inChunks(ids: readonly number[], each: (chunk: number[]) => void): void {
-  for (let i = 0; i < ids.length; i += CHUNK) each(ids.slice(i, i + CHUNK));
-}
 
 function addTo(lists: Map<number, number[]>, key: number, value: number): void {
   const list = lists.get(key);
@@ -137,11 +99,6 @@ export interface SlabFacts {
 }
 
 const SLAB = /^IFCSLAB(?:STANDARDCASE|ELEMENTEDCASE)?$/;
-
-export function predefinedTypeOf(item: ItemData | undefined): string | undefined {
-  const value = textOf(item, "PredefinedType")?.toUpperCase();
-  return value === "NOTDEFINED" ? undefined : value;
-}
 
 /** Each slab's type and whole. Read for every slab, past `STATED_DETAIL_LIMIT`: they decide which slabs are roofs. */
 export function readSlabs(read: ReadItems, items: readonly StatedItem[]): Map<number, SlabFacts> {

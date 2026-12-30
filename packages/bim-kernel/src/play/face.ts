@@ -28,6 +28,8 @@ export interface PlayContext {
   readonly startViewId: string | null;
   /** The saved views a guest gets: that one, and every one with a game to play. */
   readonly viewIds: ReadonlySet<string>;
+  /** Which of those views leave this record out by their Show only (`guestShowOnly`). */
+  leftOutOf(el: BimElement, elements: ModelState["elements"]): readonly string[];
   /** Whether this record is in their copy at all. */
   sent(id: string): boolean;
   /** Whether a placed part, a person or a game uses this part type. */

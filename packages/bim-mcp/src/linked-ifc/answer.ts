@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { OwnerFacts } from "./owner-facts";
+import type { OwnerFacts } from "@permitzip/bim-ifc/linked/owner-facts";
 
 /** Most the worker may print for one file. Past it the reader has nothing of the file at all. */
 export const MAX_ANSWER_BYTES = 12 * 1024 ** 2;

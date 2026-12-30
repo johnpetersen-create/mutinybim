@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { revitSystemOf } from "@permitzip/bim-ifc/revit-mep";
+import { revitSystemOf } from "../import/revit-mep";
 import type { LinkedSystem } from "@permitzip/bim-kernel";
-import { boundedSystems } from "./owner-facts";
+import { boundedSystems, type OwnerFacts } from "./owner-facts";
 
 /** One property Revit writes of the system a piece is in, with the set it is in. */
 export interface RevitWord {
@@ -37,4 +37,10 @@ export function revitSystems(own: readonly RevitWord[], type: readonly RevitWord
   const classified = valuesOf("System Classification", own, type), kinds = classified.length > 0 ? classified : valuesOf("System Type", own, type);
   const systems = [...new Set(kinds.flatMap((kind) => kind.split(",")).map((kind) => kind.trim()).filter(Boolean))].map((objectType) => ({ objectType }));
   return systems.length > 0 ? boundedSystems(systems, cut || kinds.length > 1 || valuesOf("System Name", own, type).length > 1) : [];
+}
+
+/** An object's facts as the index gives them: Revit's words as the systems they name. */
+export function withRevitSystems({ revit, ...said }: OwnerFacts): Omit<OwnerFacts, "revit"> & { readonly revitSystems?: readonly LinkedSystem[] } {
+  const named = revit ? revitSystems(revit.own, revit.type) : [];
+  return { ...said, ...(named.length > 0 ? { revitSystems: named } : {}) };
 }

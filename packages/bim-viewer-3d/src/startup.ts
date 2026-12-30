@@ -6,5 +6,5 @@ export { currentHeapUtilization, getDeviceBudgets } from "./device-profile";
 export { elevationCut } from "./orientation";
 export type { Projection } from "./projection-kinds";
 export { convertedSources } from "./reference-replaced";
-export { referenceTone } from "./reference-tone-plan";
+export { referenceTone, type ReferenceLeavesOut } from "./reference-tone-plan";
 export { arrowsBelongTo, GAME_WALK_HELP, lookKeyOf, walkKeyOf, WALK_START_CODE } from "./walk-keys";

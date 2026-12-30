@@ -11,6 +11,7 @@ import { isCutOff } from "./ifc-complete";
 import { planRequest, type CutInput } from "./ifc-plan-input";
 import { z } from "zod";
 import { BRANCH_SEPARATOR, isReferencePlan, modelLevels, type ModelState, type ReferencePlan, type SheetReference, type ViewElement } from "@permitzip/bim-kernel";
+import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { backgroundCutFor, sheetReferenceOf } from "@permitzip/bim-editor/contracts/building-model/view-background-request";
 import type { IfcReference } from "@permitzip/bim-script/model-files";
 import { packagePlanWorker } from "./ifc-plan-package";
@@ -206,12 +207,13 @@ export async function scriptPlans(model: ModelState, views: readonly ViewElement
   const levels = modelLevels(model);
   const byCut = new Map<string, { references: readonly SheetReference[]; missing: string }>();
   for (const view of views) {
-    const cut = backgroundCutFor(view, levels, [], { elements: model.elements });
+    // In the model's own scope: its add-ons' disciplines and systems go with the request.
+    const cut = withModelStatePacks(model, () => backgroundCutFor(view, levels, [], { elements: model.elements }));
     if (cut?.kind !== "plan") continue;
     const key = JSON.stringify(cut);
     let drawn = byCut.get(key);
     if (!drawn) {
-      if (byCut.size >= 8) throw new Error("Render fewer linked plans together.");
+      if (byCut.size >= 8) throw new Error("These views need more than 8 different linked plans. Each different level, view range or Show only choice needs its own. Ask for fewer views at a time, or give views of the same level the same Show only.");
       // Process failures can include the command line, local paths and user-supplied linked file labels.
       const answer = await read(model.modelId, cut, allowed).catch((error: unknown) => {
         if (error instanceof PlanCutFailure) throw error;

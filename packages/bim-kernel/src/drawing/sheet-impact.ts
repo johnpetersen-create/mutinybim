@@ -1,3 +1,4 @@
+import { withDefaultModelStatePacks } from "../packs/scope";
 import { unitSystemOf, type UnitSystem } from "../display-units";
 // SPDX-License-Identifier: Apache-2.0
 /**
@@ -21,7 +22,7 @@ import { unitSystemOf, type UnitSystem } from "../display-units";
  * Shared across the editor's Visual Branch Diff, Agent Proposal Review Queue,
  * and `@permitzip/bim-script` (`documents.impactedSheets`).
  */
-import { planRequestsRun } from "./view-visibility";
+import { viewRequests } from "./view-visibility";
 import { elementsDrawnInView } from "./element-in-crop";
 import { compareSheetReportOrder } from "./set-order";
 import { detailItemBounds } from "../annotation/detailing";
@@ -32,6 +33,8 @@ import { evaluateChart } from "../charts/evaluate";
 import { chartReadsChange, chartViewPrimitives } from "../charts/view";
 import { documentIndex } from "../commands/views";
 import { disciplineDraws } from "../import/imported-disciplines";
+import { leftOutByShowOnly } from "../import/show-only";
+import { resolveViewProps } from "../documents";
 import type { DrawingItem } from "../documents";
 import { levelOf } from "../fields/providers/level-room";
 import { compareModels, type ElementDiffStatus, type ModelDiffSummary } from "../graph/model-diff";
@@ -1026,13 +1029,14 @@ function projectElementOntoViewport(
     if (elLvl && !levels.has(elLvl)) return null;
   }
 
+  if (withDefaultModelStatePacks(model, () => leftOutByShowOnly(model.elements, resolveViewProps(model.elements, view).props, el))) return null;
   if (el.kind === "part" && planParts) {
     if (!planParts.has(elementId)) return null;
   } else {
     const viewDisc = typeof view.props?.discipline === "string" ? view.props.discipline : undefined;
     const elDisc = elementDiscipline(el);
     if (viewDisc && elDisc && viewDisc !== "coordination" && viewDisc !== "general" && !disciplineDraws(viewDisc, model.elements, el)) {
-      if (!planRequestsRun(model.elements, view, el) || !elementsDrawnInView(model, view, new Set([elementId])).length) return null;
+      if (!viewRequests(model.elements, view, el) || !elementsDrawnInView(model, view, new Set([elementId])).length) return null;
     }
   }
 

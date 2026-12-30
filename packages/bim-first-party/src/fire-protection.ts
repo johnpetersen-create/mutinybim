@@ -37,7 +37,7 @@ const FIRE_PROTECTION_CLASSES: readonly ImportedClass[] = [
 ];
 
 export const FIRE_PROTECTION_DISCIPLINES: readonly DisciplineDef[] = [
-  { id: "fire_protection", label: "Fire protection", group: MEP, display: { colour: "#dc2626" }, defaultResponsibleRole: "Fire protection engineer of record", ifc: { systemType: "FIREPROTECTION" }, sheetPrefixes: ["FP"], importedClasses: FIRE_PROTECTION_CLASSES },
+  { id: "fire_protection", label: "Fire protection", group: MEP, display: { colour: "#dc2626" }, defaultResponsibleRole: "Fire protection engineer of record", ifc: { systemType: "FIREPROTECTION" }, sheetPrefixes: ["FP"], importedClasses: FIRE_PROTECTION_CLASSES, linkedServices: ["civil.fire_water"] },
   { id: "fire_alarm", label: "Fire alarm", parent: "fire_protection", group: MEP, display: { colour: "#ea580c" }, defaultResponsibleRole: "Fire alarm engineer of record", ifc: { systemType: "FIREPROTECTION", name: "Fire alarm" } },
   { id: "fire_sprinkler", label: "Fire sprinkler", parent: "fire_protection", group: MEP, display: { colour: "#b91c1c" }, defaultResponsibleRole: "Fire sprinkler engineer of record", ifc: { systemType: "FIREPROTECTION", name: "Fire sprinkler" } },
 ];

@@ -424,6 +424,7 @@ import { showcaseIfcClassificationImport, showcaseIfcClassificationImportSheet }
 import { IFC_IMPORT_CHECKS_SYSTEM_ID, showcaseIfcImportChecks, showcaseIfcImportChecksSheet } from "./showcase-ifc-import-checks";
 import { showcaseHiddenLinkedElementsSheet } from "./showcase-hidden-linked-elements";
 import { showcaseLinkedTradesSheet } from "./showcase-linked-trades";
+import { showcaseShowOnlySheet } from "./showcase-show-only";
 import { showcaseLocalLinkedObjectsSheet } from "./showcase-local-linked-objects";
 import { showcaseLinkedPropertiesAdviceSheet } from "./showcase-linked-properties-advice";
 import { showcaseLayoutPointsSheet } from "./showcase-layout-points";
@@ -11025,6 +11026,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseLocalLinkedObjectsSheet());
   // Sheet G-964: whose work each object of a linked file is, by its class, type, subtype and system, as a script reads it.
   m = runCmds(m, showcaseLinkedTradesSheet());
+  // Sheet G-968: one part of Level 1 showing everything, only its plumbing and only its mechanical work, and the plumbing in 3D.
+  m = runCmds(m, showcaseShowOnlySheet());
   // Sheet G-923: a linked element with no properties; the panel's advice names the program the file says wrote it.
   m = runCmds(m, showcaseLinkedPropertiesAdviceSheet());
   // Sheet G-928: a made-up point cloud linked as a reference, cut at 1.2 m, with the straight wall candidates fitted to the

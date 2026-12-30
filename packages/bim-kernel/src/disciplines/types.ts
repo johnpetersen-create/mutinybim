@@ -102,6 +102,13 @@ export interface DisciplineDef {
    * from it. Absent: none.
    */
   readonly importedClasses?: readonly ImportedClass[];
+  /**
+   * Services of other disciplines, by id, whose systems this one also looks
+   * for in a linked file, where a label is all there is to go by. A system of
+   * the model itself is its own service's discipline's alone. One whose add-on
+   * is off does nothing.
+   */
+  readonly linkedServices?: readonly string[];
 }
 
 /** The class a row names to list the systems that are a discipline's work, by predefined type. They settle an object several disciplines share (`ifcObjectDisciplines`). */

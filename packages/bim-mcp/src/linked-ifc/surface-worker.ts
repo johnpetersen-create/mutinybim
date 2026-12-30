@@ -12,7 +12,7 @@ import { z } from "zod";
 import { Elevations, type Probe } from "./elevations";
 import { fitStraightBody, MAX_STRAIGHT_VERTICES } from "./straight-body";
 import { answerText } from "./answer";
-import { readOwners, type OwnerFacts } from "./owner-facts";
+import { readOwners, type OwnerFacts } from "@permitzip/bim-ifc/linked/owner-facts";
 import { readPartClasses, readSlabs, readStated, type ReadItems, type StatedFacts } from "./stated";
 
 type Indexed = Pick<LinkedSurfaceElement, "globalId" | "ifcClass" | "box" | "straight" | "trianglesMm" | "footprint" | "footprintHoles" | "footprintSource"> & StatedFacts & { roof?: 1; owner?: number };

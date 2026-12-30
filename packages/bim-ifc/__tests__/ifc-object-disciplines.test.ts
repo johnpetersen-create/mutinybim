@@ -311,6 +311,12 @@ describe("whose an object is, by its class and the systems its file names", () =
     [{ name: "Domestic Cold Water - Fire Main" }, ANY], [{ name: "Domestic Cold Water; Fire Main" }, ANY], [{ name: "Domestic Cold Water and Fire Main" }, ANY], [{ name: "Domestic Cold Water / Fire Main" }, ANY],
     [{ name: "Domestic Cold Water | Standpipe" }, ANY], [{ name: "Domestic Cold Water (Fire)" }, ANY], [{ name: "Domestic Cold Water Riser" }, ANY],
     [{ name: "Domestic Cold Water / Fire Protection Wet" }, [P, F]], [{ name: "Domestic Cold Water Hydronic Supply" }, [M, P]],
+    // A fire main on the site is civil's to lay and fire protection's to look for. A label found across a separator may be a chance, so it settles nothing.
+    [{ name: "Site Fire Water" }, [C, F]], [{ name: "Fire Water (Site) 2" }, [C, F]], [{ objectType: "SITE_FIRE_WATER" }, [C, F]], [{ name: "Site Water" }, [C]],
+    [{ name: "Site Water / Fire Main" }, [C, ...ANY]], [{ name: "Site Water + Fire" }, [C, ...ANY]], 
+    // A part that only says which way it flows is no system of its own. It explains no other word.
+    [{ name: "Chilled Water Supply/Return" }, [M]], [{ name: "Heating Water Supply & Return 2" }, [M]], [{ name: "Domestic Hot Water / Return" }, [P]], [{ name: "Hydronic / Supply" }, [M]],
+    [{ name: "Fire Main / Supply" }, ANY], [{ name: "Chilled Water Supply/Return/Sprinkler" }, ANY], [{ name: "Domestic Cold Water / Supply" }, ANY], [{ name: "Site Water / Fire Main / Supply" }, [C, ...ANY]],
     // Words in any alphabet are words.
     [{ name: "消防 / Domestic Cold Water" }, ANY], [{ name: "Domestic Cold Water 水" }, ANY], [{ name: "Пожарный Domestic Cold Water" }, ANY], [{ name: "Domestic Cold Water é" }, ANY],
     // A kind or type nobody here recognises, beside a name they do.
@@ -426,6 +432,8 @@ describe("an object in the model", () => {
       for (const from of [{}, { provenance: FROM_IFC }]) {
         expect([kind, shown(run(kind, "pipe", P, from), system("hydronic_supply"))]).toEqual([kind, [M]]);
         expect([kind, shown(run(kind, "pipe", P, from), system("fire_protection_wet"))]).toEqual([kind, [F]]);
+        // Of the model itself it is civil's alone: only a linked file's is fire protection's too.
+        expect([kind, shown(run(kind, "pipe", P, from), system("civil.fire_water"))]).toEqual([kind, [C]]);
         // In a system of no known kind, or one that isn't here, a pipe may be either's; a file's may be a sprinkler's too.
         for (const rest of [[system("other")], []]) expect([kind, shown(run(kind, "pipe", P, from), ...rest)]).toEqual([kind, sorted("provenance" in from ? [M, P, F] : [M, P])]);
         expect([kind, shown(run(kind, "duct", M, from), system("other"))]).toEqual([kind, [M]]);

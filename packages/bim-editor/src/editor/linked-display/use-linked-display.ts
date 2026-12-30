@@ -11,6 +11,8 @@ import {
   resolveCanvasDisplay,
   resolveReferenceDisplay,
   resolveViewProps,
+  hidesUnidentified,
+  showOnlyOf,
   withCategoriesShown,
   withCategoryDisplay,
   withCategoryOverhead,
@@ -28,9 +30,11 @@ import {
   type Aabb3,
   type ViewElement,
 } from '@permitzip/bim-kernel'
+import type { PackSet } from '@permitzip/bim-kernel/packs'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import { referenceTone } from '@permitzip/bim-viewer-3d/startup'
 import { linkedCategoryNoun } from './linked-category-names'
+import { followLinkedFiles, linkedLeavesOut } from './linked-show-only'
 import { workingViewName } from '../views-sheets/use-crop-3d'
 import { newId, type SubmitCommand } from '../views-sheets/types'
 
@@ -85,6 +89,9 @@ interface Args {
   readonly views: readonly ViewElement[]
   /** Optional model elements so bound view templates resolve cleanly via `resolveViewProps`. */
   readonly elements?: Readonly<Record<string, BimElement>>
+  readonly modelId?: string
+  /** The model's add-ons, which say whose work a linked object is. */
+  readonly packs?: PackSet
   readonly userId: string
   readonly userName: string
   readonly canEdit: boolean
@@ -163,8 +170,20 @@ export function useLinkedDisplay(args: Args): LinkedDisplay {
     })
   }, [targetKey, rawStored, surface, discipline])
 
+  // Of the view that is open, as for the model's own objects: the free model shows everything.
+  const shown = useMemo(() => (openView ? (elements ? resolveViewProps(elements, openView).props : openView.props) : undefined), [elements, openView])
+  const showOnly = showOnlyOf(shown)?.join('\n'), hidesUnclear = hidesUnidentified(shown)
+  // The model's add-ons say whose work a class is, so a change of them asks again.
+  const referenceIds = references.map(({ id }) => id).join('\n')
+  // The same function while nothing it says changes: a new one has the viewer ask every object again.
+  const leavesOut = useMemo(() => {
+    if (showOnly === undefined) return undefined
+    const props = { showOnlyDisciplines: showOnly.split('\n'), showOnlyUnidentified: !hidesUnclear }
+    return new Map(referenceIds.split('\n').map((id) => [id, linkedLeavesOut(props, args.packs, args.modelId === undefined ? undefined : { modelId: args.modelId, referenceId: id })]))
+  }, [showOnly, hidesUnclear, args.packs, args.modelId, referenceIds])
+
   // The canvas follows the view's display, resolved for the canvas (a drawing view's display applies when its live model is in the canvas).
-  const tones = useMemo(() => references.map((r) => ({ id: r.id, tone: referenceTone(resolveCanvasDisplay(stored(r.id), surface, discipline(r.id))) })), [references, stored, surface, discipline])
+  const tones = useMemo(() => references.map((r) => ({ id: r.id, tone: referenceTone(resolveCanvasDisplay(stored(r.id), surface, discipline(r.id)), leavesOut?.get(r.id)) })), [references, stored, surface, discipline, leavesOut])
   const notifyRef = useRef(notify)
   const onVisibilityChangeRef = useRef(onVisibilityChange)
   useEffect(() => {
@@ -179,12 +198,16 @@ export function useLinkedDisplay(args: Args): LinkedDisplay {
     }
     onVisibilityChangeRef.current?.(visibleIds)
   }, [references.length, tones])
+  // Before the tones, which ask what each file says.
+  useEffect(() => (viewer && args.modelId !== undefined ? followLinkedFiles(args.modelId, viewer) : undefined), [viewer, args.modelId])
   useEffect(() => {
     if (!viewer) return
+    const failed = () => notifyRef.current("The linked model's display couldn't be applied in the canvas. Its printed drawing still follows the setting.", 'error')
+    viewer.onReferenceToneFailed = failed
     for (const { id, tone } of tones) {
       viewer.setReferenceTone(id, tone).catch((err: unknown) => {
         console.error('[useLinkedDisplay] applying the linked model display failed', { id, err })
-        notifyRef.current("The linked model's display couldn't be applied in the canvas. Its printed drawing still follows the setting.", 'error')
+        failed()
       })
     }
   }, [viewer, tones])

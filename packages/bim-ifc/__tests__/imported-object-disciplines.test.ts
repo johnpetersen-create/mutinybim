@@ -10,7 +10,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DISCIPLINE_POINT, base64UrlEncode, buildSheetSceneFor, buildViewScene, canonicalJson, collectLegendData, contentDigestOfSync, disciplineDraws, drawnDisciplinesOf, executeCommand, explainPlanVisibility, findImpactedSheets, frameForViewport, generateMlDsa87Key, importSourceOf, importedClassDisciplines, landImport, listDisciplines, partitionOf, planAutoPartMarks, playCopy, recordSetChanges, recordSetManifest, recordSetPlan, sheetsShowingElements, shownOnSheets, signRecordSet, updatePlayCopy, verifyRecordSet, withUpgradePolicy, type BimElement, type ModelState, type PartInstance, type PartTypeElement, type ViewElement, type Viewport } from "@permitzip/bim-kernel";
+import { DISCIPLINE_POINT, activeServiceRegistry, base64UrlEncode, buildSheetSceneFor, buildViewScene, canonicalJson, collectLegendData, contentDigestOfSync, disciplineDraws, drawnDisciplinesOf, executeCommand, explainPlanVisibility, findImpactedSheets, frameForViewport, generateMlDsa87Key, importSourceOf, importedClassDisciplines, landImport, linkedObjectDisciplines, listDisciplines, partitionOf, planAutoPartMarks, playCopy, recordSetChanges, recordSetManifest, recordSetPlan, sheetsShowingElements, shownOnSheets, signRecordSet, updatePlayCopy, verifyRecordSet, withUpgradePolicy, type BimElement, type DisciplineDef, type ModelState, type PartInstance, type PartTypeElement, type ViewElement, type Viewport } from "@permitzip/bim-kernel";
 import { openScheduleWithFallback, scheduleCellAt } from "@permitzip/bim-kernel/schedules";
 import { PackSet, bindModelPacks, contribute, definePack, unbindModelPacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import { partTypeItemSchema } from "@permitzip/bim-library";
@@ -77,6 +77,15 @@ describe("the table of IFC classes and disciplines", () => {
     expect(rows.flatMap(({ of, entity, only, except }) => [...(only ?? []), ...(except ?? [])].filter((t) => t !== "" && !predefinedTypes(entity).has(t)).map((t) => `${of} ${entity} ${t}`))).toEqual([]);
     const keys = rows.map((r) => `${r.of} ${r.entity}${r.unknownSystem ? " in no known system" : ""}`);
     expect(keys.filter((key, i) => keys.indexOf(key) !== i)).toEqual([]);
+  });
+
+  it("also looks only for systems of a service that exists, and reads past a list an add-on wrote wrong", () => {
+    const services = new Set(activeServiceRegistry().rows.map(({ id }) => id)), named = listDisciplines().flatMap((row) => row.linkedServices ?? []);
+    expect(named).toContain("civil.fire_water");
+    expect(named.filter((id) => !services.has(id))).toEqual([]);
+    const wrong = { id: "firm:odd", label: "Odd", display: { colour: "#112233" }, linkedServices: 7 } as unknown as DisciplineDef;
+    const all = PackSet.create([], { firm: [contribute(DISCIPLINE_POINT, [wrong])] });
+    expect(withPackSet(all, () => linkedObjectDisciplines({ ifcClass: "IFCPIPESEGMENT", systems: [{ name: "Site Fire Water" }] }))).toEqual(["civil", "fire_protection"]);
   });
 
   it.each([

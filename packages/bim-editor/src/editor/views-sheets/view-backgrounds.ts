@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { isReadonlyArray, isReferencePlan, modelLevels, sheetViewports, type ModelState, type Sheet, type Level, type SheetReference, type ViewBackgrounds, type ViewElement } from '@permitzip/bim-kernel'
+import { withModelStatePacks, withPackSet } from '@permitzip/bim-kernel/packs'
 import { getDeviceBudgets } from '@permitzip/bim-viewer-3d/startup'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { backgroundCutFor, sheetReferenceOf, type BackgroundCutContext, type ViewBackgroundCut } from '../../contracts/building-model/view-background-request'
@@ -244,7 +245,7 @@ export async function sheetPrintBackgrounds(
   const levels = modelLevels(model)
   const backgrounds: Record<string, readonly SheetReference[]> = {}
   for (const { view } of sheetViewports(model, sheet)) {
-    const req = backgroundCutFor(view, levels, [], { ...context, elements: model.elements })
+    const req = withModelStatePacks(model, () => backgroundCutFor(view, levels, [], { ...context, elements: model.elements }))
     if (!req) continue
     try {
       const answer = await backgroundForFrom(port, projectId, req, cutKey(req, context.referenceRevision), context.projectReferenceIds)
@@ -276,16 +277,17 @@ export function useViewBackgroundsFrom(
 ): { backgrounds: ViewBackgrounds; states: Readonly<Record<string, BackgroundState>> } {
   const elements = context?.elements
   const projectReferenceIds = context?.projectReferenceIds
+  const packs = context?.packs
   const keyed = useMemo(
     () =>
       views.flatMap((v) => {
-        const req = backgroundCutFor(v, levels, [], elements || projectReferenceIds ? { elements, projectReferenceIds } : undefined)
+        const req = withPackSet(packs, () => backgroundCutFor(v, levels, [], elements || projectReferenceIds ? { elements, projectReferenceIds } : undefined))
         if (!req) return []
         const cut = cutKey(req, context?.referenceRevision)
         const scope = JSON.stringify([portId(port), projectId, context?.referenceRevision, v.id])
         return [{ viewId: v.id, req, cut, scope, key: cacheKey(port, projectId, cut) }]
       }),
-    [views, levels, elements, projectReferenceIds, context?.referenceRevision, projectId, port],
+    [views, levels, elements, packs, projectReferenceIds, context?.referenceRevision, projectId, port],
   )
   const [slots, setSlots] = useState<Readonly<Record<string, Slot>>>(() => {
     const held: Record<string, Slot> = {}
@@ -420,6 +422,7 @@ export function useWarmViewBackgroundsFrom(
   const warmMax = getDeviceBudgets().viewBackgroundWarmMax
   const elements = context?.elements
   const projectReferenceIds = context?.projectReferenceIds
+  const packs = context?.packs
   const pending = useMemo(() => {
     if (warmMax <= 0) return []
     const cutContext = elements || projectReferenceIds ? { elements, projectReferenceIds } : undefined
@@ -427,7 +430,7 @@ export function useWarmViewBackgroundsFrom(
     const out: { readonly req: ViewBackgroundCut; readonly key: string }[] = []
     for (const v of views) {
       if (out.length >= warmMax) break
-      const req = backgroundCutFor(v, levels, [], cutContext)
+      const req = withPackSet(packs, () => backgroundCutFor(v, levels, [], cutContext))
       if (!req) continue
       const key = cutKey(req, context?.referenceRevision)
       if (seen.has(key)) continue
@@ -435,7 +438,7 @@ export function useWarmViewBackgroundsFrom(
       out.push({ req, key })
     }
     return out
-  }, [views, levels, warmMax, elements, projectReferenceIds, context?.referenceRevision])
+  }, [views, levels, warmMax, elements, packs, projectReferenceIds, context?.referenceRevision])
 
   useEffect(() => {
     if (!port || !enabled || pending.length === 0) return

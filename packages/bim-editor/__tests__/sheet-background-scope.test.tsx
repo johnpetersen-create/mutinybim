@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { DEFAULT_SETTINGS, asRevision, executeCommand, modelLevels, type Command, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
+import { DEFAULT_SETTINGS, DISCIPLINE_POINT, asRevision, executeCommand, modelLevels, type Command, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
+import { PackSet, bindModelPacks, contribute, unbindModelPacks } from '@permitzip/bim-kernel/packs'
 import { backgroundForFrom, clearViewBackgroundCache, pruneViewBackgroundCache, sheetBackgroundNotice, sheetPrintBackgrounds, useViewBackgroundsFrom } from '../src/editor/views-sheets/view-backgrounds'
 
 function plan(cutHeightMm: number): ViewElement {
@@ -265,4 +266,24 @@ it.each(['missing', 'skipped'])('retries a %s plan on print and clears the open 
   expect(result.current.backgrounds.plan?.[0]?.plan.id).toBe('arch')
   await sheetPrintBackgrounds(port, model.modelId, model, sheet, context)
   expect(cut).toHaveBeenCalledTimes(2)
+})
+
+it('asks for a linked plan with the disciplines only the model’s own add-ons know, on screen and in print alike', async () => {
+  const { model, sheet, view } = printablePlan()
+  const shell = { id: 'firm:shell', label: 'Shell', display: { colour: '#112233' }, importedClasses: [{ entity: 'IfcWall' }] }
+  const packs = PackSet.create([], { firm: [contribute(DISCIPLINE_POINT, [shell])] })
+  const shown = { ...view, props: { ...view.props, showOnlyDisciplines: [shell.id] } }
+  const own = { ...model, elements: { ...model.elements, [view.id]: shown } }
+  const cut = jest.fn(async (_asked: { readonly projectId: string; readonly request: unknown }) => answer('arch'))
+  const port = { cut }, context = { projectReferenceIds: ['arch'] }
+  const views = [shown], levels = modelLevels(own)
+  bindModelPacks(own.modelId, packs)
+  try {
+    await sheetPrintBackgrounds(port, own.modelId, own, sheet, context)
+    clearViewBackgroundCache()
+    const { result } = renderHook(() => useViewBackgroundsFrom(port, own.modelId, views, levels, { ...context, elements: own.elements, packs }))
+    await waitFor(() => expect(result.current.states.plan).toMatchObject({ state: 'ready' }))
+  } finally { unbindModelPacks(own.modelId) }
+  const asked = { disciplines: [shell.id], ownDisciplines: [{ id: shell.id, importedClasses: shell.importedClasses }] }
+  expect(cut.mock.calls.map(([{ request }]) => request)).toEqual([expect.objectContaining({ showOnly: asked }), expect.objectContaining({ showOnly: asked })])
 })

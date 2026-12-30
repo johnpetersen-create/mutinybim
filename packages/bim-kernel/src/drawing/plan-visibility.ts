@@ -1,9 +1,12 @@
+import { withDefaultModelStatePacks } from "../packs/scope";
 import { cropIsOn } from "../crop";
 import { elementInCrop } from "./element-in-crop";
 import { classesHiddenAboveCut, elementClass, elementLook } from "../categories/element";
 import { elementMarkText } from "../annotation/annotations";
 import { documentIndex } from "../commands/views";
+import { disciplineLabel } from "../disciplines/registry";
 import { disciplineDraws, drawnDisciplinesOf, importedDisciplinesOf } from "../import/imported-disciplines";
+import { isUnidentified, leftOutByShowOnly, showOnlyOf } from "../import/show-only";
 import { lengthText, unitSystemOf } from "../display-units";
 import { resolveViewElement } from "../documents";
 import { viewLevelNames } from "../levels";
@@ -23,6 +26,8 @@ export type PlanVisibilityReason =
   | "drawn"
   | "another discipline's run, left out of this discipline's plan"
   | "its category is hidden in this view"
+  | "its discipline isn't one this view shows only"
+  | "it has no clear discipline, and this view hides those"
   | "outside the view range"
   | "above the cut plane"
   | "outside the view crop"
@@ -56,7 +61,7 @@ export interface PlanVisibilityTag {
 }
 
 export interface PlanVisibilityFinding {
-  readonly code: "view_range_unset" | "view_has_no_level" | "discipline_unset" | "other_discipline_drawn" | "other_level_reaches_in" | "overhead_framing_left_out" | "overhead_parts_drawn" | "tags_on_hidden_elements";
+  readonly code: "view_range_unset" | "view_has_no_level" | "discipline_unset" | "other_discipline_drawn" | "other_level_reaches_in" | "overhead_framing_left_out" | "overhead_parts_drawn" | "tags_on_hidden_elements" | "show_only_left_out";
   readonly severity: "setting" | "info";
   readonly message: string;
   /** The view setting that changes it. */
@@ -76,6 +81,10 @@ export interface PlanVisibilityReport {
 
 /** Report on one plan or ceiling plan; null for a view that isn't one (or a missing id). */
 export function explainPlanVisibility(model: ModelState, viewId: string): PlanVisibilityReport | null {
+  return withDefaultModelStatePacks(model, () => explainInScope(model, viewId));
+}
+
+function explainInScope(model: ModelState, viewId: string): PlanVisibilityReport | null {
   const raw = model.elements[viewId];
   if (raw?.kind !== "view" || (raw.viewType !== "floor_plan" && raw.viewType !== "ceiling_plan")) return null;
   const view: ViewElement = resolveViewElement(model.elements, raw);
@@ -147,6 +156,14 @@ export function explainPlanVisibility(model: ModelState, viewId: string): PlanVi
   }
   if (props.discipline === undefined && new Set(elements.filter((e) => e.drawn).map((e) => e.discipline)).size > 1) {
     findings.push({ code: "discipline_unset", severity: "setting", message: "This plan has no discipline, so every discipline's runs print in ink.", fix: "Set the plan's discipline (for a foundation plan, structure)." });
+  }
+  const others = elements.filter((e) => e.reason === "its discipline isn't one this view shows only").length;
+  if (others > 0) {
+    findings.push({ code: "show_only_left_out", severity: "setting", message: `This plan shows only ${showOnlyOf(props)?.map((id) => disciplineLabel(id)).join(", ")}, and leaves out ${others} element${others === 1 ? "" : "s"} of other disciplines.`, fix: "Add their disciplines to showOnlyDisciplines, or set it to [] to show everything." });
+  }
+  const unclear = elements.filter((e) => e.reason === "it has no clear discipline, and this view hides those").length;
+  if (unclear > 0) {
+    findings.push({ code: "show_only_left_out", severity: "setting", message: `This plan leaves out ${unclear} element${unclear === 1 ? "" : "s"} with no clear discipline.`, fix: "Set showOnlyUnidentified to true to show them, or give each its discipline or class." });
   }
   const selected = props.discipline;
   const isForeign = (id: string) => {
@@ -220,6 +237,7 @@ function markOf(el: BimElement): string | null {
 }
 
 function hiddenReason(model: ModelState, view: ViewElement, el: BimElement, outside: ((el: BimElement) => boolean) | null, aboveCut: ((el: BimElement) => boolean) | null, fromOtherLevel: boolean): PlanVisibilityReason {
+  if (leftOutByShowOnly(model.elements, view.props, el)) return isUnidentified(model.elements, el) ? "it has no clear discipline, and this view hides those" : "its discipline isn't one this view shows only";
   if (leftOutOfDisciplineView(view, el, model.elements)) return "another discipline's run, left out of this discipline's plan";
   if (!elementLook(model, view, el).visible) return "its category is hidden in this view";
   // Asking for another discipline's framing cannot bring back a member outside the view range.

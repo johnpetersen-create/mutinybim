@@ -1,5 +1,6 @@
 import type { ViewCategory } from "../documents";
 import { replacedInLinks, type ReplacedBySource, type ReplacedLink } from "../import/replaced-links";
+import { linkedLeftOutByShowOnly } from "../import/show-only";
 import { linkedCategoryOf } from "../ifc-display-class";
 import { isOverheadReferenceCategory, resolveReferenceDisplay, storedCategoryDisplay } from "../reference-display";
 import type { LinkedSurfaceElement, LinkedSurfaceSource } from "../surfaces/surfaces-at";
@@ -23,7 +24,8 @@ import { BUILDING_ROLE, hull2, type ElementSolid, type Piece } from "./solids";
  * Each linked model follows the view's
  * linked-model display (`view.props.references`): hidden models, hidden
  * IFC categories and elements the view hides one by one (by GlobalId) are
- * skipped. So is the linked copy of an element the model has converted
+ * skipped, and so is what the view's Show only leaves out, before the limit is
+ * counted. So is the linked copy of an element the model has converted
  * (`import/replaced-links.ts`): ours prints, not both.
  */
 
@@ -106,7 +108,7 @@ export function linkedContextSolids(sources: readonly LinkedSurfaceSource[], vie
         // Only a stored request to show this category lifts the overhead filter.
         if (storedCategoryDisplay(stored?.categories, rawClass)?.visible !== true) continue;
       }
-      if (z1 - z0 < 1) continue;
+      if (z1 - z0 < 1 || linkedLeftOutByShowOnly(view.props, el)) continue;
       found.push({ link, source, el, ifcClass });
     }
   }

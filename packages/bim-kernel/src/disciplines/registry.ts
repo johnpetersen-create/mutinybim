@@ -190,6 +190,12 @@ export function importedClassDisciplines(entity: string, subtype: string | null,
   return classKey(entity) === UNIDENTIFIED ? ["all"] : disciplinesNaming(entity, subtype, false, set);
 }
 
+/** The services a row says it also looks for in a linked file. An add-on's list is outside data, so what can't be read is left out. */
+export const linkedServicesOf = ({ linkedServices }: DisciplineDef): readonly string[] => (Array.isArray(linkedServices) ? linkedServices.filter((id) => typeof id === "string") : []);
+
+/** The disciplines that also look for this service's systems in a linked file (`DisciplineDef.linkedServices`). */
+export const disciplinesLookingFor = (service: string): readonly string[] => listDisciplines().filter((row) => linkedServicesOf(row).includes(service)).map(({ id }) => id);
+
 /** The disciplines whose own work wiring is: those that draw cables. */
 export const wiringDisciplines = (set?: PackSet): readonly string[] => importedClassDisciplines("IfcCableSegment", null, set);
 

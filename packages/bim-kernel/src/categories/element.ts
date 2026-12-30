@@ -1,11 +1,14 @@
 import type { ViewCategory, ViewProps } from "../documents";
+import { leftOutByShowOnly } from "../import/show-only";
 import { kindRowOf } from "../kinds/rows";
-import { directClassesOf } from "../registry/recognition";
-import type { ClassId, Registry } from "../registry/types";
+import type { ClassId } from "../registry/types";
 import type { BimElement, ElementKind, ModelState, ViewElement } from "../types";
+import { elementClass } from "./element-class";
 import { activeCategoryRegistry, isViewCategory, serviceCategoryId, viewCategoryOfPartCategory, type CategoryRegistry } from "./registry";
 import { DEFAULT_LOOK, hasCategoryOverrides, resolveChain, type CategoryLook } from "./resolve";
 import type { CategoryId } from "./types";
+
+export { elementClass };
 
 /**
  * Which categories an element belongs to, most specific first: its class
@@ -74,36 +77,6 @@ export function elementViewCategory(elements: Elements, el: BimElement): ViewCat
     }
   }
   return partCategoryViewCategory(elements, el);
-}
-
-// Recognition already caches by instance, type and system. Keep only the
-// preference order here so the ribbon, schedules and graphics classify an
-// unchanged placement the same way when a related record changes.
-const classRanks = new WeakMap<Registry, ReadonlyMap<ClassId, { depth: number; conditions: number }>>();
-
-/** Most specific class: deepest, then most conditions, then registry order. An assigned class wins at equal depth. */
-export function elementClass(elements: Elements, el: BimElement, categories: CategoryRegistry = activeCategoryRegistry()): ClassId | null {
-  const classes = categories.classes;
-  const matches = directClassesOf(classes, elements, el);
-  if (matches.length < 2) return matches[0] ?? null;
-  let ranks = classRanks.get(classes);
-  if (!ranks) {
-    ranks = new Map(classes.listClasses().map(c => [c.id, { depth: classes.ancestors(c.id).length, conditions: c.recognize?.where?.length ?? 0 }]));
-    classRanks.set(classes, ranks);
-  }
-  let best: ClassId | null = null;
-  let bestDepth = -1;
-  let bestConditions = -1;
-  for (const id of matches) {
-    const rank = ranks.get(id);
-    if (!rank) continue;
-    const conditions = "classId" in el && el.classId === id ? Number.MAX_SAFE_INTEGER : rank.conditions;
-    if (rank.depth < bestDepth || (rank.depth === bestDepth && conditions <= bestConditions)) continue;
-    best = id;
-    bestDepth = rank.depth;
-    bestConditions = conditions;
-  }
-  return best;
 }
 
 /** The service a run, system, or single-service inline accessory carries, by its system kind. */
@@ -282,12 +255,13 @@ const viewLooks = new WeakMap<ViewProps, Map<string, CategoryLook>>();
  * one with overrides resolves the element's whole category line. Both are
  * cached per view props, so a redraw after an edit resolves only what the
  * edit changed (a replaced record is recognized again; its look is a hit).
- * An element the view hides by id is hidden; one it greys by id
+ * An element the view hides by id, or whose disciplines its Show only doesn't
+ * name (`showOnlyDisciplines`), is hidden; one it greys by id
  * (`halftoneElementIds`) keeps its look in halftone.
  */
 export function elementLook(model: Pick<ModelState, "elements">, view: Pick<ViewElement, "props">, el: BimElement, categories: CategoryRegistry = activeCategoryRegistry()): CategoryLook {
   const props = view.props ?? NO_PROPS;
-  if (hiddenById(props, el.id)) return HIDDEN_ELEMENT_LOOK;
+  if (hiddenById(props, el.id) || leftOutByShowOnly(model.elements, props, el)) return HIDDEN_ELEMENT_LOOK;
   const look = categoryElementLook(model, view, props, el, categories);
   return halftoneById(props, el.id) ? halftoned(look) : look;
 }
