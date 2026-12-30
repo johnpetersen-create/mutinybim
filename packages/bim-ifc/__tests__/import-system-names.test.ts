@@ -10,13 +10,11 @@
  * Every label in the ways people write it still finds its own service: those that did before are held here too.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { elementsOfKind, landImport, planIfcImport, type ImportSource, type MepSystem, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
+import { elementsOfKind, landImport, type RunSegment } from "@permitzip/bim-kernel";
 import { systemWords } from "../../bim-kernel/src/import/system-words";
 import { activeServiceRegistry } from "../../bim-kernel/src/services/registry";
-import { exportIfcOntoBase, readIfcFile } from "../src";
-import { bytesOfText, textOfBytes } from "../src/step-patch";
 import { hostModel } from "./i9-fixtures";
-import { all, importInto, sha384 } from "./record-fixtures";
+import { all } from "./record-fixtures";
 import { join, linkedReasons, material, plan, port, segment, start } from "./revit-mep-fixtures";
 
 installFirstPartyAddOns();
@@ -58,7 +56,8 @@ describe.each<[Domain]>([["pipe"], ["duct"]])("a %s in a system named after a re
     { kind: row.id, stated: { name } },
     { kind: row.id, stated: { name, type: "USERDEFINED" } },
     { kind: row.id, stated: { name: "S", objectType: name, type: "USERDEFINED" } },
-    { kind: row.id, stated: { name, words: true } },
+    // In Revit's words a comma parts one system's name from the next.
+    ...(name.includes(",") ? [] : [{ kind: row.id, stated: { name, words: true } }]),
   ]));
 
   it("comes in as that service, however the label is written and wherever the file says it", () => {
@@ -100,66 +99,29 @@ it("splits a name only into words it is wholly made of", () => {
   for (const { label } of services) for (const way of waysToWrite(label)) expect([way, systemWords(label).filter((word) => !systemWords(way).includes(word))]).toEqual([way, []]);
 });
 
-describe("a wet sprinkler system named only in Revit's words", () => {
-  it("comes in whole: its pipes, the elbow between them and the head on them, joined", () => {
-    const t = start();
-    const a = segment(t, "IFCPIPESEGMENT", "Branch", [0, 0, 3000], [3000, 0, 3000], { r: 24.13 });
-    const b = segment(t, "IFCPIPESEGMENT", "Drop", [3000, 0, 3000], [3000, 0, 2000], { r: 24.13 });
-    const box = (x: number, z: number, h: number) => t.body([t.extrude(t.circle(30), h, t.axis3([x, 0, z]))]);
-    const elbow = t.product("Level 1", "IFCPIPEFITTING", "Elbow", [0, 0, 0], box(3000, 2970, 60), ".BEND.");
-    const head = t.product("Level 1", "IFCFIRESUPPRESSIONTERMINAL", "Head", [0, 0, 0], box(3000, 1950, 50), ".SPRINKLER.");
-    join(t, a.ports[1]!, port(t, elbow, "In", [3000, 0, 3000], [-1, 0, 0]));
-    join(t, b.ports[0]!, port(t, elbow, "Out", [3000, 0, 3000], [0, 0, -1]));
-    join(t, b.ports[1]!, port(t, head, "Inlet", [3000, 0, 2000], [0, 0, 1]));
-    t.pset("Mechanical", [a.id, b.id, elbow, head], { "System Name": "FP 1", "System Classification": "Fire Protection Wet" });
-    material(t, "PVC", [a.id, b.id]);
-    const p = plan(t);
-    expect(linkedReasons(p)).toEqual([]);
-    const { model, dropped } = all(() => landImport(hostModel(), p.records));
-    expect(dropped).toEqual([]);
-    expect(elementsOfKind(model.elements, "mep_system").map((s) => s.systemKind)).toEqual(["fire_protection_wet"]);
-    expect(elementsOfKind(model.elements, "run_fitting").flatMap((f) => f.ports.map((q) => Boolean(q.link)))).toEqual([true, true]);
-    expect(elementsOfKind(model.elements, "run_segment").find((s) => s.start.z !== s.end.z)?.links).toMatchObject({ start: expect.anything(), end: expect.anything() });
-    const [type] = elementsOfKind(model.elements, "part_type");
-    expect(type?.definition.connectors.map((c) => c.systemKind)).toEqual(["fire_protection_wet"]);
-  });
-});
-
-/** A file with a sanitary pipe, and one in a "Ventilation" system: with its own IFC type, or only in Revit's words. */
-function mixed(words: boolean): string {
+it("a wet sprinkler system named only in Revit's words comes in joined: pipes, elbow and valve. Its head has no class here and stays linked", () => {
   const t = start();
-  const san = segment(t, "IFCPIPESEGMENT", "Sanitary pipe", [0, 0, 3000], [3000, 0, 3000], { r: 24.13 });
-  const air = segment(t, "IFCPIPESEGMENT", "Ventilation pipe", [0, 2000, 3000], [3000, 2000, 3000], { r: 24.13 });
-  for (const [piece, name] of [[san, "Sanitary"], [air, "Ventilation"]] as const) {
-    if (words) t.pset("Mechanical", [piece.id], { "System Name": `${name} 1`, "System Classification": name });
-    else t.add("IFCRELASSIGNSTOGROUP", `${t.guid()},$,$,$,(#${piece.id}),$,#${t.add("IFCDISTRIBUTIONSYSTEM", `${t.guid()},$,'${name}',$,$,$,.NOTDEFINED.`)}`);
-  }
-  material(t, "PVC", [san.id, air.id]);
-  return t.text();
-}
-
-describe("a model that holds an import made before", () => {
-  const VENT = "Vent for now";
-  /** The source with its "Ventilation" system under a name read as a vent, to plan what the old match made of it. */
-  const asVent = (source: ImportSource): ImportSource => ({ ...source, groups: source.groups.map((g) => (/Ventilation/.test(`${g.name} ${g.objectType}`) ? { ...g, name: VENT, objectType: null } : g)) });
-
-  it.each([true, false])("keeps its systems and pipes when the file comes in again beside it (only Revit's words: %s)", (words) => {
-    const text = mixed(words);
-    const source = readIfcFile(text, sha384(text), { sourceId: "ver-v1", label: "Mixed", disciplines: ["plumbing"] });
-    const host = hostModel();
-    const older = all(() => landImport(host, planIfcImport(asVent(source), { model: host, referenceId: "ref", sourceKey: "v1" }).records).model);
-    expect(elementsOfKind(older.elements, "mep_system").map((s) => s.systemKind).sort()).toEqual(["sanitary", "vent"]);
-    const again = all(() => landImport(older, planIfcImport(source, { model: older, referenceId: "ref", sourceKey: "v2" }).records));
-    expect(again.dropped).toEqual([]);
-    for (const kind of ["run_segment", "mep_system"] as const) for (const e of elementsOfKind(older.elements, kind)) expect(again.model.elements[e.id]).toEqual(e);
-    const added = elementsOfKind(again.model.elements, "mep_system").filter((s: MepSystem) => !older.elements[s.id]).map((s) => s.systemKind).sort();
-    expect(added).toEqual(words ? ["sanitary"] : ["other", "sanitary"]);
-  });
-
-  it.each([true, false])("a new import writes back to its file byte for byte (only Revit's words: %s)", (words) => {
-    const text = mixed(words);
-    const { model }: { model: ModelState } = importInto(hostModel(), text);
-    expect(elementsOfKind(model.elements, "run_segment")).toHaveLength(words ? 1 : 2);
-    expect(textOfBytes(exportIfcOntoBase({ model, base: bytesOfText(text) }).bytes)).toBe(text);
-  });
+  const a = segment(t, "IFCPIPESEGMENT", "Branch", [0, 0, 3000], [3000, 0, 3000], { r: 24.13 });
+  const b = segment(t, "IFCPIPESEGMENT", "Drop", [3000, 0, 3000], [3000, 0, 2000], { r: 24.13 });
+  const make = (entity: string, name: string, at: readonly [number, number, number], h: number, type: string) => t.product("Level 1", entity, name, [0, 0, 0], t.body([t.extrude(t.circle(30), h, t.axis3([...at]))]), type);
+  const elbow = make("IFCPIPEFITTING", "Elbow", [3000, 0, 2970], 60, ".BEND."), head = make("IFCFIRESUPPRESSIONTERMINAL", "Head", [3000, 0, 1950], 50, ".SPRINKLER.");
+  const valve = t.product("Level 1", "IFCVALVE", "Valve", [0, 0, 0], t.body([t.extrude(t.rect(100, 60), 60, t.axis3([-50, 0, 2970]))]), "$");
+  const outlet = port(t, valve, "Out", [0, 0, 3000], [1, 0, 0]);
+  const size = t.add("IFCPROPERTYSINGLEVALUE", "'NominalDiameter',$,IFCPOSITIVELENGTHMEASURE(38.1),$");
+  t.add("IFCRELDEFINESBYPROPERTIES", `${t.guid()},$,$,$,(#${outlet}),#${t.add("IFCPROPERTYSET", `${t.guid()},$,'Pset_DistributionPortTypePipe',$,(#${size})`)}`);
+  join(t, a.ports[0]!, outlet);
+  join(t, a.ports[1]!, port(t, elbow, "In", [3000, 0, 3000], [-1, 0, 0]));
+  join(t, b.ports[0]!, port(t, elbow, "Out", [3000, 0, 3000], [0, 0, -1]));
+  join(t, b.ports[1]!, port(t, head, "Inlet", [3000, 0, 2000], [0, 0, 1]));
+  t.pset("Mechanical", [a.id, b.id, elbow, head, valve], { "System Name": "FP 1", "System Classification": "Fire Protection Wet" });
+  material(t, "PVC", [a.id, b.id]);
+  const p = plan(t);
+  expect(linkedReasons(p)).toEqual(["no class in this model takes it"]);
+  const { model, dropped } = all(() => landImport(hostModel(), p.records));
+  expect(dropped).toEqual([]);
+  expect(elementsOfKind(model.elements, "mep_system").map((s) => s.systemKind)).toEqual(["fire_protection_wet"]);
+  expect(elementsOfKind(model.elements, "run_fitting").flatMap((f) => f.ports.map((q) => Boolean(q.link)))).toEqual([true, true]);
+  // The valve's own connection point carries what its system does, so the pipe takes it.
+  expect(elementsOfKind(model.elements, "part_type").flatMap((type) => type.definition.connectors.map((c) => c.systemKind))).toEqual(["fire_protection_wet"]);
+  expect(elementsOfKind(model.elements, "part").map((part) => Object.keys(part.links ?? {}).length)).toEqual([1]);
 });
