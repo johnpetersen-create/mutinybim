@@ -1,10 +1,11 @@
-import { ipcTables, nominalLabel } from "@permitzip/bim-calc";
+import { ipcTables, isIpc2021Basis, nominalLabel } from "@permitzip/bim-calc";
 import {
   declaredConnectionType,
   elementsOfKind,
   fittingFamily,
   fittingBody,
   highestRoofAt,
+  isPumpedSegment,
   lengthText,
   levelsNameUnreadLink,
   nominalInOf,
@@ -22,6 +23,7 @@ import {
   type PortRef,
   type RoofTopAt,
   type RunFitting,
+  type RunSegment,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
 import { firstOf, type FindingGroup, type LinkedGap } from "@permitzip/bim-lint";
@@ -36,6 +38,7 @@ import {
   isAirAdmittanceValvePart,
   isDeclaredVentThroughRoof,
   isPlumbingFixturePart,
+  isPumpedDischargePart,
   isVentTakeoffBelowCenterline,
   partDefOf,
   partVentMethod,
@@ -144,7 +147,8 @@ export type VentLayoutCode =
   | "vent_pipe_linked_roof_by_hand"
   | "vent_header_limit_unknown"
   | "vent_header_undersized"
-  | "double_sanitary_tee_back_to_back_wc";
+  | "double_sanitary_tee_back_to_back_wc"
+  | "double_sanitary_tee_pumped_discharge";
 
 export interface VentLayoutFinding {
   readonly rule: VentLayoutRule;
@@ -2035,13 +2039,79 @@ function doubleEntryOf(net: Dwv, f: Fixture): { readonly fittingId: string; read
 }
 
 /**
+ * Pumped sources discharging into either branch of a hosted double fitting:
+ * walks upstream from each branch port (without crossing the host run) to find
+ * any pumped-discharge fixture/appliance/pump (`isPumpedDischargePart`) or
+ * lifted run segment (`flow.pumped: true`).
+ */
+function pumpedBranchSources(net: Dwv, fit: RunFitting): { readonly parts: readonly PartInstance[]; readonly segs: readonly RunSegment[] } {
+  const parts = new Map<string, PartInstance>();
+  const segs = new Map<string, RunSegment>();
+  const seen = new Set<string>([fit.id, ...(fit.host ? [fit.host.segmentId] : [])]);
+  const queue: string[] = [];
+  for (const port of fit.ports) {
+    const start = refNode(net.els, port.link);
+    if (start && !seen.has(start)) {
+      seen.add(start);
+      queue.push(start);
+    }
+  }
+  for (let i = 0; i < queue.length; i++) {
+    const node = queue[i] as string;
+    const hash = node.indexOf("#");
+    if (hash >= 0) {
+      const partId = node.slice(0, hash);
+      const connId = node.slice(hash + 1);
+      const part = net.els[partId];
+      if (part?.kind === "part" && part.planned === undefined) {
+        if (isPumpedDischargePart(net.els, part, connId)) parts.set(part.id, part);
+        for (const beyond of throughInlineDrainPart(net.els, node)) {
+          if (!seen.has(beyond)) {
+            seen.add(beyond);
+            queue.push(beyond);
+          }
+        }
+      }
+      continue;
+    }
+    const el = net.els[node];
+    if (!el) continue;
+    if (el.kind === "run_segment") {
+      if (el.domain !== "pipe" || net.isVentPipe(node)) continue;
+      if (isPumpedSegment(el)) segs.set(el.id, el);
+    } else if (el.kind === "run_fitting") {
+      if (el.domain !== "pipe" || net.isVentPipe(node)) continue;
+    } else {
+      continue;
+    }
+    // Follow the existing drain tree upstream, not across the outlet to a
+    // different fixture. A connected force main can extend outside that tree.
+    for (const nb of net.neighbours(node)) {
+      if (seen.has(nb)) continue;
+      if (net.parent.has(node) && net.parent.has(nb) && net.parent.get(nb) !== node) continue;
+      seen.add(nb);
+      queue.push(nb);
+    }
+  }
+  return {
+    parts: [...parts.values()].sort((a, b) => (a.id < b.id ? -1 : 1)),
+    segs: [...segs.values()].sort((a, b) => (a.id < b.id ? -1 : 1)),
+  };
+}
+
+/**
  * Back-to-back fixtures on one double fitting (IPC 911.1 / 911.2): both fixture
  * drains join at the same level, so they may share a vent at that interconnection
  * or downstream of it, and each trap is measured to it (Table 909.1). A
  * short-pattern double sanitary tee may not take back-to-back water closets
- * unless each is at least 18 in. (horizontal developed length) away (IPC 706.3).
+ * unless each is at least 18 in. (horizontal developed length) away, and may
+ * not receive pumping-action discharge from a fixture, appliance or lifted run
+ * (IPC 706.3).
  */
 function checkCommonVents(net: Dwv, out: VentLayoutFinding[]): void {
+  // Keep a custom profile's check active without attributing its rule to a different book.
+  const basis = net.rules.codeBasis;
+  const section = isIpc2021Basis(basis) ? "IPC 706.3" : "project double-fitting rule";
   const byFitting = new Map<string, Fixture[]>();
   for (const f of net.fixtures) {
     f.doubleEntry = doubleEntryOf(net, f);
@@ -2083,9 +2153,45 @@ function checkCommonVents(net: Dwv, out: VentLayoutFinding[]): void {
         anchorId: fittingId,
         systemId: fit.systemId,
         at: net.fittingAt(fit),
-        message: `Water closets ${closets.map((f) => f.name).join(" and ")} join back to back at the ${family?.name.toLowerCase() ?? "double sanitary tee"}, ${distances.join(", ")} (IPC 706.3)`,
-        cite: `${net.rules.codeBasis} / IPC 706.3`,
+        message: `Water closets ${closets.map((f) => f.name).join(" and ")} join back to back at the ${family?.name.toLowerCase() ?? "double sanitary tee"}, ${distances.join(", ")} (${section})`,
+        cite: `${basis} / ${section}`,
         fixHint: minMm > 0 ? `use a double fixture fitting (long-turn), or give each water closet at least ${net.rules.venting.backToBackWcMinIn} in. of horizontal drain to the double sanitary tee` : "use a double fixture fitting (long-turn)",
+      });
+    }
+  }
+  if (!net.rules.venting.doubleSanitaryTeeProhibitPumped) return;
+  const checkedDoubles = new Set<string>();
+  for (const info of net.segs.values()) {
+    if (info.kind !== "drain") continue;
+    for (const h of info.hosted) {
+      if (checkedDoubles.has(h.id)) continue;
+      checkedDoubles.add(h.id);
+      const fit = net.els[h.id];
+      if (fit?.kind !== "run_fitting" || !fit.host || fit.ports.length !== 2 || !fit.ports.some((p) => p.id === "branch_2")) continue;
+      const family = fit.family ? fittingFamily(fit.family) : null;
+      const shortSanitaryTee = family?.pipe?.doubleOf === "dwv.sanitary_tee" && family.pipe.branch?.longTurn !== true;
+      if (!shortSanitaryTee) continue;
+      const { parts, segs } = pumpedBranchSources(net, fit);
+      if (parts.length === 0 && segs.length === 0) continue;
+      const fittingName = family?.name.toLowerCase() ?? "double sanitary tee";
+      const ids = parts.length > 0 ? parts.map((p) => p.id) : segs.map((s) => s.id);
+      const labelList = parts.length > 0
+        ? listed(parts.map((p) => p.mark.trim() || p.id))
+        : listed(segs.map((s) => runLabel(net.els, s)));
+      const message = parts.length > 0
+        ? `Pumped discharge from ${labelList} joins a ${fittingName} (${section})`
+        : `Pumped run ${labelList} joins a ${fittingName} (${section})`;
+      out.push({
+        rule: "common-vent",
+        code: "double_sanitary_tee_pumped_discharge",
+        severity: "error",
+        ...firstOf(ids, LIST_CAP, [fit.id]),
+        anchorId: fit.id,
+        systemId: fit.systemId,
+        at: net.fittingAt(fit),
+        message,
+        cite: `${basis} / ${section}`,
+        fixHint: "use a double fixture fitting, a double wye, or separate connections",
       });
     }
   }

@@ -63,6 +63,27 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   sit in one table, `ASCE7_22_ELF_EQ`. The sheet prints Ta, Cu·Ta when a
   computed period is given, and enough digits of Cs to check the printed V
   by hand. The calculation uses the unrounded Cs.
+- **Wind MWFRS directional pressures** (`struct.asce7_wind_mwfrs_directional`):
+  ASCE 7-22 Ch. 26 & Ch. 27 directional procedure velocity pressures `qz` / `qh`
+  (Eq. 26.10-1) and net design wind pressures `p = Kd·[q·G·Cp - qh·(±GCpi)]`
+  (Eq. 27.3-1) for both positive and negative internal pressure across named
+  windward, leeward, side wall and roof surfaces, run with `ctx.calc` and as a
+  live block (Showcase S-702). Every wind speed and code coefficient goes in
+  with its source (`{ value, source }`). Omitting `ke` uses conservative
+  `Ke = 1.0` (§26.9) with a "Not checked" warning.
+- **Diaphragm unit shear and chord force** (`struct.diaphragm_shear`):
+  simple-span flexible diaphragm statics between wall lines (`R = w·L/2`,
+  `v = R/B`, `M = w·L²/8`, `T = C = M/B`, `L/B`), taking either `w_plf` or
+  `f_kip` plus optional sourced capacities (`v_cap_plf`, `chord_cap_kip`).
+  Omitted capacities produce `null` utilization with a "Not checked" warning.
+  Shown live on Showcase S-703.
+- **Shear wall unit shear and hold-down tension**
+  (`struct.shear_wall_unit_shear`): segmented wall-line unit shear `v = V/ΣL`,
+  overturning moment `M_ot = v·L_i·h_i`, dead-load counter-moment `M_r`, and
+  net hold-down tension `T_hd = max(0, (M_ot - M_r)/L_i)` across named wall
+  segments. When dead load is given, `dead_load_factor` must be supplied with
+  its source; omitted dead loads or capacities produce `null` with a "Not
+  checked" warning. Shown live on Showcase S-703.
 - **Geotechnical bearing capacity and settlement** (`struct.geo_bearing_capacity_general`,
   `struct.geo_consolidation_settlement`, `struct.geo_immediate_settlement`):
   standalone shallow-foundation calcs run with `ctx.calc` (no model needed) and

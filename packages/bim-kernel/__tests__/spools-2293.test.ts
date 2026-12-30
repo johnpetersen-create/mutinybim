@@ -9,9 +9,9 @@
  * reported, not read as zero.
  */
 import {
-  DEFAULT_SETTINGS, SPOOL_VALUE_KEY, spoolReads, SPOOL_BLOCK_READS, executeCommand, fittingBody, proposeSpools, resolveField, spoolAssignmentRefusal, spoolNumberSequence,
-  spoolNumbers, spoolOfFitting, spoolSheetFieldPath, spoolTakeoff, withUpgradePolicy,
-  type BimElement, type Command, type ModelState, type RunFitting, type RunSegment, type RunSize,
+  DEFAULT_SETTINGS, SPOOL_VALUE_KEY, spoolReads, SPOOL_BLOCK_READS, decodeSpoolTakeoutTableFromValues, encodeSpoolTakeoutTableValues, executeCommand, fittingBody, planSegmentSplits, proposeSpools, resolveField, spoolAssignmentRefusal, spoolNumberSequence,
+  spoolNumbers, spoolOfFitting, spoolSheetFieldPath, spoolSplitCommands, spoolTakeoff, withUpgradePolicy,
+  type BimElement, type Command, type ModelState, type RunFitting, type RunSegment, type RunSize, type SpoolTakeoutTable,
 } from "../src";
 import { hostedHalfLength } from "../src/routing/pipe/geometry";
 import { resolveFitting } from "../src/routing/fittings/library";
@@ -260,4 +260,164 @@ it("preserves all significant digits and refuses a number past the limit", () =>
   const next = spoolNumberSequence("SP-9007199254740992");
   expect(next(1)).toBe("SP-9007199254740993");
   expect(() => spoolNumberSequence("9".repeat(32))(1)).toThrow(RangeError);
+});
+
+describe("splitting an over-long segment when proposing spools", () => {
+  const ids = ["h-s1", "h-s2", "b-s1"];
+
+  it("plans legal field-joint splits clear of hosted branches and applies cleanly via split_run", () => {
+    // h-s1 is 20 ft with a hosted tee right at 10 ft; maxLength is 15 ft.
+    const p = proposeSpools(base.elements, { segmentIds: ids, maxLengthMm: 15 * FT, splitLongSegments: true });
+    expect(p.problems).toEqual([]);
+    expect(p.splits).toHaveLength(1);
+    const split = p.splits![0]!;
+    expect(split.segmentId).toBe("h-s1");
+    expect(split.atMm).toHaveLength(1);
+    // Split station must stay clear of the tee at 10 ft (3048 mm) while keeping both halves <= 15 ft.
+    expect(Math.abs(split.atMm[0]! - 10 * FT)).toBeGreaterThanOrEqual(100);
+    for (const len of split.pieceLengthsMm) expect(len).toBeLessThanOrEqual(15 * FT + 1e-3);
+    expect(split.pieceLengthsMm[0]! + split.pieceLengthsMm[1]!).toBeCloseTo(20 * FT, 2);
+    expect(split.points[0]).toEqual({ x: Math.round(split.atMm[0]! * 1000) / 1000, y: 0, z: 2500 });
+    expect(split.resultingSegmentIds).toEqual(["h-s1", `${split.idPrefixes[0]}-s1`]);
+    // Every proposed spool stays at or under 15 ft.
+    for (const s of p.spools) expect(s.centrelineMm).toBeLessThanOrEqual(15 * FT + 1e-3);
+
+    // Applying spoolSplitCommands then tagging spools commits cleanly with zero errors.
+    let m = base;
+    for (const cmd of spoolSplitCommands(p.splits!)) m = commit(m, cmd);
+    expect(spoolAssignmentRefusal(m.elements, p.spools)).toBeNull();
+    m = assign(m, p.spools);
+    const allSegs = p.spools.flatMap((s) => s.segmentIds);
+    expect(allSegs).toContain("h-s1");
+    expect(allSegs).toContain(split.resultingSegmentIds[1]);
+    // Hosted tee stayed alive on whichever half contains station 10 ft.
+    const tee = Object.values(m.elements).find((e): e is RunFitting => e.kind === "run_fitting" && e.fittingType === "tee");
+    expect(tee?.host?.segmentId).toBeDefined();
+    expect(split.resultingSegmentIds).toContain(tee!.host!.segmentId);
+    // Each resulting spool computes clean take-offs with no problems.
+    for (const s of p.spools) {
+      expect(spoolTakeoff(m.elements, s.number).problems).toEqual([]);
+    }
+  });
+
+  it("plans multiple splits on a 45 ft straight run when maxLength is 15 ft", () => {
+    let m = commit(base, {
+      type: "route_run", idPrefix: "long", levelId: "lvl-1", domain: "pipe", size: STEEL(4), elevationMm: 2500, system: SYS,
+      points: [{ x: 0, y: 8000 }, { x: 45 * FT, y: 8000 }],
+    });
+    const p = proposeSpools(m.elements, { segmentIds: ["long-s1"], maxLengthMm: 15 * FT, splitLongSegments: true });
+    expect(p.problems).toEqual([]);
+    expect(p.splits).toHaveLength(1);
+    expect(p.splits![0]!.atMm).toHaveLength(2);
+    expect(p.splits![0]!.pieceLengthsMm).toEqual([15 * FT, 15 * FT, 15 * FT]);
+    expect(p.spools).toHaveLength(3);
+    for (const cmd of spoolSplitCommands(p.splits!)) m = commit(m, cmd);
+    m = assign(m, p.spools);
+    for (const s of p.spools) {
+      const t = spoolTakeoff(m.elements, s.number);
+      expect(t.problems).toEqual([]);
+      expect(t.totalCutLengthMm).toBeCloseTo(15 * FT, 2);
+    }
+  });
+
+  it("reports longer_than_max cleanly when no legal split clears end clearances", () => {
+    const seg1 = seg(base, "h-s1");
+    const plan = planSegmentSplits(base.elements, seg1, 50, DEFAULT_SETTINGS);
+    expect(plan.split).toBeNull();
+    expect(plan.problem?.code).toBe("longer_than_max");
+  });
+});
+
+describe("fabricator cut rule and take-out override table", () => {
+  let m: ModelState;
+  beforeAll(() => {
+    m = assign(base, [{ number: "SP-101", segmentIds: ["h-s1", "h-s2"] }, { number: "SP-102", segmentIds: ["b-s1"] }]);
+  });
+
+  it("computes exact hand-worked cut lengths from an explicit fabricator table with weld gap", () => {
+    const table: SpoolTakeoutTable = {
+      name: "Shop Standard A",
+      weldGapMm: 3,
+      entries: [
+        { fittingType: "elbow", nominalMm: 4 * IN, takeoutMm: 152.4 }, // 6 in. long-radius elbow
+        { fittingType: "tee", nominalMm: 4 * IN, branchNominalMm: 2 * IN, takeoutMm: 90, runHalfMm: 105 },
+      ],
+    };
+    const a = spoolTakeoff(m.elements, "SP-101", { cutRule: "fabricator", takeoutTable: table });
+    expect(a.problems).toEqual([]);
+    expect(a.cutRule).toBe("fabricator");
+    expect(a.takeoutTableName).toBe("Shop Standard A");
+    expect(a.pieces.map((p) => p.pieceMark)).toEqual(["P1", "P2", "P3"]);
+    expect(a.fittings.map((f) => f.mark)).toEqual(["F1", "F2"]);
+    // h-s1 piece 1: 10 ft - (105 + 3)
+    expect(a.pieces[0]?.cutLengthMm).toBeCloseTo(10 * FT - 108, 6);
+    // h-s1 piece 2: 10 ft - (105 + 3) - (152.4 + 3)
+    expect(a.pieces[1]?.cutLengthMm).toBeCloseTo(10 * FT - 108 - 155.4, 6);
+    // h-s2 piece 1: 10 ft - (152.4 + 3)
+    expect(a.pieces[2]?.cutLengthMm).toBeCloseTo(10 * FT - 155.4, 6);
+    // Branch SP-102: 5 ft - (90 + 3)
+    const b = spoolTakeoff(m.elements, "SP-102", { cutRule: "fabricator", takeoutTable: table });
+    expect(b.problems).toEqual([]);
+    expect(b.pieces[0]?.cutLengthMm).toBeCloseTo(5 * FT - 93, 6);
+  });
+
+  it("reports missing_takeout in fabricator mode instead of inventing numbers or silently falling back", () => {
+    const partialTable: SpoolTakeoutTable = {
+      entries: [{ fittingType: "elbow", nominalMm: 4 * IN, takeoutMm: 152.4 }],
+    };
+    const t = spoolTakeoff(m.elements, "SP-101", { cutRule: "fabricator", takeoutTable: partialTable });
+    // Tee is omitted from the fabricator table: reported as missing_takeout, cut to centre at tee.
+    expect(t.problems.map((p) => [p.code, p.elementIds])).toEqual([["missing_takeout", [teeOf(m).id]]]);
+    expect(t.pieces[0]?.cutLengthMm).toBeCloseTo(10 * FT, 6);
+    expect(t.pieces[2]?.cutLengthMm).toBeCloseTo(10 * FT - 152.4, 6);
+
+    // No table at all in fabricator mode reports every fitting cleanly.
+    const empty = spoolTakeoff(m.elements, "SP-101", { cutRule: "fabricator" });
+    expect(empty.problems.map((p) => p.code)).toEqual(["missing_takeout", "missing_takeout"]);
+  });
+
+  it("allows partial overrides under default takeout rule while keeping model take-outs for other fittings", () => {
+    const overrideElbowOnly: SpoolTakeoutTable = {
+      entries: [{ family: "pipe.water.elbow_90", nominalMm: 4 * IN, takeoutMm: 160 }],
+    };
+    const t = spoolTakeoff(m.elements, "SP-101", { cutRule: "takeout", takeoutTable: overrideElbowOnly });
+    expect(t.problems).toEqual([]);
+    const tee = teeOf(m);
+    const rf = resolveFitting(m.elements[SYS.id] as never, tee)!;
+    const modelTeeHalf = hostedHalfLength(m.elements, tee, rf);
+    expect(t.pieces[0]?.cutLengthMm).toBeCloseTo(10 * FT - modelTeeHalf, 6);
+    expect(t.pieces[2]?.cutLengthMm).toBeCloseTo(10 * FT - 160, 6);
+  });
+
+  it("stores fabricator tables on the system (chunked if > 400 chars) and resolves {spool_sheet.*.fabricator} live", () => {
+    const table: SpoolTakeoutTable = {
+      name: "Shop B",
+      entries: [
+        { fittingType: "elbow", nominalMm: 4 * IN, takeoutMm: 152.4 },
+        { fittingType: "tee", nominalMm: 4 * IN, takeoutMm: 100, runHalfMm: 110 },
+      ],
+    };
+    const stored = commit(m, { type: "set_element_values", elementIds: [SYS.id], values: encodeSpoolTakeoutTableValues(table) });
+    const path = spoolSheetFieldPath("SP-101", "fabricator");
+    expect(path).toBe("spool_sheet.SP_101.fabricator");
+    const text = resolveField(stored.elements, SYS.id, path).text;
+    expect(text).toContain("fabricator take-out table (Shop B)");
+    expect(text).toContain("P1.");
+    expect(text).toContain("F1.");
+    expect(text).toContain("CHECK: nothing to report.");
+
+    // Large table chunks cleanly across multiple keys and round-trips identically.
+    const large: SpoolTakeoutTable = {
+      name: "Full Shop Book",
+      entries: Array.from({ length: 12 }, (_, i) => ({ family: `pipe.custom.elbow_type_${i}`, nominalMm: Math.round((i + 1) * IN * 1000) / 1000, takeoutMm: (i + 1) * 35 })),
+    };
+    const encoded = encodeSpoolTakeoutTableValues(large);
+    expect(Object.keys(encoded).length).toBeGreaterThan(1);
+    const decoded = decodeSpoolTakeoutTableFromValues(encoded as Record<string, string>);
+    expect(decoded).toEqual(large);
+
+    // Invalid tables are refused.
+    expect(() => spoolTakeoff(m.elements, "SP-101", { cutRule: "fabricator", takeoutTable: { entries: [{ takeoutMm: 10 }] } })).toThrow(/family or a fittingType/);
+    expect(() => spoolTakeoff(m.elements, "SP-101", { cutRule: "fabricator", takeoutTable: { entries: [{ fittingType: "elbow", takeoutMm: -5 }] } })).toThrow(/non-negative/);
+  });
 });

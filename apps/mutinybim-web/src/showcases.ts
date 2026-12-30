@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { setImmediate as breathe } from "node:timers/promises";
 import { promisify } from "node:util";
-import { gzip } from "node:zlib";
-import { makePlayCopy, type ModelState } from "@permitzip/bim-kernel";
+import { gzip, gunzip } from "node:zlib";
+import { makePlayCopy, modelEnvelopeSchema, type ModelState } from "@permitzip/bim-kernel";
 import { z } from "zod";
 import type { WebStore } from "./db";
 import type { ModelFile } from "./model-files";
@@ -14,6 +14,7 @@ import type { Organization } from "./organizations";
 import { showcasePoster } from "./showcase-poster";
 
 const compress = promisify(gzip);
+const decompress = promisify(gunzip);
 const MiB = 1024 * 1024;
 
 export const draftFields = z.object({
@@ -26,6 +27,7 @@ export const draftFields = z.object({
 });
 const metadata = draftFields.extend({
   requestId: z.uuid().optional(), hasPoster: z.literal(true).optional(),
+  coverVersion: z.uuid().optional(), customCover: z.boolean().optional(),
   company: z.string().max(100), fileName: z.string(), fileHash: z.string(),
   omissions: z.number().int().nonnegative(),
 });
@@ -138,6 +140,48 @@ export class Showcases {
     }
   }
 
+  // Rebuild only from the frozen guest projection, even after Main changes.
+  async automaticCover(item: Release) {
+    const bytes = this.bytes(item);
+    if (!bytes) return;
+    const json = await decompress(bytes, { maxOutputLength: 96 * MiB });
+    const scene = z.looseObject({ model: modelEnvelopeSchema }).parse(JSON.parse(json.toString()));
+    return showcasePoster(scene);
+  }
+
+  // Only display metadata and PNG bytes may change. Rotate a private ID so
+  // approval to publish an older cover cannot publish a different picture.
+  setCover(item: Release, image: Uint8Array | undefined, customCover: boolean) {
+    const db = this.db;
+    const id = item.link ? item.id : randomUUID();
+    const details = JSON.stringify(metadata.parse({
+      ...item, hasPoster: image ? true : undefined, coverVersion: randomUUID(), customCover,
+    }));
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const stored = db.prepare("SELECT coalesce(length(body),0) AS bytes FROM posters WHERE release=?").get(item.id);
+      const delta = (image?.byteLength ?? 0) - Number(stored?.bytes ?? 0);
+      const updated = db.prepare(`UPDATE releases SET id=?, details=?, size=size+?
+        WHERE id=? AND model=? AND owner=? AND link IS ? AND details=?
+        AND size+? <= ? AND (SELECT sum(size) FROM releases WHERE owner=?)+? <= ?
+        AND (SELECT sum(size) FROM releases)+? <= ?`)
+        .run(id, details, delta, item.id, item.model, item.owner, item.link, item.details,
+          delta, 64 * MiB, item.owner, delta, 256 * MiB, delta, 1024 * MiB);
+      if (!updated.changes) {
+        db.exec("ROLLBACK");
+        return null;
+      }
+      if (image) db.prepare("INSERT OR REPLACE INTO posters(release,body) VALUES(?,?)").run(id, image);
+      else db.prepare("DELETE FROM posters WHERE release=?").run(id);
+      const result = read(db.prepare("SELECT " + columns + " FROM releases WHERE id=?").get(id));
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   publish(item: Release, listed: boolean, portfolio: boolean) {
     if (portfolio && !item.organization) return false;
     const link = randomUUID();
@@ -158,6 +202,27 @@ export class Showcases {
   }
   forget(model: string, owner: string) {
     this.db.prepare("DELETE FROM releases WHERE model=? AND owner=?").run(model, owner);
+  }
+
+  // A public cover is the only part of someone else's release a company
+  // can manage. The owner's directory proves the live model grant. The
+  // acting member's directory proves permission in that exact organization.
+  async companyCovers(actor: string, model: string) {
+    const access = await this.records.accessTo(actor, model);
+    if (!access || access.access === "owner" || access.model.is_template || access.model.id !== model) return [];
+    const owner = access.model.owner_id;
+    const candidates = this.db.prepare("SELECT " + columns + " FROM releases WHERE model=? AND owner=? " +
+      "AND link IS NOT NULL AND organization<>'' AND (listed=1 OR portfolio=1) ORDER BY published DESC").all(model, owner).map(read);
+    if (!candidates.length) return [];
+    const [person, publisher, memberships, shares] = await Promise.all([
+      this.records.userById(actor), this.records.userById(owner),
+      this.records.organizations.read(actor, model), this.records.organizations.read(owner, model),
+    ]);
+    if (!person?.email_confirmed_at || !publisher?.email_confirmed_at) return [];
+    const managed = new Set(memberships.groups.filter(g => can(g, "covers")).map(g => g.id));
+    const active = new Map(shares.groups.filter(canRepresent).map(g => [g.id, g.name]));
+    return candidates.filter(item => managed.has(item.organization) &&
+      active.get(item.organization) === item.company && this.current(item));
   }
 
   async authorized(item: Release) {

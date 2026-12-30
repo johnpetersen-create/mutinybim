@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { randomUUID } from "node:crypto";
 import { openDb } from "../src/db";
-import { can, roleOf, type RolePolicy } from "../src/organization-permissions";
+import { can, permissions, roleOf, type RolePolicy } from "../src/organization-permissions";
 import { canRepresent, Showcases } from "../src/showcases";
 
 const team = randomUUID();
@@ -34,6 +34,30 @@ async function studio() {
   expect(await change("owner", admin)).toBe(true);
   return { db, change, read, alex: { ...target("alex"), previous: "member:admin" }, bea: target("bea") };
 }
+
+test("cover management is opt-in for every non-owner role and independent of publishing", async () => {
+  const { db, change, read } = await studio();
+  try {
+    const member = async (id: string) => (await read(id)).groups[0]!;
+    expect(can(await member("owner"), "covers")).toBe(true);
+    expect(can(await member("alex"), "covers")).toBe(false);
+    expect(can(await member("bea"), "covers")).toBe(false);
+    expect(can({ role: "manager", rights: [], policy: null }, "covers")).toBe(false);
+    expect(can({ role: "manager", rights: ["admin"], policy: null }, "covers")).toBe(false);
+    expect(permissions.safeParse(["covers"]).success).toBe(false);
+    const custom: RolePolicy = { admin: ["publish"], manager: [], member: ["covers"] };
+    const save = { action: "roles", team, previous: null, policy: custom } as const;
+    expect(await change("alex", save)).toBe(false);
+    expect(await change("owner", save)).toBe(true);
+    expect(can(await member("owner"), "covers")).toBe(true);
+    expect(can(await member("alex"), "covers")).toBe(false);
+    expect(can(await member("bea"), "covers")).toBe(true);
+    expect(can(await member("bea"), "publish")).toBe(false);
+    expect(can({ role: null, rights: [], policy: custom }, "covers")).toBe(false);
+    expect(await change("owner", { ...save, previous: custom, policy })).toBe(true);
+    expect(can(await member("bea"), "covers")).toBe(false);
+  } finally { await db.close(); }
+});
 
 test("only the owner can set role permissions, and the change cancels invitations and invalidates stale forms", async () => {
   const { db, change, read, alex, bea } = await studio();

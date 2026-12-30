@@ -287,4 +287,78 @@ describe('picking sheets to issue', () => {
     expect(screen.queryByTestId('drawing-set-receipt')).toBeNull()
     expect(await screen.findByLabelText('Rev')).toHaveValue('2')
   })
+
+  it.each(['light', 'dark'] as const)('wires record-set source check, interim toggle, per-sheet PDFs and deliverable matrix Signed rows in %s', async (scheme) => {
+    const manifestDigest = `sha512:${'a'.repeat(128)}`
+    const issue = jest.fn(async () => reply({
+      status: 'issued',
+      message: 'Issued and signed record set "As-built record set": 2 sheets from Rev 6. Signed (ES384+ML-DSA-87).',
+      issueId: 'rec-issue-1',
+      revision: 6,
+      downloadUrl: '/record.pdf',
+      purpose: 'record',
+      sheets: [{ ...page(first, 1), revision: '2' }, { ...page(second, 2), revision: '2' }],
+      sheetFiles: [
+        { sheetId: first.id, number: first.number, title: first.title, file: 'sheets/a101.pdf', sha256: '1'.repeat(64), sha512: '2'.repeat(128), downloadUrl: '/a101.pdf' },
+        { sheetId: second.id, number: second.number, title: second.title, file: 'sheets/a201.pdf', sha256: '3'.repeat(64), sha512: '4'.repeat(128), downloadUrl: '/a201.pdf' },
+      ],
+      recordSet: {
+        manifestDigest,
+        alg: 'es384+ml-dsa-87',
+        signingMode: 'es384+ml-dsa-87',
+        signer: { subject: 'local-priya', displayName: 'Priya' },
+        keyId: `sha512:${'b'.repeat(128)}`,
+        signedAt: '2026-12-30T10:00:00Z',
+        manifestUrl: '/record-set.json',
+        signatureUrl: '/record-set-signature.json',
+        verified: true,
+        deliverableRows: [
+          { phase: 'closeout', discipline: 'record_set', deliverable: first.id, label: 'A-101 Ground floor', sheetNumber: 'A-101', status: 'signed', signerName: 'Priya', alg: 'es384+ml-dsa-87', manifestDigest },
+          { phase: 'closeout', discipline: 'record_set', deliverable: second.id, label: 'A-201 Upper floor', sheetNumber: 'A-201', status: 'signed', signerName: 'Priya', alg: 'es384+ml-dsa-87', manifestDigest },
+        ],
+      },
+    }))
+    show(issueDialog(), {
+      issue,
+      status: async () => ready({
+        revision: 6,
+        recordSetSigningAvailable: true,
+        sourceInfo: {
+          lineageRole: 'design_record',
+          lineageName: 'Main',
+          isAsBuilt: false,
+          savedVersions: [{ name: 'Closeout Freeze', revision: 6 }],
+        },
+      }),
+    }, scheme)
+    await screen.findByTestId('issue-purpose-record')
+    fireEvent.click(screen.getByTestId('issue-purpose-record'))
+    // On Main (design_record), claiming as-built copy is blocked by the as-built source check.
+    expect(screen.getByTestId('record-set-source-check')).toHaveAttribute('data-status', 'not_as_built')
+    expect(screen.getByTestId('issue-set-confirm')).toBeDisabled()
+    // Switching to the verified saved version at Rev 6 enables issuing.
+    fireEvent.click(screen.getByTestId('record-source-version'))
+    expect(screen.getByTestId('record-set-source-check')).toHaveAttribute('data-status', 'verified')
+    expect(screen.getByTestId('issue-set-confirm')).toBeEnabled()
+    // Choose the documented interim P-384 + ML-DSA-87 counter-signature mode.
+    fireEvent.click(screen.getByTestId('record-alg-interim'))
+    fireEvent.click(screen.getByTestId('issue-set-confirm'))
+
+    const receipt = await screen.findByTestId('record-set-signed-receipt')
+    expect(issue).toHaveBeenCalledWith(expect.objectContaining({
+      input: expect.objectContaining({
+        purpose: 'record',
+        recordSet: { source: { kind: 'version', name: 'Closeout Freeze' }, signingMode: 'es384+ml-dsa-87' },
+      }),
+    }))
+    expect(within(receipt).getByTestId('record-set-signed-badge')).toHaveTextContent('Signed · ES384+ML-DSA-87')
+    expect(within(receipt).getByTestId('record-set-manifest-digest')).toHaveTextContent('sha512:')
+    const matrix = within(screen.getByTestId('deliverable-matrix-signed-rows'))
+    expect(matrix.getAllByText('Signed')).toHaveLength(2)
+    expect(matrix.getByText('A-101')).toBeVisible()
+    const sheetPdfs = within(screen.getByTestId('issued-sheet-pdfs'))
+    expect(sheetPdfs.getByRole('link', { name: /A-101/ })).toHaveAttribute('href', '/a101.pdf')
+    expect(screen.getByTestId('record-set-manifest-download')).toHaveAttribute('href', '/record-set.json')
+    expect(screen.getByTestId('record-set-signature-download')).toHaveAttribute('href', '/record-set-signature.json')
+  })
 })

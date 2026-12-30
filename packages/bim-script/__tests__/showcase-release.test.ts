@@ -11,9 +11,12 @@ const id = "40000000-1111-4000-8000-000000000001";
 const link = "40000000-1111-4000-8000-000000000002";
 const save = { action: "save", title: "Pavilion", requestId: id } as const;
 const publish = { action: "publish", id, listed: false, portfolio: true, consent: true } as const;
+const cover = { action: "cover", id, link: null, source: "render", file: "exterior", coverVersion: "original" } as const;
 const withdraw = { action: "withdraw", id, link } as const;
 const requests: ShowcaseRequest[] = [
   { action: "status" }, save, { ...save, description: "Guest walk", organization: link, slug: "sample", file: "plan" },
+  cover, { ...cover, link, coverVersion: id, consent: true },
+  { action: "cover", id, link: null, source: "auto", coverVersion: id },
   publish, { ...publish, listed: true, portfolio: false }, { ...publish, portfolio: false }, withdraw,
 ];
 
@@ -36,6 +39,10 @@ it("requires explicit destinations, consent, identities and strict request field
     { ...publish, consent: false }, { ...publish, consent: undefined }, { ...publish, listed: undefined },
     { ...publish, portfolio: undefined }, { ...publish, id: "" }, { ...withdraw, link: "a different link" },
     { ...save, title: " " }, { ...save, organization: "a company name" }, { ...save, slug: "../foo" },
+    { ...cover, file: " " }, { ...cover, file: undefined }, { ...cover, source: "auto" },
+    { ...cover, link }, { ...cover, link, consent: false }, { ...cover, link: undefined },
+    { ...cover, coverVersion: "current" }, { ...cover, coverVersion: undefined },
+    { ...cover, source: "url" }, { ...cover, image: "private" },
     { ...save, requestId: "" }, { ...save, sceneJson: "{}" }, { action: "status", owner: id },
   ]) {
     expect(showcaseRequestSchema.safeParse(request).success).toBe(false);
@@ -69,7 +76,7 @@ it("refuses mixed or duplicate requests regardless of order", async () => {
 it("documents each operation and finds the release helper in the first three hits", () => {
   for (const words of ["publish showcase", "unpublish showcase", "withdraw release", "embed code",
     "company portfolio", "save private snapshot", "make public", "release status", "showcase iframe",
-    "list on homepage", "show on homepage", "feature on homepage"]) {
+    "list on homepage", "show on homepage", "feature on homepage", "showcase cover", "showcase thumbnail", "cover image"]) {
     expect(searchReference(words, 3).map(h => h.name)).toContain("rendering.showcaseRelease");
   }
   const example = kitExample("showcase-release");

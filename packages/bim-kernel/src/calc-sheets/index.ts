@@ -1,5 +1,5 @@
 /** `@permitzip/bim-kernel/calc-sheets`: live calculation sheets (contract 1.10.0). Off the root so the Building Model's first download doesn't carry it. */
-export { CALC_OPTION_LENGTH, optionPieces, readOptionPieces } from "../blocks/option-text";
+export { CALC_OPTION_LENGTH, optionPieces, readOptionPieces, readOptionRecords } from "../blocks/option-text";
 export * from "./types";
 export * from "./point";
 export { headingNumber } from "./evaluate";

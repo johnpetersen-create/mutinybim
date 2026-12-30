@@ -554,6 +554,18 @@ describe("utility-checks: analyzeSiteUtilities, quantities, handoffs, and all 4 
     expect(runUtilityLint(sewerAboveModel).filter((f) => f.rule === WATER_SEWER_SEPARATION_RULE.id)).toHaveLength(1);
   });
 
+  it.each([true, false])("locates the cover flag on the higher crown when drawn up = %s", (up) => {
+    const low = { x: 10, y: 10, z: 92.25 };
+    const high = { ...low, z: 97.25 };
+    const riser = makePipeSegment("water-drop", "sys-w", up ? low : high, up ? high : low,
+      { diameterIn: 6, material: "cast_iron", materialId: UTILITY_MATERIAL.dip });
+    const site = makeModel("vertical-cover", [makeLevel(), makeFlatProposedTin("gs-prop", 100),
+      makeSystem("sys-w", UTILITY_SERVICE.water, "Site Water"), riser]);
+    const [issue] = analyzeSiteUtilities(site).coverIssues;
+    expect(issue?.minCoverFt).toBeCloseTo(2.5);
+    expect(issue?.atMm.z).toBeCloseTo(97.5 * FT);
+  });
+
   it("flags PIPE_INSUFFICIENT_COVER_RULE at 2.5 ft and passes at 4.0 ft, plus sanitary slope/velocity and water velocity", () => {
     const tin = makeFlatProposedTin("gs-prop", 100);
     const sysW = makeSystem("sys-w", UTILITY_SERVICE.water, "Site Water");

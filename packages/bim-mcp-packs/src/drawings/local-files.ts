@@ -23,6 +23,7 @@ const NOT_FILED = "This server keeps issued sets in its output folder; there is 
  */
 export function storeDrawingSetFiles(store: ObjectStore, link: DrawingSetLink): DrawingSetFiles {
   return {
+    keepIssuedSheets: true,
     async put(key, bytes, contentType) {
       const { existed } = valueOrThrow(await store.put(key, bytes, { contentType, ifAbsent: true }));
       return { existed, ...link(key) };

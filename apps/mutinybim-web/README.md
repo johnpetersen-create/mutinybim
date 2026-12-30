@@ -624,6 +624,7 @@ Each organization has its own settings. The owner always has full access.
 | Remove members | Yes | Yes | No |
 | Manage delegated model shares | Yes | No | No |
 | Publish showcases for the organization | No | Yes | No |
+| Manage covers for published company showcases | No | No | No |
 
 Only the owner appoints, demotes or removes admins. Owners and admins manage
 other role assignments and the organization library. With removal enabled,
@@ -1961,7 +1962,33 @@ Use **My models → Share → Manage releases** as the confirmed owner. Save a p
 
 Use `rendering.showcaseSnapshot(ctx)` with `reads: { all: true }` to inspect the private guest projection and missing assets in a script. The example `showcase-snapshot` reports counts. The host rebuilds from the saved revision and accepts no scene bytes from a script. Choose a starting room with `rendering.walkthroughPreset(ctx, { id: "guest-start", roomId })`.
 
-For the connected assistant workflow, use [showcase-release](../../docs/CONNECT-AN-AGENT.md#publish-a-read-only-walkthrough-from-hosted-main). The owner can inspect status and approve saving, publishing or withdrawing one release at a time through the hosted script API.
+In **Manage releases**, find the saved release and select a JPG, PNG or WebP
+(up to 20 MB) under **Showcase cover**. A screenshot from Walk works too.
+Or select a saved PNG render or exported view from the same Main revision.
+Review the 16:9 crop before saving. Uploads send only the visible 960 × 540
+pixels, without the source file or its metadata. Keep private details out of
+the picture. A private cover stays private. **Save public cover** changes
+the image at the existing link and in the selected galleries on their next
+load, without replacing the walk or drawings.
+
+The organization owner can enable **Manage covers for published company showcases**
+for a role in **Organizations → Roles and permissions**. A confirmed teammate
+with that role can open **My models → Share → Manage showcase covers**, even
+with view access. They can upload an image or generate one from the public
+walk. Only listings attributed to that organization in either gallery qualify.
+The model must remain shared with the organization. In the `showcase-release`
+script, delegated status returns the public link key as both `id` and `link`.
+Use it with the returned `coverVersion` and explicit consent to generate a cover.
+Private snapshots, unlisted links, saved renders and publishing controls stay
+with the model owner. Accepting an ownership transfer removes existing releases.
+
+Use **Generate automatic cover** for an older release without a picture.
+**Restore automatic cover** removes a custom image and attempts to render
+the pinned guest model again. If the scene cannot be rendered the release
+will have no image. After changing a private cover, refresh the release ID
+before publishing. An earlier approval no longer applies to the new picture.
+
+For the connected assistant workflow, use [showcase-release](../../docs/CONNECT-AN-AGENT.md#publish-a-read-only-walkthrough-from-hosted-main). The owner can inspect status and approve saving, changing a cover, publishing or withdrawing one release at a time through the hosted script API.
 
 For a gallery, load one active walkthrough in a lazy iframe. Switch its
 source when a visitor picks another project. When a feed row includes

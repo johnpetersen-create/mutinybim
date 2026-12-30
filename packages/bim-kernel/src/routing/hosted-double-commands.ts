@@ -2,7 +2,7 @@ import { refuse } from "../command-core";
 import { familyMismatch, fittingFamily, resolveFitting, resolveParams } from "./fittings/library";
 import { OPPOSITE_BRANCH_PORT, doubleFamilyFor } from "./hosted-double";
 import { pipeFittingLabel } from "./pipe/families";
-import { packFittingFamilyRow } from "../registry/fitting-family-point";
+import { packFittingFamilyRow, type DoubleChoiceBranch } from "../registry/fitting-family-point";
 import type { BimElement, PartInstance } from "../types";
 import type { FittingChoice, MepSystem, RunFitting, RunPort, RunSegment } from "./types";
 
@@ -14,7 +14,7 @@ import type { FittingChoice, MepSystem, RunFitting, RunPort, RunSegment } from "
  * double of it), with `port` as its `branch_2`. Refused, saying why, when
  * no double is made for that family or the double can't take these sizes.
  */
-export function withOppositeBranch(system: MepSystem, host: RunSegment, existing: RunFitting, port: RunPort, preferred?: FittingChoice, ends: readonly (PartInstance | null)[] = [], elements: Readonly<Record<string, BimElement>> = {}): RunFitting {
+export function withOppositeBranch(system: MepSystem, host: RunSegment, existing: RunFitting, port: RunPort, preferred?: FittingChoice, ends: readonly (PartInstance | null)[] = [], elements: Readonly<Record<string, BimElement>> = {}, branches?: readonly DoubleChoiceBranch[]): RunFitting {
   const current = resolveFitting(system, existing);
   const single = current?.family;
   const name = single?.name.toLowerCase() ?? existing.label.toLowerCase();
@@ -23,8 +23,8 @@ export function withOppositeBranch(system: MepSystem, host: RunSegment, existing
   if (preferred && preferred.family !== single.id && asked?.pipe?.doubleOf !== single.id) {
     refuse("profile_incompatible", `The requested ${asked?.name ?? preferred.family} is not a double of the existing ${name} (${existing.id}); choose a matching double or move one branch along the run`, [existing.id, host.id]);
   }
-  // The add-on's own pick from the parts each branch ends on (a long-turn pattern for two water closets), else the first double.
-  const picked = packFittingFamilyRow(single.id)?.doubleFor?.(single, ends, elements) ?? undefined;
+  // The add-on's own pick from the parts and lifted flags of each branch, else the first double.
+  const picked = packFittingFamilyRow(single.id)?.doubleFor?.(single, ends, elements, branches) ?? undefined;
   const double = asked ?? doubleFamilyFor(single.id, picked);
   if (!double) {
     refuse("unsupported_geometry", `A branch already leaves the other side of the run here through a ${name} (${existing.id}), and no double ${name} is made to take a second branch at the same point; move one branch along the run`, [existing.id, host.id]);

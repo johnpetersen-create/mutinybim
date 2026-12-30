@@ -975,12 +975,22 @@ describe("organization membership and model access", () => {
     roles.append("includedRole", "manager");
     expect(await org(owner, roles)).toBe(400);
     roles.append("includedRole", "member");
+    expect(await org(owner, roles)).toBe(400); // Previous form has no cover checkbox.
+    for (const task of ["invite", "remove", "share", "publish"]) roles.append("includedCapability", task);
+    expect(await org(owner, roles)).toBe(400);
+    roles.append("includedCapability", "covers");
+    roles.append("manager", "covers");
     expect(await org(peer, roles)).toBe(409);
     expect(await org(owner, roles)).toBe(303);
     expect(await org(owner, roles)).toBe(409);
     const { members } = await db.organizations.read(ownerId, undefined, true);
     const member = members.find(m => m.id === person)!;
-    expect(member.policy).toEqual({ admin: ["publish", "share"], manager: [], member: [] });
+    expect(member.policy).toEqual({ admin: ["publish", "share"], manager: ["covers"], member: [] });
+    const older = new URLSearchParams(roles);
+    older.set("previous", JSON.stringify(member.policy));
+    older.delete("manager");
+    older.delete("includedCapability");
+    expect(await org(owner, older)).toBe(400);
     const assign = { action: "assignRole", team, person, since: member.since, previous: "member:", role: "admin" };
     expect(await org(owner, { ...assign, policy: "null" })).toBe(409);
     expect(await org(owner, { ...assign, policy: JSON.stringify(member.policy) })).toBe(303);

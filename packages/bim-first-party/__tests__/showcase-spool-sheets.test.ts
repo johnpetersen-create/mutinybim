@@ -10,10 +10,10 @@
  * fittings and nothing else.
  */
 import {
-  SPOOL_VALUE_KEY, buildSheetSceneFor, planCommit, sceneToSvg, sheetProof, spoolNumbers, spoolTakeoff, view3dShownElements, withUpgradePolicy,
-  type Changeset, type Command, type ModelState, type ViewElement,
+  SPOOL_VALUE_KEY, buildSheetSceneFor, dimensionValues, planCommit, sceneToSvg, sheetProof, spoolNumbers, spoolTakeoff, view3dShownElements, withUpgradePolicy,
+  type Changeset, type Command, type DrawingItem, type ModelState, type ViewElement,
 } from "@permitzip/bim-kernel";
-import { createShowcaseDemoModel } from "../src/seed";
+import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed";
 import { SPOOL_SCHEDULE_SHEET, SPOOL_SEGMENTS, SPOOL_SYSTEM, spoolIsoViewId, spoolIsoViewportId, spoolSheetId } from "../src/seed/showcase-spool-sheets";
 
 let model: ModelState;
@@ -86,19 +86,34 @@ describe("Showcase M-620 to M-622: prefab spool sheets", () => {
     expect(shown("SP-101")).toEqual(["show-hall-return-f1", "show-hall-return-f2", "show-hall-return-s1", "show-hall-return-s2"]);
     expect(shown("SP-102")).toEqual(["show-hall-return-s3"]);
     for (const n of ["SP-101", "SP-102"]) {
-      expect(model.elements[spoolIsoViewId(n)]).toMatchObject({ kind: "view", viewType: "three_d", props: { detailLevel: "fine", phaseId: "phase-2-data-center" } });
+      expect(model.elements[spoolIsoViewId(n)]).toMatchObject({ kind: "view", viewType: "three_d", props: { detailLevel: "fine", locked: true, phaseId: "phase-2-data-center" } });
       expect(model.elements[spoolIsoViewportId(n)]).toMatchObject({ kind: "viewport", sheetId: spoolSheetId(n), viewId: spoolIsoViewId(n) });
     }
+    // Each isometric carries piece marks (P1, P2), fitting marks (F1, F2) and true cut-length 3D dimensions.
+    const sp101View = model.elements[spoolIsoViewId("SP-101")] as ViewElement;
+    const sp101Items = Object.values(model.elements).filter((e): e is DrawingItem => e.kind === "drawing_item" && e.ownerId === sp101View.id);
+    const sp101Dims = sp101Items.filter((e) => e.shape === "dimension");
+    expect(sp101Dims).toHaveLength(2);
+    const sp101Takeoff = spoolTakeoff(model.elements, "SP-101");
+    const dimVals = sp101Dims.flatMap((d) => dimensionValues(model, sp101View, d)).sort((a, b) => a - b);
+    expect(dimVals[0]).toBeCloseTo(sp101Takeoff.pieces[0]!.cutLengthMm, 1);
+    expect(dimVals[1]).toBeCloseTo(sp101Takeoff.pieces[1]!.cutLengthMm, 1);
+    const sp101Svg = print(model, spoolSheetId("SP-101"));
+    for (const mark of ["P1", "P2", "F1", "F2"]) expect(sp101Svg).toContain(mark);
+    const sp102Svg = print(model, spoolSheetId("SP-102"));
+    expect(sp102Svg).toContain("P1");
     // The next spool's pipe at the shared elbow is in each box, and hidden there.
     expect((model.elements[spoolIsoViewId("SP-101")] as ViewElement).props?.hiddenElementIds).toContain("show-hall-return-s3");
     expect((model.elements[spoolIsoViewId("SP-102")] as ViewElement).props?.hiddenElementIds).toContain("show-hall-return-f2");
     expect(words(model, spoolSheetId("SP-101"))).toContain("SPOOL SP-101 ISOMETRIC (M-621)");
   });
 
-  it("passes Print Proof without overlaps or text out of bounds", () => {
-    for (const n of ["SP-101", "SP-102"]) {
-      const bad = sheetProof(model, spoolSheetId(n), { projectName: "Showcase" }).findings.filter((f) => ["collision", "title_block_overflow", "viewport_overhang", "viewport_overlap", "note_overhang"].includes(f.kind));
-      expect(bad.map((f) => `${f.kind}: ${f.message}`)).toEqual([]);
+  it("passes Print Proof without overlaps or text out of bounds in both imperial and metric", () => {
+    for (const variant of [model, showcaseInUnits(model, "metric")]) {
+      for (const n of ["SP-101", "SP-102"]) {
+        const bad = sheetProof(variant, spoolSheetId(n), { projectName: "Showcase" }).findings.filter((f) => ["collision", "title_block_overflow", "viewport_overhang", "viewport_overlap", "note_overhang"].includes(f.kind));
+        expect(bad.map((f) => `${f.kind}: ${f.message}`)).toEqual([]);
+      }
     }
   });
 

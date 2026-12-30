@@ -11,6 +11,7 @@ import { workAxes, workingAngleOf } from "../work-frame";
 import { Chain } from "./command-chain";
 import { FLEX_DOMAIN, FLEX_LENGTH_WARNING_MM } from "./flex";
 import { connectorSize, isPlumbRiserSegment, isVertical, partConnector, portInfo, segmentAxisLengthMm } from "./geometry";
+import { uprightPaths } from "./facing-verticals";
 import { frameShiftMm } from "./levels-across";
 import { resolveSegmentFlowSign } from "./flow-direction";
 import { isGravity } from "./pipe/design";
@@ -319,6 +320,17 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
         out.push(route(path ?? [H], z));
         if (!path) for (const c of bends) out.push(route([c, H], z));
       }
+      // A riser that starts above the end (or stops below it) has no side to join there: its own open end takes the route.
+      if (!path && !gravity) {
+        const shift = zOnTrunk - P.z;
+        for (const port of ["start", "end"] as const) {
+          const foot = portInfo(elements, { elementId: trunk.id, port });
+          if (!foot || foot.link) continue;
+          for (const way of uprightPaths({ position: { ...P, z: P.z + shift }, direction: d }, foot, bends)) {
+            out.push({ commands: () => [{ ...base, to: { kind: "run_end", elementId: trunk.id, port }, points: [...way.points], elevationMm: way.elevationMm }] });
+          }
+        }
+      }
       return out;
     }
     const P1 = { x: r3(P.x + d.x * minStraight * 2), y: r3(P.y + d.y * minStraight * 2) };
@@ -378,7 +390,10 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
       const sloped = Math.abs(trunk.end.z - trunk.start.z) > 1;
       if (sloped && !(trunkGravity && isPitchedOrLevel(trunk))) return [refused(`the ${runLabel(elements, trunk)} slopes, and an end drops only into the top of a level run or a sloped drain. Move ${end.label} off the run and connect it from the side`)];
       const face = d.z < 0 ? "top" : "bottom";
-      return [{ commands: () => [{ ...base, to: { kind: "run_branch", segmentId: trunk.id, face }, points: [H], elevationMm: r3(zT + (face === "top" ? halfHeight(trunk) : -halfHeight(trunk))) }] }];
+      const faceZ = r3(zT + (face === "top" ? halfHeight(trunk) : -halfHeight(trunk)));
+      // In line: straight on. Not quite: step across halfway, where there is room for the two elbows.
+      const height = dist <= tol || gravity ? faceZ : r3((P.z + faceZ) / 2);
+      return [{ commands: () => [{ ...base, to: { kind: "run_branch", segmentId: trunk.id, face }, points: [H], elevationMm: height }] }];
     }
     // A part's connector facing up or down, off a run that flex is made in: a short rigid branch, then flex into the connector.
     if (trunk.domain === FLEX_DOMAIN && end.part) {
@@ -531,6 +546,52 @@ function refused(message: string): Attempt {
   };
 }
 
+/** A connector that feeds its run (a discharge), whichever service it is on. */
+function isOutlet(elements: Elements, partId: ElementId, connectorId: string): boolean {
+  const part = elements[partId];
+  const type = part?.kind === "part" ? elements[part.typeId] : undefined;
+  return type?.kind === "part_type" && type.definition.connectors.some((c) => c.id === connectorId && c.flowDirection === "out");
+}
+
+/** The most pieces followed from a riser to the equipment under or over it. */
+const MAX_OUTLET_PIECES = 40;
+
+/**
+ * The part whose outlet a run comes straight off, followed piece by piece through fittings with two ends (a reducer, a
+ * coupling; an elbow too when `turns`). Null when it reaches a tee, an open end or anything that isn't an outlet.
+ */
+function outletAlong(elements: Elements, seg: RunSegment, port: "start" | "end", turns: boolean): ElementId | null {
+  let link = seg.links[port];
+  let came: ElementId = seg.id;
+  for (let i = 0; link && i < MAX_OUTLET_PIECES; i++) {
+    const at = elements[link.elementId];
+    if (at?.kind === "part") return isOutlet(elements, at.id, link.port) ? at.id : null;
+    if (at?.kind === "run_segment") {
+      if (!turns && !isPlumbRiserSegment(at)) return null;
+      link = at.links.start?.elementId === came ? at.links.end : at.links.start;
+    } else if (at?.kind === "run_fitting") {
+      if (at.host || at.ports.length !== 2) return null;
+      const from: ElementId = came;
+      link = at.ports.find((p) => p.link && p.link.elementId !== from)?.link;
+    } else return null;
+    came = at.id;
+  }
+  return null;
+}
+
+const plumbOutlet = (elements: Elements, seg: RunSegment): ElementId | null => outletAlong(elements, seg, "start", false) ?? outletAlong(elements, seg, "end", false);
+
+/** The part whose outlet this end carries on from: the connector itself, or the pipe already run off it. A gravity drain isn't one: drains are meant to join. */
+function outletOf(elements: Elements, end: SourceEnd): ElementId | null {
+  // On a gravity service only a lifted discharge counts: one that faces up, or pipe already marked pumped.
+  const drains = end.systemKind !== null && isGravity(end.systemKind);
+  if (end.part && drains && end.direction.z < 0.5) return null;
+  if (end.part) return isOutlet(elements, end.part.partId, end.part.connectorId) ? end.part.partId : null;
+  const own = elements[end.source.elementId];
+  if (own?.kind !== "run_segment" || (drains && !isPumpedSegment(own))) return null;
+  return outletAlong(elements, own, end.source.port === "start" ? "end" : "start", true);
+}
+
 /** The runs a source tries, nearest first: the one named, or the nearest that take it (read through the run index, never the whole model). */
 function runsFor(model: ModelState, end: SourceEnd, into: ConnectInto["into"]): { readonly runs: readonly RunSegment[]; readonly refused: string | null; readonly missing?: string } {
   const elements = model.elements;
@@ -542,10 +603,21 @@ function runsFor(model: ModelState, end: SourceEnd, into: ConnectInto["into"]): 
     const why = runRefusal(elements, end, seg, true);
     return why ? { runs: [], refused: why } : { runs: [seg], refused: null };
   }
+  // Two outlets that each rise on their own: nearest never puts one into the other's riser. Naming that riser still does.
+  const outlet = outletOf(elements, end);
+  let others: string | null = null;
   for (const radius of NEAREST_RADII_MM) {
-    const near = runsNear(elements, end.levelId, end.position, radius, (seg) => runRefusal(elements, end, seg) === null);
+    const near = runsNear(elements, end.levelId, end.position, radius, (seg) => {
+      if (runRefusal(elements, end, seg) !== null) return false;
+      const theirs = outlet && isPlumbRiserSegment(seg) ? plumbOutlet(elements, seg) : null;
+      if (!theirs || theirs === outlet) return true;
+      const other = elements[theirs];
+      others ??= `${other?.kind === "part" ? partLabelOf(elements, other) : theirs}'s own ${runLabel(elements, seg)} (${seg.id})`;
+      return false;
+    });
     if (near.length > 0) return { runs: near.slice(0, MAX_RUNS_TRIED), refused: null };
   }
+  if (others) return { runs: [], refused: `The nearest run ${end.label} could join is ${others}, and nearest doesn't join one outlet into another's riser. Route a riser or header for ${end.label}, or name that run to join it on purpose` };
   return { runs: [], refused: `No run of the same system is within ${lengthText(NEAREST_RADII_MM[2], unitSystemOf(model))} of ${end.label} on its level; route one, or pick the run to connect into` };
 }
 

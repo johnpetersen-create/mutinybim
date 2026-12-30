@@ -197,6 +197,12 @@ export const SHOWCASE_COPIES: readonly ShowcaseCopy[] = [
     edits: [{ type: "save_part_types", types: [{ typeId: SHOWCASE_STORED_TYPE, definition: SHOWCASE_STORED_TYPE_DEFINITION }] } as Command],
     storedRecords: storedAccessPanel,
   },
+  {
+    name: "As-built record copy",
+    role: "as_built",
+    party: "firm:architect",
+    edits: [],
+  },
 ];
 
 /** Creates the Showcase copies once. Returns each copy's model id (for logs and tests). */

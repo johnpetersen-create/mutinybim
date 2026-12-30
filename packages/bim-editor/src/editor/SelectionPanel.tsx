@@ -29,6 +29,7 @@ import { PartSpaceProperties } from './PartSpaceProperties'
 import { ElementLinkedDetails } from './LinkedDetailsSection'
 import { PipeLoadRow } from './schedules/PipeLoadRow'
 import { useInspectorModel } from './state/use-inspector-model'
+import type { HiddenServicesCallbacks } from './inspector/HiddenServicesCard'
 
 const ClassificationSection = dynamic(() => import('./construction/ClassificationSection').then((m) => m.ClassificationSection), { ssr: false })
 const MaterialFinishPanel = dynamic(() => import('./architecture/MaterialFinishPanel').then((m) => m.MaterialFinishPanel), { ssr: false })
@@ -43,6 +44,7 @@ const RunProperties = dynamic(() => import('./RunProperties').then((m) => m.RunP
 const PartUpdateReview = dynamic(() => import('./part-editor/PartUpdateReview').then((m) => m.PartUpdateReview), { ssr: false })
 const SavedSliderCard = dynamic(() => import('./inspector/SavedSliderCard').then((m) => m.SavedSliderCard), { ssr: false })
 const SavedOperationsCard = dynamic(() => import('./inspector/SavedOperationsCard').then((m) => m.SavedOperationsCard), { ssr: false })
+const HiddenServicesCard = dynamic(() => import('./inspector/HiddenServicesCard').then((m) => m.HiddenServicesCard), { ssr: false })
 
 const INSPECTOR_BLOCKED = "Live editing isn't connected, so changes can't be saved"
 
@@ -101,6 +103,7 @@ export function SelectionPanel({
   onRouteLike,
   onOpenView,
   onPartPositionPreview,
+  hiddenServices,
 }: {
   projectId: string
   backgrounds?: readonly SheetReference[]
@@ -124,6 +127,8 @@ export function SelectionPanel({
   /** Jump straight to a detail view linked to the selected element. */
   onOpenView?: (viewId: string) => void
   onPartPositionPreview?: (partId: string, preview: PartPositionPreview | null) => void
+  /** "Behind this wall" / hidden-services isolation callbacks for wall, floor, ceiling, and wall-opening selections. */
+  hiddenServices?: HiddenServicesCallbacks
 }) {
   const view = useInspectorModel(viewStore)
   const units = unitSystemOf(view)
@@ -317,6 +322,14 @@ export function SelectionPanel({
           </Item>
         ))}
       </ItemGroup>
+      {view && hiddenServices && (el.kind === 'wall' || el.kind === 'slab' || el.kind === 'ceiling' || (el.kind === 'opening' && view.elements[el.hostId]?.kind === 'wall')) && (
+        <HiddenServicesCard
+          key={`hidden-services:${el.id}`}
+          model={view}
+          element={el}
+          {...hiddenServices}
+        />
+      )}
       {view && session && <RecordSections model={view} elementId={el.id} elementKind={el.kind} canEdit={canEdit} onCommand={(c) => session.submitCommand(c)} />}
       {view && <ElementLinkedDetails model={view} elementId={el.id} onOpenView={onOpenView} />}
       {view && <ComputedFieldsSection model={view} element={el} />}

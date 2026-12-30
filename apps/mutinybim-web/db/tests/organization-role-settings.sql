@@ -15,6 +15,9 @@ BEGIN
   ASSERT NOT has_table_privilege('authenticated','public.organization_role_settings','UPDATE');
   ASSERT NOT has_table_privilege('anon','public.organization_role_settings','SELECT');
   ASSERT NOT has_function_privilege('anon','public.valid_organization_policy(jsonb)','EXECUTE');
+  ASSERT NOT has_function_privilege('authenticated','public.valid_organization_policy(jsonb)','EXECUTE');
+  ASSERT public.valid_organization_policy(policy), 'prior policies remain valid';
+  ASSERT public.valid_organization_policy(policy || '{"admin":["invite","remove","share","publish","covers"]}');
   INSERT INTO public.users(id,email,display_name,email_confirmed_at) VALUES
     ('a','a@example.test','Alex',now()), ('b','b@example.test','Bea',now()), ('c','c@example.test','Cam',now());
   ASSERT public.web_change_organization('a','{"action":"create","name":"Studio","team":"studio"}');
@@ -40,7 +43,7 @@ BEGIN
   ASSERT NOT public.web_change_organization('b',save || '{"team":"other"}'), 'nonmember';
   ASSERT NOT public.web_change_organization('a',save - 'previous');
   FOREACH bad IN ARRAY ARRAY[policy - 'member',policy || '{"owner":[]}',policy || '{"member":["invite","invite"]}',
-    policy || '{"manager":["admin"]}',policy || '{"admin":null}',policy || '{"manager":[null]}','[]'::jsonb] LOOP
+    policy || '{"member":["covers","covers"]}',policy || '{"manager":["admin"]}',policy || '{"admin":null}',policy || '{"manager":[null]}','[]'::jsonb] LOOP
     ASSERT NOT public.web_change_organization('a',save || jsonb_build_object('policy',bad));
   END LOOP;
   UPDATE public.users SET email_confirmed_at = NULL WHERE id='a';
@@ -68,6 +71,7 @@ BEGIN
   extras := assignment || '{"action":"permissions","rights":["invite","remove"]}';
   ASSERT NOT public.web_change_organization('a',extras - 'policy'), 'legacy form after customization';
   ASSERT NOT public.web_change_organization('a',extras || '{"rights":["publish"]}');
+  ASSERT NOT public.web_change_organization('a',extras || '{"rights":["covers"]}'), 'no individual cover grants';
   ASSERT public.web_change_organization('b',extras);
   ASSERT public.web_organizations('c',NULL,true)->'groups'->0->>'role' = 'member', 'no implicit promotion';
   ASSERT public.web_change_organization('c',invite), 'individual grants are additive';
@@ -80,6 +84,14 @@ BEGIN
   ASSERT public.web_organizations('a',NULL,true)->'pending' = '[]'::jsonb;
   ASSERT NOT public.web_change_organization('c',invite);
   ASSERT NOT public.web_change_organization('c',manage || '{"previous":"edit","grant":"view"}');
+
+  save := save || jsonb_build_object('previous',policy || '{"manager":[]}', 'policy',policy || '{"member":["covers"]}');
+  ASSERT NOT public.web_change_organization('b',save), 'admin cannot enable cover management';
+  ASSERT public.web_change_organization('a',save);
+  ASSERT public.web_organizations('c','plan',false)->'groups'->0->'policy' = save->'policy';
+  ASSERT NOT public.web_change_organization('a',save), 'stale form cannot replace the cover policy';
+  ASSERT public.web_change_organization('a',save || jsonb_build_object('previous',save->'policy','policy',policy));
+  ASSERT public.web_organizations('c','plan',false)->'groups'->0->'policy' = policy, 'covers revoked';
 END;
 $test$;
 ROLLBACK;

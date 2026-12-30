@@ -55,3 +55,36 @@ it("accepts separate imports without muting a manually drawn electrical symbol",
   expect(warnings(native, imports)).toEqual([]);
   expect(warnings(native + 'drafting.component(ctx, { symbolId: "elec_bus" });', imports)).toEqual(["hand_drawn_schematic"]);
 });
+
+it("accepts a live form schedule beside prose notes on separate sheets", () => {
+  const source = [
+    'import { documents, drafting, units } from "@permitzip/bim-script";',
+    'const d = documents;',
+    'const schedule = (kind: string) => d.formSchedule(ctx, { kind, name: "Test" });',
+    'const note = (view: string) => drafting.note(ctx, { view, at: { x: units.mm(30), y: units.mm(80) }, text: "See schedule for details." });',
+    'for (const sheet of sheets) note(sheet);',
+    'schedule("feeder");',
+  ].join("\n");
+  expect(nativeFirstSourceWarnings(source)).toEqual([]);
+  expect(nativeFirstSourceWarnings(source.replace("d.formSchedule", "other.formSchedule"))).toMatchObject([
+    { code: "hand_drawn_schedule_or_table", line: 4 },
+  ]);
+});
+
+it("keeps the two advisories independent for const aliases of kit imports", () => {
+  expect(warnings("const docs = d; docs.diagram(ctx);")).toEqual(["hand_drawn_schedule_or_table"]);
+  expect(warnings("const costs = q; costs.price(ctx);")).toEqual(["hand_drawn_schematic"]);
+});
+
+it.each([
+  'let docs = d;',
+  'const docs = d.other;',
+  'const docs = d || fallback;',
+  'const docs = other.d;',
+  '/* const docs = d; */',
+  'const label = "const docs = d;";',
+])("ignores non-kit or ambiguous bindings (%s)", (binding) => {
+  expect(warnings(binding + " docs.schedule(ctx); docs.diagram(ctx);")).toEqual([
+    "hand_drawn_schematic", "hand_drawn_schedule_or_table",
+  ]);
+});

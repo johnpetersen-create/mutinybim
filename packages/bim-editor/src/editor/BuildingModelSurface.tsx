@@ -69,6 +69,7 @@ import { SIDE_RAIL_STRIP_PX } from './layout/ResizableSideRail'
 import { revealControl } from './layout/reveal-control'
 import { ModelStore, selectElement, selectUnitSystem, shallowArrayEqual, type ModelSelector } from './model-store'
 import { RunEndMeasurement, type RunEndPins } from './RunEndMeasurement'
+import type { HiddenServicesCallbacks, HiddenServicesIsolationRequest } from './inspector/HiddenServicesCard'
 import { createModelForIdsSelector, createSurfaceChromeSelector } from './surface-selectors-chrome'
 import { createCatalogSelector, createSystemsSelector, sameCounts, selectAddons, selectModelLevelNames, selectPlannedCounts, selectSite } from './state/surface-selectors'
 import { useModelSelector } from './use-model-selector'
@@ -668,9 +669,16 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   /** Active 3D Focus / X-Ray isolation state (dimming non-focused model geometry while framing target elements). */
   const [focusIsolation, setFocusIsolation] = useState<{
     readonly ids: readonly string[]
+    readonly frameIds?: readonly string[]
+    readonly ownerKey?: string
     readonly label: string
     readonly returnTo?: { readonly kind: 'hub'; readonly section: ProjectHubSection; readonly recordId?: string } | { readonly kind: 'sheet'; readonly sheetId: string }
   } | null>(null)
+  const focusIsolationRef = useRef(focusIsolation)
+  useEffect(() => {
+    focusIsolationRef.current = focusIsolation
+  }, [focusIsolation])
+  const hadFocusIsolationRef = useRef(false)
   /** Highlighted record id inside Project Hub when navigated from a drawing sheet's coordination strip. */
   const [hubFocusRecordId, setHubFocusRecordId] = useState<string | null>(null)
   /** The plan or section opened for editing in place on the open sheet (double-click), null when none. */
@@ -1242,6 +1250,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           if (!placement.cancelled) cameraPlacing.current.didFitFree3d(viewer)
           return
         }
+        // An active X-ray isolation (e.g. "Behind this wall") owns the 3D framing on switch.
+        if (focusIsolationRef.current) {
+          const targets = focusIsolationRef.current.frameIds ?? focusIsolationRef.current.ids
+          await viewer.frameElements(targets, true)
+          if (!placement.cancelled) cameraPlacing.current.didFitFree3d(viewer)
+          return
+        }
         const left = cameraFor(FREE_3D_KEY)
         const fit = cameraPlacing.current.openFree3d(viewer, previousKey, Boolean(left))
         if (left) await viewer.setCamera3d(left)
@@ -1534,7 +1549,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [])
 
   const openItem = useCallback(
-    (item: OpenItem, display?: ViewDisplay, remember = true) => {
+    (item: OpenItem, display?: ViewDisplay, remember = true, keepSelection = false) => {
       setLibraryOpen(false)
       const from = requested.kind === 'view' ? index?.views.find((v) => v.id === requested.id) : undefined
       if (item.kind === 'hub' && item.section === 'pull-requests') {
@@ -1562,7 +1577,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       // Keep the selected part and its travel overlay when switching between live model cameras.
       const travelView = item.kind === 'model' || (nextDisplay === 'model' && (view?.viewType === 'floor_plan' || view?.viewType === 'ceiling_plan' || view?.viewType === 'three_d'))
       const keepTravel = travelView && sessionRef.current?.viewer?.hasTravelGhost()
-      if (!keepTravel && !view?.props?.diagram && !from?.props?.diagram) setSelection(null)
+      if (!keepSelection && !keepTravel && !view?.props?.diagram && !from?.props?.diagram) setSelection(null)
       setPlaceLevel(null)
       setReturnSheet(null)
     },
@@ -1819,16 +1834,25 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     if (!v) return
     if (!focusIsolation || !live3dOpen) {
       v.setFocusIsolation(null)
+      if (hadFocusIsolationRef.current) {
+        hadFocusIsolationRef.current = false
+        if (selection?.kind !== 'group') v.setGroupSelection(null)
+      }
       return
     }
+    hadFocusIsolationRef.current = true
     const idSet = new Set(focusIsolation.ids)
+    const frameIds = focusIsolation.frameIds ?? focusIsolation.ids
     v.setFocusIsolation(idSet)
     const timer = window.setTimeout(() => {
       v.setFocusIsolation(idSet)
-      void v.frameElements(focusIsolation.ids, true).catch(() => {})
+      void v.frameElements(frameIds, true).catch(() => {})
     }, 60)
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) setFocusIsolation(null)
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        setFocusIsolation(null)
+        setWitness(null)
+      }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => {
@@ -1836,7 +1860,55 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       window.removeEventListener('keydown', onKeyDown)
       v.setFocusIsolation(null)
     }
-  }, [focusIsolation, live3dOpen, viewer])
+  }, [focusIsolation, live3dOpen, viewer, selection?.kind])
+
+  const isolateHiddenServices = useCallback(
+    (request: HiddenServicesIsolationRequest) => {
+      const next = {
+        ids: [...request.ids],
+        frameIds: [...request.frameIds],
+        ownerKey: request.ownerKey,
+        label: request.label,
+      }
+      focusIsolationRef.current = next
+      setFocusIsolation(next)
+      if (!live3dOpen) openItem({ kind: 'model', mode: '3d' }, undefined, true, true)
+    },
+    [live3dOpen, openItem],
+  )
+
+  const exitHiddenServicesIsolation = useCallback(() => {
+    focusIsolationRef.current = null
+    setFocusIsolation(null)
+    setWitness(null)
+  }, [])
+
+  const focusSingleServiceIn3d = useCallback(
+    (id: string) => {
+      if (!live3dOpen) openItem({ kind: 'model', mode: '3d' }, undefined, true, true)
+      setWitness(id)
+      const v = viewer ?? sessionRef.current?.viewer ?? null
+      if (v) void v.frameElements([id], true).catch(() => {})
+    },
+    [live3dOpen, openItem, viewer],
+  )
+
+  const hiddenServicesCallbacks = useMemo<HiddenServicesCallbacks>(
+    () => ({
+      isolatedOwnerKey: focusIsolation?.ownerKey ?? null,
+      onIsolate: isolateHiddenServices,
+      onExitIsolation: exitHiddenServicesIsolation,
+      onXrayService: setWitness,
+      onFocusService: focusSingleServiceIn3d,
+      onSelectService: (id) => {
+        setWitness(null)
+        void sessionRef.current?.selectElement(id).catch((err: unknown) =>
+          console.error('[BuildingModelSurface] selecting hidden service failed', { id, err }),
+        )
+      },
+    }),
+    [focusIsolation?.ownerKey, isolateHiddenServices, exitHiddenServicesIsolation, focusSingleServiceIn3d],
+  )
 
   const focusElementsIn3d = useCallback(
     (
@@ -5190,22 +5262,23 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           )}
           {focusIsolation && live3dOpen && (
             <div
-              className="pointer-events-none absolute inset-x-3 top-3 z-20 flex justify-center"
+              className="pointer-events-none absolute top-3 z-20 flex justify-start"
+              style={{ left: 12, right: (propertiesOpen ? propertiesWidth : 0) + 210 }}
               data-testid="focus-isolation-hud"
             >
-              <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-full border bg-background/95 px-3 py-1.5 text-xs shadow-md backdrop-blur">
-                <Focus className="size-3.5 text-primary" aria-hidden />
-                <span className="font-medium">
+              <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1.5 rounded-full border bg-background/95 px-3 py-1.5 text-xs shadow-md backdrop-blur">
+                <Focus className="size-3.5 shrink-0 text-primary" aria-hidden />
+                <span className="font-medium whitespace-nowrap">
                   X-Ray Focus: {focusIsolation.ids.length} element{focusIsolation.ids.length === 1 ? '' : 's'}
                 </span>
-                <span className="max-w-xs truncate text-muted-foreground">({focusIsolation.label})</span>
+                <span className="max-w-36 truncate text-muted-foreground">({focusIsolation.label})</span>
                 <Button
                   size="sm"
                   variant="ghost"
                   className="h-6 px-2 text-xs"
                   onClick={() => {
                     const v = viewer ?? sessionRef.current?.viewer
-                    if (v) void v.frameElements(focusIsolation.ids, true)
+                    if (v) void v.frameElements(focusIsolation.frameIds ?? focusIsolation.ids, true)
                   }}
                 >
                   Reframe
@@ -6004,6 +6077,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     onDrawOn={setPaintOn}
                     onRouteLike={routeLike}
                     onOpenView={(id) => openItem({ kind: 'view', id })}
+                    hiddenServices={hiddenServicesCallbacks}
                   />
                   )}
                   {workflows.properties}

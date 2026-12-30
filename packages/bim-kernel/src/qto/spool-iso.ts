@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
+import { anchor3dOnElement, MIN_MEASURABLE_RATIO } from "../annotation/view3d-anchors";
+import type { Command } from "../commands";
+import { lengthText, roundedMark, unitSystemOf, type UnitSystem } from "../display-units";
+import { paperTextWidth } from "../annotation/text-layout";
 import { geometryAt } from "../math/geometry-index";
 import { organizationOf, phaseCreatedOf } from "../organization/model";
-import { boxAabb, elementsAabb, printedBodiesInCrops, type Aabb3 } from "../view3d";
-import type { ModelState } from "../types";
-import { spoolMembers } from "./spools";
+import { add3, scale3, segmentAxis } from "../routing/geometry";
+import { boxAabb, cameraFrame, cameraLookingFrom, cameraWindow, elementFloorMm, elementsAabb, normalizeBox, printedBodiesInCrops, type Aabb3, type Point3 } from "../view3d";
+import type { ModelState, RunFitting, RunSegment, Vec2 } from "../types";
+import { spoolMembers, type SpoolPiece, type SpoolTakeoff } from "./spools";
 
 /**
  * The isometric on a spool sheet (#2293): a saved 3D view of the spool alone,
@@ -161,4 +166,407 @@ function fitPicture(model: ModelState, spool: SpoolForPicture, sheetNumber: stri
     memberIds: [...memberIds].sort(),
     ...(phaseId !== undefined ? { phaseId } : {}),
   };
+}
+
+// ------------------------------------------------------------------ isometric annotations
+
+export interface SpoolIsoPieceAnnotation {
+  readonly pieceMark: string;
+  readonly segmentId: string;
+  readonly piece: number;
+  readonly cutLengthMm: number;
+  readonly dimensioned: boolean;
+  readonly dimensionItemId?: string;
+  readonly noteItemId: string;
+}
+
+export interface SpoolIsoFittingAnnotation {
+  readonly mark: string;
+  readonly fittingId: string;
+  readonly noteItemId: string;
+}
+
+export interface SpoolIsoAnnotationOptions {
+  /** Prefix for created drawing item ids (defaults to `${viewId}-ann`). */
+  readonly idPrefix?: string;
+  /** Lock the view before adding annotations. Absent: true. */
+  readonly lockView?: boolean;
+  /** Display units for any inline fallback cut-length label. Absent: the model's unit system. */
+  readonly units?: UnitSystem;
+}
+
+export interface SpoolIsoAnnotationPlan {
+  readonly viewId: string;
+  readonly commands: readonly Command[];
+  readonly pieces: readonly SpoolIsoPieceAnnotation[];
+  readonly fittings: readonly SpoolIsoFittingAnnotation[];
+}
+
+interface PaperBox {
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+}
+
+const DIM_TEXT_SIZE_MM = 2.2;
+const MARK_TEXT_SIZE_MM = 2.4;
+const BOX_PAD_MM = 1.6;
+const WINDOW_MARGIN_MM = 2.0;
+
+const r3 = (n: number): number => Math.round(n * 1000) / 1000;
+
+function boxesOverlap(a: PaperBox, b: PaperBox, pad = 0): boolean {
+  return !(a.maxX + pad <= b.minX || b.maxX + pad <= a.minX || a.maxY + pad <= b.minY || b.maxY + pad <= a.minY);
+}
+
+function insideWindow(box: PaperBox, win: PaperBox): boolean {
+  return box.minX >= win.minX && box.maxX <= win.maxX && box.minY >= win.minY && box.maxY <= win.maxY;
+}
+
+/** Distance from point `p` to line segment `(a, b)` in 2D paper coordinates. */
+function distPointToSeg(p: Vec2, a: Vec2, b: Vec2): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const l2 = dx * dx + dy * dy;
+  if (l2 < 1e-9) return Math.hypot(p.x - a.x, p.y - a.y);
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+/** Whether box `box` intersects segment `(a, b)` (conservatively via AABB + midpoint/corner distance). */
+function boxHitsSegment(box: PaperBox, a: Vec2, b: Vec2, clearance: number): boolean {
+  const segBox: PaperBox = {
+    minX: Math.min(a.x, b.x) - clearance,
+    minY: Math.min(a.y, b.y) - clearance,
+    maxX: Math.max(a.x, b.x) + clearance,
+    maxY: Math.max(a.y, b.y) + clearance,
+  };
+  if (!boxesOverlap(box, segBox)) return false;
+  const corners: Vec2[] = [
+    { x: box.minX, y: box.minY },
+    { x: box.maxX, y: box.minY },
+    { x: box.maxX, y: box.maxY },
+    { x: box.minX, y: box.maxY },
+    { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 },
+  ];
+  const halfDiag = Math.hypot(box.maxX - box.minX, box.maxY - box.minY) / 2;
+  const cx = (box.minX + box.maxX) / 2;
+  const cy = (box.minY + box.maxY) / 2;
+  if (distPointToSeg({ x: cx, y: cy }, a, b) < Math.min(halfDiag, clearance + 1.5)) return true;
+  return corners.some((c) => distPointToSeg(c, a, b) < clearance);
+}
+
+/** Rotated text AABB in paper space for an aligned dimension label centered at `mid` along `axis`. */
+function dimTextBox(pa: Vec2, pb: Vec2, offsetMm: number, label: string, textSize: number): { readonly box: PaperBox; readonly line: readonly [Vec2, Vec2] } {
+  const dx = pb.x - pa.x;
+  const dy = pb.y - pa.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const axis = { x: dx / len, y: dy / len };
+  const n = { x: -axis.y, y: axis.x };
+  const a2 = { x: pa.x + n.x * offsetMm, y: pa.y + n.y * offsetMm };
+  const b2 = { x: pb.x + n.x * offsetMm, y: pb.y + n.y * offsetMm };
+  const mid = { x: (a2.x + b2.x) / 2, y: (a2.y + b2.y) / 2 };
+  const w = paperTextWidth(label, textSize);
+  const h = textSize * 1.15;
+  const vertical = Math.abs(axis.x) < 0.3;
+  if (!vertical && Math.abs(axis.y) > 0.1) {
+    const flip = axis.x < -1e-6 || (Math.abs(axis.x) <= 1e-6 && axis.y < 0);
+    const d = flip ? { x: -axis.x, y: -axis.y } : axis;
+    const up = { x: d.y, y: -d.x };
+    const cx = mid.x + up.x * (1.2 + h * 0.45);
+    const cy = mid.y + up.y * (1.2 + h * 0.45);
+    const ex = Math.abs(d.x) * (w / 2) + Math.abs(up.x) * (h / 2);
+    const ey = Math.abs(d.y) * (w / 2) + Math.abs(up.y) * (h / 2);
+    return { box: { minX: cx - ex, minY: cy - ey, maxX: cx + ex, maxY: cy + ey }, line: [a2, b2] };
+  }
+  if (!vertical) {
+    const rise = axis.y !== 0 ? Math.min(Math.abs(a2.y - b2.y), Math.abs(axis.y / axis.x) * w) / 2 : 0;
+    const cx = mid.x;
+    const cy = mid.y - 1.2 - rise - h / 2;
+    return { box: { minX: cx - w / 2, minY: cy - h / 2, maxX: cx + w / 2, maxY: cy + h / 2 }, line: [a2, b2] };
+  }
+  const side = n.x * (offsetMm >= 0 ? 1 : -1) >= 0 ? 1 : -1;
+  const minX = side > 0 ? mid.x + 1.5 : mid.x - 1.5 - w;
+  return { box: { minX, minY: mid.y - h / 2, maxX: minX + w, maxY: mid.y + h / 2 }, line: [a2, b2] };
+}
+
+function liftPoint(model: ModelState, el: RunSegment | RunFitting, q: Point3): Point3 {
+  const z0 = elementFloorMm(model, el);
+  return { x: q.x, y: q.y, z: q.z + z0 };
+}
+
+function isoDisplayLength(mm: number, units: UnitSystem): string {
+  return units === "metric" ? lengthText(mm, units) : `${lengthText(mm, units)}${roundedMark(mm)}`;
+}
+
+/**
+ * Plan piece marks (`P1`, `P2`, ...), fitting marks (`F1`, `F2`, ...), and
+ * true-length 3D cut-length dimensions for a spool's locked orthographic
+ * isometric view. Every label and dimension is laid out in the view's exact
+ * camera picture plane to avoid collisions with pipes, dimension lines and
+ * each other while staying inside the view's crop window.
+ */
+export function spoolIsoAnnotations(
+  model: ModelState,
+  viewId: string,
+  picture: SpoolIsoPicture,
+  takeoff: SpoolTakeoff,
+  options: SpoolIsoAnnotationOptions = {},
+): SpoolIsoAnnotationPlan {
+  const units = options.units ?? unitSystemOf(model);
+  const idPrefix = options.idPrefix ?? `${viewId}-ann`;
+  const box = normalizeBox(picture.cropBox);
+  const camera = cameraLookingFrom(box, "south_west");
+  const frame = cameraFrame(camera);
+  const winUv = cameraWindow(camera, box);
+  const scale = picture.scale;
+
+  // Picture-frame (u right, v up, model mm) <-> paper-relative (x right, y down, paper mm).
+  const uvToPaper = (u: number, v: number): Vec2 => ({ x: u / scale, y: -v / scale });
+  const paperToUv = (pt: Vec2): Vec2 => ({ x: r3(pt.x * scale), y: r3(-pt.y * scale) });
+  const projectPaper = (world: Point3): { readonly uv: Vec2; readonly paper: Vec2 } => {
+    const q = frame.project(world);
+    return { uv: { x: r3(q.u), y: r3(q.v) }, paper: uvToPaper(q.u, q.v) };
+  };
+
+  const paperWin: PaperBox = {
+    minX: winUv.min.x / scale + WINDOW_MARGIN_MM,
+    minY: -winUv.max.y / scale + WINDOW_MARGIN_MM,
+    maxX: winUv.max.x / scale - WINDOW_MARGIN_MM,
+    maxY: -winUv.min.y / scale - WINDOW_MARGIN_MM,
+  };
+
+  // Gather projected pipe segments for obstacle avoidance and centroid calculation.
+  const pipeLines: Array<readonly [Vec2, Vec2]> = [];
+  const samplePts: Vec2[] = [];
+  const pieceGeom: Array<{
+    readonly piece: SpoolPiece;
+    readonly seg: RunSegment;
+    readonly p0World: Point3;
+    readonly p1World: Point3;
+    readonly midWorld: Point3;
+    readonly p0: { readonly uv: Vec2; readonly paper: Vec2 };
+    readonly p1: { readonly uv: Vec2; readonly paper: Vec2 };
+    readonly mid: { readonly uv: Vec2; readonly paper: Vec2 };
+    readonly ratio: number;
+  }> = [];
+
+  for (const piece of takeoff.pieces) {
+    const seg = model.elements[piece.segmentId];
+    if (seg?.kind !== "run_segment") continue;
+    if (!Number.isFinite(piece.cutLengthMm) || piece.cutLengthMm <= 0) continue;
+    const u = segmentAxis(seg);
+    const p0World = liftPoint(model, seg, add3(seg.start, scale3(u, piece.startStationMm)));
+    const p1World = liftPoint(model, seg, add3(seg.start, scale3(u, piece.endStationMm)));
+    const midWorld = liftPoint(model, seg, add3(seg.start, scale3(u, (piece.startStationMm + piece.endStationMm) / 2)));
+    const p0 = projectPaper(p0World);
+    const p1 = projectPaper(p1World);
+    const mid = projectPaper(midWorld);
+    const projLenMm = Math.hypot(p1.uv.x - p0.uv.x, p1.uv.y - p0.uv.y);
+    const ratio = projLenMm / piece.cutLengthMm;
+    pipeLines.push([p0.paper, p1.paper]);
+    samplePts.push(p0.paper, p1.paper);
+    pieceGeom.push({ piece, seg, p0World, p1World, midWorld, p0, p1, mid, ratio });
+  }
+
+  const centroid: Vec2 = samplePts.length > 0
+    ? {
+      x: samplePts.reduce((s, q) => s + q.x, 0) / samplePts.length,
+      y: samplePts.reduce((s, q) => s + q.y, 0) / samplePts.length,
+    }
+    : { x: 0, y: 0 };
+
+  const placedBoxes: PaperBox[] = [];
+  const placedLines: Array<readonly [Vec2, Vec2]> = [...pipeLines];
+  const commands: Command[] = [];
+  if (options.lockView !== false) {
+    commands.push({ type: "set_view_properties", viewId, props: { locked: true } });
+  }
+
+  const pieceResults: SpoolIsoPieceAnnotation[] = [];
+  const dimSides = new Map<string, number>();
+
+  // 1. Place cut-length 3D dimensions for every measurable pipe piece.
+  for (const g of pieceGeom) {
+    const a0 = anchor3dOnElement(model, g.seg.id, g.p0World);
+    const a1 = anchor3dOnElement(model, g.seg.id, g.p1World);
+    const pieceKey = `${g.piece.segmentId}#${g.piece.piece}`;
+    if (!a0 || !a1 || g.ratio < MIN_MEASURABLE_RATIO) continue;
+
+    const dx = g.p1.paper.x - g.p0.paper.x;
+    const dy = g.p1.paper.y - g.p0.paper.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const n = { x: -dy / len, y: dx / len };
+    const away = { x: g.mid.paper.x - centroid.x, y: g.mid.paper.y - centroid.y };
+    const preferredSign = (away.x * n.x + away.y * n.y) >= 0 ? 1 : -1;
+    const label = isoDisplayLength(g.piece.cutLengthMm, units);
+
+    let best: { offsetMm: number; box: PaperBox; line: readonly [Vec2, Vec2]; score: number } | null = null;
+    for (const sign of [preferredSign, -preferredSign]) {
+      for (const dist of [8, 11, 6, 14, 17]) {
+        const offsetMm = sign * dist;
+        const cand = dimTextBox(g.p0.paper, g.p1.paper, offsetMm, label, DIM_TEXT_SIZE_MM);
+        let score = (sign === preferredSign ? 0 : 12) + Math.abs(dist - 8);
+        if (!insideWindow(cand.box, paperWin)) score += 200;
+        for (const other of placedBoxes) {
+          if (boxesOverlap(cand.box, other, BOX_PAD_MM)) score += 100;
+        }
+        for (const segLine of placedLines) {
+          if (boxHitsSegment(cand.box, segLine[0], segLine[1], 1.4)) score += 35;
+        }
+        if (!best || score < best.score) best = { offsetMm, box: cand.box, line: cand.line, score };
+      }
+    }
+    if (!best) continue;
+    const dimId = `${idPrefix}-dim-${g.piece.mark}`;
+    commands.push({
+      type: "add_drawing_item",
+      itemId: dimId,
+      ownerId: viewId,
+      shape: "dimension",
+      points: [g.p0.uv, g.p1.uv],
+      dim: {
+        kind: "aligned",
+        offsetMm: best.offsetMm,
+        anchors3d: [a0, a1],
+        mask: true,
+        style: { textSizeMm: DIM_TEXT_SIZE_MM },
+      },
+    });
+    placedBoxes.push(best.box);
+    placedLines.push(best.line);
+    dimSides.set(pieceKey, Math.sign(best.offsetMm));
+    pieceResults.push({
+      pieceMark: g.piece.pieceMark,
+      segmentId: g.piece.segmentId,
+      piece: g.piece.piece,
+      cutLengthMm: g.piece.cutLengthMm,
+      dimensioned: true,
+      dimensionItemId: dimId,
+      noteItemId: `${idPrefix}-p${g.piece.mark}`,
+    });
+  }
+
+  // Helper to place a compact callout box near `anchorPaper` along preferred directions first.
+  const placeCallout = (
+    anchorPaper: Vec2,
+    text: string,
+    preferredDirs: readonly Vec2[],
+  ): { readonly atUv: Vec2; readonly widthMm: number; readonly box: PaperBox } => {
+    const textW = paperTextWidth(text, MARK_TEXT_SIZE_MM);
+    const widthMm = Math.max(6, Math.ceil((textW + 1.5) * 10) / 10);
+    const heightMm = MARK_TEXT_SIZE_MM * 1.35;
+    const dirs: Vec2[] = [...preferredDirs];
+    for (let k = 0; k < 12; k++) {
+      const ang = (k * Math.PI) / 6;
+      dirs.push({ x: Math.cos(ang), y: Math.sin(ang) });
+    }
+    let best: { box: PaperBox; score: number } | null = null;
+    for (let di = 0; di < dirs.length; di++) {
+      const raw = dirs[di];
+      if (!raw) continue;
+      const dl = Math.hypot(raw.x, raw.y);
+      if (dl < 1e-6) continue;
+      const d = { x: raw.x / dl, y: raw.y / dl };
+      for (const radius of [9, 13, 17, 7, 22, 27]) {
+        const cx = anchorPaper.x + d.x * radius;
+        const cy = anchorPaper.y + d.y * radius;
+        const cand: PaperBox = {
+          minX: cx - widthMm / 2,
+          minY: cy - heightMm / 2,
+          maxX: cx + widthMm / 2,
+          maxY: cy + heightMm / 2,
+        };
+        let score = (di < preferredDirs.length ? di * 3 : 10 + di * 0.5) + Math.abs(radius - 10) * 0.6;
+        if (!insideWindow(cand, paperWin)) score += 250;
+        for (const other of placedBoxes) {
+          if (boxesOverlap(cand, other, BOX_PAD_MM)) score += 120;
+        }
+        for (const line of placedLines) {
+          if (boxHitsSegment(cand, line[0], line[1], 1.5)) score += 40;
+        }
+        if (!best || score < best.score) best = { box: cand, score };
+      }
+    }
+    const chosen = best?.box ?? {
+      minX: anchorPaper.x + 6,
+      minY: anchorPaper.y - heightMm - 4,
+      maxX: anchorPaper.x + 6 + widthMm,
+      maxY: anchorPaper.y - 4,
+    };
+    placedBoxes.push(chosen);
+    placedLines.push([anchorPaper, { x: (chosen.minX + chosen.maxX) / 2, y: (chosen.minY + chosen.maxY) / 2 }]);
+    return { atUv: paperToUv({ x: chosen.minX, y: chosen.minY }), widthMm, box: chosen };
+  };
+
+  // 2. Place piece marks (`P1`, `P2`, ...), preferring the side opposite each piece's dimension line.
+  const finalPieces: SpoolIsoPieceAnnotation[] = [];
+  for (const g of pieceGeom) {
+    const pieceKey = `${g.piece.segmentId}#${g.piece.piece}`;
+    const existing = pieceResults.find((r) => r.segmentId === g.piece.segmentId && r.piece === g.piece.piece);
+    const dimSide = dimSides.get(pieceKey);
+    const dx = g.p1.paper.x - g.p0.paper.x;
+    const dy = g.p1.paper.y - g.p0.paper.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const n = { x: -dy / len, y: dx / len };
+    const preferred: Vec2[] = dimSide !== undefined
+      ? [{ x: -dimSide * n.x, y: -dimSide * n.y }, { x: dimSide * n.x, y: dimSide * n.y }]
+      : [{ x: n.x, y: n.y }, { x: -n.x, y: -n.y }];
+    const text = existing?.dimensioned
+      ? g.piece.pieceMark
+      : `${g.piece.pieceMark} (${isoDisplayLength(g.piece.cutLengthMm, units)})`;
+    const placed = placeCallout(g.mid.paper, text, preferred);
+    const anchor = anchor3dOnElement(model, g.seg.id, g.midWorld) ?? { elementId: g.seg.id, point: { x: 0.5, y: 0.5, z: 0.5 } };
+    const noteId = existing?.noteItemId ?? `${idPrefix}-p${g.piece.mark}`;
+    commands.push({
+      type: "create_text_note",
+      itemId: noteId,
+      ownerId: viewId,
+      at: placed.atUv,
+      width: placed.widthMm,
+      textSize: MARK_TEXT_SIZE_MM,
+      mask: true,
+      paragraphs: [{ runs: [{ text, bold: true }] }],
+      leaders: [{ to: g.mid.uv, anchor, arrow: "dot" }],
+    });
+    finalPieces.push({
+      pieceMark: g.piece.pieceMark,
+      segmentId: g.piece.segmentId,
+      piece: g.piece.piece,
+      cutLengthMm: g.piece.cutLengthMm,
+      dimensioned: existing?.dimensioned ?? false,
+      ...(existing?.dimensionItemId ? { dimensionItemId: existing.dimensionItemId } : {}),
+      noteItemId: noteId,
+    });
+  }
+
+  // 3. Place fitting marks (`F1`, `F2`, ...), preferring outward from the spool centroid.
+  const finalFittings: SpoolIsoFittingAnnotation[] = [];
+  for (const fit of takeoff.fittings) {
+    const el = model.elements[fit.id];
+    if (el?.kind !== "run_fitting") continue;
+    const world = liftPoint(model, el, el.position);
+    const proj = projectPaper(world);
+    const away = { x: proj.paper.x - centroid.x, y: proj.paper.y - centroid.y };
+    const preferred: Vec2[] = Math.hypot(away.x, away.y) > 1e-3
+      ? [away, { x: away.x, y: -Math.abs(away.y) - 1 }]
+      : [{ x: 0, y: -1 }, { x: 1, y: -1 }];
+    const placed = placeCallout(proj.paper, fit.mark, preferred);
+    const noteId = `${idPrefix}-${fit.mark.toLowerCase()}`;
+    commands.push({
+      type: "create_text_note",
+      itemId: noteId,
+      ownerId: viewId,
+      at: placed.atUv,
+      width: placed.widthMm,
+      textSize: MARK_TEXT_SIZE_MM,
+      mask: true,
+      paragraphs: [{ runs: [{ text: fit.mark, bold: true }] }],
+      leaders: [{ to: proj.uv, anchor: { elementId: el.id, point: { x: 0.5, y: 0.5, z: 0.5 } }, arrow: "dot" }],
+    });
+    finalFittings.push({ mark: fit.mark, fittingId: fit.id, noteItemId: noteId });
+  }
+
+  return { viewId, commands, pieces: finalPieces, fittings: finalFittings };
 }

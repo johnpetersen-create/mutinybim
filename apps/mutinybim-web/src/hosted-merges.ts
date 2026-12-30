@@ -289,9 +289,12 @@ const checksLate = () => new MergeRefusal(409, "The checks of this branch are st
 export class HostedMerges {
   private readonly sessions = new Map<string, Session>();
   private queue = Promise.resolve();
-  // One recent preview per served model. Polling a discussion never reruns
-  // validation for the same revisions, and previews never mutate approvals.
-  private livePreview?: { preview: Preview; checks: PullChecks; targetId: string | null; targetBaseRevision?: number };
+  // One live discussion per served model. Keep its comparison while checks
+  // run outside the queue. Never keep an incomplete answer or an access grant.
+  private livePreview?: {
+    preview: Preview; removedOpeningHostIds?: readonly string[]; checks?: PullChecks;
+    owner: string; targetId: string | null; targetBaseRevision?: number;
+  };
   // The checks read a branch head and what it changed. Saves on its target and
   // reads of other proposals leave both alone, so neither runs them again.
   private readonly checkReuse = new ProposalCheckReuse();
@@ -997,15 +1000,26 @@ export class HostedMerges {
   }
 
   /** The comparison and checks of the heads that stand when this returns. Raises ChecksRunning while they have no answer. */
-  private async checkedPreview(branchId: string, owner: string, targetId: string | null, turn: CheckTurn, targetBaseRevision?: number) {
+  private async checkedPreview(branchId: string, owner: string, targetId: string | null, turn: CheckTurn, targetBaseRevision?: number, liveRead = false) {
     for (let reads = 0; reads < PREVIEW_READS; reads += 1) {
-      const { preview, removedOpeningHostIds } = await this.comparison(branchId, {
+      // Only a discussion read may reuse a comparison. Submissions and
+      // decisions always compare the histories again before saving.
+      const cached = liveRead ? this.livePreview : undefined;
+      const held = cached?.owner === owner && cached.targetId === targetId && cached.targetBaseRevision === targetBaseRevision &&
+        cached.preview.branchId === branchId && await this.currentHeads(cached.preview, targetId, targetBaseRevision)
+        ? cached : undefined;
+      if (held?.checks) return { preview: held.preview, checks: held.checks };
+      const { preview, removedOpeningHostIds } = held ?? await this.comparison(branchId, {
         responsibilities: [], approvals: [], rules: {}, leads: [{ ref: owner, label: "Model owner" }],
       }, targetId, targetBaseRevision);
+      if (liveRead) this.livePreview = { owner, targetId, targetBaseRevision, preview, removedOpeningHostIds };
       const key = `${branchId}:${comparisonKey(preview, targetId, targetBaseRevision)}`;
       const checks = turn.answers.get(key) ?? await this.checksOf(key, preview, removedOpeningHostIds);
       // A save can land between these reads. Never show an older target's conflicts, or checks of a superseded branch head, as current.
-      if (await this.currentHeads(preview, targetId, targetBaseRevision)) return { preview, checks };
+      if (await this.currentHeads(preview, targetId, targetBaseRevision)) {
+        if (liveRead) this.livePreview = checks.complete ? { owner, targetId, targetBaseRevision, preview, checks } : undefined;
+        return { preview, checks };
+      }
     }
     throw stale();
   }
@@ -1224,8 +1238,12 @@ export class HostedMerges {
         if (!rule.reviewerIds.includes(owner) && !pull.reviewerIds.includes(owner) && reviewers[0]?.state !== "approved") {
           blockers.push("The model owner must approve the changes.");
         }
-        if (!await this.stillEditable(p.branchId, r.proposedBy, scopes, r, listEditors)) blockers.push("The author no longer has edit access.");
-        blockers.push(...(await this.protection(r, owner, scope.targetId, scopes, listEditors)).blockers);
+        // A live discussion replaces obsolete decisions and blockers with
+        // the latest comparison below. It cannot be approved or merged.
+        if (fresh || request.action !== "pullGet" || !request.live) {
+          if (!await this.stillEditable(p.branchId, r.proposedBy, scopes, r, listEditors)) blockers.push("The author no longer has edit access.");
+          blockers.push(...(await this.protection(r, owner, scope.targetId, scopes, listEditors)).blockers);
+        }
       }
       const canReview = !by.agent && status === "open" && fresh &&
         (viewerId === owner || (!authored && (ids.has(viewerId) || rule.minimumApprovals > 0)));
@@ -1302,16 +1320,11 @@ export class HostedMerges {
         if (request.live && row.outdated) {
           const liveScope = await this.scope(row.branchId, viewerId, false, scopes, this.recordedTarget(r));
           if (liveScope) {
-            const cached = this.livePreview;
-            const latest = cached?.targetId === row.targetId && cached.targetBaseRevision === liveScope.targetBaseRevision &&
-              cached.preview.branchId === row.branchId && await this.currentHeads(cached.preview, row.targetId, liveScope.targetBaseRevision)
-              ? cached : await this.checkedPreview(row.branchId, owner, row.targetId, turn, liveScope.targetBaseRevision).catch((err: unknown) => {
-                // Too long to wait for: show the latest revisions, and say that their checks are still running.
-                if (turn.late && err instanceof ChecksRunning) return { preview: err.preview, checks: null };
-                throw err;
-              });
-            // Do not let the last-preview shortcut turn a failed check into a permanent answer.
-            this.livePreview = latest.checks?.complete ? { preview: latest.preview, checks: latest.checks, targetId: row.targetId, targetBaseRevision: liveScope.targetBaseRevision } : undefined;
+            const latest = await this.checkedPreview(row.branchId, owner, row.targetId, turn, liveScope.targetBaseRevision, true).catch((err: unknown) => {
+              // Too long to wait for: show the latest revisions, and say that their checks are still running.
+              if (turn.late && err instanceof ChecksRunning) return { preview: err.preview, checks: null };
+              throw err;
+            });
             const { preview, checks } = latest;
             // The conflicts are the latest revisions' own, as the checks are.
             const { conflicts: _submitted, conflictsCount: _count, notDeleted: _left, notDeletedCount: _leftCount, checkCutShort: _cut, ...shown } = row;

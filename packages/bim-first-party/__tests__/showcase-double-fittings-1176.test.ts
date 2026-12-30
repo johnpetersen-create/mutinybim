@@ -6,12 +6,12 @@
  * long-turn double fixture fitting, and two laterals on a double wye, each
  * pair made by routing the second branch opposite the first at the same point.
  */
-import { storedViewportOverhangs, validateModel, type ModelState, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
-import { analyzeVentLayout } from "@permitzip/bim-pack-plumbing";
+import { storedViewportOverhangs, validateModel, type ModelState, type PartInstance, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
+import { analyzeVentLayout, isPumpedDischargePart } from "@permitzip/bim-pack-plumbing";
 import { createShowcaseDemoModel } from "../src/seed";
-import { DOUBLE_DRAIN, DOUBLE_FITTINGS_GROUP, DOUBLE_FITTINGS_SHEET, DOUBLE_FITTINGS_SYSTEM, DOUBLE_FITTINGS_VIEW, DOUBLE_FITTINGS_VIEWPORT, DOUBLE_LAV_STACK, DOUBLE_WC_STACK } from "../src/seed/showcase-double-fittings";
+import { DOUBLE_DRAIN, DOUBLE_FITTINGS_GROUP, DOUBLE_FITTINGS_SHEET, DOUBLE_FITTINGS_SYSTEM, DOUBLE_FITTINGS_VIEW, DOUBLE_FITTINGS_VIEWPORT, DOUBLE_LAV_STACK, DOUBLE_PUMPED_LAV, DOUBLE_PUMPED_STACK, DOUBLE_PUMPED_WASHER, DOUBLE_WC_STACK } from "../src/seed/showcase-double-fittings";
 
-describe("Showcase P-105: back-to-back fixtures on double fittings (#1176)", () => {
+describe("Showcase P-105: back-to-back fixtures on double fittings (#1176, #1193)", () => {
   let m: ModelState;
   beforeAll(() => {
     m = createShowcaseDemoModel();
@@ -32,6 +32,7 @@ describe("Showcase P-105: back-to-back fixtures on double fittings (#1176)", () 
     [DOUBLE_LAV_STACK, "dwv.double_sanitary_tee", "Double sanitary tee", ["p105-lav-e-s1", "p105-lav-w-s1"]],
     [DOUBLE_WC_STACK, "dwv.double_fixture_fitting", "Double fixture fitting", ["p105-wc-e-s1", "p105-wc-w-s1"]],
     [DOUBLE_DRAIN, "dwv.double_wye", "Double wye (45°)", ["p105-lat-n-s1", "p105-lat-s-s1"]],
+    [DOUBLE_PUMPED_STACK, "dwv.double_fixture_fitting", "Double fixture fitting", ["p105-pumped-cw-s1", "p105-pumped-lav-s1"]],
   ])("%s carries one %s joined to both branches", (run, family, label, arms) => {
     const f = onlyFittingOn(`${run}-s1`);
     expect(f.family).toBe(family);
@@ -42,8 +43,26 @@ describe("Showcase P-105: back-to-back fixtures on double fittings (#1176)", () 
     expect(a!.direction.y * b!.direction.y + a!.direction.x * b!.direction.x).toBeLessThan(0.01);
   });
 
-  it("each stack has its base cleanout below the double fitting (IPC 708.1.5)", () => {
-    for (const [stack, co] of [[DOUBLE_LAV_STACK, "p105-lav-stack-co"], [DOUBLE_WC_STACK, "p105-wc-stack-co"]] as const) {
+  it("carries the combined washer and lavatory load on a 3-inch stack with a full-size vent", () => {
+    for (const id of [`${DOUBLE_PUMPED_STACK}-s1`, "p105-pumped-vtr-s1"]) {
+      expect(seg(id).size).toMatchObject({ shape: "pipe", nominalMm: 3 * 25.4 });
+    }
+    expect(seg("p105-pumped-cw-s1").size).toMatchObject({ shape: "pipe", nominalMm: 2 * 25.4 });
+  });
+
+  it("marks CW-P105 as pumped discharge so its double fitting upgrades automatically without an override (#1193)", () => {
+    const cw = m.elements[DOUBLE_PUMPED_WASHER] as PartInstance | undefined;
+    const lav = m.elements[DOUBLE_PUMPED_LAV] as PartInstance | undefined;
+    expect(cw?.kind).toBe("part");
+    expect(lav?.kind).toBe("part");
+    expect(isPumpedDischargePart(m.elements, cw!)).toBe(true);
+    expect(isPumpedDischargePart(m.elements, lav!)).toBe(false);
+    expect(cw?.groupId).toBe(DOUBLE_FITTINGS_GROUP);
+    expect(lav?.groupId).toBe(DOUBLE_FITTINGS_GROUP);
+  });
+
+  it("each sample stack has a base cleanout below the double fitting", () => {
+    for (const [stack, co] of [[DOUBLE_LAV_STACK, "p105-lav-stack-co"], [DOUBLE_WC_STACK, "p105-wc-stack-co"], [DOUBLE_PUMPED_STACK, "p105-pumped-stack-co"]] as const) {
       const el = m.elements[co];
       expect(el?.kind === "run_fitting" && el.family).toBe("dwv.cleanout_tee");
       expect(el?.kind === "run_fitting" && el.host?.segmentId).toBe(`${stack}-s1`);

@@ -321,6 +321,19 @@ export const showcaseRequestSchema = z.discriminatedUnion("action", [
     portfolio: z.boolean(),
     consent: z.literal(true),
   }),
+  z.strictObject({
+    action: z.literal("cover"),
+    id: z.uuid(),
+    link: z.uuid().nullable(),
+    coverVersion: z.union([z.literal("original"), z.uuid()]),
+    source: z.enum(["auto", "render"]),
+    file: z.string().trim().min(1).max(200).optional(),
+    consent: z.literal(true).optional(),
+  }).refine(r => (r.source === "render") === (r.file !== undefined), {
+    path: ["file"], message: "Pass a saved PNG id only when using a render.",
+  }).refine(r => r.link === null || r.consent === true, {
+    path: ["consent"], message: "Confirm permission to change the public cover.",
+  }),
   z.strictObject({ action: z.literal("withdraw"), id: z.uuid(), link: z.uuid() }),
 ]);
 

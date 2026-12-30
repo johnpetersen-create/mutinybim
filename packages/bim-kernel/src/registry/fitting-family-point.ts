@@ -41,6 +41,13 @@ export interface FittingFitContext {
   readonly params?: Readonly<Record<string, number | string | boolean>>;
 }
 
+/** What one branch arriving at a doubled hosted fitting carries: its end part/connector (if any) and whether any segment along it is lifted (`flow.pumped: true`). */
+export interface DoubleChoiceBranch {
+  readonly part: PartInstance | null;
+  readonly connectorId: string | null;
+  readonly pumped: boolean;
+}
+
 export interface FittingFamilyRow {
   readonly family: FittingFamily;
   /** Slots this family fills by default. */
@@ -52,14 +59,21 @@ export interface FittingFamilyRow {
    */
   readonly mismatch?: (family: FittingFamily, fitting: FittingFitContext) => string | null;
   /**
-   * Additive, no version bump (#1176): which of this single-branch family's
-   * doubles (`pipe.doubleOf`) a second branch arriving opposite it makes, given
-   * the parts at the far end of each branch (null where a branch doesn't end on
-   * one): an add-on's own choice, such as a long-turn pattern where its code
-   * keeps two of a kind off the short one. Null or absent: the first double in
-   * library order. A double the route names in `fittings` wins over it.
+   * Additive, no version bump (#1176, #1193): which of this single-branch
+   * family's doubles (`pipe.doubleOf`) a second branch arriving opposite it
+   * makes, given the parts at the far end of each branch (null where a branch
+   * doesn't end on one) and optional per-branch metadata (connector id and
+   * lifted/pumped flag): an add-on's own choice, such as a long-turn pattern
+   * where its code keeps certain parts or pumped runs off the short one.
+   * Null or absent: the first double in library order. A double the route names
+   * in `fittings` wins over it.
    */
-  readonly doubleFor?: (single: FittingFamily, ends: readonly (PartInstance | null)[], elements: Readonly<Record<string, BimElement>>) => string | null;
+  readonly doubleFor?: (
+    single: FittingFamily,
+    ends: readonly (PartInstance | null)[],
+    elements: Readonly<Record<string, BimElement>>,
+    branches?: readonly DoubleChoiceBranch[],
+  ) => string | null;
   /** What a placed fitting of this family is called, given its sizes (a reducing tee). Absent: the family's name. */
   readonly label?: (family: FittingFamily, sizes: readonly RunSize[], main: RunSize | undefined) => string;
   /** Contract 1.12.0 (additive): words printed after a hosted branch's name when it leaves its run through `face` ("rise from the top"); null for none. Absent: the name alone. */

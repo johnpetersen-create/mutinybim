@@ -15,6 +15,7 @@ import {
  * - `{spool_sheet.SP_101}`: spool SP-101's cut list, fittings, joints and
  *   anything to check (a hyphen in the number is an underscore in the path);
  *   `{spool_sheet.SP_101.centre}` cuts centre to centre;
+ *   `{spool_sheet.SP_101.fabricator}` uses the system's fabricator take-out table;
  * - `{spool_schedule}`: one line per spool on the subject system.
  *
  * Move a segment, change a fitting or renumber a spool and the block follows

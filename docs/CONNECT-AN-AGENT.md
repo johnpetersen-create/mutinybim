@@ -167,8 +167,10 @@ model ID and one of these `values` objects. The example calls
 
 | Step | Example values |
 | --- | --- |
-| Inspect eligible companies, PDFs and releases | `{ "step": "status" }` |
+| Inspect eligible companies, PDFs, cover images and releases | `{ "step": "status" }` |
 | Save a private snapshot of the current saved revision | `{ "step": "save", "title": "Sample building", "requestId": "<new UUID>" }` |
+| Choose a saved image for a private release | `{ "step": "cover", "id": "<private release UUID>", "coverVersion": "<version from status>", "source": "render", "file": "<PNG id>" }` |
+| Restore the automatic preview on a public release | `{ "step": "cover", "id": "<private release UUID>", "coverVersion": "<version from status>", "source": "auto", "link": "<public link UUID>", "consent": true }` |
 | Make an unlisted, embeddable link | `{ "step": "publish", "id": "<private release UUID>", "consent": true, "listed": false, "portfolio": false }` |
 | Disable the link and remove both listings | `{ "step": "withdraw", "id": "<private release UUID>", "link": "<public link UUID>" }` |
 
@@ -178,6 +180,25 @@ share this model with it and have **Publish showcases for the organization**
 in **Organizations → Roles and permissions**. Use the returned `canRepresent`
 value rather than inferring eligibility from the role name. Print the sheets on the same
 Main revision. Check the PDF for names and other information before sharing.
+
+For a shared company project, run status on Main. When `delegated: true`,
+only active company listings are returned. The organization owner can enable
+**Manage covers for published company showcases** for a role in Organizations.
+Use `step: "cover"`, `source: "auto"`, `consent: true`, the returned
+`coverVersion` and the same public UUID for both `id` and `link`. The
+connected person approves each change. The web form also accepts a local
+image. Private drafts, stored files and publication controls stay with the
+model owner.
+
+For a custom cover, choose an exported render or view from `showcase.covers`
+at the snapshot revision. To upload an image from your computer, open
+**Share → Manage releases**. Copy the release's current `id` and `coverVersion`
+from status. For a public release also pass its `link` UUID and `consent: true`.
+For a render, review the picture at `showcase.renderPreview` before approving.
+The cover changes on approval without a new public link or a new walk.
+Choosing `auto` removes the custom image even if the pinned walk cannot
+generate a preview. Changing a private cover rotates its private release ID.
+Read status again before publishing or making another change.
 
 Status only reads. For each change, review the preview and send the returned
 `apply_with.args` unchanged to `bim_apply_output` for owner approval. Check the

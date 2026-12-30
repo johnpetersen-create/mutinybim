@@ -4,15 +4,19 @@ import { withMlDsa } from "./ml-dsa-runtime";
 import { join } from "node:path";
 import {
   ML_DSA_87_ALG,
+  RECORD_SET_INTERIM_ALG,
   RecordSetError,
   asRevision,
   base64UrlEncode,
   blockTableInputSchema,
   buildSheetSceneFor,
+  checkRecordSetSource,
   contentDigestOfSync,
+  counterSignRecordSet,
   DEFAULT_SETTINGS,
   executeCommand,
   generateMlDsa87Key,
+  generateP384Key,
   recordSetChanges,
   recordSetDigest,
   recordSetDraft,
@@ -23,6 +27,8 @@ import {
   sceneToSvg,
   sheetPrintHash,
   signRecordSet,
+  signRecordSetInterim,
+  signWithP384Interim,
   verifyRecordSet,
   writeSignatureEnvelope,
   type AuthorRef,
@@ -116,6 +122,52 @@ describe("record set plan", () => {
     const plan = recordSetPlan({ modelId: "m", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS }, { from: "as_built" });
     expect(plan.ready).toBe(false);
     expect(plan.problems).toEqual(["This model has no sheets to issue."]);
+  });
+
+  it("checks whether the source copy really is an as-built copy or matching saved version", () => {
+    const model = base();
+    const okAsBuilt = recordSetPlan(model, {
+      from: "as_built",
+      sheets: ["A-101"],
+      provenance: { lineageRole: "as_built", lineageName: "As-built record copy" },
+    });
+    expect(okAsBuilt.ready).toBe(true);
+    expect(okAsBuilt.sourceCheck).toEqual({ ok: true, status: "verified", reason: null });
+
+    const notAsBuilt = recordSetPlan(model, {
+      from: "as_built",
+      sheets: ["A-101"],
+      provenance: { lineageRole: "design_record", lineageName: "Main" },
+    });
+    expect(notAsBuilt.ready).toBe(false);
+    expect(notAsBuilt.sourceCheck).toMatchObject({ ok: false, status: "not_as_built" });
+    expect(notAsBuilt.problems.join(" ")).toMatch(/role "design_record", not "as_built"/);
+
+    expect(checkRecordSetSource({ kind: "as_built" }, { lineageRole: null })).toMatchObject({ ok: false, status: "unverified" });
+
+    const okVersion = recordSetPlan(model, {
+      from: { version: "Closeout" },
+      sheets: ["A-101"],
+      provenance: { savedVersions: [{ name: "Closeout", revision: model.revision }] },
+    });
+    expect(okVersion.ready).toBe(true);
+    expect(okVersion.sourceCheck).toEqual({ ok: true, status: "verified", reason: null });
+
+    const badRev = recordSetPlan(model, {
+      from: { version: "Closeout" },
+      sheets: ["A-101"],
+      provenance: { savedVersions: [{ name: "Closeout", revision: model.revision + 5 }] },
+    });
+    expect(badRev.ready).toBe(false);
+    expect(badRev.sourceCheck).toMatchObject({ ok: false, status: "version_mismatch" });
+
+    const missingVersion = recordSetPlan(model, {
+      from: { version: "Missing" },
+      sheets: ["A-101"],
+      provenance: { savedVersions: [{ name: "Closeout", revision: model.revision }] },
+    });
+    expect(missingVersion.ready).toBe(false);
+    expect(missingVersion.sourceCheck).toMatchObject({ ok: false, status: "version_not_found" });
   });
 });
 
@@ -244,6 +296,68 @@ describe("record set signing (ML-DSA-87)", () => {
     const extra = await verifyRecordSet(manifest, { ...digests, "sheet-z": sha512("z") }, env, { trustedKeys: [key.trusted] });
     expect(extra).toMatchObject({ status: "signed", extraPages: ["sheet-z"] });
     expect((await verifyRecordSet({ kind: "something else" }, digests, env)).status).toBe("broken");
+  });
+
+  withMlDsa("supports CNSA 1.0 interim P-384 paired with a server-side ML-DSA-87 counter-signature, and refuses standalone es384", async () => {
+    const mlKey = await keyFor();
+    const p384 = await generateP384Key();
+    const interimPerson: AuthorRef = { provider: "record-interim", subject: "pe-1", kind: "person", displayName: "R. Engineer" };
+    const trustedInterim = { subject: interimPerson.subject, displayName: "R. Engineer", keyId: p384.keyId, publicKey: base64UrlEncode(p384.publicKey) };
+    const { manifest, digests } = issued();
+
+    // Standalone es384 without ML-DSA-87 counter-signature reads broken.
+    const standalone = await signWithP384Interim({
+      payload: recordSetPayload(manifest),
+      privateKey: p384.privateKey,
+      publicKey: p384.publicKey,
+      signer: interimPerson,
+      signedAt: "2026-12-27T10:05:00Z",
+    });
+    const standaloneCheck = await verifyRecordSet(manifest, digests, writeSignatureEnvelope(standalone), {
+      trustedKeys: [mlKey.trusted],
+      trustedInterimKeys: [trustedInterim],
+    });
+    expect(standaloneCheck.status).toBe("broken");
+    expect(standaloneCheck.reasons.join(" ")).toMatch(/without a server-side ml-dsa-87 counter-signature/);
+
+    // Paired interim P-384 + host ML-DSA-87 counter-signature verifies cleanly.
+    const paired = await signRecordSetInterim(manifest, {
+      signer: interimPerson,
+      interimPrivateKey: p384.privateKey,
+      interimPublicKey: p384.publicKey,
+      counterSigner: person,
+      counterPrivateKey: mlKey.privateKey,
+      counterPublicKey: mlKey.publicKey,
+      signedAt: "2026-12-27T10:05:00Z",
+    });
+    const wire = writeSignatureEnvelope(paired);
+    const verified = await verifyRecordSet(manifest, digests, wire, {
+      trustedKeys: [mlKey.trusted],
+      trustedInterimKeys: [trustedInterim],
+    });
+    expect(verified).toMatchObject({
+      status: "signed",
+      alg: RECORD_SET_INTERIM_ALG,
+      signingMode: RECORD_SET_INTERIM_ALG,
+      signer: { subject: "pe-1", displayName: "R. Engineer" },
+      counterSignature: { alg: ML_DSA_87_ALG, signer: { subject: "pe-1" }, keyId: mlKey.keyId },
+      changedPages: [],
+    });
+
+    // Missing interim or counter-signing keys reads unverifiable.
+    expect((await verifyRecordSet(manifest, digests, wire, { trustedKeys: [mlKey.trusted] })).status).toBe("unverifiable");
+    expect((await verifyRecordSet(manifest, digests, wire, { trustedInterimKeys: [trustedInterim] })).status).toBe("unverifiable");
+
+    // Tampering with the primary signature breaks the counter-signature check.
+    const tamperedPrimary = { ...wire, signature: "AA" };
+    expect((await verifyRecordSet(manifest, digests, tamperedPrimary, { trustedKeys: [mlKey.trusted], trustedInterimKeys: [trustedInterim] })).status).toBe("broken");
+
+    // Agent signer is refused on both interim signing and counter-signing.
+    await expect(counterSignRecordSet(manifest, standalone, {
+      counterSigner: agent,
+      privateKey: mlKey.privateKey,
+      publicKey: mlKey.publicKey,
+    })).rejects.toThrow(/Only people sign/);
   });
 });
 

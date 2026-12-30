@@ -1,8 +1,13 @@
 /** @jest-environment node */
 import { generateKeyPairSync, sign, verify } from "node:crypto";
+import { withMlDsa } from "./ml-dsa-runtime";
 import {
-  asRevision, buildDeliverableMatrix, buildHostedDeliverableMatrix, DEFAULT_SETTINGS, deliverableApprovalBytes, IdentityProviderRegistry, payloadDigest,
-  type AuthorRef, type DeliverableApprovalBinding, type DeliverableApprovalHost, type DeliverableReceipt, type DeliverableScope,
+  asRevision, base64UrlEncode, buildDeliverableMatrix, buildHostedDeliverableMatrix, buildRecordSetDeliverableMatrix,
+  contentDigestOfSync, createMlDsa87Provider, createP384InterimProvider, DEFAULT_SETTINGS, deliverableApprovalBytes,
+  executeCommand, generateMlDsa87Key, generateP384Key, IdentityProviderRegistry, issuedSheetDeliverableReceipt, ML_DSA_87_ALG, payloadDigest,
+  RECORD_SET_INTERIM_ALG, recordSetDigest, recordSetManifest, recordSetPayload, recordSetPlan, signRecordSet, signRecordSetInterim,
+  signWithP384Interim, writeSignatureEnvelope,
+  type AuthorRef, type Command, type DeliverableApprovalBinding, type DeliverableApprovalHost, type DeliverableReceipt, type DeliverableScope,
   type DeliverableTemplate, type HostedDeliverableApproval, type IdentityProviderDef, type ModelState, type SignatureEnvelope,
 } from "../src";
 
@@ -92,4 +97,146 @@ it("cannot replay a current approval against different received bytes or relabel
   await expect(buildHostedDeliverableMatrix(model, template, { receipts: [{ ...locator, artifact: revised.artifact }] }, { ...host(), readCurrentApproval: read }))
     .rejects.toThrow(/exact received file digest/);
   expect(read).not.toHaveBeenCalled();
+});
+
+describe("deliverable matrix reading a signed as-built record set (#2294)", () => {
+  const buildRecordModel = (): ModelState => {
+    let cur: ModelState = { modelId: "campus-as-built", revision: asRevision(9), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const cmds: Command[] = [
+      { type: "create_sheet", sheetId: "sheet-a101", number: "A-101", name: "RECORD PLAN" },
+      { type: "create_sheet", sheetId: "sheet-a102", number: "A-102", name: "RECORD DETAILS" },
+    ];
+    for (const cmd of cmds) {
+      const res = executeCommand(cur, cmd);
+      if (!res.ok) throw new Error(res.error.message);
+      cur = res.model;
+    }
+    return cur;
+  };
+  const recordModel = buildRecordModel();
+  const sha512 = (text: string) => contentDigestOfSync(new TextEncoder().encode(text), "sha512");
+  const recordTemplate: DeliverableTemplate = {
+    id: "closeout-record",
+    version: "1",
+    rules: [
+      {
+        phases: ["closeout"],
+        disciplines: ["architecture"],
+        requirements: [
+          { id: "plan", label: "As-built plan", kind: "sheet", sheetId: "sheet-a101", requiredStanding: "signed" },
+          { id: "details", label: "As-built details", kind: "sheet", sheetId: "sheet-a102", requiredStanding: "signed" },
+        ],
+      },
+    ],
+  };
+
+  it("produces an unsigned receipt from a record-set manifest and refuses mismatched digests", () => {
+    const plan = recordSetPlan(recordModel, { from: "as_built", sheets: ["A-101", "A-102"] });
+    const digests = { "sheet-a101": sha512("a101.pdf"), "sheet-a102": sha512("a102.pdf") };
+    const manifest = recordSetManifest(plan, { name: "Closeout Record", modelId: recordModel.modelId, issuedAt: "2026-12-30T10:00:00Z", pdfDigests: digests });
+    const rA = issuedSheetDeliverableReceipt({ phase: "closeout", discipline: "architecture", deliverable: "plan" }, manifest, {
+      modelId: recordModel.modelId, sheetId: "sheet-a101", digest: digests["sheet-a101"],
+    });
+    expect(rA).toMatchObject({ receiptRef: recordSetDigest(manifest), sheetId: "sheet-a101", artifact: { digest: digests["sheet-a101"] } });
+    const bare = buildDeliverableMatrix(recordModel, recordTemplate, { receipts: [rA] });
+    expect(bare.rows.find((r) => r.deliverable === "plan")?.status).toBe("received");
+    expect(() => issuedSheetDeliverableReceipt({ phase: "closeout", discipline: "architecture", deliverable: "plan" }, manifest, {
+      modelId: recordModel.modelId, sheetId: "sheet-a101", digest: sha512("other.pdf"),
+    })).toThrow(/doesn't match one exact issued sheet/);
+  });
+
+  withMlDsa("marks rows Signed for a verified ML-DSA-87 record set and demotes revoked, wrong-digest or standalone-es384 records", async () => {
+    const key = await generateMlDsa87Key();
+    const signer: AuthorRef = { provider: "record-key", subject: "pe-record", kind: "person", displayName: "A. Engineer" };
+    const trusted = { subject: signer.subject, displayName: "A. Engineer", keyId: key.keyId, publicKey: base64UrlEncode(key.publicKey) };
+    const plan = recordSetPlan(recordModel, { from: "as_built", sheets: ["A-101", "A-102"] });
+    const digests = { "sheet-a101": sha512("a101.pdf"), "sheet-a102": sha512("a102.pdf") };
+    const manifest = recordSetManifest(plan, { name: "Closeout Record", modelId: recordModel.modelId, issuedAt: "2026-12-30T10:00:00Z", pdfDigests: digests });
+    const env = writeSignatureEnvelope(await signRecordSet(manifest, { signer, privateKey: key.privateKey, publicKey: key.publicKey, signedAt: "2026-12-30T10:01:00Z" }));
+
+    const { matrix, signatureChecks } = await buildRecordSetDeliverableMatrix({
+      projectId,
+      model: recordModel,
+      manifest,
+      envelope: env,
+      trustedKeys: [trusted],
+      template: recordTemplate,
+    });
+    expect(matrix.counts).toEqual({ missing: 0, waived: 0, received: 0, reviewed: 0, signed: 2 });
+    expect(matrix.outstanding).toEqual([]);
+    const planRow = matrix.rows.find((r) => r.deliverable === "plan");
+    expect(planRow).toMatchObject({
+      status: "signed",
+      approval: {
+        signer: { subject: "pe-record", displayName: "A. Engineer" },
+        alg: ML_DSA_87_ALG,
+        manifestDigest: recordSetDigest(manifest),
+      },
+    });
+    expect(signatureChecks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ deliverable: "plan", standing: "verified", alg: ML_DSA_87_ALG, manifestDigest: recordSetDigest(manifest) }),
+    ]));
+
+    // Revoked standing must never stay Signed.
+    const revoked = await buildRecordSetDeliverableMatrix({
+      projectId,
+      model: recordModel,
+      manifest,
+      envelope: env,
+      trustedKeys: [trusted],
+      template: recordTemplate,
+      currentStanding: () => "revoked",
+    });
+    expect(revoked.matrix.counts.signed).toBe(0);
+    expect(revoked.signatureChecks.every((c) => c.standing === "revoked")).toBe(true);
+
+    // Standalone es384 without ML-DSA-87 counter-signature must read invalid (never Signed).
+    const p384 = await generateP384Key();
+    const interimSigner: AuthorRef = { provider: "record-interim", subject: "pe-record", kind: "person", displayName: "A. Engineer" };
+    const trustedInterim = { subject: interimSigner.subject, displayName: "A. Engineer", keyId: p384.keyId, publicKey: base64UrlEncode(p384.publicKey) };
+    const standalone = writeSignatureEnvelope(await signWithP384Interim({
+      payload: recordSetPayload(manifest),
+      privateKey: p384.privateKey,
+      publicKey: p384.publicKey,
+      signer: interimSigner,
+    }));
+    const rA = issuedSheetDeliverableReceipt({ phase: "closeout", discipline: "architecture", deliverable: "plan" }, manifest, {
+      modelId: recordModel.modelId, sheetId: "sheet-a101", digest: digests["sheet-a101"],
+    });
+    const hostIdentities = new IdentityProviderRegistry([
+      createMlDsa87Provider([trusted], { id: "record-key" }),
+      createP384InterimProvider([trustedInterim], { id: "record-interim" }),
+    ]);
+    const standaloneRes = await buildHostedDeliverableMatrix(recordModel, recordTemplate, { receipts: [rA] }, {
+      projectId,
+      identities: hostIdentities,
+      readCurrentApproval: async ({ binding }) => ({
+        state: "record_set", approvalRef: "rs-1", projectId, binding, manifest, envelope: standalone, sheetId: "sheet-a101",
+      }),
+      currentStanding: () => "authorized",
+    });
+    expect(standaloneRes.matrix.counts.signed).toBe(0);
+    expect(standaloneRes.signatureChecks[0]?.standing).toBe("invalid");
+
+    // Paired interim P-384 + ML-DSA-87 counter-signature marks rows Signed with es384+ml-dsa-87.
+    const paired = writeSignatureEnvelope(await signRecordSetInterim(manifest, {
+      signer: interimSigner,
+      interimPrivateKey: p384.privateKey,
+      interimPublicKey: p384.publicKey,
+      counterSigner: signer,
+      counterPrivateKey: key.privateKey,
+      counterPublicKey: key.publicKey,
+    }));
+    const interimRes = await buildRecordSetDeliverableMatrix({
+      projectId,
+      model: recordModel,
+      manifest,
+      envelope: paired,
+      trustedKeys: [trusted],
+      trustedInterimKeys: [trustedInterim],
+      template: recordTemplate,
+    });
+    expect(interimRes.matrix.counts.signed).toBe(2);
+    expect(interimRes.matrix.rows[0]?.approval).toMatchObject({ alg: RECORD_SET_INTERIM_ALG, manifestDigest: recordSetDigest(manifest) });
+  });
 });

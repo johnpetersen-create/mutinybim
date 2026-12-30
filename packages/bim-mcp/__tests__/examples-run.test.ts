@@ -3048,21 +3048,26 @@ export default defineScript({
     }) }]);
   }, 120_000);
 
-  it("rate-table-pricing imports a pasted rate table, lists its rejected rows and prices the Showcase with it, writing nothing", async () => {
+  it("rate-table-pricing imports a pasted rate table, lists its rejected rows, breakdown gaps and model coverage, and prices the Showcase with it, writing nothing", async () => {
     const start = freshShowcase("rate-table-pricing");
     const run = await runScriptThroughCoreTools(start, KIT_EXAMPLE_SOURCES["rate-table-pricing"] ?? "", { repoRoot: REPO_ROOT, apply: false, acceptReports: true });
     expect(run.preview?.status).toBe("reported");
     expect(run.model.revision).toBe(start.revision);
     const report = run.preview?.report as { label: string; value: unknown }[];
     expect(report.find((r) => r.label === "Rate table import")?.value).toEqual({
-      rows: 8, accepted: 6, rounded: 1, digest: expect.stringMatching(/^sha384:[0-9a-f]{96}$/),
-      rejected: ["row 8 (27 11 16): rate is blank", 'row 9 (26 05 19): unit "SY" isn\'t a bim-units code and isn\'t in unitSpellings'],
-      spellings: ["CY → yd3", "LF → ft", "EA → ea"],
+      rows: 9, accepted: 7, rounded: 1, digest: expect.stringMatching(/^sha384:[0-9a-f]{96}$/),
+      rejected: ["row 9 (27 11 16): rate is blank", 'row 10 (26 05 19): unit "SY" isn\'t a bim-units code and isn\'t in unitSpellings'],
+      spellings: ["CY → yd3", "LF → ft", "EA → ea", "SF → ft2"],
+      breakdownGaps: ["22 30 00: gap 25000 minor"],
+      unmatchedModelKeys: ["23 64 26", "27 05 36", "27 11 16"],
+      unusedTableRows: ["row 8 (09 91 00)"],
     });
     expect(report.find((r) => r.label === "Priced with the table")?.value).toMatchObject({
       coverage: "partial",
       priced: ["03 30 00 qto.volume", "05 12 00 qto.length", "22 30 00 qto.count", "23 74 00 qto.count", "26 24 00 qto.count", "26 25 00 qto.length"],
       noRate: ["23 64 26", "27 05 36", "27 11 16"],
+      breakdownGaps: ["22 30 00"],
+      hasBreakdownTotals: true,
       total: { currency: "USD" },
     });
   }, 300_000);
@@ -3316,6 +3321,21 @@ export default defineScript({
     const svg = sceneToSvg(buildSheetSceneFor(result.model, sheet!.id, { projectName: "Example" })).replace(/\u00a0/g, " ");
     expect(svg).toContain("403.696");
     expect(svg).toContain("SETS CS");
+  }, 120_000);
+
+  it("lateral-wind-diaphragm-shearwall runs wind MWFRS, diaphragm shear and shear wall calcs and places live blocks", async () => {
+    const result = await run("lateral-wind-diaphragm-shearwall");
+    expect(result.report).toEqual([
+      { label: "Wind MWFRS directional (ASCE 7-22 Ch. 27)", value: { qh_psf: 23.7, internal_pressure_psf: 3.63, max_positive_psf: 17.32, max_suction_psf: -19.04, governing_surface: "Roof (+GCpi)" } },
+      { label: "Diaphragm shear", value: { end_reaction_kip: 12, unit_shear_plf: 400, max_moment_kip_ft: 180, chord_force_kip: 6, shear_utilization: 0.8, chord_utilization: null, warnings: [expect.stringMatching(/^Not checked: Chord capacity/)] } },
+      { label: "Shear wall unit shear", value: { total_length_ft: 24, unit_shear_plf: 500, max_hold_down_tension_kip: 3.8, governing_segment: "SW-1", max_shear_utilization: 0.833, max_hold_down_utilization: 0.76 } },
+    ]);
+    const sheet = ofKind(result.model, "sheet").find((s) => field<string>(s, "number") === "S-792");
+    expect(sheet).toBeDefined();
+    const svg = sceneToSvg(buildSheetSceneFor(result.model, sheet!.id, { projectName: "Example" })).replace(/\u00a0/g, " ");
+    expect(svg.toUpperCase()).toContain("-19.04 (+GCPI)");
+    expect(svg).toContain("0.800");
+    expect(svg).toContain("3.80");
   }, 120_000);
 
   it("geotech-bearing-settlement runs read-only and returns hand-verified bearing capacity and settlement values", async () => {
@@ -3677,13 +3697,16 @@ export default defineScript({
     expect(searchReference(query, 5).map(hit => hit.name)).toContain("checks.clashes");
   });
 
-  it("ceiling-crossings reports the ladder through the ceiling with the opening it needs, and nothing once that is cut", async () => {
+  it("ceiling-crossings reports the ladder through the ceiling and the VAV box below it, and nothing once both are fixed", async () => {
     const { report } = await run("ceiling-crossings");
     expect(report).toEqual([
-      { label: "As drawn", value: expect.objectContaining({ total: 1, by_rule: { "ceiling-no-opening": 1 }, by_severity: { error: 0, warning: 1, info: 0 } }) },
-      { label: "With the opening cut", value: expect.objectContaining({ total: 0 }) },
+      { label: "As drawn", value: expect.objectContaining({ total: 2, by_rule: { "ceiling-no-opening": 2 }, by_severity: { error: 0, warning: 2, info: 0 } }) },
+      { label: "Both fixed", value: expect.objectContaining({ total: 0 }) },
     ]);
-    expect(((report?.[0]?.value as ClashReport).findings ?? []).map((f) => f.message)).toEqual(["L-1 passes through ceiling crossing-ceiling at 9'-0\" with no opening: it needs one at least 1'-8\" x 0'-2 1/2\""]);
+    expect(((report?.[0]?.value as ClashReport).findings ?? []).map((f) => f.message).sort()).toEqual([
+      "L-1 passes through ceiling crossing-ceiling at 9'-0\" with no opening: it needs one at least 1'-8\" x 0'-2 1/2\"",
+      "VAV-1 goes above the ceiling, but hangs 0'-3\" below ceiling crossing-ceiling at 9'-0\"",
+    ]);
   }, 120_000);
 
   it("equipment-service-space reports the unit between trusses and the ceiling through filter access, and nothing once both are fixed", async () => {

@@ -12,7 +12,9 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
 import {
-  agentAiClient, AGENT_RECORD_FORMAT, askPerson, cleanForRecord, runAgent, startLocalAgent, type AgentRecordEntry, type AgentRunRecord, type LocalAgent,
+  agentAiClient, AGENT_RECORD_FORMAT, askPerson, cleanForRecord, encodeRecordEntry, encodeRecordFinish,
+  encodeRecordStart, formatAgentRecord, formatReplayReport, parseAgentRecord, replayAgentRecord, runAgent,
+  startLocalAgent, type AgentRecordEntry, type AgentRunRecord, type LocalAgent,
 } from "../src";
 import { addLevelTurns, LEVEL_SCRIPT, RECORDED_ENDPOINT, recordedReplies, resolveSecret, ROUTES, type Turn } from "./recorded";
 
@@ -97,7 +99,7 @@ describe("the agent run record", () => {
     });
     expect(record.entries.find((e) => e.type === "apply")).toMatchObject({ status: "saved", landed: true, revision: 1, approvedBy: "ask:person", verdict: "verified" });
 
-    expect(record.read).toEqual({ elementIds: ["level-1"], lookups: ["search: level"] });
+    expect(record.read).toEqual({ elementIds: ["level-1"], lookups: ["search: level"], declaredReads: ["levels"] });
     expect(record.applies).toEqual([expect.objectContaining({ status: "saved", landed: true, revision: 1, changedIds: [expect.stringMatching(/^level-\w+$/)] })]);
     expect(record.outcome?.readBack).toMatchObject({ status: "confirmed", revision: 1 });
     expect(record.receipts).toHaveLength(result.receipts.length);
@@ -132,6 +134,139 @@ describe("the agent run record", () => {
 
     const refused = await run([{ text: "x" }], { maxBytes: -1 }, "x");
     expect(refused).toMatchObject({ status: "failed", reason: "error", message: "record maxBytes must be a non-negative whole number.", steps: 0 });
+  });
+
+  it("streams NDJSON incrementally, preserves an open apply on interruption, and replays both complete and partial records offline", async () => {
+    // Fresh model at Rev 0 so replay compares cleanly against the same starting revision.
+    const freshServer = startInMemoryModelServer();
+    await freshServer.seed(starterModel("replay-m1"));
+    const freshAgent = await startLocalAgent({
+      server: freshServer, repoRoot: REPO, approval: () => askPerson(async () => "yes"),
+      runId: "run-stream-1", agentName: "stream agent",
+    });
+    try {
+      const [plan, ...work] = addLevelTurns("replay-m1");
+      const turns: Turn[] = [
+        plan!,
+        { tool: "bim_query_elements", args: { model_id: "replay-m1", kind: "level" } },
+        ...work,
+      ];
+      let ndjson = encodeRecordStart({
+        runId: freshAgent.state.runId, agentName: freshAgent.state.agentName,
+        task: "Add Level 2 at 3.5 m.", modelId: "replay-m1",
+      });
+      let snapshotAtApply = "";
+      const origCall = freshAgent.tools.call.bind(freshAgent.tools);
+      freshAgent.tools.call = async (name, args, meta, signal) => {
+        if (name === "bim_apply_output") {
+          // Capture the NDJSON stream right BEFORE bim_apply_output executes (simulating a kill mid-apply).
+          snapshotAtApply = ndjson;
+        }
+        return origCall(name, args, meta, signal);
+      };
+
+      const replies = recordedReplies(turns);
+      const ai = agentAiClient({ endpoints: [RECORDED_ENDPOINT], router: { routes: ROUTES }, fetch: replies.fetch, resolveSecret }, freshAgent.state);
+      const result = await runAgent({
+        task: "Add Level 2 at 3.5 m.",
+        modelId: "replay-m1",
+        ai,
+        tools: freshAgent.tools,
+        state: freshAgent.state,
+        record: {
+          includeReplies: true,
+          onEntry: async (entry) => {
+            await Promise.resolve();
+            ndjson += encodeRecordEntry(entry);
+          },
+        },
+      });
+      expect(result.status).toBe("done");
+      expect(result.record).toBeDefined();
+      ndjson += encodeRecordFinish(result.record!);
+
+      // 1. Partial/interrupted record captured before bim_apply_output returned (plus a torn trailing line).
+      const partialParsed = parseAgentRecord(`${snapshotAtApply}{"type":"call","broken`);
+      expect(partialParsed.ok).toBe(true);
+      if (!partialParsed.ok) return;
+      expect(partialParsed.value.partial).toBe(true);
+      expect(partialParsed.value.corruptLines).toBe(1);
+      expect(partialParsed.value.openApplies).toHaveLength(1);
+      expect(partialParsed.value.openApplies[0]?.scriptDigest).toBe(sha384(LEVEL_SCRIPT));
+      const partialShown = formatAgentRecord(partialParsed.value);
+      expect(partialShown).toContain("PARTIAL / INTERRUPTED RECORD");
+      expect(partialShown).toContain("OPEN APPLY");
+
+      // 2. Complete NDJSON record parses cleanly and formats for a human.
+      const fullParsed = parseAgentRecord(ndjson);
+      expect(fullParsed.ok).toBe(true);
+      if (!fullParsed.ok) return;
+      expect(fullParsed.value.partial).toBe(false);
+      expect(fullParsed.value.openApplies).toEqual([]);
+      const fullShown = formatAgentRecord(fullParsed.value);
+      expect(fullShown).toContain("Agent run run-stream-1");
+      expect(fullShown).toContain("declared reads: levels");
+      expect(fullShown).toContain("recorded replies for replay");
+
+      // 3. Offline replay of the complete record on a fresh copy at Rev 0 matches with zero diffs.
+      const copyServer = startInMemoryModelServer();
+      await copyServer.seed(starterModel("replay-copy"));
+      const copyAgent = await startLocalAgent({
+        server: copyServer, repoRoot: REPO, approval: () => askPerson(async () => "yes"),
+        runId: "replay-run-1", agentName: "replay agent",
+      });
+      try {
+        const matchReport = await replayAgentRecord(fullParsed.value, {
+          modelId: "replay-copy", tools: copyAgent.tools, state: copyAgent.state,
+        });
+        expect(matchReport.match).toBe(true);
+        expect(matchReport.diffs).toEqual([]);
+        expect(matchReport.comparedCalls).toBeGreaterThanOrEqual(4);
+        expect(formatReplayReport(matchReport)).toContain("MATCH (no differences)");
+
+        // 4. Replaying again on the ALREADY-MODIFIED model (Rev 1, Level 2 already exists) detects differences!
+        const diffAgent = await startLocalAgent({
+          server: copyServer, repoRoot: REPO, approval: () => askPerson(async () => "no"),
+          runId: "replay-run-2", agentName: "replay agent",
+        });
+        try {
+          const diffReport = await replayAgentRecord(fullParsed.value, {
+            modelId: "replay-copy", tools: diffAgent.tools, state: diffAgent.state,
+          });
+          expect(diffReport.match).toBe(false);
+          expect(diffReport.diffs.length).toBeGreaterThan(0);
+          expect(formatReplayReport(diffReport)).toContain("DIFFERENCES FOUND");
+        } finally {
+          await diffAgent.close();
+        }
+      } finally {
+        await copyAgent.close();
+        await copyServer.close();
+      }
+
+      // 5. Offline replay accepts the partial/interrupted record cleanly without throwing.
+      const partialServer = startInMemoryModelServer();
+      await partialServer.seed(starterModel("replay-partial"));
+      const partialAgent = await startLocalAgent({
+        server: partialServer, repoRoot: REPO, approval: () => askPerson(async () => "yes"),
+        runId: "replay-partial-1", agentName: "replay agent",
+      });
+      try {
+        const partialReport = await replayAgentRecord(partialParsed.value, {
+          modelId: "replay-partial", tools: partialAgent.tools, state: partialAgent.state,
+        });
+        expect(partialReport.partialRecord).toBe(true);
+        expect(partialReport.openAppliesInRecord).toBe(1);
+        expect(partialReport.stoppedAfterRecordedReplies).toBe(true);
+        expect(partialReport.match).toBe(true);
+      } finally {
+        await partialAgent.close();
+        await partialServer.close();
+      }
+    } finally {
+      await freshAgent.close();
+      await freshServer.close();
+    }
   });
 });
 
