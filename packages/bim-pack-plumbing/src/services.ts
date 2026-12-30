@@ -1,4 +1,4 @@
-import { SERVICES_REGISTRY_FEATURE, type ServiceBranchDef, type ServiceOpenEndDef, type ServiceLineCodeDef, type ServiceRow } from "@permitzip/bim-kernel";
+import { SERVICES_REGISTRY_FEATURE, type ServiceBranchDef, type ServiceOpenEndDef, type ServiceLineCodeDef, type ServiceRow, type SystemNameWordsDef } from "@permitzip/bim-kernel";
 
 /**
  * Plumbing and gas's service rows (round 12 P12 move handshake): what flows in
@@ -48,6 +48,11 @@ export const PLUMBING_PROCESS_SERVICE_ROWS: readonly ServiceRow[] = [
 ];
 
 /** Default repeating inline schematic codes for plumbing and gas services. */
+/** "Stormdrain", "Ventstack": files write these in one with what a pipe carries. */
+export const PLUMBING_SYSTEM_NAME_WORDS: readonly SystemNameWordsDef[] = [
+  { id: "plumbing_gas.pipe_words", words: ["drain", "drainage", "line", "main", "pipe", "pipework", "piping", "riser", "sewer", "stack", "system"] },
+];
+
 export const PLUMBING_SERVICE_LINE_CODES: readonly ServiceLineCodeDef[] = [
   { id: "plumbing_gas.domestic_cold_water", serviceId: "domestic_cold_water", lineCode: "CW" },
   { id: "plumbing_gas.domestic_hot_water", serviceId: "domestic_hot_water", lineCode: "HW" },

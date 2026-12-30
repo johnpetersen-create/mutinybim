@@ -64,6 +64,7 @@ import { SECTION_PARAMETER_POINT, sectionParameterRowProblems } from "@permitzip
 import { LIBRARY_ROWS_POINT, libraryRowProblems } from "@permitzip/bim-kernel";
 import { CLASS_SOLIDS_POINT, classSolidsRowProblems } from "@permitzip/bim-kernel";
 import { CLASS_CLEARANCES_POINT, classClearancesRowProblems } from "@permitzip/bim-kernel";
+import { SYSTEM_NAME_WORDS_POINT, systemNameWordsProblems } from "@permitzip/bim-kernel";
 import { ELEMENT_COMPLETION_POINT, STARTER_ELEMENT_TYPE_POINT, elementCompletionRowProblems, starterElementTypeRowProblems } from "@permitzip/bim-kernel";
 import { LINKED_PLAN_DISPLAY_POINT, linkedPlanDisplayRowProblems } from "@permitzip/bim-kernel";
 import { LINKED_REFERENCE_POINT, linkedReferenceRowProblems } from "@permitzip/bim-kernel";
@@ -444,6 +445,8 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
   known(LIBRARY_ROWS_POINT, (items) => libraryRowProblems(items), null),
   // Contract 1.13.0 (round 15): bodies by class.
   known(CLASS_SOLIDS_POINT, (items) => classSolidsRowProblems(items), null),
+  // Contract 1.48.0: words files write in one with a system's name.
+  known(SYSTEM_NAME_WORDS_POINT, (items) => systemNameWordsProblems(items), null),
   // Contract 1.47.0: clearance zones by class.
   known(CLASS_CLEARANCES_POINT, (items) => classClearancesRowProblems(items), null),
   // Round 16 (batch 16-A): how linked models' IFC categories show in plans.

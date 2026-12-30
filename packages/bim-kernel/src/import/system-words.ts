@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 /** What a file's name for a system says, in the words of the registered services' labels. */
 import { activePackSet } from "../packs/scope";
+import { SYSTEM_NAME_WORDS_POINT } from "../services/name-words";
 import { activeServiceRegistry } from "../services/registry";
 
 /** "SteamSupply" is two words. A digit or a sign parts words and is none itself. */
 const wordsOf = (text: string): readonly string[] => text.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLowerCase().split(/[^\p{L}]+/u).filter(Boolean);
 
-/** Words for the run itself, which files write in one with what it carries: "Stormdrain", "Ventstack". */
-const RUN_WORDS = ["drain", "drainage", "duct", "line", "main", "pipe", "pipework", "piping", "riser", "sewer", "stack", "system"];
-
-/** Every word of the labels of the services in force that a system can be of, and `RUN_WORDS`. */
-const known = (): ReadonlySet<string> => activePackSet().memo("kernel.service#system-words", () =>
-  new Set([...RUN_WORDS, ...activeServiceRegistry().rows.flatMap((row) => (row.asSystem ? wordsOf(row.label) : []))]));
+/** Every word of the labels of the services in force that a system can be of, and those the add-ons say files write in one with them. */
+const known = (): ReadonlySet<string> => activePackSet().memo("kernel.service#system-words", () => new Set([
+  ...activeServiceRegistry().rows.flatMap((row) => (row.asSystem ? wordsOf(row.label) : [])),
+  ...activePackSet().items(SYSTEM_NAME_WORDS_POINT).flatMap((row) => row.words),
+]));
 
 /** The known words that `word` is made of end to end ("stormwater": storm, water), or null. */
 function parts(word: string, words: ReadonlySet<string>): readonly string[] | null {
@@ -26,7 +26,7 @@ function parts(word: string, words: ReadonlySet<string>): readonly string[] | nu
 
 /**
  * The words of a name or a label, to compare one with the other. A plural is its singular, and a word made up
- * wholly of known ones is those. A known word inside another word is not said: "Ventilation" says no "vent".
+ * wholly of known ones is those. A known word inside any other word is not said.
  */
 export function systemWords(text: string): readonly string[] {
   const words = known();

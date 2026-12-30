@@ -458,6 +458,8 @@ export { type KindCreateFace, type KindCreateInput, type KindCreateValueDef, KIN
 export { hostedIds, hostIdOf } from "./qto/hosted";
 export { describedRecordWords, recordsDescribing } from "./kinds/describes";
 export { OPENING_KEEP_OUT_RULE, openingKeepOutZones } from "./opening-keep-out";
+// Contract 1.48.0: words files write in one with a system's name (`kernel.system_name_words`).
+export * from "./services/name-words";
 // Contract 1.47.0: domain-neutral clearance zones by class (`kernel.class_clearances`).
 export * from "./kinds/class-clearances-point";
 // Contract 1.13.0 (round 15, A15): bodies by class (`kernel.class_solids`), with a see-through `glazing` look.
