@@ -122,6 +122,22 @@ export type ImportSweptDisk = SweptDiskPath;
 export const UNCLASSED_OPTION = "unclassed";
 
 /** What the reader understood of a product's shape. */
+/** A round section swept along one arc of a circle, world mm. */
+export interface ImportRoundArc {
+  /** Both ends of the arc: where, and the way the body faces there (a unit vector out of it). */
+  readonly ends: readonly [ImportRoundArcEnd, ImportRoundArcEnd];
+  /** How far the arc turns, degrees: over 180 when it goes the long way round. */
+  readonly sweepDeg: number;
+  /** The arc's own radius, and the section's outer one. */
+  readonly bendRadiusMm: number;
+  readonly radiusMm: number;
+}
+
+export interface ImportRoundArcEnd {
+  readonly at: ImportPoint;
+  readonly out: ImportPoint;
+}
+
 export interface ImportGeometry {
   readonly extrusions: readonly ImportExtrusion[];
   /** Circular-section 3D swept paths (IfcSweptDiskSolid / IfcSweptDiskSolidPolygonal), in world millimetres. */
@@ -132,6 +148,11 @@ export interface ImportGeometry {
   readonly axis?: readonly ImportPoint[];
   /** World box of everything it read (extrusions, swept disks, boxes, mapped shapes). Null: no shape it could read. */
   readonly bounds: { readonly min: ImportPoint; readonly max: ImportPoint } | null;
+  /**
+   * The body when it is one round section swept along one arc, drawn in a way whose surface isn't read (so `unread` is
+   * set and it has no `bounds`). One arc has no branches, so such a fitting has two openings and no more.
+   */
+  readonly roundArc?: ImportRoundArc;
   /** Why the shape couldn't be read exactly ("a curved surface", "a boolean cut"), when it couldn't. */
   readonly unread: string | null;
   /**

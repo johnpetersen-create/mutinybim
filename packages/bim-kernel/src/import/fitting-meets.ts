@@ -2,10 +2,11 @@ import type { ExtensionOrigin } from "./extension-origins";
 import type { ElementId, RunSegment } from "../types";
 import type { ImportRuleContext } from "./rule-point";
 import { importedRunPoint } from "./rules";
-import type { ImportPoint, ImportPort, ImportProduct } from "./types";
+import type { ImportPoint, ImportPort, ImportProduct, ImportRoundArcEnd } from "./types";
 import { type AsDrawn, drawnOnLevel } from "./level-runs";
 import { runSweep, straightSweep, type StraightSweep } from "./shape";
 import { capFace, offsetFaceHit } from "./fitting-kinds";
+import { nominalDn } from "../routing/pipe/nominal-size";
 
 /**
  * Fittings the file draws with length (round 9 I9). Here a fitting sits at the one point where the centre lines of
@@ -29,7 +30,11 @@ import { capFace, offsetFaceHit } from "./fitting-kinds";
  *
  * A run is drawn on only forward (never cut back), only within the fitting's box, and only at an end no other
  * fitting moves; otherwise the fitting is left as the file writes it, and its rule says why it stays linked. The
- * report says how many fittings were read so. O(connection points in the file).
+ * report says how many fittings were read so.
+ *
+ * A bend whose surface isn't read has no box. It is read all the same when its body is one round section swept along
+ * one arc, which has no third opening to miss, and that arc runs from one of its openings to the other (`sweptBend`).
+ * O(connection points in the file).
  */
 
 /** The file's fitting kinds this pass names (the run-fitting rule's words for them). */
@@ -61,6 +66,38 @@ type Box = NonNullable<ImportProduct["geometry"]["bounds"]>;
 /** Whether a point is in a box grown by `reach` on every side. */
 function inBox(box: Box | null, p: ImportPoint, reach: number): boolean {
   return !!box && p.x >= box.min.x - reach && p.x <= box.max.x + reach && p.y >= box.min.y - reach && p.y <= box.max.y + reach && p.z >= box.min.z - reach && p.z <= box.max.z + reach;
+}
+
+/** Whether two directions are one, within `STRAIGHT_DEG`. */
+const alongside = (a: ImportPoint, b: ImportPoint): boolean => dot(unit(a), unit(b)) >= Math.cos((STRAIGHT_DEG * Math.PI) / 180);
+
+/** Whether a round section is the size of a straight piece: as wide as it is drawn, or as the nominal size the file states for it (some tools draw a pipe at its outside diameter and its bends at its nominal one). */
+function sizedAs(diameter: number, { far, sweep }: Meeting): boolean {
+  if (sweep.section.shape !== "round") return false;
+  const stated = far.runSizing?.nominalMm;
+  return [sweep.section.diameter, ...(stated === undefined ? [] : [stated, nominalDn(stated)])].some((d) => Math.abs(d - diameter) <= MEET_MM);
+}
+
+/**
+ * A bend with no box, whose body is one arc that shows where it is instead. Each end of the arc lies on one of its
+ * openings and on that run's end, and faces along the run; the arc turns as far as the runs do (a right angle or
+ * less), and its section is as wide as theirs. Its place, plane, way round and bend radius all follow from its ends
+ * and how they face, so an arc drawn anywhere else, or turning any other way, isn't read.
+ */
+function sweptBend(fitting: ImportProduct, reading: Reading): boolean {
+  const arc = fitting.geometry.roundArc;
+  const [a, b] = reading.moves;
+  if (fitting.geometry.bounds || !arc || reading.type !== BEND || !a || !b) return false;
+  const turnDeg = (Math.acos(Math.max(-1, Math.min(1, -dot(a.meeting.out, b.meeting.out)))) * 180) / Math.PI;
+  if (turnDeg > 90 + STRAIGHT_DEG || Math.abs(arc.sweepDeg - turnDeg) > 2 * STRAIGHT_DEG || arc.bendRadiusMm < arc.radiusMm) return false;
+  const [first, last] = arc.ends;
+  const meets = ({ meeting, to }: Reading["moves"][number], end: ImportRoundArcEnd): boolean => {
+    const { port, at, out } = meeting;
+    return !!port.position && !!port.direction && !!at && dist(port.position, at) <= MEET_MM && dist(end.at, port.position) <= MEET_MM && dist(end.at, at) <= MEET_MM
+      && alongside(port.direction, mul(out, -1)) && alongside(end.out, port.direction) && alongside(end.out, mul(out, -1))
+      && sizedAs(2 * arc.radiusMm, meeting) && dot(sub(to, at), out) >= -1e-6;
+  };
+  return (meets(a, first) && meets(b, last)) || (meets(a, last) && meets(b, first));
 }
 
 /** Half a straight piece's section, corner to corner: how far off its line a point on its face can be. */
@@ -270,7 +307,7 @@ export function meetAtFittings(products: readonly ImportProduct[], isFitting: (p
     // Positioned openings still need a local fitting. Check the proposed move to the face of a tap,
     // not just the distance to the host axis beyond that face.
     const box = fitting.geometry.bounds;
-    if (reading.moves.some(({ meeting, to }) => !meeting.at || !inBox(box, meeting.at, MEET_MM)
+    if (!sweptBend(fitting, reading) && reading.moves.some(({ meeting, to }) => !meeting.at || !inBox(box, meeting.at, MEET_MM)
       || !inBox(box, to, MEET_MM) || dot(sub(to, meeting.at), meeting.out) < -1e-6)) continue;
     readings.set(fitting.sourceId, reading);
     for (const { meeting } of reading.moves) {

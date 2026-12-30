@@ -2013,6 +2013,8 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
     const partExportClass = (evidence || pieces || mesh) && boxSchema && !uncertainType.has(e.id) ? partClassOf(e, entity, type, boxSchema) : undefined;
     const typeFamily = type?.type.endsWith("TYPE") ? str(type.args[TYPE_OWN_START - 1])?.trim() : null;
     const positioningAlignmentId = positioning.get(e.id);
+    // A bend whose surface isn't read: its section and arc, to compare with its openings.
+    const roundArc = !unresolved && shape.unread !== null && shape.points.length === 0 && ports.length === 2 ? geo.readRoundArc(e.args[6], frame) : null;
     products.push({
       sourceId,
       entity,
@@ -2057,6 +2059,7 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
         ...(evidence ? { boxEvidence: evidence } : {}),
         ...(pieces ? { pieces } : {}),
         ...(mesh ? { mesh } : {}),
+        ...(roundArc ? { roundArc } : {}),
         unread: shape.unread ?? (shape.topCut ? TOP_CUTS : shape.footCut ? FOOT_CUTS : shape.holed ? OUTLINE_WITH_HOLES : null),
       },
       ...(semanticAlignment ? { alignment: semanticAlignment } : {}),
