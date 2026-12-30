@@ -13,7 +13,7 @@ import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeome
 import type { HighlightLook } from "./adaptive-ink";
 import CameraControls from "camera-controls";
 import { FragmentsModels, type FragmentsModel } from "@thatopen/fragments";
-import { asElementId, cameraPoseHeightMm, carryRevision, type BimElement, DEFAULT_SITE, draftElements, elementEntries, elementsOfKind, isIdentityMaterialUvTransform, MATERIAL_ID_KEY, recordsOfKinds, partBaseMm, partClearances, partFloorMm, partSweep, placeClearance, resolveElementMaterialUvTransform, resolveElementPlanarReflection, resolveSavedOperationSteps, siteOf, type Aabb3, type CameraPath, type CropBox3d, type CropFace, type Flythrough, type DisplayContext, type ElementId, type ModelState, type ParamValue, type PartInstance, type PartTypeDefinition, type PartTypeElement, type PlacedClearance, type Point3, type RouteJoin, type SampledCameraPose, type StillRenderSpec, type View3dCamera, type ViewAtmosphere, type Wall, findLevelByName, walkStart, normalizeLevelName, samePoint, unitSystemOf } from "@permitzip/bim-kernel";
+import { asElementId, cameraPoseHeightMm, carryRevision, type BimElement, DEFAULT_SITE, draftElements, elementEntries, elementsOfKind, isIdentityMaterialUvTransform, isUnseen, MATERIAL_ID_KEY, recordsOfKinds, partBaseMm, partClearances, partFloorMm, partSweep, placeClearance, resolveElementMaterialUvTransform, resolveElementPlanarReflection, resolveSavedOperationSteps, siteOf, type Aabb3, type CameraPath, type CropBox3d, type CropFace, type Flythrough, type DisplayContext, type ElementId, type ModelState, type ParamValue, type PartInstance, type PartTypeDefinition, type PartTypeElement, type PlacedClearance, type Point3, type RouteJoin, type SampledCameraPose, type StillRenderSpec, type View3dCamera, type ViewAtmosphere, type Wall, findLevelByName, walkStart, normalizeLevelName, samePoint, unitSystemOf } from "@permitzip/bim-kernel";
 import { atmosphereStateFromView, atmosphereWithLook, viewAtmosphereFromState } from "./view-atmosphere-sync";
 import { reflectSkyLight } from "./ambient-reflection";
 import { RoomLight } from "./room-light";
@@ -1177,6 +1177,7 @@ export class ModelViewer3D {
       this.studioEnv,
       this.palette.background,
       (id, material) => this.glowOf(id, material),
+      (id) => this.leavesOut(id),
     );
     // Drawn without the environment picture: the sky light makes up for it from the first frame.
     if (softwareGpu) this.lightingController.reapply({ is3d: true, shadowsEnabled: false, renderQuality: this.renderQuality });
@@ -2157,7 +2158,7 @@ export class ModelViewer3D {
     const fades = new Set<string>();
     const tones = this.resolveDisplay(view, fades);
     if (this.tints && (!unchangedTints || this.hiddenElements.size)) this.tints.redraw((id) => this.tintSolidsOf(id));
-    this.lightingController?.coverAgain();
+    this.lightingController?.modelDrawn();
     const skip = (s: Solid) => this.hiddenGroups.has(s.group) || this.hiddenElements.has(s.elementId);
     // All of it, also what the scene gets later: a floor is as dark under a table that isn't made yet.
     this.roomLight?.setModel(view.elements, solids.filter((s) => castsShadow(s.group) && !skip(s)));
@@ -2306,6 +2307,19 @@ export class ModelViewer3D {
     // Another view, not an edit of the open one.
     if (view?.id !== this.categoryView?.id) this.leftPlan = false;
     this.categoryView = view;
+  }
+
+  /**
+   * Whether the view leaves an element out by its own choices. One whose shape isn't here yet, or that stands aside for
+   * a preview, isn't left out, nor is one with no record that an add-on's lamp names.
+   */
+  private leavesOut(id: string): boolean {
+    const model = this.lastAuthored?.view;
+    if (!model) return false;
+    const el = model.elements[id];
+    if (isUnseen(id) || this.hiddenElements.has(id) || (el && this.shownLevels()?.has(el.partition?.level ?? "L1") === false)) return true;
+    const solids = this.hiddenGroups.size > 0 ? this.solidsById.get(id) ?? [] : [];
+    return solids.length > 0 && solids.every((s) => this.hiddenGroups.has(s.group));
   }
 
   /** Ids the current display hides (for tests and the status line). */
@@ -2561,10 +2575,7 @@ export class ModelViewer3D {
 
   private drawTravelGhost(model: ModelState, part: PartInstance, type: PartTypeElement, keepHidden: boolean): string | null {
     const partSolids = this.solidsById.get(part.id) ?? [];
-    const hidden = this.hiddenElements.has(part.id) ||
-      this.shownLevels()?.has(part.partition?.level ?? "L1") === false ||
-      partSolids.length === 0 || partSolids.every((solid) => this.hiddenGroups.has(solid.group));
-    if (hidden) return keepHidden ? null : "This part is hidden in the current view.";
+    if (partSolids.length === 0 || this.leavesOut(part.id)) return keepHidden ? null : "This part is hidden in the current view.";
     const travels = type.definition.positions?.flatMap(({ role, sweep, id, name }) => (role === "travel" && sweep ? [{ id, name, sweep }] : [])) ?? [];
     if (travels.length === 0) return "This part type has no named travel to show.";
 
@@ -7602,7 +7613,7 @@ function shownInScene(object: THREE.Object3D): boolean {
 /** What only reads the viewer, or runs inside every frame. A call to anything else draws the picture again. */
 export const READS: ReadonlySet<string> = new Set([
   // The shared walk decides during step whether a received pose changes the picture.
-  "updateWalker", "hearWalker", "tintSolidsOf", "tintedElements",
+  "updateWalker", "hearWalker", "tintSolidsOf", "tintedElements", "leavesOut",
   "requestRedraw", "tick", "walkBuffer", "restoreWalkBuffer", "walkLightInFrame", "peopleInFrame", "waitsForShaders", "backendFrame", "stepBuilt", "outlineDraws", "makeDraws", "finishDrawing", "walkAhead", "coverFloors", "aimLights", "lookNear", "fileHost", "fileReady", "fileParts", "dressTufts", "shadowsFollow", "followWithShadows", "renderScene", "nextFrameDelta", "stepWalk", "toneNewReferenceMaterials", "size", "camera", "camera3d", "stats",
   "hasReference", "referenceShown", "referenceToneOf", "categoryItems", "referenceProperties", "hiddenElementCount", "hasTravelGhost",
   "authoredScreenBoxes", "elementScreenBox", "getVisualStyle", "getRenderStyle", "progressiveStudio", "renderProgress", "exportGlb",
