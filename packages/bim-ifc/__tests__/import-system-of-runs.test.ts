@@ -535,6 +535,106 @@ describe("an older import of a hot pipe with fittings on its side", () => {
   });
 });
 
+/** The same with a file whose systems are objects of their own, so its pieces need no property sets: `sets` gives them some. */
+describe("an older import of a piece that has one more join in the file now", () => {
+  const systemOf = (t: IfcText, pieces: readonly number[], name: string, type: string, sets: boolean): string => {
+    if (sets) t.pset("Notes", [...pieces], { Note: "As built" });
+    t.add("IFCRELASSIGNSTOGROUP", `${t.guid()},$,$,$,(${pieces.map((id) => `#${id}`).join(",")}),$,#${t.add("IFCDISTRIBUTIONSYSTEM", `${t.guid()},$,'${name}',$,$,$,.${type}.`)}`);
+    return t.text();
+  };
+  const run = (t: IfcText, name: string, a: P3, b: P3) => segment(t, "IFCPIPESEGMENT", name, a, b, { r: 24.13 });
+
+  /** A hot pipe with two taps on its side and a pipe on each. */
+  function tapped(sets: boolean): string {
+    const t = start(), main = run(t, "Main", [0, 0, 3000], [6000, 0, 3000]);
+    const pieces = [1, 2].flatMap((n) => {
+      const x = n * 2000, branch = run(t, `Branch ${n}`, [x, 0, 3000], [x, 3000, 3000]);
+      const tap = t.product("Level 1", "IFCPIPEFITTING", `Tap ${n}`, [0, 0, 0], t.body([t.extrude(t.rect(40, 100), 40, t.axis3([x, 50, 2980]))]), ".JUNCTION.");
+      join(t, port(t, main.id, `Side ${n}`, [x, 0, 3000], [0, 1, 0]), port(t, tap, "Trunk", [x, 0, 3000], [0, -1, 0]));
+      join(t, port(t, tap, "Out", [x, 0, 3000], [0, 1, 0]), branch.ports[0]!);
+      return [branch.id, tap];
+    });
+    material(t, "PVC", [main.id, pieces[0]!, pieces[2]!]);
+    return systemOf(t, [main.id, ...pieces], "Domestic Hot Water", "DOMESTICHOTWATER", sets);
+  }
+
+  /** A drain, an elbow and a drain that falls `fall` mm. One that lies level is refused, and the elbow comes in open there. */
+  function drained(sets: boolean, fall = 100): string {
+    const t = start(), a = run(t, "Upper", [0, 0, 3100], [3000, 0, 3000]), b = run(t, "Lower", [3000, 0, 3000], [3000, 3000, 3000 - fall]);
+    const elbow = bendAt(t, "Elbow", [3000, 0, 3000], [-1, 0, 0], [0, 1, 0]);
+    join(t, a.ports[1]!, elbow.ports[0]!);
+    join(t, elbow.ports[1]!, b.ports[0]!);
+    material(t, "PVC", [a.id, b.id]);
+    return systemOf(t, [a.id, elbow.id, b.id], "Sanitary", "DRAINAGE", sets);
+  }
+
+  const sourceOf = (file: string): ImportSource => readIfcFile(file, sha384(file), { sourceId: "ver-v1", label: "Sample shell", disciplines: ["architecture"] });
+  const idOf = (file: string, name: string) => `imp.v1.${sourceOf(file).products.find((p) => p.name === name)!.sourceId}`;
+  /** An import of `file` that read `products` in it, with or without its record. */
+  function importOf(file: string, products: ImportSource["products"], record: boolean): ModelState {
+    const source: ImportSource = { ...sourceOf(file), products };
+    return all(() => {
+      const host = hostModel(), { records } = planIfcImport(source, { model: host, referenceId: "ref", sourceKey: "v1" });
+      const landed = landImport(host, records).model;
+      if (!record) return landed;
+      const stored = landImportChunk(landed, [ifcImportRecord({ main: host, landed, source, referenceId: "ref", sourceKey: "v1", planned: records })!]);
+      if (!stored.ok) throw new Error(stored.error.message);
+      return stored.model;
+    });
+  }
+  /** One that couldn't read the second tap. */
+  const olderTapped = (file: string, record: boolean) => importOf(file, sourceOf(file).products.filter((p) => p.name !== "Tap 2"), record);
+  /** One that took the lower drain for level. */
+  const olderDrained = (file: string, sets: boolean, record: boolean) => {
+    const level = sourceOf(drained(sets, 0)).products.find((p) => p.name === "Lower")!;
+    return importOf(file, sourceOf(file).products.map((p) => (p.name === "Lower" ? level : p)), record);
+  };
+  /** What the export does without and with `keepOriginal`: writes the file back as it is, or stops. */
+  const back = (model: ModelState, file: string): readonly string[] => [false, true].map((keepOriginal) => {
+    try {
+      return textOfBytes(exportIfcOntoBase({ model, base: bytesOfText(file), keepOriginal }).bytes) === file ? "same" : "changed";
+    } catch (error) {
+      if (error instanceof Error && /can't be written onto the original file|--keep-original/.test(error.message)) return "stops";
+      throw error;
+    }
+  });
+  const edit = (model: ModelState, id: string, change: object): ModelState => ({ ...model, elements: { ...model.elements, [id]: { ...model.elements[id]!, ...change } as ModelState["elements"][string] } });
+
+  const WAYS = [true, false].flatMap((sets) => [true, false].map((record) => ({ sets, record, is: `${sets ? "with" : "without"} property sets, ${record ? "with" : "without"} a record` })));
+  const NEITHER = "without property sets, without a record";
+
+  it.each(WAYS)("writes back a pipe that gains a branch, $is, unless it has neither", ({ sets, record, is }) => {
+    const file = tapped(sets), older = olderTapped(file, record), id = idOf(file, "Main");
+    const branches = (model: ModelState) => elementsOfKind(model.elements, "run_segment").find((el) => el.id === id)?.branches.length;
+    expect([branches(older), branches(importInto(hostModel(), file).model)]).toEqual([1, 2]);
+    // With neither, nothing shows that nobody took that branch off.
+    expect(back(older, file)).toEqual(is === NEITHER ? ["stops", "stops"] : ["same", "same"]);
+  });
+
+  it.each(WAYS)("stops, with keepOriginal too, for an edit to such a pipe or to the tap it had, $is", ({ sets, record }) => {
+    const file = tapped(sets), older = olderTapped(file, record), id = idOf(file, "Main"), tapId = idOf(file, "Tap 1"), tap = older.elements[tapId];
+    if (tap?.kind !== "run_fitting") throw new Error("the older import has the first tap");
+    const along = (p: { readonly x: number; readonly y: number }) => ({ ...p, x: p.x + 300 });
+    const edits: Readonly<Record<string, ModelState>> = {
+      "branch taken off": edit(older, id, { branches: [] }),
+      "another in its place": edit(older, id, { branches: [idOf(file, "Branch 1")] }),
+      "the same twice": edit(older, id, { branches: [tapId, tapId] }),
+      "pipe resized": edit(older, id, { size: { shape: "pipe", nominalMm: 50.8, material: "pvc" } }),
+      "tap moved along": edit(older, tapId, { position: along(tap.position), ports: tap.ports.map((p) => ({ ...p, position: along(p.position) })) }),
+    };
+    expect(Object.entries(edits).map(([what, model]) => [what, ...back(model, file)])).toEqual(Object.keys(edits).map((what) => [what, "stops", "stops"]));
+  });
+
+  // Only a run that landing refused leaves a fitting open. With property sets the elbow's mark is from before that, so it
+  // reads as edited and stops, with keepOriginal too. The record is made after it, so without property sets that tells.
+  it.each(WAYS)("never writes back a fitting that gains a join without keepOriginal, $is", ({ sets, record, is }) => {
+    const file = drained(sets), older = olderDrained(file, sets, record), id = idOf(file, "Elbow");
+    const joins = (model: ModelState) => elementsOfKind(model.elements, "run_fitting").find((el) => el.id === id)?.ports.filter((p) => p.link).length;
+    expect([joins(older), joins(importInto(hostModel(), file).model)]).toEqual([1, 2]);
+    expect(back(older, file)).toEqual(["stops", is === "without property sets, with a record" ? "same" : "stops"]);
+  });
+});
+
 it("Showcase G-919 holds its hot water pipes and elbow in the system the reader puts them in", () => {
   const t = start();
   const [h1, e1, h2] = IFC_PIPE_CHOICES_HOT.map(({ name, entity, ends, classification }) => {
